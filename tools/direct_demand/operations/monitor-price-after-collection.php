@@ -11,6 +11,16 @@ require_once __DIR__.'/monitor-price-tv1582-manifest.php';
 require_once __DIR__.'/monitor-price-tv1582-recovery.php';
 
 function hook_need(bool $ok,string $why):void{monitor_price_require($ok,$why);}
+// Preserve the legacy stop code. Only flock's would-block flag establishes
+// contention. An open failure never reached flock and has no such result.
+function hook_lock_journal($lock,bool $shared,array &$out):void {
+    $opened=is_resource($lock);
+    $wouldBlock=0;
+    if($opened&&flock($lock,($shared?LOCK_SH:LOCK_EX)|LOCK_NB,$wouldBlock))return;
+    $out['journal_lock']=['mode'=>$shared?'shared':'exclusive','opened'=>$opened,
+        'would_block'=>$opened?($wouldBlock===1):null];
+    hook_need(false,'hook_already_running');
+}
 /** Git failures must never look like an empty, clean status. */
 function hook_git(array $args,string $error):string {
     $lines=[];$status=0;
@@ -1414,7 +1424,7 @@ try{
         $path='/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl';
         hook_need(realpath($path)===$path&&!is_link($path),'hook_journal_identity_changed_stop');
         $lock=fopen($path,'rb');
-        hook_need(is_resource($lock)&&flock($lock,LOCK_SH|LOCK_NB),'hook_already_running');
+        hook_lock_journal($lock,true,$out);
         umask(0077);
         $prepared=hook_measure($out,'journal_prepare',fn()=>monitor_hook_prepare_history($lock,$path,hash_file('sha256',__FILE__)));
         $out['ok']=true;$out['journal_preparation']=$prepared;
@@ -1447,7 +1457,8 @@ try{
     $path=$private.'/monitor-price-after-collection-v1.jsonl';hook_need(!is_link($path),'hook_journal_symlink');$existed=is_file($path);umask(0077);
     $history=['state'=>null,'attempted_runs'=>[],'pin'=>['sha256'=>hash('sha256',''),'bytes'=>0,'lines'=>0],'trailing_blank_lines'=>0];
     if(!$inspect||$existed){
-        $lock=fopen($path,$inspect?'rb':'c+');hook_need(is_resource($lock)&&flock($lock,($inspect?LOCK_SH:LOCK_EX)|LOCK_NB),'hook_already_running');
+        $lock=fopen($path,$inspect?'rb':'c+');
+        hook_lock_journal($lock,$inspect,$out);
         clearstatcache(true,$path);$opened=fstat($lock);$named=lstat($path);
         hook_need(!is_link($path)&&is_array($opened)&&is_array($named)&&$opened['dev']===$named['dev']&&$opened['ino']===$named['ino'],'hook_journal_identity_changed_stop');
         // A deploy may have completed between the first check and our lock. No state is appended until this check passes.

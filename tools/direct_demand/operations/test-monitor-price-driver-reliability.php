@@ -60,9 +60,15 @@ function exec(string $command,?array &$output=null,?int &$status=null):string|fa
 }
 function fopen(string $path,string $mode){
     global $fixture;check($path==='fixture://journal','unexpected_file_open');
-    $fixture['events'][]='open:'.$mode;return \fopen('php://temp','w+b');
+    $fixture['events'][]='open:'.$mode;
+    if(!empty($fixture['fail_open']))return false;
+    return \fopen('php://temp','w+b');
 }
-function flock($handle,int $mode):bool { global $fixture;$fixture['events'][]='lock:'.$mode;return true; }
+function flock($handle,int $mode,?int &$wouldBlock=null):bool {
+    global $fixture;$fixture['events'][]='lock:'.$mode;
+    if(isset($fixture['fail_lock'])){$wouldBlock=$fixture['fail_lock'];return false;}
+    return true;
+}
 function fclose($handle):bool { global $fixture;$fixture['events'][]='close';return \fclose($handle); }
 function is_link(string $path):bool { return false; }
 function clearstatcache(bool $clear=false,string $path=''):void {}
@@ -117,7 +123,7 @@ $pins=[];foreach(range(1,23) as $id)$pins['fixture-'.$id.'.php']=sha1('fixture-'
 define(__NAMESPACE__.'\HOOK_ACCEPTED_BASE',str_repeat('a',40));
 define(__NAMESPACE__.'\HOOK_RUNTIME_PINS_B64',base64_encode(json_encode($pins,JSON_THROW_ON_ERROR)));
 define(__NAMESPACE__.'\HOOK_WRITER_B64',base64_encode('fixture-writer'));
-foreach(['hook_need','hook_git','hook_runtime','hook_measure','hook_phase_metrics','hook_finish_feed','hook_verify_public_feed'] as $name)define_source(source_function($driver,$name));
+foreach(['hook_need','hook_lock_journal','hook_git','hook_runtime','hook_measure','hook_phase_metrics','hook_finish_feed','hook_verify_public_feed'] as $name)define_source(source_function($driver,$name));
 foreach(['need','read_git'] as $name)define_source(source_function($inspector,$name));
 foreach(['monitor_hook_order','monitor_hook_can_start_pair','monitor_hook_snapshot_refresh_due'] as $name)define_source(source_function($contract,$name));
 function runtime_replies(string $head):array {
@@ -166,11 +172,26 @@ foreach(['empty_failure','dirty','ancestor','hash_failure','hash_missing','hash_
 $initial=source_between($driver,'    $installed=hook_measure(',"\n    \$private=");
 $history=source_between($driver,"    \$history=['state'=>null",'    if(!$inspect)hook_reconcile_channel_preflight');
 define_source('function run_history_fixture(bool $inspect=false,bool $existed=true,bool $nightly=false):array { $out=[];$path="fixture://journal";$lock=null;$native=false;try {'
-    .$initial.$history.'return ["state"=>$state,"history"=>$history,"out"=>$out];}finally{if(is_resource($lock))\\fclose($lock);}}');
+    .$initial.$history.'return ["state"=>$state,"history"=>$history,"out"=>$out];}finally{$GLOBALS["fixture"]["result"]=$out;if(is_resource($lock))\\fclose($lock);}}');
+foreach([false,true] as $inspect){
+    foreach([['fail_open',true,null],['fail_lock',1,true],['fail_lock',0,false]] as [$failure,$value,$blocked]){
+        reset_fixture(runtime_replies($head));
+        $fixture[$failure]=$value;
+        reject(fn()=>run_history_fixture($inspect),'hook_already_running');
+        $expected=['mode'=>$inspect?'shared':'exclusive','opened'=>$failure!=='fail_open','would_block'=>$blocked];
+        check(($fixture['result']['journal_lock']??null)===$expected,'journal_lock_evidence_'.$failure);
+        $opens=array_values(array_filter($fixture['events'],static fn($event)=>str_starts_with($event,'open:')));
+        check($opens===[$inspect?'open:rb':'open:c+'],'journal_open_retried_or_changed');
+        $requests=array_values(array_filter($fixture['events'],static fn($event)=>str_starts_with($event,'lock:')));
+        check($requests===($failure==='fail_open'?[]:['lock:'.(($inspect?LOCK_SH:LOCK_EX)|LOCK_NB)]),'journal_lock_retried_or_changed');
+        check(!in_array('history',$fixture['events'],true)&&$fixture['appends']===[],'failed_lock_reached_history_or_append');
+    }
+}
 reset_fixture(array_merge(runtime_replies($head),runtime_replies($head)));
 $saved=$fixture['history'];$result=run_history_fixture();
 check($result['history']===$saved&&$result['state']===$saved['state']&&$result['out']['journal_read']===$saved['pin'],'history_projection_changed');
 check($fixture['appends']===[],'existing_history_appended');
+check(!isset($result['out']['journal_lock']),'successful_lock_reported_as_failure');
 $gitEvents=array_keys(array_filter($fixture['events'],static fn(string $event)=>str_starts_with($event,'git:')));
 $lockedAt=array_search('lock:'.(LOCK_EX|LOCK_NB),$fixture['events'],true);$readAt=array_search('history',$fixture['events'],true);
 check(count($gitEvents)===8&&is_int($lockedAt)&&is_int($readAt)&&$gitEvents[3]<$lockedAt
