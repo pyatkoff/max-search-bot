@@ -306,6 +306,9 @@
       }
       return group;
     });
+    // The fixed Russian labels can only shrink when list formatting is removed.
+    // Skip short notes before normalising each line on every editor input.
+    const minOptionLength=Math.min(...choicesByThread.flatMap(choices=>[...choices.keys()].map(key=>key.length)));
     const options=document.createElement('fieldset');
     options.className='m3-options';
     const legend=document.createElement('legend');
@@ -363,8 +366,8 @@
     }
     // Compare whole lines, ignoring list formatting but preserving qualifiers.
     function optionKey(line){
-      return normalize(line.trim().replace(/^(?:[•–—-]|\d{1,3}[.)])\s+/u,'')
-        .replace(/\.$/,'').replace(/\s+/g,' '));
+      return normalize(line.trim().replace(/^(?:[•◦▪*–—-]|\d{1,3}[.)])\s+/u,'')
+        .replace(/[.;]$/,'').trimEnd().replace(/\s+/g,' '));
     }
     // Keep unfinished selections discoverable without copying their text into
     // the list or making them searchable as part of a conversation.
@@ -410,8 +413,9 @@
     function missingOptions(choices,draft){
       // A mention in a question is not a previously inserted list item.
       const pending=new Map(choices);
-      if(pending.size){
+      if(pending.size&&draft.length>=minOptionLength){
         for(const line of draft.split('\n')){
+          if(line.length<minOptionLength)continue;
           pending.delete(optionKey(line));
           if(!pending.size)break;
         }

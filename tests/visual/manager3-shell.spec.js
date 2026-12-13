@@ -3210,3 +3210,32 @@ test('Manager3 keeps polite completions tied to the active recipient and questio
   }
   expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
 });
+
+for(const width of [390,1440]){
+  test('Manager3 keeps pasted list items once and respects qualifiers at '+width,async({page,m3Server})=>{
+    await page.setViewportSize({width,height:760});
+    const {unexpected,errors}=await setup(page,m3Server);
+    if(width===390)await thread(page,0).click();
+    const editor=page.locator('#m3-demo-draft');
+    const beach='Пляж с пологим входом в море',club='Семейный отель с детским клубом',flat='Апартаменты с кухней у пляжа';
+    const draft='Сколько лет будет ребёнку на дату вылета?\n* '+beach+';\n▪\u00a0'+club+' .\n◦ '+flat+' на июнь;\n'+flat+'?';
+    await editor.fill(draft);
+    await page.getByRole('button',{name:'Идеи',exact:true}).click();
+    const choice=name=>page.getByRole('checkbox',{name,exact:true});
+    for(const text of [beach,club,flat])await choice(text).check();
+    const add=page.getByRole('button',{name:'Добавить выбранное',exact:true});
+    await expect(add).toHaveAccessibleDescription('Ирина · MAX · Добавим 1 из 3 • '+flat,{timeout:1000});
+    await expect(choice(beach)).toHaveAccessibleDescription('В черновике');
+    await expect(choice(club)).toHaveAccessibleDescription('В черновике');
+    const result=draft+'\n• '+flat;
+    const preview=page.locator('.m3-answer-preview');
+    await preview.locator('summary').click();
+    // The details toggle updates the text asynchronously. Compare exact whitespace.
+    await expect.poll(()=>preview.locator('p').textContent()).toBe(result);
+    await add.click();
+    await expect(editor).toHaveValue(result);
+    await editor.press('Control+z');
+    await expect(editor).toHaveValue(draft);
+    expect(m3Server.unexpected).toEqual([]);expect(unexpected).toEqual([]);expect(errors).toEqual([]);
+  });
+}
