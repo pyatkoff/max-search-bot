@@ -1,8 +1,9 @@
 """Offline comparison of the reviewed PRICE hook and a local APP commit.
 
 Run from the MAX repository with the built hook file, its SHA-256 from collect,
-and the full APP commit SHA. Only the expanded registry is supported. Exit 1
-means mismatch, 2 means unknown. A match grants no release or write authority.
+and the full APP commit SHA. Only the ordinary, non-legacy registry is compared.
+Transfer and alternate maintenance routes are out of scope. Exit 1 means mismatch,
+2 means unknown. A match grants no release or write authority.
 No candidate code is executed. Live locks, grants and worktree checks still apply.
 Use only the reviewed builder format. The parser recognizes specific PHP guards. Run with the local APP history already fetched.
 """
@@ -24,6 +25,47 @@ def one(pattern, source):
     return value
 
 
+REGISTRY = "config/promoted_hotel_price_targets.json"
+TRANSFER = "config/promoted_hotel_price_transfers_204.json"
+MAINTENANCE = "services/PromotedHotelPriceMaintenance.php"
+
+
+def reader_versions(section, var, error):
+    # Match the entire check up to the require, including strict membership.
+    ref = "$" + var
+    read = "hook_git(['hash-object','--'," + ref + "],'" + error + "')"
+    guard = one(r"^ +hook_need\(([^\n]+(?:\n +[^\n]+){0,2}?)\);\n +require_once "
+                + re.escape(ref) + r";$", section)
+    if section.count(ref) != 3:
+        raise ValueError
+    single = re.fullmatch(re.escape(read) + r"==='(" + SHA + r")',\s*'" + error + "'", guard)
+    if single:
+        return (single[1],)
+    pair = re.fullmatch(r"in_array\(" + re.escape(read) + r",\s*\['(" + SHA + r")','(" + SHA
+                        + r")'\],true\),\s*'" + error + "'", guard)
+    if not pair or pair[1] == pair[2]:
+        raise ValueError
+    return pair.groups()
+
+
+def ordinary_registry(tail, paired):
+    # Only compare the ordinary registry and the final (non-legacy) branch.
+    # A live permit is neither read nor inferred from this offline comparison.
+    registry = one(r"^    \$registry = ([^;]+);$", tail)
+    if not paired:
+        if registry != "'" + REGISTRY + "'" or "$expandedApp" in tail:
+            raise ValueError
+        return None
+    if registry != "$transferred\n        ? '" + TRANSFER + "' : '" + REGISTRY + "'":
+        raise ValueError
+    one(r"^    \$transferred = \(\$permit\['promoted_targets_blob'\] \?\? null\) === \$transferBlob;$", tail)
+    lookup = "$maintenance = hook_git(['rev-parse', $installed.':" + MAINTENANCE + "'], 'hook_promoted_app_not_installed');"
+    if tail.count(lookup) != 1 or tail.count("$maintenance = ") != 1:
+        raise ValueError
+    return one(r"^    \$expandedApp = \$maintenance === '(" + SHA + r")';\n"
+               r"    \$legacy = \$targetBlob === '" + SHA + r"';\n    if \(\$expandedApp\) \{$", tail)
+
+
 def constraints(source):
     def body(name):
         return one(r"^function " + name + r"\([^\n]*\{\n([\s\S]*?)^\}$", source)
@@ -41,19 +83,19 @@ def constraints(source):
                              ("attempt", "hook_attempt_readback", "publicReader")):
         section = body(name)
         one(r"\$" + var + r"=(?:getcwd\(\)|\$root)\.'/" + re.escape(WRITER) + r"';", section)
-        writers[label] = one(r"hook_need\(hook_git\(\['hash-object','--',\$" + var
-                             + r"\],'hook_runtime_changed(?:_stop)?'\)==='(" + SHA + r")',", section)
+        error = "hook_runtime_changed_stop" if label == "route" else "hook_runtime_changed"
+        writers[label] = reader_versions(section, var, error)
+    if writers["route"] != writers["attempt"]:
+        raise ValueError
 
     tail = body("hook_native_promoted")
-    registry = one(r"\$registry = '([^']+)';", tail)
-    if registry != "config/promoted_hotel_price_targets.json":
-        raise ValueError
+    alternate = ordinary_registry(tail, len(writers["route"]) == 2)
     target = one(r"hook_need\(\$targetBlob === '(" + SHA + r")',", tail)
     choices = one(r"in_array\(\$writer, \[([^\]]+)\], true\)", tail)
     if not re.fullmatch(r"(?:\s*'" + SHA + r"',)+\s*", choices):
         raise ValueError
     writers["promoted_writer"] = re.findall(SHA, choices)
-    expanded = tail.split("hook_need($targetBlob ===", 1)[1]
+    expanded = tail.split("hook_need($targetBlob === '" + target + "'", 1)[1]
     lookup = "$writer = hook_git(['rev-parse', $installed.':" + WRITER + "'], 'hook_promoted_app_not_installed');"
     if expanded.count(lookup) != 1 or expanded.count("$writer =") != 1:
         raise ValueError
@@ -75,14 +117,17 @@ def constraints(source):
             r"\s*'tools/prepare_promoted_hotel_prices\.py'=>'" + SHA + r"',\s*", files):
         raise ValueError
     promoted = dict(re.findall(r"'([^']+)'=>'(" + SHA + r")'", files))
-    promoted[registry] = target
+    legacy = one(r"^    \$legacy = \$targetBlob === '(" + SHA + r")';$", tail)
+    if promoted[MAINTENANCE] == alternate or target == legacy:
+        raise ValueError
+    promoted[REGISTRY] = target
     recovery = body("hook_reconcile_telegram_button_hold")
     adapter = one(r"\$adapter='([^']+)';", recovery)
     if adapter != "integrations/ChannelPostIncomingAdapter.php":
         raise ValueError
     adapter_sha = one(r"hook_need\(hook_git\(\['hash-object','--',\$adapter\],"
                       r"'hook_runtime_changed'\)==='(" + SHA + r")',", recovery)
-    return base, runtime, writers, promoted, {adapter: adapter_sha}
+    return base, runtime, writers, promoted, {adapter: adapter_sha}, (alternate, legacy)
 
 
 def mismatches(files, runtime, writers, promoted, recovery):
@@ -90,7 +135,7 @@ def mismatches(files, runtime, writers, promoted, recovery):
     if any(files.get(path) != sha for path, sha in runtime.items()):
         failures.append("runtime")
     for role in ("route", "attempt"):
-        if files.get(WRITER) != writers[role]:
+        if files.get(WRITER) not in writers[role]:
             failures.append(role)
     if files.get(WRITER) not in writers["promoted_writer"]:
         failures.append("promoted_writer")
@@ -109,7 +154,7 @@ def git(*args):
 def compare(bundle, digest, app):
     if hashlib.sha256(bundle).hexdigest() != digest or not re.fullmatch(SHA, app):
         raise ValueError
-    base, runtime, writers, promoted, recovery = constraints(bundle.decode())
+    base, runtime, writers, promoted, recovery, (alternate, legacy) = constraints(bundle.decode())
     if git("cat-file", "-t", app) != b"commit\n":
         raise ValueError
     git("merge-base", "--is-ancestor", base, app)
@@ -120,7 +165,9 @@ def compare(bundle, digest, app):
             mode, kind, sha = meta.split()
             if kind == b"blob" and mode in (b"100644", b"100755"):
                 files[path.decode(errors="surrogateescape")] = sha.decode()
-    return {"app": app, "hook_sha256": digest, "writer": files.get(WRITER),
+    if files.get(REGISTRY) == legacy or (alternate and files.get(MAINTENANCE) == alternate):
+        raise ValueError
+    return {"scope": "ordinary_registry_only", "app": app, "hook_sha256": digest, "writer": files.get(WRITER),
             "mismatches": mismatches(files, runtime, writers, promoted, recovery)}
 
 

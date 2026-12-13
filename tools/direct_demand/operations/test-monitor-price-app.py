@@ -22,13 +22,67 @@ class AppCompatibility(unittest.TestCase):
             subprocess.run([sys.executable, str(ROOT / "build-monitor-price-hook.py"), str(bundle)],
                            check=True, stdout=subprocess.DEVNULL)
             cls.source = bundle.read_text()
-        cls.base, cls.runtime, cls.writers, cls.promoted, cls.recovery = check.constraints(cls.source)
+        cls.base, cls.runtime, cls.writers, cls.promoted, cls.recovery, (_, cls.legacy) = check.constraints(cls.source)
 
     def setUp(self):
-        self.files = {**self.runtime, **self.promoted, **self.recovery, check.WRITER: self.writers["route"]}
+        self.files = {**self.runtime, **self.promoted, **self.recovery, check.WRITER: self.writers["route"][0]}
 
     def failures(self):
         return check.mismatches(self.files, self.runtime, self.writers, self.promoted, self.recovery)
+
+    def paired_source(self):
+        # Exercise the alternate builder layout with synthetic IDs. No PHP runs.
+        source = self.source
+        writer, = self.writers["route"]
+        second = "a" * 40
+        for name, error in (("reader", "hook_runtime_changed_stop"), ("publicReader", "hook_runtime_changed")):
+            call = "hook_git(['hash-object','--',$" + name + "],'" + error + "')"
+            source = source.replace(call + "==='" + writer + "'",
+                                    "in_array(" + call + ",\n        ['" + writer + "','" + second + "'],true)")
+        source = source.replace("    $registry = '" + check.REGISTRY + "';",
+                                "    $transferred = ($permit['promoted_targets_blob'] ?? null) === $transferBlob;\n"
+                                "    $registry = $transferred\n        ? '" + check.TRANSFER + "' : '" + check.REGISTRY + "';")
+        source = source.replace("    $legacy = $targetBlob",
+                                "    $maintenance = hook_git(['rev-parse', $installed.':" + check.MAINTENANCE
+                                + "'], 'hook_promoted_app_not_installed');\n"
+                                "    $expandedApp = $maintenance === '" + "b" * 40 + "';\n"
+                                "    $legacy = $targetBlob")
+        return source.replace("    if ($legacy) {", "    if ($expandedApp) {\n"
+                              "        hook_need($targetBlob === ($transferred ? $transferBlob : 'other'), 'stop');\n"
+                              "    } elseif ($legacy) {")
+
+    def paired_report(self, extra=b""):
+        bundle = self.paired_source().encode()
+        tree = b"".join(f"100644 blob {sha}\t{path}\0".encode() for path, sha in self.files.items())
+        with patch.object(check, "git", side_effect=[b"commit\n", b"", tree + extra]):
+            return check.compare(bundle, hashlib.sha256(bundle).hexdigest(), self.base)
+
+    def test_two_readers_do_not_expand_the_final_writer_set(self):
+        report = self.paired_report()
+        self.assertEqual(report["scope"], "ordinary_registry_only")
+        self.assertEqual(report["mismatches"], [])
+        self.files[check.WRITER] = "a" * 40
+        self.assertEqual(self.paired_report()["mismatches"], ["promoted_writer"])
+        other, = set(self.writers["promoted_writer"]) - set(self.writers["route"])
+        self.files[check.WRITER] = other
+        self.assertEqual(self.paired_report()["mismatches"], ["route", "attempt"])
+
+    def test_unsupported_routes_are_unknown(self):
+        # The permit selects the route. An additional file alone does not.
+        extra = f"100644 blob {'e'*40}\t{check.TRANSFER}\0".encode()
+        self.assertEqual(self.paired_report(extra)["mismatches"], [])
+        for path, sha in ((check.MAINTENANCE, "b" * 40), (check.REGISTRY, self.legacy)):
+            with self.subTest(path=path), patch.dict(self.files, {path: sha}), self.assertRaises(ValueError):
+                self.paired_report()
+
+    def test_unrecognized_reader_or_registry_is_unknown(self):
+        source = self.paired_source()
+        for token, changed in (("a" * 40 + "'],true)", "a" * 40 + "'],false)"), ("a"*40, "e"*40),
+                               ("a"*40, self.writers["route"][0]), (check.TRANSFER, "other"),
+                               ("$registry = $transferred", "$registry = !$transferred")):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                self.assertIn(token, source)
+                check.constraints(source.replace(token, changed, 1))
 
     def test_current_and_writer_drift(self):
         self.assertEqual(len(self.runtime), 23)
@@ -37,7 +91,7 @@ class AppCompatibility(unittest.TestCase):
         self.assertEqual(self.failures(), ["route", "attempt", "promoted_writer"])
 
     def test_tail_alone_is_insufficient(self):
-        only_tail, = set(self.writers["promoted_writer"]) - {self.writers["route"]}
+        only_tail, = set(self.writers["promoted_writer"]) - set(self.writers["route"])
         self.files[check.WRITER] = only_tail
         self.assertEqual(self.failures(), ["route", "attempt"])
 
