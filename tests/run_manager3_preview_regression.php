@@ -174,6 +174,38 @@ PHP);
     file_put_contents($legacyList,'broken');
     m3check($admitted($enter()),'malformed legacy list has no effect');
     $again=$login(7);$csrf=$again['json']['csrf'];$originalCookie=$cookie;
+    // The preview and asset classes can change on separate filesystem reads.
+    // Simulate the previous API only in the isolated loopback application.
+    $assetClass=$app.'/services/Manager3WorkspaceAssets.php';
+    $currentClass=file_get_contents($assetClass);
+    $olderApi=str_replace('function previewUrls(', 'function unavailablePreviewUrls(', $currentClass, $renamed);
+    m3check($renamed===1,'fixture removes only the new loader entry point');
+    $olderApi.="\nheader('X-Fixture-Loader: prior');\n";
+    $normalPage=$enter();
+    file_put_contents($assetClass,$olderApi);
+    try{
+        $mixed=$enter();
+        m3check(in_array('X-Fixture-Loader: prior',$mixed['headers'],true),'fixture reached the prior API');
+        m3check($admitted($mixed)&&$mixed['body']===$normalPage['body']&&$noStore($mixed)&&$released($mixed),
+            'prior loader returns identical bundled page under the current preview');
+        $head=$request('/manager/manager3-preview.php','HEAD');
+        m3check($head['status']===200&&$head['body']===''&&$noStore($head)&&$released($head),'prior loader accepts HEAD');
+        $accounts(null);
+        m3check($refused($enter()),'prior loader cannot serve a revoked account');
+        $accounts($admin);
+    }finally{file_put_contents($assetClass,$currentClass);}
+    // A refusal by the current resolver must not retry the prior API,
+    // even when the bundled assets would otherwise load successfully.
+    $throwing=str_replace('function previewUrls(', <<<'PHP'
+function previewUrls(string $app):array { throw new RuntimeException('fixture_refusal'); }
+    public static function unusedPreviewUrls(
+PHP, $currentClass);
+    file_put_contents($assetClass,$throwing);
+    try{
+        $failed=$enter();
+        m3check($failed['status']===503&&$released($failed)&&$noStore($failed)
+            &&!str_contains($failed['body'],'asset=reader.js'),'resolver refusal never retries the prior API');
+    }finally{file_put_contents($assetClass,$currentClass);}
     $css=Manager3WorkspaceAssets::href($app,'manager3.css',null);
     $r=$request($css);
     m3check($r['status']===200&&$r['body']===file_get_contents($app.'/manager3/assets/manager3.css'),'bundled static asset pinned to exact bytes');
@@ -208,6 +240,14 @@ PHP);
     m3check(Manager3WorkspaceAssets::active($app)===$v1,'independent current verifies manifest and assets');
     $r=$enter();m3check($admitted($r)&&str_contains($r['body'],$v1),'admitted shell pins active release');
     m3check($released($r),'shared session released before reading an independent release');
+    file_put_contents($assetClass,$olderApi);
+    try{
+        $mixed=$enter();
+        m3check($admitted($mixed)&&$mixed['body']===$r['body'],'prior loader keeps both active v1 links');
+        $held=fopen($releaseRoot.'/operation.lock','rb');
+        if(!$held||!flock($held,LOCK_EX|LOCK_NB))throw new RuntimeException('fixture_lock_failed');
+        try{m3check($enter()['status']===503,'prior loader still refuses a busy lock');}finally{fclose($held);}
+    }finally{file_put_contents($assetClass,$currentClass);}
     $v1url=Manager3WorkspaceAssets::href($app,'manager3.css',$v1);
     unlink($releaseRoot.'/current');symlink($releaseRoot.'/'.$v2,$releaseRoot.'/current');
     m3check(Manager3WorkspaceAssets::active($app)===$v2&&$request($v1url)['body']==='body{color:black}','old immutable URL survives current switch');
