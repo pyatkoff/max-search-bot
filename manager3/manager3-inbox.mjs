@@ -89,23 +89,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   search.autocomplete='off';
   search.placeholder='Поиск по имени и сообщению';
   search.setAttribute('aria-label','Поиск по загруженным диалогам');
-  const filters=el('div','m3in-filters');
-  filters.setAttribute('role','group');
-  filters.setAttribute('aria-label','Загруженные диалоги');
-  let attentionOnly=false;
-  function filterButton(only) {
-    return button('','',()=>{
-      if (closed || search.disabled || root.hidden || doc.hidden || attentionOnly===only) return;
-      attentionOnly=only;
-      renderRows();
-    });
-  }
-  const all=filterButton(false), attention=filterButton(true);
-  const criterion='Наступил срок задачи или нет ответственного';
-  attention.title=criterion;
   const notice=el('p','m3in-notice'), list=el('div','m3in-list');
   notice.setAttribute('role','status');
-  side.append(bar,search,filters,notice,list);
+  side.append(bar,search,notice,list);
   chat.setAttribute('aria-label','Переписка');
   shell.append(side,chat);
   root.replaceChildren(shell);
@@ -163,13 +149,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     lastFilter=previousFilter=missedPosition=null;
     rows=[];
     list.replaceChildren();
-    filters.replaceChildren();
-    all.textContent=attention.textContent='';
   }
   function wipe() {
     clearChat();
     clearRows();
-    attentionOnly=false;
     selectedChannel=channelFilter.value='';
     selected=anchor=null;
     more=false;
@@ -213,7 +196,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (q!==lastFilter?.query) renderRows(q);
   }
   function filterRows(q,restore) {
-    // Keep one successful prefix, including rows hidden by the attention filter.
+    // Keep one successful prefix, scoped to the selected channel.
     // Only a longer normalized query may narrow those candidates.
     let source=rows;
     if (restore || lastFilter?.channel!==selectedChannel) {
@@ -231,8 +214,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     const found=selectedChannel || q ? source.filter(row=>
       (!selectedChannel || row.channel===selectedChannel) && (!q || matchesQuery(row,q))) : rows;
-    const urgent=found.filter(row=>row.priority==='task_due' || row.priority==='unassigned');
-    return {channel:selectedChannel,query:q,found,urgent};
+    return {channel:selectedChannel,query:q,found};
   }
   // A filter change during composition must use the last committed query.
   function renderRows(q=lastFilter?.query ?? '',restore=false) {
@@ -240,8 +222,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     list.querySelector('.m3in-return')?.classList.remove('m3in-return');
     const prior=lastFilter;
     lastFilter=filterRows(q,restore);
-    const {found,urgent}=lastFilter;
-    const matches=attentionOnly ? urgent : found;
+    const matches=lastFilter.found;
     // Capture before removing the rows. Only an exact return through empty
     // results can restore the independent list, never the whole search column.
     const editing=!restore && prior?.channel===selectedChannel && q!==prior.query;
@@ -252,11 +233,6 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const top=list.scrollTop;
       if (top>0) missedPosition={query:prior.query,top,width:list.clientWidth};
     }
-    all.textContent='Все '+found.length;
-    attention.textContent='Требуют внимания '+urgent.length;
-    all.setAttribute('aria-pressed',String(!attentionOnly));
-    attention.setAttribute('aria-pressed',String(attentionOnly));
-    if (!filters.firstChild) filters.append(all,attention);
     // Both filters keep server order, so only entering and leaving rows need DOM changes.
     const next=new Map();
     for (const row of matches) next.set(row,visible.get(row) || createRow(row));
@@ -267,9 +243,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       else list.insertBefore(item,cursor);
     }
     visible=next;
-    notice.textContent=(!matches.length ? (selectedChannel || q || attentionOnly?'Ничего не найдено. ':'Нет открытых диалогов. ') : '')+
-      (more?'Загружены первые '+rows.length+' диалогов. ':'')+
-      (attentionOnly && matches.length?'Фильтр «'+criterion+'».':'');
+    notice.textContent=(!matches.length ? (selectedChannel || q?'Ничего не найдено. ':'Нет открытых диалогов. ') : '')+
+      (more?'Загружены первые '+rows.length+' диалогов.':'');
     if (!restore) {
       side.scrollTop=0;
       list.scrollTop=returning && list.clientWidth===returning.width ? returning.top : 0;

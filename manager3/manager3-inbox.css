@@ -27,9 +27,6 @@
 .m3in-channel:not([hidden]) + .m3in-refresh{padding-inline:3px}
 .m3in .m3in-search{background:var(--pane);margin:0 16px 12px;padding:10px 13px;border-radius:12px;border:1px solid var(--rule);font-size:16px}
 .m3in .m3in-search::placeholder{color:var(--gray);font-size:14px}
-.m3in-filters:not(:empty){display:flex;flex:none;gap:4px;margin:0 12px 8px;padding:3px;background:var(--pane);border-radius:14px}
-.m3in-filters button{flex:auto;min-height:44px;border-radius:11px;text-align:center;font-size:14px;font-weight:600;padding:4px 6px;font-variant-numeric:tabular-nums}
-.m3in-filters button[aria-pressed=true]{color:var(--green);background:var(--mint)}
 .m3in-notice:not(:empty){padding:4px 20px 13px;color:var(--gray);font-size:14px}
 @media(max-height:420px) {
   /* Scroll the whole column when the controls and notice can crowd out a row. */
@@ -37,7 +34,7 @@
   .m3in-side>*{flex:none}
   .m3in-side .m3in-list{overflow:visible}
   .m3in-bar{padding-block:0}
-  .m3in .m3in-search,.m3in-filters:not(:empty){margin-bottom:4px}
+  .m3in .m3in-search{margin-bottom:4px}
   .m3in-notice:not(:empty){padding:0 14px 4px;font-size:13px}
 }
 .m3in-list{overflow:auto;overscroll-behavior:contain;padding:0 8px 12px}
