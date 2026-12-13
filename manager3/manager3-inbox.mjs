@@ -142,7 +142,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // All three belong to this admitted snapshot. Never carry a control across a reload.
   const searchText=new Map();
   let visible=new Map(), lastFilter=null, previousFilter=null, missedPosition=null;
+  // Only the first explicit search in a newly opened row may continue
+  // a message filter. Do not carry names or later edits into the transcript.
+  let pendingQuery='';
   function clearRows() {
+    pendingQuery='';
     channelFilter.hidden=true;
     searchText.clear();
     visible.clear();
@@ -171,6 +175,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       }
       visible.get(selected)?.setAttribute('aria-pressed','false');
       selected=row;
+      const query=search.value.trim();
+      pendingQuery=query && !composingList() && normalize(query)===lastFilter.query
+        && !searchText.get(row).name.includes(lastFilter.query) ? query : '';
       item.setAttribute('aria-pressed','true');
       reader.open(row);
     });
@@ -230,6 +237,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return true;
   }
   function searchRows() {
+    pendingQuery='';
     const q=normalize(search.value);
     if (q!==lastFilter?.query) renderRows(q);
   }
@@ -258,6 +266,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // A filter change during composition must use the last committed query.
   function renderRows(q=lastFilter?.query ?? '',restore=false) {
     if (closed || search.disabled) return;
+    pendingQuery='';
     list.querySelector('.m3in-return')?.classList.remove('m3in-return');
     const prior=lastFilter;
     lastFilter=filterRows(q,restore);
@@ -445,6 +454,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // Both controls refresh the same transcript. Only the footer button is
   // replaced during loading, so a keyboard user can stay on the list row.
   async function refreshSelected(focusHistory) {
+    pendingQuery='';
     const row=selected;
     // A null search origin means the reader was at the end. Only undefined
     // means the search is closed and the current position is authoritative.
@@ -704,7 +714,17 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       head.after(panel);
       jumpState.update();
       history.scrollTop=fromEnd?history.scrollHeight:origin;
+      // Moving focus can commit a list IME edit and invalidate the query.
       input.focus({preventScroll:true});
+      if (!chat.contains(panel)) return;
+      const query=pendingQuery;
+      pendingQuery='';
+      // Use the same match, highlight and navigation path as typed input.
+      if (query && query.length<=input.maxLength && !composingList()) {
+        input.value=query;
+        input.select();
+        find();
+      }
     }
   }
   function backToList(event) {
@@ -725,6 +745,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const backFocused=doc.activeElement===chat.querySelector('.m3in-back');
     clearChat();
     rendered=view.messages;
+    // The current contact name can be newer than the list projection.
+    if (pendingQuery && normalize(view.header.name).includes(normalize(pendingQuery))) pendingQuery='';
     const head=el('header','m3in-head');
     head.id='m3in-contact';
     const back=button('m3in-back','‹ К списку',backToList);

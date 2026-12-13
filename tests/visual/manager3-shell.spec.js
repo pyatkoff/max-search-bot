@@ -3387,3 +3387,112 @@ base('Manager3 keeps a refusal near the matching price inside a cropped preview'
   }
   expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
 });
+
+for(const width of [390,1080]){
+  base('Manager3 continues an inbox price search once on explicit dialogue search at '+width,async({page})=>{
+    await openInbox(page,width);
+    await page.evaluate(()=>{
+      const text='Подскажите, остался ли тот вариант на эти даты? Бюджет до 125\u202f000 ₽';
+      rows[0].last_preview_text=text;
+      window.snapshot={messages:['Было 125 000 ₽ в апреле','Уточняю',text].map((text,i)=>({
+        id:i+1,conversation_id:1,sender_type:i===1?'manager':'customer',text
+      }))};
+    });
+    await page.locator('.m3in-refresh').click();
+    const search=page.locator('.m3in-search'),open=page.locator('.m3in-find-open');
+    const input=page.locator('.m3in-find input'),count=page.locator('.m3in-count');
+    const query='125 000 ₽';
+    await search.fill(query);
+    await page.locator('.m3in-row').click();
+    await expect(open).toBeVisible();
+    await expect(input).toHaveCount(0);
+    await open.click();
+    await expect(input).toHaveValue(query,{timeout:1000});
+    await expect(input).toBeFocused();
+    expect(await input.evaluate(e=>[e.selectionStart,e.selectionEnd])).toEqual([0,query.length]);
+    await expect(count).toHaveText('1 из 2');
+    await input.press('Enter');
+    await expect(count).toHaveText('2 из 2');
+    await input.press('Escape');
+    await open.click();
+    await expect(input).toHaveValue('');
+    await input.fill('уточняю');
+    await expect(count).toHaveText('1 из 1');
+    await input.press('Escape');
+    if(width===390)await page.locator('.m3in-back').click();
+    await expect(search).toHaveValue(query);
+    expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([width===390?3:2,[1]]);
+  });
+}
+
+base('Manager3 does not carry a contact name or another row filter into the dialogue',async({page})=>{
+  await openInbox(page,1080);
+  await page.evaluate(()=>{
+    rows[0].last_preview_text='Привет';
+    rows[1].display_name='Привет';
+    rows[1].last_preview_text='Привет всем';
+  });
+  await page.locator('.m3in-refresh').click();
+  const rows=page.locator('.m3in-row'),search=page.locator('.m3in-search');
+  await search.fill('Привет');
+  await rows.first().click();
+  await expect(page.locator('.m3in-find-open')).toBeVisible();
+  await rows.nth(1).click();
+  await expect(page.locator('.m3in-head h2')).toHaveText('Привет');
+  await page.locator('.m3in-find-open').click();
+  await expect(page.locator('.m3in-find input')).toHaveValue('');
+  expect(await page.evaluate(()=>reads)).toEqual([1,2]);
+});
+
+base('Manager3 discards an inbox search changed during a delayed conversation read',async({page})=>{
+  await openInbox(page,1080);
+  await page.evaluate(()=>{window.waitForRead=true;});
+  const search=page.locator('.m3in-search');
+  await search.fill('Тур 1');
+  await page.locator('.m3in-row').first().click();
+  await page.waitForFunction(()=>window.releaseRead!==undefined);
+  await search.fill('Тур 2');
+  await search.fill('Тур 1');
+  await page.evaluate(()=>releaseRead());
+  await page.locator('.m3in-find-open').click();
+  await expect(page.locator('.m3in-find input')).toHaveValue('');
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
+base('Manager3 discards an inbox search when the loaded contact now matches',async({page})=>{
+  await openInbox(page,1080);
+  await page.evaluate(()=>{rows[0].display_name='Тур 1';});
+  await page.locator('.m3in-search').fill('Тур 1');
+  await page.locator('.m3in-row').first().click();
+  await expect(page.locator('.m3in-head h2')).toHaveText('Тур 1');
+  await page.locator('.m3in-find-open').click();
+  await expect(page.locator('.m3in-find input')).toHaveValue('',{timeout:1000});
+});
+
+base('Manager3 discards an inbox search during unfinished list composition',async({page})=>{
+  await openInbox(page,1080);
+  const search=page.locator('.m3in-search');
+  await search.fill('Тур 1');
+  await page.locator('.m3in-row').first().click();
+  await expect(page.locator('.m3in-find-open')).toBeVisible();
+  await search.focus();
+  await search.evaluate(input=>{
+    input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    input.value='Тур 2';
+    input.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));
+    document.querySelector('.m3in-find-open').click();
+  });
+  await expect(page.locator('.m3in-find input')).toHaveValue('',{timeout:1000});
+  await expect(page.locator('.m3in-row').first()).toContainText('Тур 2');
+});
+
+base('Manager3 discards an inbox search longer than the dialogue limit without truncation',async({page})=>{
+  await openInbox(page,1080);
+  const query='я'.repeat(201);
+  await page.evaluate(q=>{rows[0].last_preview_text=q;},query);
+  await page.locator('.m3in-refresh').click();
+  await page.locator('.m3in-search').fill(query);
+  await page.locator('.m3in-row').click();
+  await page.locator('.m3in-find-open').click();
+  await expect(page.locator('.m3in-find input')).toHaveValue('');
+});
