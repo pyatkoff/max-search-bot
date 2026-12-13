@@ -1,19 +1,19 @@
 {
     "ok": true,
-    "generated_at": "2026-12-13T17:24:22+00:00",
+    "generated_at": "2026-12-13T17:58:08+00:00",
     "window_type": "rolling_hours",
     "window_hours": 1,
     "timezone": "UTC",
     "channel": "max",
     "summary": {
-        "sessions": 12,
-        "raw_sessions": 12,
+        "sessions": 11,
+        "raw_sessions": 11,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 12,
+            "resolved": 11,
             "unresolved": 0
         },
-        "started": 11,
+        "started": 10,
         "needs_collected": 1,
         "tours_opened": 1,
         "site_opened": 0,
@@ -32,8 +32,8 @@
         },
         "drop_points": {
             "customer_replied_after_manager": 4,
-            "collecting_needs": 3,
             "manager_requested": 3,
+            "collecting_needs": 2,
             "started_only": 1,
             "manager_replied": 1
         },
@@ -42,25 +42,25 @@
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-13T17:24:22Z",
+        "sampled_at": "2026-12-13T17:58:08Z",
         "available": true,
         "error": null,
         "mode": "send",
         "activated": true,
         "queue_counts": {
-            "pending": 61,
+            "pending": 62,
             "ready": 6,
             "uploading": 0,
-            "accepted": 1,
-            "processed": 21,
+            "accepted": 0,
+            "processed": 22,
             "unknown": 0,
             "unmatched": 0,
             "failed": 0,
             "expired": 78,
             "retired": 0
         },
-        "queue_total": 167
+        "queue_total": 168
     },
-    "since_utc": "2026-12-13 16:24:22",
+    "since_utc": "2026-12-13 16:58:08",
     "public_redacted": true
 }
