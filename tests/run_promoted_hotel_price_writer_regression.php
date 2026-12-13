@@ -403,12 +403,57 @@ foreach (['telegram','max'] as $platform) {
         promotedPriceReconciliationHeld($fixture,'public_caption_differs_from_registry');
     });
 }
-foreach (['missing','wrong_url','extra'] as $case) {
+// Exercise individual readbacks without sleeping or sending a provider request.
+foreach (['telegram', 'max'] as $platform) {
+    promotedPriceReconciliationCase($platform, static function (array $fixture): void {
+        $before = promotedPriceJournalIdentity($fixture['path']);
+        $public = $fixture['public'];
+        $reads = 0;
+        $reader = static function (string $platform, string $url) use ($fixture, &$public, &$reads): array {
+            promotedPriceCheck($platform === $fixture['platform'] && $url === $fixture['url'], 'readback_target_changed');
+            $reads++;
+            return $public;
+        };
+        $fixture['pdo']->exec('PRAGMA query_only=ON');
+        $writer = new PromotedHotelPriceWriter($fixture['pdo'], $fixture['registry'], $fixture['directory'], $reader);
+        $confirm = new ReflectionMethod($writer, 'confirmPublicEdit');
+        $args = [$writer, $fixture['post']['publication_id'], $fixture['receipt'],
+            $public['caption'], [['text'=>ChannelPostButtonTransport::buttonLabel($fixture['post']),
+                'url'=>ChannelPostButtonTransport::buttonUrl($fixture['post'])]]];
+        $public['caption'] = 'Previous caption';
+        promotedPriceCheck(!$confirm->invoke(...$args) && promotedPriceJournalIdentity($fixture['path']) === $before,
+            'readback_accepted_previous_caption');
+        $public = $fixture['public'];
+        if ($fixture['platform'] === 'telegram') {
+            $public['buttons'][0]['url'] = 'https://example.invalid/other';
+            promotedPriceCheck(!$confirm->invoke(...$args) && promotedPriceJournalIdentity($fixture['path']) === $before,
+                'readback_combined_two_different_responses');
+            $public = $fixture['public'];
+        }
+        promotedPriceCheck($confirm->invoke(...$args) && $reads === ($fixture['platform'] === 'telegram' ? 3 : 2)
+            && json_decode(file_get_contents($fixture['path']), true, 16, JSON_THROW_ON_ERROR)
+                === array_replace($fixture['receipt'], ['state'=>'verified']), 'readback_confirmation_failed');
+    });
+}
+
+foreach (['missing','wrong_url','wrong_text','extra'] as $case) {
     promotedPriceReconciliationCase('telegram', static function (array $fixture) use ($case): void {
         if ($case === 'missing') $fixture['public']['buttons'] = [];
+        if ($case === 'wrong_text') $fixture['public']['buttons'][0]['text'] = 'Other';
         if ($case === 'wrong_url') $fixture['public']['buttons'][0]['url'] = 'https://t.me/fixture_bot?start=p_foreign';
         if ($case === 'extra') $fixture['public']['buttons'][] = ['text'=>'Other','url'=>'https://example.invalid'];
         promotedPriceReconciliationHeld($fixture,'public_telegram_button_unverified');
+
+        // A verified receipt, or no receipt, must not hide a changed public button.
+        $verified = array_replace($fixture['receipt'], ['state'=>'verified']);
+        file_put_contents($fixture['path'], json_encode($verified, JSON_THROW_ON_ERROR));
+        promotedPriceReconciliationHeld($fixture,'public_telegram_button_unverified');
+        unlink($fixture['path']);
+        foreach ([false, true] as $apply) {
+            $result = promotedPriceReconcile($fixture, $apply);
+            promotedPriceCheck($result === ['answer'=>null,'error'=>'public_telegram_button_unverified','reads'=>1]
+                && !file_exists($fixture['path']), 'current_price_accepted_wrong_button:'.$case);
+        }
     });
 }
 

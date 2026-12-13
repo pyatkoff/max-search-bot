@@ -321,6 +321,10 @@ final class PromotedHotelPriceWriter
         $published = $this->readPublicPost($platform, $url);
         self::need($published['caption'] === $snapshot['text'], 'public_caption_differs_from_registry');
         $new = self::revision($snapshot['text'], $block, $platform === 'telegram');
+        if ($platform === 'telegram') {
+            $button = [self::canonicalButton($post)];
+            self::need(($published['buttons'] ?? null) === $button, 'public_telegram_button_unverified');
+        }
         // Close the original edit against its own public image before considering a new offer.
         if (($prior['state'] ?? null) === 'provider_verified') {
             self::need(($prior['platform'] ?? null) === $platform && ($prior['hotel'] ?? null) === $hotel
@@ -332,13 +336,6 @@ final class PromotedHotelPriceWriter
                 && ($snapshot['metadata']['source_event_id'] ?? null) === 'promoted-price:'.$id.':'.$prior['at']
                 && ($snapshot['metadata']['observation_kind'] ?? null) === 'authorized_admin_content_edit',
                 'previous_price_receipt_mismatch');
-            if ($platform === 'telegram') {
-                $buttonUrl = ChannelPostButtonTransport::buttonUrl($post);
-                $buttonText = ChannelPostButtonTransport::buttonLabel($post);
-                self::need($buttonUrl !== '' && $buttonText !== '', 'canonical_button_missing');
-                self::need($published['buttons'] === [['text'=>$buttonText, 'url'=>$buttonUrl]],
-                    'public_telegram_button_unverified');
-            }
             if ($apply) {
                 $fresh = $this->registry->publication($id);
                 $check->closeCursor();
@@ -362,9 +359,8 @@ final class PromotedHotelPriceWriter
         }
         self::need($this->channelsVerified[$channelKey], 'channel_edit_rights_unverified');
         $photo = self::photo($snapshot, $platform);
-        $buttonUrl = ChannelPostButtonTransport::buttonUrl($post);
-        $buttonText = ChannelPostButtonTransport::buttonLabel($post);
-        self::need($buttonUrl !== '' && $buttonText !== '', 'canonical_button_missing');
+        if ($platform === 'max') $button = [self::canonicalButton($post)];
+        ['text'=>$buttonText, 'url'=>$buttonUrl] = $button[0];
         $markup = $snapshot['markup'];
         $forward = null;
 
@@ -378,8 +374,6 @@ final class PromotedHotelPriceWriter
             $body = ['text'=>self::maxHtml($native['text'], $new, $markup), 'format'=>'html'];
             $markup = self::priceMarkup($native['text'], $new, $markup, 'from');
         } else {
-            $button = [['text'=>$buttonText, 'url'=>$buttonUrl]];
-            self::need($published['buttons'] === $button, 'public_telegram_button_unverified');
             $old16 = mb_convert_encoding($snapshot['text'], 'UTF-16LE', 'UTF-8');
             $new16 = mb_convert_encoding($new, 'UTF-16LE', 'UTF-8');
             $shifted = self::priceMarkup($snapshot['text'], $new, $markup, 'offset');
@@ -449,9 +443,7 @@ final class PromotedHotelPriceWriter
         for ($read = 0; $read < 3; $read++) {
             if ($read > 0) sleep(2);
             try {
-                if ($this->readPublicPost($platform, $url)['caption'] === $new) {
-                    $record['state'] = 'verified';
-                    $this->writeJournal($id, $record);
+                if ($this->confirmPublicEdit($id, $record, $new, $button)) {
                     return ['result'=>'updated', 'public_verified'=>true, 'observed_at'=>gmdate(DATE_ATOM,$observed)];
                 }
             } catch (Throwable) {
@@ -459,6 +451,27 @@ final class PromotedHotelPriceWriter
             }
         }
         return ['result'=>'provider_verified_public_pending', 'public_verified'=>false];
+    }
+
+    private static function canonicalButton(array $post): array
+    {
+        $url = ChannelPostButtonTransport::buttonUrl($post);
+        $text = ChannelPostButtonTransport::buttonLabel($post);
+        self::need($url !== '' && $text !== '', 'canonical_button_missing');
+        return ['text'=>$text, 'url'=>$url];
+    }
+
+    // Require the caption and the Telegram destination in the same public response.
+    private function confirmPublicEdit(int $id, array $record, string $new, array $button): bool
+    {
+        $public = $this->readPublicPost($record['platform'], $record['url']);
+        if (($public['caption'] ?? null) !== $new
+            || ($record['platform'] === 'telegram' && ($public['buttons'] ?? null) !== $button)) {
+            return false;
+        }
+        $record['state'] = 'verified';
+        $this->writeJournal($id, $record);
+        return true;
     }
 
     private static function readMax(string $mid, string $channel): array
