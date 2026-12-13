@@ -79,12 +79,15 @@ class MaxSearchBase
 			$outArr[] = "👥 ".$t;
 		}
 
-		if($savedData[static::$statusStars]) {
+		if(!empty($savedData[static::$statusStars]) || !empty($savedData[static::$statusMeal])) {
+			$outArr[] = "Фильтры поиска (можно изменить)";
+		}
+		if(!empty($savedData[static::$statusStars])) {
 			$stars=(int)$savedData[static::$statusStars];
 			$outArr[] = "🏨 ".($stars<=1 ? "Категория не важна" : ($stars<5 ? "от ".$stars."★" : "5★"));
 		}
 
-		if($savedData[static::$statusMeal]) {
+		if(!empty($savedData[static::$statusMeal])) {
 			$mealArr=static::getMealArr();
 			$meal=$mealArr[$savedData[static::$statusMeal]] ?? "Не важно";
 			$outArr[] = "🍽 ".mb_convert_case($meal,MB_CASE_TITLE,"UTF-8");

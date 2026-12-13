@@ -39,7 +39,8 @@ IntegrationRegistry::resetForTests($m,null,null);
 
 mfqCheck('city question', MissingFieldQuestionService::question('city'), 'Из какого города планируете вылет?');
 $cityRecovery = MissingFieldQuestionService::question('city', ['unresolved_city'=>true]);
-mfqCheck('unresolved departure explains the failed selection', str_contains($cityRecovery, 'Не получилось принять этот город'), true);
+mfqCheck('unresolved departure explains the failed selection', str_contains($cityRecovery, 'Не удалось проверить вылет из этого города онлайн'), true);
+mfqCheck('lookup failure is not blamed on spelling', str_contains($cityRecovery, 'Проверьте название'), false);
 mfqCheck('unresolved departure offers existing manager request', str_contains($cityRecovery, '«Позвать менеджера»'), true);
 mfqCheck('unresolved departure does not claim flights are unavailable', str_contains($cityRecovery, 'нет вылетов'), false);
 mfqCheck('departure recovery never replaces another missing question',

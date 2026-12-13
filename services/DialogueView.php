@@ -123,6 +123,7 @@ class DialogueView
         }
         $text = ($hotelChoice['choice'] ?? '') === 'other' && in_array('country', $missing, true)
             ? 'Куда хотите поехать?' : SourceQualificationPrompt::text($missing,$hotelName,$greet);
+        if (!empty($hotelChoice['changed_hotel'])) $text = 'Подберём другой отель. '.$text;
         return(bool)IntegrationRegistry::messenger()->sendWithButtons($chatId, $text,
             [[['text'=>'Позвать менеджера','callback_data'=>'source_choice_manager']]]
         );
@@ -263,6 +264,13 @@ class DialogueView
         $summaryData[MaxSearchApi::$statusDate] = null;
         $summary = MaxSearchApi::formatSavedData($summaryData);
         $summary = SearchDateSummary::replaceDateLine($summary, $selectedDate);
+        $choice = class_exists('PendingMonthStore', false) ? PendingMonthStore::currentChoice($chatId, $selectedDate) : null;
+        if (isset($choice['preview'])) {
+            $dates = $choice['kind'] === 'either'
+                ? "{$choice['from']} или {$choice['to']}"
+                : "в любой день с {$choice['from']} по {$choice['to']}";
+            $summary[] = "Для первого просмотра выбрана одна дата. Вам подходит вылет $dates.";
+        }
         $generation = CallbackGeneration::token();
         $buttons = ButtonFactory::rows(
             ButtonFactory::row(ButtonFactory::callback('🔥 Показать туры',CallbackGeneration::wrap('show_tours',$generation))),

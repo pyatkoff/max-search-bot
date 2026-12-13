@@ -61,16 +61,21 @@ final class SourceHotelIntentService
             [['text'=>'Подобрать другой', 'callback_data'=>'hotel_intent_other:'.$state['token']]]];
     }
 
-    /** One issued question can be answered once; replayed or foreign buttons are inert. */
+    /** A later click on the same keyboard may decline the initially selected hotel once. */
     public static function choose(int $conversationId, array $callback, string $inputId = ''): array
     {
         try {
             $row = self::row($conversationId); $state = self::state($row);
-            if (!$state || $state['choice'] !== 'pending' || !self::writable($row)
+            if (!$state || !self::writable($row)
                 || (int)$row['source_id'] !== $state['source_id']
                 || !in_array($callback['choice'] ?? '', ['same','other'], true)
                 || !is_string($callback['token'] ?? null) || !hash_equals($state['token'], $callback['token'])) return [];
-            return self::apply($row, $state, $callback['choice'], $inputId);
+            $change = $state['choice'] === 'same' && $callback['choice'] === 'other';
+            if ($state['choice'] !== 'pending' && !$change) return [];
+            if ($change && ($inputId === '' || substr($inputId, 0, 180) === ($state['input_id'] ?? ''))) return [];
+            $selected = self::apply($row, $state, $callback['choice'], $inputId, true);
+            if ($selected && $change) $selected['changed_hotel'] = true;
+            return $selected;
         } catch (Throwable $ignored) { return []; }
     }
 
@@ -159,12 +164,14 @@ final class SourceHotelIntentService
         } catch (Throwable $ignored) {}
     }
 
-    private static function apply(array $row, array $state, string $choice, string $inputId): array
+    private static function apply(array $row, array $state, string $choice, string $inputId, bool $button = false): array
     {
         $state['choice'] = $choice;
-        $state['token'] = bin2hex(random_bytes(16)); // invalidate the old question's buttons
+        // Only a first "same" click leaves its sibling "other" button usable.
+        // Text answers and "other" close the entire keyboard, including replays.
+        if (!$button || $choice !== 'same') $state['token'] = bin2hex(random_bytes(16));
         $state['input_id'] = substr($inputId, 0, 180);
-        return self::save($row, $state) ? $state : [];
+        return self::save($row, $state, $button) ? $state : [];
     }
 
     private static function row(int $id): array
@@ -198,7 +205,7 @@ final class SourceHotelIntentService
     }
 
     /** Preserve unrelated metadata and refuse a concurrent claim, source change or write. */
-    private static function save(array $row, ?array $state): bool
+    private static function save(array $row, ?array $state, bool $button = false): bool
     {
         if (!self::writable($row)) return false;
         $raw = (string)($row['metadata_json'] ?? '');
@@ -206,8 +213,16 @@ final class SourceHotelIntentService
         if (!is_array($metadata) || ($metadata !== [] && array_is_list($metadata))) return false;
         if ($state === null) unset($metadata[self::KEY]); else $metadata[self::KEY] = $state;
         $json = json_encode((object)$metadata, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-        $q = ConversationDb::connection()->prepare("UPDATE conversations SET metadata_json=? WHERE id=? AND project_key='anytour' AND channel=? AND source_id=? AND status='ai' AND (manager_id IS NULL OR manager_id=0) AND COALESCE(metadata_json,'')=?");
-        $q->execute([$json, (int)$row['id'], $row['channel'], (int)$row['source_id'], $raw]);
+        $sql = "UPDATE conversations SET metadata_json=? WHERE id=? AND project_key='anytour' AND channel=? AND source_id=? AND status='ai' AND (manager_id IS NULL OR manager_id=0) AND COALESCE(metadata_json,'')=?";
+        $params = [$json, (int)$row['id'], $row['channel'], (int)$row['source_id'], $raw];
+        if ($button) {
+            // A new entry can leave an earlier explicit choice in place. Its
+            // old keyboard must not act on the newly opened publication.
+            $sql .= ' AND (SELECT publication_id=? AND version_id=? FROM post_entries WHERE conversation_id=? ORDER BY id DESC LIMIT 1)';
+            array_push($params, $state['publication_id'], $state['version_id'], (int)$row['id']);
+        }
+        $q = ConversationDb::connection()->prepare($sql);
+        $q->execute($params);
         return $q->rowCount() === 1;
     }
 }

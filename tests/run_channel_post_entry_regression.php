@@ -330,6 +330,49 @@ try {
             cpeCheck('manager ownership blocks old buttons: '.$platform.'/'.$choice,[count($sent),cpeConversation($platform,$user)['status']],[$before,'waiting_manager']);
         }
 
+        // A correction belongs to its original post and to an active AI qualification.
+        foreach (['new_post','waiting_manager','manager','active'] as $variant=>$owner) {
+            $user=88878400+$index*10+$variant; $chat=$platform==='max'?-$user:$user;
+            MaxSearchApi::$needContexts[$chat]=['city'=>'Казань','date'=>'10.01.2027','nights'=>'9','budget'=>['max'=>200000,'currency'=>'RUB']];
+            MaxSearchApi::$missingNeeds[$chat]=['country','adults'];
+            if($platform==='max') cpeStartMax($user,$post['start_payload'],9400+$variant);
+            else cpeStartTelegram($user,$post['start_payload'],$dispatcher,$messenger,9400+$variant);
+            $id=(int)cpeConversation($platform,$user)['id'];
+            $buttons=SourceHotelIntentService::buttons(SourceHotelIntentService::current($id));
+            $click=['platform'=>$platform,'type'=>'callback','callback_data'=>$buttons[0][0]['callback_data'],
+                'callback_id'=>'hotel.first.'.$user,'user'=>['chat_id'=>$chat,'external_user_id'=>$user]];
+            $dispatcher->dispatch($click);
+            if($owner==='new_post'){
+                if($platform==='max') cpeStartMax($user,$basePost['start_payload'],9500+$variant);
+                else cpeStartTelegram($user,$basePost['start_payload'],$dispatcher,$messenger,9500+$variant);
+            } elseif($owner!=='active') {
+                $pdo->prepare("UPDATE conversations SET status=?,manager_id=? WHERE id=?")->execute([$owner,$owner==='manager'?9:null,$id]);
+            }
+            $before=count($sent);
+            $needs=MaxSearchApi::$needContexts[$chat];
+            $click['callback_data']=$buttons[1][0]['callback_data']; $click['callback_id']='hotel.change.'.$user;
+            $dispatcher->dispatch($click);
+            $after=cpeConversation($platform,$user);
+            $manager=ManagerHandoffEventContextService::latestManagerRequest($id);
+            cpeCheck('only current unowned hotel can change: '.$platform.'/'.$owner,
+                [count($sent)-$before,$manager['hotel_request_intent']['status']??null,$after['status'],(int)$after['manager_id'],
+                    cpeEventCount($id,'manager_request'),MaxSearchApi::$needContexts[$chat]],
+                [$owner==='active'?1:0,$owner==='active'?'custom_request':'post_hotel',
+                    in_array($owner,['active','new_post'],true)?'ai':$owner,$owner==='manager'?9:0,0,$needs]);
+            if($owner==='active'){
+                $context=SourceHandlingService::sourcePostContext($chat);
+                cpeCheck('correction removes advert defaults without dropping attribution: '.$platform,
+                    [$context['hotel_request_intent']['status']??null,isset($context['title'])||isset($context['text']),
+                        $context['hotel_request_intent']['source_hotel_name']??null],['custom_request',false,'Side Star Resort']);
+                $click['callback_data']='source_choice_manager';$click['callback_id']='hotel.manager.'.$user;
+                $dispatcher->dispatch($click); $dispatcher->dispatch($click);
+                cpeCheck('one canonical handoff with the new intent: '.$platform,
+                    [cpeConversation($platform,$user)['status'],cpeEventCount($id,'manager_request'),
+                        ManagerHandoffEventContextService::latestManagerRequest($id)['hotel_request_intent']['status']??null],
+                    ['waiting_manager',1,'custom_request']);
+            }
+        }
+
         $user=88878200+$index;$chat=$platform==='max'?-$user:$user;
         MaxSearchApi::$needContexts[$chat]=['city'=>'Казань','adults'=>2,'children'=>0,'country'=>'Турция','nights'=>'9'];
         MaxSearchApi::$missingNeeds[$chat]=['date'];MaxSearchApi::$missingAfterApply[$chat]=[];
