@@ -8,7 +8,17 @@ const sender = {manager:'Менеджер',customer:'Клиент',bot:'Бот',
 const horizontalGap = /[ \t\u00a0\u2009\u202f]+/g;
 // Treat copied hyphens alike, keeping dashes and the mathematical minus distinct.
 const hyphen = /[-\u2010\u2011]/g;
-const searchPhrase = s => s.trim().replace(horizontalGap,' ').replace(hyphen,'-');
+// Compose copied Russian letters before comparing prefixes. Other accents stay literal.
+const searchPhrase = s => s.trim().replace(horizontalGap,' ').replace(hyphen,'-')
+  .replace(/и\u0306|е\u0308/gi,pair=>pair.normalize('NFC'));
+// Highlight the complete original letter. Plain и must not match half of й.
+function russianLetter(letter) {
+  switch (letter.toLowerCase()) {
+    case 'и': return 'и(?!\u0306)';
+    case 'й': return '(?:й|и\u0306)';
+    default: return '(?:ё|е\u0308|е(?!\u0308))';
+  }
+}
 // Lowercasing a Greek prefix can produce final ς before the rest of the word is typed.
 const normalize = s => searchPhrase(s).toLocaleLowerCase('ru').replaceAll('ё','е').replaceAll('ς','σ');
 
@@ -486,8 +496,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (query) {
           // Store a running count per matching message, never a DOM node per hit.
           // Match against the original text to keep UTF-16 offsets for Range and mark.
-          const literal=query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/[её]/gi,'[её]');
-          pattern=new RegExp(literal.replaceAll('-',hyphen.source).replaceAll(' ',horizontalGap.source),'giu');
+          const literal=query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&').replace(/[еёий]/gi,russianLetter);
+          // A pasted fragment can also start inside a decomposed letter.
+          const boundary=query[0]==='\u0306'?'(?<!и)':query[0]==='\u0308'?'(?<!е)':'';
+          pattern=new RegExp(boundary+literal.replaceAll('-',hyphen.source).replaceAll(' ',horizontalGap.source),'giu');
           texts??=Array.from(history.querySelectorAll('article p')).reverse();
           for (const node of candidates ?? texts) {
             const text=node.textContent,previous=total,offsets=[0];

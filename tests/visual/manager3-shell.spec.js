@@ -1660,6 +1660,62 @@ base('Manager3 keeps Greek destination prefixes through a word-final sigma',asyn
   expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
 });
 
+base('Manager3 inbox matches decomposed Russian letters in names, previews and queries',async({page})=>{
+  await openInbox(page,390);
+  await page.evaluate(()=>{
+    window.rows=rows.slice(0,3);
+    rows[0].display_name='Андреи\u0306';
+    rows[1].last_preview_text='Вылет в Дубай';
+    rows[2].display_name='Семе\u0308н';
+  });
+  await page.locator('.m3in-refresh').click();
+  const results=page.locator('.m3in-row strong'), search=page.locator('.m3in-search');
+  await expect(results).toHaveCount(3);
+  for (const [query,names] of [
+    ['Дубай',['Гость 2']],['ДУБАИ\u0306',['Гость 2']],['Дубаи',[]],
+    ['Андрей',['Андреи\u0306']],['Андреи',[]],['Семен',['Семе\u0308н']],['СЕМЕ\u0308Н',['Семе\u0308н']]
+  ]) {
+    await search.fill(query);
+    await expect(results).toHaveText(names,{timeout:1000});
+  }
+  expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[]]);
+});
+
+for (const fallback of [false,true]) {
+  base('Manager3 dialogue highlights whole decomposed Russian letters in '+(fallback?'mark':'highlight'),async({page})=>{
+    await openInbox(page,390);
+    await page.evaluate(fallback=>{
+      if (fallback) Object.defineProperty(window,'Highlight',{value:undefined});
+      const texts=['Дубай','Дубаи','🌊 ДУБАИ\u0306, Дубаи\u0306','ВСЕ\u0308'];
+      window.snapshot={messages:texts.map((text,i)=>({id:i+1,conversation_id:1,sender_type:'customer',text}))};
+    },fallback);
+    await page.locator('.m3in-row').first().click();
+    await page.getByRole('button',{name:'Поиск в диалоге'}).click();
+    const input=page.locator('.m3in-find input'), count=page.locator('.m3in-count');
+    const hit=async()=>fallback?page.locator('.m3in-history mark').textContent():(await searchHit(page)).text;
+    await input.fill('Дубаи');
+    await expect(count).toHaveText('1 из 1',{timeout:1000});
+    expect(await hit()).toBe('Дубаи');
+    await input.fill('Дубаи\u0306');
+    await expect(count).toHaveText('1 из 3',{timeout:1000});
+    expect(await hit()).toBe('Дубаи\u0306');
+    await input.press('Enter');
+    expect(await hit()).toBe('ДУБАИ\u0306');
+    await input.press('Enter');
+    expect(await hit()).toBe('Дубай');
+    await input.fill('все');
+    expect(await hit()).toBe('ВСЕ\u0308');
+    await input.fill('всё');
+    expect(await hit()).toBe('ВСЕ\u0308');
+    // Starting a pasted selection inside a letter must not count half a hit.
+    for (const accent of ['\u0306','\u0308']) {
+      await input.fill(accent);
+      await expect(count).toHaveText('Не найдено',{timeout:1000});
+    }
+    expect(await page.evaluate(()=>reads)).toEqual([1]);
+  });
+}
+
 base('Manager3 inbox matches typographic hyphens in names and previews without merging words',async({page})=>{
   await openInbox(page,390);
   await page.evaluate(()=>{
