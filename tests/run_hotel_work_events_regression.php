@@ -278,6 +278,16 @@ function hotelSubscriptionSetupChecks(): void
     hotelEventAssert($dto['subscription_setup']['events'][0]['state']==='active_verified'
         &&$dto['subscription_setup']['events'][1]['state']==='absent'&&count($f->pdo->eventReads)===1,
         'status_adapter_returns_the_same_scoped_real_subscription_projection');
+    $summary=$adapter->call('hotel_work_status',['queue_id'=>'PILOT','view'=>'summary'],1,$f->connection);
+    $brief=$summary['subscription_setup'];
+    hotelEventAssert(!array_key_exists('candidates',$brief)&&$brief['candidate_count']===1
+        &&strlen($brief['candidates_sha256'])===64&&$brief['events']===$dto['subscription_setup']['events']
+        &&$summary['delivery_state']===$dto['delivery_state']&&strlen(json_encode($summary))<strlen(json_encode($dto)),
+        'summary_keeps_event_and_delivery_states_without_candidate_inventory');
+    $full=$adapter->call('hotel_work_status',['queue_id'=>'PILOT','view'=>'full'],1,$f->connection);
+    hotelEventAssert($full['subscription_setup']===$dto['subscription_setup'],'full_after_summary_retains_inventory');
+    foreach([null,'bad',false] as $bad)hotelEventReject(fn()=>$adapter->call('hotel_work_status',
+        ['queue_id'=>'PILOT','view'=>$bad],1,$f->connection),InvalidArgumentException::class,'invalid_view_rejected');
     $f->pdo->eventReads=[];$calls=[];
     $adapter=new HotelWorkMcpAdapter($f->pdo,function(string $operation,array $arguments)use(&$calls):array {$calls[]=[$operation,$arguments];return ['ok'=>true];},fn():int=>$f->at,$f->events);
     $dto=$adapter->call('hotel_work_status',['queue_id'=>'PILOT'],1,$f->connection);

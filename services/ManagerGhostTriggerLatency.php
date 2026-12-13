@@ -167,7 +167,23 @@ final class ManagerGhostTriggerLatency
                 $stop=$r['stop_stage'];
                 $group['stopped'][$stop]=($group['stopped'][$stop]??0)+1;
             }
-            $cacheKnown=$r['input_tokens']!==null&&$r['cached_tokens']!==null;
+            // One unique job per trace. A missing cache measurement is not a cache miss.
+            $usage=&$group['sol_input_tokens'];
+            $usage??=['input_observed'=>0,'input_sum'=>null,'cache_known_input_sum'=>null,
+                'cached_sum'=>null,'uncached_sum'=>null];
+            $input=$r['input_tokens']===null?null:(int)$r['input_tokens'];
+            $cached=$r['cached_tokens']===null?null:(int)$r['cached_tokens'];
+            $cacheKnown=$input!==null&&$cached!==null&&$cached>=0&&$cached<=$input;
+            if($input!==null&&$input>=0){
+                ++$usage['input_observed'];
+                $usage['input_sum']=($usage['input_sum']??0)+$input;
+            }
+            if($cacheKnown){
+                $usage['cache_known_input_sum']=($usage['cache_known_input_sum']??0)+$input;
+                $usage['cached_sum']=($usage['cached_sum']??0)+$cached;
+                $usage['uncached_sum']=($usage['uncached_sum']??0)+$input-$cached;
+            }
+            unset($usage);
             $group['counts']['cache_observed']=($group['counts']['cache_observed']??0)+(int)$cacheKnown;
             $group['counts']['cache_hit']=($group['counts']['cache_hit']??0)+(int)($cacheKnown&&(int)$r['cached_tokens']>0);
             $group['counts']['fallback_observed']=($group['counts']['fallback_observed']??0)+(int)($r['fallback_attempted']!==null);

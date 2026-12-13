@@ -103,6 +103,17 @@ final class ManagerGhostAuditService
         return $context;
     }
 
+    /** Latest N saved pairs only. No message bodies or identifiers leave the database. */
+    public static function summary(PDO $pdo,int $limit): array
+    {
+        if(ProjectConfig::projectId()!=='anytour'||$limit<1||$limit>100)throw new InvalidArgumentException('ghost_audit_sample_limit');
+        $rows=$pdo->query("SELECT disposition FROM manager_ghost_audit_pairs
+            ORDER BY saved_at DESC,message_id DESC LIMIT ".$limit)->fetchAll(PDO::FETCH_COLUMN);
+        $counts=['accepted_exact'=>0,'accepted_edited'=>0,'rejected_rewritten'=>0,'unknown'=>0];
+        foreach($rows as $state)++$counts[isset($counts[$state])?$state:'unknown'];
+        return ['scope'=>'latest_saved_pairs','limit'=>$limit,'sample_count'=>count($rows),'counts'=>$counts];
+    }
+
     /** Offline judge input. Omits live message, job, manager and conversation identifiers. */
     public static function sample(PDO $pdo,int $limit): array
     {

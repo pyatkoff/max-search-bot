@@ -1489,6 +1489,13 @@ function preparedReplyGhostAudit(): void
                 $until=intdiv($now,1000)+5;
                 $pdo->beginTransaction();
                 try {
+                    preparedReplyCheck('missing Sol usage remains unknown',
+                        $cron['sol_input_tokens']['cached_sum']===null&&$cron['sol_input_tokens']['uncached_sum']===null);
+                    $pdo->prepare('UPDATE manager_ghost_sol_metrics SET input_tokens=1200,cached_tokens=1024 WHERE job_id=?')->execute([$job]);
+                    $usage=ManagerGhostTriggerLatency::stats($pdo,$from,$until);
+                    preparedReplyCheck('Sol usage sums separate cached and uncached input tokens',
+                        array_values($usage['groups'])[0]['mine']['cron']['sol_input_tokens']===
+                            ['input_observed'=>1,'input_sum'=>1200,'cache_known_input_sum'=>1200,'cached_sum'=>1024,'uncached_sum'=>176]);
                     $pdo->exec("DELETE FROM conversation_events WHERE conversation_id=101 AND event_type='manager_ghost_shown'");
                     ConversationControlService::event(102,'manager_ghost_shown','manager',1,$shown);
                     ConversationControlService::event(101,'manager_ghost_shown','manager',1,
@@ -1548,6 +1555,10 @@ function preparedReplyGhostAudit(): void
             preparedReplyCheck($status.' saves the auditable pair once',
                 ManagerGhostAuditService::record($pdo,3,101,1,2,$fence,$reply)
                 &&!ManagerGhostAuditService::record($pdo,3,101,1,2,$fence,$reply));
+            $summary=ManagerGhostAuditService::summary($pdo,10);
+            preparedReplyCheck($status.' aggregate excludes bodies and counts just the saved pair',
+                $summary['sample_count']===1&&$summary['counts'][$status]===1&&array_sum($summary['counts'])===1
+                &&array_keys($summary)===['scope','limit','sample_count','counts']);
             $pairs=ManagerGhostAuditService::sample($pdo,10);
             $json=json_encode($pairs,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
             preparedReplyCheck($status.' judge input keeps the classification and strips emails and joins',
