@@ -835,3 +835,14 @@ Judge changes against the supplied facts and customer request. Classify them
 as factual or grounding corrections, missing answers or next steps, stylistic
 preference, mixed, or insufficient evidence. Use the context to substantiate
 a finding, and distinguish redacted or unavailable evidence from model error.
+
+For aggregate monitoring use `php tools/manager_ghost_audit.php summary 20`.
+It counts dispositions for the same last N saved pairs without retrieving
+conversation text. It cannot judge quality or measure acceptance among all
+impressions. Use the private sample for individual reviews.
+
+In ghost-latency, sol_input_tokens.input_sum covers rows with reported input.
+Use cached_sum / cache_known_input_sum only with a positive denominator.
+uncached_sum covers the same subset. Missing measurements stay null, and
+truncated windows describe only the observed rows. These totals exclude
+output, other model traffic and pricing.
