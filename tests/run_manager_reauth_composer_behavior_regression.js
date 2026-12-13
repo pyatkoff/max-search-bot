@@ -306,6 +306,89 @@ for(const scenario of ['stay','back','back during refresh','back with unknown re
   assert.equal(h.W.S.authExpired,false);
 });
 
+for(const status of [200,503])for(const switched of [false,true])test('mobile take '+status+' after '+(switched?'successful':'failed')+' switch',async()=>{
+  const h=createHarness({mobile:true,inbox:true}),take=deferred();
+  h.document.body.classList.add('manager2');
+  Object.assign(h.conversation,{status:'waiting_manager',manager_id:null});
+  await h.start();
+  h.setHook((url,r)=>r.action==='take'?take.promise:
+    !switched&&url==='api.php'&&r.action==='detail'&&r.conversation_id===102?response({ok:false},503):null);
+  const buttons=()=>h.ids.get('conversationActions').children;
+  const pending=buttons().find(b=>b.textContent==='Взять').onclick();
+  await h.history.back();
+  assert.equal(await h.C.open(102,{preserveAttachment:true}),switched);
+  if(status===200)Object.assign(h.conversation,{status:'manager',manager_id:7});
+  take.resolve(response({ok:status===200},status));
+  await pending;
+  if(!switched){
+    assert.equal(h.window.WorkspaceV2Mobile.getScreen(),'inbox');
+    await h.history.forward();await new Promise(setImmediate);
+  }
+  assert.equal(h.calls.filter(r=>r.action==='take').length,1);
+  assert.equal(h.W.S.current,switched?102:101);
+  assert.equal(h.window.WorkspaceV2Mobile.getScreen(),'conversation');
+  assert.equal(buttons().some(b=>b.textContent==='Взять'&&!b.disabled),switched);
+  if(switched)assert.equal(h.ids.get('conversationLifecycleStatus')?.children[0]?.textContent||'','');
+  else if(status===200){assert.equal(h.W.S.detail.conversation.manager_id,7);assert.equal(hidden(h),false)}
+  else assert.match(h.ids.get('conversationLifecycleStatus')?.children[0]?.textContent||'',/не подтверждён/);
+});
+
+test('a failed switch while verifying Take leaves the retained dialogue locked until a fresh read',async()=>{
+  const h=createHarness(),refresh=deferred(),entered=deferred();
+  Object.assign(h.conversation,{status:'waiting_manager',manager_id:null});
+  await h.start();
+  h.setHook((url,r)=>{
+    if(r.action==='take')return response({ok:true});
+    if(url!=='api.php'||r.action!=='detail')return null;
+    if(r.conversation_id===102)return response({ok:false},503);
+    entered.resolve();return refresh.promise;
+  });
+  const take=h.ids.get('conversationActions').children.find(b=>b.textContent==='Взять');
+  const pending=take.onclick();
+  await entered.promise;
+  assert.equal(await h.C.open(102),false);
+  assert.equal(take.disabled,true);
+  await take.onclick();
+  assert.equal(h.calls.filter(r=>r.action==='take').length,1);
+  assert.equal(h.ids.get('conversationLifecycleStatus').querySelector('button').textContent,'Проверить состояние');
+  h.setHook(null);Object.assign(h.conversation,{status:'manager',manager_id:7});
+  assert.equal(await h.C.open(101),true);
+  refresh.resolve(response({ok:false},503));await pending;
+  assert.equal(h.ids.get('sendReply').disabled,false);
+  assert.equal(h.ids.get('conversationLifecycleStatus').children.length,0);
+});
+
+for(const mode of ['aborted 401','late csrf','current 401','take 401 aborted','check 401 aborted'])test('mobile take refresh body: '+mode,async()=>{
+  const clock=receiptClock(),h=createHarness({mobile:true,inbox:true,clock}),entered=deferred();
+  h.document.body.classList.add('manager2');
+  Object.assign(h.conversation,{status:'waiting_manager',manager_id:null});
+  await h.start();
+  const generation=h.W.S.authGeneration;
+  h.setHook((url,r,o)=>{
+    if(r.action==='take'&&mode!=='take 401 aborted')return mode==='check 401 aborted'?response({ok:false},503):response({ok:true});
+    if(url!=='api.php'||!['detail','take','lifecycle_state'].includes(r.action))return null;
+    if(mode==='current 401')return response({ok:false,error:'unauthorized'},401);
+    return {ok:false,status:mode==='late csrf'?403:401,json(){
+      entered.resolve();
+      return new Promise((resolve,reject)=>o.signal.addEventListener('abort',()=>mode==='late csrf'?resolve({ok:false,error:'csrf'}):reject(o.signal.reason)));
+    }};
+  });
+  let pending=h.ids.get('conversationActions').children.find(b=>b.textContent==='Взять').onclick();
+  if(mode==='check 401 aborted'){
+    await pending;pending=h.ids.get('conversationLifecycleStatus').querySelector('button').onclick();
+  }
+  if(mode!=='current 401'){await entered.promise;clock.fire(20000)}
+  await pending;
+  assert.equal(h.calls.filter(r=>r.action==='take').length,1);
+  assert.equal(h.W.S.authExpired,mode==='current 401');
+  assert.equal(h.W.S.authGeneration,generation+(mode==='current 401'?1:0));
+  assert.equal(hidden(h),true);
+  if(mode!=='current 401'){
+    assert.equal(h.ids.get('sendReply').disabled,true);
+    assert.equal(h.ids.get('conversationLifecycleStatus').querySelector('button').textContent,'Проверить состояние');
+  }
+});
+
 test('same manager recovery refreshes ownership and restores draft/file without mobile history or scroll loss',async()=>{
   const h=createHarness();await h.start();assert.equal(hidden(h),false);await h.draft();const file={name:'synthetic.png'};h.setFile(file);
   h.ids.get('messages').scrollTop=25;h.ids.get('messages').scrollHeight=400;h.ids.get('messages').clientHeight=100;

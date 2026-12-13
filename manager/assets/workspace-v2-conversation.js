@@ -648,11 +648,14 @@ const lifecycleReasons={
 };
 const lifecycleUnknown='Результат действия не подтверждён. Проверьте текущее состояние перед повтором: действие могло выполниться.';
 function clearLifecycleIssue(){lifecycleIssue=null;const box=$('conversationLifecycleStatus');if(box){box.replaceChildren();box.className='conversationLoadStatus lifecycleNotice hidden'}}
+function lifecycleNotice(context,message,kind){
+  return {target:context.target,manager:context.manager,auth:context.auth,returnFocus:context.returnFocus,message,kind,checking:false,checkError:''};
+}
 function showLifecycleIssue(context,message,kind='unknown'){
-  lifecycleIssue={target:context.target,manager:context.manager,auth:context.auth,returnFocus:context.returnFocus,message,kind,checking:false,checkError:''};refreshEpoch++;setLoadStatus();renderLifecycleIssue();applyInteractionState();
+  lifecycleIssue=lifecycleNotice(context,message,kind);refreshEpoch++;setLoadStatus();applyInteractionState();
 }
 function renderLifecycleIssue(){
-  if(!lifecycleBlocked())return;
+  if(!lifecycleBlocked()||(opening&&lifecycleIssue.kind==='confirmed'))return;
   let box=$('conversationLifecycleStatus');
   if(!box){box=document.createElement('div');box.id='conversationLifecycleStatus';box.setAttribute('aria-live','polite');const head=$('conversationZone')?.querySelector('.conversationHead');head?.insertAdjacentElement('afterend',box)}
   box.className='conversationLoadStatus lifecycleNotice '+(lifecycleIssue.kind==='confirmed'?'warning':'error');
@@ -697,25 +700,37 @@ async function change(a){
   let feedbackGeneration=generation;
   const opener=document.activeElement;
   const flight={target,manager:Number(S.manager?.id),auth:S.authGeneration,opener,returnFocus:opener?.closest?.('details')?.querySelector('summary')||opener,fromActions:opener?.dataset?.conversationLifecycle==='1'},sameSession=()=>!S.authExpired&&S.authGeneration===flight.auth&&Number(S.manager?.id)===flight.manager,current=()=>sameSession()&&openSeq===generation&&Number(S.current)===target,feedbackCurrent=()=>sameSession()&&openSeq===feedbackGeneration&&Number(S.current)===target;
+  // An unsuccessful switch revokes the old read, but leaves its Take button
+  // attached to the same conversation. Never apply this result to a new one.
+  const retainedTake=()=>a==='take'&&sameSession()&&!accessLost&&Number(S.current)===target&&Number(S.detail?.conversation?.id)===target;
+  const refreshWarning=copy.success+'. Переписка пока не обновлена. Проверьте состояние перед следующим действием.';
   lifecycleFlight=flight;
   setBusy(true);setLoadStatus(copy.loading,'loading');
   let confirmed=false;const controller=typeof AbortController==='function'?new AbortController():null,timer=controller?setTimeout(()=>controller.abort(),20000):0;
   try{
     const j=await api(a,{conversation_id:target},{signal:controller?.signal});
     if(!sameSession())return;
-    if(j?.ok!==true){if(current())showLifecycleIssue(flight,j?.ok===false&&Number(j.http_status||200)<500&&lifecycleReasons[j.error]?lifecycleReasons[j.error]:lifecycleUnknown,j?.ok===false&&Number(j.http_status||200)<500&&lifecycleReasons[j.error]?'rejected':'unknown');return}
+    if(j?.ok!==true){
+      const reason=j?.ok===false&&Number(j.http_status||200)<500&&lifecycleReasons[j.error];
+      if(current()||retainedTake())showLifecycleIssue(flight,reason||lifecycleUnknown,reason?'rejected':'unknown');
+      return;
+    }
     confirmed=true;
     // Optional reads must never retain the write lock or release a newer operation.
     if(lifecycleFlight===flight){lifecycleFlight=null;setBusy(false)}
-    if(current()&&a==='take'&&window.WorkspaceV2Mobile?.deferConversationRefresh?.()){
-      setLoadStatus();
+    if(retainedTake()&&(window.WorkspaceV2Mobile?.deferConversationRefresh?.()||!current())){
+      showLifecycleIssue(flight,refreshWarning,'confirmed');
     }else if(current()){
-      const refreshing=open(target,{preserveMessageScroll:true,preserveHistory:true,preserveAttachment:true,mobileHistory:'none',signal:controller?.signal}),refreshGeneration=openSeq;feedbackGeneration=refreshGeneration;
+      // A replacement read can fail before this refresh settles. Keep the old
+      // Take locked until open() installs an authoritative conversation.
+      if(a==='take')lifecycleIssue=lifecycleNotice(flight,refreshWarning,'confirmed');
+      const refreshing=open(target,{preserveMessageScroll:true,preserveHistory:true,preserveAttachment:true,mobileHistory:'none',signal:controller?.signal});
+      feedbackGeneration=openSeq;
       const refreshed=await refreshing;
-      if(sameSession()&&openSeq===refreshGeneration&&Number(S.current)===target){if(refreshed)setLoadStatus(copy.success,'success');else showLifecycleIssue(flight,copy.success+'. Переписка пока не обновлена. Проверьте состояние перед следующим действием.','confirmed')}
+      if(feedbackCurrent()){if(refreshed)setLoadStatus(copy.success,'success');else showLifecycleIssue(flight,refreshWarning,'confirmed')}
     }
     if(sameSession())try{void Promise.resolve(window.WorkspaceV2Inbox?.load({preserveScroll:true})).catch(()=>{})}catch(e){}
-  }catch(e){if(feedbackCurrent())showLifecycleIssue(flight,confirmed?copy.success+'. Переписка пока не обновлена. Проверьте состояние перед следующим действием.':lifecycleUnknown,confirmed?'confirmed':'unknown')}
+  }catch(e){if(feedbackCurrent()||(!confirmed&&retainedTake()))showLifecycleIssue(flight,confirmed?refreshWarning:lifecycleUnknown,confirmed?'confirmed':'unknown')}
   finally{if(timer)clearTimeout(timer);if(lifecycleFlight===flight){lifecycleFlight=null;setBusy(false)}if(feedbackCurrent()&&lifecycleBlocked()&&(document.activeElement===flight.opener||document.activeElement===document.body&&flight.fromActions))$('conversationLifecycleStatus')?.querySelector('button')?.focus({preventScroll:true})}
 }
 function sendBusyControl(){

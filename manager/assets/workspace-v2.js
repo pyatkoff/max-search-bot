@@ -98,6 +98,8 @@ async function readResponse(response,generation,options={}){
   const r=await response;
   const j=await r.json().catch(()=>({ok:false,error:'invalid_response'}));
   if(generation!==S.authGeneration)return{ok:false,error:'stale_session'};
+  // An abort during body parsing must have the same effect as an aborted fetch.
+  if(options.signal?.aborted)throw options.signal.reason||new Error('request_aborted');
   // A read owner can revoke an obsolete response before global auth handling.
   if(options.isCurrent&&!options.isCurrent(r))return{ok:false,error:'stale_context'};
   if(r.status===401){showAuthRecovery();throw new Error('unauthorized')}
