@@ -20,6 +20,19 @@ final class ManagerAiDraftService
     private const MAX_PROMISE_EVIDENCE_BYTES = 16384;
     private const PROVIDER_ERRORS = ['provider_unavailable','provider_not_configured','provider_refused','provider_incomplete','provider_timeout','provider_response_too_large'];
 
+    /** Only after material reads. A uniform false flag is already carried by the envelope. */
+    public static function fastContext(array $context): array
+    {
+        foreach (['media_unread','selections_link_unread'] as $flag) {
+            if (($context[$flag]??null)!==false) continue;
+            foreach ($context['messages'] as $message) {
+                if (($message[$flag]??null)!==false) continue 2;
+            }
+            foreach ($context['messages'] as $index=>$message) unset($context['messages'][$index][$flag]);
+        }
+        return $context;
+    }
+
     public static function generate(array $context, ?callable $provider = null, ?ManagerCompanyKnowledge $knowledge = null, ?callable $selectionReader = null, ?ManagerAiDraftReferenceContext $references = null, ?callable $photoReader = null, ?callable $inputObserver = null): array
     {
         $input = self::prepareInput($context, $knowledge, $selectionReader, $references, $photoReader);
