@@ -510,7 +510,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       panel.append(input,count,older,newer,close);
       if (hasEarlier) panel.append(el('small','','Поиск по загруженным сообщениям'));
       const stride=64;
-      let matches=[],total=0,index=0,lastQuery='',pattern;
+      let matches=[],total=0,index=0,lastQuery='',pattern,previous;
       function move(step) {
         if (!total || !chat.contains(panel)) return;
         clearMark();
@@ -549,8 +549,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         // A longer literal can only match a previous hit's message. Recheck
         // that whole message because overlapping starts may become relevant.
         // Completing a surrogate pair changes the last code point under /u.
-        const narrow=lastQuery && query.startsWith(lastQuery) && !/[\uD800-\uDBFF]$/.test(lastQuery);
-        const candidates=narrow && matches.length<texts.length ? matches.map(hit=>hit.node) : null;
+        const extendsPrefix=prefix=>prefix && query.startsWith(prefix) && !/[\uD800-\uDBFF]$/.test(prefix);
+        // Keep one successful prefix inside this panel. Backspacing a typo
+        // or replacing its suffix can reuse its nodes, never its hit offsets.
+        let candidates;
+        if (extendsPrefix(lastQuery)) {
+          candidates=matches.length<texts.length ? matches.map(hit=>hit.node) : texts;
+          if (total) previous={prefix:lastQuery,nodes:candidates};
+        } else if (previous && extendsPrefix(previous.prefix)) {
+          candidates=previous.nodes;
+        } else previous=null;
         lastQuery=query;
         clearMark();
         matches=[];

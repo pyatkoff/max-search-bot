@@ -1875,7 +1875,17 @@ for (const fallback of [false,true]) {
     await page.locator('.m3in-row').first().click();
     await page.getByRole('button',{name:'Поиск в диалоге'}).click();
     const input=page.getByRole('searchbox',{name:'Поиск в диалоге'});
-    const counts=await input.evaluate(el=>{
+    // Query, displayed result and number of distinct message bodies read.
+    const cases=[
+      ['ч','1 из 3',200],['ча','1 из 3',3],['чай','1 из 2',3],
+      // A sibling prefix must find Чартер even though чай excluded it.
+      ['чар','1 из 1',3],['чай','1 из 2',3],['чайк','1 из 2',2],['чайка','1 из 2',2],
+      ['чайка!','Не найдено',2],['чайка!!','Не найдено',0],
+      ['чайка!','Не найдено',2],['чайка','1 из 2',2],
+      ['чайках','Не найдено',2],['чайками','Не найдено',2],
+      ['рейс','1 из 197',200],['рей','1 из 197',200],['','',0],['чайка','1 из 2',200]
+    ];
+    const counts=await input.evaluate((el,queries)=>{
       const nodes=Array.from(document.querySelectorAll('.m3in-history article p'));
       const get=Object.getOwnPropertyDescriptor(Node.prototype,'textContent').get;
       const seen=new Set();
@@ -1883,7 +1893,7 @@ for (const fallback of [false,true]) {
         nodes.forEach((node,i)=>Object.defineProperty(node,'textContent',{
           configurable:true,get(){seen.add(i);return get.call(this);}
         }));
-        return ['ч','ча','чай','чайк','чайка','чайка!','чайка!!','рейс','рей','','чайка'].map(query=>{
+        return queries.map(query=>{
           seen.clear();
           el.value=query;
           el.dispatchEvent(new InputEvent('input',{bubbles:true}));
@@ -1892,15 +1902,13 @@ for (const fallback of [false,true]) {
       } finally {
         for (const node of nodes) delete node.textContent;
       }
-    });
-    expect(counts.map(([label])=>label)).toEqual(['1 из 3','1 из 3','1 из 2','1 из 2','1 из 2',
-      'Не найдено','Не найдено','1 из 197','1 из 197','','1 из 2']);
+    },cases.map(([query])=>query));
+    expect(counts).toEqual(cases.map(([,label,seen])=>[label,seen]));
     const hit=async()=>fallback?page.locator('.m3in-history mark').textContent():(await searchHit(page)).text;
     expect(await hit()).toBe('ЧАЙКА');
     await input.press('Enter');
     expect(await hit()).toBe('Чайка');
     expect(await page.evaluate(()=>reads)).toEqual([1]);
-    expect(counts.map(([,seen])=>seen)).toEqual([200,3,3,2,2,2,0,200,200,0,200]);
   });
 }
 
