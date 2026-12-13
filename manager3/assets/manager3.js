@@ -322,13 +322,20 @@
       fares.hidden=review.hidden=true;
       first.textContent=second.textContent=result.textContent='';
     };
-    const price=/деш[её]в|выгод|дороже|сэконом|(?:^|[^а-я])цен[ауые](?![а-я])|стоимост|₽|\d\s*(?:руб|тыс)|(?:^|\D)(?:209|214|215)\s?000(?!\d)/i;
+    // Match the whole amount so a late cue never starts at the last digit group.
+    const amountCue=/(?:^|\D)(?:\d{1,3}(?:[. \u00a0\u202f]\d{3}){1,2}|\d{1,9})(?:[.,]\d{1,2})?[ \u00a0\u202f]*(?:руб|тыс|₽)/i;
+    const price=/деш[её]в|выгод|дороже|сэконом|(?:^|[^а-я])цен[ауые](?![а-я])|стоимост|₽|(?:^|\D)(?:209|214|215)[. \u00a0\u202f]?000(?!\d)/i;
+    function priceOffset(text){
+      const word=text.search(price);
+      const money=text.search(amountCue);
+      return word<0?money:money<0?word:Math.min(word,money);
+    }
     return {
       render(context,visible){
         fares.hidden=!visible||context.id!=='2';
         if(fares.hidden)fares.open=false;
         else calculate();
-        review.hidden=fares.hidden||!price.test(context.draft);
+        review.hidden=fares.hidden||priceOffset(context.draft)<0;
       },
       note(){
         if(review.hidden)return '';
@@ -338,9 +345,12 @@
       // Only mark the author's words, never a proposed question or option.
       highlight(reply,draft){
         let offset=0;
-        for(const match of draft.matchAll(/[^\s.!?][^.!?\n]*[.!?]*/g)){
-          const phrase=match[0];
-          const cue=phrase.search(price);
+        // Keep decimal commas and internal dots, split adjacent currency clauses.
+        const boundaries=draft.replace(/\d\.(?=\d)|тыс\.(?=[^\S\n]*(?:₽|руб))/gi,
+          token=>token.slice(0,-1)+'_').replace(/(₽|руб|тыс),/gi,'$1;');
+        for(const match of boundaries.matchAll(/[^\s.!?;][^.!?;\n]*[.!?;]*/g)){
+          const phrase=draft.slice(match.index,match.index+match[0].length);
+          const cue=priceOffset(phrase);
           if(cue<0)continue;
           // A long lead-in must not scroll the actual comparison out of sight.
           const before=phrase.slice(0,cue).trimEnd();
@@ -417,9 +427,44 @@
     const check=document.createElement('aside');
     check.id='m3-preview-check';
     check.hidden=true;
-    answer.append(caption,check,reply);
+    const steps=document.createElement('div');
+    steps.className='m3-fare-steps';
+    steps.hidden=true;
+    const position=document.createElement('span');
+    position.setAttribute('role','status');
+    let marks=[],index=0;
+    function stepButton(label,icon,delta){
+      const button=document.createElement('button');
+      button.type='button';
+      button.textContent=icon;
+      button.setAttribute('aria-label',label);
+      button.addEventListener('click',()=>{
+        if(!answer.open||steps.hidden||body.dataset.view!=='ideas')return;
+        focusPhrase(index+delta);
+      });
+      return button;
+    }
+    steps.append(stepButton('Предыдущая фраза','↑',-1),position,stepButton('Следующая фраза','↓',1));
+    answer.append(caption,check,steps,reply);
+    function clearSteps(){
+      marks=[];
+      index=0;
+      steps.hidden=true;
+      position.textContent='';
+    }
+    function focusPhrase(target){
+      if(!marks.length)return;
+      marks[index]?.removeAttribute('aria-current');
+      index=(target+marks.length)%marks.length;
+      const current=marks[index];
+      current.setAttribute('aria-current','true');
+      if(!steps.hidden)position.textContent=(index+1)+' из '+marks.length;
+      reply.scrollTop+=current.getBoundingClientRect().top-reply.getBoundingClientRect().top-12;
+      answer.scrollIntoView({block:'nearest'});
+    }
     closeAnswerPreview=()=>{
       answer.open=false;
+      clearSteps();
       check.hidden=true;
       check.textContent=reply.textContent='';
       reply.removeAttribute('aria-describedby');
@@ -434,6 +479,7 @@
       check.hidden=!note;
       check.textContent=note;
       if(!note){
+        clearSteps();
         reply.removeAttribute('aria-describedby');
         reply.textContent=text;
         reply.scrollTop=reply.scrollHeight;
@@ -443,10 +489,9 @@
       reply.replaceChildren();
       fares.highlight(reply,draft);
       reply.append(combined||selected);
-      const first=reply.querySelector('mark');
-      reply.scrollTop=0;
-      if(first)reply.scrollTop=first.getBoundingClientRect().top-reply.getBoundingClientRect().top-12;
-      answer.scrollIntoView({block:'nearest'});
+      marks=[...reply.querySelectorAll('mark')];
+      steps.hidden=marks.length<2;
+      focusPhrase(index);
     }
     answer.addEventListener('toggle',showAnswer);
     const add=document.createElement('button');
@@ -546,6 +591,7 @@
       // per snapshot, but read the live selection again before every insertion.
       const choices=choicesByThread[id];
       if(optionPreview?.draft!==draft||optionPreview.id!==id){
+        clearSteps();
         const missing=missingOptions(choices,draft);
         optionPreview={id,draft,missing};
         for(const [key,{input,marker}] of choices){
