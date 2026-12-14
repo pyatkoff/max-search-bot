@@ -289,7 +289,7 @@
     if(suggestion?.key!==delivery.key||typeof suggestion.version!=='string'||!/^[a-f0-9]{64}$/.test(suggestion.version))return;
     return {message_id:suggestion.messageId,version:suggestion.version,via:delivery.via};
   }
-  let renderedGhostKey=null,ghostAppearance=0;
+  let renderedGhostKey=null,ghostAppearance=0,ghostPress=null;
   function reportVisibleGhost(source){
     const suggestion=currentSuggestion();
     if(!suggestion||ghost.hidden||renderedGhostKey!==suggestion.key||ghostText.textContent!==suggestion.text)return;
@@ -311,8 +311,9 @@
     const version=window.WorkspaceV2Conversation?.draftGhostVersion?.();
     const accepted=version&&reply.value!==''&&!draftUnavailable();
     const active=accepted?readySuggestion():null;
-    const replaced=typeof active?.version==='string'&&/^[a-f0-9]{64}$/.test(active.version)&&active.version!==version;
-    const stale=!!accepted&&!!(replaced||window.WorkspaceV2Conversation?.ghostProfileSaved?.());
+    const replaced=typeof active?.version==='string'&&/^[a-f0-9]{64}$/.test(active.version)?active.version!==version:undefined;
+    const changed=accepted&&(window.WorkspaceV2Conversation?.rememberGhostReplacement?.(replaced)??replaced);
+    const stale=!!accepted&&!!(changed||window.WorkspaceV2Conversation?.ghostProfileSaved?.());
     const reviewChanged=review.hidden===stale;
     if(reviewChanged)review.hidden=!stale;
     const suggestion=currentSuggestion(),text=suggestion?.text||'';
@@ -320,6 +321,7 @@
     if(suggestion&&keyChanged)++ghostAppearance;
     renderedGhostKey=key;
     const visibilityChanged=ghost.hidden!==hidden, textChanged=ghostText.textContent!==text;
+    if(ghostPress&&(textChanged||keyChanged))ghostPress.changed=true;
     if(textChanged)ghostText.textContent=text;
     // The composer observes hidden attributes throughout its subtree.
     if(visibilityChanged)ghost.hidden=hidden;
@@ -418,9 +420,16 @@
     if(focus)revealCaret();
     return true;
   }
-  ghostAccept.addEventListener('click',()=>acceptGhost());
+  // A refresh can replace the offer under a finger without replacing the button.
+  ghost.addEventListener('pointerdown',()=>{ghostPress={changed:false}});
+  function clickGhost(event){
+    const changed=ghostPress?.changed;ghostPress=null;
+    if(event.detail&&changed)return;
+    acceptGhost({focus:event.currentTarget===ghostAccept});
+  }
+  ghostAccept.addEventListener('click',clickGhost);
   ghostTap.addEventListener('mousedown',event=>event.preventDefault());
-  ghostTap.addEventListener('click',()=>acceptGhost({focus:false}));
+  ghostTap.addEventListener('click',clickGhost);
   reply.addEventListener('compositionstart',()=>{syncEdits();imeScope=context();composing=true;syncGhost()});
   reply.addEventListener('compositionend',()=>{
     // A final insertCompositionText can arrive after compositionend. Keep

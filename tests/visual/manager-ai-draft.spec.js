@@ -1809,3 +1809,73 @@ test('Native Ghost Text keeps the polling limit across repeated pending details'
   expect(probes).toBe(count);
   clean(state);
 });
+
+for(const width of [390,1440])test('Native Ghost Text requires a fresh press if the price changes before release '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText');
+  const target=page.locator(width===390?'.m2ReplyGhostTap':'.m2ReplyGhostAccept');
+  const price='Цена 95 000 ₽.';
+  const accepted=()=>state.calls.filter(c=>c.action==='ghost_text_event'&&c.event==='accepted').map(c=>c.ghost_version);
+  const press=async()=>{
+    await settled(page);
+    const box=await target.boundingBox();
+    await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+    await page.mouse.down();
+  };
+  await refreshGhost(page,state,35,{latest_message_id:35,draft:'Цена 80 000 ₽.',ghost_version:'1'.repeat(64)});
+  await press();
+  state.messages.get(11).at(-1).text='А если едем втроём?';
+  await refreshGhost(page,state,35,{latest_message_id:35,draft:price,ghost_version:'2'.repeat(64)});
+  await expect(page.locator('.m2ReplyGhostText')).toHaveText(price);
+  await page.mouse.up();
+  expect(await reply.inputValue()).toBe('');
+  expect(accepted()).toEqual([]);
+  await expect(page.locator('#m2GhostReview')).toBeHidden();
+  // A normal refresh of the same offer during a second press must not block it.
+  await press();
+  expect(await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible())).toBe(true);
+  await page.mouse.up();
+  await expect(reply).toHaveValue(price);
+  await expect.poll(accepted).toEqual(['2'.repeat(64)]);
+  clean(state);
+});
+
+for(const width of [390,1440])test('Native Ghost Text retains a confirmed price warning until the accepted version returns '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText'),warning=page.locator('#m2GhostReview');
+  const update=n=>refreshGhost(page,state,35,{latest_message_id:35,draft:n===1?'Цена 80 000 ₽.':'Цена 95 000 ₽.',ghost_version:String(n).repeat(64)});
+  const missing=async()=>{
+    state.suggestions.delete(11);
+    expect(await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible())).toBe(true);
+  };
+  await update(1);
+  await page.locator('.m2ReplyGhostAccept').click();
+  await missing();
+  await expect(warning).toBeHidden();
+  state.messages.get(11).at(-1).text='А за троих?';
+  await update(2);
+  await expect(warning).toBeInViewport();
+  await missing();
+  await expect(reply).toHaveValue('Цена 80 000 ₽.');
+  expect(await warning.isVisible()).toBe(true);
+  await reply.press('End');
+  await page.keyboard.insertText(' Уточню.');
+  await page.evaluate(()=>WorkspaceV2Conversation.open(12));
+  await expect(warning).toBeHidden();
+  await page.evaluate(()=>WorkspaceV2Conversation.open(11));
+  await expect(reply).toHaveValue('Цена 80 000 ₽. Уточню.');
+  await expect(warning).toBeInViewport();
+  expect(await page.evaluate(()=>sessionStorage.getItem('workspaceV2.replySession.v1'))).not.toContain('ghostReplaced');
+  await update(1);
+  await expect(warning).toBeHidden();
+  await missing();
+  await expect(warning).toBeHidden();
+  await update(2);
+  await missing();
+  await expect(warning).toBeVisible();
+  await reply.press('Control+a');
+  await page.keyboard.insertText('Напишу сам');
+  await expect(reply).toHaveValue('Напишу сам');
+  await expect(warning).toBeHidden();
+  clean(state);
+});
