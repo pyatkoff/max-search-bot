@@ -2221,22 +2221,33 @@ async function resolveManager3Interface(api,c,location,preview) {
 // Receive the original deploy receipt, never a caller-supplied proof.
 async function prepareManager3Evidence({api,env,event,...inputs}) {
   const {verifyInterfaceProducer,requireInterfaceBinding}=require('./release_slot_close');
-  const {receiveReceipt}=require('./manager3_ui_proof');
+  const {receiveReceipt,receiveRestoreReceipt}=require('./manager3_ui_proof');
+  const restoring=Object.hasOwn(inputs,'restore');
+  if(restoring){
+    const {authority,...expected}=inputs.restore||{};
+    inputs.restore={authority,...clone(expected)};
+  }
   const c=await sourceContext(env,event,api,DEPLOY);
   requireValue(c.job==='verify'&&c.attempt===1&&c.event==='push','interface_producer_context');
-  const preview=await receiveReceipt(api,c.run,inputs);
+  const preview=await (restoring?receiveRestoreReceipt:receiveReceipt)(api,c.run,inputs);
   const {pin,proof}=preview;
   const check=()=>verifyInterfaceProducer(api,env,event,pin,proof);
   const original=await check();
   const location=await readRecord(api);
-  const result=await resolveManager3Interface(api,{sha:pin.merge,deploy:Number(pin.run_id)},location,preview);
+  const source={sha:pin.merge,deploy:Number(pin.run_id)};
+  const result=restoring?await preview.inspect(source,location):await resolveManager3Interface(api,source,location,preview);
   requireValue(same(original,await check()),'interface_jobs_changed');
-  await requireOps(api,pin.base);
-  await observeManager3Interface(preview);
+  if(restoring){
+    result.verify_attestation=await preview.confirmLive(original.jobs.find(j=>j.name==='verify').id);
+    requireValue(same(original,await check()),'interface_jobs_changed');
+  }else{
+    await requireOps(api,pin.base);
+    await observeManager3Interface(preview);
+  }
   requireValue(same(await readRecord(api),location),'interface_CORE_changed');
   await requireInterfaceBinding(api,pin,original.created_at);
   requireValue((await api('GET',API_ROOT+'/git/ref/heads/main'))?.object?.sha===pin.merge,'main_changed');
-  return {...result,proof_digest:digest(result.interface)};
+  return {...result,proof_digest:digest(proof)};
 }
 
 async function requireManager3Core(api,c,location,pin) {

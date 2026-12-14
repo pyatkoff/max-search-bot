@@ -245,6 +245,29 @@ function proofBinding(verify) {
 // It cannot turn a saved response into the answer to a new challenge.
 const liveRead = read => async challenge => require('../tools/deployment_release').parseJson(await read(challenge));
 
+function uploadArchive(member,wire) {
+  // Fixed metadata keeps the streaming DEFLATE archive reproducible.
+  return execFileSync('python3',['-B','-c',`
+import sys, zipfile
+entry = zipfile.ZipInfo(sys.argv[1])
+entry.compress_type = zipfile.ZIP_DEFLATED
+with zipfile.ZipFile(sys.stdout.buffer, 'w') as z:
+    z.writestr(entry, sys.stdin.buffer.read())
+`,member],{input:wire});
+}
+
+function activeDeployJob(f,jobs,deploy,verify,name) {
+  const R=require('../tools/deployment_release'), {parent}=f.wave;
+  const job=R.clone(deploy);
+  Object.assign(job,{status:'in_progress',conclusion:null,completed_at:null});
+  const current=job.steps.find(s=>s.name===name);
+  Object.assign(current,{status:'in_progress',conclusion:null,completed_at:null});
+  for(const s of job.steps.filter(s=>s.number>current.number))
+    Object.assign(s,{status:'pending',conclusion:null,started_at:null,completed_at:null});
+  f.jobs.set(parent.id,[...jobs.filter(j=>j!==verify && j!==deploy),job]);
+  return job;
+}
+
 async function produceEvidence(f, inputs, answer, pin, activation) {
   const R=require('../tools/deployment_release');
   const T=require('../tools/manager3_ui_proof');
@@ -271,27 +294,11 @@ async function produceEvidence(f, inputs, answer, pin, activation) {
   const upload=deploy.steps.find(s=>s.name===T.upload);
   // Exercise the upload path while deploy is active, before verify starts.
   const context={api:f.api,env:{...env,GITHUB_JOB:'deploy'},event};
-  const activeAt=name=>{
-    const job=R.clone(deploy);
-    Object.assign(job,{status:'in_progress',conclusion:null,completed_at:null});
-    const current=job.steps.find(s=>s.name===name);
-    Object.assign(current,{status:'in_progress',conclusion:null,completed_at:null});
-    for(const s of job.steps.filter(s=>s.number>current.number))
-      Object.assign(s,{status:'pending',conclusion:null,started_at:null,completed_at:null});
-    f.jobs.set(parent.id,[...jobs.filter(j=>j!==verify && j!==deploy),job]);
-    return job;
-  };
+  const activeAt=name=>activeDeployJob(f,jobs,deploy,verify,name);
   activeAt(T.activationStep);
   const packet=await T.prepareTransfer(context,pin,activation);
   assert.equal(packet.job_id,deploy.id);
-  // Fixed metadata keeps the streaming DEFLATE archive reproducible.
-  const archive=execFileSync('python3',['-B','-c',`
-import sys, zipfile
-entry = zipfile.ZipInfo(sys.argv[1])
-entry.compress_type = zipfile.ZIP_DEFLATED
-with zipfile.ZipFile(sys.stdout.buffer, 'w') as z:
-    z.writestr(entry, sys.stdin.buffer.read())
-`,T.member],{input:R.wire(packet)});
+  const archive=uploadArchive(T.member,R.wire(packet));
   const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
   const origin={id:parent.id,repository_id:parent.repository.id,head_repository_id:parent.head_repository.id,
     head_branch:'main',head_sha:parent.head_sha};
@@ -904,7 +911,7 @@ async function interfaceClosure(repository, output, expected, activation, readAs
 }
 
 // Exercise the existing closer with a separately signed restore in the same
-// single artifact slot. Build the archive independently of the recipient.
+// single artifact slot. Replay deploy and verify before the existing closer.
 async function restorePreview(f, repository, output, original, proof, deploy, verify) {
   const R=require('../tools/deployment_release'), C=require('../tools/release_slot_close');
   const T=require('../tools/manager3_ui_proof');
@@ -931,16 +938,6 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   const sign=(challenge,stage,previous_digest)=>crypto.sign(null,Buffer.from(R.wire({
     schema:'anytour.manager3-restore-admission.v1',repository:R.REPOSITORY,
     challenge,stage,previous_digest,...digests})),privateKey).toString('hex');
-  const attestations=[];
-  for(const stage of ['before_readback','after_readback']){
-    const challenge=sha(stage);
-    attestations.push({stage,challenge,signature:sign(challenge,stage,attestations.length?R.digest(attestations[0]):null)});
-  }
-  const restored={...installed,kind:'manager3_restore',phase:'bundled_verified',operation,
-    activation_digest:installed.switch_digest,...digests,
-    authority_digest:sha(publicKey.export({format:'der',type:'spki'})),attestations,
-    assets:confirmation.assets,perform_actions:false,ready:false};
-  const packet={schema:'anytour.manager3-restore-transfer.v1',run_attempt:1,job_id:deploy.id,proof:restored};
   const [meta]=f.artifacts.get(deploy.run_id), previous=f.archives.get(meta.id);
   const ds=deploy.steps.find(s=>s.name.startsWith('Bind the Manager3 switch receipt'));
   const vs=proofBinding(verify), names=[ds.name,vs.name];
@@ -951,9 +948,8 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
     const bound={...row.proof,transfer:{...transfer,zip_sha256:sha(archive)}};
     ds.name=names[0].slice(0,-64)+T.receiptBinding(bound,deploy);
     vs.name=names[1].slice(0,-64)+R.digest(bound);
-    return bound;
   }
-  const expected=install(packet);
+
   const readAsset=async url=>{
     const name=new URL(url,'https://test.invalid').searchParams.get('asset');
     assert.equal(url,'/manager3/assets/release.php?asset='+name+'&release=bundled&sha='+confirmation.assets[name]);
@@ -963,9 +959,85 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   const observe=async (challenge,stage,previous_digest)=>({challenge,pin_digest:digests.pin_digest,confirmation,
     admission:grant,signature:sign(challenge,stage,previous_digest)});
   const restore={pin,writer_sha256,authority:publicKey};
+  const started=f.calls.length;
+  const {parent,wave,own}=f.wave, jobs=f.jobs.get(parent.id);
+  const later=[...wave,own].filter(r=>r.event==='workflow_run');
+  for(const r of later)f.runs.delete(r.id);
+  Object.assign(parent,{status:'in_progress',conclusion:null});
+  f.artifacts.delete(parent.id);
+  f.archives.delete(meta.id);
+  const env={...f.wave.env,PATH:process.env.PATH,GITHUB_EVENT_NAME:'push',GITHUB_RUN_ID:run_id,GITHUB_JOB:'deploy',
+    GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+R.DEPLOY+'@refs/heads/main'};
+  const event={repository:repo,ref:'refs/heads/main',before:base,after:merge,forced:false};
+  const context={api:f.api,env,event,restoreAuthority:publicKey};
+  const trusted={pin,writer_sha256};
+  const runner=repository+'-runner', cwd=process.cwd();
+  fs.cpSync(repository,runner,{recursive:true});
+  execFileSync('git',['checkout','-q','--detach',merge],{cwd:runner});
+  ds.name=names[0].slice(0,-64);
+  activeDeployJob(f,jobs,deploy,verify,T.activationStep);
+  let packet;
+  try {
+    process.chdir(runner);
+    packet=await T.prepareRestoreTransfer(context,output,trusted,installed,confirmation,observe,readAsset);
+  } finally { process.chdir(cwd); }
+  const {proof:restored}=packet, {attestations}=restored;
+  assert.deepEqual(packet,{schema:'anytour.manager3-restore-transfer.v1',run_attempt:1,job_id:deploy.id,
+    proof:{...installed,kind:'manager3_restore',phase:'bundled_verified',operation,
+      activation_digest:installed.switch_digest,...digests,
+      authority_digest:sha(publicKey.export({format:'der',type:'spki'})),attestations,
+      assets:confirmation.assets,perform_actions:false,ready:false}});
+  const archive=uploadArchive(T.member,R.wire(packet));
+  const digest=sha(archive);
+  f.archives.set(meta.id,archive);
+  f.artifacts.set(parent.id,[{...meta,size_in_bytes:archive.length,digest:'sha256:'+digest}]);
+  const outputs={'artifact-id':String(meta.id),'artifact-digest':digest};
+  const confirm=(changes={},row=packet)=>T.confirmRestoreTransfer(context,output,trusted,row,{...outputs,...changes});
+  await assert.rejects(confirm(),/interface_transfer_step/);
+  activeDeployJob(f,jobs,deploy,verify,T.confirm);
+  await assert.rejects(confirm({'artifact-id':'1'}),/interface_upload_mismatch/);
+  await assert.rejects(confirm({'artifact-digest':sha('other')}),/interface_upload_mismatch/);
+  await assert.rejects(confirm({},{...packet,job_id:1}),/interface_upload_mismatch/);
+  ds.name=names[0].slice(0,-64)+await confirm();
+  const active=R.clone(verify);
+  proofBinding(active).name=names[1].slice(0,-64);
+  Object.assign(active,{status:'in_progress',conclusion:null,completed_at:null});
+  const collect=active.steps.find(s=>s.name==='Collect the Manager3 interface proof');
+  Object.assign(collect,{status:'in_progress',conclusion:null,completed_at:null});
+  for(const s of active.steps.filter(s=>s.number>collect.number))
+    Object.assign(s,{status:'pending',conclusion:null,started_at:null,completed_at:null});
+  f.jobs.set(parent.id,jobs.map(j=>j===verify?active:j));
+  const produce=(extra={})=>R.prepareManager3Evidence({api:f.api,env:{...env,GITHUB_JOB:'verify'},event,
+    repository,output,restore,observe,readAsset,...extra});
+  f.archives.set(meta.id,previous);
+  await assert.rejects(produce(),/artifact_digest_mismatch/);
+  f.archives.set(meta.id,archive);
+  const bound=ds.name;
+  ds.name=names[0];
+  await assert.rejects(produce(),/interface_publication_mismatch/);
+  ds.name=bound;
+  const verified=await produce();
+  const expected={...restored,transfer:{...transfer,zip_sha256:digest}};
+  assert.deepEqual(verified.restore,expected);
+  assert.equal(verified.proof_digest,R.digest(expected));
+  const att=verified.verify_attestation;
+  assert.equal(att.stage,'verify_readback');
+  assert.equal(att.signature,sign(att.challenge,att.stage,R.digest({proof:expected,verify_job_id:verify.id})));
+  for(const flag of ['perform_actions','baseline_eligible','ready'])assert.equal(verified[flag],false);
+  await assert.rejects(produce({restore:{...restore,writer_sha256:sha('other')}}),/restore/);
+  await assert.rejects(produce({observe:async (...args)=>({...await observe(...args),signature:attestations[1].signature})}),/signature/);
+  await assert.rejects(produce({observe:async (...args)=>({...await observe(...args),admission:{...grant,price_clear:false}})}),/admission/);
+  await assert.rejects(produce({observe:async (...args)=>{
+    active.id++;
+    return observe(...args);
+  }}),/interface_jobs_changed/);
+  active.id=verify.id;
+  vs.name=names[1].slice(0,-64)+verified.proof_digest;
+  f.jobs.set(parent.id,jobs);
+  Object.assign(parent,{status:'completed',conclusion:'success'});
+  for(const r of later)f.runs.set(r.id,r);
   const check=(change={},options={})=>C.closeRelease({...f.options(),prepare:true,
     manager3:{repository,output,restore,readAsset,observe,...change},...options});
-  const started=f.calls.length;
   const result=await check();
   assert.equal(result.kind,'manager3_restore');
   assert.equal(result.phase,'restore_evidence_only');
@@ -974,7 +1046,7 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   assert.equal(terminal.stage,'terminal_readback');
   const chain=R.digest({proof:expected,closer_run_id:String(f.wave.own.id)});
   assert.equal(terminal.signature,sign(terminal.challenge,terminal.stage,chain));
-  assert(!attestations.some(a=>a.challenge===terminal.challenge));
+  assert.equal(new Set([...attestations,att,terminal].map(a=>a.challenge)).size,4);
   assert.equal(result.gates.length,C.REQUIRED.length);
   for(const flag of ['perform_actions','baseline_eligible','ready'])assert.equal(result[flag],false);
   assert.throws(()=>C.interfaceTerminalRecord(result));
@@ -1022,7 +1094,8 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   vs.name=names[1];
   await assert.rejects(check(),/interface_publication_mismatch/);
   assert(f.calls.slice(started).every(c=>c.method==='GET'));
-  console.log(JSON.stringify({synthetic:true,restore_preview:result,writes:0,
+  console.log(JSON.stringify({synthetic:true,restore_preview:result,writes:0,verify_job_id:verify.id,verify_attestation:att,
+    proof_digest:verified.proof_digest,receipt_binding:bound.slice(-64),
     public_key:publicKey.export({format:'der',type:'spki'}).toString('hex'),installed,confirmation}));
   [ds.name,vs.name]=names;
   f.artifacts.set(deploy.run_id,[meta]);

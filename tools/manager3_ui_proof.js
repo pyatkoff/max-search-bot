@@ -267,15 +267,32 @@ async function collectRestoreProof(context, output, expected, previous, confirma
   return evidence.proof([first, last]);
 }
 
-// Read-only opt-in for the existing closer. One artifact replaces the
-// activation-only packet for this rehearsal; the two schemas cannot mix.
-async function receiveRestoreReceipt(api, parent, inputs, closer) {
-  R.requireValue(R.keys(inputs, ['repository','output','observe','readAsset','restore'])
-    && typeof inputs.observe === 'function' && typeof inputs.readAsset === 'function'
-    && R.keys(inputs.restore, ['pin','writer_sha256','authority']), 'restore_transfer_inputs');
-  const {repository, output, observe, readAsset, restore} = inputs;
-  const {authority, ...original} = restore;
-  const expected = R.clone(original);
+// The same installing publisher may return to bundled assets within its
+// switch step. Only one of the two packets may occupy the artifact slot.
+async function prepareRestoreTransfer(context, output, expected, previous, confirmation, observe, readAsset) {
+  const original = R.clone({expected, previous, confirmation});
+  const {pin} = original.expected;
+  const before = await activeDeploy(context, pin, activationStep);
+  const proof = await collectRestoreProof(context, output, original.expected, original.previous,
+    original.confirmation, observe, readAsset);
+  const {job} = await activeDeploy(context, pin, activationStep);
+  R.requireValue(R.same(before.job, job), 'interface_jobs_changed');
+  verifyCore(pin, await R.readRecord(context.api));
+  return {schema:'anytour.manager3-restore-transfer.v1', run_attempt:1, job_id:job.id, proof};
+}
+
+async function confirmRestoreTransfer(context, output, expected, packet, outputs) {
+  const original = R.clone({expected, packet});
+  const artifactId = outputs['artifact-id'], digest = outputs['artifact-digest'];
+  const {parent, job} = await activeDeploy(context, original.expected.pin, confirm);
+  const archived = await readRestorePacket(context.api, parent, output, original.expected, context.restoreAuthority);
+  const {proof} = archived;
+  R.requireValue(artifactId === String(proof.transfer.artifact_id) && digest === proof.transfer.zip_sha256
+    && archived.packet.job_id === job.id && R.same(original.packet, archived.packet), 'interface_upload_mismatch');
+  return receiptBinding(proof, job);
+}
+
+async function readRestorePacket(api, parent, output, expected, authority) {
   const name = artifactName(parent.id);
   const meta = await transferMetadata(api, parent, name);
   const packet = await R.artifactJson(api, meta, member, parent, name);
@@ -297,15 +314,31 @@ async function receiveRestoreReceipt(api, parent, inputs, closer) {
   R.requireValue(R.same(archived, rebuilt), 'restore_proof_changed');
   const transfer = {job_id, artifact_id:meta.id, zip_sha256:meta.digest.slice(7), created_at:meta.created_at};
   const proof = {...rebuilt, transfer};
-  const previous = R.digest({proof, closer_run_id:String(closer)});
+  return {packet, proof, evidence};
+}
+
+// verify and the closer reconstruct the signed receipt independently. Neither
+// reader may rely on an earlier runner's answer to its own live challenge.
+async function receiveRestoreReceipt(api, parent, inputs, closer) {
+  R.requireValue(R.keys(inputs, ['repository','output','observe','readAsset','restore'])
+    && typeof inputs.observe === 'function' && typeof inputs.readAsset === 'function'
+    && R.keys(inputs.restore, ['pin','writer_sha256','authority']), 'restore_transfer_inputs');
+  const {repository, output, observe, readAsset, restore} = inputs;
+  const {authority, ...original} = restore;
+  const expected = R.clone(original);
+  const {pin} = expected;
+  const {proof, evidence} = await readRestorePacket(api, parent, output, expected, authority);
   async function inspect(c, location) {
     await R.requireManager3Core(api, c, location, pin);
     await evidence.read(repository, readAsset);
     return {kind:'manager3_restore', phase:'restore_evidence_only', application_sha:pin.base,
       repository_sha:pin.merge, restore:proof, ready:false, perform_actions:false, baseline_eligible:false};
   }
-  async function confirmLive() {
-    const terminal = await evidence.fresh(observe, 'terminal_readback', previous);
+  async function confirmLive(verifyJobId) {
+    const verifying = closer === undefined;
+    R.requireValue(id(verifying ? verifyJobId : Number(closer)), 'restore_transfer_origin');
+    const previous = R.digest(verifying ? {proof, verify_job_id:verifyJobId} : {proof, closer_run_id:String(closer)});
+    const terminal = await evidence.fresh(observe, verifying ? 'verify_readback' : 'terminal_readback', previous);
     await R.requireOps(api, pin.base);
     return terminal;
   }
@@ -313,4 +346,4 @@ async function receiveRestoreReceipt(api, parent, inputs, closer) {
 }
 
 module.exports = {collectInterfaceProof, collectRestoreProof, transferMetadata, runningStep, prepareTransfer,
-  confirmTransfer, receiveReceipt, receiveRestoreReceipt, receiptBinding, artifactName, member, activationStep, upload, confirm};
+  confirmTransfer, prepareRestoreTransfer, confirmRestoreTransfer, receiveReceipt, receiveRestoreReceipt, receiptBinding, artifactName, member, activationStep, upload, confirm};
