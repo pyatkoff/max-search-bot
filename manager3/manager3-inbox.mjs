@@ -250,13 +250,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // An incomplete itinerary must never supply a quote, but its previous
   // amounts still matter when checking the manager's own words.
   function prices(previous) {
-    return {totals:new Set(previous?.totals),fees:new Set(previous?.fees)};
+    return {totals:new Set(previous?.totals),fees:new Set(previous?.fees),hotels:new Set(previous?.hotels)};
   }
   function supplements(charges) {
     if (charges.length!==2 || charges.includes(null)) return charges.filter(n=>n!==null);
     return [...charges,charges[0]+charges[1]];
   }
   function retirePrices(plan,offer,retired,confirmedBase=null) {
+    if (offer.hotel?.trim()) retired.hotels.add(hotelKey(offer.hotel));
     const base=kopecks(offer.base), fees=bagFees(plan,offer);
     // reviseQuote compares a previously confirmed base with the new base
     // for the same offer. Always retire the full price independently.
@@ -279,6 +280,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (removed) {
       for (const price of removed.totals) retired.totals.add(price);
       for (const fee of removed.fees) retired.fees.add(fee);
+      for (const hotel of removed.hotels) retired.hotels.add(hotel);
       delete item.plan.removed;
       if (next) lines.push('Условия подборки изменились. Проверьте свой текст.');
     }
@@ -288,6 +290,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       retirePrices(item.plan,excluded,retired);
     }
     for (const offer of old?.facts || []) {
+      retired.hotels.add(hotelKey(offer.hotel));
       retired.totals.add(offer.total);
       for (const amount of supplements(offer.charges)) retired.fees.add(amount);
       if (!offers.some(now=>now.number===offer.number && now.base===offer.base)) retired.totals.add(offer.base);
@@ -416,9 +419,47 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return value*(money[2]?1000:1);
   }
 
+  // Only exact labels from this trip. A previous label can invalidate a
+  // claim, but can never provide a price or identify a different itinerary.
+  function hotelKey(value) {
+    return canonical(value.trim()).toLowerCase().replace(/^отель /u,'')
+      .replace(/^(?:«(.+)»|"(.+)"|“(.+)”|„(.+)“)$/u,'$1$2$3$4');
+  }
+  function hotelReference(label,offers,retired) {
+    const key=hotelKey(label);
+    if (!key) return null;
+    const matches=offers.filter(o=>o.hotel && hotelKey(o.hotel)===key);
+    if (matches.length>1) return 'ambiguous';
+    if (matches.length) return offers.indexOf(matches[0])+1;
+    return retired?.hotels.has(key)?'retired':null;
+  }
+  const priceClaim=/^(?:стоит |[:·—–-] ?)(.+)$/u;
+  function namedClaim(order,offers,retired) {
+    if (order.endsWith('?')) return null;
+    const reverse=/^(выгоднее|дешевле|дороже) (.+)$/u.exec(order);
+    // Prefer the whole label in “Риф-2 · 214 000 ₽”. A hyphen
+    // inside a hotel name is not a separator for a second offer.
+    const direct=/^(.{1,140})( (?:обойд[её]тся )?(?:выгоднее|дешевле|дороже)(?: .+|, всего .+)?| стоит .+|[:·—–-] ?\d.+)$/u.exec(order);
+    if (!reverse && !direct) return null;
+    let claim=reverse?reverse[1]:direct[2].trimStart();
+    const price=priceClaim.exec(claim);
+    if (price && statedAmount(price[1])===null) return null;
+    const number=hotelReference(reverse?reverse[2]:direct[1],offers,retired);
+    if (!number) return null;
+    const pair=/^(выгоднее|дешевле|дороже) (.+)$/u.exec(claim);
+    if (pair && !pair[2].startsWith('на ')) {
+      const other=hotelReference(pair[2],offers,retired);
+      if (!other) return null;
+      if (other==='ambiguous') return {number:other};
+      if (other==='retired' || other===number) return {number:'retired'};
+      claim=pair[1];
+    }
+    return {number,claim};
+  }
+
   // Only explicit totals and comparisons. Unrecognised wording still
   // needs the manager's review. Text never supplies a price to the plan.
-  function checkClaim(part,facts) {
+  function checkClaim(part,facts,offers,retired) {
     if (!facts) return null;
     const text=canonical(part.trim()).replace(/[.!]+$/u,'').toLowerCase();
     const pair=facts.length===2;
@@ -442,16 +483,20 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const order=(qualifier ? text.replace(qualifier[0],'').trimStart() : text)
       .replace(/^(выгоднее|дешевле|дороже) ((?:первый|второй)(?: вариант)?|вариант [12])$/u,'$2 $1');
     const label=/^(первый|второй)(?: вариант)?(?= |:)|^вариант ([12])(?= |:)|^у (первого|второго) /.exec(order);
-    if (!label) return null;
-    const first=label[2] ? label[2]==='1' : (label[1]||label[3]).startsWith('перв');
+    const named=label?null:namedClaim(order,offers,retired);
+    if (!label && !named) return null;
+    if (named?.number==='ambiguous') return 'ambiguous';
+    if (named?.number==='retired') return false;
+    const first=named ? named.number===1 :
+      label[2] ? label[2]==='1' : (label[1]||label[3]).startsWith('перв');
     // A reply with just #2 still has offer number 2. An equal total
     // does not qualify the omitted offer.
     const own=facts.find(offer=>offer.number===(first?1:2));
-    const claim=order.slice(label[0].length).trimStart();
+    const claim=named?named.claim:order.slice(label[0].length).trimStart();
     const withBags=qualifier && qualifier[1]!=='по цене';
     const supported=own && (!withBags || own.outBags>0 || own.inBags>0);
-    if (!label[3]) {
-      const price=/^(?:стоит |[:—–-] ?)(.+)$/.exec(claim);
+    if (!label?.[3]) {
+      const price=priceClaim.exec(claim);
       if (price) {
         const amount=statedAmount(price[1]);
         return amount===null ? null : !!supported && amount===own.total;
@@ -461,7 +506,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const comparable=pair && supported;
     const cheaper=comparable && own.total<facts[first?1:0].total;
     const dearer=comparable && own.total>facts[first?1:0].total;
-    if (label[3]) {
+    if (label?.[3]) {
       if (claim==='ниже цена' || claim==='цена ниже') return cheaper;
       if (claim==='выше цена' || claim==='цена выше') return dearer;
       return null;
@@ -520,23 +565,24 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // A lowercase continuation can follow a complete comparison. Avoid
   // splitting currency abbreviations such as “тыс. рублей”.
   const sentenceBreak=/(?<=[.!?…])(?=[ \t\u00a0\u2009\u202f]+[\p{Lu}\p{Extended_Pictographic}0-9«])|(?<=(?:выгоднее|дороже|дешевле|первого|второго|багажом|багажа|₽)[.!])(?=\s+\p{Ll})/u;
-  function inspectReply(text,retired,facts) {
+  function inspectReply(text,retired,facts,offers=[]) {
     if (!text) return null;
     const removed=[], kept=[], spans=[];
     let input=0, output=0;
-    let obsolete=false, conflict=false, unconfirmed=false, route=false, bags=false;
+    let ambiguous=false, obsolete=false, conflict=false, unconfirmed=false, route=false, bags=false;
     for (const line of text.split('\n')) {
       const lineStart=input, spanStart=spans.length;
       let rest='', affected=false;
       for (const part of line.split(sentenceBreak)) {
         // A current difference can equal a retired fee. Only a fully
         // matched statement can establish what the amount refers to.
-        const claim=checkClaim(part,facts || (retired ? [] : null));
+        const claim=checkClaim(part,facts || (retired ? [] : null),offers,retired);
+        ambiguous ||= claim==='ambiguous';
         const context=baggageContext(part,facts);
         const issue=claim===true?null:amountIssue(part,retired,facts,context.offers);
         const bagMismatch=!!(facts || retired) && baggageMismatch(context.text,context.offers);
         const mismatch=!!(facts || retired) && routeMismatch(part,facts);
-        if (issue || claim===false || mismatch || bagMismatch) {
+        if (issue || claim===false || claim==='ambiguous' || mismatch || bagMismatch) {
           bags ||= bagMismatch;
           route ||= mismatch;
           obsolete ||= issue==='obsolete';
@@ -573,7 +619,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       }
       return last;
     }
-    return {before:text,position,after:kept.join('\n'),phrases:removed.join('\n'),obsolete,conflict,unconfirmed,route,bags};
+    return {before:text,position,ambiguous,after:kept.join('\n'),phrases:removed.join('\n'),obsolete,conflict,unconfirmed,route,bags};
   }
 
   function tripEditor(item,active,changed,onChange) {
@@ -1077,7 +1123,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       update();
     });
     const needsReview=()=>!!item.revision && !!field.value.trim();
-    const inspect=()=>inspectReply(field.value,item.revision?.retired,item.confirmed?.facts);
+    const inspect=()=>inspectReply(field.value,item.revision?.retired,item.confirmed?.facts,item.plan?.offers);
     const outdated=el('p','m3in-outdated');
     const overwrite=el('small','','Сохранится только последняя версия текста.');
     const history=el('details',''), prior=el('p','m3in-prior');
@@ -1132,7 +1178,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     function showPrices(ready,issue) {
       proposal=issue && item.draft?.text===field.value ? issue : null;
       const mixed=issue && (issue.obsolete || issue.unconfirmed || issue.conflict);
-      const label=issue?.bags?
+      const label=issue?.ambiguous?'Отложить неподтверждённые фразы':issue?.bags?
         (issue.route || mixed?'Отложить неподтверждённые фразы':'Отложить фразы о багаже'):
         issue?.route?
         (mixed?'Отложить неподтверждённые фразы':'Отложить фразы о перелёте'):
@@ -1205,6 +1251,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       only.hidden=!ready || !quote || (!issue && !needsReview());
       const warning=!preview.hidden?'':changed?'Диалог изменился. Обновите переписку перед сверкой.':
         quote===null?'Подборка требует сверки. Подтвердите условия и срок действия цен.':
+        issue?.ambiguous?'У вариантов одинаковое название. Укажите номер варианта или отложите фразу.':
         issue?.bags && (issue.route || issue.obsolete || issue.unconfirmed || issue.conflict)?
           'Сверьте багаж и другие условия в отмеченных фразах.':
         issue?.bags?

@@ -6558,3 +6558,163 @@ for (const width of [320,1440]) {
     expect(calls.every(([action])=>['session','inbox','conversation'].includes(action))).toBe(true);
   });
 }
+
+for (const width of [320,1440]) {
+  base('Manager3 CORE rechecks the hotel named in a manual reply after baggage reverses the ranking at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:800});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+    const toggle=dialog.locator('.m3in-trip-toggle'), groups=dialog.locator('fieldset'), second=groups.last();
+    const outdated=dialog.locator('.m3in-outdated'), review=dialog.getByRole('checkbox');
+    const check=dialog.locator('.m3in-check'), preview=dialog.locator('.m3in-answer');
+    const apply=async()=>{
+      await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+      await dialog.locator('.m3in-trip-apply').click();
+    };
+    const fees=async value=>{
+      for (const leg of ['outFee','inFee']) await second.locator('[data-trip='+leg+']').fill(value);
+    };
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(groups,'Риф','214000');
+    await dialog.getByText('Добавить второй вариант').click();
+    const hotel=width<500?'Риф Парк':'Риф-2';
+    await fillTrip(second,hotel,'209000','extra');
+    await fees('1000');
+    await apply();
+    const claim='С багажом «'+hotel+'» выгоднее.', note='Рядом песчаный пляж.';
+    const draft=claim+' '+note;
+    await field.fill(draft);
+    await expect(outdated).toBeHidden();
+    await check.click();
+    await expect(preview).toContainText(draft);
+    await check.click();
+    await toggle.click();
+    await fees('3000');
+    await apply();
+    await expect(field).toHaveValue(draft);
+    await expect(outdated).toHaveText(claim,{timeout:1000});
+    await expect(review).toBeDisabled();
+    await expect(check).toBeDisabled();
+    await expect(dialog.locator('.m3in-warning')).toContainText('Вариант 1 дешевле на 1 000 ₽');
+    await dialog.getByText('Отложить неверное сравнение').click();
+    await expect(field).toHaveValue(note);
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(note);
+    await expect(preview).toContainText(hotel+' · 215 000 ₽');
+    await expect(preview).not.toContainText('выгоднее');
+    await check.click();
+    for (const wrong of ['Выгоднее '+hotel+'.',hotel+' дешевле.','Отель «Риф» стоит 215 000 ₽.',hotel.toUpperCase().replace(' ','  ')+' дешевле на 1 000 ₽.',hotel+' дешевле Риф.']) {
+      await field.fill(wrong);
+      await expect(outdated).toHaveText(wrong,{timeout:1100});
+      await expect(review).toBeDisabled();
+    }
+    for (const valid of [hotel+' дешевле?', '«'+hotel+' дешевле».',hotel+' дороже на 1 000 ₽.',
+      'Риф дешевле «'+hotel+'».','Отель '+hotel+' — 215 000 ₽.', 'Риф дешевле без багажа.']) {
+      await field.fill(valid);
+      await expect(review).toBeEnabled();
+    }
+    await toggle.click();
+    await dialog.getByRole('combobox',{name:'В ответ туристу',exact:true}).selectOption('1');
+    await apply();
+    await field.fill(hotel+' стоит 214 000 ₽.');
+    await expect(review).toBeDisabled();
+    await field.fill('Риф стоит 214 000 ₽.');
+    await expect(review).toBeEnabled();
+    expect(errors).toEqual([]);
+    expect(calls.every(([action])=>['session','inbox','conversation'].includes(action))).toBe(true);
+  });
+}
+
+base('Manager3 CORE asks for the option number when hotel names coincide and retires old hotel prices',async({page})=>{
+  const {errors}=await openCoreChat(page,null,{size:3,messageAge:86400000});
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), toggle=dialog.locator('.m3in-trip-toggle');
+  const groups=dialog.locator('fieldset'), first=groups.first(), second=groups.last();
+  const check=dialog.locator('.m3in-check'), outdated=dialog.locator('.m3in-outdated');
+  const apply=async()=>{
+    await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+    await dialog.locator('.m3in-trip-apply').click();
+  };
+  await toggle.click();
+  await dialog.locator('[data-trip=people]').fill('2');
+  await fillTrip(groups,'Риф [Club]+','214000');
+  await dialog.getByText('Добавить второй вариант').click();
+  await fillTrip(second,'РИФ  [Club]+','212000');
+  await apply();
+  await field.fill('Риф [Club]+ стоит посетить.');
+  await expect(check).toBeEnabled({timeout:1000});
+  await field.fill('«Риф [Club]+» дешевле.');
+  await expect(check).toBeDisabled({timeout:1000});
+  await expect(dialog.locator('.m3in-warning')).toContainText('номер варианта');
+  await field.fill('Второй дешевле.');
+  await expect(check).toBeEnabled();
+  await toggle.click();
+  await dialog.getByRole('combobox',{name:'В ответ туристу',exact:true}).selectOption('1');
+  await apply();
+  const price='Риф [Club]+ стоит 214 000 ₽.';
+  await field.fill(price);
+  await expect(outdated).toHaveText(price);
+  await toggle.click();
+  await first.locator('[data-trip=hotel]').fill('Лагуна');
+  await first.getByRole('button',{name:'Сверил рейсы, багаж и цену'}).click();
+  await apply();
+  await expect(outdated).toHaveText(price);
+  await field.fill('Лагуна стоит 214 000 ₽.');
+  await expect(outdated).toBeHidden();
+  await toggle.click();
+  await dialog.getByText('Убрать подборку').click();
+  await field.fill('Лагуна дешевле.');
+  await expect(outdated).toHaveText('Лагуна дешевле.');
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 CORE binds copied totals to the correct hotel when two prices trade places',async({page})=>{
+  await openCoreChat(page,null,{size:3,messageAge:86400000});
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), toggle=dialog.locator('.m3in-trip-toggle');
+  const groups=dialog.locator('fieldset'), first=groups.first(), second=groups.last();
+  const review=dialog.getByRole('checkbox'), outdated=dialog.locator('.m3in-outdated');
+  const apply=async()=>{
+    await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+    await dialog.locator('.m3in-trip-apply').click();
+  };
+  await toggle.click();
+  await dialog.locator('[data-trip=people]').fill('2');
+  await fillTrip(groups,'Берег','214000');
+  await dialog.getByText('Добавить второй вариант').click();
+  await fillTrip(second,'Лагуна','212000');
+  await apply();
+  const copied='Лагуна · 212 000 ₽ за всех';
+  await expect(dialog.locator('.m3in-trip-receipt')).toContainText(copied);
+  await field.fill(copied);
+  await expect(outdated).toBeHidden();
+  await toggle.click();
+  await first.locator('[data-trip=base]').fill('212000');
+  await second.locator('[data-trip=base]').fill('214000');
+  await apply();
+  await expect(field).toHaveValue(copied);
+  await expect(outdated).toHaveText(copied,{timeout:1100});
+  await expect(review).toBeDisabled();
+  await field.fill('Берег · 212 000 ₽ за всех');
+  await expect(review).toBeEnabled();
+});
+
+base('Manager3 CORE checks the name removed before first confirmation',async({page})=>{
+  await openCoreChat(page,null,{size:3,messageAge:86400000});
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), groups=dialog.locator('fieldset');
+  await dialog.locator('textarea').fill('Лагуна дешевле.');
+  await dialog.locator('.m3in-trip-toggle').click();
+  await dialog.locator('[data-trip=people]').fill('2');
+  await fillTrip(groups,'Берег','214000');
+  await dialog.getByText('Добавить второй вариант').click();
+  await groups.last().locator('[data-trip=hotel]').fill('Лагуна');
+  await dialog.getByText('Убрать второй вариант').click();
+  await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+  await dialog.locator('.m3in-trip-apply').click();
+  await expect(dialog.locator('.m3in-outdated')).toHaveText('Лагуна дешевле.',{timeout:1100});
+});
