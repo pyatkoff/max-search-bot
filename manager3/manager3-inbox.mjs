@@ -65,7 +65,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return node;
   }
   const shell=el('section','m3in'), side=el('aside','m3in-side'), chat=el('section','m3in-chat');
-  const bar=el('header','m3in-bar'), title=el('h2','m3in-queue','Очередь');
+  const nav=doc.querySelector('.m3-nav');
+  let ideas=doc.body.dataset.view==='ideas';
+  const bar=el('header','m3in-bar'), title=el('h2','m3in-queue',ideas?'Очередь':'Диалоги');
   const reload=button('m3in-refresh','Обновить',event=>{
     if (event.detail>1) return;
     loadList();
@@ -380,7 +382,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // A feed example is not an authenticated Ghost. Offer it only after
     // opening the same contact and reading that exact last incoming turn.
     const phrase=row.action==='reply' && question && question===messages.at(-1)
-      && row.name===header.name && row.preview===question.text ? idea(row)[2] : null;
+      && row.name===header.name && row.preview===question.text ? ideaFor(row)[2] : null;
     const dialog=el('dialog','m3in-compose');
     const recipient=(header.name||'Без имени')+' · '+channel[header.channel];
     dialog.setAttribute('aria-label','Черновик для '+recipient);
@@ -459,7 +461,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     });
     function load() {
       const item=current();
-      editor=composeJourney(item,row,body,set.items.length>1,phrase,()=>active() && item===current());
+      editor=composeJourney(item,row,body,set.items.length>1,phrase,finish,()=>active() && item===current());
       showLink();
       editor.sync(scopedGhost(),changed);
       editor.restore();
@@ -518,7 +520,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   // Recreate all editing controls on an explicit trip change. Native undo
   // history, pending events and an untouched Ghost must not cross trips.
-  function composeJourney(item,row,body,multiple,phrase,isCurrent) {
+  function composeJourney(item,row,body,multiple,phrase,finish,isCurrent) {
     let suggestion=null, changed=false, review=!!item.draft, inserted=false;
     const field=el('textarea','');
     field.setAttribute('aria-label','Ответ туристу');
@@ -536,6 +538,27 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const preview=el('p','m3in-answer');
     preview.tabIndex=-1;
     preview.hidden=true;
+    // Freeze the actual button and recipient when preview opens. Never advance
+    // silently or retarget a click after a filter change, refresh or session loss.
+    let candidate=null;
+    const advance=button('m3in-next','',event=>{
+      if (!active() || preview.hidden || advance.hidden || changed || event.detail>1 ||
+          !candidate || busy || !ideas || (connect && !doc.hasFocus())) return;
+      const [person,entry]=candidate;
+      if (visible.get(person)!==entry || !list.contains(entry) || hasDraft(person)) return;
+      finish();
+      openRow(person,entry);
+    });
+    advance.hidden=true;
+    function proposeNext() {
+      if (!ideas || !hasDraft(row) || !visible.has(row)) return;
+      candidate=Array.from(visible).find(([person])=>person!==row && person.action &&
+        person.action!=='review' && !hasDraft(person));
+      if (!candidate) return;
+      const [person]=candidate;
+      advance.textContent='Дальше · '+(person.name || 'Без имени')+' · '+channel[person.channel]+' — '+ideaFor(person)[0];
+      advance.hidden=false;
+    }
     const active=()=>isCurrent() && body.contains(field);
     const valid=()=>!changed && suggestion && suggestion.expiresAt>Date.now();
     function remember() {
@@ -552,6 +575,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (draft) field.setSelectionRange(draft.start,draft.end,draft.direction);
     }
     function edit() {
+      candidate=null;
+      advance.hidden=true;
+      advance.textContent='';
       preview.textContent='';
       preview.hidden=true;
       field.hidden=false;
@@ -635,6 +661,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         preview.textContent=[field.value,quote].filter(Boolean).join('\n\n');
         preview.hidden=false;
         field.hidden=true;
+        proposeNext();
       } else {
         edit();
         resume();
@@ -648,7 +675,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       edit();
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(idea,insert,...(example?[example]:[]),trip.toggle,trip.panel,receipt,note,field,confirmText,only,preview,check);
+    body.append(idea,insert,...(example?[example]:[]),trip.toggle,trip.panel,receipt,note,field,confirmText,only,preview,check,advance);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       verified.checked=false;
@@ -765,11 +792,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     shell.prepend(side);
     dialog.close();
     dialog.remove();
-    if (restore && chat.contains(opener)) opener.focus({preventScroll:true});
+    if (restore && (chat.contains(opener) || nav?.contains(opener))) opener.focus({preventScroll:true});
   }
   function changeChat(event) {
-    const opener=event.currentTarget;
-    if (closed || busy || sheet || switcher || !mobile.matches || !chat.contains(opener) ||
+    showSwitcher(event.currentTarget);
+  }
+  function showSwitcher(opener) {
+    if (closed || busy || sheet || switcher || !mobile.matches || (!chat.contains(opener) && !nav?.contains(opener)) ||
         root.hidden || doc.hidden || !root.isConnected || (connect && !doc.hasFocus()) ||
         chat.querySelector('dialog[open],.m3in-find')) return;
     const dialog=el('dialog','m3in-switcher');
@@ -930,7 +959,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   // The admitted inbox supplies order and direction. Never predict a reply
   // from an outgoing message, a task title or a callback label.
-  function idea(row) {
+  function ideaFor(row) {
     if (row.action==='task') return ['Проверить задачу','Наступил срок'];
     if (row.action==='assign') return ['Найти ответственного','Диалог без менеджера'];
     if (row.action!=='reply') return ['Посмотреть переписку','Последняя активность'];
@@ -945,11 +974,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return ['Подготовить ответ','Написал турист'];
   }
   function showFirstIdea() {
-    if (selected || busy || !rows[0]?.action) return;
+    if (selected || busy) return;
+    if (!ideas || !rows[0]?.action) { chat.querySelector('.m3in-first')?.remove(); return }
     chat.replaceChildren();
     const [row,item]=visible.entries().next().value || [];
     if (!row) return;
-    const [action,reason,phrase]=idea(row);
+    const [action,reason,phrase]=ideaFor(row);
     const card=el('section','m3in-first');
     card.append(el('small','',reason+' · '+channel[row.channel]),el('h2','',row.name || 'Без имени'),
       el('p','m3in-quote',row.preview || 'Нет текста'),el('h3','',action));
@@ -979,8 +1009,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const heading=el('span','m3in-person');
     heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
     item.append(heading);
-    if (row.action) {
-      const [action,reason,phrase]=idea(row);
+    if (ideas && row.action) {
+      const [action,reason,phrase]=ideaFor(row);
       item.dataset.action=row.action;
       const label=el('span','m3in-action',action);
       label.title=reason;
@@ -1079,7 +1109,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     list.querySelector('.m3in-return')?.classList.remove('m3in-return');
     const prior=lastFilter;
     lastFilter=filterRows(q,restore);
-    const matches=lastFilter.found;
+    // A reply already sent by a colleague stays searchable in Dialogues.
+    // Stable sort preserves server order within each kind of action.
+    const rank={task:0,reply:1,assign:2};
+    const matches=ideas ? lastFilter.found.filter(row=>row.action!=='review')
+      .sort((a,b)=>(rank[a.action]??3)-(rank[b.action]??3)) : lastFilter.found;
     // Capture before removing the rows. Only an exact return through empty
     // results can restore the independent list, never the whole search column.
     const editing=!restore && prior?.channel===selectedChannel && q!==prior.query;
@@ -1110,7 +1144,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     visible=next;
     if (!queuedOpen) showFirstIdea();
-    notice.textContent=(!matches.length ? (selectedChannel || q?'Ничего не найдено. ':'Нет открытых диалогов. ') : '')+
+    notice.textContent=(!matches.length ? (selectedChannel || q?'Ничего не найдено. ':ideas && rows.length?'В загруженных диалогах пока нет идей. ':'Нет открытых диалогов. ') : '')+
       (more?'Загружены первые '+rows.length+' диалогов.':'');
     if (!restore) {
       side.scrollTop=0;
@@ -1870,6 +1904,32 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
   }
   try {
+    // Both views share one reader and one session. Never hide the admitted root
+    // or briefly clear its drafts while changing the local list projection.
+    nav?.addEventListener('click',event=>{
+      const target=event.target.closest('button[data-view]');
+      if (!target || closed || root.hidden || doc.hidden || sheet || switcher ||
+          (connect && !doc.hasFocus()) || chat.querySelector('dialog[open]')) return;
+      // The independent navigation asset may still be loading.
+      doc.body.dataset.view=target.dataset.view;
+      for (const button of nav.querySelectorAll('button[data-view]')) {
+        if (button===target) button.setAttribute('aria-current','page');
+        else button.removeAttribute('aria-current');
+      }
+      const next=target.dataset.view==='ideas';
+      if (next!==ideas) {
+        ideas=next;
+        title.textContent=ideas?'Очередь':'Диалоги';
+        cancelOpen();
+        cancelHold();
+        visible.clear();
+        list.replaceChildren();
+        missedPosition=null;
+        renderRows();
+      }
+      const opener=chat.querySelector('.m3in-switch');
+      if (selected) showSwitcher(opener || target);
+    },{signal:lifetime.signal});
     panels.observe(root,{attributeFilter:['hidden'],attributeOldValue:true});
     // Changing scroll containers can strand keyboard focus outside the viewport.
     page.matchMedia('(max-height:420px)').addEventListener('change',()=>{

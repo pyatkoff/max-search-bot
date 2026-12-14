@@ -2091,7 +2091,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
   });
   await page.setViewportSize({width:1080,height:680});
   await page.goto(origin+'/manager3/');
-  await expect(page.locator('.m3in-row')).toHaveCount(inbox?.conversations.length??1);
+  await expect(page.locator('.m3in-row')).toHaveCount(inbox?.conversations.filter(row=>row.next_action!=='review').length??1);
   return {calls,errors,size};
 }
 
@@ -4569,12 +4569,13 @@ for(const action of ['read','search','write','leave']){
 
 // Real shell, reader and transport. Give each selection its own transcript
 // revision, so A → B → A cannot pass with the original screen for A.
-async function switchInbox(page,width) {
+async function switchInbox(page,width,ideas=false) {
   const conversations=[
     {id:7,channel:'telegram',project_key:'anytour',display_name:'Я',last_preview_text:'Май'},
     {id:8,channel:'max',project_key:'anytour',display_name:'Мария',last_preview_text:'Июнь'},
     {id:9,channel:'telegram',project_key:'anytour',display_name:'Мария',last_preview_text:'Июль'}
   ];
+  if(ideas) for(const row of conversations) row.next_action='reply';
   const {calls,errors}=await openCoreInbox(page,null,{inbox:{conversations}});
   await page.setViewportSize({width,height:700});
   let revision=0;
@@ -4708,22 +4709,27 @@ for (const reason of ['blur','pagehide','denied']) {
 }
 
 for (const width of [390,1160]) {
-  base('Manager3 Ideas starts with one actionable feed and loads only the chosen reply at '+width,async({page})=>{
+  base('Manager3 Ideas shares one admitted list with Dialogues and loads only the chosen reply at '+width,async({page})=>{
     const lead=(id,name,next_action,last_preview_text)=>({id,display_name:name,next_action,last_preview_text,
       project_key:'anytour',channel:'telegram',priority_reason:next_action==='task'?'task_due':'recent'});
     const question='Можно мне перезвонить?';
-    const inbox={conversations:[lead(9,'Лена','task','Уточнить время'),lead(7,'Гость','reply',question),
-      lead(10,'Аня','assign','Новый запрос'),lead(11,'Даша','review',question)]};
+    const inbox={conversations:[lead(9,'Лена','task','Уточнить время'),lead(10,'Аня','assign','Новый запрос'),
+      lead(7,'Гость','reply',question),lead(11,'Даша','review',question)]};
     const draft='Конечно! Когда вам будет удобно поговорить?';
     const {calls,errors}=await openCoreInbox(page,null,{inbox,question,draft});
     await page.setViewportSize({width,height:800});
-    await expect(page.locator('[data-panel]')).toHaveCount(1,{timeout:1000});
-    await expect(page.getByRole('heading',{name:'Идеи',exact:true})).toBeVisible();
-    await expect(page.getByRole('button',{name:'Диалоги',exact:true})).toHaveCount(0);
+    const ideas=page.getByRole('button',{name:'Идеи',exact:true});
+    const dialogues=page.getByRole('button',{name:'Диалоги',exact:true});
+    await expect(ideas).toHaveAttribute('aria-current','page',{timeout:1400});
     const rows=page.locator('.m3in-row');
-    await expect(rows.locator('.m3in-action')).toHaveText(['Проверить задачу','Договориться о звонке','Найти ответственного','Посмотреть переписку']);
+    await expect(rows.locator('.m3in-action')).toHaveText(['Проверить задачу','Договориться о звонке','Найти ответственного']);
     await expect(rows.nth(1)).toContainText('Когда вам удобно поговорить?');
-    await expect(rows.last()).not.toContainText('Когда вам удобно поговорить?');
+    await dialogues.click();
+    await expect(rows.locator('strong')).toHaveText(['Лена','Аня','Гость','Даша']);
+    await expect(rows.locator('.m3in-action,.m3in-sample')).toHaveCount(0);
+    await expect(page.locator('.m3in-first')).toHaveCount(0);
+    await ideas.click();
+    await expect(rows.locator('strong')).toHaveText(['Лена','Гость','Аня']);
     expect(calls.map(x=>x[0])).toEqual(['session','inbox']);
     await page.locator('.m3in-search').fill('Гость');
     await expect(rows).toHaveCount(1);
@@ -4769,4 +4775,34 @@ base('Manager3 Ideas drops the sample on changed question and never predicts fro
   await expect(page.locator('.m3in-compose textarea')).toHaveValue('');
   await expect(page.getByRole('button',{name:'Вставить фразу'})).toHaveCount(0);
   await expect(page.locator('.m3in-compose')).not.toContainText('Когда вам удобно поговорить?');
+});
+
+base('Manager3 Ideas advances by explicit name after preview and keeps the first draft',async({page})=>{
+  const {calls,errors,rows,bubble}=await switchInbox(page,390,true);
+  const write=page.locator('.m3in-write'), field=page.locator('.m3in-compose textarea');
+  await write.click();
+  await field.fill('Уточню время.');
+  await field.evaluate(el=>el.setSelectionRange(3,5));
+  const next=page.locator('.m3in-next');
+  await expect(next).not.toBeVisible();
+  await page.locator('.m3in-check').click();
+  await expect(next).toContainText('Мария · MAX',{timeout:1800});
+  expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation']);
+  await next.click();
+  await expect(bubble).toHaveText('Версия 2');
+  await write.click();
+  await field.fill('Проверю даты.');
+  await page.locator('.m3in-check').click();
+  await expect(next).toContainText('Мария · Telegram');
+  await page.getByRole('button',{name:'К диалогу',exact:true}).click();
+  await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+  await expect(rows.first()).toHaveClass(/m3in-has-draft/);
+  await rows.first().click();
+  await expect(bubble).toHaveText('Версия 3');
+  await write.click();
+  await expect(field).toHaveValue('Уточню время.');
+  expect(await field.evaluate(e=>[e.selectionStart,e.selectionEnd])).toEqual([3,5]);
+  expect(calls.filter(c=>c[0]==='conversation').map(c=>c[1])).toEqual([7,8,7]);
+  expect(calls.filter(c=>c[0]==='inbox')).toHaveLength(1);
+  expect(errors).toEqual([]);
 });

@@ -29,8 +29,8 @@ final class Manager3InboxSnapshot
             if (count($visible) !== count($page) || $sessionActor() !== $actor
                 || $pdo->inTransaction() || !self::stillOpen($pdo, $page)
                 || !Manager3ReadAccess::admitted($actor)) return null;
-            // Group only the visible page, preserving its SQL order within each action.
-            $groups = ['task'=>[], 'reply'=>[], 'assign'=>[], 'review'=>[]];
+            // Keep the original dialogue order. Ideas ranks this same admitted page locally.
+            $rows = [];
             foreach (array_slice($visible, 0, 100) as $row) {
                 $reason = $row['due'] !== null ? 'task_due' : ($row['manager_id'] === null ? 'unassigned' : 'recent');
                 [$preview, $reply] = self::preview($row);
@@ -40,11 +40,10 @@ final class Manager3InboxSnapshot
                     $reason === 'unassigned' => 'assign',
                     default => 'review',
                 };
-                $groups[$next][] = ['id'=>(int)$row['id'], 'project_key'=>'anytour', 'channel'=>$row['channel'],
+                $rows[] = ['id'=>(int)$row['id'], 'project_key'=>'anytour', 'channel'=>$row['channel'],
                     'display_name'=>$row['display_name'], 'last_preview_text'=>$preview,
                     'priority_reason'=>$reason, 'next_action'=>$next];
             }
-            $rows = array_merge(...array_values($groups));
             return ['ok'=>true, 'viewer_id'=>$actor, 'has_more'=>count($visible)>100, 'conversations'=>$rows];
         } catch (Throwable $ignored) {
             return null;

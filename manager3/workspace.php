@@ -28,14 +28,10 @@ function manager3Render(string $css, string $js, ?string $readerCss = null, ?str
 <div class="m3-app">
   <header class="m3-header">
     <a class="m3-brand" href="/manager3/" aria-label="AnyTour Manager3"><span>anytour</span><sup>3</sup></a>
-    <?php if ($live): ?>
-    <h1 class="m3-ideas-title">Идеи</h1>
-    <?php else: ?>
     <nav class="m3-nav" aria-label="Рабочее пространство">
-      <button type="button" data-view="dialogues" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 1-8 8H5l-3 3v-11a9 9 0 0 1 18 0Z"/></svg>Диалоги</button>
-      <button type="button" data-view="ideas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z"/></svg>Идеи</button>
+      <button type="button" data-view="dialogues"<?=$live ? '' : ' aria-current="page"'?>><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 1-8 8H5l-3 3v-11a9 9 0 0 1 18 0Z"/></svg>Диалоги</button>
+      <button type="button" data-view="ideas"<?=$live ? ' aria-current="page"' : ''?>><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z"/></svg>Идеи</button>
     </nav>
-    <?php endif; ?>
     <details class="m3-menu">
       <summary aria-label="Настройки и другие разделы"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></summary>
       <div class="m3-menu-panel">
@@ -50,7 +46,7 @@ function manager3Render(string $css, string $js, ?string $readerCss = null, ?str
   </header>
   <main class="m3-main">
     <?php if ($live): ?>
-    <section id="m3-inbox" data-panel="ideas" aria-label="Рабочая очередь">
+    <section id="m3-inbox" aria-label="Рабочая очередь">
       <p class="m3in-empty">Открываем идеи… <a href="/manager2/">Перейти в Manager2</a></p>
     </section>
     <?php else: ?>

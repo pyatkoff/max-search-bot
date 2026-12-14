@@ -185,7 +185,7 @@
 .m3in-verify-text input{width:20px;height:20px;flex:none;accent-color:var(--green)}
 .m3in-compose .m3in-only{width:100%;border:1px solid var(--rule);border-radius:12px;text-align:center}
 
-.m3-ideas-title{font-size:18px;line-height:40px;margin:0;letter-spacing:-.4px}
+.m3in-compose .m3in-next{background:var(--soft);border-radius:12px;overflow-wrap:anywhere;width:100%}
 .m3in .m3in-queue{font-size:18px;letter-spacing:-.5px;flex:none}
 .m3in-action{font-size:14px;font-weight:600;color:var(--green)}
 [data-action=task] .m3in-action{color:var(--highlight)}

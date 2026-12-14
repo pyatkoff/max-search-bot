@@ -896,14 +896,14 @@ function preparedReplyManager3Inbox(): void
     $page=$read();
     $rows=$page['conversations']??[];
     preparedReplyCheck('M3 one row per open dialogue with a verifiable reason',
-        array_column($rows,'id')===[103,101,104,102] &&
-        array_column($rows,'priority_reason')===['task_due','recent','unassigned','unassigned'] &&
-        array_column($rows,'next_action')===['task','reply','assign','assign']);
+        array_column($rows,'id')===[103,104,102,101] &&
+        array_column($rows,'priority_reason')===['task_due','unassigned','unassigned','recent'] &&
+        array_column($rows,'next_action')===['task','assign','assign','reply']);
     preparedReplyCheck('M3 safely projects buttons, broken metadata and HTML entities',
-        array_column($rows,'last_preview_text')===['A & B',$single['conversations'][0]['last_preview_text'],'','Нажата кнопка «Нравится»']);
+        array_column($rows,'last_preview_text')===['A & B','','Нажата кнопка «Нравится»',$single['conversations'][0]['last_preview_text']]);
     $pdo->mutate("UPDATE messages SET metadata_json='{\"type\":\"callback\",\"extra\":\"".str_repeat('x',4100)."\"}' WHERE id=5");
     preparedReplyCheck('M3 never renders a payload when callback metadata exceeds the preview bound',
-        ($read()['conversations'][2]['last_preview_text']??null)==='');
+        ($read()['conversations'][1]['last_preview_text']??null)==='');
     $pdo->mutate("UPDATE messages SET metadata_json='{\"attachments\":[{\"type\":\"file\",\"name\":\"PRIVATE_FILE.pdf\"}]}' WHERE id=4;
         UPDATE messages SET metadata_json='{\"type\":\"callback\",\"attachments\":[{\"type\":\"image\"}]}' WHERE id=3;
         UPDATE messages SET text='',metadata_json='{\"attachments\":[{\"type\":\"audio\",\"telegram_file_id\":\"PRIVATE_AUDIO\"}]}' WHERE id=2;
@@ -997,9 +997,9 @@ function preparedReplyManager3Inbox(): void
         (6,201,'inbound','customer','Задача'),(7,203,'inbound','customer','За пределом страницы'),
         (8,204,'inbound','customer','Июнь'),(9,205,'inbound','customer','2027')");
     $ordered=$read();
-    preparedReplyCheck('M3 groups only the visible 100 and keeps source order within each action',
-        $ordered['has_more'] && array_column($ordered['conversations'],'id')===[201,205,204,104,...range(301,206)]
-        && array_count_values(array_column($ordered['conversations'],'next_action'))===['task'=>1,'reply'=>2,'assign'=>1,'review'=>96]);
+    preparedReplyCheck('M3 classifies only the visible 100 without reordering dialogues',
+        $ordered['has_more'] && array_column($ordered['conversations'],'id')===[201,104,...range(301,204)]
+        && array_count_values(array_column($ordered['conversations'],'next_action'))===['task'=>1,'assign'=>1,'review'=>96,'reply'=>2]);
     $checks=0;
     $updated=Manager3InboxSnapshot::read(static function()use(&$checks,$pdo):int{
         if(++$checks===2)$pdo->mutate("UPDATE lead_tasks SET status='done' WHERE conversation_id=201;
@@ -1007,7 +1007,7 @@ function preparedReplyManager3Inbox(): void
         return 2;
     });
     preparedReplyCheck('M3 recomputes rank and overflow when a task ends and a row disappears',
-        ($updated['has_more']??false) && array_column($updated['conversations'],'id')===[205,204,203,...range(301,206),202]
+        ($updated['has_more']??false) && array_column($updated['conversations'],'id')===range(301,202)
         && array_unique(array_column($updated['conversations'],'priority_reason'))===['recent']);
     foreach (['switch','reassign','demote','revoke'] as $case) {
         $checks=0;
