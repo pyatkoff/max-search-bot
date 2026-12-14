@@ -2640,3 +2640,102 @@ test('Native Ghost Text retires only a confirmed missing passive answer '+mode+'
   expect(state.previewCalls()).toHaveLength(1);
   clean(state);
 });
+
+for(const width of [390,1440])for(const mode of ['status 403','status 404','status gateway','prepared 403','validate 404','disabled','expired','reactivated','no_contact','transfer'])
+test('Native Ghost Text limits a passive answer to the permitted conversation '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  await page.clock.install();
+  const meta={ok:true,prepared:true,latest_message_id:35,should_draft:true,revision:'1'.repeat(64),prepared_at:visualPreparedAt,
+    expires_at:prepared().expires_at,preparation_source:'manager2_automatic',prepared_version:'1'.repeat(64)};
+  const original=prepared({...meta,draft_suggestion:nativeSuggestion(35,{latest_message_id:35,ghost_version:'a'.repeat(64)})});
+  const state=await setup(page,{nativeGhost:true,preparationControls:true,preparedStatus:async()=>meta,previewHandler:async()=>({body:original})});
+  const ghost=page.locator('.m2ReplyGhostText'),reply=page.locator('#replyText');
+  const gateway=mode==='status gateway';
+  const status=mode.endsWith('403')?403:404;
+  const inserting=mode.startsWith('prepared')||mode.startsWith('validate');
+  const denial={status,body:{ok:false,error:status===403?(inserting?'reply_not_allowed':'forbidden'):'not_found'}};
+  await expect(ghost).toHaveText(original.draft);
+  if(inserting)await reply.fill('Мой ответ');
+  await openAi(page);
+  await expect(page.locator('.aiDraftText')).toHaveText(original.draft);
+  if(inserting){
+    state.setAI(async data=>mode.startsWith('validate')&&data.action==='prepared'
+      ?{body:{...original,draft_id:'a'.repeat(32)}}:denial);
+    await page.locator('#aiDraftInsert').click();
+    await expect(page.locator('#aiDraftPanel')).toBeHidden();
+    await expect(reply).toHaveValue('Мой ответ');
+    await reply.fill('');
+  }else if(['disabled','expired','reactivated'].includes(mode)){
+    if(mode==='reactivated')await page.route('**/manager/ai-draft.php',route=>route.request().postDataJSON().action==='prepared_status'
+      ?route.fulfill({status:503,json:{ok:false}}):route.fallback());
+    state.personal.version++;
+    const until_utc=mode==='expired'?new Date(Date.now()-60000).toISOString().slice(0,19).replace('T',' '):null;
+    state.personal.state.ai_preparation={next_rule_version:2,all:{enabled:mode!=='disabled',until_utc,version:1},conversations:{}};
+    await page.evaluate(()=>WorkspaceV2PersonalWorkspace.snapshot());
+    expect(await page.evaluate(()=>WorkspaceV2PersonalWorkspace.preparationPermission().mode)).toBe(mode==='reactivated'?'enabled':mode);
+  }else if(mode==='transfer'){
+    await page.route('**/manager/api.php',route=>route.request().postDataJSON().action==='detail'
+      ?route.fulfill({json:{ok:true,conversation:{id:11,status:'manager',manager_id:9,channel:'telegram'},
+        messages:state.messages.get(11),supervisor_read:true,ghost_pending:false}}):route.fallback());
+    await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+  }else{
+    await page.route('**/manager/api.php',route=>route.request().postDataJSON().action==='detail'
+      ?route.fulfill({status:503,json:{ok:false}}):route.fallback());
+    const next={...meta,prepared_version:'2'.repeat(64),should_draft:false};
+    state.setPreview(async()=>({body:prepared({...next,draft:null,next_action:'no_contact'})}));
+    const response=page.waitForResponse(r=>r.url().endsWith('/manager/ai-draft.php')&&r.request().postDataJSON().action==='prepared_status');
+    await page.route('**/manager/ai-draft.php',route=>route.request().postDataJSON().action==='prepared_status'
+      ?route.fulfill(mode==='no_contact'?{json:next}:gateway?{status,body:'Missing route'}:{status,json:denial.body}):route.fallback());
+    await page.clock.fastForward(16000);
+    await (await response).finished();
+    if(gateway)await expect(page.locator('#aiDraftPanel')).toBeVisible();
+    else if(mode==='no_contact')await expect(page.locator('#aiDraftStatus')).toContainText('Сейчас отвечать не нужно');
+    else await expect(page.locator('#aiDraftPanel')).toBeHidden();
+  }
+  await settled(page);
+  await expect(ghost).toHaveText(gateway?original.draft:'');
+  await expect(page.locator('.aiDraftText')).toHaveCount(gateway?1:0);
+  expect(state.aiCalls().map(call=>call.action)).toEqual(!inserting?[]:mode.startsWith('validate')?['prepared','validate']:['prepared']);
+  clean(state);
+});
+
+for(const width of [390,1440])for(const mode of ['inspect','csrf','switch'])
+test('Native Ghost Text keeps passive access checks scoped to their request '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const state=await setup(page,{nativeGhost:true,readiness:true,previewHandler:async data=>{
+    const draft=data.conversation_id===11?'Первый ответ':'Другой диалог';
+    return {body:prepared({preparation_source:'manager2_automatic',draft,draft_suggestion:nativeSuggestion(35,{
+      draft,latest_message_id:35,ghost_version:(data.conversation_id===11?'a':'b').repeat(64)})})};
+  }});
+  const ghost=page.locator('.m2ReplyGhostText'),reply=page.locator('#replyText');
+  await expect(ghost).toHaveText('Первый ответ');
+  await openAi(page);
+  if(mode==='inspect'){
+    await page.locator('.aiDraftClose').click();
+    await expect(ghost).toHaveText('Первый ответ');
+    await expect(reply).toHaveValue('');
+  }else{
+    await reply.fill('Личный текст');
+    let release;
+    state.setAI(async()=>{
+      if(mode==='switch')await new Promise(resolve=>{release=resolve});
+      return {status:403,body:{ok:false,error:mode==='switch'?'forbidden':'csrf'}};
+    });
+    if(mode==='switch')await page.evaluate(()=>{AbortController.prototype.abort=function(){}});
+    await page.locator('#aiDraftInsert').click();
+    if(mode==='switch'){
+      await expect.poll(()=>!!release).toBe(true);
+      await page.evaluate(()=>WorkspaceV2Conversation.open(12));
+      await expect(ghost).toHaveText('Другой диалог');
+      const late=page.waitForResponse(r=>r.url().endsWith('/manager/ai-draft.php')&&r.status()===403);
+      release();await (await late).finished();await settled(page);
+      await expect(ghost).toHaveText('Другой диалог');
+      await expect(reply).toHaveValue('');
+    }else{
+      await expect(page.locator('#managerAuthRecovery')).toBeVisible();
+      await expect(reply).toHaveValue('Личный текст');
+    }
+  }
+  expect(state.aiCalls().map(c=>c.action)).toEqual(mode==='inspect'?[]:['prepared']);
+  clean(state);
+});

@@ -228,7 +228,7 @@
       if(!isCurrent())return;
       if(unsupportedResult(result)){markProjectUnsupported(saved.snapshot);return}
       if(result?.preparation_policy?.allowed===false){saved.blocked=true;if(ready?.kind!=='generated')clearReady();return}
-      if(result?.http_status===403||result?.http_status===404){saved.blocked=true;clearReady();resetSession({keepReady:true});return}
+      if(denyPreparedAccess(result,saved))return;
       // The server acknowledges the request even when there is no eligible job.
       if(result?.ok===true&&result.preparation_state==='unavailable'){
         attempt.phase='unavailable';
@@ -277,10 +277,27 @@
   function preparedRejected(result){
     return result?.ok===true&&result.prepared===false||result?.http_status===409&&result.error==='context_stale';
   }
+  function passiveAttempt(){
+    return passiveAttempts.get(S.detail?.draft_suggestion)||passiveAttempts.get(ready?.draft_suggestion)||passiveAttempts.get(view?.result?.draft_suggestion);
+  }
+  function denyPreparedAccess(result,saved){
+    if(![403,404].includes(result?.http_status))return false;
+    const revoked=result.http_status===403&&['forbidden','reply_not_allowed'].includes(result.error)
+      ||result.http_status===404&&result.error==='not_found';
+    // A missing route is not a decision about the conversation. The shared
+    // request handler owns CSRF recovery and invalidates the old snapshot.
+    if(passiveAttempt()){
+      if(!revoked)return false;
+      withdrawPassiveAttempt();
+      saved??=watch;
+    }
+    if(saved){saved.blocked=true;clearReady()}
+    resetSession({keepReady:!!saved});return true;
+  }
   function withdrawPassiveAttempt(result){
     // Never withdraw a newer detail or a bound status. Those own different
     // objects, even when the question and displayed wording have not changed.
-    const prior=passiveAttempts.get(S.detail?.draft_suggestion),rejected=preparedRejected(result);
+    const prior=passiveAttempts.get(S.detail?.draft_suggestion),rejected=!result||preparedRejected(result);
     if(prior&&(rejected||!samePrepared(prior,result)))S.detail.draft_suggestion=null;
     if(view?.result?.prepared===true&&(rejected?passiveAttempts.has(view.result.draft_suggestion):!samePrepared(view.result,result))){
       view.result=null;view.waitingPreparation=true;clearBody();
@@ -338,7 +355,7 @@
   }
   async function readStatus(saved){
     if(saved.audit&&!canReadAudit()){if(watch===saved)stopWatching();return}
-    if(!preparationPermission().allowed||saved.policyToken!==preparationPermission().token){if(watch===saved)stopWatching({keepManual:true});return}
+    if(!preparationPermission().allowed||saved.policyToken!==preparationPermission().token){if(watch===saved)sync();return}
     if(watch===saved&&Date.now()>=saved.until){syncPreparation();return}
     if(watch!==saved||saved.blocked||!visible()||!currentSnapshot(saved.snapshot)||Date.now()>=saved.until||statusFlight)return;
     if(flight){scheduleStatus(saved);return}
@@ -362,7 +379,7 @@
         showGhostAudit(result?.ok===true?result.ghost_audit:null,saved.snapshot);return;
       }
       if(unsupportedResult(result)){markProjectUnsupported(saved.snapshot);return}
-      if(result?.http_status===403||result?.http_status===404){saved.blocked=true;clearReady();resetSession({keepReady:true});return}
+      if(denyPreparedAccess(result,saved))return;
       if(result?.ok===true&&result.prepared===true&&typeof result.should_draft==='boolean'&&typeof result.revision==='string'&&result.revision&&result.latest_message_id===saved.snapshot.latest){
         if(saved.automatic)saved.automatic.phase='complete';
         if(ready?.kind!=='generated'){
@@ -376,14 +393,14 @@
             const proposal=await W.request('ai-draft.php','prepared_preview',{conversation_id:saved.snapshot.context.conversationId,latest_message_id:saved.snapshot.latest},{signal:current.controller?.signal,isCurrent});
             if(!isCurrent())return;
             if(unsupportedResult(proposal)){markProjectUnsupported(saved.snapshot);return}
-            if(proposal?.http_status===403||proposal?.http_status===404){saved.blocked=true;clearReady();resetSession({keepReady:true});return}
+            if(denyPreparedAccess(proposal,saved))return;
             if((!result.preparation_policy||proposal.preparation_policy?.allowed===true&&proposal.preparation_policy.binding===result.preparation_policy.binding)&&hasReadyProposal(proposal,saved.snapshot)&&proposal.prepared===true&&samePrepared(proposal,result)
                 &&timeValue(proposal.expires_at)>Date.now()&&timeValue(result.expires_at)>Date.now()){
               if(!(nativeGhost||proposal.draft_suggestion)||acceptsPassiveGhost()){
                 if(proposal.draft_suggestion?.latest_message_id===saved.snapshot.latest
                     &&canCompose()&&!detail.owner_read&&!detail.supervisor_read){
                   detail.draft_suggestion=proposal.draft_suggestion;
-                  passiveAttempts.set(detail.draft_suggestion,result);
+                  passiveAttempts.set(detail.draft_suggestion,{...result,policyToken:saved.policyToken});
                   // Arrival is independent of typing. Only the editor can
                   // report an impression, or attach a receipt to a real read.
                   window.WorkspaceV2ReplyEditor?.receiveGhostDetail?.(detail,'preview',trip);
@@ -414,6 +431,10 @@
     const permission=preparationPermission(),audit=auditMode();
     if(audit&&!canReadAudit()){stopWatching();return}
     if(projectUnsupported())return;
+    // A later enabled rule can follow a pause while the tab was hidden.
+    // Never carry a passive answer across that change, even on a failed poll.
+    const prior=passiveAttempt();
+    if(prior&&(!permission.allowed||prior.policyToken!==permission.token))withdrawPassiveAttempt();
     if(!permission.allowed){stopWatching({keepManual:true});return}
     if(watch&&watch.audit===audit&&watch.policyToken===permission.token&&currentSnapshot(watch.snapshot))return;
     stopWatching({keepManual:true});watch={snapshot:snapshot(),audit,auditQuickUntil:audit?Date.now()+15000:0,policyToken:permission.token,until:Math.min(Date.now()+600000,permission.until||Infinity)};void readStatus(watch);
@@ -573,7 +594,7 @@
     if(unsupportedResult(result)){markProjectUnsupported(view.snapshot);return}
     if(['context_changed','context_stale','stale_context','stale_revision','revision_changed'].includes(result?.error)){stale();return}
     if(action==='prepared'){
-      if(result?.http_status===403||result?.http_status===404){resetSession();return}
+      if(denyPreparedAccess(result))return;
       if(view.retryAction==='prepared'){status.textContent='Не удалось проверить AI-подсказку. Текст и файлы сохранены. Повторите проверку.';return}
       status.textContent='Не удалось проверить готовый ответ. Ваш текст и вложения сохранены. Можно сформировать ответ заново.';return;
     }
@@ -673,7 +694,7 @@
         const registered=await W.request('ai-draft.php','prepared',{conversation_id:saved.context.conversationId,latest_message_id:saved.latest},{signal:current.controller?.signal,isCurrent});
         if(!isCurrent()){sync();return false}
         if(unsupportedResult(registered)){markProjectUnsupported(saved);return false}
-        if(registered?.http_status===403||registered?.http_status===404){resetSession();return false}
+        if(denyPreparedAccess(registered))return false;
         if(!validResult(registered,saved)||registered.prepared!==true||!samePrepared(registered,result)||registered.draft!==result.draft){
           if(preparedRejected(registered)||validResult(registered,saved)&&registered.prepared===true){
             withdrawPassiveAttempt(registered);clearReady();
@@ -687,7 +708,7 @@
       if(!isCurrent()){sync();return false}
       if(unsupportedResult(checked)){markProjectUnsupported(saved);return false}
       if(checked?.ok!==true||checked.revision!==result.revision||checked.latest_message_id!==saved.latest){
-        if(checked?.http_status===403||checked?.http_status===404){resetSession();return false}
+        if(denyPreparedAccess(checked))return false;
         view.insertionIssue=true;
         if(result.prepared===true&&preparedRejected(checked))withdrawPassiveAttempt(checked);
         if(checked?.ok===true||['context_changed','context_stale','stale_context','stale_revision','revision_changed'].includes(checked?.error))stale();
@@ -733,7 +754,7 @@
       const result=await W.request('ai-draft.php','prepared',{conversation_id:saved.context.conversationId,latest_message_id:saved.latest},{signal:current.controller?.signal,isCurrent});
       if(!isCurrent())return false;
       if(unsupportedResult(result)){markProjectUnsupported(saved);showInsertionIssue(saved,unsupportedProjectText);return false}
-      if(result?.http_status===403||result?.http_status===404){resetSession();return false}
+      if(denyPreparedAccess(result))return false;
       if(!validResult(result,saved)||result.prepared!==true||!samePrepared(result,candidate)||result.draft!==candidate.draft){
         if(preparedRejected(result)||validResult(result,saved)&&result.prepared===true)withdrawPassiveAttempt(result);
         clearReady();showInsertionIssue(saved,result?.ok===true?'AI-подсказка изменилась. Проверьте актуальный вариант.':'Не удалось проверить AI-подсказку. Текст и файлы сохранены. Повторите проверку.');return false;
