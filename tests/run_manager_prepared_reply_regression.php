@@ -1253,6 +1253,25 @@ function preparedReplyLatePending(): void
     preparedReplyCheck('a pending probe reads version and state together without history or proposal',
         count($jobReads)===1 && !array_filter($reads,'preparedReplyHistoryRead')
         && !str_contains(implode(' ',$jobReads),'proposal_json') && !str_contains(implode(' ',$jobReads),'SELECT *'));
+    preparedReplyCheck('assigned pending probe verifies the latest message, owner and policy in one query',
+        count(array_filter($reads,static fn($sql)=>str_contains($sql,'FROM conversations')
+            ||str_contains($sql,'JOIN conversations')||str_contains($sql,'manager_personal_workspace_states')))===1);
+    $policy=ManagerPreparationPolicy::apply(null,['scope'=>'all','enabled'=>false]);
+    $state=$pdo->quote(json_encode(['ai_preparation'=>$policy],JSON_THROW_ON_ERROR));
+    $pdo->mutate("INSERT INTO manager_personal_workspace_states VALUES(1,1,$state,'".gmdate('Y-m-d H:i:s')."')");
+    preparedReplyCheck('a pause takes effect on the next assigned probe',$status()===$empty);
+    $enabled=ManagerPreparationPolicy::apply($policy,['scope'=>'all','enabled'=>true]);
+    $state=$pdo->quote(json_encode(['ai_preparation'=>$enabled],JSON_THROW_ON_ERROR));
+    $pdo->mutate("UPDATE manager_personal_workspace_states SET state_json=$state WHERE manager_id=1");
+    preparedReplyCheck('resuming under a new policy cannot revive an old assigned hint',$status()===$empty);
+    $pdo->mutate('DELETE FROM manager_personal_workspace_states WHERE manager_id=1');
+    $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','Клик','2026-10-19 10:02:00','max','{\"type\":\"callback\"}','synthetic','synthetic')");
+    preparedReplyCheck('an old screen cannot poll through a new service message',$status()===$empty);
+    $pdo->mutate('DELETE FROM messages WHERE id=3');
+    $pdo->mutate('UPDATE conversations SET manager_id=3 WHERE id=101');
+    preparedReplyCheck('an old assigned probe cannot follow reassignment',$status()===$empty);
+    $pdo->mutate('UPDATE conversations SET manager_id=1 WHERE id=101');
+    preparedReplyCheck('the same pending job is still visible to the authorized owner',$status()===$pending);
     preparedReplyCheck('old input polling is owner and screen specific and has no writes',
         $status(2)===$empty && $status(1,1)===$empty && $pdo->cacheWrites===$writes);
     $at=time()-90;
@@ -1429,7 +1448,7 @@ function preparedReplyTransferRetries(): void
 function preparedReplyLateClarifications(): void
 {
     require_once dirname(__DIR__).'/services/Manager3ConversationSnapshot.php';
-    foreach([
+    $cases=[
         'greeting'=>['Здравствуйте! Какие даты вылета вам подходят?',true],
         'infinitive'=>['Когда хотите вылететь?',true],
         'meal preference'=>['Подскажите, пожалуйста, какой тип питания вы предпочитаете?',true],
@@ -1468,7 +1487,18 @@ function preparedReplyLateClarifications(): void
         'availability'=>['Откуда вылет? Остались места?',false],
         'amount'=>['Какие даты вам подходят? Бюджет 120 000 ₽?',false],
         'promise'=>['Здравствуйте! Проверю наличие. Какие даты вам подходят?',false],
-    ] as $case=>$example){
+    ];
+    foreach(['prepare_selection','check_offer','answer_question'] as $action){
+        foreach([
+            'dates'=>'Какие даты вам подходят?',
+            'departure and dates'=>'Откуда вылет? Какие даты вам подходят?',
+            'city and dates'=>'Подскажите, пожалуйста, из какого города планируете вылет и на какие даты?',
+            'ages at travel'=>'Сколько лет детям на момент поездки?',
+        ] as $case=>$text)$cases["$action $case"]=[$text,true,$action];
+        $cases["$action dates with availability"]=['Какие даты вам подходят? Есть вылет?',false,$action];
+        $cases["$action dated departure"]=['Из какого города планируете вылет и на какие даты? Вылет завтра?',false,$action];
+    }
+    foreach($cases as $case=>$example){
         [$text,$reusable]=$example;
         $action=$example[2]??'clarify';
         $pdo=preparedReplyFixture();

@@ -781,9 +781,13 @@ on an authorized read of the same revision. For three questions or the
 additional family and departure phrases, each must match a complete
 request. The same complete-request rule applies to every question if the
 manager still needs to check an offer, prepare options or answer a question.
-The manager's next action stays intact. This neither rewrites the job nor
+This includes asking about suitable dates, the city and dates of departure,
+and the children's ages at travel. The manager's next action stays intact.
+This neither rewrites the job nor
 extends its stored lifetime.
 An open editor briefly probes the exact latest input for a ready suggestion.
+For an assigned pending job, each probe checks the current owner, latest
+message and personal preparation rule in a single database read.
 A retired automatic job ends the probes while its deduplication key is retained.
 No background entry point delivers a reply.
 

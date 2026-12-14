@@ -94,14 +94,25 @@ final class ManagerPreparedReplyService
         }
         $age=time()-$since;
         if($age<0 || $age>=12)return [null,false];
+        // While an assigned job is running, check the visible tail and the
+        // owner's current rule together. No policy is cached across probes.
+        if($same && (int)$job['manager_id']>0){
+            $q=$pdo->prepare("SELECT (SELECT MAX(m.id) FROM messages m WHERE m.conversation_id=c.id) AS tail_id,
+                    c.manager_id AS policy_current_owner,c.status AS policy_current_status,
+                    c.project_key AS policy_current_project,s.state_json AS policy_personal_json
+                FROM conversations c LEFT JOIN manager_personal_workspace_states s ON s.manager_id=c.manager_id
+                WHERE c.id=? AND c.manager_id=? AND c.status='manager' AND c.project_key='anytour' AND c.is_test=0");
+            $q->execute([$cid,$viewer]);
+            $scope=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+            return [null,$scope!==false && (int)$scope['tail_id']===$latest
+                && ManagerPreparationPolicy::matchesInventory($job+$scope)];
+        }
         $last=$pdo->prepare("SELECT MAX(m.id) FROM messages m JOIN conversations c ON c.id=m.conversation_id
             WHERE c.id=? AND c.manager_id=? AND c.status='manager' AND c.project_key='anytour' AND c.is_test=0");
         $last->execute([$cid,$viewer]);
         if((int)$last->fetchColumn()!==$latest)return [null,false];
         if(!$same)return [null,ManagerPreparationPolicy::effective($pdo,$viewer,$cid,'anytour')['allowed']];
-        return [null,(int)$job['manager_id']===0
-            ? self::waitingTakeOwner($pdo,$job)===$viewer
-            : ManagerPreparationPolicy::matchesJob($pdo,$job)];
+        return [null,self::waitingTakeOwner($pdo,$job)===$viewer];
     }
 
     public static function automaticBaseId(int $conversationId, int $touristMessageId): string
@@ -1413,11 +1424,12 @@ final class ManagerPreparedReplyService
                 .')\z/u',$request))continue;
             $original=$original&&!array_diff($words,$neutral);
             $specific=$specific&&preg_match('/\A(?:(?:подскажите|уточните) (?:пожалуйста )?)?(?:'
-                .'откуда вылет|из какого города (?:вы )?планируете вылет(?: и на сколько ночей)?'
+                .'откуда вылет|из какого города (?:вы )?планируете вылет(?: и на (?:сколько ночей|какие даты))?'
+                .'|какие даты(?: вылета)? (?:вам )?(?:подходят|удобны)'
                 .'|из какого города (?:вам )?удобн(?:о|ее) вылет(?:ать|еть)'
                 .'|на сколько ночей (?:вы )?планируете (?:отдых|поездку)'
                 .'|сколько (?:человек|взрослых(?: и детей)?)(?: поедет| поедут)?'
-                .'|(?:будут|поедут) ли с вами дети|сколько лет детям'
+                .'|(?:будут|поедут) ли с вами дети|сколько лет детям(?: на момент поездки)?'
                 .'|(?:если (?:да|с детьми) )?сколько (?:им|детям|реб[её]нку) (?:будет )?лет(?: на момент поездки)?'
                 .'|(?:есть ли|какие)(?: у вас)? пожелания по отелю и питанию'
                 .')\z/u',$request);
