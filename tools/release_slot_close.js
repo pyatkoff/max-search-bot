@@ -555,6 +555,12 @@ async function verifyInterfaceWave(api,r,terminalJobs,bindingName) {
   await verifyMetadataConsumers(api,snapshot.runs,c);
 }
 
+function verifyInterfaceBinding(pin,pr,b,createdAt) {
+  requireValue(b&&pin.pr===b.pr&&pin.comment_id===b.comment_id&&pin.owner_id===b.owner_id
+    &&pin.updated_at===b.updated_at&&pin.source===b.head_sha
+    &&stamp(pr.merged_at)&&b.updated_at<=pr.merged_at&&pr.merged_at<=createdAt,'interface_binding_changed');
+}
+
 async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = false, proofFile = null, manager3 = null }) {
   const c = context(env, event);
   if(manager3!==null){
@@ -588,11 +594,7 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
   const terminalPrepared=before?.repository_release?.repository_sha===c.sha
     &&before.repository_release.phase==='pending_terminal';
   let b = binding(pr, c.sha);
-  if(manager3)requireValue(b&&!terminalPrepared&&manager3.pin.pr===b.pr
-    &&manager3.pin.comment_id===b.comment_id&&manager3.pin.owner_id===b.owner_id
-    &&manager3.pin.updated_at===b.updated_at&&manager3.pin.source===b.head_sha
-    &&stamp(pr.merged_at)&&b.updated_at<=pr.merged_at&&pr.merged_at<=event.workflow_run.created_at,
-    'interface_binding_changed');
+  if(manager3)verifyInterfaceBinding(manager3.pin,pr,terminalPrepared?null:b,event.workflow_run.created_at);
   if (!b) {requireValue(!terminalPrepared,'prepared_binding_removed');return 'not_opted_in';}
   const recordPath = '/issues/comments/' + b.comment_id;
   // An unchanged terminal has its own honest text. Read the typed result before
@@ -936,6 +938,34 @@ function onlyMetadataSteps(job,allowed,required) {
   for(const step of job.steps)requireValue(step.status==='completed'
     &&(allowed.has(step.name)?['success','skipped'].includes(step.conclusion):step.conclusion==='skipped'),
     'unchanged_operation_executed');
+}
+// A direct reader runs before (and is required by) the terminal. Authenticate
+// just its unique origin and Deploy proof here. The closer still requires the
+// full wave and verifies every skipped action after all readers finish.
+async function verifyInterfaceReader(api,c,parent,{pin,proof}) {
+  const get=path=>api('GET',release.API_ROOT+path);
+  const file=c.workflow.slice(PREFIX.length);
+  requireValue(NOOP_JOBS.has(file)&&NOOP_JOBS.get(file)===c.job,'interface_consumer_job');
+  const rows=release.boundedList(await get('/actions/runs?head_sha='+c.sha+'&per_page=100'),
+    'workflow_runs','incomplete_runs');
+  const deployments=rows.filter(r=>r.path===release.DEPLOY);
+  const readers=rows.filter(r=>r.path===c.workflow&&r.event==='workflow_run');
+  requireValue(deployments.length===1&&deployments[0].id===parent.id&&parent.event==='push'
+    &&parent.run_attempt===1&&readers.length===1&&String(readers[0].id)===c.id,'interface_origin');
+  const [deploy]=deployments,[reader]=readers;
+  validRun(deploy,c,release.DEPLOY,'push','Deploy production');
+  validRun(reader,c,c.workflow,'workflow_run',REQUIRED.find(([name])=>name===file)[2],
+    'deploy-proof:v1:'+parent.id+':1');
+  requireValue(deploy.status==='completed'&&deploy.conclusion==='success'
+    &&deploy.created_at===parent.created_at&&deploy.head_commit?.id===c.sha
+    &&typeof deploy.head_commit.message==='string'&&!deploy.head_commit.message.includes(ACTIVATION.marker)
+    &&parent.head_commit?.id===c.sha&&parent.head_commit.message===deploy.head_commit.message
+    &&reader.status==='in_progress'&&reader.conclusion===null&&reader.created_at>=deploy.created_at
+    &&reader.display_title===c.run.display_title&&reader.created_at===c.run.created_at,'interface_origin');
+  await verifyInterfaceJobs(get,{sha:c.sha,deploy:parent.id},proof);
+  requireValue(id(pin.pr),'interface_binding_changed');
+  const pr=await get('/pulls/'+pin.pr);
+  verifyInterfaceBinding(pin,pr,binding(pr,c.sha),deploy.created_at);
 }
 async function verifyMetadataConsumers(api,snapshot,c) {
   const get=path=>api('GET','/repos/'+REPOSITORY+path);
@@ -1638,7 +1668,7 @@ module.exports = { REQUIRED, CLOSER, ACTIVATION, context, binding, gateState, se
   publisherBodyRecord,resumePublisherBodyTerminal,
   resumeUnpublishedTerminal,resumePriorWaveTerminal,
   recoveryLog,resumeTerminal,resumeGateTerminal,terminalReads,
-  interfaceTerminalRecord,interfaceActivation,interfacePublicationCommit,verifyInterfaceWave,
+  interfaceTerminalRecord,interfaceActivation,interfacePublicationCommit,verifyInterfaceWave,verifyInterfaceReader,
   verifyConfigure, verifyActivation, closeRelease, makeApi, INSTALL_JOBS, VERIFY_STEPS, stepResult, copiedExecution,
   deploymentHistory, admitVerification, selectRecoveryRuns, selectReleaseRuns, stageStatus, bindingSnapshot, gateReferences,
   onlyMetadataSteps,verifyUnchangedJobs,prepareRecord,PUBLIC_DIAGNOSTIC_JSON,diagnosticsTree,publishDiagnostics,

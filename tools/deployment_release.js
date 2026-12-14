@@ -2308,8 +2308,9 @@ async function resolveCurrent(api,c,location,{defer=false,manager3Observation=nu
 async function finalResolution(api,c,location,result) {
   if(location){
     const current=await readRecord(api);
+    const exactCommit=result.kind==='manager3_interface'||location.record.repository_release?.kind==='manager3_interface';
     requireValue(current.blob===location.blob&&current.record_digest===location.record_digest
-      &&(location.record.repository_release?.kind!=='manager3_interface'||current.commit===location.commit),
+      &&(!exactCommit||current.commit===location.commit),
       'deployment_result_changed');
   }
   requireValue((await api('GET',API_ROOT+'/git/ref/heads/main'))?.object?.sha===c.sha,'main_changed');
@@ -2839,7 +2840,32 @@ async function resolveRankedHotelTransfer(inputs,p=HOTEL_RANKED_46) {
   }
   return {...await resolveHotelTransfer(inputs,p), ranked_index_digest:p.plan_digest, ranked_artifact_id:String(p.native_artifact)};
 }
-async function resolveConsumer({env,event,api,manager3Observation=null,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>performance.now()}) {
+// Test-only, pre-terminal route. Diagnostics must still contain the pinned
+// closed APP. A Jobs-bound proposal may resolve metadata for its direct gates,
+// but cannot prove closure or serve as a new installation baseline.
+async function readInterfacePreview(api,c,parent,location,preview) {
+  const {verifyInterfaceReader,bindingSnapshot}=require('./release_slot_close');
+  const {pin}=preview;
+  const check=()=>verifyInterfaceReader(api,c,parent,preview);
+  await check();
+  const result=await resolveManager3Interface(api,{sha:c.sha,deploy:parent.id},location,preview);
+  await check();
+  await requireOps(api,pin.base);
+  await observeManager3Interface(preview);
+  const binding=await requireCurrentBinding(api,c.sha);
+  requireValue(same(bindingSnapshot(binding),bindingSnapshot({...pin,head_sha:pin.source})),'interface_binding_changed');
+  return finalResolution(api,c,location,{...resolution(c.sha,result.application_sha,result.kind,false),
+    phase:result.phase,baseline_eligible:false,interface_version:pin.version});
+}
+async function resolveConsumer({env,event,api,manager3Observation=null,manager3Preview=null,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>performance.now()}) {
+  if(manager3Preview!==null){
+    requireValue(manager3Observation===null&&env.GITHUB_EVENT_NAME==='workflow_run'
+      &&env.GITHUB_REF==='refs/heads/main'&&object(manager3Preview)&&object(manager3Preview.pin)
+      &&object(manager3Preview.proof)&&object(manager3Preview.activation)&&typeof manager3Preview.observe==='function'
+      &&typeof manager3Preview.readAsset==='function','interface_consumer_unsupported');
+    const {repository,output,observe,readAsset,pin,activation,proof}=manager3Preview;
+    manager3Preview={repository,output,observe,readAsset,...clone({pin,activation,proof})};
+  }
   if(manager3Observation!==null)requireValue(typeof manager3Observation==='function'
     &&env.GITHUB_REF==='refs/heads/main'&&['schedule','workflow_dispatch'].includes(env.GITHUB_EVENT_NAME),
     'interface_consumer_unsupported');
@@ -2902,6 +2928,7 @@ async function resolveConsumer({env,event,api,manager3Observation=null,sleep=ms=
   runIdentity(parent,{id:parent.id,attempt:parent.run_attempt,head:c.sha,workflow:DEPLOY,event:parent.event});
   requireValue(['push','workflow_dispatch'].includes(parent.event)
     &&c.run.display_title==='deploy-proof:v1:'+parent.id+':'+parent.run_attempt,'untrusted_parent_origin');
+  if(manager3Preview!==null)return readInterfacePreview(api,c,clone(parent),location,manager3Preview);
   const receipt=installationReceipt(location.record);
   if(!location.record.repository_release){
     requireValue(receipt.sha===c.sha&&String(receipt.run_id)===String(parent.id),'installation_source_mismatch');

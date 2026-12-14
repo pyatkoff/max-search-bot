@@ -164,6 +164,111 @@ async function verifyInterface(app, output, expected, snapshot, sibling) {
   assert.equal(observations, 2);
 }
 
+async function interfaceReaders(f, manager3, location, observation) {
+  const R = require('../tools/deployment_release');
+  const C = require('../tools/release_slot_close');
+  const {pin, observe, proof, activation, readAsset} = manager3;
+  const {base, merge} = pin;
+  const {parent, own} = f.wave;
+  const deploy = f.jobs.get(parent.id).find(job => job.name === 'deploy');
+  const verify = f.jobs.get(parent.id).find(job => job.name === 'verify');
+  // The seven direct readers have to finish BEFORE the closer can collect
+  // its gates. No terminal for this merge, activation, or sibling is needed.
+  const readers = f.wave.wave.filter(r => r.event === 'workflow_run' && !r.path.endsWith(C.ACTIVATION.file));
+  assert.equal(readers.length, 7);
+  const later = [...f.wave.wave.filter(r => r.event === 'workflow_run'), own];
+  const laterJobs = new Map(later.map(row => [row.id, f.jobs.get(row.id)]));
+  for (const row of later) {
+    f.runs.delete(row.id);
+    f.jobs.delete(row.id);
+  }
+  const early = (row, overrides = {}, env = {}) => R.resolveConsumer({api: f.api, event: f.wave.event,
+    env: {...f.wave.env, GITHUB_RUN_ID: String(row.id), GITHUB_JOB: laterJobs.get(row.id)[0].name,
+      GITHUB_WORKFLOW_REF: R.REPOSITORY + '/' + row.path + '@refs/heads/main', ...env},
+    manager3Preview: manager3, ...overrides});
+  const expectedRead = {repository_sha: merge, application_sha: base, kind: 'manager3_interface',
+    perform_actions: false, ready: true, baseline_eligible: false, interface_version: pin.version,
+    phase: 'pending_closure'};
+  for (const row of readers) {
+    const child = {...row, status: 'in_progress', conclusion: null};
+    f.runs.set(row.id, child);
+    const from = f.calls.length;
+    assert.deepEqual(await early(child), expectedRead);
+    assert.equal(f.calls.slice(from).some(x => later.some(r =>
+      x.path.includes('/actions/runs/' + r.id + '/attempts/'))), false);
+    f.runs.delete(row.id);
+  }
+  const live = {...readers[0], status: 'in_progress', conclusion: null};
+  f.runs.set(live.id, live);
+  const preview = changes => early(live, {manager3Preview: {...manager3, ...changes}});
+  await assert.rejects(early(live, {manager3Preview: null}), /superseded_deployment_result/);
+  await assert.rejects(early(live, {}, {GITHUB_JOB: 'release-slot'}), /interface_consumer/);
+  f.runs.set(own.id, own);
+  await assert.rejects(early(own), /interface_consumer/);
+  f.runs.delete(own.id);
+  await assert.rejects(preview({proof: {...proof, run_id: '1200'}}), /interface_publication/);
+  await assert.rejects(preview({observe: async () => ({...observation, price_clear: false})}), /admission_revoked/);
+  await assert.rejects(preview({observe: async () => ({...observation, active: {...activation, version: 'old'}})}), /inactive_switch/);
+  await assert.rejects(preview({readAsset: async url => ({...await readAsset(url), bytes: Buffer.from('stale')})}), /readback/);
+  let calls = 0;
+  await assert.rejects(preview({observe: async () => ({...observation, admitted: ++calls < 3})}), /admission_revoked/);
+  assert.equal(calls, 3);
+  const oldTerminal = f.jobs.get(2000).find(j => j.name === 'release-slot').steps.at(-1);
+  oldTerminal.conclusion = 'failure';
+  await assert.rejects(early(live), /terminal_step_unconfirmed/);
+  oldTerminal.conclusion = 'success';
+  f.hook = ({path}) => path.includes('/contents/ops_status.json') ? {sha: merge} : undefined;
+  await assert.rejects(early(live), /diagnostics_unconfirmed/);
+  f.hook = null;
+  deploy.steps[1].conclusion = 'success';
+  await assert.rejects(early(live), /operation_executed/);
+  deploy.steps[1].conclusion = 'skipped';
+  f.runs.set(4100, {...parent, id: 4100});
+  await assert.rejects(early(live), /interface_origin/);
+  f.runs.delete(4100);
+  f.runs.set(4100, {...live, id: 4100});
+  await assert.rejects(early(live), /interface_origin/);
+  f.runs.delete(4100);
+  parent.run_attempt = 2;
+  await assert.rejects(early(live), /untrusted_run/);
+  parent.run_attempt = 1;
+  await assert.rejects(early(live, {manager3Observation: observe}), /interface_consumer/);
+  await assert.rejects(early(live, {event: {...f.wave.event, workflow_run: {...parent, event: 'workflow_dispatch'}}}),
+    /interface_origin/);
+  const message = parent.head_commit.message;
+  parent.head_commit.message = C.ACTIVATION.marker;
+  await assert.rejects(early(live, {event: {...f.wave.event, workflow_run: parent}}), /interface_origin/);
+  parent.head_commit.message = message;
+  const beforeMerge = f.pr.merged_at;
+  f.pr.merged_at = '2026-11-07T06:00:00Z';
+  await assert.rejects(early(live), /interface_binding_changed/);
+  f.pr.merged_at = beforeMerge;
+  await assert.rejects(preview({observe: async () => ({...observation, installed: merge})}), /admission_revoked/);
+  const prior = f.head;
+  calls = 0;
+  await assert.rejects(preview({observe: async () => {
+    if (++calls === 3) f.putRecord(location.record, prior);
+    return observation;
+  }}), /deployment_result_changed/);
+  f.head = prior;
+  const proofStep = verify.steps[0].name;
+  await assert.rejects(preview({observe: async () => {
+    verify.steps[0].name = proofStep + 'changed';
+    return observation;
+  }}), /interface_publication_mismatch/);
+  verify.steps[0].name = proofStep;
+  const active = f.comment;
+  f.comment = {...active, body: 'PR56: установлено, выпуск свободен'};
+  await assert.rejects(early(live), /publisher|record|released/);
+  f.comment = active;
+  for (const row of later) {
+    f.runs.set(row.id, row);
+    f.jobs.set(row.id, laterJobs.get(row.id));
+  }
+  assert.deepEqual(await R.readRecord(f.api), location);
+  console.log(JSON.stringify({synthetic: true, readers: readers.length, ...expectedRead}));
+}
+
 async function interfaceClosure(repository, output, expected, activation, readAsset) {
   const R = require('../tools/deployment_release');
   const C = require('../tools/release_slot_close');
@@ -206,6 +311,8 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   const manager3 = {repository, output, pin, activation, proof, observe, readAsset};
   const check = (change = {}, options = {}) => C.closeRelease({...f.options(), prepare: true,
     manager3: {...manager3, ...change}, ...options});
+  await interfaceReaders(f, manager3, location, observation);
+  reads = 0;
   const result = await check();
   assert.equal(result.kind, 'manager3_interface');
   assert.equal(result.repository_sha, merge);
@@ -440,6 +547,7 @@ async function interfaceClosure(repository, output, expected, activation, readAs
     event: {repository: repo, ref: 'refs/heads/main', after: merge}};
   assert.equal((await R.resolveConsumer(pushOptions)).kind, 'installed');
   await assert.rejects(R.resolveConsumer({...pushOptions, manager3Observation: observe}), /interface_consumer/);
+  await assert.rejects(R.resolveConsumer({...pushOptions, manager3Preview: manager3}), /interface_consumer/);
   await assert.rejects(consume(observe, 'workflow_run'), /interface_consumer/);
   f.runs.delete(push.id);
   await assert.rejects(consume(async () => {
