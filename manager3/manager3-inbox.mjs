@@ -623,6 +623,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (example) example.hidden=!showExample;
       idea.hidden=!available && !showExample;
       idea.textContent=available?suggestion.text:showExample?phrase:'';
+      if (available) field.setAttribute('aria-keyshortcuts','Tab ArrowRight');
+      else field.removeAttribute('aria-keyshortcuts');
       const revised=preview.hidden && !changed && quote!==null && trip.panel.hidden && item.revision;
       confirmText.hidden=!revised || !needsReview();
       const obsolete=!!revised && previousTotal();
@@ -648,8 +650,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       field.dispatchEvent(new Event('input'));
       field.focus();
     }) : null;
-    const insert=button('','Вставить Ghost',()=>{
-      if (!active() || !preview.hidden || field.value) return;
+    // Touch can dispatch click to a replacement button after a trip switch.
+    // Keyboard and assistive activation do not need a pointer gesture.
+    let pressed=false;
+    const insert=button('','Вставить Ghost',event=>{
+      const retargeted=event.detail>0 && !pressed;
+      pressed=false;
+      if (retargeted || !active() || !preview.hidden || field.value) return;
       if (!valid()) return update();
       verified.checked=false;
       field.value=suggestion.text;
@@ -658,6 +665,23 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       update();
       field.focus();
       field.setSelectionRange(field.value.length,field.value.length);
+    });
+    insert.addEventListener('pointerdown',()=>{pressed=true});
+    insert.addEventListener('pointercancel',()=>{pressed=false});
+    // Candidate navigation belongs to the IME even on unflagged keydowns.
+    let composing=false;
+    field.addEventListener('compositionstart',()=>{composing=true;});
+    field.addEventListener('compositionend',()=>{composing=false;});
+    field.addEventListener('blur',()=>{composing=false;});
+    // Keyboard and touch use the same current-trip and expiry checks.
+    field.addEventListener('keydown',event=>{
+      if (event.defaultPrevented || composing || event.isComposing || event.keyCode===229 ||
+          event.repeat || event.shiftKey ||
+          event.ctrlKey || event.altKey || event.metaKey ||
+          (event.key!=='Tab' && event.key!=='ArrowRight')) return;
+      if (!active() || field.hidden || field.value || insert.hidden || !valid()) return;
+      event.preventDefault();
+      insert.click();
     });
     verified.addEventListener('change',()=>{if (active()) update()});
     const only=button('m3in-only','Посмотреть только подборку',event=>{
@@ -719,6 +743,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       resume();
     }
     function sync(next,stale=false) {
+      if (next!==suggestion) pressed=false;
       suggestion=next;
       changed=stale;
       if (stale) {verified.checked=false;trip.close()}
@@ -728,7 +753,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         review=!!item.draft;
         edit();
       }
-      if (active()) update();
+      if (active()) {
+        update();
+        // A late suggestion adds height above the caret on short screens.
+        if (next && !idea.hidden && doc.activeElement===field) field.scrollIntoView({block:'nearest'});
+      }
     }
     return {sync,restore,leave,destroy() {
       if (active()) leave();
@@ -985,6 +1014,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (row.action==='task') return ['Проверить задачу','Наступил срок'];
     if (row.action==='assign') return ['Найти ответственного','Диалог без менеджера'];
     if (row.action!=='reply') return ['Посмотреть переписку','Последняя активность'];
+    // A later reaction may change the intent. Keep both turns visible and
+    // wait for the fresh conversation before offering a reply.
+    if (row.question) return ['Подготовить ответ','После вопроса турист нажал кнопку'];
     const text=normalize(row.preview);
     if (/(?:перезвоните|позвоните|можно мне перезвонить|давайте созвонимся)/u.test(text)
         && !/(?:^|[^\p{L}])(?:не |без |уже |в \d|после \d)/u.test(text)) {
@@ -1004,7 +1036,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const [action,reason,phrase]=ideaFor(row);
     const card=el('section','m3in-first');
     card.append(portrait(row),el('small','',reason+' · '+channelLabel(row)),el('h2','',row.name || 'Без имени'),
-      el('p','m3in-quote',row.preview || 'Нет текста'),el('h3','',action));
+      el('p','m3in-quote',row.question || row.preview || 'Нет текста'),el('h3','',action));
+    if (row.question) card.append(el('p','m3in-preview',row.preview));
     if (phrase) card.append(el('p','m3in-sample',phrase));
     const open=button('m3in-primary','Открыть переписку',event=>{
       if (event.detail>1 || !chat.contains(card) || selected || busy || visible.get(row)!==item ||
@@ -1038,6 +1071,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const label=el('span','m3in-action',action);
       label.title=reason;
       item.append(label);
+      if (row.question) item.append(el('span','m3in-sample',row.question));
       if (phrase) item.append(el('span','m3in-sample',phrase));
     }
     item.append(el('span','m3in-preview',row.preview||'Нет текста'));
@@ -1090,6 +1124,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       searchText.set(row,fields);
     }
     if (fields.name.includes(q)) return true;
+    if (ideas && row.question) {
+      fields.question??=normalize(row.question);
+      if (fields.question.includes(q)) return true;
+    }
     fields.preview??=normalize(row.preview);
     const hit=fields.preview.indexOf(q);
     if (hit<0) return false;
@@ -1958,7 +1996,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         visible.clear();
         list.replaceChildren();
         missedPosition=null;
-        renderRows();
+        // The extra question is searchable only where it is visible.
+        renderRows(lastFilter?.query ?? '',true);
       }
       const opener=chat.querySelector('.m3in-switch');
       if (selected) showSwitcher(opener || target);

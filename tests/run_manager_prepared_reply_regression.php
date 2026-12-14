@@ -881,6 +881,34 @@ function preparedReplyManager3Inbox(): void
         ($single['conversations'][0]??null)===['id'=>101,'project_key'=>'anytour','channel'=>'telegram',
             'display_name'=>'PRIVATE working label','last_preview_text'=>'Подберите тур в Турцию на двоих, бюджет 200000 рублей.',
             'priority_reason'=>'recent','next_action'=>'reply'] && !$single['has_more'] && $single['viewer_id']===2);
+    $tap=static function(int $id)use($pdo):void{
+        $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,metadata_json) VALUES
+            ($id,101,'inbound','customer','tour_like_PRIVATE','{\"type\":\"callback\"}')");
+    };
+    $tap(3);$tap(4);
+    $resumed=$read()['conversations'][0]??[];
+    preparedReplyCheck('M3 Ideas keeps the unanswered question across button events while Dialogues retains the action',
+        ($resumed['next_action']??null)==='reply' &&
+        ($resumed['reply_context']??null)===$single['conversations'][0]['last_preview_text'] &&
+        $resumed['last_preview_text']!==$resumed['reply_context'] &&
+        !str_contains(json_encode($resumed),'tour_like_PRIVATE'));
+    foreach ([
+        ['outbound','manager','Готово',null],
+        ['inbound','customer','Вложение','{"is_deleted":true}'],
+        ['inbound','customer','','{"attachments":[{"type":"image"}]}'],
+        ['inbound','customer','Скрыто','{broken'],
+        ['inbound','customer','Запуск','{"type":"start"}']
+    ] as $case=>[$direction,$sender,$text,$raw]) {
+        $meta=$raw===null?'NULL':$pdo->quote($raw);
+        $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,metadata_json) VALUES
+            (5,101,'$direction','$sender','$text',$meta)");
+        $tap(6);
+        $closed=$read()['conversations'][0]??[];
+        preparedReplyCheck("M3 Ideas never steps past a reply or uncertain turn $case",
+            ($closed['next_action']??null)==='review' && !isset($closed['reply_context']));
+        $pdo->mutate('DELETE FROM messages WHERE id>=5');
+    }
+    $pdo->mutate('DELETE FROM messages WHERE id>=3');
     $dir=sys_get_temp_dir().'/m3-portrait-'.bin2hex(random_bytes(6));
     mkdir($dir,0700);
     $fetches=0;
