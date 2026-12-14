@@ -83,7 +83,12 @@ deploy_check_manager3_lock() {
   [[ "$(realpath -e -- "$root")" == "$root" && -f "$lock" && ! -L "$lock" ]] || return 1
   named="$(stat -Lc '%d:%i:%h' -- "$lock")" || return 1
   opened="$(stat -Lc '%d:%i' -- "/proc/$$/fd/6")" || return 1
-  [[ "$named" == "$opened:1" && ! -e "$root/pending.json" && ! -L "$root/pending.json" ]]
+  [[ "$named" == "$opened:1" && ! -e "$root/pending.json" && ! -L "$root/pending.json" ]] || return 1
+  if [[ -n "$deploy_manager3_target" ]]; then
+    [[ -L "$root/current" && "$(readlink -- "$root/current")" == "$deploy_manager3_target" ]]
+  else
+    [[ ! -e "$root/current" && ! -L "$root/current" ]]
+  fi
 }
 
 deploy_lock_manager3_release() {
@@ -104,7 +109,38 @@ deploy_lock_manager3_release() {
   [[ -f "$lock" && ! -L "$lock" ]] || return 1
   exec 6< "$lock" || return 1
   flock --shared --nonblock 6 || return 1
+  # Persist in the lock-owning shell for the checks before reset and through migrations.
+  deploy_manager3_target=
+  if [[ -e "$root/current" || -L "$root/current" ]]; then
+    deploy_manager3_target="$(readlink -- "$root/current")" || return 1
+  fi
   deploy_check_manager3_lock "$root"
+}
+
+deploy_manager3_ui_guard() {
+  local root="$1" candidate="$2" base revision
+  [[ -n "$deploy_manager3_target" ]] || return 0
+  # Ask the installed reader to validate the pointer, manifest, bound CORE
+  # and every asset. Do not load code from the proposed checkout.
+  base="$(php -n -d allow_url_fopen=0 -r '
+    require "services/Manager3WorkspaceAssets.php";
+    $version = Manager3WorkspaceAssets::active(getcwd());
+    if ($version === null || $argv[1]."/".$version !== $argv[2]) exit(1);
+    $raw = file_get_contents($argv[1]."/".$version."/manifest.json", false, null, 0, 8193);
+    if (!$raw || hash("sha256", $raw) !== substr($version, 0, 64)) exit(1);
+    echo json_decode($raw, true, 8, JSON_THROW_ON_ERROR)["base"];
+  ' "$root" "$deploy_manager3_target" 2>/dev/null)" || return 1
+  [[ "$base" =~ ^[0-9a-f]{40}$ ]] || return 1
+  # A retained overlay must not mask a new bundled UI or outlive its
+  # Manager3 read endpoints. Adoption needs a separate coordinated switch.
+  for revision in HEAD "$candidate"; do
+    git --no-replace-objects merge-base --is-ancestor "$base" "$revision" || return 1
+    git --no-replace-objects diff --quiet --no-ext-diff --no-renames --ignore-submodules=none \
+      "$base" "$revision" -- manager3 ':(exclude)manager3/README.md' \
+      'manager/manager3-*' 'services/Manager3*' || return 1
+  done
+  deploy_check_manager3_lock "$root" || return 1
+  printf '%s\n' manager3_ui_guard=compatible
 }
 
 deploy_hotel_catalogue_guard() {
@@ -141,6 +177,8 @@ deploy_hotel_catalogue_guard() {
     { printf '%s\n' 'manager2_style_guard=lock_unavailable' >&2; return 1; }
   deploy_lock_manager3_release "$private_root/manager3-ui-releases" ||
     { printf '%s\n' 'manager3_ui_guard=lock_unavailable' >&2; return 1; }
+  deploy_manager3_ui_guard "$private_root/manager3-ui-releases" "$candidate" ||
+    { printf '%s\n' 'manager3_ui_guard=refused' >&2; return 1; }
   deploy_manager2_style_guard "$private_root/manager2-style-releases" "$candidate" ||
     { printf '%s\n' 'manager2_style_guard=refused' >&2; return 1; }
   if [[ -e "$releases/pending.json" || -L "$releases/pending.json" ]]; then
