@@ -823,6 +823,20 @@ jobs:
           test ! -e "$snapshot"
           CLEAN_REMOTE
 
+      - name: Check Manager3 receipt transport
+        if: ${{ false && success() && github.event_name == 'push' && github.run_attempt == '1' && needs.deploy.outputs.kind == 'installed' && steps.publication.outcome == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PUBLICATION_ID: ${{ steps.publication.outputs.artifact-id }}
+          PUBLICATION_DIGEST: ${{ steps.publication.outputs.artifact-digest }}
+        shell: bash
+        run: |
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          if ! timeout --foreground -k 2s 60s node tools/manager3_transfer_check.js --verify; then
+            echo '::warning::manager3_transport=unconfirmed manager3_admitted=false perform_actions=false'
+          fi
+
       - name: Require complete installed verification
         if: always()
         env:

@@ -7,6 +7,7 @@ const {createHash} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const R = require('./deployment_release');
+const {transferMetadata, runningStep} = require('./manager3_transfer');
 const {checkPublisher} = require('./manager3_ui_publisher');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const assets = ['manager3.css', 'reader.css', 'manager3.js', 'reader.js'];
@@ -51,17 +52,6 @@ async function receiveReceipt(api, parent, inputs) {
   return {...inputs, ...await readPacket(api, parent)};
 }
 
-async function transferMetadata(api, parent, name) {
-  R.requireValue(parent.event === 'push' && parent.run_attempt === 1 && id(parent.id)
-    && id(parent.repository?.id) && parent.repository.full_name === R.REPOSITORY
-    && parent.head_repository?.id === parent.repository.id, 'interface_origin');
-  const meta = await R.findArtifact(api, parent, name);
-  R.requireValue(id(meta.id) && meta.workflow_run?.repository_id === parent.repository.id
-    && meta.workflow_run.head_repository_id === parent.repository.id, 'interface_artifact_origin');
-  R.requireArtifactMeta(meta, parent, name);
-  return meta;
-}
-
 async function readPacket(api, parent) {
   const name = artifactName(parent.id);
   const meta = await transferMetadata(api, parent, name);
@@ -71,15 +61,6 @@ async function readPacket(api, parent) {
     && pin.merge === parent.head_sha && pin.run_id === String(parent.id), 'interface_transfer_mismatch');
   const transfer = {job_id, artifact_id:meta.id, zip_sha256:meta.digest.slice(7), created_at:meta.created_at};
   return {pin, activation, proof:proposal(pin, activation, transfer)};
-}
-
-function runningStep(job, step) {
-  const running = job.steps.filter(s => s.status === 'in_progress');
-  const [current] = running;
-  R.requireValue(running.length === 1 && current.name === step && current.conclusion === null
-    && current.completed_at === null && R.stamp(current.started_at) && current.started_at >= job.started_at
-    && id(current.number), 'interface_transfer_step');
-  return current;
 }
 
 // Offline rehearsal of the existing deploy job. GITHUB_JOB identifies a
