@@ -144,7 +144,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   const draftKey=row=>row.channel+'/'+row.id;
   let composer=null;
   // A working quote is separate from the editable answer. Never use a price
-  // parsed from chat, Ghost or the other offer. Both fees cover ONE shared bag.
+  // parsed from chat, Ghost or the other offer. Each fee covers the whole party for one leg.
   const unfinished=item=>item.draft || item.plan || item.previous;
   const hasDraft=row=>journeys.get(draftKey(row))?.items.some(unfinished) || false;
   function kopecks(raw) {
@@ -158,25 +158,36 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const dates=a.depart!==b.depart || a.back!==b.back?'Даты различаются. ':'';
     return dates+(delta?'Вариант '+(delta<0?1:2)+' дешевле на '+rubles(Math.abs(delta))+' за всех.':'Итоги за всех равны.');
   }
+  const withoutBags=plan=>plan.outBags==='0' && plan.inBags==='0';
+  function bagFees(plan,offer) {
+    if (withoutBags(plan) || offer.bag==='included') return [];
+    if (offer.bag!=='extra') return null;
+    const fees=[];
+    if (plan.outBags!=='0') fees.push(['туда',kopecks(offer.outFee)]);
+    if (plan.inBags!=='0') fees.push(['обратно',kopecks(offer.inFee)]);
+    return fees;
+  }
+  function describeBags(plan,fees) {
+    if (withoutBags(plan)) return 'без сдаваемого багажа';
+    const count='мест сдаваемого багажа туда '+plan.outBags+', обратно '+plan.inBags;
+    if (!fees.length) return count+'. Включено в стоимость';
+    return count+'. В итог входит доплата за всю группу '+fees.map(([leg,amount])=>leg+' '+rubles(amount)).join(' и ');
+  }
   function tripSummary(plan) {
     if (!/^[1-9]\d?$/.test(plan.people)) return null;
+    if (![plan.outBags,plan.inBags].every(value=>/^(0|[1-9]\d?)$/.test(value))) return null;
     const lines=[], facts=[];
     for (const [index,offer] of plan.offers.entries()) {
       if (plan.reply && plan.reply!==index+1) continue;
-      const {hotel,depart,back,outbound,inbound,bag}=offer;
+      const {hotel,depart,back,outbound,inbound}=offer;
       if (!hotel?.trim() || !outbound?.trim() || !inbound?.trim() ||
           !/^\d{4}-\d\d-\d\d$/.test(depart) || !/^\d{4}-\d\d-\d\d$/.test(back) ||
           back<depart || new Date(depart+'T23:59:59').getTime()<=Date.now()) return null;
-      const base=kopecks(offer.base);
-      if (!base || !['included','extra'].includes(bag)) return null;
-      let total=base, baggage='один чемодан включён в обе стороны';
-      if (bag==='extra') {
-        const outward=kopecks(offer.outFee), home=kopecks(offer.inFee);
-        if (outward===null || home===null) return null;
-        total+=outward+home;
-        baggage='один чемодан, в итог входит доплата туда '+rubles(outward)+' и обратно '+rubles(home);
-      }
-      facts.push({number:index+1,hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),base,baggage,total});
+      const base=kopecks(offer.base), fees=bagFees(plan,offer);
+      if (!base || !fees || fees.some(([,amount])=>amount===null)) return null;
+      const charges=fees.map(([,amount])=>amount);
+      const total=charges.reduce((sum,amount)=>sum+amount,base), baggage=describeBags(plan,fees);
+      facts.push({number:index+1,hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),base,baggage,total,charges});
       lines.push(hotel.trim()+' · '+rubles(total)+' за всех\n'+dateLabel(depart)+' — '+outbound.trim()+
         '\n'+dateLabel(back)+' — '+inbound.trim()+'\nБагаж — '+baggage+'.');
     }
@@ -186,13 +197,20 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
 
   // An incomplete itinerary must never supply a quote, but its previous
   // amounts still matter when checking the manager's own words.
-  function retirePrices(offer,retired) {
-    const base=kopecks(offer.base);
-    if (!base) return;
-    retired.add(base);
-    if (offer.bag!=='extra') return;
-    const out=kopecks(offer.outFee), back=kopecks(offer.inFee);
-    if (out!==null && back!==null) retired.add(base+out+back);
+  function prices(previous) {
+    return {totals:new Set(previous?.totals),fees:new Set(previous?.fees)};
+  }
+  function supplements(charges) {
+    if (charges.length!==2 || charges.includes(null)) return charges.filter(n=>n!==null);
+    return [...charges,charges[0]+charges[1]];
+  }
+  function retirePrices(plan,offer,retired) {
+    const base=kopecks(offer.base), fees=bagFees(plan,offer);
+    if (base) retired.totals.add(base);
+    if (!fees) return;
+    const charges=fees.map(([,amount])=>amount);
+    for (const amount of supplements(charges)) retired.fees.add(amount);
+    if (base && !charges.includes(null)) retired.totals.add(charges.reduce((sum,n)=>sum+n,base));
   }
 
   // Compare only confirmed values from this trip. Never infer conditions from a message.
@@ -203,22 +221,27 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (!excluded && !removed && ((!old && !item.revision) || old?.text===next?.text)) return;
     const lines=[];
     const offers=next?.facts || [];
-    const retired=new Set(item.revision?.retired);
+    const retired=prices(item.revision?.retired);
     if (removed) {
-      for (const price of removed) retired.add(price);
+      for (const price of removed.totals) retired.totals.add(price);
+      for (const fee of removed.fees) retired.fees.add(fee);
       delete item.plan.removed;
       if (next) lines.push('Условия подборки изменились. Проверьте свой текст.');
     }
     if (excluded) {
       // An omitted option must not leak back into the answer via a manual note.
       lines.push('В ответе только вариант '+offers[0].number+'. Другой сохранён в подборке.');
-      retirePrices(excluded,retired);
+      retirePrices(item.plan,excluded,retired);
     }
     for (const offer of old?.facts || []) {
-      retired.add(offer.total);
-      if (!offers.some(now=>now.number===offer.number && now.base===offer.base)) retired.add(offer.base);
+      retired.totals.add(offer.total);
+      for (const amount of supplements(offer.charges)) retired.fees.add(amount);
+      if (!offers.some(now=>now.number===offer.number && now.base===offer.base)) retired.totals.add(offer.base);
     }
-    for (const offer of offers) retired.delete(offer.total);
+    for (const offer of offers) {
+      retired.totals.delete(offer.total);
+      for (const amount of supplements(offer.charges)) retired.fees.delete(amount);
+    }
     if (!next) lines.push('Подборка убрана. Проверьте текст без расчёта.');
     else if (!old) {
       if (!excluded && !removed) lines.push('Подборка добавлена заново.');
@@ -246,13 +269,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // This catches explicit previous totals, not all ways of quoting a price.
   // A separate review covers conclusions without numbers and other wording.
   function oldTotal(text,retired) {
-    if (!retired?.size) return false;
+    if (!retired?.totals.size && !retired?.fees.size) return false;
     const amounts=canonical(text).matchAll(/(?:^|[^0-9.,])(\d{1,3}(?: \d{3}){1,3}|\d{1,10})(?:[.,](\d{1,2}))?(?!\d|[.,]\d)(?:\s*(тыс(?:яч[аиу]?)?|₽|руб(?:лей|ля|ль)?|р)(?![а-яё]))?/giu);
     for (const [,whole,fraction,unit] of amounts) {
       const cents=Number(whole.replaceAll(' ',''))*100+Number((fraction||'').padEnd(2,'0'));
       // A small bare number can be a room, date or flight number.
       if (!unit && cents<100000) continue;
-      if (retired.has(cents*(/^т/i.test(unit)?1000:1))) return true;
+      const amount=cents*(/^т/i.test(unit)?1000:1);
+      if (retired.totals.has(amount)) return true;
+      // Bare flight numbers often coincide with a previous supplement.
+      if ((unit || whole.includes(' ')) && retired.fees.has(amount)) return true;
     }
     return false;
   }
@@ -315,7 +341,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     function build() {
       close();
       panel.hidden=false;
-      const plan=item.plan || {people:'',offers:[{}]};
+      const plan=item.plan || {people:'',outBags:'1',inBags:'1',offers:[{}]};
+      const syncBags=[];
       const result=el('p','m3in-trip-result');
       function deadline(summary) {
         const time=new Date(until.value).getTime();
@@ -332,7 +359,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         const wrap=el('label','',label);
         const control=el(type==='select'?'select':'input','');
         if (type==='select') {
-          for (const [v,title] of [['','Уточнить'],['included','Включён туда и обратно'],['extra','Доплата по направлениям']]) {
+          for (const [v,title] of [['','Уточнить'],['included','Весь указанный багаж включён'],['extra','Доплата по направлениям']]) {
             const option=el('option','',title);
             option.value=v;
             control.append(option);
@@ -349,25 +376,31 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         parent.append(wrap);
         control.addEventListener('input',()=>{
           if (!active() || !panel.contains(control)) return;
-          if ((name==='bag' || (!control.value && type==='money')) && model[name]) {
-            retirePrices(model,plan.removed??=new Set());
+          const counts=name==='outBags' || name==='inBags';
+          if (counts && model[name]!==control.value) {
+            for (const offer of plan.offers) {
+              if (offer.bag || withoutBags(plan)) retirePrices(plan,offer,plan.removed??=prices());
+              offer.bag=offer.outFee=offer.inFee='';
+            }
+          } else if ((name==='bag' || (!control.value && type==='money')) && model[name]) {
+            retirePrices(plan,model,plan.removed??=prices());
           }
           model[name]=control.value;
           item.plan=plan;
           if (name!=='until') until.value='';
-          if (name==='bag') {
-            model.outFee=model.inFee='';
-            const fees=parent.querySelector('.m3in-fees');
-            fees.hidden=control.value!=='extra';
-            for (const fee of fees.querySelectorAll('input')) fee.value='';
-          }
+          if (name==='bag') model.outFee=model.inFee='';
+          if (counts || name==='bag') for (const sync of syncBags) sync();
           refresh();
           onChange();
         });
         return control;
       }
-      panel.append(el('small','','Суммы в рублях за всю группу. Один общий чемодан на оба перелёта. Сверьте данные с оператором.'));
+      panel.append(el('small','','Сверьте с оператором суммы и число мест сдаваемого багажа за всю группу. Без багажа укажите 0.'));
       input(panel,plan,'people','Туристов').inputMode='numeric';
+      const counts=el('div','m3in-pair');
+      panel.append(counts);
+      input(counts,plan,'outBags','Мест багажа туда').inputMode='numeric';
+      input(counts,plan,'inBags','Мест багажа обратно').inputMode='numeric';
       plan.offers.forEach((offer,i)=>{
         const group=el('fieldset','');
         group.append(el('legend','','Вариант '+(i+1)));
@@ -379,11 +412,21 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         input(group,offer,'outbound','Рейс туда и маршрут');
         input(group,offer,'inbound','Обратный рейс и маршрут');
         input(group,offer,'base','Тур со всеми сборами, без доплаты за багаж','money');
-        input(group,offer,'bag','Багаж','select');
+        const bag=input(group,offer,'bag','Багаж','select');
         const fees=el('div','m3in-pair m3in-fees');
-        fees.hidden=offer.bag!=='extra';
-        input(fees,offer,'outFee','Туда, ₽','money');
-        input(fees,offer,'inFee','Обратно, ₽','money');
+        const out=input(fees,offer,'outFee','Туда за всех, ₽','money');
+        const back=input(fees,offer,'inFee','Обратно за всех, ₽','money');
+        function sync() {
+          bag.parentElement.hidden=withoutBags(plan);
+          bag.value=offer.bag||'';
+          fees.hidden=offer.bag!=='extra' || withoutBags(plan);
+          out.parentElement.hidden=plan.outBags==='0';
+          back.parentElement.hidden=plan.inBags==='0';
+          out.value=offer.outFee||'';
+          back.value=offer.inFee||'';
+        }
+        syncBags.push(sync);
+        sync();
         group.append(fees);
         panel.append(group);
       });
@@ -391,8 +434,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       function resize(event,copyHotel=false) {
         if (!active() || !panel.contains(event.currentTarget) || event.detail>1) return;
         if (second) {
-          plan.removed??=new Set();
-          retirePrices(plan.offers.pop(),plan.removed);
+          plan.removed??=prices();
+          retirePrices(plan,plan.offers.pop(),plan.removed);
         } else plan.offers.push(copyHotel?{hotel:plan.offers[0].hotel}:{});
         plan.reply=0;
         item.plan=plan;
@@ -441,7 +484,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const remove=button('','Убрать подборку',event=>{
         if (!active() || !panel.contains(event.currentTarget)) return;
         if (item.plan) {
-          for (const offer of plan.offers) retirePrices(offer,plan.removed??=new Set());
+          for (const offer of plan.offers) retirePrices(plan,offer,plan.removed??=prices());
         }
         reviseQuote(item,null);
         delete item.plan;

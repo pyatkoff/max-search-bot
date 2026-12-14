@@ -4923,3 +4923,108 @@ base('Manager3 never offers a namesake when the fresh header supersedes the list
   const {resume}=await interruptedCoreReply(page,390,'Елена');
   await expect(resume).toHaveCount(0,{timeout:900});
 });
+
+for (const width of [320,390,1160]) {
+  base('Manager3 CORE changes checked bags per direction for the whole party at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:820});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), toggle=dialog.locator('.m3in-trip-toggle');
+    const input=name=>dialog.locator('[data-trip='+name+']');
+    const groups=dialog.locator('fieldset'), apply=dialog.locator('.m3in-trip-apply'), result=dialog.locator('.m3in-trip-result');
+    const preview=dialog.locator('.m3in-answer'), check=dialog.locator('.m3in-check'), review=dialog.getByRole('checkbox');
+    await toggle.click();
+    await input('people').fill('2');
+    await fillTrip(groups,'У моря','209000','extra');
+    await input('outbound').fill('SU 3000');
+    await input('outFee').fill('3000');
+    await input('inFee').fill('3000');
+    await input('until').fill('2097-04-01T10:00');
+    await expect(result).toContainText('215 000 ₽');
+    await expect(input('outBags')).toHaveValue('1',{timeout:1000});
+    await apply.click();
+    const note='Тур 215 000 ₽. Доплата 3 000 ₽. Рядом пляж.';
+    await field.fill(note);
+    await toggle.click();
+    await input('outBags').fill('0');
+    await input('inBags').fill('2');
+    await expect(input('bag')).toHaveValue('');
+    await input('bag').selectOption('extra');
+    await expect(input('outFee')).toBeHidden();
+    await expect(input('inFee')).toHaveValue('');
+    await input('until').fill('2097-04-01T10:00');
+    await expect(apply).toBeDisabled();
+    await expect(result).not.toContainText('₽');
+    await input('inFee').fill('4000,50');
+    await expect(input('until')).toHaveValue('');
+    await input('until').fill('2097-04-01T10:00');
+    await apply.click();
+    await expect(field).toHaveValue(note);
+    await expect(review).toBeDisabled();
+    await field.fill('Доплата 3 000 ₽. Рядом пляж.');
+    await expect(review).toBeDisabled();
+    await field.fill('Багаж за оба перелёта 6 000 ₽.');
+    await expect(review).toBeDisabled();
+    await field.fill('Рейс SU 3000. Рядом пляж.');
+    await expect(review).toBeEnabled({timeout:1000});
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText('Рядом пляж.');
+    await expect(preview).toContainText('туда 0, обратно 2');
+    await expect(preview).toContainText('213 000,50 ₽');
+    await expect(preview).not.toContainText('215 000');
+    await check.click();
+    await toggle.click();
+    await expect(input('inBags')).toHaveValue('2');
+    await dialog.getByText('Добавить второй вариант').click();
+    await fillTrip(groups.last(),'Сад','212000');
+    await expect(result).toContainText('Вариант 2 дешевле');
+    for (const invalid of ['','-1','1.5','01']) {
+      await input('inBags').fill(invalid);
+      await input('until').fill('2097-04-01T10:00');
+      await expect(apply).toBeDisabled();
+      await expect(result).not.toContainText('дешевле');
+    }
+    await input('inBags').fill('0');
+    await expect(input('bag').first()).toBeHidden();
+    await expect(input('bag').last()).toBeHidden();
+    await expect(result).toContainText('без сдаваемого багажа');
+    await expect(result).toContainText('Вариант 1 дешевле на 3 000 ₽');
+    await expect(result).not.toContainText('4 000,50');
+    await input('outBags').fill('2');
+    for (const group of await groups.all()) {
+      await expect(group.locator('select')).toHaveValue('');
+      await group.locator('select').selectOption('included');
+    }
+    await expect(result).toContainText('туда 2, обратно 0');
+    expect(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+    expect(calls.every(([action])=>['session','inbox','conversation'].includes(action))).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 CORE requires review of a formerly free checked bag after a new group quote',async({page})=>{
+  await openCoreInbox(page,null,{size:3,messageAge:86400000});
+  await page.locator('.m3in-row').click();
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), toggle=dialog.locator('.m3in-trip-toggle');
+  const input=name=>dialog.locator('[data-trip='+name+']');
+  await toggle.click();
+  await input('people').fill('2');
+  await fillTrip(dialog.locator('fieldset'),'У моря','209000','extra');
+  for (const price of ['0','5000']) {
+    await input('outFee').fill(price);
+    await input('inFee').fill('3000');
+    await input('until').fill('2097-04-01T10:00');
+    await dialog.locator('.m3in-trip-apply').click();
+    if (price==='0') {
+      await field.fill('Туда 0 ₽. Обратно 3 000 ₽.');
+      await toggle.click();
+    }
+  }
+  await expect(dialog.getByRole('checkbox')).toBeDisabled();
+  await dialog.getByText('Отложить фразы с прежней ценой').click();
+  await expect(field).toHaveValue('Обратно 3 000 ₽.');
+  await expect(dialog.getByRole('checkbox')).toBeEnabled();
+});
