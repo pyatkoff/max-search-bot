@@ -838,6 +838,19 @@ INSERT INTO catalog_countries VALUES(1,'Египет',1),(4,'Турция',1),(9
             $prior['catalog_synced_at']===$renamed['catalog_synced_at']
             && $prior['departures'][0]['countries'][0]['country']==='Египет'
             && $renamed['departures'][0]['countries'][0]['country']==='Ливан');
+        $ahead=time()+180;
+        foreach(['','_direct','_charter','_direct_charter'] as $suffix){
+            $catalog->prepare("UPDATE catalog_departure_countries$suffix SET synced_at=?")->execute([gmdate('Y-m-d H:i:s',$ahead)]);
+        }
+        $skewed=draftContextCapture($pdo);
+        $ref=$skewed['reference_context'];
+        $data=$ref->forContext($skewed['context']);
+        $displayTime=$data['travel_reference']['catalog_synced_at'];
+        $data['travel_reference']['catalog_synced_at']=gmdate('Y-m-d\TH:i:s\Z',$ahead);
+        $expected=hash('sha256',json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+        draftContextCheck('clock skew caps the displayed time but binds fresh and cached revisions to the stable source time',
+            is_string($displayTime)&&strtotime($displayTime)<=time()&&!$data['travel_reference']['catalog_stale']
+            &&$expected===$ref->revision()&&draftContextCapture($pdo)['reference_context']->revision()===$expected);
         $catalog->exec('DROP TABLE catalog_departure_countries_direct');
         draftContextCheck('a failed SQL read cannot reuse previously available routes',
             $readAt(0)['status']==='unavailable');
