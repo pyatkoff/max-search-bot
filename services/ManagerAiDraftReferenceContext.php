@@ -22,7 +22,7 @@ final class ManagerAiDraftReferenceContext
     private function __construct(private string $binding, private array $data, private ?int $catalogTime=null) {}
 
     /** Caller must first authorize the current reply owner in its read snapshot. */
-    public static function capture(PDO $pdo, array $conversation, array $context): self
+    public static function capture(PDO $pdo, array $conversation, array $context, bool $checkSearch3=true): self
     {
         $catalogTime=null;
         $posts = ['status'=>'unavailable','current'=>null,'history'=>[]];
@@ -57,7 +57,7 @@ final class ManagerAiDraftReferenceContext
         if($profile!==null)$data['request_profile']=$profile;
         $promises=ManagerPromiseCandidates::capture($pdo,$conversation,$context,$profile);
         if($promises!==null)$data['promise_sources']=$promises;
-        $search3=ManagerSearch3ReferenceContext::capture($pdo,$conversation,$context);
+        $search3=$checkSearch3 ? ManagerSearch3ReferenceContext::capture($pdo,$conversation,$context) : null;
         if($search3!==null)$data['search3_inquiry']=$search3;
         return new self(self::binding($context), $data, $catalogTime);
     }

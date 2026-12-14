@@ -817,6 +817,13 @@ Before saving, the worker reads the full current context again and checks
 the revision, job, assignment and preparation policy. Other completion
 paths still obtain their own validation snapshot.
 
+Within each authorized snapshot, reuse the decoded recording clock
+and reference digest. A complete transcript without a native Search3
+entry needs no second Search3 scan. Incomplete history, uncertain metadata
+and possible entries keep the full reader. No message or reference
+decision is cached across snapshots. An edited message with the same ID
+can introduce or invalidate an inquiry on the next read.
+
 Automatic Ghost has no live inventory or price confirmation. A narrow
 Russian-language check catches explicit current quotes, confirmations,
 availability and inclusions. The worker records a completed `check_offer`

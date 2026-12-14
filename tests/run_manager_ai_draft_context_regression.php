@@ -351,6 +351,32 @@ function draftSearch3Fixture(int $messages = 1): array
 
 function draftSearch3Checks(): void
 {
+    $searchReads=static fn(DraftContextPdo $db):int=>count(array_filter(draftContextMessageReads($db),
+        static fn(string $sql):bool=>str_contains($sql,"m.sender_type='customer'")&&str_contains($sql,'ORDER BY m.id DESC LIMIT 121')));
+    [$pdo,,$metadata]=draftSearch3Fixture(120);
+    $pdo->exec("UPDATE messages SET metadata_json=NULL WHERE id=1");
+    $pdo->executed=[];
+    $ordinary=draftContextCapture($pdo);
+    $reads=$searchReads($pdo);
+    $conversation=$pdo->query('SELECT * FROM conversations WHERE id=1')->fetch();
+    $full=ManagerAiDraftReferenceContext::capture($pdo,$conversation,$ordinary['context']);
+    draftContextCheck('a complete ordinary transcript skips the second Search3 scan without changing the evidence binding',
+        $reads===0 && $ordinary['reference_context']->revision()===$full->revision()
+        && $ordinary['reference_context']->forContext($ordinary['context'])===$full->forContext($ordinary['context']));
+    $pdo->prepare('UPDATE messages SET metadata_json=? WHERE id=1')->execute([json_encode($metadata,JSON_THROW_ON_ERROR)]);
+    $pdo->executed=[];
+    $edit=draftContextCapture($pdo);
+    draftContextCheck('a same-ID edit to the oldest customer message restores the full native entry check',
+        $searchReads($pdo)===1 && $edit['revision']!==$ordinary['revision']
+        && $edit['preparation_revision']!==$ordinary['preparation_revision']
+        && ($edit['reference_context']->forContext($edit['context'])['search3_inquiry']['message_id']??null)===1);
+    $pdo->exec("UPDATE messages SET metadata_json='{' WHERE id=1");
+    $pdo->executed=[];
+    $unknown=draftContextCapture($pdo);
+    draftContextCheck('uncertain metadata keeps the canonical evidence read and cannot retain an earlier inquiry',
+        $unknown['history_incomplete'] && $searchReads($pdo)===1
+        && !isset($unknown['reference_context']->forContext($unknown['context'])['search3_inquiry']));
+
     [$pdo,$payload]=draftSearch3Fixture();
     $before=$pdo->query('SELECT * FROM messages ORDER BY id')->fetchAll();
     $snapshot=draftContextCapture($pdo);$input=draftWorkingInput($snapshot);$source=$input['context']['search3_inquiry']??[];

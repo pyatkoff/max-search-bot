@@ -141,6 +141,7 @@ final class ManagerAiDraftContextService
             $source = [];
             $selectionSources = [];
             $metadataIncomplete = false;
+            $hasSearch3Entry = false;
             foreach (array_reverse($rows) as $row) {
                 $id = (int)$row['id'];
                 if($row['direction']==='outbound'&&$row['sender_type']==='manager')$hasManagerReply=true;
@@ -152,12 +153,13 @@ final class ManagerAiDraftContextService
                 if (!$validMetadata) { $meta = []; $metadataIncomplete = true; }
                 // SQL wall-clock bases are mixed historically. Only a canonical
                 // server receipt establishes an instant for the reply context.
-                $recordedAt = ConversationRecordClock::read($raw);
+                $recordedAt = ConversationRecordClock::readDecoded($meta);
                 $displayCreatedAt = $recordedAt === null ? (string)($row['created_at'] ?? '')
                     : gmdate('Y-m-d\TH:i:s\Z', $recordedAt);
                 $text = (string)($row['text'] ?? '');
                 if (preg_match('//u', $text) !== 1) return self::failure('context_unavailable');
                 $type = $validMetadata ? (string)($meta['type'] ?? 'message') : 'unknown';
+                if ($type === ManagerSearch3ReferenceContext::MESSAGE_TYPE) $hasSearch3Entry = true;
                 if (!in_array($type, ['message','callback','start','bot_started'], true)) $type = 'unknown';
                 $sender = (string)($row['sender_type'] ?? '');
                 if (!in_array($sender, ['customer','manager','ai','system'], true)) $sender = 'system';
@@ -215,7 +217,11 @@ final class ManagerAiDraftContextService
             $hotelIntent = SourceHotelIntentService::projection($conversationId);
             if ($hotelIntent) $context['hotel_request_intent'] = $hotelIntent;
             $knowledge = ManagerCompanyKnowledge::forProject((string)$conversation['project_key']);
-            $references = ManagerAiDraftReferenceContext::capture($pdo,$conversation,$context);
+            // A complete history can rule out a native inquiry. Only the
+            // canonical reader may establish one, including after same-ID edits.
+            $references = ManagerAiDraftReferenceContext::capture($pdo,$conversation,$context,
+                checkSearch3: $incomplete || $hasSearch3Entry);
+            $referenceRevision = $references->revision();
             $photos = ManagerAiDraftPhotoContext::capture($context,$actor,(string)$conversation['project_key'],
                 (string)$conversation['channel'],$metadata,$references->forContext($context)['origin_posts']['current']??null);
             // Evidence continuity permits a ready pre-take draft to be reviewed
@@ -224,16 +230,15 @@ final class ManagerAiDraftContextService
                 'schema'=>'manager_waiting_preparation_v1',
                 'conversation'=>array_intersect_key($conversation,array_flip(['id','project_key','source_id','channel'])),
                 'source'=>$source, 'context'=>$context, 'company_knowledge'=>$knowledge->revision(),
-                'selection_context_schema'=>1, 'reference_context'=>$references->revision(),
+                'selection_context_schema'=>1, 'reference_context'=>$referenceRevision,
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
-            $revision = hash('sha256', json_encode([
+            $revision = $waiting ? $preparationRevision : hash('sha256', json_encode([
                 'schema'=>'manager_ai_draft_context_v2', 'actor'=>$actor,
                 'role'=>$role,
                 'conversation'=>array_intersect_key($conversation, array_flip(['id','project_key','source_id','channel','status','manager_id'])),
                 'source'=>$source, 'context'=>$context, 'company_knowledge'=>$knowledge->revision(), 'selection_context_schema'=>1,
-                'reference_context'=>$references->revision(),
+                'reference_context'=>$referenceRevision,
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
-            if ($waiting) $revision = $preparationRevision;
             $pdo->commit();
             $started = false;
             return ['ok'=>true, 'project_key'=>(string)$conversation['project_key'], 'context'=>$context, 'revision'=>$revision, 'preparation_revision'=>$preparationRevision, 'company_knowledge'=>$knowledge,
