@@ -43,6 +43,15 @@ function inbox(result) {
       item.priority = row.priority_reason;
       item.reason = reasons.get(item.priority);
     }
+    if (row.next_action !== undefined) {
+      requireValid(['task','reply','assign','review'].includes(row.next_action));
+      item.action = row.next_action;
+    }
+    // No provider URLs, SVG, remote fallbacks or persistent profile cache.
+    if (typeof row.portrait==='string' && row.portrait.length<=32800 &&
+        /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(row.portrait)) {
+      item.portrait=row.portrait;
+    }
     // Use the server's display projection, never the raw callback payload.
     return Object.freeze({...item, preview: text(row.last_preview_text)});
   });

@@ -84,7 +84,7 @@ final class PreparedReplyPdo extends PDO
         if ($this->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') return;
         $database = parent::query('SELECT DATABASE()')->fetchColumn();
         if (!is_string($database) || preg_match('/\Amaxbot_prepared_test(?:_[a-zA-Z0-9_]+)?\z/D', $database) !== 1) throw new RuntimeException('unsafe_mysql_fixture_database');
-        foreach (['manager_group_territory_regions','manager_group_territories','manager_regional_access',...self::TABLES] as $table) parent::exec('DROP TABLE IF EXISTS '.$table);
+        foreach (['customer_channels','manager_group_territory_regions','manager_group_territories','manager_regional_access',...self::TABLES] as $table) parent::exec('DROP TABLE IF EXISTS '.$table);
     }
 
     public function observe(string $sql): void
@@ -861,10 +861,17 @@ function preparedReplyShiftInboundClock(PreparedReplyPdo $pdo): void
     }
 }
 
+function preparedReplyPortraitSchema(PreparedReplyPdo $pdo): void
+{
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN customer_channel_id INTEGER;
+        CREATE TABLE customer_channels(id INTEGER PRIMARY KEY,customer_id INTEGER,project_key TEXT,channel TEXT,external_user_id TEXT)");
+}
+
 function preparedReplyManager3Inbox(): void
 {
     require_once dirname(__DIR__).'/services/Manager3InboxSnapshot.php';
     $pdo=preparedReplyFixture();
+    preparedReplyPortraitSchema($pdo);
     $viewer=static fn():int=>2;
     $read=static fn()=>Manager3InboxSnapshot::read($viewer);
     $start=count($pdo->executed);
@@ -873,7 +880,36 @@ function preparedReplyManager3Inbox(): void
     preparedReplyCheck('M3 list uses working name and current message only',
         ($single['conversations'][0]??null)===['id'=>101,'project_key'=>'anytour','channel'=>'telegram',
             'display_name'=>'PRIVATE working label','last_preview_text'=>'Подберите тур в Турцию на двоих, бюджет 200000 рублей.',
-            'priority_reason'=>'recent'] && !$single['has_more'] && $single['viewer_id']===2);
+            'priority_reason'=>'recent','next_action'=>'reply'] && !$single['has_more'] && $single['viewer_id']===2);
+    $dir=sys_get_temp_dir().'/m3-portrait-'.bin2hex(random_bytes(6));
+    mkdir($dir,0700);
+    $fetches=0;
+    $photos=new ManagerCustomerAvatarService($dir,static function()use(&$fetches){++$fetches;return null;});
+    $key=hash('sha256',json_encode(['anytour','telegram','PRIVATE_PROVIDER_ID']));
+    $path=$dir.'/'.(hexdec(substr($key,0,4))%ManagerCustomerAvatarService::CACHE_SLOTS).'.json';
+    $png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+    try {
+        $pdo->mutate("INSERT INTO customer_channels VALUES(17,10,'anytour','telegram','PRIVATE_PROVIDER_ID');
+            UPDATE conversations SET customer_channel_id=17 WHERE id=101");
+        $record=['key'=>$key,'bytes'=>$png,'expires'=>time()+120];
+        foreach (['hit'=>[], 'expired'=>['expires'=>time()-1], 'collision'=>['key'=>'different'],
+            'bad'=>['bytes'=>base64_encode('<svg/>')], 'oversized'=>['bytes'=>str_repeat('A',34000)]] as $case=>$delta) {
+            file_put_contents($path,json_encode($delta+$record));
+            $start=count($pdo->executed);
+            $result=Manager3InboxSnapshot::read($viewer,$photos);
+            preparedReplyCheck('M3 no-network portrait '.$case,$result!==null && count($pdo->executed)-$start<=$cost
+                && ($result['conversations'][0]['portrait']??null)===($case==='hit'?'data:image/png;base64,'.$png:null)
+                && !str_contains(json_encode($result),'PRIVATE_PROVIDER_ID') && !$fetches);
+        }
+        file_put_contents($path,json_encode($record));
+        $checks=0;
+        $changed=Manager3InboxSnapshot::read(static function()use(&$checks,$pdo):int{
+            if (++$checks===3) $pdo->mutate("UPDATE customer_channels SET external_user_id='other' WHERE id=17");
+            return 2;
+        },$photos);
+        preparedReplyCheck('M3 withholds the page on portrait identity change',$changed===null && !$fetches);
+        $pdo->mutate("UPDATE conversations SET customer_channel_id=NULL WHERE id=101");
+    } finally { if (is_file($path)) unlink($path); rmdir($dir); }
     foreach ([0,1,3] as $actor) {
         preparedReplyCheck("M3 list refuses actor $actor",Manager3InboxSnapshot::read(static fn():int=>$actor)===null);
     }
@@ -897,7 +933,8 @@ function preparedReplyManager3Inbox(): void
     $rows=$page['conversations']??[];
     preparedReplyCheck('M3 one row per open dialogue with a verifiable reason',
         array_column($rows,'id')===[103,104,102,101] &&
-        array_column($rows,'priority_reason')===['task_due','unassigned','unassigned','recent']);
+        array_column($rows,'priority_reason')===['task_due','unassigned','unassigned','recent'] &&
+        array_column($rows,'next_action')===['task','assign','assign','reply']);
     preparedReplyCheck('M3 safely projects buttons, broken metadata and HTML entities',
         array_column($rows,'last_preview_text')===['A & B','','Нажата кнопка «Нравится»',$single['conversations'][0]['last_preview_text']]);
     $pdo->mutate("UPDATE messages SET metadata_json='{\"type\":\"callback\",\"extra\":\"".str_repeat('x',4100)."\"}' WHERE id=5");
@@ -910,6 +947,7 @@ function preparedReplyManager3Inbox(): void
     $media=$read();
     preparedReplyCheck('M3 labels captionless media without disclosing metadata or replacing captions and buttons',
         array_column($media['conversations'],'last_preview_text')===['A & B','Вложение','Нажата кнопка «Нравится»','Вложение']
+        && array_column($media['conversations'],'next_action')===['task','assign','assign','review']
         && !str_contains(json_encode($media,JSON_THROW_ON_ERROR),'PRIVATE_'));
     $pdo->mutate("UPDATE messages SET metadata_json='{\"attachments\":[{\"type\":\"video\"}]}' WHERE id=2;
         UPDATE messages SET text='',metadata_json='{\"attachments\":[{\"type\":\"file\"}]}' WHERE id=4;
@@ -928,6 +966,28 @@ function preparedReplyManager3Inbox(): void
         preparedReplyCheck("M3 skips $case attachment metadata",
             ($read()['conversations'][3]['last_preview_text']??null)==='');
     }
+    foreach ([
+        ['inbound','customer','  ','{}'],
+        ['inbound','customer','…','{}'],
+        ['inbound','customer','/start trip','{}'],
+        ['inbound','customer','Начать','{"type":"bot_started"}'],
+        ['inbound','customer','Подбор','{"type":"spam"}'],
+        ['inbound','customer','Цена','{"type":"message","is_bot":true}'],
+        ['inbound','customer','tour_like_PRIVATE','{"type":"callback"}'],
+        ['outbound','customer','Цена','{}'],
+        ['inbound','manager','Цена','{}'],
+        ['outbound','manager','Цена','{}'],
+    ] as $index=>[$direction,$sender,$text,$raw]) {
+        $pdo->mutate("UPDATE messages SET direction='$direction',sender_type='$sender',text=".$pdo->quote($text).
+            ',metadata_json='.$pdo->quote($raw).' WHERE id=2');
+        $last=$read()['conversations'][3]??[];
+        preparedReplyCheck("M3 review excludes non-question $index",($last['id']??0)===101
+            && $last['next_action']==='review' && !str_contains($last['last_preview_text'],'PRIVATE'));
+    }
+    $pdo->mutate("UPDATE messages SET text='Цена на эти даты?' WHERE id=5");
+    preparedReplyCheck('M3 a real caption from an unassigned customer takes precedence over assignment',
+        array_column($read()['conversations'],'next_action','id')===[103=>'task',104=>'reply',102=>'assign',101=>'review']);
+    $pdo->mutate("UPDATE messages SET text='📎 Фото' WHERE id=5");
     $checks=0;
     $changed=Manager3InboxSnapshot::read(static function()use(&$checks,$pdo):int{
         if(++$checks===2)$pdo->mutate("UPDATE conversations SET project_key='other' WHERE id=101;
@@ -969,6 +1029,13 @@ function preparedReplyManager3Inbox(): void
     preparedReplyCheck('M3 uses constant SQL round trips and never reads or generates suggestions in the list',
         count($queries)<=$cost && !str_contains(implode(' ',$queries),'manager_prepared_replies')
         && $pdo->cacheWrites===0 && $pdo->sourceWriteAttempts===0 && preparedReplySourceState($pdo)===$before);
+    $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text) VALUES
+        (6,201,'inbound','customer','Задача'),(7,203,'inbound','customer','За пределом страницы'),
+        (8,204,'inbound','customer','Июнь'),(9,205,'inbound','customer','2027')");
+    $ordered=$read();
+    preparedReplyCheck('M3 classifies only the visible 100 without reordering dialogues',
+        $ordered['has_more'] && array_column($ordered['conversations'],'id')===[201,104,...range(301,204)]
+        && array_count_values(array_column($ordered['conversations'],'next_action'))===['task'=>1,'assign'=>1,'review'=>96,'reply'=>2]);
     $checks=0;
     $updated=Manager3InboxSnapshot::read(static function()use(&$checks,$pdo):int{
         if(++$checks===2)$pdo->mutate("UPDATE lead_tasks SET status='done' WHERE conversation_id=201;

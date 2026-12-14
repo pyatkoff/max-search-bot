@@ -25,6 +25,7 @@ if ($path==='/manager/test-login') {
         'binding'=>Manager3ReadHttp::binding()]);
 }
 $pdo=preparedReplyFixture();
+preparedReplyPortraitSchema($pdo);
 $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
     ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32);
     INSERT INTO manager_projects VALUES(3,1)");

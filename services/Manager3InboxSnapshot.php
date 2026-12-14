@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/Manager3ReadAccess.php';
+require_once __DIR__.'/ManagerCustomerAvatarService.php';
 require_once __DIR__.'/ManagerCallbackPresentationService.php';
 
 /** One ranked, read-only first page. No personal filters, tickets, drafts or read receipts. */
@@ -14,7 +15,7 @@ final class Manager3InboxSnapshot
     }
 
     /** @param Closure():int $sessionActor Trusted session adapter, never request input. */
-    public static function read(Closure $sessionActor): ?array
+    public static function read(Closure $sessionActor, ?ManagerCustomerAvatarService $avatars=null): ?array
     {
         try {
             ProjectAccessService::initializeReadOnly();
@@ -26,15 +27,27 @@ final class Manager3InboxSnapshot
             if ($sessionActor() !== $actor || $pdo->inTransaction() || !Manager3ReadAccess::admitted($actor)) return null;
             $page = self::page($pdo);
             $visible = ManagerConversationAccessPolicy::visibleRows($actor, $page);
-            if (count($visible) !== count($page) || $sessionActor() !== $actor
+            if (count($visible) !== count($page)) return null;
+            $portraits=($avatars ?? new ManagerCustomerAvatarService())->cachedThumbnails($visible);
+            if ($sessionActor() !== $actor
                 || $pdo->inTransaction() || !self::stillOpen($pdo, $page)
                 || !Manager3ReadAccess::admitted($actor)) return null;
+            // Keep the original dialogue order. Ideas ranks this same admitted page locally.
             $rows = [];
             foreach (array_slice($visible, 0, 100) as $row) {
                 $reason = $row['due'] !== null ? 'task_due' : ($row['manager_id'] === null ? 'unassigned' : 'recent');
-                $rows[] = ['id'=>(int)$row['id'], 'project_key'=>'anytour', 'channel'=>$row['channel'],
-                    'display_name'=>$row['display_name'], 'last_preview_text'=>self::preview($row),
-                    'priority_reason'=>$reason];
+                [$preview, $reply] = self::preview($row);
+                $next = match (true) {
+                    $reason === 'task_due' => 'task',
+                    $reply => 'reply',
+                    $reason === 'unassigned' => 'assign',
+                    default => 'review',
+                };
+                $entry = ['id'=>(int)$row['id'], 'project_key'=>'anytour', 'channel'=>$row['channel'],
+                    'display_name'=>$row['display_name'], 'last_preview_text'=>$preview,
+                    'priority_reason'=>$reason, 'next_action'=>$next];
+                if (isset($portraits[$entry['id']])) $entry['portrait']=$portraits[$entry['id']];
+                $rows[]=$entry;
             }
             return ['ok'=>true, 'viewer_id'=>$actor, 'has_more'=>count($visible)>100, 'conversations'=>$rows];
         } catch (Throwable $ignored) {
@@ -52,17 +65,19 @@ final class Manager3InboxSnapshot
             due, CASE WHEN c.manager_id IS NULL THEN c.started_at END,
             COALESCE(c.last_message_at,c.started_at) DESC, c.id DESC";
         $q = $pdo->prepare("SELECT c.id,c.project_key,c.channel,c.source_id,c.customer_id,c.manager_id,c.status,
-                c.started_at,c.last_message_at,c.due,COALESCE(cn.working_name,c.display_name) AS display_name,
+                c.started_at,c.last_message_at,c.due,c.customer_channel_id,cc.external_user_id,COALESCE(cn.working_name,c.display_name) AS display_name,
                 m.direction,m.sender_type,SUBSTR(m.text,1,240) AS text,
                 SUBSTR(m.metadata_json,1,4097) AS metadata_json
             FROM (
                 SELECT c.id,c.project_key,c.channel,c.source_id,c.customer_id,c.manager_id,c.status,
-                    c.started_at,c.last_message_at,t.due,cu.display_name
+                    c.started_at,c.last_message_at,t.due,c.customer_channel_id,cu.display_name
                 FROM conversations c JOIN customers cu ON cu.id=c.customer_id
                 LEFT JOIN (SELECT conversation_id, MIN(due_at_utc) AS due FROM lead_tasks
                     WHERE status='open' AND due_at_utc<=? GROUP BY conversation_id) t ON t.conversation_id=c.id
                 WHERE $open ORDER BY $order LIMIT 101
             ) c
+            LEFT JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
+                AND cc.project_key=c.project_key AND cc.channel=c.channel
             LEFT JOIN manager_customer_names cn ON cn.customer_id=c.customer_id
             LEFT JOIN messages m ON m.id=(SELECT lm.id FROM messages lm
                 WHERE lm.conversation_id=c.id ORDER BY lm.id DESC LIMIT 1)
@@ -77,8 +92,10 @@ final class Manager3InboxSnapshot
         if (!$page) return true;
         $ids = array_column($page, 'id');
         $params = implode(',', array_fill(0, count($ids), '?'));
-        $q = $pdo->prepare("SELECT c.id,c.customer_id,c.manager_id,c.source_id,c.channel,c.status
-            FROM conversations c WHERE c.id IN ($params) AND ".Manager3ReadAccess::openPredicate($pdo));
+        $q = $pdo->prepare("SELECT c.id,c.customer_id,c.manager_id,c.source_id,c.channel,c.status,
+                c.customer_channel_id,cc.external_user_id
+            FROM conversations c LEFT JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
+                AND cc.project_key=c.project_key AND cc.channel=c.channel WHERE c.id IN ($params) AND ".Manager3ReadAccess::openPredicate($pdo));
         $q->execute($ids);
         $fresh = array_column($q->fetchAll(PDO::FETCH_ASSOC), null, 'id');
         foreach ($page as $row) {
@@ -91,22 +108,30 @@ final class Manager3InboxSnapshot
         return true;
     }
 
-    private static function preview(array $row): string
+    /** @return array{string,bool} Safe preview and whether the last row is a customer text to answer. */
+    private static function preview(array $row): array
     {
         $raw = $row['metadata_json'];
-        if ($raw !== null && strlen($raw)>4096) return '';
+        if ($raw !== null && strlen($raw)>4096) return ['', false];
         $metadata = $raw === null ? [] : json_decode($raw, true);
-        if (!is_array($metadata)) return '';
+        if (!is_array($metadata)) return ['', false];
         $action = ManagerCallbackPresentationService::fromMessage($row, $metadata);
-        if ($action) return $action['label'];
+        if ($action) return [$action['label'], false];
         $text = (string)$row['text'];
         if ($row['sender_type']==='manager') $text = html_entity_decode($text, ENT_QUOTES|ENT_HTML5, 'UTF-8');
         $attachments = $metadata['attachments'] ?? null;
         if (is_array($attachments) && array_is_list($attachments) && preg_match('/^\s*$/uD', $text)) {
             foreach ($attachments as $file) {
-                if (is_array($file) && in_array($file['type'] ?? null, ['image','video','audio','file'], true)) return 'Вложение';
+                if (is_array($file) && in_array($file['type'] ?? null, ['image','video','audio','file'], true)) return ['Вложение', false];
             }
         }
-        return $text;
+        // Never promote a service event or a recorder-generated attachment description.
+        $reply = $row['direction'] === 'inbound' && $row['sender_type'] === 'customer'
+            && ($metadata['type'] ?? 'message') === 'message'
+            && empty($metadata['is_bot']) && empty($metadata['is_deleted'])
+            && !($attachments && str_starts_with($text, '📎 '))
+            && preg_match('/[\p{L}\p{N}]/u', $text) === 1
+            && preg_match('~\A\s*/start(?:\s+\S+)?\s*\z~iu', $text) === 0;
+        return [$text, $reply];
     }
 }

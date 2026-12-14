@@ -907,7 +907,7 @@ base('Manager3 inbox refreshes just the selected mobile chat and discards stale 
   await refresh.evaluate(node=>{node.click();node.click()});
   await expect(page.locator('.m3in-ghost,.m3in-bubble')).toHaveCount(0);
   await page.evaluate(()=>releaseRead());
-  await expect(page.locator('h2')).toHaveText('Гость 19');
+  await expect(page.locator('.m3in-head h2')).toHaveText('Гость 19');
   await expect(page.locator('.m3in-search')).toHaveValue('Тур 19');
   await expect(page.locator('.m3in-row')).toHaveCount(1);
   expect(await page.evaluate(()=>reads)).toEqual([19,19]);
@@ -925,7 +925,7 @@ base('Manager3 inbox slow refresh leaves an active search focused',async({page})
   const search=page.getByRole('searchbox');
   await search.fill('Гость 2');
   await page.evaluate(()=>releaseRead());
-  await expect(page.locator('h2')).toHaveText('Гость 1');
+  await expect(page.locator('.m3in-head h2')).toHaveText('Гость 1');
   await expect(search).toBeFocused({timeout:1000});
   await expect(search).toHaveValue('Гость 2');
   expect(await page.evaluate(()=>reads)).toEqual([1,1]);
@@ -1905,7 +1905,7 @@ base('Manager3 inbox mobile back follows the same row after reorder and explains
   await search.fill('ТУР 1');
   await expect(page.locator('.m3in-row')).toHaveCount(11);
   await page.locator('.m3in-row').last().click();
-  await expect(page.locator('h2')).toHaveText('Гость 19');
+  await expect(page.locator('.m3in-head h2')).toHaveText('Гость 19');
   await page.evaluate(()=>window.rows=[...rows].reverse());
   await page.locator('.m3in-back').click();
   await expect(search).toHaveValue('ТУР 1');
@@ -1945,7 +1945,7 @@ base('Manager3 inbox mobile back works before a slow conversation arrives',async
   await page.locator('.m3in-back').click({timeout:1800});
   await page.evaluate(()=>window.waitForRead=false);
   await page.locator('.m3in-row').nth(1).click();
-  await expect(page.locator('h2')).toHaveText('Гость 2');
+  await expect(page.locator('.m3in-head h2')).toHaveText('Гость 2');
   await page.evaluate(()=>releaseRead());
   await expect(page.locator('.m3in-ghost')).toHaveText('Ghost · ПодсказкаК репликеПодсказка для 2');
   expect(await page.evaluate(()=>reads)).toEqual([1,2]);
@@ -2029,7 +2029,7 @@ for (const scenario of ['resume','logout','unavailable','timeout','delayed timer
   });
 }
 
-async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,nextQuestion,inbox,styles,shellWait}={}) {
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,styles,shellWait}={}) {
   const origin='https://manager.invalid';
   const {html,assets}=JSON.parse(execFileSync('php',['-r',`
     require 'services/Manager3WorkspaceAssets.php';
@@ -2064,6 +2064,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
   const calls=[],conversation={id:7,channel:'telegram',project_key:'anytour',display_name:'Гость'};
   const messages=Array.from({length:size},(_,i)=>({id:i+1,conversation_id:7,sender_type:'customer',
     text:'Сообщение '+i,created_at:new Date(Date.now()-messageAge).toISOString().replace(/\.\d{3}Z$/,'Z')}));
+  if (question) messages.at(-1).text=question;
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',async route=>{
@@ -2090,7 +2091,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
   });
   await page.setViewportSize({width:1080,height:680});
   await page.goto(origin+'/manager3/');
-  await expect(page.locator('.m3in-row')).toHaveCount(inbox?.conversations.length??1);
+  await expect(page.locator('.m3in-row')).toHaveCount(inbox?.conversations.filter(row=>row.next_action!=='review').length??1);
   return {calls,errors,size};
 }
 
@@ -2927,15 +2928,14 @@ base('Manager3 disconnect cancels scheduled Ghost checks and online never reopen
 base('Manager3 Ideas suspends pending Ghost checks until a new selection',async({page})=>{
   await page.clock.install();
   const {calls,errors}=await openCoreChat(page);
-  const dialogues=page.getByRole('button',{name:'Диалоги',exact:true});
-  await page.getByRole('button',{name:'Идеи',exact:true}).click();
+  await page.locator('#m3-inbox').evaluate(panel=>panel.hidden=true);
   await page.clock.fastForward(20000);
-  await expect(page.getByRole('heading',{name:'Пока нет идей'})).toBeVisible();
+  await expect(page.locator('#m3-inbox')).toBeHidden();
   await expect(page.locator('.m3in-bubble,.m3in-row,.m3in-ghost')).toHaveCount(0,{timeout:1000});
   expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation']);
-  await dialogues.click();
+  await page.locator('#m3-inbox').evaluate(panel=>panel.hidden=false);
   await expect(page.locator('.m3in-row')).toHaveCount(1);
-  await dialogues.click();
+  await page.locator('#m3-inbox').evaluate(panel=>panel.hidden=false);
   await expect(page.locator('.m3in-bubble,.m3in-ghost')).toHaveCount(0);
   expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation','inbox']);
   expect(errors).toEqual([]);
@@ -2956,9 +2956,9 @@ base('Manager3 Ideas discards an in-flight Ghost after returning to the inbox',a
   await page.getByRole('searchbox',{name:'Поиск в диалоге'}).fill('Сообщение 17');
   expect((await searchHit(page)).visible).toBe(true);
   await expect.poll(()=>calls.length).toBe(4);
-  await page.getByRole('button',{name:'Идеи',exact:true}).click();
+  await page.locator('#m3-inbox').evaluate(panel=>panel.hidden=true);
   expect(await searchHit(page)).toBeNull();
-  await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+  await page.locator('#m3-inbox').evaluate(panel=>panel.hidden=false);
   await expect.poll(()=>calls.length).toBe(5);
   await expect(page.locator('.m3in-row')).toHaveCount(1);
   await expect.poll(()=>page.evaluate(()=>window.aborted)).toBe(true);
@@ -2971,14 +2971,14 @@ base('Manager3 Ideas discards an in-flight Ghost after returning to the inbox',a
 
 base('Manager3 Ideas never resumes a revoked session',async({page})=>{
   const {calls,errors}=await openCoreChat(page);
-  await page.getByRole('button',{name:'Идеи',exact:true}).click();
+  await page.locator('#m3-inbox').evaluate(panel=>panel.hidden=true);
   await page.evaluate(()=>{
     const channel=new BroadcastChannel('anytour.manager.session.v1');
     channel.postMessage(null);
     channel.close();
   });
   await expect(page.locator('#m3-inbox')).toContainText('Просмотр закрыт');
-  await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+  await page.locator('#m3-inbox').evaluate(panel=>panel.hidden=false);
   await expect(page.getByRole('link',{name:'Открыть кабинет заново'})).toBeVisible();
   await expect(page.locator('.m3in-row,.m3in-bubble,.m3in-ghost')).toHaveCount(0);
   expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation']);
@@ -4566,3 +4566,279 @@ for(const action of ['read','search','write','leave']){
     expect(await page.evaluate(()=>reads)).toEqual([1]);
   });
 }
+
+// Real shell, reader and transport. Give each selection its own transcript
+// revision, so A → B → A cannot pass with the original screen for A.
+async function switchInbox(page,width,ideas=false,twins=false) {
+  const conversations=[
+    {id:7,channel:'telegram',project_key:'anytour',display_name:'Я',last_preview_text:'Май'},
+    {id:8,channel:'max',project_key:'anytour',display_name:'Мария',last_preview_text:'Июнь'},
+    {id:9,channel:'telegram',project_key:'anytour',display_name:'Мария',last_preview_text:'Июль'}
+  ];
+  if(ideas) for(const row of conversations) row.next_action='reply';
+  if(twins) {
+    for(const row of conversations) Object.assign(row,{display_name:'Мария',channel:'telegram'});
+    conversations[0].portrait='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+    conversations[1].portrait='https://invalid.example/photo';
+  }
+  const {calls,errors}=await openCoreInbox(page,null,{inbox:{conversations}});
+  await page.setViewportSize({width,height:700});
+  let revision=0;
+  await page.route('**/manager/manager3-read.php',route=>{
+    const {action,conversation_id:id}=route.request().postDataJSON();
+    if(action!=='conversation') return route.fallback();
+    calls.push([action,id]);
+    const conversation=conversations.find(row=>row.id===id);
+    const messages=[{id:++revision,conversation_id:id,sender_type:'customer',text:'Версия '+revision,created_at:'2025-01-01T10:00:00Z'}];
+    return route.fulfill({headers:{'Cache-Control':'no-store'},json:{ok:true,viewer_id:2,conversation,
+      history:{mode:'latest',has_more:false},messages}});
+  });
+  const rows=page.locator('.m3in-row'), change=page.getByRole('button',{name:'Сменить диалог'});
+  const bubble=page.locator('.m3in-bubble p'), heading=page.locator('.m3in-head h2');
+  await rows.first().click();
+  await expect(bubble).toHaveText('Версия 1');
+  return {calls,errors,rows,change,bubble,heading};
+}
+
+for (const width of [320,390,430,700]) {
+  base('Manager3 CORE mobile switch reads each chosen chat without an inbox round trip at '+width,async({page})=>{
+    const {calls,errors,rows,change,bubble,heading}=await switchInbox(page,width);
+    await expect(change).toBeVisible({timeout:1000});
+    await change.click();
+    await expect(rows.first()).toHaveAttribute('aria-pressed','true');
+    await page.locator('.m3in-search').fill('Мария');
+    await expect(rows).toHaveCount(2);
+    await rows.filter({hasText:'MAX'}).click();
+    await expect(bubble).toHaveText('Версия 2');
+    await expect(heading).toBeFocused();
+    await expect(page.locator('.m3in-head small')).toHaveText('MAX');
+    await change.click();
+    await page.locator('.m3in-search').fill('');
+    await rows.first().click();
+    await expect(bubble).toHaveText('Версия 3');
+    await expect(heading).toBeFocused();
+    expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,8,7]);
+    await page.locator('.m3in-back').click();
+    await expect(rows.first()).toBeFocused();
+    expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,8,7,'inbox']);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 CORE mobile switch preserves manual edits and rejects inactive controls',async({page})=>{
+  const {calls,errors,rows,change,bubble}=await switchInbox(page,390);
+  const write=page.locator('.m3in-write'), field=page.locator('.m3in-compose textarea');
+  const finish=page.getByText('К диалогу',{exact:true});
+  await write.click();
+  const note='Мой 🌴 черновик';
+  await field.fill(note);
+  await field.evaluate(e=>e.setSelectionRange(4,6));
+  await finish.click();
+  const old=await change.elementHandle();
+  await change.press('Enter');
+  await expect(rows.first()).toBeFocused();
+  await expect(rows.first()).toHaveClass(/m3in-has-draft/);
+  const stale=await rows.last().elementHandle();
+  await rows.first().press('ArrowDown');
+  await rows.nth(1).press('Enter');
+  await expect(bubble).toHaveText('Версия 2');
+  await old.evaluate(e=>e.click());
+  await stale.evaluate(e=>e.click());
+  await expect(page.locator('.m3in-switcher')).toHaveCount(0);
+  await write.click();
+  await expect(field).toHaveValue('');
+  await field.fill('Другой ответ');
+  await finish.click();
+  await change.click();
+  await page.locator('.m3in-more').first().click();
+  await page.locator('.m3in-enter').click();
+  await expect(bubble).toHaveText('Версия 3');
+  await write.click();
+  await expect(field).toHaveValue(note);
+  expect(await field.evaluate(e=>[e.selectionStart,e.selectionEnd])).toEqual([4,6]);
+  expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,8,7]);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 CORE mobile switch cancels in place and yields the same list on rotation',async({page})=>{
+  const {calls,errors,rows,change,bubble}=await switchInbox(page,390);
+  const original=await bubble.elementHandle();
+  await change.click();
+  await page.keyboard.press('Escape');
+  await expect(change).toBeFocused();
+  await change.click();
+  await rows.first().click();
+  await expect(change).toBeFocused();
+  expect(await original.evaluate(e=>e.isConnected)).toBe(true);
+  await change.click();
+  await page.locator('.m3in-channel').selectOption('telegram');
+  await expect(rows).toHaveCount(2);
+  const last=await rows.last().elementHandle();
+  await last.focus();
+  await page.setViewportSize({width:768,height:600});
+  await expect(page.locator('.m3in-switcher')).toHaveCount(0);
+  await expect(change).toBeHidden();
+  expect(await last.evaluate(e=>e===document.activeElement)).toBe(true);
+  await rows.last().click();
+  await expect(bubble).toHaveText('Версия 2');
+  expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,9]);
+  expect(errors).toEqual([]);
+});
+
+for (const reason of ['blur','pagehide','denied']) {
+  base('Manager3 CORE mobile switch clears the admitted list on '+reason,async({page})=>{
+    const {calls,errors,rows,change}=await switchInbox(page,390);
+    const old=await change.elementHandle();
+    await change.click();
+    await page.locator('.m3in-search').fill('Мария');
+    const stale=await rows.first().elementHandle();
+    if(reason==='denied') {
+      await page.route('**/manager/manager3-read.php',route=>{
+        const {action,conversation_id}=route.request().postDataJSON();
+        calls.push([action,conversation_id]);
+        return route.fulfill({status:403,headers:{'Cache-Control':'no-store'},json:{ok:false}});
+      },{times:1});
+      await rows.first().click();
+      await expect(page.locator('.m3in-notice')).toContainText('Не удалось открыть диалоги');
+    } else {
+      await page.locator('.m3in-more').first().click();
+      await page.evaluate(type=>window.dispatchEvent(new Event(type)),reason);
+    }
+    await stale.evaluate(e=>e.click());
+    await old.evaluate(e=>e.click());
+    await expect(page.locator('dialog,.m3in-row,.m3in-bubble,.m3in-ghost')).toHaveCount(0);
+    if(reason!=='pagehide') await expect(page.locator('.m3in-search')).toHaveValue('');
+    expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,...(reason==='denied'?[8]:[])]);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const width of [390,1160]) {
+  base('Manager3 Ideas shares one admitted list with Dialogues and loads only the chosen reply at '+width,async({page})=>{
+    const lead=(id,name,next_action,last_preview_text)=>({id,display_name:name,next_action,last_preview_text,
+      project_key:'anytour',channel:'telegram',priority_reason:next_action==='task'?'task_due':'recent'});
+    const question='Можно мне перезвонить?';
+    const inbox={conversations:[lead(9,'Лена','task','Уточнить время'),lead(10,'Аня','assign','Новый запрос'),
+      lead(7,'Гость','reply',question),lead(11,'Даша','review',question)]};
+    const draft='Конечно! Когда вам будет удобно поговорить?';
+    const {calls,errors}=await openCoreInbox(page,null,{inbox,question,draft});
+    await page.setViewportSize({width,height:800});
+    const ideas=page.getByRole('button',{name:'Идеи',exact:true});
+    const dialogues=page.getByRole('button',{name:'Диалоги',exact:true});
+    await expect(ideas).toHaveAttribute('aria-current','page',{timeout:1400});
+    const rows=page.locator('.m3in-row');
+    await expect(rows.locator('.m3in-action')).toHaveText(['Проверить задачу','Договориться о звонке','Найти ответственного']);
+    await expect(rows.nth(1)).toContainText('Когда вам удобно поговорить?');
+    await dialogues.click();
+    await expect(rows.locator('strong')).toHaveText(['Лена','Аня','Гость','Даша']);
+    await expect(rows.locator('.m3in-action,.m3in-sample')).toHaveCount(0);
+    await expect(page.locator('.m3in-first')).toHaveCount(0);
+    await ideas.click();
+    await expect(rows.locator('strong')).toHaveText(['Лена','Гость','Аня']);
+    expect(calls.map(x=>x[0])).toEqual(['session','inbox']);
+    await page.locator('.m3in-search').fill('Гость');
+    await expect(rows).toHaveCount(1);
+    if(width>700) await page.locator('.m3in-primary').click();
+    else await rows.click();
+    await expect(page.locator('.m3in-ghost')).toContainText(draft);
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+    await expect(field).toHaveValue('');
+    await dialog.getByText('Вставить Ghost').click();
+    await expect(field).toHaveValue(draft);
+    expect(calls.filter(x=>x[0]==='conversation').map(x=>x[1])).toEqual([7,7]);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 Ideas can use the proposed phrase only after a fresh matching read',async({page})=>{
+  const question='Можно мне перезвонить?';
+  const conversation={id:7,display_name:'Гость',channel:'telegram',project_key:'anytour',next_action:'reply',
+    last_preview_text:question};
+  const inbox={conversations:[conversation]};
+  const {calls,errors}=await openCoreInbox(page,null,{inbox,question,messageAge:180000});
+  await page.locator('.m3in-row').click();
+  await page.locator('.m3in-write').click();
+  const field=page.locator('.m3in-compose textarea');
+  await expect(field).toHaveValue('');
+  await page.getByRole('button',{name:'Вставить фразу'}).click({timeout:1800});
+  await expect(field).toHaveValue('Когда вам удобно поговорить?');
+  await field.fill('Добрый день! Когда вам удобно поговорить?');
+  await page.locator('.m3in-check').click();
+  await expect(page.locator('.m3in-answer')).toHaveText('Добрый день! Когда вам удобно поговорить?');
+  expect(calls.map(x=>x[0])).toEqual(['session','inbox','conversation']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 Ideas drops the sample on changed question and never predicts from an outgoing turn',async({page})=>{
+  const question='Не перезвоните, пожалуйста, напишите.';
+  const inbox={conversations:[{id:7,display_name:'Гость',channel:'telegram',project_key:'anytour',
+    next_action:'reply',last_preview_text:'Можно мне перезвонить?'}]};
+  await openCoreInbox(page,null,{inbox,question,messageAge:180000});
+  await page.locator('.m3in-row').click();
+  await page.locator('.m3in-write').click();
+  await expect(page.locator('.m3in-compose textarea')).toHaveValue('');
+  await expect(page.getByRole('button',{name:'Вставить фразу'})).toHaveCount(0);
+  await expect(page.locator('.m3in-compose')).not.toContainText('Когда вам удобно поговорить?');
+});
+
+base('Manager3 Ideas advances by explicit name after preview and keeps the first draft',async({page})=>{
+  const {calls,errors,rows,bubble}=await switchInbox(page,390,true);
+  const write=page.locator('.m3in-write'), field=page.locator('.m3in-compose textarea');
+  await write.click();
+  await field.fill('Уточню время.');
+  await field.evaluate(el=>el.setSelectionRange(3,5));
+  const next=page.locator('.m3in-next');
+  await expect(next).not.toBeVisible();
+  await page.locator('.m3in-check').click();
+  await expect(next).toContainText('Мария · MAX',{timeout:1800});
+  expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation']);
+  await next.click();
+  await expect(bubble).toHaveText('Версия 2');
+  await write.click();
+  await field.fill('Проверю даты.');
+  await page.locator('.m3in-check').click();
+  await expect(next).toContainText('Мария · Telegram');
+  await page.getByRole('button',{name:'К диалогу',exact:true}).click();
+  await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+  await expect(rows.first()).toHaveClass(/m3in-has-draft/);
+  await rows.first().click();
+  await expect(bubble).toHaveText('Версия 3');
+  await write.click();
+  await expect(field).toHaveValue('Уточню время.');
+  expect(await field.evaluate(e=>[e.selectionStart,e.selectionEnd])).toEqual([3,5]);
+  expect(calls.filter(c=>c[0]==='conversation').map(c=>c[1])).toEqual([7,8,7]);
+  expect(calls.filter(c=>c[0]==='inbox')).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 Ideas keeps identical names on one channel separate by conversation ID',async({page})=>{
+  const {calls,errors,rows,change,bubble}=await switchInbox(page,390,true,true);
+  const write=page.locator('.m3in-write'), field=page.locator('.m3in-compose textarea');
+  await expect(page.locator('.m3in-head')).toContainText('Telegram · №7');
+  await write.click();
+  await field.fill('Первый ответ');
+  await page.locator('.m3in-check').click();
+  const next=page.locator('.m3in-next');
+  await expect(next).toContainText('Мария · Telegram · №8');
+  await next.click();
+  await expect(bubble).toHaveText('Версия 2');
+  await write.click();
+  await expect(field).toHaveValue('');
+  await field.fill('Отдельный ответ');
+  await page.getByText('К диалогу',{exact:true}).click();
+  await change.click();
+  const image=rows.first().locator('.m3in-portrait img');
+  await expect(image).toHaveCount(1);
+  expect(await image.evaluate(async el=>{await el.decode();return el.naturalWidth})).toBe(1);
+  await expect(rows.nth(1).locator('img')).toHaveCount(0);
+  await rows.filter({hasText:'№7'}).click();
+  await expect(bubble).toHaveText('Версия 3');
+  await write.click();
+  await expect(field).toHaveValue('Первый ответ');
+  expect(calls.filter(c=>c[0]==='conversation').map(c=>c[1])).toEqual([7,8,7]);
+  expect(calls.filter(c=>c[0]==='inbox')).toHaveLength(1);
+  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  await expect(page.locator('#m3-inbox img,.m3in-compose')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
