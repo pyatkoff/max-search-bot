@@ -13,7 +13,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 import manager3_ui_package as ui
-from manager3_build_source import observe_source, prepare_received_switch, REVIEW_ONLY
+from manager3_build_source import observe_source, prepare_received_switch, READ_API, REVIEW_ONLY
 from manager3_restore_history import send, receive
 
 
@@ -64,7 +64,7 @@ class Source(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.repo = Path(temporary.name)
         self.git('init', '-q', '--template=')
-        for name in (*ui.INTERFACE_CORE, *REVIEW_ONLY):
+        for name in (*ui.INTERFACE_CORE, *READ_API, *REVIEW_ONLY):
             path = self.repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes((ROOT / name).read_bytes())
@@ -115,11 +115,11 @@ class Source(unittest.TestCase):
             'application_sha':self.base, 'release':{'run_id':'11'}})
         def digest(data):
             return sha256((json.dumps(data, sort_keys=True, separators=(',', ':')) + '\n').encode()).hexdigest()
-        evidence = dict(record_digest=digest(record), read_record=lambda: record)
+        evidence = dict(installed_repo=self.repo, record_digest=digest(record), read_record=lambda: record)
         failed = dict(record, smoke='failure')
         with self.assertRaisesRegex(ValueError, 'receipt'):
             prepare_received_switch(repo, pin, installed=self.base,
-                                    record_digest=digest(failed), read_record=lambda: failed)
+                                    installed_repo=self.repo, record_digest=digest(failed), read_record=lambda: failed)
         with self.assertRaisesRegex(ValueError, 'installed'):
             prepare_received_switch(repo, pin, installed=source, **evidence)
         for key, value in (('merge', source), ('reviewed', self.base),
@@ -130,9 +130,9 @@ class Source(unittest.TestCase):
         later = json.loads(json.dumps(record))
         later['run_id'] = later['repository_release']['release']['run_id'] = '12'
         replacement = prepare_received_switch(repo, pin, installed=self.base,
-                                              record_digest=digest(later), read_record=lambda: later)
+                                              installed_repo=self.repo, record_digest=digest(later), read_record=lambda: later)
         app = root / 'app'
-        for name, data in ui.read_blobs(self.repo, self.base, ui.INTERFACE_CORE).items():
+        for name, data in ui.read_blobs(self.repo, self.base, (*ui.INTERFACE_CORE, *READ_API)).items():
             (app / name).parent.mkdir(parents=True, exist_ok=True)
             (app / name).write_bytes(data)
         (app / '.git').mkdir()
@@ -169,7 +169,8 @@ class Source(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'checkout'):
                     snapshot.first_switch(app, fd)
                 ref.write_text(self.base + '\n')
-                for path in (staged / 'reader.css', staged / 'reader.js', app / 'manager3/workspace.php'):
+                for path in (staged / 'reader.css', staged / 'reader.js', app / 'manager3/workspace.php',
+                             *(app / name for name in READ_API)):
                     data = path.read_bytes()
                     path.write_bytes(data + b' ')
                     with self.assertRaisesRegex(ValueError, 'different'):
@@ -184,6 +185,14 @@ class Source(unittest.TestCase):
                 active = snapshot.first_switch(app, fd)
                 self.assertEqual(active.state, 'v3')
                 snapshot.recheck_first_switch(app, fd, active)
+                # A matching HEAD and receipt alone cannot prove rollback compatibility.
+                endpoint = app / 'services/Manager3ReadHttp.php'
+                original = endpoint.read_bytes()
+                endpoint.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+                with self.assertRaisesRegex(ValueError, 'different'):
+                    snapshot.recheck_first_switch(app, fd, active)
+                endpoint.write_bytes(original)
+                self.assertTrue(current.is_symlink())
                 current.unlink()
                 self.assertEqual(snapshot.first_switch(app, fd).state, 'bundled')
 

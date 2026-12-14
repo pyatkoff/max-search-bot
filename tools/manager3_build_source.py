@@ -1,5 +1,5 @@
 """Recompute the transferable UI identity from two pinned trees. No signing or activation."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Callable
 import json
@@ -11,6 +11,13 @@ import tempfile
 import manager3_ui_package as ui
 from manager3_restore_history import bundled_digests, send
 from manager3_ui_snapshot import ExpectedStyles, FirstSwitch
+
+# Read from the trusted installed APP commit, never from the UI transfer.
+READ_API = (
+    'manager/manager3-read.php', 'manager/manager3-preview.php', 'manager/lib/ManagerHttp.php',
+    'services/Manager3ReadAccess.php', 'services/Manager3ReadHttp.php',
+    'services/Manager3ConversationSnapshot.php', 'services/Manager3InboxSnapshot.php',
+)
 
 REVIEW_ONLY = ('manager3/README.md', 'tests/visual/manager3-shell.spec.js')
 
@@ -142,7 +149,7 @@ class ReceivedSwitch:
             raise ValueError('stale Manager3 first switch')
 
 
-def prepare_received_switch(repo, pin, *, installed, record_digest, read_record):
+def prepare_received_switch(repo, pin, *, installed_repo, installed, record_digest, read_record):
     """After withReviewedBuild, outside the lock, on its reconstructed repository.
 
     The caller supplies the independently verified review pins and installed APP
@@ -163,6 +170,10 @@ def prepare_received_switch(repo, pin, *, installed, record_digest, read_record)
         raise ValueError('unexpected Manager3 merge')
     version = pin.get('version')
     snapshot = ExpectedStyles.prepare(repo, installed, active=(base, source, version), interface=True)
+    # Prepare exact API bytes once, before entering the publisher's lock.
+    # Both the bundled and active paths already recheck core bytes and identity.
+    api = ui.read_blobs(installed_repo, installed, READ_API)
+    snapshot = replace(snapshot, core=(*snapshot.core, *api.items()))
     files = dict(snapshot.files)
     binding = dict(schema='anytour.manager3-reviewed-ui.v1', reviewed=reviewed, base=base,
                    source=source, version=version, transfer_sha256=transfer,
