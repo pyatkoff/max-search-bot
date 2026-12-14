@@ -826,13 +826,16 @@ function archiveJson(bytes,wanted) {
   }
   requireValue(at===end&&found!==null,'artifact_member_missing');return found;
 }
-async function artifactJson(api,meta,member,run,expectedName,{branch='main'}={}) {
+function requireArtifactMeta(meta,run,expectedName,branch='main') {
   requireValue(positive(meta?.id)&&meta.name===expectedName&&meta.expired===false
     &&Number.isSafeInteger(meta.size_in_bytes)&&meta.size_in_bytes>0&&meta.size_in_bytes<=MAX_ARCHIVE
     &&meta.workflow_run?.id===run.id&&meta.workflow_run.head_sha===run.head_sha
     &&meta.workflow_run.head_branch===branch&&typeof meta.digest==='string'
     &&/^sha256:[0-9a-f]{64}$/.test(meta.digest)&&stamp(meta.created_at)
     &&Date.parse(meta.created_at)>=Date.parse(run.run_started_at||run.created_at),'untrusted_artifact');
+}
+async function artifactJson(api,meta,member,run,expectedName,{branch='main'}={}) {
+  requireArtifactMeta(meta,run,expectedName,branch);
   requireValue(typeof api.artifact==='function','artifact_read_capability_missing');
   const bytes=await api.artifact(meta);
   requireValue(Buffer.isBuffer(bytes)&&bytes.length===meta.size_in_bytes
@@ -3082,7 +3085,7 @@ module.exports={provePublisherMediaEvidence,provePublisherKeyboardPrewriteHistor
   Refusal,requireValue,object,keys,sha,positive,stamp,canonical,wire,digest,same,clone,iso,gitBlob,parseJson,readJson,saveJson,
   installationReceipt,validateObservation,joinObservations,compareObservations,validateReference,terminalBody,validateRelease,
   runIdentity,boundedList,readRecord,requireAncestry,publicationName,publicationProof,validatePublication,archiveJson,
-  artifactJson,findArtifact,authenticatePublication,readBaseline,makeReadApi,sourceContext,deploymentProof,requireOps,
+  requireArtifactMeta,artifactJson,findArtifact,authenticatePublication,readBaseline,makeReadApi,sourceContext,deploymentProof,requireOps,
   v2,intentScan,contentSummary,releaseRecord,acceptedBaseline,planDeployment,currentMergedPull,currentBinding,requireCurrentBinding,admitUnchanged,
   wrapInstalled,verifyUnchanged,observeManager3Interface,prepareManager3Evidence,resolveManager3Interface,resolveCurrent,resolveConsumer,resolvePublicationOperation,resolveEditor,hostObservation,argumentsOf,outputs,responseBytes};
 if(require.main===module){

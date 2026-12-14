@@ -51,20 +51,35 @@ async function receiveReceipt(api, parent, inputs) {
   return {...inputs, ...await readPacket(api, parent)};
 }
 
-async function readPacket(api, parent) {
+async function transferMetadata(api, parent, name) {
   R.requireValue(parent.event === 'push' && parent.run_attempt === 1 && id(parent.id)
     && id(parent.repository?.id) && parent.repository.full_name === R.REPOSITORY
     && parent.head_repository?.id === parent.repository.id, 'interface_origin');
-  const name = artifactName(parent.id);
   const meta = await R.findArtifact(api, parent, name);
   R.requireValue(id(meta.id) && meta.workflow_run?.repository_id === parent.repository.id
     && meta.workflow_run.head_repository_id === parent.repository.id, 'interface_artifact_origin');
+  R.requireArtifactMeta(meta, parent, name);
+  return meta;
+}
+
+async function readPacket(api, parent) {
+  const name = artifactName(parent.id);
+  const meta = await transferMetadata(api, parent, name);
   const packet = await R.artifactJson(api, meta, member, parent, name);
   const {pin, activation, job_id} = packet;
   R.requireValue(R.same(packet, receiptPacket(pin, activation, job_id))
     && pin.merge === parent.head_sha && pin.run_id === String(parent.id), 'interface_transfer_mismatch');
   const transfer = {job_id, artifact_id:meta.id, zip_sha256:meta.digest.slice(7), created_at:meta.created_at};
   return {pin, activation, proof:proposal(pin, activation, transfer)};
+}
+
+function runningStep(job, step) {
+  const running = job.steps.filter(s => s.status === 'in_progress');
+  const [current] = running;
+  R.requireValue(running.length === 1 && current.name === step && current.conclusion === null
+    && current.completed_at === null && R.stamp(current.started_at) && current.started_at >= job.started_at
+    && id(current.number), 'interface_transfer_step');
+  return current;
 }
 
 // Offline rehearsal of the existing deploy job. GITHUB_JOB identifies a
@@ -86,11 +101,7 @@ async function activeDeploy({api, env, event}, pin, step) {
     && job.head_sha === c.sha && job.status === 'in_progress' && job.conclusion === null
     && job.completed_at === null && R.stamp(job.started_at) && Array.isArray(job.steps),
     'interface_transfer_job');
-  const running = job.steps.filter(s => s.status === 'in_progress');
-  const [current] = running;
-  R.requireValue(running.length === 1 && current.name === step && current.conclusion === null
-    && current.completed_at === null && R.stamp(current.started_at) && current.started_at >= job.started_at
-    && id(current.number), 'interface_transfer_step');
+  const current = runningStep(job, step);
   if (step === confirm) {
     const prior = job.steps.filter(s => s.name === upload);
     R.requireValue(prior.length === 1 && prior[0].status === 'completed' && prior[0].conclusion === 'success'
@@ -182,5 +193,5 @@ async function collectInterfaceProof(repo, output, expected, activation, observe
   }, readBack);
   return proposal({...publisher, core, run_id, operation}, result, transfer);
 }
-module.exports = {collectInterfaceProof, prepareTransfer, confirmTransfer, receiveReceipt, receiptBinding,
+module.exports = {collectInterfaceProof, transferMetadata, runningStep, prepareTransfer, confirmTransfer, receiveReceipt, receiptBinding,
   artifactName, member, activationStep, upload, confirm};
