@@ -907,7 +907,7 @@ base('Manager3 inbox refreshes just the selected mobile chat and discards stale 
   await refresh.evaluate(node=>{node.click();node.click()});
   await expect(page.locator('.m3in-ghost,.m3in-bubble')).toHaveCount(0);
   await page.evaluate(()=>releaseRead());
-  await expect(page.locator('h2')).toHaveText('Гость 19');
+  await expect(page.locator('.m3in-head h2')).toHaveText('Гость 19');
   await expect(page.locator('.m3in-search')).toHaveValue('Тур 19');
   await expect(page.locator('.m3in-row')).toHaveCount(1);
   expect(await page.evaluate(()=>reads)).toEqual([19,19]);
@@ -925,7 +925,7 @@ base('Manager3 inbox slow refresh leaves an active search focused',async({page})
   const search=page.getByRole('searchbox');
   await search.fill('Гость 2');
   await page.evaluate(()=>releaseRead());
-  await expect(page.locator('h2')).toHaveText('Гость 1');
+  await expect(page.locator('.m3in-head h2')).toHaveText('Гость 1');
   await expect(search).toBeFocused({timeout:1000});
   await expect(search).toHaveValue('Гость 2');
   expect(await page.evaluate(()=>reads)).toEqual([1,1]);
@@ -1905,7 +1905,7 @@ base('Manager3 inbox mobile back follows the same row after reorder and explains
   await search.fill('ТУР 1');
   await expect(page.locator('.m3in-row')).toHaveCount(11);
   await page.locator('.m3in-row').last().click();
-  await expect(page.locator('h2')).toHaveText('Гость 19');
+  await expect(page.locator('.m3in-head h2')).toHaveText('Гость 19');
   await page.evaluate(()=>window.rows=[...rows].reverse());
   await page.locator('.m3in-back').click();
   await expect(search).toHaveValue('ТУР 1');
@@ -1945,7 +1945,7 @@ base('Manager3 inbox mobile back works before a slow conversation arrives',async
   await page.locator('.m3in-back').click({timeout:1800});
   await page.evaluate(()=>window.waitForRead=false);
   await page.locator('.m3in-row').nth(1).click();
-  await expect(page.locator('h2')).toHaveText('Гость 2');
+  await expect(page.locator('.m3in-head h2')).toHaveText('Гость 2');
   await page.evaluate(()=>releaseRead());
   await expect(page.locator('.m3in-ghost')).toHaveText('Ghost · ПодсказкаК репликеПодсказка для 2');
   expect(await page.evaluate(()=>reads)).toEqual([1,2]);
@@ -2029,7 +2029,7 @@ for (const scenario of ['resume','logout','unavailable','timeout','delayed timer
   });
 }
 
-async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,nextQuestion,inbox,styles,shellWait}={}) {
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,styles,shellWait}={}) {
   const origin='https://manager.invalid';
   const {html,assets}=JSON.parse(execFileSync('php',['-r',`
     require 'services/Manager3WorkspaceAssets.php';
@@ -2064,6 +2064,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
   const calls=[],conversation={id:7,channel:'telegram',project_key:'anytour',display_name:'Гость'};
   const messages=Array.from({length:size},(_,i)=>({id:i+1,conversation_id:7,sender_type:'customer',
     text:'Сообщение '+i,created_at:new Date(Date.now()-messageAge).toISOString().replace(/\.\d{3}Z$/,'Z')}));
+  if (question) messages.at(-1).text=question;
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',async route=>{
@@ -2927,15 +2928,14 @@ base('Manager3 disconnect cancels scheduled Ghost checks and online never reopen
 base('Manager3 Ideas suspends pending Ghost checks until a new selection',async({page})=>{
   await page.clock.install();
   const {calls,errors}=await openCoreChat(page);
-  const dialogues=page.getByRole('button',{name:'Диалоги',exact:true});
-  await page.getByRole('button',{name:'Идеи',exact:true}).click();
+  await page.locator('#m3-inbox').evaluate(panel=>panel.hidden=true);
   await page.clock.fastForward(20000);
-  await expect(page.getByRole('heading',{name:'Пока нет идей'})).toBeVisible();
+  await expect(page.locator('#m3-inbox')).toBeHidden();
   await expect(page.locator('.m3in-bubble,.m3in-row,.m3in-ghost')).toHaveCount(0,{timeout:1000});
   expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation']);
-  await dialogues.click();
+  await page.locator('#m3-inbox').evaluate(panel=>panel.hidden=false);
   await expect(page.locator('.m3in-row')).toHaveCount(1);
-  await dialogues.click();
+  await page.locator('#m3-inbox').evaluate(panel=>panel.hidden=false);
   await expect(page.locator('.m3in-bubble,.m3in-ghost')).toHaveCount(0);
   expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation','inbox']);
   expect(errors).toEqual([]);
@@ -2956,9 +2956,9 @@ base('Manager3 Ideas discards an in-flight Ghost after returning to the inbox',a
   await page.getByRole('searchbox',{name:'Поиск в диалоге'}).fill('Сообщение 17');
   expect((await searchHit(page)).visible).toBe(true);
   await expect.poll(()=>calls.length).toBe(4);
-  await page.getByRole('button',{name:'Идеи',exact:true}).click();
+  await page.locator('#m3-inbox').evaluate(panel=>panel.hidden=true);
   expect(await searchHit(page)).toBeNull();
-  await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+  await page.locator('#m3-inbox').evaluate(panel=>panel.hidden=false);
   await expect.poll(()=>calls.length).toBe(5);
   await expect(page.locator('.m3in-row')).toHaveCount(1);
   await expect.poll(()=>page.evaluate(()=>window.aborted)).toBe(true);
@@ -2971,14 +2971,14 @@ base('Manager3 Ideas discards an in-flight Ghost after returning to the inbox',a
 
 base('Manager3 Ideas never resumes a revoked session',async({page})=>{
   const {calls,errors}=await openCoreChat(page);
-  await page.getByRole('button',{name:'Идеи',exact:true}).click();
+  await page.locator('#m3-inbox').evaluate(panel=>panel.hidden=true);
   await page.evaluate(()=>{
     const channel=new BroadcastChannel('anytour.manager.session.v1');
     channel.postMessage(null);
     channel.close();
   });
   await expect(page.locator('#m3-inbox')).toContainText('Просмотр закрыт');
-  await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+  await page.locator('#m3-inbox').evaluate(panel=>panel.hidden=false);
   await expect(page.getByRole('link',{name:'Открыть кабинет заново'})).toBeVisible();
   await expect(page.locator('.m3in-row,.m3in-bubble,.m3in-ghost')).toHaveCount(0);
   expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation']);
@@ -4706,3 +4706,67 @@ for (const reason of ['blur','pagehide','denied']) {
     expect(errors).toEqual([]);
   });
 }
+
+for (const width of [390,1160]) {
+  base('Manager3 Ideas starts with one actionable feed and loads only the chosen reply at '+width,async({page})=>{
+    const lead=(id,name,next_action,last_preview_text)=>({id,display_name:name,next_action,last_preview_text,
+      project_key:'anytour',channel:'telegram',priority_reason:next_action==='task'?'task_due':'recent'});
+    const question='Можно мне перезвонить?';
+    const inbox={conversations:[lead(9,'Лена','task','Уточнить время'),lead(7,'Гость','reply',question),
+      lead(10,'Аня','assign','Новый запрос'),lead(11,'Даша','review',question)]};
+    const draft='Конечно! Когда вам будет удобно поговорить?';
+    const {calls,errors}=await openCoreInbox(page,null,{inbox,question,draft});
+    await page.setViewportSize({width,height:800});
+    await expect(page.locator('[data-panel]')).toHaveCount(1,{timeout:1000});
+    await expect(page.getByRole('heading',{name:'Идеи',exact:true})).toBeVisible();
+    await expect(page.getByRole('button',{name:'Диалоги',exact:true})).toHaveCount(0);
+    const rows=page.locator('.m3in-row');
+    await expect(rows.locator('.m3in-action')).toHaveText(['Проверить задачу','Договориться о звонке','Найти ответственного','Посмотреть переписку']);
+    await expect(rows.nth(1)).toContainText('Когда вам удобно поговорить?');
+    await expect(rows.last()).not.toContainText('Когда вам удобно поговорить?');
+    expect(calls.map(x=>x[0])).toEqual(['session','inbox']);
+    await page.locator('.m3in-search').fill('Гость');
+    await expect(rows).toHaveCount(1);
+    if(width>700) await page.locator('.m3in-primary').click();
+    else await rows.click();
+    await expect(page.locator('.m3in-ghost')).toContainText(draft);
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+    await expect(field).toHaveValue('');
+    await dialog.getByText('Вставить Ghost').click();
+    await expect(field).toHaveValue(draft);
+    expect(calls.filter(x=>x[0]==='conversation').map(x=>x[1])).toEqual([7,7]);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 Ideas can use the proposed phrase only after a fresh matching read',async({page})=>{
+  const question='Можно мне перезвонить?';
+  const conversation={id:7,display_name:'Гость',channel:'telegram',project_key:'anytour',next_action:'reply',
+    last_preview_text:question};
+  const inbox={conversations:[conversation]};
+  const {calls,errors}=await openCoreInbox(page,null,{inbox,question,messageAge:180000});
+  await page.locator('.m3in-row').click();
+  await page.locator('.m3in-write').click();
+  const field=page.locator('.m3in-compose textarea');
+  await expect(field).toHaveValue('');
+  await page.getByRole('button',{name:'Вставить фразу'}).click({timeout:1800});
+  await expect(field).toHaveValue('Когда вам удобно поговорить?');
+  await field.fill('Добрый день! Когда вам удобно поговорить?');
+  await page.locator('.m3in-check').click();
+  await expect(page.locator('.m3in-answer')).toHaveText('Добрый день! Когда вам удобно поговорить?');
+  expect(calls.map(x=>x[0])).toEqual(['session','inbox','conversation']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 Ideas drops the sample on changed question and never predicts from an outgoing turn',async({page})=>{
+  const question='Не перезвоните, пожалуйста, напишите.';
+  const inbox={conversations:[{id:7,display_name:'Гость',channel:'telegram',project_key:'anytour',
+    next_action:'reply',last_preview_text:'Можно мне перезвонить?'}]};
+  await openCoreInbox(page,null,{inbox,question,messageAge:180000});
+  await page.locator('.m3in-row').click();
+  await page.locator('.m3in-write').click();
+  await expect(page.locator('.m3in-compose textarea')).toHaveValue('');
+  await expect(page.getByRole('button',{name:'Вставить фразу'})).toHaveCount(0);
+  await expect(page.locator('.m3in-compose')).not.toContainText('Когда вам удобно поговорить?');
+});

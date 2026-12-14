@@ -65,7 +65,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return node;
   }
   const shell=el('section','m3in'), side=el('aside','m3in-side'), chat=el('section','m3in-chat');
-  const bar=el('header','m3in-bar'), title=el('h1','','Диалоги');
+  const bar=el('header','m3in-bar'), title=el('h2','m3in-queue','Очередь');
   const reload=button('m3in-refresh','Обновить',event=>{
     if (event.detail>1) return;
     loadList();
@@ -377,6 +377,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function addComposer({header,messages,questionIndex,ghost},footer) {
     const row=selected, key=draftKey(header);
     const question=messages[questionIndex];
+    // A feed example is not an authenticated Ghost. Offer it only after
+    // opening the same contact and reading that exact last incoming turn.
+    const phrase=row.action==='reply' && question && question===messages.at(-1)
+      && row.name===header.name && row.preview===question.text ? idea(row)[2] : null;
     const dialog=el('dialog','m3in-compose');
     const recipient=(header.name||'Без имени')+' · '+channel[header.channel];
     dialog.setAttribute('aria-label','Черновик для '+recipient);
@@ -455,7 +459,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     });
     function load() {
       const item=current();
-      editor=composeJourney(item,row,body,set.items.length>1,()=>active() && item===current());
+      editor=composeJourney(item,row,body,set.items.length>1,phrase,()=>active() && item===current());
       showLink();
       editor.sync(scopedGhost(),changed);
       editor.restore();
@@ -514,7 +518,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   // Recreate all editing controls on an explicit trip change. Native undo
   // history, pending events and an untouched Ghost must not cross trips.
-  function composeJourney(item,row,body,multiple,isCurrent) {
+  function composeJourney(item,row,body,multiple,phrase,isCurrent) {
     let suggestion=null, changed=false, review=!!item.draft, inserted=false;
     const field=el('textarea','');
     field.setAttribute('aria-label','Ответ туристу');
@@ -567,8 +571,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const summary=receipt.hidden?'':quote;
       if (receipt.textContent!==summary) receipt.textContent=summary;
       const available=preview.hidden && valid() && !field.value;
-      idea.hidden=insert.hidden=!available;
-      idea.textContent=available?suggestion.text:'';
+      const showExample=example && !changed && !suggestion && preview.hidden && !field.value;
+      insert.hidden=!available;
+      if (example) example.hidden=!showExample;
+      idea.hidden=!available && !showExample;
+      idea.textContent=available?suggestion.text:showExample?phrase:'';
       const revised=preview.hidden && !changed && quote!==null && trip.panel.hidden && item.revision;
       confirmText.hidden=!revised || !needsReview();
       const obsolete=!!revised && previousTotal();
@@ -587,6 +594,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       check.textContent=!preview.hidden?'К правке':quote && field.value?'Сверил текст · посмотреть':review?'Сверил · посмотреть':'Предпросмотр';
       visible.get(row)?.classList.toggle('m3in-has-draft',hasDraft(row));
     }
+    const example=phrase && !multiple ? button('','Вставить фразу',event=>{
+      if (!active() || example.hidden || changed || suggestion || !preview.hidden || field.value || event.detail>1) return;
+      field.value=phrase;
+      field.setSelectionRange(phrase.length,phrase.length);
+      field.dispatchEvent(new Event('input'));
+      field.focus();
+    }) : null;
     const insert=button('','Вставить Ghost',()=>{
       if (!active() || !preview.hidden || field.value) return;
       if (!valid()) return update();
@@ -634,7 +648,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       edit();
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(idea,insert,trip.toggle,trip.panel,receipt,note,field,confirmText,only,preview,check);
+    body.append(idea,insert,...(example?[example]:[]),trip.toggle,trip.panel,receipt,note,field,confirmText,only,preview,check);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       verified.checked=false;
@@ -914,6 +928,40 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     item.setAttribute('aria-pressed','true');
     reader.open(row);
   }
+  // The admitted inbox supplies order and direction. Never predict a reply
+  // from an outgoing message, a task title or a callback label.
+  function idea(row) {
+    if (row.action==='task') return ['Проверить задачу','Наступил срок'];
+    if (row.action==='assign') return ['Найти ответственного','Диалог без менеджера'];
+    if (row.action!=='reply') return ['Посмотреть переписку','Последняя активность'];
+    const text=normalize(row.preview);
+    if (/(?:перезвоните|позвоните|можно мне перезвонить|давайте созвонимся)/u.test(text)
+        && !/(?:^|[^\p{L}])(?:не |без |уже |в \d|после \d)/u.test(text)) {
+      return ['Договориться о звонке','Входящее сообщение','Когда вам удобно поговорить?'];
+    }
+    if (/(?:подберите|помогите подобрать|посоветуйте отель)/u.test(text)) {
+      return ['Уточнить пожелания','Запрос на подбор','Что для вас важнее всего при выборе отеля?'];
+    }
+    return ['Подготовить ответ','Написал турист'];
+  }
+  function showFirstIdea() {
+    if (selected || busy || !rows[0]?.action) return;
+    chat.replaceChildren();
+    const [row,item]=visible.entries().next().value || [];
+    if (!row) return;
+    const [action,reason,phrase]=idea(row);
+    const card=el('section','m3in-first');
+    card.append(el('small','',reason+' · '+channel[row.channel]),el('h2','',row.name || 'Без имени'),
+      el('p','m3in-quote',row.preview || 'Нет текста'),el('h3','',action));
+    if (phrase) card.append(el('p','m3in-sample',phrase));
+    const open=button('m3in-primary','Открыть переписку',event=>{
+      if (event.detail>1 || !chat.contains(card) || selected || busy || visible.get(row)!==item ||
+          (connect && !doc.hasFocus())) return;
+      openRow(row,item);
+    });
+    card.append(open);
+    chat.append(card);
+  }
   function createRow(row) {
     const item=button('m3in-row','',event=>{
       if (closed || sheet || !canUseList() || root.hidden || doc.hidden || !list.contains(item) ||
@@ -930,7 +978,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     item.setAttribute('aria-pressed',String(row===selected));
     const heading=el('span','m3in-person');
     heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
-    item.append(heading,el('span','m3in-preview',row.preview||'Нет текста'));
+    item.append(heading);
+    if (row.action) {
+      const [action,reason,phrase]=idea(row);
+      item.dataset.action=row.action;
+      const label=el('span','m3in-action',action);
+      label.title=reason;
+      item.append(label);
+      if (phrase) item.append(el('span','m3in-sample',phrase));
+    }
+    item.append(el('span','m3in-preview',row.preview||'Нет текста'));
     item.classList.toggle('m3in-has-draft',hasDraft(row));
     bindPreview(row,item);
     return item;
@@ -1052,6 +1109,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       else list.insertBefore(entry,cursor);
     }
     visible=next;
+    if (!queuedOpen) showFirstIdea();
     notice.textContent=(!matches.length ? (selectedChannel || q?'Ничего не найдено. ':'Нет открытых диалогов. ') : '')+
       (more?'Загружены первые '+rows.length+' диалогов.':'');
     if (!restore) {
@@ -1667,7 +1725,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (item) previewRow(row,item,requested.more?item.nextElementSibling:item);
         else notice.textContent='Диалога больше нет в этом списке. '+notice.textContent;
       }
-      chat.append(el('p','m3in-empty','Выберите диалог для просмотра'));
+      if (!chat.firstChild) chat.append(el('p','m3in-empty',rows[0]?.action?'Выберите идею':'Выберите диалог для просмотра'));
     } else {
       wipe();
       search.disabled=true;
@@ -1776,7 +1834,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     event.preventDefault();
     target.scrollIntoView({block:'nearest'});
   });
-  // Switching to Ideas hides the panel without changing document.visibilityState.
+  // The host may hide the panel without changing document.visibilityState.
   // Invalidate the selection even for hide + show within a single event loop turn.
   const panels=new MutationObserver(records=>{
     if (closed) return;

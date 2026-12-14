@@ -43,6 +43,10 @@ function inbox(result) {
       item.priority = row.priority_reason;
       item.reason = reasons.get(item.priority);
     }
+    if (row.next_action !== undefined) {
+      requireValid(['task','reply','assign','review'].includes(row.next_action));
+      item.action = row.next_action;
+    }
     // Use the server's display projection, never the raw callback payload.
     return Object.freeze({...item, preview: text(row.last_preview_text)});
   });
