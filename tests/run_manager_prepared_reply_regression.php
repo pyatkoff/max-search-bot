@@ -1404,9 +1404,43 @@ function preparedReplySolAutomatic(): void
         ManagerAutomaticDraftService::requestFromOpen(101,1,$snapshot)['preparation_state']==='unavailable'
         &&$pdo->cacheWrites===$writes&&ManagerPreparedReplyService::automaticJobId(101,2)===$refresh);
     $pdo->mutate("UPDATE messages SET text='Вылет из Москвы.' WHERE id=1");
-    $newContext=ManagerAutomaticDraftService::request(101,reconcile:true);
-    preparedReplyCheck('a real change before the same customer message still gets a fresh job',
-        is_string($newContext)&&$newContext!==$refresh&&ManagerPreparedReplyService::automaticCurrent($newContext));
+    $replacement=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+    $newContext=ManagerPreparedReplyService::automaticJobId(101,2);
+    preparedReplyCheck('the background collector repairs an earlier edit even after the old price reached its retry limit',
+        ($replacement['queue']['inserted']??0)===1&&$newContext!==$refresh&&ManagerPreparedReplyService::automaticCurrent($newContext));
+
+    foreach([1,0] as $owner){
+        foreach(['text','attachment'] as $edit){
+            $pdo=$auditFixture('max');
+            if(!$owner)$pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
+            $pdo->mutate("UPDATE messages SET text='Вылет из Москвы',sender_type='customer',direction='inbound' WHERE id=1");
+            $first=ManagerAutomaticDraftService::request(101,2);
+            $initial=ManagerAutomaticDraftService::run($first,true,$dated);
+            $input=ManagerPreparationEligibility::input($pdo,101);
+            if($edit==='text')$pdo->mutate("UPDATE messages SET text='Вылет из Казани' WHERE id=1");
+            else $pdo->mutate("UPDATE messages SET metadata_json='{\"attachments\":[{\"type\":\"photo\"}]}' WHERE id=1");
+            $label="owner $owner earlier $edit";
+            preparedReplyCheck("$label cannot expose the old price with the same final input",
+                $initial['state']==='ready'&&$input===ManagerPreparationEligibility::input($pdo,101)
+                &&ManagerAutomaticDraftService::suggestion(101,1,2)===null);
+            if($owner){
+                $writes=$pdo->cacheWrites;
+                preparedReplyCheck("$label opening cannot create a replacement or dispatch a worker",
+                    ManagerAutomaticDraftService::request(101,reconcile:true)===$first&&$writes===$pdo->cacheWrites);
+            }
+            $pass=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+            $next=ManagerPreparedReplyService::automaticJobId(101,2);
+            preparedReplyCheck("$label is recovered by one background pass",
+                ($pass['queue']['inserted']??0)===1&&$next!==$first
+                &&ManagerAutomaticDraftService::run($next,true,$answer,static fn()=>null)['calls']===1);
+            $again=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+            $current=ManagerAiDraftContextService::preparationSnapshot(101,$owner);
+            preparedReplyCheck("$label stays bound to the fresh context without another export",
+                ($again['exported_count']??-1)===0&&ManagerPreparedReplyService::automaticJobId(101,2)===$next
+                &&$pdo->query("SELECT context_revision FROM manager_prepared_replies WHERE job_id='$next' AND status='ready'")->fetchColumn()===$current['revision']
+                &&(!$owner||(ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null)==='Откуда вылет?'));
+        }
+    }
 
     $pdo=$auditFixture();
     preparedReplyShiftInboundClock($pdo);

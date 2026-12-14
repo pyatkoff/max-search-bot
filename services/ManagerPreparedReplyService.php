@@ -229,10 +229,12 @@ final class ManagerPreparedReplyService
                 if($automatic){
                     [$automaticId,$successor,$generation]=self::automaticHead($cid,$source['id']);
                     $prior=self::load($pdo,$automaticId);
-                    // Identical webhook replays do not rebuild the transcript. The
-                    // background recovery pass also checks the rest of the context.
-                    if($captureCurrent&&!$renewExpired&&$prior!==null
-                        &&$prior['customer_input_revision']===$input){
+                    // Opening an existing ready version can only read it. Changes
+                    // to the history or trip are reconciled by the collector.
+                    // Explicit inbound workers still own their bounded retries.
+                    $opening=$captureCurrent&&!isset($candidate['tourist_message_id']);
+                    if($captureCurrent&&$prior!==null&&$prior['customer_input_revision']===$input
+                        &&(!$renewExpired||($opening&&$prior['status']==='ready'))){
                         if(ManagerPreparationEligibility::source($pdo,$cid)!==$source
                             ||self::projectFor($pdo,$cid,$actor)!==$project
                             ||ManagerPreparationPolicy::effective($pdo,$actor,$cid,$project)!==$policy){
@@ -265,18 +267,7 @@ final class ManagerPreparedReplyService
                         // The event worker and minute tick repair failed work without a
                         // browser. Clock expiry alone must not trigger hourly inference.
                         $reuse=$sameInput&&!$renewExpired;
-                        if(!$same&&$sameInput&&$captureCurrent&&!isset($candidate['tourist_message_id'])
-                            &&$prior['status']==='ready'
-                            &&((!$assigned&&self::waitingTakeOwner($pdo,$prior)===$actor)
-                                ||self::profileMayHaveChanged($pdo,$prior))){
-                            // The collector refreshes a changed trip or taken waiting
-                            // context even if the editor opens before its next pass.
-                            $reuse=true;
-                        }
                         if($same){
-                            // An editor opening has no triggering message. It can
-                            // fill a missing revision, but cannot spend a retry.
-                            $opening=$captureCurrent&&!isset($candidate['tourist_message_id']);
                             $reuse=$reuse||$opening||self::currentRow($prior)||self::noContact($prior,$snapshot)
                                 ||self::renewableUntil($prior)!==null;
                             if(!$reuse&&$generation>0){
@@ -333,62 +324,37 @@ final class ManagerPreparedReplyService
         } catch (Throwable $ignored) { return self::failure('queue_unavailable'); }
     }
 
-    /** Check cheap transcript changes before skipping an already handled input. */
-    public static function needsBackgroundRefresh(PDO $pdo,int $cid,int $actor,array $source,?string $handled,int $latest,?string &$takenRevision): bool
+    /** A ready input can still have earlier edits. Compare against the collector's
+     * authorized snapshot before exporting it. Pending work keeps its cheap skip. */
+    public static function needsBackgroundRefresh(PDO $pdo,int $cid,int $actor,array $source,?string $handled,int $latest,?array &$check): bool
     {
-        $takenRevision=null;
+        $check=null;
         if($handled!==null&&!self::isAutomaticJob($handled))return false;
         // A historical receipt can match the text again after A -> B -> A.
         // Only the current head determines whether the editor can see a draft.
         [$id,,$generation]=self::automaticHead($cid,$source['id']);
-        $row=self::load($pdo,$id);
+        $row=self::load($pdo,$id,true);
         if(!$row||$row['customer_input_revision']!==$source['revision']
             ||(int)$row['latest_message_id']!==$latest||$row['instruction_revision']!==self::instructionRevision())return true;
-        if(!ManagerPreparationPolicy::matchesJob($pdo,$row)){
-            if(self::waitingTakeOwner($pdo,$row)!==$actor)return true;
-            if($row['status']==='ready'&&(self::currentRow($row)||self::renewableUntil($row)!==null)){
-                // A take can put the same profile version into review. Edits to
-                // earlier messages also leave the last input ID unchanged.
-                // Compare the owner-independent revision in the collector only.
-                $takenRevision=$row['context_revision'];
-                return true;
-            }
-        }elseif($row['status']==='ready'&&self::profileMayHaveChanged($pdo,$row))return true;
-        if(self::currentRow($row)||self::renewableUntil($row)!==null)return false;
-        if($generation>0){
+        $bound=self::matchesLoadedPolicy($pdo,$row);
+        if(!$bound&&self::waitingTakeOwner($pdo,$row)!==$actor)return true;
+        $current=self::currentRow($row);
+        if($row['status']==='pending'&&$current)return false;
+        $exhausted=false;
+        if(!$current&&$generation>0){
             $previous=self::previousAutomatic($pdo,$cid,$source['id'],$id,$generation);
-            if($previous!==null&&$previous['customer_input_revision']===$source['revision']
+            $exhausted=$previous!==null&&$previous['customer_input_revision']===$source['revision']
                 &&$previous['context_revision']===$row['context_revision']
-                &&($row['status']==='ready'||$previous['status']==='pending'))return false;
+                &&($row['status']==='ready'||$previous['status']==='pending');
         }
-        if($row['status']==='pending')return true;
-        $proposal=json_decode($row['proposal_json']??'',true,16);
-        return !empty($proposal['should_draft'])&&($proposal['next_action']??'no_contact')!=='no_contact';
-    }
-
-    /** A profile edit has no new message ID. Use the existing collector and
-     * let enqueue compare the full authorized revision before creating work. */
-    private static function profileMayHaveChanged(PDO $pdo,array $row): bool
-    {
-        try {
-            $q=$pdo->prepare('SELECT version,created_at FROM manager_request_profiles
-                WHERE conversation_id=? ORDER BY version DESC LIMIT 1');
-            $q->execute([$row['conversation_id']]);$profile=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
-        }catch(PDOException $missing){
-            // Legacy stores without the optional profile table have no edits.
-            if($missing->getCode()==='42S02'||str_contains($missing->getMessage(),'no such table'))return false;
-            throw $missing;
+        if($row['status']==='pending')return !$exhausted;
+        if(!$current&&!$exhausted&&self::renewableUntil($row)===null){
+            $proposal=json_decode($row['proposal_json']??'',true,16);
+            if(!empty($proposal['should_draft'])&&($proposal['next_action']??'no_contact')!=='no_contact')return true;
         }
-        if(!$profile||$profile['created_at']<$row['created_at'])return false;
-        if($profile['created_at']>$row['created_at'])return true;
-        // SQL timestamps only resolve seconds. At a tie read the version alone,
-        // never the private text. Missing evidence needs a full context check.
-        $q=$pdo->prepare("SELECT CASE WHEN JSON_VALID(i.packet_json)
-            THEN JSON_EXTRACT(i.packet_json,'$.packet.context.request_profile.version') END
-            FROM manager_prepared_reply_input_links l JOIN manager_prepared_reply_inputs i
-            ON i.job_id=l.job_id AND i.receipt_id=l.receipt_id WHERE l.job_id=?");
-        $q->execute([$row['job_id']]);$version=$q->fetchColumn();$q->closeCursor();
-        return (int)$version!==(int)$profile['version'];
+        // Only a lawful take may compare the owner-independent waiting revision.
+        $check=['field'=>$bound?'revision':'preparation_revision','expected'=>$row['context_revision']];
+        return true;
     }
 
     private static function previousAutomatic(PDO $pdo,int $cid,int $message,string $id,int $generation): ?array
@@ -1022,14 +988,19 @@ final class ManagerPreparedReplyService
         return $owner;
     }
 
+    /** Reuse policy columns loaded with this job. Explicit queue rules still
+     * require the full queue record validation. */
+    private static function matchesLoadedPolicy(PDO $pdo,array $row): bool
+    {
+        $joined=array_key_exists('policy_current_project',$row)
+            &&((int)$row['manager_id']>0||$row['policy_queue_json']===null);
+        return $joined?ManagerPreparationPolicy::matchesInventory($row):ManagerPreparationPolicy::matchesJob($pdo,$row);
+    }
+
     private static function snapshotFor(PDO $pdo, array $row, ?int $expectedOwner=null): ?array
     {
         $takenOwner=null;
-        // Automatic workers load fresh policy metadata with the job before and
-        // after input assembly. Explicit queue rules retain strict queueRecord validation.
-        $joined=array_key_exists('policy_current_project',$row)
-            &&((int)$row['manager_id']>0||$row['policy_queue_json']===null);
-        if(!($joined?ManagerPreparationPolicy::matchesInventory($row):ManagerPreparationPolicy::matchesJob($pdo,$row))){
+        if(!self::matchesLoadedPolicy($pdo,$row)){
             $takenOwner=self::waitingTakeOwner($pdo,$row);
             if($takenOwner===null)return null;
         }

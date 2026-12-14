@@ -70,14 +70,14 @@ final class ManagerDraftPilotCollector
                 if ($id <= 0 || isset($seen[$id])) continue;
                 $seen[$id] = true;
                 try {
-                    $takenRevision=null;
+                    $revisionCheck=null;
                     if (($selection['lane']??null)==='fresh') {
                         $source=ManagerPreparationEligibility::source($pdo,$id,$capturedAtUtc);
                         $input=$source['revision']??null;
                         if($input===null){self::skip($skipped,'changed_since_selection');continue;}
                         $handled=ManagerPreparationEligibility::handled($pdo,$id,$actor,(string)$candidate['project_key'],$input,true);
                         $skip=empty($selection['automatic'])?$handled!==null
-                            : !ManagerPreparedReplyService::needsBackgroundRefresh($pdo,$id,$actor,$source,$handled,(int)$candidate['latest_message_id'],$takenRevision);
+                            : !ManagerPreparedReplyService::needsBackgroundRefresh($pdo,$id,$actor,$source,$handled,(int)$candidate['latest_message_id'],$revisionCheck);
                         if($skip){
                             self::skip($skipped,'already_prepared');continue;
                         }
@@ -89,7 +89,7 @@ final class ManagerDraftPilotCollector
                         self::skip($skipped, self::safeReason(is_array($captured) ? ($captured['error'] ?? null) : null));
                         continue;
                     }
-                    if($takenRevision!==null&&$takenRevision===($captured['preparation_revision']??null)){
+                    if($revisionCheck!==null&&$revisionCheck['expected']===($captured[$revisionCheck['field']]??null)){
                         self::skip($skipped,'already_prepared');continue;
                     }
                     $normalized = self::normalize($captured, $id);

@@ -831,6 +831,14 @@ sessions. Missing evidence cannot establish a lost draft or an unopened chat.
 The separate waiting-queue readiness flag at take is a candidate count.
 Full context checks can still suppress a changed trip or earlier message.
 
+The existing bounded automatic collector compares ready jobs with its
+authorized context snapshot, including earlier messages and attachments.
+Only a verified manual take can reuse the owner-independent waiting
+revision after assignment. An unchanged version is skipped before export.
+If the last customer input is unchanged, opening the editor cannot request
+a replacement for a ready job. The scheduled pass repairs a changed
+context even when the previous version reached its price refresh limit.
+
 
 The audit stores the text of the first successfully sent manual reply (plain
 text or a media caption) for a shown Sol draft when both texts can be redacted. A Qwen fallback, a generated
