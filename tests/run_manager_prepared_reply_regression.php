@@ -1456,6 +1456,19 @@ function preparedReplyPreviewBinding(): void
         $expected!==null && $result===['ok'=>true,'draft_suggestion'=>$expected,'admission'=>$expectedAdmission]
         && $expectedAdmission['actual_send_allowed']===false && $expectedAdmission['input_provenance']==='server_issued_context'
         && count($history)===1 && count($links)===1 && key($history)>key($links) && $pdo->cacheWrites===$writes);
+    $sources=array_keys(array_filter($queries,static fn($sql)=>str_starts_with($sql,'SELECT mi.id,mi.text,mi.created_at,mi.channel,mi.metadata_json FROM messages mi')));
+    $heads=array_keys(array_filter($queries,static fn($sql)=>str_starts_with($sql,'SELECT j.*,pc.manager_id AS policy_current_owner')));
+    $idReads=array_filter($queries,static fn($sql)=>str_starts_with($sql,'SELECT job_id FROM manager_prepared_replies WHERE job_id BETWEEN'));
+    preparedReplyCheck('preview reads the source and complete current job once on each side of owner capture',
+        count($sources)===2 && count($heads)===2 && !$idReads
+        && key($links)<$sources[0] && $sources[0]<$heads[0] && $heads[0]<key($history)
+        && key($history)<$sources[1] && $sources[1]<$heads[1]);
+    $input=ManagerPreparationEligibility::input($pdo,101);
+    $pdo->mutate("UPDATE manager_prepared_replies SET customer_input_revision='".str_repeat('a',64)."'");
+    $wrongSource=$preview($first);
+    $pdo->mutate("UPDATE manager_prepared_replies SET customer_input_revision=".$pdo->quote($input));
+    preparedReplyCheck('a mismatched input revision refuses the preview even with the same job and context',
+        $input!==null && $wrongSource===$stale);
     foreach([
         'same-ID edit'=>["UPDATE messages SET text='Другая поездка' WHERE id=1","UPDATE messages SET text='Первая поездка' WHERE id=1",'context_stale'],
         'access loss'=>["UPDATE managers SET is_active=0 WHERE id=1","UPDATE managers SET is_active=1 WHERE id=1",'unauthorized'],
@@ -1476,9 +1489,9 @@ function preparedReplyPreviewBinding(): void
     preparedReplyCheck('unavailable evidence leaves the verified preview for manual review only',
         $pdo->beforePreviewArchive===null && ($unknown['draft_suggestion']??null)===$expected
         && $unknown['admission']['input_provenance']==='unavailable' && $unknown['admission']['actual_send_allowed']===false);
-    $sources=0;
-    $pdo->beforePreviewSource=static function(PreparedReplyPdo $db)use(&$sources):void{
-        if(++$sources!==3)return;
+    $start=count($pdo->executed);
+    $pdo->beforePreviewSource=static function(PreparedReplyPdo $db)use($start):void{
+        if(!array_filter(array_slice($db->executed,$start),'preparedReplyHistoryRead'))return;
         $db->beforePreviewSource=null;
         $policy=ManagerPreparationPolicy::apply(null,['scope'=>'all','enabled'=>false]);
         $state=$db->quote(json_encode(['ai_preparation'=>$policy],JSON_THROW_ON_ERROR));

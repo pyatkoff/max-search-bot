@@ -916,8 +916,10 @@ head, policy, ownership, context, expiry and proposal.
 
 For an assigned automatic preview, the server rechecks the session and
 viewer before reading the archived input. Review metadata and inline text
-then use the same fresh owner snapshot taken after that read. A missing
-archive leaves the evidence unconfirmed. A changed source, job, owner,
+then use the same fresh owner snapshot taken after that read. The server
+reads the customer input and current job with its rule once before this
+snapshot and again after it. A missing archive leaves the evidence
+unconfirmed. A changed source, job, owner,
 rule or validity window at the final check blocks both texts. Explicit
 acceptance, supervisor views and other preparation sources still use the
 separate admission check.

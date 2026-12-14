@@ -1117,9 +1117,11 @@ final class ManagerPreparedReplyService
             || !self::currentRow($row) || !self::readyTimes($row)
             || $row['proposal_json']!==$json || !hash_equals((string)$row['proposal_sha256'],hash('sha256',$json)))return $stale;
 
-        // For a positive assigned owner, snapshotFor captures the same live
-        // owner context as viewerSnapshot, with no supervisor fallback.
-        $fresh=self::snapshotFor($pdo,$row,$actor,reportUnavailable:true);
+        // The full head above already binds this positive owner to the
+        // source. Repeat both reads only after the fresh owner capture.
+        $fresh=self::matchesLoadedPolicy($pdo,$row) && self::matchesSource($row,$source)
+            ? self::captureBackground($pdo,$row,takenOwner:null,expectedOwner:$actor,reportUnavailable:true)
+            : null;
         if($fresh===null){
             // Preserve the canonical viewer refusal. A later successful read
             // cannot restore a failed binding.
@@ -1268,6 +1270,11 @@ final class ManagerPreparedReplyService
         return $joined?ManagerPreparationPolicy::matchesInventory($row):ManagerPreparationPolicy::matchesJob($pdo,$row);
     }
 
+    private static function matchesSource(array $row,array $source): bool
+    {
+        return !isset($row['customer_input_revision']) || hash_equals($row['customer_input_revision'],$source['revision']);
+    }
+
     private static function snapshotFor(PDO $pdo, array $row, ?int $expectedOwner=null,bool $reportUnavailable=false): ?array
     {
         $takenOwner=null;
@@ -1281,9 +1288,15 @@ final class ManagerPreparedReplyService
             return self::openViewer($snapshot,$viewer)&&self::openBindingMatches($row,$snapshot) ? $snapshot : null;
         }
         $source=ManagerPreparationEligibility::source($pdo,(int)$row['conversation_id']);
-        if($source===null||isset($row['customer_input_revision'])&&!hash_equals($row['customer_input_revision'],$source['revision']))return null;
+        if($source===null || !self::matchesSource($row,$source))return null;
         if(self::isAutomaticJob($row['job_id'])
             && !hash_equals($row['job_id'],self::automaticJobId((int)$row['conversation_id'],$source['id'])))return null;
+        return self::captureBackground($pdo,$row,$takenOwner,$expectedOwner,$reportUnavailable);
+    }
+
+    /** Both callers have checked policy, source revision and (for automatic jobs) the current head. */
+    private static function captureBackground(PDO $pdo,array $row,?int $takenOwner,?int $expectedOwner,bool $reportUnavailable): ?array
+    {
         $owner=$takenOwner??(int)$row['manager_id'];
         $snapshot=ManagerAiDraftContextService::preparationSnapshot((int)$row['conversation_id'],$owner);
         if($reportUnavailable&&($snapshot['error']??null)==='context_unavailable')throw new RuntimeException('prepared_unavailable');
