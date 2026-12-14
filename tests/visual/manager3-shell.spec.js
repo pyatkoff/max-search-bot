@@ -6159,3 +6159,167 @@ base('Manager3 assigns kilograms to the requested luggage type in a compound que
   await field.fill('Ручная кладь до 5 кг. Размеры чемодана уточню.');
   await expect(hint).toBeHidden();
 });
+
+for (const width of [320,1160]) {
+  base('Manager3 CORE clarifies a short date without guessing a flight or displacing an offer at '+width,async({page})=>{
+    const question='А если 14-го?', draft='У отеля песчаный пляж.';
+    const {errors,calls}=await openCoreChat(page,null,{size:3,question,messageAge:86400000});
+    await page.setViewportSize({width,height:760});
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), toggle=dialog.locator('.m3in-trip-toggle');
+    const clarify=dialog.getByRole('button',{name:'Уточнить без цены'}), panel=dialog.locator('.m3in-clarify');
+    const answer=panel.getByRole('status'), check=dialog.locator('.m3in-check');
+    const leg='Вы имеете в виду дату вылета или возвращения?';
+    const compare='Сравнить новые даты с прежними или заменить прежние?';
+    const groups=dialog.locator('fieldset'), until=dialog.locator('[data-trip=until]');
+    const apply=dialog.locator('.m3in-trip-apply');
+    async function ask() {
+      await field.evaluate(e=>e.setSelectionRange(2,8,'backward'));
+      await expect(clarify).toBeVisible({timeout:1200});
+      await clarify.click();
+      await expect(dialog.locator('.m3in-question')).toHaveText(question);
+      await expect(answer).toBeEmpty();
+      await expect(panel.getByText('Даты',{exact:true})).toBeVisible();
+      await panel.getByText('Вылет или возврат').click();
+      await expect(answer).toHaveText(leg);
+      await panel.getByText('Сравнить даты').click();
+      await expect(answer).toHaveText(leg+' '+compare);
+      expect(await dialog.innerText()).not.toMatch(/214|209|Сад|SU 101|песчаный|₽/);
+      expect(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+      await panel.getByText('К черновику').click();
+      await expect(field).toHaveValue(draft);
+      expect(await field.evaluate(e=>[e.selectionStart,e.selectionEnd,e.selectionDirection])).toEqual([2,8,'backward']);
+    }
+    await field.fill(draft);
+    await ask();
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(groups,'Сад','214000');
+    await until.fill('2097-04-01T10:00');
+    await apply.click();
+    await ask();
+    await check.click();
+    await expect(dialog.locator('.m3in-answer')).toContainText('214 000');
+    await expect(dialog.locator('.m3in-answer')).not.toContainText(leg);
+    await check.click();
+    await toggle.click();
+    await dialog.getByText('Этот отель на другие даты').click();
+    await expect(groups.first().locator('[data-trip=depart]')).toHaveValue('2097-05-11');
+    await expect(groups.last().locator('[data-trip=depart]')).toHaveValue('');
+    await expect(groups.last().locator('[data-trip=back]')).toHaveValue('');
+    await expect(groups.last().locator('[data-trip=base]')).toHaveValue('');
+    await toggle.click();
+    await ask();
+    await expect(check).toBeDisabled();
+    await toggle.click();
+    for (const [key,value] of Object.entries({depart:'2097-05-14',back:'2097-05-21',
+      outbound:'SU 303',inbound:'SU 304',base:'209000'}))
+      await groups.last().locator('[data-trip='+key+']').fill(value);
+    await groups.last().locator('select').selectOption('included');
+    await until.fill('2097-04-01T10:00');
+    await apply.click();
+    await expect(check).toBeDisabled();
+    await dialog.getByRole('checkbox').check();
+    await check.click();
+    const preview=dialog.locator('.m3in-answer');
+    for (const text of [draft,'11.05.2097','14.05.2097','SU 101','SU 304','214 000','209 000'])
+      await expect(preview).toContainText(text);
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation']);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 CORE discards a timed-out Ghost on return from date clarification before its timer fires',async({page})=>{
+  let release;
+  const gate=new Promise(done=>release=done);
+  const {errors,calls}=await openCoreChat(page,gate,{size:3,question:'А на 14‑е?',draft:'Подскажу по датам.'});
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+  try {
+    await page.locator('.m3in-write').click();
+    await expect.poll(()=>calls.length).toBe(4);
+  } finally {release()}
+  await dialog.getByText('Вставить Ghost').click();
+  await expect(field).toHaveValue('Подскажу по датам.');
+  await dialog.getByText('Уточнить без цены').click();
+  await dialog.getByText('Вылет или возврат').click();
+  await dialog.getByText('К черновику').evaluate(button=>{
+    const now=Date.now;
+    Date.now=()=>now()+70000;
+    try {button.click()} finally {Date.now=now}
+  });
+  await expect(field).toHaveValue('');
+  await expect(dialog.locator('.m3in-check')).toBeDisabled();
+  await expect(dialog.getByText('Вставить Ghost')).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 CORE scopes date clarification to the current question and linked trip',async({page})=>{
+  let release;
+  const gate=new Promise(done=>release=done);
+  const {errors}=await openCoreChat(page,gate,{size:3,question:'А если 14-го?',nextQuestion:'А если 14-го рейс отменят?'});
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), pick=dialog.getByLabel('Поездка',{exact:true});
+  const clarify=dialog.getByText('Уточнить без цены'), ask=dialog.locator('.m3in-clarify');
+  let output;
+  try {
+    await page.locator('.m3in-write').click();
+    await field.fill('Текст для семьи.');
+    await pick.selectOption('new');
+    await expect(clarify).toBeHidden();
+    await dialog.locator('.m3in-bind').click();
+    await field.fill('Уточню у оператора.');
+    await clarify.click();
+    await ask.getByText('Сравнить даты').click();
+    output=await ask.getByRole('status').elementHandle();
+    expect(await output.textContent()).toContain('Сравнить');
+  } finally {release()}
+  await expect(ask).toHaveCount(0);
+  expect(await output.textContent()).toBe('');
+  await expect(field).toHaveValue('Уточню у оператора.');
+  await expect(clarify).toBeHidden();
+  await dialog.getByText('К диалогу').click();
+  await page.locator('.m3in-recheck').click();
+  await page.locator('.m3in-write').click();
+  await dialog.locator('.m3in-bind').click();
+  await expect(clarify).toBeHidden();
+  await pick.selectOption('0');
+  await expect(field).toHaveValue('Текст для семьи.');
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 CORE clarifies the revised date and keeps the previous fare out until review',async({page})=>{
+  let release;
+  const gate=new Promise(done=>release=done);
+  const {errors}=await openCoreChat(page,gate,{size:3,nextQuestion:'А если 14‐го?'});
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), draft='У моря. Итого 214 000 ₽.';
+  const check=dialog.locator('.m3in-check'), toggle=dialog.locator('.m3in-trip-toggle');
+  const clarify=dialog.getByText('Уточнить без цены');
+  try {
+    await page.locator('.m3in-write').click();
+    await field.fill(draft);
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(dialog.locator('fieldset'),'Сад','214000');
+    await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+    await dialog.locator('.m3in-trip-apply').click();
+    await expect(clarify).toBeHidden();
+    await check.click();
+    await expect(dialog.locator('.m3in-answer')).toContainText('214 000');
+  } finally {release()}
+  await expect(dialog.locator('.m3in-warning')).toContainText('Диалог изменился');
+  await expect(clarify).toBeHidden();
+  await dialog.getByText('К диалогу').click();
+  await page.locator('.m3in-recheck').click();
+  await page.locator('.m3in-write').click();
+  await expect(field).toHaveValue(draft);
+  await expect(check).toBeDisabled();
+  await clarify.click();
+  await dialog.getByText('Вылет или возврат').click({timeout:1800});
+  expect(await dialog.innerText()).not.toMatch(/214|Сад|У моря|₽/);
+  await dialog.getByText('К черновику').click();
+  await expect(field).toHaveValue(draft);
+  await expect(check).toBeDisabled();
+  await toggle.click();
+  await expect(dialog.locator('[data-trip=base]')).toHaveValue('214000');
+  await expect(dialog.locator('[data-trip=until]')).toHaveValue('');
+  expect(errors).toEqual([]);
+});

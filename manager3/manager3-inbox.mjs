@@ -892,7 +892,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const item=current();
       const inScope=set.items.length===1 || linked.has(item);
       editor=composeJourney(item,row,body,set.items.length>1,()=>active() && item===current(),
-        baggageReminder(inScope?question?.text:null));
+        inScope?question?.text:null);
       showLink();
       editor.sync(scopedGhost(),changed);
       editor.restore();
@@ -958,7 +958,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   // Recreate all editing controls on an explicit trip change. Native undo
   // history, pending events and an untouched Ghost must not cross trips.
-  function composeJourney(item,row,body,multiple,isCurrent,reminder) {
+  function composeJourney(item,row,body,multiple,isCurrent,question) {
+    const reminder=baggageReminder(question);
+    // A short day opens an additional choice only. Never infer the leg,
+    // month, offer or booking intent, or copy customer text into the reply.
+    const shortDate=/^(?:а\s+)?(?:если\s+)?(?:на\s+)?(?:0?[1-9]|[12]\d|3[01])\s*-?\s*(?:го|е)\s*\?+$/iu.test(canonical(question?.trim()||''));
     let suggestion=null, changed=false, review=!!item.draft, inserted=false;
     const field=el('textarea','');
     field.setAttribute('aria-label','Ответ туристу');
@@ -1096,7 +1100,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       idea.hidden=insert.hidden=!available;
       idea.textContent=available?suggestion.text:'';
       const ready=preview.hidden && !changed && quote!==null && trip.panel.hidden;
-      clarify.hidden=changed || !preview.hidden || !trip.panel.hidden || quote!==null;
+      clarify.hidden=!canClarify(quote);
       const revised=ready && item.revision;
       const issue=ready && inspect();
       confirmText.hidden=!ready || !needsReview();
@@ -1175,9 +1179,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     });
     // Only these questions may enter the alternate preview. Keep the draft
     // and calculation intact, including any unverified manual edits.
+    function canClarify(quote) {
+      return !changed && preview.hidden && trip.panel.hidden && (shortDate || quote===null);
+    }
     let dismissQuestions=null;
     const clarify=button('m3in-only','Уточнить без цены',event=>{
-      if (!active() || changed || clarify.hidden || event.detail>1 || trip.value()!==null) return;
+      if (!active() || clarify.hidden || event.detail>1 || !canClarify(trip.value())) return;
       remember();
       regular.hidden=true;
       const panel=el('section','m3in-clarify'), choices=el('div','');
@@ -1190,6 +1197,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         ['Перелёт','Откуда удобнее вылетать и есть ли пожелания по рейсу?'],
         ['Багаж','Сколько мест багажа нужно на всех туда и обратно?']
       ];
+      if (shortDate) questions.unshift(
+        ['Вылет или возврат','Вы имеете в виду дату вылета или возвращения?'],
+        ['Сравнить даты','Сравнить новые даты с прежними или заменить прежние?']
+      );
       const selected=new Set();
       for (const [label,text] of questions) {
         const option=button('',label,event=>{
@@ -1212,7 +1223,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const back=button('m3in-only','К черновику',event=>{
         if (!here() || event.detail>1) return;
         dismissQuestions();
-        update();
+        if (inserted && !valid()) sync(null);
+        else update();
         resume();
       });
       panel.append(el('strong','','Что уточнить у туриста?'),choices,answer,back);
