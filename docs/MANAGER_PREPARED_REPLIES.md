@@ -884,8 +884,10 @@ made, and the event stores neither message text nor a manager identifier.
 
 For the same draft cohort, `draft_receipt_via` counts the first observed
 read acknowledgement and first observed impression separately. Each can
-come from `open` (including a restored or reopened dialogue), `refresh` or
-`status`. A missing or unrecognized route on an event counts as `unknown`.
+come from `open` (including a restored or reopened dialogue), `refresh`,
+`status` (the lightweight probe) or `preview` (the passive full proposal).
+Only `open` and `refresh` can report a pending read. A missing or
+unrecognized route on an event counts as `unknown`.
 Absent events add no route counts. An open route cannot establish
 the first time the manager opened the conversation. For impressions with a
 known route, `received_to_visible` uses only the duration reported on that
@@ -894,6 +896,10 @@ while the editor was occupied. It does not use server clock differences.
 The first valid event of each kind can arrive after the attempt window.
 The two events identify the same job and conversation, potentially across
 sessions. Missing evidence cannot establish a lost draft or an unopened chat.
+For an assigned automatic preview, the full text and inline suggestion
+come from the same verified job. A change of job, ownership, policy or
+context during the request invalidates the entire preview, even if the
+latest message ID and the text of the two drafts happen to match.
 The separate waiting-queue readiness flag at take is a candidate count.
 It excludes malformed proposals and legacy text blocked by the automatic
 offer check. The take transaction does not rebuild the message history.

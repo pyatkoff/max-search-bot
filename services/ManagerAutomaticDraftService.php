@@ -356,8 +356,22 @@ final class ManagerAutomaticDraftService
         if(($ready['job_id']??null)!==$id||($ready['latest_message_id']??null)!==$displayedLatest
             ||($proposal['next_action']??null)==='no_contact'||empty($proposal['should_draft']))return null;
         if(ManagerPreparationEligibility::source(ConversationDb::connection(),$conversationId)!==$source)return null;
-        return ['state'=>'ready','ghost_version'=>self::ghostVersion($id),
-            'last_tourist_message_id'=>$source['id'],'latest_message_id'=>$displayedLatest,'draft'=>$proposal['draft'],
+        return self::projectSuggestion($source['id'],$ready,$proposal);
+    }
+
+    /** Keep the full preview and inline Ghost on a single verified attempt. */
+    public static function preview(int $cid,int $viewer,array $prepared,array $proposal): array
+    {
+        $message=ManagerPreparedReplyService::currentPreviewMessage($cid,$viewer,$prepared,$proposal);
+        if($message===null)return ['ok'=>false,'error'=>'context_stale'];
+        return ['ok'=>true,'draft_suggestion'=>!empty($proposal['should_draft'])&&$proposal['next_action']!=='no_contact'
+            ? self::projectSuggestion($message,$prepared,$proposal) : null];
+    }
+
+    private static function projectSuggestion(int $message,array $ready,array $proposal): array
+    {
+        return ['state'=>'ready','ghost_version'=>self::ghostVersion($ready['job_id']),
+            'last_tourist_message_id'=>$message,'latest_message_id'=>$ready['latest_message_id'],'draft'=>$proposal['draft'],
             'next_action'=>$proposal['next_action'],'prepared_at'=>$ready['prepared_at'],'expires_at'=>$ready['expires_at']];
     }
 }

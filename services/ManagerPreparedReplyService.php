@@ -1038,6 +1038,33 @@ final class ManagerPreparedReplyService
         } catch (Throwable $ignored) { return $empty; }
     }
 
+    /** Revalidate the exact assigned result selected by prepared() for a passive preview.
+     * A second independent lookup could select a successor with the same latest ID. */
+    public static function currentPreviewMessage(int $cid,int $actor,array $prepared,array $proposal): ?int
+    {
+        $pdo=ConversationDb::connection();
+        if($cid<1 || $actor<1 || $pdo->inTransaction() || ProjectConfig::projectId()!=='anytour'
+            || empty($prepared['prepared']) || ($prepared['preparation_source']??null)!=='manager2_automatic')return null;
+        $source=ManagerPreparationEligibility::source($pdo,$cid);
+        if($source===null)return null;
+        [$id,,,$row]=self::automaticHead($cid,$source['id'],includeJob:true,withPolicy:true);
+        if(!$row || $id!==($prepared['job_id']??null) || (int)$row['manager_id']!==$actor
+            || $row['purpose']!=='background' || $row['status']!=='ready'
+            || $row['context_revision']!==($prepared['revision']??null)
+            || (int)$row['latest_message_id']!==($prepared['latest_message_id']??null)
+            || $row['prepared_at']!==($prepared['prepared_at']??null)
+            || $row['expires_at']!==($prepared['expires_at']??null)
+            || !self::currentRow($row) || !self::readyTimes($row))return null;
+        // The caller already validated this proposal. Reuse only its exact
+        // immutable bytes, then refresh policy, ownership and the full context.
+        $json=ManagerAiDraftProposal::json($proposal);
+        if($json===null || $row['proposal_json']!==$json || !hash_equals((string)$row['proposal_sha256'],hash('sha256',$json))
+            || self::snapshotFor($pdo,$row,$actor)===null
+            || ManagerPreparationEligibility::source($pdo,$cid)!==$source
+            || self::automaticJobId($cid,$source['id'])!==$id)return null;
+        return $source['id'];
+    }
+
     /** Additive, read-only metadata for a selected prepared response. Never changes the job. */
     public static function admission(int $cid,int $viewer,array $before,array $prepared,array $proposal): array
     {

@@ -221,7 +221,7 @@ final class ManagerGhostTriggerLatency
             $group['counts']['draft_ready_ms']=($group['counts']['draft_ready_ms']??0)+(int)($r['draft_ready_ms']!==null);
             // The two events can arrive in either order and either may be missing.
             $group['draft_receipts']??=['read_ack_only'=>0,'shown_only'=>0,'both'=>0,'neither_observed'=>0];
-            $routes=['open'=>0,'refresh'=>0,'status'=>0,'unknown'=>0];
+            $routes=['open'=>0,'refresh'=>0,'status'=>0,'preview'=>0,'unknown'=>0];
             $group['draft_receipt_via']??=['read_ack'=>$routes,'shown'=>$routes];
             $group['draft_pending_reads']??=['open'=>['shown'=>0,'no_shown_observed'=>0],
                 'refresh'=>['shown'=>0,'no_shown_observed'=>0]];

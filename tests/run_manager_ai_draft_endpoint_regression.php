@@ -502,6 +502,16 @@ try {
     }
     $writeState(['prepared_result'=>$automatic]);$clearEvents();
     managerAiEndpointCheck('assigned manager retains automatic text',$request($prepared,$cookie)['json']['draft']===$proposal['draft']);
+    $assigned=['prepared_result'=>$automatic,'project_key'=>'anytour'];
+    $writeState($assigned+['preview_job'=>$automatic['job_id']]);$clearEvents();
+    $inline=$request($previewRequest,$cookie);
+    managerAiEndpointCheck('automatic preview validates the exact job before removing private identity',
+        $inline['status']===200 && !array_key_exists('job_id',$inline['json'])
+        && $inline['json']['draft']===$proposal['draft'] && $inline['json']['draft_suggestion']['draft']===$proposal['draft']);
+    $writeState($assigned+['preview_job'=>str_repeat('b',64)]);
+    $expectError('a superseded automatic preview returns neither draft',$request($previewRequest,$cookie),409,'context_stale');
+    managerAiEndpointCheck('a preview race never requests generation or feedback',
+        !array_intersect(['provider','native_preparation_requested','feedback_record'],array_column($events(),'event')));
     foreach(['membership revoked'=>['projects'=>[]],'demoted'=>['role'=>'manager'],'permission'=>['owner_read'=>false],
         'project changed'=>['project_key'=>'other'],'visibility revoked'=>['access'=>false]] as $name=>$change)
         $race('audit '.$name,$change,null,403,'forbidden',2,$auditor,'ghost_audit');

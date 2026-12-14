@@ -9,6 +9,7 @@ final class ManagerGhostTextTelemetry
 {
     private const TAKE='manager_waiting_ghost_at_take';
     private const UI=['shown','accepted','edited'];
+    private const DELIVERY=['open','refresh','status','preview'];
 
     /** Browser saw a pending marker or received a draft with the visible question.
      * This is neither a Ghost impression nor permission to accept/edit it. */
@@ -16,10 +17,10 @@ final class ManagerGhostTextTelemetry
     {
         $via=$receipt['via']??null;
         $pending=array_key_exists('pending_version',$receipt);
-        if($pending&&(array_key_exists('version',$receipt)||$via==='status'))return;
+        if($pending&&(array_key_exists('version',$receipt)||!in_array($via,['open','refresh'],true)))return;
         $version=$receipt[$pending?'pending_version':'version']??null;
         if(ProjectConfig::projectId()!=='anytour'||$manager<1||$message<1||$cid<1
-            ||($receipt['message_id']??null)!==$message||!in_array($via,['open','refresh','status'],true)
+            ||($receipt['message_id']??null)!==$message||!in_array($via,self::DELIVERY,true)
             ||!is_string($version)||!preg_match('/^[a-f0-9]{64}$/D',$version))return;
         $pdo=ConversationDb::connection();
         if($pdo->inTransaction())return;
@@ -89,7 +90,7 @@ final class ManagerGhostTextTelemetry
                 // Optional browser diagnostics for a confirmed version. Never store
                 // arbitrary fields or mix the client's duration with server timestamps.
                 if($version!==null&&is_array($delivery)
-                    &&in_array($delivery['via']??null,['open','refresh','status'],true)
+                    &&in_array($delivery['via']??null,self::DELIVERY,true)
                     &&is_int($delivery['to_visible_ms']??null)
                     &&$delivery['to_visible_ms']>=0&&$delivery['to_visible_ms']<=86400000){
                     $metadata['delivery_via']=$delivery['via'];

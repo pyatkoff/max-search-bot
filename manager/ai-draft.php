@@ -224,11 +224,13 @@ try {
             // canonical checks. They are never part of its wire JSON or hash.
             $prepared['promise_candidates']=ManagerPromiseCandidates::project($proposal,$before);
             if($passivePreview){
-                unset($prepared['job_id']);
                 if(!$supervisor&&$before['project_key']==='anytour'&&$prepared['preparation_source']==='manager2_automatic'){
                     require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
-                    $prepared['draft_suggestion']=ManagerAutomaticDraftService::suggestion($cid,$actor,$expectedLatest);
+                    $preview=ManagerAutomaticDraftService::preview($cid,$actor,$prepared,$proposal);
+                    if(empty($preview['ok']))aiDraftRespond($preview);
+                    $prepared['draft_suggestion']=$preview['draft_suggestion'];
                 }
+                unset($prepared['job_id']);
             }
             aiDraftRespond($proposal+$prepared+$projection+$policyProjection);
         }

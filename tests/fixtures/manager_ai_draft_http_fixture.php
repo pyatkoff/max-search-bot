@@ -111,6 +111,13 @@ final class ManagerAiDraftContextService
 
 final class ManagerAutomaticDraftService
 {
+    public static function preview(int $cid,int $actor,array $prepared,array $proposal): array
+    {
+        $state=managerAiHttpFixtureState();
+        if(($prepared['job_id']??null)!==($state['preview_job']??null))return ['ok'=>false,'error'=>'context_stale'];
+        return ['ok'=>true,'draft_suggestion'=>['draft'=>$proposal['draft'],'latest_message_id'=>$prepared['latest_message_id']]];
+    }
+
     public static function auditSuggestion(int $cid,array $snapshot): ?array
     {
         managerAiHttpFixtureEvent('ghost_audit',['conversation_id'=>$cid,'owner_id'=>$snapshot['owner_id'],

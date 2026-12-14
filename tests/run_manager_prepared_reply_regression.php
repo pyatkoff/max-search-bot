@@ -661,6 +661,7 @@ function preparedReplyRun(): void
     preparedReplyContinuation();
     preparedReplyLatePending();
     preparedReplyScreenBinding();
+    preparedReplyPreviewBinding();
     preparedReplyPendingRead();
     preparedReplyOfferClaims();
     preparedReplyGhostAudit();
@@ -1283,6 +1284,7 @@ function preparedReplyPendingRead(): void
         try{
             ManagerGhostTextTelemetry::receivedOnRead(101,2,2,$receipt);
             ManagerGhostTextTelemetry::receivedOnRead(101,1,2,['via'=>'status']+$receipt);
+            ManagerGhostTextTelemetry::receivedOnRead(101,1,2,['via'=>'preview']+$receipt);
             ManagerGhostTextTelemetry::receivedOnRead(101,1,2,['version'=>ManagerAutomaticDraftService::ghostVersion($job)]+$receipt);
             ManagerGhostTextTelemetry::receivedOnRead(101,1,2,['version'=>$mark['pending_version'],'via'=>'open','message_id'=>2]);
             preparedReplyCheck("$phase wrong viewer, mixed markers and wrong route cannot report a read",$events()===[]);
@@ -1305,6 +1307,60 @@ function preparedReplyPendingRead(): void
                 &&array_diff_key($data,['_recorded_clock'=>true,'read_ack_ms'=>true])===['job_id'=>$job,'delivery_via'=>'open']);
         }finally{$pdo->guard=true;}
     }
+}
+
+function preparedReplyPreviewBinding(): void
+{
+    $pdo=preparedReplyFixture('max');
+    preparedReplyShiftInboundClock($pdo);
+    $pdo->mutate("UPDATE messages SET sender_type='customer',direction='inbound',text='Первая поездка' WHERE id=1");
+    $finish=static fn(string $id)=>ManagerAutomaticDraftService::run($id,true,
+        static fn()=>['next_action'=>'clarify','draft'=>'Откуда вылет?'],static fn()=>null);
+    $job=ManagerAutomaticDraftService::request(101,2);
+    $finish($job);
+    $read=static fn()=>ManagerPreparedReplyService::prepared(101,1,preparedReplySnapshot(),true);
+    $first=$read();
+    $preview=static fn(array $ready,int $actor=1)=>ManagerAutomaticDraftService::preview(101,$actor,$ready,$ready['proposal']);
+    $stale=['ok'=>false,'error'=>'context_stale'];
+    $expected=ManagerAutomaticDraftService::suggestion(101,1,2);
+    $start=count($pdo->executed);
+    $writes=$pdo->cacheWrites;
+    $result=$preview($first);
+    $history=array_filter(array_slice($pdo->executed,$start),'preparedReplyHistoryRead');
+    preparedReplyCheck('automatic preview rechecks the same proposal with one fresh capture and no writes',
+        $expected!==null && $result===['ok'=>true,'draft_suggestion'=>$expected]
+        && count($history)===1 && $pdo->cacheWrites===$writes);
+    $altered=$first;
+    $altered['proposal']['draft']='Подменённый ответ';
+    preparedReplyCheck('a different reader or changed proposal cannot produce a passive suggestion',
+        $preview($first,2)===$stale && $preview($altered)===$stale);
+    $pdo->mutate("UPDATE messages SET text='Вторая поездка' WHERE id=1");
+    preparedReplyCheck('an earlier edit invalidates the preview even before the next job', $preview($first)===$stale);
+    foreach(['Вторая поездка','Первая поездка'] as $text){
+        $pdo->mutate('UPDATE messages SET text='.$pdo->quote($text).' WHERE id=1');
+        ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+        $next=ManagerPreparedReplyService::automaticJobId(101,2);
+        preparedReplyCheck('a pending replacement suppresses the entire earlier preview', $next!==$job && $preview($first)===$stale);
+        $finish($next);
+        $current=$read();
+        preparedReplyCheck('late preview never adopts a successor even with identical draft text',
+            $preview($first)===$stale && $current['proposal']['draft']===$first['proposal']['draft']
+            && $preview($current)['draft_suggestion']['ghost_version']===ManagerAutomaticDraftService::ghostVersion($next));
+    }
+    preparedReplyCheck('returning to the original context still requires the exact attempt',
+        $current['revision']===$first['revision'] && $current['job_id']!==$job && $preview($first)===$stale);
+    $policy=ManagerPreparationPolicy::apply(null,['scope'=>'all','enabled'=>false]);
+    $state=$pdo->quote(json_encode(['ai_preparation'=>$policy],JSON_THROW_ON_ERROR));
+    $pdo->mutate("INSERT INTO manager_personal_workspace_states VALUES(1,1,$state,'".gmdate('Y-m-d H:i:s')."')");
+    preparedReplyCheck('a pause during preview suppresses both draft fields', $preview($current)===$stale);
+    $pdo->mutate('DELETE FROM manager_personal_workspace_states WHERE manager_id=1');
+    $pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=101");
+    preparedReplyCheck('a later transfer blocks an otherwise identical preview', $preview($current)===$stale);
+    $pdo=preparedReplyFixture();
+    $job=ManagerAutomaticDraftService::request(101,2);
+    ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'no_contact','draft'=>null],static fn()=>null);
+    preparedReplyCheck('a current recommendation remains available without any inline text',
+        $preview($read())===['ok'=>true,'draft_suggestion'=>null]);
 }
 
 function preparedReplyScreenBinding(): void
@@ -1875,6 +1931,14 @@ function preparedReplySolAutomatic(): void
         preparedReplyCheck('only the first display retains bounded browser timing and an allowlisted delivery path',
             array_column($events,'delivery_via')===['status']&&array_column($events,'received_to_visible_ms')===[23]
             &&array_column($events,'unexpected')===[]&&count(array_column($events,'shown_ms'))===1);
+        $pdo->exec("DELETE FROM conversation_events WHERE event_type IN ('manager_ghost_shown','manager_ghost_received')");
+        ManagerGhostTextTelemetry::receivedOnRead(101,1,2,['via'=>'preview','message_id'=>2,'version'=>$current['ghost_version']]);
+        $previewRead=$received();
+        $shown=ManagerGhostTextTelemetry::record(101,1,2,'shown',$current['ghost_version'],['via'=>'preview','to_visible_ms'=>17]);
+        $previewShown=json_decode($pdo->query("SELECT payload_json FROM conversation_events WHERE event_type='manager_ghost_shown'")->fetchColumn(),true);
+        preparedReplyCheck('a verified preview can independently report receipt and visibility',
+            count($previewRead)===1 && json_decode($previewRead[0]['payload_json'],true)['delivery_via']==='preview'
+            && $shown && $previewShown['delivery_via']==='preview' && $previewShown['received_to_visible_ms']===17);
         foreach([['via'=>'unknown','to_visible_ms'=>2],['via'=>'open','to_visible_ms'=>-1],
             ['via'=>'refresh','to_visible_ms'=>86400001],['via'=>'status','to_visible_ms'=>'1']] as $invalid){
             $pdo->exec("DELETE FROM conversation_events WHERE conversation_id=101 AND event_type='manager_ghost_shown'");
@@ -2657,7 +2721,7 @@ function preparedReplyGhostAudit(): void
                         &&$readOnly['counts']['shown_ms']===0&&$readOnly['counts']['read_ack_ms']===1
                         &&$readOnly['intervals_ms']['ready_to_read_ack']['p50']===$late-(int)$storedClaim['ready_ms']);
                     preparedReplyCheck('an open receipt is independent of a render and the later refresh',
-                        ($readOnly['draft_receipt_via']['read_ack']??null)===['open'=>1,'refresh'=>0,'status'=>0,'unknown'=>0]
+                        ($readOnly['draft_receipt_via']['read_ack']??null)===['open'=>1,'refresh'=>0,'status'=>0,'preview'=>0,'unknown'=>0]
                         &&array_sum($readOnly['draft_receipt_via']['shown'])===0
                         &&$readOnly['intervals_ms']['received_to_visible']['n']===0);
                     $history=$pdo->prepare('INSERT INTO conversation_events(conversation_id,event_type,actor_type,actor_id,payload_json,created_at)
@@ -2681,7 +2745,7 @@ function preparedReplyGhostAudit(): void
                         $first['draft_pending_reads']===['open'=>['shown'=>1,'no_shown_observed'=>0],'refresh'=>$emptyRoute]
                         &&$first['counts']['read_ack_ms']===1&&$first['counts']['shown_ms']===1);
                     preparedReplyCheck('the first shown event supplies both its route and elapsed time even in a tie',
-                        $first['draft_receipt_via']['shown']===['open'=>0,'refresh'=>0,'status'=>1,'unknown'=>0]
+                        $first['draft_receipt_via']['shown']===['open'=>0,'refresh'=>0,'status'=>1,'preview'=>0,'unknown'=>0]
                         &&$first['draft_receipt_via']['read_ack']['open']===1
                         &&$first['intervals_ms']['received_to_visible']===['n'=>1,'p50'=>17,'p90'=>17,'p95'=>17]);
                     $lateShown=array_values($lateShown['groups'])[0]['mine']['cron']['intervals_ms']['webhook_to_shown'];
@@ -2698,7 +2762,7 @@ function preparedReplyGhostAudit(): void
                     $firstShown=array_values($firstShown['groups'])[0]['mine']['cron']['intervals_ms']['webhook_to_shown'];
                     preparedReplyCheck('the earliest exact-job show includes the claim boundary',
                         $pdo->shownRowsRead===1&&$firstShown['n']===1&&$firstShown['p50']===$claim-($now-3014));
-                    foreach([['other',10],['open',-1],['refresh','12'],['status',86400001],['refresh',0]] as [$via,$duration]){
+                    foreach([['other',10],['open',-1],['refresh','12'],['status',86400001],['refresh',0],['preview',0]] as [$via,$duration]){
                         $pdo->exec("DELETE FROM conversation_events WHERE event_type='manager_ghost_shown'");
                         ConversationControlService::event(101,'manager_ghost_shown','manager',1,
                             ['job_id'=>$job,'shown_ms'=>$late,'delivery_via'=>$via,'received_to_visible_ms'=>$duration]);
