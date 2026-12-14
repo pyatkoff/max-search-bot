@@ -15,7 +15,9 @@ const assets = ['manager3.css', 'reader.css', 'manager3.js', 'reader.js'];
 // state travels with the ZIP. verify and its direct children reconstruct the
 // same candidate independently, then check Jobs, the previous APP and assets.
 const member = 'manager3-receipt.json';
+const activationStep = 'Activate the exact Manager3 interface';
 const upload = 'Upload the Manager3 switch receipt';
+const confirm = 'Confirm the uploaded Manager3 switch receipt';
 const artifactName = run => 'manager3-receipt-' + run + '-1';
 const id = n => Number.isSafeInteger(n) && n > 0;
 const hex = v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
@@ -46,6 +48,10 @@ function proposal(pin, activation, transfer) {
 async function receiveReceipt(api, parent, inputs) {
   R.requireValue(R.keys(inputs, ['repository','output','observe','readAsset']) &&
     typeof inputs.observe === 'function' && typeof inputs.readAsset === 'function', 'interface_transfer_inputs');
+  return {...inputs, ...await readPacket(api, parent)};
+}
+
+async function readPacket(api, parent) {
   R.requireValue(parent.event === 'push' && parent.run_attempt === 1 && id(parent.id)
     && id(parent.repository?.id) && parent.repository.full_name === R.REPOSITORY
     && parent.head_repository?.id === parent.repository.id, 'interface_origin');
@@ -58,7 +64,61 @@ async function receiveReceipt(api, parent, inputs) {
   R.requireValue(R.same(packet, receiptPacket(pin, activation, job_id))
     && pin.merge === parent.head_sha && pin.run_id === String(parent.id), 'interface_transfer_mismatch');
   const transfer = {job_id, artifact_id:meta.id, zip_sha256:meta.digest.slice(7), created_at:meta.created_at};
-  return {...inputs, pin, activation, proof:proposal(pin, activation, transfer)};
+  return {pin, activation, proof:proposal(pin, activation, transfer)};
+}
+
+// Offline rehearsal of the existing deploy job. GITHUB_JOB identifies a
+// logical job, so resolve its numeric ID from attempt 1 before packaging.
+async function activeDeploy({api, env, event}, pin, step) {
+  const c = await R.sourceContext(env, event, api, R.DEPLOY);
+  R.requireValue(c.job === 'deploy' && c.attempt === 1 && c.event === 'push'
+    && c.sha === pin.merge && c.id === pin.run_id && event.ref === 'refs/heads/main'
+    && event.forced === false && event.before === pin.base && event.after === pin.merge,
+    'interface_transfer_context');
+  const rows = R.boundedList(await api('GET', R.API_ROOT + '/actions/runs?head_sha=' + c.sha + '&per_page=100'),
+    'workflow_runs', 'incomplete_runs').filter(r => r.path === R.DEPLOY);
+  R.requireValue(rows.length === 1 && rows[0].id === c.run.id && rows[0].run_attempt === 1
+    && rows[0].status === 'in_progress' && rows[0].head_sha === c.sha, 'interface_origin');
+  const jobs = R.boundedList(await api('GET', R.API_ROOT + '/actions/runs/' + c.id + '/attempts/1/jobs?per_page=100'),
+    'jobs', 'incomplete_interface_jobs').filter(j => j.name === 'deploy');
+  const [job] = jobs;
+  R.requireValue(jobs.length === 1 && id(job.id) && job.run_id === c.run.id && job.run_attempt === 1
+    && job.head_sha === c.sha && job.status === 'in_progress' && job.conclusion === null
+    && job.completed_at === null && R.stamp(job.started_at) && Array.isArray(job.steps),
+    'interface_transfer_job');
+  const running = job.steps.filter(s => s.status === 'in_progress');
+  const [current] = running;
+  R.requireValue(running.length === 1 && current.name === step && current.conclusion === null
+    && current.completed_at === null && R.stamp(current.started_at) && current.started_at >= job.started_at
+    && id(current.number), 'interface_transfer_step');
+  if (step === confirm) {
+    const prior = job.steps.filter(s => s.name === upload);
+    R.requireValue(prior.length === 1 && prior[0].status === 'completed' && prior[0].conclusion === 'success'
+      && id(prior[0].number) && prior[0].number < current.number && R.stamp(prior[0].started_at)
+      && R.stamp(prior[0].completed_at) && prior[0].completed_at <= current.started_at,
+      'interface_upload_unconfirmed');
+  }
+  await require('./release_slot_close').requireInterfaceBinding(api, pin, c.run.created_at);
+  return {parent:c.run, job};
+}
+
+async function prepareTransfer(context, pin, activation) {
+  const original = R.clone({pin, activation});
+  const {job} = await activeDeploy(context, original.pin, activationStep);
+  return receiptPacket(original.pin, original.activation, job.id);
+}
+
+// The two upload-artifact outputs are strings. Read the creation time from
+// Actions, verify the downloaded ZIP, then supply the next step's digest.
+// No upload, CLI, workflow or permission change is implemented here.
+async function confirmTransfer(context, packet, outputs) {
+  const original = R.clone(packet);
+  const artifactId = outputs['artifact-id'], digest = outputs['artifact-digest'];
+  const {parent, job} = await activeDeploy(context, original.pin, confirm);
+  const {pin, activation, proof} = await readPacket(context.api, parent);
+  R.requireValue(artifactId === String(proof.transfer.artifact_id) && digest === proof.transfer.zip_sha256
+    && R.same(original, receiptPacket(pin, activation, job.id)), 'interface_upload_mismatch');
+  return receiptBinding(proof, job);
 }
 
 // Retain enough information in the final proof to check the original binding
@@ -122,4 +182,5 @@ async function collectInterfaceProof(repo, output, expected, activation, observe
   }, readBack);
   return proposal({...publisher, core, run_id, operation}, result, transfer);
 }
-module.exports = {collectInterfaceProof, receiptPacket, receiveReceipt, receiptBinding, artifactName, member, upload};
+module.exports = {collectInterfaceProof, prepareTransfer, confirmTransfer, receiveReceipt, receiptBinding,
+  artifactName, member, activationStep, upload, confirm};

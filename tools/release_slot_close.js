@@ -484,7 +484,7 @@ function interfaceJobSteps(job,required,skipped,post,pending=false) {
 }
 
 async function verifyInterfaceJobs(get,c,parent,{proof,producing=false},children=[]) {
-  const {receiptBinding,upload}=require('./manager3_ui_proof');
+  const {receiptBinding,activationStep,upload,confirm}=require('./manager3_ui_proof');
   const jobs=release.boundedList(await get('/actions/runs/'+c.deploy+'/attempts/1/jobs?per_page=100'),
     'jobs','incomplete_interface_jobs');
   const names=[...INSTALL_JOBS,'verify'];
@@ -519,7 +519,7 @@ async function verifyInterfaceJobs(get,c,parent,{proof,producing=false},children
   interfaceJobSteps(deploy,['Require the complete deployment verification','Checkout exact deployment SHA',
     'Verify deployment SHA is current main','Resolve original accepted installation and complete release intent',
     'Prepare canonical SSH private key','Select installation or prove the unchanged application without mutation',
-    'Activate the exact Manager3 interface',upload,bound(deploy,SWITCH_BINDING,receiptBinding(proof,deploy)),
+    activationStep,upload,confirm,bound(deploy,SWITCH_BINDING,receiptBinding(proof,deploy)),
     'Fail failed installation'],
     ['Build exact deployment bundle','Sync canonical production checkout',
       'Apply database migrations and fence the old hotel contour','Reconcile canonical MAX webhook ownership',
