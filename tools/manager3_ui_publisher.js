@@ -28,7 +28,7 @@ function checkBinding(pin, pr, record) {
     throw new Error('ambiguous Manager3 publisher binding');
 }
 
-function checkSource(repo, output, pin) {
+function checkSource(repo, output, pin, {bundled = false} = {}) {
   const {base, source, merge, version} = pin;
   const options = {encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'],
     env: {PATH: process.env.PATH, GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0'}};
@@ -40,12 +40,14 @@ function checkSource(repo, output, pin) {
   let receipt;
   try {
     receipt = JSON.parse(execFileSync('python3', ['-B', path.join(__dirname, 'manager3_ui_package.py'),
-      'verify', '--interface', '--repository', repo, '--base', base, '--source', source, '--output', output], options));
+      'verify', '--interface', '--repository', repo, '--base', base, '--source', source, '--output', output,
+      ...(bundled ? ['--bundled-digests'] : [])], options));
   } catch {
     throw new Error('unverified Manager3 package');
   }
   if (receipt.base !== base || receipt.source !== source || receipt.version !== version)
     throw new Error('changed Manager3 receipt');
+  if (bundled) return receipt.bundled;
 }
 
 async function checkPublisher(repo, output, expected, readFresh, verifyReadback) {

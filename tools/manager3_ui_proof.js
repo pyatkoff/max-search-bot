@@ -3,12 +3,13 @@
 // Collect evidence for the existing publisher. This is not a deploy_status
 // record, terminal decision or admission. The caller must pin the authenticated
 // previous CORE and the operation before switching. Never infer them from SSH.
-const {createHash} = require('node:crypto');
+const {createHash, randomBytes} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const R = require('./deployment_release');
 const {transferMetadata, runningStep} = require('./manager3_transfer');
-const {checkPublisher} = require('./manager3_ui_publisher');
+const {readPublisher} = require('./manager3_slot_observation');
+const {checkPublisher, checkSource} = require('./manager3_ui_publisher');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const assets = ['manager3.css', 'reader.css', 'manager3.js', 'reader.js'];
 
@@ -23,15 +24,20 @@ const artifactName = run => 'manager3-receipt-' + run + '-1';
 const id = n => Number.isSafeInteger(n) && n > 0;
 const hex = v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
 
-function receiptPacket(pin, activation, jobId) {
+function validatePin(pin, action) {
   R.requireValue(R.keys(pin, ['base','merge','source','version','pr','owner_id','comment_id','updated_at',
     'core','operation','run_id']) && [pin.base,pin.merge,pin.source].every(R.sha)
-    && [pin.pr,pin.comment_id,pin.owner_id,jobId].every(id) && R.stamp(pin.updated_at)
-    && typeof pin.run_id === 'string' && R.positive(pin.run_id) && pin.operation === hash(pin.merge + '/activate')
+    && [pin.pr,pin.comment_id,pin.owner_id].every(id) && R.stamp(pin.updated_at)
+    && typeof pin.run_id === 'string' && R.positive(pin.run_id) && pin.operation === hash(pin.merge + '/' + action)
     && R.keys(pin.core, ['commit','blob','record_digest']) && R.sha(pin.core.commit)
     && R.sha(pin.core.blob) && hex(pin.core.record_digest) && typeof pin.version === 'string'
     && /^[a-f0-9]{64}-[a-f0-9]{64}$/.test(pin.version) && pin.version.endsWith('-' + hash(pin.base)),
     'invalid_switch_pin');
+}
+
+function receiptPacket(pin, activation, jobId) {
+  validatePin(pin, 'activate');
+  R.requireValue(id(jobId), 'invalid_switch_pin');
   R.requireValue(R.keys(activation?.assets, assets) && assets.every(k => hex(activation.assets[k]))
     && R.same(activation, {schema:'anytour.manager3-ui-switch.v1', action:'activate', operation:pin.operation,
       application_sha:pin.base, repository_sha:pin.merge, source:pin.source, version:pin.version, assets:activation.assets}),
@@ -126,6 +132,40 @@ function receiptBinding(proof, deploy) {
   return R.digest({transfer, switch_digest:proof.switch_digest});
 }
 
+function readManifest(output, {base, version}) {
+  const wire = fs.readFileSync(path.join(output, version, 'manifest.json'));
+  R.requireValue(hash(wire) === version.split('-')[0], 'invalid_switch_manifest');
+  const manifest = JSON.parse(wire);
+  R.requireValue(manifest.schema === 'anytour.manager3-ui.v3' && manifest.base === base
+    && R.keys(manifest.assets, assets), 'invalid_switch_manifest');
+  return manifest;
+}
+
+// A static switch never advances the installed CORE or its migration record.
+function verifyCore({core, base, run_id}, location) {
+  R.requireValue(location?.commit === core.commit && location.blob === core.blob
+    && location.record_digest === core.record_digest && R.digest(location.record) === core.record_digest,
+    'changed_CORE_record');
+  const installation = R.installationReceipt(location.record);
+  R.requireValue(installation.sha === base && installation.run_id !== run_id, 'wrong_CORE_installation');
+  if (location.record.repository_release) {
+    const {release} = R.validateRelease(location.record);
+    R.requireValue(release.kind === 'installed' && release.phase === 'pending_terminal'
+      && release.repository_sha === base, 'wrong_CORE_release');
+  }
+}
+
+async function readBack(readAsset, expected, version) {
+  await Promise.all(assets.map(async name => {
+    const release = version ?? ('bundled&sha=' + expected[name]);
+    const response = await readAsset('/manager3/assets/release.php?asset=' + name + '&release=' + release);
+    R.requireValue(response?.status === 200 && response.redirected === false && Buffer.isBuffer(response.bytes)
+      && response.contentType?.split(';')[0].trim().toLowerCase() ===
+         (name.endsWith('.css') ? 'text/css' : 'application/javascript')
+      && hash(response.bytes) === expected[name], 'interface_readback_mismatch');
+  }));
+}
+
 async function collectInterfaceProof(repo, output, expected, activation, observe, readAsset, transfer) {
   const pin = R.clone(expected);
   const {base, merge, source, version, operation, run_id, core} = pin;
@@ -133,46 +173,63 @@ async function collectInterfaceProof(repo, output, expected, activation, observe
     && typeof run_id === 'string' && R.positive(run_id) && /^[a-f0-9]{64}$/.test(operation)
     && operation === hash(merge + '/activate') && typeof version === 'string' && /^[a-f0-9]{64}-[a-f0-9]{64}$/.test(version)
     && R.sha(base) && version.split('-')[1] === hash(base), 'invalid_switch_pin');
-  const wire = fs.readFileSync(path.join(output, version, 'manifest.json'));
-  R.requireValue(hash(wire) === version.split('-')[0], 'invalid_switch_manifest');
-  const manifest = JSON.parse(wire);
-  R.requireValue(manifest.schema === 'anytour.manager3-ui.v3' && manifest.base === base
-    && R.keys(manifest.assets, assets), 'invalid_switch_manifest');
+  const manifest = readManifest(output, pin);
   const result = {schema: 'anytour.manager3-ui-switch.v1', action: 'activate', operation,
     application_sha: base, repository_sha: merge, source, version, assets: manifest.assets};
   R.requireValue(R.same(activation, result), 'unexpected_switch_receipt');
 
-  // Retain the original install receipt. A static switch performs no CORE
-  // synchronization or migrations and cannot advance their recorded run.
-  async function readBack() {
-    // The package and merge tree have now been independently verified.
-    await Promise.all(assets.map(async name => {
-      const response = await readAsset('/manager3/assets/release.php?asset=' + name + '&release=' + version);
-      R.requireValue(response?.status === 200 && response.redirected === false && Buffer.isBuffer(response.bytes)
-        && response.contentType?.split(';')[0].trim().toLowerCase() ===
-           (name.endsWith('.css') ? 'text/css' : 'application/javascript')
-        && hash(response.bytes) === manifest.assets[name], 'interface_readback_mismatch');
-    }));
-  }
   const publisher = await checkPublisher(repo, output, pin, async () => {
     // Immutable URLs are still valid after restore. A valid asset by itself
     // cannot establish which version the server is currently selecting.
     const observation = await observe();
-    const location = observation.location;
-    R.requireValue(location?.commit === core.commit && location.blob === core.blob
-      && location.record_digest === core.record_digest && R.digest(location.record) === core.record_digest,
-      'changed_CORE_record');
-    const installation = R.installationReceipt(location.record);
-    R.requireValue(installation.sha === base && installation.run_id !== run_id, 'wrong_CORE_installation');
-    if (location.record.repository_release) {
-      const {release} = R.validateRelease(location.record);
-      R.requireValue(release.kind === 'installed' && release.phase === 'pending_terminal'
-        && release.repository_sha === base, 'wrong_CORE_release');
-    }
+    verifyCore(pin, observation.location);
     R.requireValue(observation.active && R.same(observation.active, result), 'inactive_switch');
     return observation;
-  }, readBack);
+  }, () => readBack(readAsset, manifest.assets, version));
   return proposal({...publisher, core, run_id, operation}, result, transfer);
 }
-module.exports = {collectInterfaceProof, transferMetadata, runningStep, prepareTransfer, confirmTransfer, receiveReceipt, receiptBinding,
-  artifactName, member, activationStep, upload, confirm};
+
+// Offline evidence for an immediate return under the installing publisher.
+// The independent caller retains the activation proof and pins the restore
+// grant before switching. Neither the server nor a bundled URL can supply it.
+async function collectRestoreProof(context, output, expected, previous, confirmation, observe, readAsset) {
+  R.requireValue(R.keys(expected, ['pin', 'writer_sha256']), 'invalid_restore_pin');
+  const {pin, writer_sha256} = R.clone(expected);
+  const {core, operation, run_id, ...publisher} = pin;
+  const {base, merge, source, version, pr, owner_id, comment_id, updated_at} = publisher;
+  validatePin(pin, 'restore');
+  R.requireValue(hex(writer_sha256) && run_id === context.env.GITHUB_RUN_ID, 'invalid_restore_pin');
+  const common = {schema:'anytour.manager3-ui-switch.v1', application_sha:base, repository_sha:merge, source, version};
+  const activation = {...common, action:'activate', operation:hash(merge + '/activate'),
+    assets:readManifest(output, pin).assets};
+  const installed = proposal({...pin, operation:activation.operation}, activation);
+  R.requireValue(R.same(previous, installed), 'unexpected_restore_origin');
+  const grant = {action:'restore', operation, repository_sha:merge, package:{base, source, version},
+    publisher:{pr, owner_id, comment_id, updated_at}, run_id, run_attempt:1, admitted:true, price_clear:true, writer_sha256};
+  const result = R.clone(confirmation);
+  const checkLive = async () => {
+    const live = await readPublisher(context, publisher);
+    R.requireValue(context.env.GITHUB_RUN_ID === run_id && R.same(live, publisher), 'changed_restore_publisher');
+    verifyCore(pin, await R.readRecord(context.api));
+    const challenge = randomBytes(32).toString('hex');
+    const current = await observe(challenge);
+    R.requireValue(current?.challenge === challenge && current.pin_digest === R.digest(pin)
+      && R.same(current.admission, grant), 'restore_admission_changed');
+    R.requireValue(R.same(current.confirmation, result), 'restore_confirmation_changed');
+  };
+  await checkLive();
+  const verify = () => checkSource(process.cwd(), output, pin, {bundled:true});
+  const bundled = verify();
+  R.requireValue(R.keys(bundled, assets) && assets.every(name => hex(bundled[name]))
+    && R.same(result, {...common, action:'restore', operation, assets:bundled}), 'unexpected_restore_receipt');
+  await readBack(readAsset, bundled);
+  R.requireValue(R.same(verify(), bundled), 'restore_source_changed');
+  await checkLive();
+  return {kind:'manager3_restore', phase:'bundled_verified', baseline_eligible:false,
+    application_sha:base, repository_sha:merge, core, publisher, run_id, operation,
+    activation_digest:installed.switch_digest, switch_digest:R.digest(result), grant_digest:R.digest(grant),
+    assets:bundled, perform_actions:false, ready:false};
+}
+
+module.exports = {collectInterfaceProof, collectRestoreProof, transferMetadata, runningStep, prepareTransfer,
+  confirmTransfer, receiveReceipt, receiptBinding, artifactName, member, activationStep, upload, confirm};

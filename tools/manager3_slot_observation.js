@@ -9,38 +9,44 @@ const {execFileSync} = require('node:child_process');
 const R = require('./deployment_release');
 const {checkBinding, checkSource} = require('./manager3_ui_publisher');
 
-async function observe(env, event, api, merge, base, source, version) {
+async function readPublisher({env, event, api}, {merge, base, source, version}, original) {
   if (![merge, base, source].every(R.sha) || !/^[a-f0-9]{64}-[a-f0-9]{64}$/.test(version) ||
       env.GITHUB_SHA !== merge || env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_JOB !== 'deploy' ||
       env.GITHUB_RUN_ATTEMPT !== '1' || event.forced !== false || event.ref !== 'refs/heads/main' ||
       event.before !== base || event.after !== merge) throw Error('untrusted Manager3 push');
-  const options = {encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'],
-    env: {PATH: env.PATH, GIT_ALLOW_PROTOCOL: '', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1'}};
+  const options = gitOptions(env);
   if (execFileSync('git', ['--no-replace-objects', 'rev-parse', 'HEAD'], options).trim() !== merge)
     throw Error('different Manager3 checkout');
 
-  async function read(original) {
-    const {run} = await R.sourceContext(env, event, api, R.DEPLOY);
-    const runs = R.boundedList(await api('GET', R.API_ROOT +
-      '/actions/workflows/deploy.yml/runs?head_sha=' + merge + '&branch=main&per_page=100'),
-      'workflow_runs', 'incomplete_runs');
-    if (runs.length !== 1 || runs[0].status !== 'in_progress' || runs[0].created_at !== run.created_at)
-      throw Error('ambiguous Manager3 deployment');
-    R.runIdentity(runs[0], {id: env.GITHUB_RUN_ID, attempt: 1, head: merge,
-      workflow: R.DEPLOY, event: 'push', completed: false});
-    const bound = await R.currentBinding(api, merge);
-    if (!bound || bound.head_sha !== source) throw Error('Manager3 PR missing');
-    const {pr, comment_id, owner_id, updated_at} = bound;
-    const pin = {merge, base, source, version, pr, comment_id, owner_id, updated_at};
-    if (original && !R.same(pin, original)) throw Error('changed Manager3 binding');
-    const pull = await api('GET', R.API_ROOT + '/pulls/' + pr);
-    if (!R.stamp(updated_at) || !R.stamp(pull?.merged_at) || updated_at > pull.merged_at ||
-        pull.merged_at > run.created_at) throw Error('late Manager3 binding');
-    const record = await api('GET', R.API_ROOT + '/issues/comments/' + comment_id);
-    checkBinding(pin, pull, record);
-    return pin;
-  }
+  const {run} = await R.sourceContext(env, event, api, R.DEPLOY);
+  const runs = R.boundedList(await api('GET', R.API_ROOT +
+    '/actions/workflows/deploy.yml/runs?head_sha=' + merge + '&branch=main&per_page=100'),
+    'workflow_runs', 'incomplete_runs');
+  if (runs.length !== 1 || runs[0].status !== 'in_progress' || runs[0].created_at !== run.created_at)
+    throw Error('ambiguous Manager3 deployment');
+  R.runIdentity(runs[0], {id: env.GITHUB_RUN_ID, attempt: 1, head: merge,
+    workflow: R.DEPLOY, event: 'push', completed: false});
+  const bound = await R.currentBinding(api, merge);
+  if (!bound || bound.head_sha !== source) throw Error('Manager3 PR missing');
+  const {pr, comment_id, owner_id, updated_at} = bound;
+  const pin = {merge, base, source, version, pr, comment_id, owner_id, updated_at};
+  if (original && !R.same(pin, original)) throw Error('changed Manager3 binding');
+  const pull = await api('GET', R.API_ROOT + '/pulls/' + pr);
+  if (!R.stamp(updated_at) || !R.stamp(pull?.merged_at) || updated_at > pull.merged_at ||
+      pull.merged_at > run.created_at) throw Error('late Manager3 binding');
+  const record = await api('GET', R.API_ROOT + '/issues/comments/' + comment_id);
+  checkBinding(pin, pull, record);
+  return pin;
+}
 
+function gitOptions(env) {
+  return {encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'],
+    env: {PATH: env.PATH, GIT_ALLOW_PROTOCOL: '', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1'}};
+}
+
+async function observe(env, event, api, merge, base, source, version) {
+  const read = original => readPublisher({env, event, api}, {merge, base, source, version}, original);
+  const options = gitOptions(env);
   const pin = await read();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'manager3-observe-'));
   try {
@@ -55,6 +61,8 @@ async function observe(env, event, api, merge, base, source, version) {
   const {pr, owner_id, comment_id, updated_at} = pin;
   return {pr, owner_id, comment_id, updated_at};
 }
+
+module.exports = {readPublisher};
 
 if (require.main === module) {
   (async () => {

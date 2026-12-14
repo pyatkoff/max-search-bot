@@ -245,6 +245,8 @@ def main():
     fmt = parser.add_mutually_exclusive_group()
     fmt.add_argument('--interface', action='store_true', help='use the four-asset v3 format')
     fmt.add_argument('--styles', action='store_true', help='use the CSS-only v2 format')
+    parser.add_argument('--bundled-digests', action='store_true',
+                        help='also reconstruct the four bundled assets from the installed base for verify --interface')
     parser.add_argument('--current-version', help='trusted active v2 version for a transition check')
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--next-styles', help='proposed successor CSS commit')
@@ -253,6 +255,8 @@ def main():
     args = parser.parse_args()
     if args.after_core_styles is not None and args.next_core is None:
         parser.error('--after-core-styles requires --next-core')
+    if args.bundled_digests and (args.action != 'verify' or not args.interface):
+        parser.error('--bundled-digests requires verify --interface')
     action = prepare if args.action == 'prepare' else verify
     try:
         if any(v is not None for v in (args.current_version, args.next_styles, args.next_core)):
@@ -263,6 +267,11 @@ def main():
                 next_styles=args.next_styles, next_core=args.next_core, after_core_styles=args.after_core_styles,
             )
         result = action(args.repository, args.base, args.source, args.output, styles=args.styles, interface=args.interface)
+        if args.bundled_digests:
+            core = read_blobs(args.repository, args.base, INTERFACE_CORE)
+            bundled = {name: core[path] for name, path in INTERFACE.items()}
+            bundled['reader.js'] = _reader(core, bundled['reader.js'])
+            result['bundled'] = {name: sha256(data).hexdigest() for name, data in bundled.items()}
         if args.current_version:
             result['next_styles' if args.next_styles else 'next_core'] = args.next_styles or args.next_core
             if successor is not None:

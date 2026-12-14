@@ -1,4 +1,6 @@
 """One disposable checkout per test. There is deliberately no production writer entry point."""
+from base64 import b64encode
+from contextlib import ExitStack
 from hashlib import sha256
 import subprocess
 import json
@@ -9,6 +11,8 @@ import unittest
 import run_manager3_deploy_prewrite_regression as fixture
 import manager3_ui_preflight as reader
 from manager3_ui_switch import check_confirmation
+from manager3_deploy_prewrite import held
+from manager3_ui_snapshot import _identity, _same
 import manager3_ui_package as ui
 from manager3_ui_switch_result import prepare_observer
 
@@ -48,6 +52,10 @@ def stop(where):
     if cut == 'changed_price_lock' and where == 'before':
         (home / 'monitor').rename(home / 'former_monitor')
         (home / 'monitor').touch()
+    if cut == 'changed_m2_lock' and where == 'before':
+        lock = private / 'manager2-style-releases/operation.lock'
+        lock.rename(home / 'former_m2_lock')
+        lock.touch()
     if cut == 'changed_stage' and where == 'before':
         (root / package['version'] / 'reader.js').write_bytes(b'different')
     if cut == 'price_revoked' and where == 'before':
@@ -218,38 +226,76 @@ class Switch(unittest.TestCase):
                              json.loads((self.private / (operation + '.confirmed')).read_bytes())['intent'])
             observer = prepare_observer(self.app, self.merge, self.package, action, operation,
                                         publisher_digest=self.publisher_digest)
-            with (self.registry / 'operation.lock').open('rb') as lock:
-                fd = lock.fileno()
-                fcntl.flock(fd, fcntl.LOCK_EX)
-                result = check_confirmation(observer, fd)
+            runner, _, env, _ = self.channel
+            output = self.home / ('build-' + operation)
+            if use_runner:
+                ui.prepare(runner, self.base, self.source, output, interface=True)
+            with ExitStack() as stack:
+                # Acquire fresh evidence locks in Deploy order after the server process exits.
+                locks = {}
+                for path in (self.home / 'monitor', self.private / 'hotel-catalogue-releases/operation.lock',
+                             self.private / 'manager2-style-releases/operation.lock', self.registry / 'operation.lock'):
+                    fd = stack.enter_context(path.open('rb')).fileno()
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    locks[path] = fd
+                writer = _identity(self.writer)
+
+                def verify():
+                    for name, number in locks.items():
+                        held(name, number, 'WRITE')
+                    self.assertEqual(_identity(self.writer), writer)
+                    _same(self.writer, b'original')
+                    return check_confirmation(observer, fd)
+
+                result = verify()
                 fcntl.flock(fd, fcntl.LOCK_SH)
                 bodies = responses()
                 self.assertEqual(result, observer.result(bodies))
                 fcntl.flock(fd, fcntl.LOCK_EX)
-                self.assertEqual(result, check_confirmation(observer, fd))
-            if action == 'activate':
-                # Feed the exact Python receipt and four PHP response bodies to
-                # the runner. Its independent package has no live registry files.
-                output = self.home / ('build-' + operation)
-                ui.prepare(self.app, self.base, self.source, output, interface=True)
-                payload = dict(package=self.package, merge=self.merge, operation=operation,
-                               activation=result, bodies={k: v.decode() for k, v in bodies.items()})
-                raw = subprocess.check_output(
-                    ['node', str(fixture.ROOT / 'tests/manager3_interface_receipt.cjs'),
-                     str(self.app), str(output)], input=json.dumps(payload).encode(), timeout=20)
-                proof = json.loads(raw)
-                self.assertEqual((self.base, self.merge, 'pending_closure', False),
-                                 (proof['application_sha'], proof['repository_sha'],
-                                  proof['phase'], proof['baseline_eligible']))
+                final = verify()
+                self.assertEqual(result, final)
+                if use_runner:
+                    payload = dict(package=self.package, merge=self.merge, operation=operation,
+                                   confirmation=result, final=final, prior=getattr(self, 'activation_proof', None),
+                                   bodies={k: b64encode(v).decode() for k, v in bodies.items()})
+                    self.replay = (runner, output, env, payload)
+                    fcntl.flock(fd, fcntl.LOCK_SH)
+                    proof = self.collect()
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    self.assertEqual(result, verify())
+                    self.assertEqual(proof['assets'], result['assets'])
+                    if action == 'activate':
+                        self.activation_proof = proof
+                    else:
+                        self.assertEqual(proof['activation_digest'], self.activation_proof['switch_digest'])
+                        self.assertEqual(proof['kind'], 'manager3_restore')
+                        self.assertIs(proof['ready'], False)
+                        self.assertIs(proof['perform_actions'], False)
+                    phase = 'pending_closure' if action == 'activate' else 'bundled_verified'
+                    self.assertEqual((self.base, self.merge, phase, False),
+                                     (proof['application_sha'], proof['repository_sha'],
+                                      proof['phase'], proof['baseline_eligible']))
             print(json.dumps(result, sort_keys=True), flush=True)
         return log
+
+    def collect(self, *, negative=False):
+        runner, output, env, payload = self.replay
+        raw = subprocess.check_output(
+            ['node', str(fixture.ROOT / 'tests/manager3_interface_receipt.cjs'), str(runner), str(output)],
+            env=env, cwd=runner, input=json.dumps(dict(payload, negative=negative)).encode(), timeout=20)
+        return json.loads(raw)
+
+    def test_restore_proof_refuses_stale_publisher_grant_and_content(self):
+        self.transition('activate')
+        self.transition('restore')
+        self.assertEqual(self.collect(negative=True), {'refused': True})
 
     def test_prepared_round_trip(self):
         for action in ('activate', 'restore'):
             log = self.transition(action, prelock=True)
             self.assertIn('fixture_locked_ns=', log)
-            # The independent receipt collector also reads main twice after activation.
-            self.assertEqual((self.home / 'reads').read_text(), '121212' if action == 'activate' else '1212')
+            # The independent receipt collector also reads main twice after each operation.
+            self.assertEqual((self.home / 'reads').read_text(), '121212')
             (self.home / 'reads').unlink()
 
     def refused_restore(self, cut, mode='ok', reads='1212'):
@@ -283,6 +329,9 @@ class Switch(unittest.TestCase):
 
     def test_restore_rechecks_monitor(self):
         self.refused_restore('changed_price_lock')
+
+    def test_restore_rechecks_manager2_lock(self):
+        self.refused_restore('changed_m2_lock')
 
     def test_restore_refuses_different_publisher_even_with_its_own_grant(self):
         self.transition('activate')
