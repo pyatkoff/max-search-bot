@@ -283,6 +283,11 @@ draftCheck('maximum integer IDs with full message and four-byte character limits
 // smaller schema but adds a developer message. Keep the same input intact.
 $fastWire=ManagerDraftClient::automaticBody(ManagerAiDraftService::instructions(),$wirePayload,[],true);
 $fastBytes=json_encode($fastWire,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+$ghostPolicy = $fastWire['input'][0]['content'][0]['text'];
+draftCheck('Ghost keeps infant units and corrections over bot summaries',
+    str_contains($ghostPolicy,'месяцы не превращай в годы') && str_contains($ghostPolicy,'важнее сводки бота'));
+draftCheck('Ghost addresses payment and handoff without inventing terms',
+    str_contains($ghostPolicy,'способы оплаты, предоплату и остаток') && str_contains($ghostPolicy,'после передачи'));
 draftCheck('fast Ghost fits the same maximum transcript without dropping user evidence',
     $fastWire['input'][0]===$wireBody['input'][0]
     && $fastWire['input'][2]===$wireBody['input'][1]
@@ -920,6 +925,16 @@ draftCheck('ordinary provider preserves useful answers and rejects unsupported p
 // Synthetic calibration inputs are transported verbatim. Injected results below
 // exercise transport/result preservation only; they do not measure model judgment.
 $consultationInputs=[
+    'infant_correction'=>[
+        ['id'=>101,'sender_type'=>'customer','text'=>'С нами двое детей, 8 лет и 5 месяцев.'],
+        ['id'=>102,'sender_type'=>'ai','text'=>'Дети 8 и 5 лет.'],
+        ['id'=>103,'sender_type'=>'customer','text'=>'Младшему пять месяцев, до года.'],
+    ],
+    'open_payment'=>[
+        ['id'=>101,'sender_type'=>'manager','text'=>'Этот вариант на двоих стоит 120 000 рублей.'],
+        ['id'=>102,'sender_type'=>'customer','text'=>'Какие есть способы оплаты?'],
+        ['id'=>103,'sender_type'=>'customer','text'=>'Хочу поговорить с менеджером.'],
+    ],
     'unqualified_pair'=>[['id'=>103,'sender_type'=>'customer','text'=>'Хотим в Египет на двоих в декабре.']],
     'explicit_minor'=>[['id'=>103,'sender_type'=>'customer','text'=>'На двоих: я и дочь 8 лет, хотим в Египет.']],
     'unknown_minor_age'=>[['id'=>103,'sender_type'=>'customer','text'=>'Нас двое: я и ребёнок, хотим к морю.']],
@@ -935,6 +950,12 @@ foreach ($consultationInputs as $case=>$messages) {
     $input=draftContext();$input['messages']=$messages;$before=$input;$seen=[];$invocations=0;
     $expected=draftResult();$expected['draft']='На какой общий бюджет ориентируетесь?';
     $expected['reason']='Синтетическая проверка сохранности исходных данных и результата без вызова модели.';
+    if ($case==='infant_correction' || $case==='open_payment') {
+        $expected['next_action']='check_offer';
+        $expected['draft']=$case==='infant_correction'
+            ? 'Учту возраст детей — 8 лет и 5 месяцев. Проверю размещение с младенцем.'
+            : 'Уточню по этому туру способы оплаты, размер предоплаты и когда нужно внести остаток.';
+    }
     if ($case==='useful_answer_before_question') $expected['draft']='В заявке 14 ночей. Из какого города планируете вылет?';
     $actual=ManagerAiDraftService::generate($input,static function(string $instructions,array $payload)use(&$seen,&$invocations,$expected):array {
         ++$invocations;$seen=[$instructions,$payload];return $expected;
