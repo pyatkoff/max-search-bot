@@ -603,6 +603,7 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   const manager3 = {repository, output, observe:liveRead(observe), readAsset};
   const check = (change = {}, options = {}) => C.closeRelease({...f.options(), prepare: true,
     manager3: {...manager3, ...change, observe:liveRead(change.observe || observe)}, ...options});
+  await restorePreview(f,repository,output,pin,proof,deploy,verify);
   const end=deploy.completed_at;
   deploy.completed_at = verify.completed_at;
   await assert.rejects(check(), /interface_job_order/, 'verify started before deploy completed');
@@ -900,4 +901,130 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   assert.equal(fixturePublications, 1);
   console.log(JSON.stringify({synthetic: true, phase: 'pending_terminal', fixturePublications,
     publisherWrites: 0, recordDigest: saved.record_digest, ...accepted}));
+}
+
+// Exercise the existing closer with a separately signed restore in the same
+// single artifact slot. Build the archive independently of the recipient.
+async function restorePreview(f, repository, output, original, proof, deploy, verify) {
+  const R=require('../tools/deployment_release'), C=require('../tools/release_slot_close');
+  const T=require('../tools/manager3_ui_proof');
+  const {storedZip}=require('./run_deployment_release_regression');
+  const {transfer,...installed}=proof;
+  const {base,source,version,merge,run_id,pr,comment_id,owner_id,updated_at}=original;
+  const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
+  const operation=sha(merge+'/restore'), writer_sha256=sha('original'), pin={...original,operation};
+  const {privateKey,publicKey}=crypto.generateKeyPairSync('ed25519');
+  const {confirmation,bodies}=JSON.parse(execFileSync('python3',['-B','-c',`
+from pathlib import Path
+from base64 import b64encode
+import sys,json
+sys.path.insert(0,sys.argv[1])
+from manager3_ui_switch_result import prepare_observer
+p=json.loads(sys.argv[2])
+o=prepare_observer(Path.cwd(),p['merge'],{k:p[k] for k in ('base','source','version')},'restore',p['operation'])
+print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(b).decode() for k,b in o.bodies})))
+`,path.join(root,'tools'),JSON.stringify(pin)],{cwd:repository}));
+  const grant={action:'restore',operation,repository_sha:merge,package:{base,source,version},
+    publisher:{pr,comment_id,owner_id,updated_at},run_id,run_attempt:1,admitted:true,price_clear:true,writer_sha256};
+  const digests={pin_digest:R.digest(pin),origin_digest:R.digest(installed),grant_digest:R.digest(grant),
+    switch_digest:R.digest(confirmation)};
+  const sign=(challenge,stage,previous_digest)=>crypto.sign(null,Buffer.from(R.wire({
+    schema:'anytour.manager3-restore-admission.v1',repository:R.REPOSITORY,
+    challenge,stage,previous_digest,...digests})),privateKey).toString('hex');
+  const attestations=[];
+  for(const stage of ['before_readback','after_readback']){
+    const challenge=sha(stage);
+    attestations.push({stage,challenge,signature:sign(challenge,stage,attestations.length?R.digest(attestations[0]):null)});
+  }
+  const restored={...installed,kind:'manager3_restore',phase:'bundled_verified',operation,
+    activation_digest:installed.switch_digest,...digests,
+    authority_digest:sha(publicKey.export({format:'der',type:'spki'})),attestations,
+    assets:confirmation.assets,perform_actions:false,ready:false};
+  const packet={schema:'anytour.manager3-restore-transfer.v1',run_attempt:1,job_id:deploy.id,proof:restored};
+  const [meta]=f.artifacts.get(deploy.run_id), previous=f.archives.get(meta.id);
+  const ds=deploy.steps.find(s=>s.name.startsWith('Bind the Manager3 switch receipt'));
+  const vs=proofBinding(verify), names=[ds.name,vs.name];
+  function install(row){
+    const archive=storedZip(T.member,row);
+    f.archives.set(meta.id,archive);
+    f.artifacts.set(deploy.run_id,[{...meta,size_in_bytes:archive.length,digest:'sha256:'+sha(archive)}]);
+    const bound={...row.proof,transfer:{...transfer,zip_sha256:sha(archive)}};
+    ds.name=names[0].slice(0,-64)+T.receiptBinding(bound,deploy);
+    vs.name=names[1].slice(0,-64)+R.digest(bound);
+    return bound;
+  }
+  const expected=install(packet);
+  const readAsset=async url=>{
+    const name=new URL(url,'https://test.invalid').searchParams.get('asset');
+    assert.equal(url,'/manager3/assets/release.php?asset='+name+'&release=bundled&sha='+confirmation.assets[name]);
+    return {status:200,redirected:false,contentType:name.endsWith('.js')?'application/javascript':'text/css',
+      bytes:Buffer.from(bodies[name],'base64')};
+  };
+  const observe=async (challenge,stage,previous_digest)=>({challenge,pin_digest:digests.pin_digest,confirmation,
+    admission:grant,signature:sign(challenge,stage,previous_digest)});
+  const restore={pin,writer_sha256,authority:publicKey};
+  const check=(change={},options={})=>C.closeRelease({...f.options(),prepare:true,
+    manager3:{repository,output,restore,readAsset,observe,...change},...options});
+  const started=f.calls.length;
+  const result=await check();
+  assert.equal(result.kind,'manager3_restore');
+  assert.equal(result.phase,'restore_evidence_only');
+  assert.deepEqual(result.restore,expected);
+  const terminal=result.terminal_attestation;
+  assert.equal(terminal.stage,'terminal_readback');
+  const chain=R.digest({proof:expected,closer_run_id:String(f.wave.own.id)});
+  assert.equal(terminal.signature,sign(terminal.challenge,terminal.stage,chain));
+  assert(!attestations.some(a=>a.challenge===terminal.challenge));
+  assert.equal(result.gates.length,C.REQUIRED.length);
+  for(const flag of ['perform_actions','baseline_eligible','ready'])assert.equal(result[flag],false);
+  assert.throws(()=>C.interfaceTerminalRecord(result));
+  assert.throws(()=>R.terminalBody(result.kind,pr));
+  await assert.rejects(check({}, {prepare:false}),/interface_preview_only/);
+  await assert.rejects(check({restore:{...restore,authority:crypto.generateKeyPairSync('ed25519').publicKey}}),/restore/);
+  await assert.rejects(check({restore:{pin,writer_sha256}}),/restore/);
+  await assert.rejects(check({restore:{...restore,writer_sha256:sha('other')}}),/restore/);
+  await assert.rejects(check({readAsset:async url=>({...await readAsset(url),bytes:Buffer.from('old')})}),/readback/);
+  await assert.rejects(check({observe:async (...args)=>({...await observe(...args),admission:{...grant,price_clear:false}})}),/admission/);
+  await assert.rejects(check({observe:async (...args)=>({...await observe(...args),signature:attestations[1].signature})}),/signature/);
+  await assert.rejects(check({observe:async (...args)=>{
+    f.main=source;
+    return observe(...args);
+  }}),/main_changed/);
+  f.main=merge;
+  await assert.rejects(check({observe:async (...args)=>{
+    f.hook=({path})=>path.endsWith('/contents/ops_status.json?ref=diagnostics')?{sha:base}:undefined;
+    return observe(...args);
+  }}),/diagnostics_unconfirmed/);
+  f.hook=null;
+  const beforeHead=f.head;
+  await assert.rejects(check({observe:async (...args)=>{
+    f.putRecord(f.record,beforeHead);
+    return observe(...args);
+  }}),/interface_CORE_changed/);
+  f.head=beforeHead;
+  const body=f.pr.body;
+  await assert.rejects(check({observe:async (...args)=>{
+    f.pr.body=body.replace('"owner_id":','"owner_id":1,"owner_id":');
+    return observe(...args);
+  }}),/ambiguous Manager3 publisher binding/);
+  f.pr.body=body;
+  for(const delta of [{ready:true},{attestations:attestations.slice(0,1)},{attestations:[...attestations].reverse()},
+      {attestations:[attestations[0],{...attestations[1],signature:'0'.repeat(128)}]},
+      {activation_digest:sha('other')},{origin_digest:sha('other')},{assets:installed.assets}]){
+    install({...packet,proof:{...restored,...delta}});
+    await assert.rejects(check(),/restore/);
+  }
+  install(packet);
+  const firstReceipt=ds.name;
+  ds.name=names[0];
+  await assert.rejects(check(),/interface_publication_mismatch/);
+  ds.name=firstReceipt;
+  vs.name=names[1];
+  await assert.rejects(check(),/interface_publication_mismatch/);
+  assert(f.calls.slice(started).every(c=>c.method==='GET'));
+  console.log(JSON.stringify({synthetic:true,restore_preview:result,writes:0,
+    public_key:publicKey.export({format:'der',type:'spki'}).toString('hex'),installed,confirmation}));
+  [ds.name,vs.name]=names;
+  f.artifacts.set(deploy.run_id,[meta]);
+  f.archives.set(meta.id,previous);
 }

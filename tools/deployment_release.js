@@ -2239,8 +2239,7 @@ async function prepareManager3Evidence({api,env,event,...inputs}) {
   return {...result,proof_digest:digest(result.interface)};
 }
 
-async function collectManager3Interface(api,c,location,{repository,output,pin,activation,observe,readAsset,proof}) {
-  const {collectInterfaceProof}=require('./manager3_ui_proof');
+async function requireManager3Core(api,c,location,pin) {
   const {installation,release:prior}=validateRelease(location.record);
   requireValue(pin.merge===c.sha&&pin.run_id===String(c.deploy)&&pin.base===installation.sha
     &&pin.base!==pin.merge&&prior.kind==='installed'&&prior.phase==='pending_terminal'
@@ -2251,6 +2250,12 @@ async function collectManager3Interface(api,c,location,{repository,output,pin,ac
   requireValue(accepted.ready&&accepted.kind==='installed'&&accepted.application_sha===pin.base,
     'interface_CORE_unconfirmed');
   await requireOps(api,pin.base);
+  return installation;
+}
+
+async function collectManager3Interface(api,c,location,{repository,output,pin,activation,observe,readAsset,proof}) {
+  const {collectInterfaceProof}=require('./manager3_ui_proof');
+  const installation=await requireManager3Core(api,c,location,pin);
   const live=async()=>{
     // Re-read the real diagnostics record and slot, not copies embedded in the
     // caller's active-version observation. No callback can replace this binding.
@@ -3087,7 +3092,7 @@ module.exports={provePublisherMediaEvidence,provePublisherKeyboardPrewriteHistor
   runIdentity,boundedList,readRecord,requireAncestry,publicationName,publicationProof,validatePublication,archiveJson,
   requireArtifactMeta,artifactJson,findArtifact,authenticatePublication,readBaseline,makeReadApi,sourceContext,deploymentProof,requireOps,
   v2,intentScan,contentSummary,releaseRecord,acceptedBaseline,planDeployment,currentMergedPull,currentBinding,requireCurrentBinding,admitUnchanged,
-  wrapInstalled,verifyUnchanged,observeManager3Interface,prepareManager3Evidence,resolveManager3Interface,resolveCurrent,resolveConsumer,resolvePublicationOperation,resolveEditor,hostObservation,argumentsOf,outputs,responseBytes};
+  wrapInstalled,verifyUnchanged,requireManager3Core,observeManager3Interface,prepareManager3Evidence,resolveManager3Interface,resolveCurrent,resolveConsumer,resolvePublicationOperation,resolveEditor,hostObservation,argumentsOf,outputs,responseBytes};
 if(require.main===module){
   (async()=>{
     const args=argumentsOf(process.argv.slice(2),['resolve-consumer','resolve-publication-operation','resolve-editor','plan-deployment','admit-unchanged','wrap-installed']);

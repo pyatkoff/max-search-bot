@@ -692,8 +692,15 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
       &&env.GITHUB_JOB==='release-slot'&&!c.deployAttempt&&!c.activation&&c.configure==='skipped',
       'interface_preview_only');
     const inputs={...manager3};
+    if(inputs.restore){
+      const {authority,...expected}=inputs.restore;
+      inputs.restore={authority,...release.clone(expected)};
+    }
     await release.sourceContext(env,event,api,release.CLOSER);
-    manager3=await require('./manager3_ui_proof').receiveReceipt(api,event.workflow_run,inputs);
+    const receipts=require('./manager3_ui_proof');
+    manager3=Object.hasOwn(inputs,'restore')
+      ? await receipts.receiveRestoreReceipt(api,event.workflow_run,inputs,c.run)
+      : await receipts.receiveReceipt(api,event.workflow_run,inputs);
   }
   const endpoint = path => '/repos/' + REPOSITORY + path;
   const get = path => api('GET', endpoint(path));
@@ -794,7 +801,8 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
     finalRuns.workflow_runs.find(r => r.path === PREFIX + 'modeled-conversion-monitor.yml' && r.event === 'workflow_run')?.id);
   if(manager3){
     await verifyMetadataConsumers(api,finalRuns,c);
-    const preview=await release.resolveManager3Interface(api,c,originalCore,manager3);
+    const preview=manager3.inspect ? await manager3.inspect(c,originalCore)
+      : await release.resolveManager3Interface(api,c,originalCore,manager3);
     const finalJobs=await completedInterfaceJobs(get,c,event.workflow_run,manager3.proof,finalRuns.workflow_runs);
     requireValue(release.same(initialJobs,finalJobs),'interface_jobs_changed');
     const closing=await closerJobs();
@@ -807,7 +815,8 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
     requireValue(release.same(await release.readRecord(api),originalCore),'interface_CORE_changed');
     // A restore or revocation during the Jobs reads invalidates the proof
     // even though immutable asset URLs can still return exactly the same bytes.
-    await release.observeManager3Interface(manager3);
+    if(manager3.confirmLive)preview.terminal_attestation=await manager3.confirmLive();
+    else await release.observeManager3Interface(manager3);
     requireValue(release.same(await release.readRecord(api),originalCore),'interface_CORE_changed');
     await main();
     const fresh=await requireInterfaceBinding(api,manager3.pin,event.workflow_run.created_at);

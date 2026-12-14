@@ -189,68 +189,128 @@ async function collectInterfaceProof(repo, output, expected, activation, observe
   return proposal({...publisher, core, run_id, operation}, result, transfer);
 }
 
-// Offline evidence for an immediate return under the installing publisher.
-// The independent caller retains the activation proof and pins the restore
-// grant before switching. Neither the server nor a bundled URL can supply it.
-async function collectRestoreProof(context, output, expected, previous, confirmation, observe, readAsset) {
+// Both ends reconstruct the original activation, grant and confirmation
+// against an independent acquisition and key. Neither is supplied by the ZIP.
+function restoreEvidence(output, expected, restoreAuthority, run, confirmation) {
   R.requireValue(R.keys(expected, ['pin', 'writer_sha256']), 'invalid_restore_pin');
   const {pin, writer_sha256} = R.clone(expected);
   // The runner supplies an independent, trusted public key. An observation
   // cannot select a key or turn a challenge echo into evidence of fresh consent.
   // Sign only fixed-size digests, scoped to this repository and operation.
-  const {restoreAuthority} = context;
   R.requireValue(restoreAuthority instanceof KeyObject && restoreAuthority.type === 'public'
     && restoreAuthority.asymmetricKeyType === 'ed25519', 'restore_authority_required');
   const {core, operation, run_id, ...publisher} = pin;
   const {base, merge, source, version, pr, owner_id, comment_id, updated_at} = publisher;
   validatePin(pin, 'restore');
-  R.requireValue(hex(writer_sha256) && run_id === context.env.GITHUB_RUN_ID, 'invalid_restore_pin');
+  R.requireValue(hex(writer_sha256) && run_id === run, 'invalid_restore_pin');
   const common = {schema:'anytour.manager3-ui-switch.v1', application_sha:base, repository_sha:merge, source, version};
   const activation = {...common, action:'activate', operation:hash(merge + '/activate'),
     assets:readManifest(output, pin).assets};
   const installed = proposal({...pin, operation:activation.operation}, activation);
-  R.requireValue(R.same(previous, installed), 'unexpected_restore_origin');
   const grant = {action:'restore', operation, repository_sha:merge, package:{base, source, version},
     publisher:{pr, owner_id, comment_id, updated_at}, run_id, run_attempt:1, admitted:true, price_clear:true, writer_sha256};
   const result = R.clone(confirmation);
   const digests = {pin_digest:R.digest(pin), origin_digest:R.digest(installed),
     grant_digest:R.digest(grant), switch_digest:R.digest(result)};
-  const attestations = [];
-  const checkLive = async stage => {
-    const live = await readPublisher(context, publisher);
-    R.requireValue(context.env.GITHUB_RUN_ID === run_id && R.same(live, publisher), 'changed_restore_publisher');
-    verifyCore(pin, await R.readRecord(context.api));
+  const proof = attestations => ({kind:'manager3_restore', phase:'bundled_verified', baseline_eligible:false,
+    application_sha:base, repository_sha:merge, core, publisher, run_id, operation,
+    activation_digest:installed.switch_digest, ...digests,
+    authority_digest:hash(restoreAuthority.export({type:'spki', format:'der'})), attestations,
+    assets:result.assets, perform_actions:false, ready:false});
+  function authenticate(stage, previous_digest, challenge, signature) {
+    const statement = {schema:'anytour.manager3-restore-admission.v1', repository:R.REPOSITORY,
+      stage, previous_digest, challenge, ...digests};
+    R.requireValue(hex(challenge) && typeof signature === 'string' && /^[a-f0-9]{128}$/.test(signature)
+      && verifySignature(null, Buffer.from(R.wire(statement)), restoreAuthority, Buffer.from(signature, 'hex')),
+      'restore_signature_invalid');
+    return {stage, challenge, signature};
+  }
+  async function fresh(observe, stage, previous_digest) {
     const challenge = randomBytes(32).toString('hex');
     const started = performance.now();
-    const previous_digest = attestations.length ? R.digest(attestations[0]) : null;
     const current = R.clone(await observe(challenge, stage, previous_digest));
     R.requireValue(performance.now() - started < 10000, 'restore_admission_expired');
     R.requireValue(current?.challenge === challenge && current.pin_digest === digests.pin_digest
       && R.same(current.admission, grant), 'restore_admission_changed');
     R.requireValue(R.same(current.confirmation, result), 'restore_confirmation_changed');
-    const statement = {schema:'anytour.manager3-restore-admission.v1', repository:R.REPOSITORY,
-      stage, previous_digest, challenge, ...digests};
-    const {signature} = current;
-    R.requireValue(R.keys(current, ['challenge','pin_digest','confirmation','admission','signature'])
-      && typeof signature === 'string' && /^[a-f0-9]{128}$/.test(signature)
-      && verifySignature(null, Buffer.from(R.wire(statement)), restoreAuthority, Buffer.from(signature, 'hex')),
+    R.requireValue(R.keys(current, ['challenge','pin_digest','confirmation','admission','signature']),
       'restore_signature_invalid');
-    attestations.push({stage, challenge, signature});
+    return authenticate(stage, previous_digest, challenge, current.signature);
+  }
+  async function read(repository, readAsset) {
+    const verify = () => checkSource(repository, output, pin, {bundled:true});
+    const bundled = verify();
+    R.requireValue(R.keys(bundled, assets) && assets.every(name => hex(bundled[name]))
+      && R.same(result, {...common, action:'restore', operation, assets:bundled}), 'unexpected_restore_receipt');
+    await readBack(readAsset, bundled);
+    R.requireValue(R.same(verify(), bundled), 'restore_source_changed');
+  }
+  return {pin, publisher, installed, proof, authenticate, fresh, read};
+}
+
+// Offline evidence for an immediate return under the installing publisher.
+// The independent caller retains the activation proof and pins the restore
+// grant before switching. Neither the server nor a bundled URL can supply it.
+async function collectRestoreProof(context, output, expected, previous, confirmation, observe, readAsset) {
+  const evidence = restoreEvidence(output, expected, context.restoreAuthority, context.env.GITHUB_RUN_ID, confirmation);
+  const {pin, publisher} = evidence;
+  R.requireValue(R.same(previous, evidence.installed), 'unexpected_restore_origin');
+  const checkLive = async (stage, previous_digest) => {
+    const live = await readPublisher(context, publisher);
+    R.requireValue(context.env.GITHUB_RUN_ID === pin.run_id && R.same(live, publisher), 'changed_restore_publisher');
+    verifyCore(pin, await R.readRecord(context.api));
+    return evidence.fresh(observe, stage, previous_digest);
   };
-  await checkLive('before_readback');
-  const verify = () => checkSource(process.cwd(), output, pin, {bundled:true});
-  const bundled = verify();
-  R.requireValue(R.keys(bundled, assets) && assets.every(name => hex(bundled[name]))
-    && R.same(result, {...common, action:'restore', operation, assets:bundled}), 'unexpected_restore_receipt');
-  await readBack(readAsset, bundled);
-  R.requireValue(R.same(verify(), bundled), 'restore_source_changed');
-  await checkLive('after_readback');
-  return {kind:'manager3_restore', phase:'bundled_verified', baseline_eligible:false,
-    application_sha:base, repository_sha:merge, core, publisher, run_id, operation,
-    activation_digest:installed.switch_digest, ...digests,
-    authority_digest:hash(restoreAuthority.export({type:'spki', format:'der'})), attestations,
-    assets:bundled, perform_actions:false, ready:false};
+  const first = await checkLive('before_readback', null);
+  await evidence.read(process.cwd(), readAsset);
+  const last = await checkLive('after_readback', R.digest(first));
+  return evidence.proof([first, last]);
+}
+
+// Read-only opt-in for the existing closer. One artifact replaces the
+// activation-only packet for this rehearsal; the two schemas cannot mix.
+async function receiveRestoreReceipt(api, parent, inputs, closer) {
+  R.requireValue(R.keys(inputs, ['repository','output','observe','readAsset','restore'])
+    && typeof inputs.observe === 'function' && typeof inputs.readAsset === 'function'
+    && R.keys(inputs.restore, ['pin','writer_sha256','authority']), 'restore_transfer_inputs');
+  const {repository, output, observe, readAsset, restore} = inputs;
+  const {authority, ...original} = restore;
+  const expected = R.clone(original);
+  const name = artifactName(parent.id);
+  const meta = await transferMetadata(api, parent, name);
+  const packet = await R.artifactJson(api, meta, member, parent, name);
+  const {job_id, proof:archived} = packet;
+  R.requireValue(R.keys(packet, ['schema','run_attempt','job_id','proof']) && id(job_id)
+    && packet.schema === 'anytour.manager3-restore-transfer.v1' && packet.run_attempt === 1
+    && Array.isArray(archived?.attestations) && archived.attestations.length === 2
+    && R.keys(archived.assets, assets) && assets.every(k => hex(archived.assets[k])), 'restore_transfer_invalid');
+  const {pin} = expected;
+  R.requireValue(pin.merge === parent.head_sha, 'restore_transfer_origin');
+  const receipt = {schema:'anytour.manager3-ui-switch.v1', action:'restore', operation:pin.operation,
+    application_sha:pin.base, repository_sha:pin.merge, source:pin.source, version:pin.version, assets:archived.assets};
+  const evidence = restoreEvidence(output, expected, authority, String(parent.id), receipt);
+  const [first,last] = archived.attestations;
+  R.requireValue(first?.challenge !== last?.challenge, 'restore_challenge_repeated');
+  const rebuilt = evidence.proof([
+    evidence.authenticate('before_readback', null, first?.challenge, first?.signature),
+    evidence.authenticate('after_readback', R.digest(first), last?.challenge, last?.signature)]);
+  R.requireValue(R.same(archived, rebuilt), 'restore_proof_changed');
+  const transfer = {job_id, artifact_id:meta.id, zip_sha256:meta.digest.slice(7), created_at:meta.created_at};
+  const proof = {...rebuilt, transfer};
+  const previous = R.digest({proof, closer_run_id:String(closer)});
+  async function inspect(c, location) {
+    await R.requireManager3Core(api, c, location, pin);
+    await evidence.read(repository, readAsset);
+    return {kind:'manager3_restore', phase:'restore_evidence_only', application_sha:pin.base,
+      repository_sha:pin.merge, restore:proof, ready:false, perform_actions:false, baseline_eligible:false};
+  }
+  async function confirmLive() {
+    const terminal = await evidence.fresh(observe, 'terminal_readback', previous);
+    await R.requireOps(api, pin.base);
+    return terminal;
+  }
+  return {pin, proof, inspect, confirmLive};
 }
 
 module.exports = {collectInterfaceProof, collectRestoreProof, transferMetadata, runningStep, prepareTransfer,
-  confirmTransfer, receiveReceipt, receiptBinding, artifactName, member, activationStep, upload, confirm};
+  confirmTransfer, receiveReceipt, receiveRestoreReceipt, receiptBinding, artifactName, member, activationStep, upload, confirm};
