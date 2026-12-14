@@ -182,13 +182,20 @@
     }
     noteGhostDelivery(detail,via);
   }
+  function resetGhostProbe(){
+    clearTimeout(ghostProbe?.timer);
+    ghostProbe?.controller?.abort();
+    ghostProbe=acceptedGhost=delivery=null;
+  }
   function noteGhostDelivery(detail,via){
     const c=detail.conversation,draft=detail.draft_suggestion;
-    if(!draft?.ghost_version||detail.owner_read||detail.supervisor_read
+    if(detail.owner_read||detail.supervisor_read
         ||c?.status!=='manager'||Number(c.manager_id)!==Number(S.manager?.id)){
-      delivery=null;
+      // Reassignment can keep the same open conversation and last message.
+      resetGhostProbe();
       return;
     }
+    if(!draft?.ghost_version){delivery=null;return}
     const key=ghostKey(Number(c.id),draft);
     if(via==='open'||delivery?.key!==key)delivery={key,via,received:performance.now()};
   }
@@ -387,9 +394,7 @@
     // Also dismiss a known version if a later read still returns it.
     const draft=S.detail?.draft_suggestion;
     if(draft?.ghost_version)dismissGhost(ghostKey(S.current,draft));
-    clearTimeout(ghostProbe?.timer);
-    ghostProbe?.controller?.abort();
-    ghostProbe=acceptedGhost=delivery=null;
+    resetGhostProbe();
     if(S.detail){S.detail.draft_suggestion=null;S.detail.ghost_pending=false}
     syncGhost();
   }
@@ -549,6 +554,7 @@
     resize();restoreSelection(saved,restoreFocus&&current);
   }
   function sync(){
+    if(window.WorkspaceV2Conversation?.hasReadAccess?.()===false)resetGhostProbe();
     syncEdits();
     if(view&&(!sameContext(view.context)||unavailable()))close(false);
     expand.disabled=!!reply.disabled||!!unavailable();syncGhost();

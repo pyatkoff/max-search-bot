@@ -1729,3 +1729,36 @@ for(const width of [390,1440])test('Native Ghost Text uses neutral wording for a
   expect(state.calls.filter(c=>c.action==='ghost_text_event').map(c=>c.event)).toEqual(['shown','accepted']);
   clean(state);
 });
+for(const denied of [false,true])for(const width of [390,1440])test('Native Ghost Text restarts pending status after reassignment to the same manager '+(denied?'403 ':'supervisor ')+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  let release,probes=0;
+  const state=await setup(page,{nativeGhost:true,ghostProbe:async()=>{
+    const attempt=++probes;
+    if(attempt===1)await new Promise(resolve=>{release=resolve});
+    return {ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(35,{
+      latest_message_id:35,draft:attempt===1?'Старый снимок':'Текущий снимок',ghost_version:String(attempt).repeat(64)
+    })};
+  }});
+  await expect.poll(()=>!!release).toBe(true);
+  let transferred=true;
+  await page.route('**/manager/api.php',route=>{
+    if(!transferred||route.request().postDataJSON().action!=='detail')return route.fallback();
+    if(denied)return route.fulfill({status:403,json:{ok:false}});
+    return route.fulfill({json:{ok:true,conversation:{id:11,status:'manager',manager_id:9,channel:'telegram'},
+      messages:state.messages.get(11),supervisor_read:true,ghost_pending:false}});
+  });
+  try{
+    expect(await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible())).toBe(!denied);
+    await expect(page.locator('.m2ReplyGhost')).toBeHidden();
+    transferred=false;
+    expect(await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible())).toBe(true);
+    await expect.poll(()=>probes,{timeout:2300}).toBe(2);
+    await expect(page.locator('.m2ReplyGhostText')).toHaveText('Текущий снимок');
+  }finally{release()}
+  await settled(page);
+  await page.locator('.m2ReplyGhostAccept').click({timeout:2500});
+  await expect(page.locator('#replyText')).toHaveValue('Текущий снимок');
+  await expect.poll(()=>state.calls.filter(c=>c.action==='ghost_text_event').map(c=>[c.event,c.ghost_version]))
+    .toEqual([['shown','2'.repeat(64)],['accepted','2'.repeat(64)]]);
+  clean(state);
+});
