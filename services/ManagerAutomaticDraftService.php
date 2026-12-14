@@ -11,7 +11,7 @@ require_once __DIR__.'/ManagerQwenSshTransport.php';
 final class ManagerAutomaticDraftService
 {
     /** Use the owner and canonical preparation snapshot, never a webhook or browser supplied role. */
-    public static function request(int $conversationId, int $expectedTouristId = 0): ?string
+    public static function request(int $conversationId, int $expectedTouristId = 0, bool $reconcile = false): ?string
     {
         $pdo=ConversationDb::connection();
         if($pdo->inTransaction()||ProjectConfig::projectId()!=='anytour'||$conversationId<1)return null;
@@ -24,7 +24,7 @@ final class ManagerAutomaticDraftService
         $queued=ManagerPreparedReplyService::enqueue([[
             'conversation_id'=>$conversationId,'manager_id'=>$owner,'project_key'=>'anytour',
             'tourist_message_id'=>$expectedTouristId>0?$expectedTouristId:null,
-        ]],automatic:true,captureCurrent:true);
+        ]],renewExpired:$reconcile,automatic:true,captureCurrent:true);
         return $queued['job_ids'][0]??null;
     }
 
@@ -33,7 +33,7 @@ final class ManagerAutomaticDraftService
         $ready=ManagerPreparedReplyService::prepared($cid,$owner,$snapshot,true);
         if(!empty($ready['prepared'])||self::suggestion($cid,$owner,(int)($snapshot['latest_message_id']??0))!==null)
             return ['ok'=>true,'preparation_state'=>'ready'];
-        $job=self::request($cid);
+        $job=self::request($cid,reconcile:$owner>0);
         if($job===null)return ['ok'=>true,'preparation_state'=>'unavailable'];
 
         $q=ConversationDb::connection()->prepare("SELECT 1 FROM manager_prepared_replies WHERE job_id=?
@@ -43,7 +43,7 @@ final class ManagerAutomaticDraftService
         return ['ok'=>true,'preparation_state'=>ManagerPreparedReplyService::automaticCurrent($job)?'pending':'unavailable'];
     }
 
-    public static function run(string $jobId, bool $fast, ?callable $sol=null, ?callable $qwen=null, ?array $trigger=null): array
+    public static function run(string $jobId, bool $fast, ?callable $sol=null, ?callable $qwen=null, ?array $trigger=null, ?callable $dispatch=null): array
     {
         $runnerEntered=$trigger===null?null:ManagerGhostTriggerLatency::now();
         $calls=0;
@@ -130,11 +130,21 @@ final class ManagerAutomaticDraftService
             if($stop!==null&&$trigger!==null)ManagerGhostTriggerLatency::decision($gate['message'],$source,$attempt,$stop);
             if($claimed&&$trigger!==null)ManagerGhostTriggerLatency::outcome($jobId,$requestAt,$completedAt,$readyAt!==null);
             if($requestAt!==null)self::recordMetrics($jobId,$requestAt,$readyAt,$gate['clock'],$timing,$fallback);
-            if($state==='stale'){
+            if($state==='stale'||($claimed&&$trigger!==null&&$state==='failed')){
                 try {
                     $next=ManagerPreparationEligibility::source(ConversationDb::connection(),$cid);
-                    if($next!==null&&ManagerPreparedReplyService::automaticJobId($cid,$next['id'])!==$jobId)
-                        ManagerAutomaticDraftDispatch::dispatch($cid,$next['id']);
+                    if($next!==null){
+                        $head=ManagerPreparedReplyService::automaticJobId($cid,$next['id']);
+                        if($head===$jobId&&$trigger!==null){
+                            // Both leases are released. Enqueue at most one retry
+                            // for this revision, even if no editor has been opened.
+                            $head=self::request($cid,$next['id'],reconcile:true);
+                        }
+                        if($head!==null&&$head!==$jobId){
+                            $dispatch??=[ManagerAutomaticDraftDispatch::class,'dispatch'];
+                            $dispatch($cid,$next['id']);
+                        }
+                    }
                 }catch(Throwable $ignored){/* The minute tick is the fallback. */}
             }
         }
@@ -288,8 +298,8 @@ final class ManagerAutomaticDraftService
         $q->execute([$id,$viewer,$displayedLatest]);
         $job=$q->fetch(PDO::FETCH_ASSOC);
         $q->closeCursor();
-        // A retired automatic job keeps its key and cannot be re-enqueued.
-        if($job!==false&&$job['expires_at']<=gmdate('Y-m-d H:i:s'))return $status;
+        // Retired attempts stop polling. A successor has a separate ID.
+        if($job!==false&&$job['status']!=='ready'&&$job['expires_at']<=gmdate('Y-m-d H:i:s'))return $status;
         if(($job['status']??null)!=='ready'){
             // Only a recent server-stamped input may start a bounded browser probe.
             if(!$checkPending||$source['id']!==$displayedLatest||$source['recorded_at']===null)return $status;
@@ -302,14 +312,15 @@ final class ManagerAutomaticDraftService
                 &&ManagerPreparationPolicy::effective($pdo,$viewer,$conversationId,'anytour')['allowed'];
             return $status;
         }
-        $snapshot=ManagerAiDraftContextService::snapshot($conversationId,$viewer);
-        $status['draft_suggestion']=self::readySuggestion($conversationId,$viewer,$displayedLatest,$snapshot,$source,$id);
+        $status['draft_suggestion']=self::readySuggestion($conversationId,$viewer,$displayedLatest,null,$source,$id);
         return $status;
     }
 
-    private static function readySuggestion(int $conversationId,int $viewer,int $displayedLatest,array $snapshot,array $source,string $id): ?array
+    private static function readySuggestion(int $conversationId,int $viewer,int $displayedLatest,?array $snapshot,array $source,string $id): ?array
     {
-        $ready=ManagerPreparedReplyService::prepared($conversationId,$viewer,$snapshot,true,$id);
+        $ready=$snapshot===null
+            ? ManagerPreparedReplyService::ownedAutomatic($conversationId,$viewer,$displayedLatest,$id)
+            : ManagerPreparedReplyService::prepared($conversationId,$viewer,$snapshot,true,$id);
         $proposal=$ready['proposal']??null;
         if(($ready['job_id']??null)!==$id||($ready['latest_message_id']??null)!==$displayedLatest
             ||($proposal['next_action']??null)==='no_contact'||empty($proposal['should_draft']))return null;

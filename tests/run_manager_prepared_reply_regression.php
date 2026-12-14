@@ -16,6 +16,10 @@ final class PreparedReplyStatement extends PDOStatement
         $pdo = $this->owner->get();
         if (!$pdo instanceof PreparedReplyPdo) throw new RuntimeException('fixture_connection_closed');
         $pdo->observe($this->queryString);
+        if($pdo->failTakeMetric && ($params[1]??null)==='manager_waiting_ghost_at_take'){
+            $pdo->failTakeMetric=false;
+            throw new RuntimeException('fixture_take_metric_failed');
+        }
         return parent::execute($params);
     }
 
@@ -49,6 +53,7 @@ final class PreparedReplyPdo extends PDO
     public ?Closure $beforeReceiptLink = null;
     public ?Closure $beforeLegacyBindingRead = null;
     public ?Closure $beforeInputAnnotation = null;
+    public bool $failTakeMetric = false;
     public bool $failDraftProbeOnce = false;
     public bool $failSnapshotOnce = false;
     public ?Closure $beforeOpenBindingRead = null;
@@ -1278,7 +1283,11 @@ function preparedReplySolAutomatic(): void
     };
     $run=ManagerAutomaticDraftService::run($job,true,$sol);
     $duplicate=ManagerAutomaticDraftService::run($job,true,$sol);
+    $readsBefore=count($pdo->executed);
     $ready=ManagerAutomaticDraftService::suggestion(101,1,2);
+    $reads=array_slice($pdo->executed,$readsBefore);
+    $historyReads=count(array_filter($reads,static fn(string $sql):bool=>str_starts_with($sql,'SELECT id,metadata_json FROM messages')));
+    preparedReplyCheck('owned ready suggestion captures history once before and once after the cache read', $historyReads===2);
     preparedReplyCheck('only one call and authorized opening gets the current draft',
         $run['state']==='ready'&&$duplicate['calls']===0&&$calls===1
         &&$ready['state']==='ready'&&$ready['last_tourist_message_id']===2
@@ -1301,9 +1310,67 @@ function preparedReplySolAutomatic(): void
     $receipt=ManagerPreparedInputService::read($pdo,$query->fetch(PDO::FETCH_ASSOC));
     preparedReplyCheck('historical Ghost input retains the exact developer instructions used for this answer',
         ($receipt['prepared_packet']['instructions']??null)===$fastInstructions);
+    $originalText=$pdo->query('SELECT text FROM messages WHERE id=2')->fetchColumn();
     $pdo->mutate("UPDATE messages SET text='Другая дата.' WHERE id=2");
     preparedReplyCheck('audit ignores a stale proposal after an edit with the same message id',
         ManagerAutomaticDraftService::auditSuggestion(101,$auditor)===null);
+
+    $changed=ManagerAutomaticDraftService::request(101,2);
+    preparedReplyCheck('same-ID edit gets one fresh task without overwriting the former receipt',
+        is_string($changed)&&$changed!==$job&&ManagerAutomaticDraftService::request(101,2)===$changed
+        &&ManagerAutomaticDraftService::run($job,true,$sol)['calls']===0
+        &&ManagerPreparedInputService::linked($pdo,$job)!==null);
+    $answer=static fn():array=>['next_action'=>'clarify','draft'=>'Откуда вылет?'];
+    preparedReplyCheck('only the current revision can be displayed after an in-place edit',
+        ManagerAutomaticDraftService::run($changed,true,$answer)['state']==='ready'
+        &&(ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null)==='Откуда вылет?'
+        &&ManagerAutomaticDraftService::request(101,2)===$changed);
+    $pdo->mutate("UPDATE manager_prepared_replies SET created_at='".gmdate('Y-m-d H:i:s',time()-3700)."', prepared_at='".gmdate('Y-m-d H:i:s',time()-3680)."',expires_at='".gmdate('Y-m-d H:i:s',time()-80)."' WHERE job_id='$changed'");
+    preparedReplyCheck('legacy neutral question survives the hour only while the same input is still current',
+        (ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null)==='Откуда вылет?'
+        &&ManagerAutomaticDraftService::requestFromOpen(101,1,ManagerAiDraftContextService::snapshot(101,1))['preparation_state']==='ready');
+    $pdo->mutate("UPDATE messages SET text='Летим из Санкт-Петербурга.' WHERE id=2");
+    preparedReplyCheck('even a reusable clarification is dropped immediately when the customer edits',
+        ManagerAutomaticDraftService::suggestion(101,1,2)===null);
+
+    $pdo->mutate('UPDATE messages SET text='.$pdo->quote($originalText).' WHERE id=2');
+    $restored=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+    preparedReplyCheck('returning to the original text still supersedes the most recent edited reply',
+        ($restored['queue']['inserted']??0)===1
+        &&!in_array(ManagerPreparedReplyService::automaticJobId(101,2),[$job,$changed],true));
+
+    $pdo=$auditFixture();
+    preparedReplyShiftInboundClock($pdo);
+    $job=ManagerAutomaticDraftService::request(101,2);
+    $dated=static fn():array=>['next_action'=>'clarify','draft'=>'Цена 85 000 ₽ на сегодня подходит?'];
+    ManagerAutomaticDraftService::run($job,true,$dated);
+    $ageQuote=static function(string $id)use($pdo):void{
+        $pdo->mutate("UPDATE manager_prepared_replies SET created_at='".gmdate('Y-m-d H:i:s',time()-3700)."', prepared_at='".gmdate('Y-m-d H:i:s',time()-3680)."',expires_at='".gmdate('Y-m-d H:i:s',time()-80)."' WHERE job_id='$id'");
+    };
+    $ageQuote($job);
+    $batch=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+    $refresh=ManagerPreparedReplyService::automaticJobId(101,2);
+    preparedReplyCheck('background worker replaces a dated quote before any editor read without reusing its price',
+        $refresh!==$job&&($batch['queue']['inserted']??0)===1
+        &&ManagerAutomaticDraftService::suggestion(101,1,2)===null
+        &&ManagerAutomaticDraftService::run($refresh,true,$dated)['state']==='ready');
+    $ageQuote($refresh);
+    preparedReplyCheck('the same price cannot cause hourly regeneration',
+        (ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true)['queue']['inserted']??-1)===0
+        &&ManagerAutomaticDraftService::suggestion(101,1,2)===null);
+
+    $pdo=$auditFixture();
+    preparedReplyShiftInboundClock($pdo);
+    $job=ManagerAutomaticDraftService::request(101,2);
+    ManagerAutomaticDraftService::run($job,true,$answer);
+    $pdo->mutate("INSERT INTO messages (id,conversation_id,direction,sender_type,text,created_at,channel)
+        VALUES (3,101,'outbound','ai','Менеджер подключится.','".gmdate('Y-m-d H:i:s')."','telegram')");
+    $batch=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+    $updated=ManagerPreparedReplyService::automaticJobId(101,2);
+    preparedReplyCheck('later service message cannot strand the answer until a manager opens the chat',
+        ($batch['queue']['inserted']??0)===1&&$updated!==$job
+        &&ManagerAutomaticDraftService::run($updated,true,$answer)['state']==='ready'
+        &&(ManagerAutomaticDraftService::suggestion(101,1,3)['draft']??null)==='Откуда вылет?');
 
     $pdo=$auditFixture();
     $job=ManagerAutomaticDraftService::request(101,2);
@@ -1376,7 +1443,12 @@ function preparedReplySolAutomatic(): void
             $pdo->beginTransaction();
             $pdo->exec("UPDATE conversations SET status='manager',manager_id=1 WHERE id=101");
             ConversationControlService::event(101,'manager_taken','manager',1);
-            ManagerPreparedReplyService::recordWaitingTake($pdo,101,1);
+            try {
+                ManagerPreparedReplyService::recordWaitingTake($pdo,101,1);
+            } catch (RuntimeException $error) {
+                // takeResult keeps the assignment even when optional telemetry fails.
+                if($error->getMessage()!=='fixture_take_metric_failed')throw $error;
+            }
             $pdo->commit();
         }finally{if($pdo->inTransaction())$pdo->rollBack();$pdo->guard=true;}
     };
@@ -1443,6 +1515,40 @@ function preparedReplySolAutomatic(): void
         &&(ManagerAutomaticDraftService::suggestion(101,1,7)['draft']??null)==='Откуда вылет?'
         &&(ManagerAutomaticDraftService::suggestion(101,1,7)['last_tourist_message_id']??null)===6);
 
+    $pdo->mutate("DELETE FROM conversation_events WHERE event_type='manager_waiting_ghost_bound'");
+    preparedReplyCheck('legacy waiting take retains the original owner binding',
+        (ManagerAutomaticDraftService::suggestion(101,1,7)['draft']??null)==='Откуда вылет?');
+    $pdo->mutate("DELETE FROM conversation_events WHERE event_type='manager_waiting_ghost_at_take'");
+    preparedReplyCheck('a bare manager_taken cannot authorize a waiting result',
+        ManagerAutomaticDraftService::suggestion(101,1,7)===null);
+
+    foreach([8=>'empty text',9=>'failed take metric'] as $message=>$scenario){
+        $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
+        $post($message,(int)(microtime(true)*1000)-5000);
+        if($message===8)$pdo->mutate("UPDATE messages SET text='' WHERE id=8");
+        $job=ManagerAutomaticDraftService::request(101,$message);
+        preparedReplyCheck("waiting result ready before take: $scenario",
+            ManagerAutomaticDraftService::run($job,true,$draft)['state']==='ready');
+        $pdo->failTakeMetric=$message===9;
+        $take();
+        preparedReplyCheck("only exact owner receives draft without text telemetry: $scenario",
+            !$pdo->failTakeMetric&&(ManagerAutomaticDraftService::suggestion(101,1,$message)['draft']??null)==='Откуда вылет?'
+            &&ManagerAutomaticDraftService::suggestion(101,2,$message)===null
+            &&(int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE event_type='manager_waiting_ghost_at_take'")->fetchColumn()===0);
+        $pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=101");
+        preparedReplyCheck("ownership change blocks waiting result: $scenario",
+            ManagerAutomaticDraftService::suggestion(101,1,$message)===null
+            &&ManagerAutomaticDraftService::suggestion(101,2,$message)===null);
+    }
+
+    $pdo->mutate("UPDATE conversations SET manager_id=1 WHERE id=101");
+    $pdo->guard=false;
+    try{
+        ConversationControlService::event(101,'manager_taken','manager',1);
+    }finally{$pdo->guard=true;}
+    preparedReplyCheck('a later take by the same manager cannot reuse a former binding',
+        ManagerAutomaticDraftService::suggestion(101,1,9)===null);
+
     $pdo=preparedReplyFixture('max');
     preparedReplyShiftInboundClock($pdo);
     $writes=$pdo->cacheWrites;
@@ -1478,6 +1584,45 @@ function preparedReplySolAutomatic(): void
         $failed===['state'=>'failed','calls'=>2,'fallback'=>1]
         &&ManagerAutomaticDraftService::suggestionStatus(101,1,2)===['draft_suggestion'=>null,'ghost_pending'=>false]
         &&$pdo->cacheWrites===$writes);
+    $retry=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+    $second=ManagerAutomaticDraftService::request(101,2);
+    preparedReplyCheck('minute worker repairs failed generation once without an opening',
+        ($retry['queue']['inserted']??0)===1&&is_string($second)&&$second!==$job
+        &&ManagerAutomaticDraftService::request(101,2)===$second
+        &&ManagerAutomaticDraftService::run($second,true,static fn()=>null,static fn()=>null)['state']==='failed'
+        &&(ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true)['queue']['inserted']??-1)===0
+        &&(int)$pdo->query("SELECT COUNT(*) FROM manager_prepared_replies")->fetchColumn()===2);
+
+    preparedReplyCheck('exhausted retry does not rescan the transcript on every tick',
+        (ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true)['exported_count']??-1)===0);
+    $pdo=preparedReplyFixture('max');
+    preparedReplyShiftInboundClock($pdo);
+    $job=ManagerAutomaticDraftService::request(101,2);
+    $dispatched=[];
+    $failure=ManagerAutomaticDraftService::run($job,true,static fn()=>null,static fn()=>null,
+        trigger:['event',ManagerGhostTriggerLatency::now()],
+        dispatch:static function(int $cid,int $mid)use(&$dispatched):void{$dispatched[]=[$cid,$mid];});
+    $next=ManagerPreparedReplyService::automaticJobId(101,2);
+    preparedReplyCheck('event failure queues recovery before first editor read and does not duplicate work',
+        $failure['state']==='failed'&&$dispatched===[[101,2]]&&$next!==$job
+        &&ManagerAutomaticDraftService::request(101,2)===$next
+        &&ManagerAutomaticDraftService::run($next,true,$answer)['state']==='ready'
+        &&(ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null)==='Откуда вылет?');
+
+    $pdo=preparedReplyFixture('max');
+    preparedReplyShiftInboundClock($pdo);
+    $job=ManagerAutomaticDraftService::request(101,2);
+    $pdo->mutate("UPDATE manager_prepared_replies SET created_at='".gmdate('Y-m-d H:i:s',time()-100)."',worker_started_at='".gmdate('Y-m-d H:i:s',time()-90)."',expires_at='".gmdate('Y-m-d H:i:s',time()+3500)."' WHERE job_id='$job'");
+    $held=ManagerPreparedReplyService::tryGeneration(101);
+    try{
+        preparedReplyCheck('a slow worker still holding its lock is never replaced',
+            $held&&(ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true)['reconciliation']['retired']??-1)===0);
+    }finally{ManagerPreparedReplyService::releaseGeneration(101);}
+    $rescue=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+    preparedReplyCheck('a dead worker releases its lock and the next tick rescues the input',
+        ($rescue['reconciliation']['retired']??0)===1&&($rescue['queue']['inserted']??0)===1
+        &&ManagerPreparedReplyService::automaticJobId(101,2)!==$job);
+
 }
 
 function preparedReplyGhostAudit(): void
