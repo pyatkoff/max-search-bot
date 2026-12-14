@@ -4450,3 +4450,46 @@ base('Manager3 quick view returns to a pending chat without triggering a second 
   await expect(page.locator('.m3in-chat h2')).toHaveText('Гость 2');
   expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[2]]);
 });
+
+for (const outcome of ['reordered','gone','revoked','denied','edited','preview','channel']) {
+  base('Manager3 immediate return lets search run before readmission, '+outcome,async({page})=>{
+    await openInbox(page,390);
+    const rows=page.locator('.m3in-row'), search=page.locator('.m3in-search');
+    await rows.first().click();
+    await expect(page.locator('.m3in-history')).toContainText('Вопрос 1');
+    await page.evaluate(outcome=>{
+      window.waitForList=true;
+      if(outcome==='gone') rows.splice(1,1);
+      if(outcome==='channel') rows[1].channel='telegram';
+      if(outcome==='denied') rows.push(rows[0]);
+      rows.reverse();
+    },outcome);
+    await page.locator('.m3in-back').click();
+    await expect(page.locator('.m3in-history')).toHaveCount(0);
+    await expect(search).toBeEnabled({timeout:600});
+    await search.fill('Гость 2');
+    await expect(rows).toHaveCount(8);
+    await rows.first().click();
+    expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,[1]]);
+    if(outcome==='edited') await search.fill('Гость 26');
+    if(outcome==='preview') await page.locator('.m3in-more').nth(1).click();
+    await page.evaluate(outcome=>{
+      if(outcome==='revoked') sessionEvents.dispatchEvent(new Event('change'));
+      finishList();
+    },outcome);
+    if(outcome==='denied'||outcome==='revoked') {
+      await expect(rows).toHaveCount(0);
+      if(outcome==='revoked') await expect(search).toHaveCount(0);
+      else await expect(search).toHaveValue('');
+    } else if(outcome==='reordered') {
+      await expect(page.locator('.m3in-history')).toContainText('Вопрос 2');
+    } else if(outcome==='preview') {
+      await expect(page.locator('.m3in-sheet')).toContainText('Гость 20');
+    } else {
+      await expect(page.locator('.m3in-refresh')).toBeEnabled();
+      await expect(rows).toHaveCount(outcome==='gone'?7:outcome==='channel'?8:1);
+      await expect(rows.first()).toContainText('Гость 26');
+    }
+    expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([2,outcome==='reordered'?[1,2]:[1]]);
+  });
+}

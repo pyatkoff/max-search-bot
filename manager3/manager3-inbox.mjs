@@ -74,6 +74,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   channelFilter.setAttribute('aria-label','Канал загруженных диалогов');
   channelFilter.hidden=true;
   channelFilter.autocomplete='off';
+  let queuedOpen=null;
   let selectedChannel='';
   for (const [value,label] of [['','Все каналы'],...Object.entries(channel)]) {
     const option=el('option','',label);
@@ -82,6 +83,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   channelFilter.addEventListener('change',()=>{
     if (closed || search.disabled || channelFilter.hidden || root.hidden || doc.hidden) return;
+    cancelOpen();
     selectedChannel=channelFilter.value;
     renderRows();
   });
@@ -733,8 +735,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function previewRow(row,item,opener) {
     cancelHold();
-    if (closed || sheet || busy || root.hidden || doc.hidden || !root.isConnected ||
+    if (closed || sheet || root.hidden || doc.hidden || !root.isConnected ||
         visible.get(row)!==item || !list.contains(item) || (connect && !doc.hasFocus())) return;
+    if (busy) {
+      queuedOpen={key:draftKey(row),preview:true,more:opener!==item};
+      notice.textContent='Обновляем просмотр…';
+      return;
+    }
     const dialog=el('dialog','m3in-sheet');
     dialog.setAttribute('aria-label','Быстрый просмотр');
     const header=el('header','m3in-person');
@@ -824,6 +831,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   list.addEventListener('scroll',cancelHold);
   side.addEventListener('scroll',cancelHold);
   function clearRows() {
+    queuedOpen=null;
     dismissPreview();
     pendingQuery='';
     channelFilter.hidden=true;
@@ -846,6 +854,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function openRow(row,item) {
     if (closed || sheet || root.hidden || doc.hidden || visible.get(row)!==item || !list.contains(item)) return;
+    // A tap during return is an intent only. Never pass an old row to the reader.
+    if (busy) {
+      queuedOpen={key:draftKey(row)};
+      notice.textContent='Открываем диалог…';
+      return;
+    }
     visible.get(selected)?.setAttribute('aria-pressed','false');
     selected=row;
     const query=search.value.trim();
@@ -1421,7 +1435,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function backToList(event) {
     // A queued activation from a replaced loading panel or chat is stale.
-    if (chat.contains(event.currentTarget)) loadList();
+    if (chat.contains(event.currentTarget)) loadList(selected);
   }
   function showChat(view) {
     // Keep the transcript, selection and keyboard focus on arrival and expiry.
@@ -1501,7 +1515,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // Keep only the recovery reason across repeated blur/visibility clears.
   // Every clear still discards the conversation, list and search.
   let recovery=null;
-  function present(view) {
+  function present(view,returningFrom) {
     if (closed) return;
     busy=view.state==='loading-inbox';
     // Native disabled drops keyboard focus on the next frame. loadList
@@ -1512,7 +1526,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       reload.removeAttribute('aria-disabled');
       reload.disabled=busy;
     }
-    search.disabled=busy;
+    search.disabled=busy && !returningFrom;
     if (view.state==='conversation') return showChat(view);
     clearChat();
     if (view.state==='loading-conversation') {
@@ -1523,9 +1537,18 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     shell.classList.remove('m3in-open');
     if (view.state==='loading-inbox') {
       recovery=null;
+      if (returningFrom) {
+        dismissPreview();
+        visible.get(returningFrom)?.setAttribute('aria-pressed','false');
+        notice.textContent='Обновляем диалоги…';
+        return;
+      }
       clearRows();
       notice.textContent='Загружаем диалоги…';
     } else if (view.state==='inbox') {
+      const requested=queuedOpen;
+      const query=composingList() ? lastFilter?.query ?? '' : normalize(search.value);
+      if (rows.length) clearRows();
       rows=view.rows;
       const admitted=new Set(rows.map(draftKey));
       for (const key of journeys.keys()) if (!admitted.has(key)) journeys.delete(key);
@@ -1533,7 +1556,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       channelFilter.value=selectedChannel;
       channelFilter.hidden=!selectedChannel && !rows.some(row=>row.channel!==rows[0].channel);
       more=view.hasMore;
-      renderRows(normalize(search.value),true);
+      if (requested) anchor=null;
+      renderRows(query,true);
+      if (requested) {
+        const row=rows.find(candidate=>draftKey(candidate)===requested.key);
+        const item=visible.get(row);
+        if (item && !requested.preview) return openRow(row,item);
+        if (item) previewRow(row,item,requested.more?item.nextElementSibling:item);
+        else notice.textContent='Диалога больше нет в этом списке. '+notice.textContent;
+      }
       chat.append(el('p','m3in-empty','Выберите диалог для просмотра'));
     } else {
       wipe();
@@ -1587,13 +1618,21 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (!reader && doc.hidden) pause();
     else if (!doc.hidden) admitWhenActive();
   }
-  function loadList() {
+  function loadList(returningFrom) {
     if (closed || busy || !reader || root.hidden || doc.hidden || (connect && !doc.hasFocus())) return;
     anchor=selected?.id??null;
     selected=null;
-    return reader.list('all');
+    return reader.list('all',returningFrom);
   }
   // Navigate the filtered DOM in server order. Only native button activation opens a chat.
+  function cancelOpen() {
+    if (!busy || search.disabled) return;
+    queuedOpen=null;
+    anchor=null;
+    notice.textContent='Обновляем диалоги…';
+  }
+  search.addEventListener('compositionstart',cancelOpen);
+  search.addEventListener('input',cancelOpen);
   const composingList=bindSearch(search,searchRows);
   search.setAttribute('aria-keyshortcuts','ArrowDown');
   shell.addEventListener('keydown',event=>{
