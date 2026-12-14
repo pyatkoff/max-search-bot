@@ -44,7 +44,19 @@ def stop(where):
         print('fixture_exit=' + where, flush=True)
         os._exit(88)
     if cut == 'revoke' and where == 'before':
-        (home / 'grant').write_text('revoked')
+        (home / 'admission').write_text('null')
+    if cut == 'changed_price_lock' and where == 'before':
+        (home / 'monitor').rename(home / 'former_monitor')
+        (home / 'monitor').touch()
+    if cut == 'changed_stage' and where == 'before':
+        (root / package['version'] / 'reader.js').write_bytes(b'different')
+    if cut == 'price_revoked' and where == 'before':
+        admission = home / 'admission'
+        admission.write_text(json.dumps(dict(json.loads(admission.read_text()), price_clear=False)))
+    if cut == 'writer_replaced' and where == 'before':
+        (private / 'app-writer-state.json').write_bytes(b'original')
+    if cut == 'lost_proof' and where == 'before':
+        (private / (sha256((merge + '/activate').encode()).hexdigest() + '.confirmed')).unlink()
 
 sync_directory = switch._sync
 def sync_and_interrupt(directory):
@@ -55,15 +67,12 @@ switch._sync = sync_and_interrupt
 def confirm(intent):
     if cut == 'lost_activation':
         (private / (sha256((merge + '/activate').encode()).hexdigest() + '.attempt')).unlink()
-    if cut == 'changed_price_lock':
-        (home / 'monitor').rename(home / 'former_monitor')
-        (home / 'monitor').touch()
-    if cut == 'changed_stage':
-        (root / package['version'] / 'reader.js').write_bytes(b'different')
     _same(home / 'grant', wire)
     _same(private / 'app-writer-state.json', b'original')
-    return (intent == dict(operation=op, action=action, package=package, repository_sha=merge)
-            and grant['price_clear'] is True)
+    expected = dict(operation=op, action=action, package=package, repository_sha=merge)
+    if 'recovery_snapshot' in grant:
+        expected['recovery_snapshot'] = grant['recovery_snapshot']
+    return intent == expected and grant['price_clear'] is True
 
 observer = prepare_observer(app, merge, package, action, op)
 active = 'current' in os.listdir(root)
@@ -72,13 +81,32 @@ try:
         import fcntl
         fcntl.flock(6, fcntl.LOCK_EX | fcntl.LOCK_NB)
         state = inspect_attempt(observer, monitor)
+        if action == 'activate' and state == 'v3':
+            observer.observe_locked()
+            (home / 'recovery').write_text(observer.snapshot_digest())
+    elif use_runner:
+        state = switch.activate_locked(observer, monitor, b'original')
     else:
         if inspect_slot(app, merge, monitor, active=active) != package:
             raise ValueError('different receipt')
-        state = perform(observer, monitor, confirm)
+        state = perform(observer, monitor, confirm, recovery_snapshot=grant.get('recovery_snapshot'))
 except Replay:
     sys.exit('fixture_replay_refused')
 print('fixture_observed=' + state, flush=True)
+"""
+
+
+# The production entry point never reads this file. Exercise its actual
+# duplex loop with a runner-only, independently pinned synthetic grant.
+RUNNER = r"""
+from pathlib import Path
+import json
+from run_deploy_sync import run
+
+def fresh():
+    return json.loads(Path('../admission').read_text())
+
+run(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), sys.argv[5:], read_admission=fresh)
 """
 
 
@@ -102,10 +130,30 @@ class Switch(unittest.TestCase):
         operation = sha256((self.merge + '/' + action).encode()).hexdigest()
         grant = dict(action=action, operation=operation, repository_sha=self.merge, package=self.package,
                      synthetic=True, price_clear=True)
+        if action == 'restore' and (self.home / 'recovery').exists():
+            grant['recovery_snapshot'] = (self.home / 'recovery').read_text()
+        use_runner = action == 'activate' and cut != 'reconcile'
+        runner = None
+        if use_runner:
+            admission = dict(action=action, operation=operation, repository_sha=self.merge, package=self.package,
+                             publisher=dict(pr=7, owner_id=9, comment_id=14, updated_at='2026-01-01T00:00:00Z'),
+                             run_id='14', run_attempt=1, admitted=True, price_clear=True,
+                             writer_sha256=sha256(b'original').hexdigest())
+            if cut == 'wrong_version':
+                admission['package'] = dict(self.package, version='0' * 64 + '-' + '1' * 64)
+            if cut == 'wrong_run':
+                admission['run_id'] = '15'
+            if cut == 'wrong_operation':
+                admission['operation'] = sha256((self.merge + '/restore').encode()).hexdigest()
+            (self.home / 'admission').write_text(json.dumps(admission))
+            runner = self.home / 'runner.py'
+            runner.write_text(f"import sys\nsys.path.insert(0, {str(fixture.ROOT / 'tools')!r})\n" + RUNNER)
+            if cut == 'no_grant':
+                runner = None
         if cut != 'reconcile':
             (self.home / 'grant').write_text(json.dumps(grant, sort_keys=True))
         (self.home / 'stand.py').write_text(
-            f'fixture_path={str(self.app)!r}\ngrant={grant!r}\ncut={cut!r}\n' + STAND)
+            f'use_runner={use_runner!r}\nfixture_path={str(self.app)!r}\ngrant={grant!r}\ncut={cut!r}\n' + STAND)
         # Reuse the production lock sequence and runner. Substitute only the
         # test process and explicitly refuse the ordinary APP continuation.
         script = self.script().replace('python3 -ISB tools/manager3_deploy_prewrite.py "$1" "$deploy_monitor_journal"',
@@ -113,7 +161,7 @@ class Switch(unittest.TestCase):
             '    python3 -ISB ../stand.py || return 1', '    python3 -ISB ../stand.py || return 1\n    return 1')
         self.channel[1].write_text(script.replace('deploy_invalidate_writer_state "$1"',
                                                  'deploy_invalidate_writer_state ' + self.merge))
-        log = self.send(self.channel, mode)
+        log = self.send(self.channel, mode, runner_script=runner)
         self.assertEqual(self.package, json.loads((self.registry / 'receipt.json').read_bytes()))
         active = (self.registry / 'current').is_symlink()
         def responses():
@@ -185,6 +233,44 @@ class Switch(unittest.TestCase):
         self.assertIn('fixture_observed=bundled', self.transition('activate', 'reconcile', mode='released'))
         self.assertIn('fixture_replay_refused', self.transition('activate', 'retry'))
 
+    def refused(self, cut='complete', mode='ok'):
+        log = self.transition('activate', cut, mode)
+        self.assertNotIn('fixture_observed=', log)
+        self.assertFalse((self.registry / 'current').is_symlink())
+        self.assertEqual(len(list(self.private.glob('*.attempt'))), 1)
+        self.assertFalse(list(self.private.glob('*.confirmed')))
+
+    def test_observation_is_insufficient(self):
+        self.refused('no_grant')
+
+    def test_no_authority_for_another_run(self):
+        self.refused('wrong_run')
+
+    def test_no_authority_for_another_operation(self):
+        self.refused('wrong_operation')
+
+    def test_no_authority_for_another_version(self):
+        self.refused('wrong_version')
+
+    def test_new_owner_in_both_final_reads(self):
+        self.refused(mode='new_owner')
+        self.assertEqual((self.home / 'reads').read_text(), '1212')
+
+    def test_second_deploy_after_journaling(self):
+        self.refused(mode='late_duplicate')
+        self.assertEqual((self.home / 'reads').read_text(), '121')
+
+    def test_slot_released_during_last_read(self):
+        self.refused(mode='late_release')
+        self.assertEqual((self.home / 'reads').read_text(), '1212')
+
+    def test_price_clear_revoked_before_final_grant(self):
+        self.refused('price_revoked')
+        self.assertEqual((self.home / 'reads').read_text(), '1212')
+
+    def test_identical_writer_bytes_replaced(self):
+        self.refused('writer_replaced')
+
     def test_monitor_changed_during_confirmation(self):
         self.transition('activate', 'changed_price_lock')
         self.assertFalse((self.registry / 'current').is_symlink())
@@ -208,11 +294,37 @@ class Switch(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_confirmation(observer, lock.fileno())
 
+    def test_restore_rejects_replaced_pointer_even_with_identical_target(self):
+        self.transition('activate')
+        pointer = self.registry / 'current'
+        pointer.unlink()
+        pointer.symlink_to(self.stage)
+        self.transition('restore', 'replaced_pointer')
+        self.assertTrue(pointer.is_symlink())
+        self.assertEqual(len(list(self.private.glob('*.attempt'))), 1)
+
     def test_missing_activation_record_during_restore(self):
         self.transition('activate')
         self.transition('restore', 'lost_activation')
         self.assertTrue((self.registry / 'current').is_symlink())
         self.assertEqual(len(list(self.private.glob('*.confirmed'))), 1)
+
+    def test_confirmation_disappears_during_restore(self):
+        self.transition('activate')
+        self.transition('restore', 'lost_proof')
+        self.assertTrue((self.registry / 'current').is_symlink())
+        self.assertFalse(list(self.private.glob('*.confirmed')))
+
+    def test_recovery_requires_explicit_fresh_snapshot(self):
+        self.transition('activate', 'after')
+        self.transition('restore', 'without_recovery')
+        self.transition('activate', 'reconcile')
+        pointer = self.registry / 'current'
+        pointer.unlink()
+        pointer.symlink_to(self.stage)
+        self.transition('restore', 'stale_recovery')
+        self.assertTrue(pointer.is_symlink())
+        self.assertEqual(len(list(self.private.glob('*.attempt'))), 1)
 
     def test_death_before_pointer(self):
         self.assertIn('fixture_exit=before', self.transition('activate', 'before'))

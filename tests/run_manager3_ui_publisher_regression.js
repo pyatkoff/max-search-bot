@@ -101,7 +101,7 @@ async function verifyInterface(app, output, expected, snapshot, sibling) {
     diagnostics_attempt: 1, reported_at: marker.updated_at,
     ...Object.fromEntries(R.INSTALL_STAGES.map(s => [s, 'success']))};
   const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-  const operation = sha256('operation');
+  const operation = sha256(main + '/activate');
   const activated = {schema: 'anytour.manager3-ui-switch.v1', action: 'activate', operation,
     application_sha: base, repository_sha: main, source, version,
     assets: JSON.parse(fs.readFileSync(path.join(output, version, 'manifest.json'))).assets};
@@ -125,6 +125,9 @@ async function verifyInterface(app, output, expected, snapshot, sibling) {
   const observe = async () => ({...snapshot, active: activated, location: {...coreRef, record: installed}});
   const prove = (proof = activated, current = observe, readFile = read) =>
     collectInterfaceProof(app, output, pin, proof, current, readFile);
+  const other = {...activated, operation: sha256('operation')};
+  await assert.rejects(collectInterfaceProof(app, output, {...pin, operation: other.operation},
+    other, async () => ({...await observe(), active: other}), read), /invalid_switch_pin/);
   const proof = await prove();
   assert.equal(proof.application_sha, base);
   assert.equal(proof.repository_sha, main);

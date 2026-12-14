@@ -2,6 +2,7 @@
 """Keep the existing remote checkout locks while the runner checks the public fence."""
 
 import hashlib
+import json
 import os
 import re
 import signal
@@ -15,7 +16,7 @@ def checkout_timeout(_signum, _frame):
     raise TimeoutError("checkout and public containment deadline exceeded")
 
 
-def observe_manager3(line, sha, capability):
+def observe_manager3(line, sha, capability, read_admission):
     match = re.fullmatch(rb'manager3_v3_probe=([a-f0-9]{40}):([a-f0-9]{40}):([a-f0-9]{40}):'
                          rb'([a-f0-9]{64}-[a-f0-9]{64}):[a-f0-9]{64}', line)
     if not match or match[1] != sha.encode() or not capability:
@@ -24,15 +25,53 @@ def observe_manager3(line, sha, capability):
            'GITHUB_REF', 'GITHUB_REPOSITORY', 'GITHUB_WORKFLOW_REF', 'GITHUB_JOB', 'GITHUB_EVENT_NAME',
            'GITHUB_EVENT_PATH') if key in os.environ}
     env['MANAGER3_SLOT_READ'] = capability
-    result = subprocess.run(['node', str(Path(__file__).with_name('manager3_slot_observation.js')),
-                             *(part.decode('ascii') for part in match.groups())],
-                            env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=40)
-    if result.returncode or result.stdout != b'observed\n':
-        raise RuntimeError('Manager3 slot not confirmed')
-    return b'manager3_v3_observed=' + hashlib.sha256(line).hexdigest().encode() + b'\n'
+
+    def read_publisher():
+        result = subprocess.run(['node', str(Path(__file__).with_name('manager3_slot_observation.js')),
+                                 *(part.decode('ascii') for part in match.groups())],
+                                env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=40)
+        if result.returncode:
+            raise RuntimeError('Manager3 slot not confirmed')
+        publisher = json.loads(result.stdout)
+        if not isinstance(publisher, dict) or set(publisher) != {'pr', 'comment_id', 'owner_id', 'updated_at'}:
+            raise RuntimeError('incomplete Manager3 observation')
+        return publisher
+
+    digest = hashlib.sha256(line).hexdigest()
+    observed = f'manager3_v3_observed={digest}\n'.encode()
+    publisher = read_publisher()
+    if read_admission is None:
+        return observed, None
+
+    # Only an independent caller may supply the original operation and fresh
+    # admission. Never construct that authority from the SSH request or #1122.
+    _, base, source, version = (part.decode('ascii') for part in match.groups())
+    operation = hashlib.sha256((sha + '/activate').encode()).hexdigest()
+
+    def canonical(value):
+        return json.dumps(value, sort_keys=True, allow_nan=False)
+
+    original = canonical(read_admission())
+
+    def confirm(request):
+        row = re.fullmatch(rb'manager3_v3_activate=([a-f0-9]{64}):([a-f0-9]{64}):([a-f0-9]{64}):[a-f0-9]{64}\n',
+                           request)
+        if not row or row[1] != digest.encode() or row[2] != operation.encode():
+            raise RuntimeError('unexpected Manager3 activation')
+        expected = canonical(dict(action='activate', operation=operation, repository_sha=sha,
+                                  package=dict(base=base, source=source, version=version),
+                                  publisher=publisher, run_id=env['GITHUB_RUN_ID'], run_attempt=1,
+                                  writer_sha256=row[3].decode(), admitted=True, price_clear=True))
+        if (original != expected or read_publisher() != publisher
+                or canonical(read_admission()) != original):
+            raise RuntimeError('Manager3 activation refused')
+        return b'manager3_v3_admitted=' + hashlib.sha256(request[:-1]).hexdigest().encode() + b'\n'
+
+    return observed, confirm
 
 
-def run(script, receipt, sha, deadline, connection):
+def run(script, receipt, sha, deadline, connection, *, read_admission=None):
+    """The CLI has no activation authority. Only the synthetic caller injects one."""
     capability = os.environ.pop('MANAGER3_SLOT_READ', None)
     payload = script.read_bytes()
     if not payload or len(payload) > 65536 or not re.fullmatch(r"[a-f0-9]{40}", sha):
@@ -56,6 +95,7 @@ def run(script, receipt, sha, deadline, connection):
         acknowledged = False
         verified = False
         probed = False
+        confirm = None
         # Migrations retain the enclosing Deploy job's budget. Only the original
         # checkout and public gate share the 45-minute sync limit.
         signal.signal(signal.SIGALRM, checkout_timeout)
@@ -68,15 +108,24 @@ def run(script, receipt, sha, deadline, connection):
                     if probed or acknowledged or not raw.endswith(b'\n'):
                         raise RuntimeError('unexpected Manager3 probe')
                     probed = True
-                    answer = observe_manager3(raw[:-1], sha, capability)
+                    answer, confirm = observe_manager3(raw[:-1], sha, capability, read_admission)
                     remote.stdin.write(answer)
+                    remote.stdin.flush()
+                    if confirm is None:
+                        remote.stdin.close()
+                    continue
+                if raw.startswith(b'manager3_v3_activate='):
+                    if confirm is None:
+                        raise RuntimeError('unexpected Manager3 activation')
+                    remote.stdin.write(confirm(raw))
+                    confirm = None
                     remote.stdin.close()
                     continue
                 sys.stdout.buffer.write(raw)
                 sys.stdout.buffer.flush()
                 line = raw.rstrip(b"\n")
                 if line == ready.encode():
-                    if probed or acknowledged or verified:
+                    if probed or acknowledged or verified or read_admission is not None:
                         raise RuntimeError("duplicate locked migration gate")
                     subprocess.run(
                         ["bash", "tools/check_public_runtime_log_fence.sh", "structured_events.log"],

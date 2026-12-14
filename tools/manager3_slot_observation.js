@@ -21,6 +21,13 @@ async function observe(env, event, api, merge, base, source, version) {
 
   async function read(original) {
     const {run} = await R.sourceContext(env, event, api, R.DEPLOY);
+    const runs = R.boundedList(await api('GET', R.API_ROOT +
+      '/actions/workflows/deploy.yml/runs?head_sha=' + merge + '&branch=main&per_page=100'),
+      'workflow_runs', 'incomplete_runs');
+    if (runs.length !== 1 || runs[0].status !== 'in_progress' || runs[0].created_at !== run.created_at)
+      throw Error('ambiguous Manager3 deployment');
+    R.runIdentity(runs[0], {id: env.GITHUB_RUN_ID, attempt: 1, head: merge,
+      workflow: R.DEPLOY, event: 'push', completed: false});
     const bound = await R.currentBinding(api, merge);
     if (!bound || bound.head_sha !== source) throw Error('Manager3 PR missing');
     const {pr, comment_id, owner_id, updated_at} = bound;
@@ -45,13 +52,15 @@ async function observe(env, event, api, merge, base, source, version) {
     fs.rmSync(tmp, {recursive: true, force: true});
   }
   await read(pin);
+  const {pr, owner_id, comment_id, updated_at} = pin;
+  return {pr, owner_id, comment_id, updated_at};
 }
 
 if (require.main === module) {
   (async () => {
     const api = R.makeReadApi(process.env.MANAGER3_SLOT_READ);
     api.transientReads = false;
-    await observe(process.env, R.readJson(process.env.GITHUB_EVENT_PATH), api, ...process.argv.slice(2));
-    process.stdout.write('observed\n');
+    const publisher = await observe(process.env, R.readJson(process.env.GITHUB_EVENT_PATH), api, ...process.argv.slice(2));
+    process.stdout.write(JSON.stringify(publisher) + '\n');
   })().catch(() => { process.exitCode = 1; });
 }

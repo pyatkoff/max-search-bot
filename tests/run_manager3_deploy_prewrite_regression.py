@@ -177,11 +177,11 @@ exec bash -c "${!#}"
                      repository={'full_name': env['GITHUB_REPOSITORY']})
         return runner, script, env, event
 
-    def send(self, channel, mode):
+    def send(self, channel, mode, *, runner_script=None):
         runner, script, env, event = channel
         home = self.app.parent
         (home / 'event.json').write_text(json.dumps(dict(event, mode=mode, source=self.source)))
-        result = subprocess.run(['python3', '-B', str(ROOT / 'tools/run_deploy_sync.py'),
+        result = subprocess.run(['python3', '-B', str(runner_script or ROOT / 'tools/run_deploy_sync.py'),
                                  str(script), str(home / 'receipt'), self.merge,
                                  str(int(time.time()) + 40), 'fixture'], cwd=runner, env=env,
                                 capture_output=True, text=True, timeout=12)
@@ -189,6 +189,7 @@ exec bash -c "${!#}"
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn('fixture-only', log)
         self.assertNotIn('manager3_v3_probe=', log)
+        self.assertNotIn('manager3_v3_activate=', log)
         self.assertFalse((home / 'receipt').exists())
         self.assertEqual(self.writer.read_bytes(), b'original')
         self.assertEqual(self.git('rev-parse', 'HEAD'), self.base)
@@ -198,7 +199,7 @@ exec bash -c "${!#}"
         stage = self.stage()
         home = self.app.parent
         channel = self.duplex()
-        for mode in ('ok', 'late', 'released', 'changed_main', 'other_owner', 'drift'):
+        for mode in ('ok', 'late', 'released', 'changed_main', 'other_owner', 'duplicate', 'drift'):
             with self.subTest(mode=mode):
                 log = self.send(channel, mode)
                 self.assertIn('manager3_v3=verified', log)

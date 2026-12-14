@@ -3,11 +3,13 @@
 No CLI. Caller owns the trusted operation, live admission, recovery decision and
 outer journal. Local confirmation does not close #1122 or prove public delivery.
 """
+from dataclasses import replace
+import fcntl
 from hashlib import sha256
 import json
 import os
 
-from manager3_deploy_prewrite import held
+from manager3_deploy_prewrite import held, inspect_slot, exchange
 import manager3_ui_package as ui
 from manager3_ui_snapshot import _same, _identity
 
@@ -74,7 +76,43 @@ def inspect_attempt(observer, monitor):
     return _state(observer, monitor).state
 
 
-def perform(observer, monitor, confirm):
+def activate_locked(observer, monitor, writer_bytes):
+    """First switch only. Obtain a fresh decision over the existing runner pipe.
+
+    The runner needs an independent grant for these exact writer bytes. No CLI
+    supplies that grant. A lost reply leaves the durable attempt for inspection.
+    """
+    if observer.action != 'activate':
+        raise ValueError('initial activation required')
+    private = observer.app.parent / 'max-search-bot-private-logs'
+    op = _intent(observer, 'activate')['operation']
+    if os.path.lexists(private / (op + '.attempt')) or os.path.lexists(private / (op + '.confirmed')):
+        raise Replay('existing Manager3 attempt')
+    writer = private / 'app-writer-state.json'
+    original = _identity(writer)
+    _same(writer, writer_bytes)
+    writer_digest = sha256(writer_bytes).hexdigest()
+    probes = []
+    receipt = inspect_slot(observer.app, observer.merge, monitor, active=False, observed_probe=probes.append)
+    if receipt != _intent(observer, 'activate')['package']:
+        raise ValueError('different Manager3 receipt')
+    probe, = probes
+
+    def confirm(intent):
+        # Keep all outer locks. Allow PHP readers during the second network
+        # round trip. perform() rechecks all four locks and identities on return.
+        request = f"manager3_v3_activate={probe}:{intent['operation']}:{writer_digest}:{os.urandom(32).hex()}"
+        fcntl.flock(6, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        held(private / 'manager3-ui-releases/operation.lock', 6, 'READ')
+        exchange(request, 'admitted')
+        fcntl.flock(6, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _same(writer, writer_bytes)
+        return _identity(writer) == original
+
+    return perform(observer, monitor, confirm)
+
+
+def perform(observer, monitor, confirm, *, recovery_snapshot=None):
     """Synchronous final admission under the existing publisher locks.
 
     confirm must revalidate the exact operation, revocation, PRICE, CORE writer
@@ -96,17 +134,36 @@ def perform(observer, monitor, confirm):
     if os.path.lexists(attempt) or os.path.lexists(confirmed):
         raise Replay('existing Manager3 attempt')
     activating = action == 'activate'
+    if activating and recovery_snapshot is not None:
+        raise ValueError('recovery is only for restoration')
     if before.state != ('bundled' if activating else 'v3'):
         raise ValueError('unexpected Manager3 starting state')
     if not activating:
         prior = _intent(observer, 'activate')
         previous = private / (prior['operation'] + '.attempt')
-        _same(previous, _wire(prior))
-        original = _identity(previous)
+        proof = previous.with_suffix('.confirmed')
+        activation = replace(observer, action='activate', operation=prior['operation'])
+
+        def activation_journal():
+            if recovery_snapshot is None:
+                check_confirmation(activation)
+                return _identity(previous), _identity(proof)
+            # A crash after the pointer change has no confirmation. Require
+            # an explicit, separately observed and authorized snapshot.
+            _same(previous, _wire(prior))
+            activation.observe_locked()
+            if os.path.lexists(proof) or activation.snapshot_digest() != recovery_snapshot:
+                raise ValueError('changed Manager3 recovery')
+            return _identity(previous), None
+
+        original = activation_journal()
 
     _save(attempt, wire)
     journal = _identity(attempt)
-    if confirm(json.loads(wire)) is not True:
+    request = json.loads(wire)
+    if recovery_snapshot is not None:
+        request['recovery_snapshot'] = recovery_snapshot
+    if confirm(request) is not True:
         raise ValueError('Manager3 operation not admitted')
     _same(attempt, wire)
     if (_state(observer, monitor) != before or os.path.lexists(confirmed)
@@ -116,8 +173,7 @@ def perform(observer, monitor, confirm):
     if activating:
         pointer.symlink_to(root / intent['package']['version'])
     else:
-        _same(previous, _wire(prior))
-        if _identity(previous) != original:
+        if activation_journal() != original:
             raise ValueError('changed Manager3 activation journal')
         pointer.unlink()
     _sync(root)

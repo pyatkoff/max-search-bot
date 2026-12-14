@@ -16,7 +16,7 @@ async function collectInterfaceProof(repo, output, expected, activation, observe
   const {base, merge, source, version, operation, run_id, core} = pin;
   R.requireValue(R.keys(core, ['commit', 'blob', 'record_digest']) && R.sha(core.commit) && R.sha(core.blob)
     && typeof run_id === 'string' && R.positive(run_id) && /^[a-f0-9]{64}$/.test(operation)
-    && typeof operation === 'string' && typeof version === 'string' && /^[a-f0-9]{64}-[a-f0-9]{64}$/.test(version)
+    && operation === hash(merge + '/activate') && typeof version === 'string' && /^[a-f0-9]{64}-[a-f0-9]{64}$/.test(version)
     && R.sha(base) && version.split('-')[1] === hash(base), 'invalid_switch_pin');
   const wire = fs.readFileSync(path.join(output, version, 'manifest.json'));
   R.requireValue(hash(wire) === version.split('-')[0], 'invalid_switch_manifest');

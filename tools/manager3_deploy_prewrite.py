@@ -26,7 +26,20 @@ def held(path, fd, mode):
         raise ValueError('lock not held')
 
 
-def inspect_slot(app, candidate, monitor, *, active):
+def exchange(request, response):
+    digest = hashlib.sha256(request.encode()).hexdigest()
+    expected_reply = f'manager3_v3_{response}={digest}\n'.encode()
+    print(request, flush=True)
+    signal.alarm(50)
+    try:
+        if sys.stdin.buffer.readline(len(expected_reply) + 1) != expected_reply:
+            sys.exit('manager3_v3=publisher_required')
+    finally:
+        signal.alarm(0)
+    return digest
+
+
+def inspect_slot(app, candidate, monitor, *, active, observed_probe=None):
     """Observe exactly one specified edge. Only the fixture observes a restore."""
     private = app.parent / 'max-search-bot-private-logs'
     registry = private / 'manager3-ui-releases'
@@ -73,16 +86,11 @@ def inspect_slot(app, candidate, monitor, *, active):
     if locks('READ') != names:
         raise ValueError('changed Manager3 locks')
     probe = f'manager3_v3_probe={candidate}:{base}:{source}:{version}:{os.urandom(32).hex()}'
-    expected_reply = b'manager3_v3_observed=' + hashlib.sha256(probe.encode()).hexdigest().encode() + b'\n'
     print('manager3_v3=verified', flush=True)
-    print(probe, flush=True)
-    signal.alarm(50)
-    try:
-        if sys.stdin.buffer.readline(len(expected_reply) + 1) != expected_reply:
-            sys.exit('manager3_v3=publisher_required')
-    finally:
-        signal.alarm(0)
+    digest = exchange(probe, 'observed')
     verify_stage(observed)
+    if observed_probe is not None:
+        observed_probe(digest)
     return receipt
 
 
