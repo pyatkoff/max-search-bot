@@ -164,6 +164,26 @@ async function verifyInterface(app, output, expected, snapshot, sibling) {
   assert.equal(observations, 2);
 }
 
+async function checkLastBinding(f, observation, resolve) {
+  const body = f.pr.body;
+  for (const [mutate, reason] of [
+    [() => { f.pr.body += '\n<!-- release-slot-close:v2 {} -->'; }, /ambiguous Manager3 publisher binding/],
+    [() => { f.pr.body = body.replace('"owner_id":', '"owner_id":1,"owner_id":'); }, /ambiguous Manager3 publisher binding/],
+    [() => {
+      f.hook = ({path}) => path.endsWith('/pulls?per_page=100') ? [f.pr, {...f.pr, number: 57}] : undefined;
+    }, /ambiguous_pull/],
+  ]) {
+    let calls = 0;
+    await assert.rejects(resolve(async () => {
+      if (++calls === 3) mutate();
+      return observation;
+    }), reason);
+    assert.equal(calls, 3);
+    f.pr.body = body;
+    f.hook = null;
+  }
+}
+
 async function interfaceReaders(f, manager3, location, observation) {
   const R = require('../tools/deployment_release');
   const C = require('../tools/release_slot_close');
@@ -244,6 +264,7 @@ async function interfaceReaders(f, manager3, location, observation) {
   await assert.rejects(early(live), /interface_binding_changed/);
   f.pr.merged_at = beforeMerge;
   await assert.rejects(preview({observe: async () => ({...observation, installed: merge})}), /admission_revoked/);
+  await checkLastBinding(f, observation, observe => preview({observe}));
   const prior = f.head;
   calls = 0;
   await assert.rejects(preview({observe: async () => {
@@ -345,6 +366,7 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   await assert.rejects(check({observe: async () => ++last === 3 ? {...observation, admitted: false}
     : observation}), /interface_admission_revoked/);
   assert.equal(last, 3);
+  await checkLastBinding(f, observation, observe => check({observe}));
   const oldProof = f.jobs.get(2000).find(j => j.name === 'release-slot').steps.at(-1);
   oldProof.conclusion = 'failure';
   await assert.rejects(check(), /terminal_step_unconfirmed/);

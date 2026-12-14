@@ -561,6 +561,17 @@ function verifyInterfaceBinding(pin,pr,b,createdAt) {
     &&stamp(pr.merged_at)&&b.updated_at<=pr.merged_at&&pr.merged_at<=createdAt,'interface_binding_changed');
 }
 
+// Recheck the raw marker on the final read. A parsed binding alone loses
+// duplicate JSON keys and does not account for other marker versions.
+async function requireInterfaceBinding(api,pin,createdAt) {
+  const pr=await release.currentMergedPull(api,pin.merge);
+  const b=binding(pr,pin.merge);
+  verifyInterfaceBinding(pin,pr,b,createdAt);
+  const record=await api('GET',release.API_ROOT+'/issues/comments/'+b.comment_id);
+  require('./manager3_ui_publisher').checkBinding(pin,pr,record);
+  return b;
+}
+
 async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = false, proofFile = null, manager3 = null }) {
   const c = context(env, event);
   if(manager3!==null){
@@ -685,7 +696,8 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
     await release.observeManager3Interface(manager3);
     requireValue(release.same(await release.readRecord(api),originalCore),'interface_CORE_changed');
     await main();
-    requireValue(release.same(await release.requireCurrentBinding(api,c.sha),b),'binding_changed');
+    const fresh=await requireInterfaceBinding(api,manager3.pin,event.workflow_run.created_at);
+    requireValue(release.same(fresh,b),'binding_changed');
     return {...preview,binding:bindingSnapshot(b),gates,closer_run_id:String(c.run)};
   }
   if (recordState(await get(recordPath), b) === 'released') {
@@ -1668,7 +1680,7 @@ module.exports = { REQUIRED, CLOSER, ACTIVATION, context, binding, gateState, se
   publisherBodyRecord,resumePublisherBodyTerminal,
   resumeUnpublishedTerminal,resumePriorWaveTerminal,
   recoveryLog,resumeTerminal,resumeGateTerminal,terminalReads,
-  interfaceTerminalRecord,interfaceActivation,interfacePublicationCommit,verifyInterfaceWave,verifyInterfaceReader,
+  interfaceTerminalRecord,interfaceActivation,interfacePublicationCommit,verifyInterfaceWave,verifyInterfaceReader,requireInterfaceBinding,
   verifyConfigure, verifyActivation, closeRelease, makeApi, INSTALL_JOBS, VERIFY_STEPS, stepResult, copiedExecution,
   deploymentHistory, admitVerification, selectRecoveryRuns, selectReleaseRuns, stageStatus, bindingSnapshot, gateReferences,
   onlyMetadataSteps,verifyUnchangedJobs,prepareRecord,PUBLIC_DIAGNOSTIC_JSON,diagnosticsTree,publishDiagnostics,

@@ -2107,13 +2107,15 @@ async function requireCurrentBinding(api,source) {
   requireValue(b&&close.recordState(await api('GET',API_ROOT+'/issues/comments/'+b.comment_id),b)==='active','record_not_active');
   return b;
 }
-async function currentBinding(api,source) {
-  const close=require('./release_slot_close'),pulls=await api('GET',API_ROOT+'/commits/'+source+'/pulls?per_page=100');
+async function currentMergedPull(api,source) {
+  const pulls=await api('GET',API_ROOT+'/commits/'+source+'/pulls?per_page=100');
   requireValue(Array.isArray(pulls)&&pulls.length<100,'incomplete_pulls');
   const selected=pulls.filter(p=>p.merge_commit_sha===source&&p.state==='closed');
   requireValue(selected.length===1,'ambiguous_pull');
-  const b=close.binding(await api('GET',API_ROOT+'/pulls/'+selected[0].number),source);
-  return b;
+  return api('GET',API_ROOT+'/pulls/'+selected[0].number);
+}
+async function currentBinding(api,source) {
+  return require('./release_slot_close').binding(await currentMergedPull(api,source),source);
 }
 async function admitUnchanged({env,event,api,plan,observation,repository=process.cwd(),compare=v2}) {
   requireValue(object(plan)&&plan.schema===1&&plan.protocol==='anytour-deployment-plan-v1'
@@ -2844,7 +2846,7 @@ async function resolveRankedHotelTransfer(inputs,p=HOTEL_RANKED_46) {
 // closed APP. A Jobs-bound proposal may resolve metadata for its direct gates,
 // but cannot prove closure or serve as a new installation baseline.
 async function readInterfacePreview(api,c,parent,location,preview) {
-  const {verifyInterfaceReader,bindingSnapshot}=require('./release_slot_close');
+  const {verifyInterfaceReader,requireInterfaceBinding}=require('./release_slot_close');
   const {pin}=preview;
   const check=()=>verifyInterfaceReader(api,c,parent,preview);
   await check();
@@ -2852,8 +2854,7 @@ async function readInterfacePreview(api,c,parent,location,preview) {
   await check();
   await requireOps(api,pin.base);
   await observeManager3Interface(preview);
-  const binding=await requireCurrentBinding(api,c.sha);
-  requireValue(same(bindingSnapshot(binding),bindingSnapshot({...pin,head_sha:pin.source})),'interface_binding_changed');
+  await requireInterfaceBinding(api,pin,parent.created_at);
   return finalResolution(api,c,location,{...resolution(c.sha,result.application_sha,result.kind,false),
     phase:result.phase,baseline_eligible:false,interface_version:pin.version});
 }
@@ -3053,7 +3054,7 @@ module.exports={provePublisherMediaEvidence,provePublisherKeyboardPrewriteHistor
   installationReceipt,validateObservation,joinObservations,compareObservations,validateReference,terminalBody,validateRelease,
   runIdentity,boundedList,readRecord,requireAncestry,publicationName,publicationProof,validatePublication,archiveJson,
   artifactJson,findArtifact,authenticatePublication,readBaseline,makeReadApi,sourceContext,deploymentProof,requireOps,
-  v2,intentScan,contentSummary,releaseRecord,acceptedBaseline,planDeployment,currentBinding,requireCurrentBinding,admitUnchanged,
+  v2,intentScan,contentSummary,releaseRecord,acceptedBaseline,planDeployment,currentMergedPull,currentBinding,requireCurrentBinding,admitUnchanged,
   wrapInstalled,verifyUnchanged,observeManager3Interface,resolveManager3Interface,resolveCurrent,resolveConsumer,resolvePublicationOperation,resolveEditor,hostObservation,argumentsOf,outputs,responseBytes};
 if(require.main===module){
   (async()=>{
