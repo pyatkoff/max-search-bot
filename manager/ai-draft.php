@@ -225,7 +225,12 @@ try {
             $jobId=$prepared['job_id']??null;
             $prepared['draft_id']=!$supervisor&&!$passivePreview&&is_string($jobId)
                 ? ManagerAiDraftFeedbackService::record($cid,$actor,$after,$proposal,$jobId) : null;
-            $observed=ManagerPreparedReplyService::admission($cid,$actor,$after,$prepared,$proposal);
+            if($passivePreview&&$assignedAutomatic){
+                require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
+                $observed=ManagerAutomaticDraftService::preview($cid,$actor,$prepared,$proposal,$after);
+            }else{
+                $observed=ManagerPreparedReplyService::admission($cid,$actor,$after,$prepared,$proposal);
+            }
             // A newly observed access/context loss keeps the canonical refusal.
             // Semantic unknown alone never blocks the existing manual flow.
             if(empty($observed['ok']))aiDraftRespond(['ok'=>false,'error'=>$observed['error']??'context_unavailable']);
@@ -234,12 +239,7 @@ try {
             // canonical checks. They are never part of its wire JSON or hash.
             $prepared['promise_candidates']=ManagerPromiseCandidates::project($proposal,$before);
             if($passivePreview){
-                if($assignedAutomatic){
-                    require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
-                    $preview=ManagerAutomaticDraftService::preview($cid,$actor,$prepared,$proposal);
-                    if(empty($preview['ok']))aiDraftRespond($preview);
-                    $prepared['draft_suggestion']=$preview['draft_suggestion'];
-                }
+                if($assignedAutomatic)$prepared['draft_suggestion']=$observed['draft_suggestion'];
                 unset($prepared['job_id']);
             }
             aiDraftRespond($proposal+$prepared+$projection+$policyProjection);

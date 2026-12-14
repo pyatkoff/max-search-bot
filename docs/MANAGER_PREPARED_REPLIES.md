@@ -914,6 +914,14 @@ its successors. The reader considers the next row only when it belongs
 to that original job's successor range. It still validates the current
 head, policy, ownership, context, expiry and proposal.
 
+For an assigned automatic preview, the server rechecks the session and
+viewer before reading the archived input. Review metadata and inline text
+then use the same fresh owner snapshot taken after that read. A missing
+archive leaves the evidence unconfirmed. A changed source, job, owner,
+rule or validity window at the final check blocks both texts. Explicit
+acceptance, supervisor views and other preparation sources still use the
+separate admission check.
+
 For the assigned AnyTour manager, `prepared_status`, `prepared_preview`
 and explicit `prepared` identify the same automatic attempt through
 `prepared_version`. This opaque comparison key is separate from the

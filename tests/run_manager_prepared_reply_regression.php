@@ -61,6 +61,8 @@ final class PreparedReplyPdo extends PDO
     public ?Closure $beforeQuietGate = null;
     public ?Closure $beforeJobPolicy = null;
     public ?Closure $beforeWorkerRead = null;
+    public ?Closure $beforePreviewArchive = null;
+    public ?Closure $beforePreviewSource = null;
 
     public function __construct()
     {
@@ -118,6 +120,12 @@ final class PreparedReplyPdo extends PDO
             ($this->beforeWorkerRead)($this);
         }
         if($this->beforeReceiptLink!==null&&str_starts_with($sql,'INSERT INTO manager_prepared_reply_input_links')){$cb=$this->beforeReceiptLink;$this->beforeReceiptLink=null;$cb();}
+        if($this->beforePreviewSource!==null&&str_starts_with($sql,'SELECT mi.id,mi.text,mi.created_at,mi.channel,mi.metadata_json FROM messages mi')){
+            ($this->beforePreviewSource)($this);
+        }
+        if($this->beforePreviewArchive!==null&&str_starts_with($sql,'SELECT receipt_id FROM manager_prepared_reply_input_links')){
+            $callback=$this->beforePreviewArchive;$this->beforePreviewArchive=null;$callback($this);
+        }
         $this->executed[] = $sql;
         if (preg_match('/\A\s*SELECT\b/i', $sql)) return;
         if($this->preferenceWrites&&preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_personal_workspace_states|manager_personal_workspace_operations|manager_preparation_queue_policies)\b/i',$sql))return;
@@ -1433,16 +1441,52 @@ function preparedReplyPreviewBinding(): void
     $finish($job);
     $read=static fn()=>ManagerPreparedReplyService::prepared(101,1,preparedReplySnapshot(),true);
     $first=$read();
-    $preview=static fn(array $ready,int $actor=1)=>ManagerAutomaticDraftService::preview(101,$actor,$ready,$ready['proposal']);
+    $access=ManagerAiDraftContextService::viewerSnapshot(101,1);
+    $preview=static fn(array $ready,int $actor=1,?array $viewer=null)=>ManagerAutomaticDraftService::preview(101,$actor,$ready,$ready['proposal'],$viewer??$access);
     $stale=['ok'=>false,'error'=>'context_stale'];
     $expected=ManagerAutomaticDraftService::suggestion(101,1,$latest);
+    $expectedAdmission=ManagerPreparedReplyService::admission(101,1,$access,$first,$first['proposal'])['admission'];
     $start=count($pdo->executed);
     $writes=$pdo->cacheWrites;
     $result=$preview($first);
-    $history=array_filter(array_slice($pdo->executed,$start),'preparedReplyHistoryRead');
-    preparedReplyCheck('automatic preview rechecks the same proposal with one fresh capture and no writes',
-        $expected!==null && $result===['ok'=>true,'draft_suggestion'=>$expected]
-        && count($history)===1 && $pdo->cacheWrites===$writes);
+    $queries=array_slice($pdo->executed,$start);
+    $history=array_filter($queries,'preparedReplyHistoryRead');
+    $links=array_filter($queries,static fn($sql)=>str_starts_with($sql,'SELECT receipt_id FROM manager_prepared_reply_input_links'));
+    preparedReplyCheck('automatic preview and review metadata share one fresh owner capture after the archive',
+        $expected!==null && $result===['ok'=>true,'draft_suggestion'=>$expected,'admission'=>$expectedAdmission]
+        && $expectedAdmission['actual_send_allowed']===false && $expectedAdmission['input_provenance']==='server_issued_context'
+        && count($history)===1 && count($links)===1 && key($history)>key($links) && $pdo->cacheWrites===$writes);
+    foreach([
+        'same-ID edit'=>["UPDATE messages SET text='Другая поездка' WHERE id=1","UPDATE messages SET text='Первая поездка' WHERE id=1",'context_stale'],
+        'access loss'=>["UPDATE managers SET is_active=0 WHERE id=1","UPDATE managers SET is_active=1 WHERE id=1",'unauthorized'],
+        'transfer'=>["UPDATE conversations SET manager_id=2 WHERE id=101","UPDATE conversations SET manager_id=1 WHERE id=101",'context_stale'],
+    ] as $case=>[$change,$restore,$error]){
+        $pdo->beforePreviewArchive=static function(PreparedReplyPdo $db)use($change):void{$db->mutate($change);};
+        $rejected=$preview($first);
+        if($case==='transfer'){
+            $lost=ManagerAiDraftContextService::viewerSnapshot(101,1);
+            $error=$lost['error']??'context_stale';
+        }
+        $pdo->mutate($restore);
+        preparedReplyCheck($case.' during archive cannot return either text',
+            $pdo->beforePreviewArchive===null && $rejected===['ok'=>false,'error'=>$error]);
+    }
+    $pdo->beforePreviewArchive=static function():void{throw new RuntimeException('fixture_archive_unavailable');};
+    $unknown=$preview($first);
+    preparedReplyCheck('unavailable evidence leaves the verified preview for manual review only',
+        $pdo->beforePreviewArchive===null && ($unknown['draft_suggestion']??null)===$expected
+        && $unknown['admission']['input_provenance']==='unavailable' && $unknown['admission']['actual_send_allowed']===false);
+    $sources=0;
+    $pdo->beforePreviewSource=static function(PreparedReplyPdo $db)use(&$sources):void{
+        if(++$sources!==3)return;
+        $db->beforePreviewSource=null;
+        $policy=ManagerPreparationPolicy::apply(null,['scope'=>'all','enabled'=>false]);
+        $state=$db->quote(json_encode(['ai_preparation'=>$policy],JSON_THROW_ON_ERROR));
+        $db->mutate("INSERT INTO manager_personal_workspace_states VALUES(1,1,$state,'".gmdate('Y-m-d H:i:s')."')");
+    };
+    preparedReplyCheck('a pause after the owner capture invalidates the entire preview',
+        $preview($first)===$stale && $pdo->beforePreviewSource===null);
+    $pdo->mutate('DELETE FROM manager_personal_workspace_states WHERE manager_id=1');
     $altered=$first;
     $altered['proposal']['draft']='Подменённый ответ';
     preparedReplyCheck('a different reader or changed proposal cannot produce a passive suggestion',
@@ -1461,7 +1505,7 @@ function preparedReplyPreviewBinding(): void
             ($current['job_id']??null)===$next && (ManagerPreparedReplyService::prepared(101,1,preparedReplySnapshot())['job_id']??null)===$next);
         preparedReplyCheck('late preview never adopts a successor even with identical draft text',
             $preview($first)===$stale && $current['proposal']['draft']===$first['proposal']['draft']
-            && $preview($current)['draft_suggestion']['ghost_version']===ManagerAutomaticDraftService::ghostVersion($next));
+            && $preview($current,1,ManagerAiDraftContextService::viewerSnapshot(101,1))['draft_suggestion']['ghost_version']===ManagerAutomaticDraftService::ghostVersion($next));
     }
     preparedReplyCheck('returning to the original context still requires the exact attempt',
         $current['revision']===$first['revision'] && strcmp($job,$current['job_id'])>0 && $preview($first)===$stale
@@ -1472,12 +1516,17 @@ function preparedReplyPreviewBinding(): void
     preparedReplyCheck('a pause during preview suppresses both draft fields', $preview($current)===$stale);
     $pdo->mutate('DELETE FROM manager_personal_workspace_states WHERE manager_id=1');
     $pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=101");
-    preparedReplyCheck('a later transfer blocks an otherwise identical preview', $preview($current)===$stale);
+    $lost=ManagerAiDraftContextService::viewerSnapshot(101,1);
+    preparedReplyCheck('a later transfer blocks an otherwise identical preview',
+        $preview($current)===['ok'=>false,'error'=>$lost['error']??'context_stale']);
     $pdo=preparedReplyFixture();
     $job=ManagerAutomaticDraftService::request(101,2);
     ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'no_contact','draft'=>null],static fn()=>null);
+    $noContact=$read();
+    $result=ManagerAutomaticDraftService::preview(101,1,$noContact,$noContact['proposal'],ManagerAiDraftContextService::viewerSnapshot(101,1));
     preparedReplyCheck('a current recommendation remains available without any inline text',
-        $preview($read())===['ok'=>true,'draft_suggestion'=>null]);
+        !empty($result['ok']) && array_key_exists('draft_suggestion',$result) && $result['draft_suggestion']===null
+        && $result['admission']['actual_send_allowed']===false);
 }
 
 function preparedReplyScreenBinding(): void

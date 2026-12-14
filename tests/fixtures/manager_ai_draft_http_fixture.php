@@ -111,11 +111,12 @@ final class ManagerAiDraftContextService
 
 final class ManagerAutomaticDraftService
 {
-    public static function preview(int $cid,int $actor,array $prepared,array $proposal): array
+    public static function preview(int $cid,int $actor,array $prepared,array $proposal,array $before): array
     {
         $state=managerAiHttpFixtureState();
+        managerAiHttpFixtureEvent('preview_check',['owner'=>$before['owner_id']??null,'latest'=>$before['latest_message_id']??null]);
         if(($prepared['job_id']??null)!==($state['preview_job']??null))return ['ok'=>false,'error'=>'context_stale'];
-        return ['ok'=>true,'draft_suggestion'=>['draft'=>$proposal['draft'],'latest_message_id'=>$prepared['latest_message_id']]];
+        return ['ok'=>true,'admission'=>ManagerAiReplyAdmission::unavailable(),'draft_suggestion'=>['draft'=>$proposal['draft'],'latest_message_id'=>$prepared['latest_message_id']]];
     }
 
     public static function auditSuggestion(int $cid,array $snapshot): ?array
@@ -136,7 +137,11 @@ final class ManagerAutomaticDraftService
 
 final class ManagerPreparedReplyService
 {
-    public static function admission(int $cid,int $viewer,array $before,array $prepared,array $proposal): array { return ['ok'=>true,'admission'=>ManagerAiReplyAdmission::unavailable()]; }
+    public static function admission(int $cid,int $viewer,array $before,array $prepared,array $proposal): array
+    {
+        if(isset(managerAiHttpFixtureState()['preview_job']))managerAiHttpFixtureEvent('separate_admission',[]);
+        return ['ok'=>true,'admission'=>ManagerAiReplyAdmission::unavailable()];
+    }
 
     public const TTL_SECONDS=3600;
 

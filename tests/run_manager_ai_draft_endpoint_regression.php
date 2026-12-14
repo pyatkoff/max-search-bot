@@ -524,6 +524,11 @@ try {
     managerAiEndpointCheck('automatic preview validates the exact job before removing private identity',
         $inline['status']===200 && !array_key_exists('job_id',$inline['json'])
         && $inline['json']['draft']===$proposal['draft'] && $inline['json']['draft_suggestion']['draft']===$proposal['draft']);
+    $checks=array_values(array_filter($events(),static fn(array $e):bool=>$e['event']==='preview_check'));
+    managerAiEndpointCheck('assigned preview gets review metadata from the exact Ghost check only',
+        count($checks)===1 && $checks[0]['owner']===7 && $checks[0]['latest']===10
+        && !in_array('separate_admission',array_column($events(),'event'),true)
+        && ($inline['admission']['actual_send_allowed']??true)===false);
     $metadata=$request($statusRequest+['preparation_policy'=>['allowed'=>false],'pollPolicy'=>['allowed'=>false]],$cookie)['json'];
     $polls=array_values(array_filter($events(),static fn(array $e):bool=>$e['event']==='prepared_read'));
     managerAiEndpointCheck('owner preview and status use the same server rule as the response projection',

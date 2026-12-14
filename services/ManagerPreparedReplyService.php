@@ -1084,31 +1084,63 @@ final class ManagerPreparedReplyService
         }
     }
 
-    /** Revalidate the exact assigned result selected by prepared() for a passive preview.
-     * A second independent lookup could select a successor with the same latest ID. */
-    public static function currentPreviewMessage(int $cid,int $actor,array $prepared,array $proposal): ?int
+    /** Only for an assigned automatic preview, after session and viewer revalidation. */
+    public static function currentPreview(int $cid,int $actor,array $prepared,array $proposal,array $before): array
     {
+        $stale=self::failure('context_stale');
         $pdo=ConversationDb::connection();
+        $job=$prepared['job_id']??null;
         if($cid<1 || $actor<1 || $pdo->inTransaction() || ProjectConfig::projectId()!=='anytour'
-            || empty($prepared['prepared']) || ($prepared['preparation_source']??null)!=='manager2_automatic')return null;
+            || empty($prepared['prepared']) || ($prepared['preparation_source']??null)!=='manager2_automatic'
+            || !self::revision($job) || !self::isAutomaticJob($job)
+            || ($before['owner_id']??null)!==$actor || !empty($before['supervisor_read']) || isset($before['viewer_access_revision'])
+            || ($before['context']['conversation_id']??null)!==$cid || ($before['project_key']??null)!=='anytour'
+            || !self::matches($before,$prepared['revision']??null,$prepared['latest_message_id']??null))return $stale;
+        $json=ManagerAiDraftProposal::json($proposal);
+        if($json===null || strlen($json)>self::MAX_PROPOSAL_BYTES)return $stale;
+
+        // Read the optional evidence first. It independently verifies the job
+        // and proposal. No pre-archive snapshot can authorize the response.
+        $archive=ManagerPreparedInputService::read($pdo,[
+            'preparation_job_id'=>$job,'conversation_id'=>$cid,'project_key'=>$before['project_key'],
+            'latest_message_id'=>$before['latest_message_id'],'instruction_revision'=>self::instructionRevision(),'proposal_json'=>$json,
+        ]);
         $source=ManagerPreparationEligibility::source($pdo,$cid);
-        if($source===null)return null;
+        if($source===null)return $stale;
         [$id,,,$row]=self::automaticHead($cid,$source['id'],includeJob:true,withPolicy:true);
-        if(!$row || $id!==($prepared['job_id']??null) || (int)$row['manager_id']!==$actor
+        if(!$row || $id!==$job || (int)$row['manager_id']!==$actor
             || $row['purpose']!=='background' || $row['status']!=='ready'
-            || $row['context_revision']!==($prepared['revision']??null)
-            || (int)$row['latest_message_id']!==($prepared['latest_message_id']??null)
+            || $row['context_revision']!==$prepared['revision']
+            || (int)$row['latest_message_id']!==$prepared['latest_message_id']
             || $row['prepared_at']!==($prepared['prepared_at']??null)
             || $row['expires_at']!==($prepared['expires_at']??null)
-            || !self::currentRow($row) || !self::readyTimes($row))return null;
-        // The caller already validated this proposal. Reuse only its exact
-        // immutable bytes, then refresh policy, ownership and the full context.
-        $json=ManagerAiDraftProposal::json($proposal);
-        if($json===null || $row['proposal_json']!==$json || !hash_equals((string)$row['proposal_sha256'],hash('sha256',$json))
-            || self::snapshotFor($pdo,$row,$actor)===null
-            || ManagerPreparationEligibility::source($pdo,$cid)!==$source
-            || self::automaticJobId($cid,$source['id'])!==$id)return null;
-        return $source['id'];
+            || !self::currentRow($row) || !self::readyTimes($row)
+            || $row['proposal_json']!==$json || !hash_equals((string)$row['proposal_sha256'],hash('sha256',$json)))return $stale;
+
+        // For a positive assigned owner, snapshotFor captures the same live
+        // owner context as viewerSnapshot, with no supervisor fallback.
+        $fresh=self::snapshotFor($pdo,$row,$actor,reportUnavailable:true);
+        if($fresh===null){
+            // Preserve the canonical viewer refusal. A later successful read
+            // cannot restore a failed binding.
+            $viewer=ManagerAiDraftContextService::viewerSnapshot($cid,$actor);
+            return empty($viewer['ok']) ? self::failure($viewer['error']??'context_unavailable') : $stale;
+        }
+        $after=$fresh+['owner_id'=>$actor,'supervisor_read'=>false];
+        try{
+            $admission=ManagerAiReplyAdmission::prepared($actor,$before,$after,$proposal,$row,$archive,self::instructionRevision(),self::TTL_SECONDS,time());
+        }catch(Throwable $ignored){$admission=ManagerAiReplyAdmission::unavailable();}
+        // The owner can pause preparation or hand off the chat during
+        // capture. Check the live rule with the final head, including the
+        // base attempt whose ID alone survives deletion of its row.
+        if(ManagerPreparationEligibility::source($pdo,$cid)!==$source)return $stale;
+        [$head,,,$last]=self::automaticHead($cid,$source['id'],includeJob:true,withPolicy:true);
+        if(!$last || $head!==$id || !self::matchesLoadedPolicy($pdo,$last) || !self::readyTimes($last))return $stale;
+        foreach(['manager_id','purpose','status','context_revision','latest_message_id','instruction_revision',
+            'customer_input_revision','preparation_policy_revision','proposal_json','proposal_sha256','prepared_at','expires_at'] as $field){
+            if(($last[$field]??null)!==($row[$field]??null))return $stale;
+        }
+        return ['ok'=>true,'message_id'=>$source['id'],'admission'=>$admission];
     }
 
     /** Additive, read-only metadata for a selected prepared response. Never changes the job. */

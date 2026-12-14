@@ -360,12 +360,12 @@ final class ManagerAutomaticDraftService
     }
 
     /** Keep the full preview and inline Ghost on a single verified attempt. */
-    public static function preview(int $cid,int $viewer,array $prepared,array $proposal): array
+    public static function preview(int $cid,int $viewer,array $prepared,array $proposal,array $before): array
     {
-        $message=ManagerPreparedReplyService::currentPreviewMessage($cid,$viewer,$prepared,$proposal);
-        if($message===null)return ['ok'=>false,'error'=>'context_stale'];
+        $checked=ManagerPreparedReplyService::currentPreview($cid,$viewer,$prepared,$proposal,$before);
+        if(empty($checked['ok']))return $checked;
         return ['ok'=>true,'draft_suggestion'=>!empty($proposal['should_draft'])&&$proposal['next_action']!=='no_contact'
-            ? self::projectSuggestion($message,$prepared,$proposal) : null];
+            ? self::projectSuggestion($checked['message_id'],$prepared,$proposal) : null,'admission'=>$checked['admission']];
     }
 
     private static function projectSuggestion(int $message,array $ready,array $proposal): array
