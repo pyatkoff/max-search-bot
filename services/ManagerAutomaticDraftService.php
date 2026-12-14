@@ -43,7 +43,7 @@ final class ManagerAutomaticDraftService
         return ['ok'=>true,'preparation_state'=>ManagerPreparedReplyService::automaticCurrent($job)?'pending':'unavailable'];
     }
 
-    public static function run(string $jobId, bool $fast, ?callable $sol=null, ?callable $qwen=null, ?array $trigger=null, ?callable $dispatch=null): array
+    public static function run(string $jobId, bool $fast, ?callable $sol=null, ?callable $qwen=null, ?array $trigger=null, ?callable $dispatch=null, int $continuationMessageId=0): array
     {
         $runnerEntered=$trigger===null?null:ManagerGhostTriggerLatency::now();
         $calls=0;
@@ -56,6 +56,9 @@ final class ManagerAutomaticDraftService
         [$gate,$slot]=$lease;
         [$source,$attempt]=$trigger??[null,null];
         $cid=$gate['conversation'];
+        // A dispatched retry carries the exact inbound ID without a webhook
+        // clock. An editor opening carries zero and cannot start another attempt.
+        $recover=$trigger!==null||($continuationMessageId>0&&$continuationMessageId===$gate['message']);
         $requestAt=$readyAt=$completedAt=null;
         $timing=[];
         $claimed=false;
@@ -141,12 +144,12 @@ final class ManagerAutomaticDraftService
             if($stop!==null&&$trigger!==null)ManagerGhostTriggerLatency::decision($gate['message'],$source,$attempt,$stop);
             if($claimed&&$trigger!==null)ManagerGhostTriggerLatency::outcome($jobId,$requestAt,$completedAt,$readyAt!==null);
             if($requestAt!==null)self::recordMetrics($jobId,$requestAt,$readyAt,$gate['clock'],$timing,$fallback);
-            if($state==='stale'||($claimed&&$trigger!==null&&$state==='failed')){
+            if($state==='stale'||($claimed&&$recover&&$state==='failed')){
                 try {
                     $next=ManagerPreparationEligibility::source(ConversationDb::connection(),$cid);
                     if($next!==null){
                         $head=ManagerPreparedReplyService::automaticJobId($cid,$next['id']);
-                        if($head===$jobId&&$trigger!==null){
+                        if($head===$jobId&&$recover){
                             // Both leases are released. Enqueue at most one retry
                             // for this revision, even if no editor has been opened.
                             $head=self::request($cid,$next['id'],reconcile:true);

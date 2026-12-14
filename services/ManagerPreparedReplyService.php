@@ -1035,14 +1035,14 @@ final class ManagerPreparedReplyService
         $id=self::automaticJobId($cid,$input['id']);
         ConversationControlService::event($cid,'manager_waiting_ghost_bound','manager',$manager,['job_id'=>$id]);
 
-        $text=$pdo->prepare("SELECT 1 FROM messages WHERE id=? AND conversation_id=? AND TRIM(text)<>''");
-        $text->execute([$input['id'],$cid]);$hasText=$text->fetchColumn()!==false;$text->closeCursor();
-        if(!$hasText)return;
-        $latest=$pdo->prepare('SELECT MAX(id) FROM messages WHERE conversation_id=?');
-        $latest->execute([$cid]);$last=(int)$latest->fetchColumn();$latest->closeCursor();
+        $latest=$pdo->prepare("SELECT (SELECT MAX(id) FROM messages WHERE conversation_id=?)
+            FROM messages WHERE id=? AND conversation_id=? AND TRIM(text)<>''");
+        $latest->execute([$cid,$input['id'],$cid]);$last=$latest->fetchColumn();$latest->closeCursor();
+        if($last===false)return;
         $row=self::lockedJob($pdo,$id);
         $ready=false;
-        if($row&&(int)$row['manager_id']===0&&(int)$row['latest_message_id']===$last
+        if($row&&($row['purpose']??'background')==='background'
+            &&(int)$row['manager_id']===0&&(int)$row['latest_message_id']===(int)$last
             &&$row['status']==='ready'&&((self::currentRow($row)&&self::readyTimes($row))||self::renewableUntil($row)!==null)
             &&($row['customer_input_revision']??null)===$input['revision']
             &&ManagerPreparationPolicy::matchesWaitingBinding($pdo,$row)
@@ -1051,8 +1051,9 @@ final class ManagerPreparedReplyService
             $proposal=is_string($json)&&strlen($json)<=self::MAX_PROPOSAL_BYTES
                 &&hash_equals((string)$row['proposal_sha256'],hash('sha256',$json))
                 ?json_decode($json,true,16):null;
-            $ready=!empty($proposal['should_draft'])&&($proposal['next_action']??'no_contact')!=='no_contact'
-                &&is_string($proposal['draft']??null)&&trim($proposal['draft'])!=='';
+            // A candidate at take is not a display. The reader still checks the full current context.
+            $ready=ManagerAiDraftProposal::valid($proposal)&&$proposal['should_draft']
+                &&ManagerAiDraftProposal::json($proposal)===$json&&!ManagerGhostOfferCheck::required($proposal['draft']);
         }
         ConversationControlService::event($cid,'manager_waiting_ghost_at_take','manager',$manager,[
             'job_id'=>$id,'ready'=>$ready,

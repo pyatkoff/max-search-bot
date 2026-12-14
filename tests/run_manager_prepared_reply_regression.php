@@ -657,6 +657,7 @@ function preparedReplyRun(): void
     preparedReplySolAutomatic();
     preparedReplyLateClarifications();
     preparedReplyTransferRetries();
+    preparedReplyContinuation();
     preparedReplyLatePending();
     preparedReplyOfferClaims();
     preparedReplyGhostAudit();
@@ -1285,6 +1286,41 @@ function preparedReplyLatePending(): void
     preparedReplyCheck('disabled preparation suppresses the pre-enqueue hint',$status()===$empty);
 }
 
+function preparedReplyContinuation(): void
+{
+    foreach(['edit'=>2,'unchanged'=>2,'opening'=>0,'mismatched'=>1] as $phase=>$message){
+        $pdo=preparedReplyFixture('max');
+        $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
+        $sent=[];
+        $send=static function(...$args)use(&$sent){$sent[]=$args;};
+        $fail=static fn()=>null;
+        $job=ManagerAutomaticDraftService::request(101,2);
+        ManagerAutomaticDraftService::run($job,true,$fail,$fail,['event',ManagerGhostTriggerLatency::now()],$send);
+        $retry=ManagerAutomaticDraftService::request(101,2);
+        preparedReplyCheck("$phase starts with one exact waiting retry",$sent===[[101,2]]&&$retry!==$job);
+        $sent=[];
+        $respond=static function()use($pdo,$phase){
+            if($phase==='unchanged')return null;
+            $pdo->mutate("UPDATE messages SET text='Вылет из Казани' WHERE id=2");
+            return ['next_action'=>'clarify','draft'=>'Откуда вылет?'];
+        };
+        $result=ManagerAutomaticDraftService::run($retry,true,$respond,$fail,null,$send,$message);
+        $head=ManagerPreparedReplyService::automaticJobId(101,2);
+        if($phase!=='edit'){
+            preparedReplyCheck("$phase cannot spend an additional attempt",
+                $sent===[]&&$head===$retry&&$result['state']===($phase==='unchanged'?'failed':'stale'));
+            continue;
+        }
+        preparedReplyCheck('an edited question replaces the untraced retry before cron',
+            $result['state']==='stale'&&$head!==$retry&&$sent===[[101,2]]
+            &&ManagerPreparedReplyService::automaticCurrent($head));
+        $fresh=ManagerAutomaticDraftService::run($head,true,static fn()=>['next_action'=>'clarify','draft'=>'Сколько ночей?'],$fail,null,$send,2);
+        $pass=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+        preparedReplyCheck('the replacement completes once without another dispatch',
+            $fresh['state']==='ready'&&$fresh['calls']===1&&$sent===[[101,2]]&&($pass['queue']['inserted']??null)===0);
+    }
+}
+
 function preparedReplyDisabledCollector(): void
 {
     foreach(['all','conversation','queue'] as $scope){
@@ -1895,9 +1931,10 @@ function preparedReplySolAutomatic(): void
         ManagerAutomaticDraftService::run($lateJob,true,$draft)['calls']===1
         && ($lateStatus(1)['draft_suggestion']['draft']??null)==='Откуда вылет?');
 
-    foreach([11=>true,12=>true,13=>false] as $message=>$allowed){
+    foreach([11=>'neutral',12=>'preference',13=>'old price',14=>'invalid shape',15=>'disabled'] as $message=>$case){
+        $allowed=in_array($case,['neutral','preference'],true);
         $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
-        $at=time()-4500;
+        $at=time()-(in_array($case,['old price','invalid shape'],true)?60:4500);
         $post($message,$at*1000);
         $job=ManagerAutomaticDraftService::request(101,$message);
         $question=$message===11?'Откуда вылет?':'Есть ли у вас пожелания по отелю?';
@@ -1906,7 +1943,15 @@ function preparedReplySolAutomatic(): void
             $result['state']==='ready'&&$result['calls']===1);
         $pdo->mutate("UPDATE manager_prepared_replies SET created_at='".gmdate('Y-m-d H:i:s',$at+1)."',worker_started_at='".gmdate('Y-m-d H:i:s',$at+1)."',
             prepared_at='".gmdate('Y-m-d H:i:s',$at+4)."',expires_at='".gmdate('Y-m-d H:i:s',$at+3604)."' WHERE job_id='$job'");
-        if(!$allowed){
+        if($case==='old price'||$case==='invalid shape'){
+            $stored=json_decode($pdo->query("SELECT proposal_json FROM manager_prepared_replies WHERE job_id='$job'")->fetchColumn(),true,16,JSON_THROW_ON_ERROR);
+            if($case==='old price')$stored['draft']='Стоимость тура 85 000 ₽.';
+            else $stored['ok']=false;
+            $json=ManagerAiDraftProposal::json($stored);
+            $pdo->mutate("UPDATE manager_prepared_replies SET proposal_json=".$pdo->quote($json)
+                .",proposal_sha256='".hash('sha256',$json)."' WHERE job_id='$job'");
+        }
+        if($case==='disabled'){
             $policy=ManagerPreparationPolicy::apply(null,['scope'=>'all','enabled'=>false]);
             $state=$pdo->quote(json_encode(['ai_preparation'=>$policy],JSON_THROW_ON_ERROR));
             $pdo->mutate("INSERT INTO manager_personal_workspace_states VALUES(1,1,$state,'".gmdate('Y-m-d H:i:s')."')");
@@ -1915,7 +1960,7 @@ function preparedReplySolAutomatic(): void
         $metric=json_decode($pdo->query("SELECT payload_json FROM conversation_events
             WHERE event_type='manager_waiting_ghost_at_take' ORDER BY id DESC LIMIT 1")->fetchColumn(),true,16,JSON_THROW_ON_ERROR);
         $first=ManagerAutomaticDraftService::suggestionStatus(101,1,$message)['draft_suggestion'];
-        preparedReplyCheck("75-minute waiting draft readiness respects the taking manager's policy $message",
+        preparedReplyCheck("waiting readiness at take agrees with the first read for $case",
             $metric['job_id']===$job&&$metric['ready']===$allowed
             &&($allowed?($first['draft']??null)===$question:$first===null));
         if($allowed){
