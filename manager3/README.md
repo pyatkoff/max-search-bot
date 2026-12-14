@@ -105,19 +105,22 @@ python3 -B tests/run_manager3_interface_regression.py
 ```
 
 The source must descend from the installed base and change only existing
-regular files among the two stylesheets, shell JS and manager3-inbox.mjs.
-The trusted PHP bundler combines the inbox with the four fixed modules from
-the base. One manifest binds both scripts and both stylesheets to the same
-version and all twelve base files. This is a byte comparison. Every JS change
-still requires review of data handling, requests and session behavior and the
-applicable CI. Changes to the template, service or session modules require CORE.
+regular files among the two stylesheets, shell JS, manager3-inbox.mjs and
+manager3-reader.mjs. The trusted PHP bundler takes all five reader modules
+from that revision. The diff guard pins session, startup and transport to
+the installed CORE. Template and service changes still require CORE.
+One manifest binds both scripts and both stylesheets to the same version
+and all twelve base files. Each JS change still requires review of data
+handling, requests and session behavior and the applicable CI.
 
 Preflight switches a disposable registry from bundled to v3 and back. It
 compares all four restored responses and reopens the versioned links from
 the previous page. Keep those immutable files for in-flight requests.
 The active snapshot check rejects even a one-file change to the bound CORE.
-Only the initial switch and rollback are rehearsed. Successive v3 updates
-and adoption by a different CORE need a separate transition review.
+The interface regression also loads two v3 packages on the same CORE.
+It reads both sets of versioned URLs before and after restoring the first
+version. This temporary test does not authorize an installation or adoption
+by a different CORE.
 
 The production workflow has no Manager3 switch or CORE compatibility hook.
 Leave the registry inactive. The sole publisher must first coordinate both
