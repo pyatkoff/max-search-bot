@@ -93,7 +93,8 @@ export async function fixture(t,{dir:existing,script=router}={}) {
   const dir=existing ?? await mkdtemp(join(tmpdir(),'m3-http-'));
   const path=join(dir,'router.php');
   await writeFile(path,script);
-  const php=spawn('php',['-d','session.save_path='+dir,'-d','session.cache_limiter=public',
+  const php=spawn('php',[...(existing?['-d','allow_url_fopen=0','-d','disable_functions=curl_init,curl_exec']:[]),
+    '-d','session.save_path='+dir,'-d','session.cache_limiter=public',
     '-d','session.use_strict_mode=1','-d','display_errors=0','-S','127.0.0.1:0',path],
     {cwd:dir,env:{...process.env,TEST_ROOT:fileURLToPath(new URL('..',import.meta.url)),
       TEST_TRANSCRIPT_TIME:new Date(Date.now()-60000).toISOString().slice(0,19).replace('T',' ')}});
@@ -357,6 +358,19 @@ $pdo->exec("CREATE TABLE projects(id INTEGER PRIMARY KEY,project_key TEXT,displa
     CREATE TABLE messages(id INTEGER PRIMARY KEY,conversation_id INTEGER,direction TEXT,sender_type TEXT,text TEXT,
         created_at TEXT,channel TEXT,metadata_json TEXT);
     INSERT INTO messages VALUES(10,9,'inbound','customer','Есть багаж?',datetime('now'),'telegram','{}');");
+if (isset($_SERVER['HTTP_X_TEST_MEDIA'])) {
+    putenv('MAX_SEARCH_INCOMING_MEDIA_DIR='.__DIR__.'/archive');
+    $channel=$_SERVER['HTTP_X_TEST_MEDIA']==='max'?'max':'telegram';
+    $item=$channel==='max'
+        ? ['type'=>'image','provider'=>'max','local_media'=>['id'=>str_repeat('a',32),'type'=>'image']]
+        : ['type'=>'file','provider'=>'telegram','telegram_file_id'=>'synthetic','size'=>25000000];
+    // Fail before the Telegram transport on the declared size. No provider I/O.
+    if ($channel==='telegram') define('TELEGRAM_BOT_TOKEN','synthetic');
+    $pdo->exec('ALTER TABLE conversations ADD COLUMN external_chat_id TEXT');
+    $pdo->prepare('UPDATE conversations SET channel=? WHERE id=9')->execute([$channel]);
+    $pdo->prepare('UPDATE messages SET channel=?,metadata_json=? WHERE id=10')
+        ->execute([$channel,json_encode(['attachments'=>[$item]],JSON_THROW_ON_ERROR)]);
+}
 if (isset($_SERVER['HTTP_X_TEST_REVOKED'])) $pdo->exec('DELETE FROM manager_projects');
 $pdo->exec('PRAGMA query_only=ON');
 Manager3ReadHttp::serve(ManagerHttp::startJson(...));
@@ -407,6 +421,40 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
   const detail=await read(request);
   assert.equal(detail.messages[0].text,'Есть багаж?');
   assert.equal(detail.ghost_audit,null);
+  for (const path of [
+    'integrations/MaxCredentialProvider.php',
+    'integrations/MaxInboundMediaDownloadAdapter.php',
+    'services/DiagnosticLogger.php',
+    'services/ManagerMaxMediaService.php',
+    'services/ManagerMediaConversation.php',
+    'services/ManagerTelegramMediaService.php',
+    'services/MaxInboundMediaArchiveService.php',
+    'services/ProjectClientCredentialStore.php',
+    'services/ProjectClientRegistry.php',
+    'services/ProjectMaxConnection.php',
+  ]) await copy(path);
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/2kAAAAASUVORK5CYII=','base64');
+  await mkdir(join(dir,'archive'));
+  await writeFile(join(dir,'archive','a'.repeat(32)+'.bin'),png);
+  for (const channel of ['max','telegram']) {
+    const source={'X-Test-Media':channel};
+    const message=(await read(request,200,source)).messages[0];
+    const {index,revision}=message.attachments[0];
+    const fields={...request,action:'attachment',message_id:message.id,attachment:index,revision};
+    const stale=(revision[0]==='0'?'1':'0')+revision.slice(1);
+    await read({...fields,revision:stale},404,source);
+    await read(fields,403,{...source,'X-Test-Revoked':'1'});
+    if (channel==='telegram') {
+      await read(fields,413,source);
+      continue;
+    }
+    const image=await fetch(base+'/manager/manager3-read.php',{method:'POST',
+      headers:{...headers,...source},body:JSON.stringify(fields)});
+    assert.equal(image.status,200);
+    assert.equal(image.headers.get('cache-control'),'no-store');
+    assert.equal(image.headers.get('content-type'),'image/png');
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()),png);
+  }
   for (const fields of [request,{action:'inbox',csrf}]) {
     assert.deepEqual(await read(fields,403,{'X-Test-Revoked':'1'}),{ok:false,error:'unavailable'});
   }
