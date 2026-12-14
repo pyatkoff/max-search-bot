@@ -176,6 +176,29 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const draft=set?.items[set.index]?.draft;
     return !!draft && !draft.previewedTurn;
   }
+  // Only the current inbox row can carry a completed step. A fresh list
+  // has new row objects. Never copy a suggestion into a draft to track it.
+  const reviewedTurns=new WeakMap();
+  function nextIdea(row,direct) {
+    if (!ideas || !visible.has(row)) return null;
+    const others=Array.from(visible.keys()).filter(person=>person!==row && person.action);
+    const person=others.find(p=>p.action==='task' && (!hasDraft(p) || interrupted(p))) ||
+      others.find(p=>p.action!=='review' && !hasDraft(p) && !reviewedTurns.has(p)) ||
+      others.find(interrupted);
+    if (!person) return null;
+    const resume=interrupted(person);
+    const reply=direct && person.action==='reply';
+    const action=resume?'Сверить черновик':reply?'К ответу':ideaFor(person)[0];
+    const label=(resume?'Вернуться':'Дальше')+' · '+(person.name || 'Без имени')+' · '+channelLabel(person)+' — '+action;
+    return {person,entry:visible.get(person),resume,reply,label};
+  }
+  function canAdvance(row,candidate) {
+    if (!candidate || closed || busy || !ideas || selected!==row || root.hidden || doc.hidden ||
+        sheet || switcher || (connect && !doc.hasFocus())) return false;
+    const {person,entry,resume}=candidate;
+    return visible.get(person)===entry && list.contains(entry) &&
+      (resume ? interrupted(person) : !hasDraft(person));
+  }
   function kopecks(raw) {
     const match=/^([0-9]{1,9}|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3}){1,2})(?:[.,]([0-9]{1,2}))?$/.exec(raw?.trim());
     return match ? Number(match[1].replace(/\s/g,''))*100+Number((match[2]||'').padEnd(2,'0')) : null;
@@ -427,7 +450,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const set=journeys.get(key) || {index:0,items:[{}]};
     // A completed preview belongs to the turn it answered. Keep no history
     // or Ghost in a draft. A matching ID never waives review on reopen.
-    const lastTurn=question?.id ?? messages.findLast(m=>m.author==='manager')?.id ?? -1;
+    const lastReply=!question && messages.findLast(m=>m.author==='manager');
+    const lastTurn=question?.id ?? lastReply?.id ?? -1;
+    if (reviewedTurns.get(row)!==lastTurn) reviewedTurns.delete(row);
     for (const item of set.items) {
       if (item.draft?.previewedTurn && item.draft.previewedTurn!==lastTurn) delete item.draft.previewedTurn;
     }
@@ -527,7 +552,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     dialog.append(top);
     // The reader has already resolved the open question. A trailing service
     // event must not hide a manager reply or displace a newer customer turn.
-    const latest=!question && hasDraft(row) && messages.findLast(message=>message.author==='manager');
+    const latest=hasDraft(row) && lastReply;
     if (latest) {
       dialog.append(el('p','m3in-question','Менеджер уже ответил. Сверьте черновик с сообщением ниже.'),
         el('p','m3in-quote',latest.text || 'Сообщение без текста'));
@@ -551,7 +576,23 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (closed || root.hidden || doc.hidden || rendered!==messages || row!==selected || dialog.open) return;
       // A colleague may have answered since the list was rendered. Leave
       // the fresh conversation open instead of proposing another reply.
-      if (fromQueue && !question && !hasDraft(row)) return;
+      if (fromQueue && !question && !hasDraft(row)) {
+        if (lastReply) {
+          footer.querySelector('[role="status"]').textContent='Менеджер уже ответил';
+          const next=nextIdea(row,true);
+          if (next) {
+            const proceed=button('m3in-continue',next.label,event=>{
+              if (event.detail>1 || dialog.open || changed || !chat.contains(proceed) ||
+                  !canAdvance(row,next)) return;
+              reviewedTurns.set(row,lastTurn);
+              openRow(next.person,next.entry,next.resume,next.reply);
+            });
+            chat.append(proceed);
+          }
+        }
+        return;
+      }
+      chat.querySelector('.m3in-continue')?.remove();
       direct=fromQueue;
       journeys.set(key,set);
       choices();
@@ -611,25 +652,25 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     let candidate=null;
     const advance=button('m3in-next','',event=>{
       if (!active() || preview.hidden || advance.hidden || changed || event.detail>1 ||
-          !candidate || busy || !ideas || (connect && !doc.hasFocus())) return;
-      const {person,entry,resume}=candidate;
-      if (visible.get(person)!==entry || !list.contains(entry) ||
-          (resume ? !interrupted(person) : hasDraft(person))) return;
+          !canAdvance(row,candidate)) return;
+      // Timers may be late after a background pause.
+      if (inserted && !valid()) return sync(null);
+      if (trip.value()===null) {
+        if (item.draft) delete item.draft.previewedTurn;
+        edit();
+        update();
+        return;
+      }
+      const {person,entry,resume,reply}=candidate;
       finish();
-      openRow(person,entry,resume,fromQueue() && person.action==='reply');
+      openRow(person,entry,resume,reply);
     });
     advance.hidden=true;
     function proposeNext() {
-      if (!ideas || !hasDraft(row) || !visible.has(row)) return;
-      // Keep due tasks first, then fresh work, then an unfinished reply.
-      const others=Array.from(visible.keys()).filter(person=>person!==row && person.action);
-      const person=others.find(p=>p.action==='task' && (!hasDraft(p) || interrupted(p))) ||
-        others.find(p=>p.action!=='review' && !hasDraft(p)) || others.find(interrupted);
-      if (!person) return;
-      const resume=interrupted(person);
-      candidate={person,entry:visible.get(person),resume};
-      const action=resume?'Сверить черновик':fromQueue() && person.action==='reply'?'К ответу':ideaFor(person)[0];
-      advance.textContent=(resume?'Вернуться':'Дальше')+' · '+(person.name || 'Без имени')+' · '+channelLabel(person)+' — '+action;
+      if (!hasDraft(row) && !(inserted && valid())) return;
+      candidate=nextIdea(row,fromQueue());
+      if (!candidate) return;
+      advance.textContent=candidate.label;
       advance.hidden=false;
     }
     const active=()=>isCurrent() && body.contains(field);
@@ -766,6 +807,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         preview.hidden=false;
         field.hidden=true;
         if (item.draft) item.draft.previewedTurn=lastTurn;
+        else if (inserted && ideas && row.action==='reply') reviewedTurns.set(row,lastTurn);
         proposeNext();
       } else {
         edit();
@@ -784,6 +826,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       verified.checked=false;
+      reviewedTurns.delete(row);
       if (inserted && field.value===suggestion?.text) {
         // Undo back to the exact proposal is not a personal edit.
         delete item.draft;
@@ -812,6 +855,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         trip.close();
       }
       if (stale || (inserted && !valid())) {
+        reviewedTurns.delete(row);
         if (!item.draft) field.value='';
         inserted=false;
         review=!!item.draft;
@@ -1261,6 +1305,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // A filter change during composition must use the last committed query.
   function renderRows(q=lastFilter?.query ?? '',restore=false) {
     if (closed || search.disabled) return;
+    chat.querySelector('.m3in-continue')?.remove();
     pendingQuery='';
     dismissPreview();
     list.querySelector('.m3in-return')?.classList.remove('m3in-return');

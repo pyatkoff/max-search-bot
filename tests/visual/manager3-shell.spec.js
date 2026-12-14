@@ -5506,3 +5506,70 @@ base('Manager3 Ideas stops the direct reply sequence when a colleague answered',
   expect(calls.map(([a,id])=>id??a)).toEqual(['session','inbox',7,8,9]);
   expect(errors).toEqual([]);
 });
+
+for(const outcome of ['accepted','answered','expired']){
+  base('Manager3 Ideas continues after unedited Ghost · '+outcome,async({page})=>{
+    const conversations=[7,8,9].map(id=>({id,channel:'telegram',project_key:'anytour',
+      display_name:'Гость',next_action:'reply',last_preview_text:'Вопрос '+id}));
+    const {calls,errors}=await openCoreInbox(page,null,{inbox:{conversations}});
+    await page.setViewportSize({width:390,height:740});
+    const reads=[];
+    await page.route('**/manager/manager3-read.php',route=>{
+      const {action,conversation_id:id}=route.request().postDataJSON();
+      reads.push([action,id]);
+      const conversation=conversations.find(row=>row.id===id);
+      const answered=outcome==='answered' && id===8;
+      return route.fulfill({headers:{'Cache-Control':'no-store'},json:{
+        ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},
+        messages:[{id:1,conversation_id:id,sender_type:answered?'manager':'customer',
+          text:answered?'Ответ коллеги':'Вопрос '+id,created_at:'2025-01-01T10:00:00Z'}],
+        ...(!answered && {current_source_id:1,ghost_audit:{state:'ready',viewer_id:2,conversation_id:id,
+          latest_message_id:1,last_tourist_message_id:1,draft:'Идея '+id+' v'+reads.length,
+          expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}})
+      }});
+    });
+    const dialog=page.locator('.m3in-compose'),field=dialog.locator('textarea');
+    const next=dialog.locator('.m3in-next'),start=page.locator('.m3in-entry .m3in-reply').first();
+    await start.click();
+    for(const id of [7,8,9]){
+      if(id===8 && outcome==='answered'){
+        await expect(page.locator('.m3in-bubble p')).toHaveText('Ответ коллеги');
+        await expect(dialog).toHaveCount(0);
+        await expect(page.locator('.m3in-continue')).toContainText('№9');
+        expect(reads).toHaveLength(2);
+        await page.locator('.m3in-continue').click();
+        continue;
+      }
+      await expect(dialog.locator('.m3in-question')).toHaveText('Вопрос '+id);
+      await expect(field).toHaveValue('');
+      await dialog.getByText('Вставить Ghost',{exact:true}).click();
+      await dialog.locator('.m3in-check').click();
+      await expect(dialog.locator('.m3in-answer')).toHaveText('Идея '+id+' v'+(id-6));
+      if(id===9)break;
+      await expect(next).toContainText('№'+(id+1));
+      if(outcome==='expired'){
+        await next.evaluate(button=>{
+          const now=Date.now;
+          Date.now=()=>now()+70000;
+          try{button.click()}finally{Date.now=now}
+        });
+        await expect(field).toHaveValue('');
+        await expect(next).toBeHidden();
+        expect(reads).toEqual([['conversation',7]]);
+        expect(errors).toEqual([]);
+        return;
+      }
+      await next.evaluate(button=>{button.click();button.click()});
+    }
+    await expect(next).toBeHidden();
+    await expect(page.locator('.m3in-has-draft')).toHaveCount(0);
+    await dialog.getByText('К диалогу',{exact:true}).click();
+    await page.getByRole('button',{name:'Сменить диалог'}).click();
+    await start.click();
+    await expect(dialog.locator('.m3in-idea')).toHaveText('Идея 7 v4');
+    await expect(field).toHaveValue('');
+    expect(reads).toEqual([7,8,9,7].map(id=>['conversation',id]));
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox']);
+    expect(errors).toEqual([]);
+  });
+}
