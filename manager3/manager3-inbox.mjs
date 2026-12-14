@@ -180,6 +180,19 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (people && ages.length>Number(people)) return null;
     return ages.every(age=>/^(?:[0-9]|1[0-7])$/.test(age)) ? ages.join(', ') : null;
   }
+  const routeFields=['hotel','depart','back','outbound','inbound'];
+  function fareKey(offer) {
+    return JSON.stringify([...routeFields.map(name=>offer[name]?.trim()),offer.base,offer.bag,offer.outFee,offer.inFee]);
+  }
+  function offerTerms(plan,offer) {
+    const {hotel,depart,back,outbound,inbound}=offer;
+    if (!hotel?.trim() || !outbound?.trim() || !inbound?.trim() ||
+        !/^\d{4}-\d\d-\d\d$/.test(depart) || !/^\d{4}-\d\d-\d\d$/.test(back) ||
+        back<depart || new Date(depart+'T23:59:59').getTime()<=Date.now()) return null;
+    const base=kopecks(offer.base), fees=bagFees(plan,offer);
+    if (!base || !fees || fees.some(([,amount])=>amount===null)) return null;
+    return {base,fees};
+  }
   function tripSummary(plan,ages=childAges(plan.ages,plan.people)) {
     if (!/^[1-9]\d?$/.test(plan.people)) return null;
     if (ages===null) return null;
@@ -187,12 +200,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const lines=[], facts=[];
     for (const [index,offer] of plan.offers.entries()) {
       if (plan.reply && plan.reply!==index+1) continue;
+      if (offer.reviewRoute) return null;
+      const terms=offerTerms(plan,offer);
+      if (!terms) return null;
+      const {base,fees}=terms;
       const {hotel,depart,back,outbound,inbound}=offer;
-      if (!hotel?.trim() || !outbound?.trim() || !inbound?.trim() ||
-          !/^\d{4}-\d\d-\d\d$/.test(depart) || !/^\d{4}-\d\d-\d\d$/.test(back) ||
-          back<depart || new Date(depart+'T23:59:59').getTime()<=Date.now()) return null;
-      const base=kopecks(offer.base), fees=bagFees(plan,offer);
-      if (!base || !fees || fees.some(([,amount])=>amount===null)) return null;
       const charges=fees.map(([,amount])=>amount);
       const total=charges.reduce((sum,amount)=>sum+amount,base), baggage=describeBags(plan,fees);
       facts.push({number:index+1,hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),base,baggage,total,charges});
@@ -358,7 +370,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       close();
       panel.hidden=false;
       const plan=item.plan || {people:'',ages:'',outBags:'1',inBags:'1',offers:[{}]};
-      const syncOffers=[];
+      const syncOffers=[],routeChecks=[];
       const partyNotice=el('small','');
       partyNotice.setAttribute('role','status');
       const result=el('p','m3in-trip-result');
@@ -372,8 +384,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         partyNotice.hidden=!invalid && !plan.partyChanged;
         partyNotice.textContent=invalid?'Укажите возраст каждого ребёнка от 0 до 17 лет через запятую. Проверьте число туристов.':
           plan.partyChanged?'Состав группы изменился. Сверьте размещение и заново укажите цены и багаж.':'';
+        for (const check of routeChecks) check();
         const summary=tripSummary(plan,ages);
+        const pending=plan.offers.findIndex((offer,i)=>(!plan.reply || plan.reply===i+1) && offer.reviewRoute);
         result.textContent=summary?.text || 'Заполните условия обоих перелётов и все доплаты. Неизвестную сумму оставьте пустой.';
+        if (pending>=0) result.textContent='Вариант '+(pending+1)+' изменился. Сверьте условия в его карточке.';
         if (summary?.facts.length===2) result.textContent+='\n\n'+comparison(summary.facts);
         if (sameHotel) sameHotel.hidden=!plan.offers[0].hotel?.trim();
         confirm.disabled=changed() || !summary || !deadline(summary);
@@ -397,8 +412,24 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         control.value=model[name]||'';
         wrap.append(control);
         parent.append(wrap);
+        // Treat a typing session as one edit. A select-all replacement can
+        // start another edit without a blur or a change of focus.
+        let replacing=false;
+        if (routeFields.includes(name) || type==='money') {
+          const capture=()=>{replacing=type==='money'?kopecks(model[name])!==null:!!model[name]?.trim()};
+          control.addEventListener('focus',capture);
+          control.addEventListener('change',capture);
+          if (type==='money') control.addEventListener('beforeinput',()=>{
+            if (control.selectionStart===0 && control.selectionEnd===control.value.length) capture();
+          });
+        }
         control.addEventListener('input',()=>{
           if (!active() || !panel.contains(control)) return;
+          // The first entry of a date or flight can follow the base price.
+          // Replacing an existing value also matters with incomplete charges.
+          if (routeFields.includes(name) && replacing && (model.base || model.bag)) {
+            model.reviewRoute??=fareKey(model);
+          }
           const counts=name==='outBags' || name==='inBags';
           const party=name==='people' || (name==='ages' && childAges(model.ages)!==childAges(control.value));
           if ((counts || party) && model[name]!==control.value) {
@@ -408,19 +439,25 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
                 const previous=item.confirmed?.facts.find(fact=>fact.number===index+1);
                 retirePrices(plan,offer,plan.removed??=prices(),previous?.base);
                 offer.base='';
+                delete offer.reviewRoute;
                 plan.partyChanged=true;
               } else if (counts && (offer.bag || withoutBags(plan))) {
                 retirePrices(plan,offer,plan.removed??=prices());
               }
               offer.bag=offer.outFee=offer.inFee='';
             }
-          } else if ((name==='bag' || (!control.value && type==='money')) && model[name]) {
-            retirePrices(plan,model,plan.removed??=prices());
+          } else if (model[name] && model[name]!==control.value &&
+              (name==='bag' || (type==='money' && (!control.value || replacing)))) {
+            const keepBase=type==='money' && name!=='base' && control.value;
+            retirePrices(plan,model,plan.removed??=prices(),keepBase?kopecks(model.base):null);
           }
+          if (type==='money') replacing=false;
           model[name]=control.value;
           item.plan=plan;
           if (name!=='until') until.value='';
           if (name==='bag') model.outFee=model.inFee='';
+          // Undoing a typo is safe only with the original fare and fees.
+          if (model.reviewRoute && model.reviewRoute===fareKey(model)) delete model.reviewRoute;
           if (party || counts || name==='bag') for (const sync of syncOffers) sync();
           refresh();
           onChange();
@@ -463,7 +500,22 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         }
         syncOffers.push(sync);
         sync();
-        group.append(fees);
+        const warning=el('small','','Изменились даты, рейс или размещение. Проверьте оба перелёта, багаж и цену у оператора.');
+        const verify=button('','Сверил рейсы, багаж и цену',event=>{
+          if (!active() || changed() || !panel.contains(event.currentTarget) || event.detail>1 ||
+              !offer.reviewRoute || !offerTerms(plan,offer)) return;
+          delete offer.reviewRoute;
+          // Even the same total can be attached to the old hotel in a note.
+          plan.removed??=prices();
+          until.value='';
+          refresh();
+          onChange();
+        });
+        routeChecks.push(()=>{
+          warning.hidden=verify.hidden=!offer.reviewRoute;
+          verify.disabled=verify.hidden || changed() || !offerTerms(plan,offer);
+        });
+        group.append(fees,warning,verify);
         panel.append(group);
       });
       const second=plan.offers.length===2;
