@@ -2204,7 +2204,33 @@ async function observeManager3Interface({pin,activation,observe}) {
 // Read-only first-interface proposal. The original deployment and its completed
 // terminal still authenticate APP. Never feed the proposal to validateRelease,
 // publishDiagnostics or the normal consumer as an installed or unchanged APP.
-async function resolveManager3Interface(api,c,location,{repository,output,pin,activation,proof,observe,readAsset}) {
+async function resolveManager3Interface(api,c,location,preview) {
+  const result=await collectManager3Interface(api,c,location,preview);
+  requireValue(same(result.interface,preview.proof),'interface_proof_changed');
+  return result;
+}
+
+// Synthetic producer only. No command, upload, receipt write or activation.
+// The caller supplies the publisher's original pin and switch receipt. Do not
+// take a completed proof from the producer, or depend on its future Jobs step.
+async function prepareManager3Evidence({api,env,event,repository,output,pin,activation,observe,readAsset}) {
+  const {verifyInterfaceProducer,requireInterfaceBinding}=require('./release_slot_close');
+  ({pin,activation}=clone({pin,activation}));
+  const preview={repository,output,pin,activation,observe,readAsset};
+  const check=()=>verifyInterfaceProducer(api,env,event,pin,activation);
+  const original=await check();
+  const location=await readRecord(api);
+  const result=await collectManager3Interface(api,{sha:pin.merge,deploy:Number(pin.run_id)},location,preview);
+  requireValue(same(original,await check()),'interface_jobs_changed');
+  await requireOps(api,pin.base);
+  await observeManager3Interface(preview);
+  requireValue(same(await readRecord(api),location),'interface_CORE_changed');
+  await requireInterfaceBinding(api,pin,original.created_at);
+  requireValue((await api('GET',API_ROOT+'/git/ref/heads/main'))?.object?.sha===pin.merge,'main_changed');
+  return {...result,proof_digest:digest(result.interface)};
+}
+
+async function collectManager3Interface(api,c,location,{repository,output,pin,activation,observe,readAsset}) {
   const {collectInterfaceProof}=require('./manager3_ui_proof');
   const {installation,release:prior}=validateRelease(location.record);
   requireValue(pin.merge===c.sha&&pin.run_id===String(c.deploy)&&pin.base===installation.sha
@@ -2227,7 +2253,6 @@ async function resolveManager3Interface(api,c,location,{repository,output,pin,ac
     return {...current,location:fresh,pr,main,record};
   };
   const result=await collectInterfaceProof(repository,output,pin,activation,live,readAsset);
-  requireValue(same(result,proof),'interface_proof_changed');
   return {kind:result.kind,phase:result.phase,repository_sha:c.sha,application_sha:installation.sha,
     baseline_eligible:false,ready:false,perform_actions:false,installation,interface:result};
 }
@@ -2849,9 +2874,9 @@ async function readInterfacePreview(api,c,parent,location,preview) {
   const {verifyInterfaceReader,requireInterfaceBinding}=require('./release_slot_close');
   const {pin}=preview;
   const check=()=>verifyInterfaceReader(api,c,parent,preview);
-  await check();
+  const jobs=await check();
   const result=await resolveManager3Interface(api,{sha:c.sha,deploy:parent.id},location,preview);
-  await check();
+  requireValue(same(jobs,await check()),'interface_jobs_changed');
   await requireOps(api,pin.base);
   await observeManager3Interface(preview);
   await requireInterfaceBinding(api,pin,parent.created_at);
@@ -3055,7 +3080,7 @@ module.exports={provePublisherMediaEvidence,provePublisherKeyboardPrewriteHistor
   runIdentity,boundedList,readRecord,requireAncestry,publicationName,publicationProof,validatePublication,archiveJson,
   artifactJson,findArtifact,authenticatePublication,readBaseline,makeReadApi,sourceContext,deploymentProof,requireOps,
   v2,intentScan,contentSummary,releaseRecord,acceptedBaseline,planDeployment,currentMergedPull,currentBinding,requireCurrentBinding,admitUnchanged,
-  wrapInstalled,verifyUnchanged,observeManager3Interface,resolveManager3Interface,resolveCurrent,resolveConsumer,resolvePublicationOperation,resolveEditor,hostObservation,argumentsOf,outputs,responseBytes};
+  wrapInstalled,verifyUnchanged,observeManager3Interface,prepareManager3Evidence,resolveManager3Interface,resolveCurrent,resolveConsumer,resolvePublicationOperation,resolveEditor,hostObservation,argumentsOf,outputs,responseBytes};
 if(require.main===module){
   (async()=>{
     const args=argumentsOf(process.argv.slice(2),['resolve-consumer','resolve-publication-operation','resolve-editor','plan-deployment','admit-unchanged','wrap-installed']);

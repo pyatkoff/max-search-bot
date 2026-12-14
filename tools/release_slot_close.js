@@ -440,30 +440,129 @@ function verifyActivation(jobs, run, c, monitorId = null) {
     && job.status === 'completed' && job.conclusion === (c.activation ? 'success' : 'skipped'),
     'activation_unconfirmed');
 }
-// No workflow or command-line option selects this path. Consume only a
-// separately authenticated UI proof. This read-only proposal cannot release a
-// publisher, overwrite diagnostics, or count inherited APP gates as performed.
-async function verifyInterfaceJobs(get,c,proof) {
+// Rehearsal only. Keep Deploy's real source lanes and dependencies. A new
+// receipt would have to be bound *after* the switch in deploy, before verify
+// collects the proof. Neither binding is present in today's installed workflow.
+const SWITCH_BINDING='Bind the Manager3 switch receipt — ';
+const UI_BINDING='Bind the Manager3 interface proof — ';
+const UI_COLLECT='Collect the Manager3 interface proof';
+function interfaceJobSteps(job,required,skipped,post,pending=false) {
+  const steps=job.steps;
+  requireValue(Array.isArray(steps)&&steps.length>0&&steps.length<100
+    &&steps.every(s=>typeof s.name==='string'&&id(s.number))
+    &&new Set(steps.map(s=>s.name)).size===steps.length
+    &&new Set(steps.map(s=>s.number)).size===steps.length,'interface_steps_ambiguous');
+  const ordered=[...steps].sort((a,b)=>a.number-b.number);
+  const current=ordered.findIndex(s=>s.name===UI_COLLECT);
+  if(pending){
+    const active=ordered[current],future=ordered.slice(current+1);
+    requireValue(active?.status==='in_progress'&&active.conclusion===null
+      &&release.stamp(active.started_at)&&active.completed_at===null
+      &&future[0]?.name===UI_BINDING&&future[1]?.name==='Require complete installed verification'
+      &&future.every(s=>['pending','queued'].includes(s.status)&&s.conclusion===null
+        &&s.started_at===null&&s.completed_at===null
+        &&[UI_BINDING,'Require complete installed verification',post,'Complete job'].includes(s.name)),
+      'interface_producer_inactive');
+  }
+  const done=pending?ordered.slice(0,current):ordered;
+  onlyMetadataSteps({steps:done},new Set(['Set up job',...required,post,'Complete job']),required);
+  for(const name of skipped)requireValue(stepResult({steps:done},name)==='skipped','interface_skip_missing');
+  const successful=done.filter(s=>s.conclusion==='success');
+  requireValue(release.same(successful.filter(s=>required.includes(s.name)).map(s=>s.name),required),
+    'interface_step_order');
+  let previous=job.started_at;
+  for(const s of successful){
+    requireValue(release.stamp(s.started_at)&&release.stamp(s.completed_at)
+      &&previous<=s.started_at&&s.started_at<=s.completed_at
+      &&s.completed_at<=(pending?ordered[current].started_at:job.completed_at),'interface_step_order');
+    previous=s.completed_at;
+  }
+}
+
+async function verifyInterfaceJobs(get,c,parent,{switchDigest,proof=null},children=[]) {
+  const producing=proof===null;
   const jobs=release.boundedList(await get('/actions/runs/'+c.deploy+'/attempts/1/jobs?per_page=100'),
     'jobs','incomplete_interface_jobs');
   const names=[...INSTALL_JOBS,'verify'];
-  requireValue(jobs.length===names.length&&names.every(name=>jobs.filter(j=>j.name===name).length===1)
-    &&jobs.every(j=>j.run_id===c.deploy&&j.run_attempt===1&&j.head_sha===c.sha
-      &&j.status==='completed'&&j.conclusion==='success'),'interface_job_unconfirmed');
-  for(const job of jobs.filter(j=>!['deploy','verify'].includes(j.name))){
-    onlyMetadataSteps(job,new Set(['Set up job','Required source checks','Complete job']),['Required source checks']);
+  const byName=new Map(jobs.map(j=>[j.name,j]));
+  requireValue(release.stamp(parent.created_at)&&release.stamp(parent.run_started_at)
+    &&parent.created_at<=parent.run_started_at
+    &&jobs.length===names.length&&names.every(name=>byName.has(name))
+    &&jobs.every(j=>id(j.id)&&j.run_id===c.deploy&&j.run_attempt===1&&j.head_sha===c.sha
+      &&release.stamp(j.started_at)&&parent.run_started_at<=j.started_at
+      &&(producing&&j.name==='verify'?j.status==='in_progress'&&j.conclusion===null&&j.completed_at===null:
+        j.status==='completed'&&j.conclusion==='success'&&release.stamp(j.completed_at)
+        &&j.started_at<=j.completed_at)),'interface_job_unconfirmed');
+  const syntax=byName.get('verify-syntax'),deploy=byName.get('deploy'),verify=byName.get('verify');
+  const lanes=['verify-inventory','verify / diagnostics','verify / application'];
+  requireValue(lanes.every(name=>syntax.completed_at<=byName.get(name).started_at
+      &&byName.get(name).completed_at<=deploy.started_at)
+    &&deploy.completed_at<=verify.started_at
+    &&(producing||(release.stamp(parent.updated_at)&&verify.completed_at<=parent.updated_at))
+    &&children.every(r=>release.stamp(r.created_at)&&verify.completed_at<=r.created_at),'interface_job_order');
+  const setup=['Checkout exact verification SHA','Setup PHP'];
+  for(const name of ['verify-syntax',...lanes]){
+    const checks=name==='verify-syntax'?['PHP syntax check','Select bounded production verification profile']:
+      [name==='verify-inventory'?'Run assigned architecture checks':'Run every required group in this lane'];
+    interfaceJobSteps(byName.get(name),[...setup,...checks],[],'Post '+setup[0]);
   }
-  const activation='Activate the exact Manager3 interface';
-  const prefix='Bind the Manager3 interface proof — ';
-  const publication=prefix+release.digest(proof);
-  for(const [name,required] of [['deploy',activation],['verify',publication]]){
-    const job=jobs.find(j=>j.name===name);
-    requireValue(Array.isArray(job.steps)&&job.steps.filter(s=>s.name===activation
-      ||(typeof s.name==='string'&&s.name.startsWith(prefix))).length===1
-      &&job.steps.some(s=>s.name===required&&s.conclusion==='success'),'interface_publication_mismatch');
-    onlyMetadataSteps(job,new Set(['Set up job','Complete job',required]),[required]);
-  }
+  const bound=(job,prefix,digest)=>{
+    const rows=job.steps?.filter(s=>typeof s.name==='string'&&s.name.startsWith(prefix));
+    requireValue(rows?.length===1&&rows[0].name===prefix+digest&&rows[0].conclusion==='success',
+      'interface_publication_mismatch');
+    return rows[0].name;
+  };
+  interfaceJobSteps(deploy,['Require the complete deployment verification','Checkout exact deployment SHA',
+    'Verify deployment SHA is current main','Resolve original accepted installation and complete release intent',
+    'Prepare canonical SSH private key','Select installation or prove the unchanged application without mutation',
+    'Activate the exact Manager3 interface',bound(deploy,SWITCH_BINDING,switchDigest),'Fail failed installation'],
+    ['Build exact deployment bundle','Sync canonical production checkout',
+      'Apply database migrations and fence the old hotel contour','Reconcile canonical MAX webhook ownership',
+      'Ensure Metrika offline uploader cron','Apply profile and retain exact diagnostic snapshot'],
+    'Post Checkout exact deployment SHA');
+  const required=['Checkout exact installed verification SHA'];
+  if(!producing)required.push(UI_COLLECT,bound(verify,UI_BINDING,release.digest(proof)),'Require complete installed verification');
+  interfaceJobSteps(verify,required,['Admit only unfinished verification without installation',
+    'Publish the proven unchanged result without installed stages','Prepare canonical SSH private key',
+    VERIFY_STEPS.check,VERIFY_STEPS.download,VERIFY_STEPS.status,
+    'Reuse the exact status when only its publication proof failed',release.PENDING_BINDING_STEP,VERIFY_STEPS.cleanup],
+    'Post Checkout exact installed verification SHA',producing);
+  return names.map(name=>{
+    const {id,started_at,completed_at,steps}=byName.get(name);
+    return {id,name,started_at,completed_at,steps};
+  });
 }
+
+function completedInterfaceJobs(get,c,parent,proof,runs){
+  requireValue(release.object(proof),'interface_proof_missing');
+  const children=runs.filter(r=>r.event==='workflow_run'&&(r.path===CLOSER||NOOP_JOBS.has(r.path.slice(PREFIX.length))));
+  return verifyInterfaceJobs(get,c,parent,{switchDigest:proof.switch_digest,proof},children);
+}
+
+// Called only by the synthetic verify step. It cannot wait for itself, a
+// workflow_run consumer, a terminal, or the publication it is about to bind.
+async function verifyInterfaceProducer(api,env,event,pin,activation){
+  const c=await release.sourceContext(env,event,api,release.DEPLOY);
+  requireValue(c.event==='push'&&c.attempt===1&&c.job==='verify'&&event.forced===false
+    &&event.ref==='refs/heads/main'&&event.before===pin.base&&event.after===pin.merge&&c.sha===pin.merge
+    &&c.id===pin.run_id,'interface_producer_context');
+  const get=path=>api('GET',release.API_ROOT+path);
+  const rows=release.boundedList(await get('/actions/runs?head_sha='+c.sha+'&per_page=100'),
+    'workflow_runs','incomplete_runs');
+  const deployments=rows.filter(r=>r.path===release.DEPLOY);
+  requireValue(deployments.length===1&&deployments[0].id===c.run.id
+    &&!rows.some(r=>r.event==='workflow_run'&&r.display_title==='deploy-proof:v1:'+c.id+':1'),'interface_origin');
+  const [parent]=deployments;
+  validRun(parent,c,release.DEPLOY,'push','Deploy production');
+  requireValue(parent.status==='in_progress'&&parent.conclusion===null&&parent.created_at===c.run.created_at
+    &&parent.head_commit?.id===pin.merge&&release.same(parent.head_commit,c.run.head_commit)
+    &&typeof parent.head_commit.message==='string'&&!parent.head_commit.message.includes(ACTIVATION.marker),
+    'interface_origin');
+  const jobs=await verifyInterfaceJobs(get,{sha:c.sha,deploy:parent.id},parent,{switchDigest:release.digest(activation)});
+  await requireInterfaceBinding(api,pin,parent.created_at);
+  return {jobs,created_at:parent.created_at};
+}
+
 function verifyInterfaceTerminal(jobs,c,bindingName=null) {
   const rows=release.boundedList(jobs,'jobs','incomplete_interface_closer');
   const pending=bindingName===null;
@@ -551,7 +650,7 @@ async function verifyInterfaceWave(api,r,terminalJobs,bindingName) {
   const monitor=rows.find(x=>x.path===PREFIX+'modeled-conversion-monitor.yml'&&x.event==='workflow_run');
   verifyActivation(await get('/actions/runs/'+activation.id+'/attempts/1/jobs?per_page=100'),activation,c,monitor.id);
   verifyInterfaceTerminal(terminalJobs,c,bindingName);
-  await verifyInterfaceJobs(get,c,r.interface);
+  await completedInterfaceJobs(get,c,parent,r.interface,rows);
   await verifyMetadataConsumers(api,snapshot.runs,c);
 }
 
@@ -616,14 +715,14 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
     requireValue(!terminalPrepared&&!manager3,'prepared_terminal_already_released');return 'already_released';
   }
   const deadline = now() + 18 * 60 * 1000;
-  let initialGates;
+  let initialGates,initialRuns,initialJobs;
   while (true) {
     await main();
     const observed = await snapshot();
     const pending = [];
     const state = gateState(observed.runs, c, pending);
     if (state === 'ready' && !observed.waiting) {
-      if(manager3)initialGates=gateReferences(observed.runs);
+      if(manager3){initialGates=gateReferences(observed.runs);initialRuns=observed.runs.workflow_runs;}
       break;
     }
     if (now() >= deadline) throw new Refusal('gate_deadline', [...pending, ...observed.pending]);
@@ -646,7 +745,7 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
     originalCore=await release.readRecord(api);
     requireValue(release.same(before,deploy)&&release.same(originalCore.record,deploy)
       &&ops?.sha===manager3.pin.base,'interface_CORE_changed');
-    await verifyInterfaceJobs(get,c,manager3.proof);
+    initialJobs=await completedInterfaceJobs(get,c,event.workflow_run,manager3.proof,initialRuns);
   }else if(deploy?.repository_release){
     requireValue(prepare||(/^[0-9a-f]{64}$/.test(env.PREPARED_RECORD_DIGEST||'')
       &&release.digest(deploy)===env.PREPARED_RECORD_DIGEST),'prepared_result_changed');
@@ -682,7 +781,8 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
   if(manager3){
     await verifyMetadataConsumers(api,finalRuns,c);
     const preview=await release.resolveManager3Interface(api,c,originalCore,manager3);
-    await verifyInterfaceJobs(get,c,manager3.proof);
+    const finalJobs=await completedInterfaceJobs(get,c,event.workflow_run,manager3.proof,finalRuns.workflow_runs);
+    requireValue(release.same(initialJobs,finalJobs),'interface_jobs_changed');
     const closing=await closerJobs();
     verifyConfigure(closing,c);
     verifyInterfaceTerminal(closing,c);
@@ -974,10 +1074,11 @@ async function verifyInterfaceReader(api,c,parent,{pin,proof}) {
     &&parent.head_commit?.id===c.sha&&parent.head_commit.message===deploy.head_commit.message
     &&reader.status==='in_progress'&&reader.conclusion===null&&reader.created_at>=deploy.created_at
     &&reader.display_title===c.run.display_title&&reader.created_at===c.run.created_at,'interface_origin');
-  await verifyInterfaceJobs(get,{sha:c.sha,deploy:parent.id},proof);
+  const jobs=await completedInterfaceJobs(get,{sha:c.sha,deploy:parent.id},deploy,proof,[reader]);
   requireValue(id(pin.pr),'interface_binding_changed');
   const pr=await get('/pulls/'+pin.pr);
   verifyInterfaceBinding(pin,pr,binding(pr,c.sha),deploy.created_at);
+  return jobs;
 }
 async function verifyMetadataConsumers(api,snapshot,c) {
   const get=path=>api('GET','/repos/'+REPOSITORY+path);
@@ -1680,7 +1781,7 @@ module.exports = { REQUIRED, CLOSER, ACTIVATION, context, binding, gateState, se
   publisherBodyRecord,resumePublisherBodyTerminal,
   resumeUnpublishedTerminal,resumePriorWaveTerminal,
   recoveryLog,resumeTerminal,resumeGateTerminal,terminalReads,
-  interfaceTerminalRecord,interfaceActivation,interfacePublicationCommit,verifyInterfaceWave,verifyInterfaceReader,requireInterfaceBinding,
+  interfaceTerminalRecord,interfaceActivation,interfacePublicationCommit,verifyInterfaceWave,verifyInterfaceReader,verifyInterfaceProducer,requireInterfaceBinding,
   verifyConfigure, verifyActivation, closeRelease, makeApi, INSTALL_JOBS, VERIFY_STEPS, stepResult, copiedExecution,
   deploymentHistory, admitVerification, selectRecoveryRuns, selectReleaseRuns, stageStatus, bindingSnapshot, gateReferences,
   onlyMetadataSteps,verifyUnchangedJobs,prepareRecord,PUBLIC_DIAGNOSTIC_JSON,diagnosticsTree,publishDiagnostics,

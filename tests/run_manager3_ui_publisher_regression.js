@@ -60,6 +60,8 @@ async function exercise(dir) {
   const result = await checkPublisher(app, output, expected, async () => { reads++; return snapshot; });
   assert.equal(reads, 2);
   assert.deepEqual(result, expected);
+  // The installed checkout remains on the synthetic CORE throughout.
+  git('checkout', '-q', '--detach', base);
   await verifyInterface(app, output, expected, snapshot, sibling);
   let rejected = 0;
   async function refuse(pin, observations, pattern) {
@@ -102,9 +104,20 @@ async function verifyInterface(app, output, expected, snapshot, sibling) {
     ...Object.fromEntries(R.INSTALL_STAGES.map(s => [s, 'success']))};
   const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
   const operation = sha256(main + '/activate');
-  const activated = {schema: 'anytour.manager3-ui-switch.v1', action: 'activate', operation,
-    application_sha: base, repository_sha: main, source, version,
-    assets: JSON.parse(fs.readFileSync(path.join(output, version, 'manifest.json'))).assets};
+  // Exercise the server receipt format on synthetic file responses without
+  // installing, switching or creating a pointer in the temporary checkout.
+  const activated = R.parseJson(execFileSync('python3', ['-B', '-c', `
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from manager3_ui_switch_result import prepare_observer
+base, source, merge, version, operation, output = sys.argv[2:]
+package = dict(base=base, source=source, version=version)
+observer = prepare_observer(Path.cwd(), merge, package, 'activate', operation)
+responses = {name: (Path(output) / version / name).read_bytes() for name, _ in observer.bodies}
+print(json.dumps(observer.result(responses)))
+`, path.join(root, 'tools'), base, source, main, version, operation, output], {cwd: app,
+    env: {PATH: process.env.PATH, GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1'}}));
   const installed = R.releaseRecord(receipt, {sha: base, id: receipt.run_id, attempt: 1, event: 'push'},
     {content: R.contentSummary(null, base, base), intent: {status: 'no_registered_intent'}});
   const previous = installed.repository_release;
@@ -135,7 +148,7 @@ async function verifyInterface(app, output, expected, snapshot, sibling) {
   assert.equal(proof.baseline_eligible, false);
   assert.equal(proof.kind, 'manager3_interface');
   assert.equal(proof.core.record_digest, R.digest(installed));
-  assert.deepEqual(proof.assets, activated.assets);
+  assert.deepEqual(proof.assets, R.clone(activated.assets));
   assert.throws(() => R.validateRelease({...receipt, repository_release: proof}));
   for (const delta of [{action: 'restore'}, {application_sha: main}, {repository_sha: base},
       {operation: sha256('another')}, {version: version + '1'}, {source: sibling}, {assets: {}},
@@ -184,6 +197,124 @@ async function checkLastBinding(f, observation, resolve) {
   }
 }
 
+// Build the synthetic Jobs response from the checked-in Deploy step names.
+// Only the UI receipt, collection and binding steps are prospective.
+function interfaceJobs(f, activation) {
+  const R=require('../tools/deployment_release');
+  const yaml=fs.readFileSync(path.join(root, R.DEPLOY),'utf8');
+  const native=key=>yaml.split('\n  '+key+':\n')[1].split(/\n  [a-z-]+:/)[0]
+    .split('\n').filter(line=>line.startsWith('      - name: ')).map(line=>line.slice(14));
+  const {parent,own,wave}=f.wave;
+  const at=minute=>new Date(Date.parse(parent.created_at)+minute*60000).toISOString().replace('.000Z','Z');
+  for(const row of [...wave,own].filter(r=>r.event==='workflow_run')){
+    row.created_at=row.run_started_at=row.updated_at=at(5);
+  }
+  const jobs=f.jobs.get(parent.id);
+  for(const j of jobs){
+    const lane=j.name.startsWith('verify / ')?'verify-groups':j.name;
+    const minute=lane==='verify-syntax'?0:lane==='deploy'?2:lane==='verify'?3:1;
+    j.started_at=at(minute);
+    j.completed_at=at(minute+1);
+    const names=native(lane);
+    const skipped=new Set();
+    if(lane==='deploy'){
+      names.slice(6,-1).forEach(name=>skipped.add(name));
+      names.splice(6,0,'Activate the exact Manager3 interface','Bind the Manager3 switch receipt — '+R.digest(activation));
+    }
+    if(lane==='verify'){
+      names[names.findIndex(n=>n.startsWith(R.PENDING_BINDING_STEP))]=R.PENDING_BINDING_STEP;
+      names.slice(1,-1).forEach(name=>skipped.add(name));
+      names.splice(-1,0,'Collect the Manager3 interface proof','Bind the Manager3 interface proof — ');
+    }
+    j.steps=names.map((name,i)=>({name,number:i+1,started_at:at(minute+i/60),completed_at:at(minute+(i+1)/60),
+      status:'completed',conclusion:skipped.has(name)?'skipped':'success'}));
+  }
+  return {jobs,deploy:jobs.find(j=>j.name==='deploy'),verify:jobs.find(j=>j.name==='verify')};
+}
+
+async function produceEvidence(f, inputs, observation) {
+  const R=require('../tools/deployment_release');
+  const {pin,activation}=inputs;
+  const {parent,wave,own}=f.wave;
+  const {jobs,deploy,verify}=interfaceJobs(f,activation);
+  const later=[...wave,own].filter(r=>r.event==='workflow_run');
+  for(const r of later) f.runs.delete(r.id);
+  const before=f.calls.length;
+  const finish=verify.completed_at;
+  parent.status=verify.status='in_progress';
+  parent.conclusion=verify.conclusion=verify.completed_at=null;
+  const collect=verify.steps.at(-3),binding=verify.steps.at(-2);
+  Object.assign(collect,{status:'in_progress',conclusion:null,completed_at:null});
+  for(const s of verify.steps.slice(-2))Object.assign(s,{status:'pending',conclusion:null,started_at:null,completed_at:null});
+  const env={...f.wave.env,GITHUB_EVENT_NAME:'push',GITHUB_RUN_ID:String(parent.id),GITHUB_JOB:'verify',
+    GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+R.DEPLOY+'@refs/heads/main'};
+  const event={repository:repo,ref:'refs/heads/main',before:pin.base,after:pin.merge,forced:false};
+  const prepare=(changes={})=>R.prepareManager3Evidence({api:f.api,env,event,...inputs,...changes});
+  const switchStep=deploy.steps.find(s=>s.name.startsWith('Bind the Manager3 switch'));
+  const receipt=switchStep.name;
+  switchStep.name+='x';
+  await assert.rejects(prepare(),/interface_publication_mismatch/);
+  switchStep.name=receipt;
+  await assert.rejects(prepare({event:{...event,forced:true}}),/interface_producer_context/);
+  await assert.rejects(prepare({env:{...env,GITHUB_JOB:'deploy'}}),/interface_producer_context/);
+  binding.status='in_progress';
+  await assert.rejects(prepare(),/interface_producer_inactive/);
+  binding.status='pending';
+  const application=jobs.find(j=>j.name==='verify / application');
+  application.steps.at(-1).conclusion='skipped';
+  await assert.rejects(prepare(),/noop_resolution_unconfirmed/);
+  application.steps.at(-1).conclusion='success';
+  const switchAction=deploy.steps.find(s=>s.name==='Activate the exact Manager3 interface');
+  [switchAction.number,switchStep.number]=[switchStep.number,switchAction.number];
+  await assert.rejects(prepare(),/interface_step_order/);
+  [switchAction.number,switchStep.number]=[switchStep.number,switchAction.number];
+  f.runs.set(own.id,own);
+  await assert.rejects(prepare(),/interface_origin/);
+  f.runs.delete(own.id);
+  f.runs.set(9124,{...parent,id:9124});
+  await assert.rejects(prepare(),/interface_origin/);
+  f.runs.delete(9124);
+  const start=application.started_at;
+  application.started_at=parent.created_at;
+  await assert.rejects(prepare(),/interface_job_order/);
+  application.started_at=start;
+  const originalId=deploy.id;
+  await assert.rejects(prepare({observe:async()=>{deploy.id=81234;return observation;}}),/interface_jobs_changed/);
+  deploy.id=originalId;
+  for(const key of ['admitted','price_clear']){
+    let reads=0;
+    await assert.rejects(prepare({observe:async()=>({...observation,[key]:++reads<3})}),/admission_revoked/);
+    assert.equal(reads,3);
+  }
+  const originalHead=f.head;
+  let calls=0;
+  await assert.rejects(prepare({observe:async()=>{
+    if(++calls===3)f.putRecord(f.record,originalHead);
+    return observation;
+  }}),/interface_CORE_changed/);
+  f.head=originalHead;
+  await checkLastBinding(f,observation,observe=>prepare({observe}));
+  const result=await prepare();
+  assert.equal(result.ready,false);
+  assert.equal(result.perform_actions,false);
+  assert.equal(result.baseline_eligible,false);
+  assert.equal(result.proof_digest,R.digest(result.interface));
+  assert.equal(result.interface.switch_digest,R.digest(activation));
+  assert.equal(f.calls.slice(before).every(c=>c.method==='GET'&&!later.some(r=>c.path.includes('/actions/runs/'+r.id))),true);
+  console.log(JSON.stringify({synthetic:true,producer:'verify',children:0,writes:0,
+    switch_digest:R.digest(activation),proof_digest:result.proof_digest}));
+  binding.name+=result.proof_digest;
+  for(const s of verify.steps.slice(-3))Object.assign(s,{status:'completed',conclusion:'success',
+    started_at:finish,completed_at:finish});
+  verify.completed_at=finish;
+  parent.status=verify.status='completed';
+  parent.conclusion=verify.conclusion='success';
+  parent.updated_at=finish;
+  f.wave.event.workflow_run=R.clone(parent);
+  for(const r of later)f.runs.set(r.id,r);
+  return {jobs,deploy,verify,proof:result.interface};
+}
+
 async function interfaceReaders(f, manager3, location, observation) {
   const R = require('../tools/deployment_release');
   const C = require('../tools/release_slot_close');
@@ -221,6 +352,13 @@ async function interfaceReaders(f, manager3, location, observation) {
   const live = {...readers[0], status: 'in_progress', conclusion: null};
   f.runs.set(live.id, live);
   const preview = changes => early(live, {manager3Preview: {...manager3, ...changes}});
+  const created=live.created_at;
+  live.created_at=verify.started_at;
+  await assert.rejects(early(live), /interface_job_order/);
+  live.created_at=created;
+  const originalId=deploy.id;
+  await assert.rejects(preview({observe:async()=>{deploy.id=123456;return observation;}}),/interface_jobs_changed/);
+  deploy.id=originalId;
   await assert.rejects(early(live, {manager3Preview: null}), /superseded_deployment_result/);
   await assert.rejects(early(live, {}, {GITHUB_JOB: 'release-slot'}), /interface_consumer/);
   f.runs.set(own.id, own);
@@ -240,9 +378,9 @@ async function interfaceReaders(f, manager3, location, observation) {
   f.hook = ({path}) => path.includes('/contents/ops_status.json') ? {sha: merge} : undefined;
   await assert.rejects(early(live), /diagnostics_unconfirmed/);
   f.hook = null;
-  deploy.steps[1].conclusion = 'success';
+  deploy.steps.find(s=>s.name==='Sync canonical production checkout').conclusion = 'success';
   await assert.rejects(early(live), /operation_executed/);
-  deploy.steps[1].conclusion = 'skipped';
+  deploy.steps.find(s=>s.name==='Sync canonical production checkout').conclusion = 'skipped';
   f.runs.set(4100, {...parent, id: 4100});
   await assert.rejects(early(live), /interface_origin/);
   f.runs.delete(4100);
@@ -272,12 +410,12 @@ async function interfaceReaders(f, manager3, location, observation) {
     return observation;
   }}), /deployment_result_changed/);
   f.head = prior;
-  const proofStep = verify.steps[0].name;
+  const proofStep = verify.steps.at(-2).name;
   await assert.rejects(preview({observe: async () => {
-    verify.steps[0].name = proofStep + 'changed';
+    verify.steps.at(-2).name = proofStep + 'changed';
     return observation;
   }}), /interface_publication_mismatch/);
-  verify.steps[0].name = proofStep;
+  verify.steps.at(-2).name = proofStep;
   const active = f.comment;
   f.comment = {...active, body: 'PR56: установлено, выпуск свободен'};
   await assert.rejects(early(live), /publisher|record|released/);
@@ -294,7 +432,6 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   const R = require('../tools/deployment_release');
   const C = require('../tools/release_slot_close');
   const {fixture, installNoopJobs} = require('./run_deployment_release_regression');
-  const {collectInterfaceProof} = require('../tools/manager3_ui_proof');
   const {base, merge, source} = expected;
   // Close a real synthetic full release first. Its authenticated diagnostics
   // and successful Jobs remain the only evidence for APP.
@@ -315,14 +452,8 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   const pin = {...expected, ...marker, pr: f.pr.number, run_id: String(parent.id), core: {commit, blob, record_digest}};
   const observation = {admitted: true, price_clear: true, active: activation, installed: base,
     operation: pin.operation, run_id: pin.run_id};
-  const proof = await collectInterfaceProof(repository, output, pin, activation, async () =>
-    ({...observation, main: merge, pr: f.pr, record: f.comment, location}), readAsset);
-  const jobs = f.jobs.get(parent.id);
-  const deploy = jobs.find(j => j.name === 'deploy');
-  const verify = jobs.find(j => j.name === 'verify');
-  deploy.steps[0].name = 'Activate the exact Manager3 interface';
-  verify.steps[0].name = 'Bind the Manager3 interface proof — ' + R.digest(proof);
-  verify.steps.splice(1, 1);
+  const {jobs,deploy,verify,proof}=await produceEvidence(f,
+    {repository,output,pin,activation,observe:async()=>R.clone(observation),readAsset},observation);
   const slot = f.jobs.get(own.id).find(j => j.name === 'release-slot');
   slot.steps = [R.TERMINAL_BINDING_STEP, R.TERMINAL_STEP].map((name, i) =>
     ({name, number: i + 1, status: 'pending', conclusion: null}));
@@ -332,6 +463,10 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   const manager3 = {repository, output, pin, activation, proof, observe, readAsset};
   const check = (change = {}, options = {}) => C.closeRelease({...f.options(), prepare: true,
     manager3: {...manager3, ...change}, ...options});
+  const end=deploy.completed_at;
+  deploy.completed_at = verify.completed_at;
+  await assert.rejects(check(), /interface_job_order/, 'verify started before deploy completed');
+  deploy.completed_at=end;
   await interfaceReaders(f, manager3, location, observation);
   reads = 0;
   const result = await check();
@@ -371,9 +506,9 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   oldProof.conclusion = 'failure';
   await assert.rejects(check(), /terminal_step_unconfirmed/);
   oldProof.conclusion = 'success';
-  deploy.steps[1].conclusion = 'success';
+  deploy.steps.find(s=>s.name==='Sync canonical production checkout').conclusion = 'success';
   await assert.rejects(check(), /operation_executed/);
-  deploy.steps[1].conclusion = 'skipped';
+  deploy.steps.find(s=>s.name==='Sync canonical production checkout').conclusion = 'skipped';
   for (const step of slot.steps) {
     const name = step.name;
     step.name += 'unexpected suffix';
@@ -385,11 +520,14 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   slot.steps.push({...pending, status: 'completed', conclusion: 'failure'});
   await assert.rejects(check(), /interface_terminal/);
   slot.steps[1] = pending;
-  const originalBinding = verify.steps[0].name;
+  const originalId=verify.id;
+  await assert.rejects(check({observe:async()=>{verify.id=123456;return observation;}}),/interface_jobs_changed/);
+  verify.id=originalId;
+  const originalBinding = verify.steps.at(-2).name;
   const forged = {...proof, application_sha: merge};
-  verify.steps[0].name = 'Bind the Manager3 interface proof — ' + R.digest(forged);
+  verify.steps.at(-2).name = 'Bind the Manager3 interface proof — ' + R.digest(forged);
   await assert.rejects(check({proof: forged}), /interface_proof_changed/);
-  verify.steps[0].name = originalBinding;
+  verify.steps.at(-2).name = originalBinding;
   const originalHead = f.head;
   for (const changedAt of [2, 3]) {
     let observations = 0;
@@ -553,6 +691,11 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   config.steps.push(sync);
   await assert.rejects(consume(), /interface_terminal/);
   config.steps.pop();
+  const boundReceipt=deploy.steps.find(s=>s.name.startsWith('Bind the Manager3 switch'));
+  const savedReceipt=boundReceipt.name;
+  boundReceipt.name+='x';
+  await assert.rejects(consume(),/interface_publication_mismatch/);
+  boundReceipt.name=savedReceipt;
   const inventory = jobs.find(j => j.name === 'verify-inventory');
   inventory.steps.push(sync);
   await assert.rejects(consume(), /operation_executed/);
@@ -584,9 +727,9 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   oldProof.conclusion = 'failure';
   await assert.rejects(consume(), /terminal_step_unconfirmed/);
   oldProof.conclusion = 'success';
-  verify.steps[0].name = originalBinding + '1';
+  verify.steps.at(-2).name = originalBinding + '1';
   await assert.rejects(consume(), /interface_publication/);
-  verify.steps[0].name = originalBinding;
+  verify.steps.at(-2).name = originalBinding;
   slot.steps.at(-1).conclusion = 'failure';
   await assert.rejects(consume(), /terminal_step_unconfirmed/);
   slot.steps.at(-1).conclusion = 'success';
