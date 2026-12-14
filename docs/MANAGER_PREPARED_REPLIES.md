@@ -900,6 +900,23 @@ For an assigned automatic preview, the full text and inline suggestion
 come from the same verified job. A change of job, ownership, policy or
 context during the request invalidates the entire preview, even if the
 latest message ID and the text of the two drafts happen to match.
+
+An edit followed by a restoration can yield the same context revision and
+second-resolution timestamps. On a tie, the first job's ID may sort above
+its successors. The reader considers the next row only when it belongs
+to that original job's successor range. It still validates the current
+head, policy, ownership, context, expiry and proposal.
+
+For the assigned AnyTour manager, `prepared_status`, `prepared_preview`
+and explicit `prepared` identify the same automatic attempt through
+`prepared_version`. This opaque comparison key is separate from the
+pending-read and Ghost receipt keys. Reading status cannot attest to
+delivery or visibility. An unchanged version can reuse a passive preview.
+On a replacement the editor withdraws only that preview, leaving manual
+input and independently refreshed suggestions untouched. Older servers
+without the key on both responses retain the legacy comparison and cannot
+distinguish attempts with otherwise identical metadata.
+
 The separate waiting-queue readiness flag at take is a candidate count.
 It excludes malformed proposals and legacy text blocked by the automatic
 offer check. The take transaction does not rebuild the message history.

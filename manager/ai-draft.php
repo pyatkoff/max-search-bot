@@ -194,6 +194,14 @@ try {
         if(aiDraftForeignGhost($supervisor,$prepared)){
             aiDraftRespond(['ok'=>true,'prepared'=>false,'automatic_preparation'=>false]);
         }
+        // A restored context can produce another ready job in the same second.
+        // Compare attempts without giving a metadata reader a Ghost receipt.
+        $assignedAutomatic=!$supervisor&&$before['project_key']==='anytour'
+            &&!empty($prepared['prepared'])&&($prepared['preparation_source']??null)==='manager2_automatic';
+        if($assignedAutomatic){
+            if($actor!==$owner||empty($prepared['job_id']))aiDraftRespond(['ok'=>false,'error'=>'context_stale']);
+            $projection['prepared_version']=hash('sha256','prepared-ui-v1:'.$prepared['job_id']);
+        }
         if ($action === 'prepared_status') {
             // Same canonical freshness/ownership/expiry checks, without returning
             // the private proposal or a job identity to the readiness observer.
@@ -224,7 +232,7 @@ try {
             // canonical checks. They are never part of its wire JSON or hash.
             $prepared['promise_candidates']=ManagerPromiseCandidates::project($proposal,$before);
             if($passivePreview){
-                if(!$supervisor&&$before['project_key']==='anytour'&&$prepared['preparation_source']==='manager2_automatic'){
+                if($assignedAutomatic){
                     require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
                     $preview=ManagerAutomaticDraftService::preview($cid,$actor,$prepared,$proposal);
                     if(empty($preview['ok']))aiDraftRespond($preview);

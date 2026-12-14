@@ -30,10 +30,15 @@ final class ManagerPreparedReplyService
     // Existing receipts keep their original ID. Successors share an indexed hex
     // range for this input and contract. Two writers observing the same head
     // choose the same primary key, even within the same SQL timestamp.
+    private static function successorPrefix(string $base): string
+    {
+        return self::AUTOMATIC_JOB_PREFIX.substr(hash('sha256','ghost-revision-v1:'.$base),0,44);
+    }
+
     private static function automaticHeadQuery(int $cid,int $message): array
     {
         $base=self::automaticBaseId($cid,$message);
-        $prefix=self::AUTOMATIC_JOB_PREFIX.substr(hash('sha256','ghost-revision-v1:'.$base),0,44);
+        $prefix=self::successorPrefix($base);
         $headSql="SELECT job_id FROM manager_prepared_replies
             WHERE job_id BETWEEN ? AND ? AND conversation_id=? ORDER BY job_id DESC LIMIT 1";
         $args=[$prefix.'00000001',$prefix.'ffffffff',$cid];
@@ -1012,10 +1017,19 @@ final class ManagerPreparedReplyService
                 $policyFilter.=' AND job_id=?';
                 $args[]=$automaticJob;
             }
-            $q = $pdo->prepare("SELECT * FROM manager_prepared_replies WHERE conversation_id=? AND project_key=? AND purpose='background' AND instruction_revision=? AND latest_message_id=? AND status='ready' AND ((manager_id=? AND context_revision=?) OR (manager_id=0 AND context_revision=?))".$policyFilter.' ORDER BY prepared_at DESC,created_at DESC,job_id DESC LIMIT 1');
+            $q = $pdo->prepare("SELECT * FROM manager_prepared_replies WHERE conversation_id=? AND project_key=? AND purpose='background' AND instruction_revision=? AND latest_message_id=? AND status='ready' AND ((manager_id=? AND context_revision=?) OR (manager_id=0 AND context_revision=?))".$policyFilter.' ORDER BY prepared_at DESC,created_at DESC,job_id DESC LIMIT 2');
             $q->execute($args);
             $row = $q->fetch(PDO::FETCH_ASSOC);
             if(!$row||!self::validRow($row))return $empty;
+            // Successors sort by generation, but the original ID can sort
+            // above all of them when a context is restored in one second.
+            // Resolve only that tie. snapshotFor still requires the exact head.
+            if($automaticJob===null && self::isAutomaticJob($row['job_id'])){
+                $second=$q->fetch(PDO::FETCH_ASSOC);
+                if($second && $second['prepared_at']===$row['prepared_at'] && $second['created_at']===$row['created_at']
+                    && self::validRow($second) && str_starts_with($second['job_id'],self::successorPrefix($row['job_id'])))$row=$second;
+            }
+            $q->closeCursor();
             $until=null;
             if(!self::currentRow($row)||!self::readyTimes($row)){
                 if($automaticJob===null||($until=self::renewableUntil($row))===null)return $empty;

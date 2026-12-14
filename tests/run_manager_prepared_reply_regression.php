@@ -1314,15 +1314,23 @@ function preparedReplyPreviewBinding(): void
     $pdo=preparedReplyFixture('max');
     preparedReplyShiftInboundClock($pdo);
     $pdo->mutate("UPDATE messages SET sender_type='customer',direction='inbound',text='Первая поездка' WHERE id=1");
+    // Pick a base ID that sorts ahead of its successors even if the model
+    // contract changes. SQL timestamps alone cannot distinguish these jobs.
+    for($latest=2;$latest<100;++$latest){
+        $base=ManagerPreparedReplyService::automaticBaseId(101,$latest);
+        $prefix=ManagerPreparedReplyService::AUTOMATIC_JOB_PREFIX.substr(hash('sha256','ghost-revision-v1:'.$base),0,44);
+        if(strcmp($base,$prefix.'ffffffff')>0)break;
+    }
+    $pdo->mutate("UPDATE messages SET id=$latest WHERE id=2");
     $finish=static fn(string $id)=>ManagerAutomaticDraftService::run($id,true,
         static fn()=>['next_action'=>'clarify','draft'=>'Откуда вылет?'],static fn()=>null);
-    $job=ManagerAutomaticDraftService::request(101,2);
+    $job=ManagerAutomaticDraftService::request(101,$latest);
     $finish($job);
     $read=static fn()=>ManagerPreparedReplyService::prepared(101,1,preparedReplySnapshot(),true);
     $first=$read();
     $preview=static fn(array $ready,int $actor=1)=>ManagerAutomaticDraftService::preview(101,$actor,$ready,$ready['proposal']);
     $stale=['ok'=>false,'error'=>'context_stale'];
-    $expected=ManagerAutomaticDraftService::suggestion(101,1,2);
+    $expected=ManagerAutomaticDraftService::suggestion(101,1,$latest);
     $start=count($pdo->executed);
     $writes=$pdo->cacheWrites;
     $result=$preview($first);
@@ -1339,16 +1347,20 @@ function preparedReplyPreviewBinding(): void
     foreach(['Вторая поездка','Первая поездка'] as $text){
         $pdo->mutate('UPDATE messages SET text='.$pdo->quote($text).' WHERE id=1');
         ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
-        $next=ManagerPreparedReplyService::automaticJobId(101,2);
+        $next=ManagerPreparedReplyService::automaticJobId(101,$latest);
         preparedReplyCheck('a pending replacement suppresses the entire earlier preview', $next!==$job && $preview($first)===$stale);
         $finish($next);
+        $pdo->mutate("UPDATE manager_prepared_replies SET created_at='{$first['prepared_at']}',prepared_at='{$first['prepared_at']}',expires_at='{$first['expires_at']}' WHERE conversation_id=101");
         $current=$read();
+        preparedReplyCheck('restored context in one second selects the exact ready successor on both reads',
+            ($current['job_id']??null)===$next && (ManagerPreparedReplyService::prepared(101,1,preparedReplySnapshot())['job_id']??null)===$next);
         preparedReplyCheck('late preview never adopts a successor even with identical draft text',
             $preview($first)===$stale && $current['proposal']['draft']===$first['proposal']['draft']
             && $preview($current)['draft_suggestion']['ghost_version']===ManagerAutomaticDraftService::ghostVersion($next));
     }
     preparedReplyCheck('returning to the original context still requires the exact attempt',
-        $current['revision']===$first['revision'] && $current['job_id']!==$job && $preview($first)===$stale);
+        $current['revision']===$first['revision'] && strcmp($job,$current['job_id'])>0 && $preview($first)===$stale
+        && empty(ManagerPreparedReplyService::prepared(101,1,preparedReplySnapshot(),true,$job)['prepared']));
     $policy=ManagerPreparationPolicy::apply(null,['scope'=>'all','enabled'=>false]);
     $state=$pdo->quote(json_encode(['ai_preparation'=>$policy],JSON_THROW_ON_ERROR));
     $pdo->mutate("INSERT INTO manager_personal_workspace_states VALUES(1,1,$state,'".gmdate('Y-m-d H:i:s')."')");
