@@ -2821,3 +2821,68 @@ test('Native Ghost Text waits for fresh preferences after session recovery '+mod
   expect(state.aiCalls()).toEqual([]);
   clean(state);
 });
+
+for(const width of [390,1440])for(const mode of ['status','preview','typing','miss','twice','trip','bound'])
+test('Native Ghost Text rechecks a late passive read after an empty detail '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  let reads=0,releaseDetail,releaseRead,releaseSecond;
+  const meta=n=>({ok:true,prepared:true,latest_message_id:35,should_draft:true,revision:'1'.repeat(64),
+    prepared_at:visualPreparedAt,expires_at:prepared().expires_at,preparation_source:'manager2_automatic',prepared_version:String(n).repeat(64)});
+  const state=await setup(page,{nativeGhost:true,preparedStatus:async()=>{
+    const n=++reads;
+    if(n===1)return {ok:true,prepared:false,automatic_preparation:false};
+    if(n===2&&mode==='status')await new Promise(resolve=>{releaseRead=resolve});
+    if(n===3&&mode==='miss')return {ok:true,prepared:false,automatic_preparation:true};
+    return meta(n);
+  },previewHandler:async()=>{
+    const n=reads,draft=n===2?'Первый вариант':'Проверенный вариант';
+    if(n===2&&mode!=='status')await new Promise(resolve=>{releaseRead=resolve});
+    if(n===3&&mode==='twice')await new Promise(resolve=>{releaseSecond=resolve});
+    return {body:prepared({...meta(n),draft,draft_suggestion:nativeSuggestion(35,{latest_message_id:35,draft,ghost_version:String(n).repeat(64)})})};
+  }});
+  const ghost=page.locator('.m2ReplyGhostText'),reply=page.locator('#replyText');
+  await expect.poll(()=>reads).toBe(1);
+  await settled(page);
+  const holdDetail=async route=>{
+    if(route.request().postDataJSON().action==='detail'&&!releaseDetail){
+      await new Promise(resolve=>{releaseDetail=resolve});
+      if(mode==='bound')return route.fulfill({json:{ok:true,conversation:{id:11,status:'manager',manager_id:7,channel:'telegram'},
+        messages:state.messages.get(11),supervisor_read:false,owner_read:false,ghost_pending:true,ghost_binding:'b'.repeat(64),draft_suggestion:null}});
+    }
+    return route.fallback();
+  };
+  await page.route('**/manager/api.php',holdDetail);
+  // Returning to the tab starts both the transcript and readiness reads.
+  await ghostTabHidden(page,true);
+  await ghostTabHidden(page,false);
+  await expect.poll(()=>!!releaseDetail&&!!releaseRead).toBe(true);
+  const typing=mode==='typing'||mode==='bound';
+  if(typing)await reply.fill('Мой черновик');
+  if(mode==='trip')await page.evaluate(()=>WorkspaceV2ReplyEditor.invalidateTripGhost());
+  releaseDetail();
+  await page.evaluate(()=>WorkspaceV2Conversation.waitForVisibleRefresh());
+  await page.unroute('**/manager/api.php',holdDetail);
+  const response=page.waitForResponse(r=>r.url().endsWith('/manager/ai-draft.php'));
+  releaseRead();await (await response).finished();
+  const recheck=!['trip','bound'].includes(mode);
+  if(recheck)await expect.poll(()=>reads,{timeout:1400}).toBe(3);
+  if(mode==='twice'){
+    await expect.poll(()=>!!releaseSecond).toBe(true);
+    await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+    releaseSecond();
+  }
+  await settled(page);
+  if(typing){
+    await expect(reply).toHaveValue('Мой черновик');
+    expect(state.calls.filter(c=>c.action==='ghost_text_event')).toEqual([]);
+    if(mode==='typing')await reply.fill('');
+  }
+  const shown=['status','preview','typing'].includes(mode);
+  await expect(ghost).toHaveText(shown?'Проверенный вариант':'');
+  if(shown)await expect(page.locator('.m2ReplyGhost')).toBeInViewport();
+  expect(reads).toBe(recheck?3:2);
+  expect(state.previewCalls()).toHaveLength((mode==='status'?0:1)+(recheck&&mode!=='miss'?1:0));
+  await expect.poll(()=>state.calls.filter(c=>c.action==='ghost_text_event').map(c=>c.ghost_version)).toEqual(shown?['3'.repeat(64)]:[]);
+  expect(state.aiCalls()).toEqual([]);
+  clean(state);
+});

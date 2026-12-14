@@ -353,7 +353,7 @@
       void readStatus(saved);
     },Math.max(1,Math.min((recentRequest||quickAudit)?1000:15000,saved.until-Date.now())));
   }
-  async function readStatus(saved){
+  async function readStatus(saved,rechecking=false){
     if(saved.audit&&!canReadAudit()){if(watch===saved)stopWatching();return}
     if(!preparationPermission().allowed||saved.policyToken!==preparationPermission().token){if(watch===saved)sync();return}
     if(watch===saved&&Date.now()>=saved.until){syncPreparation();return}
@@ -367,6 +367,12 @@
     const detail=S.detail,trip=window.WorkspaceV2ReplyEditor?.tripRevision;
     const acceptsPassiveGhost=()=>S.detail===detail&&trip===window.WorkspaceV2ReplyEditor?.tripRevision
       &&detail.ghost_binding===undefined&&!detail.draft_suggestion?.ghost_version;
+    // Both polls run every 15 seconds. If an empty transcript wins the
+    // race, verify the attempt once on that screen. Never carry text over.
+    const empty=d=>d.ghost_pending===false&&d.ghost_binding===undefined&&!d.draft_suggestion;
+    const crossedEmpty=()=>!rechecking&&detail!==S.detail&&empty(detail)&&empty(S.detail)
+      &&trip===window.WorkspaceV2ReplyEditor?.tripRevision&&canCompose()
+      &&detail.conversation.channel===S.detail.conversation.channel;
     saved.auditQuickUntil=0;
     try{
       const result=await W.request('ai-draft.php','prepared_status',{conversation_id:saved.snapshot.context.conversationId,latest_message_id:saved.snapshot.latest,...(saved.audit?{ghost_audit:true}:{})},{signal:current.controller?.signal,isCurrent});
@@ -386,8 +392,9 @@
           if(!validAttempt(result)||!(timeValue(result.expires_at)>Date.now())){
             withdrawPassiveAttempt(result);clearReady();renderButton();return;
           }
-          rememberReady(result,saved.snapshot,'prepared');
           const nativeGhost=result.preparation_source==='manager2_automatic'&&result.should_draft;
+          if(nativeGhost&&crossedEmpty()){current.crossed=true;return}
+          rememberReady(result,saved.snapshot,'prepared');
           if(!hasReadyProposal(ready,saved.snapshot)&&(!nativeGhost||acceptsPassiveGhost())){
             // Passive full-text reads never generate, register use or move focus.
             const proposal=await W.request('ai-draft.php','prepared_preview',{conversation_id:saved.snapshot.context.conversationId,latest_message_id:saved.snapshot.latest},{signal:current.controller?.signal,isCurrent});
@@ -396,6 +403,7 @@
             if(denyPreparedAccess(proposal,saved))return;
             if((!result.preparation_policy||proposal.preparation_policy?.allowed===true&&proposal.preparation_policy.binding===result.preparation_policy.binding)&&hasReadyProposal(proposal,saved.snapshot)&&proposal.prepared===true&&samePrepared(proposal,result)
                 &&timeValue(proposal.expires_at)>Date.now()&&timeValue(result.expires_at)>Date.now()){
+              if(nativeGhost&&proposal.draft_suggestion?.latest_message_id===saved.snapshot.latest&&crossedEmpty()){current.crossed=true;return}
               if(!(nativeGhost||proposal.draft_suggestion)||acceptsPassiveGhost()){
                 if(proposal.draft_suggestion?.latest_message_id===saved.snapshot.latest
                     &&canCompose()&&!detail.owner_read&&!detail.supervisor_read){
@@ -414,14 +422,21 @@
         withdrawPassiveAttempt(result);
         if(ready?.kind!=='generated'){
           clearReady();
-          if(result.ok===true&&result.prepared===false&&result.automatic_preparation===true)await ensureAutomatic(saved,current,isCurrent);
+          if(!rechecking&&result.ok===true&&result.prepared===false&&result.automatic_preparation===true)await ensureAutomatic(saved,current,isCurrent);
         }
       }else if(ready?.kind!=='generated'&&!passiveAttempts.has(ready?.draft_suggestion))clearReady();
       renderButton();
     }catch(error){
       if(isCurrent()&&saved.audit)clearGhostAudit();
       else if(isCurrent()&&ready?.kind!=='generated'&&!passiveAttempts.has(ready?.draft_suggestion)){clearReady();renderButton()}
-    }finally{if(statusFlight===current){statusFlight=null;syncPreparation();if(saved.refreshStatus){saved.refreshStatus=false;void readStatus(saved)}else scheduleStatus(saved)}}
+    }finally{
+      if(statusFlight===current){
+        statusFlight=null;syncPreparation();
+        if(current.crossed)void readStatus(saved,true);
+        else if(saved.refreshStatus){saved.refreshStatus=false;void readStatus(saved)}
+        else scheduleStatus(saved);
+      }
+    }
   }
   function syncWatch(){
     syncAutomaticIdentity();
