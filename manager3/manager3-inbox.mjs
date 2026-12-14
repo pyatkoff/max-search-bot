@@ -145,7 +145,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   let composer=null;
   // A working quote is separate from the editable answer. Never use a price
   // parsed from chat, Ghost or the other offer. Both fees cover ONE shared bag.
-  const hasDraft=row=>journeys.get(draftKey(row))?.items.some(item=>item.draft || item.plan) || false;
+  const hasDraft=row=>journeys.get(draftKey(row))?.items.some(item=>item.draft || item.plan || item.previous) || false;
   function kopecks(raw) {
     const match=/^([0-9]{1,9}|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3}){1,2})(?:[.,]([0-9]{1,2}))?$/.exec(raw?.trim());
     return match ? Number(match[1].replace(/\s/g,''))*100+Number((match[2]||'').padEnd(2,'0')) : null;
@@ -254,6 +254,23 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (retired.has(cents*(/^т/i.test(unit)?1000:1))) return true;
     }
     return false;
+  }
+
+  // Offer the exact affected phrases for review. Never substitute a new
+  // amount into a sentence that might still recommend the wrong option.
+  function separatePrices(text,retired) {
+    const removed=[], kept=[];
+    for (const line of text.split('\n')) {
+      if (!oldTotal(line,retired)) {kept.push(line);continue}
+      let rest='';
+      for (const part of line.split(/(?<=[.!?…])(?=[ \t\u00a0\u202f]+[\p{Lu}\p{Extended_Pictographic}0-9«])/u)) {
+        if (oldTotal(part,retired)) removed.push(part.trim());
+        else rest+=rest?part:part.trimStart();
+      }
+      if (rest) kept.push(rest);
+    }
+    if (!removed.length) return null;
+    return {before:text,after:kept.join('\n'),phrases:removed.join('\n')};
   }
 
   function tripEditor(item,active,changed,onChange) {
@@ -628,6 +645,72 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     });
     const needsReview=()=>!!item.revision && !!field.value.trim();
     const previousTotal=()=>oldTotal(field.value,item.revision?.retired);
+    const outdated=el('p','m3in-outdated');
+    const overwrite=el('small','','Сохранится только последняя версия текста.');
+    const history=el('details',''), prior=el('p','m3in-prior');
+    let proposal=null;
+    // Keep only offsets into actual edits. An unchanged Ghost must still
+    // expire even if separating the old price undoes the only manual edit.
+    function original(draft) {
+      return draft?.source ? draft.text.slice(...draft.source) : null;
+    }
+    function manual(text,source) {
+      const start=source ? text.indexOf(source) : -1;
+      return {text,source:start<0?null:[start,start+source.length]};
+    }
+    function replaceDraft(draft,ghostOnly=false) {
+      inserted=ghostOnly;
+      verified.checked=false;
+      history.open=false;
+      field.value=draft.text;
+      if (draft.text && !inserted) item.draft=draft;
+      else delete item.draft;
+      review=!!draft.text;
+      update();
+      resume();
+    }
+    const park=button('m3in-only','Отложить фразы с прежней ценой',event=>{
+      if (!active() || park.hidden || event.detail>1 || changed || !preview.hidden ||
+          !trip.panel.hidden || trip.value()===null || proposal?.before!==field.value ||
+          item.draft?.text!==field.value) return;
+      if (proposal.ghostOnly && (!valid() || suggestion.text!==proposal.after)) return update();
+      remember();
+      item.previous={draft:item.draft,after:proposal.ghostOnly?null:proposal.after};
+      const next=manual(proposal.after,original(item.draft));
+      next.start=next.end=next.text.length;
+      next.direction='none';
+      replaceDraft(next,proposal.ghostOnly);
+    });
+    function canRestore() {
+      if (!item.previous) return false;
+      return item.previous.after===null ? inserted && !item.draft && valid() && field.value===suggestion.text :
+        item.previous.after===field.value;
+    }
+    const undo=button('m3in-only','Вернуть прежний текст',event=>{
+      if (!active() || history.hidden || !history.open || undo.hidden || event.detail>1 ||
+          changed || !preview.hidden || !trip.panel.hidden || trip.value()===null ||
+          !canRestore()) return;
+      const draft=item.previous.draft;
+      delete item.previous;
+      replaceDraft(draft);
+    });
+    history.append(el('summary','','Предыдущий текст'),prior,undo);
+    function showPrices(revised,obsolete) {
+      proposal=obsolete && item.draft?.text===field.value ? separatePrices(field.value,revised.retired) : null;
+      if (proposal && proposal.after===original(item.draft)) {
+        if (inserted && valid() && suggestion.text===proposal.after) proposal.ghostOnly=true;
+        else proposal=null;
+      }
+      park.hidden=outdated.hidden=!proposal;
+      overwrite.hidden=!proposal || !item.previous;
+      const phrases=proposal?.phrases||'';
+      if (outdated.textContent!==phrases) outdated.textContent=phrases;
+      history.hidden=!revised || !item.previous;
+      if (history.hidden) history.open=false;
+      const text=history.hidden?'':item.previous.draft.text;
+      if (prior.textContent!==text) prior.textContent=text;
+      undo.hidden=history.hidden || !canRestore();
+    }
     function update() {
       const quote=trip.value();
       trip.update(!preview.hidden);
@@ -640,6 +723,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const revised=preview.hidden && !changed && quote!==null && trip.panel.hidden && item.revision;
       confirmText.hidden=!revised || !needsReview();
       const obsolete=!!revised && previousTotal();
+      showPrices(revised,obsolete);
       verified.disabled=confirmText.hidden || obsolete;
       only.hidden=confirmText.hidden || !quote;
       const warning=!preview.hidden?'':changed?'Диалог изменился. Обновите переписку перед сверкой.':
@@ -700,9 +784,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       remember();
       trip.close();
       edit();
+      showPrices(false,false);
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(idea,insert,trip.toggle,trip.panel,receipt,note,field,confirmText,only,preview,check);
+    body.append(idea,insert,trip.toggle,trip.panel,receipt,note,outdated,overwrite,park,field,history,confirmText,only,preview,check);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       verified.checked=false;
@@ -711,7 +796,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         delete item.draft;
         if (!valid()) return sync(null);
       } else if (field.value) {
-        item.draft={text:field.value};
+        item.draft=manual(field.value,inserted?suggestion?.text:original(item.draft));
         remember();
       } else {
         delete item.draft;
@@ -740,6 +825,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (active()) leave();
       else trip.close();
       suggestion=null;
+      showPrices(false,false);
       note.textContent='';
       field.value=preview.textContent=receipt.textContent=idea.textContent='';
       body.replaceChildren();

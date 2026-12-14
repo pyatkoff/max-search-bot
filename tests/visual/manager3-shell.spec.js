@@ -4690,3 +4690,107 @@ for (const change of ['remove','remove all','clear flight','clear base','clear b
     await expect(dialog.locator('.m3in-check')).toBeDisabled();
   });
 }
+
+for (const width of [390,1440]) {
+  base('Manager3 CORE sets aside the outdated calculation and keeps personal edits at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:800});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), toggle=dialog.locator('.m3in-trip-toggle');
+    const check=dialog.locator('.m3in-check'), preview=dialog.locator('.m3in-answer');
+    const group=dialog.locator('fieldset'), review=dialog.getByRole('checkbox');
+    const park=dialog.getByRole('button',{name:'Отложить фразы с прежней ценой'});
+    const undo=dialog.getByRole('button',{name:'Вернуть прежний текст'});
+    const prior=dialog.getByText('Предыдущий текст',{exact:true});
+    const pick=dialog.getByRole('combobox',{name:'Поездка',exact:true});
+    const quote=async amount=>{
+      await toggle.click();
+      await dialog.locator('[data-trip=people]').fill('2');
+      await fillTrip(group,'У моря',amount);
+      await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+      await dialog.locator('.m3in-trip-apply').click();
+    };
+    await quote('211000');
+    const intro='🌴 У отеля песчаный пляж.', outdated='Этот вариант выгоднее, всего 211 000,00 ₽.';
+    const end='До моря 5 минут.', text=intro+' '+outdated+'\n'+end;
+    await field.fill(text);
+    await expect(park).toHaveCount(0);
+    await quote('215000');
+    await expect(check).toBeDisabled();
+    await expect(park).toBeVisible({timeout:1200});
+    await expect(dialog.locator('.m3in-outdated')).toHaveText(outdated);
+    await park.click();
+    await expect(field).toHaveValue(intro+'\n'+end);
+    await expect(field).toBeFocused();
+    await expect(review).not.toBeChecked();
+    await expect(check).toBeDisabled();
+    await prior.click();
+    await expect(dialog.locator('details p')).toHaveText(text);
+    await undo.click();
+    await expect(field).toHaveValue(text);
+    await expect(review).toBeDisabled();
+    await expect(check).toBeDisabled();
+    await field.fill(outdated+' '+intro+' Итог 211 тыс. руб. за двоих.\n'+end);
+    await park.click();
+    await expect(field).toHaveValue(intro+'\n'+end);
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(intro);
+    await expect(preview).toContainText('215 000');
+    await expect(preview).not.toContainText('211');
+    await expect(prior).toBeHidden();
+    await check.click();
+    await field.fill('Уточню трансфер. '+intro);
+    await prior.click();
+    await expect(undo).toHaveCount(0);
+    await expect(dialog.locator('details p')).toContainText(outdated);
+    await field.evaluate(e=>e.setSelectionRange(3,7));
+    await pick.selectOption('new');
+    await expect(prior).toBeHidden();
+    await expect(dialog).not.toContainText('211');
+    await pick.selectOption('0');
+    await expect(field).toHaveValue('Уточню трансфер. '+intro);
+    expect(await field.evaluate(e=>[e.selectionStart,e.selectionEnd])).toEqual([3,7]);
+    await expect(check).toBeDisabled();
+    await quote('215000');
+    await prior.click();
+    await expect(dialog.locator('details p')).toContainText(outdated);
+    expect(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+    expect(calls.every(([action])=>['session','inbox','conversation'].includes(action))).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const expireFirst of [true,false]) {
+  base('Manager3 separating a price never promotes an untouched Ghost '+(expireFirst?'after expiry':'before expiry'),async({page})=>{
+    await page.clock.install();
+    await openInbox(page,390);
+    await page.locator('.m3in-row').first().click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+    const park=dialog.getByRole('button',{name:'Отложить фразы с прежней ценой'});
+    await dialog.getByText('Вставить Ghost').click();
+    const ghost=await field.inputValue(), manual=ghost+'\nБыло 211 000 ₽.';
+    await field.fill(manual);
+    for (const base of ['211000','215000']) {
+      await dialog.locator('.m3in-trip-toggle').click();
+      await dialog.locator('[data-trip=people]').fill('2');
+      await fillTrip(dialog.locator('fieldset'),'Море',base);
+      await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+      await dialog.locator('.m3in-trip-apply').click();
+    }
+    await expect(park).toBeVisible();
+    if (expireFirst) {
+      await page.clock.fastForward(65000);
+      await expect(field).toHaveValue(manual);
+      await expect(park).toBeHidden({timeout:1000});
+    } else {
+      await park.click();
+      await expect(field).toHaveValue(ghost);
+      await page.clock.fastForward(65000);
+      await expect(field).toHaveValue('',{timeout:1000});
+      await expect(dialog.locator('.m3in-answer')).toBeEmpty();
+    }
+  });
+}
