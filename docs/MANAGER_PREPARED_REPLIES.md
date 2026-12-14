@@ -845,6 +845,8 @@ The first valid event of each kind can arrive after the attempt window.
 The two events identify the same job and conversation, potentially across
 sessions. Missing evidence cannot establish a lost draft or an unopened chat.
 The separate waiting-queue readiness flag at take is a candidate count.
+It excludes malformed proposals and legacy text blocked by the automatic
+offer check. The take transaction does not rebuild the message history.
 Full context checks can still suppress a changed trip or earlier message.
 
 The existing bounded automatic collector compares ready jobs with its
@@ -858,6 +860,10 @@ If both providers fail twice, an unchanged revision stays retired. The
 collector still checks the revision of that retired work, so an earlier
 edit, attachment or profile change can be prepared without a browser.
 The same final input cannot spend that retry by reopening the editor.
+A background continuation carries its exact input ID even when it has
+no webhook timing stamp. If the context changes while that worker runs,
+it can hand off to the new revision after releasing both leases. A missing
+child process still leaves recovery to the scheduled pass.
 For the current job, the collector and the inbound worker resolve the
 latest revision and read its row in one statement. ID-only checks keep
 their narrow query. The context reader checks for a manager reply outside
