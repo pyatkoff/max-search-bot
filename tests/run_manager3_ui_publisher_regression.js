@@ -939,14 +939,20 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
     challenge,stage,previous_digest,...digests})),privateKey).toString('hex');
   const [meta]=f.artifacts.get(deploy.run_id), previous=f.archives.get(meta.id);
   const ds=deploy.steps.find(s=>s.name.startsWith('Bind the Manager3 switch receipt'));
+  const originalSteps=verify.steps;
+  verify.steps=R.clone(originalSteps);
   const vs=proofBinding(verify), names=[ds.name,vs.name];
+  const requestPrefix='Bind Manager3 restore request - ',signaturePrefix='Bind Manager3 restore signature - ';
+  const ss={...vs,name:signaturePrefix,started_at:vs.completed_at};
+  verify.steps.splice(verify.steps.indexOf(vs)+1,0,ss);
+  verify.steps.forEach((s,i)=>s.number=i+1);
+  vs.name=requestPrefix;
   function install(row){
     const archive=uploadArchive(T.member,R.wire(row));
     f.archives.set(meta.id,archive);
     f.artifacts.set(deploy.run_id,[{...meta,size_in_bytes:archive.length,digest:'sha256:'+sha(archive)}]);
     const bound={...row.proof,transfer:{...transfer,zip_sha256:sha(archive)}};
     ds.name=names[0].slice(0,-64)+T.receiptBinding(bound,deploy);
-    vs.name=names[1].slice(0,-64)+R.digest(bound);
   }
 
   const readAsset=async url=>{
@@ -999,7 +1005,6 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   await assert.rejects(confirm({},{...packet,job_id:1}),/interface_upload_mismatch/);
   ds.name=names[0].slice(0,-64)+await confirm();
   const active=R.clone(verify);
-  proofBinding(active).name=names[1].slice(0,-64);
   Object.assign(active,{status:'in_progress',conclusion:null,completed_at:null});
   const collect=active.steps.find(s=>s.name==='Collect the Manager3 interface proof');
   Object.assign(collect,{status:'in_progress',conclusion:null,completed_at:null});
@@ -1015,6 +1020,15 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   ds.name=names[0];
   await assert.rejects(produce(),/interface_publication_mismatch/);
   ds.name=bound;
+  const pendingSignature=active.steps.find(s=>s.name===signaturePrefix);
+  pendingSignature.name=signaturePrefix+'stale';
+  await assert.rejects(produce(),/interface_producer_inactive/);
+  pendingSignature.name=signaturePrefix;
+  const tail=active.steps.filter(s=>s.number>=pendingSignature.number);
+  for(const step of tail)step.number++;
+  await assert.rejects(produce(),/interface_producer_inactive/);
+  for(const step of tail)step.number--;
+  const another=await produce();
   const verified=await produce();
   const expected={...restored,transfer:{...transfer,zip_sha256:digest}};
   assert.deepEqual(verified.restore,expected);
@@ -1033,12 +1047,14 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
     return observe(...args);
   }}),/interface_jobs_changed/);
   active.id=verify.id;
-  const token=Buffer.from(att.challenge+att.signature,'hex').toString('base64url');
-  assert.equal(verified.proof_binding,verified.proof_digest+'.'+token);
-  vs.name=names[1].slice(0,-64)+verified.proof_binding;
-  const validBinding=vs.name;
-  assert.equal(validBinding.length,229);
-  assert.equal(Buffer.byteLength(validBinding),231);
+  const encode=hex=>Buffer.from(hex,'hex').toString('base64url');
+  assert.deepEqual(verified.proof_binding,{request:encode(verified.proof_digest+att.challenge),signature:encode(att.signature)});
+  const validBinding=vs.name=requestPrefix+verified.proof_binding.request;
+  const validSignature=ss.name=signaturePrefix+verified.proof_binding.signature;
+  for(const name of [validBinding,validSignature]){
+    assert(Buffer.byteLength(name)<=123);
+    assert.match(name,/^Bind Manager3 restore (request|signature) - [a-zA-Z0-9_-]{86}$/);
+  }
   f.jobs.set(parent.id,jobs);
   Object.assign(parent,{status:'completed',conclusion:'success'});
   for(const r of later)f.runs.set(r.id,r);
@@ -1047,21 +1063,62 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   verify.id++;
   await assert.rejects(check(),/restore_signature_invalid/);
   verify.id--;
-  // An abbreviated or malformed step name cannot stand in for the full signature.
-  for(const size of [100,128,200,228]){
-    vs.name=validBinding.slice(0,size);
+  // Equal bytes with nonzero unused bits are not a canonical publication.
+  for(const step of [vs,ss]){
+    const valid=step.name;
+    const alias=valid.slice(0,-1)+String.fromCharCode(valid.charCodeAt(valid.length-1)+1);
+    assert.deepEqual(Buffer.from(alias.slice(-86),'base64url'),Buffer.from(valid.slice(-86),'base64url'));
+    for(const name of [valid.slice(0,100),valid.slice(0,-1),valid+'=',valid.slice(0,-1)+'!',alias]){
+      step.name=name;
+      await assert.rejects(check(),/interface_publication_mismatch/);
+    }
+    step.name=valid;
+    step.conclusion='skipped';
     await assert.rejects(check(),/interface_publication_mismatch/);
+    step.conclusion='success';
+    const steps=verify.steps;
+    verify.steps=steps.filter(s=>s!==step);
+    await assert.rejects(check(),/interface_publication_mismatch/);
+    verify.steps=[...steps,{...step,number:99}];
+    await assert.rejects(check(),/interface_publication_mismatch/);
+    verify.steps=steps;
   }
-  vs.name=validBinding.slice(0,-1)+'!';
+  [vs.number,ss.number]=[ss.number,vs.number];
   await assert.rejects(check(),/interface_publication_mismatch/);
+  [vs.number,ss.number]=[ss.number,vs.number];
+  const completedTail=verify.steps.filter(s=>s.number>=ss.number);
+  for(const step of completedTail)step.number++;
+  await assert.rejects(check(),/interface_publication_mismatch/);
+  for(const step of completedTail)step.number--;
   vs.name=names[1].slice(0,-64)+R.digest(expected);
   await assert.rejects(check(),/interface_publication_mismatch/);
-  vs.name=names[1].slice(0,-64)+R.digest(expected)+'.'+token;
+  vs.name=names[1].slice(0,-64)+verified.proof_digest+'.'+encode(att.challenge+att.signature);
   await assert.rejects(check(),/interface_publication_mismatch/);
-  const other=Buffer.from(att.challenge+attestations[1].signature,'hex').toString('base64url');
-  vs.name=names[1].slice(0,-64)+verified.proof_digest+'.'+other;
-  await assert.rejects(check(),/restore_signature_invalid/);
+  vs.name=requestPrefix+encode(R.digest(expected)+att.challenge);
+  await assert.rejects(check(),/interface_publication_mismatch/);
   vs.name=validBinding;
+  ss.name=signaturePrefix+encode(attestations[1].signature);
+  await assert.rejects(check(),/restore_signature_invalid/);
+  ss.name=signaturePrefix+another.proof_binding.signature;
+  await assert.rejects(check(),/restore_signature_invalid/);
+  ss.name=validSignature;
+  // Repack the very same packet, updating both upload metadata and deploy
+  // binding. The verify signature must still require the original ZIP.
+  const repacked=uploadArchive(T.member,JSON.stringify(packet));
+  assert.notEqual(sha(repacked),digest);
+  f.archives.set(meta.id,repacked);
+  f.artifacts.set(parent.id,[{...meta,size_in_bytes:repacked.length,digest:'sha256:'+sha(repacked)}]);
+  ds.name=names[0].slice(0,-64)+T.receiptBinding({...restored,transfer:{...transfer,zip_sha256:sha(repacked)}},deploy);
+  await assert.rejects(check(),/restore_signature_invalid/);
+  install(packet);
+  // Even a second valid pair cannot replace the observed pair during closure.
+  await assert.rejects(check({observe:async (...args)=>{
+    vs.name=requestPrefix+another.proof_binding.request;
+    ss.name=signaturePrefix+another.proof_binding.signature;
+    return observe(...args);
+  }}),/interface_publication_mismatch/);
+  vs.name=validBinding;
+  ss.name=validSignature;
   await assert.rejects(check({observe:async (...args)=>{
     verify.id++;
     return observe(...args);
@@ -1070,7 +1127,7 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   const result=await check();
   assert.equal(result.verify_job_id,verify.id);
   assert.deepEqual(result.verify_attestation,att);
-  assert.equal(result.proof_binding,verified.proof_binding);
+  assert.deepEqual(result.proof_binding,verified.proof_binding);
   assert.equal(result.kind,'manager3_restore');
   assert.equal(result.phase,'restore_evidence_only');
   assert.deepEqual(result.restore,expected);
@@ -1128,9 +1185,10 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   await assert.rejects(check(),/interface_publication_mismatch/);
   assert(f.calls.slice(started).every(c=>c.method==='GET'));
   console.log(JSON.stringify({synthetic:true,restore_preview:result,writes:0,verify_job_id:verify.id,verify_attestation:att,
-    proof_digest:verified.proof_digest,receipt_binding:bound.slice(-64),
+    proof_digest:verified.proof_digest,receipt_binding:bound.slice(-64),verify_steps:[validBinding,validSignature],
     public_key:publicKey.export({format:'der',type:'spki'}).toString('hex'),installed,confirmation}));
-  [ds.name,vs.name]=names;
+  ds.name=names[0];
+  verify.steps=originalSteps;
   f.artifacts.set(deploy.run_id,[meta]);
   f.archives.set(meta.id,previous);
 }

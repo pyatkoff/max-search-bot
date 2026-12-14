@@ -446,7 +446,9 @@ function verifyActivation(jobs, run, c, monitorId = null) {
 const SWITCH_BINDING='Bind the Manager3 switch receipt — ';
 const UI_BINDING='Bind the Manager3 interface proof — ';
 const UI_COLLECT='Collect the Manager3 interface proof';
-function interfaceJobSteps(job,required,skipped,post,pending=false) {
+const RESTORE_REQUEST='Bind Manager3 restore request - ';
+const RESTORE_SIGNATURE='Bind Manager3 restore signature - ';
+function interfaceJobSteps(job,required,skipped,post,pendingBindings=null) {
   const steps=job.steps;
   requireValue(Array.isArray(steps)&&steps.length>0&&steps.length<100
     &&steps.every(s=>typeof s.name==='string'&&id(s.number))
@@ -454,31 +456,32 @@ function interfaceJobSteps(job,required,skipped,post,pending=false) {
     &&new Set(steps.map(s=>s.number)).size===steps.length,'interface_steps_ambiguous');
   const ordered=[...steps].sort((a,b)=>a.number-b.number);
   const current=ordered.findIndex(s=>s.name===UI_COLLECT);
-  if(pending){
+  if(pendingBindings){
     const active=ordered[current],future=ordered.slice(current+1);
     requireValue(active?.status==='in_progress'&&active.conclusion===null
       &&release.stamp(active.started_at)&&active.completed_at===null
-      &&future[0]?.name===UI_BINDING&&future[1]?.name==='Require complete installed verification'
+      &&pendingBindings.every((name,i)=>future[i]?.name===name&&future[i].number===future[0].number+i)
+      &&future[pendingBindings.length]?.name==='Require complete installed verification'
       &&future.every(s=>['pending','queued'].includes(s.status)&&s.conclusion===null
         &&s.started_at===null&&s.completed_at===null
-        &&[UI_BINDING,'Require complete installed verification',post,'Complete job'].includes(s.name)),
+        &&[...pendingBindings,'Require complete installed verification',post,'Complete job'].includes(s.name)),
       'interface_producer_inactive');
   }
-  const done=pending?ordered.slice(0,current):ordered;
+  const done=pendingBindings?ordered.slice(0,current):ordered;
   const expected=['Set up job',...required];
-  if(!pending)expected.push(post,'Complete job');
+  if(!pendingBindings)expected.push(post,'Complete job');
   onlyMetadataSteps({steps:done},new Set(expected),expected);
   for(const name of skipped)requireValue(stepResult({steps:done},name)==='skipped','interface_skip_missing');
   const successful=done.filter(s=>s.conclusion==='success');
   requireValue(release.same(successful.map(s=>s.name),expected)&&done[0].name==='Set up job'
-    &&(pending||(done.at(-2).name===post&&done.at(-1).name==='Complete job')),'interface_step_order');
+    &&(pendingBindings||(done.at(-2).name===post&&done.at(-1).name==='Complete job')),'interface_step_order');
   let previous=job.started_at;
   for(const s of done){
     // A skipped step can carry equal timestamps. It never proves execution.
     if(s.conclusion==='skipped'&&s.started_at===null&&s.completed_at===null)continue;
     requireValue(release.stamp(s.started_at)&&release.stamp(s.completed_at)
       &&previous<=s.started_at&&s.started_at<=s.completed_at
-      &&s.completed_at<=(pending?ordered[current].started_at:job.completed_at),'interface_step_order');
+      &&s.completed_at<=(pendingBindings?ordered[current].started_at:job.completed_at),'interface_step_order');
     previous=s.completed_at;
   }
 }
@@ -526,20 +529,26 @@ async function verifyInterfaceJobs(get,c,parent,{proof,producing=false,readVerif
       'Ensure Metrika offline uploader cron','Apply profile and retain exact diagnostic snapshot'],
     'Post Checkout exact deployment SHA');
   const required=['Checkout exact installed verification SHA'];
+  const restoring=proof.kind==='manager3_restore';
+  const bindings=restoring?[RESTORE_REQUEST,RESTORE_SIGNATURE]:[UI_BINDING];
   if(!producing){
-    let digest=release.digest(proof);
-    if(proof.kind==='manager3_restore'){
-      const row=verify.steps?.find(s=>typeof s.name==='string'&&s.name.startsWith(UI_BINDING));
-      requireValue(typeof readVerification==='function'&&row,'interface_publication_mismatch');
-      digest=readVerification(verify.id,row.name.slice(UI_BINDING.length));
-    }
-    required.push(UI_COLLECT,bound(verify,UI_BINDING,digest),'Require complete installed verification');
+    required.push(UI_COLLECT);
+    if(restoring){
+      const [request,signature]=bindings.map(prefix=>verify.steps?.find(s=>
+        typeof s.name==='string'&&s.name.startsWith(prefix)));
+      requireValue(typeof readVerification==='function'&&request&&signature
+        &&signature.number===request.number+1,'interface_publication_mismatch');
+      const values=readVerification(verify.id,request.name.slice(RESTORE_REQUEST.length),
+        signature.name.slice(RESTORE_SIGNATURE.length));
+      required.push(bound(verify,RESTORE_REQUEST,values.request),bound(verify,RESTORE_SIGNATURE,values.signature));
+    }else required.push(bound(verify,UI_BINDING,release.digest(proof)));
+    required.push('Require complete installed verification');
   }
   interfaceJobSteps(verify,required,['Admit only unfinished verification without installation',
     'Publish the proven unchanged result without installed stages','Prepare canonical SSH private key',
     VERIFY_STEPS.check,VERIFY_STEPS.download,VERIFY_STEPS.status,
     'Reuse the exact status when only its publication proof failed',release.PENDING_BINDING_STEP,VERIFY_STEPS.cleanup],
-    'Post Checkout exact installed verification SHA',producing);
+    'Post Checkout exact installed verification SHA',producing?bindings:null);
   return names.map(name=>{
     const {id,started_at,completed_at,steps}=byName.get(name);
     return {id,name,started_at,completed_at,steps};

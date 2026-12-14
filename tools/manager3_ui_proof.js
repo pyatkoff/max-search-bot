@@ -328,26 +328,29 @@ async function receiveRestoreReceipt(api, parent, inputs, closer) {
   const expected = R.clone(original);
   const {pin} = expected;
   const {proof, evidence} = await readRestorePacket(api, parent, output, expected, authority);
-  // Carry the verify challenge and signature in the existing Jobs binding.
-  // A digest alone would leave the closer unable to authenticate either.
+  // Two ordered verify steps carry all 128 bytes, including the digest
+  // of the complete tuple. Re-encode both fields to reject noncanonical
+  // base64url, including alternate encodings of the unused low bits.
   let verified;
   function binding(verify_job_id, verify_attestation) {
     const proof_digest = R.digest({proof, verify_job_id, verify_attestation});
     const {challenge, signature} = verify_attestation;
-    const token = Buffer.from(challenge + signature, 'hex').toString('base64url');
-    return {verify_job_id, verify_attestation, proof_digest, proof_binding:proof_digest + '.' + token};
+    const encode = hex => Buffer.from(hex, 'hex').toString('base64url');
+    const proof_binding = {request:encode(proof_digest + challenge), signature:encode(signature)};
+    return {verify_job_id, verify_attestation, proof_digest, proof_binding};
   }
-  function readVerification(jobId, suffix) {
-    R.requireValue(id(jobId) && typeof suffix === 'string' && /^[a-f0-9]{64}\.[a-zA-Z0-9_-]{128}$/.test(suffix),
-      'interface_publication_mismatch');
-    const bytes = Buffer.from(suffix.slice(65), 'base64url').toString('hex');
+  function readVerification(jobId, request, signature) {
+    R.requireValue(id(jobId) && [request, signature].every(value =>
+      typeof value === 'string' && /^[a-zA-Z0-9_-]{86}$/.test(value)), 'interface_publication_mismatch');
+    const challenge = Buffer.from(request, 'base64url').subarray(32).toString('hex');
     const previous = R.digest({proof, verify_job_id:jobId});
-    const attestation = evidence.authenticate('verify_readback', previous, bytes.slice(0,64), bytes.slice(64));
+    const attestation = evidence.authenticate('verify_readback', previous, challenge,
+      Buffer.from(signature, 'base64url').toString('hex'));
     const current = binding(jobId, attestation);
-    R.requireValue(suffix === current.proof_binding && (!verified || R.same(verified, current)),
+    R.requireValue(R.same({request, signature}, current.proof_binding) && (!verified || R.same(verified, current)),
       'interface_publication_mismatch');
     verified = current;
-    return suffix;
+    return current.proof_binding;
   }
   async function inspect(c, location) {
     R.requireValue(closer === undefined || verified, 'interface_publication_mismatch');
