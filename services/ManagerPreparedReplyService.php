@@ -348,6 +348,8 @@ final class ManagerPreparedReplyService
                                     &&$last['context_revision']===$prior['context_revision']){
                                     $reuse=$prior['status']==='pending'
                                         ? $last['status']==='pending' : !$captureCurrent;
+                                }elseif(!$captureCurrent && $last!==null){
+                                    $reuse=self::refreshedAfterTake($pdo,$actor,$last,$prior,$snapshot);
                                 }
                             }
                         }
@@ -428,7 +430,7 @@ final class ManagerPreparedReplyService
         if(!$bound&&self::waitingTakeOwner($pdo,$row)!==$actor)return true;
         $current=self::currentRow($row);
         if($row['status']==='pending'&&$current)return false;
-        $exhausted=false;
+        $exhausted=false;$previous=null;
         if(!$current&&$generation>0){
             $previous=self::previousAutomatic($pdo,$cid,$source['id'],$id,$generation);
             $exhausted=$previous!==null&&$previous['customer_input_revision']===$source['revision']
@@ -440,13 +442,37 @@ final class ManagerPreparedReplyService
         if($row['status']==='pending'&&!$exhausted)return true;
         if(!$current&&!$exhausted&&self::renewableUntil($row)===null){
             $proposal=json_decode($row['proposal_json']??'',true,16);
-            if(!empty($proposal['should_draft'])&&($proposal['next_action']??'no_contact')!=='no_contact')return true;
+            if(!empty($proposal['should_draft'])&&($proposal['next_action']??'no_contact')!=='no_contact'){
+                if($previous!==null && (int)$previous['manager_id']===0 && $actor>0){
+                    $otherAttempts=$check;
+                    $check=static fn(array $snapshot):bool=>
+                        self::refreshedAfterTake($pdo,$actor,$previous,$row,$snapshot)
+                        || ($otherAttempts!==null && $otherAttempts($snapshot));
+                }
+                return true;
+            }
         }
         // Only a lawful take may compare the owner-independent waiting revision.
         $field=$bound?'revision':'preparation_revision';
         $expected=$row['context_revision'];
         $check=static fn(array $snapshot):bool=>$expected===($snapshot[$field]??null);
         return true;
+    }
+
+    // A waiting job and its assigned replacement hash the same evidence
+    // differently. Count the refresh only when both match one fresh snapshot
+    // and the original take still binds the waiting job to this manager.
+    private static function refreshedAfterTake(PDO $pdo,int $actor,array $waiting,array $owned,array $snapshot): bool
+    {
+        return $actor>0 && (int)$owned['manager_id']===$actor && (int)$waiting['manager_id']===0
+            && $owned['status']==='ready' && $waiting['status']==='ready'
+            && (int)$waiting['conversation_id']===(int)$owned['conversation_id']
+            && (int)$waiting['latest_message_id']===(int)$owned['latest_message_id']
+            && $waiting['instruction_revision']===$owned['instruction_revision']
+            && $waiting['customer_input_revision']===$owned['customer_input_revision']
+            && $owned['context_revision']===($snapshot['revision']??null)
+            && $waiting['context_revision']===($snapshot['preparation_revision']??null)
+            && self::waitingTakeOwner($pdo,$waiting)===$actor;
     }
 
     private static function attemptsExhausted(PDO $pdo,int $cid,int $message,string $head,

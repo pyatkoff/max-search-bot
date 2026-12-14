@@ -656,6 +656,7 @@ function preparedReplyRun(): void
     preparedReplyManager3Inbox();
     preparedReplySolAutomatic();
     preparedReplyLateClarifications();
+    preparedReplyWaitingRefresh();
     preparedReplyTransferRetries();
     preparedReplyContinuation();
     preparedReplyLatePending();
@@ -1522,6 +1523,79 @@ function preparedReplyDisabledCollector(): void
         $on=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
         preparedReplyCheck("$scope re-enabled preparation uses the new authorization",
             ($on['queue']['inserted']??null)===1&&!$pdo->sourceWriteAttempts);
+    }
+}
+
+function preparedReplyWaitingRefresh(): void
+{
+    require_once dirname(__DIR__).'/services/Manager3ConversationSnapshot.php';
+    $quote=static fn()=>['next_action'=>'clarify','draft'=>'Вчера цена была 85 000 ₽. Проверю стоимость на сегодня.'];
+    $collect=static fn()=>ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+    foreach(['same','earlier edit','new attachment','retake','failed replacement'] as $case){
+        $pdo=preparedReplyFixture('max');
+        $pdo->mutate("ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40) DEFAULT NULL;
+            ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
+            ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32);
+            UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101;
+            UPDATE messages SET text='Вылет из Москвы',sender_type='customer',direction='inbound' WHERE id=1;
+            UPDATE messages SET text='Вчера видел тур за 85 000 ₽. Сколько он стоит сегодня?' WHERE id=2");
+        if(PreparedReplyPdo::$mysqlFixture)$pdo->mutate('ALTER TABLE conversation_events MODIFY id INTEGER NOT NULL AUTO_INCREMENT');
+        preparedReplyShiftInboundClock($pdo,7500);
+        $age=static function(string $job,int $seconds)use($pdo):void{
+            $t=time()-$seconds;
+            $pdo->mutate("UPDATE manager_prepared_replies SET created_at='".gmdate('Y-m-d H:i:s',$t-2)
+                ."',worker_started_at='".gmdate('Y-m-d H:i:s',$t-1)."',prepared_at='".gmdate('Y-m-d H:i:s',$t)
+                ."',expires_at='".gmdate('Y-m-d H:i:s',$t+ManagerPreparedReplyService::TTL_SECONDS)."' WHERE job_id='$job'");
+        };
+        $waiting=ManagerAutomaticDraftService::request(101,2);
+        $before=ManagerAutomaticDraftService::run($waiting,true,$quote,static fn()=>null);
+        $age($waiting,7400);
+        $pdo->guard=false;
+        try{
+            $pdo->beginTransaction();
+            $pdo->exec("UPDATE conversations SET status='manager',manager_id=1 WHERE id=101");
+            ConversationControlService::event(101,'manager_taken','manager',1);
+            ManagerPreparedReplyService::recordWaitingTake($pdo,101,1);
+            $pdo->commit();
+        }finally{if($pdo->inTransaction())$pdo->rollBack();$pdo->guard=true;}
+        if($case==='earlier edit')$pdo->mutate("UPDATE messages SET text='Вылет из Казани' WHERE id=1");
+        $pass=$collect();
+        $owned=ManagerPreparedReplyService::automaticJobId(101,2);
+        preparedReplyCheck("$case gives the new owner one automatic replacement before any editor opens",
+            $before['state']==='ready' && $before['calls']===1 && $owned!==$waiting && $pass['queue']['inserted']===1);
+        if($case==='failed replacement'){
+            $fail=static fn()=>null;
+            $failure=ManagerAutomaticDraftService::run($owned,true,$fail,$fail);
+            preparedReplyCheck('a waiting success does not consume the retry of two failed providers',
+                $failure['calls']===2 && $collect()['queue']['inserted']===1);
+            continue;
+        }
+        $result=ManagerAutomaticDraftService::run($owned,true,$quote,static fn()=>null);
+        preparedReplyCheck("$case only the fresh replacement is available on first open",
+            $result['calls']===1 && (ManagerAutomaticDraftService::suggestion(101,1,2)['ghost_version']??null)
+                ===ManagerAutomaticDraftService::ghostVersion($owned));
+        $age($owned,3700);
+        if($case==='new attachment')$pdo->mutate("UPDATE messages SET metadata_json='{\"attachments\":[{\"type\":\"photo\"}]}' WHERE id=1");
+        if($case==='retake'){
+            $pdo->guard=false;
+            try{ConversationControlService::event(101,'manager_taken','manager',1);}finally{$pdo->guard=true;}
+        }
+        $writes=$pdo->cacheWrites;
+        $m3=Manager3ConversationSnapshot::read(101,static fn():int=>2);
+        preparedReplyCheck("$case both screens withhold the old price without creating work",
+            ManagerAutomaticDraftService::requestFromOpen(101,1,preparedReplySnapshot())['preparation_state']==='unavailable'
+            && ManagerAutomaticDraftService::suggestion(101,1,2)===null && !empty($m3['ok'])
+            && !isset($m3['ghost_audit']['draft']) && $pdo->cacheWrites===$writes);
+        $expected=(int)($case!=='same');
+        $again=$collect();
+        preparedReplyCheck("$case the collector counts a waiting refresh only for the unchanged take",
+            $again['exported_count']===$expected && $again['queue']['inserted']===$expected);
+        if(!$expected){
+            $direct=ManagerPreparedReplyService::enqueue([preparedReplyRow(preparedReplySnapshot())],true,true);
+            preparedReplyCheck('direct enqueue independently preserves the expired replacement and its budget',
+                $direct['inserted']===0 && $direct['job_ids']===[$owned] && $collect()['exported_count']===0
+                && ManagerPreparedReplyService::automaticJobId(101,2)===$owned && !$pdo->sourceWriteAttempts);
+        }
     }
 }
 

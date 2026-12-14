@@ -906,6 +906,10 @@ revision after assignment. An unchanged version is skipped before export.
 If the last customer input is unchanged, opening the editor cannot request
 a replacement for a ready job. The scheduled pass repairs a changed
 context even when the previous version reached its price refresh limit.
+An expired waiting answer and its assigned replacement share one refresh
+limit if both revisions match the same current snapshot and the original
+manual take still applies. This check never extends the lifetime of either
+answer or consumes a failed worker's retry.
 If both providers fail twice, an unchanged revision stays retired. The
 collector still checks the revision of that retired work, so an earlier
 edit, attachment or profile change can be prepared without a browser.
