@@ -363,17 +363,17 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
   return Object.freeze({
     list: (queue, returningFrom) => load(true, queue, returningFrom),
     open: row => load(false, row),
-    // In-process selection only. Do not encode as a URL, persist or auto-open.
-    // A future destination must verify the originating session and ACL itself.
-    manager2Intent(row) {
-      if (!opened || row !== opened) return null;
+    // Never hand the id to a second application. Local media belongs to the
+    // exact selected row and admission, even across a login by the same actor.
+    isCurrent(row) {
+      if (!opened || row !== opened) return false;
       try {
-        if (matches(inboxScope, scope())) return Object.freeze({conversation_id: row.id});
+        if (matches(inboxScope, scope())) return true;
       } catch {
         // Fail closed if local admission cannot be observed.
       }
       clear('unavailable');
-      return null;
+      return false;
     },
     clear: () => clear()
   });

@@ -49,7 +49,7 @@ final class Manager3PreviewAccess
             if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
             http_response_code(503);
             header('Content-Type: text/html; charset=utf-8');
-            echo '<!doctype html><meta charset="utf-8"><title>Manager3</title><p>Предпросмотр недоступен.</p><a href="/manager2/">Открыть рабочий кабинет</a>';
+            echo '<!doctype html><meta charset="utf-8"><title>Manager3</title><p>Не удалось открыть Manager3.</p><a href="/manager3/">Попробовать снова</a>';
         }
     }
 

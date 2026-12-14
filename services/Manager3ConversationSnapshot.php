@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/Manager3ReadAccess.php';
-require_once __DIR__.'/ManagerAutomaticDraftService.php';
+require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/ManagerCallbackPresentationService.php';
 
 /** Passive projection only. No route, queue mutation, read receipt or provider call. */
@@ -36,9 +36,19 @@ final class Manager3ConversationSnapshot
             // Do not hold the session lock while reading the transcript and cache.
             $owner = $header['owner'];
             try {
-                $source = ManagerPreparationEligibility::source($pdo, $cid);
-                $before = $source && self::ready($pdo, $cid, $source['id'], $owner)
-                    ? self::context($cid, $actor, $owner) : null;
+                // The existing reply provider is optional. A read never creates a job.
+                $before = null;
+                $provider = __DIR__.'/ManagerAutomaticDraftService.php';
+                if (is_file($provider)) {
+                    require_once __DIR__.'/ManagerPreparationEligibility.php';
+                    $source = ManagerPreparationEligibility::source($pdo, $cid);
+                    if ($source) {
+                        require_once $provider;
+                        if (self::ready($pdo, $cid, $source['id'], $owner)) {
+                            $before = self::context($cid, $actor, $owner);
+                        }
+                    }
+                }
             } catch (Throwable $ignored) {
                 $before = null;
             }
@@ -127,14 +137,21 @@ final class Manager3ConversationSnapshot
         return (bool)$q->fetchColumn();
     }
 
-    private static function visible(PDO $pdo, int $cid, int $actor): ?array
+    private static function visible(PDO $pdo, int $cid, int $actor, bool $media = false): ?array
     {
         if (!Manager3ReadAccess::admitted($actor)) return null;
-        $c = ManagerConversationService::visibleConversation($cid, $actor, true);
-        if (!$c || $c['project_key'] !== 'anytour' || !in_array($c['channel'], ['telegram','max','website'], true)) return null;
-        $q = $pdo->prepare('SELECT 1 FROM conversations c WHERE c.id=? AND '.Manager3ReadAccess::openPredicate($pdo));
+        // Project only the routing inputs and display fields of an open Manager3 row.
+        // Keep the shared policy, including stricter direct visibility for files.
+        $q = $pdo->prepare('SELECT c.id,c.project_key,c.source_id,c.channel,c.status,c.manager_id,
+                c.customer_id,c.started_at,c.last_message_at,COALESCE(cn.working_name,cu.display_name) AS display_name
+            FROM conversations c JOIN customers cu ON cu.id=c.customer_id
+            LEFT JOIN manager_customer_names cn ON cn.customer_id=c.customer_id
+            WHERE c.id=? AND '.Manager3ReadAccess::openPredicate($pdo));
         $q->execute([$cid]);
-        if (!$q->fetchColumn()) return null;
+        $c = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$c || $c['project_key'] !== 'anytour' || !in_array($c['channel'], ['telegram','max','website'], true)
+            || !ManagerConversationAccessPolicy::canRead($actor, $c)
+            || ($media && !ManagerConversationAccessPolicy::canView($actor, $c))) return null;
         return ['owner'=>(int)$c['manager_id'], 'source'=>$c['source_id'], 'status'=>$c['status'],
             'customer'=>$c['customer_id'], 'conversation'=>['id'=>$cid, 'project_key'=>'anytour',
                 'channel'=>$c['channel'], 'display_name'=>$c['display_name']]];
@@ -197,8 +214,7 @@ final class Manager3ConversationSnapshot
         ProjectAccessService::initializeReadOnly();
         $pdo = ConversationDb::connection();
         $read = static function() use ($pdo,$cid,$mid,$actor): ?array {
-            if ($pdo->inTransaction() || !($header = self::visible($pdo,$cid,$actor))
-                || !ManagerConversationService::visibleConversation($cid,$actor,false)) return null;
+            if ($pdo->inTransaction() || !($header = self::visible($pdo,$cid,$actor,true))) return null;
             $q = $pdo->prepare('SELECT id,conversation_id,channel,direction,sender_type,metadata_json
                 FROM messages WHERE id=? AND conversation_id=?');
             $q->execute([$mid,$cid]);

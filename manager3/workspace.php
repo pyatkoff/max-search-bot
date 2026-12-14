@@ -40,14 +40,13 @@ function manager3Render(string $css, string $js, ?string $readerCss = null, ?str
           <label><input type="radio" name="theme" value="light">Светлая</label>
           <label><input type="radio" name="theme" value="dark">Тёмная</label>
         </fieldset>
-        <a href="/manager2/">Рабочий кабинет <span aria-hidden="true">↗</span></a>
       </div>
     </details>
   </header>
   <main class="m3-main">
     <?php if ($live): ?>
     <section id="m3-inbox" aria-label="Рабочая очередь">
-      <p class="m3in-empty">Открываем идеи… <a href="/manager2/">Перейти в Manager2</a></p>
+      <p class="m3in-empty">Открываем идеи…</p>
     </section>
     <?php else: ?>
     <section class="m3-dialogues" data-panel="dialogues" aria-label="Диалоги">
@@ -62,7 +61,7 @@ function manager3Render(string $css, string $js, ?string $readerCss = null, ?str
         <div class="m3-messages" tabindex="0" aria-label="Демонстрационная история">
           <div class="m3-messages-inner"><p class="m3-date">Сегодня</p><p class="m3-bubble" id="m3-msg-in">Добрый день! Хотим в Турцию в июне, двое взрослых и ребёнок. Желательно хороший пляж.</p><p class="m3-bubble m3-out" id="m3-msg-out">Ирина, здравствуйте! Подскажите, из какого города планируете вылет?</p><p class="m3-bubble" id="m3-msg-last">Из Москвы, ориентируемся на 200–220 тысяч.</p></div>
         </div>
-        <div class="m3-preview-footer"><p>Переписка пока доступна в рабочем кабинете.</p><a href="/manager2/">Открыть Manager2 <span aria-hidden="true">↗</span></a></div>
+        <div class="m3-preview-footer"><p>Демонстрационная переписка</p></div>
       </section>
     </section>
     <section class="m3-ideas" data-panel="ideas" aria-label="Идеи" hidden>
