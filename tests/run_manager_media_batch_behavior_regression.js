@@ -26,6 +26,12 @@ const file=name=>({name,size:100,type:'application/pdf'});
  h=harness();h.media.addFiles([file('one'),file('two')]);const clearPending=h.media.send('Same caption');h.media.clear();h.media.addFiles([file('new')]);await h.finish({ok:true});await clearPending;const clearCaption=h.media.send('Same caption');assert.equal(h.requests[1].get('caption'),'Same caption');await h.finish({ok:true});await clearCaption;
  h=harness();h.W.S.detail.conversation.channel='website';h.media.addFiles([file('one')]);assert.equal((await h.media.send()).error,'unsupported');assert.equal(h.requests.length,0);
  h=harness();let prevented=false;h.listeners['reply:paste']({clipboardData:{items:[{kind:'file',getAsFile:()=>file('screen.png')}]},preventDefault(){prevented=true}});assert.equal(prevented,true);assert.equal(h.media.hasFile(),true);assert.equal(h.requests.length,0);
+ h=harness();h.media.addFiles([file('uploading')]);const uploading=h.media.send('First');
+ h.media.preserveDraft();h.media.configure('csrf',102);h.media.restoreDraft();h.media.addFiles([file('other')]);
+ assert.equal(h.controls['.mediaRemove'].disabled,false);
+ assert.match((await h.media.send('Second')).error_message,/другом диалоге/);
+ h.controls['.mediaRemove'].onclick();assert.equal(h.media.hasFile(),false);
+ await h.finish({ok:true});await uploading;assert.equal(h.requests.length,1);
  const notSent=reason=>({ok:false,attempt:{kind:'media',state:'rejected'},error:'delivery_failed',failure:{category:'not_dispatched',reason,http_code:0},error_message:'Отправка файла не началась.'});
  for(const reason of ['context_changed','file_unavailable']){
   h=harness();const original=file(reason);h.media.addFiles([original]);const stopped=h.media.send('Keep this caption');await h.finish(notSent(reason),200);const stoppedResult=await stopped;
