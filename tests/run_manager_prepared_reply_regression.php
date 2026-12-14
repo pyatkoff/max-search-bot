@@ -655,6 +655,7 @@ function preparedReplyRun(): void
     preparedReplyManager3Inbox();
     preparedReplySolAutomatic();
     preparedReplyLateClarifications();
+    preparedReplyTransferRetries();
     preparedReplyGhostAudit();
     require_once __DIR__.'/support/manager-supervision-regression.php';
     managerSupervisorRegression();
@@ -1163,12 +1164,44 @@ function preparedReplyManager3Read(): void
     }
 }
 
+function preparedReplyTransferRetries(): void
+{
+    $pdo=preparedReplyFixture('max');
+    $pdo->mutate("UPDATE managers SET role='manager' WHERE id=2");
+    $fail=static fn()=>null;
+    // Interleave the two owners before either has used both attempts.
+    foreach([1,2,1,2,1,2] as $step=>$owner){
+        $pdo->mutate("UPDATE conversations SET manager_id=$owner WHERE id=101");
+        $pass=ManagerPreparedReplyService::collectAndEnqueue([1,2],automatic:true);
+        $jobs=ManagerPreparedReplyService::pending(automatic:true)['jobs'];
+        $expected=$step<4?1:0;
+        preparedReplyCheck("owner rotation respects the retry budget per unchanged revision $step",
+            ($pass['queue']['inserted']??null)===$expected && count($jobs)===$expected);
+        foreach($jobs as $row){
+            preparedReplyCheck("both providers fail on an allowed attempt $step",
+                ManagerAutomaticDraftService::run($row['job_id'],true,$fail,$fail)['calls']===2);
+        }
+    }
+    $pdo->mutate("UPDATE messages SET text='Другая поездка' WHERE id=1");
+    $pass=ManagerPreparedReplyService::collectAndEnqueue([1,2],automatic:true);
+    preparedReplyCheck('earlier edit after transfers has a fresh budget for the new revision',
+        ($pass['queue']['inserted']??null)===1 && !$pdo->sourceWriteAttempts);
+}
+
 function preparedReplyLateClarifications(): void
 {
     require_once dirname(__DIR__).'/services/Manager3ConversationSnapshot.php';
     foreach([
         'greeting'=>['Здравствуйте! Какие даты вылета вам подходят?',true],
         'infinitive'=>['Когда хотите вылететь?',true],
+        'meal preference'=>['Подскажите, пожалуйста, какой тип питания вы предпочитаете?',true],
+        'hotel preference'=>['Есть ли у вас пожелания по отелю?',true],
+        'destination and dates'=>["Здравствуйте! Какое направление рассматриваете?\nКакие даты вам удобны?",true],
+        'room request'=>['Какие пожелания по размещению?',true],
+        'meal inclusion'=>['Какой тип питания включён в стоимость?',false],
+        'unverified rooms'=>['Какие пожелания по отелю? Есть свободные номера?',false],
+        'invented term'=>['Какой тип питания вы предпочитаете? Трансфер включён?',false],
+        'hotel with price'=>['Какие пожелания по отелю? Подходит цена сто тысяч?',false],
         'two questions'=>["Из какого города планируете вылет?\nСколько лет детям на момент поездки?",true],
         'relative date'=>['Здравствуйте! Какие даты вам подходят? Завтра вылет?',false],
         'availability'=>['Откуда вылет? Остались места?',false],
@@ -1680,13 +1713,15 @@ function preparedReplySolAutomatic(): void
     preparedReplyCheck('a later take by the same manager cannot reuse a former binding',
         ManagerAutomaticDraftService::suggestion(101,1,9)===null);
 
-    foreach([10=>true,11=>false] as $message=>$allowed){
+    foreach([10=>true,11=>true,12=>false] as $message=>$allowed){
         $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
         $at=time()-4500;
         $post($message,$at*1000);
         $job=ManagerAutomaticDraftService::request(101,$message);
-        preparedReplyCheck("neutral waiting answer prepared before take $message",
-            ManagerAutomaticDraftService::run($job,true,$draft)['state']==='ready');
+        $question=$message===10?'Откуда вылет?':'Есть ли у вас пожелания по отелю?';
+        $result=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>$question]);
+        preparedReplyCheck("neutral waiting answer prepared once before take $message",
+            $result['state']==='ready'&&$result['calls']===1);
         $pdo->mutate("UPDATE manager_prepared_replies SET created_at='".gmdate('Y-m-d H:i:s',$at+1)."',worker_started_at='".gmdate('Y-m-d H:i:s',$at+1)."',
             prepared_at='".gmdate('Y-m-d H:i:s',$at+4)."',expires_at='".gmdate('Y-m-d H:i:s',$at+3604)."' WHERE job_id='$job'");
         if(!$allowed){
@@ -1700,7 +1735,12 @@ function preparedReplySolAutomatic(): void
         $first=ManagerAutomaticDraftService::suggestionStatus(101,1,$message)['draft_suggestion'];
         preparedReplyCheck("75-minute waiting draft readiness respects the taking manager's policy $message",
             $metric['job_id']===$job&&$metric['ready']===$allowed
-            &&($allowed?($first['draft']??null)==='Откуда вылет?':$first===null));
+            &&($allowed?($first['draft']??null)===$question:$first===null));
+        if($allowed){
+            preparedReplyCheck("first read after a late take reuses the original version $message",
+                ManagerAutomaticDraftService::request(101,$message)===$job
+                &&ManagerAutomaticDraftService::run($job,true,$draft)['calls']===0);
+        }
     }
 
     $pdo=preparedReplyFixture('max');

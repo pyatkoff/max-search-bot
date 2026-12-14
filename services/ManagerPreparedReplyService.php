@@ -291,6 +291,12 @@ final class ManagerPreparedReplyService
                             }
                         }
                         if($reuse){++$out['existing'];$out['job_ids'][]=$id;continue;}
+                        // Returning to a prior owner must not restart the same
+                        // two attempts just because another job came between.
+                        if($generation>=2 && self::attemptsExhausted($pdo,$cid,$source['id'],$id,
+                            $actor,$revision,$input,$instruction,$policy['binding'])){
+                            ++$out['skipped'];continue;
+                        }
                         $id=$successor;
                     }
                 }elseif($policy['binding']!==null)$id=hash('sha256',json_encode(['manager_prepared_policy_v1',$id,$policy['binding']],JSON_THROW_ON_ERROR));
@@ -365,6 +371,27 @@ final class ManagerPreparedReplyService
         // Only a lawful take may compare the owner-independent waiting revision.
         $check=['field'=>$bound?'revision':'preparation_revision','expected'=>$row['context_revision']];
         return true;
+    }
+
+    private static function attemptsExhausted(PDO $pdo,int $cid,int $message,string $head,
+        int $owner,string $revision,string $input,string $instruction,?string $binding): bool
+    {
+        // Only inspect claims for this exact contract and policy, never a
+        // proposal or an unclaimed task. A ready result breaks the failure run.
+        $base=self::automaticBaseId($cid,$message);
+        $q=$pdo->prepare("SELECT status,expires_at FROM manager_prepared_replies
+            WHERE (job_id=? OR job_id BETWEEN ? AND ?) AND conversation_id=? AND manager_id=?
+            AND context_revision=? AND customer_input_revision=? AND instruction_revision=?
+            AND ".($binding===null?'preparation_policy_revision IS NULL':'preparation_policy_revision=?')."
+            AND worker_started_at IS NOT NULL ORDER BY CASE WHEN job_id=? THEN 1 ELSE 0 END,job_id DESC LIMIT 2");
+        $args=[$base,substr($head,0,-8).'00000001',$head,$cid,$owner,$revision,$input,$instruction];
+        if($binding!==null)$args[]=$binding;
+        $args[]=$base;
+        $q->execute($args);
+        $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        $now=self::utc(time());
+        return count($rows)===2 && $rows[0]['status']==='pending' && $rows[1]['status']==='pending'
+            && $rows[0]['expires_at']<=$now && $rows[1]['expires_at']<=$now;
     }
 
     private static function previousAutomatic(PDO $pdo,int $cid,int $message,string $id,int $generation): ?array
@@ -1283,7 +1310,15 @@ final class ManagerPreparedReplyService
             .'бюджет ориентировочный для всех удобнее удобен удобны интересуют подходят момент');
         foreach(array_slice($parts,1) as $question){
             $words=preg_split('/[ ,]+/u',$question,-1,PREG_SPLIT_NO_EMPTY);
-            if(count($words)<2||array_diff($words,$neutral))return null;
+            if(count($words)<2)return null;
+            if(!array_diff($words,$neutral))continue;
+            // Match complete preference requests. Adding hotel or meal words
+            // to the shared bag could also admit claims about an offer.
+            $request=implode(' ',$words);
+            if(!preg_match('/\A(?:подскажите (?:пожалуйста )?)?(?:'
+                .'(?:есть ли|какие)(?: у вас)? пожелания по (?:отелю|питанию|размещению|курорту)'
+                .'|(?:какой (?:тип питания|курорт|отель)|какое направление) (?:вы )?(?:предпочитаете|рассматриваете)'
+                .')\z/u',$request))return null;
         }
         // A short display lease, refreshed only on an authorized live read.
         return self::utc(min(time()+300,$prepared+ManagerPreparationEligibility::WINDOW_SECONDS));
