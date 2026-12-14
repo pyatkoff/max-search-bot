@@ -1,4 +1,4 @@
-import {createManager3Reader,bindManager3Lifetime,parseMessageTime,boundedManagerRead} from './manager3-reader.mjs';
+import {createManager3Reader,bindManager3Lifetime,parseMessageTime,boundedManagerRead,selectedIdeaAnswer} from './manager3-reader.mjs';
 import {watchManagerSession} from './manager3-session.mjs';
 
 const channel = {max:'MAX', website:'Сайт', telegram:'Telegram'};
@@ -923,8 +923,33 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // Only the first explicit search in a newly opened row may continue
   // a message filter. Do not carry names or later edits into the transcript.
   let pendingQuery='';
-  // Only the admitted list projection belongs in a preview. Do not select
-  // a conversation, fetch history or change the reader's Ghost lifecycle.
+  // A selected fresh idea can additionally show its exact, admitted answer.
+  // Never prefetch the feed, fetch history here or disturb the open chat.
+  let readIdeaAnswer;
+  function showIdeaAnswer(row,preview) {
+    if (!ideas || !row.latest || !row.freshQuestion || !row.preview || !readIdeaAnswer) return;
+    const pending=new AbortController(), answer=el('p','m3in-ready');
+    answer.setAttribute('role','status');
+    answer.hidden=true;
+    preview.dialog.querySelector('footer').before(answer);
+    let timer;
+    function clear() {
+      page.clearTimeout(timer);
+      answer.hidden=true;
+      answer.textContent='';
+    }
+    preview.cancelAnswer=()=>{pending.abort();clear()};
+    const fields={conversation_id:row.id,message_id:row.latest};
+    boundedManagerRead(pending,signal=>readIdeaAnswer(fields,signal)).then(result=>{
+      if (sheet!==preview || pending.signal.aborted || closed || root.hidden || doc.hidden ||
+          !doc.hasFocus() || !ideas || !visible.has(row)) return;
+      const reply=selectedIdeaAnswer(result,row);
+      if (!reply) return;
+      answer.textContent='Ghost · '+reply.text;
+      answer.hidden=false;
+      timer=page.setTimeout(clear,Math.max(0,Math.min(reply.expiresAt-Date.now(),2147483647)));
+    }).catch(clear);
+  }
   let sheet=null, hold=null;
   function cancelHold() {
     if (hold) page.clearTimeout(hold.timer);
@@ -933,6 +958,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function dismissPreview(restore=false) {
     cancelHold();
     if (!sheet) return;
+    sheet.cancelAnswer?.();
     const {dialog,opener,observer}=sheet;
     observer.disconnect();
     sheet=null;
@@ -1070,6 +1096,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     const observer=new page.ResizeObserver(layout);
     sheet={dialog,opener,observer};
+    showIdeaAnswer(row,sheet);
     shell.append(dialog);
     dialog.showModal();
     layout();
@@ -2086,6 +2113,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (closed) return;
     if (shell.parentNode!==root || (connect && (doc.hidden || !doc.hasFocus()))) return revoke();
     readAttachment=source.readAttachment;
+    readIdeaAnswer=source.readIdeaAnswer;
     reader=createManager3Reader({...source,present});
     unbind=bindManager3Lifetime(reader,sessionEvents,page);
     loadList();

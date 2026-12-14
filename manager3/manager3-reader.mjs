@@ -86,6 +86,13 @@ function latestQuestion(messages) {
 // The server must authorize the audit and bind the projection to this read.
 // A missing or stale suggestion must never prevent reading the conversation.
 // The view must discard the text at expiresAt and on any context change.
+export function selectedIdeaAnswer(result,row) {
+  if (!row.freshQuestion || !row.latest || result.channel!==row.channel ||
+      result.conversation_id!==row.id || result.message_id!==row.latest ||
+      !row.preview || result.question!==row.preview) return null;
+  return currentGhost({...result,current_source_id:row.latest,messages:[{id:row.latest}]},row.id,row.latest);
+}
+
 function currentGhost(result, id, questionId) {
   const ghost = result.ghost_audit;
   const last = result.messages.at(-1);

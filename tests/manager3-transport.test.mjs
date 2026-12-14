@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createManager3Transport,connectManager3} from '../manager3/manager3-transport.mjs';
-import {boundedManagerRead,createManager3Reader} from '../manager3/manager3-reader.mjs';
+import {boundedManagerRead,createManager3Reader,selectedIdeaAnswer} from '../manager3/manager3-reader.mjs';
 
 const inbox = {queue:'all', project_key:'anytour'};
 const selection = {conversation_id:101, before_id:0, open_unread:false};
@@ -62,7 +62,7 @@ test('passive until explicit reader actions, two exact same-origin requests with
   const f = fixture(n => response(n === 1 ? page : detail));
   let view;
   const reader = createManager3Reader({...f.transport, currentSession:f.currentSession, present:value => view = value});
-  assert.deepEqual(Object.keys(f.transport), ['readInbox','readConversation','readAttachment']);
+  assert.deepEqual(Object.keys(f.transport), ['readInbox','readConversation','readAttachment','readIdeaAnswer']);
   assert.deepEqual(f.requests, []);
   assert.equal(await reader.list('all'), true);
   assert.equal(await reader.open(view.rows[0]), true);
@@ -337,4 +337,28 @@ test('cancellation wins after resolution but before returning the decoded result
     return detail;
   });
   await denied(pending);
+});
+
+test('Ideas reads only the chosen answer and rejects stale or unrelated suggestions',async()=>{
+  const row={id:101,latest:2,freshQuestion:true,channel:'telegram',preview:'Когда вылет?'};
+  const fields={conversation_id:101,message_id:2};
+  const ghost={viewer_id:7,conversation_id:101,state:'ready',latest_message_id:2,last_tourist_message_id:2,
+    expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' '),draft:'Вам удобно утром?'};
+  const payload={ok:true,viewer_id:7,...fields,channel:row.channel,question:row.preview,ghost_audit:ghost};
+  const signal=new AbortController().signal;
+  const f=fixture(()=>response(payload));
+  const result=await f.transport.readIdeaAnswer(fields,signal);
+  assert.equal(selectedIdeaAnswer(result,row).text,ghost.draft);
+  assert.deepEqual(JSON.parse(f.requests[0][1].body),{action:'idea_answer',...fields,csrf:f.current.csrf});
+  for(const delta of [{channel:'max'},{preview:'Уже выбрали'},{id:102},{latest:3},{freshQuestion:false}]){
+    assert.equal(selectedIdeaAnswer(result,{...row,...delta}),null);
+  }
+  for(const delta of [{latest_message_id:5},{last_tourist_message_id:3},{viewer_id:8},{expires_at:'2000-01-01 00:00:00'}]){
+    assert.equal(selectedIdeaAnswer({...result,ghost_audit:{...ghost,...delta}},row),null);
+  }
+  for(const delta of [{messages:[]},{conversation_id:102},{viewer_id:8},{message_id:4}]){
+    await denied(fixture(()=>response({...payload,...delta})).transport.readIdeaAnswer(fields,signal));
+  }
+  await denied(f.transport.readIdeaAnswer({...fields,manager_id:2},signal));
+  assert.equal(f.requests.length,1);
 });

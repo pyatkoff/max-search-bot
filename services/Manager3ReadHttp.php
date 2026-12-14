@@ -55,6 +55,10 @@ final class Manager3ReadHttp
                     || isset($_SERVER['HTTP_X_MANAGER3_BINDING'])) self::deny(403);
             } elseif ($action === 'inbox') {
                 if (count($body) !== 2) self::deny(400);
+            } elseif ($action === 'idea_answer') {
+                $mid = $body['message_id'] ?? null;
+                if (count($body) !== 4 || !is_int($cid) || $cid < 1 || $cid > 9007199254740991
+                    || !is_int($mid) || $mid < 1 || $mid > 9007199254740991) self::deny(400);
             } elseif ($action === 'attachment') {
                 $mid = $body['message_id'] ?? null;
                 $index = $body['attachment'] ?? null;
@@ -108,7 +112,21 @@ final class Manager3ReadHttp
             if (!$data || $data['viewer_id'] !== $actor) self::deny(403);
             // Each snapshot validates access *after* its last session wait.
             // Starting another session here could make that authorization stale.
-            if ($action === 'conversation') {
+            if ($action === 'idea_answer') {
+                // Use exactly the selected conversation's authorization and draft
+                // checks. No transcript or attachment handles leave this projection.
+                $last = $data['messages'][array_key_last($data['messages'])] ?? null;
+                $ghost = $data['ghost_audit'];
+                $matches = $ghost && $data['current_source_id'] === $mid
+                    && $last && $last['id'] === $mid && $last['sender_type'] === 'customer'
+                    && $ghost['latest_message_id'] === $mid && $ghost['last_tourist_message_id'] === $mid;
+                // The card contains at most 240 characters. A matching prefix cannot certify a longer question.
+                if ($matches && !preg_match('/^.{1,240}$/usD', $last['text'])) $matches=false;
+                $data = ['ok'=>true,'viewer_id'=>$actor,'conversation_id'=>$cid,'message_id'=>$mid,
+                    'channel'=>$data['conversation']['channel'],
+                    'question'=>$matches ? $last['text'] : null,
+                    'ghost_audit'=>$matches ? $ghost : null];
+            } elseif ($action === 'conversation') {
                 // Only trim the response after a fresh authorized read. Bind every
                 // projected field (including viewer, conversation and history) to
                 // this login, while allowing Ghost to change independently.

@@ -14,6 +14,12 @@ function request(action, input) {
     if (input.queue !== 'all' || input.project_key !== 'anytour') unavailable();
     return {action};
   }
+  if (action === 'idea_answer') {
+    requireFields(input, ['conversation_id','message_id']);
+    const {conversation_id,message_id}=input;
+    if (![conversation_id,message_id].every(id=>Number.isSafeInteger(id) && id>0)) unavailable();
+    return {action,conversation_id,message_id};
+  }
   if (action === 'attachment') {
     requireFields(input, ['conversation_id','message_id','attachment','revision']);
     const {conversation_id,message_id,attachment,revision} = input;
@@ -93,11 +99,25 @@ export function createManager3Transport({currentSession, fetchImpl = globalThis.
         if (blob.type !== type || blob.size !== size) unavailable();
         return blob;
       }
+      if (action==='idea_answer') {
+        revalidate();
+        signal.throwIfAborted();
+        if (response.status===401 || response.status===403) {
+          onDenied?.();
+          unavailable();
+        }
+      }
       requirePrivateJson(response);
       revalidate();
       const result = await response.json();
       revalidate();
       if (result?.ok !== true || result.viewer_id !== actorId) unavailable();
+      if (action==='idea_answer') {
+        signal.throwIfAborted();
+        requireFields(result,['ok','viewer_id','conversation_id','message_id','channel','question','ghost_audit']);
+        if (result.conversation_id!==fields.conversation_id || result.message_id!==fields.message_id) unavailable();
+        return result;
+      }
       const digest = detail && response.headers.get(header);
       if (Object.hasOwn(result, 'same_transcript')) {
         requireFields(result, ['ok','viewer_id','same_transcript','current_source_id','ghost_audit']);
@@ -118,7 +138,8 @@ export function createManager3Transport({currentSession, fetchImpl = globalThis.
   return Object.freeze({
     readInbox: (input, signal) => read('inbox', input, signal),
     readConversation: (input, signal, followUp = false) => read('conversation', input, signal, followUp),
-    readAttachment: (input, signal) => read('attachment', input, signal)
+    readAttachment: (input, signal) => read('attachment', input, signal),
+    readIdeaAnswer: (input, signal) => read('idea_answer', input, signal)
   });
 }
 

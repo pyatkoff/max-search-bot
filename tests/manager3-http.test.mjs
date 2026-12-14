@@ -196,6 +196,16 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   assert.equal(await reader.open(view.rows[0]),true);
   assert.equal(view.ghost.text,'Когда хотите вылететь?');
   reader.clear();
+  const choice={conversation_id:101,message_id:2};
+  const answer=await transport.readIdeaAnswer(choice,new AbortController().signal);
+  assert.equal(answer.ghost_audit.draft,'Когда хотите вылететь?');
+  assert.equal(answer.channel,'telegram');
+  assert.equal(Object.hasOwn(answer,'messages'),false);
+  const stale=await transport.readIdeaAnswer({...choice,message_id:1},new AbortController().signal);
+  assert.equal(stale.ghost_audit,null);
+  assert.equal(stale.question,null);
+  await expectDenied(400,{action:'idea_answer',...choice,message_id:'2'});
+  await expectDenied(403,{action:'idea_answer',...choice},{'X-Test-Race':'revoke'});
   const withBot=createManager3Transport({...options,fetchImpl:(url,init)=>
     send(url,{...init,headers:{...init.headers,'X-Test-Bot':'1'}})});
   const afterBot=createManager3Reader({...options,...withBot,present:v=>view=v});

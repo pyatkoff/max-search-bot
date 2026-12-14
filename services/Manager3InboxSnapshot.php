@@ -56,7 +56,7 @@ final class Manager3InboxSnapshot
                 if ((int)$row['activity_band'] === 0 && $reply) $entry['fresh_question'] = true;
                 if ((int)$row['activity_band'] === 1) $entry['fresh_deadline'] = true;
                 // An identical question sent again is a new turn. No extra query.
-                if ($next === 'reply' && (int)$row['message_id'] > 0 && (int)$row['message_id'] <= 9007199254740991) {
+                if (($next === 'reply' || isset($entry['fresh_question'])) && (int)$row['message_id'] > 0 && (int)$row['message_id'] <= 9007199254740991) {
                     $entry['latest_message_id'] = (int)$row['message_id'];
                 }
                 if (isset($portraits[$entry['id']])) $entry['portrait']=$portraits[$entry['id']];

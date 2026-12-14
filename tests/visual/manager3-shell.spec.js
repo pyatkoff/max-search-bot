@@ -5020,3 +5020,36 @@ for(const width of [320,390,1160]){
     expect(errors).toEqual([]);
   });
 }
+
+base('Manager3 Ideas checks only one selected answer without transferring a transcript or changing chat',async({page})=>{
+  const question='Когда вылет?',draft='Какой город вылета вам подходит?';
+  const inbox={conversations:[{id:7,channel:'telegram',project_key:'anytour',display_name:'Гость',
+    next_action:'reply',priority_reason:'recent',fresh_question:true,latest_message_id:3,last_preview_text:question}]};
+  const {calls,errors}=await openCoreInbox(page,null,{inbox});
+  await page.setViewportSize({width:390,height:720});
+  const requests=[];
+  await page.route('**/manager/manager3-read.php',async route=>{
+    const {action,conversation_id,message_id}=route.request().postDataJSON();
+    requests.push([action,conversation_id,message_id]);
+    await route.fulfill({headers:{'Cache-Control':'no-store'},json:{ok:true,viewer_id:2,conversation_id,message_id,
+      question:requests.length===1?question:'Уже изменилось',channel:'telegram',
+      ghost_audit:{state:'ready',viewer_id:2,conversation_id,latest_message_id:3,last_tourist_message_id:3,
+        draft,expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}}});
+  });
+  const button=page.locator('.m3in-more'),ready=page.locator('.m3in-ready');
+  await button.click();
+  await expect(ready).toHaveText('Ghost · '+draft);
+  await expect(page.locator('.m3in-history,.m3in-compose')).toHaveCount(0);
+  await ready.evaluate(node=>{window.oldAnswer=node});
+  await page.locator('.m3in-sheet .m3in-close').click();
+  expect(await page.evaluate(()=>window.oldAnswer.textContent)).toBe('');
+  const completed=page.waitForResponse(r=>r.url().endsWith('/manager/manager3-read.php'));
+  await button.click();
+  await (await completed).finished();
+  await expect.poll(()=>requests.length).toBe(2);
+  await expect(ready).toBeHidden();
+  await expect(page.locator('.m3in-sheet')).not.toContainText(draft);
+  expect(requests).toEqual([['idea_answer',7,3],['idea_answer',7,3]]);
+  expect(calls.map(c=>c[0])).toEqual(['session','inbox']);
+  expect(errors).toEqual([]);
+});

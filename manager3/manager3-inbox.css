@@ -159,6 +159,7 @@
 .m3in-sheet::backdrop{background:rgb(8 25 21 / 32%)}
 .m3in-sheet[open]{display:flex;flex-direction:column}
 .m3in-sheet p{white-space:pre-wrap;margin:12px 0;overflow:auto;overscroll-behavior:contain}
+.m3in-sheet .m3in-ready{border-radius:12px;padding:12px;background:var(--mint);max-height:28dvh;overflow-wrap:anywhere}
 .m3in-sheet>header,.m3in-sheet>footer,.m3in-sheet>small{flex:none}
 .m3in-sheet>footer small{flex-shrink:1}
 .m3in .m3in-enter{flex:none;margin-left:auto;min-height:44px;padding:0 12px;border-radius:12px;
