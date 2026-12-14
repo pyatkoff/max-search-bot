@@ -422,9 +422,11 @@
   }
   // A refresh can replace the offer under a finger without replacing the button.
   ghost.addEventListener('pointerdown',()=>{ghostPress={changed:false}});
+  ghost.addEventListener('pointercancel',()=>{ghostPress=null});
   function clickGhost(event){
-    const changed=ghostPress?.changed;ghostPress=null;
-    if(event.detail&&changed)return;
+    // Touch can retarget a tap that began on the empty textarea.
+    const press=ghostPress;ghostPress=null;
+    if(event.detail&&(!press||press.changed))return;
     acceptGhost({focus:event.currentTarget===ghostAccept});
   }
   ghostAccept.addEventListener('click',clickGhost);

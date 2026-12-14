@@ -1879,3 +1879,30 @@ for(const width of [390,1440])test('Native Ghost Text retains a confirmed price 
   await expect(warning).toBeHidden();
   clean(state);
 });
+
+for(const width of [390,1440])test.describe('Native Ghost Text late tap '+width,()=>{
+  test.use({hasTouch:true,viewport:{width,height:900}});
+  test('does not accept a suggestion that appeared under a finger',async({page})=>{
+    const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText');
+    const target=page.locator('.m2ReplyGhostAccept');
+    await refreshGhost(page,state,35,{latest_message_id:35,ghost_version:'1'.repeat(64)});
+    await settled(page);
+    const box=await target.boundingBox();
+    state.suggestions.delete(11);
+    expect(await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible())).toBe(true);
+    await settled(page);
+    await expect(target).toBeHidden();
+    await page.evaluate(next=>document.addEventListener('pointerup',()=>{
+      WorkspaceV2.S.detail.draft_suggestion=next;
+      WorkspaceV2ReplyEditor.syncGhost();
+      WorkspaceV2ReplyEditor.resize();
+    },{once:true,capture:true}),nativeSuggestion(35,{latest_message_id:35,ghost_version:'2'.repeat(64)}));
+    const area=await reply.boundingBox();
+    await page.touchscreen.tap(box.x+box.width/2,area.y+area.height-15);
+    expect(await reply.inputValue()).toBe('');
+    expect(state.calls.filter(c=>c.action==='ghost_text_event'&&c.event==='accepted')).toEqual([]);
+    await target.tap();
+    await expect(reply).toHaveValue(proposal().draft);
+    clean(state);
+  });
+});
