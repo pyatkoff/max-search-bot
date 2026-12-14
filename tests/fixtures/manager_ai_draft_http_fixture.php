@@ -169,10 +169,10 @@ final class ManagerPreparedReplyService
         return managerAiHttpFixtureState()['ensure_result']??['ok'=>true,'requested'=>true,'preparation_state'=>'pending'];
     }
 
-    public static function prepared(int $cid,int $actor,array $snapshot,bool $passive=false,bool $reportUnavailable=false):array
+    public static function prepared(int $cid,int $actor,array $snapshot,bool $passive=false,?string $automaticJob=null,bool $reportUnavailable=false,?array $pollPolicy=null):array
     {
         managerAiHttpFixtureEvent('prepared_read',['conversation_id'=>$cid,'manager_id'=>$actor,
-            'session_closed'=>session_status()!==PHP_SESSION_ACTIVE]);
+            'session_closed'=>session_status()!==PHP_SESSION_ACTIVE,'poll_policy'=>$pollPolicy]);
         self::waitForPrepared();
         if($passive&&(managerAiHttpFixtureState()['preparation_policy']['allowed']??true)===false)return ['ok'=>true,'prepared'=>false];
         $result=managerAiHttpFixtureState()['prepared_result']??['ok'=>true,'prepared'=>false];

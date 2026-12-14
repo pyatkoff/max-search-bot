@@ -184,7 +184,8 @@ try {
         // This only retrieves a separately prepared, current-context proposal.
         // It never invokes the model or changes the manager's composer/read state.
         session_write_close();
-        $prepared=ManagerPreparedReplyService::prepared($cid,$owner,$before,$action!=='prepared',reportUnavailable:!$supervisor);
+        $prepared=ManagerPreparedReplyService::prepared($cid,$owner,$before,$action!=='prepared',
+            reportUnavailable:!$supervisor,pollPolicy:!$supervisor && $before['project_key']==='anytour' ? $policy : null);
         if($supervisor||$passivePreview){
             ManagerHttp::revalidateSession($actor,(string)$data['csrf']);
             $access=ManagerAiDraftContextService::viewerSnapshot($cid,$actor);

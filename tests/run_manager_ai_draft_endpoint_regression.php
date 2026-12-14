@@ -234,7 +234,8 @@ try {
     $writeState(['prepared_result'=>$stored]);$clearEvents();$request($prepared,$cookie);
     $readEvents=array_values(array_filter($events(),static fn(array $e):bool=>$e['event']==='prepared_read'));
     managerAiEndpointCheck('prepared cache receives session actor and released session',
-        count($readEvents)===1&&$readEvents[0]['manager_id']===7&&$readEvents[0]['session_closed']===true);
+        count($readEvents)===1&&$readEvents[0]['manager_id']===7&&$readEvents[0]['session_closed']===true
+        &&$readEvents[0]['poll_policy']===null);
     $writeState(['context_error'=>'reply_not_allowed']);$clearEvents();
     $expectError('reassigned prepared conversation is refused before cache',$request($prepared,$cookie),403,'reply_not_allowed');
     managerAiEndpointCheck('unauthorized prepared lookup does not reach cache',!in_array('prepared_read',array_column($events(),'event'),true));
@@ -523,7 +524,11 @@ try {
     managerAiEndpointCheck('automatic preview validates the exact job before removing private identity',
         $inline['status']===200 && !array_key_exists('job_id',$inline['json'])
         && $inline['json']['draft']===$proposal['draft'] && $inline['json']['draft_suggestion']['draft']===$proposal['draft']);
-    $metadata=$request($statusRequest,$cookie)['json'];
+    $metadata=$request($statusRequest+['preparation_policy'=>['allowed'=>false],'pollPolicy'=>['allowed'=>false]],$cookie)['json'];
+    $polls=array_values(array_filter($events(),static fn(array $e):bool=>$e['event']==='prepared_read'));
+    managerAiEndpointCheck('owner preview and status use the same server rule as the response projection',
+        array_column($polls,'poll_policy')===[$legacyPolicy,$legacyPolicy]
+        && $metadata['preparation_policy']===$legacyPolicy && $inline['json']['preparation_policy']===$legacyPolicy);
     $version=$metadata['prepared_version']??'';
     managerAiEndpointCheck('readiness and preview share one opaque version distinct from a read or display receipt',
         preg_match('/^[a-f0-9]{64}$/D',$version)===1 && ($inline['json']['prepared_version']??null)===$version

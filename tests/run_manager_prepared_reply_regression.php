@@ -663,6 +663,7 @@ function preparedReplyRun(): void
     preparedReplyScreenBinding();
     preparedReplyPreviewBinding();
     preparedReplyOwnerPoll();
+    preparedReplyPollPolicy();
     preparedReplyPendingRead();
     preparedReplyOfferClaims();
     preparedReplyGhostAudit();
@@ -1307,6 +1308,62 @@ function preparedReplyPendingRead(): void
                 &&$row['actor_type']==='system'&&$row['actor_id']===null&&is_int($data['read_ack_ms']??null)
                 &&array_diff_key($data,['_recorded_clock'=>true,'read_ack_ms'=>true])===['job_id'=>$job,'delivery_via'=>'open']);
         }finally{$pdo->guard=true;}
+    }
+}
+
+/** Model the status/preview endpoint: select under one server rule, verify again before disclosure. */
+function preparedReplyPollPolicy(): void
+{
+    foreach(['automatic','background','open_chat'] as $kind){
+        $pdo=preparedReplyFixture();
+        preparedReplyShiftInboundClock($pdo);
+        $before=ManagerAiDraftContextService::viewerSnapshot(101,1);
+        $put=static function(array $policy)use($pdo):void{
+            $state=$pdo->quote(json_encode(['ai_preparation'=>$policy],JSON_THROW_ON_ERROR));
+            $pdo->mutate("REPLACE INTO manager_personal_workspace_states VALUES(1,1,$state,'".gmdate('Y-m-d H:i:s')."')");
+        };
+        $select=static fn()=>ManagerPreparationPolicy::effective($pdo,1,101,'anytour');
+        $earlier=$select();
+        $rule=$kind==='background'?null:ManagerPreparationPolicy::apply(null,['scope'=>'all','enabled'=>true]);
+        if($rule!==null)$put($rule);
+        $read=static fn(array $policy)=>ManagerPreparedReplyService::prepared(101,1,$before,true,
+            reportUnavailable:true,pollPolicy:$policy);
+        $probe=static function(?string $expected)use($pdo,$select,$read,$kind):void{
+            $start=count($pdo->executed);$writes=$pdo->cacheWrites;
+            $result=$read($select());
+            $reads=array_filter(array_slice($pdo->executed,$start),static fn($sql)=>str_starts_with($sql,'SELECT state_json FROM manager_personal_workspace_states'));
+            preparedReplyCheck("$kind poll shares one selection rule and rechecks each hit",
+                count($reads)===($expected===null?1:2) && ($result['ok']??false)
+                && $result['prepared']===($expected!==null) && ($result['job_id']??null)===$expected
+                && $writes===$pdo->cacheWrites && !$pdo->sourceWriteAttempts);
+        };
+        $probe(null);
+        if($kind==='automatic'){
+            $job=ManagerAutomaticDraftService::request(101,2);
+            $probe(null);
+            ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>'Откуда вылет?'],static fn()=>null);
+        }else{
+            if($kind==='open_chat'){
+                ManagerPreparedReplyService::requestOnOpen(101,1,$before);
+                $job=$pdo->query("SELECT job_id FROM manager_prepared_replies WHERE purpose='open_chat'")->fetchColumn();
+            }else $job=preparedReplyQueue($before);
+            ManagerPreparedReplyService::complete($job,$before['revision'],preparedReplyProposal());
+        }
+        if($rule!==null)preparedReplyCheck("$kind cannot pair old status metadata with a new rule's ready text",
+            $read($earlier)===['ok'=>true,'prepared'=>false]);
+        $probe($job);
+        $original=$select();
+        $off=ManagerPreparationPolicy::apply($rule,['scope'=>'conversation','conversation_id'=>101,'enabled'=>false]);
+        $resume=ManagerPreparationPolicy::apply($off,['scope'=>'clear','conversation_id'=>101]);
+        $pdo->beforeJobPolicy=static function()use($put,$resume):void{$put($resume);};
+        $writes=$pdo->cacheWrites;
+        $changed=$read($original);
+        $current=$select();
+        preparedReplyCheck("$kind cannot use an old selection after pause and resume during validation",
+            $pdo->beforeJobPolicy===null && $current['allowed'] && $current['binding']!==$original['binding']
+            && $changed===['ok'=>true,'prepared'=>false] && $pdo->cacheWrites===$writes);
+        $put($off);
+        $probe(null);
     }
 }
 

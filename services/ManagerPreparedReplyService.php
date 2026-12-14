@@ -965,9 +965,11 @@ final class ManagerPreparedReplyService
     }
 
     /** Read-only cache lookup: even an old caller snapshot cannot reveal a stale proposal. */
-    public static function prepared(int $cid, int $actor, array $snapshot,bool $passive=false, ?string $automaticJob=null,bool $reportUnavailable=false): array
+    public static function prepared(int $cid, int $actor, array $snapshot,bool $passive=false,
+        ?string $automaticJob=null,bool $reportUnavailable=false,?array $pollPolicy=null): array
     {
-        return self::lookupPrepared($cid,$actor,$snapshot,$passive,$automaticJob,reportUnavailable:$reportUnavailable);
+        return self::lookupPrepared($cid,$actor,$snapshot,$passive,$automaticJob,
+            reportUnavailable:$reportUnavailable,pollPolicy:$pollPolicy);
     }
 
     /** The owner poll has only a displayed message ID. Auditors still supply their bound viewer snapshot. */
@@ -977,20 +979,25 @@ final class ManagerPreparedReplyService
         return self::lookupPrepared($cid,$actor,null,true,$job,$displayedLatest);
     }
 
-    private static function lookupPrepared(int $cid,int $actor,?array $snapshot,bool $passive,?string $automaticJob,?int $displayedLatest=null,bool $reportUnavailable=false): array
+    private static function lookupPrepared(int $cid,int $actor,?array $snapshot,bool $passive,?string $automaticJob,
+        ?int $displayedLatest=null,bool $reportUnavailable=false,?array $pollPolicy=null): array
     {
         $empty = ['ok'=>true,'prepared'=>false];
         try {
             $pdo = ConversationDb::connection();
             if ($pdo->inTransaction() || $cid <= 0 || $actor < 0) return $empty;
-            $requested=$automaticJob===null?self::requestedPrepared($pdo,$cid,$actor,$snapshot,$passive,$reportUnavailable):null;
-            if($requested!==null)return $requested;
             // Assigned passive reads already have a viewer snapshot. Use it
             // only as a lookup key. No proposal can leave without a fresh
             // capture below, after selection. Never defer a take or audit.
             $ownerPoll=$passive && $automaticJob===null && $actor>0 && ($snapshot['owner_id']??null)===$actor
                 && empty($snapshot['supervisor_read']) && empty($snapshot['owner_read']) && !isset($snapshot['viewer_id'])
                 && ($snapshot['project_key']??null)==='anytour' && ProjectConfig::projectId()==='anytour';
+            // Use the endpoint's server-side policy projection only to select
+            // candidates. Every hit still rechecks the live rule and binding.
+            if(!$ownerPoll)$pollPolicy=null;
+            if($pollPolicy!==null&&!$pollPolicy['allowed'])return $empty;
+            $requested=$automaticJob===null?self::requestedPrepared($pdo,$cid,$actor,$snapshot,$passive,$reportUnavailable,$pollPolicy):null;
+            if($requested!==null)return $requested;
             $filter=$ownerPoll?$snapshot:($actor>0 ? ManagerAiDraftContextService::snapshot($cid, $actor)
                 : ManagerAiDraftContextService::viewerSnapshot($cid,(int)($snapshot['viewer_id']??0)));
             if($reportUnavailable&&($filter['error']??null)==='context_unavailable')return self::failure('prepared_unavailable');
@@ -1015,7 +1022,8 @@ final class ManagerPreparedReplyService
             if ($project === null) return $empty;
             $args=[$cid,$project,self::instructionRevision(),$filter['latest_message_id'],$actor,$filter['revision'],$filter['preparation_revision'] ?? ''];$policyFilter='';
             if($passive){
-                $policy=ManagerPreparationPolicy::effective($pdo,$actor,$cid,$project);if(!$policy['allowed'])return $empty;
+                $policy=$pollPolicy??ManagerPreparationPolicy::effective($pdo,$actor,$cid,$project);
+                if(!$policy['allowed'])return $empty;
                 $ownerBinding='(manager_id=? AND (preparation_policy_revision=? OR (preparation_policy_revision IS NULL AND ? IS NULL)))';
                 $policyFilter=$automaticJob===null?' AND '.$ownerBinding:' AND ('.$ownerBinding.' OR manager_id=0)';
                 array_push($args,$actor,$policy['binding'],$policy['binding']);
@@ -1304,7 +1312,8 @@ final class ManagerPreparedReplyService
     }
 
     /** Requested work is private to its current viewer, including internal demos. */
-    private static function requestedPrepared(PDO $pdo,int $cid,int $owner,array $before,bool $passive=false,bool $reportUnavailable=false): ?array
+    private static function requestedPrepared(PDO $pdo,int $cid,int $owner,array $before,
+        bool $passive,bool $reportUnavailable,?array $pollPolicy): ?array
     {
         $viewer=(int)($before['viewer_id']??$owner);
         if($viewer<=0)return null;
@@ -1312,7 +1321,8 @@ final class ManagerPreparedReplyService
             ||!self::project($before['project_key']??null))return null;
         $args=[$cid,$viewer,$before['project_key'],$before['revision'],self::instructionRevision(),$before['latest_message_id']];$policyFilter='';
         if($passive){
-            $policy=ManagerPreparationPolicy::effective($pdo,$owner,$cid,$before['project_key']);if(!$policy['allowed'])return null;
+            $policy=$pollPolicy??ManagerPreparationPolicy::effective($pdo,$owner,$cid,$before['project_key']);
+            if(!$policy['allowed'])return null;
             $policyFilter=' AND (preparation_policy_revision=? OR (preparation_policy_revision IS NULL AND ? IS NULL))';array_push($args,$policy['binding'],$policy['binding']);
         }
         $q=$pdo->prepare("SELECT * FROM manager_prepared_replies WHERE conversation_id=? AND requested_by_manager_id=? AND purpose='open_chat' AND project_key=? AND context_revision=? AND instruction_revision=? AND latest_message_id=? AND status='ready'".$policyFilter.' ORDER BY prepared_at DESC,job_id DESC LIMIT 8');

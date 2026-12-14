@@ -929,7 +929,12 @@ snapshot supplies lookup keys only. A miss or pending job needs no second
 history capture. A selected automatic reply must still pass the fresh
 job check, including current access, policy, context and expiry. Other
 selected proposals still require a fresh viewer or owner snapshot.
-The waiting queue and audit paths retain their separate checks.
+The server uses the same preparation rule for response metadata and
+candidate selection in both private and background queues. Each hit
+must independently match the current rule and its exact binding.
+Pausing and re-enabling preparation cannot restore the old version.
+The waiting queue, audit, opening and generation paths retain their
+separate checks.
 
 An unavailable owner cache read returns HTTP 503 `prepared_unavailable`.
 The editor keeps a still-valid passive suggestion across a transport
