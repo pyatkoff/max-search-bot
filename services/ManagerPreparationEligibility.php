@@ -59,7 +59,7 @@ final class ManagerPreparationEligibility
     }
 
     /** Source identity is distinct from the last transcript event. */
-    public static function source(PDO $pdo,int $cid,?string $now=null): ?array
+    public static function source(PDO $pdo,int $cid,?string $now=null,?array $displayedMessages=null): ?array
     {
         $driver=(string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
         $q=$pdo->prepare('SELECT mi.id,mi.text,mi.created_at,mi.channel,mi.metadata_json FROM messages mi WHERE mi.conversation_id=? AND mi.id='
@@ -68,15 +68,26 @@ final class ManagerPreparationEligibility
         $row=$q->fetch(PDO::FETCH_ASSOC);
         if(!$row)return null;
         $row['id']=(int)$row['id'];
+        // A same-ID edit can land between reading detail and looking up Ghost.
+        if($displayedMessages!==null){
+            for($i=count($displayedMessages)-1;$i>=0;--$i){
+                if((int)$displayedMessages[$i]['id']!==$row['id'])continue;
+                if($displayedMessages[$i]['text']!==$row['text'])return null;
+                break;
+            }
+        }
         return ['id'=>$row['id'],'recorded_at'=>ConversationRecordClock::read($row['metadata_json']),
             'revision'=>hash('sha256',json_encode(['prepared_customer_input_v1',$row],JSON_THROW_ON_ERROR))];
     }
 
     /** Completed input stays handled after TTL or reference/instruction changes. */
-    public static function handled(PDO $pdo,int $cid,int $actor,string $project,string $input,bool $pending=false): ?string
+    public static function handled(PDO $pdo,int $cid,int $actor,string $project,string $input,bool $pending=false,?bool &$allowed=null): ?string
     {
         $policy=ManagerPreparationPolicy::effective($pdo,$actor,$cid,$project);
-        if(!$policy['allowed'])return null;
+        // A miss and a disabled scope both lack a job. Expose the decision
+        // for this scan only. Enqueue independently rechecks the current rule.
+        $allowed=$policy['allowed'];
+        if(!$allowed)return null;
         $q=$pdo->prepare("SELECT job_id,status,proposal_json,proposal_sha256 FROM manager_prepared_replies WHERE conversation_id=? AND manager_id=? AND project_key=? AND purpose='background' AND customer_input_revision=? AND (status='ready'"
             .($pending?" OR (status='pending' AND expires_at>?)":'').') AND (preparation_policy_revision=? OR (preparation_policy_revision IS NULL AND ? IS NULL)) ORDER BY created_at DESC,job_id DESC LIMIT 1');
         $args=[$cid,$actor,$project,$input];if($pending)$args[]=gmdate('Y-m-d H:i:s');

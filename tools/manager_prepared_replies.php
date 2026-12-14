@@ -36,7 +36,8 @@ if ($command==='open'&&in_array(count($argv),[4,5],true)&&ctype_digit($argv[2])&
             $job=ManagerAutomaticDraftService::request($cid,$gate['message']);
             $lookupFinished=$attempt===null?null:ManagerGhostTriggerLatency::now();
             $stop=$job===null?'job_unavailable':null;
-            if($job!==null)ManagerAutomaticDraftService::run($job,true,trigger:$attempt===null?null:['event',$attempt]);
+            if($job!==null)ManagerAutomaticDraftService::run($job,true,trigger:$attempt===null?null:['event',$attempt],
+                continuationMessageId:count($argv)===4?$expected:0);
         } finally {
             if($attempt!==null){
                 ManagerGhostTriggerLatency::decision($expected,'event',$attempt,$stop,

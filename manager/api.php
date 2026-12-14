@@ -180,7 +180,9 @@ if($action==='detail'){
                 require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
                 $latest=end($d['messages']);
                 if($latest){
-                    $ghost=ManagerAutomaticDraftService::suggestionStatus($conversationId,(int)$m['id'],(int)$latest['id']);
+                    $ghost=ManagerAutomaticDraftService::suggestionStatus($conversationId,(int)$m['id'],(int)$latest['id'],
+                        withReadReceipt:empty($d['owner_read'])&&!empty($d['read_state']['acknowledge'])&&!empty($d['read_state']['unread_count']),
+                        displayedMessages:empty($d['owner_read'])?$d['messages']:null);
                     if($ghost['draft_suggestion']!==null)ManagerHttp::revalidateSession((int)$m['id'],(string)$data['csrf']);
                     $d=array_replace($d,$ghost);
                 }
@@ -191,26 +193,31 @@ if($action==='detail'){
 }
 if($action==='ghost_text_status'){
     $cid=$data['conversation_id']??0;$latest=$data['latest_message_id']??0;$actor=(int)$m['id'];
-    if(!is_int($cid)||$cid<1||!is_int($latest)||$latest<1)out(['ok'=>false,'error'=>'invalid_ghost_input'],422);
+    if(!is_int($cid)||$cid<1||!is_int($latest)||$latest<1
+        ||(array_key_exists('ghost_binding',$data)&&(!is_string($data['ghost_binding'])||!preg_match('/^[a-f0-9]{64}$/D',$data['ghost_binding']))))
+        out(['ok'=>false,'error'=>'invalid_ghost_input'],422);
     session_write_close();
     $c=ManagerConversationService::visibleConversation($cid,$actor);
     if(($c['project_key']??null)!=='anytour'||($c['status']??null)!=='manager'||(int)($c['manager_id']??0)!==$actor)
         out(['ok'=>false,'error'=>'not_found'],404);
     try {
         require_once $baseDir.'/services/ManagerAutomaticDraftService.php';
-        $ghost=ManagerAutomaticDraftService::suggestionStatus($cid,$actor,$latest);
+        $ghost=ManagerAutomaticDraftService::suggestionStatus($cid,$actor,$latest,expectedBinding:$data['ghost_binding']??null);
         if($ghost['draft_suggestion']!==null)ManagerHttp::revalidateSession($actor,(string)$data['csrf']);
         out(['ok'=>true]+$ghost);
     } catch (Throwable $ignored) { out(['ok'=>false,'error'=>'ghost_unavailable'],503); }
 }
 if($action==='ghost_text_event'){
     $cid=$data['conversation_id']??null;$mid=$data['message_id']??null;$event=$data['event']??null;
-    if(!is_int($cid)||!is_int($mid)||!is_string($event))out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
+    $version=$data['ghost_version']??null;
+    if(!is_int($cid)||!is_int($mid)||!is_string($event)
+        ||(array_key_exists('ghost_version',$data)&&(!is_string($version)||!preg_match('/^[a-f0-9]{64}$/D',$version))))
+        out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
     session_write_close();
     try{
         require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
         ProjectAccessService::initializeReadOnly();
-        $recorded=ManagerGhostTextTelemetry::record($cid,(int)$m['id'],$mid,$event);
+        $recorded=ManagerGhostTextTelemetry::record($cid,(int)$m['id'],$mid,$event,$version,$data['ghost_delivery']??null);
     }catch(Throwable $ignored){$recorded=false;}
     out(['ok'=>true,'recorded'=>$recorded]);
 }
@@ -271,7 +278,7 @@ if($action==='message_materials'){
 if($action==='ack_read'){
     $ids=$data['message_ids']??null;$context=$data['read_context']??null;
     if(!is_array($ids)||!is_string($context))out(['ok'=>false,'error'=>'invalid_read_ack'],422);
-    try{$result=ManagerReadService::acknowledge((int)$m['id'],(int)($data['conversation_id']??0),$ids,$context);}
+    try{$result=ManagerReadService::acknowledge((int)$m['id'],(int)($data['conversation_id']??0),$ids,$context,$data['ghost_receipt']??null);}
     catch(Throwable $e){out(['ok'=>false,'error'=>'read_ack_failed'],500);}
     out($result,!empty($result['ok'])?200:($result['error']==='invalid_read_ack'?422:409));
 }

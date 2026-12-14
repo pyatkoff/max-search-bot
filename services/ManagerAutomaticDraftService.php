@@ -11,7 +11,7 @@ require_once __DIR__.'/ManagerQwenSshTransport.php';
 final class ManagerAutomaticDraftService
 {
     /** Use the owner and canonical preparation snapshot, never a webhook or browser supplied role. */
-    public static function request(int $conversationId, int $expectedTouristId = 0): ?string
+    public static function request(int $conversationId, int $expectedTouristId = 0, bool $reconcile = false): ?string
     {
         $pdo=ConversationDb::connection();
         if($pdo->inTransaction()||ProjectConfig::projectId()!=='anytour'||$conversationId<1)return null;
@@ -24,7 +24,7 @@ final class ManagerAutomaticDraftService
         $queued=ManagerPreparedReplyService::enqueue([[
             'conversation_id'=>$conversationId,'manager_id'=>$owner,'project_key'=>'anytour',
             'tourist_message_id'=>$expectedTouristId>0?$expectedTouristId:null,
-        ]],automatic:true,captureCurrent:true);
+        ]],renewExpired:$reconcile,automatic:true,captureCurrent:true);
         return $queued['job_ids'][0]??null;
     }
 
@@ -33,7 +33,7 @@ final class ManagerAutomaticDraftService
         $ready=ManagerPreparedReplyService::prepared($cid,$owner,$snapshot,true);
         if(!empty($ready['prepared'])||self::suggestion($cid,$owner,(int)($snapshot['latest_message_id']??0))!==null)
             return ['ok'=>true,'preparation_state'=>'ready'];
-        $job=self::request($cid);
+        $job=self::request($cid,reconcile:$owner>0);
         if($job===null)return ['ok'=>true,'preparation_state'=>'unavailable'];
 
         $q=ConversationDb::connection()->prepare("SELECT 1 FROM manager_prepared_replies WHERE job_id=?
@@ -43,19 +43,22 @@ final class ManagerAutomaticDraftService
         return ['ok'=>true,'preparation_state'=>ManagerPreparedReplyService::automaticCurrent($job)?'pending':'unavailable'];
     }
 
-    public static function run(string $jobId, bool $fast, ?callable $sol=null, ?callable $qwen=null, ?array $trigger=null): array
+    public static function run(string $jobId, bool $fast, ?callable $sol=null, ?callable $qwen=null, ?array $trigger=null, ?callable $dispatch=null, int $continuationMessageId=0): array
     {
         $runnerEntered=$trigger===null?null:ManagerGhostTriggerLatency::now();
         $calls=0;
         $fallback=0;
         $state='skipped';
-        $lease=self::acquireAutomaticLease($jobId,$trigger,$runnerEntered);
+        $lease=self::acquireAutomaticLease($jobId,$trigger,$runnerEntered,$continuationMessageId);
         if($lease===null){
             return compact('state','calls','fallback');
         }
         [$gate,$slot]=$lease;
         [$source,$attempt]=$trigger??[null,null];
         $cid=$gate['conversation'];
+        // A dispatched retry carries the exact inbound ID without a webhook
+        // clock. An editor opening carries zero and cannot start another attempt.
+        $recover=$trigger!==null||($continuationMessageId>0&&$continuationMessageId===$gate['message']);
         $requestAt=$readyAt=$completedAt=null;
         $timing=[];
         $claimed=false;
@@ -64,7 +67,7 @@ final class ManagerAutomaticDraftService
             $claimed=ManagerPreparedReplyService::claimAutomatic($jobId);
             if(!$claimed){$stop='claim_not_acquired';return compact('state','calls','fallback');}
             if($trigger!==null)ManagerGhostTriggerLatency::claimed($jobId,$gate,$source,$attempt,ManagerGhostTriggerLatency::now());
-            $packet=ManagerPreparedReplyService::context($jobId,automatic:true,fast:$fast);
+            $packet=ManagerPreparedReplyService::context($jobId,automatic:true,fast:$fast,finishAutomatic:$finish);
             if(empty($packet['ok'])){
                 $state=$packet['error']==='stale_context'?'stale':'failed';
                 return compact('state','calls','fallback');
@@ -104,16 +107,25 @@ final class ManagerAutomaticDraftService
                     ++$calls;
                     ++$fallback;
                     $proposal=self::projectCompact(self::invoke($qwen,[$context,$images]),$context,true);
-                }
-                if(!self::valid($proposal,$context)){
-                    $state='failed';
-                    return compact('state','calls','fallback');
+                    if(!self::valid($proposal,$context)){
+                        $state='failed';
+                        return compact('state','calls','fallback');
+                    }
                 }
             }
 
-            $result=ManagerPreparedReplyService::complete(
-                $jobId,$packet['revision'],$proposal,automatic:true,automaticEvidence:$evidence
-            );
+            // A correct wire response can still assert an unverified offer.
+            // Complete once as a manager check, without retaining unsafe text
+            // or spending another inference on the same evidence.
+            if(ManagerGhostOfferCheck::required($proposal['draft'])){
+                $proposal['should_draft']=false;
+                $proposal['draft']=null;
+                $proposal['next_action']='check_offer';
+                $proposal['reason']='Условия предложения требуют проверки.';
+                $proposal['checks']=['Уточнить актуальные цену, наличие и состав тура.'];
+                $proposal['manager_promises']=[];
+            }
+            $result=$finish($proposal,$evidence);
             $state=!empty($result['ok'])?'ready':(($result['error']??null)==='stale_context'?'stale':'failed');
             if($state==='ready'){
                 $completedAt=ManagerGhostTriggerLatency::now();
@@ -130,20 +142,30 @@ final class ManagerAutomaticDraftService
             if($stop!==null&&$trigger!==null)ManagerGhostTriggerLatency::decision($gate['message'],$source,$attempt,$stop);
             if($claimed&&$trigger!==null)ManagerGhostTriggerLatency::outcome($jobId,$requestAt,$completedAt,$readyAt!==null);
             if($requestAt!==null)self::recordMetrics($jobId,$requestAt,$readyAt,$gate['clock'],$timing,$fallback);
-            if($state==='stale'){
+            if($state==='stale'||($claimed&&$recover&&$state==='failed')){
                 try {
                     $next=ManagerPreparationEligibility::source(ConversationDb::connection(),$cid);
-                    if($next!==null&&ManagerPreparedReplyService::automaticJobId($cid,$next['id'])!==$jobId)
-                        ManagerAutomaticDraftDispatch::dispatch($cid,$next['id']);
+                    if($next!==null){
+                        $head=ManagerPreparedReplyService::automaticJobId($cid,$next['id']);
+                        if($head===$jobId&&$recover){
+                            // Both leases are released. Enqueue at most one retry
+                            // for this revision, even if no editor has been opened.
+                            $head=self::request($cid,$next['id'],reconcile:true);
+                        }
+                        if($head!==null&&$head!==$jobId){
+                            $dispatch??=[ManagerAutomaticDraftDispatch::class,'dispatch'];
+                            $dispatch($cid,$next['id']);
+                        }
+                    }
                 }catch(Throwable $ignored){/* The minute tick is the fallback. */}
             }
         }
     }
 
-    private static function acquireAutomaticLease(string $jobId, ?array $trigger, ?int $runnerEntered): ?array
+    private static function acquireAutomaticLease(string $jobId, ?array $trigger, ?int $runnerEntered, int $continuationMessageId): ?array
     {
         [$source,$attempt]=$trigger??[null,null];
-        $retryDelays=$source==='event'?[100_000,250_000,500_000]:[];
+        $retryDelays=[100_000,250_000,500_000];
         for($retry=0;;++$retry){
             $gate=ManagerPreparedReplyService::automaticQuietRemaining($jobId);
             if($gate===null)return null;
@@ -165,7 +187,10 @@ final class ManagerAutomaticDraftService
                 }
                 $stop='model_slot_busy';
             }
-            if($stop==='quiet_window_open'||!isset($retryDelays[$retry])){
+            // A handoff for the current message can outlive a busy webhook.
+            // Each retry rechecks the head and the quiet period before claiming.
+            $continuation=$source===null&&$continuationMessageId>0&&$continuationMessageId===$gate['message'];
+            if($stop==='quiet_window_open'||($source!=='event'&&!$continuation)||!isset($retryDelays[$retry])){
                 if($source!==null)ManagerGhostTriggerLatency::decision($gate['message'],$source,$attempt,$stop);
                 return null;
             }
@@ -276,45 +301,77 @@ final class ManagerAutomaticDraftService
     }
 
     /** The caller authorizes the owned conversation before using the pending hint. */
-    public static function suggestionStatus(int $conversationId, int $viewer, int $displayedLatest, bool $checkPending = true): array
+    public static function suggestionStatus(int $conversationId, int $viewer, int $displayedLatest,
+        bool $checkPending = true, bool $withReadReceipt = false, ?array $displayedMessages = null,
+        ?string $expectedBinding = null): array
     {
         $pdo=ConversationDb::connection();
         $status=['draft_suggestion'=>null,'ghost_pending'=>false];
-        $source=ManagerPreparationEligibility::source($pdo,$conversationId);
+        $source=ManagerPreparationEligibility::source($pdo,$conversationId,displayedMessages:$displayedMessages);
         if($source===null)return $status;
-        $id=ManagerPreparedReplyService::automaticJobId($conversationId,$source['id']);
-        $q=$pdo->prepare("SELECT status,expires_at FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
-            AND latest_message_id=?");
-        $q->execute([$id,$viewer,$displayedLatest]);
-        $job=$q->fetch(PDO::FETCH_ASSOC);
-        $q->closeCursor();
-        // A retired automatic job keeps its key and cannot be re-enqueued.
-        if($job!==false&&$job['expires_at']<=gmdate('Y-m-d H:i:s'))return $status;
-        if(($job['status']??null)!=='ready'){
-            // Only a recent server-stamped input may start a bounded browser probe.
-            if(!$checkPending||$source['id']!==$displayedLatest||$source['recorded_at']===null)return $status;
-            if($job!==false&&$job['status']!=='pending')return $status;
-            $age=time()-$source['recorded_at'];
-            if($age<0||$age>=12)return $status;
-            $latest=$pdo->prepare('SELECT MAX(id) FROM messages WHERE conversation_id=?');
-            $latest->execute([$conversationId]);
-            $status['ghost_pending']=(int)$latest->fetchColumn()===$displayedLatest
-                &&ManagerPreparationPolicy::effective($pdo,$viewer,$conversationId,'anytour')['allowed'];
+        [$id,$status['ghost_pending']]=ManagerPreparedReplyService::automaticScreenState(
+            $conversationId,$viewer,$displayedLatest,$source,$checkPending);
+        if($id===null && !$status['ghost_pending'])return $status;
+        $issueBinding=$displayedMessages!==null && $status['ghost_pending'];
+        if($issueBinding || $expectedBinding!==null){
+            // A screen opened before enqueue knows only the source revision.
+            // Once a job is visible, bind that screen to the exact attempt too.
+            $screen=static fn(?string $job):string=>hash('sha256',serialize([
+                'ghost-screen-v1',$conversationId,$viewer,$displayedLatest,$source['revision'],$job]));
+            $binding=$screen($id);
+            if($expectedBinding!==null && !hash_equals($binding,$expectedBinding)
+                && ($id===null || !hash_equals($screen(null),$expectedBinding))){
+                return ['draft_suggestion'=>null,'ghost_pending'=>false,'ghost_context_changed'=>true];
+            }
+            if($issueBinding)$status['ghost_binding']=$binding;
+        }
+        if($id===null)return $status;
+        if($status['ghost_pending']){
+            if($withReadReceipt)$status['ghost_pending_read']=[
+                'message_id'=>$source['id'],'pending_version'=>self::pendingReadVersion($id)];
             return $status;
         }
-        $snapshot=ManagerAiDraftContextService::snapshot($conversationId,$viewer);
-        $status['draft_suggestion']=self::readySuggestion($conversationId,$viewer,$displayedLatest,$snapshot,$source,$id);
+        $status['draft_suggestion']=self::readySuggestion($conversationId,$viewer,$displayedLatest,null,$source,$id);
         return $status;
     }
 
-    private static function readySuggestion(int $conversationId,int $viewer,int $displayedLatest,array $snapshot,array $source,string $id): ?array
+    /** A pending read must never authorize a ready receipt or an impression. */
+    public static function pendingReadVersion(string $job): string
     {
-        $ready=ManagerPreparedReplyService::prepared($conversationId,$viewer,$snapshot,true,$id);
+        return hash('sha256','ghost-pending-read-v1:'.$job);
+    }
+
+    /** A browser receipt identifies one immutable attempt without exposing the queue ID. */
+    public static function ghostVersion(string $job): string
+    {
+        return hash('sha256','ghost-ui-v1:'.$job);
+    }
+
+    private static function readySuggestion(int $conversationId,int $viewer,int $displayedLatest,?array $snapshot,array $source,string $id): ?array
+    {
+        $ready=$snapshot===null
+            ? ManagerPreparedReplyService::ownedAutomatic($conversationId,$viewer,$displayedLatest,$id)
+            : ManagerPreparedReplyService::prepared($conversationId,$viewer,$snapshot,true,$id);
         $proposal=$ready['proposal']??null;
         if(($ready['job_id']??null)!==$id||($ready['latest_message_id']??null)!==$displayedLatest
             ||($proposal['next_action']??null)==='no_contact'||empty($proposal['should_draft']))return null;
         if(ManagerPreparationEligibility::source(ConversationDb::connection(),$conversationId)!==$source)return null;
-        return ['state'=>'ready','last_tourist_message_id'=>$source['id'],'latest_message_id'=>$displayedLatest,'draft'=>$proposal['draft'],
+        return self::projectSuggestion($source['id'],$ready,$proposal);
+    }
+
+    /** Keep the full preview and inline Ghost on a single verified attempt. */
+    public static function preview(int $cid,int $viewer,array $prepared,array $proposal,array $before): array
+    {
+        $checked=ManagerPreparedReplyService::currentPreview($cid,$viewer,$prepared,$proposal,$before);
+        if(empty($checked['ok']))return $checked;
+        return ['ok'=>true,'draft_suggestion'=>!empty($proposal['should_draft'])&&$proposal['next_action']!=='no_contact'
+            ? self::projectSuggestion($checked['message_id'],$prepared,$proposal) : null,'admission'=>$checked['admission']];
+    }
+
+    private static function projectSuggestion(int $message,array $ready,array $proposal): array
+    {
+        return ['state'=>'ready','ghost_version'=>self::ghostVersion($ready['job_id']),
+            'last_tourist_message_id'=>$message,'latest_message_id'=>$ready['latest_message_id'],'draft'=>$proposal['draft'],
             'next_action'=>$proposal['next_action'],'prepared_at'=>$ready['prepared_at'],'expires_at'=>$ready['expires_at']];
     }
 }
