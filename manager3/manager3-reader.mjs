@@ -170,7 +170,9 @@ export async function boundedManagerRead(controller, start) {
   }
 }
 
-const followUpDelays = [1500, 2000, 4000, 8000];
+// Keep four sequential reads and the same 15.5 s timer budget. Cover the
+// observed readiness window around four to five seconds without a reload.
+const followUpDelays = [1500, 2500, 1500, 10000];
 
 /**
  * currentSession() is a synchronous local observation of the existing admission.
