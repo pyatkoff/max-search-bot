@@ -1,6 +1,9 @@
 """Offline Git projections only. No signing, fake admission, network or registry."""
 from pathlib import Path
+import fcntl
+from io import BytesIO
 import json
+from unittest.mock import patch
 import subprocess
 import sys
 import tempfile
@@ -9,8 +12,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 import manager3_ui_package as ui
-from manager3_build_source import observe_source, REVIEW_ONLY
-from manager3_restore_history import send
+from manager3_build_source import observe_source, prepare_received_switch, REVIEW_ONLY
+from manager3_restore_history import send, receive
 
 
 def check_received(repo, proof):
@@ -89,6 +92,59 @@ class Source(unittest.TestCase):
         self.assertFalse(proof['manager3_admitted'] or proof['perform_actions'])
         with self.assertRaises(ValueError):
             observe_source(self.repo, self.base, reviewed, reviewed)
+
+    def test_received_switch(self):
+        source = self.commit(ui.INTERFACE['reader.js'], ui.INTERFACE['reader.css'])
+        reviewed = self.commit(*REVIEW_ONLY)
+        pin = observe_source(self.repo, self.base, reviewed, source)
+        pin['merge'] = self.git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
+                                'commit-tree', source + '^{tree}', '-p', self.base, '-p', source, '-m', 'fixture')
+        root = self.repo / 'fixture'
+        root.mkdir()
+        packet = send(self.repo, self.base, source, root / 'sender')
+        repo = root / 'received'
+        with patch('sys.stdin') as stdin:
+            stdin.buffer = BytesIO(packet)
+            receipt = receive(repo, self.base, source, pin['merge'], self.repo)
+        self.assertEqual(receipt['transfer_sha256'], pin['transfer_sha256'])
+        with self.assertRaisesRegex(ValueError, 'installed'):
+            prepare_received_switch(repo, pin, installed=source)
+        for key, value in (('merge', source), ('reviewed', self.base),
+                           ('review_sha256', None), ('transfer_sha256', '0' * 64)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                prepare_received_switch(repo, {**pin, key: value}, installed=self.base)
+        snapshot = prepare_received_switch(repo, pin, installed=self.base)
+        app = root / 'app'
+        for name, data in ui.read_blobs(self.repo, self.base, ui.INTERFACE_CORE).items():
+            (app / name).parent.mkdir(parents=True, exist_ok=True)
+            (app / name).write_bytes(data)
+        registry = root / 'max-search-bot-private-logs' / 'manager3-ui-releases'
+        registry.mkdir(parents=True)
+        staged = (root / 'package' / pin['version']).rename(registry / pin['version'])
+        with (registry / 'operation.lock').open('xb') as lock:
+            fd = lock.fileno()
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            with patch.object(ui, 'git', side_effect=AssertionError('Git inside lock')):
+                checked = snapshot.first_switch(app, fd)
+                self.assertEqual(checked.state, 'bundled')
+                snapshot.recheck_first_switch(app, fd, checked)
+                for path in (staged / 'reader.css', staged / 'reader.js', app / 'manager3/workspace.php'):
+                    data = path.read_bytes()
+                    path.write_bytes(data + b' ')
+                    with self.assertRaisesRegex(ValueError, 'different'):
+                        snapshot.first_switch(app, fd)
+                    path.write_bytes(data)
+                with self.assertRaisesRegex(ValueError, 'stale'):
+                    snapshot.recheck_first_switch(app, fd, checked)
+                # Only this temporary fixture switches pointers, never the checker.
+                current = registry / 'current'
+                self.assertFalse(current.is_symlink())
+                current.symlink_to(staged)
+                active = snapshot.first_switch(app, fd)
+                self.assertEqual(active.state, 'v3')
+                snapshot.recheck_first_switch(app, fd, active)
+                current.unlink()
+                self.assertEqual(snapshot.first_switch(app, fd).state, 'bundled')
 
     def test_mixed_and_changed_source(self):
         source = self.commit(ui.INTERFACE['reader.js'])
