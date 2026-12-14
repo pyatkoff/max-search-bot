@@ -565,6 +565,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     field.spellcheck=false;
     field.rows=5;
     const note=el('p','m3in-warning'), idea=el('p','m3in-idea');
+    const recheck=button('m3in-update','Обновить переписку',async event=>{
+      if (!active() || !changed || event.detail>1 || busy || (connect && !doc.hasFocus())) return;
+      // The follow-up only invalidated the old transcript. Re-read the
+      // original recipient, even if another message arrived since then.
+      finish();
+      resumeDraft=hasDraft(row) ? draftKey(row) : null;
+      if (await refreshSelected(false)) resumeEditorFor(row);
+    });
+    recheck.hidden=true;
     note.setAttribute('role','status');
     const receipt=el('p','m3in-trip-receipt');
     const confirmText=el('label','m3in-verify-text'), verified=el('input','');
@@ -641,8 +650,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const showExample=example && !changed && !suggestion && preview.hidden && !field.value;
       insert.hidden=!available;
       if (example) example.hidden=!showExample;
-      idea.hidden=!available && !showExample;
-      idea.textContent=available?suggestion.text:showExample?phrase:'';
+      // A restored manual reply may need a new answer. Show the verified
+      // suggestion for comparison, never make the existing text replaceable.
+      const compare=review && preview.hidden && valid() && field.value && !inserted &&
+        !item.plan && !item.revision && suggestion.text!==field.value;
+      idea.hidden=!available && !showExample && !compare;
+      idea.textContent=compare?'Ghost · '+suggestion.text:available?suggestion.text:showExample?phrase:'';
       if (available) field.setAttribute('aria-keyshortcuts','Tab ArrowRight');
       else field.removeAttribute('aria-keyshortcuts');
       const revised=preview.hidden && !changed && quote!==null && trip.panel.hidden && item.revision;
@@ -658,6 +671,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         review?'Сверьте ответ с последней репликой, условиями и полной ценой.':'';
       if (note.textContent!==warning) note.textContent=warning;
       note.hidden=!warning;
+      recheck.hidden=!changed;
       check.disabled=changed || !trip.panel.hidden || quote===null || (!quote && !field.value.trim()) ||
         (preview.hidden && needsReview() && (obsolete || !verified.checked));
       check.textContent=!preview.hidden?'К правке':quote && field.value?'Сверил текст · посмотреть':review?'Сверил · посмотреть':'Предпросмотр';
@@ -741,7 +755,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       edit();
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(idea,insert,...(example?[example]:[]),trip.toggle,trip.panel,receipt,note,field,confirmText,only,preview,check,advance);
+    body.append(idea,insert,...(example?[example]:[]),trip.toggle,trip.panel,receipt,note,recheck,field,confirmText,only,preview,check,advance);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       verified.checked=false;
@@ -767,7 +781,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (next!==suggestion) pressed=false;
       suggestion=next;
       changed=stale;
-      if (stale) {verified.checked=false;trip.close()}
+      if (stale) {
+        verified.checked=false;
+        if (item.draft) delete item.draft.previewed;
+        trip.close();
+      }
       if (stale || (inserted && !valid())) {
         if (!item.draft) field.value='';
         inserted=false;
@@ -1032,12 +1050,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     item.setAttribute('aria-pressed','true');
     resumeDraft=resumeEditor ? draftKey(row) : null;
     const read=reader.open(row);
-    if (resumeEditor) read.then(ok=>{
-      if (!ok || selected!==row) return;
-      resumeDraft=null;
-      if (!closed && !root.hidden && !doc.hidden && doc.hasFocus() &&
-          !switcher && !sheet && !doc.querySelector('.m3-menu[open]')) composer?.openEditor();
-    });
+    if (resumeEditor) read.then(ok=>{if (ok) resumeEditorFor(row)});
+  }
+  function resumeEditorFor(row) {
+    if (selected!==row) return;
+    resumeDraft=null;
+    if (!closed && !root.hidden && !doc.hidden && doc.hasFocus() &&
+        !switcher && !sheet && !doc.querySelector('.m3-menu[open]')) composer?.openEditor();
   }
   // The admitted inbox supplies order and direction. Never predict a reply
   // from an outgoing message, a task title or a callback label.
@@ -1393,8 +1412,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         || (connect && !doc.hasFocus())) return;
     return refreshSelected(true);
   }
-  // Both controls refresh the same transcript. Only the footer button is
-  // replaced during loading, so a keyboard user can stay on the list row.
+  // All refresh controls preserve the current reading position.
   async function refreshSelected(focusHistory) {
     layout?.finish();
     pendingQuery='';
@@ -1433,6 +1451,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // A reader may already be on the replacement back button.
     if (focusHistory && (doc.activeElement===doc.body || doc.activeElement===chat.querySelector('.m3in-head h2'))
         && !doc.querySelector('.m3-menu[open]')) history.focus({preventScroll:true});
+    return true;
   }
   function addHistoryJump(history,footer) {
     let firstAdded=null;
@@ -1942,7 +1961,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function loadList(returningFrom) {
     if (closed || busy || !reader || root.hidden || doc.hidden || (connect && !doc.hasFocus())) return;
-    if (returningFrom) resumeDraft=null;
+    // An explicit list refresh supersedes a pending editor recheck. On a
+    // foreground return the paused selection has already been cleared.
+    if (selected || returningFrom) resumeDraft=null;
     anchor=selected?.id??null;
     selected=null;
     return reader.list('all',returningFrom);

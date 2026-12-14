@@ -5311,3 +5311,75 @@ base('Manager3 Ideas keeps an interrupted due task first and cannot restore it w
   await expect(page.locator('body')).not.toContainText('Личный черновик');
   expect(errors).toEqual([]);
 });
+
+for(const outcome of ['updated','denied','list']){
+  base('Manager3 Ideas rechecks the conversation from the editor '+outcome,async({page})=>{
+    const inbox={conversations:[{id:7,channel:'telegram',display_name:'Гость',project_key:'anytour',
+      next_action:'reply',last_preview_text:'Когда вылет?'}]};
+    let release;
+    const gate=new Promise(done=>release=done);
+    const {calls,errors}=await openCoreChat(page,gate,{inbox,size:3,question:'Когда вылет?',nextQuestion:'А если позже?'});
+    await page.setViewportSize({width:outcome==='list'?1160:390,height:740});
+    const dialog=page.locator('.m3in-compose'),field=dialog.locator('textarea');
+    const manual='Проверю время и напишу.';
+    try{
+      await page.locator('.m3in-write').click();
+      await field.fill(manual);
+      await field.evaluate(el=>el.setSelectionRange(2,8,'backward'));
+      await dialog.locator('.m3in-check').click();
+      await expect(dialog.locator('.m3in-answer')).toHaveText(manual);
+    }finally{release()}
+    await expect(dialog.locator('.m3in-warning')).toContainText('Диалог изменился');
+    await expect(dialog.locator('.m3in-check')).toBeDisabled();
+    const recheck=dialog.getByRole('button',{name:'Обновить переписку',exact:true});
+    await expect(recheck).toBeVisible({timeout:1200});
+    const requests=[];
+    let complete;
+    const pending=new Promise(done=>complete=done);
+    await page.route('**/manager/manager3-read.php',async route=>{
+      const req=route.request().postDataJSON();
+      if(req.action==='inbox')return route.fallback();
+      requests.push([req.action,req.conversation_id]);
+      if(outcome==='list')await pending;
+      const headers={'Cache-Control':'no-store'};
+      if(outcome==='denied') return route.fulfill({status:403,headers,json:{ok:false}});
+      return route.fulfill({headers,json:{ok:true,viewer_id:2,conversation:inbox.conversations[0],
+        current_source_id:4,ghost_audit:{state:'ready',viewer_id:2,conversation_id:7,latest_message_id:4,last_tourist_message_id:4,
+          draft:'Уточню время прилёта.',expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')},
+        history:{mode:'latest',has_more:false},messages:[{id:4,conversation_id:7,sender_type:'customer',
+          text:'Уже определились. А во сколько прилёт?',created_at:'2025-01-01T10:00:00Z'}]}});
+    });
+    await recheck.evaluate(button=>{button.click();button.click()});
+    if(outcome==='list'){
+      try{
+        await expect.poll(()=>requests.length).toBe(1);
+        await page.locator('.m3in-refresh').click();
+        await expect.poll(()=>calls.length).toBe(5);
+        await expect(page.locator('.m3in-refresh')).toBeEnabled();
+        await expect(page.locator('.m3in-row')).toHaveClass(/m3in-has-draft/);
+        await expect(dialog).toHaveCount(0);
+        await expect(page.locator('.m3in-bubble')).toHaveCount(0);
+      }finally{complete()}
+    }else if(outcome==='denied'){
+      await expect(page.locator('.m3in-row')).toHaveCount(0);
+      await expect(dialog).toHaveCount(0);
+      await expect(page.locator('body')).not.toContainText(manual);
+    }else{
+      await expect(dialog.locator('.m3in-question')).toHaveText('Уже определились. А во сколько прилёт?');
+      await expect(field).toHaveValue(manual);
+      expect(await field.evaluate(el=>[el.selectionStart,el.selectionEnd,el.selectionDirection])).toEqual([2,8,'backward']);
+      await expect(dialog.locator('.m3in-answer')).toBeHidden();
+      await expect(dialog.locator('.m3in-warning')).toContainText('Сверьте');
+      await expect(recheck).toBeHidden();
+      await expect(dialog.locator('.m3in-idea')).toContainText('Уточню время прилёта.');
+      await expect(dialog.getByText('Вставить Ghost')).toBeHidden();
+      await dialog.locator('.m3in-check').click();
+      await expect(dialog.locator('.m3in-answer')).toHaveText(manual);
+    }
+    const expected=['session','inbox','conversation','conversation'];
+    if(outcome==='list')expected.push('inbox');
+    expect(calls.map(c=>c[0])).toEqual(expected);
+    expect(requests).toEqual([['conversation',7]]);
+    expect(errors).toEqual([]);
+  });
+}
