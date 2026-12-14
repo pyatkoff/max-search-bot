@@ -1216,3 +1216,70 @@ for(const width of [390,1440])test('Native Ghost Text tracks identical drafts an
   await expect(page.locator('.m2ReplyGhost')).toBeVisible();
   expect(shown()).toEqual([36,36,37,37]);
 });
+
+async function ghostTabHidden(page,hidden){
+  await page.evaluate(value=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value});
+    Object.defineProperty(document,'visibilityState',{configurable:true,value:value?'hidden':'visible'});
+    document.dispatchEvent(new Event('visibilitychange'));
+  },hidden);
+}
+test('Native Ghost Text extends pending checks through twelve seconds and resumes only once',async({page})=>{
+  const times=[];
+  const state=await setup(page,{nativeGhost:true,ghostProbe:async()=>{
+    times.push(Date.now());
+    return {ok:true,ghost_pending:true,draft_suggestion:null};
+  }});
+  await expect.poll(()=>times.filter(t=>t-times[0]>8300).length,{timeout:14000}).toBe(2);
+  const count=times.length;
+  expect(count).toBeLessThanOrEqual(8); // The early cadence may include the four-second check.
+  await ghostTabHidden(page,true);
+  await ghostTabHidden(page,false);
+  await expect.poll(()=>times.length,{timeout:1500}).toBe(count+1);
+  await ghostTabHidden(page,true);
+  await ghostTabHidden(page,false);
+  await settled(page);
+  expect(times).toHaveLength(count+1);
+  clean(state);
+});
+test('Native Ghost Text rejects a status read across a hidden tab and shows a fresh result',async({page})=>{
+  let release,reads=0;
+  const state=await setup(page,{nativeGhost:true,ghostProbe:async()=>{
+    const first=++reads===1;
+    if(first)await new Promise(resolve=>{release=resolve});
+    return {ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(35,{
+      latest_message_id:35,draft:first?'Устаревший текст':proposal().draft
+    })};
+  }});
+  await expect.poll(()=>!!release).toBe(true);
+  await ghostTabHidden(page,true);
+  await ghostTabHidden(page,false);
+  try{
+    // Do not wait for the obsolete request, even if its response never arrives.
+    await expect(page.locator('.m2ReplyGhostText')).toHaveText(proposal().draft);
+  }finally{release()}
+  await settled(page);
+  await expect(page.locator('.m2ReplyGhostText')).toHaveText(proposal().draft);
+  // One extra revalidation is allowed if the foreground transcript overtook status.
+  expect([2,3]).toContain(reads);
+  clean(state);
+});
+test('Native Ghost Text retries failed shown only on a new visible impression',async({page})=>{
+  let attempts=0;
+  const state=await setup(page,{nativeGhost:true,ghostEvent:async()=>({ok:true,recorded:++attempts===3})});
+  await refreshGhost(page,state,36);
+  await expect.poll(()=>attempts).toBe(2);
+  await refreshGhost(page,state,36);
+  await settled(page);
+  expect(attempts).toBe(2);
+  for(let i=0;i<2;i++){
+    await ghostTabHidden(page,true);
+    await expect(page.locator('.m2ReplyGhost')).toBeHidden();
+    await ghostTabHidden(page,false);
+    await expect(page.locator('.m2ReplyGhost')).toBeInViewport();
+    await expect.poll(()=>attempts).toBe(3);
+  }
+  await settled(page);
+  expect(attempts).toBe(3);
+  clean(state);
+});

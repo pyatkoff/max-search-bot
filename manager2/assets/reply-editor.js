@@ -162,24 +162,29 @@
   const ghostProbeDelays=[500,900,1400,2100,3000];
   const reportedGhostEvents=new Map();
   function reportGhost(event,suggestion){
-    const previous=reportedGhostEvents.get(suggestion.key);
-    if(previous?.events.has(event))return;
-    const events=previous?.events||new Set();
-    events.add(event);
+    const record=reportedGhostEvents.get(suggestion.key)||{events:new Set(),sent:Promise.resolve()};
+    if(record.events.has(event))return;
+    if(event==='shown'){
+      // Multiple observers may see the same appearance. Only a fresh render
+      // after hiding or switching drafts may retry an unconfirmed impression.
+      if(record.appearance===ghostAppearance)return;
+      record.appearance=ghostAppearance;
+    }else record.events.add(event);
     // Serialize shown → accepted → edited. A successful HTTP response can
     // still mean no event was recorded. Retry once within the original scope.
-    const sent=(previous?.sent||Promise.resolve()).then(async()=>{
+    record.sent=record.sent.then(async()=>{
+      if(event==='shown'&&record.events.has(event))return;
       const {conversationId,messageId,latestMessageId,key,expires}=suggestion;
       for(let attempt=0;attempt<2;attempt++){
         if(JSON.stringify([S.manager?.id,S.current,messageId])!==key
           ||Number(S.detail?.messages?.at(-1)?.id)!==latestMessageId||Date.now()>=expires)return;
         try{
           const result=await api('ghost_text_event',{event,conversation_id:conversationId,message_id:messageId});
-          if(result?.recorded===true)return;
+          if(result?.recorded===true){record.events.add(event);return}
         }catch{/* Best effort only. Never block the editor. */}
       }
     });
-    reportedGhostEvents.set(suggestion.key,{events,sent});
+    reportedGhostEvents.set(suggestion.key,record);
     if(reportedGhostEvents.size>100)reportedGhostEvents.delete(reportedGhostEvents.keys().next().value);
   }
   reply.addEventListener('input',event=>{
@@ -214,7 +219,7 @@
     if(!(expires>Date.now())||dismissedSuggestions.has(key))return null;
     return {text:draft.draft,key,expires,conversationId:Number(S.current),messageId:id,latestMessageId:latestId};
   }
-  let renderedGhostKey=null;
+  let renderedGhostKey=null,ghostAppearance=0;
   function reportVisibleGhost(){
     const suggestion=currentSuggestion();
     if(!suggestion||ghost.hidden||renderedGhostKey!==suggestion.key||ghostText.textContent!==suggestion.text)return;
@@ -230,6 +235,7 @@
   function renderGhost(){
     const suggestion=currentSuggestion(),text=suggestion?.text||'';
     const hidden=!suggestion,key=suggestion?.key??null,keyChanged=renderedGhostKey!==key;
+    if(suggestion&&keyChanged)++ghostAppearance;
     renderedGhostKey=key;
     const visibilityChanged=ghost.hidden!==hidden, textChanged=ghostText.textContent!==text;
     if(textChanged)ghostText.textContent=text;
@@ -243,6 +249,10 @@
     }
     return visibilityChanged||textChanged;
   }
+  // Keep the initial cadence and cover the rest of the server's 12 s pending
+  // window. Skip missed slots instead of replaying them after a slow request.
+  const ghostProbeOffsets=[];
+  for(const wait of [...ghostProbeDelays,1800,2300])ghostProbeOffsets.push((ghostProbeOffsets.at(-1)||0)+wait);
   function scheduleGhostProbe(){
     const mobile=window.WorkspaceV2Mobile;
     const isOpen=()=>!mobile?.isMobile()||mobile.getScreen?.()==='conversation';
@@ -251,20 +261,30 @@
     const scope=context(),key=JSON.stringify([scope,latestId]);
     if(ghostProbe?.key!==key){
       clearTimeout(ghostProbe?.timer);
-      ghostProbe={key,next:0,timer:0,reading:false,rechecked:false};
+      ghostProbe?.controller?.abort();
+      ghostProbe={key,next:0,timer:0,reading:false,rechecked:false,started:Date.now(),resume:false,resumed:false,epoch:0};
     }
     const probe=ghostProbe;
-    if(probe.timer||probe.reading||probe.next>=ghostProbeDelays.length)return;
-    const current=()=>ghostProbe===probe&&sameContext(scope)&&isOpen()&&!ghostEditorBlocked()
+    if(probe.timer||probe.reading)return;
+    const elapsed=Date.now()-probe.started;
+    while(probe.next<ghostProbeOffsets.length&&ghostProbeOffsets[probe.next]<=elapsed)++probe.next;
+    const resume=probe.resume,epoch=probe.epoch;
+    if(!resume&&probe.next>=ghostProbeOffsets.length)return;
+    const current=()=>ghostProbe===probe&&probe.epoch===epoch&&sameContext(scope)&&isOpen()&&!ghostEditorBlocked()
       &&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&Number(S.detail.messages?.at(-1)?.id)===latestId;
+    // Give the normal foreground refresh a short head start: it can supply
+    // the suggestion itself and make the lightweight check unnecessary.
+    const delay=resume?200:ghostProbeOffsets[probe.next]-elapsed;
     probe.timer=setTimeout(async()=>{
       probe.timer=0;
       if(!current())return;
       let observed=S.detail;
-      ++probe.next;
+      if(resume){probe.resume=false;probe.resumed=true}
+      else ++probe.next;
       probe.reading=true;
+      probe.controller=typeof AbortController==='function'?new AbortController():null;
       try{
-        const read=()=>api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId},{isCurrent:current});
+        const read=()=>api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId},{isCurrent:current,signal:probe.controller?.signal});
         let result=await read();
         if(!current()||!result?.ok)return;
         if(S.detail!==observed){
@@ -280,10 +300,10 @@
         observed.ghost_pending=result.ghost_pending===true;
       }catch(e){/* Ordinary conversation refresh remains available. */}
       finally{
-        probe.reading=false;
+        probe.reading=false;probe.controller=null;
         if(ghostProbe===probe)syncGhost();
       }
-    },ghostProbeDelays[probe.next]);
+    },delay);
   }
   function syncGhost(){if(renderGhost())schedule();scheduleGhostProbe()}
   function acceptGhost({focus=true}={}){
@@ -322,7 +342,16 @@
     else return;
     event.preventDefault();event.stopImmediatePropagation();
   },true);
-  document.addEventListener('visibilitychange',syncGhost);
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden&&ghostProbe){
+      clearTimeout(ghostProbe.timer);ghostProbe.timer=0;
+      ++ghostProbe.epoch;
+      ghostProbe.controller?.abort();
+      // One extra check per open conversation/message, even after the last slot.
+      ghostProbe.resume=!ghostProbe.resumed;
+    }
+    syncGhost();
+  });
   const media=$('mediaSelection');
   if(media&&typeof MutationObserver==='function')new MutationObserver(syncGhost).observe(media,{attributes:true,childList:true});
   function ghostSuggestion(){return !ghost.hidden?ghost:reply.value===''?main.querySelector('.aiSuggestionGhost:not([hidden])'):null}
