@@ -483,7 +483,7 @@ function interfaceJobSteps(job,required,skipped,post,pending=false) {
   }
 }
 
-async function verifyInterfaceJobs(get,c,parent,{proof,producing=false},children=[]) {
+async function verifyInterfaceJobs(get,c,parent,{proof,producing=false,readVerification},children=[]) {
   const {receiptBinding,activationStep,upload,confirm}=require('./manager3_ui_proof');
   const jobs=release.boundedList(await get('/actions/runs/'+c.deploy+'/attempts/1/jobs?per_page=100'),
     'jobs','incomplete_interface_jobs');
@@ -526,7 +526,15 @@ async function verifyInterfaceJobs(get,c,parent,{proof,producing=false},children
       'Ensure Metrika offline uploader cron','Apply profile and retain exact diagnostic snapshot'],
     'Post Checkout exact deployment SHA');
   const required=['Checkout exact installed verification SHA'];
-  if(!producing)required.push(UI_COLLECT,bound(verify,UI_BINDING,release.digest(proof)),'Require complete installed verification');
+  if(!producing){
+    let digest=release.digest(proof);
+    if(proof.kind==='manager3_restore'){
+      const row=verify.steps?.find(s=>typeof s.name==='string'&&s.name.startsWith(UI_BINDING));
+      requireValue(typeof readVerification==='function'&&row,'interface_publication_mismatch');
+      digest=readVerification(verify.id,row.name.slice(UI_BINDING.length));
+    }
+    required.push(UI_COLLECT,bound(verify,UI_BINDING,digest),'Require complete installed verification');
+  }
   interfaceJobSteps(verify,required,['Admit only unfinished verification without installation',
     'Publish the proven unchanged result without installed stages','Prepare canonical SSH private key',
     VERIFY_STEPS.check,VERIFY_STEPS.download,VERIFY_STEPS.status,
@@ -544,10 +552,10 @@ function directInterfaceChild(r){
   return r.path===CLOSER||NOOP_JOBS.has(r.path.slice(PREFIX.length));
 }
 
-function completedInterfaceJobs(get,c,parent,proof,runs){
+function completedInterfaceJobs(get,c,parent,proof,runs,readVerification){
   requireValue(release.object(proof),'interface_proof_missing');
   const children=runs.filter(directInterfaceChild);
-  return verifyInterfaceJobs(get,c,parent,{proof},children);
+  return verifyInterfaceJobs(get,c,parent,{proof,readVerification},children);
 }
 
 // Called only by the synthetic verify step. It cannot wait for itself, a
@@ -766,7 +774,7 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
     originalCore=await release.readRecord(api);
     requireValue(release.same(before,deploy)&&release.same(originalCore.record,deploy)
       &&ops?.sha===manager3.pin.base,'interface_CORE_changed');
-    initialJobs=await completedInterfaceJobs(get,c,event.workflow_run,manager3.proof,initialRuns);
+    initialJobs=await completedInterfaceJobs(get,c,event.workflow_run,manager3.proof,initialRuns,manager3.readVerification);
   }else if(deploy?.repository_release){
     requireValue(prepare||(/^[0-9a-f]{64}$/.test(env.PREPARED_RECORD_DIGEST||'')
       &&release.digest(deploy)===env.PREPARED_RECORD_DIGEST),'prepared_result_changed');
@@ -803,7 +811,7 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
     await verifyMetadataConsumers(api,finalRuns,c);
     const preview=manager3.inspect ? await manager3.inspect(c,originalCore)
       : await release.resolveManager3Interface(api,c,originalCore,manager3);
-    const finalJobs=await completedInterfaceJobs(get,c,event.workflow_run,manager3.proof,finalRuns.workflow_runs);
+    const finalJobs=await completedInterfaceJobs(get,c,event.workflow_run,manager3.proof,finalRuns.workflow_runs,manager3.readVerification);
     requireValue(release.same(initialJobs,finalJobs),'interface_jobs_changed');
     const closing=await closerJobs();
     verifyConfigure(closing,c);
@@ -815,8 +823,12 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
     requireValue(release.same(await release.readRecord(api),originalCore),'interface_CORE_changed');
     // A restore or revocation during the Jobs reads invalidates the proof
     // even though immutable asset URLs can still return exactly the same bytes.
-    if(manager3.confirmLive)preview.terminal_attestation=await manager3.confirmLive();
-    else await release.observeManager3Interface(manager3);
+    if(manager3.confirmLive){
+      preview.terminal_attestation=await manager3.confirmLive();
+      const signedJobs=await completedInterfaceJobs(get,c,event.workflow_run,manager3.proof,
+        latest.runs.workflow_runs,manager3.readVerification);
+      requireValue(release.same(initialJobs,signedJobs),'interface_jobs_changed');
+    }else await release.observeManager3Interface(manager3);
     requireValue(release.same(await release.readRecord(api),originalCore),'interface_CORE_changed');
     await main();
     const fresh=await requireInterfaceBinding(api,manager3.pin,event.workflow_run.created_at);

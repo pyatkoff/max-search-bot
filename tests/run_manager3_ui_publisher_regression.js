@@ -915,7 +915,6 @@ async function interfaceClosure(repository, output, expected, activation, readAs
 async function restorePreview(f, repository, output, original, proof, deploy, verify) {
   const R=require('../tools/deployment_release'), C=require('../tools/release_slot_close');
   const T=require('../tools/manager3_ui_proof');
-  const {storedZip}=require('./run_deployment_release_regression');
   const {transfer,...installed}=proof;
   const {base,source,version,merge,run_id,pr,comment_id,owner_id,updated_at}=original;
   const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
@@ -942,7 +941,7 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   const ds=deploy.steps.find(s=>s.name.startsWith('Bind the Manager3 switch receipt'));
   const vs=proofBinding(verify), names=[ds.name,vs.name];
   function install(row){
-    const archive=storedZip(T.member,row);
+    const archive=uploadArchive(T.member,R.wire(row));
     f.archives.set(meta.id,archive);
     f.artifacts.set(deploy.run_id,[{...meta,size_in_bytes:archive.length,digest:'sha256:'+sha(archive)}]);
     const bound={...row.proof,transfer:{...transfer,zip_sha256:sha(archive)}};
@@ -1019,7 +1018,9 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   const verified=await produce();
   const expected={...restored,transfer:{...transfer,zip_sha256:digest}};
   assert.deepEqual(verified.restore,expected);
-  assert.equal(verified.proof_digest,R.digest(expected));
+  assert.equal(verified.verify_job_id,verify.id);
+  assert.equal(verified.proof_digest,R.digest({proof:expected,verify_job_id:verify.id,
+    verify_attestation:verified.verify_attestation}));
   const att=verified.verify_attestation;
   assert.equal(att.stage,'verify_readback');
   assert.equal(att.signature,sign(att.challenge,att.stage,R.digest({proof:expected,verify_job_id:verify.id})));
@@ -1032,19 +1033,50 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
     return observe(...args);
   }}),/interface_jobs_changed/);
   active.id=verify.id;
-  vs.name=names[1].slice(0,-64)+verified.proof_digest;
+  const token=Buffer.from(att.challenge+att.signature,'hex').toString('base64url');
+  assert.equal(verified.proof_binding,verified.proof_digest+'.'+token);
+  vs.name=names[1].slice(0,-64)+verified.proof_binding;
+  const validBinding=vs.name;
+  assert.equal(validBinding.length,229);
+  assert.equal(Buffer.byteLength(validBinding),231);
   f.jobs.set(parent.id,jobs);
   Object.assign(parent,{status:'completed',conclusion:'success'});
   for(const r of later)f.runs.set(r.id,r);
   const check=(change={},options={})=>C.closeRelease({...f.options(),prepare:true,
     manager3:{repository,output,restore,readAsset,observe,...change},...options});
+  verify.id++;
+  await assert.rejects(check(),/restore_signature_invalid/);
+  verify.id--;
+  // An abbreviated or malformed step name cannot stand in for the full signature.
+  for(const size of [100,128,200,228]){
+    vs.name=validBinding.slice(0,size);
+    await assert.rejects(check(),/interface_publication_mismatch/);
+  }
+  vs.name=validBinding.slice(0,-1)+'!';
+  await assert.rejects(check(),/interface_publication_mismatch/);
+  vs.name=names[1].slice(0,-64)+R.digest(expected);
+  await assert.rejects(check(),/interface_publication_mismatch/);
+  vs.name=names[1].slice(0,-64)+R.digest(expected)+'.'+token;
+  await assert.rejects(check(),/interface_publication_mismatch/);
+  const other=Buffer.from(att.challenge+attestations[1].signature,'hex').toString('base64url');
+  vs.name=names[1].slice(0,-64)+verified.proof_digest+'.'+other;
+  await assert.rejects(check(),/restore_signature_invalid/);
+  vs.name=validBinding;
+  await assert.rejects(check({observe:async (...args)=>{
+    verify.id++;
+    return observe(...args);
+  }}),/restore_signature_invalid/);
+  verify.id--;
   const result=await check();
+  assert.equal(result.verify_job_id,verify.id);
+  assert.deepEqual(result.verify_attestation,att);
+  assert.equal(result.proof_binding,verified.proof_binding);
   assert.equal(result.kind,'manager3_restore');
   assert.equal(result.phase,'restore_evidence_only');
   assert.deepEqual(result.restore,expected);
   const terminal=result.terminal_attestation;
   assert.equal(terminal.stage,'terminal_readback');
-  const chain=R.digest({proof:expected,closer_run_id:String(f.wave.own.id)});
+  const chain=R.digest({proof:expected,verify_job_id:verify.id,verify_attestation:att,closer_run_id:String(f.wave.own.id)});
   assert.equal(terminal.signature,sign(terminal.challenge,terminal.stage,chain));
   assert.equal(new Set([...attestations,att,terminal].map(a=>a.challenge)).size,4);
   assert.equal(result.gates.length,C.REQUIRED.length);
@@ -1087,6 +1119,7 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
     await assert.rejects(check(),/restore/);
   }
   install(packet);
+  vs.name=validBinding;
   const firstReceipt=ds.name;
   ds.name=names[0];
   await assert.rejects(check(),/interface_publication_mismatch/);

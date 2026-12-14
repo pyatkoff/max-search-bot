@@ -2238,7 +2238,7 @@ async function prepareManager3Evidence({api,env,event,...inputs}) {
   const result=restoring?await preview.inspect(source,location):await resolveManager3Interface(api,source,location,preview);
   requireValue(same(original,await check()),'interface_jobs_changed');
   if(restoring){
-    result.verify_attestation=await preview.confirmLive(original.jobs.find(j=>j.name==='verify').id);
+    Object.assign(result,await preview.confirmVerify(original.jobs.find(j=>j.name==='verify').id));
     requireValue(same(original,await check()),'interface_jobs_changed');
   }else{
     await requireOps(api,pin.base);
@@ -2247,7 +2247,7 @@ async function prepareManager3Evidence({api,env,event,...inputs}) {
   requireValue(same(await readRecord(api),location),'interface_CORE_changed');
   await requireInterfaceBinding(api,pin,original.created_at);
   requireValue((await api('GET',API_ROOT+'/git/ref/heads/main'))?.object?.sha===pin.merge,'main_changed');
-  return {...result,proof_digest:digest(proof)};
+  return restoring?result:{...result,proof_digest:digest(result.interface)};
 }
 
 async function requireManager3Core(api,c,location,pin) {

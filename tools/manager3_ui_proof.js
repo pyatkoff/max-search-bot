@@ -328,21 +328,51 @@ async function receiveRestoreReceipt(api, parent, inputs, closer) {
   const expected = R.clone(original);
   const {pin} = expected;
   const {proof, evidence} = await readRestorePacket(api, parent, output, expected, authority);
+  // Carry the verify challenge and signature in the existing Jobs binding.
+  // A digest alone would leave the closer unable to authenticate either.
+  let verified;
+  function binding(verify_job_id, verify_attestation) {
+    const proof_digest = R.digest({proof, verify_job_id, verify_attestation});
+    const {challenge, signature} = verify_attestation;
+    const token = Buffer.from(challenge + signature, 'hex').toString('base64url');
+    return {verify_job_id, verify_attestation, proof_digest, proof_binding:proof_digest + '.' + token};
+  }
+  function readVerification(jobId, suffix) {
+    R.requireValue(id(jobId) && typeof suffix === 'string' && /^[a-f0-9]{64}\.[a-zA-Z0-9_-]{128}$/.test(suffix),
+      'interface_publication_mismatch');
+    const bytes = Buffer.from(suffix.slice(65), 'base64url').toString('hex');
+    const previous = R.digest({proof, verify_job_id:jobId});
+    const attestation = evidence.authenticate('verify_readback', previous, bytes.slice(0,64), bytes.slice(64));
+    const current = binding(jobId, attestation);
+    R.requireValue(suffix === current.proof_binding && (!verified || R.same(verified, current)),
+      'interface_publication_mismatch');
+    verified = current;
+    return suffix;
+  }
   async function inspect(c, location) {
+    R.requireValue(closer === undefined || verified, 'interface_publication_mismatch');
     await R.requireManager3Core(api, c, location, pin);
     await evidence.read(repository, readAsset);
     return {kind:'manager3_restore', phase:'restore_evidence_only', application_sha:pin.base,
-      repository_sha:pin.merge, restore:proof, ready:false, perform_actions:false, baseline_eligible:false};
+      repository_sha:pin.merge, restore:proof, ...verified, ready:false, perform_actions:false, baseline_eligible:false};
   }
-  async function confirmLive(verifyJobId) {
-    const verifying = closer === undefined;
-    R.requireValue(id(verifying ? verifyJobId : Number(closer)), 'restore_transfer_origin');
-    const previous = R.digest(verifying ? {proof, verify_job_id:verifyJobId} : {proof, closer_run_id:String(closer)});
-    const terminal = await evidence.fresh(observe, verifying ? 'verify_readback' : 'terminal_readback', previous);
+  async function confirmVerify(verify_job_id) {
+    R.requireValue(closer === undefined && id(verify_job_id), 'restore_transfer_origin');
+    const previous = R.digest({proof, verify_job_id});
+    const attestation = await evidence.fresh(observe, 'verify_readback', previous);
+    await R.requireOps(api, pin.base);
+    return binding(verify_job_id, attestation);
+  }
+  async function confirmLive() {
+    R.requireValue(verified && id(Number(closer)), 'restore_transfer_origin');
+    const {verify_job_id, verify_attestation} = verified;
+    const previous = R.digest({proof, verify_job_id, verify_attestation, closer_run_id:String(closer)});
+    const terminal = await evidence.fresh(observe, 'terminal_readback', previous);
     await R.requireOps(api, pin.base);
     return terminal;
   }
-  return {pin, proof, inspect, confirmLive};
+  return closer === undefined ? {pin, proof, inspect, confirmVerify}
+    : {pin, proof, inspect, readVerification, confirmLive};
 }
 
 module.exports = {collectInterfaceProof, collectRestoreProof, transferMetadata, runningStep, prepareTransfer,
