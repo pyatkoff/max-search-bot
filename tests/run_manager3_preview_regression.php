@@ -343,6 +343,10 @@ PHP, $currentClass);
     $http=proc_open(['node','--test','tests/manager3-http.test.mjs'],
         [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR],$httpPipes,$root);
     m3check(is_resource($http)&&proc_close($http)===0,'Manager3 session, feed and transcript over HTTP');
+    // Exercise the trusted PHP loader and real, versioned asset URLs only in a temporary checkout.
+    $package=proc_open(['python3','-B','tests/run_manager3_interface_regression.py'],
+        [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR],$packagePipes,$root);
+    m3check(is_resource($package)&&proc_close($package)===0,'Manager3 package switch and rollback');
     echo "MANAGER3 PREVIEW: $passed passed\n";
 }finally{
     if(is_resource($server)){proc_terminate($server);foreach($pipes as $pipe)if(is_resource($pipe))fclose($pipe);proc_close($server);}

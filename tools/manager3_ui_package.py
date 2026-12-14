@@ -25,6 +25,13 @@ CORE = (
 LOADER = ('services/Manager3WorkspaceAssets.php', 'services/Manager3PreviewAccess.php',
           'manager3/assets/release.php')
 INTERFACE = {**STYLES, 'manager3.js': SHELL_FILES['manager3.js'], 'reader.js': 'manager3/manager3-inbox.mjs'}
+# V3 still publishes just four assets. Its reader is compiled from the
+# entire fixed module graph, never a mixture of installed and incoming JS.
+READER_MODULES = tuple(path for path in CORE if path.endswith('.mjs'))
+INTERFACE_INPUTS = (*STYLES.values(), SHELL_FILES['manager3.js'], *READER_MODULES)
+# Only the presentation and response parser may change with the inbox.
+# Session lifecycle, transport and startup remain pinned to the installed CORE.
+INTERFACE_CHANGES = (*INTERFACE.values(), 'manager3/manager3-reader.mjs')
 INTERFACE_CORE = (*CORE, *LOADER, *STYLES.values())
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 1 << 20
@@ -84,7 +91,7 @@ def style_pair(repo, ref):
     return {name: blobs[path] for name, path in STYLES.items()}
 
 
-def _reader(core, inbox):
+def _reader(core, modules):
     # Reuse the trusted CORE bundler. Only module bytes come from the input Git tree.
     loader = ROOT / 'services/Manager3WorkspaceAssets.php'
     if core['services/Manager3WorkspaceAssets.php'] != loader.read_bytes():
@@ -98,9 +105,8 @@ def _reader(core, inbox):
     with tempfile.TemporaryDirectory() as tmp:
         app = Path(tmp)
         (app / 'manager3').mkdir()
-        for path in CORE:
-            if path.endswith('.mjs'):
-                (app / path).write_bytes(inbox if path == INTERFACE['reader.js'] else core[path])
+        for path in READER_MODULES:
+            (app / path).write_bytes(modules[path])
         result = subprocess.run(
             ['php', '-n', '-d', 'allow_url_fopen=0', '-r', script, str(loader), str(app)],
             env={'PATH': os.environ['PATH']}, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
@@ -125,7 +131,7 @@ def package(repo, base, source, *, styles=False, interface=False):
         changes = diff.removesuffix(b'\0').split(b'\0')
         paths = changes[1::2]
         if (not diff.endswith(b'\0') or changes[::2] != [b'M'] * len(paths)
-                or len(paths) != len(set(paths)) or not set(paths) <= {p.encode() for p in INTERFACE.values()}):
+                or len(paths) != len(set(paths)) or not set(paths) <= {p.encode() for p in INTERFACE_CHANGES}):
             raise ValueError('manager3_requires_core')
     elif diff not in allowed:
         raise ValueError('manager3_requires_core')
@@ -133,13 +139,13 @@ def package(repo, base, source, *, styles=False, interface=False):
     assets = INTERFACE if interface else STYLES if styles else SHELL_FILES
     bound = INTERFACE_CORE if interface else CORE if styles else ()
     core = read_blobs(repo, base, bound, mode_only=assets.values())
-    payload = read_blobs(repo, source, assets.values())
+    payload = read_blobs(repo, source, INTERFACE_INPUTS if interface else assets.values())
     files = {name: payload[path] for name, path in assets.items()}
     # Both readers require exact key order. Keep source in the separate receipt.
     schema = 'anytour.manager3-ui.v2' if styles else 'anytour.manager3-ui.v1'
     if interface:
         schema = 'anytour.manager3-ui.v3'
-        files['reader.js'] = _reader(core, files['reader.js'])
+        files['reader.js'] = _reader(core, payload)
     manifest = {'schema': schema, 'base': base}
     if bound:
         manifest['core'] = {path: sha256(core[path]).hexdigest() for path in bound}
