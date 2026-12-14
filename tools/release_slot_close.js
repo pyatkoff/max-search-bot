@@ -439,8 +439,50 @@ function verifyActivation(jobs, run, c, monitorId = null) {
     && job.status === 'completed' && job.conclusion === (c.activation ? 'success' : 'skipped'),
     'activation_unconfirmed');
 }
-async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = false, proofFile = null }) {
+// No workflow or command-line option selects this path. Consume only a
+// separately authenticated UI proof. This read-only proposal cannot release a
+// publisher, overwrite diagnostics, or count inherited APP gates as performed.
+async function verifyInterfaceJobs(get,c,proof) {
+  const jobs=release.boundedList(await get('/actions/runs/'+c.deploy+'/attempts/1/jobs?per_page=100'),
+    'jobs','incomplete_interface_jobs');
+  const names=[...INSTALL_JOBS,'verify'];
+  requireValue(jobs.length===names.length&&names.every(name=>jobs.filter(j=>j.name===name).length===1)
+    &&jobs.every(j=>j.run_id===c.deploy&&j.run_attempt===1&&j.head_sha===c.sha
+      &&j.status==='completed'&&j.conclusion==='success'),'interface_job_unconfirmed');
+  const activation='Activate the exact Manager3 interface';
+  const prefix='Bind the Manager3 interface proof — ';
+  const publication=prefix+release.digest(proof);
+  for(const [name,required] of [['deploy',activation],['verify',publication]]){
+    const job=jobs.find(j=>j.name===name);
+    requireValue(Array.isArray(job.steps)&&job.steps.filter(s=>s.name===activation
+      ||(typeof s.name==='string'&&s.name.startsWith(prefix))).length===1
+      &&job.steps.some(s=>s.name===required&&s.conclusion==='success'),'interface_publication_mismatch');
+    onlyMetadataSteps(job,new Set(['Set up job','Complete job',required]),[required]);
+  }
+}
+function verifyInterfaceTerminal(jobs,c) {
+  const rows=release.boundedList(jobs,'jobs','incomplete_interface_closer').filter(j=>j.name==='release-slot');
+  const job=rows[0];
+  requireValue(rows.length===1&&job.run_id===c.run&&job.run_attempt===1&&job.head_sha===c.sha
+    &&job.status==='in_progress'&&job.conclusion===null&&Array.isArray(job.steps)
+    &&job.steps.every(step=>typeof step.name==='string'),'interface_terminal_unconfirmed');
+  for(const name of [release.TERMINAL_BINDING_STEP,release.TERMINAL_STEP]){
+    const matches=job.steps.filter(step=>step.name.startsWith(name));
+    requireValue(matches.length===1&&matches[0].conclusion===null
+      &&['queued','pending'].includes(matches[0].status),'interface_terminal_started');
+  }
+}
+
+async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = false, proofFile = null, manager3 = null }) {
   const c = context(env, event);
+  if(manager3!==null){
+    requireValue(prepare===true&&proofFile===null&&env.PREPARED_RECORD_DIGEST===undefined
+      &&env.GITHUB_JOB==='release-slot'&&!c.deployAttempt&&!c.activation&&c.configure==='skipped',
+      'interface_preview_only');
+    const {repository,output,observe,readAsset,pin,activation,proof}=manager3;
+    manager3={repository,output,observe,readAsset,...release.clone({pin,activation,proof})};
+    await release.sourceContext(env,event,api,release.CLOSER);
+  }
   const endpoint = path => '/repos/' + REPOSITORY + path;
   const get = path => api('GET', endpoint(path));
   const main = async () => {
@@ -464,6 +506,11 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
   const terminalPrepared=before?.repository_release?.repository_sha===c.sha
     &&before.repository_release.phase==='pending_terminal';
   let b = binding(pr, c.sha);
+  if(manager3)requireValue(b&&!terminalPrepared&&manager3.pin.pr===b.pr
+    &&manager3.pin.comment_id===b.comment_id&&manager3.pin.owner_id===b.owner_id
+    &&manager3.pin.updated_at===b.updated_at&&manager3.pin.source===b.head_sha
+    &&stamp(pr.merged_at)&&b.updated_at<=pr.merged_at&&pr.merged_at<=event.workflow_run.created_at,
+    'interface_binding_changed');
   if (!b) {requireValue(!terminalPrepared,'prepared_binding_removed');return 'not_opted_in';}
   const recordPath = '/issues/comments/' + b.comment_id;
   // An unchanged terminal has its own honest text. Read the typed result before
@@ -471,27 +518,41 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
   if(before?.repository_release?.repository_sha===c.sha&&before.repository_release.kind==='application_unchanged')
     b={...b,released:release.terminalBody('application_unchanged',b.pr)};
   if (recordState(await get(recordPath), b) === 'released') {
-    requireValue(!terminalPrepared,'prepared_terminal_already_released');return 'already_released';
+    requireValue(!terminalPrepared&&!manager3,'prepared_terminal_already_released');return 'already_released';
   }
   const deadline = now() + 18 * 60 * 1000;
+  let initialGates;
   while (true) {
     await main();
     const observed = await snapshot();
     const pending = [];
     const state = gateState(observed.runs, c, pending);
-    if (state === 'ready' && !observed.waiting) break;
+    if (state === 'ready' && !observed.waiting) {
+      if(manager3)initialGates=gateReferences(observed.runs);
+      break;
+    }
     if (now() >= deadline) throw new Refusal('gate_deadline', [...pending, ...observed.pending]);
     await sleep(Math.min(20000, deadline - now()));
   }
-  verifyConfigure(await get('/actions/runs/' + c.run + '/attempts/1/jobs?per_page=100'), c);
-  // Read the existing exact installation evidence; do not execute any probes.
+  const closerJobs=()=>get('/actions/runs/'+c.run+'/attempts/1/jobs?per_page=100');
+  const jobs=await closerJobs();
+  verifyConfigure(jobs,c);
+  // Read the existing exact installation evidence. Only the opt-in,
+  // read-only interface preview also checks the current static responses.
   const deploy = await api('GET', endpoint('/contents/deploy_status.json?ref=diagnostics'), undefined, true);
   const ops = await api('GET', endpoint('/contents/ops_status.json?ref=diagnostics'), undefined, true);
   if(!prepare&&env.PREPARED_RECORD_DIGEST!==undefined)
     requireValue(release.digest(deploy)===env.PREPARED_RECORD_DIGEST&&deploy?.repository_release?.phase==='pending_terminal',
       'prepared_result_changed');
   let typed=null;
-  if(deploy?.repository_release){
+  let originalCore=null;
+  if(manager3){
+    verifyInterfaceTerminal(jobs,c);
+    originalCore=await release.readRecord(api);
+    requireValue(release.same(before,deploy)&&release.same(originalCore.record,deploy)
+      &&ops?.sha===manager3.pin.base,'interface_CORE_changed');
+    await verifyInterfaceJobs(get,c,manager3.proof);
+  }else if(deploy?.repository_release){
     requireValue(prepare||(/^[0-9a-f]{64}$/.test(env.PREPARED_RECORD_DIGEST||'')
       &&release.digest(deploy)===env.PREPARED_RECORD_DIGEST),'prepared_result_changed');
     typed=await release.readRecord(api);
@@ -523,6 +584,25 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
     && r.event === 'workflow_run');
   verifyActivation(await get('/actions/runs/' + activation.id + '/attempts/1/jobs?per_page=100'), activation, c,
     finalRuns.workflow_runs.find(r => r.path === PREFIX + 'modeled-conversion-monitor.yml' && r.event === 'workflow_run')?.id);
+  if(manager3){
+    await verifyMetadataConsumers(api,finalRuns,c);
+    const preview=await release.resolveManager3Interface(api,c,originalCore,manager3);
+    await verifyInterfaceJobs(get,c,manager3.proof);
+    const closing=await closerJobs();
+    verifyConfigure(closing,c);
+    verifyInterfaceTerminal(closing,c);
+    const latest=await snapshot();
+    const gates=gateReferences(finalRuns);
+    requireValue(!latest.waiting&&gateState(latest.runs,c)==='ready'
+      &&release.same(gates,initialGates)&&release.same(gates,gateReferences(latest.runs)),'gates_changed');
+    requireValue(release.same(await release.readRecord(api),originalCore),'interface_CORE_changed');
+    // A restore or revocation during the Jobs reads invalidates the proof
+    // even though immutable asset URLs can still return exactly the same bytes.
+    await release.observeManager3Interface(manager3);
+    await main();
+    requireValue(release.same(await release.requireCurrentBinding(api,c.sha),b),'binding_changed');
+    return {...preview,binding:bindingSnapshot(b),gates,closer_run_id:String(c.run)};
+  }
   if (recordState(await get(recordPath), b) === 'released') {
     requireValue(!typed,'prepared_terminal_already_released');return 'already_released';
   }
@@ -774,7 +854,7 @@ function onlyMetadataSteps(job,allowed,required) {
     &&(allowed.has(step.name)?['success','skipped'].includes(step.conclusion):step.conclusion==='skipped'),
     'unchanged_operation_executed');
 }
-async function verifyUnchangedJobs(api,snapshot,c) {
+async function verifyMetadataConsumers(api,snapshot,c) {
   const get=path=>api('GET','/repos/'+REPOSITORY+path);
   for(const [file,name]of NOOP_JOBS){
     const run=snapshot.workflow_runs.find(r=>r.path===PREFIX+file&&r.event==='workflow_run');
@@ -794,6 +874,10 @@ async function verifyUnchangedJobs(api,snapshot,c) {
         &&editor.conclusion==='skipped'&&Array.isArray(editor.steps)&&editor.steps.length===0,'independent_editor_executed');
     }
   }
+}
+async function verifyUnchangedJobs(api,snapshot,c) {
+  await verifyMetadataConsumers(api,snapshot,c);
+  const get=path=>api('GET','/repos/'+REPOSITORY+path);
   const jobs=release.boundedList(await get('/actions/runs/'+c.deploy+'/attempts/1/jobs?per_page=100'),'jobs','incomplete_noop_jobs');
   requireValue(jobs.length===INSTALL_JOBS.length+1&&jobs.every(j=>[...INSTALL_JOBS,'verify'].includes(j.name)),'unknown_noop_job');
   const deployment=jobs.find(j=>j.name==='deploy'),verification=jobs.find(j=>j.name==='verify');

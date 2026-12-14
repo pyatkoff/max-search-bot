@@ -2189,6 +2189,45 @@ async function confirmPendingRecord(api,location) {
     requireValue(closers[0].status!=='completed','pending_terminal_unconfirmed');
   }
 }
+async function observeManager3Interface({pin,activation,observe}) {
+  const current=await observe();
+  requireValue(current?.admitted===true&&current.price_clear===true&&current.installed===pin.base
+    &&current.operation===pin.operation&&current.run_id===pin.run_id,'interface_admission_revoked');
+  requireValue(current.active&&same(current.active,activation),'inactive_switch');
+  return {installed:pin.base,active:activation,admitted:true};
+}
+
+// Read-only first-interface proposal. The original deployment and its completed
+// terminal still authenticate APP. Never feed the proposal to validateRelease,
+// publishDiagnostics or the normal consumer as an installed or unchanged APP.
+async function resolveManager3Interface(api,c,location,{repository,output,pin,activation,proof,observe,readAsset}) {
+  const {collectInterfaceProof}=require('./manager3_ui_proof');
+  const {installation,release:prior}=validateRelease(location.record);
+  requireValue(pin.merge===c.sha&&pin.run_id===String(c.deploy)&&pin.base===installation.sha
+    &&pin.base!==pin.merge&&prior.kind==='installed'&&prior.phase==='pending_terminal'
+    &&prior.release.event==='push'&&installation.run_id!==pin.run_id
+    &&same(pin.core,{commit:location.commit,blob:location.blob,record_digest:location.record_digest}),
+    'interface_source_mismatch');
+  const accepted=await resolveCurrent(api,{sha:pin.base},location);
+  requireValue(accepted.ready&&accepted.kind==='installed'&&accepted.application_sha===pin.base,
+    'interface_CORE_unconfirmed');
+  await requireOps(api,pin.base);
+  const live=async()=>{
+    // Re-read the real diagnostics record and slot, not copies embedded in the
+    // caller's active-version observation. No callback can replace this binding.
+    const fresh=await readRecord(api);
+    const current=await observeManager3Interface({pin,activation,observe});
+    const pr=await api('GET',API_ROOT+'/pulls/'+pin.pr);
+    const main=(await api('GET',API_ROOT+'/git/ref/heads/main'))?.object?.sha;
+    const record=await api('GET',API_ROOT+'/issues/comments/'+pin.comment_id);
+    return {...current,location:fresh,pr,main,record};
+  };
+  const result=await collectInterfaceProof(repository,output,pin,activation,live,readAsset);
+  requireValue(same(result,proof),'interface_proof_changed');
+  return {kind:result.kind,phase:result.phase,repository_sha:c.sha,application_sha:installation.sha,
+    baseline_eligible:false,ready:false,perform_actions:false,installation,interface:result};
+}
+
 async function resolveCurrent(api,c,location,{defer=false}={}) {
   const pending=()=>{if(defer)return {repository_sha:c.sha,application_sha:'',kind:'',perform_actions:false,ready:false};
     throw new Refusal('release_pending');};
@@ -2946,7 +2985,7 @@ module.exports={provePublisherMediaEvidence,provePublisherKeyboardPrewriteHistor
   runIdentity,boundedList,readRecord,requireAncestry,publicationName,publicationProof,validatePublication,archiveJson,
   artifactJson,findArtifact,authenticatePublication,readBaseline,makeReadApi,sourceContext,deploymentProof,requireOps,
   v2,intentScan,contentSummary,releaseRecord,acceptedBaseline,planDeployment,currentBinding,requireCurrentBinding,admitUnchanged,
-  wrapInstalled,verifyUnchanged,resolveCurrent,resolveConsumer,resolvePublicationOperation,resolveEditor,hostObservation,argumentsOf,outputs,responseBytes};
+  wrapInstalled,verifyUnchanged,observeManager3Interface,resolveManager3Interface,resolveCurrent,resolveConsumer,resolvePublicationOperation,resolveEditor,hostObservation,argumentsOf,outputs,responseBytes};
 if(require.main===module){
   (async()=>{
     const args=argumentsOf(process.argv.slice(2),['resolve-consumer','resolve-publication-operation','resolve-editor','plan-deployment','admit-unchanged','wrap-installed']);
