@@ -403,10 +403,6 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function addComposer({header,messages,questionIndex,ghost},footer) {
     const row=selected, key=draftKey(header);
     const question=messages[questionIndex];
-    // A feed example is not an authenticated Ghost. Offer it only after
-    // opening the same contact and reading that exact last incoming turn.
-    const phrase=row.action==='reply' && question && question===messages.at(-1)
-      && row.name===header.name && row.preview===question.text ? ideaFor(row)[2] : null;
     const dialog=el('dialog','m3in-compose');
     const recipient=(header.name||'Без имени')+' · '+channelLabel(header);
     dialog.setAttribute('aria-label','Черновик для '+recipient);
@@ -485,7 +481,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     });
     function load() {
       const item=current();
-      editor=composeJourney(item,row,body,set.items.length>1,phrase,finish,()=>active() && item===current());
+      editor=composeJourney(item,row,body,set.items.length>1,finish,()=>active() && item===current());
       showLink();
       editor.sync(scopedGhost(),changed);
       editor.restore();
@@ -545,7 +541,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   // Recreate all editing controls on an explicit trip change. Native undo
   // history, pending events and an untouched Ghost must not cross trips.
-  function composeJourney(item,row,body,multiple,phrase,finish,isCurrent) {
+  function composeJourney(item,row,body,multiple,finish,isCurrent) {
     let suggestion=null, changed=false, review=!!item.draft, inserted=false;
     const field=el('textarea','');
     field.setAttribute('aria-label','Ответ туристу');
@@ -622,11 +618,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const summary=receipt.hidden?'':quote;
       if (receipt.textContent!==summary) receipt.textContent=summary;
       const available=preview.hidden && valid() && !field.value;
-      const showExample=example && !changed && !suggestion && preview.hidden && !field.value;
       insert.hidden=!available;
-      if (example) example.hidden=!showExample;
-      idea.hidden=!available && !showExample;
-      idea.textContent=available?suggestion.text:showExample?phrase:'';
+      idea.hidden=!available;
+      idea.textContent=available?suggestion.text:'';
       const revised=preview.hidden && !changed && quote!==null && trip.panel.hidden && item.revision;
       confirmText.hidden=!revised || !needsReview();
       const obsolete=!!revised && previousTotal();
@@ -645,13 +639,6 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       check.textContent=!preview.hidden?'К правке':quote && field.value?'Сверил текст · посмотреть':review?'Сверил · посмотреть':'Предпросмотр';
       visible.get(row)?.classList.toggle('m3in-has-draft',hasDraft(row));
     }
-    const example=phrase && !multiple ? button('','Вставить фразу',event=>{
-      if (!active() || example.hidden || changed || suggestion || !preview.hidden || field.value || event.detail>1) return;
-      field.value=phrase;
-      field.setSelectionRange(phrase.length,phrase.length);
-      field.dispatchEvent(new Event('input'));
-      field.focus();
-    }) : null;
     const insert=button('','Вставить Ghost',()=>{
       if (!active() || !preview.hidden || field.value) return;
       if (!valid()) return update();
@@ -700,7 +687,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       edit();
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(idea,insert,...(example?[example]:[]),trip.toggle,trip.panel,receipt,note,field,confirmText,only,preview,check,advance);
+    body.append(idea,insert,trip.toggle,trip.panel,receipt,note,field,confirmText,only,preview,check,advance);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       verified.checked=false;
@@ -1164,22 +1151,32 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     ideaClock??=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
     return ideaClock.format(parseMessageTime(stamp));
   }
+  // Ideas describes the next action. Only a verified conversation supplies reply text.
+  // Never dismiss a turn by its wording or demote an assignment or a deadline.
+  function thanksOnly(row) {
+    return /^(?:спасибо(?: большое)?|большое спасибо|благодарю|и вам)[!.… ]*$/u.test(normalize(row.preview));
+  }
+  function courtesy(row) {
+    return row.action==='reply' && row.priority==='recent' && thanksOnly(row);
+  }
   function ideaRank(row) {
-    if (row.freshQuestion) return 0;
+    if (courtesy(row)) return 6;
+    if (row.freshQuestion && (row.action!=='task' || !thanksOnly(row))) return 0;
     if (row.freshDeadline) return 1;
     return row.action==='task'?2:row.action==='reply'?3:row.action==='assign'?4:5;
   }
   function ideaFor(row) {
-    if (row.action==='task' && !row.freshQuestion) return ['Вернуться к задаче',row.due?'Срок · '+briefTime(row.due)+' МСК':'Наступил срок'];
+    if (courtesy(row)) return ['Посмотреть переписку','Короткий ответ'];
+    if (row.action==='task' && (!row.freshQuestion || thanksOnly(row))) return ['Вернуться к задаче',row.due?'Срок · '+briefTime(row.due)+' МСК':'Наступил срок'];
     if (row.action==='assign') return ['Найти ответственного','Диалог без менеджера'];
     if (row.action!=='reply' && !row.freshQuestion) return ['Посмотреть переписку','Последняя активность'];
     const text=normalize(row.preview);
     if (/(?:перезвоните|позвоните|можно мне перезвонить|давайте созвонимся)/u.test(text)
         && !/(?:^|[^\p{L}])(?:не |без |уже |в \d|после \d)/u.test(text)) {
-      return ['Договориться о звонке','Входящее сообщение','Когда вам удобно поговорить?'];
+      return ['Договориться о звонке','Просьба о звонке'];
     }
     if (/(?:подберите|помогите подобрать|посоветуйте отель)/u.test(text)) {
-      return ['Уточнить пожелания','Запрос на подбор','Что для вас важнее всего при выборе отеля?'];
+      return ['Уточнить пожелания','Запрос на подбор'];
     }
     return ['Подготовить ответ','Написал турист'];
   }
@@ -1260,7 +1257,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const card=el('section','m3in-first');
     card.append(portrait(row),el('small','',reason+' · '+channelLabel(row)),el('h2','',row.name || 'Без имени'),
       el('p','m3in-quote',row.preview || 'Нет текста'),el('h3','',action));
-    const open=button('m3in-primary',row.freshQuestion?'Перейти к ответу':'Открыть переписку',event=>{
+    const open=button('m3in-primary',row.freshQuestion && !thanksOnly(row)?'Перейти к ответу':'Открыть переписку',event=>{
       if (event.detail>1 || !chat.contains(card) || selected || busy || visible.get(row)!==item ||
           (connect && !doc.hasFocus())) return;
       openRow(row,item);
@@ -1296,7 +1293,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (row.recorded) stamp.title='Московское время';
       const reason=row.due?'Срок · '+briefTime(row.due):
         row.action==='assign'?'Без менеджера':row.action==='task'?'Срок наступил':
-        row.priority==='unassigned'?'Без менеджера':row.freshQuestion?'Ждёт ответа':ideaFor(row)[1];
+        row.priority==='unassigned'?'Без менеджера':ideaFor(row)[1];
       meta.append(stamp,el('span','m3in-action',reason));
       item.append(meta);
     }
@@ -1396,7 +1393,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // Stable sort preserves server order within each kind of action.
     renderDecisions();
     const matches=ideas ? lastFilter.found.filter(row=>row.action!=='review' && !decisions.has(draftKey(row)))
-      .sort((a,b)=>ideaRank(a)-ideaRank(b)) : lastFilter.found;
+      .map(row=>({row,rank:ideaRank(row)})).sort((a,b)=>a.rank-b.rank).map(item=>item.row) : lastFilter.found;
     // Capture before removing the rows. Only an exact return through empty
     // results can restore the independent list, never the whole search column.
     const editing=!restore && prior?.channel===selectedChannel && q!==prior.query;

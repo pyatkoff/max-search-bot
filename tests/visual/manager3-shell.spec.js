@@ -4816,7 +4816,7 @@ for (const width of [390,1160]) {
     const dialogues=page.getByRole('button',{name:'Диалоги',exact:true});
     await expect(ideas).toHaveAttribute('aria-current','page',{timeout:1400});
     const rows=page.locator('.m3in-row');
-    await expect(rows.locator('.m3in-action')).toHaveText(['Срок наступил','Входящее сообщение','Без менеджера']);
+    await expect(rows.locator('.m3in-action')).toHaveText(['Срок наступил','Просьба о звонке','Без менеджера']);
     await expect(rows.nth(1)).toContainText(question);
     await expect(rows.locator('.m3in-sample')).toHaveCount(0);
     await dialogues.click();
@@ -4841,7 +4841,7 @@ for (const width of [390,1160]) {
   });
 }
 
-base('Manager3 Ideas can use the proposed phrase only after a fresh matching read',async({page})=>{
+base('Manager3 Ideas suggests a call but never supplies a reply when Ghost is absent',async({page})=>{
   const question='Можно мне перезвонить?';
   const conversation={id:7,display_name:'Гость',channel:'telegram',project_key:'anytour',next_action:'reply',
     last_preview_text:question};
@@ -4851,12 +4851,38 @@ base('Manager3 Ideas can use the proposed phrase only after a fresh matching rea
   await page.locator('.m3in-write').click();
   const field=page.locator('.m3in-compose textarea');
   await expect(field).toHaveValue('');
-  await page.getByRole('button',{name:'Вставить фразу'}).click({timeout:1800});
-  await expect(field).toHaveValue('Когда вам удобно поговорить?');
+  await expect(page.getByRole('button',{name:'Вставить фразу'})).toHaveCount(0);
+  await expect(page.locator('.m3in-compose')).not.toContainText('Когда вам удобно поговорить?');
+  await expect(page.getByRole('button',{name:'Вставить Ghost'})).toHaveCount(0);
   await field.fill('Добрый день! Когда вам удобно поговорить?');
   await page.locator('.m3in-check').click();
   await expect(page.locator('.m3in-answer')).toHaveText('Добрый день! Когда вам удобно поговорить?');
   expect(calls.map(x=>x[0])).toEqual(['session','inbox','conversation']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 Ideas keeps commitments and distinguishes a courtesy from a follow-up question',async({page})=>{
+  const lead=(id,display_name,last_preview_text)=>({id,display_name,last_preview_text,project_key:'anytour',
+    channel:'max',next_action:'reply',priority_reason:'recent',fresh_question:true,latest_message_id:id});
+  const inbox={conversations:[
+    lead(7,'Завершение','И вам!'),
+    {...lead(8,'Срок','Спасибо!'),next_action:'task',priority_reason:'task_due',
+      task_due_at:'2026-12-14T06:00:00Z',fresh_deadline:true},
+    lead(9,'Вопрос','Спасибо! А багаж включён?'),
+    {...lead(10,'Без менеджера','Спасибо!'),priority_reason:'unassigned'}
+  ]};
+  const {calls,errors}=await openCoreInbox(page,null,{inbox});
+  await page.setViewportSize({width:390,height:740});
+  const rows=page.locator('.m3in-row');
+  await expect(rows.locator('strong')).toHaveText(['Вопрос','Без менеджера','Срок','Завершение']);
+  await expect(rows.last().locator('.m3in-action')).toHaveText('Короткий ответ');
+  await page.locator('.m3in-more').nth(2).click();
+  await expect(page.locator('.m3in-sheet .m3in-why')).toContainText('Вернуться к задаче');
+  await expect(page.locator('.m3in-sheet .m3in-decide')).toHaveCount(0);
+  await page.locator('.m3in-sheet .m3in-close').click();
+  await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+  await expect(rows.locator('strong')).toHaveText(['Завершение','Срок','Вопрос','Без менеджера']);
+  expect(calls.map(x=>x[0])).toEqual(['session','inbox']);
   expect(errors).toEqual([]);
 });
 
