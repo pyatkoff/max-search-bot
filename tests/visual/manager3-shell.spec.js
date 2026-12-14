@@ -2075,6 +2075,9 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
       if(shellWait && name==='manager3.js') await shellWait;
       return route.fulfill({body,contentType});
     }
+    // WebKit routes object URLs through interception too. Keep the network
+    // allowlist closed while letting the browser decode its own local files.
+    if(attachments && req.url().startsWith('blob:'+origin+'/'))return route.continue();
     if(req.url()!==origin+'/manager/manager3-read.php')return route.abort();
     const {action,conversation_id}=req.postDataJSON();
     calls.push([action,conversation_id]);
@@ -2115,9 +2118,17 @@ for (const width of [390,1160]) {
     await page.setViewportSize({width,height:800});
     await page.locator('.m3in-row').click();
     const bubble=page.locator('.m3in-bubble').last(),dialog=page.locator('.m3in-viewer');
-    await expect(bubble.locator('.m3in-thumb img')).toBeVisible();
+    const preview=bubble.locator('.m3in-thumb img');
+    const decoded=image=>image.complete && image.naturalWidth===2 && image.naturalHeight===2;
+    await expect.poll(()=>calls.filter(([action])=>action==='attachment').length).toBe(1);
+    await expect(preview).toBeVisible();
+    await expect.poll(()=>preview.evaluate(decoded)).toBe(true);
+    const source=await preview.getAttribute('src');
+    expect(source).toMatch(/^blob:https:\/\/manager\.invalid\//);
     await bubble.locator('.m3in-thumb').click();
     await expect(dialog.locator('img')).toBeVisible();
+    await expect(dialog.locator('img')).toHaveAttribute('src',source);
+    await expect.poll(()=>dialog.locator('img').evaluate(decoded)).toBe(true);
     await dialog.locator('img').click();
     await expect(dialog.locator('img')).toHaveClass(/m3in-zoom/);
     await dialog.locator('button').click();
