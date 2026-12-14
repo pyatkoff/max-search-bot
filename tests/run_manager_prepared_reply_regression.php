@@ -939,13 +939,33 @@ function preparedReplyManager3Inbox(): void
         array_column($changed['conversations']??[],'id')===[104]);
     $pdo->mutate("INSERT INTO conversations(id,customer_id,project_key,channel,status,manager_id,started_at)
         VALUES ".implode(',',array_map(static fn($i)=>"($i,10,'anytour','max','manager',1,'2026-01-01 00:00:00')",range(201,301))).";
-        INSERT INTO lead_tasks VALUES(5,201,1,'open','2020-01-01 00:00:00')");
+        INSERT INTO lead_tasks VALUES(5,201,1,'open','2020-01-01 00:00:00');
+        INSERT INTO customers(id,display_name) VALUES(11,'Fallback name');
+        UPDATE conversations SET customer_id=11 WHERE id=301;
+        INSERT INTO conversations(id,customer_id,project_key,channel,status,started_at)
+            VALUES(302,99,'anytour','max','waiting_manager','2019-01-01 00:00:00')");
+    $nameReads=0;
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite') {
+        // Count actual label projections without timing the query or depending on its SQL text.
+        $pdo->sqliteCreateFunction('count_label',static function($value)use(&$nameReads){
+            ++$nameReads;
+            return $value;
+        },1);
+        $pdo->mutate('CREATE TEMP VIEW manager_customer_names AS SELECT customer_id,
+            count_label(working_name) AS working_name,version FROM main.manager_customer_names');
+    }
     $before=preparedReplySourceState($pdo);
     $start=count($pdo->executed);
     $full=$read();
     $queries=array_slice($pdo->executed,$start);
     preparedReplyCheck('M3 ranks before truncation and reports the overflow',
         ($full['has_more']??false) && array_column($full['conversations'],'id')===[201,104,...range(301,204)]);
+    preparedReplyCheck('M3 skips missing customers before limiting and preserves fallback names',
+        array_slice(array_column($full['conversations'],'display_name'),1,2)===['PRIVATE working label','Fallback name']);
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite') {
+        $pdo->mutate('DROP VIEW temp.manager_customer_names');
+        preparedReplyCheck('M3 projects working names for at most one ranked page',$nameReads>0 && $nameReads<=101);
+    }
     preparedReplyCheck('M3 uses constant SQL round trips and never reads or generates suggestions in the list',
         count($queries)<=$cost && !str_contains(implode(' ',$queries),'manager_prepared_replies')
         && $pdo->cacheWrites===0 && $pdo->sourceWriteAttempts===0 && preparedReplySourceState($pdo)===$before);

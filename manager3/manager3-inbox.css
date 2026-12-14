@@ -55,6 +55,8 @@
 .m3in-history{overflow:auto;flex:1;min-height:0;padding:clamp(12px,3vw,36px);overscroll-behavior:contain}
 .m3in-bubble{background:var(--paper);border:1px solid var(--rule);padding:10px 15px 13px;margin-bottom:12px;
   width:fit-content;max-width:min(85%,560px);border-radius:19px 19px 19px 4px}
+/* Keep the newest screen laid out. Let the browser skip older text until it approaches the viewport. */
+.m3in-later{content-visibility:auto;contain-intrinsic-block-size:auto 126px}
 .m3in-out{margin-left:auto;background:var(--mint);border-color:transparent;border-radius:19px 19px 4px}
 .m3in-bubble p,.m3in-ghost p{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:3px}
 .m3in-ghost{margin:0 clamp(12px,3vw,36px);background:var(--paper);padding:0 18px;max-height:33%;overflow:auto;

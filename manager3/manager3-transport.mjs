@@ -41,7 +41,11 @@ function requirePrivateJson(response) {
 export function createManager3Transport({currentSession, fetchImpl = globalThis.fetch}) {
   if (typeof currentSession !== 'function' || typeof fetchImpl !== 'function') unavailable();
 
-  async function read(action, input, signal) {
+  // One AbortSignal per open conversation, shared only by its bounded follow-ups.
+  // Keep a receipt, never a second copy of the conversation.
+  const receipts = new WeakMap();
+  const header = 'X-Manager3-Transcript';
+  async function read(action, input, signal, followUp) {
     try {
       const fields = request(action, input);
       const {actorId, generation, csrf, binding} = admission(currentSession());
@@ -50,9 +54,14 @@ export function createManager3Transport({currentSession, fetchImpl = globalThis.
         if (now.actorId !== actorId || now.generation !== generation
             || now.csrf !== csrf || now.binding !== binding) unavailable();
       }
+      const detail = action === 'conversation' && signal && !signal.aborted;
+      const previous = detail && followUp && receipts.get(signal);
+      const headers = {'Content-Type':'application/json', 'X-Manager3-Read':'1', 'X-Manager3-Binding':binding};
+      if (previous && previous.id === fields.conversation_id && previous.binding === binding
+          && previous.actorId === actorId && previous.generation === generation) headers[header] = previous.digest;
       const response = await fetchImpl('/manager/manager3-read.php', {
         method:'POST', mode:'same-origin', credentials:'same-origin', redirect:'error', cache:'no-store',
-        headers:{'Content-Type':'application/json', 'X-Manager3-Read':'1', 'X-Manager3-Binding':binding},
+        headers,
         body:JSON.stringify({...fields, csrf}), signal
       });
       requirePrivateJson(response);
@@ -60,6 +69,16 @@ export function createManager3Transport({currentSession, fetchImpl = globalThis.
       const result = await response.json();
       revalidate();
       if (result?.ok !== true || result.viewer_id !== actorId) unavailable();
+      const digest = detail && response.headers.get(header);
+      if (Object.hasOwn(result, 'same_transcript')) {
+        requireFields(result, ['ok','viewer_id','same_transcript','current_source_id','ghost_audit']);
+        if (result.same_transcript !== true || !headers[header] || headers[header] !== digest) unavailable();
+      } else if (detail && !followUp) {
+        receipts.delete(signal);
+        if (/^[a-f0-9]{64}$/.test(digest)) {
+          receipts.set(signal, {digest, id:fields.conversation_id, actorId, generation, binding});
+        }
+      }
       return result;
     } catch {
       // Neither fetch errors nor JSON parse errors are safe to expose.
@@ -69,7 +88,7 @@ export function createManager3Transport({currentSession, fetchImpl = globalThis.
 
   return Object.freeze({
     readInbox: (input, signal) => read('inbox', input, signal),
-    readConversation: (input, signal) => read('conversation', input, signal)
+    readConversation: (input, signal, followUp = false) => read('conversation', input, signal, followUp)
   });
 }
 

@@ -230,9 +230,9 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
     inboxScope = null;
     present({state});
   }
-  function readDetail(row) {
+  function readDetail(row, followUp = false) {
     return boundedManagerRead(controller, signal =>
-      readConversation({conversation_id: row.id, before_id: 0, open_unread: false}, signal));
+      readConversation({conversation_id: row.id, before_id: 0, open_unread: false}, signal, followUp));
   }
 
   // One bounded series per selection. No list refresh, overlapping reads or
@@ -247,16 +247,25 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       try {
         requireValid(opened === row && matches(scope(), session));
         if (Date.now() < recorded || Date.now() > recorded + 120000) return;
-        const result = await readDetail(row);
+        const result = await readDetail(row, true);
         if (ticket !== intent) return;
         requireValid(opened === row && matches(scope(), session) && result?.ok === true
           && positiveId(result.viewer_id) === session.actor);
-        const {view: next, questionId} = transcript(result, row);
+        // The transport accepts a compact answer only for this selection's
+        // authenticated projection. Still verify the Ghost against the visible question.
+        const unchanged = result.same_transcript === true;
+        let next, questionId;
+        if (unchanged) {
+          const ghost = currentGhost({...result, messages:view.messages}, row.id, initial.questionId);
+          next = ghost ? {...view, ghost:{...ghost, sourceIndex:view.questionIndex}} : view;
+        } else {
+          ({view:next, questionId} = transcript(result, row));
+        }
         if (ticket !== intent) return;
         requireValid(matches(scope(), session));
         // A message may be edited in place. Never attach a different context
         // to the transcript being read, even if the last ID is unchanged.
-        if (questionId !== initial.questionId || !sameTranscript(view, next)) {
+        if (!unchanged && (questionId !== initial.questionId || !sameTranscript(view, next))) {
           present({...view,changed:true});
           return;
         }
@@ -274,20 +283,23 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
     followUp.unref?.();
   }
 
-  async function load(isInbox, input) {
+  async function load(isInbox, input, returningFrom) {
     const ticket = ++intent;
     resetSelection();
     try {
       const session = scope();
       if (isInbox) {
         requireValid(queues.includes(input));
+        // Reuse only the visible side panel from this exact admission.
+        // Withdraw all row capabilities even on return, before starting I/O.
+        if (returningFrom) requireValid(matches(inboxScope, session) && listed.has(returningFrom));
         inboxScope = null;
         listed = new WeakSet();
       } else {
         requireValid(matches(inboxScope, session) && listed.has(input));
       }
       // Revoke the previous transcript before awaiting any I/O, including A → B → A.
-      present({state: isInbox ? 'loading-inbox' : 'loading-conversation'});
+      present({state: isInbox ? 'loading-inbox' : 'loading-conversation'}, returningFrom);
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session));
       controller = new AbortController();
@@ -321,7 +333,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
     }
   }
   return Object.freeze({
-    list: queue => load(true, queue),
+    list: (queue, returningFrom) => load(true, queue, returningFrom),
     open: row => load(false, row),
     // In-process selection only. Do not encode as a URL, persist or auto-open.
     // A future destination must verify the originating session and ACL itself.

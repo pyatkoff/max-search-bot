@@ -729,3 +729,48 @@ test('a superseded read cannot time out its successor or expose a late failure',
   assert.equal(visible.header.id,12);
   assert.equal(f.calls.length,3);
 });
+
+for (const state of ['ready','edited','wrong digest','no digest','wrong source','missing audit','extra fields']) {
+  test('conditional Ghost follow-up, '+state,async t=>{
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+    const currentSession=()=>({admitted:true,actorId:7,generation:1,binding:'b'.repeat(64),csrf:'demo'});
+    const calls=[],views=[],header='X-Manager3-Transcript',digest='a'.repeat(64);
+    const transport=createManager3Transport({currentSession,async fetchImpl(url,init){
+      const headers={'Cache-Control':'no-store'};
+      if(JSON.parse(init.body).action==='inbox') return Response.json(list(11),{headers});
+      calls.push(init.headers[header]);
+      headers[header]=digest;
+      const data=recent(11,true);
+      if(!init.headers[header]) return Response.json(recent(),{headers});
+      if(state==='edited') {
+        headers[header]='d'.repeat(64);
+        data.messages[0].text='Другие даты';
+        return Response.json(data,{headers});
+      }
+      if(state==='wrong digest') headers[header]='d'.repeat(64);
+      if(state==='no digest') delete headers[header];
+      const body={ok:true,viewer_id:7,same_transcript:true,current_source_id:44,ghost_audit:data.ghost_audit};
+      if(state==='wrong source') body.current_source_id=42;
+      if(state==='missing audit') delete body.ghost_audit;
+      if(state==='extra fields') body.messages=[];
+      return Response.json(body,{headers});
+    }});
+    const reader=createManager3Reader({...transport,currentSession,present:v=>views.push(v)});
+    await reader.list('all');
+    const [selected]=views.at(-1).rows;
+    await reader.open(selected);
+    const messages=views.at(-1).messages;
+    await advance(t,1500);
+    assert.deepEqual(calls,[undefined,digest]);
+    const last=views.at(-1);
+    assert.equal(last.ghost?.text,state==='ready'?'Даты?':undefined);
+    if(['ready','edited','wrong source'].includes(state)){
+      assert.equal(last.messages,messages);
+      assert.equal(!!last.changed,state==='edited');
+      await reader.open(selected);
+      assert.equal(calls[2],undefined);
+    } else assert.equal(last.state,'unavailable');
+    assert.equal(JSON.stringify(views).includes(digest),false);
+    reader.clear();
+  });
+}
