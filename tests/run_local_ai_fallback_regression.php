@@ -24,6 +24,23 @@ function localCheck(string $name, $actual, $expected): void
 echo "Local AI fallback regression\n";
 echo "============================\n\n";
 
+foreach ([
+    ['8 и 5 месяцев', [8,0]],
+    ['2 ребёнка 8 лет и 5 месяцев, на неделю', [8,0]],
+    ['около 5 месяцев', null],
+    ['8 лет и 5 лет', [8,5]],
+] as [$input,$expected]) {
+    $guarded = LocalAiFallbackService::guardMonthAges($input, ['children'=>2], ['child_ages'=>[8,5],'adults'=>2]);
+    localCheck('model age guard '.$input, $guarded['child_ages'] ?? null, $expected);
+    localCheck('unrelated facts survive '.$input, $guarded['adults'], 2);
+}
+
+localCheck('model cannot merge siblings during a correction',
+    LocalAiFallbackService::guardMonthAges('8 лет и 5 месяцев', ['children'=>2], ['children'=>1,'child_ages'=>[8]]),
+    ['child_ages'=>[8,0]]);
+localCheck('age-only input cannot invent the party size',
+    LocalAiFallbackService::guardMonthAges('8 лет и 5 месяцев', [], ['children'=>2,'child_ages'=>[8,5]]), []);
+
 $route = LocalAiFallbackService::classify('Египет');
 localCheck('short country stays local', $route['rich'], false);
 localCheck('short country is simple', $route['simple'], true);
@@ -185,6 +202,8 @@ localCheck('compound request never replaces the saved departure', array_key_exis
 foreach ([
     ['24 июля по 2 августа 2030, 2 взрослых 2 ребёнка 6 и 12 лет', [6,12]],
     ['2 ребёнка 6 лет и 12 лет, 2 взрослых, 24 июля по 2 августа 2030', [6,12]],
+    ['2 ребёнка 8 лет и 5 месяцев, на неделю', [8,0]],
+    ['2 ребёнка 8 и до года, на неделю', [8,0]],
     ['2 ребёнка 0 и 8 лет, на неделю', [0,8]],
 ] as [$text, $expectedAges]) {
     $params = LocalAiFallbackService::parameters($text, ['city'=>'Казань']);

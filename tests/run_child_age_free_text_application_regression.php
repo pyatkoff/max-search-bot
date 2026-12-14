@@ -169,6 +169,9 @@ $accepted = [
     ['3,7', 2, '3, 7'],
     ['3, 7', 2, '3, 7'],
     ['3 и 7', 2, '3, 7'],
+    ['8, до года', 2, '8, 0'],
+    ['8, 5 месяцев', 2, '8, 0'],
+    ['8 лет и 5 месяцев', 2, '8, 0'],
     ['детям 3 и 7 лет', 2, '3, 7'],
     ['3;7', 2, '3, 7'],
     ["3\t7", 2, '3, 7'],
@@ -215,6 +218,12 @@ foreach ([['missing', 1301, false], ['pre-start', 1302, true]] as [$label, $chat
         childAgeFreeTextCheck("{$label} age step sends no validation error", $messenger->sent, []);
     }
 }
+
+$messenger = childAgeFreeTextReset(1399);
+EditFlowService::begin(1399, 'tourists');
+StateMessageHandler::handle(['text'=>'8 и 5 месяцев'], 1399, MaxSearchApi::$statusAge);
+childAgeFreeTextCheck('infant edit replaces stale years', MaxSearchApi::getSavedData(1399)[MaxSearchApi::$statusAge] ?? null, '8, 0');
+childAgeFreeTextCheck('infant edit returns to check once', MaxSearchApi::$transitions, [MaxSearchApi::$statusCheck]);
 
 $messenger = childAgeFreeTextReset(1400);
 EditFlowService::begin(1400, 'tourists');
