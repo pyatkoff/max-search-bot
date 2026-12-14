@@ -283,6 +283,8 @@ async function verifyReleaseSlot() {
   const nextSnapshot={total_count:runs.length+1,workflow_runs:[...runs,nextRun]};
   const readNext=async path=>path==='/actions/runs/9002/attempts/1/jobs?per_page=100'
     ?{total_count:1,jobs:[nextJob]}:observerRead()(path.replace('?ref='+source,'?ref='+observerSha));
+  await rejects(()=>selectReleaseRuns({...nextSnapshot,workflow_runs:[...runs,{...nextRun,conclusion:'cancelled'}]},
+    otherSource,readNext),'unclassified_gate','PR2027 exception never accepts other cancelled jobs');
   const otherSelection=await selectReleaseRuns(nextSnapshot,otherSource,readNext);
   check(gateState(otherSelection.runs,otherSource),'ready','verified skipped observer on a subsequent release');
   const queued={...nextSnapshot,workflow_runs:[...runs,{...nextRun,status:'queued',conclusion:null}]};

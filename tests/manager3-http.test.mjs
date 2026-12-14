@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,rm,mkdir,copyFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -47,6 +47,19 @@ if (!isset($_SERVER['HTTP_X_TEST_PENDING'])) {
     ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>'Когда хотите вылететь?']);
 }
 $writes=$pdo->cacheWrites;
+if (isset($_SERVER['HTTP_X_TEST_MEDIA'])) {
+    putenv('MAX_SEARCH_INCOMING_MEDIA_DIR='.__DIR__);
+    $png=base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAGUlEQVR4AQEOAPH/AAx4SBKqmwAOfFAojIIa+gQ00971XwAAAABJRU5ErkJggg==',true);
+    $key=substr(hash('sha256','max-inbound-image:2:1'),0,32);
+    file_put_contents(__DIR__.'/'.$key.'.bin',$png);
+    $meta=$pdo->quote(json_encode(['attachments'=>[
+        ['type'=>'contact'],['type'=>'audio'],
+        ['type'=>'image','token'=>'PRIVATE_TOKEN','name'=>'PRIVATE_NAME','local_media'=>[
+            'version'=>1,'id'=>$key,'size'=>strlen($png),'mime'=>'image/png','type'=>'image','name'=>'image.png']],
+    ]],JSON_THROW_ON_ERROR));
+    $pdo->mutate("UPDATE conversations SET channel='max' WHERE id=101;
+        UPDATE messages SET channel='max',metadata_json=$meta WHERE id=2");
+}
 register_shutdown_function(static function()use($pdo,$writes){
     if ($pdo->sourceWriteAttempts || $pdo->cacheWrites!==$writes) error_log('UNEXPECTED_WRITE');
 });
@@ -60,6 +73,8 @@ if (isset($_SERVER['HTTP_X_TEST_RACE'])) {
                 if ($_SERVER['HTTP_X_TEST_RACE']==='logout') return '';
                 $pdo->mutate(match ($_SERVER['HTTP_X_TEST_RACE']) {
                     'moved'=>"UPDATE conversations SET project_key='other' WHERE id=101",
+                    'replaced'=>"UPDATE messages SET metadata_json='{}' WHERE id=2",
+                    'removed'=>"DELETE FROM messages WHERE id=2",
                     'earlier'=>"UPDATE messages SET text='Другая программа тура' WHERE id=1",
                     'button'=>"INSERT INTO messages VALUES(3,101,'inbound','customer','meal_7',
                         '2026-10-19 10:02:00','telegram','{\"type\":\"callback\"}',NULL,NULL)",
@@ -74,10 +89,10 @@ if (isset($_SERVER['HTTP_X_TEST_RACE'])) {
 Manager3ReadHttp::serve(ManagerHttp::startJson(...));
 `;
 
-export async function fixture(t) {
-  const dir=await mkdtemp(join(tmpdir(),'m3-http-'));
+export async function fixture(t,{dir:existing,script=router}={}) {
+  const dir=existing ?? await mkdtemp(join(tmpdir(),'m3-http-'));
   const path=join(dir,'router.php');
-  await writeFile(path,router);
+  await writeFile(path,script);
   const php=spawn('php',['-d','session.save_path='+dir,'-d','session.cache_limiter=public',
     '-d','session.use_strict_mode=1','-d','display_errors=0','-S','127.0.0.1:0',path],
     {cwd:dir,env:{...process.env,TEST_ROOT:fileURLToPath(new URL('..',import.meta.url)),
@@ -89,7 +104,7 @@ export async function fixture(t) {
       php.kill();
       await ended;
     }
-    await rm(dir,{recursive:true,force:true});
+    if (!existing) await rm(dir,{recursive:true,force:true});
     assert.doesNotMatch(logs,/UNEXPECTED_WRITE|PHP (Warning|Fatal error)/);
   });
   return await new Promise((resolve,reject)=>{
@@ -133,6 +148,45 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   };
   await expectDenied(401);
   session=await login(2);
+  const mediaHeaders={'Content-Type':'application/json','X-Manager3-Read':'1','X-Test-Media':'1',
+    'X-Manager3-Binding':session.binding,'X-Test-During-Session':'1'};
+  const detailWithFiles=await send(path,{method:'POST',headers:mediaHeaders,
+    body:JSON.stringify({action:'conversation',conversation_id:101,csrf:session.csrf})});
+  const files=(await detailWithFiles.json()).messages.at(-1).attachments;
+  assert.equal(files.length,1);
+  assert.deepEqual(files[0],{type:'image',index:1,revision:files[0].revision});
+  assert.match(files[0].revision,/^[a-f0-9]{64}$/);
+  const media={action:'attachment',conversation_id:101,message_id:2,attachment:1,revision:files[0].revision};
+  const requestMedia=(fields={},headers={})=>fetch(base+path,{method:'POST',
+    headers:{Cookie:cookie,...mediaHeaders,...headers},body:JSON.stringify({...media,csrf:session.csrf,...fields})});
+  const png=await requestMedia();
+  assert.equal(png.status,200);
+  assert.equal(png.headers.get('content-type'),'image/png');
+  assert.equal(png.headers.get('cache-control'),'no-store');
+  assert.equal(png.headers.get('set-cookie'),null);
+  assert.equal(png.headers.get('x-content-type-options'),'nosniff');
+  assert.equal(Buffer.from(await png.arrayBuffer()).toString('base64'),'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAGUlEQVR4AQEOAPH/AAx4SBKqmwAOfFAojIIa+gQ00971XwAAAABJRU5ErkJggg==');
+  for(const fields of [{conversation_id:102},{message_id:1},{attachment:-1},{attachment:21},{attachment:0},
+    {attachment:'1'},{revision:'f'.repeat(64)},{url:'https://example.test/'}]) {
+    const denied=await requestMedia(fields);
+    assert.ok(denied.status>=400 && denied.status<500);
+    assert.equal((await denied.json()).ok,false);
+  }
+  for(const race of ['replaced','removed']) {
+    const stale=await requestMedia({},{'X-Test-Race':race});
+    assert.equal(stale.status,404,race);
+    assert.equal((await stale.json()).ok,false);
+    const fresh=await requestMedia();
+    assert.equal(fresh.status,200,race);
+    await fresh.arrayBuffer();
+  }
+  for(const race of ['revoke','moved','logout']) {
+    const denied=await requestMedia({},{'X-Test-Race':race});
+    assert.equal(denied.status,race==='logout'?401:403,race);
+    assert.equal((await denied.json()).ok,false);
+  }
+  session=await login(2);
+  assert.equal((await requestMedia()).status,403);
   const options={currentSession:()=>session,fetchImpl:send};
   const transport=createManager3Transport(options);
   let view;
@@ -269,4 +323,91 @@ test('session admission discloses only the existing credentials to an active sam
   assert.deepEqual(await check(200),{ok:true,...again});
   await login(1);
   await check(403);
+});
+
+// Only the small shared read layer is present. Add each projection to the
+// fixture *after* verifying the preceding route works without its files.
+const isolated = String.raw`<?php
+if (PHP_SAPI !== 'cli-server' || $_SERVER['REMOTE_ADDR'] !== '127.0.0.1') exit;
+require __DIR__.'/services/Manager3ReadHttp.php';
+$_SERVER['SCRIPT_NAME'] = $_SERVER['REQUEST_URI'];
+if ($_SERVER['SCRIPT_NAME'] === '/manager/test-login') {
+    ManagerHttp::startJson();
+    $_SESSION['manager_id'] = 7;
+    ManagerHttp::csrf(true);
+    ManagerHttp::respond(['ok'=>true]);
+}
+$pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+(new ReflectionProperty(ConversationDb::class, 'pdo'))->setValue(null, $pdo);
+$pdo->exec("CREATE TABLE projects(id INTEGER PRIMARY KEY,project_key TEXT,display_name TEXT,is_active INTEGER);
+    INSERT INTO projects VALUES(1,'anytour','anytour',1);
+    CREATE TABLE manager_projects(manager_id INTEGER,project_id INTEGER);
+    INSERT INTO manager_projects VALUES(7,1);
+    CREATE TABLE manager_regional_access(manager_id INTEGER,project_id INTEGER,regional_scope_required INTEGER);
+    CREATE TABLE managers(id INTEGER PRIMARY KEY,login TEXT,display_name TEXT,role TEXT,email TEXT,is_active INTEGER,is_working INTEGER);
+    INSERT INTO managers VALUES(7,'test','Test','admin',NULL,1,1);
+    CREATE TABLE customers(id INTEGER PRIMARY KEY,display_name TEXT);
+    INSERT INTO customers VALUES(8,'Example');
+    CREATE TABLE manager_customer_names(customer_id INTEGER PRIMARY KEY,working_name TEXT);
+    CREATE TABLE customer_channels(id INTEGER PRIMARY KEY,customer_id INTEGER,project_key TEXT,channel TEXT,external_user_id TEXT);
+    CREATE TABLE conversations(id INTEGER PRIMARY KEY,customer_id INTEGER,project_key TEXT,source_id INTEGER,channel TEXT,
+        status TEXT,manager_id INTEGER,started_at TEXT,last_message_at TEXT,closed_at TEXT,is_test INTEGER,customer_channel_id INTEGER);
+    INSERT INTO conversations VALUES(9,8,'anytour',NULL,'telegram','manager',7,datetime('now'),datetime('now'),NULL,0,NULL);
+    CREATE TABLE lead_tasks(conversation_id INTEGER,status TEXT,due_at_utc TEXT);
+    CREATE TABLE messages(id INTEGER PRIMARY KEY,conversation_id INTEGER,direction TEXT,sender_type TEXT,text TEXT,
+        created_at TEXT,channel TEXT,metadata_json TEXT);
+    INSERT INTO messages VALUES(10,9,'inbound','customer','Есть багаж?',datetime('now'),'telegram','{}');");
+if (isset($_SERVER['HTTP_X_TEST_REVOKED'])) $pdo->exec('DELETE FROM manager_projects');
+$pdo->exec('PRAGMA query_only=ON');
+Manager3ReadHttp::serve(ManagerHttp::startJson(...));
+`;
+
+test('Manager3 admits, lists and reads with no second workspace, delivery queue or draft provider installed', async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'m3-only-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const copy=path=>copyFile(new URL('../'+path,import.meta.url),join(dir,path));
+  for (const folder of ['services','integrations','manager/lib']) await mkdir(join(dir,folder),{recursive:true});
+  await writeFile(join(dir,'project.php'),"<?php return ['id'=>'anytour'];");
+  await copy('manager/lib/ManagerHttp.php');
+  await copy('integrations/MaxCustomerAvatarAdapter.php');
+  const services=`
+    AuditLogService CallbackGeneration ChildAgeValueContract ConversationDb
+    ConversationEntryRegionService ConversationRecordClock CountryValueContract
+    DateValueContract DepartureCityValueContract Manager3PreviewAccess Manager3ReadAccess
+    Manager3ReadHttp ManagerAuthService ManagerAvailabilityService
+    ManagerCallbackPresentationService ManagerConversationAccessPolicy
+    ManagerCustomerAvatarService ManagerRequestContext ManagerSupervisorAccessService
+    MaxTlsConfig ProjectAccessService ProjectConfig ProjectConfiguration
+    RegionalRoutingScopeService RegionalTerritoryCatalog RoutingAccessService
+    SourceHotelIntentService TourSearchHandoffService TrafficAttributionService
+    YandexRegionCatalog
+  `.trim().split(/\s+/);
+  for (const name of services) await copy('services/'+name+'.php');
+  const base=await fixture(t,{dir,script:isolated});
+  const login=await fetch(base+'/manager/test-login',{method:'POST'});
+  assert.equal(login.status,200);
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  const headers={Cookie:cookie,'Content-Type':'application/json','X-Manager3-Read':'1','Sec-Fetch-Site':'same-origin'};
+  const read=async (fields,status=200,extra={})=>{
+    const response=await fetch(base+'/manager/manager3-read.php',{method:'POST',
+      headers:{...headers,...extra},body:JSON.stringify(fields)});
+    assert.equal(response.status,status);
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    assert.equal(response.headers.get('set-cookie'),null);
+    return response.json();
+  };
+  const {actorId,csrf,binding}=await read({action:'session'});
+  assert.equal(actorId,7);
+  headers['X-Manager3-Binding']=binding;
+  await copy('services/Manager3InboxSnapshot.php');
+  const list=await read({action:'inbox',csrf});
+  assert.deepEqual(list.conversations.map(row=>[row.id,row.last_preview_text]),[[9,'Есть багаж?']]);
+  await copy('services/Manager3ConversationSnapshot.php');
+  const request={action:'conversation',conversation_id:9,csrf};
+  const detail=await read(request);
+  assert.equal(detail.messages[0].text,'Есть багаж?');
+  assert.equal(detail.ghost_audit,null);
+  for (const fields of [request,{action:'inbox',csrf}]) {
+    assert.deepEqual(await read(fields,403,{'X-Test-Revoked':'1'}),{ok:false,error:'unavailable'});
+  }
 });

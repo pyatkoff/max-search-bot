@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/Manager3ReadAccess.php';
-require_once __DIR__.'/ManagerAutomaticDraftService.php';
+require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/ManagerCallbackPresentationService.php';
 
 /** Passive projection only. No route, queue mutation, read receipt or provider call. */
@@ -12,7 +12,7 @@ final class Manager3ConversationSnapshot
     public static function fromSession(int $cid, string $csrf): ?array
     {
         $sessionActor = Manager3ReadAccess::sessionActor($csrf);
-        return $sessionActor ? self::read($cid, $sessionActor) : null;
+        return $sessionActor ? self::read($cid, $sessionActor, $csrf) : null;
     }
 
     /**
@@ -21,7 +21,7 @@ final class Manager3ConversationSnapshot
      * Neither identity nor permissions are taken from the conversation request.
      * @param Closure():int $sessionActor
      */
-    public static function read(int $cid, Closure $sessionActor): ?array
+    public static function read(int $cid, Closure $sessionActor, string $mediaKey = ''): ?array
     {
         try {
             if ($cid < 1) return null;
@@ -36,14 +36,24 @@ final class Manager3ConversationSnapshot
             // Do not hold the session lock while reading the transcript and cache.
             $owner = $header['owner'];
             try {
-                $source = ManagerPreparationEligibility::source($pdo, $cid);
-                $before = $source && self::ready($pdo, $cid, $source['id'], $owner)
-                    ? self::context($cid, $actor, $owner) : null;
+                // The existing reply provider is optional. A read never creates a job.
+                $before = null;
+                $provider = __DIR__.'/ManagerAutomaticDraftService.php';
+                if (is_file($provider)) {
+                    require_once __DIR__.'/ManagerPreparationEligibility.php';
+                    $source = ManagerPreparationEligibility::source($pdo, $cid);
+                    if ($source) {
+                        require_once $provider;
+                        if (self::ready($pdo, $cid, $source['id'], $owner)) {
+                            $before = self::context($cid, $actor, $owner);
+                        }
+                    }
+                }
             } catch (Throwable $ignored) {
                 $before = null;
             }
             $rows = self::latestRows($pdo, $cid, 201);
-            $history = self::history($rows);
+            $history = self::history($rows, $header['conversation']['channel'], $mediaKey);
             $window = $before ? self::draftWindow($rows) : null;
             unset($rows);
             $latest = $history['messages'] ? $history['messages'][array_key_last($history['messages'])]['id'] : 0;
@@ -127,14 +137,21 @@ final class Manager3ConversationSnapshot
         return (bool)$q->fetchColumn();
     }
 
-    private static function visible(PDO $pdo, int $cid, int $actor): ?array
+    private static function visible(PDO $pdo, int $cid, int $actor, bool $media = false): ?array
     {
         if (!Manager3ReadAccess::admitted($actor)) return null;
-        $c = ManagerConversationService::visibleConversation($cid, $actor, true);
-        if (!$c || $c['project_key'] !== 'anytour' || !in_array($c['channel'], ['telegram','max','website'], true)) return null;
-        $q = $pdo->prepare('SELECT 1 FROM conversations c WHERE c.id=? AND '.Manager3ReadAccess::openPredicate($pdo));
+        // Project only the routing inputs and display fields of an open Manager3 row.
+        // Keep the shared policy, including stricter direct visibility for files.
+        $q = $pdo->prepare('SELECT c.id,c.project_key,c.source_id,c.channel,c.status,c.manager_id,
+                c.customer_id,c.started_at,c.last_message_at,COALESCE(cn.working_name,cu.display_name) AS display_name
+            FROM conversations c JOIN customers cu ON cu.id=c.customer_id
+            LEFT JOIN manager_customer_names cn ON cn.customer_id=c.customer_id
+            WHERE c.id=? AND '.Manager3ReadAccess::openPredicate($pdo));
         $q->execute([$cid]);
-        if (!$q->fetchColumn()) return null;
+        $c = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$c || $c['project_key'] !== 'anytour' || !in_array($c['channel'], ['telegram','max','website'], true)
+            || !ManagerConversationAccessPolicy::canRead($actor, $c)
+            || ($media && !ManagerConversationAccessPolicy::canView($actor, $c))) return null;
         return ['owner'=>(int)$c['manager_id'], 'source'=>$c['source_id'], 'status'=>$c['status'],
             'customer'=>$c['customer_id'], 'conversation'=>['id'=>$cid, 'project_key'=>'anytour',
                 'channel'=>$c['channel'], 'display_name'=>$c['display_name']]];
@@ -150,7 +167,7 @@ final class Manager3ConversationSnapshot
 
     private static function latestRows(PDO $pdo, int $cid, int $limit): array
     {
-        $q = $pdo->prepare('SELECT id,conversation_id,direction,sender_type,text,created_at,metadata_json
+        $q = $pdo->prepare('SELECT id,conversation_id,direction,sender_type,text,created_at,metadata_json,channel
             FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT '.$limit);
         $q->execute([$cid]);
         return $q->fetchAll(PDO::FETCH_ASSOC);
@@ -164,7 +181,87 @@ final class Manager3ConversationSnapshot
         return [array_slice($rows, 0, $limit), count($rows) > $limit];
     }
 
-    private static function history(array $rows): array
+    private static function items(array $meta): array
+    {
+        return array_values(array_filter((array)($meta['attachments'] ?? []),static fn($item)=>is_array($item)
+            && in_array($item['type'] ?? null,['image','video','audio','file'],true)));
+    }
+
+    // Positions must match the filtered indices used by the two media services.
+    // The revision prevents a replaced file occupying the same slot from opening.
+    private static function files(array $row, array $meta, string $channel, string $key): array
+    {
+        if ($key === '' || !empty($meta['is_deleted']) || !empty($meta['is_bot']) || $row['direction'] !== 'inbound' || $row['sender_type'] !== 'customer'
+            || $row['channel'] !== $channel || !in_array($channel, ['max','telegram'], true)) return [];
+        $out = [];
+        foreach (self::items($meta) as $index=>$item) {
+            if ($index > 20) break;
+            if ($channel === 'max' ? !is_array($item['local_media'] ?? null)
+                : (($item['provider'] ?? null) !== 'telegram' || !is_string($item['telegram_file_id'] ?? null)
+                    || $item['telegram_file_id'] === '')) continue;
+            $out[$index] = ['type'=>$item['type'], 'index'=>$index,
+                'revision'=>hash_hmac('sha256', json_encode([$channel,(int)$row['conversation_id'],
+                    (int)$row['id'],$index,$item], JSON_THROW_ON_ERROR), $key)];
+        }
+        return $out;
+    }
+
+    /** Return a verified stream without opening a session during provider I/O. */
+    public static function openAttachment(int $cid, int $mid, int $index, string $revision, string $csrf): ?array
+    {
+        $current = Manager3ReadAccess::sessionActor($csrf);
+        if (!$current || ($actor = $current()) < 1) return null;
+        ProjectAccessService::initializeReadOnly();
+        $pdo = ConversationDb::connection();
+        $read = static function() use ($pdo,$cid,$mid,$actor): ?array {
+            if ($pdo->inTransaction() || !($header = self::visible($pdo,$cid,$actor,true))) return null;
+            $q = $pdo->prepare('SELECT id,conversation_id,channel,direction,sender_type,metadata_json
+                FROM messages WHERE id=? AND conversation_id=?');
+            $q->execute([$mid,$cid]);
+            $row = $q->fetch(PDO::FETCH_ASSOC);
+            return [$header,$row ?: null];
+        };
+        $before = $read();
+        if (!$before) return null;
+        [$header,$row] = $before;
+        if (!$row) return [];
+        $channel = $header['conversation']['channel'];
+        $meta = json_decode((string)$row['metadata_json'],true);
+        if (!is_array($meta)) return [];
+        $file = self::files($row,$meta,$channel,$csrf)[$index] ?? null;
+        if (!$file || !hash_equals($file['revision'],$revision)) return [];
+        if ($channel === 'max') {
+            require_once __DIR__.'/ManagerMaxMediaService.php';
+            $result = ManagerMaxMediaService::attachment($mid,$index,$actor)
+                ? MaxInboundMediaArchiveService::openLocal(self::items($meta)[$index]['local_media']) : null;
+        } else {
+            require_once __DIR__.'/ManagerTelegramMediaService.php';
+            $item = ManagerTelegramMediaService::attachment($mid,$index,$actor);
+            $result = null;
+            if ($item && $item === self::items($meta)[$index]) {
+                try {
+                    $result = ManagerTelegramMediaService::open($item);
+                } catch (RuntimeException $e) {
+                    if ($e->getCode() !== 413) throw $e;
+                    $tooLarge = true;
+                }
+            }
+        }
+        $keep = false;
+        try {
+            if ($current() !== $actor || !($after = $read()) || !Manager3ReadAccess::admitted($actor)) return null;
+            // The conversation is still authorized. A removed or replaced
+            // attachment must not log the manager out or discard their draft.
+            if ($after !== $before) return [];
+            if (!empty($tooLarge)) return ['too_large'=>true];
+            $keep = true;
+            return $result ?? [];
+        } finally {
+            if (!$keep && $result) fclose($result['stream']);
+        }
+    }
+
+    private static function history(array $rows, string $channel, string $key): array
     {
         $more = count($rows) > 200;
         if ($more) array_pop($rows);
@@ -190,7 +287,9 @@ final class Manager3ConversationSnapshot
                 }
             }
             if ($action) $message['service_action'] = ['type'=>'callback','label'=>$action['label']];
-            if (is_array($meta['attachments'] ?? null) && $meta['attachments']) $message['attachments'] = [true];
+            if (is_array($meta['attachments'] ?? null) && $meta['attachments']) {
+                $message['attachments'] = array_values(self::files($row,$meta,$channel,$key)) ?: [true];
+            }
             $messages[] = $message;
         }
         return ['history'=>['mode'=>'latest','has_more'=>$more], 'messages'=>$messages];

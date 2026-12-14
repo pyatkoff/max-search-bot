@@ -46,6 +46,10 @@ function inbox(result) {
     if (row.next_action !== undefined) {
       requireValid(['task','reply','assign','review'].includes(row.next_action));
       item.action = row.next_action;
+      if (row.latest_message_id !== undefined) {
+        requireValid(item.action === 'reply' || item.action === 'task');
+        item.latest = positiveId(row.latest_message_id);
+      }
     }
     // No provider URLs, SVG, remote fallbacks or persistent profile cache.
     if (typeof row.portrait==='string' && row.portrait.length<=32800 &&
@@ -116,7 +120,19 @@ function transcript(result, selected) {
     if (action != null) requireValid(action.type === 'callback' && typeof action.label === 'string');
     // A callback may refer to the bot's original message, not the actor who clicked it.
     if (author === 'customer' && action == null && message.is_bot === true) author = 'bot';
+    const files = [];
+    if (author === 'customer' && action == null && ['max','telegram'].includes(header.channel)
+        && Array.isArray(message.attachments) && message.attachments.length <= 21) {
+      for (const file of message.attachments) {
+        if (!['image','video','audio','file'].includes(file?.type)
+            || !Number.isInteger(file.index) || file.index < 0 || file.index > 20
+            || typeof file.revision !== 'string' || !/^[a-f0-9]{64}$/.test(file.revision)
+            || files.some(value => value.index === file.index)) continue;
+        files.push({type:file.type, index:file.index, revision:file.revision});
+      }
+    }
     return {id, author, callback: action != null, text: text(action ? action.label : message.text),
+      ...(files.length ? {files} : {}),
       attachment: Array.isArray(message.attachments) && message.attachments.length > 0,
       createdAt: text(message.created_at)};
   });
@@ -141,7 +157,10 @@ function sameTranscript(a, b) {
   return a.messages.every((m, i) => {
     const n = b.messages[i];
     return m.id === n.id && m.author === n.author && m.callback === n.callback
-      && m.text === n.text && m.attachment === n.attachment && m.createdAt === n.createdAt;
+      && m.text === n.text && m.attachment === n.attachment && m.createdAt === n.createdAt
+      && m.files?.length === n.files?.length
+      && (!m.files || m.files.every((file,j) => file.revision === n.files[j].revision
+        && file.type === n.files[j].type && file.index === n.files[j].index));
   });
 }
 
@@ -344,17 +363,17 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
   return Object.freeze({
     list: (queue, returningFrom) => load(true, queue, returningFrom),
     open: row => load(false, row),
-    // In-process selection only. Do not encode as a URL, persist or auto-open.
-    // A future destination must verify the originating session and ACL itself.
-    manager2Intent(row) {
-      if (!opened || row !== opened) return null;
+    // Never hand the id to a second application. Local media belongs to the
+    // exact selected row and admission, even across a login by the same actor.
+    isCurrent(row) {
+      if (!opened || row !== opened) return false;
       try {
-        if (matches(inboxScope, scope())) return Object.freeze({conversation_id: row.id});
+        if (matches(inboxScope, scope())) return true;
       } catch {
         // Fail closed if local admission cannot be observed.
       }
       clear('unavailable');
-      return null;
+      return false;
     },
     clear: () => clear()
   });
