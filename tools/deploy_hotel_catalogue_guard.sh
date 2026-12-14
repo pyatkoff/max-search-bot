@@ -76,6 +76,37 @@ deploy_lock_manager2_release() {
   [[ -f "$lock" && ! -L "$lock" && "$named_inode" == "$open_inode" ]]
 }
 
+# APP shares the existing Manager3 reader lock. Keep the descriptor in the
+# checkout shell through migrations. Never queue behind an active UI switch.
+deploy_check_manager3_lock() {
+  local root="$1" lock="$1/operation.lock" named opened
+  [[ "$(realpath -e -- "$root")" == "$root" && -f "$lock" && ! -L "$lock" ]] || return 1
+  named="$(stat -Lc '%d:%i:%h' -- "$lock")" || return 1
+  opened="$(stat -Lc '%d:%i' -- "/proc/$$/fd/6")" || return 1
+  [[ "$named" == "$opened:1" && ! -e "$root/pending.json" && ! -L "$root/pending.json" ]]
+}
+
+deploy_lock_manager3_release() {
+  local root="$1" lock="$1/operation.lock"
+  # PHP starts checking the lock as soon as the registry appears. Publish
+  # both together, and never repair or replace an existing registry.
+  if [[ ! -e "$root" && ! -L "$root" ]]; then
+    (
+      umask 077
+      local staging
+      staging="$(mktemp -d -- "$root.init.XXXXXXXX")" || exit 1
+      trap 'if [[ -d "$staging" ]]; then rm -f -- "$staging/operation.lock"; rmdir -- "$staging"; fi' EXIT
+      : > "$staging/operation.lock" || exit 1
+      mv -Tn -- "$staging" "$root"
+    ) || return 1
+  fi
+  [[ "$(realpath -e -- "$root")" == "$root" ]] || return 1
+  [[ -f "$lock" && ! -L "$lock" ]] || return 1
+  exec 6< "$lock" || return 1
+  flock --shared --nonblock 6 || return 1
+  deploy_check_manager3_lock "$root"
+}
+
 deploy_hotel_catalogue_guard() {
   local app="$1" candidate="$2"
   local private_root="${app%/*}/max-search-bot-private-logs"
@@ -108,6 +139,8 @@ deploy_hotel_catalogue_guard() {
     { printf '%s\n' 'appleservice39_catalogue_guard=refused' >&2; return 1; }
   deploy_lock_manager2_release "$private_root/manager2-style-releases" ||
     { printf '%s\n' 'manager2_style_guard=lock_unavailable' >&2; return 1; }
+  deploy_lock_manager3_release "$private_root/manager3-ui-releases" ||
+    { printf '%s\n' 'manager3_ui_guard=lock_unavailable' >&2; return 1; }
   deploy_manager2_style_guard "$private_root/manager2-style-releases" "$candidate" ||
     { printf '%s\n' 'manager2_style_guard=refused' >&2; return 1; }
   if [[ -e "$releases/pending.json" || -L "$releases/pending.json" ]]; then
