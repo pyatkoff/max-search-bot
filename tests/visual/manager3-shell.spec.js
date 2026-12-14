@@ -4714,6 +4714,35 @@ for (const reason of ['blur','pagehide','denied']) {
 }
 
 for (const width of [390,1160]) {
+  base('Manager3 postpones one question, restores it, and never hides the next turn or due task at '+width,async({page})=>{
+    const row=(id,next_action)=>({id,next_action,display_name:'Диалог '+id,channel:'telegram',project_key:'anytour',
+      latest_message_id:id,priority_reason:next_action==='task'?'task_due':'recent',last_preview_text:'Какая дата?'});
+    const inbox={conversations:[row(7,'reply'),row(8,'task')]};
+    const {calls,errors}=await openCoreInbox(page,null,{inbox});
+    await page.setViewportSize({width,height:800});
+    const more=id=>page.locator('.m3in-entry').filter({hasText:'Диалог '+id}).locator('.m3in-more');
+    const sheet=page.locator('.m3in-sheet');
+    await more(8).click();
+    await expect(sheet.locator('.m3in-decide')).toHaveCount(0);
+    await sheet.locator('.m3in-close').click();
+    await more(7).click();
+    await sheet.locator('.m3in-delay').click();
+    await expect(more(7)).toHaveCount(0);
+    await expect(more(8)).toBeVisible();
+    await page.locator('.m3in-undo').click();
+    await more(7).click();
+    await sheet.locator('.m3in-dismiss').click();
+    await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+    await expect(more(7)).toBeVisible();
+    await page.getByRole('button',{name:'Идеи',exact:true}).click();
+    await expect(more(7)).toHaveCount(0);
+    expect(calls.map(x=>x[0])).toEqual(['session','inbox']);
+    inbox.conversations[0].latest_message_id++;
+    await page.locator('.m3in-refresh').click();
+    await expect(more(7)).toBeVisible();
+    await expect(page.locator('.m3in-postponed')).toBeHidden();
+    expect(errors).toEqual([]);
+  });
   base('Manager3 Ideas shares one admitted list with Dialogues and loads only the chosen reply at '+width,async({page})=>{
     const lead=(id,name,next_action,last_preview_text)=>({id,display_name:name,next_action,last_preview_text,
       project_key:'anytour',channel:'telegram',priority_reason:next_action==='task'?'task_due':'recent'});
