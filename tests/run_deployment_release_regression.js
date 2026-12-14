@@ -3130,6 +3130,10 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
     pending={"bundle":"success","diagnostics":"success","diagnostics_attempt":1,"install_attempt":1,"install_checks":"success","key":"success","max_webhook":"success","metrika_cron":"success","migration":"success","provenance":"success","reported_at":"2026-11-28T18:49:11Z","repository_release":{"application_sha":"882655ae31774ab408d48269be4d92984d321a30","baseline":null,"baseline_eligible":false,"closure":null,"content":{"candidate_sha":"882655ae31774ab408d48269be4d92984d321a30","classification":"unconfirmed","installed_sha":"a1f9db7f95ca73f17dffa0176eea3b53e0bcf66d","policy":"anytour-development-content-v1","release_path":"full_required","runtime_fingerprint":null},"intent_scan":{"checked_commits":3,"coverage":"registered_markers_and_reserved_families","matched_commits":[],"status":"no_registered_intent"},"kind":"installed","observation":null,"observation_producer":null,"phase":"pending_closure","release":{"event":"push","run_attempt":1,"run_id":"46177191335"},"repository_sha":"882655ae31774ab408d48269be4d92984d321a30","schema":1,"stages":{"bundle":{"execution":"performed","result":"success"},"diagnostics":{"execution":"performed","result":"success"},"install_checks":{"execution":"performed","result":"success"},"key":{"execution":"performed","result":"success"},"max_webhook":{"execution":"performed","result":"success"},"metrika_cron":{"execution":"performed","result":"success"},"migration":{"execution":"performed","result":"success"},"provenance":{"execution":"performed","result":"success"},"smoke":{"execution":"performed","result":"success"},"sync":{"execution":"performed","result":"success"}}},"run_id":"46177191335","schema":2,"sha":"882655ae31774ab408d48269be4d92984d321a30","smoke":"success","smoke_attempt":1,"sync":"success"};
     body='PR1785: выпуск занят';
   }
+  if(p===R.CANCELLED_OBSERVER_RECOVERY){
+    pending={"bundle":"success","diagnostics":"success","diagnostics_attempt":1,"install_attempt":1,"install_checks":"success","key":"success","max_webhook":"success","metrika_cron":"success","migration":"success","provenance":"success","reported_at":"2026-12-14T10:16:09Z","repository_release":{"application_sha":"5cd428cfde8d9043acccd66a598f066d41b535e6","baseline":null,"baseline_eligible":false,"closure":null,"content":{"candidate_sha":"5cd428cfde8d9043acccd66a598f066d41b535e6","classification":"unconfirmed","installed_sha":"2a8dfbcddc9522afc2205d794ecf27cf573ed7e0","policy":"anytour-development-content-v1","release_path":"full_required","runtime_fingerprint":null},"intent_scan":{"checked_commits":7,"coverage":"registered_markers_and_reserved_families","matched_commits":[],"status":"no_registered_intent"},"kind":"installed","observation":null,"observation_producer":null,"phase":"pending_closure","release":{"event":"push","run_attempt":1,"run_id":"49261564388"},"repository_sha":"5cd428cfde8d9043acccd66a598f066d41b535e6","schema":1,"stages":{"bundle":{"execution":"performed","result":"success"},"diagnostics":{"execution":"performed","result":"success"},"install_checks":{"execution":"performed","result":"success"},"key":{"execution":"performed","result":"success"},"max_webhook":{"execution":"performed","result":"success"},"metrika_cron":{"execution":"performed","result":"success"},"migration":{"execution":"performed","result":"success"},"provenance":{"execution":"performed","result":"success"},"smoke":{"execution":"performed","result":"success"},"sync":{"execution":"performed","result":"success"}}},"run_id":"49261564388","schema":2,"sha":"5cd428cfde8d9043acccd66a598f066d41b535e6","smoke":"success","smoke_attempt":1,"sync":"success"};
+    body='PR2027: выпуск занят';
+  }
   if(p===R.OBSERVER_TERMINAL_RECOVERY){
     pending={"bundle":"success","diagnostics":"success","diagnostics_attempt":1,"install_attempt":1,"install_checks":"success","key":"success","max_webhook":"success","metrika_cron":"success","migration":"success","provenance":"success","reported_at":"2026-12-10T19:06:30Z","repository_release":{"application_sha":"b856d86c32f4db8e73ff0b451c125a6293e4a10f","baseline":null,"baseline_eligible":false,"closure":null,"content":{"candidate_sha":"b856d86c32f4db8e73ff0b451c125a6293e4a10f","classification":"unconfirmed","installed_sha":"093b0d0fa011811d851b083c2e08af4e9a35403f","policy":"anytour-development-content-v1","release_path":"full_required","runtime_fingerprint":null},"intent_scan":{"checked_commits":1,"coverage":"registered_markers_and_reserved_families","matched_commits":[],"status":"no_registered_intent"},"kind":"installed","observation":null,"observation_producer":null,"phase":"pending_closure","release":{"event":"push","run_attempt":1,"run_id":"48622341126"},"repository_sha":"b856d86c32f4db8e73ff0b451c125a6293e4a10f","schema":1,"stages":{"bundle":{"execution":"performed","result":"success"},"diagnostics":{"execution":"performed","result":"success"},"install_checks":{"execution":"performed","result":"success"},"key":{"execution":"performed","result":"success"},"max_webhook":{"execution":"performed","result":"success"},"metrika_cron":{"execution":"performed","result":"success"},"migration":{"execution":"performed","result":"success"},"provenance":{"execution":"performed","result":"success"},"smoke":{"execution":"performed","result":"success"},"sync":{"execution":"performed","result":"success"}}},"run_id":"48622341126","schema":2,"sha":"b856d86c32f4db8e73ff0b451c125a6293e4a10f","smoke":"success","smoke_attempt":1,"sync":"success"};
     body='PR1973: выпуск занят';
@@ -3148,6 +3152,20 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
   const observerPath=R.PREFIX+'release-ci-observer.yml';
   const observerFilePins={[observerPath]:'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39',
     'tools/release_ci_event.js':'292c552413b8ddecf99730fd9cbbb9be1dc2e217'};
+  if(p===R.CANCELLED_OBSERVER_RECOVERY){
+    const repository={id:1342493152,full_name:R.REPOSITORY};
+    for(const checkout of [true,false]){
+      const observer={...copy(wave.own),id:checkout?p.checkout_run:p.queued_run,workflow_id:448821500,
+        path:observerPath,name:'Release CI completion observer',display_title:'Release CI completion observer',
+        status:'completed',conclusion:'cancelled',repository,head_repository:repository};
+      const steps=checkout?[step('Set up job'),step('Run actions/checkout@v4','cancelled'),
+        step('Observe current native CI and canonical read-only admission','skipped'),
+        step('Post Run actions/checkout@v4'),step('Complete job')]:[];
+      f.runs.set(observer.id,observer);
+      f.jobs.set(observer.id,[{...job('observe',observer,steps,'cancelled'),runner_id:checkout?1000379437:0,
+        id:checkout?p.checkout_job:p.queued_job}]);
+    }
+  }
   if(p===R.OBSERVER_TERMINAL_RECOVERY){
     const repository={id:1342493152,full_name:R.REPOSITORY};
     const observer={...copy(wave.own),id:Number(p.observer_run_id),workflow_id:448821500,
@@ -3179,7 +3197,7 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
   const branchRuns=[native];
   f.api.jobLog=async id=>{
     equal(id,p.job_id,'only the fixed stopped original log is read');
-    const reason=p===R.OBSERVER_TERMINAL_RECOVERY?'unclassified_gate':'record_changed';
+    const reason=p===R.OBSERVER_TERMINAL_RECOVERY||p===R.CANCELLED_OBSERVER_RECOVERY?'unclassified_gate':'record_changed';
     return Buffer.from(T+' release_slot=held reason='+reason+'\n');
   };
   const originalHook=async call=>{
@@ -3234,6 +3252,45 @@ async function withHistoricalPriority(profile, fixture, run) {
     assertions += completed;
     return completed;
   } finally { fs.rmSync(replica,{recursive:true,force:true}); }
+}
+
+async function cancelledObserverRecoveryCases(){
+  const p=R.CANCELLED_OBSERVER_RECOVERY;
+  for(const change of [
+    f=>f.runs.delete(p.checkout_run),f=>f.runs.delete(p.queued_run),
+    f=>f.jobs.get(p.queued_run)[0].steps.push(step('Run actions/checkout@v4')),
+    f=>f.jobs.get(p.queued_run)[0].runner_id=1,
+    f=>f.jobs.get(p.checkout_run)[0].steps[2].conclusion='success',
+    f=>f.jobs.get(p.checkout_run)[0].steps[1].conclusion='success',
+    f=>f.jobs.get(p.checkout_run)[0].id++,
+    f=>f.jobs.get(p.queued_run)[0].id++,
+    f=>f.jobs.get(p.checkout_run)[0].run_attempt++,
+    f=>f.runs.get(p.queued_run).conclusion='success',
+    f=>f.runs.set(989898,{...f.runs.get(p.queued_run),id:989898})
+  ]){
+    const x=publisherBodyFixture(p);
+    change(x.f);
+    await refuses(()=>C.resumeTerminal({...x.options(),prepare:true}),'unclassified_gate');
+    equal(x.writes().length,0,'changed evidence must stop before publication');
+  }
+  const moved=publisherBodyFixture(p);
+  moved.f.comment.body='PR2028: выпуск занят';
+  await refuses(()=>C.resumeTerminal({...moved.options(),prepare:true}),'record_changed');
+  equal(moved.writes().length,0);
+  const x=publisherBodyFixture(p);
+  const proof=await C.resumeTerminal({...x.options(),prepare:true});
+  equal(x.terminalWrites().length,0);
+  const recovery=x.f.record.repository_release.closure.recovery;
+  equal([recovery.kind,recovery.checkout_run,recovery.checkout_job,recovery.queued_run,recovery.queued_job],
+    ['observer_cancelled_2027_v1',49261817155,151557441119,49262976954,151561390160]);
+  x.own.steps.push(step(R.TERMINAL_BINDING_STEP+proof.record_digest));
+  x.env.PREPARED_RECORD_DIGEST=proof.record_digest;
+  equal(await C.resumeTerminal(x.options()),'released');
+  equal(x.terminalWrites().map(c=>[c.path,c.body.body]),
+    [[R.API_ROOT+'/issues/comments/'+p.comment_id,'PR2027: установлено, выпуск свободен']]);
+  x.complete();
+  equal((await R.resolveCurrent(x.f.api,{sha:p.sha},await R.readRecord(x.f.api))).application_sha,p.sha);
+  return assertions;
 }
 
 async function observerTerminalRecoveryCases(){
@@ -3800,7 +3857,7 @@ async function pr1921ContinuationCases(){
     'pr1921_publication_step_unconfirmed');
 }
 
-async function main(){style1938Cases();await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await withHistoricalPriority(R.OBSERVER_TERMINAL_RECOVERY,'pr1973',observerTerminalRecoveryCases);await unstartedForwardCases();
+async function main(){await cancelledObserverRecoveryCases();style1938Cases();await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await withHistoricalPriority(R.OBSERVER_TERMINAL_RECOVERY,'pr1973',observerTerminalRecoveryCases);await unstartedForwardCases();
   execFileSync(process.execPath,[path.join(__dirname,'run_ranked_telegram_cli_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1702_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1721_forward_regression.js')],{stdio:'inherit'});
@@ -3811,7 +3868,7 @@ async function main(){style1938Cases();await pr1921ContinuationCases();await hea
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_telegram_health_1894_forward_regression.js')],{stdio:'inherit'});
   execFileSync('python3',[path.join(__dirname,'run_partial_install_1662_forward_sync.py')],{stdio:'inherit'});
   process.stdout.write('Deployment release regression: '+assertions+' assertions passed\n');}
-module.exports={observerTerminalRecoveryCases,publisherTimestampFixtureCases,publisherBodyFixtureCases,unpublishedTerminalCases,rankedParentCases,closedPrewriteOriginCases,rankedResumeOriginCases,main,fixture,receipt,observation,installed,installNoopJobs,storedZip,terminalContinuationCases,publisherBodyRecoveryCases,max2HoldPairReadConsumer};
+module.exports={cancelledObserverRecoveryCases,observerTerminalRecoveryCases,publisherTimestampFixtureCases,publisherBodyFixtureCases,unpublishedTerminalCases,rankedParentCases,closedPrewriteOriginCases,rankedResumeOriginCases,main,fixture,receipt,observation,installed,installNoopJobs,storedZip,terminalContinuationCases,publisherBodyRecoveryCases,max2HoldPairReadConsumer};
 if(require.main===module)main().catch(e=>{process.stderr.write(String(e.stack||e)+'\n');process.exitCode=1;});
 
 
