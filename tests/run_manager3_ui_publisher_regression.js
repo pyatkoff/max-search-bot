@@ -30,7 +30,16 @@ async function exercise(dir) {
     fs.mkdirSync(path.dirname(path.join(app, file)), {recursive: true});
     fs.copyFileSync(path.join(root, file), path.join(app, file));
   }
+  fs.writeFileSync(path.join(app,'unrelated.txt'),'excluded fixture body');
   const base = commit('core');
+  // Two paths to the same base, including a longer intermediate chain.
+  // Merely including the two parents of the final merge is insufficient.
+  const baseTree=git('rev-parse',base+'^{tree}');
+  const branch=git('commit-tree',baseTree,'-p',base,'-m','branch');
+  const mid=git('commit-tree',baseTree,'-p',branch,'-m','intermediate');
+  const side=git('commit-tree',baseTree,'-p',base,'-m','other');
+  const joined=git('commit-tree',baseTree,'-p',mid,'-p',side,'-m','join');
+  git('checkout','-q','--detach',joined);
   for (const file of ['assets/manager3.css', 'manager3-inbox.css', 'assets/manager3.js', 'manager3-inbox.mjs']) {
     fs.appendFileSync(path.join(app, 'manager3', file), '\n/* fixture */\n');
   }
@@ -1231,9 +1240,32 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   const closerEnv={...f.wave.env,GITHUB_WORKFLOW_SHA:merge,GITHUB_EVENT_PATH:closerEvent,GITHUB_WORKSPACE:shallow,
     GITHUB_TOKEN:'fixture',GITHUB_REPOSITORY_ID:String(parent.repository.id)};
   const {prepareRestoreClosure}=require('../tools/manager3_restore_closer');
+  const {exportRestoreHistory}=require('../tools/manager3_restore_history');
+  const history=exportRestoreHistory(repository,pin);
+  assert(!history.includes('excluded fixture body'));
+  const read=(...args)=>execFileSync('git',['-C',repository,...args],{encoding:'utf8'}).trim();
+  const middle=read('rev-parse',source+'~2');
+  const start=history.indexOf(middle+' commit ');
+  assert(start>=0);
+  const header=history.indexOf(10,start);
+  const size=Number(history.subarray(start,header).toString().split(' ')[2]);
+  const missing=Buffer.concat([history.subarray(0,start),history.subarray(header+size+2)]);
+  const other=read('rev-parse',base+':unrelated.txt');
+  const extra=execFileSync('git',['-C',repository,'cat-file','--batch'],{input:other+'\n'});
+  let pos=0;
+  while(pos<history.length&&history.subarray(pos,pos+40).toString()<other){
+    const nl=history.indexOf(10,pos);
+    pos=nl+Number(history.subarray(pos,nl).toString().split(' ')[2])+2;
+  }
+  const extended=Buffer.concat([history.subarray(0,pos),extra,history.subarray(pos)]);
+  assert(Buffer.isBuffer(history));
   const receive=(changes={},config={})=>prepareRestoreClosure({env:{...closerEnv,...config},
-    fetchImpl,history:repository,output,restore,readAsset,observe,...changes});
-  await assert.rejects(receive({history:shallow}),/rev-parse [a-f0-9]{40}\^\{tree\}/);
+    fetchImpl,history,output,restore,readAsset,observe,...changes});
+  await assert.rejects(receive({history:shallow}),/restore_history_packet/);
+  const damaged=Buffer.from(history);
+  damaged[damaged.length-2]^=1;
+  for(const invalid of [missing,extended,damaged,history.subarray(0,-1),Buffer.concat([history,history])])
+    await assert.rejects(receive({history:invalid}),/restore_history_invalid/);
   await assert.rejects(receive({fetchImpl:denyArchive}),/api_http_403/);
   await assert.rejects(receive({},{PREPARED_RECORD_DIGEST:digest}),/restore_closer_context/);
   await assert.rejects(receive({},{GITHUB_JOB:'verify'}),/restore_closer_context/);
@@ -1271,7 +1303,13 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
     assert.equal(elapsed,10000);
   } finally { closingClock.mock.restore(); }
   const beforeClosure=zipReads;
-  const {preview:result,preparation}=await receive();
+  const {preview:result,preparation,history_receipt}=await receive();
+  assert.equal(history_receipt.sha256,sha(history));
+  assert.equal(history_receipt.bytes,history.length);
+  assert.equal(history_receipt.commits,5);
+  assert.equal(history_receipt.base,base);
+  assert.equal(history_receipt.source,source);
+  assert.equal(history_receipt.merge,merge);
   assert.equal(zipReads,beforeClosure+1);
   assert.deepEqual(preparation,{job_id:slot.id,step_number:3,started_at:at});
   assert.equal(git('rev-parse','--is-shallow-repository'),'true');
@@ -1338,7 +1376,7 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   vs.name=names[1];
   await assert.rejects(check(),/interface_publication_mismatch/);
   assert(f.calls.slice(started).every(c=>c.method==='GET'));
-  console.log(JSON.stringify({synthetic:true,restore_preview:result,preparation,writes:0,runner_output:runnerOutput,verify_job_id:verify.id,verify_attestation:att,
+  console.log(JSON.stringify({synthetic:true,restore_preview:result,preparation,history_receipt,writes:0,runner_output:runnerOutput,verify_job_id:verify.id,verify_attestation:att,
     proof_digest:verified.proof_digest,receipt_binding:bound.slice(-64),verify_steps:[validBinding,validSignature],
     public_key:publicKey.export({format:'der',type:'spki'}).toString('hex'),installed,confirmation}));
   ds.name=names[0];

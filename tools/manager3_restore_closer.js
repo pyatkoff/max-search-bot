@@ -5,6 +5,7 @@
 const R = require('./deployment_release');
 const C = require('./release_slot_close');
 const {checkCheckout} = require('./manager3_restore_verify');
+const {withRestoreHistory} = require('./manager3_restore_history');
 const checkout = 'Checkout exact installed release tools without persisted credentials';
 const prepare = 'Prepare the exact release proof before terminal publication';
 
@@ -40,7 +41,6 @@ async function prepareRestoreClosure({env, fetchImpl, history, output, restore, 
   const repo = event.repository.id, parent = event.workflow_run;
   R.requireValue(typeof fetchImpl === 'function' && typeof observe === 'function'
     && typeof env.GITHUB_WORKSPACE === 'string' && env.GITHUB_WORKSPACE.startsWith('/')
-    && typeof history === 'string' && history.startsWith('/')
     && env.GITHUB_JOB === 'release-slot' && env.GITHUB_WORKFLOW_SHA === c.sha
     && env.PREPARED_RECORD_DIGEST === undefined && !c.activation && !c.deployAttempt && c.configure === 'skipped'
     && Number.isSafeInteger(repo) && repo > 0 && String(repo) === env.GITHUB_REPOSITORY_ID
@@ -74,9 +74,10 @@ async function prepareRestoreClosure({env, fetchImpl, history, output, restore, 
     started = performance.now();
     return observe(...args);
   };
-  const preview = await C.closeRelease({api, env, event, prepare:true,
-    sleep:async () => { throw new R.Refusal('restore_closer_waiting'); },
-    manager3:{repository:history, output, restore, readAsset, observe:live}});
+  const {preview, history_receipt} = await withRestoreHistory(history, restore.pin, repository =>
+    C.closeRelease({api, env, event, prepare:true,
+      sleep:async () => { throw new R.Refusal('restore_closer_waiting'); },
+      manager3:{repository, output, restore, readAsset, observe:live}}));
   R.requireValue(preview?.kind === 'manager3_restore' && preview.phase === 'restore_evidence_only'
     && preview.ready === false && preview.perform_actions === false && preview.baseline_eligible === false,
     'restore_closer_result');
@@ -89,7 +90,7 @@ async function prepareRestoreClosure({env, fetchImpl, history, output, restore, 
     && preparation.job_id !== preview.restore.transfer.job_id, 'restore_closer_changed');
   checkCheckout(env.GITHUB_WORKSPACE, c.sha);
   R.requireValue(performance.now() - started < 10000, 'restore_admission_expired');
-  return {preview, preparation};
+  return {preview, preparation, history_receipt};
 }
 
 module.exports = {prepareRestoreClosure};
