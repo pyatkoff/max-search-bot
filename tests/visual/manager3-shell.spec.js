@@ -502,8 +502,24 @@ for (const width of [320,1160]) {
     await expect(only).toBeHidden();
     await check.click();
     await expect(field).toHaveValue(manual);
-    await field.fill('Второй дешевле. У него песчаный пляж.');
+    const stale='Второй дешевле. У него песчаный пляж.';
+    await field.fill(stale);
+    await expect(review).toBeDisabled();
+    await expect(dialog.locator('.m3in-warning')).toContainText('Исправьте вывод');
     await expect(check).toBeDisabled();
+    await only.click();
+    await expect(preview).not.toContainText('дешевле');
+    await check.click();
+    await expect(field).toHaveValue(stale);
+    for(const text of ['Вариант №2 дешевле.','Первый дороже!','Первый дешевле на 3 тыс.']){
+      await field.fill(text);
+      await expect(review).toBeDisabled();
+    }
+    for(const text of ['Второй дешевле?', 'Второй дешевле на 3 тыс. без багажа.', 'Первый дешевле на 1 000 ₽.']){
+      await field.fill(text);
+      await expect(review).toBeEnabled();
+      await expect(check).toBeDisabled();
+    }
     await review.check();
     await field.fill('У второго песчаный пляж.');
     await expect(review).not.toBeChecked();
