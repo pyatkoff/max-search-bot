@@ -265,6 +265,11 @@ final class ManagerPreparedReplyService
                         // The event worker and minute tick repair failed work without a
                         // browser. Clock expiry alone must not trigger hourly inference.
                         $reuse=$sameInput&&!$renewExpired;
+                        if(!$same&&$sameInput&&$captureCurrent&&!isset($candidate['tourist_message_id'])
+                            &&$prior['status']==='ready'&&self::profileMayHaveChanged($pdo,$prior)){
+                            // A changed trip belongs to the collector even if the editor opens first.
+                            $reuse=true;
+                        }
                         if($same){
                             // An editor opening has no triggering message. It can
                             // fill a missing revision, but cannot spend a retry.
@@ -337,6 +342,7 @@ final class ManagerPreparedReplyService
             ||(int)$row['latest_message_id']!==$latest||$row['instruction_revision']!==self::instructionRevision())return true;
         if(!ManagerPreparationPolicy::matchesJob($pdo,$row)
             &&self::waitingTakeOwner($pdo,$row)!==$actor)return true;
+        if($row['status']==='ready'&&self::profileMayHaveChanged($pdo,$row))return true;
         if(self::currentRow($row)||self::renewableUntil($row)!==null)return false;
         if($generation>0){
             $previous=self::previousAutomatic($pdo,$cid,$source['id'],$id,$generation);
@@ -347,6 +353,31 @@ final class ManagerPreparedReplyService
         if($row['status']==='pending')return true;
         $proposal=json_decode($row['proposal_json']??'',true,16);
         return !empty($proposal['should_draft'])&&($proposal['next_action']??'no_contact')!=='no_contact';
+    }
+
+    /** A profile edit has no new message ID. Use the existing collector and
+     * let enqueue compare the full authorized revision before creating work. */
+    private static function profileMayHaveChanged(PDO $pdo,array $row): bool
+    {
+        try {
+            $q=$pdo->prepare('SELECT version,created_at FROM manager_request_profiles
+                WHERE conversation_id=? ORDER BY version DESC LIMIT 1');
+            $q->execute([$row['conversation_id']]);$profile=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+        }catch(PDOException $missing){
+            // Legacy stores without the optional profile table have no edits.
+            if($missing->getCode()==='42S02'||str_contains($missing->getMessage(),'no such table'))return false;
+            throw $missing;
+        }
+        if(!$profile||$profile['created_at']<$row['created_at'])return false;
+        if($profile['created_at']>$row['created_at'])return true;
+        // SQL timestamps only resolve seconds. At a tie read the version alone,
+        // never the private text. Missing evidence needs a full context check.
+        $q=$pdo->prepare("SELECT CASE WHEN JSON_VALID(i.packet_json)
+            THEN JSON_EXTRACT(i.packet_json,'$.packet.context.request_profile.version') END
+            FROM manager_prepared_reply_input_links l JOIN manager_prepared_reply_inputs i
+            ON i.job_id=l.job_id AND i.receipt_id=l.receipt_id WHERE l.job_id=?");
+        $q->execute([$row['job_id']]);$version=$q->fetchColumn();$q->closeCursor();
+        return (int)$version!==(int)$profile['version'];
     }
 
     private static function previousAutomatic(PDO $pdo,int $cid,int $message,string $id,int $generation): ?array

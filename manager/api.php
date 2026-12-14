@@ -274,7 +274,7 @@ if($action==='message_materials'){
 if($action==='ack_read'){
     $ids=$data['message_ids']??null;$context=$data['read_context']??null;
     if(!is_array($ids)||!is_string($context))out(['ok'=>false,'error'=>'invalid_read_ack'],422);
-    try{$result=ManagerReadService::acknowledge((int)$m['id'],(int)($data['conversation_id']??0),$ids,$context);}
+    try{$result=ManagerReadService::acknowledge((int)$m['id'],(int)($data['conversation_id']??0),$ids,$context,$data['ghost_receipt']??null);}
     catch(Throwable $e){out(['ok'=>false,'error'=>'read_ack_failed'],500);}
     out($result,!empty($result['ok'])?200:($result['error']==='invalid_read_ack'?422:409));
 }

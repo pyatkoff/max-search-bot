@@ -342,6 +342,29 @@ function apiAck(array $data,int $managerId=1): array
     throw new RuntimeException('ack_branch_did_not_respond');
 }
 function shown(array $state,array $ids,int $managerId=1): array{return apiAck(['conversation_id'=>1,'message_ids'=>$ids,'read_context'=>$state['context']],$managerId);}
+// Receiving a ready suggestion is independent of its visibility in the editor.
+require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
+ProjectConfig::resetForTests(['id'=>'anytour','brand'=>['name'=>'Synthetic project']]);
+$pdo=fixture(3);
+$pdo->exec("ALTER TABLE conversations ADD COLUMN is_test INTEGER DEFAULT 0;
+    ALTER TABLE conversation_events ADD COLUMN actor_id TEXT;
+    CREATE TABLE manager_prepared_replies(job_id TEXT PRIMARY KEY,conversation_id INTEGER,project_key TEXT,manager_id INTEGER,status TEXT)");
+$job=ManagerPreparedReplyService::automaticBaseId(1,3);
+$pdo->prepare("INSERT INTO manager_prepared_replies VALUES(?,1,'anytour',1,'ready')")->execute([$job]);
+$state=ManagerReadService::snapshot(1,ManagerConversationService::visibleConversation(1,1));
+$receipt=['conversation_id'=>1,'read_context'=>$state['context'],
+    'ghost_receipt'=>['message_id'=>3,'version'=>ManagerAutomaticDraftService::ghostVersion($job),'via'=>'open']];
+$events=static fn()=>$pdo->query('SELECT event_type FROM conversation_events')->fetchAll(PDO::FETCH_COLUMN);
+apiAck($receipt+['message_ids'=>[3]]);
+check('a gap in the read prefix cannot register Ghost receipt',cursor($pdo)===0&&$events()===[]);
+apiAck($receipt+['message_ids'=>[2,3]]);
+apiAck($receipt+['message_ids'=>[2,3]]);
+check('read of a question with Ghost registers receipt once and never counts a display',
+    cursor($pdo)===3&&$events()===['manager_ghost_received']);
+$pdo=fixture(3);
+$r=apiAck($receipt+['message_ids'=>[2,3]]);
+check('unavailable Ghost telemetry cannot roll back a real acknowledgement',
+    cursor($pdo)===3&&$r['status']===200&&!$pdo->inTransaction());
 $pdo=fixture(6);$state=apiDetail(['conversation_id'=>1])['body']['read_state'];
 check('returned transcript exposes first unread without changing marker',$state['first_unread_id']===2&&$state['unread_count']===5&&cursor($pdo)===0);
 $r=shown($state,[2,3]);check('display acknowledgement advances only shown customer prefix',$r['status']===200&&cursor($pdo)===3&&$r['body']['read_state']['unread_count']===3);

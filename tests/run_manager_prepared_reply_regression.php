@@ -1307,6 +1307,27 @@ function preparedReplySolAutomatic(): void
         $pdo->mutate('ALTER TABLE conversation_events MODIFY id INTEGER NOT NULL AUTO_INCREMENT');
     $pdo->guard=false;
     try {
+        $receipt=['message_id'=>2,'via'=>'open','version'=>$current['ghost_version'],'ignored'=>'discard'];
+        $received=static fn()=> $pdo->query("SELECT actor_id,payload_json FROM conversation_events
+            WHERE event_type='manager_ghost_received'")->fetchAll(PDO::FETCH_ASSOC);
+        ManagerGhostTextTelemetry::receivedOnRead(101,1,2,['version'=>$ready['ghost_version']]+$receipt);
+        ManagerGhostTextTelemetry::receivedOnRead(101,2,2,$receipt);
+        ManagerGhostTextTelemetry::receivedOnRead(101,1,2,['via'=>'other']+$receipt);
+        preparedReplyCheck('a stale version, foreign reader or unsupported route cannot claim receipt',$received()===[]);
+        if(PreparedReplyPdo::$mysqlFixture){
+            $conversation=ManagerConversationService::visibleConversation(101,1);
+            $read=ManagerReadService::snapshot(1,$conversation);
+            $ack=ManagerReadService::acknowledge(1,101,[2],$read['context'],$receipt);
+            ManagerReadService::acknowledge(1,101,[2],$read['context'],$receipt);
+            preparedReplyCheck('native acknowledgement advances exactly once with optional Ghost metadata',
+                ($ack['read_state']['last_read_message_id']??0)===2);
+        }else ManagerGhostTextTelemetry::receivedOnRead(101,1,2,$receipt);
+        $receivedRows=$received();
+        $payload=json_decode($receivedRows[0]['payload_json']??'{}',true);
+        preparedReplyCheck('one source read records only the job and receipt path, without a personal identifier',
+            count($receivedRows)===1&&$receivedRows[0]['actor_id']===null
+            &&array_diff_key($payload,['_recorded_clock'=>true])===['job_id'=>$changed,'delivery_via'=>'open']
+            &&ConversationRecordClock::read($receivedRows[0]['payload_json'])!==null);
         preparedReplyCheck('a late display from the previous revision cannot count for its successor',
             !ManagerGhostTextTelemetry::record(101,1,2,'shown',$ready['ghost_version'])
             &&!ManagerGhostTextTelemetry::record(101,1,2,'shown')
@@ -1717,6 +1738,66 @@ function preparedReplySolAutomatic(): void
         ($rescue['reconciliation']['retired']??0)===1&&($rescue['queue']['inserted']??0)===1
         &&ManagerPreparedReplyService::automaticJobId(101,2)!==$job);
 
+    foreach(['ready','inflight','disabled'] as $phase){
+        $pdo=preparedReplyFixture();
+        $pdo->mutate("CREATE TEMPORARY TABLE manager_request_profiles(conversation_id INTEGER,version INTEGER,trip_id TEXT,boundary_message_id INTEGER,manager_id INTEGER,operation_id VARCHAR(32),request_sha256 TEXT,context_sha256 TEXT,profile_json TEXT,profile_sha256 TEXT,changed_fields_json TEXT,created_at TEXT,PRIMARY KEY(conversation_id,version),UNIQUE(manager_id,operation_id))");
+        $save=static function(string $label)use($pdo){
+            $view=ManagerRequestProfileService::read(1,101);
+            if(empty($view['ok']))throw new RuntimeException("read ".($view['error']??'unknown'));
+            $cmd=['version'=>$view['profile']['version'],'context_sha256'=>$view['context_sha256'],'operation_id'=>bin2hex(random_bytes(16)),'boundary_message_id'=>2,'new_trip'=>$view['profile']['version']>0,'label'=>$label,'fields'=>[]];
+            $pdo->guard=false;
+            try{$result=ManagerRequestProfileService::save(1,101,$cmd);}finally{$pdo->guard=true;}
+            if(empty($result['ok']))throw new RuntimeException("save ".($result['error']??'unknown'));
+            return $result;
+        };
+        $save('Первая поездка');
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $seen=[];
+        $answer=static function($instructions,$context)use(&$seen,$phase,$save){
+            $seen[]=$context['request_profile']['version']??-1;
+            if(count($seen)===1&&$phase==='inflight')$save('Вторая поездка');
+            return ['next_action'=>'clarify','draft'=>count($seen)===1?'Цена 85 000 ₽ на сегодня подходит?':'Когда вылет?'];
+        };
+        $sent=[];
+        $run=ManagerAutomaticDraftService::run($job,true,$answer,static fn()=>null,['event',ManagerGhostTriggerLatency::now()],static function(...$args)use(&$sent){$sent[]=$args;});
+        if($phase!=='inflight')$save('Вторая поездка');
+        if($phase==='disabled'){
+            $policy=ManagerPreparationPolicy::apply(null,['scope'=>'all','enabled'=>false]);
+            $state=$pdo->quote(json_encode(['ai_preparation'=>$policy],JSON_THROW_ON_ERROR));
+            $pdo->mutate("INSERT INTO manager_personal_workspace_states VALUES(1,1,$state,'".gmdate('Y-m-d H:i:s')."')");
+            $stopped=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+            preparedReplyCheck('a profile change cannot reactivate disabled automatic preparation',
+                ($stopped['queue']['inserted']??null)===0&&$seen===[1]
+                &&ManagerAutomaticDraftService::suggestion(101,1,2)===null
+                &&ManagerPreparedReplyService::automaticJobId(101,2)===$job);
+            continue;
+        }
+        preparedReplyCheck("profile edit $phase does not add a job on save or reuse the old quote",
+            $run['state']===($phase==='ready'?'ready':'stale')&&$seen===[1]
+            &&(int)$pdo->query("SELECT COUNT(*) FROM manager_prepared_replies")->fetchColumn()===($phase==='ready'?1:2));
+        $first=ManagerAutomaticDraftService::suggestion(101,1,2);
+        if($phase==='ready'){
+            $writes=$pdo->cacheWrites;
+            preparedReplyCheck('opening before the collector cannot regenerate a changed trip',
+                ManagerAutomaticDraftService::requestFromOpen(101,1,preparedReplySnapshot())['preparation_state']==='unavailable'
+                &&$pdo->cacheWrites===$writes);
+        }
+        $cron=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+        $next=ManagerPreparedReplyService::automaticJobId(101,2);
+        $second=ManagerAutomaticDraftService::run($next,true,$answer,static fn()=>null);
+        preparedReplyCheck("new trip $phase gets exactly one worker for the new version without reopening",
+            $first===null&&$job!==$next&&$seen===[1,2]&&$second['state']==='ready'
+            &&($cron['queue']['inserted']??null)===($phase==='ready'?1:0)
+            &&count($sent)===($phase==='ready'?0:1));
+        $extra=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+        $jobs=static fn()=>(int)$pdo->query("SELECT COUNT(*) FROM manager_prepared_replies")->fetchColumn();
+        $count=$jobs();
+        $open=ManagerAutomaticDraftService::requestFromOpen(101,1,preparedReplySnapshot());
+
+        preparedReplyCheck("unchanged profile $phase keeps the cheap skip and a ready first open",
+            ($extra['exported_count']??null)===0&&$count===2&&$open['preparation_state']==='ready'
+            &&$jobs()===2&&(ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null)==='Когда вылет?');
+    }
 }
 
 function preparedReplyGhostAudit(): void
