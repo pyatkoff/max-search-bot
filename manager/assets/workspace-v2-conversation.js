@@ -513,6 +513,7 @@ async function refreshVisible(){
       return false;
     }
     if(Number(d.conversation?.id)!==target){setRefreshStatus('Не удалось обновить переписку. Показаны последние загруженные сообщения.');return false}
+    window.WorkspaceV2ReplyEditor?.noteGhostDelivery?.(d,'refresh');
     const previous=S.detail,c=d.conversation;d.messages=window.WorkspaceV2History?.applyLatest(d)||d.messages||[];const changed=JSON.stringify(previous.messages||[])!==JSON.stringify(d.messages||[]),failureChanged=JSON.stringify(previous.delivery_failure||null)!==JSON.stringify(d.delivery_failure||null);
     const choicesChanged=JSON.stringify(previous.tour_choices||null)!==JSON.stringify(d.tour_choices||null);
     const actionsChanged=accessLost||failureChanged||previous.supervisor_read!==d.supervisor_read||previous.owner_read!==d.owner_read||JSON.stringify([previous.conversation.manager_id,previous.conversation.status,previous.conversation.manager_name])!==JSON.stringify([c.manager_id,c.status,c.manager_name]);
@@ -585,6 +586,7 @@ async function open(id,options={}){
   }
   // Explicit planning must not erase a task edit started while these reads waited.
   if(taskDraftBlocks()){restoreRetainedOpen(previous);setLoadStatus();return false}
+  window.WorkspaceV2ReplyEditor?.noteGhostDelivery?.(d,switching?'open':'refresh');
   if(switching){window.WorkspaceV2ConversationSearch?.reset();window.WorkspaceV2ConversationMaterials?.reset();window.WorkspaceV2Media?.preserveDraft?.(previous)}
   clearLifecycleIssue();accessLost=false;S.current=target;S.detail={...d,lead:null};S.detail.messages=window.WorkspaceV2History?.applyLatest(S.detail,{reset:!retainLoaded,retainLoaded})||d.messages||[];rememberSelection(target);setReplyStatus();setLoadStatus();
   window.WorkspaceV2Media?.configure(S.csrf,target);

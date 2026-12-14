@@ -166,25 +166,47 @@
   function ghostKey(conversationId,draft){
     return JSON.stringify([S.manager?.id,conversationId,draft?.last_tourist_message_id,draft?.ghost_version]);
   }
-  function reportGhost(event,suggestion){
+  // Keep only the current version in memory. An opening means switching to
+  // this conversation, including restored sessions, not its first-ever read.
+  let delivery=null;
+  function noteGhostDelivery(detail,via){
+    const c=detail.conversation,draft=detail.draft_suggestion;
+    if(!draft?.ghost_version||detail.owner_read||detail.supervisor_read
+        ||c?.status!=='manager'||Number(c.manager_id)!==Number(S.manager?.id)){
+      delivery=null;
+      return;
+    }
+    const key=ghostKey(Number(c.id),draft);
+    if(via==='open'||delivery?.key!==key)delivery={key,via,received:performance.now()};
+  }
+  function reportGhost(event,suggestion,accepting=false){
     const record=reportedGhostEvents.get(suggestion.key)||{events:new Set(),sent:Promise.resolve()};
     if(record.events.has(event))return;
+    let attempts=2;
     if(event==='shown'){
-      // Multiple observers may see the same appearance. Only a fresh render
-      // after hiding or switching drafts may retry an unconfirmed impression.
-      if(record.appearance===ghostAppearance)return;
+      // Ignore repeated observer callbacks. Explicit acceptance of the visible
+      // text can recover one missing receipt before accepted and edited.
+      if(record.appearance===ghostAppearance){
+        if(!accepting)return;
+        attempts=1;
+      }
       record.appearance=ghostAppearance;
+      if(delivery?.key===suggestion.key){
+        // A retry after acceptance must not include the manager's decision time.
+        record.delivery??={via:delivery.via,to_visible_ms:Math.round(performance.now()-delivery.received)};
+      }
     }else record.events.add(event);
     // Serialize shown → accepted → edited. A successful HTTP response can
     // still mean no event was recorded. Retry once within the original scope.
     record.sent=record.sent.then(async()=>{
       if(event==='shown'&&record.events.has(event))return;
       const {conversationId,messageId,latestMessageId,key,expires,version}=suggestion;
-      for(let attempt=0;attempt<2;attempt++){
+      for(let attempt=0;attempt<attempts;attempt++){
         if(ghostKey(S.current,S.detail?.draft_suggestion)!==key
           ||Number(S.detail?.messages?.at(-1)?.id)!==latestMessageId||Date.now()>=expires)return;
         try{
-          const result=await api('ghost_text_event',{event,conversation_id:conversationId,message_id:messageId,ghost_version:version});
+          const result=await api('ghost_text_event',{event,conversation_id:conversationId,message_id:messageId,
+            ghost_version:version,ghost_delivery:event==='shown'?record.delivery:undefined});
           if(result?.recorded===true){record.events.add(event);return}
         }catch{/* Best effort only. Never block the editor. */}
       }
@@ -227,12 +249,12 @@
     return {text:draft.draft,key,version:draft.ghost_version,expires,conversationId:Number(S.current),messageId:id,latestMessageId:latestId};
   }
   let renderedGhostKey=null,ghostAppearance=0;
-  function reportVisibleGhost(){
+  function reportVisibleGhost(source){
     const suggestion=currentSuggestion();
     if(!suggestion||ghost.hidden||renderedGhostKey!==suggestion.key||ghostText.textContent!==suggestion.text)return;
     const bounds=ghost.getBoundingClientRect();
     if(bounds.width>0&&bounds.height>0&&bounds.bottom>0&&bounds.right>0&&bounds.top<innerHeight&&bounds.left<innerWidth)
-      reportGhost('shown',suggestion);
+      reportGhost('shown',suggestion,source==='accept');
   }
   if(typeof IntersectionObserver==='function'){
     new IntersectionObserver(entries=>{
@@ -301,7 +323,10 @@
           result=await read();
           if(!current()||S.detail!==observed||!result?.ok)return;
         }
-        if(result.draft_suggestion?.latest_message_id===latestId)observed.draft_suggestion=result.draft_suggestion;
+        if(result.draft_suggestion?.latest_message_id===latestId){
+          observed.draft_suggestion=result.draft_suggestion;
+          noteGhostDelivery(observed,'status');
+        }
         observed.ghost_pending=result.ghost_pending===true;
       }catch(e){/* Ordinary conversation refresh remains available. */}
       finally{
@@ -313,7 +338,7 @@
   function syncGhost(){if(renderGhost())schedule();scheduleGhostProbe()}
   function acceptGhost({focus=true}={}){
     const suggestion=currentSuggestion();if(!suggestion)return false;
-    reportVisibleGhost();
+    reportVisibleGhost('accept');
     reply.value=suggestion.text;
     reply.dispatchEvent(new Event('input',{bubbles:true}));
     acceptedGhost=suggestion;
@@ -512,6 +537,6 @@
       pending.finally(()=>{clearTimeout(timer);resolve()});
     });
   }
-  window.WorkspaceV2ReplyEditor={resize,sync,close,syncGhost,settleGhostEvents};
+  window.WorkspaceV2ReplyEditor={resize,sync,close,syncGhost,settleGhostEvents,noteGhostDelivery};
   sync();
 })();

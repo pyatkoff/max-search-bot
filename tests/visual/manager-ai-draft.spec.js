@@ -406,7 +406,7 @@ for(const width of [390,1440])test('Native Ghost Text checks readiness without r
     ++probes;
     expect([data.conversation_id,data.latest_message_id]).toEqual([11,35]);
     return probes===1?{ok:true,ghost_pending:true,draft_suggestion:null}
-      :{ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(35,{latest_message_id:35})};
+      :{ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(35,{latest_message_id:35,ghost_version:'3'.repeat(64)})};
   }});
   const ghost=page.locator('.m2ReplyGhost'),reply=page.locator('#replyText');
   const detailCount=()=>state.calls.filter(x=>x.path==='/manager/api.php'&&x.action==='detail').length;
@@ -416,6 +416,9 @@ for(const width of [390,1440])test('Native Ghost Text checks readiness without r
   expect(detailCount()).toBe(before);
   await expect(reply).toHaveValue('');
   await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown']);
+  const {ghost_delivery}=state.calls.find(x=>x.action==='ghost_text_event');
+  expect(ghost_delivery).toEqual({via:'status',to_visible_ms:expect.any(Number)});
+  expect(ghost_delivery.to_visible_ms).toBeGreaterThanOrEqual(0);
   clean(state);
 });
 for(const width of [390,1440])test('Native Ghost Text rechecks a ready result crossing a pending transcript refresh '+width,async({page})=>{
@@ -1308,6 +1311,8 @@ for(const width of [390,1440])test('Native Ghost Text scopes dismissal and event
   await expect(reply).toHaveValue(proposal().draft);
   await page.keyboard.insertText(' Спасибо.');
   await expect.poll(events).toEqual([['shown',first],['shown',second],['shown',third],['accepted',third],['edited',third]]);
+  expect(state.calls.filter(c=>c.action==='ghost_text_event').map(c=>c.ghost_delivery?.via))
+    .toEqual(['refresh','refresh','refresh',undefined,undefined]);
   clean(state);
 });
 
@@ -1357,6 +1362,37 @@ for(const width of [390,768])test('Native Ghost Text waits for the conversation 
   await expect(root).toHaveAttribute('data-mobile-screen','conversation');
   await expect(page.locator('.m2ReplyGhost')).toBeInViewport();
   await expect.poll(events).toEqual([['shown',11]]);
+  expect(state.calls.find(c=>c.action==='ghost_text_event').ghost_delivery.via).toBe('open');
   expect(state.calls.filter(c=>c.action==='ghost_text_status')).toEqual([]);
+  clean(state);
+});
+
+for(const width of [390,1440])test('Native Ghost Text recovers a missing impression on explicit acceptance before an edit '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const recorded=[],version='4'.repeat(64);
+  let impressions=0;
+  const state=await setup(page,{nativeGhost:true,ghostEvent:async({event,ghost_version})=>{
+    // The first impression and retry fail. The server requires shown before
+    // accepted and accepted before edited, even after connectivity recovers.
+    const allowed=event==='shown'?++impressions>2:recorded.includes(event==='accepted'?'shown':'accepted');
+    if(allowed&&ghost_version===version)recorded.push(event);
+    return {ok:true,recorded:allowed&&ghost_version===version};
+  }});
+  state.suggestions.set(12,nativeSuggestion(35,{latest_message_id:35,ghost_version:version}));
+  await page.evaluate(()=>WorkspaceV2Conversation.open(12));
+  const ghost=page.locator('.m2ReplyGhost'),reply=page.locator('#replyText');
+  await expect(ghost).toBeInViewport();
+  await expect.poll(()=>impressions).toBe(2);
+  await page.evaluate(()=>WorkspaceV2ReplyEditor.settleGhostEvents(12));
+  await ghost.locator('.m2ReplyGhostAccept').click();
+  await expect(reply).toHaveValue(proposal().draft);
+  await page.keyboard.insertText(' Спасибо.');
+  await expect(reply).toHaveValue(proposal().draft+' Спасибо.');
+  await page.evaluate(()=>WorkspaceV2ReplyEditor.settleGhostEvents(12));
+  await expect.poll(()=>recorded).toEqual(['shown','accepted','edited']);
+  const receipts=state.calls.filter(c=>c.action==='ghost_text_event').map(c=>c.ghost_delivery);
+  expect(receipts[0]).toEqual({via:'open',to_visible_ms:expect.any(Number)});
+  expect(receipts).toEqual([receipts[0],receipts[0],receipts[0],undefined,undefined]);
+  expect(impressions).toBe(3);
   clean(state);
 });
