@@ -16,7 +16,13 @@ final class Manager3ReadHttp
         $actor = ManagerHttp::managerId();
         $csrf = ManagerHttp::csrf();
         if (session_status() !== PHP_SESSION_ACTIVE || session_id() === '' || $actor < 1 || $csrf === '') return null;
-        return hash_hmac('sha256', 'manager3-read-v1|'.$actor.'|'.$csrf, session_id());
+        $role = Manager3ReadAccess::role($actor);
+        return $role === null ? null : self::sessionBinding($actor, $csrf, $role);
+    }
+
+    private static function sessionBinding(int $actor, string $csrf, string $role): string
+    {
+        return hash_hmac('sha256', 'manager3-read-v2|'.$role.'|'.$actor.'|'.$csrf, session_id());
     }
 
     /** Invoke with the canonical Manager configuration loaded, before session start. */
@@ -138,14 +144,15 @@ final class Manager3ReadHttp
     private static function session(int $actor): never
     {
         $csrf = ManagerHttp::csrf();
-        $binding = self::binding();
-        if ($binding === null || $actor > 9007199254740991) self::deny(403);
+        $role = Manager3ReadAccess::role($actor);
+        if ($role === null || $csrf === '' || session_id() === '' || $actor > 9007199254740991) self::deny(403);
+        $binding = self::sessionBinding($actor, $csrf, $role);
         $current = Manager3ReadAccess::sessionActor($csrf);
         if (!$current || $current() !== $actor) self::deny(403);
         ProjectAccessService::initializeReadOnly();
         $pdo = ConversationDb::connection();
-        if ($pdo->inTransaction() || !Manager3ReadAccess::admitted($actor)
-            || $current() !== $actor || $pdo->inTransaction() || !Manager3ReadAccess::admitted($actor)) {
+        if ($pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role
+            || $current() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) {
             self::deny(403);
         }
         ManagerHttp::respond(['ok'=>true, 'actorId'=>$actor, 'csrf'=>$csrf, 'binding'=>$binding]);

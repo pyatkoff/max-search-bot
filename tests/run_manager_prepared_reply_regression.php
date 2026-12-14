@@ -633,6 +633,7 @@ function preparedReplyRun(): void
     preparedReplyAutomaticFreshness();
     preparedReplyManager3Read();
     preparedReplyManager3Inbox();
+    preparedReplyManager3Scope();
     preparedReplySolAutomatic();
     preparedReplyGhostAudit();
     require_once __DIR__.'/support/manager-supervision-regression.php';
@@ -913,7 +914,10 @@ function preparedReplyManager3Inbox(): void
         preparedReplyCheck('M3 withholds the page on portrait identity change',$changed===null && !$fetches);
         $pdo->mutate("UPDATE conversations SET customer_channel_id=NULL WHERE id=101");
     } finally { if (is_file($path)) unlink($path); rmdir($dir); }
-    foreach ([0,1,3] as $actor) {
+    $owner=static fn():int=>1;
+    preparedReplyCheck('M3 manager sees an assigned dialogue with no admin grant',
+        array_column(Manager3InboxSnapshot::read($owner)['conversations']??[], 'id')===[101]);
+    foreach ([0,3] as $actor) {
         preparedReplyCheck("M3 list refuses actor $actor",Manager3InboxSnapshot::read(static fn():int=>$actor)===null);
     }
     $pdo->mutate("INSERT INTO conversations(id,customer_id,project_key,channel,status,manager_id,started_at) VALUES
@@ -1084,6 +1088,49 @@ function preparedReplyManager3Inbox(): void
     }
 }
 
+function preparedReplyManager3Scope(): void
+{
+    require_once dirname(__DIR__).'/services/Manager3InboxSnapshot.php';
+    require_once dirname(__DIR__).'/services/Manager3ConversationSnapshot.php';
+    $pdo=preparedReplyFixture();
+    preparedReplyPortraitSchema($pdo);
+    $owner=static fn():int=>1;
+    $inbox=static fn()=>Manager3InboxSnapshot::read($owner);
+    $pdo->mutate("INSERT INTO conversation_sources(id,display_name,is_active,primary_group_id,fallback_mode)
+        VALUES(41,'Group',1,41,'none');
+        INSERT INTO conversations(id,customer_id,project_key,source_id,channel,status,manager_id,started_at) VALUES
+        (102,10,'anytour',0,'telegram','manager',2,'2025-01-01 00:00:00'),
+        (103,10,'anytour',0,'telegram','waiting_manager',NULL,'2025-01-01 00:00:00');
+        INSERT INTO lead_tasks VALUES(1,101,2,'open','2020-01-01 00:00:00'),(2,102,2,'open','2020-01-01 00:00:00')");
+    $waiting=[];
+    foreach (range(201,303) as $id) {
+        $waiting[]="($id,10,'anytour',41,'telegram','waiting_manager',NULL,'2020-01-01 00:00:00')";
+    }
+    $pdo->mutate("INSERT INTO conversations(id,customer_id,project_key,source_id,channel,status,manager_id,started_at) VALUES ".implode(',',$waiting));
+    $page=$inbox();
+    $byId=array_column($page['conversations']??[],null,'id');
+    preparedReplyCheck('M3 ranks only accessible rows across a whole hidden page and hides another staff task',
+        ($page['has_more']??true)===false && count($byId)===2 && isset($byId[103])
+        && ($byId[101]['priority_reason']??null)==='recent' && !isset($byId[101]['task_due_at']));
+    preparedReplyCheck('M3 rejects a colleague dialogue and a waiting dialogue outside the group',
+        Manager3ConversationSnapshot::read(102,$owner)===null && Manager3ConversationSnapshot::read(201,$owner)===null);
+    $pdo->mutate("INSERT INTO lead_tasks VALUES(3,101,1,'open','2020-01-02 00:00:00')");
+    $own=array_column($inbox()['conversations']??[],null,'id');
+    preparedReplyCheck('M3 shows the actual deadline assigned to this manager',
+        ($own[101]['task_due_at']??null)==='2020-01-02T00:00:00Z' && $own[101]['next_action']==='task');
+    $pdo->mutate("INSERT INTO manager_group_members(group_id,manager_id) VALUES(41,1)");
+    preparedReplyCheck('M3 group access is re-evaluated for overflow',($inbox()['has_more']??false)===true);
+    $checks=0;
+    $late=Manager3InboxSnapshot::read(static function()use(&$checks,$pdo):int{
+        if (++$checks===3) $pdo->mutate('DELETE FROM manager_group_members WHERE manager_id=1');
+        return 1;
+    });
+    preparedReplyCheck('M3 withholds results after late group removal',$checks===3 && $late===null);
+    $pdo->mutate("UPDATE managers SET is_active=0 WHERE id=1");
+    preparedReplyCheck('M3 cannot reuse a disabled account for the list or conversation',
+        $inbox()===null && Manager3ConversationSnapshot::read(101,$owner)===null && $pdo->sourceWriteAttempts===0);
+}
+
 function preparedReplyManager3Read(): void
 {
     require_once dirname(__DIR__).'/services/Manager3ConversationSnapshot.php';
@@ -1140,8 +1187,8 @@ function preparedReplyManager3Read(): void
     preparedReplyCheck('M3 strips callback payload, contacts, delivery state, credentials and job metadata',
         $result['messages'][2]['service_action']['type']==='callback'&&$result['messages'][2]['text']===''
         &&!preg_match('/tour_like_|raw_payload|external|email|phone|sender_id|job_id|metadata_json|csrf|reply_queue|proposal/',$payload));
-    preparedReplyCheck('M3 rejects non-admin, outside project and expired session',
-        Manager3ConversationSnapshot::read(101,static fn():int=>1)===null
+    preparedReplyCheck('M3 admits the owner and rejects outside project and expired session',
+        (Manager3ConversationSnapshot::read(101,static fn():int=>1)['viewer_id']??null)===1
         &&Manager3ConversationSnapshot::read(101,static fn():int=>3)===null
         &&Manager3ConversationSnapshot::read(101,static fn():int=>0)===null);
     $checks=0;

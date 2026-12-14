@@ -22,17 +22,18 @@ final class Manager3InboxSnapshot
             ProjectAccessService::initializeReadOnly();
             $actor = $sessionActor();
             $pdo = ConversationDb::connection();
-            if (!is_int($actor) || $pdo->inTransaction() || !Manager3ReadAccess::admitted($actor)) return null;
+            if (!is_int($actor) || $pdo->inTransaction()) return null;
+            $role = Manager3ReadAccess::role($actor);
+            if ($role === null) return null;
 
             // Check the unlocked session before reading any conversation and again after I/O.
-            if ($sessionActor() !== $actor || $pdo->inTransaction() || !Manager3ReadAccess::admitted($actor)) return null;
-            $page = self::page($pdo);
-            $visible = ManagerConversationAccessPolicy::visibleRows($actor, $page);
-            if (count($visible) !== count($page)) return null;
+            if ($sessionActor() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) return null;
+            $visible = self::page($pdo, $actor, $role);
             $portraits=($avatars ?? new ManagerCustomerAvatarService())->cachedThumbnails($visible);
             if ($sessionActor() !== $actor
-                || $pdo->inTransaction() || !self::stillOpen($pdo, $page)
-                || !Manager3ReadAccess::admitted($actor)) return null;
+                || $pdo->inTransaction() || !self::stillOpen($pdo, $visible)
+                || ($role === 'manager' && ManagerConversationAccessPolicy::visibleRows($actor, $visible) !== $visible)
+                || Manager3ReadAccess::role($actor) !== $role) return null;
             // Keep the original dialogue order. Ideas ranks this same admitted page locally.
             $rows = [];
             foreach (array_slice($visible, 0, 100) as $row) {
@@ -68,16 +69,25 @@ final class Manager3InboxSnapshot
         }
     }
 
-    private static function page(PDO $pdo): array
+    private static function page(PDO $pdo, int $actor, string $role): array
     {
         // Customer existence affects eligibility. Only resolve the optional working
         // name and last message for the ranked page, including its overflow row.
         // Use one snapshot for task state, overflow and content. Activity is not wait time.
         $open = Manager3ReadAccess::openPredicate($pdo);
+        $taskOwner = '';
+        $params = [];
+        if ($role === 'manager') {
+            // Restrict both the work and the conversation before ranking.
+            $taskOwner = ' AND assigned_manager_id=?';
+            $params = [$actor, $actor];
+            $open .= ' AND (c.manager_id IS NULL OR c.manager_id=?) AND '
+                .RegionalRoutingScopeService::candidatePredicate($actor, 'c', $params);
+        }
         $order = "activity_band, CASE WHEN due IS NOT NULL THEN 0 WHEN c.manager_id IS NULL THEN 1 ELSE 2 END,
             due DESC, CASE WHEN c.manager_id IS NULL THEN c.started_at END,
             COALESCE(c.last_message_at,c.started_at) DESC, c.id DESC";
-        $q = $pdo->prepare("SELECT c.id,c.project_key,c.channel,c.source_id,c.customer_id,c.manager_id,c.status,
+        $sql = "SELECT c.id,c.project_key,c.channel,c.source_id,c.customer_id,c.manager_id,c.status,
                 c.started_at,c.last_message_at,c.due,c.customer_channel_id,cc.external_user_id,COALESCE(cn.working_name,c.display_name) AS display_name,
                 c.activity_band, m.id AS message_id,m.created_at,m.direction,m.sender_type,SUBSTR(m.text,1,240) AS text,
                 SUBSTR(m.metadata_json,1,4097) AS metadata_json
@@ -90,21 +100,36 @@ final class Manager3InboxSnapshot
                         WHEN t.due >= ? THEN 1 ELSE 2 END AS activity_band
                 FROM conversations c JOIN customers cu ON cu.id=c.customer_id
                 LEFT JOIN (SELECT conversation_id, MIN(due_at_utc) AS due FROM lead_tasks
-                    WHERE status='open' AND due_at_utc<=? GROUP BY conversation_id) t ON t.conversation_id=c.id
-                WHERE $open ORDER BY $order LIMIT 101
+                    WHERE status='open' AND due_at_utc<=?$taskOwner GROUP BY conversation_id) t ON t.conversation_id=c.id
+                WHERE $open ORDER BY $order LIMIT 101 OFFSET __OFFSET__
             ) c
             LEFT JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                 AND cc.project_key=c.project_key AND cc.channel=c.channel
             LEFT JOIN manager_customer_names cn ON cn.customer_id=c.customer_id
             LEFT JOIN messages m ON m.id=(SELECT lm.id FROM messages lm
                 WHERE lm.conversation_id=c.id ORDER BY lm.id DESC LIMIT 1)
-            ORDER BY $order");
+            ORDER BY $order";
         // Rank before LIMIT so a backlog of old tasks cannot crowd out today's
         // incoming questions. Compare calendar days, never infer UTC wait times.
         $today = new DateTimeImmutable('today', new DateTimeZone('Europe/Moscow'));
-        $q->execute([$today->modify('-1 day')->format('Y-m-d H:i:s'),
-            $today->modify('+1 day')->format('Y-m-d H:i:s'),gmdate('Y-m-d H:i:s',time()-86400),gmdate('Y-m-d H:i:s')]);
-        return $q->fetchAll(PDO::FETCH_ASSOC);
+        $args = [$today->modify('-1 day')->format('Y-m-d H:i:s'),
+            $today->modify('+1 day')->format('Y-m-d H:i:s'),gmdate('Y-m-d H:i:s',time()-86400),gmdate('Y-m-d H:i:s'), ...$params];
+        $visible = [];
+        // A group filter can leave an entire candidate page invisible.
+        // Only authorized rows count toward the page and its overflow flag.
+        for ($offset = 0; ; $offset += 101) {
+            $q = $pdo->prepare(str_replace('__OFFSET__', (string)$offset, $sql));
+            $q->execute($args);
+            $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+            $allowed = ManagerConversationAccessPolicy::visibleRows($actor, $rows);
+            if ($role === 'admin' && count($allowed) !== count($rows)) throw new RuntimeException('access_changed');
+            foreach ($allowed as $row) {
+                $visible[$row['id']] = $row;
+                if (count($visible) === 101) break 2;
+            }
+            if (count($rows) < 101) break;
+        }
+        return array_values($visible);
     }
 
     /** A reassignment, closure or change of customer during the read invalidates this page. */
@@ -113,7 +138,7 @@ final class Manager3InboxSnapshot
         if (!$page) return true;
         $ids = array_column($page, 'id');
         $params = implode(',', array_fill(0, count($ids), '?'));
-        $q = $pdo->prepare("SELECT c.id,c.customer_id,c.manager_id,c.source_id,c.channel,c.status,
+        $q = $pdo->prepare("SELECT c.id,c.customer_id,c.manager_id,c.source_id,c.channel,c.status,c.started_at,c.last_message_at,
                 c.customer_channel_id,cc.external_user_id
             FROM conversations c LEFT JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                 AND cc.project_key=c.project_key AND cc.channel=c.channel WHERE c.id IN ($params) AND ".Manager3ReadAccess::openPredicate($pdo));

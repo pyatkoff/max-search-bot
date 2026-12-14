@@ -17,6 +17,11 @@ require getenv('TEST_ROOT').'/tests/run_manager_prepared_reply_regression.php';
 require getenv('TEST_ROOT').'/services/Manager3ReadHttp.php';
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 $_SERVER['SCRIPT_NAME']=$path;
+$pdo=preparedReplyFixture();
+preparedReplyPortraitSchema($pdo);
+$pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
+    ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32);
+    INSERT INTO manager_projects VALUES(3,1)");
 if ($path==='/manager/test-login') {
     ManagerHttp::startJson();
     session_regenerate_id(true);
@@ -24,11 +29,6 @@ if ($path==='/manager/test-login') {
     ManagerHttp::respond(['actorId'=>ManagerHttp::managerId(),'csrf'=>ManagerHttp::csrf(true),
         'binding'=>Manager3ReadHttp::binding()]);
 }
-$pdo=preparedReplyFixture();
-preparedReplyPortraitSchema($pdo);
-$pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
-    ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32);
-    INSERT INTO manager_projects VALUES(3,1)");
 if (isset($_SERVER['HTTP_X_TEST_BOT'])) {
     $stamp=$pdo->quote(gmdate('Y-m-d H:i:s',time()-30));
     $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','Бот',$stamp,'telegram',
@@ -60,6 +60,8 @@ if (isset($_SERVER['HTTP_X_TEST_MEDIA'])) {
     $pdo->mutate("UPDATE conversations SET channel='max' WHERE id=101;
         UPDATE messages SET channel='max',metadata_json=$meta WHERE id=2");
 }
+if (isset($_SERVER['HTTP_X_TEST_OTHER_OWNER'])) $pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=101");
+if (isset($_SERVER['HTTP_X_TEST_DEMOTED'])) $pdo->mutate("UPDATE managers SET role='manager' WHERE id IN (2,3)");
 register_shutdown_function(static function()use($pdo,$writes){
     if ($pdo->sourceWriteAttempts || $pdo->cacheWrites!==$writes) error_log('UNEXPECTED_WRITE');
 });
@@ -280,12 +282,29 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
     assert.deepEqual(rebound.data.messages,initial.data.messages);
     assert.equal(await reader.list('all'),true);
   }
+  await expectDenied(403,{}, {'X-Test-Demoted':'1'});
   session=await login(1);
+  reader.clear();
+  assert.equal(await reader.list('all'),true);
+  assert.deepEqual(view.rows.map(row=>row.id),[101]);
+  assert.equal((await read({})).data.viewer_id,1);
+  const other={'X-Test-Other-Owner':'1'};
+  await expectDenied(403,detail,other);
+  const mediaForOwner={...mediaHeaders,'X-Manager3-Binding':session.binding};
+  const owned=await send(path,{method:'POST',headers:mediaForOwner,
+    body:JSON.stringify({...detail,csrf:session.csrf})});
+  const image=(await owned.json()).messages.at(-1).attachments[0];
+  const body={revision:image.revision};
+  const download=await requestMedia(body,mediaForOwner);
+  assert.equal(download.status,200);
+  assert.equal(download.headers.get('cache-control'),'no-store');
+  assert.equal((await requestMedia(body,{...mediaForOwner,...other})).status,403);
+  session=await login(99);
   await expectDenied(403);
   await expectDenied(403,detail);
 });
 
-test('session admission discloses only the existing credentials to an active same-origin admin', async t=>{
+test('session admission discloses only the existing credentials to an active same-origin AnyTour account', async t=>{
   const base=await fixture(t);
   let cookie='';
   const login=async id=>{
@@ -322,7 +341,9 @@ test('session admission discloses only the existing credentials to an active sam
   assert.notEqual(again.binding,session.binding);
   await check(403,{'X-Manager3-Binding':session.binding});
   assert.deepEqual(await check(200),{ok:true,...again});
-  await login(1);
+  const owner=await login(1);
+  assert.deepEqual(await check(200),{ok:true,...owner});
+  await login(99);
   await check(403);
 });
 

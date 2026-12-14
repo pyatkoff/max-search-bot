@@ -39,7 +39,7 @@ final class Manager3ConversationSnapshot
                 // The existing reply provider is optional. A read never creates a job.
                 $before = null;
                 $provider = __DIR__.'/ManagerAutomaticDraftService.php';
-                if (is_file($provider)) {
+                if (($owner === $actor || $header['role'] === 'admin') && is_file($provider)) {
                     require_once __DIR__.'/ManagerPreparationEligibility.php';
                     $source = ManagerPreparationEligibility::source($pdo, $cid);
                     if ($source) {
@@ -70,7 +70,7 @@ final class Manager3ConversationSnapshot
             if ($sessionActor() !== $actor || $pdo->inTransaction()) return null;
             $ghost = null;
             if ($candidate) {
-                if (!Manager3ReadAccess::admitted($actor)) return null;
+                if (Manager3ReadAccess::role($actor) !== $header['role']) return null;
                 try {
                     $after = self::context($cid, $actor, $owner);
                 } catch (Throwable $ignored) {
@@ -98,7 +98,7 @@ final class Manager3ConversationSnapshot
                     $ghost = null;
                 }
             }
-            if ($pdo->inTransaction() || self::visible($pdo, $cid, $actor) !== $header || !Manager3ReadAccess::admitted($actor)) return null;
+            if ($pdo->inTransaction() || self::visible($pdo, $cid, $actor) !== $header || Manager3ReadAccess::role($actor) !== $header['role']) return null;
             if ($ghost && $ghost['expires_at'] <= gmdate('Y-m-d H:i:s')) $ghost = null;
             return ['ok'=>true, 'viewer_id'=>$actor, 'conversation'=>$header['conversation'],
                 'current_source_id'=>$ghost['last_tourist_message_id'] ?? null, 'ghost_audit'=>$ghost] + $history;
@@ -139,7 +139,8 @@ final class Manager3ConversationSnapshot
 
     private static function visible(PDO $pdo, int $cid, int $actor, bool $media = false): ?array
     {
-        if (!Manager3ReadAccess::admitted($actor)) return null;
+        $role = Manager3ReadAccess::role($actor);
+        if ($role === null) return null;
         // Project only the routing inputs and display fields of an open Manager3 row.
         // Keep the shared policy, including stricter direct visibility for files.
         $q = $pdo->prepare('SELECT c.id,c.project_key,c.source_id,c.channel,c.status,c.manager_id,
@@ -150,9 +151,11 @@ final class Manager3ConversationSnapshot
         $q->execute([$cid]);
         $c = $q->fetch(PDO::FETCH_ASSOC);
         if (!$c || $c['project_key'] !== 'anytour' || !in_array($c['channel'], ['telegram','max','website'], true)
-            || !ManagerConversationAccessPolicy::canRead($actor, $c)
-            || ($media && !ManagerConversationAccessPolicy::canView($actor, $c))) return null;
-        return ['owner'=>(int)$c['manager_id'], 'source'=>$c['source_id'], 'status'=>$c['status'],
+            || ($role === 'manager' && $c['manager_id'] !== null && (int)$c['manager_id'] !== $actor)) return null;
+        if ($media || $role === 'manager') {
+            if (!ManagerConversationAccessPolicy::canView($actor, $c)) return null;
+        } elseif (!ManagerConversationAccessPolicy::canRead($actor, $c)) return null;
+        return ['role'=>$role, 'owner'=>(int)$c['manager_id'], 'source'=>$c['source_id'], 'status'=>$c['status'],
             'customer'=>$c['customer_id'], 'conversation'=>['id'=>$cid, 'project_key'=>'anytour',
                 'channel'=>$c['channel'], 'display_name'=>$c['display_name']]];
     }
@@ -249,7 +252,7 @@ final class Manager3ConversationSnapshot
         }
         $keep = false;
         try {
-            if ($current() !== $actor || !($after = $read()) || !Manager3ReadAccess::admitted($actor)) return null;
+            if ($current() !== $actor || !($after = $read()) || Manager3ReadAccess::role($actor) !== $header['role']) return null;
             // The conversation is still authorized. A removed or replaced
             // attachment must not log the manager out or discard their draft.
             if ($after !== $before) return [];
