@@ -301,6 +301,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     for (const match of amounts) {
       const [,whole,fraction,unit]=match;
       const prefix=match.input.slice(Math.max(0,match.index-48),match.index);
+      // In S7 101 the first digit belongs to the carrier, not a 7 101 fare.
+      if (!unit && /(?:^|[^a-zа-яё0-9])[a-z]$/iu.test(prefix) && /^\d ?\d{1,4}$/.test(whole)) continue;
       const suffix=match.input.slice(match.index+match[0].length,match.index+match[0].length+24);
       if (!unit && /^ *(?:кг|км|м|метр[а-я]*|ноч[а-я]*|взросл[а-я]*|детей|лет|дн[а-я]*|час[а-я]*|минут[а-я]*|мест[а-я]*)(?![а-яё])/iu.test(suffix)) continue;
       const cents=Number(whole.replace(/[ .,]/g,''))*100+Number((fraction||'').padEnd(2,'0'));
@@ -390,12 +392,50 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return correctOrder && amount===(comparison[2]===' на ' ? Math.abs(facts[0].total-facts[1].total) : own.total);
   }
 
+  // Check a direct itinerary statement against a single leg of a single
+  // included offer. Never assemble a match from different trips or options.
+  function routeMismatch(part,facts) {
+    let text=canonical(part.trim()).toLowerCase().replace(/[.!]+$/u,'');
+    const option=/^(?:вариант ([12])|(первый|второй)(?: вариант)?)(?: ?[:—–-] ?| )/.exec(text);
+    if (option) text=text.slice(option[0].length);
+    const number=option && (option[1]?Number(option[1]):option[2]==='первый'?1:2);
+    const direction=/^(вылет обратно|вылет туда|вылет|обратный рейс|возвращение|рейс обратно|рейс туда|туда|обратно)(?: ?[:—–-] ?| )/.exec(text);
+    if (direction) text=text.slice(direction[0].length);
+    let date=/^(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?(?=$| |,|[—–-])/.exec(text);
+    // A time is not a verified date. Still check any flight following it.
+    if (date && !date[3] && (!Number(date[1]) || !Number(date[2]) || Number(date[2])>12)) date=null;
+    if (date) text=text.slice(date[0].length).trimStart();
+    text=text.replace(/^(?:в )?\d{1,2}[:.]\d{2}(?=$| |,|[—–-])/,'').replace(/^ ?[,—–-]? ?/,'');
+    // Limit free text to an explicit flight designator. Do not treat
+    // "на 14" or "до 20" as an airline followed by a flight number.
+    const flight=/^(?:рейс )?([a-z][a-z0-9]|\d[a-z]|[а-яё]{2})[ -]?(\d{1,4}[a-zа-яё]?)$/u.exec(text);
+    if (text && (!flight || /^(?:до|по|за|из|на|от|со|во|об|ок|не|мы|их|вы)$/u.test(flight[1]))) return false;
+    if (!direction && !option && !(date && flight) && !text.startsWith('рейс ')) return false;
+    if (!flight && !date) return false;
+    // The form also accepts a city pair alongside the flight number.
+    const code=flight && new RegExp('(?:^|[^a-zа-яё0-9])'+flight[1]+'[ -]?'+flight[2]+'(?![a-zа-яё0-9])','u');
+    function matches(day,flight) {
+      if (date) {
+        const [year,month,dayOfMonth]=day.split('-');
+        if (Number(date[1])!==Number(dayOfMonth) || Number(date[2])!==Number(month) ||
+            (date[3] && date[3]!==year)) return false;
+      }
+      return !code || code.test(canonical(flight).toLowerCase());
+    }
+    const back=direction && /обрат|возвращение/.test(direction[1]);
+    return !facts?.some(offer=>{
+      if (number && offer.number!==number) return false;
+      if (!back && matches(offer.depart,offer.outbound)) return true;
+      return (!direction || back) && matches(offer.back,offer.inbound);
+    });
+  }
+
   // Keep the original words. Never replace a number in a sentence that
   // might still recommend the wrong option.
   function inspectReply(text,retired,facts) {
     if (!text) return null;
     const removed=[], kept=[];
-    let obsolete=false, conflict=false, unconfirmed=false;
+    let obsolete=false, conflict=false, unconfirmed=false, route=false;
     for (const line of text.split('\n')) {
       let rest='', affected=false;
       for (const part of line.split(/(?<=[.!?…])(?=[ \t\u00a0\u2009\u202f]+[\p{Lu}\p{Extended_Pictographic}0-9«])/u)) {
@@ -403,7 +443,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         // matched statement can establish what the amount refers to.
         const claim=checkClaim(part,facts);
         const issue=claim===true?null:amountIssue(part,retired,facts);
-        if (issue || claim===false) {
+        const mismatch=!!(facts || retired) && routeMismatch(part,facts);
+        if (issue || claim===false || mismatch) {
+          route ||= mismatch;
           obsolete ||= issue==='obsolete';
           conflict ||= claim===false;
           unconfirmed ||= issue==='unconfirmed' && claim!==false;
@@ -415,7 +457,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       else if (rest) kept.push(rest);
     }
     if (!removed.length) return null;
-    return {before:text,after:kept.join('\n'),phrases:removed.join('\n'),obsolete,conflict,unconfirmed};
+    return {before:text,after:kept.join('\n'),phrases:removed.join('\n'),obsolete,conflict,unconfirmed,route};
   }
 
   function tripEditor(item,active,changed,onChange) {
@@ -928,7 +970,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     history.append(el('summary','','Предыдущий текст'),prior,undo);
     function showPrices(ready,issue) {
       proposal=issue && item.draft?.text===field.value ? issue : null;
-      const label=issue?.unconfirmed && !issue.obsolete?'Отложить неподтверждённые фразы':
+      const label=issue?.route?
+        (issue.obsolete || issue.unconfirmed || issue.conflict?'Отложить неподтверждённые фразы':'Отложить фразы о перелёте'):
+        issue?.unconfirmed && !issue.obsolete?'Отложить неподтверждённые фразы':
         issue?.conflict && !issue.obsolete
         ? (item.confirmed.facts.length===1?'Отложить неподтверждённые фразы':'Отложить неверное сравнение')
         : 'Отложить фразы с прежней ценой';
@@ -966,6 +1010,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       only.hidden=!ready || !quote || (!issue && !needsReview());
       const warning=!preview.hidden?'':changed?'Диалог изменился. Обновите переписку перед сверкой.':
         quote===null?'Подборка требует сверки. Подтвердите условия и срок действия цен.':
+        issue?.route && (issue.obsolete || issue.unconfirmed || issue.conflict)?
+          'Сверьте перелёт и суммы в отмеченных фразах.':
+        issue?.route?
+          (quote?'Дата или рейс в тексте не совпадают с подборкой. Проверьте вариант и направление.':
+            'Подборка убрана. Сверьте даты и рейсы в тексте.'):
         issue?.unconfirmed && !issue.obsolete?
           (quote?'В тексте есть сумма, которой нет в расчёте.':'В тексте есть цена без подтверждённой подборки.')+
           (proposal?' Сверьте цену или отложите фразу.':' Сверьте цену.'):

@@ -5426,7 +5426,7 @@ for (const width of [390,1440]) {
     for (const ok of [
       'Первый дешевле на 1 тыс. руб.','Вариант 1 дешевле на 1 000 руб. за всех.',
       'Первый дешевле, всего 214 000 ₽.',
-      'Второй дешевле?','Второй дешевле без багажа.','Первый вариант дешевле на 1 000 ₽.','Второй дороже.','Второй стоит 215 000 ₽.','Рейс SU 2140.','Был вопрос, второй дешевле?']) {
+      'Второй дешевле?','Второй дешевле без багажа.','Первый вариант дешевле на 1 000 ₽.','Второй дороже.','Второй стоит 215 000 ₽.','Рейс SU 101.','Был вопрос, второй дешевле?']) {
       await field.fill(ok);
       await expect(review).toBeEnabled({timeout:900});
       await review.check();
@@ -5753,7 +5753,7 @@ base('Manager3 CORE holds explicit unconfirmed prices but accepts dates and flig
 
 for (const priced of [true,false]) {
   base('Manager3 CORE checks Ghost for an unverified price before display and insertion '+priced,async({page})=>{
-    const draft=priced?'На двоих 209 000 ₽.':'Вам подойдёт рейс SU 3000 14.05.2027?';
+    const draft=priced?'На двоих 209 000 ₽.':'Вам подойдёт рейс S7 101 14.05.2027?';
     let release;
     const gate=new Promise(done=>release=done);
     const {calls,errors}=await openCoreChat(page,gate,{size:3,draft});
@@ -5778,3 +5778,137 @@ for (const priced of [true,false]) {
     expect(errors).toEqual([]);
   });
 }
+
+for (const width of [320,1160]) {
+  base('Manager3 CORE separates the old flight from an equal fare on a different date at '+width,async({page})=>{
+    const {calls,errors}=await openCoreChat(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:760});
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+    const toggle=dialog.locator('.m3in-trip-toggle'), until=dialog.locator('[data-trip=until]');
+    const apply=dialog.locator('.m3in-trip-apply'), groups=dialog.locator('fieldset'), second=groups.last();
+    const review=dialog.getByRole('checkbox'), check=dialog.locator('.m3in-check'), preview=dialog.locator('.m3in-answer');
+    const wrong='Вариант 2: вылет 11.05.2097, рейс SU 101.';
+    const right='Вариант 2: вылет 14.05.2097, рейс SU 333.';
+    const keep='Пляж песчаный. Обратно 18.05.2097 — SU 102.';
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(groups,'Сад','214000');
+    await dialog.getByText('Добавить второй вариант').click();
+    await fillTrip(second,'Море','214000');
+    await until.fill('2097-04-01T10:00');
+    await apply.click();
+    await field.fill(wrong+' '+keep);
+    await check.click();
+    await expect(preview).toContainText(wrong);
+    await check.click();
+    await toggle.click();
+    await second.locator('[data-trip=depart]').fill('2097-05-14');
+    await second.locator('[data-trip=outbound]').fill('SU 333 Москва — Анталья');
+    await second.getByRole('button',{name:'Сверил рейсы, багаж и цену'}).click();
+    await until.fill('2097-04-01T10:00');
+    await apply.click();
+    await expect(field).toHaveValue(wrong+' '+keep);
+    await expect(review).toBeDisabled({timeout:1000});
+    await expect(dialog.locator('.m3in-outdated')).toHaveText(wrong);
+    await expect(check).toBeDisabled();
+    for (const mismatch of ['Второй вариант — вылет 11.05.2097.', 'Вариант 2: туда SU101.',
+      'Вылет 14.05.2097, рейс SU 101.', 'Обратно 14.05.2097 — SU 333.', 'Вылет 14.05.2098.',
+      'Первый вариант: рейс туда SU 333.', 'Обратный рейс SU 101.', 'Рейс SU 2140.', 'Вылет 11.05, рейс 5N 123.',
+      'Вариант 2: рейс SU 101.', 'Рейс SU 33.']) {
+      await field.fill(mismatch);
+      await expect(review).toBeDisabled({timeout:900});
+    }
+    for (const ok of ['А если 14-го?','Вылет 11.05.2097?', 'Вариант 2 на 14.', 'Обратно до 20.', 'Рейс SU 333.', 'Вариант 1: туда 11.05 — su101.',
+      'Вариант 2: вылет 14.05, рейс SU‑333.', 'Второй вариант — обратно 18.05.2097, рейс SU 102.']) {
+      await field.fill(ok);
+      await expect(review).toBeEnabled({timeout:900});
+    }
+    await field.fill(wrong+' '+keep);
+    await dialog.getByText('Отложить фразы о перелёте').click();
+    await expect(field).toHaveValue(keep);
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(keep);
+    await expect(preview).not.toContainText(wrong);
+    await expect(preview).toContainText('14.05.2097 — SU 333');
+    await check.click();
+    await dialog.locator('summary').click();
+    await dialog.getByText('Вернуть прежний текст').click();
+    await expect(field).toHaveValue(wrong+' '+keep);
+    await expect(review).toBeDisabled();
+    await field.fill(right+' '+keep);
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(right+' '+keep);
+    await expect(preview).toContainText('Сад · 214 000 ₽ за всех');
+    await expect(preview).toContainText('Море · 214 000 ₽ за всех');
+    expect(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation']);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 CORE cannot revive an omitted itinerary by matching the other flight',async({page})=>{
+  await openCoreChat(page,null,{size:3,messageAge:86400000});
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+  const toggle=dialog.locator('.m3in-trip-toggle'), groups=dialog.locator('fieldset');
+  const check=dialog.locator('.m3in-check'), preview=dialog.locator('.m3in-answer');
+  const review=dialog.getByRole('checkbox'), excluded='Вариант 1: туда 11.05.2097 — SU 101.';
+  await toggle.click();
+  await dialog.locator('[data-trip=people]').fill('2');
+  await fillTrip(groups,'Сад','214000');
+  await dialog.getByText('Добавить второй вариант').click();
+  await fillTrip(groups.last(),'Море','214000');
+  await dialog.getByRole('combobox',{name:'В ответ туристу',exact:true}).selectOption('2');
+  await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+  await dialog.locator('.m3in-trip-apply').click();
+  const mixed=excluded+' Итого 209 000 ₽. Рядом пляж.';
+  await field.fill(mixed);
+  await expect(review).toBeDisabled();
+  await expect(dialog.locator('.m3in-outdated')).toContainText(excluded);
+  await dialog.getByText('Посмотреть только подборку').click();
+  await expect(preview).not.toContainText('Вариант 1');
+  await expect(preview).not.toContainText('209 000');
+  await expect(preview).toContainText('Море');
+  await check.click();
+  await expect(field).toHaveValue(mixed);
+  await dialog.getByText('Отложить неподтверждённые фразы').click();
+  await expect(field).toHaveValue('Рядом пляж.');
+  const route='Вариант 2: туда 11.05.2097 — SU 101.';
+  await field.fill(route);
+  await expect(review).toBeEnabled();
+  await toggle.click();
+  await dialog.getByText('Убрать подборку').click();
+  await expect(review).toBeDisabled();
+  await expect(field).toHaveValue(route);
+  await expect(dialog.locator('.m3in-outdated')).toHaveText(route);
+});
+
+base('Manager3 CORE distinguishes a carrier digit from a grouped price and a clock from a date',async({page})=>{
+  await openCoreChat(page,null,{size:3,messageAge:86400000});
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), check=dialog.locator('.m3in-check');
+  await dialog.locator('.m3in-trip-toggle').click();
+  await dialog.locator('[data-trip=people]').fill('2');
+  await fillTrip(dialog.locator('fieldset'),'Море','214000');
+  await dialog.locator('[data-trip=outbound]').fill('S7 101');
+  await dialog.getByText('Сверил рейсы, багаж и цену').click();
+  await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+  await dialog.locator('.m3in-trip-apply').click();
+  const review=dialog.getByRole('checkbox');
+  for (const ok of ['Рейс S7 101.', 'Вылет 11.05, рейс S7101.', 'Вылет 14.30.', 'Вылет 14.00.', 'Вылет 00.30.', 'Обратно в 20:00.',
+    'Вылет 14.30, рейс S7 101.']) {
+    await field.fill(ok);
+    await expect(review).toBeEnabled({timeout:1000});
+    await review.check();
+    await expect(check).toBeEnabled();
+  }
+  for (const wrong of ['Рейс S7 100.', 'Вылет 14.05, рейс S7 101.', 'Рейс S7 101. Доплата 7 101 ₽.',
+    'Тур 2x85000', 'Вылет 14.30, рейс SU 999.', 'Обратно 20:30, рейс S7 101.']) {
+    await field.fill(wrong);
+    await expect(review).toBeDisabled({timeout:1000});
+    await expect(check).toBeDisabled();
+  }
+});
