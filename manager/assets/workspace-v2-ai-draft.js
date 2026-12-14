@@ -228,7 +228,7 @@
       if(!isCurrent())return;
       if(unsupportedResult(result)){markProjectUnsupported(saved.snapshot);return}
       if(result?.preparation_policy?.allowed===false){saved.blocked=true;if(ready?.kind!=='generated')clearReady();return}
-      if(result?.http_status===403||result?.http_status===404){saved.blocked=true;clearReady();resetSession({keepReady:true});return}
+      if(denyPreparedAccess(result,saved))return;
       // The server acknowledges the request even when there is no eligible job.
       if(result?.ok===true&&result.preparation_state==='unavailable'){
         attempt.phase='unavailable';
@@ -262,12 +262,55 @@
     if(button.textContent!==label)button.textContent=label;
     button.dataset.aiState=state;button.title=hint;button.setAttribute('aria-label',label+'. '+hint);syncPreferences();
   }
+  // Two attempts can finish within the same SQL second on one revision.
+  // Legacy sources may omit both the attempt and the default source name.
+  const passiveAttempts=new WeakMap();
+  function validAttempt(item){
+    return item.prepared_version===undefined||typeof item.prepared_version==='string'&&/^[a-f0-9]{64}$/.test(item.prepared_version);
+  }
+  function samePrepared(a,b){
+    return a.revision===b.revision&&a.prepared_at===b.prepared_at&&a.should_draft===b.should_draft
+      &&(a.preparation_source??'chatgpt_assistant')===(b.preparation_source??'chatgpt_assistant')
+      &&a.prepared_version===b.prepared_version&&validAttempt(a);
+  }
+  // A failed read cannot revoke an unexpired passive preview.
+  function preparedRejected(result){
+    return result?.ok===true&&result.prepared===false||result?.http_status===409&&result.error==='context_stale';
+  }
+  function passiveAttempt(){
+    return passiveAttempts.get(S.detail?.draft_suggestion)||passiveAttempts.get(ready?.draft_suggestion)||passiveAttempts.get(view?.result?.draft_suggestion);
+  }
+  function denyPreparedAccess(result,saved){
+    if(![403,404].includes(result?.http_status))return false;
+    const revoked=result.http_status===403&&['forbidden','reply_not_allowed'].includes(result.error)
+      ||result.http_status===404&&result.error==='not_found';
+    // A missing route is not a decision about the conversation. The shared
+    // request handler owns CSRF recovery and invalidates the old snapshot.
+    if(passiveAttempt()){
+      if(!revoked)return false;
+      withdrawPassiveAttempt();
+      saved??=watch;
+    }
+    if(saved){saved.blocked=true;clearReady()}
+    resetSession({keepReady:!!saved});return true;
+  }
+  function withdrawPassiveAttempt(result){
+    // Never withdraw a newer detail or a bound status. Those own different
+    // objects, even when the question and displayed wording have not changed.
+    const prior=passiveAttempts.get(S.detail?.draft_suggestion),rejected=!result||preparedRejected(result);
+    if(prior&&(rejected||!samePrepared(prior,result)))S.detail.draft_suggestion=null;
+    if(view?.result?.prepared===true&&(rejected?passiveAttempts.has(view.result.draft_suggestion):!samePrepared(view.result,result))){
+      view.result=null;view.waitingPreparation=true;clearBody();
+      status.textContent=rejected?'Готовый ответ больше недоступен.':'Готовый ответ изменился. Проверьте новый вариант.';
+    }
+  }
   function rememberReady(result,saved,kind){
     if(!manager2()||!currentSnapshot(saved))return;
     const expires=kind==='prepared'?timeValue(result.expires_at):Date.now()+600000;
     if(!expires||expires<=Date.now())return;
     // A metadata poll must not erase the already read private text for this exact proposal.
-    const previous=ready?.kind===kind&&ready.revision===result.revision&&ready.prepared_at===result.prepared_at?ready:null;
+    const previous=ready?.kind===kind&&samePrepared(ready,result)?ready:null;
+    if(kind==='prepared'&&!previous)withdrawPassiveAttempt(result);
     window.clearTimeout?.(expiryTimer);expiryTimer=null;
     ready={...previous,...result,snapshot:saved,kind,expires,prepared_at:result.prepared_at||new Date().toISOString()};
     if(kind==='prepared'&&view&&!view.stale&&hasReadyProposal(ready,saved)&&currentSnapshot(view.snapshot)
@@ -310,15 +353,27 @@
       void readStatus(saved);
     },Math.max(1,Math.min((recentRequest||quickAudit)?1000:15000,saved.until-Date.now())));
   }
-  async function readStatus(saved){
+  async function readStatus(saved,rechecking=false){
     if(saved.audit&&!canReadAudit()){if(watch===saved)stopWatching();return}
-    if(!preparationPermission().allowed||saved.policyToken!==preparationPermission().token){if(watch===saved)stopWatching({keepManual:true});return}
+    if(!preparationPermission().allowed||saved.policyToken!==preparationPermission().token){if(watch===saved)sync();return}
     if(watch===saved&&Date.now()>=saved.until){syncPreparation();return}
     if(watch!==saved||saved.blocked||!visible()||!currentSnapshot(saved.snapshot)||Date.now()>=saved.until||statusFlight)return;
     if(flight){scheduleStatus(saved);return}
     const current={controller:typeof AbortController==='function'?new AbortController():null};statusFlight=current;
     const isCurrent=()=>watch===saved&&statusFlight===current&&preparationPermission().allowed&&saved.policyToken===preparationPermission().token&&visible()&&currentSnapshot(saved.snapshot)&&(!saved.audit||(Date.now()<saved.until&&canReadAudit()));
     const quickUntil=saved.auditQuickUntil;
+    // The passive preview has no question binding. It may fill an empty
+    // screen, but must never race a bound probe or replace a newer detail.
+    let detail=S.detail;
+    const trip=window.WorkspaceV2ReplyEditor?.tripRevision;
+    const acceptsPassiveGhost=()=>S.detail===detail&&trip===window.WorkspaceV2ReplyEditor?.tripRevision
+      &&detail.ghost_binding===undefined&&!detail.draft_suggestion?.ghost_version;
+    // Both polls run every 15 seconds. If an empty transcript wins the
+    // race, verify the attempt once on that screen. Never carry text over.
+    const empty=d=>d.ghost_pending===false&&d.ghost_binding===undefined&&!d.draft_suggestion;
+    const crossedEmpty=()=>!rechecking&&detail!==S.detail&&empty(detail)&&empty(S.detail)
+      &&trip===window.WorkspaceV2ReplyEditor?.tripRevision&&canCompose()
+      &&detail.conversation.channel===S.detail.conversation.channel;
     saved.auditQuickUntil=0;
     try{
       const result=await W.request('ai-draft.php','prepared_status',{conversation_id:saved.snapshot.context.conversationId,latest_message_id:saved.snapshot.latest,...(saved.audit?{ghost_audit:true}:{})},{signal:current.controller?.signal,isCurrent});
@@ -331,32 +386,80 @@
         showGhostAudit(result?.ok===true?result.ghost_audit:null,saved.snapshot);return;
       }
       if(unsupportedResult(result)){markProjectUnsupported(saved.snapshot);return}
-      if(result?.http_status===403||result?.http_status===404){saved.blocked=true;clearReady();resetSession({keepReady:true});return}
+      if(denyPreparedAccess(result,saved))return;
       if(result?.ok===true&&result.prepared===true&&typeof result.should_draft==='boolean'&&typeof result.revision==='string'&&result.revision&&result.latest_message_id===saved.snapshot.latest){
         if(saved.automatic)saved.automatic.phase='complete';
         if(ready?.kind!=='generated'){
+          if(!validAttempt(result)||!(timeValue(result.expires_at)>Date.now())){
+            withdrawPassiveAttempt(result);clearReady();renderButton();return;
+          }
+          const nativeGhost=result.preparation_source==='manager2_automatic'&&result.should_draft;
+          // The panel can still hold this attempt after an empty transcript
+          // removed it from the editor. Verify on that screen with a fresh
+          // preview. Never restore cached text or repeat the metadata read.
+          const prior=nativeGhost&&passiveAttempts.get(ready?.draft_suggestion);
+          // A replacement can arrive while the transcript drops the old
+          // attempt. Fetch its own preview on the new screen in this poll.
+          const refresh=prior?.prepared_version&&result.prepared_version
+            &&prior.trip===trip&&trip===window.WorkspaceV2ReplyEditor?.tripRevision
+            &&prior.channel===S.detail.conversation.channel&&canCompose()&&empty(S.detail)
+            &&(empty(detail)||detail.draft_suggestion===ready.draft_suggestion);
+          const verify=refresh&&samePrepared(prior,result);
+          if(refresh)detail=S.detail;
+          else if(nativeGhost&&crossedEmpty()){current.crossed=true;return}
           rememberReady(result,saved.snapshot,'prepared');
-          if(!hasReadyProposal(ready,saved.snapshot)){
+          // Escape dismisses only this exact version. An open panel still
+          // needs its full check, even if the editor won't display it.
+          const dismissed=verify&&panel.hidden&&window.WorkspaceV2ReplyEditor?.isGhostDismissed?.(ready?.draft_suggestion);
+          if(((verify&&!dismissed)||!hasReadyProposal(ready,saved.snapshot))&&(!nativeGhost||acceptsPassiveGhost())){
             // Passive full-text reads never generate, register use or move focus.
             const proposal=await W.request('ai-draft.php','prepared_preview',{conversation_id:saved.snapshot.context.conversationId,latest_message_id:saved.snapshot.latest},{signal:current.controller?.signal,isCurrent});
             if(!isCurrent())return;
             if(unsupportedResult(proposal)){markProjectUnsupported(saved.snapshot);return}
-            if(proposal?.http_status===403||proposal?.http_status===404){saved.blocked=true;clearReady();resetSession({keepReady:true});return}
-            if((!result.preparation_policy||proposal.preparation_policy?.allowed===true&&proposal.preparation_policy.binding===result.preparation_policy.binding)&&hasReadyProposal(proposal,saved.snapshot)&&proposal.prepared===true&&proposal.should_draft===result.should_draft&&proposal.revision===result.revision&&proposal.prepared_at===result.prepared_at){
-              if(proposal.draft_suggestion?.latest_message_id===saved.snapshot.latest)S.detail.draft_suggestion=proposal.draft_suggestion;
-              rememberReady(proposal,saved.snapshot,'prepared');
-            }else clearReady();
+            if(denyPreparedAccess(proposal,saved))return;
+            if((!result.preparation_policy||proposal.preparation_policy?.allowed===true&&proposal.preparation_policy.binding===result.preparation_policy.binding)&&hasReadyProposal(proposal,saved.snapshot)&&proposal.prepared===true&&samePrepared(proposal,result)
+                &&timeValue(proposal.expires_at)>Date.now()&&timeValue(result.expires_at)>Date.now()){
+              if(nativeGhost&&proposal.draft_suggestion?.latest_message_id===saved.snapshot.latest&&crossedEmpty()){current.crossed=true;return}
+              if(!(nativeGhost||proposal.draft_suggestion)||acceptsPassiveGhost()){
+                if(proposal.draft_suggestion?.latest_message_id===saved.snapshot.latest
+                    &&canCompose()&&!detail.owner_read&&!detail.supervisor_read){
+                  detail.draft_suggestion=proposal.draft_suggestion;
+                  passiveAttempts.set(detail.draft_suggestion,{...result,policyToken:saved.policyToken,trip,channel:detail.conversation.channel});
+                  // Arrival is independent of typing. Only the editor can
+                  // report an impression, or attach a receipt to a real read.
+                  window.WorkspaceV2ReplyEditor?.receiveGhostDetail?.(detail,'preview',trip);
+                }
+                rememberReady(proposal,saved.snapshot,'prepared');
+              }
+            }else if(!verify||proposal?.ok===true||preparedRejected(proposal)){
+              const replaced=proposal?.prepared===true&&proposal.prepared_version&&validAttempt(proposal)
+                &&proposal.prepared_version!==result.prepared_version;
+              if(verify&&(preparedRejected(proposal)||replaced))withdrawPassiveAttempt(proposal);
+              clearReady();
+            }
           }
         }
-      }else if(ready?.kind!=='generated'){
-        clearReady();
-        if(result?.ok===true&&result.prepared===false&&result.automatic_preparation===true)await ensureAutomatic(saved,current,isCurrent);
-      }
+      }else if(preparedRejected(result)){
+        withdrawPassiveAttempt(result);
+        if(ready?.kind!=='generated'){
+          clearReady();
+          if(!rechecking&&result.ok===true&&result.prepared===false&&result.automatic_preparation===true)await ensureAutomatic(saved,current,isCurrent);
+        }
+      }else if(ready?.kind!=='generated'&&!passiveAttempts.has(ready?.draft_suggestion))clearReady();
       renderButton();
-    }catch(error){if(isCurrent()&&saved.audit)clearGhostAudit();else if(isCurrent()&&ready?.kind!=='generated'){clearReady();renderButton()}}
-    finally{if(statusFlight===current){statusFlight=null;syncPreparation();if(saved.refreshStatus){saved.refreshStatus=false;void readStatus(saved)}else scheduleStatus(saved)}}
+    }catch(error){
+      if(isCurrent()&&saved.audit)clearGhostAudit();
+      else if(isCurrent()&&ready?.kind!=='generated'&&!passiveAttempts.has(ready?.draft_suggestion)){clearReady();renderButton()}
+    }finally{
+      if(statusFlight===current){
+        statusFlight=null;syncPreparation();
+        if(current.crossed)void readStatus(saved,true);
+        else if(saved.refreshStatus){saved.refreshStatus=false;void readStatus(saved)}
+        else scheduleStatus(saved);
+      }
+    }
   }
-  function syncWatch(){
+  function syncWatch(recheckPrepared){
     syncAutomaticIdentity();
     // A server predating the new preference does not advertise readiness support.
     if(!manager2()||!(canCompose()||ownerRead())||!visible()||window.WorkspaceV2PersonalWorkspace?.supportsAiReadiness?.()===false){stopWatching();return}
@@ -364,9 +467,13 @@
     const permission=preparationPermission(),audit=auditMode();
     if(audit&&!canReadAudit()){stopWatching();return}
     if(projectUnsupported())return;
+    // A later enabled rule can follow a pause while the tab was hidden.
+    // Never carry a passive answer across that change, even on a failed poll.
+    const prior=passiveAttempt();
+    if(prior&&(!permission.allowed||prior.policyToken!==permission.token))withdrawPassiveAttempt();
     if(!permission.allowed){stopWatching({keepManual:true});return}
     if(watch&&watch.audit===audit&&watch.policyToken===permission.token&&currentSnapshot(watch.snapshot))return;
-    stopWatching({keepManual:true});watch={snapshot:snapshot(),audit,auditQuickUntil:audit?Date.now()+15000:0,policyToken:permission.token,until:Math.min(Date.now()+600000,permission.until||Infinity)};void readStatus(watch);
+    stopWatching({keepManual:true});watch={snapshot:snapshot(),audit,auditQuickUntil:audit?Date.now()+15000:0,policyToken:permission.token,until:Math.min(Date.now()+600000,permission.until||Infinity)};void readStatus(watch,recheckPrepared);
   }
   function selection(){const reply=$('replyText');return {start:reply.selectionStart,end:reply.selectionEnd,direction:reply.selectionDirection,top:reply.scrollTop,left:reply.scrollLeft}}
   function restoreSelection(saved){
@@ -411,7 +518,7 @@
     retry.textContent='Подготовить новый ответ';
     status.textContent='Переписка изменилась. Сформируйте ответ заново.';setBusy(false);
   }
-  function sync(){
+  function sync({recheckPrepared=false}={}){
     if(!bound)return;
     const supervised=supervisorRead(),host=editablePreview()?(supervised?$('conversationZone'):$('composer')):assistantHost()||(supervised?$('conversationZone'):$('composer'));
     if(host&&panel.parentElement!==host)host.appendChild(panel);
@@ -424,7 +531,7 @@
     if(view&&!currentSnapshot(view.snapshot))stale();
     const disabled=!canAnalyze()||!!flight;if(button.disabled!==disabled)button.disabled=disabled;
     if(preparationSettings){if(editablePreview())window.Manager2Presentation?.registerConversationTool?.(preparationSettings);const c=S.detail?.conversation;const hidden=!!$('m2ReplyEditor')?.open||!(Number(c?.id)===Number(S.current)&&(Number(c.manager_id)===Number(S.manager?.id)&&c.status==='manager'||ownerRead()&&Number(c.manager_id||0)===0));if(preparationSettings.hidden!==hidden)preparationSettings.hidden=hidden;}
-    syncWatch();renderButton();
+    syncWatch(recheckPrepared);renderButton();
     positionPanel();
   }
   function addText(tag,className,text){
@@ -523,7 +630,7 @@
     if(unsupportedResult(result)){markProjectUnsupported(view.snapshot);return}
     if(['context_changed','context_stale','stale_context','stale_revision','revision_changed'].includes(result?.error)){stale();return}
     if(action==='prepared'){
-      if(result?.http_status===403||result?.http_status===404){resetSession();return}
+      if(denyPreparedAccess(result))return;
       if(view.retryAction==='prepared'){status.textContent='Не удалось проверить AI-подсказку. Текст и файлы сохранены. Повторите проверку.';return}
       status.textContent='Не удалось проверить готовый ответ. Ваш текст и вложения сохранены. Можно сформировать ответ заново.';return;
     }
@@ -623,8 +730,12 @@
         const registered=await W.request('ai-draft.php','prepared',{conversation_id:saved.context.conversationId,latest_message_id:saved.latest},{signal:current.controller?.signal,isCurrent});
         if(!isCurrent()){sync();return false}
         if(unsupportedResult(registered)){markProjectUnsupported(saved);return false}
-        if(registered?.http_status===403||registered?.http_status===404){resetSession();return false}
-        if(!validResult(registered,saved)||registered.prepared!==true||registered.revision!==result.revision||registered.draft!==result.draft||registered.prepared_at!==result.prepared_at){
+        if(denyPreparedAccess(registered))return false;
+        if(!validResult(registered,saved)||registered.prepared!==true||!samePrepared(registered,result)||registered.draft!==result.draft){
+          if(preparedRejected(registered)||validResult(registered,saved)&&registered.prepared===true){
+            withdrawPassiveAttempt(registered);clearReady();
+            showInsertionIssue(saved,'AI-подсказка изменилась. Проверьте актуальный вариант.');return false;
+          }
           view.insertionIssue=true;status.textContent='Не удалось проверить сохранённый AI-ответ. Текст и файлы сохранены. Повторите вставку.';return false;
         }
         draftId=validDraftId(registered.draft_id)?registered.draft_id:null;
@@ -633,8 +744,9 @@
       if(!isCurrent()){sync();return false}
       if(unsupportedResult(checked)){markProjectUnsupported(saved);return false}
       if(checked?.ok!==true||checked.revision!==result.revision||checked.latest_message_id!==saved.latest){
-        if(checked?.http_status===403||checked?.http_status===404){resetSession();return false}
+        if(denyPreparedAccess(checked))return false;
         view.insertionIssue=true;
+        if(result.prepared===true&&preparedRejected(checked))withdrawPassiveAttempt(checked);
         if(checked?.ok===true||['context_changed','context_stale','stale_context','stale_revision','revision_changed'].includes(checked?.error))stale();
         else status.textContent='Не удалось проверить контекст. Текст и файлы сохранены. Повторите вставку.';
         return false;
@@ -678,8 +790,9 @@
       const result=await W.request('ai-draft.php','prepared',{conversation_id:saved.context.conversationId,latest_message_id:saved.latest},{signal:current.controller?.signal,isCurrent});
       if(!isCurrent())return false;
       if(unsupportedResult(result)){markProjectUnsupported(saved);showInsertionIssue(saved,unsupportedProjectText);return false}
-      if(result?.http_status===403||result?.http_status===404){resetSession();return false}
-      if(!validResult(result,saved)||result.prepared!==true||result.revision!==candidate.revision||result.draft!==candidate.draft||result.prepared_at!==candidate.prepared_at){
+      if(denyPreparedAccess(result))return false;
+      if(!validResult(result,saved)||result.prepared!==true||!samePrepared(result,candidate)||result.draft!==candidate.draft){
+        if(preparedRejected(result)||validResult(result,saved)&&result.prepared===true)withdrawPassiveAttempt(result);
         clearReady();showInsertionIssue(saved,result?.ok===true?'AI-подсказка изменилась. Проверьте актуальный вариант.':'Не удалось проверить AI-подсказку. Текст и файлы сохранены. Повторите проверку.');return false;
       }
       if($('replyText').value!=='')return false;
