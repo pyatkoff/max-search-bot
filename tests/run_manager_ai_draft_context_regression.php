@@ -778,6 +778,15 @@ INSERT INTO catalog_countries VALUES(1,'Египет',1),(4,'Турция',1),(9
             && !$reference['coverage_complete'] && !$reference['current_price_verified']
             && $reference['matrix_pair_counts']===['all'=>3,'direct'=>2,'charter'=>2,'direct_charter'=>1]);
         $catalogReader=new ReflectionMethod(ManagerAiDraftReferenceContext::class,'catalogRoutes');
+        $syncTime=strtotime($synced.' UTC');
+        $readAt=static fn(int $delta,string $text='из Краснодара'):array=>$catalogReader->invoke(null,[$text],$syncTime+$delta);
+        $current=$readAt(0);
+        draftContextCheck('repeat projections use current time for both stale and future clock boundaries',
+            $current===$readAt(86400) && $readAt(86401)['catalog_stale']
+            && $readAt(-301)['catalog_stale'] && !$readAt(-300)['catalog_stale']
+            && $readAt(-300)['catalog_synced_at']===gmdate('Y-m-d\TH:i:s\Z',$syncTime-300));
+        draftContextCheck('the same catalogue follows changed customer text immediately',
+            array_column($readAt(0,'из Москвы')['departures'],'departure_id')===[1] && $current===$readAt(0));
         $staleCatalog=$catalogReader->invoke(null,['из Краснодара'],time()+86401);
         draftContextCheck('a readable old catalogue is explicitly stale',
             $staleCatalog['status']==='available' && $staleCatalog['catalog_stale']);
@@ -793,7 +802,16 @@ INSERT INTO catalog_countries VALUES(1,'Египет',1),(4,'Турция',1),(9
         $changed=draftContextCapture($pdo);
         draftContextCheck('a matrix change invalidates the reply context without a new customer message',
             $beforeRevision!==$changed['reference_context']->revision());
+        $prior=$readAt(0);
+        $catalog->exec("UPDATE catalog_countries SET name='Ливан' WHERE id=1");
+        $renamed=$readAt(0);
+        draftContextCheck('same sync time and row count cannot mask a country rename',
+            $prior['catalog_synced_at']===$renamed['catalog_synced_at']
+            && $prior['departures'][0]['countries'][0]['country']==='Египет'
+            && $renamed['departures'][0]['countries'][0]['country']==='Ливан');
         $catalog->exec('DROP TABLE catalog_departure_countries_direct');
+        draftContextCheck('a failed SQL read cannot reuse previously available routes',
+            $readAt(0)['status']==='unavailable');
         $failed=ManagerAiDraftReferenceContext::travelReferenceHealth();
         draftContextCheck('unreadable catalogue fallback exposes only fixed failure metadata',
             isset($failed['catalog_reason']) && !str_contains(json_encode($failed),'SQLSTATE')

@@ -71,9 +71,13 @@ final class ManagerDraftPilotCollector
                 $seen[$id] = true;
                 try {
                     if (($selection['lane']??null)==='fresh') {
-                        $input=ManagerPreparationEligibility::input($pdo,$id,$capturedAtUtc);
+                        $source=ManagerPreparationEligibility::source($pdo,$id,$capturedAtUtc);
+                        $input=$source['revision']??null;
                         if($input===null){self::skip($skipped,'changed_since_selection');continue;}
-                        if(ManagerPreparationEligibility::handled($pdo,$id,$actor,(string)$candidate['project_key'],$input,true)!==null){
+                        $handled=ManagerPreparationEligibility::handled($pdo,$id,$actor,(string)$candidate['project_key'],$input,true);
+                        $skip=empty($selection['automatic'])?$handled!==null
+                            : !ManagerPreparedReplyService::needsBackgroundRefresh($pdo,$id,$actor,$source,$handled,(int)$candidate['latest_message_id']);
+                        if($skip){
                             self::skip($skipped,'already_prepared');continue;
                         }
                     }
