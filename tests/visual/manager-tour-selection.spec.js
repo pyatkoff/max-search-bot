@@ -244,8 +244,17 @@ test('collector selection link leaves the original tab reply and selected file i
 });
 
 test('collector popup opens current and saved-row selections with captured targets',async({page})=>{
- const s=await pricePopupFixture(page,{state:'saved'});await page.getByRole('button',{name:'Открыть подборку',exact:true}).click();expect(s.commands.find(x=>x.type==='open_manager')).toEqual({type:'open_manager',target:s.state.target});
- s.state.target={...s.state.target,conversation_id:12,client:'Другой синтетический клиент'};await page.reload();await page.getByRole('button',{name:'Открыть эту подборку',exact:true}).click();expect(s.commands.filter(x=>x.type==='open_manager').at(-1)).toEqual({type:'open_manager',target:s.state.items[0].target,operation_id:s.operation});expect(s.commands.some(x=>['confirm','save_edit','retry','variant'].includes(x.type))).toBe(false);
+ const s=await pricePopupFixture(page,{state:'saved'});
+ // A completed click does not imply the async fixture has received the command.
+ const opens=()=>s.commands.filter(x=>x.type==='open_manager');
+ const current={type:'open_manager',target:copy(s.state.target)};
+ await page.getByRole('button',{name:'Открыть подборку',exact:true}).click();
+ await expect.poll(opens).toEqual([current]);
+ s.state.target={...s.state.target,conversation_id:12,client:'Другой синтетический клиент'};
+ await page.reload();
+ await page.getByRole('button',{name:'Открыть эту подборку',exact:true}).click();
+ await expect.poll(opens).toEqual([current,{type:'open_manager',target:s.state.items[0].target,operation_id:s.operation}]);
+ expect(s.commands.some(x=>['confirm','save_edit','retry','variant'].includes(x.type))).toBe(false);
 });
 
 test('collector stale popup navigation explains the changed target without an import',async({page})=>{
