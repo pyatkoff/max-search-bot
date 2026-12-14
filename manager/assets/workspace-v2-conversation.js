@@ -14,17 +14,23 @@ async function acknowledgeShown(){
   const view=readView,box=$('messages');if(!view||!readCurrent(view)||view.pending||!box?.getBoundingClientRect)return;
   const rect=box.getBoundingClientRect();if(rect.height<=0||rect.width<=0)return;
   const customer=new Set((S.detail?.messages||[]).filter(m=>m.direction==='inbound'&&m.sender_type==='customer').map(m=>Number(m.id)));
+  let receipt,questionVisible=false;
+  try{receipt=window.WorkspaceV2ReplyEditor?.ghostReadReceipt?.()}catch{/* A diagnostic failure cannot block read acknowledgement. */}
   for(const node of box.children){
     const id=Number(node.dataset.scrollMessageKey);if(id<=view.last||!customer.has(id))continue;
     const r=node.getBoundingClientRect(),top=Math.max(rect.top,r.top,0),bottom=Math.min(rect.bottom,r.bottom,window.innerHeight),left=Math.max(rect.left,r.left,0),right=Math.min(rect.right,r.right,window.innerWidth);
     if(bottom<=top||right<=left)continue;
     const hit=document.elementFromPoint?.((left+right)/2,(top+bottom)/2);if(hit&&!node.contains(hit))continue;
+    // seen may include earlier frames. A receipt needs a current hit on this row.
+    if(hit&&receipt?.message_id===id)questionVisible=true;
     view.seen.add(id);
   }
   const ids=[...view.seen].filter(id=>id>view.last).sort((a,b)=>a-b).slice(0,200),attempt=JSON.stringify(ids);
   if(!ids.length||view.attempt===attempt)return;view.attempt=attempt;view.pending=true;
   try{
-    const result=await api('ack_read',{conversation_id:Number(S.current),message_ids:ids,read_context:view.context},{isCurrent:()=>readCurrent(view)});
+    const data={conversation_id:Number(S.current),message_ids:ids,read_context:view.context};
+    if(questionVisible&&ids.includes(receipt.message_id))data.ghost_receipt=receipt;
+    const result=await api('ack_read',data,{isCurrent:()=>readCurrent(view)});
     if(!readCurrent(view)||result?.ok!==true||result.read_state?.context!==view.context)return;
     const previous=view.last;view.last=Math.max(view.last,Number(result.read_state.last_read_message_id)||0);S.detail.read_state=result.read_state;window.WorkspaceV2History?.render();
     for(const id of view.seen)if(id<=view.last)view.seen.delete(id);
@@ -141,6 +147,23 @@ function sendFailureNotice(failure,fallback=''){
 }
 function renderDeliveryFailure(failure,fallback=''){const el=$('deliveryFailure');if(!el)return;const f=failure||null;if(!f){el.textContent='';el.classList.add('hidden');applyInteractionState();return}const message=sendFailureNotice(f,fallback);el.textContent=message;el.classList.remove('hidden');el.classList.toggle('suspended',String(f.category||'')==='suspended');applyInteractionState()}
 function autoGrow(){if(window.WorkspaceV2ReplyEditor?.resize())return;const el=$('replyText');if(!el)return;el.style.height='auto';el.style.height=Math.min(150,Math.max(38,el.scrollHeight))+'px'}
+// Advisory only: the version lives with this in-memory draft and is never persisted.
+function rememberAcceptedGhost(version){
+  const draft=drafts.get(Number(S.current));
+  if(draft?.text&&typeof version==='string'&&/^[a-f0-9]{64}$/.test(version))draft.ghostVersion=version;
+}
+function rememberGhostReplacement(replaced){
+  const draft=drafts.get(Number(S.current));
+  if(!draft?.ghostVersion)return false;
+  // Missing delivery is inconclusive. Only another confirmed version can
+  // change this decision for the same accepted draft.
+  if(typeof replaced==='boolean')draft.ghostReplaced=replaced;
+  return draft.ghostReplaced;
+}
+function markGhostProfileSaved(){
+  const draft=drafts.get(Number(S.current));
+  if(draft?.ghostVersion)draft.ghostProfileSaved=true;
+}
 function saveDraft(id=S.current,aiDraftId=undefined,aiPreview=undefined){
   const reply=$('replyText'),key=Number(id||0);if(!reply||!key)return;
   const text=reply.value,previous=drafts.get(key),candidate=aiDraftId===undefined?previous?.aiDraftId:aiDraftId;
@@ -148,7 +171,7 @@ function saveDraft(id=S.current,aiDraftId=undefined,aiPreview=undefined){
   // Untouched AI text is a local preview, never a persisted human draft.
   const preview=aiPreview===undefined&&previous?.text===text?previous.aiPreview:aiPreview;
   const version=previous&&previous.text===text&&(previous.aiDraftId||null)===trackedId?previous.version:++draftSequence;
-  drafts.delete(key);if(text||previous?.attempt)drafts.set(key,{text,updatedAt:Date.now(),version,...(trackedId?{aiDraftId:trackedId}:{}),...(preview?{aiPreview:preview}:{}),...(previous?.attempt?{attempt:previous.attempt}:{})});persistReplySession();reply.classList.toggle('aiDraftPreview',!!preview);applyComposerState();
+  drafts.delete(key);if(text||previous?.attempt)drafts.set(key,{text,updatedAt:Date.now(),version,...(trackedId?{aiDraftId:trackedId}:{}),...(text&&!preview&&previous?.ghostVersion?{ghostVersion:previous.ghostVersion,ghostProfileSaved:previous.ghostProfileSaved,ghostReplaced:previous.ghostReplaced}:{}),...(preview?{aiPreview:preview}:{}),...(previous?.attempt?{attempt:previous.attempt}:{})});persistReplySession();reply.classList.toggle('aiDraftPreview',!!preview);applyComposerState();
 }
 function restoreDraft(id=S.current){const reply=$('replyText'),key=Number(id||0);if(!reply)return;// Returning to a chat requires a new authorized ready read, not a stored preview.
   if(drafts.get(key)?.aiPreview&&!pendingAttempt(key))drafts.delete(key);
@@ -495,6 +518,11 @@ function refreshFromPush(captured,messageId){
   }else void refreshVisible();
   return true;
 }
+function waitForVisibleRefresh(){
+  const flight=refreshPending;
+  if(!flight||flight.key!==JSON.stringify(historyContext()))return;
+  return flight.done??=new Promise(resolve=>{flight.finish=resolve});
+}
 async function refreshVisible(){
   if(!canRefreshVisible())return false;
   // A different confirmed context may proceed before an obsolete read settles.
@@ -505,6 +533,10 @@ async function refreshVisible(){
   const flight={key};refreshPending=flight;
   let accepted=false;
   try{
+    const requestedTrip=window.WorkspaceV2ReplyEditor?.tripRevision;
+    const requestedAt=Date.now();
+    const pendingAtStart=S.detail?.ghost_pending===true&&!S.detail.draft_suggestion;
+    const emptyAtStart=S.detail?.ghost_pending===false&&!S.detail.draft_suggestion&&!S.detail.ghost_binding;
     const d=await api('detail',{conversation_id:target},{isCurrent:stillCurrent});
     if(!stillCurrent())return false;
     if(!d?.ok){
@@ -513,6 +545,7 @@ async function refreshVisible(){
       return false;
     }
     if(Number(d.conversation?.id)!==target){setRefreshStatus('Не удалось обновить переписку. Показаны последние загруженные сообщения.');return false}
+    window.WorkspaceV2ReplyEditor?.receiveGhostDetail?.(d,'refresh',requestedTrip,pendingAtStart,requestedAt,emptyAtStart);
     const previous=S.detail,c=d.conversation;d.messages=window.WorkspaceV2History?.applyLatest(d)||d.messages||[];const changed=JSON.stringify(previous.messages||[])!==JSON.stringify(d.messages||[]),failureChanged=JSON.stringify(previous.delivery_failure||null)!==JSON.stringify(d.delivery_failure||null);
     const choicesChanged=JSON.stringify(previous.tour_choices||null)!==JSON.stringify(d.tour_choices||null);
     const actionsChanged=accessLost||failureChanged||previous.supervisor_read!==d.supervisor_read||previous.owner_read!==d.owner_read||JSON.stringify([previous.conversation.manager_id,previous.conversation.status,previous.conversation.manager_name])!==JSON.stringify([c.manager_id,c.status,c.manager_name]);
@@ -528,6 +561,7 @@ async function refreshVisible(){
     acceptReadPage(d);window.WorkspaceV2RequestProfile?.refresh();void window.WorkspaceV2History?.recoverGap?.();accepted=true;return true;
   }catch(e){if(stillCurrent())setRefreshStatus('Не удалось обновить переписку. Показаны последние загруженные сообщения.');return false}
   finally{
+    flight.finish?.();
     if(refreshPending===flight){
       refreshPending=null;
       if(accepted&&flight.arrivals&&stillCurrent()&&capturePushTarget()&&(flight.overflow||[...flight.arrivals].some(id=>!containsMessage(id))))void refreshVisible();
@@ -573,7 +607,8 @@ async function open(id,options={}){
   // never holds the authorized transcript or composer behind a slow card request.
   // Card editors need catalog options; the transcript and composer do not.
   const leadRequest=Promise.all([Promise.resolve().then(()=>pipe('detail',{conversation_id:target},{isCurrent:validContext})),W.whenCatalogReady?.()]).then(([lead])=>lead).catch(()=>null);
-  const openUnread=switching&&options.stickToBottom!==true;
+  const requestedTrip=window.WorkspaceV2ReplyEditor?.tripRevision;
+  const openUnread=switching&&options.stickToBottom!==true,requestedAt=Date.now();
   let d;try{d=await api('detail',{conversation_id:target,...(openUnread?{open_unread:true}:{})},{signal:options.signal,isCurrent:validContext})}catch(e){d=null}
   if(opening===seq)opening=0;
   if(!validContext()||(options.restoreSession&&savedSelection!==target))return false;
@@ -585,6 +620,7 @@ async function open(id,options={}){
   }
   // Explicit planning must not erase a task edit started while these reads waited.
   if(taskDraftBlocks()){restoreRetainedOpen(previous);setLoadStatus();return false}
+  window.WorkspaceV2ReplyEditor?.receiveGhostDetail?.(d,switching?'open':'refresh',requestedTrip,false,requestedAt);
   if(switching){window.WorkspaceV2ConversationSearch?.reset();window.WorkspaceV2ConversationMaterials?.reset();window.WorkspaceV2Media?.preserveDraft?.(previous)}
   clearLifecycleIssue();accessLost=false;S.current=target;S.detail={...d,lead:null};S.detail.messages=window.WorkspaceV2History?.applyLatest(S.detail,{reset:!retainLoaded,retainLoaded})||d.messages||[];rememberSelection(target);setReplyStatus();setLoadStatus();
   window.WorkspaceV2Media?.configure(S.csrf,target);
@@ -887,9 +923,22 @@ function bind(){
   // moving the native click target. Keep pointer focus stable; keyboard focus and
   // the native click/submit remain unchanged. Never send from a pointer-down event.
   $('sendReply')?.addEventListener('mousedown',e=>{if(e.button===0)e.preventDefault()});
+  // Only detach an accepted version if the same draft actually changed
+  // after a full selection. A cancelled paste must leave the warning intact.
+  let replacingGhost=null;
+  reply.addEventListener('beforeinput',event=>{
+    const draft=drafts.get(Number(S.current));
+    replacingGhost=event.isTrusted&&draft?.ghostVersion&&event.inputType?.startsWith('insert')
+      &&reply.selectionStart===0&&reply.selectionEnd===reply.value.length?draft:null;
+  });
+  reply.addEventListener('input',event=>{
+    if(event.isTrusted&&replacingGhost&&replacingGhost===drafts.get(Number(S.current))&&reply.value!==replacingGhost.text)
+      delete replacingGhost.ghostVersion;
+    replacingGhost=null;
+  });
   reply.addEventListener('input',()=>{saveDraft(S.current,undefined,null);autoGrow()});
   reply.addEventListener('keydown',e=>{if(!e.isComposing&&e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();form.requestSubmit()}});
   document.querySelectorAll('.quickReplies [data-reply]').forEach(b=>b.onclick=()=>addQuickReply(b.dataset.reply))
 }
-window.WorkspaceV2Conversation={syncComposer:applyInteractionState,pendingCalculation:intentId=>{const a=pendingAttempt();return !!calculationAttempt(a)&&(!intentId||a.calculationIntentId===intentId)},hasReadAccess:()=>!accessLost&&!S.authExpired,renderHandoffContext,invalidateMessageAccess:loseHistoryAccess,renderMessageContext,canNavigateMessages:()=>isCurrentHistory(historyContext()),acceptReadPage,bind,open,cancelPendingOpen,refreshVisible,capturePushTarget,refreshFromPush,captureRefreshContext:historyContext,activateReplySession,rememberSelection,getSavedSelection:()=>savedSelection,getOpenGeneration:()=>openSeq,suspendForAuthRecovery,resetForIdentityChange,refreshLeadData,renderMessages,loadOlder,renderHeader,renderDeliveryFailure,messageTime,sendReply,settleMediaFeedback,saveDraft,restoreDraft,setLoadStatus,captureReplyContext,captureQuickReplyReplacement,canReplaceQuickReply,insertQuickReply,insertAiDraft,previewAiDraft,discardAiPreview,aiDraftPreview,openSearch,nextWaiting};
+window.WorkspaceV2Conversation={waitForVisibleRefresh,rememberAcceptedGhost,rememberGhostReplacement,markGhostProfileSaved,ghostProfileSaved:()=>drafts.get(Number(S.current))?.ghostProfileSaved,draftGhostVersion:()=>drafts.get(Number(S.current))?.ghostVersion,syncComposer:applyInteractionState,pendingCalculation:intentId=>{const a=pendingAttempt();return !!calculationAttempt(a)&&(!intentId||a.calculationIntentId===intentId)},hasReadAccess:()=>!accessLost&&!S.authExpired,renderHandoffContext,invalidateMessageAccess:loseHistoryAccess,renderMessageContext,canNavigateMessages:()=>isCurrentHistory(historyContext()),acceptReadPage,bind,open,cancelPendingOpen,refreshVisible,capturePushTarget,refreshFromPush,captureRefreshContext:historyContext,activateReplySession,rememberSelection,getSavedSelection:()=>savedSelection,getOpenGeneration:()=>openSeq,suspendForAuthRecovery,resetForIdentityChange,refreshLeadData,renderMessages,loadOlder,renderHeader,renderDeliveryFailure,messageTime,sendReply,settleMediaFeedback,saveDraft,restoreDraft,setLoadStatus,captureReplyContext,captureQuickReplyReplacement,canReplaceQuickReply,insertQuickReply,insertAiDraft,previewAiDraft,discardAiPreview,aiDraftPreview,openSearch,nextWaiting};
 })();

@@ -90,7 +90,9 @@ async function startOAuthFixture(sourceRoot, {legacyFormPolicy=false,profile='le
       }
       callbacks.push(url);
       response.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'});
-      response.end('<!doctype html><title>Synthetic callback</title><p>Callback intercepted locally</p>');
+      // Keep the synthetic page self-contained. Chromium otherwise requests
+      // /favicon.ico, which must still fail the strict callback-only check.
+      response.end('<!doctype html><title>Synthetic callback</title><link rel="icon" href="data:,"><p>Callback intercepted locally</p>');
     }));
     await listen(callbackServer);
     // Route handlers need not see a redirected request. A deny-by-default
