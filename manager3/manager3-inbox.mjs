@@ -373,8 +373,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
 
   // Resolve against the original pair before filtering to the chosen offers.
   // A matching flight or fee on the other itinerary cannot confirm this one.
-  function offerContext(part,facts,offers,retired) {
-    const text=canonical(part.trim()).toLowerCase();
+  function offerContext(text,facts,offers,retired) {
     const label=/^(?:вариант ([12])|(первый|второй)(?: вариант)?|у (первого|второго)(?: варианта)?)(?: ?[:·—–-] ?| )/.exec(text);
     function scoped(number,rest) {
       return {text:rest,number,offers:facts?.filter(offer=>offer.number===number)};
@@ -390,7 +389,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
 
   // The trip is the only source of confirmed amounts. A date or a flight
   // number on its own is not a price. Work in kopecks throughout.
-  function amountIssue(text,retired,facts,feeOffers=facts) {
+  function amountIssue(text,retired,facts) {
     if (!/\d/.test(text)) return null;
     // No exchange rate is part of the verified ruble quote.
     if (/(?:[$€£¥] *\d|\d\s*(?:[$€£¥]|usd|eur|доллар[а-я]*|евро))/iu.test(text)) return 'unconfirmed';
@@ -417,7 +416,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (!money && !price && !fee) continue;
       // A base fare without the supplements cannot stand for a full total.
       // Explicit base and difference statements are handled by checkClaim.
-      if (!(fee?feeOffers:facts)?.some(offer=>{
+      if (!facts?.some(offer=>{
         if (!fee) return offer.total===amount;
         const after=/^ *(туда и обратно|за оба перелёта|туда|обратно)(?![а-яё])/iu.exec(suffix)?.[1].toLowerCase();
         const before=/(туда и обратно|за оба перелёта|туда|обратно)(?: (?:доплата |доплата за |за )?багаж| доплата)?$/u.exec(cue)?.[1];
@@ -605,6 +604,42 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       yield part;
     }
   }
+  // Keep a question, “туда и обратно”, a comparison and its total,
+  // and a date and its flight together. A decimal comma is not a break.
+  function clauseBreak(text) {
+    if (text.endsWith('?')) return null;
+    for (const match of text.matchAll(/(?:,(?!\d)|;) ?(?:(?:а|и|но) )?| и /gu)) {
+      const left=text.slice(0,match.index), right=text.slice(match.index+match[0].length);
+      if (left.endsWith('туда') && right.startsWith('обратно')) continue;
+      if (/(?:дешевле|выгоднее|дороже)(?: (?:первого|второго)(?: варианта)?)?$/u.test(left) &&
+          right.startsWith('всего ')) continue;
+      if (/(?:\d[:.]\d{2}|\.\d{4})$/.test(left) &&
+          /^(?:рейс )?(?:[a-z][a-z0-9]|\d[a-z]|[а-яё]{2})[ -]?\d{1,4}/u.test(right)) continue;
+      return match;
+    }
+    return null;
+  }
+
+  // Keep the sentence intact for review and undo. Within it, a hotel or
+  // option applies to the following clauses until another one is named.
+  function* replyClauses(part,facts,offers,retired) {
+    let rest=canonical(part.trim()).toLowerCase();
+    let scope;
+    do {
+      const context=offerContext(rest,facts,offers,retired);
+      const inherited=!context.number && !!scope;
+      if (context.number) scope=context;
+      const {text}=context;
+      const separator=clauseBreak(text);
+      const end=separator?separator.index:text.length;
+      const clause=text.slice(0,end);
+      yield {raw:rest.slice(0,rest.length-text.length+end),inherited,
+        context:{...(scope || context),text:clause}};
+      if (!separator) break;
+      rest=text.slice(end+separator[0].length);
+    } while (rest);
+  }
+
   function inspectReply(text,retired,facts,offers=[]) {
     if (!text) return null;
     const removed=[], kept=[], spans=[];
@@ -614,21 +649,25 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const lineStart=input, spanStart=spans.length;
       let rest='', affected=false;
       for (const part of replyParts(line,offers,retired)) {
-        // A current difference can equal a retired fee. Only a fully
-        // matched statement can establish what the amount refers to.
-        const claim=checkClaim(part,facts || (retired ? [] : null),offers,retired);
-        ambiguous ||= claim==='ambiguous';
-        const context=offerContext(part,facts,offers,retired);
-        const issue=claim===true?null:amountIssue(part,retired,facts,context.offers);
-        const bagMismatch=!!(facts || retired) && baggageMismatch(context.text,context.offers);
-        const mismatch=!!(facts || retired) && routeMismatch(context);
-        if (issue || claim===false || claim==='ambiguous' || mismatch || bagMismatch) {
-          ambiguous ||= context.number==='ambiguous';
+        let flagged=false;
+        for (const {raw,context,inherited} of replyClauses(part,facts,offers,retired)) {
+          // A difference may equal a retired fee. Only a fully matched
+          // claim can establish what the amount refers to.
+          const prices=inherited?context.offers:facts;
+          const claim=checkClaim(raw,prices || (retired ? [] : null),offers,retired);
+          const issue=claim===true?null:amountIssue(raw,retired,context.offers);
+          const bagMismatch=!!(facts || retired) && baggageMismatch(context.text,context.offers);
+          const mismatch=!!(facts || retired) && routeMismatch(context);
+          if (!issue && claim!==false && claim!=='ambiguous' && !mismatch && !bagMismatch) continue;
+          flagged=true;
+          ambiguous ||= claim==='ambiguous' || context.number==='ambiguous';
           bags ||= bagMismatch;
           route ||= mismatch;
           obsolete ||= issue==='obsolete';
           conflict ||= claim===false;
           unconfirmed ||= issue==='unconfirmed' && claim!==false;
+        }
+        if (flagged) {
           affected=true;
           removed.push(part.trim());
         } else {

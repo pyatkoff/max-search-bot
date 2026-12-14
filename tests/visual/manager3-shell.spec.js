@@ -4816,7 +4816,7 @@ for (const expireFirst of [true,false]) {
   });
 }
 
-async function interruptedCoreReply(page,width,secondName) {
+async function interruptedCoreReply(page,width,secondName,prepare) {
   const conversations=['Елена','Мария','Алексей'].map((display_name,i)=>({
     id:i+7,display_name,project_key:'anytour',channel:'telegram',last_preview_text:'Вопрос '+(i+7)
   }));
@@ -4849,8 +4849,11 @@ async function interruptedCoreReply(page,width,secondName) {
   await rows.first().click();
   await write.click();
   await dialog.getByRole('combobox',{name:'Поездка',exact:true}).selectOption('new');
-  await field.fill('Проверяю вылет для семьи.');
-  await field.evaluate(e=>e.setSelectionRange(2,6));
+  if (prepare) await prepare(dialog,field);
+  else {
+    await field.fill('Проверяю вылет для семьи.');
+    await field.evaluate(e=>e.setSelectionRange(2,6));
+  }
   await close();
   if (width<701) await page.locator('.m3in-back').click();
   await rows.nth(1).click();
@@ -6838,3 +6841,157 @@ for (const [first,hotel] of [['Regis','St. Regis'],['Риф','Первый Бе�
     }
   });
 }
+
+for (const width of [320,1440]) {
+  base('Manager3 CORE holds a mixed itinerary sentence after just the baggage changes at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000,question:'Какой обратный рейс и что с багажом?'});
+    await page.setViewportSize({width,height:800});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), toggle=dialog.locator('.m3in-trip-toggle');
+    const groups=dialog.locator('fieldset'), second=groups.last(), check=dialog.locator('.m3in-check');
+    const outdated=dialog.locator('.m3in-outdated'), review=dialog.getByRole('checkbox'), preview=dialog.locator('.m3in-answer');
+    const apply=async()=>{
+      await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+      await dialog.locator('.m3in-trip-apply').click();
+    };
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(groups,'Риф','214000');
+    await dialog.getByText('Добавить второй вариант').click();
+    await fillTrip(second,'Риф Парк','214000');
+    await second.locator('[data-trip=inbound]').fill('SU 222');
+    await apply();
+    const claim='Риф Парк — обратно SU 222, багаж включён.', note='Рядом песчаный пляж.';
+    const draft=claim+' '+note;
+    await field.fill(draft);
+    await check.click();
+    await expect(preview).toContainText(draft);
+    await check.click();
+    await toggle.click();
+    await second.locator('[data-trip=base]').fill('209000');
+    await second.locator('[data-trip=bag]').selectOption('extra');
+    await second.locator('[data-trip=outFee]').fill('2000');
+    await second.locator('[data-trip=inFee]').fill('3000');
+    await apply();
+    await expect(field).toHaveValue(draft);
+    await expect(outdated).toHaveText(claim,{timeout:1000});
+    await expect(review).toBeDisabled();
+    await expect(check).toBeDisabled();
+    const selection=()=>field.evaluate(e=>[e.selectionStart,e.selectionEnd,e.selectionDirection]);
+    const range=text=>[text.indexOf('пляж'),text.indexOf('пляж')+4,'backward'];
+    await field.evaluate((e,r)=>e.setSelectionRange(...r),range(draft));
+    await dialog.getByText('Отложить фразы о багаже').click();
+    await expect(field).toHaveValue(note);
+    expect(await selection()).toEqual(range(note));
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(note);
+    await expect(preview).not.toContainText(claim);
+    await expect(preview).toContainText('Риф Парк · 214 000 ₽');
+    await expect(preview).toContainText('туда 2 000 ₽ и обратно 3 000 ₽');
+    await check.click();
+    await dialog.getByText('Предыдущий текст',{exact:true}).click();
+    await dialog.getByText('Вернуть прежний текст').click();
+    await expect(field).toHaveValue(draft);
+    expect(await selection()).toEqual(range(draft));
+    await expect(check).toBeDisabled();
+    for (const wrong of ['Риф Парк: багаж за доплату, рейс SU 102.',
+      'Вариант 2: багаж включён и рейс SU 102, полная цена 214 000 ₽.',
+      'Риф Парк: обратно SU 102, 214 000 ₽.', 'Риф Парк — обратно SU 102, багаж за доплату.',
+      'Второй: багаж за доплату и обратно SU 102.', 'Риф: обратно SU 102, багаж обратно 3 000 ₽.',
+      '«Риф Парк»: обратно 18.05.2097, рейс SU 102, багаж за доплату.',
+      'Риф Парк: багаж за доплату, Риф: обратно SU 222.']) {
+      await field.fill(wrong);
+      await expect(outdated).toHaveText(wrong,{timeout:1000});
+    }
+    for (const valid of ['Риф Парк: багаж за доплату, рейс SU 222.',
+      'Риф Парк: обратно SU 222, 214 000 ₽.', 'Риф Парк — обратно SU 222, багаж за доплату.',
+      'Второй: багаж за доплату и обратно SU 222.', 'Риф Парк: обратно SU 222, багаж обратно 3 000 ₽.',
+      '«Риф Парк»: обратно 18.05.2097, рейс SU 222, багаж за доплату.',
+      'Риф Парк: багаж за доплату, Риф: обратно SU 102.', 'Риф Парк — обратно SU 102, багаж включён?']) {
+      await field.fill(valid);
+      await expect(review).toBeEnabled({timeout:1000});
+    }
+    expect(calls.every(([action])=>['session','inbox','conversation'].includes(action))).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const width of [390,1160]) {
+  base('Manager3 CORE keeps the recipient and selection across a new question and a corrected return flight at '+width,async({page})=>{
+    const claim='Море: багаж включён, обратно SU 102.', note='🌴 Рядом тихий пляж.', draft=claim+' '+note;
+    const range=text=>[text.indexOf('пляж'),text.indexOf('пляж')+4,'backward'];
+    const {state,errors,dialog,field,write,resume,close}=await interruptedCoreReply(page,width,null,async(dialog,field)=>{
+      await dialog.locator('.m3in-trip-toggle').click();
+      await dialog.locator('[data-trip=people]').fill('2');
+      await fillTrip(dialog.locator('fieldset'),'Море','214000');
+      await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+      await dialog.locator('.m3in-trip-apply').click();
+      await field.fill(draft);
+      await field.evaluate((e,r)=>e.setSelectionRange(...r),range(draft));
+    });
+    await write.click();
+    await expect(field).toHaveValue('');
+    await field.fill('Подберу трансфер.');
+    await close();
+    await resume.click();
+    await expect(dialog.locator('.m3in-question')).toHaveText('Вылет перенесём?');
+    await expect(field).toHaveValue(draft);
+    const selection=()=>field.evaluate(e=>[e.selectionStart,e.selectionEnd,e.selectionDirection]);
+    expect(await selection()).toEqual(range(draft));
+    await expect(dialog.locator('.m3in-check')).toBeDisabled();
+    await dialog.locator('.m3in-trip-toggle').click();
+    await dialog.locator('[data-trip=inbound]').fill('SU 222');
+    const verify=dialog.getByRole('button',{name:'Сверил рейсы, багаж и цену'});
+    if (await verify.isVisible()) await verify.click();
+    await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+    await dialog.locator('.m3in-trip-apply').click();
+    await expect(field).toHaveValue(draft);
+    await expect(dialog.locator('.m3in-outdated')).toHaveText(claim,{timeout:1100});
+    await dialog.getByText('Отложить фразы о перелёте').click();
+    await expect(field).toHaveValue(note);
+    expect(await selection()).toEqual(range(note));
+    await dialog.getByRole('checkbox').check();
+    await dialog.locator('.m3in-check').click();
+    const answer=dialog.locator('.m3in-answer');
+    await expect(answer).toContainText(note);
+    await expect(answer).toContainText('SU 222');
+    await expect(answer).not.toContainText('SU 102');
+    await expect(answer).not.toContainText('трансфер');
+    await close();
+    await resume.click();
+    await expect(field).toHaveValue('Подберу трансфер.');
+    expect(state.reads).toEqual(width<701?[7,'inbox',8,7,8]:[7,8,7,8]);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 CORE changes the price reference at a second explicit label in one sentence',async({page})=>{
+  await openCoreChat(page,null,{size:3,messageAge:86400000});
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), check=dialog.locator('.m3in-check');
+  await dialog.locator('.m3in-trip-toggle').click();
+  await dialog.locator('[data-trip=people]').fill('2');
+  const groups=dialog.locator('fieldset');
+  await fillTrip(groups,'Риф','214000');
+  await dialog.getByText('Добавить второй вариант').click();
+  await fillTrip(groups.last(),'Риф Парк','213000');
+  await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+  await dialog.locator('.m3in-trip-apply').click();
+  for (const label of ['С багажом второй дешевле', 'С учётом багажа Риф Парк выгоднее']) {
+    await field.fill(label+', всего 213 000 ₽.');
+    await expect(check).toBeEnabled({timeout:1000});
+    await field.fill(label+', всего 214 000 ₽.');
+    await expect(check).toBeDisabled({timeout:1000});
+  }
+  for (const [first,second] of [['Вариант 1','вариант 2'],['Риф','Риф Парк']]) {
+    const prefix=first+' — 214 000 ₽, а '+second+' — ';
+    await field.fill(prefix+'213 000 ₽.');
+    await expect(check).toBeEnabled({timeout:1000});
+    await field.fill(prefix+'214 000 ₽.');
+    await expect(check).toBeDisabled({timeout:1000});
+    await field.fill(first+': обратно SU 102, итого 213 000 ₽.');
+    await expect(check).toBeDisabled();
+  }
+});
