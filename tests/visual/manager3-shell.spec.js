@@ -535,8 +535,10 @@ base('Manager3 checks a restored offer against the current trip after removal',a
     await field.fill(price);
     await expect(review).toBeDisabled();
   }
+  // A different fraction is not the retired total, but still needs a matching quote.
   await field.fill('211 000,50 ₽');
-  await expect(review).toBeEnabled();
+  await expect(review).toBeDisabled();
+  await expect(dialog.locator('.m3in-warning')).toContainText('нет в расчёте');
   await field.fill('215000 ₽');
   await review.check();
   const trip=dialog.getByLabel('Поездка',{exact:true});
@@ -712,38 +714,49 @@ base('Manager3 trip quote expires independently of Ghost and is wiped on session
   expect(await page.evaluate(()=>saved.value)).toBe('');
 });
 
-base('Manager3 answer draft rejects expired insertion and preserves edited text for review',async({page})=>{
-  await page.clock.install();
-  await openInbox(page,390);
-  await page.locator('.m3in-row').first().click();
-  await page.locator('.m3in-write').click();
-  const modal=page.getByRole('dialog'), field=modal.getByRole('textbox');
-  await modal.getByText('Вставить Ghost').click();
-  await field.press('End');
-  await field.pressSequentially(' 215000');
-  await modal.getByText('Предпросмотр').click();
-  await page.clock.fastForward(65000);
-  await expect(field).toHaveValue('Подсказка для 1 215000');
-  await expect(modal.locator('.m3in-answer')).toBeEmpty();
-  await expect(modal).toContainText('Сверьте');
-  await expect(modal.getByText('Вставить Ghost')).toBeHidden();
-  await page.keyboard.press('Escape');
-  await page.evaluate(()=>{
-    window.snapshot={messages:[{id:5,conversation_id:1,sender_type:'customer',text:'А с багажом?'},
-      {id:6,conversation_id:1,sender_type:'customer',event_type:'callback',text:'Начать'}]};
+for (const priced of [false,true]) {
+  base('Manager3 answer draft rejects expired insertion and preserves edited text for review'+(priced?' with an unconfirmed amount':''),async({page})=>{
+    await page.clock.install();
+    await openInbox(page,390);
+    await page.locator('.m3in-row').first().click();
+    await page.locator('.m3in-write').click();
+    const modal=page.getByRole('dialog'), field=modal.getByRole('textbox');
+    await modal.getByText('Вставить Ghost').click();
+    await field.press('End');
+    const addition=priced?' 215000':' Уточню багаж.';
+    await field.pressSequentially(addition);
+    const preview=modal.locator('.m3in-check');
+    if (priced) {
+      await expect(preview).toBeDisabled();
+      await expect(modal.locator('.m3in-outdated')).toContainText('215000');
+    } else {
+      await preview.click();
+      await expect(modal.locator('.m3in-answer')).toHaveText('Подсказка для 1'+addition);
+    }
+    await page.clock.fastForward(65000);
+    await expect(field).toHaveValue('Подсказка для 1'+addition);
+    await expect(modal.locator('.m3in-answer')).toBeEmpty();
+    await expect(modal).toContainText('Сверьте');
+    await expect(modal.getByText('Вставить Ghost')).toBeHidden();
+    await page.keyboard.press('Escape');
+    await page.evaluate(()=>{
+      window.snapshot={messages:[{id:5,conversation_id:1,sender_type:'customer',text:'А с багажом?'},
+        {id:6,conversation_id:1,sender_type:'customer',event_type:'callback',text:'Начать'}]};
+    });
+    await page.locator('.m3in-recheck').click();
+    await page.locator('.m3in-write').click();
+    await expect(modal.locator('.m3in-question')).toHaveText('А с багажом?');
+    await expect(modal).toContainText('Сверьте');
+    await expect(field).toHaveValue('Подсказка для 1'+addition);
+    if (priced) await expect(preview).toBeDisabled();
+    await page.evaluate(()=>{document.querySelector('main').hidden=true});
+    await expect(page.locator('dialog,textarea')).toHaveCount(0);
+    await page.evaluate(()=>{document.querySelector('main').hidden=false});
+    await page.locator('.m3in-row').first().click();
+    await page.locator('.m3in-write').click();
+    await expect(field).toHaveValue('');
   });
-  await page.locator('.m3in-recheck').click();
-  await page.locator('.m3in-write').click();
-  await expect(modal.locator('.m3in-question')).toHaveText('А с багажом?');
-  await expect(modal).toContainText('Сверьте');
-  await expect(field).toHaveValue('Подсказка для 1 215000');
-  await page.evaluate(()=>{document.querySelector('main').hidden=true});
-  await expect(page.locator('dialog,textarea')).toHaveCount(0);
-  await page.evaluate(()=>{document.querySelector('main').hidden=false});
-  await page.locator('.m3in-row').first().click();
-  await page.locator('.m3in-write').click();
-  await expect(field).toHaveValue('');
-});
+}
 
 base('Manager3 answer draft discards untouched Ghost at expiry even before its timer runs',async({page})=>{
   await openInbox(page,390);
@@ -5657,5 +5670,111 @@ for (const interruption of ['trip change','new message','access loss']) {
       expect(await output.evaluate(e=>e.textContent)).toBe('');
       expect(errors).toEqual([]);
     } finally {release();}
+  });
+}
+
+for (const width of [320,1160]) {
+  base('Manager3 CORE checks a manual fare before the first quote and after the tourist replies at '+width,async({page})=>{
+    let release;
+    const gate=new Promise(done=>release=done);
+    const {calls,errors}=await openCoreChat(page,gate,{size:3,nextQuestion:'Один чемодан туда и обратно.'});
+    await page.setViewportSize({width,height:760});
+    const write=page.locator('.m3in-write'), dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+    const check=dialog.locator('.m3in-check'), preview=dialog.locator('.m3in-answer');
+    const note='У отеля песчаный пляж.', price='Для двоих 209 000 ₽.', manual=price+' '+note;
+    try {
+      await write.click();
+      await field.fill('Вылет 14.05.2027, рейс SU 3000. Багаж 23 кг на двоих?');
+      await expect(check).toBeEnabled();
+      await field.fill(manual);
+      await expect(check).toBeDisabled({timeout:1000});
+      await expect(dialog.locator('.m3in-outdated')).toHaveText(price);
+    } finally {release();}
+    await expect(dialog.locator('.m3in-warning')).toContainText('Диалог изменился');
+    await dialog.getByText('К диалогу').click();
+    await page.locator('.m3in-recheck').click();
+    await write.click();
+    await expect(dialog.locator('.m3in-question')).toHaveText('Один чемодан туда и обратно.');
+    await expect(field).toHaveValue(manual);
+    await expect(check).toBeDisabled();
+    await dialog.getByText('Отложить неподтверждённые фразы').click();
+    await expect(field).toHaveValue(note);
+    await check.click();
+    await expect(preview).toHaveText(note);
+    await check.click();
+    await dialog.locator('summary').click();
+    await dialog.getByText('Вернуть прежний текст').click();
+    await expect(check).toBeDisabled();
+    await dialog.locator('.m3in-trip-toggle').click();
+    const group=dialog.locator('fieldset');
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(group,'Сад','209000','extra');
+    await group.locator('[data-trip=outFee]').fill('3000');
+    await group.locator('[data-trip=inFee]').fill('4000');
+    await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+    await dialog.locator('.m3in-trip-apply').click();
+    await expect(check).toBeDisabled();
+    await expect(dialog.locator('.m3in-outdated')).toHaveText(price);
+    for (const wrong of ['Для двоих 3 000 ₽.','Полная цена тура — 7 000 ₽.','Багаж 216 000 рублей.','Для двоих 216 000,01 ₽.',
+      'Багаж за оба перелёта 3 000 ₽.', 'Туда 7 000 ₽.', 'Доплата 3 000 ₽ обратно.', 'Туда 4 000 ₽.', 'Итого 216 000 USD.']) {
+      await field.fill(wrong);
+      await expect(check).toBeDisabled({timeout:1000});
+    }
+    await field.fill('Доплата 3 000 ₽ туда. Обратно 4 000 ₽. Багаж за оба перелёта 7 000 ₽.');
+    await expect(check).toBeEnabled();
+    await field.fill('С учётом багажа 216 000 ₽. '+note);
+    await check.click();
+    await expect(preview).toContainText('216 000 ₽ за всех');
+    await expect(preview).toContainText(note);
+    await expect(preview).not.toContainText('209 000 ₽');
+    expect(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation','conversation','conversation']);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 CORE holds explicit unconfirmed prices but accepts dates and flights',async({page})=>{
+  await openCoreChat(page,null,{size:3,messageAge:86400000});
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), check=dialog.locator('.m3in-check');
+  for (const text of ['Итого 215000','По цене 215 тыс. руб.','Тур 209 000,50 ₽','Доплата 3000','Багаж за 3 000 р.',
+    'Итого 209.000 ₽','209,000 RUB','За двоих 900 €.','Тур 215 т. р.','Цена: 900','За всех 209 000','Стоимость 215000.','Багаж 3000 рублей','Итого 209000\nрублей']) {
+    await field.fill(text);
+    await expect(check).toBeDisabled({timeout:900});
+  }
+  for (const text of ['Рейс SU 3000, прилёт 20:15.','14.05.2027 на 10 ночей, 2 взрослых.','Двое детей 3 и 7 лет.',
+    'Туда 14.05, обратно 21.05.','Туда 11:30, обратно 14:40.','Багаж 1 чемодан?',
+    'Тур 7 ночей. Всего 2 взрослых.','За двоих 23 кг багажа','Всего 1 500 метров от отеля.',
+    'Подойдёт ли вылет 14-го?','Багаж 23 кг и ручная кладь 5 кг.']) {
+    await field.fill(text);
+    await expect(check).toBeEnabled({timeout:900});
+  }
+});
+
+for (const priced of [true,false]) {
+  base('Manager3 CORE checks Ghost for an unverified price before display and insertion '+priced,async({page})=>{
+    const draft=priced?'На двоих 209 000 ₽.':'Вам подойдёт рейс SU 3000 14.05.2027?';
+    let release;
+    const gate=new Promise(done=>release=done);
+    const {calls,errors}=await openCoreChat(page,gate,{size:3,draft});
+    const response=page.waitForResponse(r=>r.url().endsWith('manager3-read.php') && r.request().postDataJSON().action==='conversation');
+    try {
+      await page.locator('.m3in-write').click();
+      await expect.poll(()=>calls.length).toBe(4);
+    } finally {release();}
+    await (await response).finished();
+    const dialog=page.getByRole('dialog'), insert=dialog.getByRole('button',{name:'Вставить Ghost'});
+    await dialog.getByText('К диалогу').click();
+    await expect(page.locator('.m3in-ghost')).toHaveCount(priced?0:1);
+    await page.locator('.m3in-write').click();
+    await expect(dialog.locator('textarea')).toHaveValue('');
+    if (priced) {
+      await expect(dialog).not.toContainText('209');
+      await expect(insert).toBeHidden();
+    } else {
+      await insert.click();
+      await expect(dialog.locator('textarea')).toHaveValue(draft);
+    }
+    expect(errors).toEqual([]);
   });
 }

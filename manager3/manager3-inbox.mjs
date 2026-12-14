@@ -207,7 +207,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const {hotel,depart,back,outbound,inbound}=offer;
       const charges=fees.map(([,amount])=>amount);
       const total=charges.reduce((sum,amount)=>sum+amount,base), baggage=describeBags(plan,fees);
-      facts.push({number:index+1,hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),base,baggage,total,charges});
+      facts.push({number:index+1,hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),base,baggage,total,charges,fees});
       lines.push(hotel.trim()+' · '+rubles(total)+' за всех\n'+dateLabel(depart)+' — '+outbound.trim()+
         '\n'+dateLabel(back)+' — '+inbound.trim()+'\n'+baggage+'.');
     }
@@ -290,25 +290,45 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     item.revision={message:lines.join('\n'),retired};
   }
 
-  // This catches explicit previous totals, not all ways of quoting a price.
-  // A separate review covers conclusions without numbers and other wording.
-  function oldTotal(text,retired) {
-    if (!retired?.totals.size && !retired?.fees.size) return false;
-    const amounts=canonical(text).matchAll(/(?:^|[^0-9.,])(\d{1,3}(?: \d{3}){1,3}|\d{1,10})(?:[.,](\d{1,2}))?(?!\d|[.,]\d)(?:\s*(тыс(?:яч[аиу]?)?|₽|руб(?:лей|ля|ль)?|р)(?![а-яё]))?/giu);
+  // The trip is the only source of confirmed amounts. A date or a flight
+  // number on its own is not a price. Work in kopecks throughout.
+  function amountIssue(text,retired,facts) {
+    if (!/\d/.test(text)) return null;
+    // No exchange rate is part of the verified ruble quote.
+    if (/(?:[$€£¥] *\d|\d\s*(?:[$€£¥]|usd|eur|доллар[а-я]*|евро))/iu.test(text)) return 'unconfirmed';
+    const amounts=canonical(text).matchAll(/(?<!\d|\d[.,])(\d{1,3}(?:[ .,]\d{3}){1,3}|\d{1,10})(?:[.,](\d{1,2}))?(?!\d|[.,]\d)(?:\s*(тыс(?:яч[аиу]?)?|т\.? ?р\.?|₽|руб(?:лей|ля|ль)?|р|rub)(?![а-яёa-z]))?/giu);
+    let unsupported=false;
     for (const match of amounts) {
       const [,whole,fraction,unit]=match;
-      const cents=Number(whole.replaceAll(' ',''))*100+Number((fraction||'').padEnd(2,'0'));
-      // A small bare number can be a room, date or flight number.
+      const prefix=match.input.slice(Math.max(0,match.index-48),match.index);
+      const suffix=match.input.slice(match.index+match[0].length,match.index+match[0].length+24);
+      if (!unit && /^ *(?:кг|км|м|метр[а-я]*|ноч[а-я]*|взросл[а-я]*|детей|лет|дн[а-я]*|час[а-я]*|минут[а-я]*|мест[а-я]*)(?![а-яё])/iu.test(suffix)) continue;
+      const cents=Number(whole.replace(/[ .,]/g,''))*100+Number((fraction||'').padEnd(2,'0'));
       const amount=cents*(/^т/i.test(unit)?1000:1);
-      if ((unit || cents>=100000) && retired.totals.has(amount)) return true;
-      if (!retired.fees.has(amount)) continue;
-      if (unit || whole.includes(' ')) return true;
-      // Bare flight numbers often coincide with a supplement. Require a
-      // price cue immediately before an unformatted number without a unit.
-      const prefix=match.input.slice(Math.max(0,match.index-32),match.index+1);
-      if (/(?:^|[^а-яё])(?:доплат[аыуе]|доплатить|за багаж) *(?:—|-|:|=)? *$/iu.test(prefix)) return true;
+      const grouped=/[ .,]/.test(whole);
+      const money=unit || grouped || /^\d{5,9}$/.test(whole);
+      const cue=prefix.replace(/ *[—–:=\-]? *$/u,'').toLowerCase();
+      const fee=/(?:^|[^а-яё])(?:доплат[аыуе]|доплатить|за багаж|стоимость багажа)$/u.test(cue) ||
+        (money && /(?:^|[^а-яё])(?:багаж|багаж за оба перелёта|туда|обратно)$/u.test(cue));
+      const price=/(?:^|[^а-яё])(?:цена|стоимость|стоит|итого)$/u.test(cue) ||
+        (cents>=100000 && /(?:^|[^а-яё])(?:за всех|всего|за двоих|для двоих)$/u.test(cue));
+      if ((unit || cents>=100000) && retired?.totals.has(amount)) return 'obsolete';
+      if ((unit || grouped || fee) && retired?.fees.has(amount)) return 'obsolete';
+      if (!money && !price && !fee) continue;
+      // A base fare without the supplements cannot stand for a full total.
+      // Explicit base and difference statements are handled by checkClaim.
+      if (!facts?.some(offer=>{
+        if (!fee) return offer.total===amount;
+        const after=/^ *(туда и обратно|за оба перелёта|туда|обратно)(?![а-яё])/iu.exec(suffix)?.[1].toLowerCase();
+        const before=/(туда и обратно|за оба перелёта|туда|обратно)$/u.exec(cue)?.[1];
+        if (before && after && before!==after) return false;
+        const leg=before || after;
+        if (leg==='за оба перелёта' || leg==='туда и обратно') return offer.charges.length>0 && amount===offer.total-offer.base;
+        if (leg) return offer.fees.some(([direction,value])=>direction===leg && value===amount);
+        return supplements(offer.charges).includes(amount);
+      })) unsupported=true;
     }
-    return false;
+    return unsupported?'unconfirmed':null;
   }
 
   function statedAmount(text) {
@@ -373,19 +393,20 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // Keep the original words. Never replace a number in a sentence that
   // might still recommend the wrong option.
   function inspectReply(text,retired,facts) {
-    if (!text || (!retired && !facts?.length)) return null;
+    if (!text) return null;
     const removed=[], kept=[];
-    let obsolete=false, conflict=false;
+    let obsolete=false, conflict=false, unconfirmed=false;
     for (const line of text.split('\n')) {
       let rest='', affected=false;
       for (const part of line.split(/(?<=[.!?…])(?=[ \t\u00a0\u2009\u202f]+[\p{Lu}\p{Extended_Pictographic}0-9«])/u)) {
         // A current difference can equal a retired fee. Only a fully
         // matched statement can establish what the amount refers to.
         const claim=checkClaim(part,facts);
-        const stale=claim!==true && oldTotal(part,retired), wrong=claim===false;
-        if (stale || wrong) {
-          obsolete ||= stale;
-          conflict ||= wrong;
+        const issue=claim===true?null:amountIssue(part,retired,facts);
+        if (issue || claim===false) {
+          obsolete ||= issue==='obsolete';
+          conflict ||= claim===false;
+          unconfirmed ||= issue==='unconfirmed' && claim!==false;
           affected=true;
           removed.push(part.trim());
         } else rest+=rest?part:part.trimStart();
@@ -394,7 +415,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       else if (rest) kept.push(rest);
     }
     if (!removed.length) return null;
-    return {before:text,after:kept.join('\n'),phrases:removed.join('\n'),obsolete,conflict};
+    return {before:text,after:kept.join('\n'),phrases:removed.join('\n'),obsolete,conflict,unconfirmed};
   }
 
   function tripEditor(item,active,changed,onChange) {
@@ -907,7 +928,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     history.append(el('summary','','Предыдущий текст'),prior,undo);
     function showPrices(ready,issue) {
       proposal=issue && item.draft?.text===field.value ? issue : null;
-      const label=issue?.conflict && !issue.obsolete
+      const label=issue?.unconfirmed && !issue.obsolete?'Отложить неподтверждённые фразы':
+        issue?.conflict && !issue.obsolete
         ? (item.confirmed.facts.length===1?'Отложить неподтверждённые фразы':'Отложить неверное сравнение')
         : 'Отложить фразы с прежней ценой';
       if (park.textContent!==label) park.textContent=label;
@@ -944,6 +966,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       only.hidden=!ready || !quote || (!issue && !needsReview());
       const warning=!preview.hidden?'':changed?'Диалог изменился. Обновите переписку перед сверкой.':
         quote===null?'Подборка требует сверки. Подтвердите условия и срок действия цен.':
+        issue?.unconfirmed && !issue.obsolete?
+          (quote?'В тексте есть сумма, которой нет в расчёте.':'В тексте есть цена без подтверждённой подборки.')+
+          (proposal?' Сверьте цену или отложите фразу.':' Сверьте цену.'):
         issue?.conflict && !issue.obsolete && item.confirmed.facts.length===1?
           'В ответе только вариант '+item.confirmed.facts[0].number+' · '+rubles(item.confirmed.facts[0].total)+' за всех. '+
           (proposal?'Исправьте текст или отложите неподтверждённые фразы.':'Сверьте текст с выбранным вариантом.'):
@@ -1950,6 +1975,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     });
   }
   function showChat(view) {
+    // Ghost follows the transcript, not a particular verified trip. Filter
+    // before either the conversation or its composer sees the suggestion.
+    if (view.ghost && amountIssue(view.ghost.text)) view={...view,ghost:null};
     // Keep the transcript, selection and keyboard focus on arrival and expiry.
     if (rendered===view.messages) {
       if (view.changed) {
