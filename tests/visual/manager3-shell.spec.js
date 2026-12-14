@@ -5573,3 +5573,58 @@ for(const outcome of ['accepted','answered','expired']){
     expect(errors).toEqual([]);
   });
 }
+
+for(const change of ['same','repeat','reaction','task']){
+  base('Manager3 Ideas revisits a prepared reply on a fresh inbox · '+change,async({page})=>{
+    const conversations=[9,8,7].map(id=>({id,channel:'telegram',project_key:'anytour',
+      display_name:'Гость',next_action:'reply',last_preview_text:'Когда вылет?',latest_message_id:20}));
+    const {calls,errors}=await openCoreInbox(page,null,{inbox:{conversations}});
+    await page.setViewportSize({width:390,height:740});
+    const reads=[];
+    await page.route('**/manager/manager3-read.php',route=>{
+      const {action,conversation_id:id}=route.request().postDataJSON();
+      if(action==='inbox')return route.fallback();
+      reads.push([action,id]);
+      const conversation=conversations.find(row=>row.id===id);
+      const first={id:20,conversation_id:id,sender_type:'customer',text:'Когда вылет?',created_at:'2025-01-01T10:00:00Z'};
+      const added=change==='reaction'?{service_action:{type:'callback',label:'Нравится'}}:{};
+      const messages=conversation.latest_message_id===20?[first]:[first,{...first,id:21,...added}];
+      return route.fulfill({headers:{'Cache-Control':'no-store'},json:{ok:true,viewer_id:2,conversation,
+        history:{mode:'latest',has_more:false},messages}});
+    });
+    const entry=id=>page.locator('.m3in-entry').filter({hasText:'№'+id});
+    const dialog=page.locator('.m3in-compose'),field=dialog.locator('textarea');
+    await entry(7).locator('.m3in-reply').click();
+    await field.fill('Сверю расписание.');
+    await field.evaluate(t=>t.setSelectionRange(2,7,'backward'));
+    await dialog.locator('.m3in-check').click();
+    await dialog.getByText('К диалогу',{exact:true}).click();
+    if(change!=='same')conversations[2].latest_message_id=21;
+    if(change==='reaction')Object.assign(conversations[2],{last_preview_text:'Нравится',reply_context:'Когда вылет?'});
+    if(change==='task')conversations[0].next_action='task';
+    await page.locator('.m3in-back').click();
+    await expect(page.locator('.m3in-refresh')).toBeEnabled();
+    const revisit=change==='repeat'||change==='reaction';
+    await expect(page.locator('.m3in-row').first()).toContainText(revisit?'№7':'№9');
+    await expect(page.locator('.m3in-list')).not.toContainText('Сверю расписание.');
+    await entry(8).locator('.m3in-reply').click();
+    await field.fill('Второй ответ');
+    await dialog.locator('.m3in-check').click();
+    const next=dialog.locator('.m3in-next');
+    await expect(next).toContainText(revisit?'№7':'№9');
+    expect(reads).toEqual([['conversation',7],['conversation',8]]);
+    if(revisit){
+      await expect(next).toContainText(change==='reaction'?'Новая реакция':'Новая реплика');
+      await next.click();
+      await expect(field).toHaveValue('Сверю расписание.');
+      expect(await field.evaluate(t=>[t.selectionStart,t.selectionEnd,t.selectionDirection])).toEqual([2,7,'backward']);
+      await expect(dialog.locator('.m3in-answer')).toBeHidden();
+      await expect(dialog.locator('.m3in-warning')).toContainText('Сверьте');
+      await dialog.locator('.m3in-check').click();
+      await expect(next).toContainText('№9');
+      expect(reads[2]).toEqual(['conversation',7]);
+    }
+    expect(calls.map(([action])=>action)).toEqual(['session','inbox','inbox']);
+    expect(errors).toEqual([]);
+  });
+}

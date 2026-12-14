@@ -880,7 +880,7 @@ function preparedReplyManager3Inbox(): void
     preparedReplyCheck('M3 list uses working name and current message only',
         ($single['conversations'][0]??null)===['id'=>101,'project_key'=>'anytour','channel'=>'telegram',
             'display_name'=>'PRIVATE working label','last_preview_text'=>'Подберите тур в Турцию на двоих, бюджет 200000 рублей.',
-            'priority_reason'=>'recent','next_action'=>'reply'] && !$single['has_more'] && $single['viewer_id']===2);
+            'priority_reason'=>'recent','next_action'=>'reply','latest_message_id'=>2] && !$single['has_more'] && $single['viewer_id']===2);
     $tap=static function(int $id)use($pdo):void{
         $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,metadata_json) VALUES
             ($id,101,'inbound','customer','tour_like_PRIVATE','{\"type\":\"callback\"}')");
@@ -888,7 +888,7 @@ function preparedReplyManager3Inbox(): void
     $tap(3);$tap(4);
     $resumed=$read()['conversations'][0]??[];
     preparedReplyCheck('M3 Ideas keeps the unanswered question across button events while Dialogues retains the action',
-        ($resumed['next_action']??null)==='reply' &&
+        ($resumed['next_action']??null)==='reply' && ($resumed['latest_message_id']??null)===4 &&
         ($resumed['reply_context']??null)===$single['conversations'][0]['last_preview_text'] &&
         $resumed['last_preview_text']!==$resumed['reply_context'] &&
         !str_contains(json_encode($resumed),'tour_like_PRIVATE'));

@@ -171,10 +171,18 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   const hasDraft=row=>journeys.get(draftKey(row))?.items.some(item=>item.draft || item.plan) || false;
   // Follow only the trip the manager left active. A full preview stops
   // suggesting this draft until an edit or a newly read turn. Nothing is sent.
-  function interrupted(row) {
+  function activeDraft(row) {
     const set=journeys.get(draftKey(row));
-    const draft=set?.items[set.index]?.draft;
-    return !!draft && !draft.previewedTurn;
+    return set?.items[set.index]?.draft;
+  }
+  function newerReply(row) {
+    if (!row.latest) return false;
+    const draft=activeDraft(row);
+    return !!draft && row.latest>draft.basedOn;
+  }
+  function interrupted(row) {
+    const draft=activeDraft(row);
+    return !!draft && (!draft.previewedTurn || newerReply(row));
   }
   // Only the current inbox row can carry a completed step. A fresh list
   // has new row objects. Never copy a suggestion into a draft to track it.
@@ -183,12 +191,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (!ideas || !visible.has(row)) return null;
     const others=Array.from(visible.keys()).filter(person=>person!==row && person.action);
     const person=others.find(p=>p.action==='task' && (!hasDraft(p) || interrupted(p))) ||
+      others.find(newerReply) ||
       others.find(p=>p.action!=='review' && !hasDraft(p) && !reviewedTurns.has(p)) ||
       others.find(interrupted);
     if (!person) return null;
     const resume=interrupted(person);
     const reply=direct && person.action==='reply';
-    const action=resume?'Сверить черновик':reply?'К ответу':ideaFor(person)[0];
+    const action=newerReply(person)?ideaFor(person)[0]:
+      resume?'Сверить черновик':reply?'К ответу':ideaFor(person)[0];
     const label=(resume?'Вернуться':'Дальше')+' · '+(person.name || 'Без имени')+' · '+channelLabel(person)+' — '+action;
     return {person,entry:visible.get(person),resume,reply,label};
   }
@@ -545,6 +555,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       dialog.close();
       dialog.remove();
       if (ideas && row.action==='review' && !hasDraft(row)) renderRows(undefined,true);
+      else if (ideas && row.action==='reply' && row.latest) {
+        const label=visible.get(row)?.querySelector('.m3in-action');
+        if (label) {
+          const [action,reason]=ideaFor(row);
+          label.textContent=action;
+          label.title=reason;
+        }
+      }
       layout?.resume();
     }
     top.append(el('strong','',recipient),button('','К диалогу',finish));
@@ -806,8 +824,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         preview.textContent=[field.value,quote].filter(Boolean).join('\n\n');
         preview.hidden=false;
         field.hidden=true;
-        if (item.draft) item.draft.previewedTurn=lastTurn;
-        else if (inserted && ideas && row.action==='reply') reviewedTurns.set(row,lastTurn);
+        if (item.draft) {
+          item.draft.previewedTurn=lastTurn;
+          item.draft.basedOn=rendered.at(-1)?.id ?? 0;
+        } else if (inserted && ideas && row.action==='reply') reviewedTurns.set(row,lastTurn);
         proposeNext();
       } else {
         edit();
@@ -832,7 +852,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         delete item.draft;
         if (!valid()) return sync(null);
       } else if (field.value) {
-        item.draft={text:field.value};
+        item.draft={text:field.value,basedOn:rendered.at(-1)?.id ?? 0};
         remember();
       } else {
         delete item.draft;
@@ -1143,6 +1163,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (row.action==='task') return ['Проверить задачу','Наступил срок'];
     if (row.action==='assign') return ['Найти ответственного','Диалог без менеджера'];
     if (row.action!=='reply') return ['Посмотреть переписку','Последняя активность'];
+    if (newerReply(row)) return row.question
+      ? ['Новая реакция · сверить ответ','После вашей правки турист нажал кнопку']
+      : ['Новая реплика · сверить ответ','Турист написал после вашей правки'];
     // A later reaction may change the intent. Keep both turns visible and
     // wait for the fresh conversation before offering a reply.
     if (row.question) return ['Подготовить ответ','После вопроса турист нажал кнопку'];
@@ -1313,9 +1336,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     lastFilter=filterRows(q,restore);
     // An outgoing turn needs no reply. Keep a local draft for review only.
     // Stable sort preserves server order within each kind of action.
-    const rank={task:0,reply:1,assign:2};
+    // Reconsider changed drafts before untouched requests, without
+    // displacing due tasks or fetching any extra conversations.
+    const rank={task:0,reply:2,assign:3};
+    const priority=row=>row.action==='reply' && newerReply(row) ? 1 : rank[row.action]??4;
     const matches=ideas ? lastFilter.found.filter(row=>row.action!=='review' || hasDraft(row))
-      .sort((a,b)=>(rank[a.action]??3)-(rank[b.action]??3)) : lastFilter.found;
+      .sort((a,b)=>priority(a)-priority(b)) : lastFilter.found;
     // Capture before removing the rows. Only an exact return through empty
     // results can restore the independent list, never the whole search column.
     const editing=!restore && prior?.channel===selectedChannel && q!==prior.query;

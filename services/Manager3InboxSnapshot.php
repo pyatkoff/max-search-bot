@@ -48,6 +48,9 @@ final class Manager3InboxSnapshot
                 $entry = ['id'=>(int)$row['id'], 'project_key'=>'anytour', 'channel'=>$row['channel'],
                     'display_name'=>$row['display_name'], 'last_preview_text'=>$preview,
                     'priority_reason'=>$reason, 'next_action'=>$next];
+                // The same question can be sent twice. Reuse the internal
+                // message ID from this page, never the provider's identifier.
+                if ($reply || $context !== null) $entry['latest_message_id']=(int)$row['message_id'];
                 if ($context !== null) $entry['reply_context']=$context;
                 if (isset($portraits[$entry['id']])) $entry['portrait']=$portraits[$entry['id']];
                 $rows[]=$entry;

@@ -925,3 +925,15 @@ test('late Ghost cannot cross a reclassified earlier turn with identical text',a
   assert.equal(f.views.at(-1).ghost,undefined);
   f.reader.clear();
 });
+
+test('inbox accepts an internal message ID for replies and due tasks, without exposing provider identifiers',async()=>{
+  for(const [action,id,accepted] of [['reply','52',true],['task',7,true],['reply',undefined,true],
+    ['assign',52,false],['review',52,false],['reply',-1,false],['reply','7x',false],['reply',Number.MAX_SAFE_INTEGER+1,false]]){
+    const f=fixture({inbox:()=>freeze({...list(),conversations:[{...row(11),next_action:action,
+      latest_message_id:id,external_message_id:'PRIVATE'}]})});
+    assert.equal(await f.reader.list('all'),accepted);
+    if(accepted)assert.equal(f.rows[0].latest,id===undefined?undefined:Number(id));
+    else assert.deepEqual(f.rows,[]);
+    assert.doesNotMatch(JSON.stringify(f.views),/PRIVATE/);
+  }
+});
