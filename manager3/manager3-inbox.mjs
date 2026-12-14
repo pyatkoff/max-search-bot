@@ -772,6 +772,43 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (changed() && confirm) confirm.disabled=true;
     }};
   }
+  // Advisory only. Work on the current transcript, never store quoted text
+  // with the draft. The calculation covers checked places and fees, not kg.
+  function baggageReminder(question) {
+    const cabin=/(?:^|[^а-яё])ручн[а-яё]*\s+клад[а-яё]*(?![а-яё])/iu;
+    const checked=/(?:^|[^а-яё])(?:багаж(?:а|у|ом|е)?|чемодан(?:а|у|ом|е|ы|ов)?)(?![а-яё])/iu;
+    const weight=/(?:кг|килограмм[а-яё]*|(?:^|[^а-яё])вес(?:а|ом|ит)?)(?![а-яё])/iu;
+    // Keep units with their clause. A cabin limit cannot explain the
+    // checked allowance in "багаж включён и ручная кладь до 5 кг".
+    const clauses=line=>line.split(/,|\s+(?:и|а|но)\s+/iu);
+    const dimensions=/(?:габарит|размер|сантиметр|(?:^|[^а-яё])см(?![а-яё]))/iu;
+    const fare=/(?:включ[её]н|входит|входят|доплат|сто(?:ит|имость)|цен[ауые]|мест(?:[ао]|(?![а-яё]))|сколько чемоданов)/iu;
+    const asks=[];
+    for (const part of (question||'').match(/[^.!?;\n]+[?]/gu)||[]) {
+      const parts=clauses(part);
+      for (const topic of [checked,cabin]) {
+        const match=topic.exec(part);
+        if (!match) continue;
+        const start=Math.max(0,match.index-36), end=start+86;
+        const excerpt=(start?'…':'')+part.slice(start,end).trim()+(end<part.length?'…':'');
+        const related=parts.filter(line=>topic.test(line));
+        const details=[weight,dimensions].filter(detail=>related.some(line=>detail.test(line)));
+        const covered=topic===checked && !details.length && related.some(line=>fare.test(line));
+        asks.push({topic,excerpt,details,covered});
+      }
+    }
+    return (text,hasQuote)=>{
+      if (!asks.length || (!hasQuote && !text.trim())) return '';
+      const replies=(text.match(/[^.!?;\n]+[.!?;\n]?/gu)||[])
+        .filter(line=>!line.endsWith('?')).flatMap(clauses);
+      for (const {topic,excerpt,details,covered} of asks) {
+        if (hasQuote && covered) continue;
+        if (replies.some(line=>topic.test(line) && details.every(detail=>detail.test(line)))) continue;
+        return 'Проверьте, ответили ли вы на вопрос «'+excerpt+'»';
+      }
+      return '';
+    };
+  }
   function addComposer({header,messages,questionIndex,ghost},footer) {
     const row=selected, key=draftKey(header);
     const question=messages[questionIndex];
@@ -853,7 +890,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     });
     function load() {
       const item=current();
-      editor=composeJourney(item,row,body,set.items.length>1,()=>active() && item===current());
+      const inScope=set.items.length===1 || linked.has(item);
+      editor=composeJourney(item,row,body,set.items.length>1,()=>active() && item===current(),
+        baggageReminder(inScope?question?.text:null));
       showLink();
       editor.sync(scopedGhost(),changed);
       editor.restore();
@@ -919,7 +958,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   // Recreate all editing controls on an explicit trip change. Native undo
   // history, pending events and an untouched Ghost must not cross trips.
-  function composeJourney(item,row,body,multiple,isCurrent) {
+  function composeJourney(item,row,body,multiple,isCurrent,reminder) {
     let suggestion=null, changed=false, review=!!item.draft, inserted=false;
     const field=el('textarea','');
     field.setAttribute('aria-label','Ответ туристу');
@@ -934,6 +973,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     verified.type='checkbox';
     verified.autocomplete='off';
     confirmText.append(verified,'Сверил свой текст и вывод с новыми условиями');
+    const missed=el('p','m3in-missed');
     const preview=el('p','m3in-answer');
     preview.tabIndex=-1;
     preview.hidden=true;
@@ -1048,6 +1088,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       receipt.hidden=!quote || !preview.hidden;
       const summary=receipt.hidden?'':quote;
       if (receipt.textContent!==summary) receipt.textContent=summary;
+      const quoteOnly=!preview.hidden && preview.textContent===quote;
+      const hint=changed || !trip.panel.hidden?'':reminder(quoteOnly?'':field.value,!!quote);
+      if (missed.textContent!==hint) missed.textContent=hint;
+      missed.hidden=!hint;
       const available=preview.hidden && valid() && !field.value;
       idea.hidden=insert.hidden=!available;
       idea.textContent=available?suggestion.text:'';
@@ -1182,9 +1226,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       trip.close();
       edit();
       showPrices(false,false);
-      note.textContent=receipt.textContent=idea.textContent=field.value='';
+      missed.textContent=note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    regular.append(idea,insert,trip.toggle,trip.panel,receipt,note,clarify,outdated,overwrite,park,field,history,confirmText,only,preview,check);
+    regular.append(idea,insert,trip.toggle,trip.panel,receipt,note,clarify,outdated,overwrite,park,field,history,confirmText,only,preview,missed,check);
     body.append(regular);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
@@ -1225,7 +1269,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       else trip.close();
       suggestion=null;
       showPrices(false,false);
-      note.textContent='';
+      missed.textContent=note.textContent='';
       field.value=preview.textContent=receipt.textContent=idea.textContent='';
       body.replaceChildren();
     }};

@@ -2046,7 +2046,7 @@ for (const scenario of ['resume','logout','unavailable','timeout','delayed timer
   });
 }
 
-async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,nextQuestion,inbox,styles,shellWait}={}) {
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,styles,shellWait}={}) {
   const origin='https://manager.invalid';
   const {html,assets}=JSON.parse(execFileSync('php',['-r',`
     require 'services/Manager3WorkspaceAssets.php';
@@ -2081,6 +2081,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
   const calls=[],conversation={id:7,channel:'telegram',project_key:'anytour',display_name:'Гость'};
   const messages=Array.from({length:size},(_,i)=>({id:i+1,conversation_id:7,sender_type:'customer',
     text:'Сообщение '+i,created_at:new Date(Date.now()-messageAge).toISOString().replace(/\.\d{3}Z$/,'Z')}));
+  if (question) messages.at(-1).text=question;
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',async route=>{
@@ -6022,4 +6023,139 @@ base('Manager3 CORE distinguishes a carrier digit from a grouped price and a clo
     await expect(review).toBeDisabled({timeout:1000});
     await expect(check).toBeDisabled();
   }
+});
+
+for (const width of [320,1160]) {
+  base('Manager3 CORE keeps the unanswered baggage question beside the actual reply at '+width,async({page})=>{
+    const checked='Багаж включён?', cabin='А ручная кладь?', draft='Ручная кладь включена.';
+    let release;
+    const gate=new Promise(done=>release=done);
+    const {errors,calls}=await openCoreChat(page,gate,{size:3,question:'Спасибо! '+checked+' '+cabin,draft});
+    await page.setViewportSize({width,height:760});
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), hint=dialog.locator('.m3in-missed');
+    const check=dialog.locator('.m3in-check'), preview=dialog.locator('.m3in-answer');
+    try {
+      await page.locator('.m3in-write').click();
+      await expect.poll(()=>calls.length).toBe(4);
+    } finally {release()}
+    await dialog.getByText('Вставить Ghost').click();
+    await expect(hint).toContainText(checked,{timeout:1200});
+    await expect(hint).not.toContainText(cabin);
+    await check.click();
+    await expect(preview).toHaveText(draft);
+    await expect(hint).toContainText(checked);
+    await check.click();
+    await field.fill('Сдаваемый багаж включён.');
+    await expect(hint).toContainText(cabin);
+    await field.fill(draft+' Сдаваемый багаж включён.');
+    await expect(hint).toBeHidden();
+    await field.fill(draft+' У отеля песчаный пляж.');
+    await dialog.locator('.m3in-trip-toggle').click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(dialog.locator('fieldset'),'Сад','214000');
+    await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+    await dialog.locator('.m3in-trip-apply').click();
+    await expect(hint).toBeHidden();
+    await field.fill(draft+' Итого 210 000 ₽.');
+    await dialog.locator('.m3in-only').filter({hasText:'только подборку'}).click();
+    await expect(preview).not.toContainText(draft);
+    await expect(hint).toContainText(cabin);
+    await check.click();
+    await expect(hint).toBeHidden();
+    await field.fill('Пляж песчаный.');
+    await expect(hint).toContainText(cabin);
+    await dialog.getByLabel('Поездка',{exact:true}).selectOption('new');
+    await field.fill('Другой отель.');
+    await expect(hint).toBeHidden();
+    await dialog.locator('.m3in-bind').click();
+    await expect(hint).toContainText(checked);
+    await dialog.locator('.m3in-bind').click();
+    await expect(hint).toBeHidden();
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 CORE never infers baggage weight from places or reuses an old question',async({page})=>{
+  let release;
+  const gate=new Promise(done=>release=done);
+  const question='Сколько кг багажа на человека?';
+  const {errors}=await openCoreChat(page,gate,{size:3,question,nextQuestion:'Как далеко до моря?'});
+  const dialog=page.getByRole('dialog'), hint=dialog.locator('.m3in-missed'), field=dialog.locator('textarea');
+  try {
+    await page.locator('.m3in-write').click();
+    await field.fill(question);
+    await expect(hint).toContainText(question,{timeout:1200});
+    await field.fill('Багаж включён и ручная кладь до 5 кг.');
+    await expect(hint).toContainText(question,{timeout:1200});
+    await field.fill('Багаж до 23 кг. Ручная кладь до 5 кг.');
+    await expect(hint).toBeHidden();
+    await field.fill('Сверю условия.');
+    await expect(hint).toContainText(question);
+  } finally {release()}
+  await expect(dialog.locator('.m3in-warning')).toContainText('Диалог изменился');
+  await expect(hint).toHaveText('');
+  await dialog.getByText('К диалогу').click();
+  await page.locator('.m3in-recheck').click();
+  await page.locator('.m3in-write').click();
+  await expect(field).toHaveValue('Сверю условия.');
+  await expect(hint).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 keeps a baggage reminder private to its tourist and admission',async({page})=>{
+  await openInbox(page,390);
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), hint=dialog.locator('.m3in-missed');
+  async function open(id,text) {
+    await page.evaluate(({id,text})=>{
+      window.snapshot={messages:[{id:5,conversation_id:id,sender_type:'customer',text}]};
+    },{id,text});
+    await page.locator('.m3in-row').nth(id-1).click();
+    await page.locator('.m3in-write').click();
+    await expect(dialog).toHaveAccessibleName(new RegExp('Гость '+id));
+  }
+  async function close() {
+    await dialog.getByText('К диалогу').click();
+    await page.locator('.m3in-back').click();
+  }
+  const question='А чемодан на двоих?', reply='Ручная кладь включена.';
+  await open(1,question);
+  await field.fill(reply);
+  await field.evaluate(e=>e.setSelectionRange(2,6));
+  await expect(hint).toContainText(question);
+  const old=await hint.elementHandle();
+  await close();
+  expect(await old.textContent()).toBe('');
+  await open(2,'Мы без багажа. Есть трансфер?');
+  await field.fill('Уточню трансфер.');
+  await expect(hint).toBeHidden();
+  await close();
+  await open(1,question);
+  await expect(field).toHaveValue(reply);
+  expect(await field.evaluate(e=>[e.selectionStart,e.selectionEnd])).toEqual([2,6]);
+  await expect(hint).toContainText(question);
+  const departed=await hint.elementHandle();
+  await page.evaluate(()=>sessionEvents.dispatchEvent(new Event('change')));
+  await expect(dialog).toHaveCount(0);
+  expect(await departed.textContent()).toBe('');
+});
+
+base('Manager3 assigns kilograms to the requested luggage type in a compound question',async({page})=>{
+  const question='Багаж включён и сколько кг ручной клади?';
+  const dimensions='Какие габариты чемодана?';
+  await openCoreChat(page,null,{size:3,question:question+' '+dimensions,messageAge:86400000});
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), hint=dialog.locator('.m3in-missed');
+  await field.fill('Багаж включён и ручная кладь до 5 кг. Размеры чемодана уточню.');
+  await expect(hint).toHaveText('',{timeout:1200});
+  await field.fill('Багаж до 20 кг и ручная кладь включена.');
+  await expect(hint).toContainText(question);
+  await dialog.locator('.m3in-trip-toggle').click();
+  await dialog.locator('[data-trip=people]').fill('2');
+  await fillTrip(dialog.locator('fieldset'),'Сад','214000');
+  await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+  await dialog.locator('.m3in-trip-apply').click();
+  await field.fill('Ручная кладь до 5 кг.');
+  await expect(hint).toContainText(dimensions,{timeout:1200});
+  await field.fill('Ручная кладь до 5 кг. Размеры чемодана уточню.');
+  await expect(hint).toBeHidden();
 });

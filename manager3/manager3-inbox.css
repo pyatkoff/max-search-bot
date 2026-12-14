@@ -147,7 +147,8 @@
 .m3in-compose .m3in-person{margin-bottom:8px}
 .m3in-compose .m3in-person strong{white-space:normal}
 .m3in-compose p{padding:12px;border-radius:12px;white-space:pre-wrap;max-height:24dvh;overflow:auto}
-.m3in-question{background:var(--pane);border-left:3px solid var(--green)}
+.m3in-compose .m3in-missed{margin:8px 0;padding:8px 12px;font-size:14px;line-height:1.4}
+.m3in-question,.m3in-missed{background:var(--pane);border-left:3px solid var(--green)}
 .m3in-compose .m3in-idea,.m3in-compose .m3in-answer{background:var(--mint);margin-top:10px}
 .m3in-compose .m3in-warning,.m3in-compose .m3in-outdated{color:var(--highlight);background:var(--sand);margin:8px 0}
 .m3in-compose summary{cursor:pointer;padding:12px 0;color:var(--green);min-height:44px}
