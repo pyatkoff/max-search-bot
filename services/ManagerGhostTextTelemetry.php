@@ -9,8 +9,39 @@ final class ManagerGhostTextTelemetry
 {
     private const TAKE='manager_waiting_ghost_at_take';
     private const UI=['shown','accepted','edited'];
+    private const DELIVERY=['open','refresh','status','preview'];
 
-    public static function record(int $cid,int $manager,int $message,string $event): bool
+    /** Browser saw a pending marker or received a draft with the visible question.
+     * This is neither a Ghost impression nor permission to accept/edit it. */
+    public static function receivedOnRead(int $cid,int $manager,int $message,array $receipt): void
+    {
+        $via=$receipt['via']??null;
+        $pending=array_key_exists('pending_version',$receipt);
+        if($pending&&(array_key_exists('version',$receipt)||!in_array($via,['open','refresh'],true)))return;
+        $version=$receipt[$pending?'pending_version':'version']??null;
+        if(ProjectConfig::projectId()!=='anytour'||$manager<1||$message<1||$cid<1
+            ||($receipt['message_id']??null)!==$message||!in_array($via,self::DELIVERY,true)
+            ||!is_string($version)||!preg_match('/^[a-f0-9]{64}$/D',$version))return;
+        $pdo=ConversationDb::connection();
+        if($pdo->inTransaction())return;
+        $job=ManagerPreparedReplyService::automaticJobId($cid,$message);
+        $expected=$pending?ManagerAutomaticDraftService::pendingReadVersion($job):ManagerAutomaticDraftService::ghostVersion($job);
+        if(!hash_equals($expected,$version))return;
+        // The worker may have finished while the acknowledgement was in flight.
+        // Keep the state the browser received, even when the same job is now ready.
+        $event=$pending?'manager_ghost_pending_read':'manager_ghost_received';
+        $state=$pending?"j.status IN ('pending','ready')":"j.status='ready'";
+        $payload=ConversationRecordClock::stamp(['job_id'=>$job,'delivery_via'=>$via,
+            'read_ack_ms'=>ManagerGhostTriggerLatency::now()]);
+        $q=$pdo->prepare("INSERT INTO conversation_events (conversation_id,event_type,actor_type,payload_json)
+            SELECT c.id,?,'system',?
+            FROM conversations c JOIN manager_prepared_replies j ON j.conversation_id=c.id
+            WHERE c.id=? AND c.manager_id=? AND c.project_key='anytour' AND c.is_test=0 AND c.status='manager'
+                AND j.job_id=? AND $state AND j.project_key=c.project_key AND j.manager_id IN (0,?)");
+        $q->execute([$event,json_encode($payload,JSON_THROW_ON_ERROR),$cid,$manager,$job,$manager]);
+    }
+
+    public static function record(int $cid,int $manager,int $message,string $event,?string $version=null,mixed $delivery=null): bool
     {
         if(ProjectConfig::projectId()!=='anytour'||!in_array($event,self::UI,true)||$cid<1||$manager<1||$message<1)return false;
         $pdo=ConversationDb::connection();
@@ -19,7 +50,7 @@ final class ManagerGhostTextTelemetry
         $latest->execute([$cid]);$displayedLatest=(int)$latest->fetchColumn();$latest->closeCursor();
         $suggestion=ManagerAutomaticDraftService::suggestion($cid,$manager,$displayedLatest);
         if(($suggestion['last_tourist_message_id']??null)!==$message)return false;
-        $job=ManagerPreparedReplyService::automaticJobId($cid,$message);
+        if($version!==null&&$version!==$suggestion['ghost_version'])return false;
         $type='manager_ghost_'.$event;
 
         $pdo->beginTransaction();
@@ -29,6 +60,12 @@ final class ManagerGhostTextTelemetry
                 AND is_test=0 AND status='manager'".$suffix);
             $q->execute([$cid,$manager]);$owned=$q->fetchColumn()!==false;$q->closeCursor();
             if(!$owned)return false;
+
+            // A same-ID edit may have replaced the job since the authorized read.
+            // Legacy tabs can identify only the original attempt.
+            $job=ManagerPreparedReplyService::automaticJobId($cid,$message);
+            if($suggestion['ghost_version']!==ManagerAutomaticDraftService::ghostVersion($job)
+                ||($version===null&&$job!==ManagerPreparedReplyService::automaticBaseId($cid,$message)))return false;
 
             $q=$pdo->prepare('SELECT MAX(id) FROM messages WHERE conversation_id=?');
             $q->execute([$cid]);$latest=(int)$q->fetchColumn();$q->closeCursor();
@@ -47,8 +84,20 @@ final class ManagerGhostTextTelemetry
             if($event==='accepted'&&!isset($seen['manager_ghost_shown']))return false;
             if($event==='edited'&&!isset($seen['manager_ghost_accepted']))return false;
 
-            $shown=$event==='shown'?ManagerGhostTriggerLatency::now():null;
-            ConversationControlService::event($cid,$type,'manager',$manager,['job_id'=>$job]+($shown===null?[]:['shown_ms'=>$shown]));
+            $metadata=['job_id'=>$job];
+            if($event==='shown'){
+                $metadata['shown_ms']=ManagerGhostTriggerLatency::now();
+                // Optional browser diagnostics for a confirmed version. Never store
+                // arbitrary fields or mix the client's duration with server timestamps.
+                if($version!==null&&is_array($delivery)
+                    &&in_array($delivery['via']??null,self::DELIVERY,true)
+                    &&is_int($delivery['to_visible_ms']??null)
+                    &&$delivery['to_visible_ms']>=0&&$delivery['to_visible_ms']<=86400000){
+                    $metadata['delivery_via']=$delivery['via'];
+                    $metadata['received_to_visible_ms']=$delivery['to_visible_ms'];
+                }
+            }
+            ConversationControlService::event($cid,$type,'manager',$manager,$metadata);
             $pdo->commit();
             return true;
         } finally {

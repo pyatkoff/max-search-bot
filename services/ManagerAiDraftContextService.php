@@ -97,13 +97,15 @@ final class ManagerAiDraftContextService
             // This must precede auth: the legacy ensureSchema path UPSERTs the
             // current project. An unready project is refused, never repaired.
             ProjectAccessService::initializeReadOnly();
-            $manager = ManagerAuthService::byId($actor);
-            if (!$manager) return self::failure('unauthorized');
+            // Keep the inactive-account refusal before any conversation lookup.
+            // visibleConversation loads the full membership and routing policy.
+            $role = ManagerAuthService::activeRole($actor);
+            if ($role === null) return self::failure('unauthorized');
             $conversation = ManagerConversationService::visibleConversation($conversationId, $actor);
             if (!$conversation) return self::failure('not_found');
-            if($ownerRead&&!ManagerAuthService::isAdmin($manager))return self::failure('reply_not_allowed');
+            if($ownerRead && $role !== 'admin')return self::failure('reply_not_allowed');
             if ($waiting) {
-                if (($manager['role'] ?? '') !== 'admin' || ($conversation['status'] ?? '') !== 'waiting_manager'
+                if ($role !== 'admin' || ($conversation['status'] ?? '') !== 'waiting_manager'
                     || $conversation['manager_id'] !== null) return self::failure('reply_not_allowed');
                 $q = $pdo->prepare('SELECT 1 FROM conversations c JOIN projects p ON p.project_key=c.project_key JOIN manager_projects mp ON mp.project_id=p.id WHERE c.id=? AND c.is_test=0 AND c.project_key=? AND p.is_active=1 AND mp.manager_id=?');
                 $q->execute([$conversationId,(string)$conversation['project_key'],$actor]);
@@ -124,36 +126,40 @@ final class ManagerAiDraftContextService
                 && ManagerDeliveryStateService::activeFailure($conversationId) !== null) {
                 return self::failure('suspended');
             }
-            $detail = ManagerConversationService::detail($conversationId, $actor, 0, self::MAX_MESSAGES, false);
-            if (!$detail) return self::failure('not_found');
-            $rows = $detail['messages'];
-            $ids = array_map(static fn(array $row): int => (int)$row['id'], $rows);
+            // The authorized transaction already owns this snapshot. Fetch only
+            // model evidence, without rebuilding the inbox, authors or offer UI.
+            $q=$pdo->prepare('SELECT id,direction,sender_type,text,created_at,metadata_json FROM messages
+                WHERE conversation_id=? ORDER BY id DESC LIMIT '.(self::MAX_MESSAGES+1));
+            $q->execute([$conversationId]);
+            $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+            $hasMore=count($rows)>self::MAX_MESSAGES;
+            if($hasMore)array_pop($rows);
+            $latest=(int)($rows[0]['id']??0);
+            $hasManagerReply=false;
             $metadata = [];
-            if ($ids) {
-                $q = $pdo->prepare('SELECT id,metadata_json FROM messages WHERE conversation_id=? AND id IN ('.implode(',', array_fill(0, count($ids), '?')).') ORDER BY id');
-                $q->execute(array_merge([$conversationId], $ids));
-                foreach ($q->fetchAll() as $row) $metadata[(int)$row['id']] = (string)($row['metadata_json'] ?? '');
-                if (count($metadata) !== count($ids)) return self::failure('context_unavailable');
-            }
-            $latest = $ids ? $ids[count($ids)-1] : 0;
             $projected = [];
             $source = [];
             $selectionSources = [];
             $metadataIncomplete = false;
-            foreach ($rows as $row) {
+            $hasSearch3Entry = false;
+            foreach (array_reverse($rows) as $row) {
                 $id = (int)$row['id'];
-                $raw = $metadata[$id];
+                if($row['direction']==='outbound'&&$row['sender_type']==='manager')$hasManagerReply=true;
+                // Match detail() before both redaction and revision hashing.
+                if ($row['sender_type']==='manager') $row['text']=html_entity_decode((string)$row['text'],ENT_QUOTES|ENT_HTML5,'UTF-8');
+                $raw = $metadata[$id] = (string)($row['metadata_json']??'');
                 $meta = $raw !== '' ? json_decode($raw, true, 32) : [];
                 $validMetadata = is_array($meta);
                 if (!$validMetadata) { $meta = []; $metadataIncomplete = true; }
                 // SQL wall-clock bases are mixed historically. Only a canonical
                 // server receipt establishes an instant for the reply context.
-                $recordedAt = ConversationRecordClock::read($raw);
+                $recordedAt = ConversationRecordClock::readDecoded($meta);
                 $displayCreatedAt = $recordedAt === null ? (string)($row['created_at'] ?? '')
                     : gmdate('Y-m-d\TH:i:s\Z', $recordedAt);
                 $text = (string)($row['text'] ?? '');
                 if (preg_match('//u', $text) !== 1) return self::failure('context_unavailable');
                 $type = $validMetadata ? (string)($meta['type'] ?? 'message') : 'unknown';
+                if ($type === ManagerSearch3ReferenceContext::MESSAGE_TYPE) $hasSearch3Entry = true;
                 if (!in_array($type, ['message','callback','start','bot_started'], true)) $type = 'unknown';
                 $sender = (string)($row['sender_type'] ?? '');
                 if (!in_array($sender, ['customer','manager','ai','system'], true)) $sender = 'system';
@@ -175,7 +181,13 @@ final class ManagerAiDraftContextService
                 $source[] = [$id, (string)$row['direction'], (string)$row['sender_type'],
                     (string)$row['text'], (string)$row['created_at'], hash('sha256', $raw)];
             }
-            $incomplete = !empty($detail['history']['has_more']) || $metadataIncomplete;
+            if($hasMore&&!$hasManagerReply){
+                // A prior human reply may predate the retained transcript.
+                $q=$pdo->prepare("SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=? AND direction='outbound' AND sender_type='manager')");
+                $q->execute([$conversationId]);
+                $hasManagerReply=(bool)$q->fetchColumn();
+            }
+            $incomplete = $hasMore || $metadataIncomplete;
             $messages = [];
             $remaining = self::MAX_TEXT_CHARACTERS;
             for ($i=count($projected)-1; $i>=0; --$i) {
@@ -205,7 +217,11 @@ final class ManagerAiDraftContextService
             $hotelIntent = SourceHotelIntentService::projection($conversationId);
             if ($hotelIntent) $context['hotel_request_intent'] = $hotelIntent;
             $knowledge = ManagerCompanyKnowledge::forProject((string)$conversation['project_key']);
-            $references = ManagerAiDraftReferenceContext::capture($pdo,$conversation,$context);
+            // A complete history can rule out a native inquiry. Only the
+            // canonical reader may establish one, including after same-ID edits.
+            $references = ManagerAiDraftReferenceContext::capture($pdo,$conversation,$context,
+                checkSearch3: $incomplete || $hasSearch3Entry);
+            $referenceRevision = $references->revision();
             $photos = ManagerAiDraftPhotoContext::capture($context,$actor,(string)$conversation['project_key'],
                 (string)$conversation['channel'],$metadata,$references->forContext($context)['origin_posts']['current']??null);
             // Evidence continuity permits a ready pre-take draft to be reviewed
@@ -214,22 +230,21 @@ final class ManagerAiDraftContextService
                 'schema'=>'manager_waiting_preparation_v1',
                 'conversation'=>array_intersect_key($conversation,array_flip(['id','project_key','source_id','channel'])),
                 'source'=>$source, 'context'=>$context, 'company_knowledge'=>$knowledge->revision(),
-                'selection_context_schema'=>1, 'reference_context'=>$references->revision(),
+                'selection_context_schema'=>1, 'reference_context'=>$referenceRevision,
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
-            $revision = hash('sha256', json_encode([
+            $revision = $waiting ? $preparationRevision : hash('sha256', json_encode([
                 'schema'=>'manager_ai_draft_context_v2', 'actor'=>$actor,
-                'role'=>(string)($manager['role'] ?? ''),
+                'role'=>$role,
                 'conversation'=>array_intersect_key($conversation, array_flip(['id','project_key','source_id','channel','status','manager_id'])),
                 'source'=>$source, 'context'=>$context, 'company_knowledge'=>$knowledge->revision(), 'selection_context_schema'=>1,
-                'reference_context'=>$references->revision(),
+                'reference_context'=>$referenceRevision,
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
-            if ($waiting) $revision = $preparationRevision;
             $pdo->commit();
             $started = false;
             return ['ok'=>true, 'project_key'=>(string)$conversation['project_key'], 'context'=>$context, 'revision'=>$revision, 'preparation_revision'=>$preparationRevision, 'company_knowledge'=>$knowledge,
                 'reference_context'=>$references, 'photo_context'=>$photos,
                 'selection_sources'=>array_slice($selectionLinks, -41),
-                'latest_message_id'=>$latest, 'history_incomplete'=>$incomplete, 'has_manager_reply'=>(bool)$detail['has_manager_reply']];
+                'latest_message_id'=>$latest, 'history_incomplete'=>$incomplete, 'has_manager_reply'=>$hasManagerReply];
         } catch (Throwable $ignored) {
             // No SQL, source text, identity, metadata or provider payload in logs.
             return self::failure('context_unavailable');

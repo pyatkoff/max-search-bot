@@ -18,7 +18,13 @@ final class ConversationRecordClock
     {
         if (!is_string($json)) return null;
         $metadata = json_decode($json, true, 32);
-        $clock = is_array($metadata) ? ($metadata[self::KEY] ?? null) : null;
+        return is_array($metadata) ? self::readDecoded($metadata) : null;
+    }
+
+    /** Use only metadata decoded from the stored record, with the same depth limit. */
+    public static function readDecoded(array $metadata): ?int
+    {
+        $clock = $metadata[self::KEY] ?? null;
         if (!is_array($clock) || count($clock)!==3 || ($clock['version'] ?? null) !== 1
             || ($clock['basis'] ?? null) !== 'server_recording_unix'
             || !is_int($clock['unix'] ?? null) || $clock['unix'] < 946684800 || $clock['unix'] > 4102444800) return null;

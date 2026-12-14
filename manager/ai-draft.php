@@ -184,15 +184,25 @@ try {
         // This only retrieves a separately prepared, current-context proposal.
         // It never invokes the model or changes the manager's composer/read state.
         session_write_close();
-        $prepared=ManagerPreparedReplyService::prepared($cid,$owner,$before,$action!=='prepared');
+        $prepared=ManagerPreparedReplyService::prepared($cid,$owner,$before,$action!=='prepared',
+            reportUnavailable:!$supervisor,pollPolicy:!$supervisor && $before['project_key']==='anytour' ? $policy : null);
         if($supervisor||$passivePreview){
             ManagerHttp::revalidateSession($actor,(string)$data['csrf']);
             $access=ManagerAiDraftContextService::viewerSnapshot($cid,$actor);
             if(empty($access['ok']))aiDraftRespond($access);
             if(!hash_equals($before['revision'],$access['revision'])||($access['viewer_access_revision']??null)!==($before['viewer_access_revision']??null))aiDraftRespond(['ok'=>false,'error'=>'context_stale']);
         }
+        if(empty($prepared['ok']))aiDraftRespond(['ok'=>false,'error'=>'prepared_unavailable']);
         if(aiDraftForeignGhost($supervisor,$prepared)){
             aiDraftRespond(['ok'=>true,'prepared'=>false,'automatic_preparation'=>false]);
+        }
+        // A restored context can produce another ready job in the same second.
+        // Compare attempts without giving a metadata reader a Ghost receipt.
+        $assignedAutomatic=!$supervisor&&$before['project_key']==='anytour'
+            &&!empty($prepared['prepared'])&&($prepared['preparation_source']??null)==='manager2_automatic';
+        if($assignedAutomatic){
+            if($actor!==$owner||empty($prepared['job_id']))aiDraftRespond(['ok'=>false,'error'=>'context_stale']);
+            $projection['prepared_version']=hash('sha256','prepared-ui-v1:'.$prepared['job_id']);
         }
         if ($action === 'prepared_status') {
             // Same canonical freshness/ownership/expiry checks, without returning
@@ -215,7 +225,12 @@ try {
             $jobId=$prepared['job_id']??null;
             $prepared['draft_id']=!$supervisor&&!$passivePreview&&is_string($jobId)
                 ? ManagerAiDraftFeedbackService::record($cid,$actor,$after,$proposal,$jobId) : null;
-            $observed=ManagerPreparedReplyService::admission($cid,$actor,$after,$prepared,$proposal);
+            if($passivePreview&&$assignedAutomatic){
+                require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
+                $observed=ManagerAutomaticDraftService::preview($cid,$actor,$prepared,$proposal,$after);
+            }else{
+                $observed=ManagerPreparedReplyService::admission($cid,$actor,$after,$prepared,$proposal);
+            }
             // A newly observed access/context loss keeps the canonical refusal.
             // Semantic unknown alone never blocks the existing manual flow.
             if(empty($observed['ok']))aiDraftRespond(['ok'=>false,'error'=>$observed['error']??'context_unavailable']);
@@ -224,11 +239,8 @@ try {
             // canonical checks. They are never part of its wire JSON or hash.
             $prepared['promise_candidates']=ManagerPromiseCandidates::project($proposal,$before);
             if($passivePreview){
+                if($assignedAutomatic)$prepared['draft_suggestion']=$observed['draft_suggestion'];
                 unset($prepared['job_id']);
-                if(!$supervisor&&$before['project_key']==='anytour'&&$prepared['preparation_source']==='manager2_automatic'){
-                    require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
-                    $prepared['draft_suggestion']=ManagerAutomaticDraftService::suggestion($cid,$actor,$expectedLatest);
-                }
             }
             aiDraftRespond($proposal+$prepared+$projection+$policyProjection);
         }
@@ -273,7 +285,7 @@ try {
     // Only the click's fallback prefers that result; Another variant is explicit.
     $preferredRead=$data['prefer_prepared']??null;
     if (in_array($preferredRead,['preview','explicit'],true)) {
-        $prepared=ManagerPreparedReplyService::prepared($cid,$owner,$before,$preferredRead==='preview');
+        $prepared=ManagerPreparedReplyService::prepared($cid,$owner,$before,$preferredRead==='preview',reportUnavailable:!$supervisor);
         $existing=$prepared['proposal']??[];
         if (!aiDraftForeignGhost($supervisor,$prepared)&&!empty($prepared['prepared'])&&(!empty($existing['should_draft'])||($existing['next_action']??null)==='no_contact')) {
             aiDraftRespondPreparation('ready',$cid,$actor,(string)$data['csrf'],$before,$projection);
@@ -282,6 +294,13 @@ try {
     if(!$supervisor&&in_array($preferredRead,['preview','explicit'],true)
         &&($manual=ManagerAiDraftFeedbackService::currentManual($cid,$actor,$before,ManagerPreparedReplyService::TTL_SECONDS))!==null)
         aiDraftRespondManual($manual,$cid,$actor,(string)$data['csrf'],$before);
+    // An uncertain recheck cannot establish that a new model call is needed.
+    // Explicit generation of another variant does not use this fallback.
+    if(isset($prepared) && empty($prepared['ok'])){
+        ManagerPreparedReplyService::releaseGeneration($cid);
+        $generationLocked=false;
+        aiDraftRespond(['ok'=>false,'error'=>'prepared_unavailable']);
+    }
     if(aiDraftHasActivePreparation($cid,$actor,$before,!$supervisor))
         aiDraftRespondPreparation('pending',$cid,$actor,(string)$data['csrf'],$before,$projection);
     $inputEvidence = null;

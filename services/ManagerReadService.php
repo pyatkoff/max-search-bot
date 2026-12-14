@@ -43,7 +43,7 @@ class ManagerReadService
     }
 
     /** Advance only through the contiguous prefix of actual customer rows shown by this viewer. */
-    public static function acknowledge(int $managerId,int $conversationId,array $seen,string $context): array
+    public static function acknowledge(int $managerId,int $conversationId,array $seen,string $context,mixed $ghostReceipt=null): array
     {
         if(!$seen||!array_is_list($seen)||count($seen)>200||!preg_match('/^[a-f0-9]{64}$/D',$context))return ['ok'=>false,'error'=>'invalid_read_ack'];
         foreach($seen as $id)if(!is_int($id)||$id<=0)return ['ok'=>false,'error'=>'invalid_read_ack'];
@@ -55,8 +55,20 @@ class ManagerReadService
             $q=$pdo->prepare("SELECT id FROM messages m WHERE conversation_id=? AND ".self::messageSql()." AND id>? AND id<=? ORDER BY id ASC LIMIT 201");$q->execute([$conversationId,$last,max($seen)]);$available=$q->fetchAll(PDO::FETCH_COLUMN);$set=array_fill_keys($seen,true);$through=$last;
             foreach($available as $id){if(!isset($set[(int)$id]))break;$through=(int)$id;}
             if($through>$last)self::markRead($managerId,$conversationId,$through);
-            $state=self::snapshot($managerId,$c);if(empty($state['acknowledge'])){$pdo->rollBack();return ['ok'=>false,'error'=>'read_context_changed'];}$pdo->commit();return ['ok'=>true,'read_state'=>$state];
+            $state=self::snapshot($managerId,$c);if(empty($state['acknowledge'])){$pdo->rollBack();return ['ok'=>false,'error'=>'read_context_changed'];}
+            $pdo->commit();
         }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+        // Only a newly acknowledged customer question can carry a receipt.
+        // Keep optional diagnostics outside the read transaction and its lock.
+        if($through>$last && $state['last_read_message_id']===$through
+            && $c['project_key']==='anytour' && $c['status']==='manager' && (int)$c['manager_id']===$managerId
+            && is_array($ghostReceipt) && ($ghostReceipt['message_id']??null)===$through){
+            try{
+                require_once __DIR__.'/ManagerGhostTextTelemetry.php';
+                ManagerGhostTextTelemetry::receivedOnRead($conversationId,$managerId,$through,$ghostReceipt);
+            }catch(Throwable $ignored){/* The read is already committed. */}
+        }
+        return ['ok'=>true,'read_state'=>$state];
     }
 
     /** Internal atomic monotonic writer; callers must establish shown prefix and current access. */

@@ -190,6 +190,21 @@ try {
     $assertNoProvider('automatic readiness never calls the provider');
     managerAiEndpointCheck('automatic readiness never records feedback',!in_array('feedback_record',array_column($events(),'event'),true));
     $previewRequest=array_replace($body,['action'=>'prepared_preview']);
+    $writeState(['prepared_result'=>['ok'=>false,'error'=>'prepared_unavailable']]);$clearEvents();
+    foreach([$statusRequest,$previewRequest,$prepared] as $read){
+        $expectError($read['action'].' distinguishes an outage from an empty cache',
+            $request($read,$cookie),503,'prepared_unavailable');
+    }
+    managerAiEndpointCheck('unavailable reads do not enqueue, generate or register an insertion',
+        !array_intersect(['provider','native_preparation_requested','feedback_record','feedback_insert_request'],array_column($events(),'event')));
+    foreach(['preview','explicit'] as $mode){
+        $clearEvents();
+        $expectError("a failed $mode recheck cannot start a second generation",
+            $request($body+['prefer_prepared'=>$mode],$cookie),503,'prepared_unavailable');
+        managerAiEndpointCheck("an uncertain $mode result releases its slot without provider or feedback",
+            in_array('released_after_failure',array_column($events(),'event'),true)
+            && !array_intersect(['provider','feedback_record','native_preparation_requested'],array_column($events(),'event')));
+    }
     $writeState(['prepared_result'=>$statusStored]);$clearEvents();
     $inlinePreview=$request($previewRequest,$cookie);
     managerAiEndpointCheck('passive preview returns full current proposal without private job identity',
@@ -219,7 +234,8 @@ try {
     $writeState(['prepared_result'=>$stored]);$clearEvents();$request($prepared,$cookie);
     $readEvents=array_values(array_filter($events(),static fn(array $e):bool=>$e['event']==='prepared_read'));
     managerAiEndpointCheck('prepared cache receives session actor and released session',
-        count($readEvents)===1&&$readEvents[0]['manager_id']===7&&$readEvents[0]['session_closed']===true);
+        count($readEvents)===1&&$readEvents[0]['manager_id']===7&&$readEvents[0]['session_closed']===true
+        &&$readEvents[0]['poll_policy']===null);
     $writeState(['context_error'=>'reply_not_allowed']);$clearEvents();
     $expectError('reassigned prepared conversation is refused before cache',$request($prepared,$cookie),403,'reply_not_allowed');
     managerAiEndpointCheck('unauthorized prepared lookup does not reach cache',!in_array('prepared_read',array_column($events(),'event'),true));
@@ -490,7 +506,7 @@ try {
             $request($audit,$cookie)['json']===['ok'=>true,'prepared'=>false,'automatic_preparation'=>false,'ghost_audit'=>null]
             &&!array_intersect(['provider','native_preparation_requested','feedback_record'],array_column($events(),'event')));
     }
-    $automatic=['preparation_source'=>'manager2_automatic']+$stored;
+    $automatic=['preparation_source'=>'manager2_automatic','expires_at'=>'2026-10-19 11:00:00']+$stored;
     foreach([['owner_read'=>false,'role'=>'manager'],['login'=>'other'],[]] as $identity){
         $writeState($identity+['prepared_result'=>$automatic]+$auditor);
         foreach([$prepared,$previewRequest,$statusRequest] as $ordinary){
@@ -502,6 +518,50 @@ try {
     }
     $writeState(['prepared_result'=>$automatic]);$clearEvents();
     managerAiEndpointCheck('assigned manager retains automatic text',$request($prepared,$cookie)['json']['draft']===$proposal['draft']);
+    $assigned=['prepared_result'=>$automatic,'project_key'=>'anytour'];
+    $writeState($assigned+['preview_job'=>$automatic['job_id']]);$clearEvents();
+    $inline=$request($previewRequest,$cookie);
+    managerAiEndpointCheck('automatic preview validates the exact job before removing private identity',
+        $inline['status']===200 && !array_key_exists('job_id',$inline['json'])
+        && $inline['json']['draft']===$proposal['draft'] && $inline['json']['draft_suggestion']['draft']===$proposal['draft']);
+    $checks=array_values(array_filter($events(),static fn(array $e):bool=>$e['event']==='preview_check'));
+    managerAiEndpointCheck('assigned preview gets review metadata from the exact Ghost check only',
+        count($checks)===1 && $checks[0]['owner']===7 && $checks[0]['latest']===10
+        && !in_array('separate_admission',array_column($events(),'event'),true)
+        && ($inline['admission']['actual_send_allowed']??true)===false);
+    $metadata=$request($statusRequest+['preparation_policy'=>['allowed'=>false],'pollPolicy'=>['allowed'=>false]],$cookie)['json'];
+    $polls=array_values(array_filter($events(),static fn(array $e):bool=>$e['event']==='prepared_read'));
+    managerAiEndpointCheck('owner preview and status use the same server rule as the response projection',
+        array_column($polls,'poll_policy')===[$legacyPolicy,$legacyPolicy]
+        && $metadata['preparation_policy']===$legacyPolicy && $inline['json']['preparation_policy']===$legacyPolicy);
+    $version=$metadata['prepared_version']??'';
+    managerAiEndpointCheck('readiness and preview share one opaque version distinct from a read or display receipt',
+        preg_match('/^[a-f0-9]{64}$/D',$version)===1 && ($inline['json']['prepared_version']??null)===$version
+        && !array_intersect_key($metadata,array_flip(['job_id','draft','draft_suggestion','ghost_version','proposal','reason']))
+        && $version!==$automatic['job_id'] && $version!==hash('sha256','ghost-ui-v1:'.$automatic['job_id'])
+        && $version!==hash('sha256','ghost-pending-read-v1:'.$automatic['job_id']));
+    $replacement=['job_id'=>str_repeat('b',64)]+$automatic;
+    $writeState(['prepared_result'=>$replacement,'preview_job'=>$replacement['job_id']]+$assigned);
+    $nextStatus=$request($statusRequest,$cookie)['json'];
+    $nextPreview=$request($previewRequest,$cookie)['json'];
+    managerAiEndpointCheck('an identical replacement within one second changes only the version in readiness',
+        !empty($nextStatus['prepared_version']) && $nextStatus['prepared_version']!==$version
+        && ($nextPreview['prepared_version']??null)===$nextStatus['prepared_version']
+        && array_replace($nextStatus,['prepared_version'=>$version])===$metadata);
+    $replacement['job_id']=str_repeat('c',64);
+    $replacement['proposal']=['should_draft'=>false,'draft'=>null,'next_action'=>'no_contact']+$proposal;
+    $writeState(['prepared_result'=>$replacement]+$assigned);
+    $noContact=$request($statusRequest,$cookie)['json'];
+    managerAiEndpointCheck('an assigned no-contact recommendation also invalidates an earlier draft',
+        ($noContact['should_draft']??true)===false && !empty($noContact['prepared_version'])
+        && $noContact['prepared_version']!==$nextStatus['prepared_version']);
+    $writeState($assigned+['preview_job'=>str_repeat('b',64)]);
+    $expectError('a superseded automatic preview returns neither draft',$request($previewRequest,$cookie),409,'context_stale');
+    managerAiEndpointCheck('a preview race never requests generation or feedback',
+        !array_intersect(['provider','native_preparation_requested','feedback_record'],array_column($events(),'event')));
+    $writeState($assigned);
+    managerAiEndpointCheck('explicit registration identifies the same automatic attempt as the passive preview',
+        ($request($prepared,$cookie)['json']['prepared_version']??null)===$version);
     foreach(['membership revoked'=>['projects'=>[]],'demoted'=>['role'=>'manager'],'permission'=>['owner_read'=>false],
         'project changed'=>['project_key'=>'other'],'visibility revoked'=>['access'=>false]] as $name=>$change)
         $race('audit '.$name,$change,null,403,'forbidden',2,$auditor,'ghost_audit');

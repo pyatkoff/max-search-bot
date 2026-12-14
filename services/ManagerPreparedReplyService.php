@@ -14,6 +14,7 @@ require_once __DIR__.'/ManagerAiReplyAdmission.php';
 require_once __DIR__.'/ManagerAiDraftProposal.php';
 require_once __DIR__.'/ManagerAiDraftFeedbackService.php';
 require_once __DIR__.'/ManagerQwenShadowService.php';
+require_once __DIR__.'/ManagerGhostOfferCheck.php';
 
 /** Private work metadata and reviewed proposals; never a transcript or delivery queue. */
 final class ManagerPreparedReplyService
@@ -29,17 +30,38 @@ final class ManagerPreparedReplyService
     // Existing receipts keep their original ID. Successors share an indexed hex
     // range for this input and contract. Two writers observing the same head
     // choose the same primary key, even within the same SQL timestamp.
-    private static function automaticHead(int $cid,int $message): array
+    private static function successorPrefix(string $base): string
+    {
+        return self::AUTOMATIC_JOB_PREFIX.substr(hash('sha256','ghost-revision-v1:'.$base),0,44);
+    }
+
+    private static function automaticHeadQuery(int $cid,int $message): array
     {
         $base=self::automaticBaseId($cid,$message);
-        $prefix=self::AUTOMATIC_JOB_PREFIX.substr(hash('sha256','ghost-revision-v1:'.$base),0,44);
-        $q=ConversationDb::connection()->prepare("SELECT job_id FROM manager_prepared_replies
-            WHERE job_id BETWEEN ? AND ? AND conversation_id=? ORDER BY job_id DESC LIMIT 1");
-        $q->execute([$prefix.'00000001',$prefix.'ffffffff',$cid]);
-        $head=$q->fetchColumn();$q->closeCursor();
-        $n=$head===false?0:hexdec(substr($head,-8));
+        $prefix=self::successorPrefix($base);
+        $headSql="SELECT job_id FROM manager_prepared_replies
+            WHERE job_id BETWEEN ? AND ? AND conversation_id=? ORDER BY job_id DESC LIMIT 1";
+        $args=[$prefix.'00000001',$prefix.'ffffffff',$cid];
+        return [$headSql,$args,$base,$prefix];
+    }
+
+    private static function automaticHead(int $cid,int $message,bool $includeJob=false,bool $withPolicy=false): array
+    {
+        [$headSql,$args,$base,$prefix]=self::automaticHeadQuery($cid,$message);
+        if($includeJob){
+            // Read the head and its immutable row in one statement. ID-only
+            // checks (including a manual take) never load proposal text here.
+            $select=$withPolicy?'SELECT j.*,'.self::POLICY_FROM:'SELECT j.* FROM manager_prepared_replies j';
+            $headSql=$select." WHERE j.job_id=COALESCE(($headSql),?) AND j.conversation_id=?";
+            array_push($args,$base,$cid);
+        }
+        $q=ConversationDb::connection()->prepare($headSql);
+        $q->execute($args);
+        $row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+        $head=$row['job_id']??$base;
+        $n=$head===$base?0:hexdec(substr($head,-8));
         if($n>=0xffffffff)throw new RuntimeException('ghost_revision_overflow');
-        return [$head===false?$base:$head,$prefix.sprintf('%08x',$n+1),$n];
+        return [$head,$prefix.sprintf('%08x',$n+1),$n,$includeJob?self::checkedJob($row):null];
     }
 
     public static function automaticJobId(int $conversationId,int $touristMessageId): string
@@ -47,7 +69,61 @@ final class ManagerPreparedReplyService
         return self::automaticHead($conversationId,$touristMessageId)[0];
     }
 
-    private static function automaticBaseId(int $conversationId, int $touristMessageId): string
+    /** [matching job or null, pending hint]. An unqueued hint has no job.
+     * Only a non-pending ID may proceed to ownedAutomatic(). */
+    public static function automaticScreenState(int $cid,int $viewer,int $latest,array $source,bool $checkPending): array
+    {
+        $pdo=ConversationDb::connection();
+        [$headSql,$args,$base]=self::automaticHeadQuery($cid,$source['id']);
+        $q=$pdo->prepare("SELECT job_id,conversation_id,project_key,manager_id,status,customer_input_revision,
+            created_at,worker_started_at,expires_at,instruction_revision,preparation_policy_revision
+            FROM manager_prepared_replies WHERE job_id=COALESCE(($headSql),?) AND conversation_id=?
+            AND manager_id IN (0,?) AND latest_message_id=? AND purpose='background' AND project_key='anytour'");
+        $q->execute([...$args,$base,$cid,$viewer,$latest]);
+        $job=$q->fetch(PDO::FETCH_ASSOC);
+        $q->closeCursor();
+        $same=$job && ($job['customer_input_revision']===null || $job['customer_input_revision']===$source['revision']);
+        if($same && $job['status']==='ready')return [$job['job_id'],false];
+        if(!$checkPending)return [null,false];
+
+        // The worker may start long after receipt, e.g. after a late take or
+        // a same-ID edit. Only the matching job may supply a new server clock.
+        if($same){
+            if($job['status']!=='pending' || !self::currentRow($job)
+                || $job['customer_input_revision']!==$source['revision'])return [null,false];
+            $since=self::timestamp($job['worker_started_at']??$job['created_at']);
+            if($since===null || $since<self::timestamp($job['created_at']))return [null,false];
+        }else{
+            // Before enqueue, only the actual recent customer input can poll.
+            if($source['id']!==$latest || $source['recorded_at']===null)return [null,false];
+            $since=$source['recorded_at'];
+        }
+        $age=time()-$since;
+        if($age<0 || $age>=12)return [null,false];
+        // While an assigned job is running, check the visible tail and the
+        // owner's current rule together. No policy is cached across probes.
+        if($same && (int)$job['manager_id']>0){
+            $q=$pdo->prepare("SELECT (SELECT MAX(m.id) FROM messages m WHERE m.conversation_id=c.id) AS tail_id,
+                    c.manager_id AS policy_current_owner,c.status AS policy_current_status,
+                    c.project_key AS policy_current_project,s.state_json AS policy_personal_json
+                FROM conversations c LEFT JOIN manager_personal_workspace_states s ON s.manager_id=c.manager_id
+                WHERE c.id=? AND c.manager_id=? AND c.status='manager' AND c.project_key='anytour' AND c.is_test=0");
+            $q->execute([$cid,$viewer]);
+            $scope=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+            $pending=$scope!==false && (int)$scope['tail_id']===$latest
+                && ManagerPreparationPolicy::matchesInventory($job+$scope);
+            return [$pending?$job['job_id']:null,$pending];
+        }
+        $last=$pdo->prepare("SELECT MAX(m.id) FROM messages m JOIN conversations c ON c.id=m.conversation_id
+            WHERE c.id=? AND c.manager_id=? AND c.status='manager' AND c.project_key='anytour' AND c.is_test=0");
+        $last->execute([$cid,$viewer]);
+        if((int)$last->fetchColumn()!==$latest)return [null,false];
+        if(!$same)return [null,ManagerPreparationPolicy::effective($pdo,$viewer,$cid,'anytour')['allowed']];
+        $pending=self::waitingTakeOwner($pdo,$job)===$viewer;
+        return [$pending?$job['job_id']:null,$pending];
+    }
+
+    public static function automaticBaseId(int $conversationId, int $touristMessageId): string
     {
         static $contract = null;
         $contract ??= hash('sha256',serialize([
@@ -227,12 +303,13 @@ final class ManagerPreparedReplyService
                 if($handled!==null){++$out['existing'];$out['job_ids'][]=$handled;continue;}
                 $automaticId=null;$prior=null;
                 if($automatic){
-                    [$automaticId,$successor,$generation]=self::automaticHead($cid,$source['id']);
-                    $prior=self::load($pdo,$automaticId);
-                    // Identical webhook replays do not rebuild the transcript. The
-                    // background recovery pass also checks the rest of the context.
-                    if($captureCurrent&&!$renewExpired&&$prior!==null
-                        &&$prior['customer_input_revision']===$input){
+                    [$automaticId,$successor,$generation,$prior]=self::automaticHead($cid,$source['id'],includeJob:true);
+                    // An opening with the same final input can only read existing
+                    // work. Changes to the history or trip belong to the collector.
+                    // Explicit inbound workers still own their bounded retries.
+                    $opening=$captureCurrent&&!isset($candidate['tourist_message_id']);
+                    if($captureCurrent&&$prior!==null&&$prior['customer_input_revision']===$input
+                        &&(!$renewExpired||$opening)){
                         if(ManagerPreparationEligibility::source($pdo,$cid)!==$source
                             ||self::projectFor($pdo,$cid,$actor)!==$project
                             ||ManagerPreparationPolicy::effective($pdo,$actor,$cid,$project)!==$policy){
@@ -276,10 +353,18 @@ final class ManagerPreparedReplyService
                                     &&$last['context_revision']===$prior['context_revision']){
                                     $reuse=$prior['status']==='pending'
                                         ? $last['status']==='pending' : !$captureCurrent;
+                                }elseif(!$captureCurrent && $last!==null){
+                                    $reuse=self::refreshedAfterTake($pdo,$actor,$last,$prior,$snapshot);
                                 }
                             }
                         }
                         if($reuse){++$out['existing'];$out['job_ids'][]=$id;continue;}
+                        // Returning to a prior owner must not restart the same
+                        // two attempts just because another job came between.
+                        if($generation>=2 && self::attemptsExhausted($pdo,$cid,$source['id'],$id,
+                            $actor,$revision,$input,$instruction,$policy['binding'])){
+                            ++$out['skipped'];continue;
+                        }
                         $id=$successor;
                     }
                 }elseif($policy['binding']!==null)$id=hash('sha256',json_encode(['manager_prepared_policy_v1',$id,$policy['binding']],JSON_THROW_ON_ERROR));
@@ -322,28 +407,98 @@ final class ManagerPreparedReplyService
         } catch (Throwable $ignored) { return self::failure('queue_unavailable'); }
     }
 
-    /** Check cheap transcript changes before skipping an already handled input. */
-    public static function needsBackgroundRefresh(PDO $pdo,int $cid,int $actor,array $source,?string $handled,int $latest): bool
+    /** A ready input can still have earlier edits. Compare against the collector's
+     * authorized snapshot before exporting it. Pending work keeps its cheap skip. */
+    public static function needsBackgroundRefresh(PDO $pdo,int $cid,int $actor,array $source,?string $handled,int $latest,?Closure &$check): bool
     {
+        $check=null;
         if($handled!==null&&!self::isAutomaticJob($handled))return false;
         // A historical receipt can match the text again after A -> B -> A.
         // Only the current head determines whether the editor can see a draft.
-        [$id,,$generation]=self::automaticHead($cid,$source['id']);
-        $row=self::load($pdo,$id);
+        [$id,,$generation,$row]=self::automaticHead($cid,$source['id'],includeJob:true,withPolicy:true);
         if(!$row||$row['customer_input_revision']!==$source['revision']
             ||(int)$row['latest_message_id']!==$latest||$row['instruction_revision']!==self::instructionRevision())return true;
-        if(!ManagerPreparationPolicy::matchesJob($pdo,$row)
-            &&self::waitingTakeOwner($pdo,$row)!==$actor)return true;
-        if(self::currentRow($row)||self::renewableUntil($row)!==null)return false;
-        if($generation>0){
-            $previous=self::previousAutomatic($pdo,$cid,$source['id'],$id,$generation);
-            if($previous!==null&&$previous['customer_input_revision']===$source['revision']
-                &&$previous['context_revision']===$row['context_revision']
-                &&($row['status']==='ready'||$previous['status']==='pending'))return false;
+        $bound=self::matchesLoadedPolicy($pdo,$row);
+        // A different owner may now hold the head. Check interleaved claims
+        // against the authorized snapshot before exporting a candidate.
+        // Enqueue independently checks the budget before inserting a successor.
+        if($generation>=2){
+            $binding=$row['preparation_policy_revision']??null;
+            $check=static function(array $snapshot)use($pdo,$cid,$actor,$id,$source,$bound,$binding):bool{
+                $revision=$snapshot['revision']??null;
+                if(!self::revision($revision))return false;
+                if(!$bound)$binding=ManagerPreparationPolicy::effective($pdo,$actor,$cid,'anytour')['binding'];
+                return self::attemptsExhausted($pdo,$cid,$source['id'],$id,$actor,$revision,
+                    $source['revision'],self::instructionRevision(),$binding);
+            };
         }
-        if($row['status']==='pending')return true;
-        $proposal=json_decode($row['proposal_json']??'',true,16);
-        return !empty($proposal['should_draft'])&&($proposal['next_action']??'no_contact')!=='no_contact';
+        if(!$bound&&self::waitingTakeOwner($pdo,$row)!==$actor)return true;
+        $current=self::currentRow($row);
+        if($row['status']==='pending'&&$current)return false;
+        $exhausted=false;$previous=null;
+        if(!$current&&$generation>0){
+            $previous=self::previousAutomatic($pdo,$cid,$source['id'],$id,$generation);
+            $exhausted=$previous!==null&&$previous['customer_input_revision']===$source['revision']
+                &&$previous['context_revision']===$row['context_revision']
+                &&($row['status']==='ready'||$previous['status']==='pending');
+        }
+        // A failed retry only exhausts its own context. A different earlier
+        // message, attachment or trip can leave the final input unchanged.
+        if($row['status']==='pending'&&!$exhausted)return true;
+        if(!$current&&!$exhausted&&self::renewableUntil($row)===null){
+            $proposal=json_decode($row['proposal_json']??'',true,16);
+            if(!empty($proposal['should_draft'])&&($proposal['next_action']??'no_contact')!=='no_contact'){
+                if($previous!==null && (int)$previous['manager_id']===0 && $actor>0){
+                    $otherAttempts=$check;
+                    $check=static fn(array $snapshot):bool=>
+                        self::refreshedAfterTake($pdo,$actor,$previous,$row,$snapshot)
+                        || ($otherAttempts!==null && $otherAttempts($snapshot));
+                }
+                return true;
+            }
+        }
+        // Only a lawful take may compare the owner-independent waiting revision.
+        $field=$bound?'revision':'preparation_revision';
+        $expected=$row['context_revision'];
+        $check=static fn(array $snapshot):bool=>$expected===($snapshot[$field]??null);
+        return true;
+    }
+
+    // A waiting job and its assigned replacement hash the same evidence
+    // differently. Count the refresh only when both match one fresh snapshot
+    // and the original take still binds the waiting job to this manager.
+    private static function refreshedAfterTake(PDO $pdo,int $actor,array $waiting,array $owned,array $snapshot): bool
+    {
+        return $actor>0 && (int)$owned['manager_id']===$actor && (int)$waiting['manager_id']===0
+            && $owned['status']==='ready' && $waiting['status']==='ready'
+            && (int)$waiting['conversation_id']===(int)$owned['conversation_id']
+            && (int)$waiting['latest_message_id']===(int)$owned['latest_message_id']
+            && $waiting['instruction_revision']===$owned['instruction_revision']
+            && $waiting['customer_input_revision']===$owned['customer_input_revision']
+            && $owned['context_revision']===($snapshot['revision']??null)
+            && $waiting['context_revision']===($snapshot['preparation_revision']??null)
+            && self::waitingTakeOwner($pdo,$waiting)===$actor;
+    }
+
+    private static function attemptsExhausted(PDO $pdo,int $cid,int $message,string $head,
+        int $owner,string $revision,string $input,string $instruction,?string $binding): bool
+    {
+        // Only inspect claims for this exact contract and policy, never a
+        // proposal or an unclaimed task. A ready result breaks the failure run.
+        $base=self::automaticBaseId($cid,$message);
+        $q=$pdo->prepare("SELECT status,expires_at FROM manager_prepared_replies
+            WHERE (job_id=? OR job_id BETWEEN ? AND ?) AND conversation_id=? AND manager_id=?
+            AND context_revision=? AND customer_input_revision=? AND instruction_revision=?
+            AND ".($binding===null?'preparation_policy_revision IS NULL':'preparation_policy_revision=?')."
+            AND worker_started_at IS NOT NULL ORDER BY CASE WHEN job_id=? THEN 1 ELSE 0 END,job_id DESC LIMIT 2");
+        $args=[$base,substr($head,0,-8).'00000001',$head,$cid,$owner,$revision,$input,$instruction];
+        if($binding!==null)$args[]=$binding;
+        $args[]=$base;
+        $q->execute($args);
+        $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        $now=self::utc(time());
+        return count($rows)===2 && $rows[0]['status']==='pending' && $rows[1]['status']==='pending'
+            && $rows[0]['expires_at']<=$now && $rows[1]['expires_at']<=$now;
     }
 
     private static function previousAutomatic(PDO $pdo,int $cid,int $message,string $id,int $generation): ?array
@@ -485,6 +640,12 @@ final class ManagerPreparedReplyService
         return $stats;
     }
 
+    private const POLICY_FROM = "pc.manager_id AS policy_current_owner,pc.status AS policy_current_status,pc.project_key AS policy_current_project,ps.state_json AS policy_personal_json,pq.rule_json AS policy_queue_json
+        FROM manager_prepared_replies j
+        LEFT JOIN conversations pc ON pc.id=j.conversation_id
+        LEFT JOIN manager_personal_workspace_states ps ON ps.manager_id=j.manager_id
+        LEFT JOIN manager_preparation_queue_policies pq ON pq.project_key=j.project_key";
+
     /** Worker inventory: one bounded metadata read, never archive/full context. */
     public static function pending(int $limit = self::MAX_BATCH, bool $automatic = false): array
     {
@@ -493,7 +654,7 @@ final class ManagerPreparedReplyService
             $pdo=ConversationDb::connection();
             if($pdo->inTransaction())return self::failure('queue_unavailable');
             $now=self::utc(time());
-            $base="SELECT j.job_id,j.conversation_id,j.manager_id,j.project_key,j.context_revision,j.instruction_revision,j.latest_message_id,j.created_at,j.expires_at,j.purpose,j.requested_by_manager_id,j.viewer_access_revision,j.preparation_policy_revision,pc.manager_id AS policy_current_owner,pc.status AS policy_current_status,pc.project_key AS policy_current_project,ps.state_json AS policy_personal_json,pq.rule_json AS policy_queue_json FROM manager_prepared_replies j LEFT JOIN conversations pc ON pc.id=j.conversation_id LEFT JOIN manager_personal_workspace_states ps ON ps.manager_id=j.manager_id LEFT JOIN manager_preparation_queue_policies pq ON pq.project_key=j.project_key WHERE j.project_key=? AND j.status='pending' AND j.created_at<=? AND j.expires_at>? AND j.instruction_revision=?"
+            $base="SELECT j.job_id,j.conversation_id,j.manager_id,j.project_key,j.context_revision,j.instruction_revision,j.latest_message_id,j.created_at,j.expires_at,j.purpose,j.requested_by_manager_id,j.viewer_access_revision,j.preparation_policy_revision,".self::POLICY_FROM." WHERE j.project_key=? AND j.status='pending' AND j.created_at<=? AND j.expires_at>? AND j.instruction_revision=?"
                 .' AND j.latest_message_id=(SELECT MAX(pm.id) FROM messages pm WHERE pm.conversation_id=j.conversation_id)'
                 .' AND '.($automatic?'':'NOT ')."(j.job_id LIKE '".self::AUTOMATIC_JOB_PREFIX."%')"
                 .($automatic?' AND j.worker_started_at IS NULL':'');
@@ -534,12 +695,14 @@ final class ManagerPreparedReplyService
     }
 
     /** Canonical authorization is repeated before exposing each private context. */
-    public static function context(string $jobId, ?callable $selectionTransport = null, bool $automatic = false, bool $fast = false): array
+    public static function context(string $jobId, ?callable $selectionTransport = null, bool $automatic = false,
+        bool $fast = false, ?Closure &$finishAutomatic = null): array
     {
+        $finishAutomatic = null;
         try {
             $pdo = ConversationDb::connection();
             if ($pdo->inTransaction() || !self::revision($jobId) || self::isAutomaticJob($jobId)!==$automatic) return self::failure('job_unavailable');
-            $row = self::load($pdo, $jobId);
+            $row = self::load($pdo, $jobId, $automatic);
             if ($row === null || $row['status'] !== 'pending' || !self::currentRow($row)) return self::failure('job_unavailable');
             $snapshot = self::snapshotFor($pdo, $row);
             if ($snapshot === null) return self::failure('stale_context');
@@ -555,16 +718,26 @@ final class ManagerPreparedReplyService
             // Project once for the provider and the matching private input receipt.
             if ($automatic && $fast) $input['context']=ManagerAiDraftService::fastContext($input['context']);
             // Network I/O must not expose a now-revoked/edited/expired job.
-            $fresh = self::load($pdo, $jobId);
+            $fresh = self::load($pdo, $jobId, $automatic);
             if ($fresh === null || $fresh['status'] !== 'pending' || !self::currentRow($fresh)) return self::failure('job_unavailable');
-            if (self::snapshotFor($pdo, $fresh) === null) return self::failure('stale_context');
-            return ['ok'=>true,'job_id'=>$jobId,'revision'=>$row['context_revision'],
+            $checked = self::snapshotFor($pdo, $fresh);
+            if ($checked === null || $fresh['context_revision'] !== $row['context_revision']) return self::failure('stale_context');
+            $packet = ['ok'=>true,'job_id'=>$jobId,'revision'=>$row['context_revision'],
                 'preparation_scope'=>self::openRequest($row) ? 'opened_chat' : ((int)$row['manager_id'] === 0 ? 'unassigned_waiting' : 'assigned_manager'),
                 'latest_message_id'=>(int)$row['latest_message_id'],
                 'context'=>$input['context'],'image_inputs'=>$input['images']??[],
                 'company_knowledge'=>['facts'=>$knowledge->facts(),'revision'=>$knowledge->revision()],
                 'instructions'=>ManagerAiDraftService::instructions($input['context']),'instruction_revision'=>$row['instruction_revision']]
                 + ($automatic ? ['preflight'=>$input['preflight']] : []);
+            if ($automatic) {
+                // Keep the unprojected validation inputs local to this worker. They
+                // never enter the model packet, a receipt or a process-wide cache.
+                $validation = array_intersect_key($checked, array_flip(['context','company_knowledge','reference_context']));
+                $revision = $row['context_revision'];
+                $finishAutomatic = static fn(array $proposal, ?ManagerPreparedInputEvidence $evidence): array =>
+                    self::saveProposal($jobId,$revision,$proposal,automatic:true,automaticEvidence:$evidence,validation:$validation);
+            }
+            return $packet;
         } catch (Throwable $ignored) { return self::failure('job_unavailable'); }
     }
 
@@ -705,21 +878,32 @@ final class ManagerPreparedReplyService
     /** Imported analysis is validated locally. This path never selects a provider transport. */
     public static function complete(string $jobId, string $expectedRevision, array $proposal, ?string $inputReceipt=null, int $admin=0, ?string $connection=null, ?callable $authorize=null, bool $automatic=false, ?ManagerPreparedInputEvidence $automaticEvidence=null): array
     {
+        return self::saveProposal($jobId,$expectedRevision,$proposal,$inputReceipt,$admin,$connection,$authorize,$automatic,$automaticEvidence);
+    }
+
+    private static function saveProposal(string $jobId, string $expectedRevision, array $proposal, ?string $inputReceipt=null,
+        int $admin=0, ?string $connection=null, ?callable $authorize=null, bool $automatic=false,
+        ?ManagerPreparedInputEvidence $automaticEvidence=null, ?array $validation=null): array
+    {
         $pdo=null;$started=false;
         try {
             $pdo = ConversationDb::connection();
             if ($pdo->inTransaction() || !self::revision($jobId) || !self::revision($expectedRevision) || self::isAutomaticJob($jobId)!==$automatic) return self::failure('invalid_job');
             $row = self::load($pdo, $jobId);
             if ($row === null || !self::currentRow($row) || !hash_equals($row['context_revision'], $expectedRevision)) return self::failure('job_unavailable');
-            $snapshot = self::snapshotFor($pdo, $row);
+            $snapshot = $validation ?? self::snapshotFor($pdo, $row);
             if ($snapshot === null) return self::failure('stale_context');
+            if($automatic && is_string($proposal['draft']??null) && ManagerGhostOfferCheck::required($proposal['draft']))
+                return self::failure('invalid_proposal');
             $json = self::validatedJson($proposal, $snapshot);
-            if ($json === null) return self::failure('invalid_proposal');
-            $hash = hash('sha256', $json);
+            if ($json === null && $validation === null) return self::failure('invalid_proposal');
             if (!in_array($row['status'],['pending','ready'],true)) return self::failure('job_unavailable');
-            // This validation snapshot is never recorded as historical worker input.
+            // The prior snapshot only validates the proposal. Recheck current
+            // access, policy, full evidence revision and head after inference.
             $snapshot=self::snapshotFor($pdo,$row);
             if($snapshot===null)return self::failure('stale_context');
+            if ($json === null) return self::failure('invalid_proposal');
+            $hash = hash('sha256', $json);
             if($authorize!==null)$authorize();
             $pdo->beginTransaction();$started=true;
             if(!ManagerPreparationPolicy::lockJobPolicy($pdo,$row,$automatic
@@ -781,9 +965,11 @@ final class ManagerPreparedReplyService
     }
 
     /** Read-only cache lookup: even an old caller snapshot cannot reveal a stale proposal. */
-    public static function prepared(int $cid, int $actor, array $snapshot,bool $passive=false, ?string $automaticJob=null): array
+    public static function prepared(int $cid, int $actor, array $snapshot,bool $passive=false,
+        ?string $automaticJob=null,bool $reportUnavailable=false,?array $pollPolicy=null): array
     {
-        return self::lookupPrepared($cid,$actor,$snapshot,$passive,$automaticJob);
+        return self::lookupPrepared($cid,$actor,$snapshot,$passive,$automaticJob,
+            reportUnavailable:$reportUnavailable,pollPolicy:$pollPolicy);
     }
 
     /** The owner poll has only a displayed message ID. Auditors still supply their bound viewer snapshot. */
@@ -793,37 +979,51 @@ final class ManagerPreparedReplyService
         return self::lookupPrepared($cid,$actor,null,true,$job,$displayedLatest);
     }
 
-    private static function lookupPrepared(int $cid,int $actor,?array $snapshot,bool $passive,?string $automaticJob,?int $displayedLatest=null): array
+    private static function lookupPrepared(int $cid,int $actor,?array $snapshot,bool $passive,?string $automaticJob,
+        ?int $displayedLatest=null,bool $reportUnavailable=false,?array $pollPolicy=null): array
     {
         $empty = ['ok'=>true,'prepared'=>false];
         try {
             $pdo = ConversationDb::connection();
             if ($pdo->inTransaction() || $cid <= 0 || $actor < 0) return $empty;
-            $requested=$automaticJob===null?self::requestedPrepared($pdo,$cid,$actor,$snapshot,$passive):null;
+            // Assigned passive reads already have a viewer snapshot. Use it
+            // only as a lookup key. No proposal can leave without a fresh
+            // capture below, after selection. Never defer a take or audit.
+            $ownerPoll=$passive && $automaticJob===null && $actor>0 && ($snapshot['owner_id']??null)===$actor
+                && empty($snapshot['supervisor_read']) && empty($snapshot['owner_read']) && !isset($snapshot['viewer_id'])
+                && ($snapshot['project_key']??null)==='anytour' && ProjectConfig::projectId()==='anytour';
+            // Use the endpoint's server-side policy projection only to select
+            // candidates. Every hit still rechecks the live rule and binding.
+            if(!$ownerPoll)$pollPolicy=null;
+            if($pollPolicy!==null&&!$pollPolicy['allowed'])return $empty;
+            $requested=$automaticJob===null?self::requestedPrepared($pdo,$cid,$actor,$snapshot,$passive,$reportUnavailable,$pollPolicy):null;
             if($requested!==null)return $requested;
-            $fresh = $actor>0 ? ManagerAiDraftContextService::snapshot($cid, $actor)
-                : ManagerAiDraftContextService::viewerSnapshot($cid,(int)($snapshot['viewer_id']??0));
-            if($actor===0&&((int)($fresh['owner_id']??-1)!==0||empty($fresh['owner_read'])))return $empty;
+            $filter=$ownerPoll?$snapshot:($actor>0 ? ManagerAiDraftContextService::snapshot($cid, $actor)
+                : ManagerAiDraftContextService::viewerSnapshot($cid,(int)($snapshot['viewer_id']??0)));
+            if($reportUnavailable&&($filter['error']??null)==='context_unavailable')return self::failure('prepared_unavailable');
+            if($actor===0&&((int)($filter['owner_id']??-1)!==0||empty($filter['owner_read'])))return $empty;
             // Owned polls authorize and bind here, then snapshotFor revalidates the
             // exact job and its evidence after the read, including waiting takes.
-            if ($snapshot===null) {
-                if (empty($fresh['ok']) || ($fresh['latest_message_id']??null)!==$displayedLatest) return $empty;
-                $snapshot=$fresh;
-            } elseif (!self::matches($fresh, $snapshot['revision'] ?? null, $snapshot['latest_message_id'] ?? null)) return $empty;
             $readProject=null;
-            if($actor===0||ManagerAuthService::isAdmin(ManagerAuthService::byId($actor)))$readProject=$fresh['project_key']??null;
+            if ($snapshot===null) {
+                if (empty($filter['ok']) || ($filter['latest_message_id']??null)!==$displayedLatest) return $empty;
+                // Owned reads use the configured project, as in snapshotFor.
+                // Only supplied viewer snapshots can need an admin override.
+            } elseif (!self::matches($filter, $snapshot['revision'] ?? null, $snapshot['latest_message_id'] ?? null)) return $empty;
+            elseif(!$ownerPoll&&($actor===0||ManagerAuthService::isAdmin(ManagerAuthService::byId($actor))))$readProject=$filter['project_key']??null;
             elseif(!empty($snapshot['owner_read'])&&(int)($snapshot['viewer_id']??0)>0){
                 $viewer=ManagerAiDraftContextService::viewerSnapshot($cid,(int)$snapshot['viewer_id']);
                 if(empty($viewer['ok'])||empty($viewer['owner_read'])||(int)$viewer['owner_id']!==$actor
                     ||!self::matches($viewer,$snapshot['revision']??null,$snapshot['latest_message_id']??null)
                     ||($viewer['viewer_access_revision']??null)!==($snapshot['viewer_access_revision']??null))return $empty;
-                $readProject=$fresh['project_key']??null;
+                $readProject=$filter['project_key']??null;
             }
             $project = self::projectFor($pdo, $cid, $actor,$readProject);
             if ($project === null) return $empty;
-            $args=[$cid,$project,self::instructionRevision(),$fresh['latest_message_id'],$actor,$fresh['revision'],$fresh['preparation_revision'] ?? ''];$policyFilter='';
+            $args=[$cid,$project,self::instructionRevision(),$filter['latest_message_id'],$actor,$filter['revision'],$filter['preparation_revision'] ?? ''];$policyFilter='';
             if($passive){
-                $policy=ManagerPreparationPolicy::effective($pdo,$actor,$cid,$project);if(!$policy['allowed'])return $empty;
+                $policy=$pollPolicy??ManagerPreparationPolicy::effective($pdo,$actor,$cid,$project);
+                if(!$policy['allowed'])return $empty;
                 $ownerBinding='(manager_id=? AND (preparation_policy_revision=? OR (preparation_policy_revision IS NULL AND ? IS NULL)))';
                 $policyFilter=$automaticJob===null?' AND '.$ownerBinding:' AND ('.$ownerBinding.' OR manager_id=0)';
                 array_push($args,$actor,$policy['binding'],$policy['binding']);
@@ -832,26 +1032,117 @@ final class ManagerPreparedReplyService
                 $policyFilter.=' AND job_id=?';
                 $args[]=$automaticJob;
             }
-            $q = $pdo->prepare("SELECT * FROM manager_prepared_replies WHERE conversation_id=? AND project_key=? AND purpose='background' AND instruction_revision=? AND latest_message_id=? AND status='ready' AND ((manager_id=? AND context_revision=?) OR (manager_id=0 AND context_revision=?))".$policyFilter.' ORDER BY prepared_at DESC,created_at DESC,job_id DESC LIMIT 1');
+            $q = $pdo->prepare("SELECT * FROM manager_prepared_replies WHERE conversation_id=? AND project_key=? AND purpose='background' AND instruction_revision=? AND latest_message_id=? AND status='ready' AND ((manager_id=? AND context_revision=?) OR (manager_id=0 AND context_revision=?))".$policyFilter.' ORDER BY prepared_at DESC,created_at DESC,job_id DESC LIMIT 2');
             $q->execute($args);
             $row = $q->fetch(PDO::FETCH_ASSOC);
             if(!$row||!self::validRow($row))return $empty;
+            // Successors sort by generation, but the original ID can sort
+            // above all of them when a context is restored in one second.
+            // Resolve only that tie. snapshotFor still requires the exact head.
+            if($automaticJob===null && self::isAutomaticJob($row['job_id'])){
+                $second=$q->fetch(PDO::FETCH_ASSOC);
+                if($second && $second['prepared_at']===$row['prepared_at'] && $second['created_at']===$row['created_at']
+                    && self::validRow($second) && str_starts_with($second['job_id'],self::successorPrefix($row['job_id'])))$row=$second;
+            }
+            $q->closeCursor();
             $until=null;
             if(!self::currentRow($row)||!self::readyTimes($row)){
                 if($automaticJob===null||($until=self::renewableUntil($row))===null)return $empty;
             }
-            if($passive&&!ManagerPreparationPolicy::matchesJob($pdo,$row)
-                &&($automaticJob===null||self::waitingTakeOwner($pdo,$row)!==$actor))return $empty;
-            if(self::isAutomaticJob($row['job_id']) && self::snapshotFor($pdo,$row)===null)return $empty;
+            // snapshotFor checks the current policy and both sides of a waiting
+            // take. Bind that check to this reader instead of repeating it here.
+            $fresh=$filter;
+            if(self::isAutomaticJob($row['job_id'])){
+                $verified=self::snapshotFor($pdo,$row,$passive?$actor:null,$reportUnavailable);
+                if($verified===null)return $empty;
+                if($ownerPoll)$fresh=$verified;
+            }else{
+                if($ownerPoll){
+                    $fresh=ManagerAiDraftContextService::snapshot($cid,$actor);
+                    if($reportUnavailable&&($fresh['error']??null)==='context_unavailable')return self::failure('prepared_unavailable');
+                }
+                if($passive&&!ManagerPreparationPolicy::matchesJob($pdo,$row))return $empty;
+            }
+            if($ownerPoll && (!self::matches($fresh,$filter['revision'],$filter['latest_message_id'])
+                || ($fresh['project_key']??null)!==$project))return $empty;
             $json = $row['proposal_json'] ?? null;
             if (!is_string($json) || strlen($json) > self::MAX_PROPOSAL_BYTES
                 || !self::revision($row['proposal_sha256'] ?? null) || !hash_equals($row['proposal_sha256'], hash('sha256', $json))) return $empty;
             $proposal = json_decode($json, true, 16, JSON_THROW_ON_ERROR);
             if (!is_array($proposal) || self::validatedJson($proposal, $fresh) !== $json) return $empty;
+            // Apply the same rule to old automatic rows without rewriting them.
+            if(self::isAutomaticJob($row['job_id']) && ManagerGhostOfferCheck::required($proposal['draft']))return $empty;
+            // The deferred evidence read can cross the stored validity boundary.
+            if($ownerPoll && !self::readyTimes($row))return $empty;
             return ['ok'=>true,'prepared'=>true,'proposal'=>$proposal,'job_id'=>$row['job_id'],
                 'revision'=>$fresh['revision'],'latest_message_id'=>(int)$row['latest_message_id'],
                 'prepared_at'=>$row['prepared_at'],'expires_at'=>$until??$row['expires_at'],'preparation_source'=>self::isAutomaticJob($row['job_id'])?'manager2_automatic':'chatgpt_assistant'];
-        } catch (Throwable $ignored) { return $empty; }
+        } catch (Throwable $ignored) {
+            // The editor must distinguish a transient read failure from a
+            // confirmed miss. Other callers still treat the cache as optional.
+            return $reportUnavailable ? self::failure('prepared_unavailable') : $empty;
+        }
+    }
+
+    /** Only for an assigned automatic preview, after session and viewer revalidation. */
+    public static function currentPreview(int $cid,int $actor,array $prepared,array $proposal,array $before): array
+    {
+        $stale=self::failure('context_stale');
+        $pdo=ConversationDb::connection();
+        $job=$prepared['job_id']??null;
+        if($cid<1 || $actor<1 || $pdo->inTransaction() || ProjectConfig::projectId()!=='anytour'
+            || empty($prepared['prepared']) || ($prepared['preparation_source']??null)!=='manager2_automatic'
+            || !self::revision($job) || !self::isAutomaticJob($job)
+            || ($before['owner_id']??null)!==$actor || !empty($before['supervisor_read']) || isset($before['viewer_access_revision'])
+            || ($before['context']['conversation_id']??null)!==$cid || ($before['project_key']??null)!=='anytour'
+            || !self::matches($before,$prepared['revision']??null,$prepared['latest_message_id']??null))return $stale;
+        $json=ManagerAiDraftProposal::json($proposal);
+        if($json===null || strlen($json)>self::MAX_PROPOSAL_BYTES)return $stale;
+
+        // Read the optional evidence first. It independently verifies the job
+        // and proposal. No pre-archive snapshot can authorize the response.
+        $archive=ManagerPreparedInputService::read($pdo,[
+            'preparation_job_id'=>$job,'conversation_id'=>$cid,'project_key'=>$before['project_key'],
+            'latest_message_id'=>$before['latest_message_id'],'instruction_revision'=>self::instructionRevision(),'proposal_json'=>$json,
+        ]);
+        $source=ManagerPreparationEligibility::source($pdo,$cid);
+        if($source===null)return $stale;
+        [$id,,,$row]=self::automaticHead($cid,$source['id'],includeJob:true,withPolicy:true);
+        if(!$row || $id!==$job || (int)$row['manager_id']!==$actor
+            || $row['purpose']!=='background' || $row['status']!=='ready'
+            || $row['context_revision']!==$prepared['revision']
+            || (int)$row['latest_message_id']!==$prepared['latest_message_id']
+            || $row['prepared_at']!==($prepared['prepared_at']??null)
+            || $row['expires_at']!==($prepared['expires_at']??null)
+            || !self::currentRow($row) || !self::readyTimes($row)
+            || $row['proposal_json']!==$json || !hash_equals((string)$row['proposal_sha256'],hash('sha256',$json)))return $stale;
+
+        // The full head above already binds this positive owner to the
+        // source. Repeat both reads only after the fresh owner capture.
+        $fresh=self::matchesLoadedPolicy($pdo,$row) && self::matchesSource($row,$source)
+            ? self::captureBackground($pdo,$row,takenOwner:null,expectedOwner:$actor,reportUnavailable:true)
+            : null;
+        if($fresh===null){
+            // Preserve the canonical viewer refusal. A later successful read
+            // cannot restore a failed binding.
+            $viewer=ManagerAiDraftContextService::viewerSnapshot($cid,$actor);
+            return empty($viewer['ok']) ? self::failure($viewer['error']??'context_unavailable') : $stale;
+        }
+        $after=$fresh+['owner_id'=>$actor,'supervisor_read'=>false];
+        try{
+            $admission=ManagerAiReplyAdmission::prepared($actor,$before,$after,$proposal,$row,$archive,self::instructionRevision(),self::TTL_SECONDS,time());
+        }catch(Throwable $ignored){$admission=ManagerAiReplyAdmission::unavailable();}
+        // The owner can pause preparation or hand off the chat during
+        // capture. Check the live rule with the final head, including the
+        // base attempt whose ID alone survives deletion of its row.
+        if(ManagerPreparationEligibility::source($pdo,$cid)!==$source)return $stale;
+        [$head,,,$last]=self::automaticHead($cid,$source['id'],includeJob:true,withPolicy:true);
+        if(!$last || $head!==$id || !self::matchesLoadedPolicy($pdo,$last) || !self::readyTimes($last))return $stale;
+        foreach(['manager_id','purpose','status','context_revision','latest_message_id','instruction_revision',
+            'customer_input_revision','preparation_policy_revision','proposal_json','proposal_sha256','prepared_at','expires_at'] as $field){
+            if(($last[$field]??null)!==($row[$field]??null))return $stale;
+        }
+        return ['ok'=>true,'message_id'=>$source['id'],'admission'=>$admission];
     }
 
     /** Additive, read-only metadata for a selected prepared response. Never changes the job. */
@@ -912,23 +1203,25 @@ final class ManagerPreparedReplyService
         $id=self::automaticJobId($cid,$input['id']);
         ConversationControlService::event($cid,'manager_waiting_ghost_bound','manager',$manager,['job_id'=>$id]);
 
-        $text=$pdo->prepare("SELECT 1 FROM messages WHERE id=? AND conversation_id=? AND TRIM(text)<>''");
-        $text->execute([$input['id'],$cid]);$hasText=$text->fetchColumn()!==false;$text->closeCursor();
-        if(!$hasText)return;
-        $latest=$pdo->prepare('SELECT MAX(id) FROM messages WHERE conversation_id=?');
-        $latest->execute([$cid]);$last=(int)$latest->fetchColumn();$latest->closeCursor();
+        $latest=$pdo->prepare("SELECT (SELECT MAX(id) FROM messages WHERE conversation_id=?)
+            FROM messages WHERE id=? AND conversation_id=? AND TRIM(text)<>''");
+        $latest->execute([$cid,$input['id'],$cid]);$last=$latest->fetchColumn();$latest->closeCursor();
+        if($last===false)return;
         $row=self::lockedJob($pdo,$id);
         $ready=false;
-        if($row&&(int)$row['manager_id']===0&&(int)$row['latest_message_id']===$last
+        if($row&&($row['purpose']??'background')==='background'
+            &&(int)$row['manager_id']===0&&(int)$row['latest_message_id']===(int)$last
             &&$row['status']==='ready'&&((self::currentRow($row)&&self::readyTimes($row))||self::renewableUntil($row)!==null)
             &&($row['customer_input_revision']??null)===$input['revision']
-            &&ManagerPreparationPolicy::matchesWaitingBinding($pdo,$row)){
+            &&ManagerPreparationPolicy::matchesWaitingBinding($pdo,$row)
+            &&ManagerPreparationPolicy::effective($pdo,$manager,$cid,'anytour')['allowed']){
             $json=$row['proposal_json']??null;
             $proposal=is_string($json)&&strlen($json)<=self::MAX_PROPOSAL_BYTES
                 &&hash_equals((string)$row['proposal_sha256'],hash('sha256',$json))
                 ?json_decode($json,true,16):null;
-            $ready=!empty($proposal['should_draft'])&&($proposal['next_action']??'no_contact')!=='no_contact'
-                &&is_string($proposal['draft']??null)&&trim($proposal['draft'])!=='';
+            // A candidate at take is not a display. The reader still checks the full current context.
+            $ready=ManagerAiDraftProposal::valid($proposal)&&$proposal['should_draft']
+                &&ManagerAiDraftProposal::json($proposal)===$json&&!ManagerGhostOfferCheck::required($proposal['draft']);
         }
         ConversationControlService::event($cid,'manager_waiting_ghost_at_take','manager',$manager,[
             'job_id'=>$id,'ready'=>$ready,
@@ -968,10 +1261,24 @@ final class ManagerPreparedReplyService
         return $owner;
     }
 
-    private static function snapshotFor(PDO $pdo, array $row): ?array
+    /** Reuse policy columns loaded with this job. Explicit queue rules still
+     * require the full queue record validation. */
+    private static function matchesLoadedPolicy(PDO $pdo,array $row): bool
+    {
+        $joined=array_key_exists('policy_current_project',$row)
+            &&((int)$row['manager_id']>0||$row['policy_queue_json']===null);
+        return $joined?ManagerPreparationPolicy::matchesInventory($row):ManagerPreparationPolicy::matchesJob($pdo,$row);
+    }
+
+    private static function matchesSource(array $row,array $source): bool
+    {
+        return !isset($row['customer_input_revision']) || hash_equals($row['customer_input_revision'],$source['revision']);
+    }
+
+    private static function snapshotFor(PDO $pdo, array $row, ?int $expectedOwner=null,bool $reportUnavailable=false): ?array
     {
         $takenOwner=null;
-        if(!ManagerPreparationPolicy::matchesJob($pdo,$row)){
+        if(!self::matchesLoadedPolicy($pdo,$row)){
             $takenOwner=self::waitingTakeOwner($pdo,$row);
             if($takenOwner===null)return null;
         }
@@ -981,11 +1288,18 @@ final class ManagerPreparedReplyService
             return self::openViewer($snapshot,$viewer)&&self::openBindingMatches($row,$snapshot) ? $snapshot : null;
         }
         $source=ManagerPreparationEligibility::source($pdo,(int)$row['conversation_id']);
-        if($source===null||isset($row['customer_input_revision'])&&!hash_equals($row['customer_input_revision'],$source['revision']))return null;
+        if($source===null || !self::matchesSource($row,$source))return null;
         if(self::isAutomaticJob($row['job_id'])
             && !hash_equals($row['job_id'],self::automaticJobId((int)$row['conversation_id'],$source['id'])))return null;
+        return self::captureBackground($pdo,$row,$takenOwner,$expectedOwner,$reportUnavailable);
+    }
+
+    /** Both callers have checked policy, source revision and (for automatic jobs) the current head. */
+    private static function captureBackground(PDO $pdo,array $row,?int $takenOwner,?int $expectedOwner,bool $reportUnavailable): ?array
+    {
         $owner=$takenOwner??(int)$row['manager_id'];
         $snapshot=ManagerAiDraftContextService::preparationSnapshot((int)$row['conversation_id'],$owner);
+        if($reportUnavailable&&($snapshot['error']??null)==='context_unavailable')throw new RuntimeException('prepared_unavailable');
         if($owner===0&&empty($snapshot['ok'])){
             // A take can commit between the policy read and the first snapshot.
             $takenOwner=self::waitingTakeOwner($pdo,$row);
@@ -994,6 +1308,7 @@ final class ManagerPreparedReplyService
                 $snapshot=ManagerAiDraftContextService::preparationSnapshot((int)$row['conversation_id'],$owner);
             }
         }
+        if($expectedOwner!==null&&$owner!==$expectedOwner)return null;
         if($takenOwner!==null){
             $snapshot['revision']=$snapshot['preparation_revision']??null;
             if(self::waitingTakeOwner($pdo,$row)!==$takenOwner)return null;
@@ -1042,7 +1357,8 @@ final class ManagerPreparedReplyService
     }
 
     /** Requested work is private to its current viewer, including internal demos. */
-    private static function requestedPrepared(PDO $pdo,int $cid,int $owner,array $before,bool $passive=false): ?array
+    private static function requestedPrepared(PDO $pdo,int $cid,int $owner,array $before,
+        bool $passive,bool $reportUnavailable,?array $pollPolicy): ?array
     {
         $viewer=(int)($before['viewer_id']??$owner);
         if($viewer<=0)return null;
@@ -1050,13 +1366,15 @@ final class ManagerPreparedReplyService
             ||!self::project($before['project_key']??null))return null;
         $args=[$cid,$viewer,$before['project_key'],$before['revision'],self::instructionRevision(),$before['latest_message_id']];$policyFilter='';
         if($passive){
-            $policy=ManagerPreparationPolicy::effective($pdo,$owner,$cid,$before['project_key']);if(!$policy['allowed'])return null;
+            $policy=$pollPolicy??ManagerPreparationPolicy::effective($pdo,$owner,$cid,$before['project_key']);
+            if(!$policy['allowed'])return null;
             $policyFilter=' AND (preparation_policy_revision=? OR (preparation_policy_revision IS NULL AND ? IS NULL))';array_push($args,$policy['binding'],$policy['binding']);
         }
         $q=$pdo->prepare("SELECT * FROM manager_prepared_replies WHERE conversation_id=? AND requested_by_manager_id=? AND purpose='open_chat' AND project_key=? AND context_revision=? AND instruction_revision=? AND latest_message_id=? AND status='ready'".$policyFilter.' ORDER BY prepared_at DESC,job_id DESC LIMIT 8');
         $q->execute($args);
         $rows=$q->fetchAll(PDO::FETCH_ASSOC);if(!$rows)return null;
         $fresh=ManagerAiDraftContextService::viewerSnapshot($cid,$viewer);
+        if($reportUnavailable&&($fresh['error']??null)==='context_unavailable')return self::failure('prepared_unavailable');
         if(!self::openViewer($fresh,$viewer)||(int)$fresh['owner_id']!==$owner
             ||!self::sameViewerSnapshot($fresh,$before+['owner_id'=>$owner]))return null;
         foreach($rows as $row){
@@ -1171,11 +1489,16 @@ final class ManagerPreparedReplyService
             && self::validatedJson($proposal,$snapshot) === $json;
     }
 
-    private static function load(PDO $pdo, string $id): ?array
+    private static function load(PDO $pdo, string $id, bool $withPolicy=false): ?array
     {
-        $q = $pdo->prepare('SELECT * FROM manager_prepared_replies WHERE job_id=?');
+        $q = $pdo->prepare($withPolicy?'SELECT j.*,'.self::POLICY_FROM.' WHERE j.job_id=?'
+            :'SELECT * FROM manager_prepared_replies WHERE job_id=?');
         $q->execute([$id]);
-        $row = $q->fetch(PDO::FETCH_ASSOC);
+        return self::checkedJob($q->fetch(PDO::FETCH_ASSOC));
+    }
+
+    private static function checkedJob(array|false $row): ?array
+    {
         return $row && self::validRow($row) && $row['project_key'] === ProjectConfig::projectId() ? $row : null;
     }
 
@@ -1224,18 +1547,45 @@ final class ManagerPreparedReplyService
         if(!is_string($json)||strlen($json)>self::MAX_PROPOSAL_BYTES
             ||!hash_equals((string)$row['proposal_sha256'],hash('sha256',$json)))return null;
         $proposal=json_decode($json,true,16);
-        if(($proposal['next_action']??null)!=='clarify'||empty($proposal['should_draft'])
-            ||!empty($proposal['manager_promises'])||!is_string($proposal['draft']??null))return null;
+        if(!ManagerAiDraftProposal::valid($proposal)||!$proposal['should_draft']
+            ||!empty($proposal['manager_promises']))return null;
         // A closed vocabulary is conservative. Unknown wording follows the
         // normal freshness rule, even if the model labelled it a clarification.
-        $question=trim($proposal['draft']);
-        if(!preg_match('/\A[а-яё ,]+\?\z/iu',$question))return null;
-        $words=preg_split('/[ ,]+/u',mb_strtolower(substr($question,0,-1)), -1, PREG_SPLIT_NO_EMPTY);
-        $neutral='подскажите пожалуйста откуда из какого города какой город куда когда на какие даты сколько ночей '
-            .'каков есть ли возраста вылет вылета летите планируете планируется вылетать отдых поездку поездки отдыха '
-            .'тур вы вам бы хотели хотите рассматриваете взрослых и детей дети ребёнку ребенку лет человек туристов '
-            .'бюджет ориентировочный для всех удобнее удобен удобны интересуют';
-        if(count($words)<2||array_diff($words,explode(' ',$neutral)))return null;
+        // Match the entire draft. A safe first question cannot vouch for a
+        // price, commitment or relative date in a second sentence.
+        $text=mb_strtolower(trim($proposal['draft']));
+        if(!preg_match('/\A(?:здравствуйте[!,]\s+)?([а-яё ,]+)\?(?:\s+([а-яё ,]+)\?)?(?:\s+([а-яё ,]+)\?)?\z/u',$text,$parts))return null;
+        $neutral=explode(' ','подскажите пожалуйста откуда из какого города какой город куда когда на какие даты сколько ночей '
+            .'каков есть ли возраст возраста вылет вылета летите планируете планируется вылетать вылететь отдых поездку поездки отдыха '
+            .'тур вы вам бы хотели хотите рассматриваете взрослых и детей дети детям ребёнку ребенку лет человек туристов '
+            .'бюджет ориентировочный для всех удобнее удобен удобны интересуют подходят момент');
+        // next_action describes the remaining work. A manager may still need
+        // to check an offer after asking a preference. Outside clarify, only
+        // accept complete requests, never the legacy loose vocabulary.
+        $questions=array_slice($parts,1);
+        $original=$proposal['next_action']==='clarify'&&count($questions)<=2;
+        $specific=true;
+        foreach($questions as $question){
+            $words=preg_split('/[ ,]+/u',$question,-1,PREG_SPLIT_NO_EMPTY);
+            if(count($words)<2)return null;
+            $request=implode(' ',$words);
+            if(preg_match('/\A(?:подскажите (?:пожалуйста )?)?(?:'
+                .'(?:есть ли|какие)(?: у вас)? пожелания по (?:отелю|питанию|размещению|курорту)'
+                .'|(?:какой (?:тип питания|курорт|отель)|какое направление) (?:вы )?(?:предпочитаете|рассматриваете)'
+                .')\z/u',$request))continue;
+            $original=$original&&!array_diff($words,$neutral);
+            $specific=$specific&&preg_match('/\A(?:(?:подскажите|уточните) (?:пожалуйста )?)?(?:'
+                .'откуда вылет|из какого города (?:вы )?планируете вылет(?: и на (?:сколько ночей|какие даты))?'
+                .'|какие даты(?: вылета)? (?:вам )?(?:подходят|удобны)'
+                .'|из какого города (?:вам )?удобн(?:о|ее) вылет(?:ать|еть)'
+                .'|на сколько ночей (?:вы )?планируете (?:отдых|поездку)'
+                .'|сколько (?:человек|взрослых(?: и детей)?)(?: поедет| поедут)?'
+                .'|(?:будут|поедут) ли с вами дети|сколько лет детям(?: на момент поездки)?'
+                .'|(?:если (?:да|с детьми) )?сколько (?:им|детям|реб[её]нку) (?:будет )?лет(?: на момент поездки)?'
+                .'|(?:есть ли|какие)(?: у вас)? пожелания по отелю и питанию'
+                .')\z/u',$request);
+            if(!$original&&!$specific)return null;
+        }
         // A short display lease, refreshed only on an authorized live read.
         return self::utc(min(time()+300,$prepared+ManagerPreparationEligibility::WINDOW_SECONDS));
     }
@@ -1256,7 +1606,13 @@ final class ManagerPreparedReplyService
             && self::revision($snapshot['revision'] ?? null) && hash_equals($revision, $snapshot['revision']);
     }
 
-    private static function instructionRevision(): string { return hash('sha256', ManagerAiDraftService::instructions()); }
+    private static function instructionRevision(): string
+    {
+        // Only the context-free policy is constant for this PHP process.
+        // Evidence, profile and per-trip instructions are still built afresh.
+        static $revision=null;
+        return $revision??=hash('sha256',ManagerAiDraftService::instructions());
+    }
     private static function revision($value): bool { return is_string($value) && preg_match('/\A[a-f0-9]{64}\z/D', $value) === 1; }
     private static function project($value): bool { return is_string($value) && preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\z/D', $value) === 1; }
     private static function failure(string $error): array { return ['ok'=>false,'error'=>$error]; }

@@ -776,7 +776,26 @@ message and current preparation policy are rechecked before claiming the job
 and before saving. Opening an owned chat can enqueue a missing draft.
 The minute tick is the fallback.
 A completed waiting draft can follow an authorized take of the same input.
+After an hour, selected clarification questions can still be displayed
+on an authorized read of the same revision. For three questions or the
+additional family and departure phrases, each must match a complete
+request. The same complete-request rule applies to every question if the
+manager still needs to check an offer, prepare options or answer a question.
+This includes asking about suitable dates, the city and dates of departure,
+and the children's ages at travel. The manager's next action stays intact.
+This neither rewrites the job nor
+extends its stored lifetime.
 An open editor briefly probes the exact latest input for a ready suggestion.
+Detail checks visible customer text against the source row in case a
+same-ID edit landed during the request. Manager2 echoes the optional
+pending detail `ghost_binding` on these probes.
+It covers the viewer, conversation, visible tail, input revision and, when
+already queued, the attempt. A mismatch returns `ghost_context_changed`
+without loading the replacement proposal. The editor must refresh its
+visible detail before using the new answer. The binding grants no access
+and cannot serve as a read or display receipt.
+For an assigned pending job, each probe checks the current owner, latest
+message and personal preparation rule in a single database read.
 A retired automatic job ends the probes while its deduplication key is retained.
 No background entry point delivers a reply.
 
@@ -790,6 +809,36 @@ milliseconds. Only a committed usable draft supplies a ready timestamp.
 transport time to first byte and total time, with token timing unavailable.
 The existing scheduled shadow reader excludes automatic Ghost Text jobs.
 Their frozen input receipts remain available for offline comparison.
+
+The automatic worker validates the proposal against the canonical context
+it verified immediately before inference. Only that invocation retains
+the validation inputs, separately from the projected provider packet.
+Before saving, the worker reads the full current context again and checks
+the revision, job, assignment and preparation policy. Other completion
+paths still obtain their own validation snapshot.
+
+Within each authorized snapshot, reuse the decoded recording clock
+and reference digest. A complete transcript without a native Search3
+entry needs no second Search3 scan. Incomplete history, uncertain metadata
+and possible entries keep the full reader. No message or reference
+decision is cached across snapshots. An edited message with the same ID
+can introduce or invalidate an inquiry on the next read.
+
+Automatic Ghost has no live inventory or price confirmation. A narrow
+Russian-language check catches explicit current quotes, confirmations,
+availability and inclusions. The worker records a completed `check_offer`
+decision with no customer draft when this check fires. It does not request
+another completion, save the rejected wording or count it as a usable
+answer. Existing automatic rows pass the same check before display without
+rewriting their receipts. This is a limited pattern check. Budget questions,
+historical references and requests to verify terms can still be useful.
+It cannot verify factual accuracy or recognize every paraphrase.
+
+The fresh automatic scan checks the effective preparation policy before
+collecting history. Enqueue rechecks it independently to honor changes
+between capture and insertion. Retiring previously queued work can still
+require a separate check.
+
 The UI's `shown` receipt is a separate server event. When available, its
 millisecond server timestamp can be matched to the claim. Acceptance
 requires a prior impression and edits require actual input
@@ -817,6 +866,126 @@ timestamp is taken after the inbound INSERT returns in autocommit. It is
 unavailable if that receipt was never saved. The aggregate counts committed
 results and usable drafts separately, and uses the first accepted browser
 visibility receipt for this job. Each interval reports its own sample size.
+
+For usable drafts, `draft_receipts` partitions the observed rows into
+`read_ack_only`, `shown_only`, `both` and `neither_observed`. The existing
+Manager2 read acknowledgement can carry the version received with the
+visible source question. The server records `read_ack_ms` when it processes
+that acknowledgement. `ready_to_read_ack` includes time before the manager
+reads the question and cannot measure network latency or first opening.
+Already-read questions and late suggestions may lack this receipt.
+An owned Manager2 detail with unread messages can also carry an opaque
+marker for a specific pending job. The marker is distinct from the ready
+version and absent before enqueue. Only the existing acknowledgement of
+the visible source question can echo it. If the job finishes before that
+acknowledgement arrives, the event still describes the pending state of
+the detail. It does not count as receipt of a draft or a display.
+
+For usable drafts, `draft_pending_reads` groups the earliest such event per
+version by `open` or `refresh` and by `shown` or `no_shown_observed`. These
+counts overlap the draft receipt groups. A display in another session can
+qualify and events can arrive in either order. This cannot establish the
+first opening ever, the reason a display was not recorded, or what the
+manager saw in an already-read conversation. No new browser request is
+made, and the event stores neither message text nor a manager identifier.
+
+For the same draft cohort, `draft_receipt_via` counts the first observed
+read acknowledgement and first observed impression separately. Each can
+come from `open` (including a restored or reopened dialogue), `refresh`,
+`status` (the lightweight probe) or `preview` (the passive full proposal).
+Only `open` and `refresh` can report a pending read. A missing or
+unrecognized route on an event counts as `unknown`.
+Absent events add no route counts. An open route cannot establish
+the first time the manager opened the conversation. For impressions with a
+known route, `received_to_visible` uses only the duration reported on that
+first event, from local receipt to observed visibility, including any wait
+while the editor was occupied. It does not use server clock differences.
+The first valid event of each kind can arrive after the attempt window.
+The two events identify the same job and conversation, potentially across
+sessions. Missing evidence cannot establish a lost draft or an unopened chat.
+For an assigned automatic preview, the full text and inline suggestion
+come from the same verified job. A change of job, ownership, policy or
+context during the request invalidates the entire preview, even if the
+latest message ID and the text of the two drafts happen to match.
+
+An edit followed by a restoration can yield the same context revision and
+second-resolution timestamps. On a tie, the first job's ID may sort above
+its successors. The reader considers the next row only when it belongs
+to that original job's successor range. It still validates the current
+head, policy, ownership, context, expiry and proposal.
+
+For an assigned automatic preview, the server rechecks the session and
+viewer before reading the archived input. Review metadata and inline text
+then use the same fresh owner snapshot taken after that read. The server
+reads the customer input and current job with its rule once before this
+snapshot and again after it. A missing archive leaves the evidence
+unconfirmed. A changed source, job, owner,
+rule or validity window at the final check blocks both texts. Explicit
+acceptance, supervisor views and other preparation sources still use the
+separate admission check.
+
+For the assigned AnyTour manager, `prepared_status`, `prepared_preview`
+and explicit `prepared` identify the same automatic attempt through
+`prepared_version`. This opaque comparison key is separate from the
+pending-read and Ghost receipt keys. Reading status cannot attest to
+delivery or visibility. An unchanged version can reuse a passive preview.
+On a replacement the editor withdraws only that preview, leaving manual
+input and independently refreshed suggestions untouched. Older servers
+without the key on both responses retain the legacy comparison and cannot
+distinguish attempts with otherwise identical metadata.
+
+For assigned AnyTour readiness and preview reads, the first viewer
+snapshot supplies lookup keys only. A miss or pending job needs no second
+history capture. A selected automatic reply must still pass the fresh
+job check, including current access, policy, context and expiry. Other
+selected proposals still require a fresh viewer or owner snapshot.
+The server uses the same preparation rule for response metadata and
+candidate selection in both private and background queues. Each hit
+must independently match the current rule and its exact binding.
+Pausing and re-enabling preparation cannot restore the old version.
+The waiting queue, audit, opening and generation paths retain their
+separate checks.
+
+An unavailable owner cache read returns HTTP 503 `prepared_unavailable`.
+The editor keeps a still-valid passive suggestion across a transport
+failure. A confirmed miss or HTTP 409 `context_stale` withdraws that
+suggestion without clearing typed text or a newer independently loaded
+suggestion. The server change must precede the editor change because older
+servers may mask read errors as misses. An unsuccessful cache recheck
+during an explicit fallback cannot start a duplicate generation. Asking
+for another variant remains a separate action.
+
+The separate waiting-queue readiness flag at take is a candidate count.
+It excludes malformed proposals and legacy text blocked by the automatic
+offer check. The take transaction does not rebuild the message history.
+Full context checks can still suppress a changed trip or earlier message.
+
+The existing bounded automatic collector compares ready jobs with its
+authorized context snapshot, including earlier messages and attachments.
+Only a verified manual take can reuse the owner-independent waiting
+revision after assignment. An unchanged version is skipped before export.
+If the last customer input is unchanged, opening the editor cannot request
+a replacement for a ready job. The scheduled pass repairs a changed
+context even when the previous version reached its price refresh limit.
+An expired waiting answer and its assigned replacement share one refresh
+limit if both revisions match the same current snapshot and the original
+manual take still applies. This check never extends the lifetime of either
+answer or consumes a failed worker's retry.
+If both providers fail twice, an unchanged revision stays retired. The
+collector still checks the revision of that retired work, so an earlier
+edit, attachment or profile change can be prepared without a browser.
+The same final input cannot spend that retry by reopening the editor.
+A background continuation carries its exact input ID even when it has
+no webhook timing stamp. If the context changes while that worker runs,
+it can hand off to the new revision after releasing both leases. A missing
+child process still leaves recovery to the scheduled pass.
+If the conversation or both model slots are busy, the exact continuation
+uses the inbound worker's three bounded waits before claiming. The worker
+holds neither lock during a wait. Opening the editor adds no wait for a slot.
+For the current job, the collector and the inbound worker resolve the
+latest revision and read its row in one statement. ID-only checks keep
+their narrow query. The context reader checks for a manager reply outside
+the retained history only when the history is truncated and none is visible.
 
 
 The audit stores the text of the first successfully sent manual reply (plain
