@@ -179,6 +179,12 @@
 .m3in-verify-text:not([hidden]){display:flex;align-items:center;gap:10px;min-height:48px;font-size:14px;cursor:pointer}
 .m3in-verify-text input{width:20px;height:20px;flex:none;accent-color:var(--green)}
 .m3in-compose .m3in-only{width:100%;border:1px solid var(--rule);border-radius:12px;text-align:center}
+.m3in-compose .m3in-compare{margin-top:8px}
+.m3in-diff{width:100%;table-layout:fixed;margin:8px 0;border-spacing:0;background:var(--pane);border-radius:12px;font-size:15px;overflow-wrap:anywhere}
+.m3in-diff caption{text-align:left;padding:6px 0;color:var(--green)}
+.m3in-diff th,.m3in-diff td{text-align:left;padding:6px 10px;white-space:pre-line;vertical-align:top}
+.m3in-diff th[colspan]{font-size:13px;color:var(--gray);border-top:1px solid var(--rule);padding-bottom:0}
+.m3in-diff td+td{border-left:1px solid var(--rule)}
 .m3in-clarify{margin:12px 0}
 .m3in-clarify div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
 .m3in-clarify button[aria-pressed]{border:1px solid var(--rule);border-radius:12px;text-align:center}

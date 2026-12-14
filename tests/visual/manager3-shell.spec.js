@@ -2095,8 +2095,9 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
     const {action,conversation_id}=req.postDataJSON();
     calls.push([action,conversation_id]);
     const ready=action==='conversation' && calls.length===4;
-    if(ready && denyFollowUp) return route.fulfill({status:403,headers:{'Cache-Control':'no-store'},json:{ok:false}});
+    // A denied follow-up must observe the same controlled response boundary as a successful one.
     if(ready && waitForGhost)await waitForGhost;
+    if(ready && denyFollowUp) return route.fulfill({status:403,headers:{'Cache-Control':'no-store'},json:{ok:false}});
     if(ready && nextQuestion) messages.at(-1).text=nextQuestion;
     const json=action==='session'?{ok:true,actorId:2,csrf:'a'.repeat(48),binding:'b'.repeat(64)}
       :action==='inbox'?{ok:true,viewer_id:2,...(inbox??{conversations:[conversation]})}
@@ -6323,3 +6324,148 @@ base('Manager3 CORE clarifies the revised date and keeps the previous fare out u
   await expect(dialog.locator('[data-trip=until]')).toHaveValue('');
   expect(errors).toEqual([]);
 });
+
+for (const width of [320,1160]) {
+  base('Manager3 CORE compares confirmed flights on acceptance without assuming a booking at '+width,async({page})=>{
+    await page.clock.install();
+    const {calls,errors}=await openCoreChat(page,null,{size:3,messageAge:86400000,question:'Берём!'});
+    await page.setViewportSize({width,height:760});
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), check=dialog.locator('.m3in-check');
+    const toggle=dialog.locator('.m3in-trip-toggle'), apply=dialog.locator('.m3in-trip-apply');
+    const groups=dialog.locator('fieldset'), second=groups.last(), until=dialog.locator('[data-trip=until]');
+    const compare=dialog.locator('.m3in-compare'), diff=dialog.locator('.m3in-diff');
+    const clarify=dialog.getByText('Уточнить без цены'), ask=dialog.locator('.m3in-clarify');
+    const draft='У отеля песчаный пляж.';
+    await field.fill(draft);
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(groups,'Море','214000');
+    await dialog.getByText('Добавить второй вариант').click();
+    for (const [key,value] of Object.entries({hotel:'Море',depart:'2097-05-11',back:'2097-05-18',
+      outbound:'SU 101',inbound:'SU 304',base:'209000'}))
+      await second.locator('[data-trip='+key+']').fill(value);
+    await second.locator('select').selectOption('extra');
+    await second.locator('[data-trip=outFee]').fill('3000');
+    await expect(apply).toBeDisabled();
+    await expect(compare).toBeHidden();
+    await second.locator('[data-trip=inFee]').fill('2000');
+    await until.fill(await page.evaluate(()=>new Date(Date.now()+120000-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16)));
+    await apply.click();
+    await field.evaluate(e=>e.setSelectionRange(2,8,'backward'));
+    await expect(compare).toBeVisible({timeout:1200});
+    await expect(diff).toBeHidden();
+    await compare.click();
+    await expect(diff).toContainText('Обратно');
+    for (const value of ['SU 102','SU 304','Багаж','3 000','2 000','Итоги за всех равны'])
+      await expect(diff).toContainText(value);
+    await expect(diff).not.toContainText('SU 101');
+    await expect(diff).not.toContainText('209 000');
+    await expect(dialog.locator('.m3in-trip-receipt')).toBeHidden();
+    expect(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+    await clarify.click();
+    await expect(ask.getByRole('status')).toBeEmpty();
+    await ask.getByText('Отель или весь тур').click();
+    await expect(ask.getByRole('status')).toHaveText('Вы выбрали только отель или весь тур вместе с перелётом?');
+    await ask.getByText('Какой вариант').click();
+    await expect(ask.getByRole('status')).toContainText('Какой вариант вам подходит?');
+    expect(await dialog.innerText()).not.toMatch(/Море|214|SU |₽|песчаный/);
+    await ask.getByText('К черновику').click();
+    await expect(field).toHaveValue(draft);
+    expect(await field.evaluate(e=>[e.selectionStart,e.selectionEnd,e.selectionDirection])).toEqual([2,8,'backward']);
+    await check.click();
+    const preview=dialog.locator('.m3in-answer');
+    for(const text of [draft,'SU 102','SU 304']) await expect(preview).toContainText(text);
+    expect(await preview.innerText()).not.toMatch(/Итоги|выбрали|бронируем/);
+    await check.click();
+    await compare.click();
+    await expect(diff).toBeVisible();
+    await page.clock.fastForward(125000);
+    await expect(compare).toBeHidden();
+    await expect(diff).toBeEmpty();
+    await expect(check).toBeDisabled();
+    await toggle.click();
+    await expect(dialog.getByRole('combobox',{name:'В ответ туристу',exact:true})).toHaveValue('0');
+    await expect(second.locator('[data-trip=inbound]')).toHaveValue('SU 304');
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation']);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 CORE excludes the parked offer from comparison and never treats a refusal as acceptance',async({page})=>{
+  const {errors}=await openCoreChat(page,null,{size:3,messageAge:86400000,question:'Не берём.'});
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), toggle=dialog.locator('.m3in-trip-toggle'), groups=dialog.locator('fieldset');
+  const compare=dialog.locator('.m3in-compare'), diff=dialog.locator('.m3in-diff'), until=dialog.locator('[data-trip=until]');
+  const apply=dialog.locator('.m3in-trip-apply'), clarify=dialog.getByText('Уточнить без цены');
+  await expect(clarify).toBeHidden();
+  await toggle.click();
+  await dialog.locator('[data-trip=people]').fill('2');
+  await fillTrip(groups,'Сад','214000');
+  await dialog.getByText('Добавить второй вариант').click();
+  await fillTrip(groups.last(),'Море','211000');
+  await until.fill('2097-04-01T10:00');
+  await apply.click();
+  await compare.click();
+  await expect(diff).toContainText('Вариант 2 дешевле на 3 000 ₽');
+  await expect(diff).toContainText('Сад');
+  await expect(diff).not.toContainText('Багаж');
+  await expect(clarify).toBeHidden();
+  await compare.click();
+  await expect(diff).toBeEmpty();
+  await expect(dialog.locator('.m3in-trip-receipt')).toContainText('Сад');
+  await compare.click();
+  const old=await compare.elementHandle();
+  await toggle.click();
+  await expect(diff).toBeEmpty();
+  await dialog.getByRole('combobox',{name:'В ответ туристу',exact:true}).selectOption('2');
+  await until.fill('2097-04-01T10:00');
+  await apply.click();
+  await old.evaluate(b=>b.click());
+  await expect(compare).toBeHidden();
+  await expect(diff).toBeEmpty();
+  await dialog.locator('.m3in-check').click();
+  await expect(dialog.locator('.m3in-answer')).toContainText('Море');
+  await expect(dialog.locator('.m3in-answer')).not.toContainText('Сад');
+  expect(errors).toEqual([]);
+});
+
+for (const lost of [false,true]) {
+  base('Manager3 CORE clears the verified comparison on '+(lost?'access loss':'a revised acceptance'),async({page})=>{
+    let release;
+    const gate=new Promise(done=>release=done);
+    const {errors}=await openCoreChat(page,gate,{size:3,question:'Берем',nextQuestion:'Берём только отель.',denyFollowUp:lost});
+    const dialog=page.getByRole('dialog'), compare=dialog.locator('.m3in-compare'), diff=dialog.locator('.m3in-diff');
+    const field=dialog.locator('textarea'), groups=dialog.locator('fieldset');
+    let output,stale;
+    try {
+      await page.locator('.m3in-write').click();
+      await field.fill('Уточню детали.');
+      await dialog.locator('.m3in-trip-toggle').click();
+      await dialog.locator('[data-trip=people]').fill('2');
+      await fillTrip(groups,'Сад','214000');
+      await dialog.getByText('Добавить второй вариант').click();
+      await fillTrip(groups.last(),'Море','211000');
+      await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+      await dialog.locator('.m3in-trip-apply').click();
+      await compare.click();
+      await expect(diff).toContainText('214 000');
+      output=await diff.elementHandle();
+      stale=await compare.elementHandle();
+    } finally {release()}
+    if (lost) await expect(dialog).toHaveCount(0);
+    else {
+      await expect(compare).toBeHidden();
+      await expect(field).toHaveValue('Уточню детали.');
+      await expect(dialog.locator('.m3in-check')).toBeDisabled();
+      await dialog.getByText('К диалогу').click();
+      await page.locator('.m3in-recheck').click();
+      await page.locator('.m3in-write').click();
+      await dialog.getByText('Уточнить без цены').click();
+      await expect(dialog.locator('.m3in-clarify')).not.toContainText('Отель или весь тур');
+    }
+    await stale.evaluate(b=>b.click());
+    expect(await output.textContent()).toBe('');
+    expect(errors).toEqual([]);
+  });
+}

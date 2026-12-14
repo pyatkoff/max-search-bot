@@ -158,6 +158,36 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const dates=a.depart!==b.depart || a.back!==b.back?'Даты различаются. ':'';
     return dates+(delta?'Вариант '+(delta<0?1:2)+' дешевле на '+rubles(Math.abs(delta))+' за всех.':'Итоги за всех равны.');
   }
+  // A manager-only view of the two verified offers. Never reconstruct an
+  // excluded offer from the form or append this comparison to the answer.
+  function showDifferences(table,facts) {
+    const [a,b]=facts;
+    table.append(el('caption','',comparison(facts)));
+    const columns=el('tr','');
+    for (const fact of facts) {
+      const title=el('th','','Вариант '+fact.number);
+      title.scope='col';
+      columns.append(title);
+    }
+    table.append(columns);
+    function row(label,read,always=false) {
+      const left=read(a), right=read(b);
+      if (!always && left===right) return;
+      const heading=el('tr',''), name=el('th','',label), values=el('tr','');
+      name.colSpan=2;
+      heading.append(name);
+      values.append(el('td','',left),el('td','',right));
+      table.append(heading,values);
+    }
+    row('Отель и номер',f=>f.hotel);
+    row('Туда',f=>dateLabel(f.depart)+'\n'+f.outbound);
+    row('Обратно',f=>dateLabel(f.back)+'\n'+f.inbound);
+    // The number of bags is shared by the party for both options.
+    const legs=[a.outBags && 'туда',a.inBags && 'обратно'].filter(Boolean);
+    row('Багаж',f=>f.fees.length?f.fees.map(([leg,amount])=>leg+' +'+rubles(amount)).join('\n'):
+      'Включён '+legs.join(' и '));
+    row('Итого за всех',f=>rubles(f.total),true);
+  }
   const withoutBags=plan=>plan.outBags==='0' && plan.inBags==='0';
   function bagFees(plan,offer) {
     if (withoutBags(plan) || offer.bag==='included') return [];
@@ -963,6 +993,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // A short day opens an additional choice only. Never infer the leg,
     // month, offer or booking intent, or copy customer text into the reply.
     const shortDate=/^(?:а\s+)?(?:если\s+)?(?:на\s+)?(?:0?[1-9]|[12]\d|3[01])\s*-?\s*(?:го|е)\s*\?+$/iu.test(canonical(question?.trim()||''));
+    const acceptance=/^бер[её]м[.!]*$/iu.test(canonical(question?.trim()||''));
     let suggestion=null, changed=false, review=!!item.draft, inserted=false;
     const field=el('textarea','');
     field.setAttribute('aria-label','Ответ туристу');
@@ -1086,10 +1117,37 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (prior.textContent!==text) prior.textContent=text;
       undo.hidden=history.hidden || !canRestore();
     }
+    const diff=el('table','m3in-diff');
+    diff.hidden=true;
+    const compare=button('m3in-only m3in-compare','Сравнить варианты',event=>{
+      if (!active() || compare.hidden || event.detail>1) return;
+      const facts=pair(trip.value());
+      if (!facts || !diff.hidden) closeComparison();
+      else {
+        showDifferences(diff,facts);
+        diff.hidden=false;
+        compare.setAttribute('aria-expanded','true');
+        compare.textContent='Показать полностью';
+      }
+      update();
+    });
+    function pair(quote) {
+      const facts=item.confirmed?.facts;
+      return quote && !changed && preview.hidden && trip.panel.hidden && facts?.length===2 ? facts : null;
+    }
+    function closeComparison() {
+      diff.hidden=true;
+      diff.replaceChildren();
+      compare.setAttribute('aria-expanded','false');
+      compare.textContent='Сравнить варианты';
+    }
+    compare.setAttribute('aria-expanded','false');
     function update() {
       const quote=trip.value();
       trip.update(!preview.hidden);
-      receipt.hidden=!quote || !preview.hidden;
+      compare.hidden=!pair(quote);
+      if (compare.hidden && !diff.hidden) closeComparison();
+      receipt.hidden=!quote || !preview.hidden || !diff.hidden;
       const summary=receipt.hidden?'':quote;
       if (receipt.textContent!==summary) receipt.textContent=summary;
       const quoteOnly=!preview.hidden && preview.textContent===quote;
@@ -1180,12 +1238,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // Only these questions may enter the alternate preview. Keep the draft
     // and calculation intact, including any unverified manual edits.
     function canClarify(quote) {
-      return !changed && preview.hidden && trip.panel.hidden && (shortDate || quote===null);
+      return !changed && preview.hidden && trip.panel.hidden && (shortDate || acceptance || quote===null);
     }
     let dismissQuestions=null;
     const clarify=button('m3in-only','Уточнить без цены',event=>{
       if (!active() || clarify.hidden || event.detail>1 || !canClarify(trip.value())) return;
       remember();
+      closeComparison();
       regular.hidden=true;
       const panel=el('section','m3in-clarify'), choices=el('div','');
       const answer=el('p','');
@@ -1197,6 +1256,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         ['Перелёт','Откуда удобнее вылетать и есть ли пожелания по рейсу?'],
         ['Багаж','Сколько мест багажа нужно на всех туда и обратно?']
       ];
+      if (acceptance) questions.unshift(
+        ['Отель или весь тур','Вы выбрали только отель или весь тур вместе с перелётом?'],
+        ['Какой вариант','Какой вариант вам подходит?']
+      );
       if (shortDate) questions.unshift(
         ['Вылет или возврат','Вы имеете в виду дату вылета или возвращения?'],
         ['Сравнить даты','Сравнить новые даты с прежними или заменить прежние?']
@@ -1233,6 +1296,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     });
     function leave() {
       dismissQuestions?.();
+      closeComparison();
       verified.checked=false;
       remember();
       trip.close();
@@ -1240,7 +1304,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       showPrices(false,false);
       missed.textContent=note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    regular.append(idea,insert,trip.toggle,trip.panel,receipt,note,clarify,outdated,overwrite,park,field,history,confirmText,only,preview,missed,check);
+    regular.append(idea,insert,trip.toggle,trip.panel,compare,diff,receipt,note,clarify,outdated,overwrite,park,field,history,confirmText,only,preview,missed,check);
     body.append(regular);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
@@ -1280,6 +1344,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (active()) leave();
       else trip.close();
       suggestion=null;
+      closeComparison();
       showPrices(false,false);
       missed.textContent=note.textContent='';
       field.value=preview.textContent=receipt.textContent=idea.textContent='';
