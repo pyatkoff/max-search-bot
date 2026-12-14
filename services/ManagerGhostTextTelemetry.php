@@ -25,7 +25,8 @@ final class ManagerGhostTextTelemetry
         if(!hash_equals(ManagerAutomaticDraftService::ghostVersion($job),$version))return;
         // Check assignment and the exact ready job at insertion. Never copy the
         // client payload, manager identity, text or a reason for non-display.
-        $payload=ConversationRecordClock::stamp(['job_id'=>$job,'delivery_via'=>$via]);
+        $payload=ConversationRecordClock::stamp(['job_id'=>$job,'delivery_via'=>$via,
+            'read_ack_ms'=>ManagerGhostTriggerLatency::now()]);
         $q=$pdo->prepare("INSERT INTO conversation_events (conversation_id,event_type,actor_type,payload_json)
             SELECT c.id,'manager_ghost_received','system',?
             FROM conversations c JOIN manager_prepared_replies j ON j.conversation_id=c.id

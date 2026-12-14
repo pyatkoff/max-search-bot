@@ -95,7 +95,7 @@ final class ManagerGhostTriggerLatency
         });
     }
 
-    private static function shownByJob(PDO $pdo, array $attempts): array
+    private static function receiptsByJob(PDO $pdo, array $attempts): array
     {
         $claims = [];
         foreach ($attempts as $attempt) {
@@ -106,36 +106,45 @@ final class ManagerGhostTriggerLatency
         $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
         $payload = "CASE WHEN JSON_VALID(e.payload_json) THEN e.payload_json ELSE '{}' END";
         $job = "JSON_EXTRACT($payload,'$.job_id')";
-        $stamp = "JSON_EXTRACT($payload,'$.shown_ms')";
         if ($mysql) {
             $job = "CASE WHEN JSON_TYPE($job)='STRING' THEN CAST(JSON_UNQUOTE($job) AS BINARY) END";
-            $stamp = "CASE WHEN JSON_TYPE($stamp) IN ('INTEGER','UNSIGNED INTEGER')
-                THEN CAST(JSON_UNQUOTE($stamp) AS DECIMAL(20,0)) END";
         } else {
             $job = "CASE WHEN TYPEOF($job)='text' THEN $job COLLATE BINARY END";
-            $stamp = "CASE WHEN JSON_TYPE($payload,'$.shown_ms')='integer' AND TYPEOF($stamp)='integer' THEN $stamp END";
         }
+        $clock = static function (string $field) use ($payload,$mysql): string {
+            $stamp = "JSON_EXTRACT($payload,'$.$field')";
+            return $mysql
+                ? "CASE WHEN JSON_TYPE($stamp) IN ('INTEGER','UNSIGNED INTEGER')
+                    THEN CAST(JSON_UNQUOTE($stamp) AS DECIMAL(20,0)) END"
+                : "CASE WHEN JSON_TYPE($payload,'$.$field')='integer' AND TYPEOF($stamp)='integer' THEN $stamp END";
+        };
+        $shown = $clock('shown_ms');
+        $ack = $clock('read_ack_ms');
         $numberType = $mysql ? 'UNSIGNED' : 'INTEGER';
         $jobType = $mysql ? 'BINARY' : 'TEXT';
         $claimRow = "SELECT CAST(? AS $numberType) AS conversation_id, CAST(? AS $jobType) AS job_id,
             CAST(? AS $numberType) AS claimed_ms";
-        $shown = [];
+        $receipts = [];
         foreach (array_chunk($claims, 250) as $batch) {
             // Return at most one row per claim, even with repeated or late impressions.
             $cohort = implode(' UNION ALL ', array_fill(0, count($batch), $claimRow));
-            $events = $pdo->prepare("SELECT c.job_id, MIN($stamp) AS shown_ms
+            $events = $pdo->prepare("SELECT c.job_id,
+                MIN(CASE WHEN e.event_type='manager_ghost_shown' THEN $shown END) AS shown_ms,
+                MIN(CASE WHEN e.event_type='manager_ghost_received' THEN $ack END) AS read_ack_ms
                 FROM ($cohort) c
                 JOIN conversation_events e ON e.conversation_id=c.conversation_id AND $job=c.job_id
-                WHERE e.actor_type='manager' AND e.event_type='manager_ghost_shown'
-                AND $stamp>=c.claimed_ms AND $stamp<=".PHP_INT_MAX."
+                WHERE (e.actor_type='manager' AND e.event_type='manager_ghost_shown'
+                    AND $shown BETWEEN c.claimed_ms AND ".PHP_INT_MAX.")
+                    OR (e.actor_type='system' AND e.event_type='manager_ghost_received' AND e.actor_id IS NULL
+                    AND $ack BETWEEN c.claimed_ms AND ".PHP_INT_MAX.")
                 GROUP BY c.job_id");
             $events->execute(array_merge(...$batch));
             while ($event = $events->fetch(PDO::FETCH_ASSOC)) {
-                $shown[$event['job_id']] = (int)$event['shown_ms'];
+                $receipts[$event['job_id']] = $event;
             }
             $events->closeCursor();
         }
-        return $shown;
+        return $receipts;
     }
 
     /** Aggregate only. The window is an attempt cohort and includes attempts without a claim or a render. */
@@ -155,10 +164,12 @@ final class ManagerGhostTriggerLatency
         $q->closeCursor();
         $covered=count($attempts)<=2000;
         if(!$covered)array_pop($attempts);
-        $shown=self::shownByJob($pdo,$attempts);
+        $receipts=self::receiptsByJob($pdo,$attempts);
         $groups=[];
         foreach($attempts as $r){
-            $r['shown_ms']=$shown[$r['job_id']]??null;
+            $receipt=$receipts[$r['job_id']]??[];
+            $r['shown_ms']=$receipt['shown_ms']??null;
+            $r['read_ack_ms']=$receipt['read_ack_ms']??null;
             $channel=in_array($r['channel'],['max','telegram'],true)?$r['channel']:'other';
             $lane=$r['queue_lane']??'unknown';
             $group=&$groups[$channel][$lane][$r['trigger_source']];
@@ -190,7 +201,15 @@ final class ManagerGhostTriggerLatency
             $group['counts']['fallback_used']=($group['counts']['fallback_used']??0)+(int)((int)$r['fallback_attempted']===1);
             $r['draft_ready_ms']=(int)$r['has_draft']===1?$r['ready_ms']:null;
             $group['counts']['draft_ready_ms']=($group['counts']['draft_ready_ms']??0)+(int)($r['draft_ready_ms']!==null);
-            foreach(['worker_enter_ms','claimed_ms','ready_ms','shown_ms'] as $stage){
+            // The two events can arrive in either order and either may be missing.
+            $group['draft_receipts']??=['read_ack_only'=>0,'shown_only'=>0,'both'=>0,'neither_observed'=>0];
+            if($r['draft_ready_ms']!==null){
+                $evidence=$r['read_ack_ms']!==null
+                    ? ($r['shown_ms']!==null?'both':'read_ack_only')
+                    : ($r['shown_ms']!==null?'shown_only':'neither_observed');
+                ++$group['draft_receipts'][$evidence];
+            }
+            foreach(['worker_enter_ms','claimed_ms','ready_ms','read_ack_ms','shown_ms'] as $stage){
                 $group['counts'][$stage]=($group['counts'][$stage]??0)+(int)($r[$stage]!==null);
             }
             $clock=ManagerAutomaticDraftDispatch::webhookMilliseconds($r['metadata_json']);
@@ -209,6 +228,7 @@ final class ManagerGhostTriggerLatency
                 'claim_to_sol'=>['claimed_ms','sol_request_ms'],
                 'sol_to_ready'=>['sol_request_ms','ready_ms'],
                 'sol_to_draft_ready'=>['sol_request_ms','draft_ready_ms'],
+                'ready_to_read_ack'=>['draft_ready_ms','read_ack_ms'],
                 'ready_to_shown'=>['ready_ms','shown_ms'],
                 'webhook_to_ready'=>['webhook_ms','ready_ms'],
                 'webhook_to_draft_ready'=>['webhook_ms','draft_ready_ms'],

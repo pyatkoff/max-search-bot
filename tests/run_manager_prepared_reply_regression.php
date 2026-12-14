@@ -1324,9 +1324,10 @@ function preparedReplySolAutomatic(): void
         }else ManagerGhostTextTelemetry::receivedOnRead(101,1,2,$receipt);
         $receivedRows=$received();
         $payload=json_decode($receivedRows[0]['payload_json']??'{}',true);
-        preparedReplyCheck('one source read records only the job and receipt path, without a personal identifier',
+        preparedReplyCheck('one source read records only the job, receipt path and server clocks',
             count($receivedRows)===1&&$receivedRows[0]['actor_id']===null
-            &&array_diff_key($payload,['_recorded_clock'=>true])===['job_id'=>$changed,'delivery_via'=>'open']
+            &&is_int($payload['read_ack_ms']??null)
+            &&array_diff_key($payload,['_recorded_clock'=>true,'read_ack_ms'=>true])===['job_id'=>$changed,'delivery_via'=>'open']
             &&ConversationRecordClock::read($receivedRows[0]['payload_json'])!==null);
         preparedReplyCheck('a late display from the previous revision cannot count for its successor',
             !ManagerGhostTextTelemetry::record(101,1,2,'shown',$ready['ghost_version'])
@@ -1903,6 +1904,9 @@ function preparedReplyGhostAudit(): void
                 preparedReplyCheck('cron aggregation joins its validated shown receipt',
                     $cron['counts']['shown_ms']===1&&$cron['intervals_ms']['webhook_to_shown']['n']===1
                     &&$cron['intervals_ms']['webhook_to_shown']['p50']===$shown['shown_ms']-($now-3014));
+                preparedReplyCheck('a shown draft need not have a source read and unclaimed attempts are excluded',
+                    ($cron['draft_receipts']??null)===['read_ack_only'=>0,'shown_only'=>1,'both'=>0,'neither_observed'=>0]
+                    &&array_sum($events['draft_receipts'])===0);
                 $from=intdiv($now-4000,1000);
                 $until=intdiv($now,1000)+5;
                 $pdo->beginTransaction();
@@ -1930,6 +1934,24 @@ function preparedReplyGhostAudit(): void
 
                     $claim=(int)$storedClaim['claimed_ms'];
                     $late=max($claim+1,$until*1000+1);
+                    $ack=['job_id'=>$job,'read_ack_ms'=>$late,'delivery_via'=>'open'];
+                    foreach([[102,'system',null,$ack],[101,'manager',1,$ack],
+                        [101,'system',null,['job_id'=>substr($job,0,-8).'00000001']+$ack],
+                        [101,'system',null,['read_ack_ms'=>$claim-1]+$ack],
+                        [101,'system',null,['read_ack_ms'=>(string)$late]+$ack]] as [$cid,$actor,$id,$payload]){
+                        ConversationControlService::event($cid,'manager_ghost_received',$actor,$id,$payload);
+                    }
+                    $cohort=static fn()=>array_values(ManagerGhostTriggerLatency::stats($pdo,$from,$until)['groups'])[0]['mine']['cron'];
+                    $none=$cohort();
+                    preparedReplyCheck('receipts from another version, dialogue, actor or invalid clock provide no evidence',
+                        $none['draft_receipts']['neither_observed']===1&&$none['counts']['read_ack_ms']===0);
+                    ConversationControlService::event(101,'manager_ghost_received','system',null,['read_ack_ms'=>$late+30]+$ack);
+                    ConversationControlService::event(101,'manager_ghost_received','system',null,$ack);
+                    $readOnly=$cohort();
+                    preparedReplyCheck('the earliest source read after the window counts once without asserting visibility',
+                        $readOnly['draft_receipts']===['read_ack_only'=>1,'shown_only'=>0,'both'=>0,'neither_observed'=>0]
+                        &&$readOnly['counts']['shown_ms']===0&&$readOnly['counts']['read_ack_ms']===1
+                        &&$readOnly['intervals_ms']['ready_to_read_ack']['p50']===$late-(int)$storedClaim['ready_ms']);
                     $history=$pdo->prepare('INSERT INTO conversation_events(conversation_id,event_type,actor_type,actor_id,payload_json,created_at)
                         VALUES '.implode(',',array_fill(0,250,"(101,'manager_ghost_shown','manager','1',?,CURRENT_TIMESTAMP)")));
                     foreach ([['job_id'=>str_repeat('f',64),'shown_ms'=>$late],
@@ -1942,6 +1964,8 @@ function preparedReplyGhostAudit(): void
                         ['job_id'=>$job,'shown_ms'=>$late]);
                     $pdo->shownRowsRead=0;
                     $lateShown=ManagerGhostTriggerLatency::stats($pdo,$from,$until);
+                    preparedReplyCheck('both receipts for the same ready version survive a long history',
+                        array_values($lateShown['groups'])[0]['mine']['cron']['draft_receipts']['both']===1);
                     $lateShown=array_values($lateShown['groups'])[0]['mine']['cron']['intervals_ms']['webhook_to_shown'];
                     preparedReplyCheck('long impression history returns one row and preserves the earliest post-window show',
                         $pdo->shownRowsRead===1&&$lateShown['n']===1&&$lateShown['p50']===$late-($now-3014));

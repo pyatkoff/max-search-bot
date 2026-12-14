@@ -818,6 +818,19 @@ unavailable if that receipt was never saved. The aggregate counts committed
 results and usable drafts separately, and uses the first accepted browser
 visibility receipt for this job. Each interval reports its own sample size.
 
+For usable drafts, `draft_receipts` partitions the observed rows into
+`read_ack_only`, `shown_only`, `both` and `neither_observed`. The existing
+Manager2 read acknowledgement can carry the version received with the
+visible source question. The server records `read_ack_ms` when it processes
+that acknowledgement. `ready_to_read_ack` includes time before the manager
+reads the question and cannot measure network latency or first opening.
+Already-read questions and late suggestions may lack this receipt.
+The first valid event of each kind can arrive after the attempt window.
+The two events identify the same job and conversation, potentially across
+sessions. Missing evidence cannot establish a lost draft or an unopened chat.
+The separate waiting-queue readiness flag at take is a candidate count.
+Full context checks can still suppress a changed trip or earlier message.
+
 
 The audit stores the text of the first successfully sent manual reply (plain
 text or a media caption) for a shown Sol draft when both texts can be redacted. A Qwen fallback, a generated
