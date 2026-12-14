@@ -150,6 +150,7 @@ function gateState(snapshot, c, pending = []) {
   if(c.terminalRecovery)requireValue(String(own[0].id)===(c.pr1751Heartbeat?'45918089456':c.publisherTimestampRecovery?release.PUBLISHER_TIMESTAMP_RECOVERY.run_id:c.publisherBodyRecovery?release.PUBLISHER_BODY_RECOVERY.run_id:c.priorWaveRecovery?release.PRIOR_WAVE_RECOVERY.run_id:c.unpublishedRecovery?release.unpublishedTerminalProfileForPr(c.unpublishedRecoveryPr).run_id:
     c.observerRecovery?release.OBSERVER_TERMINAL_RECOVERY.run_id:c.gateRecovery?release.GATE_RECOVERY.run_id:release.TERMINAL_RECOVERY.run_id)
     &&own[0].status==='completed'&&own[0].conclusion==='failure','original_terminal_not_failed');
+  else if (c.closedInterface) requireValue(own[0].status === 'completed' && own[0].conclusion === 'success', 'interface_not_closed');
   else if (c.skippedTerminal) requireValue(own[0].status === 'completed' && own[0].conclusion === 'success', 'original_terminal_not_skipped');
   else requireValue(own[0].status === 'in_progress' && own[0].conclusion === null, 'closer_not_active');
   return waiting ? 'waiting' : 'ready';
@@ -473,6 +474,68 @@ function verifyInterfaceTerminal(jobs,c) {
     requireValue(matches.length===1&&matches[0].name===name&&matches[0].conclusion===null
       &&['queued','pending'].includes(matches[0].status),'interface_terminal_started');
   }
+}
+
+// Pure rehearsal format. No CLI, production writer or admission accepts this
+// schema. In particular there is no new "performed" stage for the original APP.
+function interfaceTerminalRecord(preview) {
+  const {installation,interface:p,closer_run_id:run,binding:b,gates}=preview;
+  const {publisher:pin,core}=p;
+  const hash=value=>require('node:crypto').createHash('sha256').update(value).digest('hex');
+  const assets=['manager3.css','reader.css','manager3.js','reader.js'];
+  const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+  requireValue(release.same(installation,release.installationReceipt(installation))
+    &&release.keys(p,['kind','phase','baseline_eligible','repository_sha','application_sha','core',
+      'publisher','run_id','operation','switch_digest','assets'])
+    &&release.keys(pin,['pr','merge','base','source','version','comment_id','owner_id','updated_at'])
+    &&release.keys(core,['commit','blob','record_digest'])&&sha(core.commit)&&sha(core.blob)&&hex(core.record_digest)
+    &&p.kind==='manager3_interface'&&p.phase==='pending_closure'&&p.baseline_eligible===false
+    &&p.repository_sha===pin.merge&&sha(pin.merge)&&p.application_sha===pin.base&&pin.base===installation.sha
+    &&pin.base!==pin.merge&&sha(pin.source)&&typeof pin.version==='string'
+    &&/^[a-f0-9]{64}-[a-f0-9]{64}$/.test(pin.version)&&pin.version.endsWith('-'+hash(pin.base))
+    &&p.operation===hash(pin.merge+'/activate')&&release.keys(p.assets,assets)&&assets.every(k=>hex(p.assets[k]))
+    &&p.switch_digest===release.digest(interfaceActivation(p))
+    &&[run,p.run_id].every(v=>typeof v==='string'&&release.positive(v))
+    &&new Set([installation.run_id,p.run_id,run]).size===3,'invalid_interface_proof');
+  requireValue(id(pin.pr)&&id(pin.owner_id)&&id(pin.comment_id)&&stamp(pin.updated_at)
+    &&release.same(b,bindingSnapshot({...pin,head_sha:pin.source}))
+    &&Array.isArray(gates)&&gates.length===REQUIRED.length
+    &&gates.every((g,i)=>release.keys(g,['path','run_id','run_attempt','head_sha','conclusion'])
+      &&g.path===PREFIX+REQUIRED[i][0]&&g.head_sha===pin.merge&&g.run_attempt===1
+      &&typeof g.run_id==='string'&&release.positive(g.run_id)
+      &&(g.conclusion==='success'||(g.path===PREFIX+ACTIVATION.file&&g.conclusion==='skipped')))
+    &&new Set(gates.map(g=>g.run_id)).size===gates.length&&gates[0].run_id===p.run_id
+    &&preview.kind===p.kind&&preview.phase===p.phase&&preview.application_sha===pin.base
+    &&preview.repository_sha===pin.merge&&preview.baseline_eligible===false
+    &&preview.ready===false&&preview.perform_actions===false,'invalid_interface_proposal');
+  return release.clone({...installation,repository_release:{
+    schema:'anytour.manager3-interface.rehearsal.v1',kind:p.kind,phase:'pending_terminal',
+    application_sha:pin.base,repository_sha:pin.merge,baseline_eligible:false,interface:p,
+    release:{run_id:p.run_id,run_attempt:1,event:'push'},
+    closure:{run_id:run,run_attempt:1,job:'release-slot',terminal_step:release.TERMINAL_STEP,binding:b,gates}}});
+}
+function interfaceActivation(p) {
+  return {schema:'anytour.manager3-ui-switch.v1',action:'activate',operation:p.operation,
+    application_sha:p.application_sha,repository_sha:p.repository_sha,source:p.publisher.source,
+    version:p.publisher.version,assets:p.assets};
+}
+async function verifyInterfaceWave(api,r) {
+  const get=path=>api('GET',release.API_ROOT+path);
+  const c={sha:r.repository_sha,deploy:Number(r.release.run_id),run:Number(r.closure.run_id),
+    activation:false,configure:'skipped',closedInterface:true};
+  const snapshot=await selectReleaseRuns(await get('/actions/runs?head_sha='+c.sha+'&per_page=100'),c,get);
+  requireValue(!snapshot.waiting&&gateState(snapshot.runs,c)==='ready'
+    &&release.same(r.closure.gates,gateReferences(snapshot.runs)),'gates_changed');
+  const rows=snapshot.runs.workflow_runs;
+  const parent=rows.find(x=>x.id===c.deploy);
+  requireValue(parent.head_commit?.id===c.sha&&typeof parent.head_commit.message==='string'
+    &&!parent.head_commit.message.includes(ACTIVATION.marker),'interface_intent_changed');
+  const activation=rows.find(x=>x.path===PREFIX+ACTIVATION.file&&x.event==='workflow_run');
+  const monitor=rows.find(x=>x.path===PREFIX+'modeled-conversion-monitor.yml'&&x.event==='workflow_run');
+  verifyActivation(await get('/actions/runs/'+activation.id+'/attempts/1/jobs?per_page=100'),activation,c,monitor.id);
+  verifyConfigure(await get('/actions/runs/'+c.run+'/attempts/1/jobs?per_page=100'),c);
+  await verifyInterfaceJobs(get,c,r.interface);
+  await verifyMetadataConsumers(api,snapshot.runs,c);
 }
 
 async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = false, proofFile = null, manager3 = null }) {
@@ -1515,6 +1578,7 @@ module.exports = { REQUIRED, CLOSER, ACTIVATION, context, binding, gateState, se
   publisherBodyRecord,resumePublisherBodyTerminal,
   resumeUnpublishedTerminal,resumePriorWaveTerminal,
   recoveryLog,resumeTerminal,resumeGateTerminal,terminalReads,
+  interfaceTerminalRecord,interfaceActivation,verifyInterfaceWave,
   verifyConfigure, verifyActivation, closeRelease, makeApi, INSTALL_JOBS, VERIFY_STEPS, stepResult, copiedExecution,
   deploymentHistory, admitVerification, selectRecoveryRuns, selectReleaseRuns, stageStatus, bindingSnapshot, gateReferences,
   onlyMetadataSteps,verifyUnchangedJobs,prepareRecord,PUBLIC_DIAGNOSTIC_JSON,diagnosticsTree,publishDiagnostics,

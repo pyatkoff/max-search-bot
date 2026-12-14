@@ -296,4 +296,93 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   assert.deepEqual(await R.readRecord(f.api), location);
   console.log(JSON.stringify({synthetic: true, kind: result.kind, gates: result.gates.length,
     installation: result.installation.run_id, interface: result.interface.run_id, writes: 0}));
+
+  // Stand-in for the serialized writer. Never add a Manager3 write path to
+  // the production publisher. Exercise its actual public JSON serialization.
+  const mismatched = R.clone(result);
+  mismatched.gates[1].head_sha = base;
+  assert.throws(() => C.interfaceTerminalRecord(mismatched), /invalid_interface_proposal/);
+  const proposed = C.interfaceTerminalRecord(result);
+  assert.deepEqual(R.installationReceipt(proposed), result.installation);
+  assert.throws(() => R.validateRelease(proposed));
+  await assert.rejects(C.publishDiagnostics(f.api, proposed, location), /invalid_repository_release/);
+  const tree = f.trees.get(f.commits.get(originalHead).tree.sha);
+  const edit = C.diagnosticsTree(tree, proposed).find(row => row.path === R.RECORD_PATH);
+  let fixturePublications = 0;
+  const publish = () => {
+    fixturePublications++;
+    f.putRecord(R.parseJson(Buffer.from(edit.content)), originalHead);
+    throw new Error('lost synthetic write response');
+  };
+  assert.throws(publish, /lost synthetic write response/);
+  const saved = await R.readRecord(f.api);
+  const published = saved.commit;
+  assert.notEqual(published, originalHead);
+  assert.deepEqual(R.clone(saved.record), proposed);
+  assert.equal(saved.record.repository_release.phase, 'pending_terminal');
+  await assert.rejects(check(), /interface_binding_changed/);
+  assert.equal(f.head, published);
+  slot.steps = [];
+  f.bindTerminal(saved.record_digest);
+  const workflow = R.PREFIX + 'modeled-conversion-monitor.yml';
+  const run = {...parent, id: 5000, event: 'schedule', path: workflow, status: 'in_progress', conclusion: null};
+  f.runs.set(run.id, run);
+  const env = {...f.wave.env, GITHUB_RUN_ID: String(run.id), GITHUB_JOB: 'monitor',
+    GITHUB_WORKFLOW_REF: R.REPOSITORY + '/' + workflow + '@refs/heads/main', GITHUB_EVENT_NAME: run.event};
+  const consume = (manager3Observation = observe, eventName = 'schedule') => {
+    run.event = eventName;
+    return R.resolveConsumer({api: f.api, env: {...env, GITHUB_EVENT_NAME: eventName},
+      event: {repository: repo, schedule: '2-59/5 * * * *'}, manager3Observation});
+  };
+  await assert.rejects(consume(null), /invalid_repository_release/);
+  assert.equal((await consume()).ready, false);
+  await assert.rejects(consume(observe, 'workflow_dispatch'), /release_pending/);
+  f.complete();
+  const accepted = await consume();
+  assert.deepEqual(accepted, {repository_sha: merge, application_sha: base, kind: 'manager3_interface',
+    perform_actions: false, ready: true, baseline_eligible: false, interface_version: pin.version});
+  assert.deepEqual(await consume(observe, 'workflow_dispatch'), accepted);
+  await assert.rejects(consume(async () => {
+    f.putRecord(proposed);
+    return observation;
+  }), /deployment_result_changed/);
+  f.head = published;
+  slot.steps.push({...slot.steps[0], name: slot.steps[0].name + 'other'});
+  await assert.rejects(consume(), /interface_terminal_ambiguous/);
+  slot.steps.pop();
+  await assert.rejects(consume(async () => ({...observation, active: {...activation, action: 'restore'}})), /inactive_switch/);
+  oldProof.conclusion = 'failure';
+  await assert.rejects(consume(), /terminal_step_unconfirmed/);
+  oldProof.conclusion = 'success';
+  verify.steps[0].name = originalBinding + '1';
+  await assert.rejects(consume(), /interface_publication/);
+  verify.steps[0].name = originalBinding;
+  slot.steps.at(-1).conclusion = 'failure';
+  await assert.rejects(consume(), /terminal_step_unconfirmed/);
+  slot.steps.at(-1).conclusion = 'success';
+  operation.conclusion = 'success';
+  await assert.rejects(consume(), /operation_executed/);
+  operation.conclusion = 'skipped';
+  for (const change of [
+    row => { row.run_id = String(parent.id); },
+    row => { row.repository_release.application_sha = merge; },
+    row => { row.repository_release.baseline_eligible = true; },
+    row => { row.repository_release.closure.gates.pop(); },
+    row => { row.repository_release.interface.assets['reader.js'] = '0'.repeat(64); }
+  ]) {
+    const bad = R.clone(proposed);
+    change(bad);
+    f.putRecord(bad, published);
+    await assert.rejects(consume());
+    f.head = published;
+  }
+  f.putRecord(proposed);
+  await assert.rejects(consume(), /unpublished_diagnostics_proof/);
+  f.head = published;
+  assert.deepEqual(await consume(), accepted);
+  assert.equal(f.calls.slice(start).every(c => c.method === 'GET'), true);
+  assert.deepEqual(f.comment, original);
+  assert.equal(fixturePublications, 1);
+  console.log(JSON.stringify({synthetic: true, phase: 'pending_terminal', fixturePublications,
+    publisherWrites: 0, recordDigest: saved.record_digest, ...accepted}));
 }

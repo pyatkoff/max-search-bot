@@ -856,6 +856,11 @@ async function requirePublicationStep(api,run,location,producerAttempt,closed) {
       ?own[0].status==='completed'&&(own[0].conclusion==='success'||(producerAttempt===1&&run.run_attempt===2&&own[0].conclusion==='failure'))
       :own[0].status==='in_progress'&&own[0].conclusion===null),'publication_job_unconfirmed');
   const named=(r.phase==='pending_terminal'?TERMINAL_BINDING_STEP:PENDING_BINDING_STEP)+recordDigest;
+  if(r.kind==='manager3_interface'){
+    requireValue(own[0].run_attempt===1&&own[0].steps.every(s=>typeof s.name==='string')
+      &&[TERMINAL_BINDING_STEP,TERMINAL_STEP].every(prefix=>
+        own[0].steps.filter(s=>s.name.startsWith(prefix)).length===1),'interface_terminal_ambiguous');
+  }
   const steps=own[0].steps.filter(s=>s.name===named);
   const pr1921=r.closure?.recovery?.kind==='pr1921_unstarted_gates_v1'
     ||(r.phase==='pending_closure'&&r.repository_sha==='597ba988608322f5cb73ea878af5f1cc96f87019'
@@ -2228,9 +2233,40 @@ async function resolveManager3Interface(api,c,location,{repository,output,pin,ac
     baseline_eligible:false,ready:false,perform_actions:false,installation,interface:result};
 }
 
-async function resolveCurrent(api,c,location,{defer=false}={}) {
+// Test-bench opt-in only. Neither ordinary validation nor the CLI can accept
+// the rehearsal schema. Authenticate retained Jobs, not a caller's verdict.
+async function readInterfaceTerminal(api,c,location,observe,pending) {
+  const {interfaceTerminalRecord,interfaceActivation,verifyInterfaceWave}=require('./release_slot_close');
+  const {record}=location,r=record.repository_release,p=r.interface;
+  requireValue(sha(p?.core?.commit)&&object(r.closure),'invalid_interface_proof');
+  const original=await readRecord(api,p.core.commit);
+  const {installation,release:app}=validateRelease(original.record);
+  requireValue(app.kind==='installed'&&app.phase==='pending_terminal'&&app.release.event==='push'
+    &&original.blob===p.core.blob&&original.record_digest===p.core.record_digest
+    &&r.repository_sha===c.sha&&same(record,interfaceTerminalRecord({installation,interface:p,
+      kind:r.kind,phase:'pending_closure',application_sha:r.application_sha,repository_sha:c.sha,
+      baseline_eligible:false,ready:false,perform_actions:false,closer_run_id:r.closure.run_id,
+      gates:r.closure.gates,binding:r.closure.binding})),'interface_record_mismatch');
+  await requireAncestry(api,original.commit,location.commit);
+  const closer=await api('GET',API_ROOT+'/actions/runs/'+r.closure.run_id);
+  runIdentity(closer,{id:r.closure.run_id,attempt:1,head:c.sha,workflow:CLOSER,event:'workflow_run',completed:false});
+  requireValue(closer.display_title==='deploy-proof:v1:'+p.run_id+':1','terminal_origin_mismatch');
+  if(closer.status!=='completed')return pending();
+  requireValue(location.record_digest===digest(record),'publication_digest_mismatch');
+  await requirePublicationStep(api,closer,location,1,true);
+  await verifyInterfaceWave(api,r);
+  await resolveCurrent(api,{sha:installation.sha},original);
+  await requireOps(api,installation.sha);
+  await observeManager3Interface({pin:{...p.publisher,operation:p.operation,run_id:p.run_id},
+    activation:interfaceActivation(p),observe});
+  return {...resolution(c.sha,installation.sha,r.kind,false),baseline_eligible:false,interface_version:p.publisher.version};
+}
+
+async function resolveCurrent(api,c,location,{defer=false,manager3Observation=null}={}) {
   const pending=()=>{if(defer)return {repository_sha:c.sha,application_sha:'',kind:'',perform_actions:false,ready:false};
     throw new Refusal('release_pending');};
+  if(typeof manager3Observation==='function'&&location.record.repository_release?.kind==='manager3_interface')
+    return readInterfaceTerminal(api,c,location,manager3Observation,pending);
   if(!location.record.repository_release){
     const receipt=installationReceipt(location.record);
     if(receipt.sha!==c.sha){await pendingDeployment(api,c.sha);return pending();}
@@ -2271,7 +2307,9 @@ async function resolveCurrent(api,c,location,{defer=false}={}) {
 async function finalResolution(api,c,location,result) {
   if(location){
     const current=await readRecord(api);
-    requireValue(current.blob===location.blob&&current.record_digest===location.record_digest,'deployment_result_changed');
+    requireValue(current.blob===location.blob&&current.record_digest===location.record_digest
+      &&(location.record.repository_release?.kind!=='manager3_interface'||current.commit===location.commit),
+      'deployment_result_changed');
   }
   requireValue((await api('GET',API_ROOT+'/git/ref/heads/main'))?.object?.sha===c.sha,'main_changed');
   return result;
@@ -2800,7 +2838,7 @@ async function resolveRankedHotelTransfer(inputs,p=HOTEL_RANKED_46) {
   }
   return {...await resolveHotelTransfer(inputs,p), ranked_index_digest:p.plan_digest, ranked_artifact_id:String(p.native_artifact)};
 }
-async function resolveConsumer({env,event,api,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>performance.now()}) {
+async function resolveConsumer({env,event,api,manager3Observation=null,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>performance.now()}) {
   if(env.GITHUB_REF==='refs/heads/ops/recover-pr1921-terminal-20261208')
     return require('./release_slot_1921_recovery').resolveGate({env,event,api});
   if(env.GITHUB_EVENT_NAME==='push'&&env.GITHUB_REF==='refs/heads/'+GATE_RECOVERY.branch){
@@ -2853,7 +2891,7 @@ async function resolveConsumer({env,event,api,sleep=ms=>new Promise(resolve=>set
     'untrusted_consumer_event');
   const location=await readRecord(api);
   if(c.event!=='workflow_run')return finalResolution(api,c,location,
-    await resolveCurrent(api,c,location,{defer:c.event==='schedule'}));
+    await resolveCurrent(api,c,location,{defer:c.event==='schedule',manager3Observation}));
   const parent=event.workflow_run;
   requireValue(event.action==='completed'&&parent?.name==='Deploy production'
     &&[1,2].includes(parent.run_attempt),'untrusted_parent');
