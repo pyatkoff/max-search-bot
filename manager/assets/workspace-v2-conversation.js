@@ -518,6 +518,11 @@ function refreshFromPush(captured,messageId){
   }else void refreshVisible();
   return true;
 }
+function waitForVisibleRefresh(){
+  const flight=refreshPending;
+  if(!flight||flight.key!==JSON.stringify(historyContext()))return;
+  return flight.done??=new Promise(resolve=>{flight.finish=resolve});
+}
 async function refreshVisible(){
   if(!canRefreshVisible())return false;
   // A different confirmed context may proceed before an obsolete read settles.
@@ -555,6 +560,7 @@ async function refreshVisible(){
     acceptReadPage(d);window.WorkspaceV2RequestProfile?.refresh();void window.WorkspaceV2History?.recoverGap?.();accepted=true;return true;
   }catch(e){if(stillCurrent())setRefreshStatus('Не удалось обновить переписку. Показаны последние загруженные сообщения.');return false}
   finally{
+    flight.finish?.();
     if(refreshPending===flight){
       refreshPending=null;
       if(accepted&&flight.arrivals&&stillCurrent()&&capturePushTarget()&&(flight.overflow||[...flight.arrivals].some(id=>!containsMessage(id))))void refreshVisible();
@@ -933,5 +939,5 @@ function bind(){
   reply.addEventListener('keydown',e=>{if(!e.isComposing&&e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();form.requestSubmit()}});
   document.querySelectorAll('.quickReplies [data-reply]').forEach(b=>b.onclick=()=>addQuickReply(b.dataset.reply))
 }
-window.WorkspaceV2Conversation={rememberAcceptedGhost,rememberGhostReplacement,markGhostProfileSaved,ghostProfileSaved:()=>drafts.get(Number(S.current))?.ghostProfileSaved,draftGhostVersion:()=>drafts.get(Number(S.current))?.ghostVersion,syncComposer:applyInteractionState,pendingCalculation:intentId=>{const a=pendingAttempt();return !!calculationAttempt(a)&&(!intentId||a.calculationIntentId===intentId)},hasReadAccess:()=>!accessLost&&!S.authExpired,renderHandoffContext,invalidateMessageAccess:loseHistoryAccess,renderMessageContext,canNavigateMessages:()=>isCurrentHistory(historyContext()),acceptReadPage,bind,open,cancelPendingOpen,refreshVisible,capturePushTarget,refreshFromPush,captureRefreshContext:historyContext,activateReplySession,rememberSelection,getSavedSelection:()=>savedSelection,getOpenGeneration:()=>openSeq,suspendForAuthRecovery,resetForIdentityChange,refreshLeadData,renderMessages,loadOlder,renderHeader,renderDeliveryFailure,messageTime,sendReply,settleMediaFeedback,saveDraft,restoreDraft,setLoadStatus,captureReplyContext,captureQuickReplyReplacement,canReplaceQuickReply,insertQuickReply,insertAiDraft,previewAiDraft,discardAiPreview,aiDraftPreview,openSearch,nextWaiting};
+window.WorkspaceV2Conversation={waitForVisibleRefresh,rememberAcceptedGhost,rememberGhostReplacement,markGhostProfileSaved,ghostProfileSaved:()=>drafts.get(Number(S.current))?.ghostProfileSaved,draftGhostVersion:()=>drafts.get(Number(S.current))?.ghostVersion,syncComposer:applyInteractionState,pendingCalculation:intentId=>{const a=pendingAttempt();return !!calculationAttempt(a)&&(!intentId||a.calculationIntentId===intentId)},hasReadAccess:()=>!accessLost&&!S.authExpired,renderHandoffContext,invalidateMessageAccess:loseHistoryAccess,renderMessageContext,canNavigateMessages:()=>isCurrentHistory(historyContext()),acceptReadPage,bind,open,cancelPendingOpen,refreshVisible,capturePushTarget,refreshFromPush,captureRefreshContext:historyContext,activateReplySession,rememberSelection,getSavedSelection:()=>savedSelection,getOpenGeneration:()=>openSeq,suspendForAuthRecovery,resetForIdentityChange,refreshLeadData,renderMessages,loadOlder,renderHeader,renderDeliveryFailure,messageTime,sendReply,settleMediaFeedback,saveDraft,restoreDraft,setLoadStatus,captureReplyContext,captureQuickReplyReplacement,canReplaceQuickReply,insertQuickReply,insertAiDraft,previewAiDraft,discardAiPreview,aiDraftPreview,openSearch,nextWaiting};
 })();

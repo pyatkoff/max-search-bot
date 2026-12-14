@@ -204,7 +204,7 @@
       if(requestedAt<expires&&expires<=Date.now()&&draft.latest_message_id===latest){
         // Opening is admitted before S.current moves to the selected chat.
         const target=Number(detail.conversation.id),key=ghostKey(target,draft);
-        const matches=via==='open'
+        const matches=via==='open'||via==='status'||(pendingAtStart&&!S.detail?.draft_suggestion)
           ?detail.messages.some(m=>Number(m.id)===draft.last_tourist_message_id&&m.sender_type==='customer'&&(!m.direction||m.direction==='inbound'))
           :S.detail?.draft_suggestion?.latest_message_id===latest&&ghostKey(S.current,S.detail.draft_suggestion)===key;
         if(matches&&!dismissedSuggestions.has(key)){
@@ -405,6 +405,7 @@
       probe.controller=typeof AbortController==='function'?new AbortController():null;
       try{
         const read=()=>api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId},{isCurrent:current,signal:probe.controller?.signal});
+        const requestedAt=Date.now();
         let result=await read();
         if(!current()||!result?.ok)return;
         if(S.detail!==observed){
@@ -418,11 +419,19 @@
           if(!current()||S.detail!==observed||!result?.ok)return;
         }
         if(probe.renewalKey&&ghostKey(scope.conversationId,result.draft_suggestion)!==probe.renewalKey)return;
+        observed.ghost_pending=result.ghost_pending===true;
         if(result.draft_suggestion?.latest_message_id===latestId){
           observed.draft_suggestion=result.draft_suggestion;
-          noteGhostDelivery(observed,'status');
+          const expires=window.ManagerTime.parse(result.draft_suggestion.expires_at)?.getTime();
+          if(!probe.rechecked&&requestedAt<expires&&expires<=Date.now()){
+            // A resumed tab can receive its first status near the hour mark.
+            // Let the foreground read settle before asking for the same renewal.
+            await window.WorkspaceV2Conversation?.waitForVisibleRefresh?.();
+            if(ghostProbe!==probe||probe.epoch!==epoch||!sameContext(scope)||S.detail!==observed)return;
+            receiveGhostDetail(observed,'status',tripRevision,false,requestedAt);
+            if(ghostProbe!==probe)syncGhost();
+          }else noteGhostDelivery(observed,'status');
         }
-        observed.ghost_pending=result.ghost_pending===true;
       }catch(e){/* Ordinary conversation refresh remains available. */}
       finally{
         probe.reading=false;probe.controller=null;

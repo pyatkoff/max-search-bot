@@ -2059,3 +2059,62 @@ for(const width of [390,1440])for(const mode of ['ready','manual','expired','sup
   expect(checks).toEqual(['expired','supervisor','stale','source','trip'].includes(mode)?[]:[[12,35]]);
   clean(state);
 });
+
+for(const width of [390,1440])for(const mode of ['ready','manual','expired','changed','chat','trip','denied','fresh detail','expired detail'])test('Native Ghost Text renews a status crossing expiry on return '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const version='1'.repeat(64);
+  let returning=false,release,releaseDetail,probes=0,old;
+  const state=await setup(page,{nativeGhost:true,ghostProbe:async()=>{
+    if(!returning)return {ok:true,ghost_pending:true,draft_suggestion:null};
+    if(++probes===1){
+      await new Promise(resolve=>{release=resolve});
+      return {ok:true,ghost_pending:false,draft_suggestion:old};
+    }
+    return {ok:true,ghost_pending:false,draft_suggestion:mode==='denied'?null:{...old,
+      ghost_version:mode==='changed'?'2'.repeat(64):version,expires_at:new Date(Date.now()+3911000).toISOString()}};
+  }});
+  const reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  await ghostTabHidden(page,true);
+  // The question was pending at hide. The worker finished while the tab was away.
+  const prepared=Date.now();
+  old=nativeSuggestion(35,{latest_message_id:35,ghost_version:version,prepared_at:new Date(prepared).toISOString(),
+    expires_at:new Date(prepared+3600000).toISOString()});
+  await page.route('**/manager/api.php',async route=>{
+    const data=route.request().postDataJSON();
+    if(data.action!=='detail'||data.conversation_id!==11)return route.fallback();
+    if(!mode.endsWith('detail'))return route.fulfill({status:503,json:{ok:false}});
+    await new Promise(resolve=>{releaseDetail=resolve});
+    return route.fulfill({json:{ok:true,conversation:{id:11,status:'manager',manager_id:7,channel:'telegram'},
+      messages:state.messages.get(11),ghost_pending:false,draft_suggestion:mode==='expired detail'?old:
+        {...old,expires_at:new Date(prepared+3911000).toISOString()}}});
+  });
+  await page.evaluate(ms=>{const now=Date.now;Date.now=()=>now()+ms},mode==='expired'?3601000:3590000);
+  returning=true;
+  await ghostTabHidden(page,false);
+  await expect.poll(()=>!!release).toBe(true);
+  if(mode==='manual')await reply.fill('Свой ответ');
+  if(mode==='chat')await page.evaluate(()=>WorkspaceV2Conversation.open(12));
+  if(mode==='trip')await page.evaluate(()=>WorkspaceV2ReplyEditor.invalidateTripGhost());
+  await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+11000});
+  release();
+  await settled(page);
+  if(mode.endsWith('detail')){
+    expect(probes).toBe(1);
+    releaseDetail();
+  }
+  if(mode==='manual'){
+    await expect(reply).toHaveValue('Свой ответ');
+    expect(probes).toBe(1);
+    await reply.fill('');
+  }
+  const events=()=>state.calls.filter(c=>c.action==='ghost_text_event').map(c=>[c.event,c.ghost_version]);
+  if(mode==='ready'||mode==='manual'||mode.endsWith('detail')){
+    await expect(ghost).toBeInViewport({timeout:1300});
+    await expect.poll(events).toEqual([['shown',version]]);
+  }else{
+    await expect(ghost).toBeHidden();
+    expect(events()).toEqual([]);
+  }
+  expect(probes).toBe(['expired','trip','chat','fresh detail'].includes(mode)?1:2);
+  clean(state);
+});
