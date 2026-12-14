@@ -364,7 +364,8 @@
     const quickUntil=saved.auditQuickUntil;
     // The passive preview has no question binding. It may fill an empty
     // screen, but must never race a bound probe or replace a newer detail.
-    const detail=S.detail,trip=window.WorkspaceV2ReplyEditor?.tripRevision;
+    let detail=S.detail;
+    const trip=window.WorkspaceV2ReplyEditor?.tripRevision;
     const acceptsPassiveGhost=()=>S.detail===detail&&trip===window.WorkspaceV2ReplyEditor?.tripRevision
       &&detail.ghost_binding===undefined&&!detail.draft_suggestion?.ghost_version;
     // Both polls run every 15 seconds. If an empty transcript wins the
@@ -393,9 +394,18 @@
             withdrawPassiveAttempt(result);clearReady();renderButton();return;
           }
           const nativeGhost=result.preparation_source==='manager2_automatic'&&result.should_draft;
-          if(nativeGhost&&crossedEmpty()){current.crossed=true;return}
+          // The panel can still hold this attempt after an empty transcript
+          // removed it from the editor. Verify on that screen with a fresh
+          // preview. Never restore cached text or repeat the metadata read.
+          const prior=nativeGhost&&passiveAttempts.get(ready?.draft_suggestion);
+          const verify=prior&&result.prepared_version&&samePrepared(prior,result)
+            &&prior.trip===trip&&trip===window.WorkspaceV2ReplyEditor?.tripRevision
+            &&prior.channel===S.detail.conversation.channel&&canCompose()&&empty(S.detail)
+            &&(empty(detail)||detail.draft_suggestion===ready.draft_suggestion);
+          if(verify)detail=S.detail;
+          else if(nativeGhost&&crossedEmpty()){current.crossed=true;return}
           rememberReady(result,saved.snapshot,'prepared');
-          if(!hasReadyProposal(ready,saved.snapshot)&&(!nativeGhost||acceptsPassiveGhost())){
+          if((verify||!hasReadyProposal(ready,saved.snapshot))&&(!nativeGhost||acceptsPassiveGhost())){
             // Passive full-text reads never generate, register use or move focus.
             const proposal=await W.request('ai-draft.php','prepared_preview',{conversation_id:saved.snapshot.context.conversationId,latest_message_id:saved.snapshot.latest},{signal:current.controller?.signal,isCurrent});
             if(!isCurrent())return;
@@ -408,14 +418,19 @@
                 if(proposal.draft_suggestion?.latest_message_id===saved.snapshot.latest
                     &&canCompose()&&!detail.owner_read&&!detail.supervisor_read){
                   detail.draft_suggestion=proposal.draft_suggestion;
-                  passiveAttempts.set(detail.draft_suggestion,{...result,policyToken:saved.policyToken});
+                  passiveAttempts.set(detail.draft_suggestion,{...result,policyToken:saved.policyToken,trip,channel:detail.conversation.channel});
                   // Arrival is independent of typing. Only the editor can
                   // report an impression, or attach a receipt to a real read.
                   window.WorkspaceV2ReplyEditor?.receiveGhostDetail?.(detail,'preview',trip);
                 }
                 rememberReady(proposal,saved.snapshot,'prepared');
               }
-            }else clearReady();
+            }else if(!verify||proposal?.ok===true||preparedRejected(proposal)){
+              const replaced=proposal?.prepared===true&&proposal.prepared_version&&validAttempt(proposal)
+                &&proposal.prepared_version!==result.prepared_version;
+              if(verify&&(preparedRejected(proposal)||replaced))withdrawPassiveAttempt(proposal);
+              clearReady();
+            }
           }
         }
       }else if(preparedRejected(result)){

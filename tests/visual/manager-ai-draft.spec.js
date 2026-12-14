@@ -2886,3 +2886,65 @@ test('Native Ghost Text rechecks a late passive read after an empty detail '+mod
   expect(state.aiCalls()).toEqual([]);
   clean(state);
 });
+
+for(const width of [390,1440])for(const mode of ['late','empty','typing','trip','newer','miss','offline','dismissed','replacement','once'])
+test('Native Ghost Text verifies a cached attempt on a fresh empty detail '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  // Keep the browser's real paint callbacks for the impression check.
+  if(mode!=='once')await page.clock.install();
+  let reads=0,previews=0,releaseInitial,releaseStatus,releasePreview;
+  const meta={ok:true,prepared:true,latest_message_id:35,should_draft:true,revision:'1'.repeat(64),
+    prepared_at:visualPreparedAt,expires_at:prepared().expires_at,preparation_source:'manager2_automatic',prepared_version:'1'.repeat(64)};
+  const answer=prepared({...meta,draft_suggestion:nativeSuggestion(35,{latest_message_id:35,ghost_version:'a'.repeat(64)})});
+  const state=await setup(page,{nativeGhost:true,preparedStatus:async()=>{
+    if(++reads===2)await new Promise(resolve=>{releaseStatus=resolve});
+    return meta;
+  },previewHandler:async()=>{
+    if(++previews===1)await new Promise(resolve=>{releaseInitial=resolve});
+    else if(previews===2){
+      await new Promise(resolve=>{releasePreview=resolve});
+      if(mode==='replacement')return {body:{...answer,prepared_version:'2'.repeat(64),
+        draft_suggestion:{...answer.draft_suggestion,ghost_version:'b'.repeat(64)}}};
+      if(mode==='miss')return {body:{ok:true,prepared:false}};
+      if(mode==='offline')return {status:503,body:{ok:false,error:'prepared_unavailable'}};
+    }
+    return {body:answer};
+  }});
+  const ghost=page.locator('.m2ReplyGhostText'),reply=page.locator('#replyText');
+  await expect.poll(()=>!!releaseInitial).toBe(true);
+  await settled(page);
+  releaseInitial();
+  await expect(ghost).toHaveText(answer.draft);
+  await expect(page.locator('.m2ReplyGhost')).toBeInViewport();
+  const impressions=()=>state.calls.filter(c=>c.action==='ghost_text_event'&&c.event==='shown').map(c=>c.ghost_version);
+  if(mode==='once')await expect.poll(impressions).toEqual(['a'.repeat(64)]);
+  if(mode==='dismissed'){await reply.focus();await reply.press('Escape');await expect(ghost).toHaveText('')}
+  if(mode==='replacement'){await openAi(page);await expect(page.locator('.aiDraftText')).toHaveText(answer.draft)}
+  await settled(page);
+  if(mode==='empty')await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+  if(mode!=='once')await page.clock.fastForward(16000);
+  await expect.poll(()=>!!releaseStatus,{timeout:mode==='once'?20000:3000}).toBe(true);
+  await expect(ghost).toHaveText('');
+  await page.evaluate(()=>WorkspaceV2Conversation.waitForVisibleRefresh());
+  releaseStatus();
+  await expect.poll(()=>!!releasePreview,{timeout:1600}).toBe(true);
+  await expect(ghost).toHaveText('');
+  if(mode==='typing')await reply.fill('Свой ответ');
+  if(mode==='trip')await page.evaluate(()=>WorkspaceV2ReplyEditor.invalidateTripGhost());
+  if(mode==='newer')await refreshGhost(page,state,35,{latest_message_id:35,ghost_version:'b'.repeat(64),draft:'Новый ответ'});
+  const response=page.waitForResponse(r=>r.url().endsWith('/manager/ai-draft.php'));
+  releasePreview();await (await response).finished();await settled(page);
+  await expect(reply).toHaveValue(mode==='typing'?'Свой ответ':'');
+  if(mode==='typing'){await expect(ghost).toHaveText('');await reply.fill('')}
+  await expect(ghost).toHaveText(mode==='newer'?'Новый ответ':['trip','miss','offline','dismissed','replacement'].includes(mode)?'':answer.draft);
+  if(mode==='replacement'){
+    await expect(page.locator('.aiDraftText')).toHaveCount(0);
+    await expect(page.locator('#aiDraftStatus')).toContainText('Готовый ответ изменился');
+    await expect(page.locator('#aiDraftInsert')).toBeHidden();
+  }
+  if(mode==='once')expect(impressions()).toEqual(['a'.repeat(64)]);
+  expect(reads).toBe(2);
+  expect(previews).toBe(2);
+  expect(state.aiCalls()).toEqual([]);
+  clean(state);
+});
