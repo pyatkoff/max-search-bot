@@ -16,7 +16,13 @@ final class Manager3ReadHttp
         $actor = ManagerHttp::managerId();
         $csrf = ManagerHttp::csrf();
         if (session_status() !== PHP_SESSION_ACTIVE || session_id() === '' || $actor < 1 || $csrf === '') return null;
-        return hash_hmac('sha256', 'manager3-read-v1|'.$actor.'|'.$csrf, session_id());
+        $role = Manager3ReadAccess::role($actor);
+        return $role === null ? null : self::sessionBinding($actor, $csrf, $role);
+    }
+
+    private static function sessionBinding(int $actor, string $csrf, string $role): string
+    {
+        return hash_hmac('sha256', 'manager3-read-v2|'.$role.'|'.$actor.'|'.$csrf, session_id());
     }
 
     /** Invoke with the canonical Manager configuration loaded, before session start. */
@@ -78,7 +84,9 @@ final class Manager3ReadHttp
             $actor = ManagerHttp::managerId();
             if ($actor < 1 || !hash_equals($cookie, session_id())) self::deny(401);
             if ($action === 'session') self::session($actor);
-            if (!ManagerHttp::validCsrf($csrf) || !hash_equals(self::binding() ?? '', $binding)) self::deny(403);
+            if (!ManagerHttp::validCsrf($csrf)) self::deny(403);
+            $role = Manager3ReadAccess::role($actor);
+            if ($role === null || !hash_equals(self::sessionBinding($actor, $csrf, $role), $binding)) self::deny(403);
             // A session requires neither projection. The list must also load without
             // the transcript, media and prepared reply integrations.
             if ($action === 'inbox') {
@@ -89,6 +97,12 @@ final class Manager3ReadHttp
             if ($action === 'attachment') {
                 $file = Manager3ConversationSnapshot::openAttachment($cid,$mid,$index,$revision,$csrf);
                 if ($file === null) self::deny(403);
+                try {
+                    $sameRole = Manager3ReadAccess::role($actor) === $role;
+                } finally {
+                    if (empty($sameRole) && is_resource($file['stream'] ?? null)) fclose($file['stream']);
+                }
+                if (!$sameRole) self::deny(403);
                 if (!$file) self::deny(404);
                 if (!empty($file['too_large'])) self::deny(413);
                 // Telegram wraps some audio and documents as octet-stream.
@@ -111,7 +125,7 @@ final class Manager3ReadHttp
             $data = $action === 'inbox'
                 ? Manager3InboxSnapshot::fromSession($csrf)
                 : Manager3ConversationSnapshot::fromSession($cid, $csrf);
-            if (!$data || $data['viewer_id'] !== $actor) self::deny(403);
+            if (!$data || $data['viewer_id'] !== $actor || Manager3ReadAccess::role($actor) !== $role) self::deny(403);
             // Each snapshot validates access *after* its last session wait.
             // Starting another session here could make that authorization stale.
             if ($action === 'conversation') {
@@ -138,14 +152,15 @@ final class Manager3ReadHttp
     private static function session(int $actor): never
     {
         $csrf = ManagerHttp::csrf();
-        $binding = self::binding();
-        if ($binding === null || $actor > 9007199254740991) self::deny(403);
+        $role = Manager3ReadAccess::role($actor);
+        if ($role === null || $csrf === '' || session_id() === '' || $actor > 9007199254740991) self::deny(403);
+        $binding = self::sessionBinding($actor, $csrf, $role);
         $current = Manager3ReadAccess::sessionActor($csrf);
         if (!$current || $current() !== $actor) self::deny(403);
         ProjectAccessService::initializeReadOnly();
         $pdo = ConversationDb::connection();
-        if ($pdo->inTransaction() || !Manager3ReadAccess::admitted($actor)
-            || $current() !== $actor || $pdo->inTransaction() || !Manager3ReadAccess::admitted($actor)) {
+        if ($pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role
+            || $current() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) {
             self::deny(403);
         }
         ManagerHttp::respond(['ok'=>true, 'actorId'=>$actor, 'csrf'=>$csrf, 'binding'=>$binding]);
