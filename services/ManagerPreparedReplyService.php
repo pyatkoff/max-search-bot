@@ -1402,7 +1402,13 @@ final class ManagerPreparedReplyService
             && self::revision($snapshot['revision'] ?? null) && hash_equals($revision, $snapshot['revision']);
     }
 
-    private static function instructionRevision(): string { return hash('sha256', ManagerAiDraftService::instructions()); }
+    private static function instructionRevision(): string
+    {
+        // Only the context-free policy is constant for this PHP process.
+        // Evidence, profile and per-trip instructions are still built afresh.
+        static $revision=null;
+        return $revision??=hash('sha256',ManagerAiDraftService::instructions());
+    }
     private static function revision($value): bool { return is_string($value) && preg_match('/\A[a-f0-9]{64}\z/D', $value) === 1; }
     private static function project($value): bool { return is_string($value) && preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\z/D', $value) === 1; }
     private static function failure(string $error): array { return ['ok'=>false,'error'=>$error]; }
