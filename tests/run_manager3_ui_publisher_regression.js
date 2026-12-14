@@ -245,6 +245,12 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   deploy.steps[1].conclusion = 'success';
   await assert.rejects(check(), /operation_executed/);
   deploy.steps[1].conclusion = 'skipped';
+  for (const step of slot.steps) {
+    const name = step.name;
+    step.name += 'unexpected suffix';
+    await assert.rejects(check(), /interface_terminal/, 'altered pending step ' + name);
+    step.name = name;
+  }
   const pending = slot.steps.pop();
   await assert.rejects(check(), /interface_terminal/);
   slot.steps.push({...pending, status: 'completed', conclusion: 'failure'});
@@ -256,12 +262,15 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   await assert.rejects(check({proof: forged}), /interface_proof_changed/);
   verify.steps[0].name = originalBinding;
   const originalHead = f.head;
-  let observations = 0;
-  await assert.rejects(check({observe: async () => {
-    if (++observations === 2) f.putRecord(location.record, originalHead);
-    return observation;
-  }}), /interface_CORE_changed/);
-  f.head = originalHead;
+  for (const changedAt of [2, 3]) {
+    let observations = 0;
+    await assert.rejects(check({observe: async () => {
+      if (++observations === changedAt) f.putRecord(location.record, originalHead);
+      return observation;
+    }}), /interface_CORE_changed/, 'CORE changed at observation ' + changedAt);
+    assert.equal(observations, changedAt);
+    f.head = originalHead;
+  }
   const consumer = f.wave.wave.find(r => r.path.endsWith('live-session-diagnostics.yml'));
   const operation = f.jobs.get(consumer.id)[0].steps[1];
   operation.conclusion = 'success';

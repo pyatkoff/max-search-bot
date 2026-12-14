@@ -467,8 +467,10 @@ function verifyInterfaceTerminal(jobs,c) {
     &&job.status==='in_progress'&&job.conclusion===null&&Array.isArray(job.steps)
     &&job.steps.every(step=>typeof step.name==='string'),'interface_terminal_unconfirmed');
   for(const name of [release.TERMINAL_BINDING_STEP,release.TERMINAL_STEP]){
+    // A pending step has no result digest yet. Count lookalikes as
+    // ambiguous, and never accept a suffixed name as the sole match.
     const matches=job.steps.filter(step=>step.name.startsWith(name));
-    requireValue(matches.length===1&&matches[0].conclusion===null
+    requireValue(matches.length===1&&matches[0].name===name&&matches[0].conclusion===null
       &&['queued','pending'].includes(matches[0].status),'interface_terminal_started');
   }
 }
@@ -599,6 +601,7 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
     // A restore or revocation during the Jobs reads invalidates the proof
     // even though immutable asset URLs can still return exactly the same bytes.
     await release.observeManager3Interface(manager3);
+    requireValue(release.same(await release.readRecord(api),originalCore),'interface_CORE_changed');
     await main();
     requireValue(release.same(await release.requireCurrentBinding(api,c.sha),b),'binding_changed');
     return {...preview,binding:bindingSnapshot(b),gates,closer_run_id:String(c.run)};
