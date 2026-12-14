@@ -596,9 +596,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       field.focus();
       field.setSelectionRange(field.value.length,field.value.length);
     });
+    // Candidate navigation belongs to the IME even on unflagged keydowns.
+    let composing=false;
+    field.addEventListener('compositionstart',()=>{composing=true;});
+    field.addEventListener('compositionend',()=>{composing=false;});
+    field.addEventListener('blur',()=>{composing=false;});
     // Keyboard and touch use the same current-trip and expiry checks.
     field.addEventListener('keydown',event=>{
-      if (event.defaultPrevented || event.isComposing || event.repeat || event.shiftKey ||
+      if (event.defaultPrevented || composing || event.isComposing || event.keyCode===229 ||
+          event.repeat || event.shiftKey ||
           event.ctrlKey || event.altKey || event.metaKey ||
           (event.key!=='Tab' && event.key!=='ArrowRight')) return;
       if (!active() || field.hidden || field.value || insert.hidden || !valid()) return;
@@ -673,7 +679,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         review=!!item.draft;
         edit();
       }
-      if (active()) update();
+      if (active()) {
+        update();
+        // A late suggestion adds height above the caret on short screens.
+        if (next && !idea.hidden && doc.activeElement===field) field.scrollIntoView({block:'nearest'});
+      }
     }
     return {sync,restore,leave,destroy() {
       if (active()) leave();

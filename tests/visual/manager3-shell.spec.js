@@ -225,6 +225,13 @@ for (const width of [390,1440]) {
     await page.getByRole('button',{name:'Черновик',exact:true}).click();
     const modal=page.getByRole('dialog'), field=modal.getByRole('textbox');
     await expect(modal.getByText('Вставить Ghost')).toBeVisible();
+    const key=options=>field.evaluate((el,opts)=>el.dispatchEvent(new KeyboardEvent('keydown',
+      {bubbles:true,cancelable:true,...opts})),options);
+    expect(await key({key:'ArrowRight',keyCode:229})).toBe(true);
+    await field.dispatchEvent('compositionstart');
+    expect(await key({key:'Tab'})).toBe(true);
+    await expect(field).toHaveValue('');
+    await field.dispatchEvent('compositionend');
     await field.press('ArrowRight');
     await expect(field).toHaveValue('Подсказка для 1');
     await field.fill('Мой ответ');
@@ -597,6 +604,34 @@ base('Manager3 quote-only preview refuses a deferred Ghost click and saves the a
   await page.locator('.m3in-write').click();
   await expect(dialog.locator('.m3in-journey option:checked')).toHaveText('1 · Май');
 });
+
+for (const width of [390,430]) {
+  base('Manager3 late Ghost keeps the focused answer visible on a short screen '+width,async({page})=>{
+    await page.clock.install();
+    await openInbox(page,width);
+    await page.setViewportSize({width,height:360});
+    await page.evaluate(()=>{
+      window.snapshot={messages:[{id:5,conversation_id:1,sender_type:'customer',
+        text:'Вопрос '.repeat(60),created_at:new Date().toISOString().slice(0,19)+'Z'}]};
+    });
+    await page.locator('.m3in-row').first().click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport();
+    await page.evaluate(()=>{
+      snapshot.current_source_id=5;
+      snapshot.ghost_audit={state:'ready',draft:'Подсказка '.repeat(90),viewer_id:2,conversation_id:1,
+        latest_message_id:5,last_tourist_message_id:5,
+        expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')};
+    });
+    await page.clock.runFor(1600);
+    await expect(dialog.getByText('Вставить Ghost')).toBeInViewport();
+    await expect(field).toBeInViewport({ratio:0.98,timeout:1200});
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('');
+  });
+}
 
 base('Manager3 shared question needs explicit trip selection for late Ghost and forgets it on reread',async({page})=>{
   let release;
