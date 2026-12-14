@@ -2382,3 +2382,55 @@ test('Native Ghost Text verifies a passive result crossed by an older empty refr
   expect(state.calls.filter(c=>c.path==='/manager/api.php'&&c.action==='detail')).toHaveLength(2);
   clean(state);
 });
+
+for(const width of [390,1440])for(const mode of ['visible','typing','hidden','trip','chat','empty'])
+test('Native Ghost Text attributes passive delivery only to the current preview '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const version='e'.repeat(64),draft=nativeSuggestion(35,{latest_message_id:35,ghost_version:version});
+  let release;
+  const state=await setup(page,{nativeGhost:true,readiness:true,previewHandler:async data=>{
+    if(data.conversation_id!==11)return {body:{ok:true,prepared:false}};
+    await new Promise(resolve=>{release=resolve});
+    return {body:prepared({preparation_source:'manager2_automatic',draft_suggestion:mode==='empty'?null:draft})};
+  }});
+  await expect.poll(()=>!!release).toBe(true);
+  const reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  const events=()=>state.calls.filter(c=>c.action==='ghost_text_event'),reads=()=>state.calls.filter(c=>c.action==='ack_read');
+  const details=()=>state.calls.filter(c=>c.path==='/manager/api.php'&&c.action==='detail'&&c.conversation_id===11);
+  const before=details().length;
+  if(mode==='typing')await reply.fill('Пишу сам');
+  if(mode==='hidden')await ghostTabHidden(page,true);
+  if(mode==='trip')await page.evaluate(()=>WorkspaceV2ReplyEditor.invalidateTripGhost());
+  if(mode==='chat')await page.evaluate(()=>WorkspaceV2Conversation.open(12));
+  const response=['hidden','chat'].includes(mode)?null:page.waitForResponse(r=>r.url().endsWith('/manager/ai-draft.php')&&r.request().postDataJSON().action==='prepared_preview');
+  release();
+  if(response)await (await response).finished();
+  await settled(page);
+  expect(reads()).toEqual([]);
+  expect(details()).toHaveLength(before);
+  expect(state.calls.filter(c=>c.action==='ghost_text_status')).toEqual([]);
+  if(mode!=='visible'){
+    await expect(ghost).toBeHidden();
+    expect(events()).toEqual([]);
+    if(mode!=='typing'){
+      expect(await page.evaluate(()=>WorkspaceV2.S.detail.draft_suggestion)).toBeNull();
+      clean(state);return;
+    }
+    await expect(reply).toHaveValue('Пишу сам');
+    // The same version is delivered again on a normal unread transcript.
+    // Keep the first arrival and let only the real visible read carry it.
+    enableGhostRead(state);
+    await refreshGhost(page,state,35,draft);
+    await expect.poll(()=>reads().length).toBe(1);
+    expect(reads()[0].ghost_receipt).toEqual({message_id:35,version,via:'preview'});
+    expect(events()).toEqual([]);
+    await reply.fill('');
+  }
+  await expect(ghost).toBeInViewport();
+  await expect.poll(()=>events().length).toBe(1);
+  expect(events()[0]).toMatchObject({event:'shown',ghost_version:version,ghost_delivery:{via:'preview',to_visible_ms:expect.any(Number)}});
+  expect(events()[0].ghost_delivery.to_visible_ms).toBeGreaterThanOrEqual(0);
+  expect(state.previewCalls()).toHaveLength(1);
+  await expect(reply).toHaveValue('');
+  clean(state);
+});

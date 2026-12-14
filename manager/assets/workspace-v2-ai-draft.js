@@ -350,7 +350,13 @@
             if(proposal?.http_status===403||proposal?.http_status===404){saved.blocked=true;clearReady();resetSession({keepReady:true});return}
             if((!result.preparation_policy||proposal.preparation_policy?.allowed===true&&proposal.preparation_policy.binding===result.preparation_policy.binding)&&hasReadyProposal(proposal,saved.snapshot)&&proposal.prepared===true&&proposal.should_draft===result.should_draft&&proposal.revision===result.revision&&proposal.prepared_at===result.prepared_at){
               if(!(nativeGhost||proposal.draft_suggestion)||acceptsPassiveGhost()){
-                if(proposal.draft_suggestion?.latest_message_id===saved.snapshot.latest)detail.draft_suggestion=proposal.draft_suggestion;
+                if(proposal.draft_suggestion?.latest_message_id===saved.snapshot.latest
+                    &&canCompose()&&!detail.owner_read&&!detail.supervisor_read){
+                  detail.draft_suggestion=proposal.draft_suggestion;
+                  // Arrival is independent of typing. Only the editor can
+                  // report an impression, or attach a receipt to a real read.
+                  window.WorkspaceV2ReplyEditor?.receiveGhostDetail?.(detail,'preview',trip);
+                }
                 rememberReady(proposal,saved.snapshot,'prepared');
               }
             }else clearReady();
