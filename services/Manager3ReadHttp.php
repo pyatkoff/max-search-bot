@@ -25,11 +25,12 @@ final class Manager3ReadHttp
     {
         // ManagerHttp can exit during an unlocked session recheck. A stale read
         // must neither replace a newer login cookie nor inherit a public limiter.
-        header_register_callback(static function(): void {
+        $type = 'application/json; charset=utf-8';
+        header_register_callback(static function() use (&$type): void {
             header_remove('Set-Cookie');
             header('Cache-Control: no-store');
             header('Vary: Cookie');
-            header('Content-Type: application/json; charset=utf-8');
+            header('Content-Type: '.$type);
             header('X-Content-Type-Options: nosniff');
         });
         try {
@@ -54,6 +55,14 @@ final class Manager3ReadHttp
                     || isset($_SERVER['HTTP_X_MANAGER3_BINDING'])) self::deny(403);
             } elseif ($action === 'inbox') {
                 if (count($body) !== 2) self::deny(400);
+            } elseif ($action === 'attachment') {
+                $mid = $body['message_id'] ?? null;
+                $index = $body['attachment'] ?? null;
+                $revision = $body['revision'] ?? null;
+                if (count($body) !== 6 || !is_int($cid) || $cid < 1 || $cid > 9007199254740991
+                    || !is_int($mid) || $mid < 1 || $mid > 9007199254740991
+                    || !is_int($index) || $index < 0 || $index > 20
+                    || !is_string($revision) || !preg_match('/^[a-f0-9]{64}$/D',$revision)) self::deny(400);
             } elseif ($action === 'conversation') {
                 if (count($body) !== 3 || !is_int($cid) || $cid < 1 || $cid > 9007199254740991) self::deny(400);
             } else {
@@ -71,6 +80,28 @@ final class Manager3ReadHttp
             if ($actor < 1 || !hash_equals($cookie, session_id())) self::deny(401);
             if ($action === 'session') self::session($actor);
             if (!ManagerHttp::validCsrf($csrf) || !hash_equals(self::binding() ?? '', $binding)) self::deny(403);
+            if ($action === 'attachment') {
+                $file = Manager3ConversationSnapshot::openAttachment($cid,$mid,$index,$revision,$csrf);
+                if ($file === null) self::deny(403);
+                if (!$file) self::deny(404);
+                if (!empty($file['too_large'])) self::deny(413);
+                // Telegram wraps some audio and documents as octet-stream.
+                // Only types on the byte-verified allowlist below are rendered.
+                if ($file['mime'] === 'application/octet-stream') {
+                    $probe = fread($file['stream'],8192);
+                    rewind($file['stream']);
+                    if ($probe) $file['mime'] = (new finfo(FILEINFO_MIME_TYPE))->buffer($probe);
+                }
+                if ($file['mime'] === 'audio/x-wav') $file['mime'] = 'audio/wav';
+                $type = in_array($file['mime'], ['image/jpeg','image/png','image/webp','image/gif',
+                    'audio/mpeg','audio/mp4','audio/ogg','audio/wav','audio/webm','video/mp4','video/webm',
+                    'application/pdf'],true) ? $file['mime'] : 'application/octet-stream';
+                header('Content-Security-Policy: sandbox');
+                header('Content-Disposition: attachment');
+                header('Content-Length: '.(int)$file['size']);
+                try { fpassthru($file['stream']); } finally { fclose($file['stream']); }
+                exit;
+            }
             $data = $action === 'inbox'
                 ? Manager3InboxSnapshot::fromSession($csrf)
                 : Manager3ConversationSnapshot::fromSession($cid, $csrf);

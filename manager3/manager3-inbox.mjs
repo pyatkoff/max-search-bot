@@ -50,7 +50,7 @@ function bindSearch(input, commit) {
 }
 
 // Subscribe before the first request. Tests and offline demos can provide a synchronous source.
-export function mountManager3Inbox(root, {currentSession,readInbox,readConversation,sessionEvents,connect}) {
+export function mountManager3Inbox(root, {currentSession,readInbox,readConversation,readAttachment,sessionEvents,connect}) {
   const doc=root.ownerDocument, page=doc.defaultView;
   function el(tag,cls,value) {
     const node=doc.createElement(tag);
@@ -514,6 +514,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     bar.append(pick,label,rename);
     dialog.append(top);
     if (question) dialog.append(el('p','m3in-question',question.text || (question.attachment?'Вложение':'Сообщение без текста')));
+    if (question?.files) media.add(dialog,question,false);
     dialog.append(bar,bind,body,el('small','','Без отправки. При уходе из окна черновики удалятся.'));
     dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
     const open=button('m3in-write','Черновик',()=>{
@@ -741,7 +742,169 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       body.replaceChildren();
     }};
   }
+  // Keep the only copy of each loaded file in this transcript. A thumbnail
+  // and its viewer share one request. Off-screen photos release their bytes.
+  function conversationMedia(view) {
+    const labels={image:'Фото',video:'Видео',audio:'Аудио',file:'Документ'};
+    const files=new Map(), targets=new Map(), waiting=new Set();
+    let stopped=false, opened=null, loading=0, observer;
+    const active=()=>!stopped && !closed && !root.hidden && !doc.hidden && rendered===view.messages &&
+      selected?.id===view.header.id && (!connect || doc.hasFocus());
+    function release(file) {
+      if (opened?.file===file || file.visible) return;
+      waiting.delete(file);
+      file.request?.controller.abort();
+      file.request=null;
+      if (file.url) page.URL.revokeObjectURL(file.url);
+      file.url=null;
+      if (file.thumb) file.thumb.textContent=file.label;
+    }
+    function fetchFile(file) {
+      if (file.url) return Promise.resolve(file.url);
+      if (file.request) return file.request.promise;
+      const controller=new AbortController();
+      const request={controller};
+      file.request=request;
+      request.promise=boundedManagerRead(controller,signal=>readAttachment(file.fields,signal)).then(blob=>{
+        if (!active() || file.request!==request) throw new Error('unavailable');
+        if (blob.tooLarge) throw new Error('media_size_limit');
+        file.mime=blob.type;
+        file.url=page.URL.createObjectURL(blob);
+        return file.url;
+      }).finally(()=>{if (file.request===request) file.request=null});
+      return request.promise;
+    }
+    function pump() {
+      while (active() && waiting.size && loading<2) {
+        const file=waiting.values().next().value;
+        waiting.delete(file);
+        const thumb=file.thumb;
+        const ticket=++file.ticket;
+        loading++;
+        thumb.textContent='Загружаем фото…';
+        const current=()=>active() && file.visible && file.ticket===ticket && thumb.isConnected;
+        const failed=()=>{if (current()) thumb.textContent='Фото · открыть'};
+        fetchFile(file).then(url=>{
+          if (!current()) return;
+          if (!file.mime.startsWith('image/')) return failed();
+          const img=el('img','');
+          img.alt=file.label;
+          img.addEventListener('error',failed,{once:true});
+          img.src=url;
+          thumb.replaceChildren(img);
+        }).catch(failed).finally(()=>{loading--;pump()});
+      }
+    }
+    function closeMedia() {
+      if (!opened) return;
+      const {dialog,file}=opened;
+      opened=null;
+      const player=dialog.querySelector('audio,video');
+      if (player) { player.pause(); player.removeAttribute('src'); player.load() }
+      dialog.close();
+      dialog.replaceChildren();
+      dialog.remove();
+      release(file);
+    }
+    async function show(file,opener) {
+      if (!active() || opened || !chat.contains(opener)) return;
+      const dialog=el('dialog','m3in-viewer');
+      const top=el('header','m3in-person');
+      top.append(el('strong','',file.label),button('m3in-close','Закрыть',closeMedia));
+      dialog.setAttribute('aria-label',file.label);
+      const body=el('div','m3in-content','Загрузка…');
+      body.setAttribute('aria-live','polite');
+      dialog.append(top,body);
+      dialog.addEventListener('cancel',event=>{event.preventDefault();closeMedia()});
+      chat.append(dialog);
+      opened={dialog,file};
+      dialog.showModal();
+      try {
+        const url=await fetchFile(file);
+        if (!active() || opened?.dialog!==dialog) return;
+        const kind=file.mime.split('/')[0];
+        const ext={'image/jpeg':'jpg','image/png':'png','image/gif':'gif','image/webp':'webp',
+          'video/mp4':'mp4','video/webm':'webm','audio/ogg':'ogg','audio/mpeg':'mp3',
+          'audio/mp4':'m4a','audio/wav':'wav','audio/webm':'webm','application/pdf':'pdf'}[file.mime] || 'bin';
+        body.replaceChildren();
+        const download=el('a','m3in-save','Скачать файл'+(ext==='bin'?'':' · '+ext.toUpperCase()));
+        download.href=url;
+        download.download='attachment-'+file.fields.message_id+'-'+(file.fields.attachment+1)+'.'+ext;
+        if (['image','audio','video'].includes(kind)) {
+          const node=el(kind==='image'?'img':kind,'');
+          if (kind==='image') {
+            node.alt=file.label;
+            node.addEventListener('click',()=>node.classList.toggle('m3in-zoom'));
+          } else {
+            node.controls=true;
+            node.preload='metadata';
+            node.playsInline=true;
+          }
+          node.addEventListener('error',()=>{
+            if (opened?.dialog===dialog && active()) body.textContent='Просмотр недоступен. Можно скачать файл.';
+          },{once:true});
+          node.src=url;
+          body.append(node);
+        } else body.textContent='Файл готов к скачиванию';
+        dialog.append(download);
+      } catch (error) {
+        if (active() && opened?.dialog===dialog) body.textContent=error.message==='media_size_limit'
+          ? 'Файл превышает лимит загрузки Telegram (20 МБ).'
+          : 'Не удалось открыть вложение. Обновите диалог и попробуйте ещё раз.';
+      }
+    }
+    function add(parent,message,preview) {
+      if (!message.files?.length || !readAttachment) {
+        parent.append(el('small','','Вложение недоступно'));
+        return;
+      }
+      const group=el('div','m3in-files');
+      for (const part of message.files) {
+        if (!files.has(part)) files.set(part,{ticket:0,label:labels[part.type]+' №'+(part.index+1),
+          fields:{conversation_id:view.header.id,message_id:message.id,attachment:part.index,revision:part.revision}});
+        const file=files.get(part);
+        const control=button('m3in-file',file.label,()=>show(file,control));
+        control.setAttribute('aria-label','Открыть · '+file.label);
+        control.setAttribute('aria-haspopup','dialog');
+        group.append(control);
+        if (preview && part.type==='image' && page.IntersectionObserver) {
+          control.classList.add('m3in-thumb');
+          file.thumb=control;
+          targets.set(control,file);
+          observer??=new page.IntersectionObserver(entries=>{
+            if (!active()) return;
+            for (const entry of entries) {
+              const target=targets.get(entry.target);
+              target.visible=entry.isIntersecting;
+              if (target.visible) waiting.add(target);
+              else release(target);
+            }
+            pump();
+          });
+          observer.observe(control);
+        }
+      }
+      parent.append(group);
+    }
+    function destroy() {
+      if (stopped) return;
+      stopped=true;
+      observer?.disconnect();
+      closeMedia();
+      for (const file of files.values()) { file.visible=false; release(file) }
+      for (const node of chat.querySelectorAll('.m3in-file')) {
+        node.disabled=true;
+        node.textContent='Обновите диалог';
+      }
+      targets.clear();
+      files.clear();
+    }
+    return {add,destroy};
+  }
+  let media=null;
   function clearChat() {
+    media?.destroy();
+    media=null;
     closeSwitcher();
     if (layout) page.cancelAnimationFrame(layout.frame);
     layout=null;
@@ -1719,6 +1882,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // Keep the transcript, selection and keyboard focus on arrival and expiry.
     if (rendered===view.messages) {
       if (view.changed) {
+        media?.destroy();
         composer?.sync(null,true);
         chat.querySelector('[role="status"]').textContent='Диалог изменился';
         return;
@@ -1731,6 +1895,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const chatFocused=doc.activeElement===chat;
     clearChat();
     rendered=view.messages;
+    media=conversationMedia(view);
     // The current contact name can be newer than the list projection.
     if (pendingQuery && normalize(view.header.name).includes(normalize(pendingQuery))) pendingQuery='';
     const head=el('header','m3in-head');
@@ -1774,7 +1939,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       }
       bubble.append(label);
       if (message.text) bubble.append(el('p','',message.text));
-      if (message.attachment) bubble.append(el('small','','Вложение'));
+      if (message.attachment) media.add(bubble,message,true);
       if (defer && earlier.length<view.messages.length-20) {
         bubble.classList.add('m3in-later');
         earlier.push(bubble);
@@ -1889,6 +2054,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function start(source) {
     if (closed) return;
     if (shell.parentNode!==root || (connect && (doc.hidden || !doc.hasFocus()))) return revoke();
+    readAttachment=source.readAttachment;
     reader=createManager3Reader({...source,present});
     unbind=bindManager3Lifetime(reader,sessionEvents,page);
     loadList();
@@ -1898,7 +2064,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     connecting=true;
     page.removeEventListener('focus',admitWhenActive);
     notice.textContent='Проверяем доступ…';
-    boundedManagerRead(lifetime,signal=>connect({signal})).then(start).catch(revoke);
+    boundedManagerRead(lifetime,signal=>connect({signal,onDenied:revoke})).then(start).catch(revoke);
   }
   function pause() {
     if (!reader) {
@@ -2064,7 +2230,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       notice.textContent='Просмотр приостановлен.';
       admitWhenActive();
     } else {
-      start({currentSession,readInbox,readConversation});
+      start({currentSession,readInbox,readConversation,readAttachment});
     }
   } catch {
     revoke();
