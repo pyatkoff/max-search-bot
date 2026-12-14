@@ -1442,6 +1442,7 @@ test('Native Ghost Text never keeps a draft across a saved trip change',async({p
   await expect(page.locator('#m2CurrentTrip strong')).toHaveText('Новая поездка');
   await page.getByRole('button',{name:'Готово',exact:true}).click();
   await expect(reply).toHaveValue('Не потерять');
+  await expect(page.locator('#m2GhostReview')).toBeHidden();
   await reply.fill('');
   await settled(page);
   await expect(ghost).toBeHidden();
@@ -1656,5 +1657,75 @@ for(const width of [390,1440])test('Native Ghost Text warns on an accepted price
   await refreshGhost(page,state,35,{latest_message_id:35,draft:'Новое подтверждение',ghost_version:'3'.repeat(64)});
   await expect(reply).toHaveValue('Заменил всё вручную');
   await expect(warning).toBeHidden();
+  clean(state);
+});
+
+for(const width of [390,1440])test('Native Ghost Text warns about an accepted reply after saving a new trip '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const state=await setup(page,{nativeGhost:true,profilePanel:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  const warning=page.locator('#m2GhostReview'),price='За двоих 80 000 ₽.';
+  await refreshGhost(page,state,35,{latest_message_id:35,draft:price,ghost_version:'1'.repeat(64)});
+  await ghost.locator('.m2ReplyGhostAccept').click();
+  await expect(reply).toHaveValue(price);
+  let saved;
+  state.setProfileHandler(async data=>{
+    if(data.action==='save'){saved=data;return {body:{ok:true,viewer_id:7,conversation_id:11,saved_version:2}};}
+    if(data.action==='get')return {body:{ok:true,viewer_id:7,conversation_id:11,can_edit:true,context_sha256:'a'.repeat(64),
+      profile:{version:saved?2:1,status:'fresh',trip_id:(saved?'b':'a').repeat(32),label:saved?.label||'Прежняя поездка',boundary_message_id:saved?.boundary_message_id||1,fields:saved?.fields||{}},
+      sources:[{id:1,sender_type:'customer',text:'Прежний запрос'},{id:35,sender_type:'customer',text:'Хочу новую поездку.'}],history:[],coverage_incomplete:false}};
+  });
+  await openRequestProfile(page);
+  const profile=page.frameLocator('#m2RequestProfilePanel iframe');
+  await profile.locator('#profileNewTrip').check();
+  await profile.locator('#profileLabel').fill('Новая поездка');
+  await profile.locator('#profileBoundary').selectOption('35');
+  state.suggestions.delete(11);
+  await profile.locator('#profileSave').click();
+  await expect(page.locator('#m2CurrentTrip strong')).toHaveText('Новая поездка');
+  expect(saved.new_trip).toBe(true);expect(saved.boundary_message_id).toBe(35);
+  await expect(page.locator('.m2RequestProfileState')).toContainText('Профиль сохранён');
+  await page.getByRole('button',{name:'Готово',exact:true}).click();
+  await settled(page);
+  await expect(reply).toHaveValue(price);await expect(ghost).toBeHidden();
+  await expect(warning).toBeInViewport({timeout:1500});
+  await expect(warning).toHaveText('Проверьте цену и условия перед отправкой.');
+  expect(await page.evaluate(()=>WorkspaceV2.S.detail.draft_suggestion)).toBeNull();
+  await expect(page.locator('.m2RequestProfileState')).toBeHidden();
+  await reply.press('End');
+  await page.keyboard.insertText(' Детали уточню.');
+  await expect(warning).toBeVisible();
+  const text=await reply.inputValue();
+  const stored=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('workspaceV2.replySession.v1')).drafts.find(d=>d.id===11));
+  expect(stored.text).toBe(text);
+  expect(stored).not.toHaveProperty('ghostVersion');
+  expect(stored).not.toHaveProperty('ghostProfileSaved');
+  await page.evaluate(()=>WorkspaceV2Conversation.open(12));
+  await expect(warning).toBeHidden();
+  await page.evaluate(()=>WorkspaceV2Conversation.open(11));
+  await expect(reply).toHaveValue(text);
+  await expect(warning).toBeInViewport();
+  if(width===390)await reply.fill('');
+  else await reply.press('Control+a');
+  await page.keyboard.insertText('Отвечу позже');
+  await expect(warning).toBeHidden();
+  await expect(reply).toHaveValue('Отвечу позже');
+  clean(state);
+});
+
+for(const width of [390,1440])test('Native Ghost Text uses neutral wording for an identical successor '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  const warning=page.locator('#m2GhostReview'),price='За двоих 80 000 ₽.';
+  const update=version=>refreshGhost(page,state,35,{latest_message_id:35,draft:price,ghost_version:version.repeat(64)});
+  await update('1');await ghost.locator('.m2ReplyGhostAccept').click();
+  await expect(reply).toHaveValue(price);
+  await update('1');await settled(page);
+  await expect(warning).toBeHidden();
+  await update('2');await settled(page);
+  await expect(reply).toHaveValue(price);
+  expect(await page.evaluate(()=>WorkspaceV2.S.detail.draft_suggestion.draft===document.getElementById('replyText').value)).toBe(true);
+  await expect(warning).toBeInViewport();
+  await expect(warning).toHaveText('Проверьте цену и условия перед отправкой.',{timeout:1500});
+  expect(state.calls.filter(c=>c.action==='ghost_text_event').map(c=>c.event)).toEqual(['shown','accepted']);
   clean(state);
 });

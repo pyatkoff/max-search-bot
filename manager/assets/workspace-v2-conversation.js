@@ -152,6 +152,10 @@ function rememberAcceptedGhost(version){
   const draft=drafts.get(Number(S.current));
   if(draft?.text&&typeof version==='string'&&/^[a-f0-9]{64}$/.test(version))draft.ghostVersion=version;
 }
+function markGhostProfileSaved(){
+  const draft=drafts.get(Number(S.current));
+  if(draft?.ghostVersion)draft.ghostProfileSaved=true;
+}
 function saveDraft(id=S.current,aiDraftId=undefined,aiPreview=undefined){
   const reply=$('replyText'),key=Number(id||0);if(!reply||!key)return;
   const text=reply.value,previous=drafts.get(key),candidate=aiDraftId===undefined?previous?.aiDraftId:aiDraftId;
@@ -159,7 +163,7 @@ function saveDraft(id=S.current,aiDraftId=undefined,aiPreview=undefined){
   // Untouched AI text is a local preview, never a persisted human draft.
   const preview=aiPreview===undefined&&previous?.text===text?previous.aiPreview:aiPreview;
   const version=previous&&previous.text===text&&(previous.aiDraftId||null)===trackedId?previous.version:++draftSequence;
-  drafts.delete(key);if(text||previous?.attempt)drafts.set(key,{text,updatedAt:Date.now(),version,...(trackedId?{aiDraftId:trackedId}:{}),...(text&&!preview&&previous?.ghostVersion?{ghostVersion:previous.ghostVersion}:{}),...(preview?{aiPreview:preview}:{}),...(previous?.attempt?{attempt:previous.attempt}:{})});persistReplySession();reply.classList.toggle('aiDraftPreview',!!preview);applyComposerState();
+  drafts.delete(key);if(text||previous?.attempt)drafts.set(key,{text,updatedAt:Date.now(),version,...(trackedId?{aiDraftId:trackedId}:{}),...(text&&!preview&&previous?.ghostVersion?{ghostVersion:previous.ghostVersion,ghostProfileSaved:previous.ghostProfileSaved}:{}),...(preview?{aiPreview:preview}:{}),...(previous?.attempt?{attempt:previous.attempt}:{})});persistReplySession();reply.classList.toggle('aiDraftPreview',!!preview);applyComposerState();
 }
 function restoreDraft(id=S.current){const reply=$('replyText'),key=Number(id||0);if(!reply)return;// Returning to a chat requires a new authorized ready read, not a stored preview.
   if(drafts.get(key)?.aiPreview&&!pendingAttempt(key))drafts.delete(key);
@@ -919,5 +923,5 @@ function bind(){
   reply.addEventListener('keydown',e=>{if(!e.isComposing&&e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();form.requestSubmit()}});
   document.querySelectorAll('.quickReplies [data-reply]').forEach(b=>b.onclick=()=>addQuickReply(b.dataset.reply))
 }
-window.WorkspaceV2Conversation={rememberAcceptedGhost,draftGhostVersion:()=>drafts.get(Number(S.current))?.ghostVersion,syncComposer:applyInteractionState,pendingCalculation:intentId=>{const a=pendingAttempt();return !!calculationAttempt(a)&&(!intentId||a.calculationIntentId===intentId)},hasReadAccess:()=>!accessLost&&!S.authExpired,renderHandoffContext,invalidateMessageAccess:loseHistoryAccess,renderMessageContext,canNavigateMessages:()=>isCurrentHistory(historyContext()),acceptReadPage,bind,open,cancelPendingOpen,refreshVisible,capturePushTarget,refreshFromPush,captureRefreshContext:historyContext,activateReplySession,rememberSelection,getSavedSelection:()=>savedSelection,getOpenGeneration:()=>openSeq,suspendForAuthRecovery,resetForIdentityChange,refreshLeadData,renderMessages,loadOlder,renderHeader,renderDeliveryFailure,messageTime,sendReply,settleMediaFeedback,saveDraft,restoreDraft,setLoadStatus,captureReplyContext,captureQuickReplyReplacement,canReplaceQuickReply,insertQuickReply,insertAiDraft,previewAiDraft,discardAiPreview,aiDraftPreview,openSearch,nextWaiting};
+window.WorkspaceV2Conversation={rememberAcceptedGhost,markGhostProfileSaved,ghostProfileSaved:()=>drafts.get(Number(S.current))?.ghostProfileSaved,draftGhostVersion:()=>drafts.get(Number(S.current))?.ghostVersion,syncComposer:applyInteractionState,pendingCalculation:intentId=>{const a=pendingAttempt();return !!calculationAttempt(a)&&(!intentId||a.calculationIntentId===intentId)},hasReadAccess:()=>!accessLost&&!S.authExpired,renderHandoffContext,invalidateMessageAccess:loseHistoryAccess,renderMessageContext,canNavigateMessages:()=>isCurrentHistory(historyContext()),acceptReadPage,bind,open,cancelPendingOpen,refreshVisible,capturePushTarget,refreshFromPush,captureRefreshContext:historyContext,activateReplySession,rememberSelection,getSavedSelection:()=>savedSelection,getOpenGeneration:()=>openSeq,suspendForAuthRecovery,resetForIdentityChange,refreshLeadData,renderMessages,loadOlder,renderHeader,renderDeliveryFailure,messageTime,sendReply,settleMediaFeedback,saveDraft,restoreDraft,setLoadStatus,captureReplyContext,captureQuickReplyReplacement,canReplaceQuickReply,insertQuickReply,insertAiDraft,previewAiDraft,discardAiPreview,aiDraftPreview,openSearch,nextWaiting};
 })();

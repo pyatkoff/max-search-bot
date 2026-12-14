@@ -160,7 +160,7 @@
 
   const review=document.createElement('div');
   review.id='m2GhostReview';review.className='replyStatus error';review.hidden=true;review.style.marginTop='6px';
-  review.setAttribute('role','status');review.textContent='Подсказка изменилась. Проверьте цену и условия перед отправкой.';
+  review.setAttribute('role','status');review.textContent='Проверьте цену и условия перед отправкой.';
   main.appendChild(review);
   let ghostExpiry=0,ghostTimer=0,composing=false,acceptedGhost=null,ghostProbe=null;
   const ghostProbeDelays=[500,900,1400,2100,3000];
@@ -297,7 +297,8 @@
     const version=window.WorkspaceV2Conversation?.draftGhostVersion?.();
     const accepted=version&&reply.value!==''&&!draftUnavailable();
     const active=accepted?readySuggestion():null;
-    const stale=!!accepted&&typeof active?.version==='string'&&/^[a-f0-9]{64}$/.test(active.version)&&active.version!==version;
+    const replaced=typeof active?.version==='string'&&/^[a-f0-9]{64}$/.test(active.version)&&active.version!==version;
+    const stale=!!accepted&&!!(replaced||window.WorkspaceV2Conversation?.ghostProfileSaved?.());
     const reviewChanged=review.hidden===stale;
     if(reviewChanged)review.hidden=!stale;
     const suggestion=currentSuggestion(),text=suggestion?.text||'';
@@ -381,6 +382,8 @@
   }
   function invalidateTripGhost(){
     ++tripRevision;
+    // A confirmed save can precede the next ready version.
+    window.WorkspaceV2Conversation?.markGhostProfileSaved?.();
     // Also dismiss a known version if a later read still returns it.
     const draft=S.detail?.draft_suggestion;
     if(draft?.ghost_version)dismissGhost(ghostKey(S.current,draft));
