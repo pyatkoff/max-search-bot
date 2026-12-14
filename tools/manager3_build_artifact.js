@@ -36,7 +36,8 @@ function scope(repository, base, source) {
     '--no-renames','--ignore-submodules=none','--name-only','-z',base,source,'--']).toString().split('\0');
   check(names.pop()==='' && names.length>0, 'build_empty');
   const css = ['manager3/assets/manager3.css','manager3/manager3-inbox.css'];
-  const js = ['manager3/assets/manager3.js','manager3/manager3-inbox.mjs'];
+  const js = ['manager3/assets/manager3.js',
+    ...['reader','session','transport','inbox','start'].map(name=>'manager3/manager3-'+name+'.mjs')];
   check(names.every(n=>css.includes(n) || js.includes(n)), 'build_requires_app');
   return names.some(n=>js.includes(n)) ? (names.some(n=>css.includes(n))?'css+js':'js') : 'css';
 }

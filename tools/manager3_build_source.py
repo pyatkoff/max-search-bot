@@ -49,8 +49,8 @@ def observe_source(repo: Path, base: str, reviewed: str, source: str):
         if not re.fullmatch('[a-f0-9]{40}', ref) or ui.git(repo, 'cat-file', '-t', ref) != b'commit\n':
             raise ValueError('invalid revision')
     ui.git(repo, 'merge-base', '--is-ancestor', base, reviewed)
-    reviewed_files = _changed(repo, base, reviewed, (*ui.INTERFACE.values(), *REVIEW_ONLY))
-    changed = _changed(repo, base, source, ui.INTERFACE.values())
+    reviewed_files = _changed(repo, base, reviewed, (*ui.INTERFACE_INPUTS, *REVIEW_ONLY))
+    changed = _changed(repo, base, source, ui.INTERFACE_INPUTS)
     if changed != reviewed_files.difference(REVIEW_ONLY):
         raise ValueError('incomplete Manager3 source')
     # Identical labels or a matching manifest cannot stand in for Git blob equality.

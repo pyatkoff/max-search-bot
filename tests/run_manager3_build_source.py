@@ -94,8 +94,22 @@ class Source(unittest.TestCase):
         with self.assertRaises(ValueError):
             observe_source(self.repo, self.base, reviewed, reviewed)
 
+    def test_review_binds_every_script_and_preserves_the_old_bundle(self):
+        for name in (ui.SHELL_FILES['manager3.js'], *ui.READER_MODULES):
+            with self.subTest(script=name):
+                self.git('checkout', '-q', '--detach', self.base)
+                source = self.commit(name)
+                reviewed = self.commit(*REVIEW_ONLY)
+                proof = observe_source(self.repo, self.base, reviewed, source)
+                self.assertEqual(proof['kind'], 'js')
+                self.assertEqual(proof['changed'], [name])
+                changed = {k for k, v in proof['assets'].items() if v != proof['bundled'][k]}
+                self.assertEqual(changed, {'reader.js' if name.endswith('.mjs') else 'manager3.js'})
+                with self.assertRaisesRegex(ValueError, 'different Manager3 source'):
+                    observe_source(self.repo, self.base, self.commit(name), source)
+
     def test_received_switch(self):
-        source = self.commit(ui.INTERFACE['reader.js'], ui.INTERFACE['reader.css'])
+        source = self.commit(*ui.INTERFACE_INPUTS)
         reviewed = self.commit(*REVIEW_ONLY)
         pin = observe_source(self.repo, self.base, reviewed, source)
         pin['merge'] = self.git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
@@ -206,10 +220,13 @@ class Source(unittest.TestCase):
 
     def test_mixed_and_changed_source(self):
         source = self.commit(ui.INTERFACE['reader.js'])
-        for name in ('manager3/workspace.php','manager3/manager3-reader.mjs','services/Manager3PreviewAccess.php'):
+        for name in ('manager3/workspace.php', *ui.LOADER, *READ_API):
             self.git('checkout', '-q', '--detach', source)
-            with self.assertRaises(ValueError):
-                observe_source(self.repo, self.base, self.commit(name), source)
+            mixed = self.commit(name)
+            with self.subTest(path=name), self.assertRaisesRegex(ValueError, 'unverified Manager3 scope'):
+                observe_source(self.repo, self.base, mixed, source)
+            with self.subTest(transferred=name), self.assertRaisesRegex(ValueError, 'manager3_requires_core'):
+                ui.package(self.repo, self.base, mixed, interface=True)
         self.git('checkout','-q','--detach',source)
         with self.assertRaisesRegex(ValueError, 'different'):
             observe_source(self.repo, self.base, self.commit(ui.INTERFACE['reader.js']), source)

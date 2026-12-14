@@ -8,7 +8,9 @@ import re
 import subprocess
 import sys
 
-from manager3_ui_package import INTERFACE, INTERFACE_CORE, _reader, git, prepare, read_blobs
+from manager3_ui_package import (
+    INTERFACE, INTERFACE_CORE, INTERFACE_INPUTS, _reader, git, prepare, read_blobs,
+)
 
 LIMIT = 16 << 20
 MAX_COMMITS = 1024
@@ -53,7 +55,7 @@ def collect(repo, base, source):
     ancestors, _ = base_layers(repo, base, targets=boundaries)
     require(not commits & ancestors and len(commits) + len(ancestors) <= MAX_COMMITS + 1)
     ids = commits | ancestors
-    for ref, paths in ((base, INTERFACE_CORE), (source, INTERFACE.values())):
+    for ref, paths in ((base, INTERFACE_CORE), (source, INTERFACE_INPUTS)):
         ids.add(git(repo, 'rev-parse', ref + '^{tree}').decode().strip())
         # Include ancestor trees, but no blobs outside the package verifier's
         # allowlist. A changed unrelated subtree will fail the full Git diff.
@@ -100,7 +102,7 @@ def bundled_digests(repo, base):
     # infer rollback bytes from the candidate or its supplied manifest.
     core = read_blobs(repo, base, INTERFACE_CORE)
     bundled = {name: core[path] for name, path in INTERFACE.items()}
-    bundled['reader.js'] = _reader(core, bundled['reader.js'])
+    bundled['reader.js'] = _reader(core, core)
     return {name: sha256(data).hexdigest() for name, data in bundled.items()}
 
 

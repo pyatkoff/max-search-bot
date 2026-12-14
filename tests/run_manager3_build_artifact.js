@@ -46,9 +46,11 @@ async function exercise(dir,kind) {
     fs.copyFileSync(path.join(root,file),path.join(producer,file));
   }
   const base = commit('core');
-  for(const ext of kind.split('+')) {
-    const file = 'manager3/manager3-inbox.' + (ext==='js'?'mjs':'css');
-    fs.appendFileSync(path.join(producer,file),'\n/* local fixture */\n');
+  for(const file of files) {
+    const isStyle = file.endsWith('.css') && kind.includes('css');
+    const isScript = /\.m?js$/.test(file) && kind.includes('js');
+    if (!isStyle && !isScript) continue;
+    fs.appendFileSync(path.join(producer,file),'\n/* local fixture: '+file+' */\n');
   }
   const source = commit('interface');
   const review = R.parseJson(execute('python3',['-B','-c',`
@@ -78,7 +80,7 @@ print(json.dumps(observe_source(Path(sys.argv[2]),sys.argv[3],sys.argv[4],sys.ar
     R.wire({...approval,trustedKey:approval.trustedKey.export({format:'pem',type:'spki'})})));
   assert.equal(build.kind,kind);
   assert.deepEqual(fs.readdirSync(output),['manager3-ui.p7m']);
-  for (const name of ['manager3/workspace.php','manager3/manager3-reader.mjs','services/Manager3PreviewAccess.php']) {
+  for (const name of ['manager3/workspace.php','manager3/assets/release.php','services/Manager3PreviewAccess.php']) {
     fs.appendFileSync(path.join(producer,name),'\n/* core */\n');
     const mixed=commit('mixed');
     assert.throws(()=>B.prepareBuildArtifact(producer,{base,source:mixed,certificate_sha256:fingerprint},

@@ -151,7 +151,7 @@ git reset --hard "$2"
         self.assertEqual(check._observe(self.app, assets, version), assets)
 
     def test_four_immutable_urls_on_switch_and_exact_rollback(self):
-        source = self.edit(INBOX, SHELL, *ui.STYLES.values())
+        source = self.edit(*ui.INTERFACE_INPUTS)
         report = check.preflight(self.app, self.base, source, interface=True)
         self.assertEqual(report['before'], report['restored'])
         self.assertEqual(set(report['v3']), {'manager3.css', 'reader.css', 'manager3.js', 'reader.js'})
@@ -159,16 +159,41 @@ git reset --hard "$2"
             self.assertNotEqual(digest, report['before'][name])
         self.assertEqual(report['v3'], report['retained'])
 
-    def test_inbox_only_matches_the_actual_bundled_script(self):
-        source = self.edit(INBOX)
-        ordinary = check._observe(self.app, ui.style_pair(self.app, source))
-        report = check.preflight(self.app, self.base, source, interface=True)
-        for name, data in ordinary.items():
-            self.assertEqual(report['v3'][name], sha256(data).hexdigest())
-            self.assertEqual(report['before'][name] != report['v3'][name], name == 'reader.js')
+    def test_each_input_matches_the_ordinary_bundled_page_and_rolls_back(self):
+        targets = {path: name for name, path in ui.STYLES.items()}
+        targets[SHELL] = 'manager3.js'
+        for module in ('reader', 'session', 'transport', 'inbox', 'start'):
+            targets[f'manager3/manager3-{module}.mjs'] = 'reader.js'
+        self.assertCountEqual(ui.INTERFACE_INPUTS, targets)
+        for path, output in targets.items():
+            with self.subTest(path=path):
+                self.git('switch', '--detach', self.base)
+                source = self.edit(path)
+                ordinary = check._observe(self.app, ui.style_pair(self.app, source))
+                report = check.preflight(self.app, self.base, source, interface=True)
+                hashes = {name: sha256(data).hexdigest() for name, data in ordinary.items()}
+                self.assertEqual(report['v3'], hashes)
+                self.assertEqual(report['before'], report['restored'])
+                self.assertEqual(report['retained'], hashes)
+                changed = {name for name in hashes if hashes[name] != report['before'][name]}
+                self.assertEqual(changed, {output})
 
-    def test_service_session_other_app_and_template_stay_core(self):
-        for path in (*ui.LOADER, *(p for p in ui.CORE if p not in (INBOX, SHELL)), 'extra.js'):
+    def test_refuse_changed_modes_and_additional_modules(self):
+        for path in ui.READER_MODULES:
+            with self.subTest(path=path):
+                self.git('switch', '--detach', self.base)
+                (self.app / path).chmod(0o755)
+                self.git('update-index', '--chmod=+x', path)
+                self.git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+                         'commit', '-qm', 'changed module mode')
+                with self.assertRaisesRegex(ValueError, 'invalid Manager3 asset mode'):
+                    ui.package(self.app, self.base, self.git('rev-parse', 'HEAD'), interface=True)
+        self.git('switch', '--detach', self.base)
+        with self.assertRaisesRegex(ValueError, 'manager3_requires_core'):
+            ui.package(self.app, self.base, self.edit(INBOX, 'manager3/manager3-extra.mjs'), interface=True)
+
+    def test_services_other_app_and_template_stay_core(self):
+        for path in (*ui.LOADER, 'manager3/workspace.php', 'extra.js'):
             with self.subTest(path=path):
                 source = self.edit(INBOX, path)
                 with self.assertRaisesRegex(ValueError, 'manager3_requires_core'):
