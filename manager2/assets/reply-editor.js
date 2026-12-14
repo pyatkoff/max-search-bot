@@ -161,6 +161,11 @@
   let ghostExpiry=0,ghostTimer=0,composing=false,acceptedGhost=null,ghostProbe=null;
   const ghostProbeDelays=[500,900,1400,2100,3000];
   const reportedGhostEvents=new Map();
+  // Editing an inbound message can replace its prepared answer without
+  // changing either the message ID or the text the manager sees.
+  function ghostKey(conversationId,draft){
+    return JSON.stringify([S.manager?.id,conversationId,draft?.last_tourist_message_id,draft?.ghost_version]);
+  }
   function reportGhost(event,suggestion){
     const record=reportedGhostEvents.get(suggestion.key)||{events:new Set(),sent:Promise.resolve()};
     if(record.events.has(event))return;
@@ -174,12 +179,12 @@
     // still mean no event was recorded. Retry once within the original scope.
     record.sent=record.sent.then(async()=>{
       if(event==='shown'&&record.events.has(event))return;
-      const {conversationId,messageId,latestMessageId,key,expires}=suggestion;
+      const {conversationId,messageId,latestMessageId,key,expires,version}=suggestion;
       for(let attempt=0;attempt<2;attempt++){
-        if(JSON.stringify([S.manager?.id,S.current,messageId])!==key
+        if(ghostKey(S.current,S.detail?.draft_suggestion)!==key
           ||Number(S.detail?.messages?.at(-1)?.id)!==latestMessageId||Date.now()>=expires)return;
         try{
-          const result=await api('ghost_text_event',{event,conversation_id:conversationId,message_id:messageId});
+          const result=await api('ghost_text_event',{event,conversation_id:conversationId,message_id:messageId,ghost_version:version});
           if(result?.recorded===true){record.events.add(event);return}
         }catch{/* Best effort only. Never block the editor. */}
       }
@@ -214,10 +219,10 @@
     if(draft.latest_message_id===undefined){
       if(latest.sender_type!=='customer'||id!==latestId)return null;
     }else if(draft.latest_message_id!==latestId||id>latestId)return null;
-    const key=JSON.stringify([S.manager.id,S.current,id]);
+    const key=ghostKey(S.current,draft);
     const expires=window.ManagerTime.parse(draft.expires_at)?.getTime();
     if(!(expires>Date.now())||dismissedSuggestions.has(key))return null;
-    return {text:draft.draft,key,expires,conversationId:Number(S.current),messageId:id,latestMessageId:latestId};
+    return {text:draft.draft,key,version:draft.ghost_version,expires,conversationId:Number(S.current),messageId:id,latestMessageId:latestId};
   }
   let renderedGhostKey=null,ghostAppearance=0;
   function reportVisibleGhost(){
@@ -493,8 +498,7 @@
     if($('messages'))observer.observe($('messages'));
   }
   function settleGhostEvents(conversationId){
-    const c=S.detail?.draft_suggestion;
-    const key=JSON.stringify([S.manager.id,conversationId,c?.last_tourist_message_id]);
+    const key=ghostKey(conversationId,S.detail?.draft_suggestion);
     const pending=reportedGhostEvents.get(key)?.sent;
     if(!pending)return;
     // Audit acknowledgement is best-effort. It cannot strand a human send.

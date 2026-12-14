@@ -1283,3 +1283,50 @@ test('Native Ghost Text retries failed shown only on a new visible impression',a
   expect(attempts).toBe(3);
   clean(state);
 });
+
+for(const width of [390,1440])test('Native Ghost Text scopes dismissal and events to the prepared version '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  const first='1'.repeat(64),second='2'.repeat(64),third='3'.repeat(64);
+  const events=()=>state.calls.filter(c=>c.action==='ghost_text_event').map(c=>[c.event,c.ghost_version]);
+  await refreshGhost(page,state,36,{ghost_version:first});
+  await expect(ghost).toBeInViewport();
+  await expect.poll(()=>events().length).toBe(1);
+  await reply.press('Escape');
+  await refreshGhost(page,state,36,{ghost_version:first});
+  await expect(ghost).toBeHidden();
+  // Edits can preserve both message ID and suggested text.
+  state.messages.get(11).at(-1).text='Вопрос с правкой';
+  await refreshGhost(page,state,36,{ghost_version:second});
+  await expect(ghost).toBeInViewport();
+  await expect.poll(()=>events().length).toBe(2);
+  state.messages.get(11).at(-1).text='Ещё одна правка';
+  await refreshGhost(page,state,36,{ghost_version:third});
+  await expect.poll(()=>events().length).toBe(3);
+  await expect(reply).toHaveValue('');
+  await ghost.locator('.m2ReplyGhostAccept').click();
+  await expect(reply).toHaveValue(proposal().draft);
+  await page.keyboard.insertText(' Спасибо.');
+  await expect.poll(events).toEqual([['shown',first],['shown',second],['shown',third],['accepted',third],['edited',third]]);
+  clean(state);
+});
+
+test('Native Ghost Text never retries a shown receipt against a successor version',async({page})=>{
+  const first='1'.repeat(64),second='2'.repeat(64);
+  let release;
+  const held=new Promise(resolve=>{release=resolve});
+  const state=await setup(page,{nativeGhost:true,ghostEvent:async data=>{
+    if(data.ghost_version===first)await held;
+    return {ok:true,recorded:data.ghost_version===second};
+  }});
+  const versions=()=>state.calls.filter(c=>c.action==='ghost_text_event').map(c=>c.ghost_version);
+  try{
+    await refreshGhost(page,state,36,{ghost_version:first});
+    await expect.poll(versions).toEqual([first]);
+    await refreshGhost(page,state,36,{ghost_version:second});
+    await expect.poll(versions).toEqual([first,second]);
+  }finally{release()}
+  await settled(page);
+  expect(versions()).toEqual([first,second]);
+  clean(state);
+});
