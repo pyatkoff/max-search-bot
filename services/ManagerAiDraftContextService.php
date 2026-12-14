@@ -97,13 +97,15 @@ final class ManagerAiDraftContextService
             // This must precede auth: the legacy ensureSchema path UPSERTs the
             // current project. An unready project is refused, never repaired.
             ProjectAccessService::initializeReadOnly();
-            $manager = ManagerAuthService::byId($actor);
-            if (!$manager) return self::failure('unauthorized');
+            // Keep the inactive-account refusal before any conversation lookup.
+            // visibleConversation loads the full membership and routing policy.
+            $role = ManagerAuthService::activeRole($actor);
+            if ($role === null) return self::failure('unauthorized');
             $conversation = ManagerConversationService::visibleConversation($conversationId, $actor);
             if (!$conversation) return self::failure('not_found');
-            if($ownerRead&&!ManagerAuthService::isAdmin($manager))return self::failure('reply_not_allowed');
+            if($ownerRead && $role !== 'admin')return self::failure('reply_not_allowed');
             if ($waiting) {
-                if (($manager['role'] ?? '') !== 'admin' || ($conversation['status'] ?? '') !== 'waiting_manager'
+                if ($role !== 'admin' || ($conversation['status'] ?? '') !== 'waiting_manager'
                     || $conversation['manager_id'] !== null) return self::failure('reply_not_allowed');
                 $q = $pdo->prepare('SELECT 1 FROM conversations c JOIN projects p ON p.project_key=c.project_key JOIN manager_projects mp ON mp.project_id=p.id WHERE c.id=? AND c.is_test=0 AND c.project_key=? AND p.is_active=1 AND mp.manager_id=?');
                 $q->execute([$conversationId,(string)$conversation['project_key'],$actor]);
@@ -226,7 +228,7 @@ final class ManagerAiDraftContextService
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
             $revision = hash('sha256', json_encode([
                 'schema'=>'manager_ai_draft_context_v2', 'actor'=>$actor,
-                'role'=>(string)($manager['role'] ?? ''),
+                'role'=>$role,
                 'conversation'=>array_intersect_key($conversation, array_flip(['id','project_key','source_id','channel','status','manager_id'])),
                 'source'=>$source, 'context'=>$context, 'company_knowledge'=>$knowledge->revision(), 'selection_context_schema'=>1,
                 'reference_context'=>$references->revision(),

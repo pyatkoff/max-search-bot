@@ -563,6 +563,9 @@ try {
     $pdo = draftContextFixture();
     $pdo->executed=[];
     $unmarkedClock = draftContextCapture($pdo);
+    draftContextCheck('only the visibility policy loads project memberships during capture',
+        $unmarkedClock['ok'] && count(array_filter($pdo->executed, static fn(string $sql): bool =>
+            str_contains($sql, 'LEFT JOIN manager_regional_access ra') && str_contains($sql, 'FROM projects p JOIN manager_projects mp'))) === 1);
     draftContextCheck('a complete transcript without a reply also needs no separate probe',
         !$unmarkedClock['has_manager_reply']&&$replyProbes($pdo->executed)===0);
     $clockReceipt = json_encode(ConversationRecordClock::stamp(['type'=>'message'], strtotime('2026-11-04T07:26:00Z')), JSON_THROW_ON_ERROR);
