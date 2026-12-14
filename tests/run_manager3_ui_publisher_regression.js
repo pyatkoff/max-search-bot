@@ -324,6 +324,7 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   assert.equal(f.head, published);
   slot.steps = [];
   f.bindTerminal(saved.record_digest);
+  slot.steps[0].name += '@' + published;
   const workflow = R.PREFIX + 'modeled-conversion-monitor.yml';
   const run = {...parent, id: 5000, event: 'schedule', path: workflow, status: 'in_progress', conclusion: null};
   f.runs.set(run.id, run);
@@ -342,10 +343,65 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   assert.deepEqual(accepted, {repository_sha: merge, application_sha: base, kind: 'manager3_interface',
     perform_actions: false, ready: true, baseline_eligible: false, interface_version: pin.version});
   assert.deepEqual(await consume(observe, 'workflow_dispatch'), accepted);
+  // Ordinary diagnostic updates retain exactly the UI blob and its mode.
+  // Give each update a distinct public snapshot; putRecord by itself only
+  // rewrites the same record and is never evidence of a new snapshot.
+  const advance = (n, value = proposed) => {
+    const commit = f.putRecord(value, f.head);
+    const root = f.trees.get(f.commits.get(commit).tree.sha);
+    root.push({path: 'autopilot_snapshot.json', mode: '100644', type: 'blob',
+      sha: R.gitBlob(Buffer.from(JSON.stringify({sequence: n})))});
+    return {commit, root};
+  };
+  const first = advance(1);
+  assert.deepEqual(await consume(), accepted);
+  const secondSnapshot = advance(2);
+  assert.deepEqual(await consume(), accepted);
+  assert.deepEqual(await consume(observe, 'workflow_dispatch'), accepted);
+  const bound = slot.steps[0].name;
+  for (const suffix of ['', '@' + secondSnapshot.commit]) {
+    slot.steps[0].name = R.TERMINAL_BINDING_STEP + saved.record_digest + suffix;
+    await assert.rejects(consume(), /publication_step_unconfirmed/);
+  }
+  slot.steps[0].name = bound;
+  const middleTree = f.commits.get(first.commit).tree.sha;
+  f.hook = ({path}) => path.endsWith('/git/trees/' + middleTree)
+    ? {sha: middleTree, tree: first.root, truncated: true} : undefined;
+  await assert.rejects(consume(), /interface_history_tree/);
+  f.hook = null;
+  const treeRecord = first.root.find(x => x.path === R.RECORD_PATH);
+  treeRecord.mode = '100755';
+  await assert.rejects(consume(), /interface_history/);
+  treeRecord.mode = '100644';
+  first.root.at(-1).path = 'unknown.json';
+  await assert.rejects(consume(), /interface_history/);
+  first.root.at(-1).path = 'autopilot_snapshot.json';
+  const extra = f.commits.get(first.commit).parents;
+  extra.push({sha: originalHead});
+  await assert.rejects(consume(), /interface_publication_parent/);
+  extra.pop();
+  advance(1);
+  await assert.rejects(consume(), /interface_history/);
+  f.head = secondSnapshot.commit;
+  for (let n = 3; n <= 8; n++) advance(n);
+  assert.deepEqual(await consume(), accepted);
+  advance(9);
+  await assert.rejects(consume(), /interface_history_limit/);
+  console.log(JSON.stringify({synthetic: true, publication: published, acceptedUpdates: [1, 2, 8],
+    refusedDepth: 9, originalBlob: saved.blob}));
+  f.head = published;
+  advance(1, location.record);
+  advance(2);
+  await assert.rejects(consume(), /interface_history/);
+  f.head = published;
+  const siblingPublication = f.putRecord(proposed, originalHead);
+  assert.notEqual(siblingPublication, published);
+  await assert.rejects(consume(), /publication_step_unconfirmed/);
+  f.head = published;
   // A second publication of the identical bytes *before* a new reader starts
   // is not the original UI result. No second parent is permitted either.
   f.putRecord(proposed, published);
-  await assert.rejects(consume(), /interface_publication_parent/);
+  await assert.rejects(consume(), /interface_history_repeated_tree/);
   f.head = published;
   const parents = f.commits.get(published).parents;
   parents.push({sha: base});

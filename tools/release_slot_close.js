@@ -464,9 +464,9 @@ async function verifyInterfaceJobs(get,c,proof) {
     onlyMetadataSteps(job,new Set(['Set up job','Complete job',required]),[required]);
   }
 }
-function verifyInterfaceTerminal(jobs,c,digest=null) {
+function verifyInterfaceTerminal(jobs,c,bindingName=null) {
   const rows=release.boundedList(jobs,'jobs','incomplete_interface_closer');
-  const pending=digest===null;
+  const pending=bindingName===null;
   // A skipped configuration or recovery job is not evidence of a second
   // successful publisher. Reject any step in either skipped job.
   const names=new Set(rows.map(j=>j.name));
@@ -476,7 +476,7 @@ function verifyInterfaceTerminal(jobs,c,digest=null) {
         &&j.status==='completed'&&j.conclusion==='skipped'&&j.steps.length===0))),
     'interface_terminal_jobs');
   const job=rows.find(j=>j.name==='release-slot');
-  const binding=release.TERMINAL_BINDING_STEP+(digest||'');
+  const binding=pending?release.TERMINAL_BINDING_STEP:bindingName;
   const checkout='Checkout exact installed release tools without persisted credentials';
   const allowed=new Set(['Set up job',checkout,'Prepare the exact release proof before terminal publication',
     binding,release.TERMINAL_STEP,'Post '+checkout,'Complete job']);
@@ -536,7 +536,7 @@ function interfaceActivation(p) {
     application_sha:p.application_sha,repository_sha:p.repository_sha,source:p.publisher.source,
     version:p.publisher.version,assets:p.assets};
 }
-async function verifyInterfaceWave(api,r,terminalJobs,digest) {
+async function verifyInterfaceWave(api,r,terminalJobs,bindingName) {
   const get=path=>api('GET',release.API_ROOT+path);
   const c={sha:r.repository_sha,deploy:Number(r.release.run_id),run:Number(r.closure.run_id),
     activation:false,configure:'skipped',closedInterface:true};
@@ -550,7 +550,7 @@ async function verifyInterfaceWave(api,r,terminalJobs,digest) {
   const activation=rows.find(x=>x.path===PREFIX+ACTIVATION.file&&x.event==='workflow_run');
   const monitor=rows.find(x=>x.path===PREFIX+'modeled-conversion-monitor.yml'&&x.event==='workflow_run');
   verifyActivation(await get('/actions/runs/'+activation.id+'/attempts/1/jobs?per_page=100'),activation,c,monitor.id);
-  verifyInterfaceTerminal(terminalJobs,c,digest);
+  verifyInterfaceTerminal(terminalJobs,c,bindingName);
   await verifyInterfaceJobs(get,c,r.interface);
   await verifyMetadataConsumers(api,snapshot.runs,c);
 }
@@ -996,6 +996,49 @@ async function prepareRecord(api,location,c,b,snapshot) {
 }
 const PUBLIC_DIAGNOSTIC_JSON = new Set(['deploy_status.json','ops_status.json','autopilot_snapshot.json',
   'architecture_inventory.json','public_live_status.json','public_daily_status.json']);
+// A completed binding names the first UI commit independently of its record.
+// Walk only a short linear history. Every later tree must actually change
+// another public diagnostic and leave the exact deploy_status entry alone.
+async function interfacePublicationCommit(api,location,base) {
+  const get=path=>api('GET',release.API_ROOT+path);
+  const seen=new Set();
+  let current=location.commit,newer=null;
+  for(let depth=0;depth<=8;depth++){
+    const commit=await get('/git/commits/'+current);
+    requireValue(commit?.sha===current&&sha(commit.tree?.sha)&&Array.isArray(commit.parents)
+      &&commit.parents.length===1&&sha(commit.parents[0]?.sha),'interface_publication_parent');
+    const root=await get('/git/trees/'+commit.tree.sha);
+    requireValue(root?.sha===commit.tree.sha&&root.truncated===false&&Array.isArray(root.tree)
+      &&root.tree.length<10000,'interface_history_tree');
+    const tree=new Map();
+    for(const e of root.tree){
+      requireValue(e&&typeof e.path==='string'&&e.path&&!/[\/\\\r\n]/.test(e.path)&&!tree.has(e.path)
+        &&sha(e.sha)&&typeof e.mode==='string'&&['blob','tree','commit'].includes(e.type),'interface_history_entry');
+      tree.set(e.path,{mode:e.mode,type:e.type,sha:e.sha});
+    }
+    const status=tree.get(release.RECORD_PATH);
+    requireValue(status?.type==='blob'&&status.mode==='100644'&&status.sha===location.blob,
+      'interface_history_record_changed');
+    const digest=release.digest(Object.fromEntries(tree));
+    requireValue(!seen.has(digest),'interface_history_repeated_tree');
+    seen.add(digest);
+    if(newer){
+      for(const path of tree.keys())requireValue(newer.has(path),'interface_history_deletion');
+      for(const [path,file]of newer){
+        const previous=tree.get(path);
+        if(previous&&release.same(previous,file))continue;
+        requireValue(path!==release.RECORD_PATH&&PUBLIC_DIAGNOSTIC_JSON.has(path)
+          &&file.type==='blob'&&file.mode==='100644'
+          &&(!previous||(previous.type==='blob'&&previous.mode==='100644')),'interface_history_change');
+      }
+    }
+    if(commit.parents[0].sha===base)return current;
+    newer=tree;
+    current=commit.parents[0].sha;
+  }
+  throw new Refusal('interface_history_limit');
+}
+
 function diagnosticsTree(entries,record) {
   requireValue(Array.isArray(entries)&&entries.length<10000&&new Set(entries.map(e=>e.path)).size===entries.length,
     'invalid_diagnostics_tree');
@@ -1595,7 +1638,7 @@ module.exports = { REQUIRED, CLOSER, ACTIVATION, context, binding, gateState, se
   publisherBodyRecord,resumePublisherBodyTerminal,
   resumeUnpublishedTerminal,resumePriorWaveTerminal,
   recoveryLog,resumeTerminal,resumeGateTerminal,terminalReads,
-  interfaceTerminalRecord,interfaceActivation,verifyInterfaceWave,
+  interfaceTerminalRecord,interfaceActivation,interfacePublicationCommit,verifyInterfaceWave,
   verifyConfigure, verifyActivation, closeRelease, makeApi, INSTALL_JOBS, VERIFY_STEPS, stepResult, copiedExecution,
   deploymentHistory, admitVerification, selectRecoveryRuns, selectReleaseRuns, stageStatus, bindingSnapshot, gateReferences,
   onlyMetadataSteps,verifyUnchangedJobs,prepareRecord,PUBLIC_DIAGNOSTIC_JSON,diagnosticsTree,publishDiagnostics,

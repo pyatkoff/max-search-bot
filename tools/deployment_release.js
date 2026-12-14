@@ -846,7 +846,7 @@ async function findArtifact(api,run,name,knownId=null) {
   const matches=rows.filter(a=>a.name===name);
   requireValue(matches.length===1,'publication_artifact_missing');return matches[0];
 }
-async function requirePublicationStep(api,run,location,producerAttempt,closed) {
+async function requirePublicationStep(api,run,location,producerAttempt,closed,interfaceCommit=null) {
   const {record_digest:recordDigest,record:{repository_release:r}}=location;
   const jobs=await api('GET',API_ROOT+'/actions/runs/'+run.id+'/attempts/'+producerAttempt+'/jobs?per_page=100');
   const actual=boundedList(jobs,'jobs','incomplete_publication_jobs');
@@ -855,7 +855,8 @@ async function requirePublicationStep(api,run,location,producerAttempt,closed) {
     &&Array.isArray(own[0].steps)&&((closed||r.phase==='pending_closure'||run.status==='completed')
       ?own[0].status==='completed'&&(own[0].conclusion==='success'||(producerAttempt===1&&run.run_attempt===2&&own[0].conclusion==='failure'))
       :own[0].status==='in_progress'&&own[0].conclusion===null),'publication_job_unconfirmed');
-  const named=(r.phase==='pending_terminal'?TERMINAL_BINDING_STEP:PENDING_BINDING_STEP)+recordDigest;
+  const named=(r.phase==='pending_terminal'?TERMINAL_BINDING_STEP:PENDING_BINDING_STEP)+recordDigest
+    +(interfaceCommit===null?'':'@'+interfaceCommit);
   const steps=own[0].steps.filter(s=>s.name===named);
   const pr1921=r.closure?.recovery?.kind==='pr1921_unstarted_gates_v1'
     ||(r.phase==='pending_closure'&&r.repository_sha==='597ba988608322f5cb73ea878af5f1cc96f87019'
@@ -871,7 +872,7 @@ async function requirePublicationStep(api,run,location,producerAttempt,closed) {
     requireValue(terminal.length===1&&terminal[0].status==='completed'&&terminal[0].conclusion==='success'
       &&Number.isSafeInteger(steps[0].number)&&steps[0].number<terminal[0].number,'terminal_step_unconfirmed');
   }
-  return jobs;
+  return {jobs,bindingName:named};
 }
 async function authenticatePublication(api,location,{closed=false,diagnosticsHead=null,metadataWait=null}={}) {
   const {record}=location,{release:r}=validateRelease(record);
@@ -2232,7 +2233,7 @@ async function resolveManager3Interface(api,c,location,{repository,output,pin,ac
 // Test-bench opt-in only. Neither ordinary validation nor the CLI can accept
 // the rehearsal schema. Authenticate retained Jobs, not a caller's verdict.
 async function readInterfaceTerminal(api,c,location,observe,pending) {
-  const {interfaceTerminalRecord,interfaceActivation,verifyInterfaceWave}=require('./release_slot_close');
+  const {interfaceTerminalRecord,interfaceActivation,interfacePublicationCommit,verifyInterfaceWave}=require('./release_slot_close');
   const {record}=location,r=record.repository_release,p=r.interface;
   requireValue(sha(p?.core?.commit)&&object(r.closure),'invalid_interface_proof');
   const original=await readRecord(api,p.core.commit);
@@ -2244,18 +2245,14 @@ async function readInterfaceTerminal(api,c,location,observe,pending) {
       baseline_eligible:false,ready:false,perform_actions:false,closer_run_id:r.closure.run_id,
       gates:r.closure.gates,binding:r.closure.binding})),'interface_record_mismatch');
   await requireAncestry(api,original.commit,location.commit);
-  // An identical blob in a later descendant must not count as the first
-  // publication. This rehearsal accepts only a single child of the pinned APP.
-  const commit=await api('GET',API_ROOT+'/git/commits/'+location.commit);
-  requireValue(commit?.sha===location.commit&&Array.isArray(commit.parents)
-    &&commit.parents.length===1&&commit.parents[0]?.sha===original.commit,'interface_publication_parent');
+  const publication=await interfacePublicationCommit(api,location,original.commit);
   const closer=await api('GET',API_ROOT+'/actions/runs/'+r.closure.run_id);
   runIdentity(closer,{id:r.closure.run_id,attempt:1,head:c.sha,workflow:CLOSER,event:'workflow_run',completed:false});
   requireValue(closer.display_title==='deploy-proof:v1:'+p.run_id+':1','terminal_origin_mismatch');
   if(closer.status!=='completed')return pending();
   requireValue(location.record_digest===digest(record),'publication_digest_mismatch');
-  const jobs=await requirePublicationStep(api,closer,location,1,true);
-  await verifyInterfaceWave(api,r,jobs,location.record_digest);
+  const {jobs,bindingName}=await requirePublicationStep(api,closer,location,1,true,publication);
+  await verifyInterfaceWave(api,r,jobs,bindingName);
   await resolveCurrent(api,{sha:installation.sha},original);
   await requireOps(api,installation.sha);
   await observeManager3Interface({pin:{...p.publisher,operation:p.operation,run_id:p.run_id},
