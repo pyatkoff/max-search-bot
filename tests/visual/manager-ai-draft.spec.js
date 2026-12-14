@@ -1590,3 +1590,26 @@ test('Native Ghost Text preserves status delivery in a later visible read',async
   expect(reads()[0].ghost_receipt).toEqual({message_id:35,version,via:'status'});
   clean(state);
 });
+
+for(const width of [390,430])test('Native Ghost Text does not report a display under the full-screen trip editor '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const state=await setup(page,{nativeGhost:true,profilePanel:true});
+  const events=()=>state.calls.filter(c=>c.action==='ghost_text_event').map(c=>c.event);
+  await openRequestProfile(page);
+  await expect(page.frameLocator('#m2RequestProfilePanel iframe').locator('#profileLabel')).toBeVisible();
+  enableGhostRead(state);
+  await refreshGhost(page,state,35,{latest_message_id:35,ghost_version:'2'.repeat(64)});
+  await settled(page);
+  const covered=await page.locator('#replyText').evaluate(el=>{
+    const box=el.getBoundingClientRect(),panel=document.querySelector('#m2RequestProfilePanel iframe'),r=panel.getBoundingClientRect();
+    return r.top<=box.top&&r.bottom>=box.bottom&&r.left<=box.left&&r.right>=box.right
+      &&document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===panel;
+  });
+  expect(covered).toBe(true);
+  expect(state.calls.filter(c=>c.action==='ack_read')).toEqual([]);
+  expect(events()).toEqual([]);
+  await page.getByRole('button',{name:'Готово',exact:true}).click();
+  await expect(page.locator('.m2ReplyGhost')).toBeInViewport();
+  await expect.poll(events).toEqual(['shown']);
+  clean(state);
+});

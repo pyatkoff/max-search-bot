@@ -275,10 +275,15 @@
   function reportVisibleGhost(source){
     const suggestion=currentSuggestion();
     if(!suggestion||ghost.hidden||renderedGhostKey!==suggestion.key||ghostText.textContent!==suggestion.text)return;
+    // A full-screen trip editor covers the composer without changing its bounds.
+    if($('m2RequestProfilePanel')?.open)return;
     const bounds=ghost.getBoundingClientRect();
     if(bounds.width>0&&bounds.height>0&&bounds.bottom>0&&bounds.right>0&&bounds.top<innerHeight&&bounds.left<innerWidth)
       reportGhost('shown',suggestion,source==='accept');
   }
+  document.addEventListener('close',event=>{
+    if(event.target.id==='m2RequestProfilePanel')requestAnimationFrame(reportVisibleGhost);
+  },true);
   if(typeof IntersectionObserver==='function'){
     new IntersectionObserver(entries=>{
       if(entries.some(entry=>entry.isIntersecting))reportVisibleGhost();
