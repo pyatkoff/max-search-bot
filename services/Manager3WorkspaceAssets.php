@@ -116,7 +116,7 @@ final class Manager3WorkspaceAssets
         return $bytes !== null && hash_equals($manifest['assets'][$file], hash('sha256', $bytes)) ? $bytes : null;
     }
 
-    private static function snapshot(string $app, bool $preview = false): ?array
+    private static function snapshot(string $app, bool $preview = false, ?array $pin = null): ?array
     {
         $root = self::root($app);
         $pointer = $root.'/current';
@@ -124,7 +124,7 @@ final class Manager3WorkspaceAssets
         if (is_link($root)) throw new RuntimeException('manager3_asset_root_invalid');
         if (!file_exists($root)) return null;
         if (!is_dir($root) || realpath($root) !== $root) throw new RuntimeException('manager3_asset_root_invalid');
-        return self::locked($root, static function() use ($root,$pointer,$app,$preview): ?array {
+        return self::locked($root, static function() use ($root,$pointer,$app,$preview,$pin): ?array {
             // Once the registry exists, even the first bundled page must agree with the writer.
             clearstatcache(true, $pointer);
             if (!is_link($pointer) && !file_exists($pointer)) {
@@ -134,10 +134,15 @@ final class Manager3WorkspaceAssets
             $version = is_string($target) ? basename($target) : '';
             $manifest = $target === $root.'/'.$version ? self::manifest($root,$version) : null;
             if ($manifest === null) throw new RuntimeException('manager3_asset_manifest_invalid');
+            if ($pin !== null && ($manifest['schema'] !== 'anytour.manager3-ui.v3' ||
+                !hash_equals($manifest['assets'][$pin['file']] ?? '', $pin['sha']))) return null;
+            $pinned = null;
             foreach (array_keys($manifest['assets']) as $file) {
-                if (self::verified($root,$version,$file,$manifest) === null) {
+                $asset = self::verified($root,$version,$file,$manifest);
+                if ($asset === null) {
                     throw new RuntimeException('manager3_asset_digest_mismatch');
                 }
+                if ($pin !== null && $file === $pin['file']) $pinned = $asset;
             }
             $urls = [];
             foreach (array_keys($manifest['assets']) as $file) {
@@ -162,6 +167,7 @@ final class Manager3WorkspaceAssets
                     }
                 }
             }
+            if ($pin !== null) return ['pinned'=>$pinned];
             return ['version'=>$version,'urls'=>$preview ? self::completePreview($app, $urls) : $urls];
         });
     }
@@ -235,7 +241,13 @@ final class Manager3WorkspaceAssets
         if ($version === 'bundled') {
             if (!preg_match('/\A[a-f0-9]{64}\z/D',$sha)) return null;
             $bytes = self::bundled($app,$file);
-            return $bytes !== null && hash_equals($sha,hash('sha256',$bytes)) ? $bytes : null;
+            if ($bytes === null) return null;
+            if (hash_equals($sha,hash('sha256',$bytes))) return $bytes;
+            // A page issued by the adopting CORE can finish loading after rollback.
+            // Only an intact current v3 can supply the very same name and digest.
+            try {
+                return self::snapshot($app, false, ['file'=>$file,'sha'=>$sha])['pinned'] ?? null;
+            } catch (Throwable $ignored) { return null; }
         }
         if (!self::validVersion($version) || $sha !== '') return null;
         $root = self::root($app);
