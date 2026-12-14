@@ -56,7 +56,7 @@ test('inert until requested, fixed AnyTour reads only, no acknowledgement, joins
   const f = fixture();
   assert.deepEqual(f.calls, []);
   assert.deepEqual(f.views, []);
-  assert.deepEqual(Object.keys(f.reader), ['list','open','manager2Intent','clear']);
+  assert.deepEqual(Object.keys(f.reader), ['list','open','isCurrent','clear']);
   assert.equal(await f.reader.list('all'), true);
   assert.deepEqual(f.rows[0], {id:11, name:'Демо 11', channel:'telegram', preview:'Текст 11'});
   assert.equal(await f.reader.open(f.rows[0]), true);
@@ -213,26 +213,26 @@ test('reject missing viewer and conversation bindings, even for otherwise valid 
   }
 });
 
-test('handoff is limited to the exact row on screen and carries only the conversation id', async () => {
+test('local selection matches only the exact visible row and exposes no id', async () => {
   const next = delayed();
   const f = fixture({conversation:({conversation_id:id}) => id === 11 ? detail(id) : next.promise});
   await f.reader.list('all');
   const [a,b] = f.rows;
-  const intent = f.reader.manager2Intent;
-  assert.equal(intent(a), null);
+  const isCurrent = f.reader.isCurrent;
+  assert.equal(isCurrent(a), false);
   await f.reader.open(a);
-  assert.deepEqual(intent(a), {conversation_id:11});
-  assert.equal(intent({...a}), null);
-  assert.equal(intent(b), null);
+  assert.equal(isCurrent(a), true);
+  assert.equal(isCurrent({...a}), false);
+  assert.equal(isCurrent(b), false);
   const opening = f.reader.open(b);
-  assert.equal(intent(a), null);
-  assert.equal(intent(b), null);
+  assert.equal(isCurrent(a), false);
+  assert.equal(isCurrent(b), false);
   next.resolve(detail(12));
   await opening;
-  assert.deepEqual(intent(b), {conversation_id:12});
+  assert.equal(isCurrent(b), true);
   assert.equal(f.calls.length, 3);
   f.session.generation++;
-  assert.equal(intent(b), null);
+  assert.equal(isCurrent(b), false);
   assert.deepEqual([f.rows,f.messages], [[],[]]);
 });
 
@@ -258,8 +258,8 @@ for (const type of ['inbox','conversation']) {
       else late.resolve(type === 'inbox' ? list(11) : detail(11));
       assert.equal(await reading, false);
       assert.equal(f.views.at(-1), current);
-      assert.equal(f.reader.manager2Intent(previous), null);
-      assert.deepEqual(f.reader.manager2Intent(selected), {conversation_id:11});
+      assert.equal(f.reader.isCurrent(previous), false);
+      assert.equal(f.reader.isCurrent(selected), true);
     }
   });
 }
