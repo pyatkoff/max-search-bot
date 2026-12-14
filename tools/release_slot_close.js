@@ -465,13 +465,17 @@ function interfaceJobSteps(job,required,skipped,post,pending=false) {
       'interface_producer_inactive');
   }
   const done=pending?ordered.slice(0,current):ordered;
-  onlyMetadataSteps({steps:done},new Set(['Set up job',...required,post,'Complete job']),required);
+  const expected=['Set up job',...required];
+  if(!pending)expected.push(post,'Complete job');
+  onlyMetadataSteps({steps:done},new Set(expected),expected);
   for(const name of skipped)requireValue(stepResult({steps:done},name)==='skipped','interface_skip_missing');
   const successful=done.filter(s=>s.conclusion==='success');
-  requireValue(release.same(successful.filter(s=>required.includes(s.name)).map(s=>s.name),required),
-    'interface_step_order');
+  requireValue(release.same(successful.map(s=>s.name),expected)&&done[0].name==='Set up job'
+    &&(pending||(done.at(-2).name===post&&done.at(-1).name==='Complete job')),'interface_step_order');
   let previous=job.started_at;
-  for(const s of successful){
+  for(const s of done){
+    // A skipped step can carry equal timestamps. It never proves execution.
+    if(s.conclusion==='skipped'&&s.started_at===null&&s.completed_at===null)continue;
     requireValue(release.stamp(s.started_at)&&release.stamp(s.completed_at)
       &&previous<=s.started_at&&s.started_at<=s.completed_at
       &&s.completed_at<=(pending?ordered[current].started_at:job.completed_at),'interface_step_order');
@@ -533,9 +537,15 @@ async function verifyInterfaceJobs(get,c,parent,{switchDigest,proof=null},childr
   });
 }
 
+function directInterfaceChild(r){
+  if(r.event!=='workflow_run')return false;
+  requireValue(typeof r.path==='string'&&r.path.startsWith(PREFIX),'interface_origin');
+  return r.path===CLOSER||NOOP_JOBS.has(r.path.slice(PREFIX.length));
+}
+
 function completedInterfaceJobs(get,c,parent,proof,runs){
   requireValue(release.object(proof),'interface_proof_missing');
-  const children=runs.filter(r=>r.event==='workflow_run'&&(r.path===CLOSER||NOOP_JOBS.has(r.path.slice(PREFIX.length))));
+  const children=runs.filter(directInterfaceChild);
   return verifyInterfaceJobs(get,c,parent,{switchDigest:proof.switch_digest,proof},children);
 }
 
@@ -551,7 +561,8 @@ async function verifyInterfaceProducer(api,env,event,pin,activation){
     'workflow_runs','incomplete_runs');
   const deployments=rows.filter(r=>r.path===release.DEPLOY);
   requireValue(deployments.length===1&&deployments[0].id===c.run.id
-    &&!rows.some(r=>r.event==='workflow_run'&&r.display_title==='deploy-proof:v1:'+c.id+':1'),'interface_origin');
+    &&!rows.some(r=>directInterfaceChild(r)
+      ||(r.event==='workflow_run'&&r.display_title==='deploy-proof:v1:'+c.id+':1')),'interface_origin');
   const [parent]=deployments;
   validRun(parent,c,release.DEPLOY,'push','Deploy production');
   requireValue(parent.status==='in_progress'&&parent.conclusion===null&&parent.created_at===c.run.created_at

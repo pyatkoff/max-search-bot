@@ -226,10 +226,17 @@ function interfaceJobs(f, activation) {
       names.slice(1,-1).forEach(name=>skipped.add(name));
       names.splice(-1,0,'Collect the Manager3 interface proof','Bind the Manager3 interface proof — ');
     }
-    j.steps=names.map((name,i)=>({name,number:i+1,started_at:at(minute+i/60),completed_at:at(minute+(i+1)/60),
+    names.push('Post '+names.find(name=>name.startsWith('Checkout exact ')),'Complete job');
+    names.unshift('Set up job');
+    j.steps=names.map((name,i)=>({name,number:i+1,started_at:at(minute+i/60),
+      completed_at:at(minute+(skipped.has(name)?i:i+1)/60),
       status:'completed',conclusion:skipped.has(name)?'skipped':'success'}));
   }
   return {jobs,deploy:jobs.find(j=>j.name==='deploy'),verify:jobs.find(j=>j.name==='verify')};
+}
+
+function proofBinding(verify) {
+  return verify.steps.find(s=>s.name.startsWith('Bind the Manager3 interface proof — '));
 }
 
 async function produceEvidence(f, inputs, observation) {
@@ -243,9 +250,9 @@ async function produceEvidence(f, inputs, observation) {
   const finish=verify.completed_at;
   parent.status=verify.status='in_progress';
   parent.conclusion=verify.conclusion=verify.completed_at=null;
-  const collect=verify.steps.at(-3),binding=verify.steps.at(-2);
+  const collect=verify.steps.find(s=>s.name==='Collect the Manager3 interface proof'),binding=proofBinding(verify);
   Object.assign(collect,{status:'in_progress',conclusion:null,completed_at:null});
-  for(const s of verify.steps.slice(-2))Object.assign(s,{status:'pending',conclusion:null,started_at:null,completed_at:null});
+  for(const s of verify.steps.slice(verify.steps.indexOf(binding)))Object.assign(s,{status:'pending',conclusion:null,started_at:null,completed_at:null});
   const env={...f.wave.env,GITHUB_EVENT_NAME:'push',GITHUB_RUN_ID:String(parent.id),GITHUB_JOB:'verify',
     GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+R.DEPLOY+'@refs/heads/main'};
   const event={repository:repo,ref:'refs/heads/main',before:pin.base,after:pin.merge,forced:false};
@@ -261,9 +268,22 @@ async function produceEvidence(f, inputs, observation) {
   await assert.rejects(prepare(),/interface_producer_inactive/);
   binding.status='pending';
   const application=jobs.find(j=>j.name==='verify / application');
-  application.steps.at(-1).conclusion='skipped';
+  const group=application.steps.find(s=>s.name==='Run every required group in this lane');
+  group.conclusion='skipped';
   await assert.rejects(prepare(),/noop_resolution_unconfirmed/);
-  application.steps.at(-1).conclusion='success';
+  group.conclusion='success';
+  // Keep timestamps monotonic. Only the ordered names expose this substitution.
+  for(const name of ['Complete job','Post Checkout exact verification SHA','Set up job']){
+    const meta=application.steps.find(s=>s.name===name);
+    [group.name,meta.name]=[meta.name,group.name];
+    await assert.rejects(prepare(),/interface_step_order/,'misplaced '+name);
+    [group.name,meta.name]=[meta.name,group.name];
+  }
+  const skipped=deploy.steps.find(s=>s.name==='Sync canonical production checkout');
+  const stamp=skipped.completed_at;
+  skipped.completed_at=deploy.completed_at;
+  await assert.rejects(prepare(),/interface_step_order/,'overlapping skipped step');
+  skipped.completed_at=stamp;
   const switchAction=deploy.steps.find(s=>s.name==='Activate the exact Manager3 interface');
   [switchAction.number,switchStep.number]=[switchStep.number,switchAction.number];
   await assert.rejects(prepare(),/interface_step_order/);
@@ -271,6 +291,17 @@ async function produceEvidence(f, inputs, observation) {
   f.runs.set(own.id,own);
   await assert.rejects(prepare(),/interface_origin/);
   f.runs.delete(own.id);
+  const direct=later.filter(row=>row.display_title===own.display_title);
+  assert.equal(direct.length,8);
+  for(const child of [own,...direct.filter(row=>row!==own)]){
+    const early={...child};
+    delete early.display_title;
+    f.runs.set(early.id,early);
+    await assert.rejects(prepare(),/interface_origin/,'early child without title '+early.path);
+    early.display_title='deploy-proof:v1:999:1';
+    await assert.rejects(prepare(),/interface_origin/,'early child with foreign title '+early.path);
+    f.runs.delete(early.id);
+  }
   f.runs.set(9124,{...parent,id:9124});
   await assert.rejects(prepare(),/interface_origin/);
   f.runs.delete(9124);
@@ -294,7 +325,21 @@ async function produceEvidence(f, inputs, observation) {
   }}),/interface_CORE_changed/);
   f.head=originalHead;
   await checkLastBinding(f,observation,observe=>prepare({observe}));
+  const missingPath={...own};
+  delete missingPath.path;
+  delete missingPath.display_title;
+  f.runs.set(own.id,missingPath);
+  await assert.rejects(prepare(),/interface_origin/);
+  f.runs.delete(own.id);
+  const monitor=direct.find(row=>row.path.endsWith('modeled-conversion-monitor.yml'));
+  const independent=[
+    {...monitor,id:9201,event:'schedule',display_title:'Independent monitor'},
+    {...monitor,id:9202,path:R.PREFIX+'release-ci-observer.yml',display_title:'Release CI completion observer'},
+    {...monitor,id:9203,path:R.PREFIX+'modeled-pipeline-monitor-activation.yml',display_title:'monitor-proof:v1:9201:1'},
+  ];
+  for(const row of independent)f.runs.set(row.id,row);
   const result=await prepare();
+  for(const row of independent)f.runs.delete(row.id);
   assert.equal(result.ready,false);
   assert.equal(result.perform_actions,false);
   assert.equal(result.baseline_eligible,false);
@@ -302,9 +347,10 @@ async function produceEvidence(f, inputs, observation) {
   assert.equal(result.interface.switch_digest,R.digest(activation));
   assert.equal(f.calls.slice(before).every(c=>c.method==='GET'&&!later.some(r=>c.path.includes('/actions/runs/'+r.id))),true);
   console.log(JSON.stringify({synthetic:true,producer:'verify',children:0,writes:0,
+    prematurePathsRejected:direct.length,independentRuns:independent.length,
     switch_digest:R.digest(activation),proof_digest:result.proof_digest}));
   binding.name+=result.proof_digest;
-  for(const s of verify.steps.slice(-3))Object.assign(s,{status:'completed',conclusion:'success',
+  for(const s of verify.steps.slice(verify.steps.indexOf(collect)))Object.assign(s,{status:'completed',conclusion:'success',
     started_at:finish,completed_at:finish});
   verify.completed_at=finish;
   parent.status=verify.status='completed';
@@ -410,12 +456,12 @@ async function interfaceReaders(f, manager3, location, observation) {
     return observation;
   }}), /deployment_result_changed/);
   f.head = prior;
-  const proofStep = verify.steps.at(-2).name;
+  const proofStep = proofBinding(verify).name;
   await assert.rejects(preview({observe: async () => {
-    verify.steps.at(-2).name = proofStep + 'changed';
+    proofBinding(verify).name = proofStep + 'changed';
     return observation;
   }}), /interface_publication_mismatch/);
-  verify.steps.at(-2).name = proofStep;
+  proofBinding(verify).name = proofStep;
   const active = f.comment;
   f.comment = {...active, body: 'PR56: установлено, выпуск свободен'};
   await assert.rejects(early(live), /publisher|record|released/);
@@ -523,11 +569,11 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   const originalId=verify.id;
   await assert.rejects(check({observe:async()=>{verify.id=123456;return observation;}}),/interface_jobs_changed/);
   verify.id=originalId;
-  const originalBinding = verify.steps.at(-2).name;
+  const originalBinding = proofBinding(verify).name;
   const forged = {...proof, application_sha: merge};
-  verify.steps.at(-2).name = 'Bind the Manager3 interface proof — ' + R.digest(forged);
+  proofBinding(verify).name = 'Bind the Manager3 interface proof — ' + R.digest(forged);
   await assert.rejects(check({proof: forged}), /interface_proof_changed/);
-  verify.steps.at(-2).name = originalBinding;
+  proofBinding(verify).name = originalBinding;
   const originalHead = f.head;
   for (const changedAt of [2, 3]) {
     let observations = 0;
@@ -727,9 +773,9 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   oldProof.conclusion = 'failure';
   await assert.rejects(consume(), /terminal_step_unconfirmed/);
   oldProof.conclusion = 'success';
-  verify.steps.at(-2).name = originalBinding + '1';
+  proofBinding(verify).name = originalBinding + '1';
   await assert.rejects(consume(), /interface_publication/);
-  verify.steps.at(-2).name = originalBinding;
+  proofBinding(verify).name = originalBinding;
   slot.steps.at(-1).conclusion = 'failure';
   await assert.rejects(consume(), /terminal_step_unconfirmed/);
   slot.steps.at(-1).conclusion = 'success';
