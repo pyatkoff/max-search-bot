@@ -925,7 +925,8 @@ final class ManagerPreparedReplyService
         if($row&&(int)$row['manager_id']===0&&(int)$row['latest_message_id']===$last
             &&$row['status']==='ready'&&((self::currentRow($row)&&self::readyTimes($row))||self::renewableUntil($row)!==null)
             &&($row['customer_input_revision']??null)===$input['revision']
-            &&ManagerPreparationPolicy::matchesWaitingBinding($pdo,$row)){
+            &&ManagerPreparationPolicy::matchesWaitingBinding($pdo,$row)
+            &&ManagerPreparationPolicy::effective($pdo,$manager,$cid,'anytour')['allowed']){
             $json=$row['proposal_json']??null;
             $proposal=is_string($json)&&strlen($json)<=self::MAX_PROPOSAL_BYTES
                 &&hash_equals((string)$row['proposal_sha256'],hash('sha256',$json))
@@ -1231,14 +1232,18 @@ final class ManagerPreparedReplyService
             ||!empty($proposal['manager_promises'])||!is_string($proposal['draft']??null))return null;
         // A closed vocabulary is conservative. Unknown wording follows the
         // normal freshness rule, even if the model labelled it a clarification.
-        $question=trim($proposal['draft']);
-        if(!preg_match('/\A[а-яё ,]+\?\z/iu',$question))return null;
-        $words=preg_split('/[ ,]+/u',mb_strtolower(substr($question,0,-1)), -1, PREG_SPLIT_NO_EMPTY);
-        $neutral='подскажите пожалуйста откуда из какого города какой город куда когда на какие даты сколько ночей '
-            .'каков есть ли возраста вылет вылета летите планируете планируется вылетать отдых поездку поездки отдыха '
-            .'тур вы вам бы хотели хотите рассматриваете взрослых и детей дети ребёнку ребенку лет человек туристов '
-            .'бюджет ориентировочный для всех удобнее удобен удобны интересуют';
-        if(count($words)<2||array_diff($words,explode(' ',$neutral)))return null;
+        // Match the entire draft. A safe first question cannot vouch for a
+        // price, commitment or relative date in a second sentence.
+        $text=mb_strtolower(trim($proposal['draft']));
+        if(!preg_match('/\A(?:здравствуйте[!,]\s+)?([а-яё ,]+)\?(?:\s+([а-яё ,]+)\?)?\z/u',$text,$parts))return null;
+        $neutral=explode(' ','подскажите пожалуйста откуда из какого города какой город куда когда на какие даты сколько ночей '
+            .'каков есть ли возраст возраста вылет вылета летите планируете планируется вылетать вылететь отдых поездку поездки отдыха '
+            .'тур вы вам бы хотели хотите рассматриваете взрослых и детей дети детям ребёнку ребенку лет человек туристов '
+            .'бюджет ориентировочный для всех удобнее удобен удобны интересуют подходят момент');
+        foreach(array_slice($parts,1) as $question){
+            $words=preg_split('/[ ,]+/u',$question,-1,PREG_SPLIT_NO_EMPTY);
+            if(count($words)<2||array_diff($words,$neutral))return null;
+        }
         // A short display lease, refreshed only on an authorized live read.
         return self::utc(min(time()+300,$prepared+ManagerPreparationEligibility::WINDOW_SECONDS));
     }

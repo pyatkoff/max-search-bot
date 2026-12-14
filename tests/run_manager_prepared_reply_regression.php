@@ -639,6 +639,7 @@ function preparedReplyRun(): void
     preparedReplyManager3Read();
     preparedReplyManager3Inbox();
     preparedReplySolAutomatic();
+    preparedReplyLateClarifications();
     preparedReplyGhostAudit();
     require_once __DIR__.'/support/manager-supervision-regression.php';
     managerSupervisorRegression();
@@ -853,9 +854,9 @@ function preparedReplyRun(): void
 }
 
 /** Exercise the real recording clock when a local DATETIME is ahead of UTC. */
-function preparedReplyShiftInboundClock(PreparedReplyPdo $pdo): void
+function preparedReplyShiftInboundClock(PreparedReplyPdo $pdo,int $ageSeconds=5): void
 {
-    $recorded=time()-5;
+    $recorded=time()-$ageSeconds;
     $metadata=json_encode(ConversationRecordClock::stamp(['type'=>'message'],$recorded),JSON_THROW_ON_ERROR);
     $pdo->guard=false;
     try {
@@ -1145,6 +1146,48 @@ function preparedReplyManager3Read(): void
         $pdo=$fixture();
         $pdo->mutate($sql);
         preparedReplyCheck('M3 refuses '.$case,$read()===null);
+    }
+}
+
+function preparedReplyLateClarifications(): void
+{
+    require_once dirname(__DIR__).'/services/Manager3ConversationSnapshot.php';
+    foreach([
+        'greeting'=>['Здравствуйте! Какие даты вылета вам подходят?',true],
+        'infinitive'=>['Когда хотите вылететь?',true],
+        'two questions'=>["Из какого города планируете вылет?\nСколько лет детям на момент поездки?",true],
+        'relative date'=>['Здравствуйте! Какие даты вам подходят? Завтра вылет?',false],
+        'availability'=>['Откуда вылет? Остались места?',false],
+        'amount'=>['Какие даты вам подходят? Бюджет 120 000 ₽?',false],
+        'promise'=>['Здравствуйте! Проверю наличие. Какие даты вам подходят?',false],
+    ] as $case=>[$text,$reusable]){
+        $pdo=preparedReplyFixture();
+        $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
+            ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32)");
+        preparedReplyShiftInboundClock($pdo,3720);
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $run=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>$text]);
+        $saved=$pdo->query("SELECT proposal_json FROM manager_prepared_replies WHERE job_id='$job'")->fetchColumn();
+        preparedReplyCheck("$case fixture has a complete ready reply before any editor read",
+            $run['state']==='ready' && json_decode($saved,true,16,JSON_THROW_ON_ERROR)['draft']===$text);
+        $then=time()-3700;
+        $pdo->mutate("UPDATE manager_prepared_replies SET created_at='".gmdate('Y-m-d H:i:s',$then-1)
+            ."',prepared_at='".gmdate('Y-m-d H:i:s',$then)."',expires_at='".gmdate('Y-m-d H:i:s',$then+ManagerPreparedReplyService::TTL_SECONDS)."' WHERE job_id='$job'");
+        $writes=$pdo->cacheWrites;
+        $m2=ManagerAutomaticDraftService::suggestion(101,1,2);
+        $m3=Manager3ConversationSnapshot::read(101,static fn():int=>2);
+        $expected=$reusable?$text:null;
+        preparedReplyCheck("$case after an hour respects freshness on both surfaces without writes",
+            ($m2['draft']??null)===$expected && !empty($m3['ok']) && ($m3['ghost_audit']['draft']??null)===$expected
+            && $writes===$pdo->cacheWrites && !$pdo->sourceWriteAttempts);
+        if(!$reusable)continue;
+        $batch=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+        preparedReplyCheck("$case stays on the original job without an hourly replacement",
+            ($batch['queue']['inserted']??null)===0 && ManagerPreparedReplyService::automaticJobId(101,2)===$job
+            && ManagerAutomaticDraftService::requestFromOpen(101,1,preparedReplySnapshot())['preparation_state']==='ready');
+        $pdo->mutate("UPDATE messages SET text='Новые условия.' WHERE id=2");
+        preparedReplyCheck("$case expires on a same-ID edit",
+            ManagerAutomaticDraftService::suggestion(101,1,2)===null);
     }
 }
 
@@ -1505,6 +1548,29 @@ function preparedReplySolAutomatic(): void
     }finally{$pdo->guard=true;}
     preparedReplyCheck('a later take by the same manager cannot reuse a former binding',
         ManagerAutomaticDraftService::suggestion(101,1,9)===null);
+
+    foreach([10=>true,11=>false] as $message=>$allowed){
+        $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
+        $at=time()-4500;
+        $post($message,$at*1000);
+        $job=ManagerAutomaticDraftService::request(101,$message);
+        preparedReplyCheck("neutral waiting answer prepared before take $message",
+            ManagerAutomaticDraftService::run($job,true,$draft)['state']==='ready');
+        $pdo->mutate("UPDATE manager_prepared_replies SET created_at='".gmdate('Y-m-d H:i:s',$at+1)."',worker_started_at='".gmdate('Y-m-d H:i:s',$at+1)."',
+            prepared_at='".gmdate('Y-m-d H:i:s',$at+4)."',expires_at='".gmdate('Y-m-d H:i:s',$at+3604)."' WHERE job_id='$job'");
+        if(!$allowed){
+            $policy=ManagerPreparationPolicy::apply(null,['scope'=>'all','enabled'=>false]);
+            $state=$pdo->quote(json_encode(['ai_preparation'=>$policy],JSON_THROW_ON_ERROR));
+            $pdo->mutate("INSERT INTO manager_personal_workspace_states VALUES(1,1,$state,'".gmdate('Y-m-d H:i:s')."')");
+        }
+        $take();
+        $metric=json_decode($pdo->query("SELECT payload_json FROM conversation_events
+            WHERE event_type='manager_waiting_ghost_at_take' ORDER BY id DESC LIMIT 1")->fetchColumn(),true,16,JSON_THROW_ON_ERROR);
+        $first=ManagerAutomaticDraftService::suggestionStatus(101,1,$message)['draft_suggestion'];
+        preparedReplyCheck("75-minute waiting draft readiness respects the taking manager's policy $message",
+            $metric['job_id']===$job&&$metric['ready']===$allowed
+            &&($allowed?($first['draft']??null)==='Откуда вылет?':$first===null));
+    }
 
     $pdo=preparedReplyFixture('max');
     preparedReplyShiftInboundClock($pdo);
