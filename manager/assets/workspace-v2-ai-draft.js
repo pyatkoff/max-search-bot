@@ -273,13 +273,18 @@
       &&(a.preparation_source??'chatgpt_assistant')===(b.preparation_source??'chatgpt_assistant')
       &&a.prepared_version===b.prepared_version&&validAttempt(a);
   }
+  // A failed read cannot revoke an unexpired passive preview.
+  function preparedRejected(result){
+    return result?.ok===true&&result.prepared===false||result?.http_status===409&&result.error==='context_stale';
+  }
   function withdrawPassiveAttempt(result){
     // Never withdraw a newer detail or a bound status. Those own different
     // objects, even when the question and displayed wording have not changed.
-    const prior=passiveAttempts.get(S.detail?.draft_suggestion);
-    if(prior&&!samePrepared(prior,result))S.detail.draft_suggestion=null;
-    if(view?.result?.prepared===true&&!samePrepared(view.result,result)){
-      view.result=null;view.waitingPreparation=true;clearBody();status.textContent='Готовый ответ изменился. Проверьте новый вариант.';
+    const prior=passiveAttempts.get(S.detail?.draft_suggestion),rejected=preparedRejected(result);
+    if(prior&&(rejected||!samePrepared(prior,result)))S.detail.draft_suggestion=null;
+    if(view?.result?.prepared===true&&(rejected?passiveAttempts.has(view.result.draft_suggestion):!samePrepared(view.result,result))){
+      view.result=null;view.waitingPreparation=true;clearBody();
+      status.textContent=rejected?'Готовый ответ больше недоступен.':'Готовый ответ изменился. Проверьте новый вариант.';
     }
   }
   function rememberReady(result,saved,kind){
@@ -388,13 +393,18 @@
             }else clearReady();
           }
         }
-      }else if(ready?.kind!=='generated'){
-        clearReady();
-        if(result?.ok===true&&result.prepared===false&&result.automatic_preparation===true)await ensureAutomatic(saved,current,isCurrent);
-      }
+      }else if(preparedRejected(result)){
+        withdrawPassiveAttempt(result);
+        if(ready?.kind!=='generated'){
+          clearReady();
+          if(result.ok===true&&result.prepared===false&&result.automatic_preparation===true)await ensureAutomatic(saved,current,isCurrent);
+        }
+      }else if(ready?.kind!=='generated'&&!passiveAttempts.has(ready?.draft_suggestion))clearReady();
       renderButton();
-    }catch(error){if(isCurrent()&&saved.audit)clearGhostAudit();else if(isCurrent()&&ready?.kind!=='generated'){clearReady();renderButton()}}
-    finally{if(statusFlight===current){statusFlight=null;syncPreparation();if(saved.refreshStatus){saved.refreshStatus=false;void readStatus(saved)}else scheduleStatus(saved)}}
+    }catch(error){
+      if(isCurrent()&&saved.audit)clearGhostAudit();
+      else if(isCurrent()&&ready?.kind!=='generated'&&!passiveAttempts.has(ready?.draft_suggestion)){clearReady();renderButton()}
+    }finally{if(statusFlight===current){statusFlight=null;syncPreparation();if(saved.refreshStatus){saved.refreshStatus=false;void readStatus(saved)}else scheduleStatus(saved)}}
   }
   function syncWatch(){
     syncAutomaticIdentity();
@@ -665,7 +675,7 @@
         if(unsupportedResult(registered)){markProjectUnsupported(saved);return false}
         if(registered?.http_status===403||registered?.http_status===404){resetSession();return false}
         if(!validResult(registered,saved)||registered.prepared!==true||!samePrepared(registered,result)||registered.draft!==result.draft){
-          if(validResult(registered,saved)&&registered.prepared===true){
+          if(preparedRejected(registered)||validResult(registered,saved)&&registered.prepared===true){
             withdrawPassiveAttempt(registered);clearReady();
             showInsertionIssue(saved,'AI-подсказка изменилась. Проверьте актуальный вариант.');return false;
           }
@@ -679,6 +689,7 @@
       if(checked?.ok!==true||checked.revision!==result.revision||checked.latest_message_id!==saved.latest){
         if(checked?.http_status===403||checked?.http_status===404){resetSession();return false}
         view.insertionIssue=true;
+        if(result.prepared===true&&preparedRejected(checked))withdrawPassiveAttempt(checked);
         if(checked?.ok===true||['context_changed','context_stale','stale_context','stale_revision','revision_changed'].includes(checked?.error))stale();
         else status.textContent='Не удалось проверить контекст. Текст и файлы сохранены. Повторите вставку.';
         return false;
@@ -724,7 +735,7 @@
       if(unsupportedResult(result)){markProjectUnsupported(saved);showInsertionIssue(saved,unsupportedProjectText);return false}
       if(result?.http_status===403||result?.http_status===404){resetSession();return false}
       if(!validResult(result,saved)||result.prepared!==true||!samePrepared(result,candidate)||result.draft!==candidate.draft){
-        if(validResult(result,saved)&&result.prepared===true)withdrawPassiveAttempt(result);
+        if(preparedRejected(result)||validResult(result,saved)&&result.prepared===true)withdrawPassiveAttempt(result);
         clearReady();showInsertionIssue(saved,result?.ok===true?'AI-подсказка изменилась. Проверьте актуальный вариант.':'Не удалось проверить AI-подсказку. Текст и файлы сохранены. Повторите проверку.');return false;
       }
       if($('replyText').value!=='')return false;

@@ -2583,3 +2583,60 @@ test('Native Ghost Text distinguishes a rejected successor from an outage '+mode
   expect(state.aiCalls()).toEqual([]);
   clean(state);
 });
+
+for(const width of [390,1440])for(const mode of ['status miss','status stale','status outage','status offline','insert miss','insert stale','insert outage','validate stale','new detail'])
+test('Native Ghost Text retires only a confirmed missing passive answer '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  await page.clock.install();
+  const meta={ok:true,prepared:true,latest_message_id:35,should_draft:true,revision:'1'.repeat(64),
+    prepared_at:visualPreparedAt,expires_at:prepared().expires_at,preparation_source:'manager2_automatic',prepared_version:'1'.repeat(64)};
+  const original=prepared({...meta,draft_suggestion:nativeSuggestion(35,{latest_message_id:35,ghost_version:'a'.repeat(64)})});
+  const state=await setup(page,{nativeGhost:true,preparedStatus:async()=>meta,previewHandler:async()=>({body:original})});
+  const ghost=page.locator('.m2ReplyGhostText'),reply=page.locator('#replyText');
+  const polling=mode.startsWith('status'),offline=mode==='status offline',outage=offline||mode.endsWith('outage'),newer=mode==='new detail';
+  const rejection=outage?{status:503,body:{ok:false,error:'prepared_unavailable'}}:
+    mode.endsWith('stale')?{status:409,body:{ok:false,error:'context_stale'}}:{status:200,body:{ok:true,prepared:false}};
+  await expect(ghost).toHaveText(original.draft);
+  const typing=mode!=='status miss';
+  if(typing)await reply.fill('Мой ответ');
+  await openAi(page);
+  await expect(page.locator('.aiDraftText')).toHaveText(original.draft);
+  if(polling){
+    // Keep the current detail while readiness is checked independently.
+    await page.route('**/manager/api.php',route=>route.request().postDataJSON().action==='detail'
+      ?route.fulfill({status:503,json:{ok:false}}):route.fallback());
+    const statusRequest=request=>request.url().endsWith('/manager/ai-draft.php')&&request.postDataJSON().action==='prepared_status';
+    await page.route('**/manager/ai-draft.php',route=>{
+      if(!statusRequest(route.request()))return route.fallback();
+      return offline?route.abort('internetdisconnected'):route.fulfill({status:rejection.status,json:rejection.body});
+    });
+    const done=page.waitForEvent(offline?'requestfailed':'requestfinished',statusRequest);
+    await page.clock.fastForward(16000);
+    await done;
+  }else{
+    let release;
+    state.setAI(async data=>{
+      if(newer)await new Promise(resolve=>{release=resolve});
+      return mode==='validate stale'&&data.action==='prepared'?{body:{...original,draft_id:'a'.repeat(32)}}:rejection;
+    });
+    await page.locator('#aiDraftInsert').click();
+    if(newer){
+      await expect.poll(()=>!!release).toBe(true);
+      await refreshGhost(page,state,35,{latest_message_id:35,draft:'Другой ответ',ghost_version:'b'.repeat(64)});
+      release();
+    }
+    await expect(page.locator('#aiDraftPanel')).toHaveAttribute('aria-busy','false');
+  }
+  await settled(page);
+  await expect(reply).toHaveValue(typing?'Мой ответ':'');
+  expect(state.aiCalls().map(c=>c.action)).toEqual(polling?[]:mode==='validate stale'?['prepared','validate']:['prepared']);
+  if(!typing)await expect(ghost).toHaveText('');
+  if(outage)await expect(page.locator('#aiDraftOpen')).toHaveAttribute('data-ai-state','prepared');
+  await expect(page.locator('.aiDraftText')).toHaveCount(outage?1:0);
+  await page.locator('.aiDraftClose').click();
+  if(typing)await reply.fill('');
+  await settled(page);
+  await expect(ghost).toHaveText(outage?original.draft:newer?'Другой ответ':'',{timeout:600});
+  expect(state.previewCalls()).toHaveLength(1);
+  clean(state);
+});
