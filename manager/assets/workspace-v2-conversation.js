@@ -529,6 +529,7 @@ async function refreshVisible(){
   let accepted=false;
   try{
     const requestedTrip=window.WorkspaceV2ReplyEditor?.tripRevision;
+    const requestedAt=Date.now();
     const pendingAtStart=S.detail?.ghost_pending===true&&!S.detail.draft_suggestion;
     const d=await api('detail',{conversation_id:target},{isCurrent:stillCurrent});
     if(!stillCurrent())return false;
@@ -538,7 +539,7 @@ async function refreshVisible(){
       return false;
     }
     if(Number(d.conversation?.id)!==target){setRefreshStatus('Не удалось обновить переписку. Показаны последние загруженные сообщения.');return false}
-    window.WorkspaceV2ReplyEditor?.receiveGhostDetail?.(d,'refresh',requestedTrip,pendingAtStart);
+    window.WorkspaceV2ReplyEditor?.receiveGhostDetail?.(d,'refresh',requestedTrip,pendingAtStart,requestedAt);
     const previous=S.detail,c=d.conversation;d.messages=window.WorkspaceV2History?.applyLatest(d)||d.messages||[];const changed=JSON.stringify(previous.messages||[])!==JSON.stringify(d.messages||[]),failureChanged=JSON.stringify(previous.delivery_failure||null)!==JSON.stringify(d.delivery_failure||null);
     const choicesChanged=JSON.stringify(previous.tour_choices||null)!==JSON.stringify(d.tour_choices||null);
     const actionsChanged=accessLost||failureChanged||previous.supervisor_read!==d.supervisor_read||previous.owner_read!==d.owner_read||JSON.stringify([previous.conversation.manager_id,previous.conversation.status,previous.conversation.manager_name])!==JSON.stringify([c.manager_id,c.status,c.manager_name]);

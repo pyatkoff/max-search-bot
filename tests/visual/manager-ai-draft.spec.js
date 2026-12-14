@@ -1960,3 +1960,50 @@ for(const width of [390,1440])for(const first of ['detail','status','unavailable
   expect(probes).toBe(2);
   clean(state);
 });
+
+for(const width of [390,1440])for(const outcome of ['renewed','denied','dismissed'])test('Native Ghost Text checks a renewal after returning to a refresh that crossed expiry '+outcome+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  const t=Date.now(),version='1'.repeat(64);
+  const draft=until=>nativeSuggestion(35,{latest_message_id:35,ghost_version:version,prepared_at:new Date(t-3590000).toISOString(),expires_at:new Date(until).toISOString()});
+  const old=draft(t+10000),fresh=draft(t+311000);
+  if(outcome!=='dismissed')await reply.fill('Свой вариант');
+  await refreshGhost(page,state,35,old);
+  if(outcome==='dismissed'){await reply.press('Escape');await reply.fill('Свой вариант')}
+  let release,checks=0;
+  await page.route('**/manager/api.php',async route=>{
+    const data=route.request().postDataJSON();
+    if(data.action==='ghost_text_status'){
+      ++checks;
+      return route.fulfill({json:{ok:true,ghost_pending:false,draft_suggestion:outcome==='denied'?null:fresh}});
+    }
+    if(data.action!=='detail'||release)return route.fallback();
+    await new Promise(done=>{release=done});
+    return route.fulfill({json:{ok:true,conversation:{id:11,manager_id:7,status:'manager',channel:'telegram'},
+      messages:state.messages.get(11),draft_suggestion:old,ghost_pending:false}});
+  });
+  await page.evaluate(()=>{window.heldRefresh=WorkspaceV2Conversation.refreshVisible()});
+  await expect.poll(()=>!!release).toBe(true);
+  await ghostTabHidden(page,true);
+  await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+11000});
+  state.suggestions.set(11,fresh);
+  await ghostTabHidden(page,false);
+  await settled(page);
+  release();
+  expect(await page.evaluate(()=>window.heldRefresh)).toBe(true);
+  await expect(reply).toHaveValue('Свой вариант');
+  await expect(ghost).toBeHidden();
+  expect(checks).toBe(0);
+  await reply.fill('');
+  if(outcome!=='renewed'){
+    if(outcome==='denied')await expect.poll(()=>checks).toBe(1);
+    await settled(page);
+    await expect(ghost).toBeHidden();
+    expect(checks).toBe(outcome==='denied'?1:0);
+    clean(state);return;
+  }
+  await expect(ghost).toBeInViewport({timeout:1400});
+  await expect.poll(()=>state.calls.filter(c=>c.action==='ghost_text_event').map(c=>c.event)).toEqual(['shown']);
+  expect(checks).toBe(1);
+  clean(state);
+});

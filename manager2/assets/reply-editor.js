@@ -173,7 +173,7 @@
   // Keep only the current version in memory. An opening means switching to
   // this conversation, including restored sessions, not its first-ever read.
   let delivery=null,tripRevision=0;
-  function receiveGhostDetail(detail,via,requestedTrip,pendingAtStart=false){
+  function receiveGhostDetail(detail,via,requestedTrip,pendingAtStart=false,requestedAt){
     // A detail that began before the profile save can carry an unseen
     // version. Keep its transcript, but never adopt that Ghost or its poll.
     if(requestedTrip!==tripRevision){
@@ -193,6 +193,18 @@
         &&ghostProbe.key===JSON.stringify([context(),latest]);
       if(ghostProbe.crossed&&ready?.state==='ready'&&ready.latest_message_id===latest){
         ghostProbe.rechecked=ghostProbe.deferred=true;
+      }
+    }
+    // A refresh started before expiry can occupy the foreground read.
+    // Ask once for current authorization, never extend a date in the browser.
+    const draft=detail.draft_suggestion;
+    if(requestedAt&&detail.ghost_pending===false&&draft?.state==='ready'&&draft.ghost_version
+        &&draft.ghost_version===S.detail?.draft_suggestion?.ghost_version){
+      const latest=Number(detail.messages?.at(-1)?.id),expires=window.ManagerTime.parse(draft.expires_at)?.getTime();
+      if(requestedAt<expires&&expires<=Date.now()&&draft.latest_message_id===latest&&S.detail.draft_suggestion.latest_message_id===latest
+          &&!dismissedSuggestions.has(ghostKey(S.current,draft))){
+        detail.draft_suggestion=null;
+        startGhostProbe(JSON.stringify([context(),latest]),true);
       }
     }
     noteGhostDelivery(detail,via);
@@ -349,6 +361,11 @@
   // window. Skip missed slots instead of replaying them after a slow request.
   const ghostProbeOffsets=[];
   for(const wait of [...ghostProbeDelays,1800,2300])ghostProbeOffsets.push((ghostProbeOffsets.at(-1)||0)+wait);
+  function startGhostProbe(key,recheck=false){
+    stopGhostProbe();
+    ghostProbe={key,next:recheck?ghostProbeOffsets.length:0,timer:0,reading:false,rechecked:recheck,
+      started:Date.now(),resume:false,resumed:recheck,epoch:0,crossed:recheck,deferred:recheck};
+  }
   function scheduleGhostProbe(){
     const detail=S.detail,latestId=Number(detail?.messages?.at(-1)?.id);
     if(ghostEditorBlocked()||!detail||detail.draft_suggestion||!Number.isSafeInteger(latestId)||latestId<1)return;
@@ -356,8 +373,7 @@
     const scope=context(),key=JSON.stringify([scope,latestId]);
     if(ghostProbe?.key!==key){
       if(!detail.ghost_pending)return;
-      stopGhostProbe();
-      ghostProbe={key,next:0,timer:0,reading:false,rechecked:false,started:Date.now(),resume:false,resumed:false,epoch:0};
+      startGhostProbe(key);
     }
     const probe=ghostProbe;
     if(probe.timer||probe.reading)return;
