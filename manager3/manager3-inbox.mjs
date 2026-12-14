@@ -749,7 +749,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const files=new Map(), targets=new Map(), waiting=new Set();
     let stopped=false, opened=null, loading=0, observer;
     const active=()=>!stopped && !closed && !root.hidden && !doc.hidden && rendered===view.messages &&
-      selected?.id===view.header.id && (!connect || doc.hasFocus());
+      selected?.id===view.header.id && (!connect || doc.hasFocus()) && reader.isCurrent(selected);
     function release(file) {
       if (opened?.file===file || file.visible) return;
       waiting.delete(file);
