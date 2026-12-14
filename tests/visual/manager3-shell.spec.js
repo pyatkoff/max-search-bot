@@ -433,6 +433,120 @@ for (const width of [320,1160]) {
 }
 
 for (const width of [320,1160]) {
+  base('Manager3 CORE keeps both offers but previews only the explicitly selected flight at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:720});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+    const groups=dialog.locator('fieldset'), toggle=dialog.locator('.m3in-trip-toggle');
+    const choice=dialog.getByLabel('Включить в ответ'), until=dialog.locator('[data-trip=until]');
+    const apply=dialog.locator('.m3in-trip-apply'), check=dialog.locator('.m3in-check');
+    const preview=dialog.locator('.m3in-answer'), review=dialog.getByRole('checkbox');
+    const manual='Первый за 214 тыс. У пляжа мелкий песок.';
+    await field.fill(manual);
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(groups,'Берег','214000');
+    await dialog.getByText('Добавить второй вариант').click();
+    await expect(choice).toHaveValue('both',{timeout:1500});
+    await fillTrip(groups.last(),'Берег','209000','extra');
+    await groups.last().locator('[data-trip=outbound]').fill('SU 305');
+    await groups.last().locator('[data-trip=outFee]').fill('3000');
+    await until.fill('2097-04-01T10:00');
+    await expect(apply).toBeDisabled();
+    await choice.selectOption('2');
+    await expect(until).toHaveValue('');
+    await until.fill('2097-04-01T10:00');
+    await expect(apply).toBeDisabled();
+    await groups.last().locator('[data-trip=inFee]').fill('3000');
+    await until.fill('2097-04-01T10:00');
+    await apply.click();
+    await expect(field).toHaveValue(manual);
+    await expect(review).toBeDisabled();
+    await expect(check).toBeDisabled();
+    await dialog.getByText('Посмотреть только подборку').click();
+    await expect(preview).toContainText('SU 305');
+    await expect(preview).toContainText('215 000');
+    await expect(preview).not.toContainText(/214|SU 101|песок/);
+    await check.click();
+    await field.fill('У пляжа мелкий песок.');
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText('песок');
+    await expect(preview).toContainText('SU 305');
+    await expect(preview).not.toContainText('SU 101');
+    await check.click();
+    await toggle.click();
+    await expect(choice).toHaveValue('2');
+    await expect(groups.first().locator('[data-trip=base]')).toHaveValue('214000');
+    await groups.last().locator('[data-trip=base]').fill('');
+    await choice.selectOption('1');
+    await until.fill('2097-04-01T10:00');
+    await apply.click();
+    await expect(review).not.toBeChecked();
+    await expect(check).toBeDisabled();
+    await expect(dialog.locator('.m3in-trip-receipt')).toContainText('SU 101');
+    await expect(dialog.locator('.m3in-trip-receipt')).not.toContainText('SU 305');
+    await field.fill('215000 ₽');
+    await expect(review).toBeDisabled();
+    expect(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+    expect(calls.every(([action])=>['session','inbox','conversation'].includes(action))).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 identical totals still require a choice check after switching trips',async({page})=>{
+  await openInbox(page,390);
+  await page.locator('.m3in-row').first().click();
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), trip=dialog.getByLabel('Поездка',{exact:true});
+  const toggle=dialog.locator('.m3in-trip-toggle'), choice=dialog.getByLabel('Включить в ответ');
+  const groups=dialog.locator('fieldset'), until=dialog.locator('[data-trip=until]');
+  const review=dialog.getByRole('checkbox'), check=dialog.locator('.m3in-check');
+  await dialog.locator('textarea').fill('За двоих 214 тыс.');
+  await toggle.click();
+  await dialog.locator('[data-trip=people]').fill('2');
+  await fillTrip(groups,'Маяк','214000');
+  await dialog.getByText('Добавить второй вариант').click();
+  await fillTrip(groups.last(),'Маяк','214000');
+  await groups.last().locator('[data-trip=inbound]').fill('SU 222');
+  await choice.selectOption('2');
+  await until.fill('2097-04-01T10:00');
+  await dialog.locator('.m3in-trip-apply').click();
+  await expect(check).toBeDisabled();
+  await review.check();
+  await check.click();
+  await expect(dialog.locator('.m3in-answer')).toContainText('SU 222');
+  await check.click();
+  await toggle.click();
+  await choice.evaluate(e=>{window.previousChoice=e});
+  await trip.selectOption('new');
+  await expect(dialog.locator('textarea')).toHaveValue('');
+  await toggle.click();
+  await expect(groups).toHaveCount(1);
+  await expect(choice).toHaveCount(0);
+  expect(await page.evaluate(()=>previousChoice.textContent)).toBe('');
+  await page.evaluate(()=>{
+    previousChoice.value='1';
+    previousChoice.dispatchEvent(new Event('change'));
+  });
+  await trip.selectOption('0');
+  await expect(check).toBeDisabled();
+  await toggle.click();
+  await expect(choice).toHaveValue('2');
+  await expect(until).toHaveValue('');
+  await choice.selectOption('1');
+  await until.fill('2097-04-01T10:00');
+  await dialog.locator('.m3in-trip-apply').click();
+  await expect(review).not.toBeChecked();
+  await expect(check).toBeDisabled();
+  await expect(dialog.locator('.m3in-trip-receipt')).not.toContainText('SU 222');
+  await expect(dialog.locator('.m3in-trip-receipt')).toContainText('SU 102');
+  await expect(dialog.locator('.m3in-warning')).toContainText('только вариант 1');
+});
+
+for (const width of [320,1160]) {
   base('Manager3 CORE reprices the shared bag and separates an old answer at '+width,async({page})=>{
     const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
     await page.setViewportSize({width,height:720});

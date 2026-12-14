@@ -150,46 +150,68 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   const rubles=n=>Math.floor(n/100).toLocaleString('ru-RU')+(n%100?','+String(n%100).padStart(2,'0'):'')+' ₽';
   const dateLabel=date=>date.split('-').reverse().join('.');
+  function offerPrice(offer) {
+    const {bag}=offer;
+    const base=kopecks(offer.base);
+    if (!base || !['included','extra'].includes(bag)) return null;
+    let total=base, baggage='один чемодан включён в обе стороны';
+    if (bag==='extra') {
+      const outward=kopecks(offer.outFee), home=kopecks(offer.inFee);
+      if (outward===null || home===null) return null;
+      total+=outward+home;
+      baggage='один чемодан, в итог входит доплата туда '+rubles(outward)+' и обратно '+rubles(home);
+    }
+    return {base,baggage,total};
+  }
+  // The choice belongs to the trip, never to a hotel name or the latest message.
+  // Keep the original slot even when only the second flight is in the reply.
+  const inReply=(plan,index)=>!plan.choice || plan.choice==='both' || plan.choice===String(index+1);
   function tripSummary(plan) {
     if (!/^[1-9]\d?$/.test(plan.people)) return null;
     const lines=[], facts=[];
-    for (const offer of plan.offers) {
-      const {hotel,depart,back,outbound,inbound,bag}=offer;
+    for (const [index,offer] of plan.offers.entries()) {
+      if (!inReply(plan,index)) continue;
+      const {hotel,depart,back,outbound,inbound}=offer;
       if (!hotel?.trim() || !outbound?.trim() || !inbound?.trim() ||
           !/^\d{4}-\d\d-\d\d$/.test(depart) || !/^\d{4}-\d\d-\d\d$/.test(back) ||
           back<depart || new Date(depart+'T23:59:59').getTime()<=Date.now()) return null;
-      const base=kopecks(offer.base);
-      if (!base || !['included','extra'].includes(bag)) return null;
-      let total=base, baggage='один чемодан включён в обе стороны';
-      if (bag==='extra') {
-        const outward=kopecks(offer.outFee), home=kopecks(offer.inFee);
-        if (outward===null || home===null) return null;
-        total+=outward+home;
-        baggage='один чемодан, в итог входит доплата туда '+rubles(outward)+' и обратно '+rubles(home);
-      }
-      facts.push({hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),base,baggage,total});
+      const price=offerPrice(offer);
+      if (!price) return null;
+      const {base,baggage,total}=price;
+      facts.push({index,hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),base,baggage,total});
       lines.push(hotel.trim()+' · '+rubles(total)+' за всех\n'+dateLabel(depart)+' — '+outbound.trim()+
         '\n'+dateLabel(back)+' — '+inbound.trim()+'\nБагаж — '+baggage+'.');
     }
+    if (!facts.length) return null;
     return {text:'Туристов — '+plan.people+'.\n'+lines.join('\n\n'),people:plan.people,facts};
   }
 
   // Compare only confirmed values from this trip. Never infer conditions from a message.
   function reviseQuote(item,next) {
     const old=item.confirmed;
+    const single=next && item.plan.offers.length===2 && next.facts.length===1;
     item.confirmed=next;
-    if ((!old && !item.revision) || old?.text===next?.text) return;
+    if (!old && !single && !item.revision) return;
+    if (!single && old?.text===next?.text && old?.facts[0].index===next?.facts[0].index) return;
     const lines=[];
     const offers=next?.facts || [];
     const retired=new Set(item.revision?.retired);
     for (const offer of old?.facts || []) retired.add(offer.total);
+    if (single) {
+      const selected=offers[0].index;
+      const alternative=offerPrice(item.plan.offers[1-selected]);
+      if (alternative) retired.add(alternative.total);
+      lines.push('В ответе только вариант '+(selected+1)+'. Проверьте, что текст относится к этому рейсу.');
+    }
     for (const offer of offers) retired.delete(offer.total);
-    if (!old) lines.push('Подборка добавлена заново.');
-    else if (!next) lines.push('Подборка убрана. Проверьте текст без расчёта.');
-    else {
+    if (!next) lines.push('Подборка убрана. Проверьте текст без расчёта.');
+    else if (!old) {
+      if (!single) lines.push('Подборка добавлена заново.');
+    } else {
       if (old.people!==next.people) lines.push('Туристов — '+old.people+' → '+next.people);
-      for (let i=0;i<Math.max(old.facts.length,offers.length);i++) {
-        const a=old.facts[i], b=offers[i], changes=[];
+      for (let i=0;i<2;i++) {
+        const a=old.facts.find(f=>f.index===i), b=offers.find(f=>f.index===i), changes=[];
+        if (!a && !b) continue;
         if (!a || !b) changes.push(b?'добавлен':'убран');
         else {
           if (a.total!==b.total) changes.push(rubles(a.total)+' → '+rubles(b.total));
@@ -241,6 +263,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       invalidate();
       panel.hidden=true;
       for (const input of panel.querySelectorAll('input,select')) input.value='';
+      // Detached options must not keep private flight or hotel labels.
+      for (const option of panel.querySelectorAll('option')) option.textContent='';
       const result=panel.querySelector('.m3in-trip-result');
       if (result) result.textContent='';
       panel.replaceChildren();
@@ -267,9 +291,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const result=el('p','m3in-trip-result');
       function deadline() {
         const time=new Date(until.value).getTime();
-        return time>Date.now() && plan.offers.every(o=>time<=new Date(o.depart+'T23:59:59').getTime()) ? time : null;
+        return time>Date.now() && plan.offers.every((o,i)=>!inReply(plan,i) || time<=new Date(o.depart+'T23:59:59').getTime()) ? time : null;
       }
+      let choice;
       function refresh() {
+        if (choice) {
+          plan.offers.forEach((offer,index)=>{
+            const title=['Только '+(index+1),offer.outbound,offer.inbound,offer.hotel].filter(Boolean).join(' · ');
+            if (choice.options[index+1].textContent!==title) choice.options[index+1].textContent=title;
+          });
+        }
         const summary=tripSummary(plan);
         result.textContent=summary?.text || 'Заполните условия обоих перелётов и все доплаты. Неизвестную сумму оставьте пустой.';
         confirm.disabled=changed() || !summary || !deadline();
@@ -331,8 +362,30 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         panel.append(group);
       });
       const second=plan.offers.length===2;
+      if (second) {
+        const label=el('label','','Включить в ответ');
+        choice=el('select','');
+        choice.setAttribute('aria-label','Включить в ответ');
+        choice.autocomplete='off';
+        for (const value of ['both','1','2']) {
+          const option=el('option','',value==='both'?'Оба варианта':'');
+          option.value=value;
+          choice.append(option);
+        }
+        choice.value=plan.choice || 'both';
+        choice.addEventListener('change',()=>{
+          if (!active() || !panel.contains(choice) || changed()) return;
+          plan.choice=choice.value;
+          until.value='';
+          refresh();
+          onChange();
+        });
+        label.append(choice);
+        panel.append(label);
+      }
       const resize=button('',second?'Убрать второй вариант':'Добавить второй вариант',event=>{
         if (!active() || !panel.contains(event.currentTarget) || event.detail>1) return;
+        delete plan.choice;
         if (second) plan.offers.pop();
         else plan.offers.push({});
         item.plan=plan;
