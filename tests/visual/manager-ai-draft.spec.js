@@ -1762,3 +1762,50 @@ for(const denied of [false,true])for(const width of [390,1440])test('Native Ghos
     .toEqual([['shown','2'.repeat(64)],['accepted','2'.repeat(64)]]);
   clean(state);
 });
+
+for(const width of [390,1440])test('Native Ghost Text reopens checks for a successor to a ready status with the same message ID '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  await page.clock.install();
+  let probes=0;
+  const state=await setup(page,{nativeGhost:true,ghostProbe:async()=>{
+    const attempt=++probes;
+    return {ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(35,{
+      latest_message_id:35,draft:attempt===1?'Первый ответ':'Новый ответ',ghost_version:String(attempt).repeat(64)
+    })};
+  }});
+  const reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  await expect(ghost.locator('.m2ReplyGhostText')).toHaveText('Первый ответ');
+  await reply.fill('Свой ответ');
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+500)));
+  await page.clock.setSystemTime(new Date(await page.evaluate(()=>Date.now()+12100)));
+  state.messages.get(11)[32].text='Исправленный вопрос';
+  expect(await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible())).toBe(true);
+  await page.clock.runFor(700);
+  await expect(reply).toHaveValue('Свой ответ');
+  await expect(ghost).toBeHidden();
+  expect(probes).toBe(1);
+  await reply.fill('');
+  await page.clock.runFor(600);
+  await expect.poll(()=>probes,{timeout:1200}).toBe(2);
+  await page.clock.resume();
+  await expect(ghost.locator('.m2ReplyGhostText')).toHaveText('Новый ответ');
+  expect(probes).toBe(2);
+  clean(state);
+});
+
+test('Native Ghost Text keeps the polling limit across repeated pending details',async({page})=>{
+  await page.clock.install();
+  let probes=0;
+  const state=await setup(page,{nativeGhost:true,ghostProbe:async()=>{
+    ++probes;return {ok:true,ghost_pending:true,draft_suggestion:null};
+  }});
+  await expect.poll(()=>probes).toBeGreaterThan(0);
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+500)));
+  await page.clock.fastForward(12100);
+  expect(await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible())).toBe(true);
+  const count=probes;
+  await page.clock.runFor(800);
+  expect(await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible())).toBe(true);
+  expect(probes).toBe(count);
+  clean(state);
+});

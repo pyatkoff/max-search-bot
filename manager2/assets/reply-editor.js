@@ -180,12 +180,19 @@
       detail.draft_suggestion=null;
       detail.ghost_pending=false;
     }
+    // An edited question can start another job for the same last ID.
+    // Repeated pending snapshots still share the original bounded checks.
+    if(via==='refresh'&&detail.ghost_pending&&!detail.draft_suggestion&&S.detail?.ghost_pending===false)stopGhostProbe();
     noteGhostDelivery(detail,via);
   }
-  function resetGhostProbe(){
+  function stopGhostProbe(){
     clearTimeout(ghostProbe?.timer);
     ghostProbe?.controller?.abort();
-    ghostProbe=acceptedGhost=delivery=null;
+    ghostProbe=null;
+  }
+  function resetGhostProbe(){
+    stopGhostProbe();
+    acceptedGhost=delivery=null;
   }
   function noteGhostDelivery(detail,via){
     const c=detail.conversation,draft=detail.draft_suggestion;
@@ -333,8 +340,7 @@
     if(ghostEditorBlocked()||!detail?.ghost_pending||detail.draft_suggestion||!Number.isSafeInteger(latestId)||latestId<1)return;
     const scope=context(),key=JSON.stringify([scope,latestId]);
     if(ghostProbe?.key!==key){
-      clearTimeout(ghostProbe?.timer);
-      ghostProbe?.controller?.abort();
+      stopGhostProbe();
       ghostProbe={key,next:0,timer:0,reading:false,rechecked:false,started:Date.now(),resume:false,resumed:false,epoch:0};
     }
     const probe=ghostProbe;
