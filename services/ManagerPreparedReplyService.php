@@ -1385,8 +1385,8 @@ final class ManagerPreparedReplyService
         if(!is_string($json)||strlen($json)>self::MAX_PROPOSAL_BYTES
             ||!hash_equals((string)$row['proposal_sha256'],hash('sha256',$json)))return null;
         $proposal=json_decode($json,true,16);
-        if(($proposal['next_action']??null)!=='clarify'||empty($proposal['should_draft'])
-            ||!empty($proposal['manager_promises'])||!is_string($proposal['draft']??null))return null;
+        if(!ManagerAiDraftProposal::valid($proposal)||!$proposal['should_draft']
+            ||!empty($proposal['manager_promises']))return null;
         // A closed vocabulary is conservative. Unknown wording follows the
         // normal freshness rule, even if the model labelled it a clarification.
         // Match the entire draft. A safe first question cannot vouch for a
@@ -1397,10 +1397,11 @@ final class ManagerPreparedReplyService
             .'каков есть ли возраст возраста вылет вылета летите планируете планируется вылетать вылететь отдых поездку поездки отдыха '
             .'тур вы вам бы хотели хотите рассматриваете взрослых и детей дети детям ребёнку ребенку лет человек туристов '
             .'бюджет ориентировочный для всех удобнее удобен удобны интересуют подходят момент');
-        // Keep the original word list limited to at most two questions.
-        // A longer draft or new wording must match whole requests throughout.
+        // next_action describes the remaining work. A manager may still need
+        // to check an offer after asking a preference. Outside clarify, only
+        // accept complete requests, never the legacy loose vocabulary.
         $questions=array_slice($parts,1);
-        $original=count($questions)<=2;
+        $original=$proposal['next_action']==='clarify'&&count($questions)<=2;
         $specific=true;
         foreach($questions as $question){
             $words=preg_split('/[ ,]+/u',$question,-1,PREG_SPLIT_NO_EMPTY);

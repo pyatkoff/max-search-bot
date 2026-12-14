@@ -1441,6 +1441,14 @@ function preparedReplyLateClarifications(): void
         'three preferences'=>['Откуда вылет? На сколько ночей планируете отдых? Есть ли у вас пожелания по отелю и питанию?',true],
         'party and departure'=>['Уточните, пожалуйста, из какого города планируете вылет и на сколько ночей? Сколько человек поедет?',true],
         'three short questions'=>['Откуда вылет? Сколько взрослых? Сколько лет детям?',true],
+        'selection preference'=>['Какой тип питания вы предпочитаете?',true,'prepare_selection'],
+        'offer departure'=>['Из какого города вам удобно вылетать?',true,'check_offer'],
+        'answer resort'=>['Какой курорт вы рассматриваете?',true,'answer_question'],
+        'selection loose words'=>['Есть вылет?',false,'prepare_selection'],
+        'offer mixed loose'=>['Какие пожелания по отелю? Есть вылет?',false,'check_offer'],
+        'offer old price'=>['Откуда вылет? Подходит цена сто тысяч?',false,'check_offer'],
+        'answer relative date'=>['Какой курорт вы рассматриваете? Завтра вылет?',false,'answer_question'],
+        'selection availability'=>['Откуда вылет? Остались места?',false,'prepare_selection'],
         'late price'=>['Откуда вылет? Сколько взрослых? Цена сто тысяч подходит?',false],
         'late relative date'=>['Откуда вылет? Сколько взрослых? Завтра вылет?',false],
         'late absolute date'=>['Откуда вылет? Сколько взрослых? Вылет 12 июля?',false],
@@ -1460,13 +1468,15 @@ function preparedReplyLateClarifications(): void
         'availability'=>['Откуда вылет? Остались места?',false],
         'amount'=>['Какие даты вам подходят? Бюджет 120 000 ₽?',false],
         'promise'=>['Здравствуйте! Проверю наличие. Какие даты вам подходят?',false],
-    ] as $case=>[$text,$reusable]){
+    ] as $case=>$example){
+        [$text,$reusable]=$example;
+        $action=$example[2]??'clarify';
         $pdo=preparedReplyFixture();
         $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
             ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32)");
         preparedReplyShiftInboundClock($pdo,3720);
         $job=ManagerAutomaticDraftService::request(101,2);
-        $run=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>$text]);
+        $run=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>$action,'draft'=>$text]);
         $saved=$pdo->query("SELECT proposal_json FROM manager_prepared_replies WHERE job_id='$job'")->fetchColumn();
         preparedReplyCheck("$case fixture has a complete ready reply before any editor read",
             $run['state']==='ready' && json_decode($saved,true,16,JSON_THROW_ON_ERROR)['draft']===$text);
@@ -1483,7 +1493,8 @@ function preparedReplyLateClarifications(): void
         if(!$reusable)continue;
         $batch=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
         preparedReplyCheck("$case stays on the original job without an hourly replacement",
-            ($batch['queue']['inserted']??null)===0 && ManagerPreparedReplyService::automaticJobId(101,2)===$job
+            $m2['next_action']===$action && ($batch['queue']['inserted']??null)===0
+            && ManagerPreparedReplyService::automaticJobId(101,2)===$job
             && ManagerAutomaticDraftService::requestFromOpen(101,1,preparedReplySnapshot())['preparation_state']==='ready');
         $pdo->mutate("UPDATE messages SET text='Новые условия.' WHERE id=2");
         preparedReplyCheck("$case expires on a same-ID edit",

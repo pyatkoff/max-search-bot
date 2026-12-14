@@ -779,7 +779,10 @@ A completed waiting draft can follow an authorized take of the same input.
 After an hour, selected clarification questions can still be displayed
 on an authorized read of the same revision. For three questions or the
 additional family and departure phrases, each must match a complete
-request. This neither rewrites the job nor extends its stored lifetime.
+request. The same complete-request rule applies to every question if the
+manager still needs to check an offer, prepare options or answer a question.
+The manager's next action stays intact. This neither rewrites the job nor
+extends its stored lifetime.
 An open editor briefly probes the exact latest input for a ready suggestion.
 A retired automatic job ends the probes while its deduplication key is retained.
 No background entry point delivers a reply.
