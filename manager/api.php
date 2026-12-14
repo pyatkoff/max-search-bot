@@ -180,7 +180,8 @@ if($action==='detail'){
                 require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
                 $latest=end($d['messages']);
                 if($latest){
-                    $ghost=ManagerAutomaticDraftService::suggestionStatus($conversationId,(int)$m['id'],(int)$latest['id']);
+                    $ghost=ManagerAutomaticDraftService::suggestionStatus($conversationId,(int)$m['id'],(int)$latest['id'],
+                        withReadReceipt:empty($d['owner_read'])&&!empty($d['read_state']['acknowledge'])&&!empty($d['read_state']['unread_count']));
                     if($ghost['draft_suggestion']!==null)ManagerHttp::revalidateSession((int)$m['id'],(string)$data['csrf']);
                     $d=array_replace($d,$ghost);
                 }

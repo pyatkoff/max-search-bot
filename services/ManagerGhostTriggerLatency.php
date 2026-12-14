@@ -123,6 +123,7 @@ final class ManagerGhostTriggerLatency
         $elapsed = $clock('received_to_visible_ms');
         $via = "JSON_EXTRACT($payload,'$.delivery_via')";
         if ($mysql) $via = "JSON_UNQUOTE($via)";
+        $pendingVia = $mysql ? "CAST($via AS BINARY)" : "$via COLLATE BINARY";
         $numberType = $mysql ? 'UNSIGNED' : 'INTEGER';
         $jobType = $mysql ? 'BINARY' : 'TEXT';
         $claimRow = "SELECT CAST(? AS $numberType) AS conversation_id, CAST(? AS $jobType) AS job_id,
@@ -133,11 +134,14 @@ final class ManagerGhostTriggerLatency
             $cohort = implode(' UNION ALL ', array_fill(0, count($batch), $claimRow));
             // Rank IDs first. A subsequent impression cannot fill in missing
             // diagnostics or supply a shorter duration for the first one.
+            // A confirmed pending version can precede the worker claim. Its
+            // acknowledgement can also arrive after the draft becomes ready.
             $events = $pdo->prepare("SELECT r.job_id,
                 MAX(CASE WHEN e.event_type='manager_ghost_shown' THEN $shown END) AS shown_ms,
                 MAX(CASE WHEN e.event_type='manager_ghost_received' THEN $ack END) AS read_ack_ms,
                 MAX(CASE WHEN e.event_type='manager_ghost_shown' THEN $via END) AS shown_via,
                 MAX(CASE WHEN e.event_type='manager_ghost_received' THEN $via END) AS read_ack_via,
+                MAX(CASE WHEN e.event_type='manager_ghost_pending_read' THEN $via END) AS pending_read_via,
                 MAX(CASE WHEN e.event_type='manager_ghost_shown' THEN $elapsed END) AS visible_ms
                 FROM (
                     SELECT c.job_id,e.id,ROW_NUMBER() OVER (PARTITION BY c.job_id,e.event_type
@@ -148,6 +152,8 @@ final class ManagerGhostTriggerLatency
                         AND $shown BETWEEN c.claimed_ms AND ".PHP_INT_MAX.")
                         OR (e.actor_type='system' AND e.event_type='manager_ghost_received' AND e.actor_id IS NULL
                         AND $ack BETWEEN c.claimed_ms AND ".PHP_INT_MAX.")
+                        OR (e.actor_type='system' AND e.event_type='manager_ghost_pending_read' AND e.actor_id IS NULL
+                        AND $pendingVia IN ('open','refresh') AND $ack BETWEEN 1 AND ".PHP_INT_MAX.")
                 ) r JOIN conversation_events e ON e.id=r.id
                 WHERE r.pos=1 GROUP BY r.job_id");
             $events->execute(array_merge(...$batch));
@@ -217,12 +223,21 @@ final class ManagerGhostTriggerLatency
             $group['draft_receipts']??=['read_ack_only'=>0,'shown_only'=>0,'both'=>0,'neither_observed'=>0];
             $routes=['open'=>0,'refresh'=>0,'status'=>0,'unknown'=>0];
             $group['draft_receipt_via']??=['read_ack'=>$routes,'shown'=>$routes];
+            $group['draft_pending_reads']??=['open'=>['shown'=>0,'no_shown_observed'=>0],
+                'refresh'=>['shown'=>0,'no_shown_observed'=>0]];
             $group['intervals_ms']['received_to_visible']??=[];
             if($r['draft_ready_ms']!==null){
                 $evidence=$r['read_ack_ms']!==null
                     ? ($r['shown_ms']!==null?'both':'read_ack_only')
                     : ($r['shown_ms']!==null?'shown_only':'neither_observed');
                 ++$group['draft_receipts'][$evidence];
+                // The first observed acknowledgement of a new read while pending
+                // cannot establish first opening or receipt of the reply. An
+                // impression may arrive in either order or in another session.
+                $pendingVia=$receipt['pending_read_via']??null;
+                if(isset($group['draft_pending_reads'][$pendingVia])){
+                    ++$group['draft_pending_reads'][$pendingVia][$r['shown_ms']!==null?'shown':'no_shown_observed'];
+                }
                 foreach(['read_ack','shown'] as $kind){
                     if($r[$kind.'_ms']===null)continue;
                     $via=$receipt[$kind.'_via']??null;

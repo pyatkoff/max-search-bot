@@ -659,6 +659,7 @@ function preparedReplyRun(): void
     preparedReplyTransferRetries();
     preparedReplyContinuation();
     preparedReplyLatePending();
+    preparedReplyPendingRead();
     preparedReplyOfferClaims();
     preparedReplyGhostAudit();
     require_once __DIR__.'/support/manager-supervision-regression.php';
@@ -1233,6 +1234,74 @@ function preparedReplyOfferClaims(): void
                 ManagerAutomaticDraftService::suggestion(101,1,2)===null && !empty($audit['ok'])
                 && !isset($audit['ghost_audit']) && $pdo->cacheWrites===$writes);
         }
+    }
+}
+
+function preparedReplyPendingRead(): void
+{
+    require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
+    require_once dirname(__DIR__).'/services/ManagerReadService.php';
+    foreach(['pending','ready','edited'] as $phase){
+        $pdo=preparedReplyFixture();
+        $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
+            ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32);
+            ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40) DEFAULT NULL");
+        if(PreparedReplyPdo::$mysqlFixture)$pdo->mutate('ALTER TABLE conversation_events MODIFY id INTEGER NOT NULL AUTO_INCREMENT');
+        preparedReplyShiftInboundClock($pdo);
+        $detail=static fn(int $owner=1)=>ManagerAutomaticDraftService::suggestionStatus(101,$owner,2,true,true);
+        $hint=['draft_suggestion'=>null,'ghost_pending'=>true];
+        preparedReplyCheck("$phase unqueued input has no receipt",$detail()===$hint);
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $start=count($pdo->executed);
+        $pending=$detail();
+        $reads=count($pdo->executed)-$start;
+        $mark=$pending['ghost_pending_read']??null;
+        preparedReplyCheck("$phase detail binds only the current pending version without a new query",
+            $reads===3 && $mark!==null && $pending===$hint+['ghost_pending_read'=>$mark]
+            && array_keys($mark)===['message_id','pending_version'] && $mark['message_id']===2
+            && preg_match('/^[a-f0-9]{64}$/D',$mark['pending_version'])
+            && !in_array($mark['pending_version'],[$job,ManagerAutomaticDraftService::ghostVersion($job)],true)
+            && !isset($detail(2)['ghost_pending_read']) && ManagerAutomaticDraftService::suggestionStatus(101,1,2)===$hint);
+        if($phase==='ready'){
+            ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>'Откуда вылет?']);
+            $ready=$detail();
+            preparedReplyCheck('ready response replaces the pending marker',
+                !empty($ready['draft_suggestion'])&&!isset($ready['ghost_pending_read']));
+        }
+        if($phase==='edited'){
+            $pdo->mutate("UPDATE messages SET text='Другой город' WHERE id=2");
+            $next=ManagerAutomaticDraftService::request(101,2);
+            preparedReplyCheck('the same ID can receive a different pending marker',
+                $job!==$next&&isset($detail()['ghost_pending_read'])&&$detail()['ghost_pending_read']!==$mark);
+        }
+        $receipt=$mark+['via'=>'open','ignored'=>'discard'];
+        $events=static fn()=>$pdo->query("SELECT event_type,actor_type,actor_id,payload_json FROM conversation_events
+            WHERE event_type IN ('manager_ghost_pending_read','manager_ghost_received','manager_ghost_shown')")->fetchAll(PDO::FETCH_ASSOC);
+        $pdo->guard=false;
+        try{
+            ManagerGhostTextTelemetry::receivedOnRead(101,2,2,$receipt);
+            ManagerGhostTextTelemetry::receivedOnRead(101,1,2,['via'=>'status']+$receipt);
+            ManagerGhostTextTelemetry::receivedOnRead(101,1,2,['version'=>ManagerAutomaticDraftService::ghostVersion($job)]+$receipt);
+            ManagerGhostTextTelemetry::receivedOnRead(101,1,2,['version'=>$mark['pending_version'],'via'=>'open','message_id'=>2]);
+            preparedReplyCheck("$phase wrong viewer, mixed markers and wrong route cannot report a read",$events()===[]);
+            if(PreparedReplyPdo::$mysqlFixture){
+                $read=ManagerReadService::snapshot(1,ManagerConversationService::visibleConversation(101,1));
+                $ack=ManagerReadService::acknowledge(1,101,[2],$read['context'],$receipt);
+                ManagerReadService::acknowledge(1,101,[2],$read['context'],$receipt);
+                preparedReplyCheck("$phase diagnostics cannot block a real read",($ack['read_state']['last_read_message_id']??0)===2);
+            }else ManagerGhostTextTelemetry::receivedOnRead(101,1,2,$receipt);
+            $records=$events();
+            if($phase==='edited'){
+                preparedReplyCheck('late pending receipt cannot be attributed to a successor',$records===[]);
+                continue;
+            }
+            $row=$records[0]??[];
+            $data=json_decode($row['payload_json']??'{}',true);
+            preparedReplyCheck("$phase first read records pending only, with no manager or arbitrary payload",
+                count($records)===1&&$row['event_type']==='manager_ghost_pending_read'
+                &&$row['actor_type']==='system'&&$row['actor_id']===null&&is_int($data['read_ack_ms']??null)
+                &&array_diff_key($data,['_recorded_clock'=>true,'read_ack_ms'=>true])===['job_id'=>$job,'delivery_via'=>'open']);
+        }finally{$pdo->guard=true;}
     }
 }
 
@@ -2421,6 +2490,48 @@ function preparedReplyGhostAudit(): void
                     $none=$cohort();
                     preparedReplyCheck('receipts from another version, dialogue, actor or invalid clock provide no evidence',
                         $none['draft_receipts']['neither_observed']===1&&$none['counts']['read_ack_ms']===0);
+                    $emptyRoute=['shown'=>0,'no_shown_observed'=>0];
+                    $emptyPending=['open'=>$emptyRoute,'refresh'=>$emptyRoute];
+                    $pending='manager_ghost_pending_read';
+                    foreach([[102,'system',null,$ack],[101,'manager',1,$ack],[101,'system',1,$ack],
+                        [101,'system',null,['job_id'=>substr($job,0,-8).'00000001']+$ack],
+                        [101,'system',null,['read_ack_ms'=>0]+$ack],
+                        [101,'system',null,['read_ack_ms'=>(string)$late]+$ack],
+                        [101,'system',null,['delivery_via'=>'status']+$ack],
+                        [101,'system',null,['delivery_via'=>'OPEN']+$ack]] as [$cid,$actor,$id,$payload]){
+                        ConversationControlService::event($cid,$pending,$actor,$id,$payload);
+                    }
+                    preparedReplyCheck('pending reads require this version, dialogue, system actor, route and server clock',
+                        ($cohort()['draft_pending_reads']??null)===$emptyPending);
+                    ConversationControlService::event(101,$pending,'system',null,['delivery_via'=>'refresh']+$ack);
+                    $refresh=$cohort();
+                    preparedReplyCheck('a pending acknowledgement can arrive after ready without implying receipt or display',
+                        $refresh['draft_pending_reads']===['open'=>$emptyRoute,'refresh'=>['shown'=>0,'no_shown_observed'=>1]]
+                        &&$refresh['draft_receipts']===$none['draft_receipts']&&$refresh['counts']['read_ack_ms']===0
+                        &&$refresh['intervals_ms']['ready_to_read_ack']['n']===0);
+                    ConversationControlService::event(101,'manager_ghost_shown','manager',1,
+                        ['job_id'=>$job,'shown_ms'=>$late-1]);
+                    $outOfOrder=$cohort();
+                    preparedReplyCheck('a show recorded before a delayed pending ack still belongs to this version',
+                        $outOfOrder['draft_pending_reads']===['open'=>$emptyRoute,'refresh'=>['shown'=>1,'no_shown_observed'=>0]]
+                        &&$outOfOrder['draft_receipts']['shown_only']===1);
+                    $pdo->exec("DELETE FROM conversation_events WHERE conversation_id=101 AND event_type='manager_ghost_shown'");
+                    // A waiting task can be acknowledged before the worker claims it.
+                    $beforeClaim=['read_ack_ms'=>$claim-1]+$ack;
+                    ConversationControlService::event(101,$pending,'system',null,$beforeClaim);
+                    ConversationControlService::event(101,$pending,'system',null,['delivery_via'=>'refresh']+$beforeClaim);
+                    $pdo->guard=true;
+                    try {
+                        $reads=count($pdo->executed);
+                        $pendingOnly=$cohort();
+                    } finally { $pdo->guard=false; }
+                    preparedReplyCheck('one first pending read per version shares the existing two aggregate queries',
+                        $pendingOnly['draft_pending_reads']===['open'=>['shown'=>0,'no_shown_observed'=>1],'refresh'=>$emptyRoute]
+                        &&count($pdo->executed)===$reads+2&&!str_contains(json_encode($pendingOnly,JSON_THROW_ON_ERROR),$job));
+                    $pdo->exec("UPDATE manager_ghost_trigger_latency SET has_draft=0 WHERE trigger_source='cron'");
+                    preparedReplyCheck('pending evidence alone cannot enter the usable draft cohort',
+                        $cohort()['draft_pending_reads']===$emptyPending);
+                    $pdo->exec("UPDATE manager_ghost_trigger_latency SET has_draft=1 WHERE trigger_source='cron'");
                     ConversationControlService::event(101,'manager_ghost_received','system',null,
                         ['read_ack_ms'=>$late+30,'delivery_via'=>'refresh']+$ack);
                     ConversationControlService::event(101,'manager_ghost_received','system',null,$ack);
@@ -2450,6 +2561,9 @@ function preparedReplyGhostAudit(): void
                     preparedReplyCheck('both receipts for the same ready version survive a long history',
                         array_values($lateShown['groups'])[0]['mine']['cron']['draft_receipts']['both']===1);
                     $first=array_values($lateShown['groups'])[0]['mine']['cron'];
+                    preparedReplyCheck('the same version can have a pending read, a ready receipt and an observed impression',
+                        $first['draft_pending_reads']===['open'=>['shown'=>1,'no_shown_observed'=>0],'refresh'=>$emptyRoute]
+                        &&$first['counts']['read_ack_ms']===1&&$first['counts']['shown_ms']===1);
                     preparedReplyCheck('the first shown event supplies both its route and elapsed time even in a tie',
                         $first['draft_receipt_via']['shown']===['open'=>0,'refresh'=>0,'status'=>1,'unknown'=>0]
                         &&$first['draft_receipt_via']['read_ack']['open']===1

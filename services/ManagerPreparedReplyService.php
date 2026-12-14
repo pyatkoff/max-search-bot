@@ -64,7 +64,8 @@ final class ManagerPreparedReplyService
         return self::automaticHead($conversationId,$touristMessageId)[0];
     }
 
-    /** Read only metadata for the authorized editor. A ready ID still needs ownedAutomatic(). */
+    /** [matching job or null, pending hint]. An unqueued hint has no job.
+     * Only a non-pending ID may proceed to ownedAutomatic(). */
     public static function automaticScreenState(int $cid,int $viewer,int $latest,array $source,bool $checkPending): array
     {
         $pdo=ConversationDb::connection();
@@ -104,15 +105,17 @@ final class ManagerPreparedReplyService
                 WHERE c.id=? AND c.manager_id=? AND c.status='manager' AND c.project_key='anytour' AND c.is_test=0");
             $q->execute([$cid,$viewer]);
             $scope=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
-            return [null,$scope!==false && (int)$scope['tail_id']===$latest
-                && ManagerPreparationPolicy::matchesInventory($job+$scope)];
+            $pending=$scope!==false && (int)$scope['tail_id']===$latest
+                && ManagerPreparationPolicy::matchesInventory($job+$scope);
+            return [$pending?$job['job_id']:null,$pending];
         }
         $last=$pdo->prepare("SELECT MAX(m.id) FROM messages m JOIN conversations c ON c.id=m.conversation_id
             WHERE c.id=? AND c.manager_id=? AND c.status='manager' AND c.project_key='anytour' AND c.is_test=0");
         $last->execute([$cid,$viewer]);
         if((int)$last->fetchColumn()!==$latest)return [null,false];
         if(!$same)return [null,ManagerPreparationPolicy::effective($pdo,$viewer,$cid,'anytour')['allowed']];
-        return [null,self::waitingTakeOwner($pdo,$job)===$viewer];
+        $pending=self::waitingTakeOwner($pdo,$job)===$viewer;
+        return [$pending?$job['job_id']:null,$pending];
     }
 
     public static function automaticBaseId(int $conversationId, int $touristMessageId): string

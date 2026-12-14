@@ -859,6 +859,21 @@ visible source question. The server records `read_ack_ms` when it processes
 that acknowledgement. `ready_to_read_ack` includes time before the manager
 reads the question and cannot measure network latency or first opening.
 Already-read questions and late suggestions may lack this receipt.
+An owned Manager2 detail with unread messages can also carry an opaque
+marker for a specific pending job. The marker is distinct from the ready
+version and absent before enqueue. Only the existing acknowledgement of
+the visible source question can echo it. If the job finishes before that
+acknowledgement arrives, the event still describes the pending state of
+the detail. It does not count as receipt of a draft or a display.
+
+For usable drafts, `draft_pending_reads` groups the earliest such event per
+version by `open` or `refresh` and by `shown` or `no_shown_observed`. These
+counts overlap the draft receipt groups. A display in another session can
+qualify and events can arrive in either order. This cannot establish the
+first opening ever, the reason a display was not recorded, or what the
+manager saw in an already-read conversation. No new browser request is
+made, and the event stores neither message text nor a manager identifier.
+
 For the same draft cohort, `draft_receipt_via` counts the first observed
 read acknowledgement and first observed impression separately. Each can
 come from `open` (including a restored or reopened dialogue), `refresh` or

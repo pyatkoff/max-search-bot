@@ -10,29 +10,34 @@ final class ManagerGhostTextTelemetry
     private const TAKE='manager_waiting_ghost_at_take';
     private const UI=['shown','accepted','edited'];
 
-    /** Browser received this version when its source question was read.
+    /** Browser saw a pending marker or received a draft with the visible question.
      * This is neither a Ghost impression nor permission to accept/edit it. */
     public static function receivedOnRead(int $cid,int $manager,int $message,array $receipt): void
     {
         $via=$receipt['via']??null;
-        $version=$receipt['version']??null;
+        $pending=array_key_exists('pending_version',$receipt);
+        if($pending&&(array_key_exists('version',$receipt)||$via==='status'))return;
+        $version=$receipt[$pending?'pending_version':'version']??null;
         if(ProjectConfig::projectId()!=='anytour'||$manager<1||$message<1||$cid<1
             ||($receipt['message_id']??null)!==$message||!in_array($via,['open','refresh','status'],true)
             ||!is_string($version)||!preg_match('/^[a-f0-9]{64}$/D',$version))return;
         $pdo=ConversationDb::connection();
         if($pdo->inTransaction())return;
         $job=ManagerPreparedReplyService::automaticJobId($cid,$message);
-        if(!hash_equals(ManagerAutomaticDraftService::ghostVersion($job),$version))return;
-        // Check assignment and the exact ready job at insertion. Never copy the
-        // client payload, manager identity, text or a reason for non-display.
+        $expected=$pending?ManagerAutomaticDraftService::pendingReadVersion($job):ManagerAutomaticDraftService::ghostVersion($job);
+        if(!hash_equals($expected,$version))return;
+        // The worker may have finished while the acknowledgement was in flight.
+        // Keep the state the browser received, even when the same job is now ready.
+        $event=$pending?'manager_ghost_pending_read':'manager_ghost_received';
+        $state=$pending?"j.status IN ('pending','ready')":"j.status='ready'";
         $payload=ConversationRecordClock::stamp(['job_id'=>$job,'delivery_via'=>$via,
             'read_ack_ms'=>ManagerGhostTriggerLatency::now()]);
         $q=$pdo->prepare("INSERT INTO conversation_events (conversation_id,event_type,actor_type,payload_json)
-            SELECT c.id,'manager_ghost_received','system',?
+            SELECT c.id,?,'system',?
             FROM conversations c JOIN manager_prepared_replies j ON j.conversation_id=c.id
             WHERE c.id=? AND c.manager_id=? AND c.project_key='anytour' AND c.is_test=0 AND c.status='manager'
-                AND j.job_id=? AND j.status='ready' AND j.project_key=c.project_key AND j.manager_id IN (0,?)");
-        $q->execute([json_encode($payload,JSON_THROW_ON_ERROR),$cid,$manager,$job,$manager]);
+                AND j.job_id=? AND $state AND j.project_key=c.project_key AND j.manager_id IN (0,?)");
+        $q->execute([$event,json_encode($payload,JSON_THROW_ON_ERROR),$cid,$manager,$job,$manager]);
     }
 
     public static function record(int $cid,int $manager,int $message,string $event,?string $version=null,mixed $delivery=null): bool

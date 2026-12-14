@@ -301,7 +301,7 @@ final class ManagerAutomaticDraftService
     }
 
     /** The caller authorizes the owned conversation before using the pending hint. */
-    public static function suggestionStatus(int $conversationId, int $viewer, int $displayedLatest, bool $checkPending = true): array
+    public static function suggestionStatus(int $conversationId, int $viewer, int $displayedLatest, bool $checkPending = true, bool $withReadReceipt = false): array
     {
         $pdo=ConversationDb::connection();
         $status=['draft_suggestion'=>null,'ghost_pending'=>false];
@@ -310,8 +310,19 @@ final class ManagerAutomaticDraftService
         [$id,$status['ghost_pending']]=ManagerPreparedReplyService::automaticScreenState(
             $conversationId,$viewer,$displayedLatest,$source,$checkPending);
         if($id===null)return $status;
+        if($status['ghost_pending']){
+            if($withReadReceipt)$status['ghost_pending_read']=[
+                'message_id'=>$source['id'],'pending_version'=>self::pendingReadVersion($id)];
+            return $status;
+        }
         $status['draft_suggestion']=self::readySuggestion($conversationId,$viewer,$displayedLatest,null,$source,$id);
         return $status;
+    }
+
+    /** A pending read must never authorize a ready receipt or an impression. */
+    public static function pendingReadVersion(string $job): string
+    {
+        return hash('sha256','ghost-pending-read-v1:'.$job);
     }
 
     /** A browser receipt identifies one immutable attempt without exposing the queue ID. */
