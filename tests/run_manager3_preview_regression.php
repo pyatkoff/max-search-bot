@@ -347,6 +347,28 @@ PHP, $currentClass);
     $package=proc_open(['python3','-B','tests/run_manager3_interface_regression.py'],
         [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR],$packagePipes,$root);
     m3check(is_resource($package)&&proc_close($package)===0,'Manager3 package switch and rollback');
+    // Exercise separate build and receipt processes with disposable repositories only.
+    foreach (['build_source', 'ui_pair'] as $suite) {
+        $test = proc_open(['python3', '-B', 'tests/run_manager3_'.$suite.'.py'],
+            [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $testPipes, $root);
+        m3check(is_resource($test) && proc_close($test) === 0, 'Manager3 '.$suite);
+    }
+    $receiver = proc_open(['node', 'tests/run_manager3_build_artifact.js'],
+        [0=>['file','/dev/null','r'],1=>['pipe','w'],2=>STDERR], $receiverPipes, $root);
+    m3check(is_resource($receiver), 'Manager3 receiver started');
+    $output = stream_get_contents($receiverPipes[1]);
+    fclose($receiverPipes[1]);
+    m3check(proc_close($receiver) === 0, 'Manager3 receipt regression');
+    $receipts = json_decode($output, true, 64, JSON_THROW_ON_ERROR);
+    $kinds = ['css', 'js', 'css+js'];
+    m3check(is_array($receipts) && array_keys($receipts) === array_keys($kinds), 'Manager3 receipt coverage');
+    foreach ($kinds as $index => $kind) {
+        $receipt = $receipts[$index]['result'] ?? [];
+        m3check(($receipt['kind'] ?? null) === $kind && ($receipt['phase'] ?? null) === 'transport_only'
+            && ($receipt['manager3_admitted'] ?? null) === false && ($receipt['perform_actions'] ?? null) === false,
+            'Manager3 isolated receipt '.$kind);
+    }
+    echo "MANAGER3 RECEIVER: css, js, css+js verified with rollback in temporary repositories only\n";
     echo "MANAGER3 PREVIEW: $passed passed\n";
 }finally{
     if(is_resource($server)){proc_terminate($server);foreach($pipes as $pipe)if(is_resource($pipe))fclose($pipe);proc_close($server);}
