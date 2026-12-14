@@ -42,7 +42,8 @@ class Prewrite(unittest.TestCase):
             (self.private / name / 'operation.lock').touch()
         self.git('init', '-q')
         for path in (*ui.INTERFACE_CORE, 'tools/manager3_ui_package.py', 'tools/manager3_ui_snapshot.py',
-                     'tools/manager3_deploy_prewrite.py'):
+                     'tools/manager3_deploy_prewrite.py', 'tools/manager3_ui_switch_result.py',
+                     'tools/manager3_ui_switch.py'):
             target = self.app / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((ROOT / path).read_bytes())

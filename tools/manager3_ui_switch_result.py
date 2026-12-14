@@ -29,6 +29,14 @@ class Observer:
                 'application_sha': base, 'repository_sha': self.merge, 'source': source, 'version': version,
                 'assets': {name: sha256(value).hexdigest() for name, value in self.bodies}}
 
+    def snapshot_digest(self):
+        """Short-lived link between locked observations across processes."""
+        if self._first is None:
+            raise ValueError('missing Manager3 observation')
+        receipt, observed = self._first
+        data = (receipt, observed.receipt, observed.state, observed.identity)
+        return sha256(json.dumps(data, separators=(',', ':')).encode()).hexdigest()
+
     def observe_locked(self, fd=6):
         """Call before and after the GETs on the same observer. Caller owns the existing locks."""
         base, source, version = self.expected.receipt
