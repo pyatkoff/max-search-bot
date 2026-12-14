@@ -24,6 +24,25 @@ deploy_invalidate_writer_state() {
   local receipt="$private_root/app-writer-state.json"
   [[ -d "$private_root" && "$(realpath -e -- "$private_root")" == "$private_root" ]] || return 1
   [[ ! -L "$receipt" && ( ! -e "$receipt" || -f "$receipt" ) ]] || return 1
+  # No registry creation. When present, keep FD 6 in the existing writer
+  # shell after monitor (9), catalogue (8) and Manager2 (7). Shared access
+  # allows PHP readers while preventing an independent switch during CORE.
+  local registry="$private_root/manager3-ui-releases"
+  if [[ -e "$registry" || -L "$registry" ]]; then
+    [[ -d "$registry" && "$(realpath -e -- "$registry")" == "$registry" &&
+       -f "$registry/operation.lock" && ! -L "$registry/operation.lock" ]] || return 1
+    exec 6< "$registry/operation.lock" || return 1
+    flock --shared --nonblock 6 || return 1
+    # Only use helpers already installed by an earlier reviewed CORE.
+    local helper blob
+    for helper in tools/manager3_{deploy_prewrite,ui_package,ui_snapshot}.py; do
+      [[ -f "$helper" && ! -L "$helper" ]] || return 1
+      blob="$(git --no-replace-objects rev-parse --verify "HEAD:$helper")" || return 1
+      [[ "$(git hash-object --no-filters -- "$helper")" == "$blob" ]] || return 1
+    done
+    python3 -ISB tools/manager3_deploy_prewrite.py "$1" "$deploy_monitor_journal" || return 1
+    deploy_check_locked_migration_inodes || return 1
+  fi
   rm -f -- "$receipt"
 }
 
