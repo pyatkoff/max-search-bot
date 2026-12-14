@@ -18,6 +18,36 @@ const denied = async promise => assert.rejects(promise, error => {
   return true;
 });
 
+test('private attachment bound to the conversation and still-current login after blob decoding',async()=>{
+  const input={conversation_id:101,message_id:22,attachment:0,revision:'9'.repeat(64)};
+  const signal=new AbortController().signal;
+  const bytes=(type='image/png',cache='no-store')=>new Response('raw',{headers:{
+    'Content-Type':type,'Cache-Control':cache,'Content-Length':'3','X-Content-Type-Options':'nosniff'}});
+  const f=fixture(()=>bytes());
+  assert.equal(await (await f.transport.readAttachment(input,signal)).text(),'raw');
+  assert.deepEqual(JSON.parse(f.requests[0][1].body),{action:'attachment',...input,csrf:f.current.csrf});
+  await denied(f.transport.readAttachment({...input,url:'https://example.test'},signal));
+  assert.equal(f.requests.length,1);
+  for (const invalid of [bytes('text/html'),bytes('image/svg+xml'),bytes('image/png','public'),response()]) {
+    await denied(fixture(()=>invalid).transport.readAttachment(input,signal));
+  }
+  let deniedCount=0;
+  const statusTransport=status=>createManager3Transport({currentSession:session,onDenied:()=>deniedCount++,
+    fetchImpl:()=>new Response('',{status})});
+  await denied(statusTransport(404).readAttachment(input,signal));
+  assert.deepEqual(await statusTransport(413).readAttachment(input,signal),{tooLarge:true});
+  assert.equal(deniedCount,0);
+  await denied(statusTransport(403).readAttachment(input,signal));
+  assert.equal(deniedCount,1);
+  const changed=fixture(()=>{
+    const r=bytes();
+    const read=r.blob.bind(r);
+    r.blob=async()=>{const blob=await read();changed.current.generation++;return blob};
+    return r;
+  });
+  await denied(changed.transport.readAttachment(input,signal));
+});
+
 function fixture(reply = () => response()) {
   const current = session(), requests = [];
   const currentSession = () => current;
@@ -32,7 +62,7 @@ test('passive until explicit reader actions, two exact same-origin requests with
   const f = fixture(n => response(n === 1 ? page : detail));
   let view;
   const reader = createManager3Reader({...f.transport, currentSession:f.currentSession, present:value => view = value});
-  assert.deepEqual(Object.keys(f.transport), ['readInbox','readConversation']);
+  assert.deepEqual(Object.keys(f.transport), ['readInbox','readConversation','readAttachment']);
   assert.deepEqual(f.requests, []);
   assert.equal(await reader.list('all'), true);
   assert.equal(await reader.open(view.rows[0]), true);

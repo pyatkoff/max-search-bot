@@ -880,7 +880,7 @@ function preparedReplyManager3Inbox(): void
     preparedReplyCheck('M3 list uses working name and current message only',
         ($single['conversations'][0]??null)===['id'=>101,'project_key'=>'anytour','channel'=>'telegram',
             'display_name'=>'PRIVATE working label','last_preview_text'=>'Подберите тур в Турцию на двоих, бюджет 200000 рублей.',
-            'priority_reason'=>'recent','next_action'=>'reply'] && !$single['has_more'] && $single['viewer_id']===2);
+            'priority_reason'=>'recent','next_action'=>'reply','latest_message_id'=>2] && !$single['has_more'] && $single['viewer_id']===2);
     $dir=sys_get_temp_dir().'/m3-portrait-'.bin2hex(random_bytes(6));
     mkdir($dir,0700);
     $fetches=0;
