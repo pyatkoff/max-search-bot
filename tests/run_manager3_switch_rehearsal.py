@@ -1,5 +1,6 @@
 """One disposable checkout per test. There is deliberately no production writer entry point."""
 from hashlib import sha256
+import subprocess
 import json
 import fcntl
 from pathlib import Path
@@ -136,9 +137,24 @@ class Switch(unittest.TestCase):
                 fcntl.flock(fd, fcntl.LOCK_EX)
                 result = observer.observe_locked(fd)
                 fcntl.flock(fd, fcntl.LOCK_SH)
-                self.assertEqual(result, observer.result(responses()))
+                bodies = responses()
+                self.assertEqual(result, observer.result(bodies))
                 fcntl.flock(fd, fcntl.LOCK_EX)
                 self.assertEqual(result, observer.observe_locked(fd))
+            if action == 'activate':
+                # Feed the exact Python receipt and four PHP response bodies to
+                # the runner. Its independent package has no live registry files.
+                output = self.home / ('build-' + operation)
+                ui.prepare(self.app, self.base, self.source, output, interface=True)
+                payload = dict(package=self.package, merge=self.merge, operation=operation,
+                               activation=result, bodies={k: v.decode() for k, v in bodies.items()})
+                raw = subprocess.check_output(
+                    ['node', str(fixture.ROOT / 'tests/manager3_interface_receipt.cjs'),
+                     str(self.app), str(output)], input=json.dumps(payload).encode(), timeout=20)
+                proof = json.loads(raw)
+                self.assertEqual((self.base, self.merge, 'pending_closure', False),
+                                 (proof['application_sha'], proof['repository_sha'],
+                                  proof['phase'], proof['baseline_eligible']))
             print(json.dumps(result, sort_keys=True), flush=True)
         return log
 
