@@ -826,7 +826,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const preview=el('p','m3in-answer');
     preview.tabIndex=-1;
     preview.hidden=true;
-    const active=()=>isCurrent() && body.contains(field);
+    const regular=el('div','');
+    const active=()=>isCurrent() && !regular.hidden && body.contains(field);
     const valid=()=>!changed && suggestion && suggestion.expiresAt>Date.now();
     function remember() {
       const draft=item.draft;
@@ -934,6 +935,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       idea.hidden=insert.hidden=!available;
       idea.textContent=available?suggestion.text:'';
       const ready=preview.hidden && !changed && quote!==null && trip.panel.hidden;
+      clarify.hidden=changed || !preview.hidden || !trip.panel.hidden || quote!==null;
       const revised=ready && item.revision;
       const issue=ready && inspect();
       confirmText.hidden=!ready || !needsReview();
@@ -997,7 +999,54 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       }
       update();
     });
+    // Only these questions may enter the alternate preview. Keep the draft
+    // and calculation intact, including any unverified manual edits.
+    let dismissQuestions=null;
+    const clarify=button('m3in-only','Уточнить без цены',event=>{
+      if (!active() || changed || clarify.hidden || event.detail>1 || trip.value()!==null) return;
+      remember();
+      regular.hidden=true;
+      const panel=el('section','m3in-clarify'), choices=el('div','');
+      const answer=el('p','');
+      answer.setAttribute('role','status');
+      const here=()=>isCurrent() && !changed && body.contains(panel);
+      const questions=[
+        ['Даты','Какие даты вылета и возвращения вам подойдут?'],
+        ['Туристы','Сколько человек поедет и сколько лет будет детям на момент поездки?'],
+        ['Перелёт','Откуда удобнее вылетать и есть ли пожелания по рейсу?'],
+        ['Багаж','Сколько мест багажа нужно на всех туда и обратно?']
+      ];
+      const selected=new Set();
+      for (const [label,text] of questions) {
+        const option=button('',label,event=>{
+          if (!here() || event.detail>1) return;
+          if (!selected.delete(text)) selected.add(text);
+          option.setAttribute('aria-pressed',String(selected.has(text)));
+          answer.textContent=[...selected].join('\n');
+        });
+        option.setAttribute('aria-pressed','false');
+        choices.append(option);
+      }
+      dismissQuestions=()=>{
+        panel.remove();
+        selected.clear();
+        answer.textContent='';
+        panel.replaceChildren();
+        regular.hidden=false;
+        dismissQuestions=null;
+      };
+      const back=button('m3in-only','К черновику',event=>{
+        if (!here() || event.detail>1) return;
+        dismissQuestions();
+        update();
+        resume();
+      });
+      panel.append(el('strong','','Что уточнить у туриста?'),choices,answer,back);
+      body.append(panel);
+      choices.firstChild.focus();
+    });
     function leave() {
+      dismissQuestions?.();
       verified.checked=false;
       remember();
       trip.close();
@@ -1005,7 +1054,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       showPrices(false,false);
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(idea,insert,trip.toggle,trip.panel,receipt,note,outdated,overwrite,park,field,history,confirmText,only,preview,check);
+    regular.append(idea,insert,trip.toggle,trip.panel,receipt,note,clarify,outdated,overwrite,park,field,history,confirmText,only,preview,check);
+    body.append(regular);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       verified.checked=false;
@@ -1030,7 +1080,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     function sync(next,stale=false) {
       suggestion=next;
       changed=stale;
-      if (stale) {verified.checked=false;trip.close()}
+      if (stale) {dismissQuestions?.();verified.checked=false;trip.close()}
       if (stale || (inserted && !valid())) {
         if (!item.draft) field.value='';
         inserted=false;
@@ -1040,6 +1090,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (active()) update();
     }
     return {sync,restore,leave,destroy() {
+      dismissQuestions?.();
       if (active()) leave();
       else trip.close();
       suggestion=null;

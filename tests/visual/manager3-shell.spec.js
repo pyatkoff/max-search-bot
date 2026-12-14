@@ -5543,3 +5543,119 @@ base('Manager3 CORE checks a full total before the first preview of one offer',a
   await expect(preview).toContainText('Море · 215 000 ₽');
   await expect(preview).not.toContainText('209000');
 });
+
+for (const width of [390,1440]) {
+  base('Manager3 CORE asks about baggage after expiry without losing the revised reply at '+width,async({page})=>{
+    await page.clock.install();
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:800});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), toggle=dialog.locator('.m3in-trip-toggle');
+    const preview=dialog.locator('.m3in-answer'), check=dialog.locator('.m3in-check');
+    const group=dialog.locator('fieldset'), until=dialog.locator('[data-trip=until]');
+    const apply=dialog.locator('.m3in-trip-apply'), clarify=dialog.getByRole('button',{name:'Уточнить без цены'});
+    const draft='Итого 215 000 ₽. У отеля песчаный пляж.';
+    await field.fill(draft);
+    await field.evaluate(e=>e.setSelectionRange(22,27,'backward'));
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(group,'Сад','209000','extra');
+    await group.locator('[data-trip=outFee]').fill('3000');
+    await group.locator('[data-trip=inFee]').fill('3000');
+    await until.fill(await page.evaluate(()=>new Date(Date.now()+120000-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16)));
+    await apply.click();
+    await expect(clarify).toBeHidden();
+    await check.click();
+    await expect(preview).toContainText('215 000 ₽');
+    await page.clock.fastForward(125000);
+    await expect(check).toBeDisabled();
+    await expect(preview).toBeEmpty();
+    await expect(clarify).toBeVisible({timeout:1200});
+    await clarify.click();
+    const ask=dialog.locator('.m3in-clarify'), answer=ask.getByRole('status');
+    await expect(dialog.locator('.m3in-question')).toHaveText('Сообщение 2');
+    await expect(answer).toBeEmpty();
+    await expect(field).not.toBeVisible();
+    const dates=ask.getByRole('button',{name:'Даты'}), bags=ask.getByRole('button',{name:'Багаж'});
+    await dates.click();
+    await bags.click();
+    await expect(answer).toContainText('даты');
+    await expect(answer).toContainText('багажа');
+    await dates.click();
+    await expect(answer).toHaveText('Сколько мест багажа нужно на всех туда и обратно?');
+    expect(await dialog.innerText()).not.toMatch(/215|209|Сад|SU 101|песчаный|₽/);
+    expect(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+    const stale=await bags.elementHandle();
+    await ask.getByRole('button',{name:'К черновику'}).click();
+    await stale.evaluate(e=>e.click());
+    await expect(field).toHaveValue(draft);
+    await expect(field).toBeFocused();
+    expect(await field.evaluate(e=>[e.selectionStart,e.selectionEnd,e.selectionDirection])).toEqual([22,27,'backward']);
+    await expect(check).toBeDisabled();
+    await toggle.click();
+    await expect(group.locator('[data-trip=hotel]')).toHaveValue('Сад');
+    await expect(group.locator('[data-trip=inFee]')).toHaveValue('3000');
+    await expect(until).toHaveValue('');
+    await group.locator('[data-trip=inFee]').fill('4000');
+    await until.fill('2097-04-01T10:00');
+    await apply.click();
+    await expect(field).toHaveValue(draft);
+    await expect(dialog.getByRole('checkbox')).toBeDisabled();
+    await dialog.getByText('Отложить фразы с прежней ценой').click();
+    await dialog.getByRole('checkbox').check();
+    await check.click();
+    await expect(preview).toContainText('У отеля песчаный пляж.');
+    await expect(preview).toContainText('216 000 ₽');
+    await expect(preview).not.toContainText('215');
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation']);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const interruption of ['trip change','new message','access loss']) {
+  base('Manager3 CORE clears the separate question preview on '+interruption,async({page})=>{
+    let release;
+    const gate=new Promise(done=>release=done);
+    const {errors}=await openCoreChat(page,gate,{size:3,denyFollowUp:interruption==='access loss',nextQuestion:'А на неделю позже?'});
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), toggle=dialog.locator('.m3in-trip-toggle');
+    const clarify=dialog.getByRole('button',{name:'Уточнить без цены'}), panel=dialog.locator('.m3in-clarify');
+    const trip=dialog.getByLabel('Поездка',{exact:true});
+    const draft='Мой расчёт 215 000 ₽';
+    try {
+      await page.locator('.m3in-write').click();
+      await field.fill(draft);
+      await toggle.click();
+      await dialog.locator('[data-trip=people]').fill('2');
+      await toggle.click();
+      await clarify.click();
+      const option=panel.getByRole('button',{name:'Перелёт'});
+      await option.click();
+      await expect(panel.getByRole('status')).toHaveText('Откуда удобнее вылетать и есть ли пожелания по рейсу?');
+      const stale=await option.elementHandle(), output=await panel.getByRole('status').elementHandle(), before=await field.elementHandle();
+      if (interruption==='trip change') {
+        await trip.selectOption('new');
+        await expect(field).toHaveValue('');
+        await expect(clarify).toBeHidden();
+        await trip.selectOption('0');
+        await expect(field).toHaveValue(draft);
+        await clarify.click();
+        await expect(panel.getByRole('status')).toBeEmpty();
+      } else {
+        release();
+        await expect(panel).toHaveCount(0);
+        if (interruption==='new message') {
+          await expect(dialog.locator('.m3in-warning')).toContainText('Диалог изменился');
+          await expect(clarify).toBeHidden();
+          await expect(field).toHaveValue(draft);
+        } else {
+          await expect(dialog).toHaveCount(0);
+          expect(await before.evaluate(e=>e.value)).toBe('');
+        }
+      }
+      await stale.evaluate(e=>e.click());
+      expect(await output.evaluate(e=>e.textContent)).toBe('');
+      expect(errors).toEqual([]);
+    } finally {release();}
+  });
+}
