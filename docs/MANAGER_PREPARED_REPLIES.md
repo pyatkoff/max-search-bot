@@ -841,6 +841,15 @@ visible source question. The server records `read_ack_ms` when it processes
 that acknowledgement. `ready_to_read_ack` includes time before the manager
 reads the question and cannot measure network latency or first opening.
 Already-read questions and late suggestions may lack this receipt.
+For the same draft cohort, `draft_receipt_via` counts the first observed
+read acknowledgement and first observed impression separately. Each can
+come from `open` (including a restored or reopened dialogue), `refresh` or
+`status`. A missing or unrecognized route on an event counts as `unknown`.
+Absent events add no route counts. An open route cannot establish
+the first time the manager opened the conversation. For impressions with a
+known route, `received_to_visible` uses only the duration reported on that
+first event, from local receipt to observed visibility, including any wait
+while the editor was occupied. It does not use server clock differences.
 The first valid event of each kind can arrive after the attempt window.
 The two events identify the same job and conversation, potentially across
 sessions. Missing evidence cannot establish a lost draft or an unopened chat.
@@ -864,6 +873,9 @@ A background continuation carries its exact input ID even when it has
 no webhook timing stamp. If the context changes while that worker runs,
 it can hand off to the new revision after releasing both leases. A missing
 child process still leaves recovery to the scheduled pass.
+If the conversation or both model slots are busy, the exact continuation
+uses the inbound worker's three bounded waits before claiming. The worker
+holds neither lock during a wait. Opening the editor adds no wait for a slot.
 For the current job, the collector and the inbound worker resolve the
 latest revision and read its row in one statement. ID-only checks keep
 their narrow query. The context reader checks for a manager reply outside

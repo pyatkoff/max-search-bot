@@ -120,6 +120,9 @@ final class ManagerGhostTriggerLatency
         };
         $shown = $clock('shown_ms');
         $ack = $clock('read_ack_ms');
+        $elapsed = $clock('received_to_visible_ms');
+        $via = "JSON_EXTRACT($payload,'$.delivery_via')";
+        if ($mysql) $via = "JSON_UNQUOTE($via)";
         $numberType = $mysql ? 'UNSIGNED' : 'INTEGER';
         $jobType = $mysql ? 'BINARY' : 'TEXT';
         $claimRow = "SELECT CAST(? AS $numberType) AS conversation_id, CAST(? AS $jobType) AS job_id,
@@ -128,16 +131,25 @@ final class ManagerGhostTriggerLatency
         foreach (array_chunk($claims, 250) as $batch) {
             // Return at most one row per claim, even with repeated or late impressions.
             $cohort = implode(' UNION ALL ', array_fill(0, count($batch), $claimRow));
-            $events = $pdo->prepare("SELECT c.job_id,
-                MIN(CASE WHEN e.event_type='manager_ghost_shown' THEN $shown END) AS shown_ms,
-                MIN(CASE WHEN e.event_type='manager_ghost_received' THEN $ack END) AS read_ack_ms
-                FROM ($cohort) c
-                JOIN conversation_events e ON e.conversation_id=c.conversation_id AND $job=c.job_id
-                WHERE (e.actor_type='manager' AND e.event_type='manager_ghost_shown'
-                    AND $shown BETWEEN c.claimed_ms AND ".PHP_INT_MAX.")
-                    OR (e.actor_type='system' AND e.event_type='manager_ghost_received' AND e.actor_id IS NULL
-                    AND $ack BETWEEN c.claimed_ms AND ".PHP_INT_MAX.")
-                GROUP BY c.job_id");
+            // Rank IDs first. A subsequent impression cannot fill in missing
+            // diagnostics or supply a shorter duration for the first one.
+            $events = $pdo->prepare("SELECT r.job_id,
+                MAX(CASE WHEN e.event_type='manager_ghost_shown' THEN $shown END) AS shown_ms,
+                MAX(CASE WHEN e.event_type='manager_ghost_received' THEN $ack END) AS read_ack_ms,
+                MAX(CASE WHEN e.event_type='manager_ghost_shown' THEN $via END) AS shown_via,
+                MAX(CASE WHEN e.event_type='manager_ghost_received' THEN $via END) AS read_ack_via,
+                MAX(CASE WHEN e.event_type='manager_ghost_shown' THEN $elapsed END) AS visible_ms
+                FROM (
+                    SELECT c.job_id,e.id,ROW_NUMBER() OVER (PARTITION BY c.job_id,e.event_type
+                        ORDER BY CASE WHEN e.event_type='manager_ghost_shown' THEN $shown ELSE $ack END,e.id) AS pos
+                    FROM ($cohort) c
+                    JOIN conversation_events e ON e.conversation_id=c.conversation_id AND $job=c.job_id
+                    WHERE (e.actor_type='manager' AND e.event_type='manager_ghost_shown'
+                        AND $shown BETWEEN c.claimed_ms AND ".PHP_INT_MAX.")
+                        OR (e.actor_type='system' AND e.event_type='manager_ghost_received' AND e.actor_id IS NULL
+                        AND $ack BETWEEN c.claimed_ms AND ".PHP_INT_MAX.")
+                ) r JOIN conversation_events e ON e.id=r.id
+                WHERE r.pos=1 GROUP BY r.job_id");
             $events->execute(array_merge(...$batch));
             while ($event = $events->fetch(PDO::FETCH_ASSOC)) {
                 $receipts[$event['job_id']] = $event;
@@ -203,11 +215,24 @@ final class ManagerGhostTriggerLatency
             $group['counts']['draft_ready_ms']=($group['counts']['draft_ready_ms']??0)+(int)($r['draft_ready_ms']!==null);
             // The two events can arrive in either order and either may be missing.
             $group['draft_receipts']??=['read_ack_only'=>0,'shown_only'=>0,'both'=>0,'neither_observed'=>0];
+            $routes=['open'=>0,'refresh'=>0,'status'=>0,'unknown'=>0];
+            $group['draft_receipt_via']??=['read_ack'=>$routes,'shown'=>$routes];
+            $group['intervals_ms']['received_to_visible']??=[];
             if($r['draft_ready_ms']!==null){
                 $evidence=$r['read_ack_ms']!==null
                     ? ($r['shown_ms']!==null?'both':'read_ack_only')
                     : ($r['shown_ms']!==null?'shown_only':'neither_observed');
                 ++$group['draft_receipts'][$evidence];
+                foreach(['read_ack','shown'] as $kind){
+                    if($r[$kind.'_ms']===null)continue;
+                    $via=$receipt[$kind.'_via']??null;
+                    if(!is_string($via)||!isset($routes[$via]))$via='unknown';
+                    ++$group['draft_receipt_via'][$kind][$via];
+                    // Browser elapsed time is independent of the server clock.
+                    $elapsed=$receipt['visible_ms']??null;
+                    if($kind==='shown'&&$via!=='unknown'&&$elapsed!==null&&$elapsed>=0&&$elapsed<=86400000)
+                        $group['intervals_ms']['received_to_visible'][]=(int)$elapsed;
+                }
             }
             foreach(['worker_enter_ms','claimed_ms','ready_ms','read_ack_ms','shown_ms'] as $stage){
                 $group['counts'][$stage]=($group['counts'][$stage]??0)+(int)($r[$stage]!==null);

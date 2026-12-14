@@ -49,7 +49,7 @@ final class ManagerAutomaticDraftService
         $calls=0;
         $fallback=0;
         $state='skipped';
-        $lease=self::acquireAutomaticLease($jobId,$trigger,$runnerEntered);
+        $lease=self::acquireAutomaticLease($jobId,$trigger,$runnerEntered,$continuationMessageId);
         if($lease===null){
             return compact('state','calls','fallback');
         }
@@ -164,10 +164,10 @@ final class ManagerAutomaticDraftService
         }
     }
 
-    private static function acquireAutomaticLease(string $jobId, ?array $trigger, ?int $runnerEntered): ?array
+    private static function acquireAutomaticLease(string $jobId, ?array $trigger, ?int $runnerEntered, int $continuationMessageId): ?array
     {
         [$source,$attempt]=$trigger??[null,null];
-        $retryDelays=$source==='event'?[100_000,250_000,500_000]:[];
+        $retryDelays=[100_000,250_000,500_000];
         for($retry=0;;++$retry){
             $gate=ManagerPreparedReplyService::automaticQuietRemaining($jobId);
             if($gate===null)return null;
@@ -189,7 +189,10 @@ final class ManagerAutomaticDraftService
                 }
                 $stop='model_slot_busy';
             }
-            if($stop==='quiet_window_open'||!isset($retryDelays[$retry])){
+            // A handoff for the current message can outlive a busy webhook.
+            // Each retry rechecks the head and the quiet period before claiming.
+            $continuation=$source===null&&$continuationMessageId>0&&$continuationMessageId===$gate['message'];
+            if($stop==='quiet_window_open'||($source!=='event'&&!$continuation)||!isset($retryDelays[$retry])){
                 if($source!==null)ManagerGhostTriggerLatency::decision($gate['message'],$source,$attempt,$stop);
                 return null;
             }

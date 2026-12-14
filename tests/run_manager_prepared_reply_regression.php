@@ -1319,6 +1319,46 @@ function preparedReplyContinuation(): void
         preparedReplyCheck('the replacement completes once without another dispatch',
             $fresh['state']==='ready'&&$fresh['calls']===1&&$sent===[[101,2]]&&($pass['queue']['inserted']??null)===0);
     }
+
+    // A second question arrived during generation. The original worker
+    // hands off its exact ID after the competing webhook missed the lock.
+    $pdo=preparedReplyFixture('max');
+    $job=ManagerAutomaticDraftService::request(101,2);
+    $sent=[];
+    $send=static function(...$args)use(&$sent){$sent[]=$args;};
+    $fail=static fn()=>null;
+    $handoff=ManagerAutomaticDraftService::run($job,true,static function()use($pdo){
+        $at=gmdate('Y-m-d H:i:s',time()-5);
+        $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','Вылет из Казани','$at','max',NULL,'synthetic','synthetic')");
+        return ['next_action'=>'clarify','draft'=>'Откуда вылет?'];
+    },$fail,['event',ManagerGhostTriggerLatency::now()],$send);
+    preparedReplyCheck('a newer question receives one exact continuation',
+        $handoff['state']==='stale'&&$sent===[[101,3]]);
+    $next=ManagerAutomaticDraftService::request(101,3);
+    $answer=static fn()=>['next_action'=>'clarify','draft'=>'Сколько ночей?'];
+    $one=ManagerPreparedReplyService::tryAutomaticSlot();
+    $two=ManagerPreparedReplyService::tryAutomaticSlot();
+    try{
+        $reads=0;
+        $pdo->beforeQuietGate=static function()use(&$reads,$two):void{
+            if(++$reads===2)ManagerPreparedReplyService::releaseAutomaticSlot($two);
+        };
+        foreach([0,2] as $other){
+            $reads=0;
+            $blocked=ManagerAutomaticDraftService::run($next,true,$answer,$fail,null,$send,$other);
+            preparedReplyCheck("opening or mismatched ID $other cannot wait for a slot",
+                $blocked['state']==='skipped'&&$reads===1&&$blocked['calls']===0);
+        }
+        $reads=0;
+        $result=ManagerAutomaticDraftService::run($next,true,$answer,$fail,null,$send,3);
+        preparedReplyCheck('the exact continuation retries a busy slot before claiming once',
+            $result['state']==='ready'&&$result['calls']===1&&$reads===2&&$sent===[[101,3]]
+            &&(ManagerAutomaticDraftService::suggestion(101,1,3)['draft']??null)==='Сколько ночей?');
+    }finally{
+        $pdo->beforeQuietGate=null;
+        ManagerPreparedReplyService::releaseAutomaticSlot($one);
+        if($reads<2)ManagerPreparedReplyService::releaseAutomaticSlot($two);
+    }
 }
 
 function preparedReplyDisabledCollector(): void
@@ -2298,13 +2338,18 @@ function preparedReplyGhostAudit(): void
                     $none=$cohort();
                     preparedReplyCheck('receipts from another version, dialogue, actor or invalid clock provide no evidence',
                         $none['draft_receipts']['neither_observed']===1&&$none['counts']['read_ack_ms']===0);
-                    ConversationControlService::event(101,'manager_ghost_received','system',null,['read_ack_ms'=>$late+30]+$ack);
+                    ConversationControlService::event(101,'manager_ghost_received','system',null,
+                        ['read_ack_ms'=>$late+30,'delivery_via'=>'refresh']+$ack);
                     ConversationControlService::event(101,'manager_ghost_received','system',null,$ack);
                     $readOnly=$cohort();
                     preparedReplyCheck('the earliest source read after the window counts once without asserting visibility',
                         $readOnly['draft_receipts']===['read_ack_only'=>1,'shown_only'=>0,'both'=>0,'neither_observed'=>0]
                         &&$readOnly['counts']['shown_ms']===0&&$readOnly['counts']['read_ack_ms']===1
                         &&$readOnly['intervals_ms']['ready_to_read_ack']['p50']===$late-(int)$storedClaim['ready_ms']);
+                    preparedReplyCheck('an open receipt is independent of a render and the later refresh',
+                        ($readOnly['draft_receipt_via']['read_ack']??null)===['open'=>1,'refresh'=>0,'status'=>0,'unknown'=>0]
+                        &&array_sum($readOnly['draft_receipt_via']['shown'])===0
+                        &&$readOnly['intervals_ms']['received_to_visible']['n']===0);
                     $history=$pdo->prepare('INSERT INTO conversation_events(conversation_id,event_type,actor_type,actor_id,payload_json,created_at)
                         VALUES '.implode(',',array_fill(0,250,"(101,'manager_ghost_shown','manager','1',?,CURRENT_TIMESTAMP)")));
                     foreach ([['job_id'=>str_repeat('f',64),'shown_ms'=>$late],
@@ -2314,11 +2359,18 @@ function preparedReplyGhostAudit(): void
                         for ($batch=0;$batch<20;++$batch) $history->execute($values);
                     }
                     ConversationControlService::event(101,'manager_ghost_shown','manager',1,
-                        ['job_id'=>$job,'shown_ms'=>$late]);
+                        ['job_id'=>$job,'shown_ms'=>$late,'delivery_via'=>'status','received_to_visible_ms'=>17]);
+                    ConversationControlService::event(101,'manager_ghost_shown','manager',1,
+                        ['job_id'=>$job,'shown_ms'=>$late,'delivery_via'=>'open','received_to_visible_ms'=>2]);
                     $pdo->shownRowsRead=0;
                     $lateShown=ManagerGhostTriggerLatency::stats($pdo,$from,$until);
                     preparedReplyCheck('both receipts for the same ready version survive a long history',
                         array_values($lateShown['groups'])[0]['mine']['cron']['draft_receipts']['both']===1);
+                    $first=array_values($lateShown['groups'])[0]['mine']['cron'];
+                    preparedReplyCheck('the first shown event supplies both its route and elapsed time even in a tie',
+                        $first['draft_receipt_via']['shown']===['open'=>0,'refresh'=>0,'status'=>1,'unknown'=>0]
+                        &&$first['draft_receipt_via']['read_ack']['open']===1
+                        &&$first['intervals_ms']['received_to_visible']===['n'=>1,'p50'=>17,'p90'=>17,'p95'=>17]);
                     $lateShown=array_values($lateShown['groups'])[0]['mine']['cron']['intervals_ms']['webhook_to_shown'];
                     preparedReplyCheck('long impression history returns one row and preserves the earliest post-window show',
                         $pdo->shownRowsRead===1&&$lateShown['n']===1&&$lateShown['p50']===$late-($now-3014));
@@ -2326,9 +2378,22 @@ function preparedReplyGhostAudit(): void
                         ['job_id'=>$job,'shown_ms'=>$claim]);
                     $pdo->shownRowsRead=0;
                     $firstShown=ManagerGhostTriggerLatency::stats($pdo,$from,$until);
+                    $first=array_values($firstShown['groups'])[0]['mine']['cron'];
+                    preparedReplyCheck('legacy first impressions never inherit newer browser diagnostics',
+                        $first['draft_receipt_via']['shown']['unknown']===1
+                        &&$first['intervals_ms']['received_to_visible']['n']===0);
                     $firstShown=array_values($firstShown['groups'])[0]['mine']['cron']['intervals_ms']['webhook_to_shown'];
                     preparedReplyCheck('the earliest exact-job show includes the claim boundary',
                         $pdo->shownRowsRead===1&&$firstShown['n']===1&&$firstShown['p50']===$claim-($now-3014));
+                    foreach([['other',10],['open',-1],['refresh','12'],['status',86400001],['refresh',0]] as [$via,$duration]){
+                        $pdo->exec("DELETE FROM conversation_events WHERE event_type='manager_ghost_shown'");
+                        ConversationControlService::event(101,'manager_ghost_shown','manager',1,
+                            ['job_id'=>$job,'shown_ms'=>$late,'delivery_via'=>$via,'received_to_visible_ms'=>$duration]);
+                        $sample=$cohort();
+                        preparedReplyCheck("only bounded integer durations from known routes are counted ($via $duration)",
+                            $sample['draft_receipt_via']['shown'][$via==='other'?'unknown':$via]===1
+                            &&$sample['intervals_ms']['received_to_visible']['n']===(int)($duration===0));
+                    }
                 } finally {
                     $pdo->shownRowsRead=null;
                     $pdo->rollBack();
