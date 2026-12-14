@@ -601,7 +601,7 @@ async function open(id,options={}){
   // Card editors need catalog options; the transcript and composer do not.
   const leadRequest=Promise.all([Promise.resolve().then(()=>pipe('detail',{conversation_id:target},{isCurrent:validContext})),W.whenCatalogReady?.()]).then(([lead])=>lead).catch(()=>null);
   const requestedTrip=window.WorkspaceV2ReplyEditor?.tripRevision;
-  const openUnread=switching&&options.stickToBottom!==true;
+  const openUnread=switching&&options.stickToBottom!==true,requestedAt=Date.now();
   let d;try{d=await api('detail',{conversation_id:target,...(openUnread?{open_unread:true}:{})},{signal:options.signal,isCurrent:validContext})}catch(e){d=null}
   if(opening===seq)opening=0;
   if(!validContext()||(options.restoreSession&&savedSelection!==target))return false;
@@ -613,7 +613,7 @@ async function open(id,options={}){
   }
   // Explicit planning must not erase a task edit started while these reads waited.
   if(taskDraftBlocks()){restoreRetainedOpen(previous);setLoadStatus();return false}
-  window.WorkspaceV2ReplyEditor?.receiveGhostDetail?.(d,switching?'open':'refresh',requestedTrip);
+  window.WorkspaceV2ReplyEditor?.receiveGhostDetail?.(d,switching?'open':'refresh',requestedTrip,false,requestedAt);
   if(switching){window.WorkspaceV2ConversationSearch?.reset();window.WorkspaceV2ConversationMaterials?.reset();window.WorkspaceV2Media?.preserveDraft?.(previous)}
   clearLifecycleIssue();accessLost=false;S.current=target;S.detail={...d,lead:null};S.detail.messages=window.WorkspaceV2History?.applyLatest(S.detail,{reset:!retainLoaded,retainLoaded})||d.messages||[];rememberSelection(target);setReplyStatus();setLoadStatus();
   window.WorkspaceV2Media?.configure(S.csrf,target);

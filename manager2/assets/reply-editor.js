@@ -195,16 +195,22 @@
         ghostProbe.rechecked=ghostProbe.deferred=true;
       }
     }
-    // A refresh started before expiry can occupy the foreground read.
-    // Ask once for current authorization, never extend a date in the browser.
+    // A detail may cross expiry in transit. Only the server can renew it.
     const draft=detail.draft_suggestion;
-    if(requestedAt&&detail.ghost_pending===false&&draft?.state==='ready'&&draft.ghost_version
-        &&draft.ghost_version===S.detail?.draft_suggestion?.ghost_version){
+    if(requestedAt&&detail.ghost_pending===false&&draft?.state==='ready'
+        &&draft.next_action!=='no_contact'&&typeof draft.draft==='string'&&draft.draft.trim()
+        &&typeof draft.ghost_version==='string'&&/^[a-f0-9]{64}$/.test(draft.ghost_version)){
       const latest=Number(detail.messages?.at(-1)?.id),expires=window.ManagerTime.parse(draft.expires_at)?.getTime();
-      if(requestedAt<expires&&expires<=Date.now()&&draft.latest_message_id===latest&&S.detail.draft_suggestion.latest_message_id===latest
-          &&!dismissedSuggestions.has(ghostKey(S.current,draft))){
-        detail.draft_suggestion=null;
-        startGhostProbe(JSON.stringify([context(),latest]),true);
+      if(requestedAt<expires&&expires<=Date.now()&&draft.latest_message_id===latest){
+        // Opening is admitted before S.current moves to the selected chat.
+        const target=Number(detail.conversation.id),key=ghostKey(target,draft);
+        const matches=via==='open'
+          ?detail.messages.some(m=>Number(m.id)===draft.last_tourist_message_id&&m.sender_type==='customer'&&(!m.direction||m.direction==='inbound'))
+          :S.detail?.draft_suggestion?.latest_message_id===latest&&ghostKey(S.current,S.detail.draft_suggestion)===key;
+        if(matches&&!dismissedSuggestions.has(key)){
+          detail.draft_suggestion=null;
+          startGhostProbe(JSON.stringify([{...context(),conversationId:target},latest]),key);
+        }
       }
     }
     noteGhostDelivery(detail,via);
@@ -361,9 +367,10 @@
   // window. Skip missed slots instead of replaying them after a slow request.
   const ghostProbeOffsets=[];
   for(const wait of [...ghostProbeDelays,1800,2300])ghostProbeOffsets.push((ghostProbeOffsets.at(-1)||0)+wait);
-  function startGhostProbe(key,recheck=false){
+  function startGhostProbe(key,renewalKey=null){
+    const recheck=!!renewalKey;
     stopGhostProbe();
-    ghostProbe={key,next:recheck?ghostProbeOffsets.length:0,timer:0,reading:false,rechecked:recheck,
+    ghostProbe={key,renewalKey,next:recheck?ghostProbeOffsets.length:0,timer:0,reading:false,rechecked:recheck,
       started:Date.now(),resume:false,resumed:recheck,epoch:0,crossed:recheck,deferred:recheck};
   }
   function scheduleGhostProbe(){
@@ -410,6 +417,7 @@
           result=await read();
           if(!current()||S.detail!==observed||!result?.ok)return;
         }
+        if(probe.renewalKey&&ghostKey(scope.conversationId,result.draft_suggestion)!==probe.renewalKey)return;
         if(result.draft_suggestion?.latest_message_id===latestId){
           observed.draft_suggestion=result.draft_suggestion;
           noteGhostDelivery(observed,'status');

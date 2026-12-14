@@ -2008,3 +2008,54 @@ for(const width of [390,1440])for(const outcome of ['renewed','denied','dismisse
   expect(checks).toBe(1);
   clean(state);
 });
+
+for(const width of [390,1440])for(const mode of ['ready','manual','expired','supervisor','stale','source','trip','changed','switch'])test('Native Ghost Text checks only a first open that crosses expiry '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  if(mode==='manual')await page.addInitScript(()=>{
+    const updatedAt=Date.now();
+    sessionStorage.setItem('workspaceV2.replySession.v1',JSON.stringify({version:1,managerId:7,selected:0,updatedAt,
+      drafts:[{id:12,text:'Свой ответ',updatedAt,version:1}]}));
+  });
+  const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  const t=Date.now(),version='1'.repeat(64),checks=[];
+  const old=nativeSuggestion(35,{last_tourist_message_id:mode==='source'?34:35,latest_message_id:mode==='stale'?34:35,ghost_version:version,
+    prepared_at:new Date(t-3590000).toISOString(),expires_at:new Date(t+(mode==='expired'?-1000:10000)).toISOString()});
+  let release;
+  await page.route('**/manager/api.php',async route=>{
+    const data=route.request().postDataJSON();
+    if(data.action==='ghost_text_status'){
+      checks.push([data.conversation_id,data.latest_message_id]);
+      if(mode==='switch')await new Promise(resolve=>{release=resolve});
+      return route.fulfill({json:{ok:true,ghost_pending:false,draft_suggestion:{...old,
+        ghost_version:mode==='changed'?'2'.repeat(64):version,expires_at:new Date(t+311000).toISOString()}}});
+    }
+    if(data.action!=='detail'||data.conversation_id!==12)return route.fallback();
+    if(mode==='trip')await page.evaluate(()=>WorkspaceV2ReplyEditor.invalidateTripGhost());
+    await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+11000});
+    return route.fulfill({json:{ok:true,conversation:{id:12,status:'manager',manager_id:mode==='supervisor'?9:7,channel:'telegram'},
+      supervisor_read:mode==='supervisor',messages:state.messages.get(12),ghost_pending:false,draft_suggestion:old}});
+  });
+  expect(await page.evaluate(()=>WorkspaceV2Conversation.open(12))).toBe(true);
+  if(mode==='manual'){
+    await settled(page);
+    expect(checks).toEqual([]);
+    await expect(reply).toHaveValue('Свой ответ');
+    await reply.fill('');
+  }
+  if(mode==='switch'){
+    await expect.poll(()=>!!release,{timeout:1500}).toBe(true);
+    await page.evaluate(()=>WorkspaceV2Conversation.open(11));
+    release();
+  }
+  const events=()=>state.calls.filter(c=>c.action==='ghost_text_event').map(c=>[c.event,c.conversation_id,c.ghost_version]);
+  if(mode==='ready'||mode==='manual'){
+    await expect(ghost).toBeInViewport({timeout:1500});
+    await expect.poll(events).toEqual([['shown',12,version]]);
+  }else{
+    await settled(page);
+    await expect(ghost).toBeHidden();
+    expect(events()).toEqual([]);
+  }
+  expect(checks).toEqual(['expired','supervisor','stale','source','trip'].includes(mode)?[]:[[12,35]]);
+  clean(state);
+});
