@@ -84,7 +84,9 @@ function currentGhost(result, id, questionId) {
     const utc = ghost.expires_at.replace(' ', 'T') + '.000Z';
     const expiresAt = Date.parse(utc);
     if (!(expiresAt > Date.now()) || new Date(expiresAt).toISOString() !== utc) return null;
-    return {text: ghost.draft, expiresAt};
+    // Match textarea.value so undoing an edit cannot turn an unchanged
+    // multiline Ghost into a manual draft that survives unlinking a trip.
+    return {text: ghost.draft.replace(/\r\n?/g, '\n'), expiresAt};
   } catch {
     return null;
   }

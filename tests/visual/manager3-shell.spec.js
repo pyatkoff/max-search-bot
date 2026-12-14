@@ -676,6 +676,29 @@ base('Manager3 shared question needs explicit trip selection for late Ghost and 
   expect(errors).toEqual([]);
 });
 
+base('Manager3 undo to an unchanged multiline late Ghost does not make it a saved trip draft',async({page})=>{
+  const {calls,errors}=await openCoreChat(page,null,{size:3,draft:'Даты?\r\nСколько туристов?'});
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), pick=dialog.getByLabel('Поездка',{exact:true});
+  await pick.selectOption('new');
+  await dialog.locator('.m3in-bind').click();
+  await dialog.getByText('Вставить Ghost').click();
+  await field.press('x');
+  await field.press('Backspace');
+  await expect(field).toHaveValue('Даты?\nСколько туристов?');
+  await pick.selectOption('0');
+  await expect(field).toHaveValue('');
+  await field.fill('Свой ответ');
+  await pick.selectOption('1');
+  await dialog.locator('.m3in-bind').click();
+  await expect(dialog.getByText('Вставить Ghost')).toBeHidden();
+  await expect(field).toHaveValue('',{timeout:800});
+  await pick.selectOption('0');
+  await expect(field).toHaveValue('Свой ответ');
+  expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation','conversation']);
+  expect(errors).toEqual([]);
+});
+
 base('Manager3 trip quote closes on an updated question from CORE without replacing the manual answer',async({page})=>{
   let release;
   const gate=new Promise(done=>release=done);
