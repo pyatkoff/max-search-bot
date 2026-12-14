@@ -47,7 +47,7 @@ def stop(where):
     if cut == where:
         print('fixture_exit=' + where, flush=True)
         os._exit(88)
-    if cut == 'revoke' and where == 'before':
+    if cut in ('revoke', 'replay_admission') and where == 'before':
         (home / 'admission').write_text('null')
     if cut == 'changed_price_lock' and where == 'before':
         (home / 'monitor').rename(home / 'former_monitor')
@@ -58,7 +58,7 @@ def stop(where):
         lock.touch()
     if cut == 'changed_stage' and where == 'before':
         (root / package['version'] / 'reader.js').write_bytes(b'different')
-    if cut == 'price_revoked' and where == 'before':
+    if cut in ('price_revoked', 'price_replay') and where == 'before':
         admission = home / 'admission'
         admission.write_text(json.dumps(dict(json.loads(admission.read_text()), price_clear=False)))
     if cut == 'writer_replaced' and where == 'before':
@@ -133,12 +133,44 @@ print('fixture_observed=' + state, flush=True)
 RUNNER = r"""
 from pathlib import Path
 import json
-from run_deploy_sync import run
+import subprocess
+import time
+from contextlib import closing
+from types import SimpleNamespace
+import run_deploy_sync
 
-def fresh():
-    return json.loads(Path('../admission').read_text())
+delay = 0
+run_deploy_sync.time = SimpleNamespace(time=time.time, monotonic=lambda: time.monotonic() + delay)
+with subprocess.Popen(['node', str(Path(sys.path[0]).parent / 'tests/manager3_admission_fixture.cjs')],
+                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as issuer, closing(issuer.stdin):
+    authority = issuer.stdout.readline().strip()
+    if cut == 'wrong_key':
+        authority = authority[:-2] + ('00' if authority[-2:] != '00' else '01')
+    saved = None
 
-run(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), sys.argv[5:], read_admission=fresh)
+    def fresh(query):
+        global saved, delay
+        if saved and cut in ('replay_admission', 'price_replay'):
+            return saved
+        if saved and cut == 'late_admission':
+            delay += 11
+        if saved and cut == 'other_nonce':
+            query['nonce'] = '0' * 64
+        if saved and cut == 'other_request':
+            query['request_digest'] = '0' * 64
+        if saved and cut == 'other_chain':
+            query['previous_signature'] = '0' * 128
+        print(json.dumps(query), file=issuer.stdin, flush=True)
+        response = json.loads(issuer.stdout.readline())
+        if saved and cut == 'wrong_signature':
+            response['signature'] = '0' * 128
+        if saved and cut == 'unsigned':
+            del response['signature']
+        saved = response
+        return response
+
+    run_deploy_sync.run(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), sys.argv[5:],
+                        read_admission=fresh, admission_key=authority)
 """
 
 
@@ -185,9 +217,13 @@ class Switch(unittest.TestCase):
                 admission['operation'] = sha256((self.merge + '/restore').encode()).hexdigest()
             if cut == 'activation_grant':
                 admission.update(action='activate', operation=sha256((self.merge + '/activate').encode()).hexdigest())
+            if cut == 'initial_price_denied':
+                admission['price_clear'] = False
+            if cut == 'initial_revoked':
+                admission = None
             (self.home / 'admission').write_text(json.dumps(admission))
             runner = self.home / 'runner.py'
-            runner.write_text(f"import sys\nsys.path.insert(0, {str(fixture.ROOT / 'tools')!r})\n" + RUNNER)
+            runner.write_text(f"cut={cut!r}\nimport sys\nsys.path.insert(0, {str(fixture.ROOT / 'tools')!r})\n" + RUNNER)
             if cut == 'no_grant':
                 runner = None
         if cut != 'reconcile':
@@ -318,6 +354,47 @@ class Switch(unittest.TestCase):
         self.refused_restore('revoke')
         self.assertIn('fixture_replay_refused', self.transition('restore', 'retry'))
 
+    def test_restore_rejects_cached_admission_after_revocation(self):
+        self.refused_restore('replay_admission')
+
+    def test_restore_rejects_cached_admission_after_price_revocation(self):
+        self.refused_restore('price_replay')
+
+    def test_restore_refuses_late_signed_response(self):
+        self.refused_restore('late_admission')
+
+    def test_restore_refuses_wrong_challenge(self):
+        self.refused_restore('other_nonce')
+
+    def blocked_probe(self, cut, reason='Manager3 initial admission refused'):
+        self.transition('activate')
+        log = self.transition('restore', cut)
+        self.assertIn(reason, log)
+        self.assertTrue((self.registry / 'current').is_symlink())
+        self.assertEqual(len(list(self.private.glob('*.attempt'))), 1)
+        self.assertEqual(len(list(self.private.glob('*.confirmed'))), 1)
+
+    def test_restore_requires_independent_key_before_intent(self):
+        self.blocked_probe('wrong_key', 'Manager3 admission unconfirmed')
+
+    def test_restore_refuses_initial_price_denial_before_intent(self):
+        self.blocked_probe('initial_price_denied')
+
+    def test_restore_refuses_initial_revocation_before_intent(self):
+        self.blocked_probe('initial_revoked')
+
+    def test_restore_refuses_wrong_request_signature(self):
+        self.refused_restore('other_request')
+
+    def test_restore_refuses_wrong_probe_signature(self):
+        self.refused_restore('other_chain')
+
+    def test_restore_refuses_forged_signature(self):
+        self.refused_restore('wrong_signature')
+
+    def test_restore_refuses_unsigned_final_grant(self):
+        self.refused_restore('unsigned')
+
     def test_restore_refuses_price_revocation(self):
         self.refused_restore('price_revoked')
 
@@ -353,7 +430,7 @@ class Switch(unittest.TestCase):
         self.refused_restore('main', 'late_main')
 
     def test_restore_rechecks_version(self):
-        self.refused_restore('wrong_version', reads='12')
+        self.blocked_probe('wrong_version')
 
     def test_install_then_restore_and_retain_version(self):
         self.transition('activate')
@@ -400,14 +477,21 @@ class Switch(unittest.TestCase):
     def test_runner_refuses_a_different_server_publisher_pin(self):
         self.refused('wrong_publisher_pin')
 
+    def refused_before_intent(self, cut):
+        log = self.transition('activate', cut)
+        self.assertIn('Manager3 initial admission refused', log)
+        self.assertFalse((self.registry / 'current').is_symlink())
+        self.assertFalse(list(self.private.glob('*.attempt')))
+        self.assertFalse(list(self.private.glob('*.confirmed')))
+
     def test_no_authority_for_another_run(self):
-        self.refused('wrong_run')
+        self.refused_before_intent('wrong_run')
 
     def test_no_authority_for_another_operation(self):
-        self.refused('wrong_operation')
+        self.refused_before_intent('wrong_operation')
 
     def test_no_authority_for_another_version(self):
-        self.refused('wrong_version')
+        self.refused_before_intent('wrong_version')
 
     def test_new_owner_in_both_final_reads(self):
         self.refused(mode='new_owner')
