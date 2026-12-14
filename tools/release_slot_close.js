@@ -450,6 +450,9 @@ async function verifyInterfaceJobs(get,c,proof) {
   requireValue(jobs.length===names.length&&names.every(name=>jobs.filter(j=>j.name===name).length===1)
     &&jobs.every(j=>j.run_id===c.deploy&&j.run_attempt===1&&j.head_sha===c.sha
       &&j.status==='completed'&&j.conclusion==='success'),'interface_job_unconfirmed');
+  for(const job of jobs.filter(j=>!['deploy','verify'].includes(j.name))){
+    onlyMetadataSteps(job,new Set(['Set up job','Required source checks','Complete job']),['Required source checks']);
+  }
   const activation='Activate the exact Manager3 interface';
   const prefix='Bind the Manager3 interface proof — ';
   const publication=prefix+release.digest(proof);
@@ -461,19 +464,33 @@ async function verifyInterfaceJobs(get,c,proof) {
     onlyMetadataSteps(job,new Set(['Set up job','Complete job',required]),[required]);
   }
 }
-function verifyInterfaceTerminal(jobs,c) {
-  const rows=release.boundedList(jobs,'jobs','incomplete_interface_closer').filter(j=>j.name==='release-slot');
-  const job=rows[0];
-  requireValue(rows.length===1&&job.run_id===c.run&&job.run_attempt===1&&job.head_sha===c.sha
-    &&job.status==='in_progress'&&job.conclusion===null&&Array.isArray(job.steps)
-    &&job.steps.every(step=>typeof step.name==='string'),'interface_terminal_unconfirmed');
-  for(const name of [release.TERMINAL_BINDING_STEP,release.TERMINAL_STEP]){
-    // A pending step has no result digest yet. Count lookalikes as
-    // ambiguous, and never accept a suffixed name as the sole match.
-    const matches=job.steps.filter(step=>step.name.startsWith(name));
-    requireValue(matches.length===1&&matches[0].name===name&&matches[0].conclusion===null
-      &&['queued','pending'].includes(matches[0].status),'interface_terminal_started');
+function verifyInterfaceTerminal(jobs,c,digest=null) {
+  const rows=release.boundedList(jobs,'jobs','incomplete_interface_closer');
+  const pending=digest===null;
+  // A skipped configuration or recovery job is not evidence of a second
+  // successful publisher. Reject any step in either skipped job.
+  const names=new Set(rows.map(j=>j.name));
+  requireValue(names.size===rows.length&&names.has('configure')&&names.has('release-slot')
+    &&rows.every(j=>j.run_id===c.run&&j.run_attempt===1&&j.head_sha===c.sha&&Array.isArray(j.steps)
+      &&(j.name==='release-slot'||(['configure','release-slot-recovery'].includes(j.name)
+        &&j.status==='completed'&&j.conclusion==='skipped'&&j.steps.length===0))),
+    'interface_terminal_jobs');
+  const job=rows.find(j=>j.name==='release-slot');
+  const binding=release.TERMINAL_BINDING_STEP+(digest||'');
+  const checkout='Checkout exact installed release tools without persisted credentials';
+  const allowed=new Set(['Set up job',checkout,'Prepare the exact release proof before terminal publication',
+    binding,release.TERMINAL_STEP,'Post '+checkout,'Complete job']);
+  requireValue(job.status===(pending?'in_progress':'completed')&&job.conclusion===(pending?null:'success')
+    &&job.steps.every(s=>typeof s.name==='string'&&id(s.number))
+    &&new Set(job.steps.map(s=>s.name)).size===job.steps.length
+    &&new Set(job.steps.map(s=>s.number)).size===job.steps.length,'interface_terminal_ambiguous');
+  for(const name of [binding,release.TERMINAL_STEP]){
+    const step=job.steps.find(s=>s.name===name);
+    requireValue(step&&(!pending||(step.conclusion===null&&['queued','pending'].includes(step.status))),
+      'interface_terminal_started');
   }
+  requireValue(job.steps.every(s=>allowed.has(s.name)),'interface_terminal_ambiguous');
+  if(!pending)onlyMetadataSteps(job,allowed,[binding,release.TERMINAL_STEP]);
 }
 
 // Pure rehearsal format. No CLI, production writer or admission accepts this
@@ -519,7 +536,7 @@ function interfaceActivation(p) {
     application_sha:p.application_sha,repository_sha:p.repository_sha,source:p.publisher.source,
     version:p.publisher.version,assets:p.assets};
 }
-async function verifyInterfaceWave(api,r) {
+async function verifyInterfaceWave(api,r,terminalJobs,digest) {
   const get=path=>api('GET',release.API_ROOT+path);
   const c={sha:r.repository_sha,deploy:Number(r.release.run_id),run:Number(r.closure.run_id),
     activation:false,configure:'skipped',closedInterface:true};
@@ -533,7 +550,7 @@ async function verifyInterfaceWave(api,r) {
   const activation=rows.find(x=>x.path===PREFIX+ACTIVATION.file&&x.event==='workflow_run');
   const monitor=rows.find(x=>x.path===PREFIX+'modeled-conversion-monitor.yml'&&x.event==='workflow_run');
   verifyActivation(await get('/actions/runs/'+activation.id+'/attempts/1/jobs?per_page=100'),activation,c,monitor.id);
-  verifyConfigure(await get('/actions/runs/'+c.run+'/attempts/1/jobs?per_page=100'),c);
+  verifyInterfaceTerminal(terminalJobs,c,digest);
   await verifyInterfaceJobs(get,c,r.interface);
   await verifyMetadataConsumers(api,snapshot.runs,c);
 }

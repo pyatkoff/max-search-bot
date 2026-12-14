@@ -848,19 +848,14 @@ async function findArtifact(api,run,name,knownId=null) {
 }
 async function requirePublicationStep(api,run,location,producerAttempt,closed) {
   const {record_digest:recordDigest,record:{repository_release:r}}=location;
-  const actual=boundedList(await api('GET',API_ROOT+'/actions/runs/'+run.id+
-    '/attempts/'+producerAttempt+'/jobs?per_page=100'),'jobs','incomplete_publication_jobs');
+  const jobs=await api('GET',API_ROOT+'/actions/runs/'+run.id+'/attempts/'+producerAttempt+'/jobs?per_page=100');
+  const actual=boundedList(jobs,'jobs','incomplete_publication_jobs');
   const own=actual.filter(j=>j.name===(r.phase==='pending_terminal'?r.closure.job:'verify'));
   requireValue(own.length===1&&own[0].run_id===run.id&&own[0].head_sha===(r.closure?.recovery?.source_sha||r.repository_sha)
     &&Array.isArray(own[0].steps)&&((closed||r.phase==='pending_closure'||run.status==='completed')
       ?own[0].status==='completed'&&(own[0].conclusion==='success'||(producerAttempt===1&&run.run_attempt===2&&own[0].conclusion==='failure'))
       :own[0].status==='in_progress'&&own[0].conclusion===null),'publication_job_unconfirmed');
   const named=(r.phase==='pending_terminal'?TERMINAL_BINDING_STEP:PENDING_BINDING_STEP)+recordDigest;
-  if(r.kind==='manager3_interface'){
-    requireValue(own[0].run_attempt===1&&own[0].steps.every(s=>typeof s.name==='string')
-      &&[TERMINAL_BINDING_STEP,TERMINAL_STEP].every(prefix=>
-        own[0].steps.filter(s=>s.name.startsWith(prefix)).length===1),'interface_terminal_ambiguous');
-  }
   const steps=own[0].steps.filter(s=>s.name===named);
   const pr1921=r.closure?.recovery?.kind==='pr1921_unstarted_gates_v1'
     ||(r.phase==='pending_closure'&&r.repository_sha==='597ba988608322f5cb73ea878af5f1cc96f87019'
@@ -876,6 +871,7 @@ async function requirePublicationStep(api,run,location,producerAttempt,closed) {
     requireValue(terminal.length===1&&terminal[0].status==='completed'&&terminal[0].conclusion==='success'
       &&Number.isSafeInteger(steps[0].number)&&steps[0].number<terminal[0].number,'terminal_step_unconfirmed');
   }
+  return jobs;
 }
 async function authenticatePublication(api,location,{closed=false,diagnosticsHead=null,metadataWait=null}={}) {
   const {record}=location,{release:r}=validateRelease(record);
@@ -2248,13 +2244,18 @@ async function readInterfaceTerminal(api,c,location,observe,pending) {
       baseline_eligible:false,ready:false,perform_actions:false,closer_run_id:r.closure.run_id,
       gates:r.closure.gates,binding:r.closure.binding})),'interface_record_mismatch');
   await requireAncestry(api,original.commit,location.commit);
+  // An identical blob in a later descendant must not count as the first
+  // publication. This rehearsal accepts only a single child of the pinned APP.
+  const commit=await api('GET',API_ROOT+'/git/commits/'+location.commit);
+  requireValue(commit?.sha===location.commit&&Array.isArray(commit.parents)
+    &&commit.parents.length===1&&commit.parents[0]?.sha===original.commit,'interface_publication_parent');
   const closer=await api('GET',API_ROOT+'/actions/runs/'+r.closure.run_id);
   runIdentity(closer,{id:r.closure.run_id,attempt:1,head:c.sha,workflow:CLOSER,event:'workflow_run',completed:false});
   requireValue(closer.display_title==='deploy-proof:v1:'+p.run_id+':1','terminal_origin_mismatch');
   if(closer.status!=='completed')return pending();
   requireValue(location.record_digest===digest(record),'publication_digest_mismatch');
-  await requirePublicationStep(api,closer,location,1,true);
-  await verifyInterfaceWave(api,r);
+  const jobs=await requirePublicationStep(api,closer,location,1,true);
+  await verifyInterfaceWave(api,r,jobs,location.record_digest);
   await resolveCurrent(api,{sha:installation.sha},original);
   await requireOps(api,installation.sha);
   await observeManager3Interface({pin:{...p.publisher,operation:p.operation,run_id:p.run_id},
@@ -2265,8 +2266,11 @@ async function readInterfaceTerminal(api,c,location,observe,pending) {
 async function resolveCurrent(api,c,location,{defer=false,manager3Observation=null}={}) {
   const pending=()=>{if(defer)return {repository_sha:c.sha,application_sha:'',kind:'',perform_actions:false,ready:false};
     throw new Refusal('release_pending');};
-  if(typeof manager3Observation==='function'&&location.record.repository_release?.kind==='manager3_interface')
+  if(manager3Observation!==null){
+    requireValue(typeof manager3Observation==='function'&&location.record.repository_release?.kind==='manager3_interface',
+      'interface_consumer_record');
     return readInterfaceTerminal(api,c,location,manager3Observation,pending);
+  }
   if(!location.record.repository_release){
     const receipt=installationReceipt(location.record);
     if(receipt.sha!==c.sha){await pendingDeployment(api,c.sha);return pending();}
@@ -2839,6 +2843,9 @@ async function resolveRankedHotelTransfer(inputs,p=HOTEL_RANKED_46) {
   return {...await resolveHotelTransfer(inputs,p), ranked_index_digest:p.plan_digest, ranked_artifact_id:String(p.native_artifact)};
 }
 async function resolveConsumer({env,event,api,manager3Observation=null,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>performance.now()}) {
+  if(manager3Observation!==null)requireValue(typeof manager3Observation==='function'
+    &&env.GITHUB_REF==='refs/heads/main'&&['schedule','workflow_dispatch'].includes(env.GITHUB_EVENT_NAME),
+    'interface_consumer_unsupported');
   if(env.GITHUB_REF==='refs/heads/ops/recover-pr1921-terminal-20261208')
     return require('./release_slot_1921_recovery').resolveGate({env,event,api});
   if(env.GITHUB_EVENT_NAME==='push'&&env.GITHUB_REF==='refs/heads/'+GATE_RECOVERY.branch){

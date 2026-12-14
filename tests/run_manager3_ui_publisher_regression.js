@@ -342,6 +342,50 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   assert.deepEqual(accepted, {repository_sha: merge, application_sha: base, kind: 'manager3_interface',
     perform_actions: false, ready: true, baseline_eligible: false, interface_version: pin.version});
   assert.deepEqual(await consume(observe, 'workflow_dispatch'), accepted);
+  // A second publication of the identical bytes *before* a new reader starts
+  // is not the original UI result. No second parent is permitted either.
+  f.putRecord(proposed, published);
+  await assert.rejects(consume(), /interface_publication_parent/);
+  f.head = published;
+  const parents = f.commits.get(published).parents;
+  parents.push({sha: base});
+  await assert.rejects(consume(), /interface_publication_parent/);
+  parents.pop();
+  const closerJobs = f.jobs.get(own.id);
+  const sync = {...slot.steps[0], number: 990, name: 'Sync canonical production checkout'};
+  slot.steps.push(sync);
+  await assert.rejects(consume(), /interface_terminal/);
+  slot.steps.pop();
+  const recovery = {...slot, id: 8900, name: 'release-slot-recovery', steps: []};
+  closerJobs.push(recovery);
+  await assert.rejects(consume(), /interface_terminal/);
+  recovery.conclusion = 'skipped';
+  assert.deepEqual(await consume(), accepted);
+  recovery.steps.push(sync);
+  await assert.rejects(consume(), /interface_terminal/);
+  closerJobs.pop();
+  const config = closerJobs.find(j => j.name === 'configure');
+  config.steps.push(sync);
+  await assert.rejects(consume(), /interface_terminal/);
+  config.steps.pop();
+  const inventory = jobs.find(j => j.name === 'verify-inventory');
+  inventory.steps.push(sync);
+  await assert.rejects(consume(), /operation_executed/);
+  inventory.steps.pop();
+  f.head = originalHead;
+  await assert.rejects(consume(), /interface_consumer_record/);
+  f.head = published;
+
+  // The old push shortcut must never convert a rehearsal into an APP install.
+  const push = {...run, id: 5001, event: 'push', path: R.PREFIX + 'restore-route-cache.yml'};
+  f.runs.set(push.id, push);
+  const pushOptions = {api: f.api, env: {...env, GITHUB_RUN_ID: String(push.id), GITHUB_EVENT_NAME: 'push',
+    GITHUB_WORKFLOW_REF: R.REPOSITORY + '/' + push.path + '@refs/heads/main'},
+    event: {repository: repo, ref: 'refs/heads/main', after: merge}};
+  assert.equal((await R.resolveConsumer(pushOptions)).kind, 'installed');
+  await assert.rejects(R.resolveConsumer({...pushOptions, manager3Observation: observe}), /interface_consumer/);
+  await assert.rejects(consume(observe, 'workflow_run'), /interface_consumer/);
+  f.runs.delete(push.id);
   await assert.rejects(consume(async () => {
     f.putRecord(proposed);
     return observation;
