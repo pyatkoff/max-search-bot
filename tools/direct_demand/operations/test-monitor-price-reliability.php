@@ -7,6 +7,10 @@ require_once __DIR__.'/../../../integrations/ChannelPostIncomingAdapter.php';
 $driverSource=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
 $incidentStart=strpos($driverSource,'/** Preserve the accepted caption');
 $incidentEnd=strpos($driverSource,'function hook_reconcile_telegram_button_hold(',$incidentStart);
+// Bind the TV66860 branch to synthetic identifiers only in this fixture.
+$fixture66860='commercial-monitor-price-h66860-'.str_repeat('b',64);
+$fixture66860Pin=hash('sha256',str_repeat('c',64).'|'.$fixture66860);
+$driverSource=str_replace('10c97f2011de1f4763060305d62440b701b7823bc7ba531226d8f545d9b9a77d',$fixture66860Pin,$driverSource);
 eval(substr($driverSource,$incidentStart,$incidentEnd-$incidentStart));
 $checks=0;
 function reliability_check(bool $ok,string $name):void {
@@ -218,12 +222,69 @@ foreach ([
         'hook_telegram_button_evidence_changed_stop');
 }
 
+// The next incident has no feed batch. An accepted caption is not a verified button edit.
+$emptyCase=$telegramState;
+unset($emptyCase['feed_batch']);
+$start66860='2026-12-14T05:30:02+00:00';
+$emptyCase['nightly_cycle']=['night_date'=>'2026-12-14','collector_run_id'=>monitor_hook_native_cycle_id($start66860),
+    'collection_started_at'=>$start66860,'started_at'=>'2026-12-14T05:55:57+00:00','state'=>'started',
+    'native_receipt_sha256'=>str_repeat('c',64)];
+$pending66860=&$emptyCase['pending'];
+$pending66860['collector_cycle']=monitor_hook_preflight_cycle_identity($emptyCase['nightly_cycle']);
+$pending66860['at']='2026-12-14T06:08:53+00:00';
+$pending66860['operation']=$fixture66860;
+$pending66860['tourvisor_hotel_id']=66860;
+$binding66860=['tourvisor_hotel_id'=>66860,'posts'=>[
+    'max'=>'https://max.ru/channel_anytour/AaHqRG4QLAY','telegram'=>'https://t.me/any_toour/827']];
+$pending66860['attempt_readback']['binding']=$binding66860;
+$child66860=$telegramChild;
+$child66860['operation']=$fixture66860;
+$child66860['feed_binding']=$binding66860;
+$child66860['posts']=[];
+foreach ($binding66860['posts'] as $platform=>$url) {
+    $item=$telegramChild['posts'][$platform.':commercial-hotel-2591-v1'];
+    $item['plan']['logical_id']='commercial-hotel-66860-v1';
+    $item['plan']['monitor_price']['tourvisor_hotel_id']=66860;
+    $item['plan']['monitor_price']['record_id']=substr($fixture66860,-64);
+    $item['plan']['post_url']=$pending66860['attempt_readback']['posts'][$platform]['url']=$url;
+    if ($platform==='telegram') {
+        $item['plan']['message_id']=$pending66860['attempt_readback']['posts'][$platform]['mid']='827';
+        $item['provider_response']['data']['result']['message_id']=827;
+    }
+    $child66860['posts'][$platform.':commercial-hotel-66860-v1']=$item;
+}
+unset($pending66860);
+$now66860=strtotime('2026-12-14T07:20:00Z');
+reliability_check(monitor_hook_telegram_button_pending($emptyCase),'tv66860_exact_incident_recognized');
+$held66860=monitor_hook_hold_telegram_button_attempt($emptyCase,$child66860,$now66860);
+reliability_check($held66860['pending']===null && !isset($held66860['feed_batch'])
+    && $held66860['completed']===$emptyCase['completed']
+    && $held66860['nightly_cycle']['attempt_recovery']['post_writes']===0
+    && $held66860['nightly_cycle']['attempt_recovery']['feed_writes']===0
+    && monitor_hook_hold_reason(66860,$held66860['holds'][66860],$child66860)==='partial_write_or_readback_unavailable'
+    && !monitor_hook_attempt_recheck_due($held66860['holds'][66860],'later-cycle'),'tv66860_hold_only');
+foreach ([
+    static function(&$s,&$c){$s['pending']['operation'].='x';},
+    static function(&$s,&$c){$s['nightly_cycle']['native_receipt_sha256']=str_repeat('a',64);},
+    static function(&$s,&$c){$s['feed_batch']=['pairs'=>[],'started'=>null];},
+    static function(&$s,&$c){$s['pending']['feed_operation']='unknown';},
+    static function(&$s,&$c){$c['posts']['telegram:commercial-hotel-66860-v1']['button_result']['receipt']['write_attempts']=1;},
+    static function(&$s,&$c){$c['posts']['telegram:commercial-hotel-66860-v1']['provider_response']['data']['result']['message_id']=775;},
+    static function(&$s,&$c){$c['posts']['max:commercial-hotel-66860-v1']['state']='edit_started';},
+] as $mutate) {
+    $s=$emptyCase;$c=$child66860;
+    $mutate($s,$c);
+    reliability_reject(fn()=>monitor_hook_hold_telegram_button_attempt($s,$c,$now66860),'hook_telegram_button_evidence_changed_stop');
+}
+
 // Test the driver's two locks and original file checks against a temporary child receipt.
 $root=sys_get_temp_dir().'/telegram-price-fixture-'.bin2hex(random_bytes(6));
 $dir=$root.'/'.$telegramOperation;
 reliability_check(mkdir($dir,0700,true),'telegram_fixture_directory');
 $receipt=$dir.'/receipt.jsonl';
 $bytes=reliability_line($telegramChild);
+$bytes66860=reliability_line($child66860);
+$proof66860=hash('sha256',$fixture66860.'|'.hash('sha256',$bytes66860));
 file_put_contents($receipt,$bytes);
 $driver=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
 $from=strpos($driver,'function hook_reconcile_telegram_button_hold(');
@@ -233,8 +294,8 @@ eval('namespace TelegramPriceHoldFixture;'
     .' function hook_git(array $args,string $error):string { return "1b8f343c521af8a359e5c5a4f4c4e5f5938f8d6b"; }'
     .' function hook_runtime():string { return "fixture-app"; }'
     .' function hook_append($lock,array $state):void { $GLOBALS["telegramPriceAppends"][]=$state; }'
-    .str_replace(['/var/www/anytoour/data/channel-post-operations','5e82812a2164b28a8fd558da078b2e0b1bbdf0812d1a638da59605f2a607edb6'],
-        [$root,hash('sha256',$bytes)],substr($driver,$from,$to-$from)));
+    .str_replace(['/var/www/anytoour/data/channel-post-operations','5e82812a2164b28a8fd558da078b2e0b1bbdf0812d1a638da59605f2a607edb6','4f41aaca1dc78b36352921264c307a616604f74f061b8c7c0b6fbc455c1d6b75'],
+        [$root,hash('sha256',$bytes),$proof66860],substr($driver,$from,$to-$from)));
 $cwd=getcwd();
 chdir(__DIR__.'/../../..');
 $active=fopen($receipt,'rb');
@@ -260,6 +321,31 @@ try{
     });
     reliability_check($GLOBALS['telegramPriceAppends']===[$state] && $state['pending']===null && file_get_contents($receipt)===$bytes
         && $state['feed_batch']===$telegramState['feed_batch'],'driver_appends_only_the_global_hold_and_preserves_siblings');
+
+    $dir66860=$root.'/'.$fixture66860;
+    reliability_check(mkdir($dir66860,0700),'prepare_empty_batch_case');
+    $file66860=$dir66860.'/receipt.jsonl';
+    try {
+        $GLOBALS['telegramPriceAppends']=[];
+        $state=$emptyCase;
+        file_put_contents($file66860,$bytes66860."\n");
+        reliability_reject(fn()=>$apply(static function(){throw new RuntimeException('unexpected_permit_read');}),
+            'hook_telegram_button_evidence_changed_stop');
+        file_put_contents($file66860,$bytes66860);
+        reliability_reject(fn()=>$apply(static function(){throw new RuntimeException('fixture_permit_revoked');}),
+            'fixture_permit_revoked');
+        reliability_check($state===$emptyCase && !$GLOBALS['telegramPriceAppends'],'tv66860_unchanged_on_error');
+        $apply(static function(){});
+        reliability_check($GLOBALS['telegramPriceAppends']===[$state] && file_get_contents($file66860)===$bytes66860
+            && $state['pending']===null && !isset($state['feed_batch']) && isset($state['holds'][66860]),
+            'tv66860_one_hold_original_unchanged');
+        reliability_reject(fn()=>$apply(static function(){throw new RuntimeException('unexpected_permit_read');}),
+            'hook_telegram_button_evidence_changed_stop');
+        reliability_check($GLOBALS['telegramPriceAppends']===[$state],'tv66860_no_second_append');
+    } finally {
+        unlink($file66860);
+        rmdir($dir66860);
+    }
 }finally{
     fclose($active);
     chdir($cwd);
