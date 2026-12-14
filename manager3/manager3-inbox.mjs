@@ -249,6 +249,51 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return false;
   }
 
+  // A former total may still be valid for a different offer. Match only
+  // explicit option totals, keeping offsets in the original textarea.
+  function mismatchedOffer(text,offers) {
+    if (!offers?.length) return null;
+    const labels=/(?:^|[.!;\n])[\t\p{Zs}]*((?:первый|второй) +вариант|вариант *№? *[12])(?: *[—–:-] *| +стоит +)/giu;
+    const price=/^((\d{1,3}(?:[ \u00a0\u2009\u202f]\d{3}){1,2}|\d{1,9})([.,]\d{1,2})? *(тыс(?:яч[аиу]?)?\.?)? *(?:₽|руб(?:лей|ля|ль)?|р)?)(?: +за всех)? *(?=$|[!;\n]|\.(?![.\d]))/iu;
+    for (const label of text.matchAll(labels)) {
+      const start=label.index+label[0].length;
+      const match=price.exec(text.slice(start));
+      if (!match) continue;
+      const [,raw,whole,fraction,thousands]=match;
+      if (!thousands && !/[₽р]/iu.test(raw)) continue;
+      // "тыс. без багажа" and "руб. за одного" qualify a different price.
+      if (/^\. *(?:[а-яё]|₽)/u.test(text.slice(start+raw.length))) continue;
+      const index=/^(?:первый|вариант *№? *1)/iu.test(label[1])?0:1;
+      const amount=kopecks(canonical(whole)+(fraction||''))*(thousands?1000:1);
+      const offer=offers[index];
+      if (amount===offer?.total) continue;
+      const end=start+raw.trimEnd().length;
+      return {start,end,replacement:offer ? rubles(offer.total) : null,message:offer
+        ? 'Вариант '+(index+1)+' стоит '+rubles(offer.total)+' за всех. Сверьте сумму в тексте.'
+        : 'Варианта '+(index+1)+' нет в подборке. Сверьте текст.'};
+    }
+    return null;
+  }
+
+  // Match direct statements about the two totals. Questions, conditions
+  // and comparisons of individual services still need human review.
+  function conflictsWithTotals(text,offers) {
+    if (offers?.length!==2) return false;
+    const delta=offers[0].total-offers[1].total;
+    const value=canonical(text);
+    const claims=value.matchAll(/(?:^|[.!;\n]) *((?:первый|второй)(?: вариант)?|вариант №? ?[12]) (дешевле|дороже)(?: на (\d{1,3}(?: \d{3}){1,2}|\d{1,9})([.,]\d{1,2})? *(тыс(?:яч[аиу]?)?)? *(?:₽|руб(?:лей|ля|ль)?|р)?)?(?: за всех)? *(?=$|[!;\n]|\.(?![.\d])|, всего )/giu);
+    for (const match of claims) {
+      const [,which,claim,whole,fraction,thousands]=match;
+      // A dot after an abbreviation need not end the sentence.
+      if (whole && /^\. *[а-яё]/u.test(value.slice(match.index+match[0].length))) continue;
+      const first=/^(?:первый(?: вариант)?|вариант №? ?1)$/iu.test(which);
+      const difference=first?delta:-delta;
+      if (/^дешевле$/iu.test(claim)?difference>=0:difference<=0) return true;
+      if (whole && kopecks(whole+(fraction||''))*(thousands?1000:1)!==Math.abs(delta)) return true;
+    }
+    return false;
+  }
+
   function tripEditor(item,active,changed,onChange) {
     const panel=el('section','m3in-trips');
     panel.hidden=true;
@@ -606,14 +651,60 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       preview.hidden=true;
       field.hidden=false;
     }
+    const priceAction=el('div','m3in-price-action');
+    let undoPrice=null;
     const trip=tripEditor(item,active,()=>changed,()=>{
+      undoPrice=null;
       verified.checked=false;
       edit();
       review=!!field.value;
       update();
     });
     const needsReview=()=>!!item.revision && !!field.value.trim();
-    const previousTotal=()=>oldTotal(field.value,item.revision?.retired);
+    const offerMismatch=()=>mismatchedOffer(field.value,item.confirmed?.facts);
+    const locate=button('m3in-locate-price','Выделить сумму',event=>{
+      if (!active() || locate.hidden || !preview.hidden || changed || !trip.panel.hidden || event.detail>1) return;
+      if (!trip.value() || (inserted && !valid())) return update();
+      const mismatch=offerMismatch();
+      if (!mismatch) return update();
+      field.focus();
+      field.setSelectionRange(mismatch.start,mismatch.end);
+      remember();
+    });
+    function renderPriceAction(mismatch,quote) {
+      // A tap belongs to the exact button rendered for this amount and trip.
+      priceAction.replaceChildren();
+      priceAction.hidden=true;
+      if (!quote || !preview.hidden || changed || !trip.panel.hidden) return;
+      const undo=undoPrice;
+      const change=undo || mismatch;
+      if (!change?.replacement) return;
+      const {start,end,replacement}=change;
+      const before=field.value.slice(start,end);
+      const action=button('m3in-replace-price',undo?'Отменить замену':'Заменить на '+replacement,event=>{
+        if (event.detail>1 || !active() || !priceAction.contains(action) || !preview.hidden ||
+            field.hidden || changed || !trip.panel.hidden || (inserted && !valid())) return;
+        if (trip.value()!==quote || field.value.slice(start,end)!==before) return update();
+        if (!undo) {
+          const now=offerMismatch();
+          if (!now || now.start!==start || now.end!==end || now.replacement!==replacement) return update();
+        }
+        field.setRangeText(replacement,start,end,'select');
+        undoPrice=undo?null:{start,end:start+replacement.length,replacement:before};
+        saveText();
+        field.focus();
+        field.setSelectionRange(start,start+replacement.length);
+        remember();
+      });
+      priceAction.append(action);
+      priceAction.hidden=false;
+    }
+    function conflict(mismatch) {
+      if (mismatch) return mismatch.message;
+      if (oldTotal(field.value,item.revision?.retired)) return 'В тексте прежняя сумма. Исправьте её или уберите.';
+      if (conflictsWithTotals(field.value,item.confirmed?.facts)) return 'В тексте другое сравнение цен. Исправьте вывод или уберите его.';
+      return '';
+    }
     function update() {
       const quote=trip.value();
       trip.update(!preview.hidden);
@@ -626,21 +717,25 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (example) example.hidden=!showExample;
       idea.hidden=!available && !showExample;
       idea.textContent=available?suggestion.text:showExample?phrase:'';
-      const revised=preview.hidden && !changed && quote!==null && trip.panel.hidden && item.revision;
-      confirmText.hidden=!revised || !needsReview();
-      const obsolete=!!revised && previousTotal();
-      verified.disabled=confirmText.hidden || obsolete;
+      const ready=preview.hidden && !changed && quote!==null && trip.panel.hidden;
+      const revised=ready && item.revision;
+      const mismatch=ready && quote && offerMismatch();
+      locate.hidden=!mismatch;
+      renderPriceAction(mismatch,quote);
+      const warningText=ready && conflict(mismatch);
+      confirmText.hidden=!ready || !(needsReview() || warningText);
+      verified.disabled=confirmText.hidden || !!warningText;
       only.hidden=confirmText.hidden || !quote;
       const warning=!preview.hidden?'':changed?'Диалог изменился. Обновите переписку перед сверкой.':
         quote===null?'Подборка требует сверки. Подтвердите условия и срок действия цен.':
-        revised?revised.message+(obsolete?'\nВ тексте прежняя сумма. Исправьте её или уберите.':
-          needsReview()?'\nСверьте суммы и выводы в своём тексте.':''):
+        warningText?[revised?.message,warningText].filter(Boolean).join('\n'):
+        revised?revised.message+(needsReview()?'\nСверьте суммы и выводы в своём тексте.':''):
         quote && field.value?'Сверьте суммы и выводы в своём тексте с подборкой.':
         review?'Сверьте ответ с последней репликой, условиями и полной ценой.':'';
       if (note.textContent!==warning) note.textContent=warning;
       note.hidden=!warning;
       check.disabled=changed || !trip.panel.hidden || quote===null || (!quote && !field.value.trim()) ||
-        (preview.hidden && needsReview() && (obsolete || !verified.checked));
+        !!warningText || (preview.hidden && needsReview() && !verified.checked);
       check.textContent=!preview.hidden?'К правке':quote && field.value?'Сверил текст · посмотреть':review?'Сверил · посмотреть':'Предпросмотр';
       visible.get(row)?.classList.toggle('m3in-has-draft',hasDraft(row));
     }
@@ -680,7 +775,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (quote===null || (!quote && !field.value.trim())) {edit();update();return}
       if (inserted && !valid()) return sync(null);
       if (preview.hidden) {
-        if (needsReview() && (!verified.checked || previousTotal())) return update();
+        if (conflict(quote && offerMismatch()) || (needsReview() && !verified.checked)) return update();
         remember();
         preview.textContent=[field.value,quote].filter(Boolean).join('\n\n');
         preview.hidden=false;
@@ -693,15 +788,21 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       update();
     });
     function leave() {
+      undoPrice=null;
+      priceAction.replaceChildren();
       verified.checked=false;
       remember();
       trip.close();
       edit();
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(idea,insert,...(example?[example]:[]),trip.toggle,trip.panel,receipt,note,field,confirmText,only,preview,check,advance);
+    body.append(idea,insert,...(example?[example]:[]),trip.toggle,trip.panel,receipt,note,field,locate,priceAction,confirmText,only,preview,check,advance);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
+      undoPrice=null;
+      saveText();
+    });
+    function saveText() {
       verified.checked=false;
       if (inserted && field.value===suggestion?.text) {
         // Undo back to the exact proposal is not a personal edit.
@@ -715,7 +816,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         inserted=review=false;
       }
       update();
-    });
+    }
     function restore() {
       field.value=item.draft?.text ?? (inserted && valid()?suggestion.text:'');
       update();
@@ -724,7 +825,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     function sync(next,stale=false) {
       suggestion=next;
       changed=stale;
-      if (stale) {verified.checked=false;trip.close()}
+      if (stale) {undoPrice=null;verified.checked=false;trip.close()}
       if (stale || (inserted && !valid())) {
         if (!item.draft) field.value='';
         inserted=false;
