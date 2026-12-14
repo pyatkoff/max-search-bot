@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../manager/lib/ManagerHttp.php';
 require_once __DIR__.'/Manager3PreviewAccess.php';
-require_once __DIR__.'/ManagerConversationService.php';
+require_once __DIR__.'/ConversationDb.php';
+require_once __DIR__.'/ProjectAccessService.php';
+require_once __DIR__.'/ManagerConversationAccessPolicy.php';
 
 final class Manager3ReadAccess
 {

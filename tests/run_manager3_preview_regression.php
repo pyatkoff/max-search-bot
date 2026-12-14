@@ -115,7 +115,7 @@ PHP);
     $enter=static fn():array=>$request('/manager/manager3-preview.php');
     $admitted=static fn(array $r):bool=>$r['status']===200&&str_contains($r['body'],'class="manager3"')&&str_contains($r['body'],'id="m3-inbox"')
         &&str_contains($r['body'],'asset=reader.js')&&str_contains($r['body'],'asset=reader.css')
-        &&!str_contains($r['body'],'data-demo-thread')&&!str_contains($r['body'],'демоданные');
+        &&!str_contains($r['body'],'/manager2/')&&!str_contains($r['body'],'data-demo-thread')&&!str_contains($r['body'],'демоданные');
     $noStore=static fn(array $r):bool=>array_values(array_filter($r['headers'],
         static fn(string $line):bool=>stripos($line,'Cache-Control:')===0))===['Cache-Control: no-store'];
     $refused=static fn(array $r):bool=>$r['status']===302&&$r['location']==='/manager/'&&$noStore($r)
@@ -204,6 +204,7 @@ PHP, $currentClass);
     try{
         $failed=$enter();
         m3check($failed['status']===503&&$released($failed)&&$noStore($failed)
+            &&str_contains($failed['body'],'href="/manager3/"')&&!str_contains($failed['body'],'/manager2/')
             &&!str_contains($failed['body'],'asset=reader.js'),'resolver refusal never retries the prior API');
     }finally{file_put_contents($assetClass,$currentClass);}
     $css=Manager3WorkspaceAssets::href($app,'manager3.css',null);
@@ -337,6 +338,11 @@ PHP, $currentClass);
     if(!$lock||!flock($lock,LOCK_EX|LOCK_NB))throw new RuntimeException('fixture_lock_failed');
     try{m3check($enter()['status']===503,'busy independent release lock refuses');}finally{fclose($lock);}
     m3check(!file_exists($private.'/manager2-ui-releases'),'no Manager2 release path was created');
+    // The required PHP group exercises the shell. Run the synthetic HTTP
+    // boundary here too, including the installation with no legacy workspace.
+    $http=proc_open(['node','--test','tests/manager3-http.test.mjs'],
+        [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR],$httpPipes,$root);
+    m3check(is_resource($http)&&proc_close($http)===0,'Manager3 session, feed and transcript over HTTP');
     echo "MANAGER3 PREVIEW: $passed passed\n";
 }finally{
     if(is_resource($server)){proc_terminate($server);foreach($pipes as $pipe)if(is_resource($pipe))fclose($pipe);proc_close($server);}

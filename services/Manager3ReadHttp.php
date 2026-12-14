@@ -1,8 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/Manager3ConversationSnapshot.php';
-require_once __DIR__.'/Manager3InboxSnapshot.php';
+require_once __DIR__.'/Manager3ReadAccess.php';
 
 /** Passive Manager3 reads. The endpoint supplies the canonical session starter. */
 final class Manager3ReadHttp
@@ -80,6 +79,13 @@ final class Manager3ReadHttp
             if ($actor < 1 || !hash_equals($cookie, session_id())) self::deny(401);
             if ($action === 'session') self::session($actor);
             if (!ManagerHttp::validCsrf($csrf) || !hash_equals(self::binding() ?? '', $binding)) self::deny(403);
+            // A session requires neither projection. The list must also load without
+            // the transcript, media and prepared reply integrations.
+            if ($action === 'inbox') {
+                require_once __DIR__.'/Manager3InboxSnapshot.php';
+            } else {
+                require_once __DIR__.'/Manager3ConversationSnapshot.php';
+            }
             if ($action === 'attachment') {
                 $file = Manager3ConversationSnapshot::openAttachment($cid,$mid,$index,$revision,$csrf);
                 if ($file === null) self::deny(403);
