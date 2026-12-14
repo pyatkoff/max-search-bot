@@ -864,7 +864,8 @@ function preparedReplyShiftInboundClock(PreparedReplyPdo $pdo): void
 
 function preparedReplyPortraitSchema(PreparedReplyPdo $pdo): void
 {
-    $pdo->mutate("ALTER TABLE conversations ADD COLUMN customer_channel_id INTEGER;
+    $pdo->mutate("ALTER TABLE lead_tasks ADD COLUMN title VARCHAR(255);
+        ALTER TABLE conversations ADD COLUMN customer_channel_id INTEGER;
         CREATE TABLE customer_channels(id INTEGER PRIMARY KEY,customer_id INTEGER,project_key TEXT,channel TEXT,external_user_id TEXT)");
 }
 
@@ -930,7 +931,7 @@ function preparedReplyManager3Inbox(): void
         (109,10,'anytour','max','MANAGER',1,'2026-01-01 00:00:00'),
         (9007199254740992,10,'anytour','max','manager',1,'2026-01-01 00:00:00'),
         (108,10,'anytour','max','manager',NULL,'2026-01-01 00:00:00');
-        INSERT INTO lead_tasks VALUES(1,103,1,'open','2021-01-01 00:00:00'),(2,103,1,'open','2020-01-01 00:00:00'),
+        INSERT INTO lead_tasks(id,conversation_id,assigned_manager_id,status,due_at_utc) VALUES(1,103,1,'open','2021-01-01 00:00:00'),(2,103,1,'open','2020-01-01 00:00:00'),
         (3,101,1,'done','2019-01-01 00:00:00'),(4,101,1,'open','2099-01-01 00:00:00');
         INSERT INTO messages(id,conversation_id,direction,sender_type,text,metadata_json) VALUES
         (3,102,'inbound','customer','tour_like_SECRET','{\"type\":\"callback\"}'),
@@ -1006,7 +1007,7 @@ function preparedReplyManager3Inbox(): void
         array_column($changed['conversations']??[],'id')===[104]);
     $pdo->mutate("INSERT INTO conversations(id,customer_id,project_key,channel,status,manager_id,started_at)
         VALUES ".implode(',',array_map(static fn($i)=>"($i,10,'anytour','max','manager',1,'2026-01-01 00:00:00')",range(201,301))).";
-        INSERT INTO lead_tasks VALUES(5,201,1,'open','2020-01-01 00:00:00');
+        INSERT INTO lead_tasks(id,conversation_id,assigned_manager_id,status,due_at_utc) VALUES(5,201,1,'open','2020-01-01 00:00:00');
         INSERT INTO customers(id,display_name) VALUES(11,'Fallback name');
         UPDATE conversations SET customer_id=11 WHERE id=301;
         INSERT INTO conversations(id,customer_id,project_key,channel,status,started_at)
@@ -1048,7 +1049,7 @@ function preparedReplyManager3Inbox(): void
     $now=time()-60;
     $clock=json_encode(ConversationRecordClock::stamp([], $now),JSON_THROW_ON_ERROR);
     $local=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('Y-m-d H:i:s');
-    $pdo->mutate("INSERT INTO lead_tasks VALUES ".implode(',',array_map(
+    $pdo->mutate("INSERT INTO lead_tasks(id,conversation_id,assigned_manager_id,status,due_at_utc) VALUES ".implode(',',array_map(
         static fn($id)=>"($id,$id,1,'open','2020-01-02 00:00:00')",range(204,301))).",
         (104,104,1,'open','2020-01-02 00:00:00');
         UPDATE conversations SET last_message_at='$local' WHERE id=203;
@@ -1058,6 +1059,13 @@ function preparedReplyManager3Inbox(): void
     preparedReplyCheck('M3 selects a current question ahead of historic overdue work and supplies a verified instant',
         ($top['id']??0)===203 && ($top['fresh_question']??false) && ($top['recorded_at']??'')===gmdate('Y-m-d\TH:i:s\Z',$now)
         && ($urgent['conversations'][1]['task_due_at']??'')==='2020-01-02T00:00:00Z' && $urgent['has_more']);
+    $deadline=gmdate('Y-m-d H:i:s',$now);
+    $pdo->mutate("INSERT INTO lead_tasks VALUES(402,201,1,'open','$deadline','Проверить срок брони')");
+    $today=$read()['conversations']??[];
+    preparedReplyCheck('M3 retains a current task even when an older one used to exclude this conversation before LIMIT',
+        ($today[1]['id']??0)===201 && !empty($today[1]['fresh_deadline']) && $today[1]['due_count']===2
+        && $today[1]['due_tasks'][0]['title']==='Проверить срок брони'
+        && $today[1]['due_tasks'][1]['due_at']==='2020-01-01T00:00:00Z');
     $pdo->mutate("DELETE FROM lead_tasks WHERE id>=204 OR id=104;
         UPDATE conversations SET last_message_at=NULL WHERE id=203;
         UPDATE messages SET metadata_json=NULL WHERE id=7");
@@ -1101,7 +1109,7 @@ function preparedReplyManager3Scope(): void
         INSERT INTO conversations(id,customer_id,project_key,source_id,channel,status,manager_id,started_at) VALUES
         (102,10,'anytour',0,'telegram','manager',2,'2025-01-01 00:00:00'),
         (103,10,'anytour',0,'telegram','waiting_manager',NULL,'2025-01-01 00:00:00');
-        INSERT INTO lead_tasks VALUES(1,101,2,'open','2020-01-01 00:00:00'),(2,102,2,'open','2020-01-01 00:00:00')");
+        INSERT INTO lead_tasks(id,conversation_id,assigned_manager_id,status,due_at_utc) VALUES(1,101,2,'open','2020-01-01 00:00:00'),(2,102,2,'open','2020-01-01 00:00:00')");
     $waiting=[];
     foreach (range(201,303) as $id) {
         $waiting[]="($id,10,'anytour',41,'telegram','waiting_manager',NULL,'2020-01-01 00:00:00')";
@@ -1114,7 +1122,7 @@ function preparedReplyManager3Scope(): void
         && ($byId[101]['priority_reason']??null)==='recent' && !isset($byId[101]['task_due_at']));
     preparedReplyCheck('M3 rejects a colleague dialogue and a waiting dialogue outside the group',
         Manager3ConversationSnapshot::read(102,$owner)===null && Manager3ConversationSnapshot::read(201,$owner)===null);
-    $pdo->mutate("INSERT INTO lead_tasks VALUES(3,101,1,'open','2020-01-02 00:00:00')");
+    $pdo->mutate("INSERT INTO lead_tasks(id,conversation_id,assigned_manager_id,status,due_at_utc) VALUES(3,101,1,'open','2020-01-02 00:00:00')");
     $own=array_column($inbox()['conversations']??[],null,'id');
     preparedReplyCheck('M3 shows the actual deadline assigned to this manager',
         ($own[101]['task_due_at']??null)==='2020-01-02T00:00:00Z' && $own[101]['next_action']==='task');
@@ -1125,6 +1133,27 @@ function preparedReplyManager3Scope(): void
     });
     preparedReplyCheck('M3 discards a late reassigned deadline without changing the owner of the chat',
         $checks===3 && $reassigned===null && !isset(array_column($inbox()['conversations'],null,'id')[101]['task_due_at']));
+    $pdo->mutate("INSERT INTO lead_tasks VALUES
+        (11,101,1,'open','2020-01-01 00:00:00','Связаться с отелем'),
+        (12,101,1,'open','2020-01-02 00:00:00','Второй срок'),
+        (13,101,1,'open','2020-01-03 00:00:00','Сверить рейс'),
+        (14,101,1,'open','2020-01-03 00:00:00','Проверить багаж'),
+        (15,101,2,'open','2020-01-03 00:00:00','PRIVATE_OTHER'),
+        (16,101,1,'done','2020-01-04 00:00:00','PRIVATE_DONE'),
+        (17,101,1,'open','2099-01-01 00:00:00','PRIVATE_LATER')");
+    $task=array_column($inbox()['conversations'],null,'id')[101];
+    preparedReplyCheck('M3 bounds staff tasks, preserves the oldest and resolves identical deadlines by ID',
+        $task['due_count']===4 && array_column($task['due_tasks'],'title')===['Проверить багаж','Сверить рейс','Связаться с отелем']
+        && array_keys($task['due_tasks'][0])===['title','due_at']);
+    $checks=0;
+    $changed=Manager3InboxSnapshot::read(static function()use(&$checks,$pdo):int{
+        if (++$checks===3) $pdo->mutate('UPDATE lead_tasks SET assigned_manager_id=2 WHERE id=14');
+        return 1;
+    });
+    $current=array_column($changed['conversations'],null,'id')[101];
+    preparedReplyCheck('M3 never pairs a reassigned title with the identical deadline of a remaining task',
+        $current['due_count']===3 && $current['due_tasks'][0]['title']==='Сверить рейс'
+        && !str_contains(json_encode($current['due_tasks'],JSON_THROW_ON_ERROR),'Проверить багаж'));
     $pdo->mutate("INSERT INTO manager_group_members(group_id,manager_id) VALUES(41,1)");
     preparedReplyCheck('M3 group access is re-evaluated for overflow',($inbox()['has_more']??false)===true);
     $checks=0;

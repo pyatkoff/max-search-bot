@@ -53,7 +53,11 @@ final class Manager3InboxSnapshot
                 $recorded = ConversationRecordClock::read($row['metadata_json']);
                 if ($recorded !== null) $entry['recorded_at'] = gmdate('Y-m-d\TH:i:s\Z', $recorded);
                 elseif (is_string($row['created_at'])) $entry['message_day'] = substr($row['created_at'], 0, 10);
-                if ($row['due'] !== null) $entry['task_due_at'] = str_replace(' ', 'T', $row['due']).'Z';
+                if ($row['due'] !== null) {
+                    $entry['task_due_at'] = $row['tasks'][0]['due_at'];
+                    $entry['due_tasks'] = $row['tasks'];
+                    $entry['due_count'] = $row['task_count'];
+                }
                 // Use the sanitized classification, never a button or service event.
                 if ((int)$row['activity_band'] === 0 && $reply) $entry['fresh_question'] = true;
                 if ((int)$row['activity_band'] === 1) $entry['fresh_deadline'] = true;
@@ -100,7 +104,7 @@ final class Manager3InboxSnapshot
                          FROM messages x WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1)=1 THEN 0
                         WHEN t.due >= ? THEN 1 ELSE 2 END AS activity_band
                 FROM conversations c JOIN customers cu ON cu.id=c.customer_id
-                LEFT JOIN (SELECT conversation_id, MIN(due_at_utc) AS due FROM lead_tasks
+                LEFT JOIN (SELECT conversation_id, MAX(due_at_utc) AS due FROM lead_tasks
                     WHERE status='open' AND due_at_utc<=?$taskOwner GROUP BY conversation_id) t ON t.conversation_id=c.id
                 WHERE $open ORDER BY $order LIMIT 101 OFFSET __OFFSET__
             ) c
@@ -134,27 +138,47 @@ final class Manager3InboxSnapshot
     }
 
     /** A reassignment, closure or change of customer during the read invalidates this page. */
-    private static function stillOpen(PDO $pdo, array $page, ?int $owner, string $cutoff): bool
+    private static function stillOpen(PDO $pdo, array &$page, ?int $owner, string $cutoff): bool
     {
         if (!$page) return true;
         $ids = array_column($page, 'id');
         $params = implode(',', array_fill(0, count($ids), '?'));
-        // Tasks can be reassigned independently of the conversation. Compare
-        // the same deadline at the original cutoff in the final read.
-        $due = $owner === null ? '' : ", (SELECT MIN(lt.due_at_utc) FROM lead_tasks lt
-            WHERE lt.conversation_id=c.id AND lt.assigned_manager_id=? AND lt.status='open'
-                AND lt.due_at_utc<=?) AS due";
+        // Read task text only for the admitted page at the final visibility check.
+        // Keep the two newest due items and the oldest outstanding promise, even
+        // when many deadlines coincide. No additional trip per conversation.
+        $assignee = $owner === null ? '' : ' AND assigned_manager_id=?';
         $q = $pdo->prepare("SELECT c.id,c.customer_id,c.manager_id,c.source_id,c.channel,c.status,c.started_at,c.last_message_at,
-                c.customer_channel_id,cc.external_user_id$due
+                c.customer_channel_id,cc.external_user_id,t.title,t.due_at_utc,t.task_count
             FROM conversations c LEFT JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
-                AND cc.project_key=c.project_key AND cc.channel=c.channel WHERE c.id IN ($params) AND ".Manager3ReadAccess::openPredicate($pdo));
-        $q->execute($owner === null ? $ids : [$owner, $cutoff, ...$ids]);
-        $fresh = array_column($q->fetchAll(PDO::FETCH_ASSOC), null, 'id');
-        foreach ($page as $row) {
-            $now = $fresh[$row['id']] ?? null;
-            if (!$now) return false;
+                AND cc.project_key=c.project_key AND cc.channel=c.channel
+            LEFT JOIN (
+                SELECT conversation_id,title,due_at_utc,
+                    ROW_NUMBER() OVER (PARTITION BY conversation_id ORDER BY due_at_utc DESC,id DESC) AS task_pos,
+                    COUNT(*) OVER (PARTITION BY conversation_id) AS task_count
+                FROM lead_tasks WHERE conversation_id IN ($params)
+                    AND status='open' AND due_at_utc<=?$assignee
+            ) t ON t.conversation_id=c.id AND (t.task_pos<=2 OR t.task_pos=t.task_count)
+            WHERE c.id IN ($params) AND ".Manager3ReadAccess::openPredicate($pdo)." ORDER BY t.task_pos");
+        $args = [...$ids, $cutoff];
+        if ($owner !== null) $args[] = $owner;
+        $q->execute([...$args, ...$ids]);
+        $fresh = [];
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $record) $fresh[$record['id']][] = $record;
+        foreach ($page as $index=>$row) {
+            $records = $fresh[$row['id']] ?? [];
+            if (!$records || $row['due'] !== $records[0]['due_at_utc']) return false;
+            $now = $records[0];
+            unset($now['title'], $now['due_at_utc'], $now['task_count']);
             foreach ($now as $field=>$value) {
                 if ($row[$field] !== $value) return false;
+            }
+            if ($row['due'] === null) continue;
+            $page[$index]['task_count'] = (int)$records[0]['task_count'];
+            foreach ($records as $task) {
+                $page[$index]['tasks'][] = [
+                    'title'=>(string)$task['title'],
+                    'due_at'=>str_replace(' ', 'T', $task['due_at_utc']).'Z',
+                ];
             }
         }
         return true;

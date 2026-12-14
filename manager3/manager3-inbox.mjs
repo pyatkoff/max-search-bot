@@ -1013,11 +1013,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const mark=previewMatch(row,body);
     dialog.append(header,el('small','',channelLabel(row)),body);
     const actions=el('footer','m3in-person');
-    if (ideas && row.action) {
+    if (ideas && row.tasks) {
+      showDueTasks(dialog,row);
+    } else if (ideas && row.action) {
       const [action,why]=ideaFor(row);
       dialog.append(el('small','m3in-why',action+' · '+why));
     }
-    if (row.reason && row.priority!=='recent') actions.append(el('small','',row.reason));
+    if (!(ideas && row.tasks) && row.reason && row.priority!=='recent') actions.append(el('small','',row.reason));
     actions.append(button('m3in-enter',selected===row?'К диалогу':'Открыть диалог',()=>{
       if (sheet?.dialog!==dialog || closed || busy || root.hidden || doc.hidden ||
           visible.get(row)!==item || !list.contains(item) || (connect && !doc.hasFocus())) return;
@@ -1165,9 +1167,25 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (row.freshDeadline) return 1;
     return row.action==='task'?2:row.action==='reply'?3:row.action==='assign'?4:5;
   }
+  function showDueTasks(parent,row) {
+    const tasks=el('ol','m3in-tasks');
+    tasks.setAttribute('aria-label','Задачи со сроком');
+    for (const [i,task] of row.tasks.entries()) {
+      const entry=el('li','');
+      const oldest=i===2 && row.taskCount>3;
+      const time=el('time','',(oldest?'Самая ранняя · ':'Срок · ')+briefTime(task.due)+' МСК');
+      time.dateTime=task.due;
+      entry.append(time,el('span','',task.title || 'Без названия'));
+      tasks.append(entry);
+    }
+    parent.append(tasks);
+    if (row.taskCount>row.tasks.length) {
+      parent.append(el('small','m3in-count','Показано 3 из '+row.taskCount+' · две последние и самая ранняя'));
+    }
+  }
   function ideaFor(row) {
     if (courtesy(row)) return ['Посмотреть переписку','Короткий ответ'];
-    if (row.action==='task' && (!row.freshQuestion || thanksOnly(row))) return ['Вернуться к задаче',row.due?'Срок · '+briefTime(row.due)+' МСК':'Наступил срок'];
+    if (row.action==='task' && (!row.freshQuestion || thanksOnly(row))) return [row.tasks?.[0].title || 'Вернуться к задаче',row.due?'Срок · '+briefTime(row.due)+' МСК':'Наступил срок'];
     if (row.action==='assign') return ['Найти ответственного','Диалог без менеджера'];
     if (row.action!=='reply' && !row.freshQuestion) return ['Посмотреть переписку','Последняя активность'];
     const text=normalize(row.preview);
@@ -1256,7 +1274,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const [action,reason]=ideaFor(row);
     const card=el('section','m3in-first');
     card.append(portrait(row),el('small','',reason+' · '+channelLabel(row)),el('h2','',row.name || 'Без имени'),
-      el('p','m3in-quote',row.preview || 'Нет текста'),el('h3','',action));
+      el('p','m3in-quote',row.preview || 'Нет текста'));
+    if (row.tasks) showDueTasks(card,row);
+    else card.append(el('h3','',action));
     const open=button('m3in-primary',row.freshQuestion && !thanksOnly(row)?'Перейти к ответу':'Открыть переписку',event=>{
       if (event.detail>1 || !chat.contains(card) || selected || busy || visible.get(row)!==item ||
           (connect && !doc.hasFocus())) return;
@@ -1286,6 +1306,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     item.append(heading);
     if (ideas && row.action) {
       item.dataset.action=row.action;
+      if (row.tasks) {
+        const extra=row.taskCount>1?' · ещё '+(row.taskCount-1):'';
+        const task=el('span','m3in-task');
+        task.append(el('span','',row.tasks[0].title || 'Без названия'),el('small','',extra));
+        item.append(task);
+      }
       const meta=el('span','m3in-meta');
       const when=row.recorded?briefTime(row.recorded):calendarDay(row.day);
       const stamp=el(when?'time':'span','m3in-date',when||'Дата неизвестна');

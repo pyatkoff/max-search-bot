@@ -403,7 +403,7 @@ $pdo->exec("CREATE TABLE projects(id INTEGER PRIMARY KEY,project_key TEXT,displa
     CREATE TABLE conversations(id INTEGER PRIMARY KEY,customer_id INTEGER,project_key TEXT,source_id INTEGER,channel TEXT,
         status TEXT,manager_id INTEGER,started_at TEXT,last_message_at TEXT,closed_at TEXT,is_test INTEGER,customer_channel_id INTEGER);
     INSERT INTO conversations VALUES(9,8,'anytour',NULL,'telegram','manager',7,datetime('now'),datetime('now'),NULL,0,NULL);
-    CREATE TABLE lead_tasks(conversation_id INTEGER,status TEXT,due_at_utc TEXT);
+    CREATE TABLE lead_tasks(id INTEGER PRIMARY KEY,conversation_id INTEGER,status TEXT,due_at_utc TEXT,title TEXT,assigned_manager_id INTEGER);
     CREATE TABLE messages(id INTEGER PRIMARY KEY,conversation_id INTEGER,direction TEXT,sender_type TEXT,text TEXT,
         created_at TEXT,channel TEXT,metadata_json TEXT);
     INSERT INTO messages VALUES(10,9,'inbound','customer','Есть багаж?',datetime('now'),'telegram','{}');");

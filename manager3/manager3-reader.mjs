@@ -52,6 +52,16 @@ function inbox(result) {
       if (item.action==='task' && parseMessageTime(row.task_due_at)!==null) {
         item.due=row.task_due_at;
         if (row.fresh_deadline===true) item.freshDeadline=true;
+        // Older servers supply only a deadline. Never attach a different task's title to it.
+        const tasks=row.due_tasks;
+        if (item.priority==='task_due' && Array.isArray(tasks) && tasks.length>0 && tasks.length<=3 &&
+            Number.isSafeInteger(row.due_count) && tasks.length===Math.min(3,row.due_count) &&
+            tasks[0]?.due_at===item.due && tasks.every((task,i)=>
+              parseMessageTime(task?.due_at)!==null && (!i || task.due_at<=tasks[i-1].due_at) &&
+              typeof task.title==='string' && task.title.length<=510)) {
+          item.tasks=Object.freeze(tasks.map(t=>Object.freeze({due:t.due_at,title:t.title.trim()})));
+          item.taskCount=row.due_count;
+        }
       }
       if (row.fresh_question===true && ['task','reply'].includes(item.action)) item.freshQuestion=true;
       if (row.latest_message_id !== undefined) {
