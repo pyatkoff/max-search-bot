@@ -295,6 +295,32 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return false;
   }
 
+  // A former total may still be valid for a different offer. Match only
+  // explicit option totals, keeping offsets in the original textarea.
+  function mismatchedOffer(text,offers) {
+    if (!offers?.length) return null;
+    const labels=/(?:^|[.!;\n])[\t\p{Zs}]*((?:первый|второй) +вариант|вариант *№? *[12])(?: *[—–:-] *| +стоит +)/giu;
+    const price=/^((\d{1,3}(?:[ \u00a0\u2009\u202f]\d{3}){1,2}|\d{1,9})([.,]\d{1,2})? *(тыс(?:яч[аиу]?)?\.?)? *(?:₽|руб(?:лей|ля|ль)?|р)?)(?: +за всех)? *(?=$|[!;\n]|\.(?![.\d]))/iu;
+    for (const label of text.matchAll(labels)) {
+      const start=label.index+label[0].length;
+      const match=price.exec(text.slice(start));
+      if (!match) continue;
+      const [,raw,whole,fraction,thousands]=match;
+      if (!thousands && !/[₽р]/iu.test(raw)) continue;
+      // "тыс. без багажа" and "руб. за одного" qualify a different price.
+      if (/^\. *(?:[а-яё]|₽)/u.test(text.slice(start+raw.length))) continue;
+      const index=/^(?:первый|вариант *№? *1)/iu.test(label[1])?0:1;
+      const amount=kopecks(canonical(whole)+(fraction||''))*(thousands?1000:1);
+      const offer=offers[index];
+      if (amount===offer?.total) continue;
+      const end=start+raw.trimEnd().length;
+      return {start,end,message:offer
+        ? 'Вариант '+(index+1)+' стоит '+rubles(offer.total)+' за всех. Сверьте сумму в тексте.'
+        : 'Варианта '+(index+1)+' нет в подборке. Сверьте текст.'};
+    }
+    return null;
+  }
+
   // Match direct statements about the two totals. Questions, conditions
   // and comparisons of individual services still need human review.
   function conflictsWithTotals(text,offers) {
@@ -760,7 +786,18 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       update();
     });
     const needsReview=()=>!!item.revision && !!field.value.trim();
-    function conflict() {
+    const offerMismatch=()=>mismatchedOffer(field.value,item.confirmed?.facts);
+    const locate=button('m3in-locate-price','Выделить сумму',event=>{
+      if (!active() || locate.hidden || !preview.hidden || changed || !trip.panel.hidden || event.detail>1) return;
+      if (!trip.value() || (inserted && !valid())) return update();
+      const mismatch=offerMismatch();
+      if (!mismatch) return update();
+      field.focus();
+      field.setSelectionRange(mismatch.start,mismatch.end);
+      remember();
+    });
+    function conflict(mismatch) {
+      if (mismatch) return mismatch.message;
       if (oldTotal(field.value,item.revision?.retired)) return 'В тексте прежняя сумма. Исправьте её или уберите.';
       if (conflictsWithTotals(field.value,item.confirmed?.facts)) return 'В тексте другое сравнение цен. Исправьте вывод или уберите его.';
       return '';
@@ -785,7 +822,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       else field.removeAttribute('aria-keyshortcuts');
       const ready=preview.hidden && !changed && quote!==null && trip.panel.hidden;
       const revised=ready && item.revision;
-      const warningText=ready && conflict();
+      const mismatch=ready && quote && offerMismatch();
+      locate.hidden=!mismatch;
+      const warningText=ready && conflict(mismatch);
       confirmText.hidden=!ready || !(needsReview() || warningText);
       verified.disabled=confirmText.hidden || !!warningText;
       only.hidden=confirmText.hidden || !quote;
@@ -863,7 +902,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (quote===null || (!quote && !field.value.trim())) {edit();update();return}
       if (inserted && !valid()) return sync(null);
       if (preview.hidden) {
-        if (conflict() || (needsReview() && !verified.checked)) return update();
+        if (conflict(quote && offerMismatch()) || (needsReview() && !verified.checked)) return update();
         remember();
         preview.textContent=[field.value,quote].filter(Boolean).join('\n\n');
         preview.hidden=false;
@@ -886,7 +925,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       edit();
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(idea,insert,...(example?[example]:[]),trip.toggle,trip.panel,receipt,note,field,confirmText,only,preview,check,recheck,advance);
+    body.append(idea,insert,...(example?[example]:[]),trip.toggle,trip.panel,receipt,note,field,locate,confirmText,only,preview,check,recheck,advance);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       verified.checked=false;
