@@ -173,7 +173,7 @@
   // Keep only the current version in memory. An opening means switching to
   // this conversation, including restored sessions, not its first-ever read.
   let delivery=null,tripRevision=0;
-  function receiveGhostDetail(detail,via,requestedTrip,pendingAtStart=false,requestedAt){
+  function receiveGhostDetail(detail,via,requestedTrip,pendingAtStart=false,requestedAt,emptyAtStart=false){
     // A detail that began before the profile save can carry an unseen
     // version. Keep its transcript, but never adopt that Ghost or its poll.
     if(requestedTrip!==tripRevision){
@@ -201,6 +201,17 @@
         &&ghostProbe.key===JSON.stringify([context(),latest]);
       if(ghostProbe.crossed&&ready?.state==='ready'&&ready.latest_message_id===latest){
         ghostProbe.rechecked=ghostProbe.deferred=true;
+      }
+    }
+    // A passive preview may have filled an empty screen while this older
+    // transcript was in flight. Recheck that exact version once, never copy it.
+    if(emptyAtStart&&requestedTrip===tripRevision&&detail.ghost_pending===false&&!detail.draft_suggestion
+        &&!detail.owner_read&&!detail.supervisor_read&&detail.conversation.status==='manager'
+        &&Number(detail.conversation.manager_id)===Number(S.manager?.id)){
+      const shown=readySuggestion();
+      if(shown?.version&&!dismissedSuggestions.has(shown.key)
+          &&JSON.stringify(detail.messages)===JSON.stringify(S.detail.messages)){
+        startGhostProbe(JSON.stringify([context(),shown.latestMessageId]),shown.key);
       }
     }
     // A detail may cross expiry in transit. Only the server can renew it.

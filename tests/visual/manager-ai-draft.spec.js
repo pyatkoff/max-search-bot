@@ -2284,3 +2284,101 @@ test('Native Ghost Text binds lightweight checks to pending detail '+mode+' '+wi
   }
   clean(state);
 });
+
+for(const width of [390,1440])for(const changed of [false,true])
+test('Native Ghost Text waits for bound status instead of passive preview '+changed+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const first='a'.repeat(64),next='b'.repeat(64),sent=[];
+  const draft=nativeSuggestion(35,{latest_message_id:35,ghost_version:'c'.repeat(64)});
+  let binding=first,release;
+  const state=await setup(page,{nativeGhost:true,readiness:true,automatic:true,ghostBinding:()=>binding,
+    previewHandler:async()=>({body:prepared({preparation_source:'manager2_automatic',draft_suggestion:draft})}),
+    ghostProbe:async data=>{
+      if(sent.push(data.ghost_binding)===1){
+        await new Promise(resolve=>{release=resolve});
+        if(changed){
+          binding=next;
+          return {ok:true,ghost_context_changed:true,ghost_pending:false,draft_suggestion:null};
+        }
+      }
+      return {ok:true,ghost_pending:false,draft_suggestion:draft};
+    }});
+  const ghost=page.locator('.m2ReplyGhost');
+  try{
+    await expect.poll(()=>state.statusCalls().length).toBeGreaterThan(0);
+    await expect.poll(()=>!!release||state.previewCalls().length>0).toBe(true);
+    expect(state.previewCalls()).toEqual([]);
+    await expect(ghost).toBeHidden();
+    expect(state.calls.filter(c=>c.action==='ghost_text_event')).toEqual([]);
+  }finally{release?.()}
+  await expect(ghost).toBeVisible();
+  expect(sent).toEqual(changed?[first,next]:[first]);
+  expect(state.calls.filter(c=>c.path==='/manager/api.php'&&c.action==='detail')).toHaveLength(changed?2:1);
+  expect(state.previewCalls()).toEqual([]);
+  await expect.poll(()=>state.calls.filter(c=>c.action==='ghost_text_event').map(c=>c.ghost_delivery?.via)).toEqual(['status']);
+  await expect(page.locator('#replyText')).toHaveValue('');
+  clean(state);
+});
+
+for(const width of [390,1440])test('Native Ghost Text does not roll a refreshed version back to a late passive preview '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  let release;
+  const old=nativeSuggestion(35,{latest_message_id:35,ghost_version:'b'.repeat(64)});
+  const state=await setup(page,{nativeGhost:true,automatic:true,previewHandler:async()=>{
+    await new Promise(resolve=>{release=resolve});
+    return {body:prepared({preparation_source:'manager2_automatic',draft_suggestion:old})};
+  }});
+  await expect.poll(()=>state.ensureCalls().length).toBe(1);
+  state.completePreparation();
+  await expect.poll(()=>!!release).toBe(true);
+  const version='c'.repeat(64),text=page.locator('.m2ReplyGhostText');
+  await refreshGhost(page,state,35,{latest_message_id:35,ghost_version:version,draft:'Обновлённые условия'});
+  await expect(text).toHaveText('Обновлённые условия');
+  const response=page.waitForResponse(r=>r.url().endsWith('/manager/ai-draft.php')&&r.request().postDataJSON().action==='prepared_preview');
+  release();
+  await (await response).finished();
+  await settled(page);
+  await expect(text).toHaveText('Обновлённые условия',{timeout:800});
+  await expect.poll(()=>state.calls.filter(c=>c.action==='ghost_text_event').map(c=>c.ghost_version)).toEqual([version]);
+  await expect(page.locator('#replyText')).toHaveValue('');
+  clean(state);
+});
+
+for(const width of [390,1440])for(const changed of [false,true])
+test('Native Ghost Text verifies a passive result crossed by an older empty refresh '+changed+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const version='c'.repeat(64),draft=nativeSuggestion(35,{latest_message_id:35,ghost_version:version});
+  let release,releaseEnsure,probes=0;
+  const state=await setup(page,{nativeGhost:true,automatic:true,
+    ensureHandler:async()=>{
+      await new Promise(resolve=>{releaseEnsure=resolve});
+      return {body:{ok:true,requested:true,queued:true,preparation_state:'pending'}};
+    },
+    previewHandler:async()=>({body:prepared({preparation_source:'manager2_automatic',draft_suggestion:draft})})
+  });
+  await expect.poll(()=>!!releaseEnsure).toBe(true);
+  await page.route('**/manager/api.php',async route=>{
+    const action=route.request().postDataJSON().action;
+    if(action==='ghost_text_status'){
+      ++probes;
+      return route.fulfill({json:{ok:true,ghost_pending:false,draft_suggestion:changed?{...draft,ghost_version:'d'.repeat(64)}:draft}});
+    }
+    if(action==='detail'&&!release)await new Promise(resolve=>{release=resolve});
+    return route.fallback();
+  });
+  const refreshing=page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+  await expect.poll(()=>!!release).toBe(true);
+  state.completePreparation();
+  releaseEnsure();
+  const ghost=page.locator('.m2ReplyGhost');
+  await expect(ghost).toBeVisible();
+  await expect.poll(()=>state.calls.filter(c=>c.action==='ghost_text_event').length).toBe(1);
+  release();await refreshing;
+  await expect.poll(()=>probes,{timeout:1500}).toBe(1);
+  await settled(page);
+  await expect(ghost).toBeVisible({visible:!changed});
+  await expect(page.locator('#replyText')).toHaveValue('');
+  expect(state.calls.filter(c=>c.action==='ghost_text_event').map(c=>c.ghost_version)).toEqual([version]);
+  expect(state.calls.filter(c=>c.path==='/manager/api.php'&&c.action==='detail')).toHaveLength(2);
+  clean(state);
+});

@@ -319,6 +319,11 @@
     const current={controller:typeof AbortController==='function'?new AbortController():null};statusFlight=current;
     const isCurrent=()=>watch===saved&&statusFlight===current&&preparationPermission().allowed&&saved.policyToken===preparationPermission().token&&visible()&&currentSnapshot(saved.snapshot)&&(!saved.audit||(Date.now()<saved.until&&canReadAudit()));
     const quickUntil=saved.auditQuickUntil;
+    // The passive preview has no question binding. It may fill an empty
+    // screen, but must never race a bound probe or replace a newer detail.
+    const detail=S.detail,trip=window.WorkspaceV2ReplyEditor?.tripRevision;
+    const acceptsPassiveGhost=()=>S.detail===detail&&trip===window.WorkspaceV2ReplyEditor?.tripRevision
+      &&detail.ghost_binding===undefined&&!detail.draft_suggestion?.ghost_version;
     saved.auditQuickUntil=0;
     try{
       const result=await W.request('ai-draft.php','prepared_status',{conversation_id:saved.snapshot.context.conversationId,latest_message_id:saved.snapshot.latest,...(saved.audit?{ghost_audit:true}:{})},{signal:current.controller?.signal,isCurrent});
@@ -336,15 +341,18 @@
         if(saved.automatic)saved.automatic.phase='complete';
         if(ready?.kind!=='generated'){
           rememberReady(result,saved.snapshot,'prepared');
-          if(!hasReadyProposal(ready,saved.snapshot)){
+          const nativeGhost=result.preparation_source==='manager2_automatic'&&result.should_draft;
+          if(!hasReadyProposal(ready,saved.snapshot)&&(!nativeGhost||acceptsPassiveGhost())){
             // Passive full-text reads never generate, register use or move focus.
             const proposal=await W.request('ai-draft.php','prepared_preview',{conversation_id:saved.snapshot.context.conversationId,latest_message_id:saved.snapshot.latest},{signal:current.controller?.signal,isCurrent});
             if(!isCurrent())return;
             if(unsupportedResult(proposal)){markProjectUnsupported(saved.snapshot);return}
             if(proposal?.http_status===403||proposal?.http_status===404){saved.blocked=true;clearReady();resetSession({keepReady:true});return}
             if((!result.preparation_policy||proposal.preparation_policy?.allowed===true&&proposal.preparation_policy.binding===result.preparation_policy.binding)&&hasReadyProposal(proposal,saved.snapshot)&&proposal.prepared===true&&proposal.should_draft===result.should_draft&&proposal.revision===result.revision&&proposal.prepared_at===result.prepared_at){
-              if(proposal.draft_suggestion?.latest_message_id===saved.snapshot.latest)S.detail.draft_suggestion=proposal.draft_suggestion;
-              rememberReady(proposal,saved.snapshot,'prepared');
+              if(!(nativeGhost||proposal.draft_suggestion)||acceptsPassiveGhost()){
+                if(proposal.draft_suggestion?.latest_message_id===saved.snapshot.latest)detail.draft_suggestion=proposal.draft_suggestion;
+                rememberReady(proposal,saved.snapshot,'prepared');
+              }
             }else clearReady();
           }
         }
