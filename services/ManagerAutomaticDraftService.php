@@ -292,29 +292,9 @@ final class ManagerAutomaticDraftService
         $status=['draft_suggestion'=>null,'ghost_pending'=>false];
         $source=ManagerPreparationEligibility::source($pdo,$conversationId);
         if($source===null)return $status;
-        $id=ManagerPreparedReplyService::automaticJobId($conversationId,$source['id']);
-        $q=$pdo->prepare("SELECT status,expires_at,customer_input_revision FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
-            AND latest_message_id=?");
-        $q->execute([$id,$viewer,$displayedLatest]);
-        $job=$q->fetch(PDO::FETCH_ASSOC);
-        $q->closeCursor();
-        // Retired attempts stop polling. A successor has a separate ID.
-        if($job!==false&&$job['status']!=='ready'&&$job['expires_at']<=gmdate('Y-m-d H:i:s'))return $status;
-        if(($job['status']??null)!=='ready'){
-            // Only a recent server-stamped input may start a bounded browser probe.
-            if(!$checkPending||$source['recorded_at']===null)return $status;
-            if($job!==false&&$job['status']!=='pending')return $status;
-            // A service reply can follow the customer. In that case require a
-            // real pending job for both this screen and the same customer input.
-            if($source['id']!==$displayedLatest&&($job['customer_input_revision']??null)!==$source['revision'])return $status;
-            $age=time()-$source['recorded_at'];
-            if($age<0||$age>=12)return $status;
-            $latest=$pdo->prepare('SELECT MAX(id) FROM messages WHERE conversation_id=?');
-            $latest->execute([$conversationId]);
-            $status['ghost_pending']=(int)$latest->fetchColumn()===$displayedLatest
-                &&ManagerPreparationPolicy::effective($pdo,$viewer,$conversationId,'anytour')['allowed'];
-            return $status;
-        }
+        [$id,$status['ghost_pending']]=ManagerPreparedReplyService::automaticScreenState(
+            $conversationId,$viewer,$displayedLatest,$source,$checkPending);
+        if($id===null)return $status;
         $status['draft_suggestion']=self::readySuggestion($conversationId,$viewer,$displayedLatest,null,$source,$id);
         return $status;
     }

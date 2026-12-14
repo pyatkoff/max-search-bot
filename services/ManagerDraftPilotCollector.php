@@ -89,7 +89,7 @@ final class ManagerDraftPilotCollector
                         self::skip($skipped, self::safeReason(is_array($captured) ? ($captured['error'] ?? null) : null));
                         continue;
                     }
-                    if($revisionCheck!==null&&$revisionCheck['expected']===($captured[$revisionCheck['field']]??null)){
+                    if($revisionCheck!==null&&$revisionCheck($captured)){
                         self::skip($skipped,'already_prepared');continue;
                     }
                     $normalized = self::normalize($captured, $id);

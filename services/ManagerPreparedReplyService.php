@@ -29,13 +29,19 @@ final class ManagerPreparedReplyService
     // Existing receipts keep their original ID. Successors share an indexed hex
     // range for this input and contract. Two writers observing the same head
     // choose the same primary key, even within the same SQL timestamp.
-    private static function automaticHead(int $cid,int $message,bool $includeJob=false,bool $withPolicy=false): array
+    private static function automaticHeadQuery(int $cid,int $message): array
     {
         $base=self::automaticBaseId($cid,$message);
         $prefix=self::AUTOMATIC_JOB_PREFIX.substr(hash('sha256','ghost-revision-v1:'.$base),0,44);
         $headSql="SELECT job_id FROM manager_prepared_replies
             WHERE job_id BETWEEN ? AND ? AND conversation_id=? ORDER BY job_id DESC LIMIT 1";
         $args=[$prefix.'00000001',$prefix.'ffffffff',$cid];
+        return [$headSql,$args,$base,$prefix];
+    }
+
+    private static function automaticHead(int $cid,int $message,bool $includeJob=false,bool $withPolicy=false): array
+    {
+        [$headSql,$args,$base,$prefix]=self::automaticHeadQuery($cid,$message);
         if($includeJob){
             // Read the head and its immutable row in one statement. ID-only
             // checks (including a manual take) never load proposal text here.
@@ -55,6 +61,46 @@ final class ManagerPreparedReplyService
     public static function automaticJobId(int $conversationId,int $touristMessageId): string
     {
         return self::automaticHead($conversationId,$touristMessageId)[0];
+    }
+
+    /** Read only metadata for the authorized editor. A ready ID still needs ownedAutomatic(). */
+    public static function automaticScreenState(int $cid,int $viewer,int $latest,array $source,bool $checkPending): array
+    {
+        $pdo=ConversationDb::connection();
+        [$headSql,$args,$base]=self::automaticHeadQuery($cid,$source['id']);
+        $q=$pdo->prepare("SELECT job_id,conversation_id,project_key,manager_id,status,customer_input_revision,
+            created_at,worker_started_at,expires_at,instruction_revision,preparation_policy_revision
+            FROM manager_prepared_replies WHERE job_id=COALESCE(($headSql),?) AND conversation_id=?
+            AND manager_id IN (0,?) AND latest_message_id=? AND purpose='background' AND project_key='anytour'");
+        $q->execute([...$args,$base,$cid,$viewer,$latest]);
+        $job=$q->fetch(PDO::FETCH_ASSOC);
+        $q->closeCursor();
+        $same=$job && ($job['customer_input_revision']===null || $job['customer_input_revision']===$source['revision']);
+        if($same && $job['status']==='ready')return [$job['job_id'],false];
+        if(!$checkPending)return [null,false];
+
+        // The worker may start long after receipt, e.g. after a late take or
+        // a same-ID edit. Only the matching job may supply a new server clock.
+        if($same){
+            if($job['status']!=='pending' || !self::currentRow($job)
+                || $job['customer_input_revision']!==$source['revision'])return [null,false];
+            $since=self::timestamp($job['worker_started_at']??$job['created_at']);
+            if($since===null || $since<self::timestamp($job['created_at']))return [null,false];
+        }else{
+            // Before enqueue, only the actual recent customer input can poll.
+            if($source['id']!==$latest || $source['recorded_at']===null)return [null,false];
+            $since=$source['recorded_at'];
+        }
+        $age=time()-$since;
+        if($age<0 || $age>=12)return [null,false];
+        $last=$pdo->prepare("SELECT MAX(m.id) FROM messages m JOIN conversations c ON c.id=m.conversation_id
+            WHERE c.id=? AND c.manager_id=? AND c.status='manager' AND c.project_key='anytour' AND c.is_test=0");
+        $last->execute([$cid,$viewer]);
+        if((int)$last->fetchColumn()!==$latest)return [null,false];
+        if(!$same)return [null,ManagerPreparationPolicy::effective($pdo,$viewer,$cid,'anytour')['allowed']];
+        return [null,(int)$job['manager_id']===0
+            ? self::waitingTakeOwner($pdo,$job)===$viewer
+            : ManagerPreparationPolicy::matchesJob($pdo,$job)];
     }
 
     public static function automaticBaseId(int $conversationId, int $touristMessageId): string
@@ -341,7 +387,7 @@ final class ManagerPreparedReplyService
 
     /** A ready input can still have earlier edits. Compare against the collector's
      * authorized snapshot before exporting it. Pending work keeps its cheap skip. */
-    public static function needsBackgroundRefresh(PDO $pdo,int $cid,int $actor,array $source,?string $handled,int $latest,?array &$check): bool
+    public static function needsBackgroundRefresh(PDO $pdo,int $cid,int $actor,array $source,?string $handled,int $latest,?Closure &$check): bool
     {
         $check=null;
         if($handled!==null&&!self::isAutomaticJob($handled))return false;
@@ -351,6 +397,19 @@ final class ManagerPreparedReplyService
         if(!$row||$row['customer_input_revision']!==$source['revision']
             ||(int)$row['latest_message_id']!==$latest||$row['instruction_revision']!==self::instructionRevision())return true;
         $bound=self::matchesLoadedPolicy($pdo,$row);
+        // A different owner may now hold the head. Check interleaved claims
+        // against the authorized snapshot before exporting a candidate.
+        // Enqueue independently checks the budget before inserting a successor.
+        if($generation>=2){
+            $binding=$row['preparation_policy_revision']??null;
+            $check=static function(array $snapshot)use($pdo,$cid,$actor,$id,$source,$bound,$binding):bool{
+                $revision=$snapshot['revision']??null;
+                if(!self::revision($revision))return false;
+                if(!$bound)$binding=ManagerPreparationPolicy::effective($pdo,$actor,$cid,'anytour')['binding'];
+                return self::attemptsExhausted($pdo,$cid,$source['id'],$id,$actor,$revision,
+                    $source['revision'],self::instructionRevision(),$binding);
+            };
+        }
         if(!$bound&&self::waitingTakeOwner($pdo,$row)!==$actor)return true;
         $current=self::currentRow($row);
         if($row['status']==='pending'&&$current)return false;
@@ -369,7 +428,9 @@ final class ManagerPreparedReplyService
             if(!empty($proposal['should_draft'])&&($proposal['next_action']??'no_contact')!=='no_contact')return true;
         }
         // Only a lawful take may compare the owner-independent waiting revision.
-        $check=['field'=>$bound?'revision':'preparation_revision','expected'=>$row['context_revision']];
+        $field=$bound?'revision':'preparation_revision';
+        $expected=$row['context_revision'];
+        $check=static fn(array $snapshot):bool=>$expected===($snapshot[$field]??null);
         return true;
     }
 
@@ -860,12 +921,13 @@ final class ManagerPreparedReplyService
             if($actor===0&&((int)($fresh['owner_id']??-1)!==0||empty($fresh['owner_read'])))return $empty;
             // Owned polls authorize and bind here, then snapshotFor revalidates the
             // exact job and its evidence after the read, including waiting takes.
+            $readProject=null;
             if ($snapshot===null) {
                 if (empty($fresh['ok']) || ($fresh['latest_message_id']??null)!==$displayedLatest) return $empty;
-                $snapshot=$fresh;
+                // Owned reads use the configured project, as in snapshotFor.
+                // Only supplied viewer snapshots can need an admin override.
             } elseif (!self::matches($fresh, $snapshot['revision'] ?? null, $snapshot['latest_message_id'] ?? null)) return $empty;
-            $readProject=null;
-            if($actor===0||ManagerAuthService::isAdmin(ManagerAuthService::byId($actor)))$readProject=$fresh['project_key']??null;
+            elseif($actor===0||ManagerAuthService::isAdmin(ManagerAuthService::byId($actor)))$readProject=$fresh['project_key']??null;
             elseif(!empty($snapshot['owner_read'])&&(int)($snapshot['viewer_id']??0)>0){
                 $viewer=ManagerAiDraftContextService::viewerSnapshot($cid,(int)$snapshot['viewer_id']);
                 if(empty($viewer['ok'])||empty($viewer['owner_read'])||(int)$viewer['owner_id']!==$actor

@@ -656,6 +656,7 @@ function preparedReplyRun(): void
     preparedReplySolAutomatic();
     preparedReplyLateClarifications();
     preparedReplyTransferRetries();
+    preparedReplyLatePending();
     preparedReplyGhostAudit();
     require_once __DIR__.'/support/manager-supervision-regression.php';
     managerSupervisorRegression();
@@ -1164,6 +1165,56 @@ function preparedReplyManager3Read(): void
     }
 }
 
+function preparedReplyLatePending(): void
+{
+    $pdo=preparedReplyFixture('max');
+    preparedReplyShiftInboundClock($pdo,3700);
+    $status=static fn(int $owner=1,int $latest=2)=>ManagerAutomaticDraftService::suggestionStatus(101,$owner,$latest);
+    $empty=['draft_suggestion'=>null,'ghost_pending'=>false];
+    $pending=['draft_suggestion'=>null,'ghost_pending'=>true];
+    preparedReplyCheck('old inbound alone cannot start polling',$status()===$empty);
+    $job=ManagerAutomaticDraftService::request(101,2);
+    $writes=$pdo->cacheWrites;
+    $start=count($pdo->executed);
+    preparedReplyCheck('a new job for an older question can reach its already open editor',$status()===$pending);
+    $reads=array_slice($pdo->executed,$start);
+    $jobReads=array_filter($reads,static fn(string $sql):bool=>str_contains($sql,'FROM manager_prepared_replies'));
+    preparedReplyCheck('a pending probe reads version and state together without history or proposal',
+        count($jobReads)===1 && !array_filter($reads,'preparedReplyHistoryRead')
+        && !str_contains(implode(' ',$jobReads),'proposal_json') && !str_contains(implode(' ',$jobReads),'SELECT *'));
+    preparedReplyCheck('old input polling is owner and screen specific and has no writes',
+        $status(2)===$empty && $status(1,1)===$empty && $pdo->cacheWrites===$writes);
+    $at=time()-90;
+    $pdo->mutate("UPDATE manager_prepared_replies SET created_at='".gmdate('Y-m-d H:i:s',$at)
+        ."',expires_at='".gmdate('Y-m-d H:i:s',$at+3600)."'");
+    preparedReplyCheck('queued work alone does not keep a poll open indefinitely',$status()===$empty);
+    $answer=static function()use($status,$pending):array{
+        preparedReplyCheck('a fresh claim reopens the bounded poll for an old queue entry',$status()===$pending);
+        return ['next_action'=>'clarify','draft'=>'Какой курорт рассматриваете?'];
+    };
+    $run=ManagerAutomaticDraftService::run($job,true,$answer,static fn()=>null);
+    $ready=$status();
+    preparedReplyCheck('late worker completion reaches the same screen without another job',
+        $run['calls']===1 && $ready['ghost_pending']===false
+        && ($ready['draft_suggestion']['draft']??null)==='Какой курорт рассматриваете?');
+    $pdo->mutate("UPDATE messages SET text='Другая поездка' WHERE id=2");
+    preparedReplyCheck('old server clocks cannot start a probe for an unrelated edit',$status()===$empty);
+    $next=ManagerAutomaticDraftService::request(101,2);
+    preparedReplyCheck('a new same-ID job for an old question gets its own poll',$next!==$job&&$status()===$pending);
+    $pdo->mutate("UPDATE messages SET text='Третья поездка' WHERE id=2");
+    preparedReplyCheck('pending clock does not cross an in-place edit',$status()===$empty);
+    $pdo->mutate("UPDATE messages SET text='Другая поездка' WHERE id=2");
+    ManagerPreparedReplyService::retireAutomatic($next);
+    preparedReplyCheck('retiring the exact fresh job stops polling immediately',$status()===$empty);
+    preparedReplyShiftInboundClock($pdo);
+    preparedReplyCheck('fresh edit can await a successor before enqueue for the owner only',
+        $status()===$pending && $status(2)===$empty);
+    $policy=ManagerPreparationPolicy::apply(null,['scope'=>'all','enabled'=>false]);
+    $state=$pdo->quote(json_encode(['ai_preparation'=>$policy],JSON_THROW_ON_ERROR));
+    $pdo->mutate("INSERT INTO manager_personal_workspace_states VALUES(1,1,$state,'".gmdate('Y-m-d H:i:s')."')");
+    preparedReplyCheck('disabled preparation suppresses the pre-enqueue hint',$status()===$empty);
+}
+
 function preparedReplyTransferRetries(): void
 {
     $pdo=preparedReplyFixture('max');
@@ -1172,9 +1223,16 @@ function preparedReplyTransferRetries(): void
     // Interleave the two owners before either has used both attempts.
     foreach([1,2,1,2,1,2] as $step=>$owner){
         $pdo->mutate("UPDATE conversations SET manager_id=$owner WHERE id=101");
+        $start=count($pdo->executed);
         $pass=ManagerPreparedReplyService::collectAndEnqueue([1,2],automatic:true);
         $jobs=ManagerPreparedReplyService::pending(automatic:true)['jobs'];
         $expected=$step<4?1:0;
+        if(!$expected){
+            $captures=array_filter(array_slice($pdo->executed,$start),static fn(string $sql):bool=>
+                str_contains($sql,'SELECT id,direction,sender_type,text,created_at,metadata_json FROM messages'));
+            preparedReplyCheck("exhausted owner $owner needs one capture and no export after rotation",
+                ($pass['exported_count']??null)===0&&count($captures)===1);
+        }
         preparedReplyCheck("owner rotation respects the retry budget per unchanged revision $step",
             ($pass['queue']['inserted']??null)===$expected && count($jobs)===$expected);
         foreach($jobs as $row){
@@ -1296,6 +1354,9 @@ function preparedReplySolAutomatic(): void
     $reads=array_slice($pdo->executed,$readsBefore);
     $historyReads=count(array_filter($reads,'preparedReplyHistoryRead'));
     preparedReplyCheck('owned ready suggestion captures history once before and once after the cache read', $historyReads===2);
+    preparedReplyCheck('owned ready suggestion loads project memberships only inside the two authorized snapshots',
+        count(array_filter($reads,static fn(string $sql):bool=>str_contains($sql,'LEFT JOIN manager_regional_access ra')
+            && str_contains($sql,'FROM projects p JOIN manager_projects mp')))===2);
     $policyReads=count(array_filter($reads,static fn(string $sql):bool=>str_starts_with($sql,'SELECT state_json FROM manager_personal_workspace_states')));
     preparedReplyCheck('owned suggestion checks personal policy once on each side of the cache read',$policyReads===2);
     preparedReplyCheck('only one call and authorized opening gets the current draft',
@@ -1713,12 +1774,25 @@ function preparedReplySolAutomatic(): void
     preparedReplyCheck('a later take by the same manager cannot reuse a former binding',
         ManagerAutomaticDraftService::suggestion(101,1,9)===null);
 
-    foreach([10=>true,11=>true,12=>false] as $message=>$allowed){
+    $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
+    $post(10,(time()-4500)*1000);
+    $lateJob=ManagerAutomaticDraftService::request(101,10);
+    $lateStatus=static fn(int $viewer)=>ManagerAutomaticDraftService::suggestionStatus(101,$viewer,10);
+    preparedReplyCheck('a new waiting job does not authorize a probe before the take',
+        !$lateStatus(1)['ghost_pending']&&!$lateStatus(2)['ghost_pending']);
+    $take();
+    preparedReplyCheck('a late pending waiting job is polled only by its actual taker',
+        $lateStatus(1)['ghost_pending']&&!$lateStatus(2)['ghost_pending']);
+    preparedReplyCheck('after a late take a single completion is available without reopening',
+        ManagerAutomaticDraftService::run($lateJob,true,$draft)['calls']===1
+        && ($lateStatus(1)['draft_suggestion']['draft']??null)==='Откуда вылет?');
+
+    foreach([11=>true,12=>true,13=>false] as $message=>$allowed){
         $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
         $at=time()-4500;
         $post($message,$at*1000);
         $job=ManagerAutomaticDraftService::request(101,$message);
-        $question=$message===10?'Откуда вылет?':'Есть ли у вас пожелания по отелю?';
+        $question=$message===11?'Откуда вылет?':'Есть ли у вас пожелания по отелю?';
         $result=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>$question]);
         preparedReplyCheck("neutral waiting answer prepared once before take $message",
             $result['state']==='ready'&&$result['calls']===1);
