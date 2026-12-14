@@ -1,0 +1,197 @@
+"""Offline A -> B -> A regression and optional synthetic receipt. No live registry."""
+from hashlib import sha256
+import json
+import sys
+import unittest
+from unittest.mock import patch
+
+import run_manager3_build_source as fixtures
+import manager3_ui_pair as pair
+import manager3_ui_package as ui
+
+
+class Pair(unittest.TestCase):
+    def setUp(self):
+        self.local = fixtures.Source()
+        self.addCleanup(self.local.doCleanups)
+        self.local.setUp()
+        self.repo = self.local.repo
+        self.base = self.local.base
+        self.module = 'manager3/manager3-reader.mjs'
+        changes_a = (ui.STYLES['reader.css'], self.module)
+        changes_b = (ui.SHELL_FILES['manager3.js'], ui.INTERFACE['reader.js'])
+        self.first = self.pin(self.local.commit(*changes_a))
+        self.second = self.pin(self.local.commit(*changes_b))
+        # Independently reviewed commits include the visual regression. The
+        # static branch deliberately contains no test files in its diff.
+        self.spec = 'tests/visual/manager3-shell.spec.js'
+        self.local.git('checkout', '-q', '--detach', self.base)
+        self.review_a = self.local.commit(*changes_a, self.spec)
+        self.review_b = self.local.commit(*changes_b, self.spec)
+        self.local.git('checkout', '-q', '--detach', self.second[0])
+
+    def pin(self, source):
+        receipt, _ = ui.package(self.repo, self.base, source, interface=True)
+        return source, receipt['version']
+
+    def rehearse(self, first, second):
+        return pair.rehearse(self.repo, self.base, first, second,
+                             current_reviewed=self.review_a, next_reviewed=self.review_b)
+
+    def run_pair(self):
+        return self.rehearse(self.first, self.second)
+
+    def test_exact_return_and_old_links(self):
+        proof = self.run_pair()
+        self.assertEqual(proof['base'], self.base)
+        self.assertEqual(proof['schema'], 'anytour.manager3-pair-fixture.v2')
+        self.assertEqual(len(proof['reviews']), 2)
+        for pin, head, review in zip((self.first, self.second), (self.review_a, self.review_b), proof['reviews']):
+            self.assertEqual((review['source'], review['version']), pin)
+            self.assertEqual(review['reviewed'], head)
+            self.assertEqual(review['review_only'], [self.spec])
+            original = pair.observe_source(self.repo, self.base, head, pin[0])
+            self.assertEqual(review, {key: original[key] for key in review})
+            self.assertEqual(review['review_sha256'], original['review_sha256'])
+            self.assertEqual(review['transfer_sha256'], original['transfer_sha256'])
+        self.assertEqual(proof['before'], proof['restored'])
+        self.assertFalse(proof['manager3_admitted'] or proof['perform_actions'])
+        self.assertEqual(proof['current_source'], self.first[0])
+        self.assertEqual(proof['next_source'], self.second[0])
+        for phase, visible, other in (('before', self.first, self.second), ('switched', self.second, self.first),
+                                      ('restored', self.first, self.second)):
+            reading = proof[phase]
+            for pin, label, assets in ((visible, 'version', 'assets'), (other, 'retained', 'retained_assets')):
+                self.assertEqual(reading[label], pin[1])
+                _, files = ui.package(self.repo, self.base, pin[0], interface=True)
+                self.assertEqual(reading[assets], {name: sha256(files[name]).hexdigest() for name in ui.INTERFACE})
+        fields = {k: v for k, v in proof.items() if k not in ('fixture_sha256', 'manager3_admitted', 'perform_actions')}
+        self.assertEqual(proof['fixture_sha256'], pair._digest(fields))
+        self.assertEqual(self.local.git('rev-parse', 'HEAD'), self.second[0])
+        self.assertFalse(self.local.git('status', '--porcelain'))
+
+    def test_other_diff_refused_before_staging(self):
+        with patch.object(pair.page, '_observe', side_effect=AssertionError('unexpected rehearsal')):
+            for name, reason in ((self.module, 'different Manager3 source'),
+                                 (ui.STYLES['manager3.css'], 'incomplete Manager3 source'),
+                                 ('services/Manager3ReadHttp.php', 'unverified Manager3 scope')):
+                self.local.git('checkout', '-q', '--detach', self.review_b)
+                wrong = self.local.commit(name)
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, reason):
+                    pair.rehearse(self.repo, self.base, self.first, self.second,
+                                  current_reviewed=self.review_a, next_reviewed=wrong)
+            with self.assertRaisesRegex(ValueError, 'incomplete Manager3 source'):
+                pair.rehearse(self.repo, self.base, self.first, self.second,
+                              current_reviewed=self.review_b, next_reviewed=self.review_b)
+
+    def test_review_cannot_supply_a_different_asset_snapshot(self):
+        observe = pair.observe_source
+
+        def changed(*args):
+            result = observe(*args)
+            if result['reviewed'] == self.review_b:
+                result['assets']['reader.js'] = '0' * 64
+            return result
+
+        with patch.object(pair, 'observe_source', changed), self.assertRaisesRegex(ValueError, 'review snapshot'):
+            self.run_pair()
+
+    def test_reverted_hidden_php_is_not_a_reviewed_static_history(self):
+        for branch in ('reviewed', 'source'):
+            initial = self.review_b if branch == 'reviewed' else self.second[0]
+            self.local.git('checkout', '-q', '--detach', initial)
+            endpoint = 'services/Manager3ReadHttp.php'
+            self.local.commit(endpoint)
+            self.local.git('restore', '--source', initial, '--', endpoint)
+            masked = self.local.commit()
+            self.assertEqual(self.local.git('diff', '--name-only', initial, masked), '')
+            second = self.second if branch == 'reviewed' else (masked, self.second[1])
+            review = masked if branch == 'reviewed' else self.review_b
+            with self.subTest(branch=branch), self.assertRaisesRegex(ValueError, 'unverified Manager3 scope'):
+                pair.rehearse(self.repo, self.base, self.first, second,
+                              current_reviewed=self.review_a, next_reviewed=review)
+
+    def test_unrelated_review_chain_with_identical_bytes(self):
+        self.local.git('checkout', '-q', '--detach', self.second[0])
+        independent = self.local.commit(self.spec, body=b'\n/* fixture */\n' * 2)
+        self.assertEqual(self.local.git('diff', '--name-only', self.review_b, independent), '')
+        self.review_b = independent
+        with self.assertRaisesRegex(ValueError, 'stale Manager3 review'):
+            self.run_pair()
+
+    def test_stale_or_unverified_source(self):
+        wrong = (self.second[0], self.first[1])
+        with self.assertRaisesRegex(ValueError, 'unexpected Manager3 receipt'):
+            self.rehearse(self.first, wrong)
+        with self.assertRaisesRegex(ValueError, 'unchanged'):
+            self.rehearse(self.first, self.first)
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            self.rehearse(self.second, self.first)
+        mixed = self.local.commit('services/Manager3ReadHttp.php')
+        with self.assertRaisesRegex(ValueError, 'manager3_requires_core'):
+            self.rehearse(self.first, (mixed, self.second[1]))
+        self.local.git('checkout', '-q', '--detach', self.base)
+        branch = self.pin(self.local.commit(ui.STYLES['manager3.css']))
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            self.rehearse(self.first, branch)
+
+    def test_reader_cannot_hide_a_reverted_module(self):
+        self.local.git('restore', '--source', self.base, '--', self.module)
+        dropped = self.pin(self.local.commit())
+        with self.assertRaisesRegex(ValueError, 'implicit Manager3 input rollback'):
+            self.rehearse(self.first, dropped)
+
+    def test_recheck_both_directories_and_installed_api_before_rollback(self):
+        observe = pair.page._observe
+        for target in ('api', 'standby', 'current'):
+            seen = []
+
+            def drift(app, files, version):
+                seen.append(version)
+                result = observe(app, files, version)
+                if version == self.second[1]:
+                    registry = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-releases'
+                    if target == 'api':
+                        path = app / 'services/Manager3ReadHttp.php'
+                        path.write_bytes(path.read_bytes() + b' ')
+                    elif target == 'standby':
+                        path = registry / self.first[1] / 'reader.js'
+                        copy = app.parent / 'copy'
+                        copy.write_bytes(path.read_bytes())
+                        copy.replace(path)
+                    else:
+                        replacement = app.parent / 'replacement'
+                        replacement.symlink_to(registry / version)
+                        replacement.replace(registry / 'current')
+                return result
+
+            with self.subTest(target=target), patch.object(pair.page, '_observe', drift):
+                with self.assertRaisesRegex(ValueError, 'different|stale'):
+                    self.run_pair()
+                self.assertEqual(seen, [self.first[1], self.second[1]])
+
+    def test_wrong_bytes_on_previously_open_page(self):
+        read = pair.page._php
+
+        def corrupt(app, url=None):
+            data = read(app, url)
+            if url and 'asset=reader.js' in url and url.endswith(self.first[1]):
+                root = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-releases'
+                if (root / 'current').readlink().name == self.second[1]:
+                    return data + b' '
+            return data
+
+        with patch.object(pair.page, '_php', corrupt), self.assertRaisesRegex(ValueError, 'lost retained'):
+            self.run_pair()
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--receipt']:
+        fixture = Pair()
+        try:
+            fixture.setUp()
+            print(json.dumps(fixture.run_pair(), sort_keys=True))
+        finally:
+            fixture.doCleanups()
+    else:
+        unittest.main()
