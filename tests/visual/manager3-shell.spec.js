@@ -4528,3 +4528,58 @@ base('Manager3 quick view returns to a pending chat without triggering a second 
   await expect(page.locator('.m3in-chat h2')).toHaveText('Гость 2');
   expect(await page.evaluate(()=>[inboxReads,reads])).toEqual([1,[2]]);
 });
+
+for(const width of [390,1440])base.describe('Manager3 touch during a Ghost update at '+width,()=>{
+  base.use({hasTouch:true});
+  base('stops a held insertion across two linked trips',async({page})=>{
+    await openInbox(page,width);
+    await page.locator('.m3in-row').first().click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'),pick=dialog.getByLabel('Поездка',{exact:true});
+    const bind=dialog.locator('.m3in-bind'),insert=dialog.getByText('Вставить Ghost'),field=dialog.locator('textarea');
+    await pick.selectOption('new');
+    await bind.click();
+    await pick.selectOption('0');
+    await bind.click();
+    await expect(insert).toBeVisible();
+    await pick.evaluate(node=>document.addEventListener('pointerup',()=>{
+      node.value='1';
+      node.dispatchEvent(new Event('change',{bubbles:true}));
+    },{once:true,capture:true}));
+    await insert.tap();
+    await expect(pick).toHaveValue('1');
+    expect(await field.inputValue()).toBe('');
+    await insert.tap();
+    await expect(field).toHaveValue('Подсказка для 1');
+    expect(await page.evaluate(()=>[reads,localStorage.length,sessionStorage.length])).toEqual([[1],0,0]);
+  });
+  base('stops unintended insertion on a late answer',async({page})=>{
+    await openInbox(page,width);
+    await page.locator('.m3in-row').first().click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'),insert=dialog.getByText('Вставить Ghost'),field=dialog.locator('textarea');
+    // Locate where the button will appear, then start a new read without it.
+    const box=await insert.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
+    await dialog.getByText('К диалогу',{exact:true}).click();
+    await page.evaluate(()=>{
+      window.snapshot={current_source_id:5,messages:[{id:5,conversation_id:1,sender_type:'customer',text:'<img src=x> Вопрос 1',created_at:new Date().toISOString().replace(/\.\d{3}Z$/,'Z')}]};
+    });
+    await page.locator('.m3in-recheck').click();
+    await page.locator('.m3in-write').click();
+    await expect(insert).toBeHidden();
+    await page.evaluate(()=>{
+      window.waitForRead=true;
+      snapshot.ghost_audit={state:'ready',draft:'Подсказка для 1',viewer_id:2,conversation_id:1,latest_message_id:5,
+        last_tourist_message_id:5,expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')};
+    });
+    await page.waitForFunction(()=>!!window.releaseRead);
+    // The answer arrives while the manager taps the control underneath.
+    await page.evaluate(()=>document.addEventListener('pointerup',()=>window.releaseRead(),{once:true,capture:true}));
+    await page.touchscreen.tap(x,y);
+    await expect(page.locator('.m3in-ghost')).toContainText('Подсказка для 1');
+    expect(await field.inputValue()).toBe('');
+    await insert.tap();
+    await expect(field).toHaveValue('Подсказка для 1');
+    expect(await page.evaluate(()=>reads)).toEqual([1,1,1]);
+  });
+});

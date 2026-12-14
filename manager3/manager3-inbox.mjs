@@ -585,8 +585,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       check.textContent=!preview.hidden?'К правке':quote && field.value?'Сверил текст · посмотреть':review?'Сверил · посмотреть':'Предпросмотр';
       visible.get(row)?.classList.toggle('m3in-has-draft',hasDraft(row));
     }
-    const insert=button('','Вставить Ghost',()=>{
-      if (!active() || !preview.hidden || field.value) return;
+    // Touch can dispatch click to a replacement button after a trip switch.
+    // Keyboard and assistive activation do not need a pointer gesture.
+    let pressed=false;
+    const insert=button('','Вставить Ghost',event=>{
+      const retargeted=event.detail>0 && !pressed;
+      pressed=false;
+      if (retargeted || !active() || !preview.hidden || field.value) return;
       if (!valid()) return update();
       verified.checked=false;
       field.value=suggestion.text;
@@ -596,6 +601,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       field.focus();
       field.setSelectionRange(field.value.length,field.value.length);
     });
+    insert.addEventListener('pointerdown',()=>{pressed=true});
+    insert.addEventListener('pointercancel',()=>{pressed=false});
     // Candidate navigation belongs to the IME even on unflagged keydowns.
     let composing=false;
     field.addEventListener('compositionstart',()=>{composing=true;});
@@ -670,6 +677,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       resume();
     }
     function sync(next,stale=false) {
+      if (next!==suggestion) pressed=false;
       suggestion=next;
       changed=stale;
       if (stale) {verified.checked=false;trip.close()}
