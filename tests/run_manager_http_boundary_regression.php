@@ -18,6 +18,16 @@ $routing=(string)file_get_contents($root.'/manager/routing.php');
 $passed=0;$failed=0;
 function mhCheck(string $name,bool $ok):void{global $passed,$failed;if($ok){echo "PASS  {$name}\n";$passed++;return;}echo "FAIL  {$name}\n";$failed++;}
 
+// The Manager3 read endpoint passes this first-class callable to serve(),
+// which starts the session with no arguments. Inspect PHP's resolved method
+// in the regression checkout, without opening a session or starting a server.
+require_once $root.'/manager/lib/ManagerHttp.php';
+$starter=method_exists(ManagerHttp::class,'startJson')
+    ? new ReflectionMethod(ManagerHttp::class,'startJson') : null;
+mhCheck('Manager3 can call the shared JSON starter without arguments',
+    $starter && $starter->isPublic() && $starter->isStatic()
+    && !$starter->isAbstract() && $starter->getNumberOfRequiredParameters()===0);
+
 $unbounded=[];
 foreach(glob($root.'/manager/*.php')?:[] as $managerEndpoint){
     $source=(string)file_get_contents($managerEndpoint);
