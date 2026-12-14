@@ -83,6 +83,8 @@ PHP);
 class ConversationDb {static function connection(){return new CardSessionDb;}static function isConfigured():bool{return true;}}
 class CardSessionDb extends PDO {
     function inTransaction():bool{return false;}
+    function beginTransaction():bool{return true;}
+    function rollBack():bool{return true;}
     function __construct(){}
     function getAttribute(int $attribute):mixed{if($attribute===PDO::ATTR_DRIVER_NAME)return 'mysql';throw new LogicException('Unsupported fixture attribute');}
     function prepare(string $sql,array $options=[]):PDOStatement|false{return new CardSessionStatement(preg_replace('/\s+/',' ',trim($sql)));}
@@ -105,6 +107,12 @@ class CardSessionStatement extends PDOStatement {
         }
         if($sql==='SELECT id,role,is_active FROM managers WHERE id=?'){
             $id=(int)$args[0];if(in_array($id,[7,8,9],true))$this->rows=[['id'=>$id,'role'=>$id===9?'admin':'manager','is_active'=>$id===8?0:1]];return true;
+        }
+        // Pause only the first conversation lock. Missing fixture rows keep both
+        // commands on the refusal path, without assignments or provider calls.
+        if($sql==='SELECT id,is_active FROM managers WHERE id=? FOR UPDATE'&&$args===[7]){$this->rows=[['id'=>7,'is_active'=>1]];return true;}
+        if(in_array($args,[[991],[992]],true)&&str_contains($sql,' FROM conversations WHERE id=?')&&str_ends_with($sql,' FOR UPDATE')){
+            cardFixtureGate($GLOBALS['action']);return true;
         }
         if($sql==='SELECT id,payload_json FROM conversation_events WHERE conversation_id=? AND event_type=? ORDER BY id DESC LIMIT 1')return true;
         if(str_starts_with($sql,'SELECT (SELECT COALESCE(MAX(m.id),0) FROM messages m ')){
@@ -375,6 +383,23 @@ PHP);
     }
     $write=cardObservedRequest($second,'/manager/api.php',['action'=>'ack_read','conversation_id'=>42,'message_ids'=>[],'read_context'=>str_repeat('a',64),'csrf'=>'fixture-csrf'],$cookies['own']);
     cardCheck('acknowledgement action keeps legacy bootstrap and invalid-input guard',$write['response']['status']===422&&$write['response']['body']['error']==='invalid_read_ack'&&$write['project_writes']===1);
+    // A row lock in one chat must not block a different chat in the same login.
+    foreach(['ack_read'=>'take','take'=>'send'] as $action=>$next){
+        $blocked=['action'=>$action,'conversation_id'=>991,'csrf'=>'fixture-csrf'];
+        if($action==='ack_read')$blocked+=['message_ids'=>[1],'read_context'=>str_repeat('a',64)];
+        $held=cardStart($first,'/manager/api.php',$blocked,$cookies['own'],$action);
+        cardWait($tmp.'/'.$action.'.entered');
+        $command=['action'=>$next,'conversation_id'=>992,'csrf'=>'fixture-csrf'];
+        if($next==='send')$command+=['text'=>'Synthetic only','operation_id'=>str_repeat('b',32)];
+        $sibling=cardStart($second,'/manager/api.php',$command,$cookies['own']);
+        $completed=cardPoll($sibling,0.75);
+        touch($tmp.'/'.$action.'.release');
+        $paused=cardFinish($held);$result=cardFinish($sibling);
+        cardCheck("$next completes in the same session while $action waits for another conversation",$completed);
+        cardCheck("$action and $next retain the service refusals for missing conversations",
+            ($paused['body']['error']??null)===($action==='ack_read'?'read_context_changed':'unavailable')
+            &&($result['body']['error']??null)===($next==='take'?'unavailable':'forbidden'));
+    }
     $unknown=cardObservedRequest($second,'/manager/api.php',['action'=>'detail_extra','csrf'=>'fixture-csrf'],$cookies['own']);
     cardCheck('read action matching is exact and leaves other dispatch unchanged',$unknown['response']['status']===400&&$unknown['project_writes']===1);
 
