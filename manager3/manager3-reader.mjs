@@ -50,10 +50,18 @@ function inbox(result) {
         requireValid(item.action === 'reply' || item.action === 'task');
         item.latest = positiveId(row.latest_message_id);
       }
-      if (row.reply_context !== undefined) {
-        requireValid(item.action === 'reply' && typeof row.reply_context === 'string'
-          && row.reply_context.trim() && Array.from(row.reply_context).length <= 240);
-        item.question = row.reply_context;
+      if (row.task_due_at !== undefined) {
+        item.due = parseMessageTime(row.task_due_at);
+        requireValid(item.action === 'task' && item.due !== null);
+      }
+      if (row.task_question !== undefined) {
+        requireValid(item.due !== undefined && item.latest !== undefined && row.reply_context === undefined);
+      }
+      if (row.reply_context !== undefined) requireValid(item.action === 'reply');
+      const question = item.action === 'task' ? row.task_question : row.reply_context;
+      if (question !== undefined) {
+        requireValid(typeof question === 'string' && question.trim() && Array.from(question).length <= 240);
+        item.question = question;
       }
     }
     // No provider URLs, SVG, remote fallbacks or persistent profile cache.

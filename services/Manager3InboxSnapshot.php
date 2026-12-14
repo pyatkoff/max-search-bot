@@ -51,7 +51,12 @@ final class Manager3InboxSnapshot
                 // The same question can be sent twice. Reuse the internal
                 // message ID from this page, never the provider's identifier.
                 if ($reply || $context !== null) $entry['latest_message_id']=(int)$row['message_id'];
-                if ($context !== null) $entry['reply_context']=$context;
+                // Keep the task primary. Older readers accept reply_context only
+                // on reply rows, so scope this context to the due task.
+                if ($next === 'task') {
+                    $entry['task_due_at']=str_replace(' ', 'T', $row['due']).'Z';
+                    if ($context !== null) $entry['task_question']=$context;
+                } elseif ($context !== null) $entry['reply_context']=$context;
                 if (isset($portraits[$entry['id']])) $entry['portrait']=$portraits[$entry['id']];
                 $rows[]=$entry;
             }
@@ -111,7 +116,7 @@ final class Manager3InboxSnapshot
     {
         $parts=$params=[];
         foreach ($rows as $row) {
-            if ($row['due']!==null || !self::reaction($row)) continue;
+            if (!self::reaction($row)) continue;
             $parts[]="SELECT * FROM (SELECT id,conversation_id,direction,sender_type,
                 SUBSTR(text,1,240) AS text,SUBSTR(metadata_json,1,4097) AS metadata_json
                 FROM messages WHERE conversation_id=? AND id<? ORDER BY id DESC LIMIT 6) AS recent";

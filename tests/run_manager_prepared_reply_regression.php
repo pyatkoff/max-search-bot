@@ -892,6 +892,13 @@ function preparedReplyManager3Inbox(): void
         ($resumed['reply_context']??null)===$single['conversations'][0]['last_preview_text'] &&
         $resumed['last_preview_text']!==$resumed['reply_context'] &&
         !str_contains(json_encode($resumed),'tour_like_PRIVATE'));
+    $pdo->mutate("INSERT INTO lead_tasks VALUES(77,101,1,'open','2020-01-02 07:10:00')");
+    $due=$read()['conversations'][0]??[];
+    preparedReplyCheck('M3 due task retains the open question across reactions and keeps the older reader compatible',
+        ($due['next_action']??null)==='task' && ($due['latest_message_id']??null)===4 &&
+        ($due['task_due_at']??null)==='2020-01-02T07:10:00Z' && !isset($due['reply_context']) &&
+        ($due['task_question']??null)===$resumed['reply_context'] && !str_contains(json_encode($due),'tour_like_PRIVATE'));
+    $pdo->mutate("DELETE FROM lead_tasks WHERE id=77");
     foreach ([
         ['outbound','manager','Готово',null],
         ['inbound','customer','Вложение','{"is_deleted":true}'],
@@ -961,6 +968,7 @@ function preparedReplyManager3Inbox(): void
     $rows=$page['conversations']??[];
     preparedReplyCheck('M3 one row per open dialogue with a verifiable reason',
         array_column($rows,'id')===[103,104,102,101] &&
+        ($rows[0]['task_due_at']??null)==='2020-01-01T00:00:00Z' && !isset($rows[0]['latest_message_id']) &&
         array_column($rows,'priority_reason')===['task_due','unassigned','unassigned','recent'] &&
         array_column($rows,'next_action')===['task','assign','assign','reply']);
     preparedReplyCheck('M3 safely projects buttons, broken metadata and HTML entities',

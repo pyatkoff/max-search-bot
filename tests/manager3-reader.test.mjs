@@ -937,3 +937,18 @@ test('inbox accepts an internal message ID for replies and due tasks, without ex
     assert.doesNotMatch(JSON.stringify(f.views),/PRIVATE/);
   }
 });
+
+test('a due task can carry a pending customer question but not an unbound button label',async()=>{
+  const task={next_action:'task',task_due_at:'2026-10-19T07:10:00Z',latest_message_id:5,task_question:'Когда вылет?'};
+  for(const [patch,ok] of [[{},true],[{task_question:undefined,latest_message_id:undefined},true],
+    [{task_due_at:'2026-10-32T07:10:00Z'},false],[{task_due_at:undefined},false],
+    [{next_action:'reply'},false],[{latest_message_id:undefined},false],[{task_question:' '},false],
+    [{task_question:'я'.repeat(241)},false],[{reply_context:'Другой вопрос'},false]]){
+    const f=fixture({inbox:()=>freeze({...list(),conversations:[{...row(11),...task,...patch}]})});
+    assert.equal(await f.reader.list('all'),ok);
+    if(ok){
+      assert.equal(f.rows[0].due,Date.parse(task.task_due_at));
+      assert.equal(f.rows[0].question,({...task,...patch}).task_question);
+    } else assert.deepEqual(f.rows,[]);
+  }
+});

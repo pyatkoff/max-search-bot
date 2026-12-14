@@ -187,17 +187,19 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // Only the current inbox row can carry a completed step. A fresh list
   // has new row objects. Never copy a suggestion into a draft to track it.
   const reviewedTurns=new WeakMap();
+  // A deadline alone never means the customer is waiting for a reply.
+  const canReply=row=>row.action==='reply' || (row.action==='task' && !!row.latest);
   function nextIdea(row,direct) {
     if (!ideas || !visible.has(row)) return null;
     const others=Array.from(visible.keys()).filter(person=>person!==row && person.action);
-    const person=others.find(p=>p.action==='task' && (!hasDraft(p) || interrupted(p))) ||
+    const person=others.find(p=>p.action==='task' && !reviewedTurns.has(p) && (!hasDraft(p) || interrupted(p))) ||
       others.find(newerReply) ||
       others.find(p=>p.action!=='review' && !hasDraft(p) && !reviewedTurns.has(p)) ||
       others.find(interrupted);
     if (!person) return null;
     const resume=interrupted(person);
-    const reply=direct && person.action==='reply';
-    const action=newerReply(person)?ideaFor(person)[0]:
+    const reply=direct && canReply(person);
+    const action=person.action==='task' || newerReply(person)?ideaFor(person)[0]:
       resume?'Сверить черновик':reply?'К ответу':ideaFor(person)[0];
     const label=(resume?'Вернуться':'Дальше')+' · '+(person.name || 'Без имени')+' · '+channelLabel(person)+' — '+action;
     return {person,entry:visible.get(person),resume,reply,label};
@@ -590,6 +592,18 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     dialog.append(bar,bind,body,el('small','','Без отправки. Черновик хранится только в этой вкладке, пока есть доступ.'));
     dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
+    function offerContinuation() {
+      const next=nextIdea(row,true);
+      if (!next || changed || chat.querySelector('.m3in-continue')) return;
+      const proceed=button('m3in-continue',next.label,event=>{
+        if (event.detail>1 || dialog.open || changed || !chat.contains(proceed) ||
+            !canAdvance(row,next)) return;
+        // Only the explicit transition advances this pass. No task mutation.
+        reviewedTurns.set(row,lastTurn);
+        openRow(next.person,next.entry,next.resume,next.reply);
+      });
+      chat.append(proceed);
+    }
     function openEditor(fromQueue=false) {
       if (closed || root.hidden || doc.hidden || rendered!==messages || row!==selected || dialog.open) return;
       // A colleague may have answered since the list was rendered. Leave
@@ -597,16 +611,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (fromQueue && !question && !hasDraft(row)) {
         if (lastReply) {
           footer.querySelector('[role="status"]').textContent='Менеджер уже ответил';
-          const next=nextIdea(row,true);
-          if (next) {
-            const proceed=button('m3in-continue',next.label,event=>{
-              if (event.detail>1 || dialog.open || changed || !chat.contains(proceed) ||
-                  !canAdvance(row,next)) return;
-              reviewedTurns.set(row,lastTurn);
-              openRow(next.person,next.entry,next.resume,next.reply);
-            });
-            chat.append(proceed);
-          }
+          offerContinuation();
         }
         return;
       }
@@ -623,6 +628,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const open=button('m3in-write','Черновик',()=>openEditor());
     open.setAttribute('aria-haspopup','dialog');
     footer.append(open);
+    if (ideas && row.action==='task' && !question && !hasDraft(row)) offerContinuation();
     return {openEditor,sync(next,stale=false) {
       ghost=next;
       changed=changed || stale;
@@ -827,7 +833,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (item.draft) {
           item.draft.previewedTurn=lastTurn;
           item.draft.basedOn=rendered.at(-1)?.id ?? 0;
-        } else if (inserted && ideas && row.action==='reply') reviewedTurns.set(row,lastTurn);
+        } else if (inserted && ideas && canReply(row)) reviewedTurns.set(row,lastTurn);
         proposeNext();
       } else {
         edit();
@@ -1067,7 +1073,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     more.setAttribute('aria-label','Быстрый просмотр — '+(row.name||'Без имени'));
     more.setAttribute('aria-haspopup','dialog');
     entry.append(item,more);
-    if (ideas && row.action==='reply') {
+    if (ideas && canReply(row)) {
       entry.classList.add('m3in-can-reply');
       entry.append(replyButton(row,item));
     }
@@ -1129,7 +1135,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function openRow(row,item,resumeEditor=false,direct=false) {
     if (closed || sheet || root.hidden || doc.hidden || visible.get(row)!==item || !list.contains(item)) return;
-    if (direct && (busy || !ideas || row.action!=='reply' ||
+    if (direct && (busy || !ideas || !canReply(row) ||
         (selected===row && !rendered))) return;
     // A tap during return is an intent only. Never pass an old row to the reader.
     if (busy) {
@@ -1158,9 +1164,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   // The admitted inbox supplies order and direction. Never predict a reply
   // from an outgoing message, a task title or a callback label.
+  const dueClock=new Intl.DateTimeFormat('ru-RU',{
+    day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
   function ideaFor(row) {
     if (row.action==='review' && hasDraft(row)) return ['Сверить черновик','Проверьте последнюю реплику'];
-    if (row.action==='task') return ['Проверить задачу','Наступил срок'];
+    if (row.action==='task') {
+      if (row.due===undefined) return ['Проверить задачу','Наступил срок'];
+      const time=dueClock.format(row.due)+' мск';
+      return [(canReply(row)?'Задача и ответ':'Задача')+' · '+time,'Наступил срок задачи'];
+    }
     if (row.action==='assign') return ['Найти ответственного','Диалог без менеджера'];
     if (row.action!=='reply') return ['Посмотреть переписку','Последняя активность'];
     if (newerReply(row)) return row.question
@@ -1206,7 +1218,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           (connect && !doc.hasFocus())) return;
       openRow(row,item,row.action==='review');
     });
-    if (row.action==='reply') card.append(replyButton(row,item));
+    if (canReply(row)) card.append(replyButton(row,item));
     card.append(open);
     chat.append(card);
   }
@@ -1850,6 +1862,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // Keep the transcript, selection and keyboard focus on arrival and expiry.
     if (rendered===view.messages) {
       if (view.changed) {
+        chat.querySelector('.m3in-continue')?.remove();
         composer?.sync(null,true);
         chat.querySelector('[role="status"]').textContent='Диалог изменился';
         return;
