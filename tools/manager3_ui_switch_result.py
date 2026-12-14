@@ -7,18 +7,22 @@ from pathlib import Path
 import re
 
 import manager3_ui_package as ui
-from manager3_ui_snapshot import ExpectedStyles, _identity, _locked, _same
+from manager3_ui_snapshot import PreparedInterface, _identity, _locked, _same
 
 
 @dataclass
 class Observer:
     app: Path
     merge: str
-    expected: ExpectedStyles
+    prepared: PreparedInterface
     action: str
     operation: str
     bodies: tuple
     _first: tuple | None = field(default=None, init=False)
+
+    @property
+    def expected(self):
+        return self.prepared.expected
 
     def result(self, responses):
         """Compare four independently read responses. Never trust a reported digest alone."""
@@ -63,7 +67,7 @@ class Observer:
         return self.result(dict(self.bodies))
 
 
-def prepare_observer(app, merge, package, action, operation):
+def prepare_observer(app, merge, package, action, operation, *, prepared=None):
     """Prepare outside the reader-critical section. Pass the original trusted package receipt."""
     app = Path(app).absolute()
     if (app.resolve(strict=True) != app or action not in ('activate', 'restore')
@@ -73,12 +77,13 @@ def prepare_observer(app, merge, package, action, operation):
     first, source, tree = ui.git(app, 'show', '-s', '--no-notes', '--format=%P %T', merge).decode().split()
     if first != base or tree != ui.git(app, 'rev-parse', source + '^{tree}').decode().strip():
         raise ValueError('different Manager3 merge')
-    receipt, files = ui.package(app, base, source, interface=True)
-    if package != receipt:
+    if prepared is None:
+        prepared = PreparedInterface(app, base, source)
+    if type(prepared) is not PreparedInterface or package != prepared.receipt_for(base, source):
         raise ValueError('different Manager3 package')
-    core = ui.read_blobs(app, base, ui.INTERFACE_CORE)
-    expected = ExpectedStyles(base, (base, source, receipt['version']), tuple(files.items()), tuple(core.items()))
+    files = dict(prepared.expected.files)
     if action == 'restore':
+        core = dict(prepared.expected.core)
         files = {name: core[path] for name, path in ui.INTERFACE.items()}
         files['reader.js'] = ui._reader(core, files['reader.js'])
-    return Observer(app, merge, expected, action, operation, tuple((name, files[name]) for name in ui.INTERFACE))
+    return Observer(app, merge, prepared, action, operation, tuple((name, files[name]) for name in ui.INTERFACE))

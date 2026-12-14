@@ -12,7 +12,7 @@ import sys
 
 sys.path.append(str(Path(__file__).resolve().parent))
 import manager3_ui_package as ui
-from manager3_ui_snapshot import ExpectedStyles, _same
+from manager3_ui_snapshot import PreparedInterface, _same
 
 
 def held(path, fd, mode):
@@ -39,7 +39,7 @@ def exchange(request, response):
     return digest
 
 
-def inspect_slot(app, candidate, monitor, *, active, observed_probe=None):
+def inspect_slot(app, candidate, monitor, *, active, observed_probe=None, prepared=None):
     """Observe exactly one specified edge. Only the fixture observes a restore."""
     private = app.parent / 'max-search-bot-private-logs'
     registry = private / 'manager3-ui-releases'
@@ -60,16 +60,20 @@ def inspect_slot(app, candidate, monitor, *, active, observed_probe=None):
     first, source, tree = ui.git(app, 'show', '-s', '--no-notes', '--format=%P %T', candidate).decode().split()
     if first != base or ui.git(app, 'rev-parse', source + '^{tree}').decode().strip() != tree:
         raise ValueError('unexpected Manager3 merge')
-    receipt, files = ui.package(app, base, source, interface=True)
+    # The observation-only CLI never accepts a prepared result over the wire.
+    if prepared is None:
+        prepared = PreparedInterface(app, base, source)
+    if type(prepared) is not PreparedInterface:
+        raise ValueError('invalid Manager3 precheck')
+    receipt = prepared.receipt_for(base, source)
+    expected = prepared.expected
     version = receipt['version']
     if names != {'operation.lock', 'receipt.json', version} | ({'current'} if active else set()):
         raise ValueError('unexpected Manager3 stage')
-    core = ui.read_blobs(app, base, ui.INTERFACE_CORE)
-    expected = ExpectedStyles(base, (base, source, version), tuple(files.items()), tuple(core.items()))
 
     def verify_stage(previous=None):
         fcntl.flock(6, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if locks('WRITE') != names or set(os.listdir(registry / version)) != set(files):
+        if locks('WRITE') != names or set(os.listdir(registry / version)) != dict(expected.files).keys():
             raise ValueError('changed Manager3 stage')
         _same(registry / 'receipt.json', json.dumps(receipt, sort_keys=True).encode())
         observed = expected.first_switch(app, 6)

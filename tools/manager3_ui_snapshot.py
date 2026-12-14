@@ -1,5 +1,5 @@
 """Offline Linux proof for a trusted Manager3 v2/v3 receipt. No activation or release authority."""
-from dataclasses import dataclass, replace
+from dataclasses import InitVar, dataclass, field, replace
 import os
 from pathlib import Path
 import re
@@ -115,6 +115,31 @@ class ExpectedStyles:
 def _identity(path):
     info = path.lstat()
     return info.st_dev, info.st_ino, info.st_ctime_ns
+
+
+@dataclass(frozen=True)
+class PreparedInterface:
+    """In-process first-v3 comparison. Build from immutable Git objects before locking.
+
+    No disk cache or caller-provided file list. The merge, installed state,
+    publisher and admission must still be checked after preparation.
+    """
+    repo: InitVar[Path]
+    base: InitVar[str]
+    source: InitVar[str]
+    expected: ExpectedStyles = field(init=False)
+
+    def __post_init__(self, repo, base, source):
+        receipt, files = ui.package(repo, base, source, interface=True)
+        core = ui.read_blobs(repo, base, ui.INTERFACE_CORE)
+        expected = ExpectedStyles(base, (base, source, receipt['version']), tuple(files.items()), tuple(core.items()))
+        object.__setattr__(self, 'expected', expected)
+
+    def receipt_for(self, base, source):
+        original, head, version = self.expected.receipt
+        if (original, head) != (base, source):
+            raise ValueError('different Manager3 precheck')
+        return dict(base=base, source=source, version=version)
 
 
 @dataclass(frozen=True)

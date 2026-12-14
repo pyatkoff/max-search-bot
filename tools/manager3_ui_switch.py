@@ -93,7 +93,8 @@ def activate_locked(observer, monitor, writer_bytes):
     _same(writer, writer_bytes)
     writer_digest = sha256(writer_bytes).hexdigest()
     probes = []
-    receipt = inspect_slot(observer.app, observer.merge, monitor, active=False, observed_probe=probes.append)
+    receipt = inspect_slot(observer.app, observer.merge, monitor, active=False,
+                           observed_probe=probes.append, prepared=observer.prepared)
     if receipt != _intent(observer, 'activate')['package']:
         raise ValueError('different Manager3 receipt')
     probe, = probes
