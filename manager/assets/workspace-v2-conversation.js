@@ -1,6 +1,7 @@
 (function(){
 const W=window.WorkspaceV2,{S,$,api,pipe,statusText}=W;let bound=false,busy=false,openSeq=0,opening=0,refreshEpoch=0,refreshPending=null,accessLost=false;const drafts=new Map();
-let lifecycleFlight=null,lifecycleIssue=null,mediaFeedback=null;
+let lifecycleIssue=null,mediaFeedback=null;
+const pendingActions=new Map();
 let readView=null,readTimer=0;
 function acceptReadPage(detail){
   const state=detail?.read_state,key=JSON.stringify(captureReplyContext());
@@ -121,7 +122,7 @@ function setRefreshStatus(text=''){let el=$('conversationRefreshStatus');if(!el&
 function setBusy(value){busy=!!value;if(busy)refreshEpoch++;applyInteractionState();window.WorkspaceV2History?.render();if(!busy)void window.WorkspaceV2History?.recoverGap?.()}
 function lifecycleBlocked(){return !!lifecycleIssue&&!S.authExpired&&lifecycleIssue.target===Number(S.current)&&lifecycleIssue.manager===Number(S.manager?.id)&&lifecycleIssue.auth===S.authGeneration}
 function deliverySuspended(){return String(S.detail?.delivery_failure?.category||'')==='suspended'}
-function applyComposerState(){const suspended=deliverySuspended(),send=$('sendReply'),reply=$('replyText'),file=$('replyFile');if(send){send.disabled=busy||(suspended&&!pendingAttempt())||!!window.WorkspaceV2Media?.isRestoring?.()||!!opening||accessLost||lifecycleBlocked();send.textContent=busy?(lifecycleFlight||pendingAttempt()?'Подождите…':'Отправляем…'):pendingAttempt()?'Проверить отправку':'Отправить';send.dataset.sendPending=pendingAttempt()?'true':'false';send.setAttribute('aria-label',send.textContent);send.title=send.textContent}if(reply){reply.disabled=busy||suspended||!!opening||accessLost;reply.classList.toggle('aiDraftPreview',!!aiDraftPreview())}if(file)file.disabled=busy||suspended||!!opening||accessLost||!!window.WorkspaceV2Media?.isRestoring?.();document.querySelectorAll('.quickReplies [data-reply]').forEach(b=>{b.disabled=busy||suspended||!!opening||accessLost});const emoji=$('emojiToggle');if(emoji)emoji.disabled=!canInsertEmoji();if(!canInsertEmoji())closeEmojiPicker();window.WorkspaceV2ReplyEditor?.sync();window.WorkspaceV2QuickReplies?.syncContext?.();window.WorkspaceV2ConversationMaterials?.syncContext?.();window.WorkspaceV2PromiseCalculation?.syncContext?.()}
+function applyComposerState(){const lifecycleFlight=pendingActions.get(Number(S.current))?.lifecycle,suspended=deliverySuspended(),send=$('sendReply'),reply=$('replyText'),file=$('replyFile');if(send){send.disabled=busy||(suspended&&!pendingAttempt())||!!window.WorkspaceV2Media?.isRestoring?.()||!!opening||accessLost||lifecycleBlocked();send.textContent=busy?(lifecycleFlight||pendingAttempt()?'Подождите…':'Отправляем…'):pendingAttempt()?'Проверить отправку':'Отправить';send.dataset.sendPending=pendingAttempt()?'true':'false';send.setAttribute('aria-label',send.textContent);send.title=send.textContent}if(reply){reply.disabled=busy||suspended||!!opening||accessLost;reply.classList.toggle('aiDraftPreview',!!aiDraftPreview())}if(file)file.disabled=busy||suspended||!!opening||accessLost||!!window.WorkspaceV2Media?.isRestoring?.();document.querySelectorAll('.quickReplies [data-reply]').forEach(b=>{b.disabled=busy||suspended||!!opening||accessLost});const emoji=$('emojiToggle');if(emoji)emoji.disabled=!canInsertEmoji();if(!canInsertEmoji())closeEmojiPicker();window.WorkspaceV2ReplyEditor?.sync();window.WorkspaceV2QuickReplies?.syncContext?.();window.WorkspaceV2ConversationMaterials?.syncContext?.();window.WorkspaceV2PromiseCalculation?.syncContext?.()}
 function applyActionState(){document.querySelectorAll('[data-conversation-lifecycle]').forEach(b=>{b.disabled=busy||!!opening||accessLost||lifecycleBlocked()})}
 function applyInteractionState(){applyComposerState();applyActionState();renderLifecycleIssue()}
 // A failed request is not proof that the recipient did not receive the message.
@@ -229,7 +230,7 @@ function bindEmojiPicker(){
   window.addEventListener('popstate',()=>closeEmojiPicker());
   window.addEventListener('pagehide',()=>closeEmojiPicker());
 }
-function suspendForAuthRecovery(){window.WorkspaceV2RequestProfile?.reset();window.WorkspaceV2PromiseTasks?.reset();readView=null;window.WorkspaceV2ReplyEditor?.close(false);window.WorkspaceV2History?.reset();window.WorkspaceV2MessageNavigation?.reset();window.WorkspaceV2ClientEvents?.enhanceCard(null);window.WorkspaceV2ReplyQueue?.sync(null);clearHandoffContext();W.HandoffCancellation?.render($('handoffCancellation'),null);window.WorkspaceV2QuickReplies?.resetSession();window.WorkspaceV2ConversationSearch?.reset();window.WorkspaceV2ConversationMaterials?.reset();closeEmojiPicker();closePhotoViewer(false);openSeq++;opening=0;refreshEpoch++;if(lifecycleFlight){lifecycleFlight=null;setBusy(false)}clearLifecycleIssue();setRefreshStatus();$('composer')?.classList.add('hidden')}
+function suspendForAuthRecovery(){window.WorkspaceV2RequestProfile?.reset();window.WorkspaceV2PromiseTasks?.reset();readView=null;window.WorkspaceV2ReplyEditor?.close(false);window.WorkspaceV2History?.reset();window.WorkspaceV2MessageNavigation?.reset();window.WorkspaceV2ClientEvents?.enhanceCard(null);window.WorkspaceV2ReplyQueue?.sync(null);clearHandoffContext();W.HandoffCancellation?.render($('handoffCancellation'),null);window.WorkspaceV2QuickReplies?.resetSession();window.WorkspaceV2ConversationSearch?.reset();window.WorkspaceV2ConversationMaterials?.reset();closeEmojiPicker();closePhotoViewer(false);openSeq++;opening=0;refreshEpoch++;pendingActions.clear();if(busy)setBusy(false);clearLifecycleIssue();setRefreshStatus();$('composer')?.classList.add('hidden')}
 function resetForIdentityChange(){
   window.WorkspaceV2PromiseTasks?.reset(true);
   suspendForAuthRecovery();accessLost=false;drafts.clear();savedSelection=0;replySessionOwner=0;removeReplySession();S.current=0;S.detail=null;
@@ -573,6 +574,7 @@ async function open(id,options={}){
   // never holds the authorized transcript or composer behind a slow card request.
   // Card editors need catalog options; the transcript and composer do not.
   const leadRequest=Promise.all([Promise.resolve().then(()=>pipe('detail',{conversation_id:target},{isCurrent:validContext})),W.whenCatalogReady?.()]).then(([lead])=>lead).catch(()=>null);
+  const changing=pendingActions.get(target)?.lifecycle;
   const openUnread=switching&&options.stickToBottom!==true;
   let d;try{d=await api('detail',{conversation_id:target,...(openUnread?{open_unread:true}:{})},{signal:options.signal,isCurrent:validContext})}catch(e){d=null}
   if(opening===seq)opening=0;
@@ -586,7 +588,10 @@ async function open(id,options={}){
   // Explicit planning must not erase a task edit started while these reads waited.
   if(taskDraftBlocks()){restoreRetainedOpen(previous);setLoadStatus();return false}
   if(switching){window.WorkspaceV2ConversationSearch?.reset();window.WorkspaceV2ConversationMaterials?.reset();window.WorkspaceV2Media?.preserveDraft?.(previous)}
-  clearLifecycleIssue();accessLost=false;S.current=target;S.detail={...d,lead:null};S.detail.messages=window.WorkspaceV2History?.applyLatest(S.detail,{reset:!retainLoaded,retainLoaded})||d.messages||[];rememberSelection(target);setReplyStatus();setLoadStatus();
+  clearLifecycleIssue();accessLost=false;busy=pendingActions.has(target);
+  // A read started before an assignment settled cannot certify its result.
+  if(changing&&!busy)lifecycleIssue=lifecycleNotice(changing,changing.refreshWarning||lifecycleUnknown,changing.refreshWarning?'confirmed':'unknown');
+  S.current=target;S.detail={...d,lead:null};S.detail.messages=window.WorkspaceV2History?.applyLatest(S.detail,{reset:!retainLoaded,retainLoaded})||d.messages||[];rememberSelection(target);setReplyStatus();setLoadStatus();
   window.WorkspaceV2Media?.configure(S.csrf,target);
   if((switching||window.WorkspaceV2Media?.needsRestore?.())&&Number(d.conversation.manager_id)===manager&&d.conversation.status==='manager'){if(window.WorkspaceV2Media?.restoreDraft)window.WorkspaceV2Media.restoreDraft(target);else window.WorkspaceV2Media?.clear()}
   else if(!options.preserveAttachment)window.WorkspaceV2Media?.clear();
@@ -704,7 +709,7 @@ async function change(a){
   // attached to the same conversation. Never apply this result to a new one.
   const retainedTake=()=>a==='take'&&sameSession()&&!accessLost&&Number(S.current)===target&&Number(S.detail?.conversation?.id)===target;
   const refreshWarning=copy.success+'. Переписка пока не обновлена. Проверьте состояние перед следующим действием.';
-  lifecycleFlight=flight;
+  const setBusy=actionControl(target,flight);
   setBusy(true);setLoadStatus(copy.loading,'loading');
   let confirmed=false;const controller=typeof AbortController==='function'?new AbortController():null,timer=controller?setTimeout(()=>controller.abort(),20000):0;
   try{
@@ -715,9 +720,9 @@ async function change(a){
       if(current()||retainedTake())showLifecycleIssue(flight,reason||lifecycleUnknown,reason?'rejected':'unknown');
       return;
     }
-    confirmed=true;
+    confirmed=true;flight.refreshWarning=refreshWarning;
     // Optional reads must never retain the write lock or release a newer operation.
-    if(lifecycleFlight===flight){lifecycleFlight=null;setBusy(false)}
+    setBusy(false);
     if(retainedTake()&&(window.WorkspaceV2Mobile?.deferConversationRefresh?.()||!current())){
       showLifecycleIssue(flight,refreshWarning,'confirmed');
     }else if(current()){
@@ -731,13 +736,19 @@ async function change(a){
     }
     if(sameSession())try{void Promise.resolve(window.WorkspaceV2Inbox?.load({preserveScroll:true})).catch(()=>{})}catch(e){}
   }catch(e){if(feedbackCurrent()||(!confirmed&&retainedTake()))showLifecycleIssue(flight,confirmed?refreshWarning:lifecycleUnknown,confirmed?'confirmed':'unknown')}
-  finally{if(timer)clearTimeout(timer);if(lifecycleFlight===flight){lifecycleFlight=null;setBusy(false)}if(feedbackCurrent()&&lifecycleBlocked()&&(document.activeElement===flight.opener||document.activeElement===document.body&&flight.fromActions))$('conversationLifecycleStatus')?.querySelector('button')?.focus({preventScroll:true})}
+  finally{if(timer)clearTimeout(timer);setBusy(false);if(feedbackCurrent()&&lifecycleBlocked()&&(document.activeElement===flight.opener||document.activeElement===document.body&&flight.fromActions))$('conversationLifecycleStatus')?.querySelector('button')?.focus({preventScroll:true})}
 }
-function sendBusyControl(){
-  let held=false;
+// Scope each write to its conversation. A late completion must neither
+// unlock a newer action nor disable the editor in another conversation.
+function actionControl(target,lifecycle=null){
+  const flight={lifecycle};
   return value=>{
-    if(held===value)return;
-    held=value;setBusy(held);
+    if(value)pendingActions.set(target,flight);
+    else{
+      if(pendingActions.get(target)!==flight)return;
+      pendingActions.delete(target);
+    }
+    if(Number(S.current)===target)setBusy(value);
   };
 }
 async function sendReply(reconcileAction='send_receipt'){
@@ -745,10 +756,9 @@ async function sendReply(reconcileAction='send_receipt'){
   if(window.WorkspaceV2Media?.isRestoring?.())return;
   if(opening)return;
   if(accessLost||S.authExpired||lifecycleBlocked())return;
-  // Each delivery releases only its own controls, including its late finally.
-  const setBusy=sendBusyControl();
   const owner=replySessionOwner;let draftText=$('replyText').value;
   const target=Number(S.current||0),generation=openSeq,text=$('replyText').value.trim();let attempt=pendingAttempt(target),hasFile=!attempt&&window.WorkspaceV2Media?.hasFile();
+  const setBusy=actionControl(target);
   // Explicit send intent owns the text even when transport later refuses it.
   // It is no longer an untouched suggestion that may expire.
   saveDraft(S.current,undefined,null);
@@ -763,7 +773,7 @@ async function sendReply(reconcileAction='send_receipt'){
   const reconcile=!!attempt,receiptRead=reconcile&&reconcileAction!=='cancel_send_attempt';let calculation=null;
   if(!attempt&&window.WorkspaceV2PromiseCalculation){
     calculation=await window.WorkspaceV2PromiseCalculation.beforeSend();
-    if(calculation?.allow!==true||!currentAttempt()||$('replyText').value!==draftText||!!window.WorkspaceV2Media?.hasFile()!==!!hasFile||calculation.matches&&calculation.matches()!==true)return;
+    if(busy||pendingAttempt(target)||accessLost||lifecycleBlocked()||deliverySuspended()||calculation?.allow!==true||!currentAttempt()||$('replyText').value!==draftText||!!window.WorkspaceV2Media?.hasFile()!==!!hasFile||calculation.matches&&calculation.matches()!==true)return;
   }
   if(!attempt){
     const ghostEvents=window.WorkspaceV2ReplyEditor?.settleGhostEvents?.(target);
@@ -810,7 +820,7 @@ async function sendReply(reconcileAction='send_receipt'){
       if(state==='rejected'&&j?.failure?.category==='attempt_context_changed'){
         // Zero dispatch is confirmed, but the old UI target is no longer safe.
         // Keep the intent fenced until a fresh authorized detail is shown.
-        if(!currentAttempt())return;
+        if(!currentAttempt()||window.WorkspaceV2Mobile?.deferConversationRefresh?.())return;
         let refreshed=false,refreshGeneration=openSeq;
         try{const refreshing=open(target,{preserveMessageScroll:true,preserveHistory:true,preserveAttachment:true,mobileHistory:'none',...(calculation?.media||calculationAttempt(attempt)?{protectTaskDraft:true}:{})});refreshGeneration=openSeq;refreshed=await refreshing}catch(e){}
         if(sameTarget()&&openSeq===refreshGeneration){
@@ -826,17 +836,24 @@ async function sendReply(reconcileAction='send_receipt'){
         else j={...j,ok:false};
       }else{if(currentAttempt()){if(j?.failure&&S.detail?.conversation){S.detail.delivery_failure=j.failure;renderDeliveryFailure(j.failure,j.error_message);renderActions(S.detail.conversation)}showPendingAttempt(state,{checked:receiptRead})}return}
     }
+    // Returning to this chat restores the same draft under a new openSeq.
+    // Consume its confirmed text without repainting the new view's feedback.
+    const consumeConfirmedDraft=()=>{
+      if(!(sameSession()&&owner===replySessionOwner&&owner===Number(S.manager?.id)&&matchingDraft()))return;
+      drafts.delete(target);persistReplySession();
+      if(sameTarget()&&$('replyText').value===draftText){$('replyText').value='';autoGrow()}
+    };
     // A multi-file attempt may have delivered an earlier file before a later
     // rejection/unknown result. Consume only a confirmed caption and refresh
     // history without treating the remaining queue as successfully delivered.
     if(hasFile&&j?.ok!==true&&Number(j?.confirmed_count||j?.sent_count||0)>0){
-      const consumeCaption=j.caption_sent&&sameSession()&&owner===replySessionOwner&&matchingDraft();
-      if(consumeCaption){drafts.delete(target);persistReplySession()}
+      if(j.caption_sent)consumeConfirmedDraft();
       if(currentAttempt()){
         if(j.failure&&S.detail?.conversation){S.detail.delivery_failure=j.failure;renderDeliveryFailure(j.failure,j.error_message);renderActions(S.detail.conversation)}
-        if(consumeCaption&&$('replyText').value===draftText){$('replyText').value='';autoGrow()}
         let refreshGeneration=openSeq;
-        try{const refreshing=open(target,{stickToBottom:true,mobileHistory:'none',preserveAttachment:true,preserveHistory:true,...(calculation?.media||calculationAttempt(attempt)?{protectTaskDraft:true}:{})});refreshGeneration=openSeq;await refreshing}catch(e){}
+        if(!window.WorkspaceV2Mobile?.deferConversationRefresh?.()){
+          try{const refreshing=open(target,{stickToBottom:true,mobileHistory:'none',preserveAttachment:true,preserveHistory:true,...(calculation?.media||calculationAttempt(attempt)?{protectTaskDraft:true}:{})});setBusy(false);refreshGeneration=openSeq;await refreshing}catch(e){}
+        }
         if(sameTarget()&&openSeq===refreshGeneration)setMediaReplyStatus(j.error_message||'Часть файлов отправлена. Проверьте оставшиеся вложения.','error',j.media_operation_id);
       }
       setBusy(false);
@@ -849,19 +866,19 @@ async function sendReply(reconcileAction='send_receipt'){
       if(currentAttempt()){const message=hasFile&&!failure&&j?.error_message?j.error_message:sendFailureNotice(failure,j?.error_message);if(hasFile)setMediaReplyStatus(message,'error',j.media_operation_id);else setReplyStatus(message,'error')}
       return;
     }
-    const consumeDraft=sameSession()&&owner===replySessionOwner&&owner===Number(S.manager?.id)&&matchingDraft();
-    if(consumeDraft){drafts.delete(target);persistReplySession()}
-    const stillCurrent=currentAttempt();
-    if(stillCurrent){
-      if(consumeDraft&&$('replyText').value===draftText)$('replyText').value='';autoGrow();
+    consumeConfirmedDraft();
+    if(currentAttempt()){
       setReplyStatus('Отправлено','success');
-      // Sending already succeeded. A later history/render failure cannot reverse that result.
-      let refreshed=false,refreshGeneration=openSeq;
-      try{
-        const refreshing=open(target,{stickToBottom:true,mobileHistory:'none',preserveAttachment:true,preserveHistory:true,...(calculation?.media||calculationAttempt(attempt)?{protectTaskDraft:true}:{})});
-        refreshGeneration=openSeq;refreshed=await refreshing;
-      }catch(e){}
-      if(sameTarget()&&openSeq===refreshGeneration)setReplyStatus(refreshed?'Отправлено':'Отправлено. Переписку пока не удалось обновить.','success');
+      // A late confirmation must not navigate away from the mobile inbox.
+      if(!window.WorkspaceV2Mobile?.deferConversationRefresh?.()){
+        let refreshed=false,refreshGeneration=openSeq;
+        try{
+          const refreshing=open(target,{stickToBottom:true,mobileHistory:'none',preserveAttachment:true,preserveHistory:true,...(calculation?.media||calculationAttempt(attempt)?{protectTaskDraft:true}:{})});
+          setBusy(false);
+          refreshGeneration=openSeq;refreshed=await refreshing;
+        }catch(e){}
+        if(sameTarget()&&openSeq===refreshGeneration)setReplyStatus(refreshed?'Отправлено':'Отправлено. Переписку пока не удалось обновить.','success');
+      }
     }
     setBusy(false);
     // Inbox owns its refresh errors; they are not message-delivery failures.
