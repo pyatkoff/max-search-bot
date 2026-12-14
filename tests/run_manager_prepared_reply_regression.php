@@ -60,6 +60,7 @@ final class PreparedReplyPdo extends PDO
     public ?Closure $beforeAiInboxConfirmation = null;
     public ?Closure $beforeQuietGate = null;
     public ?Closure $beforeJobPolicy = null;
+    public ?Closure $beforeWorkerRead = null;
 
     public function __construct()
     {
@@ -113,6 +114,9 @@ final class PreparedReplyPdo extends PDO
         if ($this->beforeJobPolicy!==null&&str_starts_with($sql,'SELECT manager_id,status,project_key FROM conversations WHERE id=?')){
             $callback=$this->beforeJobPolicy;$this->beforeJobPolicy=null;$callback($this);
         }
+        if ($this->beforeWorkerRead!==null&&str_starts_with($sql,'SELECT j.*,pc.manager_id AS policy_current_owner')){
+            ($this->beforeWorkerRead)($this);
+        }
         if($this->beforeReceiptLink!==null&&str_starts_with($sql,'INSERT INTO manager_prepared_reply_input_links')){$cb=$this->beforeReceiptLink;$this->beforeReceiptLink=null;$cb();}
         $this->executed[] = $sql;
         if (preg_match('/\A\s*SELECT\b/i', $sql)) return;
@@ -159,6 +163,13 @@ function preparedReplyCheck(string $name, bool $ok): void
     if (!$ok) throw new RuntimeException('FAIL '.$name);
     ++$preparedReplyPassed;
     echo 'PASS '.$name."\n";
+}
+
+/** Catch both the canonical UI page and the narrower draft evidence query. */
+function preparedReplyHistoryRead(string $sql): bool
+{
+    return str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,')
+        || str_starts_with($sql,'SELECT id,metadata_json FROM messages');
 }
 
 function preparedReplyFixture(string $channel = 'telegram'): PreparedReplyPdo
@@ -306,7 +317,7 @@ function preparedReplyCoverage(): void
     sort($processed);
     preparedReplyCheck('fresh pages drain all45clients without duplicate work',$processed===range(1001,1045));
     $pdo->executed=[];$again=ManagerPreparedReplyService::collectAndEnqueue([1]);
-    $fullReads=array_filter($pdo->executed,static fn(string $sql):bool=>str_starts_with($sql,'SELECT id,metadata_json FROM messages'));
+    $fullReads=array_filter($pdo->executed,'preparedReplyHistoryRead');
     preparedReplyCheck('handled customer input is skipped before full context capture',$again['exported_count']===0&&$again['queue']['inserted']===0&&$fullReads===[]);
 
     $pdo=preparedReplyFixture();$snap=preparedReplySnapshot();$job=preparedReplyQueue($snap);
@@ -406,7 +417,7 @@ function preparedReplyReconciliationBoundaries(): void
 /** Current native snapshots may learn a NULL lookup hint, never rewrite a result. */
 function preparedReplyLegacyInputCoverage(): void
 {
-    $fullReads=static fn(PreparedReplyPdo $pdo):array=>array_values(array_filter($pdo->executed,static fn(string $sql):bool=>str_starts_with($sql,'SELECT id,metadata_json FROM messages')));
+    $fullReads=static fn(PreparedReplyPdo $pdo):array=>array_values(array_filter($pdo->executed,'preparedReplyHistoryRead'));
     $legacy=static function(array $changes=[]):array{
         $pdo=preparedReplyFixture();$snapshot=preparedReplySnapshot();$job=preparedReplyQueue($snapshot);
         if(!(ManagerPreparedReplyService::complete($job,$snapshot['revision'],preparedReplyProposal($changes))['ok']??false))throw new RuntimeException('FAIL legacy fixture completion');
@@ -510,7 +521,7 @@ function preparedReplyOpenRequests(): void
     $again=ManagerPreparedReplyService::requestOnOpen(101,1,$snap);
     $check('reopening an unchanged pending context does not duplicate or rewrite work',$again['preparation_state']==='pending'&&(int)$pdo->query('SELECT COUNT(*) FROM manager_prepared_replies')->fetchColumn()===1&&$pdo->cacheWrites===$writes);
     $pdo->executed=[];$pending=ManagerPreparedReplyService::pending(20);
-    $history=array_filter($pdo->executed,static fn(string $sql):bool=>str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages')||str_starts_with($sql,'SELECT id,metadata_json FROM messages'));
+    $history=array_filter($pdo->executed,'preparedReplyHistoryRead');
     $check('pending request inventory is bounded metadata with canonical source visibility',count($pending['jobs'])===1&&$pending['jobs'][0]['job_id']===$job&&$history===[]&&!str_contains(json_encode($pending,JSON_THROW_ON_ERROR),'PRIVATE'));
     $context=ManagerPreparedReplyService::context($job);
     $check('waiting job can be taken by an explicit click',
@@ -597,7 +608,7 @@ function preparedReplyOpenRequests(): void
     $pdo->mutate("UPDATE manager_prepared_replies SET created_at='$older',expires_at='$olderExpiry'");
     $pdo->mutate("INSERT INTO conversation_sources VALUES(31,'New owner-visible source',1,99,'none',NULL,0,1,'telegram')");
     $fresh=ManagerAiDraftContextService::viewerSnapshot(1021,2);$result=ManagerPreparedReplyService::requestOnOpen(1021,2,$fresh);$pdo->executed=[];$inventory=ManagerPreparedReplyService::pending(20);
-    $histories=array_filter($pdo->executed,static fn(string $sql):bool=>str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages')||str_starts_with($sql,'SELECT id,metadata_json FROM messages'));
+    $histories=array_filter($pdo->executed,'preparedReplyHistoryRead');
     $check('stale access rows beyond one page cannot hide a fresh opening',!empty($result['ok'])&&array_column($inventory['jobs'],'conversation_id')===[1021]&&$histories===[]);
 
     $pdo=preparedReplyFixture();$snap=ManagerAiDraftContextService::viewerSnapshot(101,1);ManagerPreparedReplyService::requestOnOpen(101,1,$snap);$job=$latest($pdo)['job_id'];$pdo->failSnapshotOnce=true;
@@ -995,8 +1006,7 @@ function preparedReplyManager3Read(): void
             ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32)");
         return $pdo;
     };
-    $builtContext=static fn(PreparedReplyPdo $pdo,int $start):bool=>(bool)array_filter(array_slice($pdo->executed,$start),static fn(string $sql):bool=>
-            str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages'));
+    $builtContext=static fn(PreparedReplyPdo $pdo,int $start):bool=>(bool)array_filter(array_slice($pdo->executed,$start),'preparedReplyHistoryRead');
     $viewer=static fn():int=>2;
     $read=static fn()=>Manager3ConversationSnapshot::read(101,$viewer);
     // Match the reader's last-question test without forwarding arbitrary metadata.
@@ -1212,9 +1222,7 @@ function preparedReplySolAutomatic(): void
     $repeated=ManagerAutomaticDraftService::request(101,2);
     $reads=array_slice($pdo->executed,$queries);
     preparedReplyCheck('a repeated automatic request reuses the canonical job before reading transcript history',
-        is_string($job)&&$repeated===$job&&!array_filter($reads,static fn(string $sql):bool=>
-            str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages')
-            ||str_starts_with($sql,'SELECT id,metadata_json FROM messages')));
+        is_string($job)&&$repeated===$job&&!array_filter($reads,'preparedReplyHistoryRead'));
     $cron=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
     preparedReplyCheck('Telegram recording clock admits inbound and cron with one private job',
         is_string($job)&&$job===ManagerAutomaticDraftService::request(101,2)
@@ -1226,8 +1234,10 @@ function preparedReplySolAutomatic(): void
     preparedReplyCheck('audit ignores pending jobs',ManagerAutomaticDraftService::auditSuggestion(101,$auditor)===null);
     $calls=0;
     $fastInstructions='';
-    $sol=static function(string $instructions,array $context,array $images,bool $fast) use (&$calls,&$fastInstructions):array {
+    $workerStart=count($pdo->executed);$workerReads=[];
+    $sol=static function(string $instructions,array $context,array $images,bool $fast) use (&$calls,&$fastInstructions,$pdo,$workerStart,&$workerReads):array {
         ++$calls;
+        $workerReads=array_slice($pdo->executed,$workerStart);
         $wire=ManagerDraftClient::automaticBody($instructions,$context,$images,$fast);
         $fastInstructions=$wire['input'][0]['content'][0]['text'].$wire['input'][1]['content'][0]['text'];
         preparedReplyCheck('fast rules follow the shared and contextual instructions exactly once',
@@ -1242,11 +1252,14 @@ function preparedReplySolAutomatic(): void
         return ['next_action'=>'clarify','draft'=>'Подскажите, из какого города планируете вылет?'];
     };
     $run=ManagerAutomaticDraftService::run($job,true,$sol);
+    preparedReplyCheck('worker rechecks ownership and policy with both job reads before Sol',
+        count(array_filter($workerReads,static fn(string $sql):bool=>str_contains($sql,'AS policy_current_owner')))===2
+        &&!array_filter($workerReads,static fn(string $sql):bool=>str_starts_with($sql,'SELECT state_json FROM manager_personal_workspace_states')));
     $duplicate=ManagerAutomaticDraftService::run($job,true,$sol);
     $readsBefore=count($pdo->executed);
     $ready=ManagerAutomaticDraftService::suggestion(101,1,2);
     $reads=array_slice($pdo->executed,$readsBefore);
-    $historyReads=count(array_filter($reads,static fn(string $sql):bool=>str_starts_with($sql,'SELECT id,metadata_json FROM messages')));
+    $historyReads=count(array_filter($reads,'preparedReplyHistoryRead'));
     preparedReplyCheck('owned ready suggestion captures history once before and once after the cache read', $historyReads===2);
     $policyReads=count(array_filter($reads,static fn(string $sql):bool=>str_starts_with($sql,'SELECT state_json FROM manager_personal_workspace_states')));
     preparedReplyCheck('owned suggestion checks personal policy once on each side of the cache read',$policyReads===2);
@@ -1393,6 +1406,25 @@ function preparedReplySolAutomatic(): void
         ($batch['queue']['inserted']??0)===1&&$updated!==$job
         &&ManagerAutomaticDraftService::run($updated,true,$answer)['state']==='ready'
         &&(ManagerAutomaticDraftService::suggestion(101,1,3)['draft']??null)==='Откуда вылет?');
+
+    foreach(['policy','owner','text'] as $change){
+        $pdo=$auditFixture();
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $readCount=0;
+        $pdo->beforeWorkerRead=static function(PreparedReplyPdo $pdo)use(&$readCount,$change):void{
+            if(++$readCount!==2)return;
+            $pdo->beforeWorkerRead=null;
+            if($change==='policy'){
+                $policy=ManagerPreparationPolicy::apply(null,['scope'=>'all','enabled'=>false]);
+                $state=$pdo->quote(json_encode(['ai_preparation'=>$policy],JSON_THROW_ON_ERROR));
+                $pdo->mutate("INSERT INTO manager_personal_workspace_states VALUES(1,1,$state,'".gmdate('Y-m-d H:i:s')."')");
+            }else $pdo->mutate($change==='owner'?"UPDATE conversations SET manager_id=2 WHERE id=101"
+                :"UPDATE messages SET text='Вылет из Москвы.' WHERE id=2");
+        };
+        $aborted=ManagerAutomaticDraftService::run($job,true,$answer,static fn()=>null);
+        preparedReplyCheck("a late $change change blocks the first model call",
+            $readCount===2&&$aborted['state']==='stale'&&$aborted['calls']===0);
+    }
 
     $pdo=$auditFixture();
     $job=ManagerAutomaticDraftService::request(101,2);

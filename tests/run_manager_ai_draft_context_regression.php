@@ -534,6 +534,27 @@ if (($argv[1]??'')==='--hotel-knowledge-http') {
 
 try {
     draftRepairBoundaryChecks();
+    $pdo = draftContextFixture(121);
+    $pdo->exec("UPDATE messages SET direction='outbound',sender_type='manager',sender_id=1,
+        text='&quot;Перелёт&quot; &amp; питание' WHERE id IN (1,120)");
+    $pdo->exec("UPDATE messages SET text='&amp; вопрос' WHERE id=121");
+    $pdo->executed=[];
+    $captured=draftContextCapture($pdo);
+    $queries=$pdo->executed;
+    $canonical=ManagerConversationService::detail(1,1,0,120,false);
+    draftContextCheck('draft window preserves canonical author text, literal customer text and chronological order',
+        $captured['ok']&&$captured['has_manager_reply']&&$captured['history_incomplete']
+        &&array_column($captured['context']['messages'],'text')===array_column($canonical['messages'],'text')
+        &&draftContextIds($captured)===range(2,121));
+    draftContextCheck('draft reads one bounded transcript with metadata and skips UI author and queue lookups',
+        count(array_filter($queries,static fn($q)=>str_contains($q,'WHERE conversation_id=? ORDER BY id DESC LIMIT 121')
+            &&str_contains($q,'metadata_json')))===1
+        &&count(array_filter($queries,static fn($q)=>str_starts_with($q,'SELECT c.id,c.project_key,c.source_id,c.channel,c.entry_channel')))===1
+        &&!array_filter($queries,static fn($q)=>str_contains($q,'SELECT id,display_name FROM managers WHERE id IN')
+            ||str_contains($q,'SELECT id,metadata_json FROM messages')));
+    $pdo->exec("UPDATE messages SET direction='inbound',sender_type='customer',sender_id=NULL WHERE id=120");
+    draftContextCheck('a reply before the retained window still counts as a prior manager reply',
+        draftContextCapture($pdo)['has_manager_reply']);
     $pdo = draftContextFixture();
     $unmarkedClock = draftContextCapture($pdo);
     $clockReceipt = json_encode(ConversationRecordClock::stamp(['type'=>'message'], strtotime('2026-11-04T07:26:00Z')), JSON_THROW_ON_ERROR);
@@ -672,7 +693,7 @@ try {
     $empty = draftContextCapture($pdo);
     draftContextCheck('empty conversation remains empty and does not invent a latest ID', $empty['ok'] && $empty['latest_message_id'] === 0 && $empty['context']['messages'] === []);
     $pdo = draftContextFixture();
-    $pdo->failQuery = 'SELECT id,metadata_json FROM messages';
+    $pdo->failQuery = 'created_at,metadata_json FROM messages';
     draftContextCheck('failed metadata read has a safe refusal and releases the snapshot', draftContextCapture($pdo) === ['ok'=>false,'error'=>'context_unavailable']);
     $pdo = draftContextFixture();
     $pdo->beginTransaction();

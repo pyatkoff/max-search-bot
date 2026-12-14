@@ -488,6 +488,12 @@ final class ManagerPreparedReplyService
         return $stats;
     }
 
+    private const POLICY_FROM = "pc.manager_id AS policy_current_owner,pc.status AS policy_current_status,pc.project_key AS policy_current_project,ps.state_json AS policy_personal_json,pq.rule_json AS policy_queue_json
+        FROM manager_prepared_replies j
+        LEFT JOIN conversations pc ON pc.id=j.conversation_id
+        LEFT JOIN manager_personal_workspace_states ps ON ps.manager_id=j.manager_id
+        LEFT JOIN manager_preparation_queue_policies pq ON pq.project_key=j.project_key";
+
     /** Worker inventory: one bounded metadata read, never archive/full context. */
     public static function pending(int $limit = self::MAX_BATCH, bool $automatic = false): array
     {
@@ -496,7 +502,7 @@ final class ManagerPreparedReplyService
             $pdo=ConversationDb::connection();
             if($pdo->inTransaction())return self::failure('queue_unavailable');
             $now=self::utc(time());
-            $base="SELECT j.job_id,j.conversation_id,j.manager_id,j.project_key,j.context_revision,j.instruction_revision,j.latest_message_id,j.created_at,j.expires_at,j.purpose,j.requested_by_manager_id,j.viewer_access_revision,j.preparation_policy_revision,pc.manager_id AS policy_current_owner,pc.status AS policy_current_status,pc.project_key AS policy_current_project,ps.state_json AS policy_personal_json,pq.rule_json AS policy_queue_json FROM manager_prepared_replies j LEFT JOIN conversations pc ON pc.id=j.conversation_id LEFT JOIN manager_personal_workspace_states ps ON ps.manager_id=j.manager_id LEFT JOIN manager_preparation_queue_policies pq ON pq.project_key=j.project_key WHERE j.project_key=? AND j.status='pending' AND j.created_at<=? AND j.expires_at>? AND j.instruction_revision=?"
+            $base="SELECT j.job_id,j.conversation_id,j.manager_id,j.project_key,j.context_revision,j.instruction_revision,j.latest_message_id,j.created_at,j.expires_at,j.purpose,j.requested_by_manager_id,j.viewer_access_revision,j.preparation_policy_revision,".self::POLICY_FROM." WHERE j.project_key=? AND j.status='pending' AND j.created_at<=? AND j.expires_at>? AND j.instruction_revision=?"
                 .' AND j.latest_message_id=(SELECT MAX(pm.id) FROM messages pm WHERE pm.conversation_id=j.conversation_id)'
                 .' AND '.($automatic?'':'NOT ')."(j.job_id LIKE '".self::AUTOMATIC_JOB_PREFIX."%')"
                 .($automatic?' AND j.worker_started_at IS NULL':'');
@@ -542,7 +548,7 @@ final class ManagerPreparedReplyService
         try {
             $pdo = ConversationDb::connection();
             if ($pdo->inTransaction() || !self::revision($jobId) || self::isAutomaticJob($jobId)!==$automatic) return self::failure('job_unavailable');
-            $row = self::load($pdo, $jobId);
+            $row = self::load($pdo, $jobId, $automatic);
             if ($row === null || $row['status'] !== 'pending' || !self::currentRow($row)) return self::failure('job_unavailable');
             $snapshot = self::snapshotFor($pdo, $row);
             if ($snapshot === null) return self::failure('stale_context');
@@ -558,7 +564,7 @@ final class ManagerPreparedReplyService
             // Project once for the provider and the matching private input receipt.
             if ($automatic && $fast) $input['context']=ManagerAiDraftService::fastContext($input['context']);
             // Network I/O must not expose a now-revoked/edited/expired job.
-            $fresh = self::load($pdo, $jobId);
+            $fresh = self::load($pdo, $jobId, $automatic);
             if ($fresh === null || $fresh['status'] !== 'pending' || !self::currentRow($fresh)) return self::failure('job_unavailable');
             if (self::snapshotFor($pdo, $fresh) === null) return self::failure('stale_context');
             return ['ok'=>true,'job_id'=>$jobId,'revision'=>$row['context_revision'],
@@ -977,7 +983,11 @@ final class ManagerPreparedReplyService
     private static function snapshotFor(PDO $pdo, array $row, ?int $expectedOwner=null): ?array
     {
         $takenOwner=null;
-        if(!ManagerPreparationPolicy::matchesJob($pdo,$row)){
+        // Automatic workers load fresh policy metadata with the job before and
+        // after input assembly. Explicit queue rules retain strict queueRecord validation.
+        $joined=array_key_exists('policy_current_project',$row)
+            &&((int)$row['manager_id']>0||$row['policy_queue_json']===null);
+        if(!($joined?ManagerPreparationPolicy::matchesInventory($row):ManagerPreparationPolicy::matchesJob($pdo,$row))){
             $takenOwner=self::waitingTakeOwner($pdo,$row);
             if($takenOwner===null)return null;
         }
@@ -1178,9 +1188,10 @@ final class ManagerPreparedReplyService
             && self::validatedJson($proposal,$snapshot) === $json;
     }
 
-    private static function load(PDO $pdo, string $id): ?array
+    private static function load(PDO $pdo, string $id, bool $withPolicy=false): ?array
     {
-        $q = $pdo->prepare('SELECT * FROM manager_prepared_replies WHERE job_id=?');
+        $q = $pdo->prepare($withPolicy?'SELECT j.*,'.self::POLICY_FROM.' WHERE j.job_id=?'
+            :'SELECT * FROM manager_prepared_replies WHERE job_id=?');
         $q->execute([$id]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         return $row && self::validRow($row) && $row['project_key'] === ProjectConfig::projectId() ? $row : null;

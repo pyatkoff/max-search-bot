@@ -124,25 +124,29 @@ final class ManagerAiDraftContextService
                 && ManagerDeliveryStateService::activeFailure($conversationId) !== null) {
                 return self::failure('suspended');
             }
-            $detail = ManagerConversationService::detail($conversationId, $actor, 0, self::MAX_MESSAGES, false);
-            if (!$detail) return self::failure('not_found');
-            $rows = $detail['messages'];
-            $ids = array_map(static fn(array $row): int => (int)$row['id'], $rows);
+            // The authorized transaction already owns this snapshot. Fetch only
+            // model evidence, without rebuilding the inbox, authors or offer UI.
+            $q=$pdo->prepare('SELECT id,direction,sender_type,text,created_at,metadata_json FROM messages
+                WHERE conversation_id=? ORDER BY id DESC LIMIT '.(self::MAX_MESSAGES+1));
+            $q->execute([$conversationId]);
+            $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+            $hasMore=count($rows)>self::MAX_MESSAGES;
+            if($hasMore)array_pop($rows);
+            $latest=(int)($rows[0]['id']??0);
+            // A previous reply may precede the bounded transcript.
+            $q=$pdo->prepare("SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=? AND direction='outbound' AND sender_type='manager')");
+            $q->execute([$conversationId]);
+            $hasManagerReply=(bool)$q->fetchColumn();
             $metadata = [];
-            if ($ids) {
-                $q = $pdo->prepare('SELECT id,metadata_json FROM messages WHERE conversation_id=? AND id IN ('.implode(',', array_fill(0, count($ids), '?')).') ORDER BY id');
-                $q->execute(array_merge([$conversationId], $ids));
-                foreach ($q->fetchAll() as $row) $metadata[(int)$row['id']] = (string)($row['metadata_json'] ?? '');
-                if (count($metadata) !== count($ids)) return self::failure('context_unavailable');
-            }
-            $latest = $ids ? $ids[count($ids)-1] : 0;
             $projected = [];
             $source = [];
             $selectionSources = [];
             $metadataIncomplete = false;
-            foreach ($rows as $row) {
+            foreach (array_reverse($rows) as $row) {
                 $id = (int)$row['id'];
-                $raw = $metadata[$id];
+                // Match detail() before both redaction and revision hashing.
+                if ($row['sender_type']==='manager') $row['text']=html_entity_decode((string)$row['text'],ENT_QUOTES|ENT_HTML5,'UTF-8');
+                $raw = $metadata[$id] = (string)($row['metadata_json']??'');
                 $meta = $raw !== '' ? json_decode($raw, true, 32) : [];
                 $validMetadata = is_array($meta);
                 if (!$validMetadata) { $meta = []; $metadataIncomplete = true; }
@@ -175,7 +179,7 @@ final class ManagerAiDraftContextService
                 $source[] = [$id, (string)$row['direction'], (string)$row['sender_type'],
                     (string)$row['text'], (string)$row['created_at'], hash('sha256', $raw)];
             }
-            $incomplete = !empty($detail['history']['has_more']) || $metadataIncomplete;
+            $incomplete = $hasMore || $metadataIncomplete;
             $messages = [];
             $remaining = self::MAX_TEXT_CHARACTERS;
             for ($i=count($projected)-1; $i>=0; --$i) {
@@ -229,7 +233,7 @@ final class ManagerAiDraftContextService
             return ['ok'=>true, 'project_key'=>(string)$conversation['project_key'], 'context'=>$context, 'revision'=>$revision, 'preparation_revision'=>$preparationRevision, 'company_knowledge'=>$knowledge,
                 'reference_context'=>$references, 'photo_context'=>$photos,
                 'selection_sources'=>array_slice($selectionLinks, -41),
-                'latest_message_id'=>$latest, 'history_incomplete'=>$incomplete, 'has_manager_reply'=>(bool)$detail['has_manager_reply']];
+                'latest_message_id'=>$latest, 'history_incomplete'=>$incomplete, 'has_manager_reply'=>$hasManagerReply];
         } catch (Throwable $ignored) {
             // No SQL, source text, identity, metadata or provider payload in logs.
             return self::failure('context_unavailable');
