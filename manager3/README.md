@@ -128,3 +128,19 @@ the actual page and rollback before declaring independent delivery.
 ## Verification
 
 Run the PHP preview and prepared-reply regressions, node --test tests/manager3-*.test.mjs and the Manager3 shell Playwright suite on synthetic data. Check anonymous redirection, session changes, a revoked role, a delayed reply, no stale Ghost on conversation switch, and current asset hashes. Keep independent publication of Manager2 resources separate.
+
+### Focused Manager3 run
+
+From a clean checkout run `node tools/manager3_verify.js`. Use the repository's
+pinned Playwright and browsers, PHP CLI with SQLite and mbstring, and the same
+fonts as browser QA. The command installs nothing and uses synthetic fixtures.
+It runs preview admission, the two Manager3 snapshot suites from the shared PHP
+fixture and all `tests/manager3-*.test.mjs`, including HTTP against local PHP.
+WebKit and Chromium each run one worker on the Manager3 shell. Each full test
+name must match the listing for its engine and file. A missing case, skip,
+expected failure or retry fails the check. Reports stay in a private temporary
+directory for the duration of the command.
+
+This is an early independent check. Keep the existing required regression,
+guard, visual QA and publisher gates for release. Changes to shared services
+also require their full regression suites.
