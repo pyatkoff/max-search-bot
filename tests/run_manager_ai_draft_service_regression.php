@@ -310,6 +310,14 @@ $hotel=ManagerHotelKnowledge::capture(['project_key'=>'anytour',
     'selected_hotel'=>'SUNRISE ARABIAN BEACH RESORT','selected_room'=>'Family Suite'],time());
 $baselineRefs=['origin_posts'=>['status'=>'available','current'=>['text'=>'Исходный пост с оговоркой: "по запросу".']],
     'travel_reference'=>['status'=>'available','departures'=>[['name'=>'Москва','dates_available'=>false]]]];
+$otherHotel=['status'=>'custom_request','source_hotel_name'=>'Example Coast'];
+$oversize=draftHotelReferenceFixture(draftContext(),['hotel_request_intent'=>$otherHotel,
+    'origin_posts'=>['current'=>['text'=>str_repeat('x',ManagerDraftClient::MAX_REQUEST_BYTES)]]]);
+$kept=ManagerAiDraftService::prepareInput(draftContext(),null,null,$oversize)['context'];
+draftCheck('hotel rejection survives optional post omission without trusting caller fields',
+    ($kept['hotel_request_intent']??null)===$otherHotel && !isset($kept['origin_posts'])
+    && !empty($kept['reference_coverage']['payload_omitted'])
+    && !isset(ManagerAiDraftService::prepareInput(draftContext()+['hotel_request_intent'=>$otherHotel])['context']['hotel_request_intent']));
 $reference=draftHotelReferenceFixture(draftContext(),$baselineRefs+['hotel_reference'=>$hotel]);
 $ready=ManagerAiDraftService::prepareInput(draftContext(),null,null,$reference);
 draftCheck('accepted complete hotel group is appended after existing references',

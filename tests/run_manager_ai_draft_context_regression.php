@@ -720,6 +720,40 @@ INSERT INTO post_entries VALUES(1,1,1,1,'','2026-10-17 11:59:00');");
         $rejected === ['ok'=>false,'error'=>'invalid_context'] && !$called);
     $again = draftContextCapture($pdo);
     draftContextCheck('unchanged publication keeps revision stable', $again['revision'] === $postSnapshot['revision']);
+    // Follow the same request through an offer, an age correction and a price question.
+    // Enable SourceHotelIntentService on the already injected in-memory PDO.
+    foreach (ConversationDb::missingConfig() as $key) define($key, "fixture");
+    $pdo->exec("ALTER TABLE conversations ADD COLUMN metadata_json TEXT");
+    $choice=['schema'=>1,'conversation_id'=>1,'platform'=>'telegram','hotel_name'=>'Example Bay',
+        'choice'=>'other','token'=>str_repeat('a',32),'prompted'=>true,'source_id'=>1,'publication_id'=>1,'version_id'=>1];
+    $setChoice=$pdo->prepare('UPDATE conversations SET metadata_json=? WHERE id=1');
+    $setChoice->execute([json_encode(['hotel_request_intent'=>$choice],JSON_THROW_ON_ERROR)]);
+    $turns=[
+        ['customer','Другой отель. Домой до 22 июля, дети 7 и 10 лет.'],
+        ['manager','Example Bay, обратный рейс 24 июля, тариф за четверых взрослых.'],
+        ['customer','Младшему уже 8 лет.'],
+        ['customer','Сколько стоит?'],
+    ];
+    $append=$pdo->prepare("INSERT INTO messages VALUES(?,1,?,?,?,'2026-10-17 12:01:00','telegram',NULL,NULL,NULL)");
+    foreach ($turns as $index=>[$role,$line]) {
+        $append->execute([$index+3,$role==='manager'?'outbound':'inbound',$role,$line]);
+        if ($role!=='customer') continue;
+        $input=draftWorkingInput(draftContextCapture($pdo))['context'];
+        $policy=ManagerAiDraftService::instructions($input);
+        $wire=ManagerDraftClient::automaticBody($policy,ManagerAiDraftService::fastContext($input),[],true);
+        $sent=json_decode($wire['input'][2]['content'][0]['text'],true);
+        draftContextCheck("Ghost retains only the bound hotel choice and ordered evidence at turn $index",
+            ($sent['hotel_request_intent']??null)===['status'=>'custom_request','source_hotel_name'=>'Example Bay']
+            && array_slice(array_column($sent['messages'],'text'),2)===array_column(array_slice($turns,0,$index+1),1)
+            && str_contains($policy,'custom_request') && str_contains($policy,'срок приезда домой')
+            && str_contains($policy,'возраст каждого') && str_contains($policy,'отказ от отеля'));
+    }
+    $choice['version_id']=2;
+    $setChoice->execute([json_encode(['hotel_request_intent'=>$choice],JSON_THROW_ON_ERROR)]);
+    draftContextCheck('stale choice cannot veto a new post',
+        !isset(draftWorkingInput(draftContextCapture($pdo))['context']['hotel_request_intent']));
+    $pdo->exec('DELETE FROM messages WHERE id>2; UPDATE conversations SET metadata_json=NULL');
+
     $post['text'] = 'Исправленная версия поста';
     $pdo->prepare('UPDATE post_versions SET snapshot_json=? WHERE id=1')->execute([json_encode($post,JSON_THROW_ON_ERROR)]);
     $changed = draftContextCapture($pdo);
