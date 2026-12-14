@@ -18,19 +18,42 @@ class Pair(unittest.TestCase):
         self.repo = self.local.repo
         self.base = self.local.base
         self.module = 'manager3/manager3-reader.mjs'
-        self.first = self.pin(self.local.commit(ui.STYLES['reader.css'], self.module))
-        self.second = self.pin(self.local.commit(ui.SHELL_FILES['manager3.js'], 'manager3/manager3-transport.mjs'))
+        changes_a = (ui.STYLES['reader.css'], self.module)
+        changes_b = (ui.SHELL_FILES['manager3.js'], 'manager3/manager3-transport.mjs')
+        self.first = self.pin(self.local.commit(*changes_a))
+        self.second = self.pin(self.local.commit(*changes_b))
+        # Independently reviewed commits include the visual regression. The
+        # static branch deliberately contains no test files in its diff.
+        self.spec = 'tests/visual/manager3-shell.spec.js'
+        self.local.git('checkout', '-q', '--detach', self.base)
+        self.review_a = self.local.commit(*changes_a, self.spec)
+        self.review_b = self.local.commit(*changes_b, self.spec)
+        self.local.git('checkout', '-q', '--detach', self.second[0])
 
     def pin(self, source):
         receipt, _ = ui.package(self.repo, self.base, source, interface=True)
         return source, receipt['version']
 
+    def rehearse(self, first, second):
+        return pair.rehearse(self.repo, self.base, first, second,
+                             current_reviewed=self.review_a, next_reviewed=self.review_b)
+
     def run_pair(self):
-        return pair.rehearse(self.repo, self.base, self.first, self.second)
+        return self.rehearse(self.first, self.second)
 
     def test_exact_return_and_old_links(self):
         proof = self.run_pair()
         self.assertEqual(proof['base'], self.base)
+        self.assertEqual(proof['schema'], 'anytour.manager3-pair-fixture.v2')
+        self.assertEqual(len(proof['reviews']), 2)
+        for pin, head, review in zip((self.first, self.second), (self.review_a, self.review_b), proof['reviews']):
+            self.assertEqual((review['source'], review['version']), pin)
+            self.assertEqual(review['reviewed'], head)
+            self.assertEqual(review['review_only'], [self.spec])
+            original = pair.observe_source(self.repo, self.base, head, pin[0])
+            self.assertEqual(review, {key: original[key] for key in review})
+            self.assertEqual(review['review_sha256'], original['review_sha256'])
+            self.assertEqual(review['transfer_sha256'], original['transfer_sha256'])
         self.assertEqual(proof['before'], proof['restored'])
         self.assertFalse(proof['manager3_admitted'] or proof['perform_actions'])
         self.assertEqual(proof['current_source'], self.first[0])
@@ -47,27 +70,76 @@ class Pair(unittest.TestCase):
         self.assertEqual(self.local.git('rev-parse', 'HEAD'), self.second[0])
         self.assertFalse(self.local.git('status', '--porcelain'))
 
+    def test_other_diff_refused_before_staging(self):
+        with patch.object(pair.page, '_observe', side_effect=AssertionError('unexpected rehearsal')):
+            for name, reason in ((self.module, 'different Manager3 source'),
+                                 (ui.STYLES['manager3.css'], 'incomplete Manager3 source'),
+                                 ('services/Manager3ReadHttp.php', 'unverified Manager3 scope')):
+                self.local.git('checkout', '-q', '--detach', self.review_b)
+                wrong = self.local.commit(name)
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, reason):
+                    pair.rehearse(self.repo, self.base, self.first, self.second,
+                                  current_reviewed=self.review_a, next_reviewed=wrong)
+            with self.assertRaisesRegex(ValueError, 'incomplete Manager3 source'):
+                pair.rehearse(self.repo, self.base, self.first, self.second,
+                              current_reviewed=self.review_b, next_reviewed=self.review_b)
+
+    def test_review_cannot_supply_a_different_asset_snapshot(self):
+        observe = pair.observe_source
+
+        def changed(*args):
+            result = observe(*args)
+            if result['reviewed'] == self.review_b:
+                result['assets']['reader.js'] = '0' * 64
+            return result
+
+        with patch.object(pair, 'observe_source', changed), self.assertRaisesRegex(ValueError, 'review snapshot'):
+            self.run_pair()
+
+    def test_reverted_hidden_php_is_not_a_reviewed_static_history(self):
+        for branch in ('reviewed', 'source'):
+            initial = self.review_b if branch == 'reviewed' else self.second[0]
+            self.local.git('checkout', '-q', '--detach', initial)
+            endpoint = 'services/Manager3ReadHttp.php'
+            self.local.commit(endpoint)
+            self.local.git('restore', '--source', initial, '--', endpoint)
+            masked = self.local.commit()
+            self.assertEqual(self.local.git('diff', '--name-only', initial, masked), '')
+            second = self.second if branch == 'reviewed' else (masked, self.second[1])
+            review = masked if branch == 'reviewed' else self.review_b
+            with self.subTest(branch=branch), self.assertRaisesRegex(ValueError, 'unverified Manager3 scope'):
+                pair.rehearse(self.repo, self.base, self.first, second,
+                              current_reviewed=self.review_a, next_reviewed=review)
+
+    def test_unrelated_review_chain_with_identical_bytes(self):
+        self.local.git('checkout', '-q', '--detach', self.second[0])
+        independent = self.local.commit(self.spec, body=b'\n/* fixture */\n' * 2)
+        self.assertEqual(self.local.git('diff', '--name-only', self.review_b, independent), '')
+        self.review_b = independent
+        with self.assertRaisesRegex(ValueError, 'stale Manager3 review'):
+            self.run_pair()
+
     def test_stale_or_unverified_source(self):
         wrong = (self.second[0], self.first[1])
         with self.assertRaisesRegex(ValueError, 'unexpected Manager3 receipt'):
-            pair.rehearse(self.repo, self.base, self.first, wrong)
+            self.rehearse(self.first, wrong)
         with self.assertRaisesRegex(ValueError, 'unchanged'):
-            pair.rehearse(self.repo, self.base, self.first, self.first)
+            self.rehearse(self.first, self.first)
         with self.assertRaisesRegex(ValueError, 'stale'):
-            pair.rehearse(self.repo, self.base, self.second, self.first)
+            self.rehearse(self.second, self.first)
         mixed = self.local.commit('services/Manager3ReadHttp.php')
         with self.assertRaisesRegex(ValueError, 'manager3_requires_core'):
-            pair.rehearse(self.repo, self.base, self.first, (mixed, self.second[1]))
+            self.rehearse(self.first, (mixed, self.second[1]))
         self.local.git('checkout', '-q', '--detach', self.base)
         branch = self.pin(self.local.commit(ui.STYLES['manager3.css']))
         with self.assertRaisesRegex(ValueError, 'stale'):
-            pair.rehearse(self.repo, self.base, self.first, branch)
+            self.rehearse(self.first, branch)
 
     def test_reader_cannot_hide_a_reverted_module(self):
         self.local.git('restore', '--source', self.base, '--', self.module)
         dropped = self.pin(self.local.commit())
         with self.assertRaisesRegex(ValueError, 'implicit Manager3 input rollback'):
-            pair.rehearse(self.repo, self.base, self.first, dropped)
+            self.rehearse(self.first, dropped)
 
     def test_recheck_both_directories_and_installed_api_before_rollback(self):
         observe = pair.page._observe
