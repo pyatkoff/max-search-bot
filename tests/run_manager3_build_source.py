@@ -1,5 +1,6 @@
 """Offline Git projections only. No signing, fake admission, network or registry."""
 from pathlib import Path
+from hashlib import sha256
 import fcntl
 from io import BytesIO
 import json
@@ -107,17 +108,36 @@ class Source(unittest.TestCase):
             stdin.buffer = BytesIO(packet)
             receipt = receive(repo, self.base, source, pin['merge'], self.repo)
         self.assertEqual(receipt['transfer_sha256'], pin['transfer_sha256'])
+        record = dict.fromkeys(('provenance', 'key', 'bundle', 'sync', 'migration', 'max_webhook',
+                                'metrika_cron', 'install_checks', 'smoke', 'diagnostics'), 'success')
+        record.update(schema=2, sha=self.base, run_id='11', install_attempt=1, repository_release={
+            'kind':'installed', 'phase':'pending_terminal', 'repository_sha':self.base,
+            'application_sha':self.base, 'release':{'run_id':'11'}})
+        def digest(data):
+            return sha256((json.dumps(data, sort_keys=True, separators=(',', ':')) + '\n').encode()).hexdigest()
+        evidence = dict(record_digest=digest(record), read_record=lambda: record)
+        failed = dict(record, smoke='failure')
+        with self.assertRaisesRegex(ValueError, 'receipt'):
+            prepare_received_switch(repo, pin, installed=self.base,
+                                    record_digest=digest(failed), read_record=lambda: failed)
         with self.assertRaisesRegex(ValueError, 'installed'):
-            prepare_received_switch(repo, pin, installed=source)
+            prepare_received_switch(repo, pin, installed=source, **evidence)
         for key, value in (('merge', source), ('reviewed', self.base),
                            ('review_sha256', None), ('transfer_sha256', '0' * 64)):
             with self.subTest(key=key), self.assertRaises(ValueError):
-                prepare_received_switch(repo, {**pin, key: value}, installed=self.base)
-        snapshot = prepare_received_switch(repo, pin, installed=self.base)
+                prepare_received_switch(repo, {**pin, key: value}, installed=self.base, **evidence)
+        snapshot = prepare_received_switch(repo, pin, installed=self.base, **evidence)
+        later = json.loads(json.dumps(record))
+        later['run_id'] = later['repository_release']['release']['run_id'] = '12'
+        replacement = prepare_received_switch(repo, pin, installed=self.base,
+                                              record_digest=digest(later), read_record=lambda: later)
         app = root / 'app'
         for name, data in ui.read_blobs(self.repo, self.base, ui.INTERFACE_CORE).items():
             (app / name).parent.mkdir(parents=True, exist_ok=True)
             (app / name).write_bytes(data)
+        (app / '.git').mkdir()
+        head = app / '.git/HEAD'
+        head.write_text(self.base + '\n')
         registry = root / 'max-search-bot-private-logs' / 'manager3-ui-releases'
         registry.mkdir(parents=True)
         staged = (root / 'package' / pin['version']).rename(registry / pin['version'])
@@ -128,6 +148,27 @@ class Source(unittest.TestCase):
                 checked = snapshot.first_switch(app, fd)
                 self.assertEqual(checked.state, 'bundled')
                 snapshot.recheck_first_switch(app, fd, checked)
+                with self.assertRaisesRegex(ValueError, 'stale'):
+                    replacement.recheck_first_switch(app, fd, checked)
+                # APP changed after preparation, with exactly the same UI bytes.
+                head.write_text(reviewed + '\n')
+                with self.assertRaisesRegex(ValueError, 'checkout'):
+                    snapshot.recheck_first_switch(app, fd, checked)
+                head.write_text(self.base + '\n')
+                # Another installation of the very same SHA must not reuse the proof.
+                record['run_id'] = record['repository_release']['release']['run_id'] = '12'
+                with self.assertRaisesRegex(ValueError, 'receipt'):
+                    snapshot.first_switch(app, fd)
+                record['run_id'] = record['repository_release']['release']['run_id'] = '11'
+                head.write_text('ref: refs/heads/main\n')
+                ref = app / '.git/refs/heads/main'
+                ref.parent.mkdir(parents=True)
+                ref.write_text(self.base + '\n')
+                snapshot.first_switch(app, fd)
+                ref.write_text(source + '\n')
+                with self.assertRaisesRegex(ValueError, 'checkout'):
+                    snapshot.first_switch(app, fd)
+                ref.write_text(self.base + '\n')
                 for path in (staged / 'reader.css', staged / 'reader.js', app / 'manager3/workspace.php'):
                     data = path.read_bytes()
                     path.write_bytes(data + b' ')

@@ -1,13 +1,16 @@
 """Recompute the transferable UI identity from two pinned trees. No signing or activation."""
+from dataclasses import dataclass
 from hashlib import sha256
+from typing import Callable
 import json
 from pathlib import Path
 import re
+import stat
 import tempfile
 
 import manager3_ui_package as ui
 from manager3_restore_history import bundled_digests, send
-from manager3_ui_snapshot import ExpectedStyles
+from manager3_ui_snapshot import ExpectedStyles, FirstSwitch
 
 REVIEW_ONLY = ('manager3/README.md', 'tests/visual/manager3-shell.spec.js')
 
@@ -63,16 +66,94 @@ def observe_source(repo: Path, base: str, reviewed: str, source: str):
                 manager3_admitted=False, perform_actions=False)
 
 
-def prepare_received_switch(repo, pin, *, installed):
+def _check_installation(record, digest, base):
+    # Scope only. The digest must come from the publisher's authenticated
+    # resolveCurrent/readRecord, never from the UI sender or this function.
+    stages = ('provenance', 'key', 'bundle', 'sync', 'migration', 'max_webhook',
+              'metrika_cron', 'install_checks', 'smoke', 'diagnostics')
+    if not isinstance(record, dict) or _digest(record) != digest:
+        raise ValueError('changed Manager3 installation receipt')
+    release = record.get('repository_release')
+    if (record.get('schema') != 2 or record.get('sha') != base or record.get('install_attempt') != 1
+            or any(record.get(stage) != 'success' for stage in stages)
+            or not isinstance(release, dict) or release.get('kind') != 'installed'
+            or release.get('phase') != 'pending_terminal' or release.get('repository_sha') != base
+            or release.get('application_sha') != base or not isinstance(release.get('release'), dict)
+            or not isinstance(record.get('run_id'), str) or not re.fullmatch('[1-9][0-9]*', record['run_id'])
+            or release['release'].get('run_id') != record['run_id']):
+        raise ValueError('unexpected Manager3 installation receipt')
+
+
+def _checkout(app, installed):
+    # No Git process under the lock. A normal checkout with detached HEAD or a
+    # loose local branch is sufficient. Unknown layouts must not fall back to
+    # the package SHA or to an earlier reading.
+    def read(path):
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or path.resolve(strict=True) != path:
+            raise ValueError('invalid Manager3 checkout')
+        with path.open('rb') as f:
+            return f.read(512)
+
+    git = app / '.git'
+    head = read(git / 'HEAD')
+    branch = re.fullmatch(rb'ref: (refs/heads/[a-zA-Z0-9_./-]{1,240})\n', head)
+    if branch:
+        name = branch[1].decode()
+        if any(part in ('', '.', '..') for part in name.split('/')):
+            raise ValueError('invalid Manager3 checkout')
+        head = read(git / name)
+    if head != installed.encode() + b'\n':
+        raise ValueError('changed Manager3 checkout')
+
+
+@dataclass(frozen=True)
+class ReceivedObservation:
+    files: FirstSwitch
+    record_digest: str
+    review_digest: str
+    merge: str
+
+    @property
+    def state(self):
+        return self.files.state
+
+
+@dataclass(frozen=True)
+class ReceivedSwitch:
+    expected: ExpectedStyles
+    record_digest: str
+    review_digest: str
+    merge: str
+    read_record: Callable[[], dict]
+
+    def _current(self, app):
+        _check_installation(self.read_record(), self.record_digest, self.expected.installed)
+        _checkout(app, self.expected.installed)
+
+    def first_switch(self, app, fd):
+        self._current(app)
+        state = self.expected.first_switch(app, fd)
+        self._current(app)
+        return ReceivedObservation(state, self.record_digest, self.review_digest, self.merge)
+
+    def recheck_first_switch(self, app, fd, observed):
+        if self.first_switch(app, fd) != observed:
+            raise ValueError('stale Manager3 first switch')
+
+
+def prepare_received_switch(repo, pin, *, installed, record_digest, read_record):
     """After withReviewedBuild, outside the lock, on its reconstructed repository.
 
     The caller supplies the independently verified review pins and installed APP
-    revision. No approval, lock ownership or switch is implied by this snapshot.
+    revision. read_record must reread the publisher's local installation evidence
+    without network I/O. This snapshot grants no approval or switch authority.
     """
     base, source, merge, reviewed = (pin.get(k) for k in ('base', 'source', 'merge', 'reviewed'))
     if installed != base or not all(isinstance(v, str) and re.fullmatch('[a-f0-9]{40}', v)
                                     for v in (base, source, merge, reviewed)):
         raise ValueError('unexpected installed Manager3 base')
+    _check_installation(read_record(), record_digest, installed)
     transfer = pin.get('transfer_sha256')
     if not isinstance(transfer, str) or not re.fullmatch('[a-f0-9]{64}', transfer):
         raise ValueError('missing Manager3 transfer')
@@ -89,4 +170,4 @@ def prepare_received_switch(repo, pin, *, installed):
                    bundled=bundled_digests(repo, base))
     if _digest(binding) != pin.get('review_sha256'):
         raise ValueError('different Manager3 review')
-    return snapshot
+    return ReceivedSwitch(snapshot, record_digest, pin['review_sha256'], merge, read_record)
