@@ -4842,3 +4842,201 @@ base('Manager3 Ideas keeps identical names on one channel separate by conversati
   await expect(page.locator('#m3-inbox img,.m3in-compose')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+async function suspendCore(page,hidden=true){
+  await page.evaluate(hidden=>{
+    document.hasFocus=()=>false;
+    window.dispatchEvent(new Event('blur'));
+    if(hidden){
+      Object.defineProperty(document,'hidden',{value:true,configurable:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+  },hidden);
+  await expect(page.locator('.m3in-notice')).toContainText('Просмотр приостановлен');
+  await expect(page.locator('.m3in-row,.m3in-bubble,.m3in-compose,.m3in-ghost')).toHaveCount(0);
+}
+
+for(const order of ['focus first','visible first','focus alone']) {
+  base('Manager3 foreground restores only the fresh Ideas queue once · '+order,async({page})=>{
+    const {calls,errors,rows}=await switchInbox(page,390,true);
+    await page.locator('.m3in-write').click();
+    await page.locator('.m3in-compose textarea').fill('Личный черновик');
+    await suspendCore(page,order!=='focus alone');
+    const reads=[];
+    await page.route('**/manager/manager3-read.php',async route=>{
+      const req=route.request(),input=req.postDataJSON();
+      reads.push([input.action,req.headers()['x-manager3-binding']==='b'.repeat(64),input.csrf==='a'.repeat(48)]);
+      await route.fulfill({headers:{'Cache-Control':'no-store'},json:{ok:true,viewer_id:2,conversations:[
+        {id:8,channel:'max',project_key:'anytour',display_name:'Новая очередь',last_preview_text:'Новый вопрос',next_action:'reply'}]}});
+    });
+    await page.evaluate(order=>{
+      if(order==='visible first'){
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+      }else if(order==='focus first'){
+        document.hasFocus=()=>true;
+        window.dispatchEvent(new Event('focus'));
+      }
+    },order);
+    expect(reads).toHaveLength(0);
+    await page.evaluate(order=>{
+      document.hasFocus=()=>true;
+      delete document.hidden;
+      if(order==='focus first')document.dispatchEvent(new Event('visibilitychange'));
+      else window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    },order);
+    await expect(rows).toHaveCount(1,{timeout:1800});
+    await expect(rows).toContainText('Новая очередь');
+    await expect(page.locator('.m3in-bubble,.m3in-compose,.m3in-ghost,.m3in-has-draft')).toHaveCount(0);
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    expect(reads).toEqual([['inbox',true,true]]);
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation']);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 foreground resumes the same edited reply and range after a new message, never an old preview',async({page})=>{
+  const {calls,errors,bubble}=await switchInbox(page,390,true,true);
+  const field=page.locator('.m3in-compose textarea');
+  await page.locator('.m3in-write').click();
+  await field.fill('Мои правки');
+  await field.evaluate(el=>el.setSelectionRange(2,6));
+  await page.locator('.m3in-check').click();
+  await expect(page.locator('.m3in-answer')).toHaveText('Мои правки');
+  await suspendCore(page);
+  await expect(page.locator('body')).not.toContainText('Мои правки');
+  await page.evaluate(()=>{
+    delete document.hidden;
+    document.hasFocus=()=>true;
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('pageshow'));
+  });
+  await expect(field).toHaveValue('Мои правки',{timeout:2500});
+  await expect(bubble).toHaveText('Версия 2');
+  await expect(page.locator('.m3in-question')).toHaveText('Версия 2');
+  await expect(page.locator('.m3in-answer')).toBeHidden();
+  await expect(page.locator('.m3in-warning')).toContainText('Сверьте');
+  expect(await field.evaluate(el=>[el.selectionStart,el.selectionEnd])).toEqual([2,6]);
+  expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,'inbox',7]);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 foreground keeps a denied return cleared even on a later tap and explicit refresh',async({page})=>{
+  const {calls,errors,rows}=await switchInbox(page,390,true);
+  await page.locator('.m3in-write').click();
+  await page.locator('.m3in-compose textarea').fill('Не возвращать');
+  await suspendCore(page,false);
+  const denied=[];
+  await page.route('**/manager/manager3-read.php',route=>{
+    denied.push(route.request().postDataJSON().action);
+    return route.fulfill({status:403,headers:{'Cache-Control':'no-store'},json:{ok:false}});
+  },{times:1});
+  await page.evaluate(()=>{document.hasFocus=()=>true;window.dispatchEvent(new Event('focus'))});
+  await expect(page.locator('.m3in-notice')).toContainText('Не удалось',{timeout:2000});
+  await page.locator('.m3in-queue').click();
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(rows).toHaveCount(0);
+  await page.locator('.m3in-refresh').click();
+  await rows.first().click();
+  await page.locator('.m3in-write').click();
+  await expect(page.locator('.m3in-compose textarea')).toHaveValue('');
+  expect(denied).toEqual(['inbox']);
+  expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,'inbox',7]);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 foreground handles a missed focus on a tap, never races explicit refresh or offline',async({page})=>{
+  const {calls,errors}=await openCoreInbox(page);
+  const rows=page.locator('.m3in-row');
+  await suspendCore(page,false);
+  await page.evaluate(()=>document.hasFocus=()=>true);
+  await page.locator('.m3in-queue').click();
+  await expect(rows).toHaveCount(1,{timeout:1800});
+  await suspendCore(page,false);
+  await page.evaluate(()=>{
+    document.hasFocus=()=>true;
+    document.querySelector('.m3in-refresh').dispatchEvent(new Event('pointerup',{bubbles:true}));
+  });
+  await expect(rows).toHaveCount(0);
+  await page.locator('.m3in-refresh').click();
+  await expect(rows).toHaveCount(1);
+  await suspendCore(page,false);
+  await page.evaluate(()=>{
+    window.dispatchEvent(new Event('offline'));
+    document.hasFocus=()=>true;
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('online'));
+  });
+  await expect(page.locator('.m3in-notice')).toContainText('Проверьте соединение');
+  expect(calls.map(c=>c[0])).toEqual(['session','inbox','inbox','inbox']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 foreground drops a late read if the session ends during return',async({page})=>{
+  const {calls,errors}=await switchInbox(page,390,true);
+  await page.locator('.m3in-write').click();
+  await page.locator('.m3in-compose textarea').fill('Не возвращать');
+  await suspendCore(page);
+  let release;
+  const gate=new Promise(done=>release=done);
+  const seen=[];
+  await page.route('**/manager/manager3-read.php',async route=>{
+    const {action,conversation_id}=route.request().postDataJSON();
+    if(action!=='conversation')return route.fallback();
+    seen.push(conversation_id);
+    await gate;
+    await route.fallback();
+  });
+  await page.evaluate(()=>{
+    delete document.hidden;
+    document.hasFocus=()=>true;
+    window.dispatchEvent(new Event('focus'));
+  });
+  try {
+    await expect.poll(()=>seen,{timeout:2000}).toEqual([7]);
+    await expect(page.locator('.m3in-compose,.m3in-bubble')).toHaveCount(0);
+    await page.evaluate(()=>{
+      const channel=new BroadcastChannel('anytour.manager.session.v1');
+      channel.postMessage(null);
+      channel.close();
+    });
+    await expect(page.locator('#m3-inbox')).toContainText('Просмотр закрыт');
+  } finally {release()}
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(page.locator('.m3in-row,.m3in-compose,.m3in-bubble')).toHaveCount(0);
+  expect(calls.filter(c=>c[0]==='session')).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 foreground survives a second interruption while reopening the editor',async({page})=>{
+  const {errors}=await switchInbox(page,390,true);
+  const field=page.locator('.m3in-compose textarea');
+  await page.locator('.m3in-write').click();
+  await field.fill('Мои правки');
+  await field.evaluate(el=>el.setSelectionRange(1,4));
+  let release;
+  const gate=new Promise(done=>release=done);
+  const seen=[];
+  await page.route('**/manager/manager3-read.php',async route=>{
+    const {action,conversation_id}=route.request().postDataJSON();
+    if(action==='conversation'){
+      seen.push(conversation_id);
+      if(seen.length===1)await gate;
+    }
+    return route.fallback();
+  });
+  try {
+    for(let i=1;i<=2;i++){
+      await suspendCore(page,false);
+      await page.evaluate(()=>{document.hasFocus=()=>true;window.dispatchEvent(new Event('focus'))});
+      await expect.poll(()=>seen.length,{timeout:2000}).toBe(i);
+    }
+    await expect(field).toHaveValue('Мои правки');
+  } finally { release() }
+  expect(seen).toEqual([7,7]);
+  expect(await field.evaluate(el=>[el.selectionStart,el.selectionEnd])).toEqual([1,4]);
+  expect(errors).toEqual([]);
+});

@@ -512,9 +512,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     bar.append(pick,label,rename);
     dialog.append(top);
     if (question) dialog.append(el('p','m3in-question',question.text || (question.attachment?'Вложение':'Сообщение без текста')));
-    dialog.append(bar,bind,body,el('small','','Без отправки. При уходе из окна черновики удалятся.'));
+    dialog.append(bar,bind,body,el('small','','Без отправки. Черновик хранится только в этой вкладке, пока есть доступ.'));
     dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
-    const open=button('m3in-write','Черновик',()=>{
+    function openEditor() {
       if (closed || root.hidden || doc.hidden || rendered!==messages || row!==selected || dialog.open) return;
       journeys.set(key,set);
       choices();
@@ -523,10 +523,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       layout?.pause();
       if (editor) editor.restore();
       else load();
-    });
+    }
+    const open=button('m3in-write','Черновик',openEditor);
     open.setAttribute('aria-haspopup','dialog');
     footer.append(open);
-    return {sync(next,stale=false) {
+    return {openEditor,sync(next,stale=false) {
       ghost=next;
       changed=changed || stale;
       showLink();
@@ -732,7 +733,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     return {sync,restore,leave,destroy() {
       if (active()) leave();
-      else trip.close();
+      else { if (field.value) remember(); trip.close() }
       suggestion=null;
       note.textContent='';
       field.value=preview.textContent=receipt.textContent=idea.textContent='';
@@ -952,8 +953,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     rows=[];
     list.replaceChildren();
   }
-  function wipe() {
-    journeys.clear();
+  function wipe(paused=false) {
+    if (!paused) {
+      journeys.clear();
+      resumeDraft=null;
+    }
     clearChat();
     clearRows();
     selectedChannel=channelFilter.value='';
@@ -963,7 +967,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     notice.textContent='';
     shell.classList.remove('m3in-open');
   }
-  function openRow(row,item) {
+  function openRow(row,item,resumeEditor=false) {
     if (closed || sheet || root.hidden || doc.hidden || visible.get(row)!==item || !list.contains(item)) return;
     // A tap during return is an intent only. Never pass an old row to the reader.
     if (busy) {
@@ -977,7 +981,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     pendingQuery=query && !composingList() && normalize(query)===lastFilter.query
       && !searchText.get(row).name.includes(lastFilter.query) ? query : '';
     item.setAttribute('aria-pressed','true');
-    reader.open(row);
+    resumeDraft=resumeEditor ? draftKey(row) : null;
+    const read=reader.open(row);
+    if (resumeEditor) read.then(ok=>{
+      if (!ok || selected!==row) return;
+      resumeDraft=null;
+      if (!closed && !root.hidden && !doc.hidden && doc.hasFocus() &&
+          !switcher && !sheet && !doc.querySelector('.m3-menu[open]')) composer?.openEditor();
+    });
   }
   // The admitted inbox supplies order and direction. Never predict a reply
   // from an outgoing message, a task title or a callback label.
@@ -1731,9 +1742,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       (backFocused?back:name).focus({preventScroll:true});
     }
   }
-  // Keep only the recovery reason across repeated blur/visibility clears.
-  // Every clear still discards the conversation, list and search.
-  let recovery=null;
+  // A pause destroys the DOM, row capabilities, Ghost and confirmed offers.
+  // Keep only manager work in this tab, never a transcript or reusable grant.
+  let recovery=null, resumeDraft=null;
   function present(view,returningFrom) {
     if (closed) return;
     busy=view.state==='loading-inbox';
@@ -1747,6 +1758,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     search.disabled=busy && !returningFrom;
     if (view.state==='conversation') return showChat(view);
+    const paused=connect && view.state==='cleared' && !root.hidden &&
+      (!recovery || recovery==='paused');
+    if (paused && selected && rendered) {
+      resumeDraft=hasDraft(selected) && chat.querySelector('.m3in-compose[open]') ? draftKey(selected) : null;
+    }
     clearChat();
     if (view.state==='loading-conversation') {
       shell.classList.add('m3in-open');
@@ -1766,6 +1782,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       notice.textContent='Загружаем диалоги…';
     } else if (view.state==='inbox') {
       const requested=queuedOpen;
+      const resumeKey=resumeDraft;
+      resumeDraft=null;
       const query=composingList() ? lastFilter?.query ?? '' : normalize(search.value);
       if (rows.length) clearRows();
       rows=view.rows;
@@ -1792,11 +1810,22 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (item) previewRow(row,item,requested.more?item.nextElementSibling:item);
         else notice.textContent='Диалога больше нет в этом списке. '+notice.textContent;
       }
+      if (resumeKey && !requested) {
+        // A new list and a new detail must both admit this exact recipient.
+        // Do not open a neighbour if the row left the queue while away.
+        const row=rows.find(candidate=>draftKey(candidate)===resumeKey);
+        const item=visible.get(row);
+        if (item && hasDraft(row) && doc.hasFocus() && !doc.hidden) {
+          openRow(row,item,true);
+          return;
+        }
+      }
       if (!chat.firstChild) chat.append(el('p','m3in-empty',rows[0]?.action?'Выберите идею':'Выберите диалог для просмотра'));
     } else {
-      wipe();
+      wipe(paused);
       search.disabled=true;
       if (view.state==='unavailable') recovery='unavailable';
+      else if (paused) recovery='paused';
       if (recovery==='unavailable') {
         notice.textContent='Не удалось открыть диалоги.';
         if (connect) notice.append(' ',reopen());
@@ -1819,10 +1848,17 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     unbind=bindManager3Lifetime(reader,sessionEvents,page);
     loadList();
   }
-  function admitWhenActive() {
-    if (closed || connecting || reader || root.hidden || doc.hidden || !doc.hasFocus()) return;
+  function admitWhenActive(event) {
+    if (event?.type==='pointerup' && reader && reload.contains(event.target)) return;
+    if (closed || root.hidden || doc.hidden || !doc.hasFocus()) return;
+    if (reader) {
+      // The first foreground event consumes the pause synchronously in
+      // loading-inbox. Reuse the original binding, never the previous rows.
+      if (recovery==='paused') loadList();
+      return;
+    }
+    if (connecting) return;
     connecting=true;
-    page.removeEventListener('focus',admitWhenActive);
     notice.textContent='Проверяем доступ…';
     boundedManagerRead(lifetime,signal=>connect({signal})).then(start).catch(revoke);
   }
@@ -1837,7 +1873,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // Cancel the pending admission or private snapshot. Network hints do not
     // authorize a retry or prevent an explicit refresh on the same session.
     if (!reader) return pause();
-    if (!busy && search.disabled) return; // Keep the existing pause or denial.
+    if (recovery==='unavailable' || recovery==='offline') return;
     recovery='offline';
     reader.clear();
   }
@@ -1847,12 +1883,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function loadList(returningFrom) {
     if (closed || busy || !reader || root.hidden || doc.hidden || (connect && !doc.hasFocus())) return;
+    if (returningFrom) resumeDraft=null;
     anchor=selected?.id??null;
     selected=null;
     return reader.list('all',returningFrom);
   }
   // Navigate the filtered DOM in server order. Only native button activation opens a chat.
   function cancelOpen() {
+    resumeDraft=null;
     if (!busy || search.disabled) return;
     queuedOpen=null;
     anchor=null;
@@ -1905,7 +1943,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // Invalidate the selection even for hide + show within a single event loop turn.
   const panels=new MutationObserver(records=>{
     if (closed) return;
-    if (root.hidden || records.some(change=>change.oldValue===null)) reader?.clear();
+    if (root.hidden || records.some(change=>change.oldValue===null)) {
+      journeys.clear();
+      resumeDraft=null;
+      reader?.clear();
+    }
     if (root.hidden) return;
     if (reader) loadList();
     else if (connect) admitWhenActive();
@@ -1923,6 +1965,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     page.removeEventListener('blur',pause);
     page.removeEventListener('offline',onDisconnect);
     page.removeEventListener('focus',admitWhenActive);
+    page.removeEventListener('pageshow',admitWhenActive);
+    doc.removeEventListener('pointerup',admitWhenActive);
     doc.removeEventListener('visibilitychange',onVisibility);
     stopWatch?.();
     sessionEvents.removeEventListener('change',revoke);
@@ -1983,6 +2027,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     page.addEventListener('pagehide',revoke);
     if (connect) {
       page.addEventListener('focus',admitWhenActive);
+      page.addEventListener('pageshow',admitWhenActive);
+      // A mobile browser may deliver its last visibility event before it
+      // reports document focus. A tap still requires a visible, focused tab.
+      doc.addEventListener('pointerup',admitWhenActive);
       page.addEventListener('blur',pause);
       page.addEventListener('offline',onDisconnect);
       doc.addEventListener('visibilitychange',onVisibility);
