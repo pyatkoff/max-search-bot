@@ -574,6 +574,106 @@ test('a Ghost ready at four seconds appears on the original selection by four se
   assert.equal(f.calls.length,4);
 });
 
+for (const phase of ['open','refresh','late']) {
+  test('an audit expiring during '+phase+' gets one current read without exposing stale text',async t=>{
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+    const slow=delayed();
+    let reads=0;
+    const data=ready=>{
+      const result=recent(11,ready);
+      if(phase!=='late')result.messages[0].created_at='2026-12-12T10:59:59Z';
+      return result;
+    };
+    const f=fixture({conversation:()=>{
+      ++reads;
+      if(reads===1 && phase!=='open')return data(false);
+      if(reads===(phase==='open'?1:2))return slow.promise;
+      return data(true);
+    }});
+    await f.reader.list('all');
+    let loading=f.reader.open(f.rows[0]);
+    if(phase!=='open'){
+      await loading;
+      if(phase==='refresh')loading=f.reader.open(f.rows[0]);
+      else await advance(t,1500);
+    }
+    const stale=data(true);
+    stale.ghost_audit.expires_at='2026-12-12 12:00:02';
+    stale.ghost_audit.draft='Устарело';
+    await advance(t,2000);
+    slow.resolve(stale);
+    await loading;
+    await new Promise(resolve=>setImmediate(resolve));
+    const messages=f.messages;
+    await advance(t,0);
+    assert.equal(f.views.at(-1).ghost?.text,'Даты?');
+    assert.ok(f.views.every(view=>view.ghost?.text!=='Устарело'));
+    assert.equal(f.messages,messages);
+    await advance(t,60000);
+    assert.equal(reads,phase==='open'?2:3);
+    assert.equal(f.views.at(-1).ghost,undefined);
+    f.reader.clear();
+  });
+}
+
+for(const outcome of ['missing','stale','foreign','invalid time','empty recheck','changed','logout']){
+  test('expiry check stops on '+outcome,async t=>{
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+    const slow=delayed();
+    let reads=0;
+    const data=recent(11,outcome!=='missing');
+    data.messages[0].created_at=outcome==='invalid time' ? null : '2026-12-12T10:59:59Z';
+    if(data.ghost_audit){
+      data.ghost_audit.expires_at=outcome==='stale'?'2026-12-12 11:59:59':'2026-12-12 12:00:01';
+      if(outcome==='foreign')data.ghost_audit.viewer_id=12;
+    }
+    const f=fixture({conversation:()=>{
+      if(++reads===1)return slow.promise;
+      const next=recent(11,outcome!=='empty recheck');
+      next.messages[0].created_at=data.messages[0].created_at;
+      if(outcome==='changed')next.messages[0].text='Изменилось';
+      return next;
+    }});
+    await f.reader.list('all');
+    const loading=f.reader.open(f.rows[0]);
+    await advance(t,1500);
+    slow.resolve(data);
+    await loading;
+    if(outcome==='logout')f.session.admitted=false;
+    for(const delay of [0,1500,2500,1500,10000])await advance(t,delay);
+    assert.equal(reads,['empty recheck','changed'].includes(outcome)?2:1);
+    assert.ok(f.views.every(view=>!view.ghost));
+    if(outcome==='changed')assert.equal(f.views.at(-1).changed,true);
+    if(outcome==='logout')assert.equal(f.views.at(-1).state,'unavailable');
+    f.reader.clear();
+  });
+}
+
+for (const lastRead of [2,5]) {
+  test('expiry cannot loop or exceed four follow-ups, read '+lastRead,async t=>{
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+    let reads=0;
+    const f=fixture({conversation:()=>{
+      ++reads;
+      if(lastRead===5 && reads<5)return recent();
+      const data=recent(11,true);
+      const nextSecond=Math.floor(Date.now()/1000)*1000+1000;
+      data.ghost_audit.expires_at=new Date(nextSecond).toISOString().slice(0,19).replace('T',' ');
+      return new Promise(resolve=>setTimeout(()=>resolve(data),1000));
+    }});
+    await f.reader.list('all');
+    const pending=f.reader.open(f.rows[0]);
+    if(lastRead===2)await advance(t,1000);
+    await pending;
+    for(const ms of lastRead===2?[0]:[1500,2500,1500,10000])await advance(t,ms);
+    await advance(t,1000);
+    await advance(t,10000);
+    assert.equal(reads,lastRead);
+    assert.ok(f.views.every(view=>!view.ghost));
+    f.reader.clear();
+  });
+}
+
 test('already ready Ghost needs no follow-up',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
   const f=fixture({conversation:()=>recent(11,true)});
