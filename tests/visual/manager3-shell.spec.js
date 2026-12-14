@@ -5082,7 +5082,7 @@ base('Manager3 Ideas keeps identical names on one channel separate by conversati
   expect(errors).toEqual([]);
 });
 
-for(const outcome of ['updated','preview','stale','denied','list']){
+for(const outcome of ['updated','preview','stale','price','denied','list']){
   base('Manager3 rechecks the conversation from the editor '+outcome,async({page})=>{
     const inbox={conversations:[{id:7,channel:'telegram',display_name:'Гость',project_key:'anytour',
       next_action:'reply',last_preview_text:'Когда вылет?'}]};
@@ -5121,7 +5121,7 @@ for(const outcome of ['updated','preview','stale','denied','list']){
       if(outcome==='denied') return route.fulfill({status:403,headers,json:{ok:false}});
       return route.fulfill({headers,json:{ok:true,viewer_id:2,conversation:inbox.conversations[0],
         current_source_id:4,ghost_audit:{state:'ready',viewer_id:2,conversation_id:7,latest_message_id:outcome==='stale'?3:4,last_tourist_message_id:4,
-          draft:'Уточню время прилёта.',expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')},
+          draft:outcome==='price'?'Итого 211 тысяч за всех.':'Уточню время прилёта.',expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')},
         history:{mode:'latest',has_more:false},messages:[{id:4,conversation_id:7,sender_type:'customer',
           text:'Уже определились. А во сколько прилёт?',created_at:'2025-01-01T10:00:00Z'}]}});
     });
@@ -5149,11 +5149,39 @@ for(const outcome of ['updated','preview','stale','denied','list']){
       await expect(dialog.locator('.m3in-warning')).toContainText('Сверьте');
       await expect(recheck).toBeHidden();
       const idea=dialog.locator('.m3in-idea');
-      if(outcome==='stale')await expect(idea).toBeEmpty();
-      else await expect(idea).toHaveText('Ghost · Уточню время прилёта.');
+      if(outcome==='stale'||outcome==='price'){
+        await expect(idea).toBeEmpty();
+        await expect(page.locator('.m3in-ghost')).toHaveCount(0);
+      }else await expect(idea).toHaveText('Ghost · Уточню время прилёта.');
       await expect(dialog.getByText('Вставить Ghost')).toBeHidden();
-      await dialog.locator('.m3in-check').click();
-      await expect(dialog.locator('.m3in-answer')).toHaveText(manual);
+      if(outcome==='price'){
+        const check=dialog.locator('.m3in-check');
+        const text=manual+'\nИтого 211 тысяч за всех.';
+        await field.fill(text);
+        await expect(check).toBeDisabled();
+        await expect(dialog.locator('.m3in-warning')).toContainText('Цена не подтверждена');
+        await dialog.locator('.m3in-locate-price').click();
+        expect(await field.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd))).toBe('211 тысяч');
+        await expect(dialog.locator('.m3in-replace-price')).toHaveCount(0);
+        await field.fill('Ваш бюджет 211 тысяч?');
+        await expect(check).toBeEnabled();
+        await field.fill(text);
+        await dialog.locator('.m3in-trip-toggle').click();
+        await dialog.locator('[data-trip=people]').fill('2');
+        await fillTrip(dialog.locator('fieldset'),'У моря','215000');
+        await dialog.locator('[data-trip=until]').fill('2097-04-30T10:00');
+        await dialog.locator('.m3in-trip-apply').click();
+        await expect(check).toBeDisabled();
+        await expect(dialog.locator('.m3in-warning')).toContainText('Такого итога нет');
+        await expect(field).toHaveValue(text);
+        await field.fill(text.replace('211','215'));
+        await check.click();
+        await expect(dialog.locator('.m3in-answer')).toContainText('Итого 215 тысяч за всех.');
+        await check.click();
+      }else{
+        await dialog.locator('.m3in-check').click();
+        await expect(dialog.locator('.m3in-answer')).toHaveText(manual);
+      }
     }
     const expected=['session','inbox','conversation','conversation'];
     if(outcome==='list')expected.push('inbox');

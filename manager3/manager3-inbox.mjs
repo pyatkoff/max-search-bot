@@ -250,24 +250,29 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
 
   // A former total may still be valid for a different offer. Match only
-  // explicit option totals, keeping offsets in the original textarea.
+  // explicit totals, keeping offsets in the original textarea.
   function mismatchedOffer(text,offers) {
-    if (!offers?.length) return null;
-    const labels=/(?:^|[.!;\n])[\t\p{Zs}]*((?:первый|второй) +вариант|вариант *№? *[12])(?: *[—–:-] *| +стоит +)/giu;
-    const price=/^((\d{1,3}(?:[ \u00a0\u2009\u202f]\d{3}){1,2}|\d{1,9})([.,]\d{1,2})? *(тыс(?:яч[аиу]?)?\.?)? *(?:₽|руб(?:лей|ля|ль)?|р)?)(?: +за всех)? *(?=$|[!;\n]|\.(?![.\d]))/iu;
+    const labels=/(?:^|[.!;\n])[\t\p{Zs}]*(?:((?:первый|второй) +вариант|вариант *№? *[12])(?: *[—–:-] *| +стоит +)|(?:итого|всего|цена тура|полная стоимость|тур стоит)(?: *[—–:-] *| +))/giu;
+    const price=/^((\d{1,3}(?:[ \u00a0\u2009\u202f]\d{3}){1,2}|\d{1,9})([.,]\d{1,2})? *(тыс(?:яч[аиу]?)?\.?)? *(?:₽|руб(?:лей|ля|ль)?|р)?)(?:\.? +за всех)? *(?=$|[!;\n]|\.(?![.\d]))/iu;
     for (const label of text.matchAll(labels)) {
       const start=label.index+label[0].length;
       const match=price.exec(text.slice(start));
       if (!match) continue;
       const [,raw,whole,fraction,thousands]=match;
-      if (!thousands && !/[₽р]/iu.test(raw)) continue;
+      if (!thousands && !/[₽р]/iu.test(raw) && canonical(whole).replaceAll(' ','').length<4) continue;
       // "тыс. без багажа" and "руб. за одного" qualify a different price.
-      if (/^\. *(?:[а-яё]|₽)/u.test(text.slice(start+raw.length))) continue;
-      const index=/^(?:первый|вариант *№? *1)/iu.test(label[1])?0:1;
+      if (/^\. *(?:[а-яё]|₽)/u.test(text.slice(start+match[0].length))) continue;
+      const end=start+raw.trimEnd().length;
+      if (!offers?.length) return {start,end,message:'Цена не подтверждена. Сверьте подборку или уберите сумму.'};
       const amount=kopecks(canonical(whole)+(fraction||''))*(thousands?1000:1);
+      if (!label[1]) {
+        // The author did not name a specific option. Never pick one for them.
+        if (offers.some(offer=>offer.total===amount)) continue;
+        return {start,end,message:'Такого итога нет в подборке. Сверьте сумму за всех.'};
+      }
+      const index=/^(?:первый|вариант *№? *1)/iu.test(label[1])?0:1;
       const offer=offers[index];
       if (amount===offer?.total) continue;
-      const end=start+raw.trimEnd().length;
       return {start,end,replacement:offer ? rubles(offer.total) : null,message:offer
         ? 'Вариант '+(index+1)+' стоит '+rubles(offer.total)+' за всех. Сверьте сумму в тексте.'
         : 'Варианта '+(index+1)+' нет в подборке. Сверьте текст.'};
@@ -673,7 +678,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const offerMismatch=()=>mismatchedOffer(field.value,item.confirmed?.facts);
     const locate=button('m3in-locate-price','Выделить сумму',event=>{
       if (!active() || locate.hidden || !preview.hidden || changed || !trip.panel.hidden || event.detail>1) return;
-      if (!trip.value() || (inserted && !valid())) return update();
+      if (trip.value()===null || (inserted && !valid())) return update();
       const mismatch=offerMismatch();
       if (!mismatch) return update();
       field.focus();
@@ -735,7 +740,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       recheck.hidden=!changed && preview.hidden;
       const ready=preview.hidden && !changed && quote!==null && trip.panel.hidden;
       const revised=ready && item.revision;
-      const mismatch=ready && quote && offerMismatch();
+      const mismatch=ready && offerMismatch();
       locate.hidden=!mismatch;
       renderPriceAction(mismatch,quote);
       const warningText=ready && conflict(mismatch);
@@ -791,7 +796,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (quote===null || (!quote && !field.value.trim())) {edit();update();return}
       if (inserted && !valid()) return sync(null);
       if (preview.hidden) {
-        if (conflict(quote && offerMismatch()) || (needsReview() && !verified.checked)) return update();
+        if (conflict(offerMismatch()) || (needsReview() && !verified.checked)) return update();
         remember();
         preview.textContent=[field.value,quote].filter(Boolean).join('\n\n');
         preview.hidden=false;
@@ -1998,6 +2003,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     });
   }
   function showChat(view) {
+    // Transcript binding does not certify a price. Suppress the proposal
+    // in both the conversation and the composer, never the tourist's words.
+    if (view.ghost && mismatchedOffer(view.ghost.text)) view={...view,ghost:null};
     // Keep the transcript, selection and keyboard focus on arrival and expiry.
     if (rendered===view.messages) {
       if (view.changed) {
