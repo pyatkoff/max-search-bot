@@ -786,6 +786,14 @@ and the children's ages at travel. The manager's next action stays intact.
 This neither rewrites the job nor
 extends its stored lifetime.
 An open editor briefly probes the exact latest input for a ready suggestion.
+Detail checks visible customer text against the source row in case a
+same-ID edit landed during the request. Manager2 echoes the optional
+pending detail `ghost_binding` on these probes.
+It covers the viewer, conversation, visible tail, input revision and, when
+already queued, the attempt. A mismatch returns `ghost_context_changed`
+without loading the replacement proposal. The editor must refresh its
+visible detail before using the new answer. The binding grants no access
+and cannot serve as a read or display receipt.
 For an assigned pending job, each probe checks the current owner, latest
 message and personal preparation rule in a single database read.
 A retired automatic job ends the probes while its deduplication key is retained.

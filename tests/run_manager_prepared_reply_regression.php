@@ -659,6 +659,7 @@ function preparedReplyRun(): void
     preparedReplyTransferRetries();
     preparedReplyContinuation();
     preparedReplyLatePending();
+    preparedReplyScreenBinding();
     preparedReplyPendingRead();
     preparedReplyOfferClaims();
     preparedReplyGhostAudit();
@@ -1303,6 +1304,47 @@ function preparedReplyPendingRead(): void
                 &&array_diff_key($data,['_recorded_clock'=>true,'read_ack_ms'=>true])===['job_id'=>$job,'delivery_via'=>'open']);
         }finally{$pdo->guard=true;}
     }
+}
+
+function preparedReplyScreenBinding(): void
+{
+    $pdo=preparedReplyFixture('max');
+    preparedReplyShiftInboundClock($pdo);
+    $original=$pdo->query('SELECT id,text FROM messages WHERE id=2')->fetchAll(PDO::FETCH_ASSOC);
+    $detail=static fn(array $screen)=>ManagerAutomaticDraftService::suggestionStatus(101,1,2,displayedMessages:$screen);
+    $probe=static fn(string $key,int $viewer=1)=>ManagerAutomaticDraftService::suggestionStatus(101,$viewer,2,expectedBinding:$key);
+    $early=$detail($original)['ghost_binding']??'';
+    $job=ManagerAutomaticDraftService::request(101,2);
+    $start=count($pdo->executed);
+    $key=$detail($original)['ghost_binding']??'';
+    preparedReplyCheck('pending detail binds the exact screen without extra queries or a receipt',
+        count($pdo->executed)-$start===3 && preg_match('/^[a-f0-9]{64}$/D',$key)
+        && preg_match('/^[a-f0-9]{64}$/D',$early) && !in_array($key,[$job,$early,
+            ManagerAutomaticDraftService::ghostVersion($job),ManagerAutomaticDraftService::pendingReadVersion($job)],true));
+    $empty=['draft_suggestion'=>null,'ghost_pending'=>false];
+    $changed=$empty+['ghost_context_changed'=>true];
+    preparedReplyCheck('pre-enqueue hint follows the first job only for this question',
+        $probe($early)['ghost_pending'] && $probe($key)['ghost_pending'] && $probe($key,3)===$empty);
+    $finish=static fn($id)=>ManagerAutomaticDraftService::run($id,true,
+        static fn()=>['next_action'=>'clarify','draft'=>'Откуда вылет?'],static fn()=>null);
+    $finish($job);
+    preparedReplyCheck('unchanged question may arrive late without reopening',
+        $probe($early)['draft_suggestion']!==null && $probe($key)===$detail($original) && !isset($detail($original)['ghost_binding']));
+    $pdo->mutate("UPDATE messages SET text='Другой город' WHERE id=2");
+    $next=ManagerAutomaticDraftService::request(101,2);
+    $updated=[['id'=>2,'text'=>'Другой город']];
+    $newKey=$detail($updated)['ghost_binding']??'';
+    preparedReplyCheck('edit during detail cannot bind the old transcript to a new attempt', $detail($original)===$empty);
+    preparedReplyCheck('same-ID edit rejects the previous pending screen',
+        $newKey!=='' && $key!==$newKey && $probe($key)===$changed && $probe($early)===$changed);
+    $finish($next);
+    $start=count($pdo->executed);
+    $writes=$pdo->cacheWrites;
+    preparedReplyCheck('old screen never loads replacement text, even when already ready',
+        $probe($key)===$changed && $probe($early)===$changed && $pdo->cacheWrites===$writes
+        && !array_filter(array_slice($pdo->executed,$start),'preparedReplyHistoryRead'));
+    preparedReplyCheck('edit during detail also withholds an already-ready replacement', $detail($original)===$empty);
+    preparedReplyCheck('fresh screen can receive the replacement', $probe($newKey)['draft_suggestion']!==null);
 }
 
 function preparedReplyLatePending(): void

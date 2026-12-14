@@ -301,14 +301,30 @@ final class ManagerAutomaticDraftService
     }
 
     /** The caller authorizes the owned conversation before using the pending hint. */
-    public static function suggestionStatus(int $conversationId, int $viewer, int $displayedLatest, bool $checkPending = true, bool $withReadReceipt = false): array
+    public static function suggestionStatus(int $conversationId, int $viewer, int $displayedLatest,
+        bool $checkPending = true, bool $withReadReceipt = false, ?array $displayedMessages = null,
+        ?string $expectedBinding = null): array
     {
         $pdo=ConversationDb::connection();
         $status=['draft_suggestion'=>null,'ghost_pending'=>false];
-        $source=ManagerPreparationEligibility::source($pdo,$conversationId);
+        $source=ManagerPreparationEligibility::source($pdo,$conversationId,displayedMessages:$displayedMessages);
         if($source===null)return $status;
         [$id,$status['ghost_pending']]=ManagerPreparedReplyService::automaticScreenState(
             $conversationId,$viewer,$displayedLatest,$source,$checkPending);
+        if($id===null && !$status['ghost_pending'])return $status;
+        $issueBinding=$displayedMessages!==null && $status['ghost_pending'];
+        if($issueBinding || $expectedBinding!==null){
+            // A screen opened before enqueue knows only the source revision.
+            // Once a job is visible, bind that screen to the exact attempt too.
+            $screen=static fn(?string $job):string=>hash('sha256',serialize([
+                'ghost-screen-v1',$conversationId,$viewer,$displayedLatest,$source['revision'],$job]));
+            $binding=$screen($id);
+            if($expectedBinding!==null && !hash_equals($binding,$expectedBinding)
+                && ($id===null || !hash_equals($screen(null),$expectedBinding))){
+                return ['draft_suggestion'=>null,'ghost_pending'=>false,'ghost_context_changed'=>true];
+            }
+            if($issueBinding)$status['ghost_binding']=$binding;
+        }
         if($id===null)return $status;
         if($status['ghost_pending']){
             if($withReadReceipt)$status['ghost_pending_read']=[

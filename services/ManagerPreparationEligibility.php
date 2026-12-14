@@ -59,7 +59,7 @@ final class ManagerPreparationEligibility
     }
 
     /** Source identity is distinct from the last transcript event. */
-    public static function source(PDO $pdo,int $cid,?string $now=null): ?array
+    public static function source(PDO $pdo,int $cid,?string $now=null,?array $displayedMessages=null): ?array
     {
         $driver=(string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
         $q=$pdo->prepare('SELECT mi.id,mi.text,mi.created_at,mi.channel,mi.metadata_json FROM messages mi WHERE mi.conversation_id=? AND mi.id='
@@ -68,6 +68,14 @@ final class ManagerPreparationEligibility
         $row=$q->fetch(PDO::FETCH_ASSOC);
         if(!$row)return null;
         $row['id']=(int)$row['id'];
+        // A same-ID edit can land between reading detail and looking up Ghost.
+        if($displayedMessages!==null){
+            for($i=count($displayedMessages)-1;$i>=0;--$i){
+                if((int)$displayedMessages[$i]['id']!==$row['id'])continue;
+                if($displayedMessages[$i]['text']!==$row['text'])return null;
+                break;
+            }
+        }
         return ['id'=>$row['id'],'recorded_at'=>ConversationRecordClock::read($row['metadata_json']),
             'revision'=>hash('sha256',json_encode(['prepared_customer_input_v1',$row],JSON_THROW_ON_ERROR))];
     }

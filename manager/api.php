@@ -181,7 +181,8 @@ if($action==='detail'){
                 $latest=end($d['messages']);
                 if($latest){
                     $ghost=ManagerAutomaticDraftService::suggestionStatus($conversationId,(int)$m['id'],(int)$latest['id'],
-                        withReadReceipt:empty($d['owner_read'])&&!empty($d['read_state']['acknowledge'])&&!empty($d['read_state']['unread_count']));
+                        withReadReceipt:empty($d['owner_read'])&&!empty($d['read_state']['acknowledge'])&&!empty($d['read_state']['unread_count']),
+                        displayedMessages:empty($d['owner_read'])?$d['messages']:null);
                     if($ghost['draft_suggestion']!==null)ManagerHttp::revalidateSession((int)$m['id'],(string)$data['csrf']);
                     $d=array_replace($d,$ghost);
                 }
@@ -192,14 +193,16 @@ if($action==='detail'){
 }
 if($action==='ghost_text_status'){
     $cid=$data['conversation_id']??0;$latest=$data['latest_message_id']??0;$actor=(int)$m['id'];
-    if(!is_int($cid)||$cid<1||!is_int($latest)||$latest<1)out(['ok'=>false,'error'=>'invalid_ghost_input'],422);
+    if(!is_int($cid)||$cid<1||!is_int($latest)||$latest<1
+        ||(array_key_exists('ghost_binding',$data)&&(!is_string($data['ghost_binding'])||!preg_match('/^[a-f0-9]{64}$/D',$data['ghost_binding']))))
+        out(['ok'=>false,'error'=>'invalid_ghost_input'],422);
     session_write_close();
     $c=ManagerConversationService::visibleConversation($cid,$actor);
     if(($c['project_key']??null)!=='anytour'||($c['status']??null)!=='manager'||(int)($c['manager_id']??0)!==$actor)
         out(['ok'=>false,'error'=>'not_found'],404);
     try {
         require_once $baseDir.'/services/ManagerAutomaticDraftService.php';
-        $ghost=ManagerAutomaticDraftService::suggestionStatus($cid,$actor,$latest);
+        $ghost=ManagerAutomaticDraftService::suggestionStatus($cid,$actor,$latest,expectedBinding:$data['ghost_binding']??null);
         if($ghost['draft_suggestion']!==null)ManagerHttp::revalidateSession($actor,(string)$data['csrf']);
         out(['ok'=>true]+$ghost);
     } catch (Throwable $ignored) { out(['ok'=>false,'error'=>'ghost_unavailable'],503); }
