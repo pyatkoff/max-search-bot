@@ -6650,6 +6650,13 @@ base('Manager3 CORE asks for the option number when hotel names coincide and ret
   await field.fill('«Риф [Club]+» дешевле.');
   await expect(check).toBeDisabled({timeout:1000});
   await expect(dialog.locator('.m3in-warning')).toContainText('номер варианта');
+  for (const text of ['Отель «Риф [Club]+»: багаж включён.', 'Риф [Club]+ — обратно SU 102.']) {
+    await field.fill(text);
+    await expect(outdated).toHaveText(text);
+    await expect(dialog.locator('.m3in-warning')).toContainText('номер варианта');
+  }
+  await field.fill('Второй — обратно SU 102. Вариант 2: багаж включён.');
+  await expect(check).toBeEnabled();
   await field.fill('Второй дешевле.');
   await expect(check).toBeEnabled();
   await toggle.click();
@@ -6663,6 +6670,12 @@ base('Manager3 CORE asks for the option number when hotel names coincide and ret
   await first.getByRole('button',{name:'Сверил рейсы, багаж и цену'}).click();
   await apply();
   await expect(outdated).toHaveText(price);
+  for (const term of ['багаж включён.', 'туда SU 101.']) {
+    await field.fill('Риф [Club]+: '+term);
+    await expect(outdated).toHaveText('Риф [Club]+: '+term);
+    await field.fill('Лагуна: '+term);
+    await expect(outdated).toBeHidden();
+  }
   await field.fill('Лагуна стоит 214 000 ₽.');
   await expect(outdated).toBeHidden();
   await toggle.click();
@@ -6718,3 +6731,110 @@ base('Manager3 CORE checks the name removed before first confirmation',async({pa
   await dialog.locator('.m3in-trip-apply').click();
   await expect(dialog.locator('.m3in-outdated')).toHaveText('Лагуна дешевле.',{timeout:1100});
 });
+
+for (const width of [320,1440]) {
+  base('Manager3 CORE rechecks flights and baggage for the named hotel after recalculation at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:800});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+    const toggle=dialog.locator('.m3in-trip-toggle'), groups=dialog.locator('fieldset'), second=groups.last();
+    const outdated=dialog.locator('.m3in-outdated'), review=dialog.getByRole('checkbox');
+    const check=dialog.locator('.m3in-check'), preview=dialog.locator('.m3in-answer');
+    const apply=async()=>{
+      await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+      await dialog.locator('.m3in-trip-apply').click();
+    };
+    const hotel=width===320?'Риф Парк':'Риф-2';
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(groups,'Риф','214000');
+    await dialog.getByText('Добавить второй вариант').click();
+    await fillTrip(second,hotel,'209000');
+    await apply();
+    const route='«'+hotel+'»: обратно 18.05.2097 — SU 102.', bag=hotel+' — багаж включён.';
+    const note='Рядом песчаный пляж.', draft=[route,bag,note].join(' ');
+    await field.fill(draft);
+    await check.click();
+    await expect(preview).toContainText(draft);
+    await check.click();
+    await toggle.click();
+    await second.locator('[data-trip=back]').fill('2097-05-19');
+    await second.locator('[data-trip=inbound]').fill('SU 222');
+    await second.locator('[data-trip=bag]').selectOption('extra');
+    await second.locator('[data-trip=outFee]').fill('2000');
+    await second.locator('[data-trip=inFee]').fill('3000');
+    const verify=second.getByRole('button',{name:'Сверил рейсы, багаж и цену'});
+    if (await verify.isVisible()) await verify.click();
+    await apply();
+    await expect(field).toHaveValue(draft);
+    await expect(outdated).toContainText(route,{timeout:1000});
+    await expect(outdated).toContainText(bag);
+    await expect(review).toBeDisabled();
+    await expect(check).toBeDisabled();
+    await dialog.getByText('Отложить неподтверждённые фразы').click();
+    await expect(field).toHaveValue(note);
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(note);
+    await expect(preview).toContainText(hotel+' · 214 000 ₽');
+    await expect(preview).toContainText('SU 222');
+    await expect(preview).not.toContainText(route);
+    await expect(preview).not.toContainText(bag);
+    await check.click();
+    for (const wrong of ['Риф: рейс SU 222.',hotel+' · 18.05.2097.',hotel+' обратно SU 102.',
+      'Отель «Риф»: багаж обратно 3 000 ₽.','Риф: доплата за багаж обратно 3000.',hotel+' — багаж туда 3 000 ₽.',hotel+' — один чемодан включён.']) {
+      await field.fill(wrong);
+      await expect(outdated).toHaveText(wrong,{timeout:1000});
+    }
+    for (const valid of ['Риф: обратно SU 102.',hotel+' · 19.05.2097.',hotel+' обратно SU 222.',
+      'Отель «Риф»: багаж включён.',hotel+' — доплата за багаж обратно 3000.',
+      hotel+' — багаж обратно 3 000 ₽.',hotel+' — багаж включён?',hotel+' — ручная кладь включена.']) {
+      await field.fill(valid);
+      await expect(review).toBeEnabled({timeout:1000});
+    }
+    await toggle.click();
+    await dialog.getByRole('combobox',{name:'В ответ туристу',exact:true}).selectOption('1');
+    await apply();
+    await field.fill(hotel+' — рейс SU 101.');
+    await expect(review).toBeDisabled();
+    await field.fill('Риф — рейс SU 101.');
+    await expect(review).toBeEnabled();
+    expect(errors).toEqual([]);
+    expect(calls.every(([action])=>['session','inbox','conversation'].includes(action))).toBe(true);
+  });
+}
+
+for (const [first,hotel] of [['Regis','St. Regis'],['Риф','Первый Берег']]) {
+  base('Manager3 CORE keeps the full hotel label before matching terms for '+hotel,async({page})=>{
+    await openCoreChat(page,null,{size:3,messageAge:86400000});
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+    const groups=dialog.locator('fieldset'), second=groups.last(), check=dialog.locator('.m3in-check');
+    await dialog.locator('.m3in-trip-toggle').click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(groups,first,'214000');
+    await dialog.getByText('Добавить второй вариант').click();
+    await fillTrip(second,hotel,'208000','extra');
+    await second.locator('[data-trip=inbound]').fill('SU 222');
+    await second.locator('[data-trip=outFee]').fill('2000');
+    await second.locator('[data-trip=inFee]').fill('3000');
+    await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+    await dialog.locator('.m3in-trip-apply').click();
+    for (const prefix of [hotel,'Отель «'+hotel+'»']) {
+      await field.fill(prefix+' стоит 214 000 ₽.');
+      await expect(check).toBeDisabled({timeout:1000});
+      await field.fill(prefix+' стоит 213 000 ₽.');
+      await expect(check).toBeEnabled({timeout:1000});
+      await field.fill(prefix+': обратно SU 222. '+prefix+': багаж туда 2 000 ₽.');
+      await expect(check).toBeEnabled({timeout:1000});
+      const old=prefix+': обратно SU 102. '+prefix+': багаж включён.';
+      await field.fill('Есть пляж. '+old+' Есть парк.');
+      await expect(check).toBeDisabled({timeout:1000});
+      await expect(dialog.locator('.m3in-outdated')).toHaveText(old);
+      await dialog.getByText('Отложить неподтверждённые фразы').click();
+      await expect(field).toHaveValue('Есть пляж. Есть парк.');
+    }
+  });
+}

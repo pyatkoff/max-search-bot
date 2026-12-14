@@ -360,12 +360,32 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     });
   }
 
-  function baggageContext(part,facts) {
+  // Prefer the complete name, even for “Первый Берег” or “Риф-2”.
+  function hotelPrefix(text,offers,retired) {
+    if (!offers.length && !retired?.hotels.size) return null;
+    const breaks=Array.from(text.slice(0,144).matchAll(/ ?[:·—–-] ?| /gu));
+    for (const sep of breaks.reverse()) {
+      const number=hotelReference(text.slice(0,sep.index),offers,retired);
+      if (number) return {number,end:sep.index,start:sep.index+sep[0].length};
+    }
+    return null;
+  }
+
+  // Resolve against the original pair before filtering to the chosen offers.
+  // A matching flight or fee on the other itinerary cannot confirm this one.
+  function offerContext(part,facts,offers,retired) {
     const text=canonical(part.trim()).toLowerCase();
-    const label=/^(?:вариант ([12])|(первый|второй)(?: вариант)?|у (первого|второго)(?: варианта)?)(?: ?[:—–-] ?| )/.exec(text);
-    if (!label) return {text,offers:facts};
-    const number=label[1]?Number(label[1]):(label[2]||label[3]).startsWith('перв')?1:2;
-    return {text:text.slice(label[0].length),offers:facts?.filter(offer=>offer.number===number)};
+    const label=/^(?:вариант ([12])|(первый|второй)(?: вариант)?|у (первого|второго)(?: варианта)?)(?: ?[:·—–-] ?| )/.exec(text);
+    function scoped(number,rest) {
+      return {text:rest,number,offers:facts?.filter(offer=>offer.number===number)};
+    }
+    const hotel=hotelPrefix(text,offers,retired);
+    if (hotel && (!label || hotel.end>=label[0].trimEnd().length)) return scoped(hotel.number,text.slice(hotel.start));
+    if (label) {
+      const number=label[1]?Number(label[1]):(label[2]||label[3]).startsWith('перв')?1:2;
+      return scoped(number,text.slice(label[0].length));
+    }
+    return {text,offers:facts};
   }
 
   // The trip is the only source of confirmed amounts. A date or a flight
@@ -388,7 +408,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const grouped=/[ .,]/.test(whole);
       const money=unit || grouped || /^\d{5,9}$/.test(whole);
       const cue=prefix.replace(/ *[—–:=\-]? *$/u,'').toLowerCase();
-      const fee=/(?:^|[^а-яё])(?:доплат[аыуе]|доплатить|за багаж|стоимость багажа)$/u.test(cue) ||
+      const fee=/(?:^|[^а-яё])(?:доплат[аыуе]|доплатить|за багаж|стоимость багажа)(?: (?:туда и обратно|туда|обратно))?$/u.test(cue) ||
         (money && /(?:^|[^а-яё])(?:багаж|багаж за оба перелёта|туда|обратно)$/u.test(cue));
       const price=/(?:^|[^а-яё])(?:цена|стоимость|стоит|итого)$/u.test(cue) ||
         (cents>=100000 && /(?:^|[^а-яё])(?:за всех|всего|за двоих|для двоих)$/u.test(cue));
@@ -483,7 +503,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const order=(qualifier ? text.replace(qualifier[0],'').trimStart() : text)
       .replace(/^(выгоднее|дешевле|дороже) ((?:первый|второй)(?: вариант)?|вариант [12])$/u,'$2 $1');
     const label=/^(первый|второй)(?: вариант)?(?= |:)|^вариант ([12])(?= |:)|^у (первого|второго) /.exec(order);
-    const named=label?null:namedClaim(order,offers,retired);
+    const named=namedClaim(order,offers,retired);
     if (!label && !named) return null;
     if (named?.number==='ambiguous') return 'ambiguous';
     if (named?.number==='retired') return false;
@@ -524,11 +544,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
 
   // Check a direct itinerary statement against a single leg of a single
   // included offer. Never assemble a match from different trips or options.
-  function routeMismatch(part,facts) {
-    let text=canonical(part.trim()).toLowerCase().replace(/[.!]+$/u,'');
-    const option=/^(?:вариант ([12])|(первый|второй)(?: вариант)?)(?: ?[:—–-] ?| )/.exec(text);
-    if (option) text=text.slice(option[0].length);
-    const number=option && (option[1]?Number(option[1]):option[2]==='первый'?1:2);
+  function routeMismatch({text,offers,number}) {
+    text=text.replace(/[.!]+$/u,'');
     const direction=/^(вылет обратно|вылет туда|вылет|обратный рейс|возвращение|рейс обратно|рейс туда|туда|обратно)(?: ?[:—–-] ?| )/.exec(text);
     if (direction) text=text.slice(direction[0].length);
     let date=/^(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?(?=$| |,|[—–-])/.exec(text);
@@ -540,7 +557,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // "на 14" or "до 20" as an airline followed by a flight number.
     const flight=/^(?:рейс )?([a-z][a-z0-9]|\d[a-z]|[а-яё]{2})[ -]?(\d{1,4}[a-zа-яё]?)$/u.exec(text);
     if (text && (!flight || /^(?:до|по|за|из|на|от|со|во|об|ок|не|мы|их|вы)$/u.test(flight[1]))) return false;
-    if (!direction && !option && !(date && flight) && !text.startsWith('рейс ')) return false;
+    if (!direction && !number && !(date && flight) && !text.startsWith('рейс ')) return false;
     if (!flight && !date) return false;
     // The form also accepts a city pair alongside the flight number.
     const code=flight && new RegExp('(?:^|[^a-zа-яё0-9])'+flight[1]+'[ -]?'+flight[2]+'(?![a-zа-яё0-9])','u');
@@ -553,8 +570,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       return !code || code.test(canonical(flight).toLowerCase());
     }
     const back=direction && /обрат|возвращение/.test(direction[1]);
-    return !facts?.some(offer=>{
-      if (number && offer.number!==number) return false;
+    return !offers?.some(offer=>{
       if (!back && matches(offer.depart,offer.outbound)) return true;
       return (!direction || back) && matches(offer.back,offer.inbound);
     });
@@ -565,6 +581,30 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // A lowercase continuation can follow a complete comparison. Avoid
   // splitting currency abbreviations such as “тыс. рублей”.
   const sentenceBreak=/(?<=[.!?…])(?=[ \t\u00a0\u2009\u202f]+[\p{Lu}\p{Extended_Pictographic}0-9«])|(?<=(?:выгоднее|дороже|дешевле|первого|второго|багажом|багажа|₽)[.!])(?=\s+\p{Ll})/u;
+  // A stop inside “St. Regis” is not a sentence boundary. Keep original
+  // whitespace so that deferring a claim preserves the selection offsets.
+  function* replyParts(line,offers,retired) {
+    const parts=line.split(sentenceBreak);
+    const punctuated=name=>/[.!?…] /u.test(name);
+    if (parts.length===1 || (!offers.some(o=>punctuated(canonical(o.hotel || ''))) &&
+        !Array.from(retired?.hotels || []).some(punctuated))) {
+      yield* parts;
+      return;
+    }
+    for (let i=0;i<parts.length;i++) {
+      let part=parts[i];
+      let prefix=canonical(part.trimStart()).toLowerCase();
+      for (let j=i+1;j<parts.length && prefix.length<144;j++) {
+        prefix+=canonical(parts[j].slice(0,144)).toLowerCase();
+        const hotel=hotelPrefix(prefix,offers,retired);
+        if (hotel && hotel.end>canonical(part.trimStart()).length) {
+          part+=parts.slice(i+1,j+1).join('');
+          i=j;
+        }
+      }
+      yield part;
+    }
+  }
   function inspectReply(text,retired,facts,offers=[]) {
     if (!text) return null;
     const removed=[], kept=[], spans=[];
@@ -573,16 +613,17 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     for (const line of text.split('\n')) {
       const lineStart=input, spanStart=spans.length;
       let rest='', affected=false;
-      for (const part of line.split(sentenceBreak)) {
+      for (const part of replyParts(line,offers,retired)) {
         // A current difference can equal a retired fee. Only a fully
         // matched statement can establish what the amount refers to.
         const claim=checkClaim(part,facts || (retired ? [] : null),offers,retired);
         ambiguous ||= claim==='ambiguous';
-        const context=baggageContext(part,facts);
+        const context=offerContext(part,facts,offers,retired);
         const issue=claim===true?null:amountIssue(part,retired,facts,context.offers);
         const bagMismatch=!!(facts || retired) && baggageMismatch(context.text,context.offers);
-        const mismatch=!!(facts || retired) && routeMismatch(part,facts);
+        const mismatch=!!(facts || retired) && routeMismatch(context);
         if (issue || claim===false || claim==='ambiguous' || mismatch || bagMismatch) {
+          ambiguous ||= context.number==='ambiguous';
           bags ||= bagMismatch;
           route ||= mismatch;
           obsolete ||= issue==='obsolete';
