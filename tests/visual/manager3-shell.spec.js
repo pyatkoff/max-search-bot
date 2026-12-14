@@ -5433,3 +5433,113 @@ for (const width of [390,1440]) {
     expect(calls.every(([action])=>['session','inbox','conversation'].includes(action))).toBe(true);
   });
 }
+
+for (const width of [390,1440]) {
+  base('Manager3 CORE keeps the selected itinerary when both totals coincide at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:800});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), toggle=dialog.locator('.m3in-trip-toggle');
+    const check=dialog.locator('.m3in-check'), preview=dialog.locator('.m3in-answer');
+    const groups=dialog.locator('fieldset'), review=dialog.getByRole('checkbox');
+    const pick=dialog.getByRole('combobox',{name:'В ответ туристу',exact:true});
+    const apply=async selection=>{
+      await pick.selectOption(selection);
+      await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+      await dialog.locator('.m3in-trip-apply').click();
+    };
+    const correct='Второй стоит 215 000 ₽.', wrong='Первый стоит 215 000 ₽.', note='До пляжа пять минут.';
+    const text=wrong+' '+correct+' '+note;
+    await field.fill(text);
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(groups,'Море','215000');
+    await dialog.getByText('Добавить второй вариант').click();
+    const second=groups.last();
+    await fillTrip(second,'Сад','209000','extra');
+    await second.locator('[data-trip=outbound]').fill('SU 303');
+    await second.locator('[data-trip=outFee]').fill('3000');
+    await second.locator('[data-trip=inFee]').fill('3000');
+    const verify=second.getByRole('button',{name:'Сверил рейсы, багаж и цену'});
+    await verify.click();
+    await apply('2');
+    await expect(field).toHaveValue(text);
+    await expect(review).toBeDisabled({timeout:1100});
+    await expect(dialog.locator('.m3in-outdated')).toHaveText(wrong);
+    await expect(dialog.locator('.m3in-warning')).toContainText('вариант 2');
+    await dialog.getByText('Посмотреть только подборку').click();
+    await expect(preview).not.toContainText('Первый');
+    await expect(preview).toContainText('SU 303');
+    await check.click();
+    await dialog.getByText('Отложить неподтверждённые фразы').click();
+    await expect(field).toHaveValue(correct+' '+note);
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(correct+' '+note);
+    await expect(preview).toContainText('Сад · 215 000 ₽');
+    await expect(preview).not.toContainText('Море');
+    await expect(preview).not.toContainText('Первый');
+    await expect(preview).not.toContainText('SU 101');
+    await check.click();
+    await dialog.getByText('Предыдущий текст',{exact:true}).click();
+    await dialog.getByText('Вернуть прежний текст').click();
+    await expect(field).toHaveValue(text);
+    await expect(review).toBeDisabled();
+    for (const invalid of ['Даты различаются.', 'Итоги за всех равны.', 'Итоги равны.', 'Вариант 1: 215 000 ₽.', 'Итого:209000 ₽.',
+      'Первый стоит 215000.', 'Второй дешевле.', 'Первый дороже.', 'У второго цена ниже.', 'Итого 209 000 ₽.', 'Второй стоит 209 тыс. ₽.']) {
+      await field.fill(invalid);
+      await expect(review).toBeDisabled({timeout:900});
+    }
+    for (const valid of ['Второй дешевле?', 'До пляжа пять минут.', 'Итого 215 тыс. рублей.', 'Без багажа 209 000 ₽.', 'Рейс SU 303.']) {
+      await field.fill(valid);
+      await expect(review).toBeEnabled({timeout:900});
+    }
+    await field.fill(text);
+    await toggle.click();
+    await apply('1');
+    await expect(dialog.locator('.m3in-outdated')).toHaveText(correct);
+    await toggle.click();
+    await apply('2');
+    await field.fill('Без багажа 209 000 ₽.');
+    await expect(review).toBeEnabled({timeout:1000});
+    await field.fill('Итого: 209 000 ₽.');
+    await expect(review).toBeDisabled();
+    await toggle.click();
+    await apply('0');
+    await field.fill('Итоги за всех равны.');
+    await expect(review).toBeEnabled();
+    await field.fill(text);
+    await expect(dialog.locator('.m3in-outdated')).toBeHidden();
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(text);
+    expect(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    expect(calls.every(([action])=>['session','inbox','conversation'].includes(action))).toBe(true);
+  });
+}
+
+base('Manager3 CORE checks a full total before the first preview of one offer',async({page})=>{
+  await openCoreInbox(page,null,{size:3,messageAge:86400000});
+  await page.locator('.m3in-row').click();
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+  const check=dialog.locator('.m3in-check'), preview=dialog.locator('.m3in-answer');
+  const group=dialog.locator('fieldset');
+  await field.fill('Итого:209000 ₽. Пешком до пляжа.');
+  await dialog.locator('.m3in-trip-toggle').click();
+  await dialog.locator('[data-trip=people]').fill('2');
+  await fillTrip(group,'Море','209000','extra');
+  await group.locator('[data-trip=outFee]').fill('3000');
+  await group.locator('[data-trip=inFee]').fill('3000');
+  await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+  await dialog.locator('.m3in-trip-apply').click();
+  await expect(check).toBeDisabled({timeout:1000});
+  await expect(dialog.locator('.m3in-outdated')).toHaveText('Итого:209000 ₽.');
+  await field.fill('Цена за всех — 215 000 ₽. Пешком до пляжа.');
+  await check.click();
+  await expect(preview).toContainText('Пешком до пляжа.');
+  await expect(preview).toContainText('Море · 215 000 ₽');
+  await expect(preview).not.toContainText('209000');
+});

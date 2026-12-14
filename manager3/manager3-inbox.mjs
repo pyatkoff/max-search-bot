@@ -311,39 +311,69 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return false;
   }
 
-  // Only direct statements about the numbered offers. Questions, qualified
-  // comparisons and unlabeled amounts still need the manager's judgment.
+  function statedAmount(text) {
+    const money=/^([\d ,.]{1,15}?) ?(тыс\.?)? ?(₽|р\.?|руб\.?|рублей)?(?: за всех)?$/u.exec(text);
+    if (!money) return null;
+    const value=kopecks(money[1]);
+    if (value===null || (!money[2] && !money[3] && value<100000)) return null;
+    return value*(money[2]?1000:1);
+  }
+
+  // Only explicit totals and comparisons. Unrecognised wording still
+  // needs the manager's review. Text never supplies a price to the plan.
   function checkClaim(part,facts) {
-    if (facts?.length!==2) return null;
+    if (!facts?.length) return null;
     const text=canonical(part.trim()).replace(/[.!]+$/u,'').toLowerCase();
-    const label=/^(первый|второй)(?: вариант)? |^вариант ([12]) |^у (первого|второго) /.exec(text);
+    const pair=facts.length===2;
+    if (text==='итоги равны' || text==='итоги за всех равны') return pair && facts[0].total===facts[1].total;
+    if (text==='даты различаются') return pair && (facts[0].depart!==facts[1].depart || facts[0].back!==facts[1].back);
+    const total=/^(итого|всего|цена|полная цена|за всех|без багажа|без доплаты за багаж)(?: за всех)?(?: ?[:—–-] ?| )(.+)$/.exec(text);
+    if (total) {
+      const amount=statedAmount(total[2]);
+      if (amount===null) return null;
+      if (total[1].startsWith('без ')) {
+        // A separately stated base can coincide with a retired price.
+        // Only a known surcharge supports that distinction.
+        return facts.some(offer=>offer.base===amount && offer.total>offer.base) ? true : null;
+      }
+      return facts.some(offer=>offer.total===amount);
+    }
+
+    const label=/^(первый|второй)(?: вариант)?(?= |:)|^вариант ([12])(?= |:)|^у (первого|второго) /.exec(text);
     if (!label) return null;
     const first=label[2] ? label[2]==='1' : (label[1]||label[3]).startsWith('перв');
-    const [own,other]=first ? facts : [facts[1],facts[0]];
-    const claim=text.slice(label[0].length);
-    const delta=own.total-other.total;
+    // A reply with just #2 still has offer number 2. An equal total
+    // does not qualify the omitted offer.
+    const own=facts.find(offer=>offer.number===(first?1:2));
+    const claim=text.slice(label[0].length).trimStart();
+    if (!label[3]) {
+      const price=/^(?:стоит |[:—–-] ?)(.+)$/.exec(claim);
+      if (price) {
+        const amount=statedAmount(price[1]);
+        return amount===null ? null : amount===own?.total;
+      }
+    }
+    // A direct comparison requires both offers in the reply.
+    const cheaper=pair && own.total<facts[first?1:0].total;
+    const dearer=pair && own.total>facts[first?1:0].total;
     if (label[3]) {
-      if (claim==='ниже цена' || claim==='цена ниже') return delta<0;
-      if (claim==='выше цена' || claim==='цена выше') return delta>0;
+      if (claim==='ниже цена' || claim==='цена ниже') return cheaper;
+      if (claim==='выше цена' || claim==='цена выше') return dearer;
       return null;
     }
     const comparison=/^(дешевле|дороже)(?:( на |, всего )(.+))?$/.exec(claim);
-    const price=/^(?:стоит|—|–|-) (.+)$/.exec(claim);
-    if (!comparison && !price) return null;
-    const correctOrder=!comparison || (comparison[1]==='дешевле' ? delta<0 : delta>0);
-    if (comparison && !comparison[2]) return correctOrder;
-    const money=/^([\d ,.]{1,15}?) ?(тыс\.?)? ?(₽|р\.?|руб\.?|рублей)?(?: за всех)?$/u.exec(price?.[1]||comparison[3]);
-    if (!money || (!money[2] && !money[3])) return null;
-    const value=kopecks(money[1]);
-    if (value===null) return null;
-    const amount=value*(money[2]?1000:1);
-    return correctOrder && amount===(comparison?.[2]===' на ' ? Math.abs(delta) : own.total);
+    if (!comparison) return null;
+    const correctOrder=comparison[1]==='дешевле' ? cheaper : dearer;
+    if (!comparison[2]) return correctOrder;
+    const amount=statedAmount(comparison[3]);
+    if (amount===null) return null;
+    return correctOrder && amount===(comparison[2]===' на ' ? Math.abs(facts[0].total-facts[1].total) : own.total);
   }
 
   // Keep the original words. Never replace a number in a sentence that
   // might still recommend the wrong option.
   function inspectReply(text,retired,facts) {
-    if (!text || (!retired && facts?.length!==2)) return null;
+    if (!text || (!retired && !facts?.length)) return null;
     const removed=[], kept=[];
     let obsolete=false, conflict=false;
     for (const line of text.split('\n')) {
@@ -876,7 +906,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     history.append(el('summary','','Предыдущий текст'),prior,undo);
     function showPrices(ready,issue) {
       proposal=issue && item.draft?.text===field.value ? issue : null;
-      const label=issue?.conflict && !issue.obsolete?'Отложить неверное сравнение':'Отложить фразы с прежней ценой';
+      const label=issue?.conflict && !issue.obsolete
+        ? (item.confirmed.facts.length===1?'Отложить неподтверждённые фразы':'Отложить неверное сравнение')
+        : 'Отложить фразы с прежней ценой';
       if (park.textContent!==label) park.textContent=label;
       if (proposal && proposal.after===original(item.draft)) {
         if (inserted && valid() && suggestion.text===proposal.after) proposal.ghostOnly=true;
@@ -910,6 +942,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       only.hidden=!ready || !quote || (!issue && !needsReview());
       const warning=!preview.hidden?'':changed?'Диалог изменился. Обновите переписку перед сверкой.':
         quote===null?'Подборка требует сверки. Подтвердите условия и срок действия цен.':
+        issue?.conflict && !issue.obsolete && item.confirmed.facts.length===1?
+          'В ответе только вариант '+item.confirmed.facts[0].number+' · '+rubles(item.confirmed.facts[0].total)+' за всех. '+
+          (proposal?'Исправьте текст или отложите неподтверждённые фразы.':'Сверьте текст с выбранным вариантом.'):
         issue?.conflict && !issue.obsolete?'Сверьте текст. '+comparison(item.confirmed.facts)+(proposal?' Исправьте сравнение или отложите фразу.':' Исправьте сравнение.'):
         revised?revised.message+(issue?.obsolete?'\nВ тексте прежняя сумма. Исправьте её или уберите.':
           needsReview()?'\nСверьте суммы и выводы в своём тексте.':''):
