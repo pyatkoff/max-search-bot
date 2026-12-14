@@ -822,8 +822,12 @@ base('Manager3 inbox shows only valid UTC instants in Moscow time across month b
   const stamps=page.locator('.m3in-bubble small');
   await expect(stamps).toHaveCount(8);
   await expect(stamps).toHaveText([
-    /29.*фев.*23:59/,/1.*мар.*00:00/,'Клиент','Клиент','Клиент','Клиент',/1.*янв.*00:10/,'Клиент'
+    /29.*фев.*23:59/,/1.*мар.*00:00/,'Клиент','Клиент','Клиент',/Клиент · 31 дек.*2026/,/1.*янв.*00:10/,'Клиент'
   ],{timeout:1000});
+  // A legacy DATETIME establishes the stored calendar day only.
+  const legacy=stamps.nth(5).locator('time');
+  await expect(legacy).toHaveAttribute('datetime','2026-12-31');
+  await expect(legacy).not.toContainText(/МСК|\d{1,2}:\d{2}/);
   await expect(page.locator('.m3in-bubble p')).toHaveCount(8);
   expect(await page.evaluate(()=>reads)).toEqual([1]);
 });
