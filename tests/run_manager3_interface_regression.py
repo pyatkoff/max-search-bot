@@ -50,9 +50,18 @@ class Interface(unittest.TestCase):
 
     def test_app_preserves_active_interface_before_invalidating_writer_state(self):
         owner = 'manager/lib/ManagerHttp.php'
+        protected = (
+            'manager3/workspace.php', 'services/Manager3ReadHttp.php', 'manager3/assets/release.php',
+            'manager/manager3-read.php', 'manager/manager3-preview.php',
+            'services/ManagerRequestContext.php', 'services/ManagerAuthService.php',
+            'services/ManagerConversationAccessPolicy.php', 'services/ManagerPreparedReplyService.php',
+            'services/RegionalRoutingScopeService.php',
+        )
+        for path in (owner, *protected):
+            dest = self.app / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes((ROOT / path).read_bytes())
         http = self.app / owner
-        http.parent.mkdir(parents=True)
-        http.write_bytes((ROOT / owner).read_bytes())
         self.base = self.commit()
         source = self.edit(INBOX, SHELL, *ui.STYLES.values())
         version = ui.prepare(self.app, self.base, source, self.out, interface=True)['version']
@@ -65,18 +74,18 @@ class Interface(unittest.TestCase):
         for old, new in (
             (b'startJson()', b'startJson(string $required)'),
             (b'startJson()', b'startJson(?string $optional = null)'),
-            (b'Cache-Control: no-store', b'Cache-Control: public'),
+            (b'self::start();', b'self::start(); /* changed JSON starter */'),
             (b'require_once', b'file_put_contents("candidate-ran", "1"); require_once'),
         ):
+            self.assertEqual(original.count(old), 1)
             changed = original.replace(old, new, 1)
             self.assertNotEqual(original, changed)
             http.write_bytes(changed)
             bad.append(self.commit())
             self.git('switch', '--detach', good)
-        for path in ('manager3/workspace.php', 'services/Manager3ReadHttp.php', 'manager3/assets/release.php',
-                     'services/ManagerRequestContext.php', 'services/ManagerAuthService.php',
-                     'services/ManagerConversationAccessPolicy.php', 'services/ManagerPreparedReplyService.php'):
+        for path in protected:
             bad.append(self.edit(path))
+            self.assertEqual(self.git('diff', '--name-status', good, bad[-1]), 'M\t' + path)
             self.git('switch', '--detach', good)
         self.git('switch', '--detach', self.base)
         registry = self.app.parent / 'max-search-bot-private-logs' / 'manager3-ui-releases'
@@ -132,6 +141,12 @@ git reset --hard "$2"
         (package / 'reader.js').write_bytes(assets['reader.js'])
         sync(good, moved=True)
         sync(good, allowed=True)
+        self.assertEqual(check._observe(self.app, assets, version), assets)
+        # Roll APP back while preserving the same active interface.
+        self.assertTrue((self.app / 'other.php').is_file())
+        state.write_bytes(b'prior')
+        sync(self.base, allowed=True)
+        self.assertFalse((self.app / 'other.php').exists())
         self.assertEqual(check._observe(self.app, assets, version), assets)
 
     def test_four_immutable_urls_on_switch_and_exact_rollback(self):

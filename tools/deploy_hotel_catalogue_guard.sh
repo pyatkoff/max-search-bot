@@ -148,7 +148,7 @@ deploy_manager3_ui_guard() {
       'manager/manager3-*' 'services/Manager3*' manager/lib/ManagerHttp.php \
       services/ManagerRequestContext.php services/ManagerAuthService.php \
       services/ManagerConversationAccessPolicy.php services/ManagerSupervisorAccessService.php \
-      services/RoutingAccessService.php services/ManagerAvailabilityService.php \
+      services/RoutingAccessService.php services/RegionalRoutingScopeService.php services/ManagerAvailabilityService.php \
       services/ProjectAccessService.php services/ProjectConfig.php \
       services/ConversationDb.php services/ConversationRecordClock.php \
       services/ManagerConversationService.php services/ManagerCustomerAvatarService.php \
