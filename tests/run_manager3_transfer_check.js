@@ -48,6 +48,17 @@ async function exercise(dir) {
   assert.equal(summary.manager3_admitted,false);
   assert.equal(summary.perform_actions,false);
   assert.equal(summary.upload_step,upload.number);
+  for (const [target,key,value] of [
+    [meta,'expired',true], [meta,'size_in_bytes',0], [meta,'size_in_bytes',R.MAX_ARCHIVE+1],
+    [meta,'digest','sha256:bad'], [meta,'created_at','2000-01-01T00:00:00Z'],
+    [meta.workflow_run,'head_branch','feature'], [meta.workflow_run,'head_sha','0'.repeat(40)],
+    [meta.workflow_run,'id',run.id+1]
+  ]) {
+    const saved = target[key];
+    target[key] = value;
+    await assert.rejects(read('--metadata'),/untrusted_artifact/);
+    target[key] = saved;
+  }
   assert.equal(zipReads,0);
   status = 403;
   await assert.rejects(read('--archive'),/api_http_403/);
