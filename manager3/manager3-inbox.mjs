@@ -99,7 +99,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   shell.append(side,chat);
   root.replaceChildren(shell);
   let rows=[], selected=null, anchor=null, more=false, closed=false, busy=false;
-  let rendered=null, ghost=null, jumpState=null;
+  let rendered=null, ghost=null, jumpState=null, layout=null;
   let messageClock;
   // A registered Range retains its document nodes. Remove it on every context change.
   const highlightName='m3in-current';
@@ -477,6 +477,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       endRename();
       dialog.close();
       dialog.remove();
+      layout?.resume();
     }
     top.append(el('strong','',recipient),button('','К диалогу',finish));
     bar.append(pick,label,rename);
@@ -490,6 +491,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       choices();
       chat.append(dialog);
       dialog.showModal();
+      layout?.pause();
       if (editor) editor.restore();
       else load();
     });
@@ -674,6 +676,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }};
   }
   function clearChat() {
+    if (layout) page.cancelAnimationFrame(layout.frame);
+    layout=null;
     composer?.destroy();
     composer=null;
     jumpState?.observer.disconnect();
@@ -1045,6 +1049,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const toggle=button('m3in-ghost-toggle',label,event=>{
       if (!active(event)) return;
       if (jumpState.folded) jumpState.update(); // A scroll or resize event may still be pending.
+      layout?.finish();
       const top=history.scrollTop, restore=jumpState.folded;
       const reading=jumpState.searchOrigin===undefined && history.scrollHeight-history.clientHeight-top>2;
       resizeGhost(history,()=>{
@@ -1069,6 +1074,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (source) {
       const jump=button('m3in-ghost-source','К реплике',event=>{
         if (!active(event) || !history.contains(source)) return;
+        layout?.finish();
         jumpState.folded=jumpState.pinnedAt=null;
         source.tabIndex=-1;
         source.focus({preventScroll:true});
@@ -1083,6 +1089,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return panel;
   }
   function updateGhost(suggestion,history) {
+    if (!layout?.paused) layout?.finish();
     composer?.sync(suggestion);
     // Expiry can clamp the viewport twice if the reader already folded
     // the draft. Keep the original offset unless they moved in between.
@@ -1146,6 +1153,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // Both controls refresh the same transcript. Only the footer button is
   // replaced during loading, so a keyboard user can stay on the list row.
   async function refreshSelected(focusHistory) {
+    layout?.finish();
     pendingQuery='';
     const row=selected;
     // A null search origin means the reader was at the end. Only undefined
@@ -1154,6 +1162,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       ?readingPosition(chat.querySelector('.m3in-history')):jumpState.searchOrigin;
     if (!await reader.open(row) || closed || row!==selected || !rendered) return;
     const history=chat.querySelector('.m3in-history');
+    if (position) layout?.finish();
     if (position && rendered[0]?.id>position.lastId) {
       // The whole window has moved. We know which reply is available first,
       // but gaps in IDs do not tell us how many replies fell out of view.
@@ -1255,6 +1264,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     head.append(open);
     function startSearch() {
       if (!chat.contains(head) || head.classList.contains('m3in-searching')) return;
+      layout?.finish();
       jumpState.searchOrigin=readingPosition(history);
       const fromEnd=jumpState.searchOrigin===null;
       const origin=history.scrollTop;
@@ -1423,6 +1433,41 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // A queued activation from a replaced loading panel or chat is stale.
     if (chat.contains(event.currentTarget)) loadList();
   }
+  // Paint the latest messages first, then resolve earlier heights in small
+  // groups. Keep the same DOM for selection, search and assistive technology.
+  function layOutEarlier(history,earlier) {
+    const work={
+      frame:0,paused:false,
+      finish:()=>expand(true),
+      pause() {
+        work.paused=true;
+        page.cancelAnimationFrame(work.frame);
+      },
+      resume() {
+        work.paused=false;
+        work.frame=page.requestAnimationFrame(()=>expand());
+      }
+    };
+    layout=work;
+    function expand(all=false) {
+      if (layout!==work) return;
+      page.cancelAnimationFrame(work.frame);
+      const position=readingPosition(history);
+      // A manual scroll or explicit navigation needs final geometry now.
+      const count=all || position ? earlier.length : 16;
+      for (const bubble of earlier.splice(-count)) bubble.classList.remove('m3in-later');
+      if (earlier.length) work.resume();
+      else layout=null;
+      if (position) {
+        const index=rendered.findIndex(message=>message.id===position.id);
+        alignMessage(history,history.getElementsByTagName('article')[index],position.offset);
+      } else history.scrollTop=history.scrollHeight;
+      jumpState.update();
+    }
+    work.frame=page.requestAnimationFrame(()=>{
+      if (layout===work) work.resume();
+    });
+  }
   function showChat(view) {
     // Keep the transcript, selection and keyboard focus on arrival and expiry.
     if (rendered===view.messages) {
@@ -1451,6 +1496,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     history.tabIndex=0;
     if (view.hasEarlier) history.append(el('p','m3in-info','Показаны последние сообщения'));
     if (!view.messages.length) history.append(el('p','m3in-info','Пока нет сообщений'));
+    const earlier=[];
+    const defer=view.messages.length>64 && page.CSS?.supports('content-visibility','auto');
     let lastMinute, clockText;
     for (const message of view.messages) {
       const bubble=el('article','m3in-bubble '+(message.author==='manager'?'m3in-out':''));
@@ -1475,6 +1522,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       bubble.append(label);
       if (message.text) bubble.append(el('p','',message.text));
       if (message.attachment) bubble.append(el('small','','Вложение'));
+      if (defer && earlier.length<view.messages.length-20) {
+        bubble.classList.add('m3in-later');
+        earlier.push(bubble);
+      }
       history.append(bubble);
     }
     if (view.messages.length) addMessageSearch(head,history,view.hasEarlier);
@@ -1490,6 +1541,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     footer.append(refresh);
     chat.append(footer);
     composer=addComposer(view,footer);
+    if (earlier.length) layOutEarlier(history,earlier);
     history.scrollTop=history.scrollHeight;
     jumpState.update();
     if ((chatFocused || (page.matchMedia('(max-width: 700px)').matches
