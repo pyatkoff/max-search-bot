@@ -1,6 +1,7 @@
 """Git and PHP integration for one four-file Manager3 interface release, entirely offline."""
 from hashlib import sha256
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -46,6 +47,108 @@ class Interface(unittest.TestCase):
     def test_existing_styles_must_reject_script_changes(self):
         with self.assertRaisesRegex(ValueError, 'manager3_requires_core'):
             ui.package(self.app, self.base, self.edit(INBOX), styles=True)
+
+    def test_app_preserves_active_interface_before_invalidating_writer_state(self):
+        owner = 'manager/lib/ManagerHttp.php'
+        protected = (
+            'manager3/workspace.php', 'services/Manager3ReadHttp.php', 'manager3/assets/release.php',
+            'manager/manager3-read.php', 'manager/manager3-preview.php',
+            'services/ManagerRequestContext.php', 'services/ManagerAuthService.php',
+            'services/ManagerConversationAccessPolicy.php', 'services/ManagerPreparedReplyService.php',
+            'services/ManagerMaxMediaService.php', 'services/ManagerTelegramMediaService.php', 'services/MaxInboundMediaArchiveService.php',
+            'services/RegionalRoutingScopeService.php',
+        )
+        for path in (owner, *protected):
+            dest = self.app / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes((ROOT / path).read_bytes())
+        http = self.app / owner
+        self.base = self.commit()
+        source = self.edit(INBOX, SHELL, *ui.STYLES.values())
+        version = ui.prepare(self.app, self.base, source, self.out, interface=True)['version']
+        self.git('switch', '--detach', self.base)
+        good = self.edit('other.php')
+        bad = [source]
+        # Changing a shared method is outside the Manager3 path prefixes.
+        # Even a callable new signature is not proof about the method body.
+        original = http.read_bytes()
+        for old, new in (
+            (b'startJson()', b'startJson(string $required)'),
+            (b'startJson()', b'startJson(?string $optional = null)'),
+            (b'self::start();', b'self::start(); /* changed JSON starter */'),
+            (b'require_once', b'file_put_contents("candidate-ran", "1"); require_once'),
+        ):
+            self.assertEqual(original.count(old), 1)
+            changed = original.replace(old, new, 1)
+            self.assertNotEqual(original, changed)
+            http.write_bytes(changed)
+            bad.append(self.commit())
+            self.git('switch', '--detach', good)
+        for path in protected:
+            bad.append(self.edit(path))
+            self.assertEqual(self.git('diff', '--name-status', good, bad[-1]), 'M\t' + path)
+            self.git('switch', '--detach', good)
+        self.git('switch', '--detach', self.base)
+        registry = self.app.parent / 'max-search-bot-private-logs' / 'manager3-ui-releases'
+        registry.mkdir(parents=True)
+        (registry / 'operation.lock').touch()
+        package = (self.out / version).rename(registry / version)
+        (registry / 'current').symlink_to(package)
+        assets = {name: (package / name).read_bytes() for name in ui.INTERFACE}
+        self.assertEqual(check._observe(self.app, assets, version), assets)
+        state = registry.parent / 'app-writer-state.json'
+        state.write_bytes(b'prior')
+        # Use Deploy's conditional call (errexit disabled inside the guard).
+        # Only the unrelated monitor is stubbed. Git and PHP are real.
+        script = r'''
+set -euo pipefail
+source "$1/deploy_hotel_catalogue_guard.sh"
+source "$1/deploy_locked_migrations.sh"
+deploy_monitor_check_inode() { :; }
+if ! deploy_hotel_catalogue_guard "$PWD" "$2"; then exit 1; fi
+if [[ "$3" == moved ]]; then mv ../max-search-bot-private-logs/manager3-ui-releases/current ../old; fi
+deploy_invalidate_writer_state
+git reset --hard "$2"
+'''
+        def sync(candidate, *, allowed=False, moved=False, installed=None):
+            result = subprocess.run(['bash', '-c', script, 'sync', ROOT / 'tools', candidate,
+                                     'moved' if moved else 'stable'],
+                                    cwd=self.app, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0 if allowed else 1, result)
+            self.assertEqual(self.git('rev-parse', 'HEAD'), candidate if allowed else (installed or self.base))
+            self.assertFalse((self.app / 'candidate-ran').exists())
+            if moved:
+                (self.app.parent / 'old').rename(registry / 'current')
+            self.assertEqual((registry / 'current').readlink(), package)
+            if allowed or moved:
+                self.assertIn(b'manager3_ui_guard=compatible', result.stdout)
+            else:
+                self.assertIn(b'manager3_ui_guard=refused', result.stderr)
+            if allowed:
+                self.assertFalse(state.exists())
+            else:
+                self.assertEqual(state.read_bytes(), b'prior')
+
+        for candidate in bad:
+            with self.subTest(candidate=candidate):
+                sync(candidate)
+        # The installed checkout must also match the active base, even if
+        # the incoming commit restores that base's shared method.
+        self.git('switch', '--detach', bad[1])
+        sync(good, installed=bad[1])
+        self.git('switch', '--detach', self.base)
+        (package / 'reader.js').write_bytes(b'corrupt')
+        sync(good)
+        (package / 'reader.js').write_bytes(assets['reader.js'])
+        sync(good, moved=True)
+        sync(good, allowed=True)
+        self.assertEqual(check._observe(self.app, assets, version), assets)
+        # Roll APP back while preserving the same active interface.
+        self.assertTrue((self.app / 'other.php').is_file())
+        state.write_bytes(b'prior')
+        sync(self.base, allowed=True)
+        self.assertFalse((self.app / 'other.php').exists())
+        self.assertEqual(check._observe(self.app, assets, version), assets)
 
     def test_four_immutable_urls_on_switch_and_exact_rollback(self):
         source = self.edit(INBOX, SHELL, *ui.STYLES.values())

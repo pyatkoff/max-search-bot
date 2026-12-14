@@ -15,6 +15,9 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from manager3_ui_snapshot import _locked
+
 GUARD = (ROOT / "tools/deploy_monitor_lock.sh").read_text()
 JOURNAL_BINDING = "deploy_monitor_journal=/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl"
 WAIT_BINDING = "deploy_monitor_wait_seconds=2100"
@@ -277,6 +280,7 @@ class DeployMonitorLockRegression(unittest.TestCase):
                     if workflow == "deploy.yml":
                         catalogue_lock = work.parent / "max-search-bot-private-logs/hotel-catalogue-releases/operation.lock"
                         self.assert_locked(catalogue_lock)
+                        self.assert_locked(catalogue_lock.parent.parent / "manager3-ui-releases/operation.lock")
                         self.assertFalse(writer_state.exists())
                     release.touch()
                     if workflow == "deploy.yml" and case != "fence_denied":
@@ -284,12 +288,14 @@ class DeployMonitorLockRegression(unittest.TestCase):
                         self.assertTrue(migrations_entered.exists())
                         self.assert_locked()
                         self.assert_locked(catalogue_lock)
+                        self.assert_locked(catalogue_lock.parent.parent / "manager3-ui-releases/operation.lock")
                         status_release.touch()
                     if workflow == "deploy.yml" and case == "clean":
                         self.wait_for(state_entered.exists, output)
                         self.assertFalse(writer_state.exists())
                         self.assert_locked()
                         self.assert_locked(catalogue_lock)
+                        self.assert_locked(catalogue_lock.parent.parent / "manager3-ui-releases/operation.lock")
                         state_release.touch()
                     self.finish(process, output, 0 if case == "clean" else 1)
                 if workflow == "deploy.yml":
@@ -309,6 +315,61 @@ class DeployMonitorLockRegression(unittest.TestCase):
                 self.assert_unlocked()
                 self.assertEqual(self.journal.read_bytes(), self.original)
 
+
+    def test_manager3_switch_and_checkout_are_mutually_exclusive(self):
+        app = self.root / "app"
+        app.mkdir()
+        registry = self.root / "max-search-bot-private-logs/manager3-ui-releases"
+        registry.mkdir(parents=True)
+        lock = registry / "operation.lock"
+        lock.touch()
+        gate = app / "continue"
+        script = self.guard() + (ROOT / "tools/deploy_hotel_catalogue_guard.sh").read_text()
+        script += (ROOT / "tools/deploy_locked_migrations.sh").read_text()
+        script += """
+deploy_hotel_catalogue_guard "$PWD" 0123456789012345678901234567890123456789
+deploy_check_locked_migration_inodes
+echo checkout_ready
+for ((n=0; n<500; n++)); do
+  [[ ! -f continue ]] || break
+  sleep 0.01
+done
+test -f continue
+deploy_check_locked_migration_inodes
+echo checkout_allowed
+"""
+        process, output = self.start(script, cwd=app)
+        self.wait_for(lambda: "checkout_ready" in output.read_text(), output)
+        with lock.open("rb") as reader:
+            fcntl.flock(reader, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        self.assert_locked(lock)
+        gate.touch()
+        self.finish(process, output)
+        self.assertIn("checkout_allowed", output.read_text())
+
+        with lock.open("rb") as ui:
+            fcntl.flock(ui, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertIsNone(_locked(registry, ui.fileno()))
+            process, output = self.start(script, cwd=app)
+            self.finish(process, output, 1)
+            self.assertIn("manager3_ui_guard=lock_unavailable", output.read_text())
+            self.assertNotIn("checkout_ready", output.read_text())
+            self.assertIsNone(_locked(registry, ui.fileno()))
+
+        gate.unlink()
+        process, output = self.start(script, cwd=app)
+        self.wait_for(lambda: "checkout_ready" in output.read_text(), output)
+        lock.rename(registry / "old")
+        lock.touch()
+        gate.touch()
+        self.finish(process, output, 1)
+        self.assertNotIn("checkout_allowed", output.read_text())
+        (registry / "pending.json").touch()
+        process, output = self.start(script, cwd=app)
+        self.finish(process, output, 1)
+        self.assertNotIn("checkout_ready", output.read_text())
+        self.assert_unlocked()
+        self.assertEqual(self.journal.read_bytes(), self.original)
 
     def test_writer_state_seals_exact_installed_bytes(self):
         app = self.root / "app"
