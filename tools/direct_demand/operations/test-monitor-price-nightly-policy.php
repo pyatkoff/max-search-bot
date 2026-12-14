@@ -73,6 +73,24 @@ rejects(fn()=>monitor_hook_attempted_collector_runs(['{broken}']),'hook_nightly_
 $invalid=$state;$invalid['nightly_cycle']['collector_run_id']='';
 rejects(fn()=>monitor_hook_attempted_collector_runs([json_encode($invalid,JSON_THROW_ON_ERROR)]),'hook_nightly_history_invalid');
 rejects(fn()=>monitor_hook_nightly_gate($invalid,$now,$collection,'43205530036'),'hook_nightly_cycle_invalid');
+// The stream and original line API must keep the same run set and exact last state.
+function policy_history_fixture(string $raw):array {
+    $stream=fopen('php://temp','w+');
+    try{fwrite($stream,$raw);return monitor_hook_read_history($stream);}
+    finally{fclose($stream);}
+}
+$records=[...$lines,json_encode($large,JSON_THROW_ON_ERROR),...$lines];
+$raw=implode("\n",$records)."\n\n";
+$history=policy_history_fixture($raw);
+check($history['attempted_runs']===($seen+$largeSeen),'stream keeps prior, repeated and oversized run IDs');
+check($history['state']===$newer&&$history['trailing_blank_lines']===1,'last state survives trailing blank');
+check($history['pin']===['sha256'=>hash('sha256',$raw),'bytes'=>strlen($raw),'lines'=>count($records)+1],'pin covers every byte');
+check(policy_history_fixture('')['state']===null,'empty history has no state');
+foreach(['null','false','1','{broken}',json_encode($invalid,JSON_THROW_ON_ERROR)] as $badLine){
+    rejects(fn()=>policy_history_fixture($badLine."\n".$records[0]."\n"),'hook_nightly_history_invalid');
+}
+rejects(fn()=>policy_history_fixture($raw."{}\n"),'hook_nightly_history_invalid');
+rejects(fn()=>policy_history_fixture($records[0]),'hook_journal_incomplete_stop');
 $snapshot=$state;monitor_hook_nightly_gate($state,$now,$collection,'43205530038',$seen);
 check($state===$snapshot,'legacy completed map holds and original cycle remain byte-for-byte untouched by admission');
 // Synthetic state shapes exercise the pure transition; runtime hashes actual journals under lock.
