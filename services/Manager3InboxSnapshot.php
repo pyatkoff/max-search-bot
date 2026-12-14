@@ -46,6 +46,10 @@ final class Manager3InboxSnapshot
                 $entry = ['id'=>(int)$row['id'], 'project_key'=>'anytour', 'channel'=>$row['channel'],
                     'display_name'=>$row['display_name'], 'last_preview_text'=>$preview,
                     'priority_reason'=>$reason, 'next_action'=>$next];
+                // An identical question sent again is a new turn. No extra query.
+                if ($next === 'reply' && (int)$row['message_id'] > 0 && (int)$row['message_id'] <= 9007199254740991) {
+                    $entry['latest_message_id'] = (int)$row['message_id'];
+                }
                 if (isset($portraits[$entry['id']])) $entry['portrait']=$portraits[$entry['id']];
                 $rows[]=$entry;
             }
@@ -66,7 +70,7 @@ final class Manager3InboxSnapshot
             COALESCE(c.last_message_at,c.started_at) DESC, c.id DESC";
         $q = $pdo->prepare("SELECT c.id,c.project_key,c.channel,c.source_id,c.customer_id,c.manager_id,c.status,
                 c.started_at,c.last_message_at,c.due,c.customer_channel_id,cc.external_user_id,COALESCE(cn.working_name,c.display_name) AS display_name,
-                m.direction,m.sender_type,SUBSTR(m.text,1,240) AS text,
+                m.id AS message_id,m.direction,m.sender_type,SUBSTR(m.text,1,240) AS text,
                 SUBSTR(m.metadata_json,1,4097) AS metadata_json
             FROM (
                 SELECT c.id,c.project_key,c.channel,c.source_id,c.customer_id,c.manager_id,c.status,
