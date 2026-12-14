@@ -147,7 +147,7 @@ PHP);
     m3check($request('/manager/fixture.php','POST',['csrf'=>$csrf])['json']['id']===7,'canonical protected session survives preview');
     m3check($request('/manager/fixture.php','POST',['csrf'=>'wrong'])['status']===403,'canonical CSRF still rejects');
     foreach([
-        'role revoked'=>['role'=>'manager'],
+        'unsupported role'=>['role'=>'other'],
         'missing role'=>['role'=>null],
         'AnyTour membership revoked'=>['projects'=>[['project_key'=>'other']]],
         'no project membership'=>['projects'=>[]],
@@ -166,8 +166,9 @@ PHP);
     $legacy=json_encode(['schema'=>'anytour.manager3-preview.v1','manager_ids'=>[9]],JSON_THROW_ON_ERROR);
     file_put_contents($legacyList,$legacy);
     $login(9);
-    m3check($refused($enter()),'Manager login and a legacy grant cannot admit a non-admin');
-    m3check($refused($request('/manager/manager3-preview.php','HEAD')),'HEAD also denies a non-admin with no-store');
+    m3check($admitted($enter()),'an active AnyTour manager enters without a role change');
+    $managerHead=$request('/manager/manager3-preview.php','HEAD');
+    m3check($managerHead['status']===200 && $managerHead['body']==='' && $noStore($managerHead),'manager HEAD remains private');
     $login(8);
     m3check($admitted($enter())&&file_get_contents($legacyList)===$legacy,
         'a different admin enters regardless of login or legacy list without modifying it');
