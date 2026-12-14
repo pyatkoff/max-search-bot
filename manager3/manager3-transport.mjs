@@ -14,6 +14,14 @@ function request(action, input) {
     if (input.queue !== 'all' || input.project_key !== 'anytour') unavailable();
     return {action};
   }
+  if (action === 'attachment') {
+    requireFields(input, ['conversation_id','message_id','attachment','revision']);
+    const {conversation_id,message_id,attachment,revision} = input;
+    if (![conversation_id,message_id].every(id => Number.isSafeInteger(id) && id > 0)
+        || !Number.isInteger(attachment) || attachment < 0 || attachment > 20
+        || typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)) unavailable();
+    return {action,conversation_id,message_id,attachment,revision};
+  }
   requireFields(input, ['conversation_id','before_id','open_unread']);
   const {conversation_id, before_id, open_unread} = input;
   if (!Number.isSafeInteger(conversation_id) || conversation_id < 1 || before_id !== 0 || open_unread !== false) unavailable();
@@ -38,7 +46,7 @@ function requirePrivateJson(response) {
       || cache.includes('"') || !cache.split(',').some(part => part.trim().toLowerCase() === 'no-store')) unavailable();
 }
 
-export function createManager3Transport({currentSession, fetchImpl = globalThis.fetch}) {
+export function createManager3Transport({currentSession, fetchImpl = globalThis.fetch, onDenied}) {
   if (typeof currentSession !== 'function' || typeof fetchImpl !== 'function') unavailable();
 
   // One AbortSignal per open conversation, shared only by its bounded follow-ups.
@@ -64,6 +72,26 @@ export function createManager3Transport({currentSession, fetchImpl = globalThis.
         headers,
         body:JSON.stringify({...fields, csrf}), signal
       });
+      if (action === 'attachment') {
+        revalidate();
+        signal.throwIfAborted();
+        if (response.status === 401 || response.status === 403) {
+          onDenied?.();
+          unavailable();
+        }
+        const type = response.headers.get('Content-Type');
+        const size = Number(response.headers.get('Content-Length'));
+        if (response.status !== 200 || response.redirected !== false
+            || response.headers.get('Cache-Control') !== 'no-store'
+            || response.headers.get('X-Content-Type-Options') !== 'nosniff'
+            || !Number.isSafeInteger(size) || size <= 0 || size > 50*1024*1024
+            || !/^(?:image\/(?:jpeg|png|gif|webp)|audio\/(?:mpeg|mp4|ogg|wav|webm)|video\/(?:mp4|webm)|application\/(?:pdf|octet-stream))$/.test(type)) unavailable();
+        const blob = await response.blob();
+        revalidate();
+        signal.throwIfAborted();
+        if (blob.type !== type || blob.size !== size) unavailable();
+        return blob;
+      }
       requirePrivateJson(response);
       revalidate();
       const result = await response.json();
@@ -88,13 +116,14 @@ export function createManager3Transport({currentSession, fetchImpl = globalThis.
 
   return Object.freeze({
     readInbox: (input, signal) => read('inbox', input, signal),
-    readConversation: (input, signal, followUp = false) => read('conversation', input, signal, followUp)
+    readConversation: (input, signal, followUp = false) => read('conversation', input, signal, followUp),
+    readAttachment: (input, signal) => read('attachment', input, signal)
   });
 }
 
 // Called once for an admitted page, after installing the revocation listener.
 // No session ID, cookie access, URL parameters or cached credentials.
-export async function connectManager3({signal,fetchImpl=globalThis.fetch}) {
+export async function connectManager3({signal,fetchImpl=globalThis.fetch,onDenied}) {
   try {
     signal.throwIfAborted();
     const response=await fetchImpl('/manager/manager3-read.php',{
@@ -112,7 +141,7 @@ export async function connectManager3({signal,fetchImpl=globalThis.fetch}) {
     let session=Object.freeze({admitted:true,...admission({actorId,csrf,binding,admitted:true,generation:1})});
     signal.addEventListener('abort',()=>{session=null},{once:true});
     const currentSession=()=>session;
-    return {currentSession,...createManager3Transport({currentSession,fetchImpl})};
+    return {currentSession,...createManager3Transport({currentSession,fetchImpl,onDenied})};
   } catch {
     unavailable();
   }

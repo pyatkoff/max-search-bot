@@ -64,6 +64,20 @@
 .m3in-ghost p{padding-bottom:12px}
 .m3in-ghost-controls{display:flex;align-items:center;gap:8px}
 .m3in .m3in-ghost-source{flex:none;min-height:44px;color:var(--green);font-size:13px;font-weight:600;padding:0 4px}
+.m3in-files{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;max-width:100%}
+.m3in-files .m3in-file,.m3in-viewer .m3in-save{display:grid;place-items:center;min-height:44px;
+  max-width:100%;padding:8px 12px;border-radius:12px;background:var(--mint);color:var(--green);font-weight:600}
+.m3in-files .m3in-thumb{width:min(210px,54vw);height:148px;overflow:hidden;padding:0}
+.m3in-thumb img{width:100%;height:148px;object-fit:contain}
+.m3in-viewer{width:min(94vw,960px);max-width:100%;max-height:92dvh;background:var(--paper);color:var(--ink);
+  overflow:auto;overscroll-behavior:contain;border:0;border-radius:16px;margin:auto;padding:12px}
+.m3in-viewer::backdrop{background:rgb(6 15 13 / 79%)}
+.m3in-content{overflow:auto;text-align:center;margin:10px 0;max-height:calc(90dvh - 150px)}
+.m3in-content img,.m3in-content video{display:block;max-height:calc(90dvh - 150px);max-width:100%;object-fit:contain;margin:auto}
+.m3in-content img{cursor:zoom-in}
+.m3in-content img.m3in-zoom{max-height:none;max-width:none;cursor:zoom-out}
+.m3in-viewer .m3in-save{text-align:center}
+.m3in-content audio{width:min(100%,480px)}
 .m3in-bubble:focus{outline:2px solid var(--green);outline-offset:-2px}
 .m3in .m3in-ghost-toggle{display:flex;flex:1;align-items:center;justify-content:space-between;
   min-height:44px;padding:0;color:var(--green);font-size:13px;font-weight:700}
@@ -136,6 +150,12 @@
 .m3in-can-reply .m3in-row{grid-row:span 2}
 .m3in .m3in-reply{min-height:44px;padding:0 9px;font-size:13px;font-weight:600;color:var(--green);background:var(--mint);border-radius:12px}
 .m3in-first .m3in-reply{margin:20px 8px 0 0;padding:0 16px;font-size:16px}
+.m3in-decide{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:10px;flex:none}
+.m3in-decide button,.m3in-held button,.m3in-postponed summary{color:var(--green);font-weight:600;min-height:44px;padding:10px 4px;cursor:pointer}
+.m3in-decide .m3in-dismiss{color:var(--gray)}
+.m3in-postponed{padding:0 12px;font-size:14px;background:var(--pane);flex:none}
+.m3in-held{overflow:auto;max-height:22dvh;overflow-wrap:anywhere}
+.m3in-held button{flex:none}
 .m3in-more:hover{background:var(--pane)}
 .m3in-sheet{width:min(440px,100%);max-width:100%;max-height:80dvh;overflow:auto;overscroll-behavior:contain;
   margin:auto auto 0;padding:10px 20px max(22px,env(safe-area-inset-bottom));border:none;border-radius:20px 20px 0 0;

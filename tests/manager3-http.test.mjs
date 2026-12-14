@@ -47,6 +47,19 @@ if (!isset($_SERVER['HTTP_X_TEST_PENDING'])) {
     ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>'Когда хотите вылететь?']);
 }
 $writes=$pdo->cacheWrites;
+if (isset($_SERVER['HTTP_X_TEST_MEDIA'])) {
+    putenv('MAX_SEARCH_INCOMING_MEDIA_DIR='.__DIR__);
+    $png=base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAGUlEQVR4AQEOAPH/AAx4SBKqmwAOfFAojIIa+gQ00971XwAAAABJRU5ErkJggg==',true);
+    $key=substr(hash('sha256','max-inbound-image:2:1'),0,32);
+    file_put_contents(__DIR__.'/'.$key.'.bin',$png);
+    $meta=$pdo->quote(json_encode(['attachments'=>[
+        ['type'=>'contact'],['type'=>'audio'],
+        ['type'=>'image','token'=>'PRIVATE_TOKEN','name'=>'PRIVATE_NAME','local_media'=>[
+            'version'=>1,'id'=>$key,'size'=>strlen($png),'mime'=>'image/png','type'=>'image','name'=>'image.png']],
+    ]],JSON_THROW_ON_ERROR));
+    $pdo->mutate("UPDATE conversations SET channel='max' WHERE id=101;
+        UPDATE messages SET channel='max',metadata_json=$meta WHERE id=2");
+}
 register_shutdown_function(static function()use($pdo,$writes){
     if ($pdo->sourceWriteAttempts || $pdo->cacheWrites!==$writes) error_log('UNEXPECTED_WRITE');
 });
@@ -133,6 +146,37 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   };
   await expectDenied(401);
   session=await login(2);
+  const mediaHeaders={'Content-Type':'application/json','X-Manager3-Read':'1','X-Test-Media':'1',
+    'X-Manager3-Binding':session.binding,'X-Test-During-Session':'1'};
+  const detailWithFiles=await send(path,{method:'POST',headers:mediaHeaders,
+    body:JSON.stringify({action:'conversation',conversation_id:101,csrf:session.csrf})});
+  const files=(await detailWithFiles.json()).messages.at(-1).attachments;
+  assert.equal(files.length,1);
+  assert.deepEqual(files[0],{type:'image',index:1,revision:files[0].revision});
+  assert.match(files[0].revision,/^[a-f0-9]{64}$/);
+  const media={action:'attachment',conversation_id:101,message_id:2,attachment:1,revision:files[0].revision};
+  const requestMedia=(fields={},headers={})=>fetch(base+path,{method:'POST',
+    headers:{Cookie:cookie,...mediaHeaders,...headers},body:JSON.stringify({...media,csrf:session.csrf,...fields})});
+  const png=await requestMedia();
+  assert.equal(png.status,200);
+  assert.equal(png.headers.get('content-type'),'image/png');
+  assert.equal(png.headers.get('cache-control'),'no-store');
+  assert.equal(png.headers.get('set-cookie'),null);
+  assert.equal(png.headers.get('x-content-type-options'),'nosniff');
+  assert.equal(Buffer.from(await png.arrayBuffer()).toString('base64'),'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAGUlEQVR4AQEOAPH/AAx4SBKqmwAOfFAojIIa+gQ00971XwAAAABJRU5ErkJggg==');
+  for(const fields of [{conversation_id:102},{message_id:1},{attachment:-1},{attachment:21},{attachment:0},
+    {attachment:'1'},{revision:'f'.repeat(64)},{url:'https://example.test/'}]) {
+    const denied=await requestMedia(fields);
+    assert.ok(denied.status>=400 && denied.status<500);
+    assert.equal((await denied.json()).ok,false);
+  }
+  for(const race of ['revoke','moved','logout']) {
+    const denied=await requestMedia({},{'X-Test-Race':race});
+    assert.equal(denied.status,race==='logout'?401:403,race);
+    assert.equal((await denied.json()).ok,false);
+  }
+  session=await login(2);
+  assert.equal((await requestMedia()).status,403);
   const options={currentSession:()=>session,fetchImpl:send};
   const transport=createManager3Transport(options);
   let view;
