@@ -1029,7 +1029,86 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   await assert.rejects(produce(),/interface_producer_inactive/);
   for(const step of tail)step.number--;
   const another=await produce();
-  const verified=await produce();
+  // Exercise the actual GET client, including the 302 to archive storage.
+  // Only the two output values cross the verify step boundary.
+  const {collectRestoreOutputs}=require('../tools/manager3_restore_verify');
+  const eventPath=runner+'-event.json', outputPath=runner+'-outputs';
+  fs.writeFileSync(eventPath,R.wire({...event,repository:parent.repository}));
+  const verifyEnv={...env,GITHUB_JOB:'verify',GITHUB_EVENT_PATH:eventPath,GITHUB_WORKSPACE:runner,
+    GITHUB_WORKFLOW_SHA:merge,GITHUB_REPOSITORY_ID:String(parent.repository.id),GITHUB_TOKEN:'fixture'};
+  const storage='https://fixture.blob.core.windows.net/receipt';
+  let zipReads=0, deliveries=0;
+  const fetchImpl=async (url,options)=>{
+    assert.equal(options.method,'GET');
+    if(url===storage){
+      assert.deepEqual(options.headers,{});
+      assert.equal(options.redirect,'error');
+      zipReads++;
+      return new Response(f.archives.get(meta.id));
+    }
+    const {origin,pathname,search}=new URL(url);
+    assert.equal(origin,'https://api.github.com');
+    assert.equal(options.headers.Authorization,'Bearer fixture');
+    if(pathname===R.API_ROOT+'/actions/artifacts/'+meta.id+'/zip'){
+      assert.equal(options.redirect,'manual');
+      return Response.redirect(storage,302);
+    }
+    const raw=options.headers.Accept==='application/vnd.github.raw+json';
+    return new Response(JSON.stringify(await f.api('GET',pathname+search,undefined,raw)));
+  };
+  const emit=lines=>{
+    deliveries++;
+    fs.writeFileSync(outputPath,lines,{mode:0o600,flag:'wx'});
+  };
+  const runVerify=(changes={},extra={})=>collectRestoreOutputs({env:{...verifyEnv,...changes},
+    fetchImpl,output,restore,observe,readAsset,emit,...extra});
+  await assert.rejects(runVerify({GITHUB_WORKFLOW_SHA:base}),/restore_runner_context/);
+  await assert.rejects(runVerify({GITHUB_WORKSPACE:repository}),/restore_runner_checkout/);
+  await assert.rejects(runVerify({GITHUB_RUN_ATTEMPT:'2'}),/restore_runner_context/);
+  await assert.rejects(runVerify({GITHUB_REPOSITORY_ID:'1'}),/restore_runner_context/);
+  await assert.rejects(runVerify({},{fetchImpl:undefined}),/restore_runner_context/);
+  fs.writeFileSync(eventPath,R.wire({...event,repository:{...parent.repository,id:1}}));
+  await assert.rejects(runVerify({GITHUB_REPOSITORY_ID:'1'}),/restore_runner_origin/);
+  fs.writeFileSync(eventPath,R.wire({...event,repository:parent.repository}));
+  assert.equal(zipReads,0);
+  const denyArchive=async (url,options)=>url===storage?new Response(null,{status:403}):fetchImpl(url,options);
+  await assert.rejects(runVerify({},{fetchImpl:denyArchive}),/api_http_403/);
+  f.archives.set(meta.id,previous);
+  await assert.rejects(runVerify(),/artifact_digest_mismatch/);
+  f.archives.set(meta.id,archive);
+  await assert.rejects(runVerify({},{observe:async (...args)=>({...await observe(...args),
+    admission:{...grant,price_clear:false}})}),/restore_admission_changed/);
+  await assert.rejects(runVerify({},{observe:async (...args)=>{
+    active.id++;
+    return observe(...args);
+  }}),/interface_jobs_changed/);
+  active.id=verify.id;
+  // The signed response itself is timely. Expire only during the
+  // subsequent GETs, before either step value is handed to the runner.
+  let signed=false, delay=0;
+  const now=performance.now.bind(performance);
+  const clock=require('node:test').mock.method(performance,'now',()=>now()+delay);
+  try {
+    await assert.rejects(runVerify({},{
+      observe:async (...args)=>{signed=true;return observe(...args);},
+      fetchImpl:async (...args)=>{
+        if(signed)delay=10000;
+        return fetchImpl(...args);
+      }
+    }),/restore_admission_expired/);
+    assert.equal(delay,10000);
+  } finally { clock.mock.restore(); }
+  assert.equal(deliveries,0);
+  assert.equal(fs.existsSync(outputPath),false);
+  const readsBefore=zipReads;
+  const verified=await runVerify();
+  assert.equal(zipReads,readsBefore+1);
+  assert.equal(deliveries,1);
+  const runnerOutput=fs.readFileSync(outputPath,'utf8');
+  const outputsMatch=/^restore_request=([A-Za-z0-9_-]{86})\nrestore_signature=([A-Za-z0-9_-]{86})\n$/.exec(runnerOutput);
+  assert(outputsMatch);
+  const [,request,signature]=outputsMatch;
+  assert.deepEqual({request,signature},verified.proof_binding);
   const expected={...restored,transfer:{...transfer,zip_sha256:digest}};
   assert.deepEqual(verified.restore,expected);
   assert.equal(verified.verify_job_id,verify.id);
@@ -1049,8 +1128,8 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   active.id=verify.id;
   const encode=hex=>Buffer.from(hex,'hex').toString('base64url');
   assert.deepEqual(verified.proof_binding,{request:encode(verified.proof_digest+att.challenge),signature:encode(att.signature)});
-  const validBinding=vs.name=requestPrefix+verified.proof_binding.request;
-  const validSignature=ss.name=signaturePrefix+verified.proof_binding.signature;
+  const validBinding=vs.name=requestPrefix+request;
+  const validSignature=ss.name=signaturePrefix+signature;
   for(const name of [validBinding,validSignature]){
     assert(Buffer.byteLength(name)<=123);
     assert.match(name,/^Bind Manager3 restore (request|signature) - [a-zA-Z0-9_-]{86}$/);
@@ -1184,7 +1263,7 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   vs.name=names[1];
   await assert.rejects(check(),/interface_publication_mismatch/);
   assert(f.calls.slice(started).every(c=>c.method==='GET'));
-  console.log(JSON.stringify({synthetic:true,restore_preview:result,writes:0,verify_job_id:verify.id,verify_attestation:att,
+  console.log(JSON.stringify({synthetic:true,restore_preview:result,writes:0,runner_output:runnerOutput,verify_job_id:verify.id,verify_attestation:att,
     proof_digest:verified.proof_digest,receipt_binding:bound.slice(-64),verify_steps:[validBinding,validSignature],
     public_key:publicKey.export({format:'der',type:'spki'}).toString('hex'),installed,confirmation}));
   ds.name=names[0];
