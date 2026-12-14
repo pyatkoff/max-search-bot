@@ -262,12 +262,33 @@
     if(button.textContent!==label)button.textContent=label;
     button.dataset.aiState=state;button.title=hint;button.setAttribute('aria-label',label+'. '+hint);syncPreferences();
   }
+  // Two attempts can finish within the same SQL second on one revision.
+  // Legacy sources may omit both the attempt and the default source name.
+  const passiveAttempts=new WeakMap();
+  function validAttempt(item){
+    return item.prepared_version===undefined||typeof item.prepared_version==='string'&&/^[a-f0-9]{64}$/.test(item.prepared_version);
+  }
+  function samePrepared(a,b){
+    return a.revision===b.revision&&a.prepared_at===b.prepared_at&&a.should_draft===b.should_draft
+      &&(a.preparation_source??'chatgpt_assistant')===(b.preparation_source??'chatgpt_assistant')
+      &&a.prepared_version===b.prepared_version&&validAttempt(a);
+  }
+  function withdrawPassiveAttempt(result){
+    // Never withdraw a newer detail or a bound status. Those own different
+    // objects, even when the question and displayed wording have not changed.
+    const prior=passiveAttempts.get(S.detail?.draft_suggestion);
+    if(prior&&!samePrepared(prior,result))S.detail.draft_suggestion=null;
+    if(view?.result?.prepared===true&&!samePrepared(view.result,result)){
+      view.result=null;view.waitingPreparation=true;clearBody();status.textContent='Готовый ответ изменился. Проверьте новый вариант.';
+    }
+  }
   function rememberReady(result,saved,kind){
     if(!manager2()||!currentSnapshot(saved))return;
     const expires=kind==='prepared'?timeValue(result.expires_at):Date.now()+600000;
     if(!expires||expires<=Date.now())return;
     // A metadata poll must not erase the already read private text for this exact proposal.
-    const previous=ready?.kind===kind&&ready.revision===result.revision&&ready.prepared_at===result.prepared_at?ready:null;
+    const previous=ready?.kind===kind&&samePrepared(ready,result)?ready:null;
+    if(kind==='prepared'&&!previous)withdrawPassiveAttempt(result);
     window.clearTimeout?.(expiryTimer);expiryTimer=null;
     ready={...previous,...result,snapshot:saved,kind,expires,prepared_at:result.prepared_at||new Date().toISOString()};
     if(kind==='prepared'&&view&&!view.stale&&hasReadyProposal(ready,saved)&&currentSnapshot(view.snapshot)
@@ -340,6 +361,9 @@
       if(result?.ok===true&&result.prepared===true&&typeof result.should_draft==='boolean'&&typeof result.revision==='string'&&result.revision&&result.latest_message_id===saved.snapshot.latest){
         if(saved.automatic)saved.automatic.phase='complete';
         if(ready?.kind!=='generated'){
+          if(!validAttempt(result)||!(timeValue(result.expires_at)>Date.now())){
+            withdrawPassiveAttempt(result);clearReady();renderButton();return;
+          }
           rememberReady(result,saved.snapshot,'prepared');
           const nativeGhost=result.preparation_source==='manager2_automatic'&&result.should_draft;
           if(!hasReadyProposal(ready,saved.snapshot)&&(!nativeGhost||acceptsPassiveGhost())){
@@ -348,11 +372,13 @@
             if(!isCurrent())return;
             if(unsupportedResult(proposal)){markProjectUnsupported(saved.snapshot);return}
             if(proposal?.http_status===403||proposal?.http_status===404){saved.blocked=true;clearReady();resetSession({keepReady:true});return}
-            if((!result.preparation_policy||proposal.preparation_policy?.allowed===true&&proposal.preparation_policy.binding===result.preparation_policy.binding)&&hasReadyProposal(proposal,saved.snapshot)&&proposal.prepared===true&&proposal.should_draft===result.should_draft&&proposal.revision===result.revision&&proposal.prepared_at===result.prepared_at){
+            if((!result.preparation_policy||proposal.preparation_policy?.allowed===true&&proposal.preparation_policy.binding===result.preparation_policy.binding)&&hasReadyProposal(proposal,saved.snapshot)&&proposal.prepared===true&&samePrepared(proposal,result)
+                &&timeValue(proposal.expires_at)>Date.now()&&timeValue(result.expires_at)>Date.now()){
               if(!(nativeGhost||proposal.draft_suggestion)||acceptsPassiveGhost()){
                 if(proposal.draft_suggestion?.latest_message_id===saved.snapshot.latest
                     &&canCompose()&&!detail.owner_read&&!detail.supervisor_read){
                   detail.draft_suggestion=proposal.draft_suggestion;
+                  passiveAttempts.set(detail.draft_suggestion,result);
                   // Arrival is independent of typing. Only the editor can
                   // report an impression, or attach a receipt to a real read.
                   window.WorkspaceV2ReplyEditor?.receiveGhostDetail?.(detail,'preview',trip);
@@ -638,7 +664,11 @@
         if(!isCurrent()){sync();return false}
         if(unsupportedResult(registered)){markProjectUnsupported(saved);return false}
         if(registered?.http_status===403||registered?.http_status===404){resetSession();return false}
-        if(!validResult(registered,saved)||registered.prepared!==true||registered.revision!==result.revision||registered.draft!==result.draft||registered.prepared_at!==result.prepared_at){
+        if(!validResult(registered,saved)||registered.prepared!==true||!samePrepared(registered,result)||registered.draft!==result.draft){
+          if(validResult(registered,saved)&&registered.prepared===true){
+            withdrawPassiveAttempt(registered);clearReady();
+            showInsertionIssue(saved,'AI-подсказка изменилась. Проверьте актуальный вариант.');return false;
+          }
           view.insertionIssue=true;status.textContent='Не удалось проверить сохранённый AI-ответ. Текст и файлы сохранены. Повторите вставку.';return false;
         }
         draftId=validDraftId(registered.draft_id)?registered.draft_id:null;
@@ -693,7 +723,8 @@
       if(!isCurrent())return false;
       if(unsupportedResult(result)){markProjectUnsupported(saved);showInsertionIssue(saved,unsupportedProjectText);return false}
       if(result?.http_status===403||result?.http_status===404){resetSession();return false}
-      if(!validResult(result,saved)||result.prepared!==true||result.revision!==candidate.revision||result.draft!==candidate.draft||result.prepared_at!==candidate.prepared_at){
+      if(!validResult(result,saved)||result.prepared!==true||!samePrepared(result,candidate)||result.draft!==candidate.draft){
+        if(validResult(result,saved)&&result.prepared===true)withdrawPassiveAttempt(result);
         clearReady();showInsertionIssue(saved,result?.ok===true?'AI-подсказка изменилась. Проверьте актуальный вариант.':'Не удалось проверить AI-подсказку. Текст и файлы сохранены. Повторите проверку.');return false;
       }
       if($('replyText').value!=='')return false;

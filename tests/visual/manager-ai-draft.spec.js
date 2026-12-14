@@ -13,7 +13,7 @@ const visualPreparedAt=new Date().toISOString();
 const prepared=(changes={})=>proposal({prepared:true,prepared_at:visualPreparedAt,expires_at:new Date(Date.now()+3600000).toISOString(),source:'chatgpt',draft_id:null,...changes});
 // Render the actual PHP shell and canonical assets. Every identity, message,
 // proposal and HTTP response in this fixture is synthetic and stays in loopback.
-async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hideNotice=false,supervisor=false,owner=false,ownerState='manager',previewHandler=null,blocked=false,manualTask=false,profilePanel=false,preparationControls=false,unsupportedProject=false,nativeGhost=false,ghostProbe=null,ghostBinding=null,ghostEvent=null,ghostAudit=null}={}){
+async function setup(page,{readiness=false,automatic=false,ensureHandler=null,preparedStatus=null,hideNotice=false,supervisor=false,owner=false,ownerState='manager',previewHandler=null,blocked=false,manualTask=false,profilePanel=false,preparationControls=false,unsupportedProject=false,nativeGhost=false,ghostProbe=null,ghostBinding=null,ghostEvent=null,ghostAudit=null}={}){
   const calls=[],unexpected=[],errors=[],messages=new Map(),suggestions=new Map(),readStates=new Map();
   let preparationHandler=null;const personal=require('./fixtures/personal-workspace-default').emptyPersonalWorkspaceSnapshot();
   let profileHandler=null,profileRevision='1'.repeat(64);const profiles=new Map(),handoffContexts=new Map();
@@ -83,6 +83,7 @@ async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hi
     }
     if(url.pathname==='/manager/ai-draft.php'){
       expect(data.csrf).toBe('fixture-csrf');expect([11,12]).toContain(data.conversation_id);
+      if(preparedStatus&&data.action==='prepared_status')return reply(await preparedStatus(data));
       if(ghostAudit&&data.action==='prepared_status'&&data.ghost_audit===true){
         expect([data.conversation_id,data.latest_message_id]).toEqual([11,35]);
         return reply({ok:true,prepared:false,automatic_preparation:false,ghost_audit:await ghostAudit()});
@@ -2432,5 +2433,153 @@ test('Native Ghost Text attributes passive delivery only to the current preview 
   expect(events()[0].ghost_delivery.to_visible_ms).toBeGreaterThanOrEqual(0);
   expect(state.previewCalls()).toHaveLength(1);
   await expect(reply).toHaveValue('');
+  clean(state);
+});
+
+for(const width of [390,1440])for(const mode of ['replacement','typing','source','same','legacy','newer'])
+test('Native Ghost Text separates prepared attempts in one second '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  await page.clock.install();
+  const replacement=!['same','legacy'].includes(mode),manual=['typing','source'].includes(mode);
+  let next=false,releasePreview,releaseStatus;
+  const metadata=()=>({ok:true,prepared:true,latest_message_id:35,should_draft:true,revision:'1'.repeat(64),
+    prepared_at:visualPreparedAt,expires_at:prepared().expires_at,
+    preparation_source:mode==='source'&&next?'chatgpt_assistant':'manager2_automatic',
+    prepared_version:['legacy','source'].includes(mode)?undefined:(next?'2':'1').repeat(64)});
+  const state=await setup(page,{nativeGhost:true,preparedStatus:async()=>{
+    if(next&&mode==='newer')await new Promise(resolve=>{releaseStatus=resolve});
+    return metadata();
+  },previewHandler:async()=>{
+    if(next)await new Promise(resolve=>{releasePreview=resolve});
+    const draft=next?'Новые условия':'Прежние условия';
+    return {body:prepared({...metadata(),draft,draft_suggestion:next&&mode==='source'?null:
+      nativeSuggestion(35,{latest_message_id:35,draft,ghost_version:(next?'b':'a').repeat(64)})})};
+  }});
+  const ghost=page.locator('.m2ReplyGhostText'),reply=page.locator('#replyText');
+  await expect(ghost).toHaveText('Прежние условия');
+  if(manual)await reply.fill('Мой ответ');
+  await openAi(page);
+  await expect(page.locator('.aiDraftText')).toHaveText('Прежние условия');
+  // The independent transcript poll cannot supply the new text here.
+  await page.route('**/manager/api.php',route=>route.request().postDataJSON().action==='detail'
+    ?route.fulfill({status:503,json:{ok:false}}):route.fallback());
+  next=replacement;
+  await page.clock.fastForward(16000);
+  await expect.poll(()=>state.statusCalls().length).toBe(2);
+  if(mode==='newer'){
+    await expect.poll(()=>!!releaseStatus).toBe(true);
+    await page.unroute('**/manager/api.php');
+    await refreshGhost(page,state,35,{latest_message_id:35,ghost_version:'c'.repeat(64),draft:'Новый снимок'});
+    releaseStatus();
+    await settled(page);
+    await expect(ghost).toHaveText('Новый снимок');
+    expect(state.previewCalls()).toHaveLength(1);
+  }else if(replacement){
+    try{
+      await expect.poll(()=>!!releasePreview,{timeout:1800}).toBe(true);
+      await expect(ghost).toHaveText('');
+      await expect(page.locator('.aiDraftBody')).not.toContainText('Прежние условия');
+      await expect(reply).toHaveValue(manual?'Мой ответ':'');
+    }finally{releasePreview?.()}
+    await expect(page.locator('.aiDraftText')).toHaveText('Новые условия');
+    if(manual)await expect(reply).toHaveValue('Мой ответ');
+    if(mode==='typing')await reply.fill('');
+    await expect(ghost).toHaveText(mode==='source'?'':'Новые условия');
+    expect(state.previewCalls()).toHaveLength(2);
+  }else{
+    await settled(page);
+    await expect(ghost).toHaveText('Прежние условия');
+    expect(state.previewCalls()).toHaveLength(1);
+  }
+  expect(state.calls.filter(c=>c.action==='ghost_text_status')).toEqual([]);
+  expect(state.aiCalls()).toEqual([]);
+  clean(state);
+});
+
+for(const width of [390,1440])for(const mode of ['other','missing','invalid','expired','expired preview'])
+test('Native Ghost Text refuses an inconsistent prepared preview '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const expired=new Date(Date.now()-10000).toISOString();
+  const metadata={ok:true,prepared:true,latest_message_id:35,should_draft:true,revision:'1'.repeat(64),
+    prepared_at:visualPreparedAt,expires_at:mode==='expired'?expired:prepared().expires_at,
+    preparation_source:'manager2_automatic',prepared_version:mode==='invalid'?'bad':'1'.repeat(64)};
+  const state=await setup(page,{nativeGhost:true,preparedStatus:async()=>metadata,previewHandler:async()=>({
+    body:prepared({...metadata,prepared_version:mode==='other'?'2'.repeat(64):mode==='missing'?undefined:metadata.prepared_version,
+      expires_at:mode==='expired preview'?expired:metadata.expires_at,
+      draft_suggestion:nativeSuggestion(35,{latest_message_id:35,ghost_version:'b'.repeat(64)})})
+  })});
+  await expect.poll(()=>state.statusCalls().length).toBe(1);
+  await settled(page);
+  expect(state.previewCalls()).toHaveLength(['expired','invalid'].includes(mode)?0:1);
+  await expect(page.locator('.m2ReplyGhost')).toBeHidden();
+  await expect(page.locator('#replyText')).toHaveValue('');
+  expect(state.calls.filter(c=>c.action==='ghost_text_event')).toEqual([]);
+  clean(state);
+});
+
+for(const width of [390,1440])for(const changed of [true,false])
+test('Native Ghost Text checks the prepared attempt at explicit insertion '+changed+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const original=prepared({preparation_source:'manager2_automatic',prepared_version:'1'.repeat(64)});
+  const state=await setup(page,{nativeGhost:true,previewHandler:async()=>({body:original})});
+  state.setAI(async data=>({body:data.action==='prepared'
+    ?{...original,prepared_version:(changed?'2':'1').repeat(64),draft_id:'a'.repeat(32)}
+    :{ok:true,revision:original.revision,latest_message_id:35,draft_id:data.draft_id}}));
+  const reply=page.locator('#replyText');
+  await reply.fill('Мой ответ');
+  await openAi(page);
+  await expect(page.locator('.aiDraftText')).toHaveText(original.draft);
+  await page.locator('#aiDraftInsert').click();
+  await expect.poll(()=>state.aiCalls().length).toBeGreaterThan(0);
+  await settled(page);
+  await expect(reply).toHaveValue(changed?'Мой ответ':'Мой ответ\n'+original.draft,{timeout:1000});
+  expect(state.aiCalls().map(c=>c.action)).toEqual(changed?['prepared']:['prepared','validate']);
+  clean(state);
+});
+
+for(const width of [390,1440])test('Native Ghost Text withdraws the superseded passive attempt after explicit rejection '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const meta={ok:true,prepared:true,latest_message_id:35,should_draft:true,revision:'1'.repeat(64),
+    prepared_at:visualPreparedAt,expires_at:prepared().expires_at,preparation_source:'manager2_automatic',prepared_version:'1'.repeat(64)};
+  const state=await setup(page,{nativeGhost:true,preparedStatus:async()=>meta,previewHandler:async()=>({body:prepared({...meta,
+    draft_suggestion:nativeSuggestion(35,{latest_message_id:35,ghost_version:'a'.repeat(64)})})})});
+  const ghost=page.locator('.m2ReplyGhost'),reply=page.locator('#replyText');
+  await expect(ghost).toBeVisible();
+  await reply.fill('Мой ответ');
+  state.setAI(async()=>({body:prepared({...meta,prepared_version:'2'.repeat(64),draft_id:'a'.repeat(32),draft:'Новый ответ'})}));
+  await openAi(page);
+  await page.locator('#aiDraftInsert').click();
+  await expect.poll(()=>state.aiCalls().length).toBe(1);
+  await settled(page);
+  await expect(reply).toHaveValue('Мой ответ');
+  await page.locator('.aiDraftClose').click();
+  await reply.fill('');
+  await settled(page);
+  await expect(ghost).toBeHidden({timeout:800});
+  expect(state.aiCalls().map(c=>c.action)).toEqual(['prepared']);
+  clean(state);
+});
+
+for(const width of [390,1440])for(const mode of ['expired','invalid','offline'])
+test('Native Ghost Text distinguishes a rejected successor from an outage '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  await page.clock.install();
+  const meta={ok:true,prepared:true,latest_message_id:35,should_draft:true,revision:'1'.repeat(64),
+    prepared_at:visualPreparedAt,expires_at:prepared().expires_at,preparation_source:'manager2_automatic',prepared_version:'1'.repeat(64)};
+  let next=false;
+  const state=await setup(page,{nativeGhost:true,preparedStatus:async()=>!next?meta:mode==='offline'?{ok:false,error:'unavailable'}:
+    {...meta,prepared_version:mode==='invalid'?'bad':'2'.repeat(64),expires_at:mode==='expired'?new Date(Date.now()-10000).toISOString():meta.expires_at},
+    previewHandler:async()=>({body:prepared({...meta,draft_suggestion:nativeSuggestion(35,{latest_message_id:35,ghost_version:'a'.repeat(64)})})})});
+  const ghost=page.locator('.m2ReplyGhost');
+  await expect(ghost).toBeVisible();
+  await page.route('**/manager/api.php',route=>route.request().postDataJSON().action==='detail'
+    ?route.fulfill({status:503,json:{ok:false}}):route.fallback());
+  next=true;
+  await page.clock.fastForward(16000);
+  await expect.poll(()=>state.statusCalls().length).toBe(2);
+  await settled(page);
+  await expect(ghost).toBeVisible({visible:mode==='offline',timeout:800});
+  expect(state.previewCalls()).toHaveLength(1);
+  expect(state.aiCalls()).toEqual([]);
   clean(state);
 });
