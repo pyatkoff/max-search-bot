@@ -419,7 +419,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // Only explicit totals and comparisons. Unrecognised wording still
   // needs the manager's review. Text never supplies a price to the plan.
   function checkClaim(part,facts) {
-    if (!facts?.length) return null;
+    if (!facts) return null;
     const text=canonical(part.trim()).replace(/[.!]+$/u,'').toLowerCase();
     const pair=facts.length===2;
     if (text==='итоги равны' || text==='итоги за всех равны') return pair && facts[0].total===facts[1].total;
@@ -436,35 +436,45 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       return facts.some(offer=>offer.total===amount);
     }
 
-    const label=/^(первый|второй)(?: вариант)?(?= |:)|^вариант ([12])(?= |:)|^у (первого|второго) /.exec(text);
+    // Qualifiers refer to the full party total. Match only a direct
+    // assertion, never a question or a comparison excluding baggage.
+    const qualifier=/(?:^| )(по цене|с багажом|с уч[её]том багажа)(?= |$)/u.exec(text);
+    const order=(qualifier ? text.replace(qualifier[0],'').trimStart() : text)
+      .replace(/^(выгоднее|дешевле|дороже) ((?:первый|второй)(?: вариант)?|вариант [12])$/u,'$2 $1');
+    const label=/^(первый|второй)(?: вариант)?(?= |:)|^вариант ([12])(?= |:)|^у (первого|второго) /.exec(order);
     if (!label) return null;
     const first=label[2] ? label[2]==='1' : (label[1]||label[3]).startsWith('перв');
     // A reply with just #2 still has offer number 2. An equal total
     // does not qualify the omitted offer.
     const own=facts.find(offer=>offer.number===(first?1:2));
-    const claim=text.slice(label[0].length).trimStart();
+    const claim=order.slice(label[0].length).trimStart();
+    const withBags=qualifier && qualifier[1]!=='по цене';
+    const supported=own && (!withBags || own.outBags>0 || own.inBags>0);
     if (!label[3]) {
       const price=/^(?:стоит |[:—–-] ?)(.+)$/.exec(claim);
       if (price) {
         const amount=statedAmount(price[1]);
-        return amount===null ? null : amount===own?.total;
+        return amount===null ? null : !!supported && amount===own.total;
       }
     }
     // A direct comparison requires both offers in the reply.
-    const cheaper=pair && own.total<facts[first?1:0].total;
-    const dearer=pair && own.total>facts[first?1:0].total;
+    const comparable=pair && supported;
+    const cheaper=comparable && own.total<facts[first?1:0].total;
+    const dearer=comparable && own.total>facts[first?1:0].total;
     if (label[3]) {
       if (claim==='ниже цена' || claim==='цена ниже') return cheaper;
       if (claim==='выше цена' || claim==='цена выше') return dearer;
       return null;
     }
-    const comparison=/^(дешевле|дороже)(?:( на |, всего )(.+))?$/.exec(claim);
-    if (!comparison) return null;
-    const correctOrder=comparison[1]==='дешевле' ? cheaper : dearer;
-    if (!comparison[2]) return correctOrder;
-    const amount=statedAmount(comparison[3]);
+    const comparison=/^(?:обойд[её]тся )?(дешевле|дороже|выгоднее)(?: (первого|второго)(?: варианта)?)?(?:( на |, всего )(.+))?$/.exec(claim);
+    if (!comparison || claim.endsWith('?')) return null;
+    const [,direction,other,kind,value]=comparison;
+    if (other && (other==='первого')===first) return false;
+    const correctOrder=direction==='дороже' ? dearer : cheaper;
+    if (!kind || !correctOrder) return correctOrder;
+    const amount=statedAmount(value);
     if (amount===null) return null;
-    return correctOrder && amount===(comparison[2]===' на ' ? Math.abs(facts[0].total-facts[1].total) : own.total);
+    return amount===(kind===' на ' ? Math.abs(facts[0].total-facts[1].total) : own.total);
   }
 
   // Check a direct itinerary statement against a single leg of a single
@@ -507,16 +517,21 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
 
   // Keep the original words. Never replace a number in a sentence that
   // might still recommend the wrong option.
+  // A lowercase continuation can follow a complete comparison. Avoid
+  // splitting currency abbreviations such as “тыс. рублей”.
+  const sentenceBreak=/(?<=[.!?…])(?=[ \t\u00a0\u2009\u202f]+[\p{Lu}\p{Extended_Pictographic}0-9«])|(?<=(?:выгоднее|дороже|дешевле|первого|второго|багажом|багажа|₽)[.!])(?=\s+\p{Ll})/u;
   function inspectReply(text,retired,facts) {
     if (!text) return null;
-    const removed=[], kept=[];
+    const removed=[], kept=[], spans=[];
+    let input=0, output=0;
     let obsolete=false, conflict=false, unconfirmed=false, route=false, bags=false;
     for (const line of text.split('\n')) {
+      const lineStart=input, spanStart=spans.length;
       let rest='', affected=false;
-      for (const part of line.split(/(?<=[.!?…])(?=[ \t\u00a0\u2009\u202f]+[\p{Lu}\p{Extended_Pictographic}0-9«])/u)) {
+      for (const part of line.split(sentenceBreak)) {
         // A current difference can equal a retired fee. Only a fully
         // matched statement can establish what the amount refers to.
-        const claim=checkClaim(part,facts);
+        const claim=checkClaim(part,facts || (retired ? [] : null));
         const context=baggageContext(part,facts);
         const issue=claim===true?null:amountIssue(part,retired,facts,context.offers);
         const bagMismatch=!!(facts || retired) && baggageMismatch(context.text,context.offers);
@@ -529,13 +544,36 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           unconfirmed ||= issue==='unconfirmed' && claim!==false;
           affected=true;
           removed.push(part.trim());
-        } else rest+=rest?part:part.trimStart();
+        } else {
+          const piece=rest?part:part.trimStart();
+          spans.push([input+part.length-piece.length,output+rest.length,piece.length]);
+          rest+=piece;
+        }
+        input+=part.length;
       }
-      if (!affected) kept.push(line);
-      else if (rest) kept.push(rest);
+      if (!affected) {
+        spans.length=spanStart;
+        spans.push([lineStart,output,line.length]);
+      }
+      input++; // newline
+      if (!affected || rest) {
+        const lineText=affected?rest:line;
+        kept.push(lineText);
+        output+=lineText.length+1;
+      }
     }
     if (!removed.length) return null;
-    return {before:text,after:kept.join('\n'),phrases:removed.join('\n'),obsolete,conflict,unconfirmed,route,bags};
+    // Offsets are UTF-16 selection positions. Repeated phrases can have
+    // identical text, so map the retained spans, not a substring search.
+    function position(offset) {
+      let last=0;
+      for (const [start,target,length] of spans) {
+        if (offset<start) break;
+        last=target+Math.min(length,offset-start);
+      }
+      return last;
+    }
+    return {before:text,position,after:kept.join('\n'),phrases:removed.join('\n'),obsolete,conflict,unconfirmed,route,bags};
   }
 
   function tripEditor(item,active,changed,onChange) {
@@ -1023,8 +1061,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         draft.direction=field.selectionDirection;
       }
     }
-    function resume() {
-      const draft=item.draft;
+    function resume(draft=item.draft) {
       field.focus();
       if (draft) field.setSelectionRange(draft.start,draft.end,draft.direction);
     }
@@ -1063,7 +1100,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       else delete item.draft;
       review=!!draft.text;
       update();
-      resume();
+      resume(draft);
     }
     const park=button('m3in-only','Отложить фразы с прежней ценой',event=>{
       if (!active() || park.hidden || event.detail>1 || changed || !preview.hidden ||
@@ -1073,8 +1110,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       remember();
       item.previous={draft:item.draft,after:proposal.ghostOnly?null:proposal.after};
       const next=manual(proposal.after,original(item.draft));
-      next.start=next.end=next.text.length;
-      next.direction='none';
+      next.start=proposal.position(item.draft.start);
+      next.end=proposal.position(item.draft.end);
+      next.direction=item.draft.direction;
       replaceDraft(next,proposal.ghostOnly);
     });
     function canRestore() {
@@ -1100,7 +1138,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         (mixed?'Отложить неподтверждённые фразы':'Отложить фразы о перелёте'):
         issue?.unconfirmed && !issue.obsolete?'Отложить неподтверждённые фразы':
         issue?.conflict && !issue.obsolete
-        ? (item.confirmed.facts.length===1?'Отложить неподтверждённые фразы':'Отложить неверное сравнение')
+        ? (item.confirmed?.facts.length===2?'Отложить неверное сравнение':'Отложить неподтверждённые фразы')
         : 'Отложить фразы с прежней ценой';
       if (park.textContent!==label) park.textContent=label;
       if (proposal && proposal.after===original(item.draft)) {
@@ -1180,6 +1218,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         issue?.unconfirmed && !issue.obsolete?
           (quote?'В тексте есть сумма, которой нет в расчёте.':'В тексте есть цена без подтверждённой подборки.')+
           (proposal?' Сверьте цену или отложите фразу.':' Сверьте цену.'):
+        issue?.conflict && !issue.obsolete && !item.confirmed?
+          'Подборка убрана. Сверьте сравнение в тексте.':
         issue?.conflict && !issue.obsolete && item.confirmed.facts.length===1?
           'В ответе только вариант '+item.confirmed.facts[0].number+' · '+rubles(item.confirmed.facts[0].total)+' за всех. '+
           (proposal?'Исправьте текст или отложите неподтверждённые фразы.':'Сверьте текст с выбранным вариантом.'):

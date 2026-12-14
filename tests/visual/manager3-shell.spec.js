@@ -4805,8 +4805,10 @@ for (const expireFirst of [true,false]) {
       await expect(field).toHaveValue(manual);
       await expect(park).toBeHidden({timeout:1000});
     } else {
+      await field.evaluate(t=>t.setSelectionRange(2,6,'backward'));
       await park.click();
       await expect(field).toHaveValue(ghost);
+      expect(await field.evaluate(t=>[t.selectionStart,t.selectionEnd,t.selectionDirection])).toEqual([2,6,'backward']);
       await page.clock.fastForward(65000);
       await expect(field).toHaveValue('',{timeout:1000});
       await expect(dialog.locator('.m3in-answer')).toBeEmpty();
@@ -5502,11 +5504,11 @@ for (const width of [390,1440]) {
     await expect(field).toHaveValue(text);
     await expect(review).toBeDisabled();
     for (const invalid of ['Даты различаются.', 'Итоги за всех равны.', 'Итоги равны.', 'Вариант 1: 215 000 ₽.', 'Итого:209000 ₽.',
-      'Первый стоит 215000.', 'Второй дешевле.', 'Первый дороже.', 'У второго цена ниже.', 'Итого 209 000 ₽.', 'Второй стоит 209 тыс. ₽.']) {
+      'С багажом первый вариант стоит 215 000 ₽.', 'Первый стоит 215000.', 'Второй дешевле.', 'Первый дороже.', 'У второго цена ниже.', 'Итого 209 000 ₽.', 'Второй стоит 209 тыс. ₽.']) {
       await field.fill(invalid);
       await expect(review).toBeDisabled({timeout:900});
     }
-    for (const valid of ['Второй дешевле?', 'До пляжа пять минут.', 'Итого 215 тыс. рублей.', 'Без багажа 209 000 ₽.', 'Рейс SU 303.']) {
+    for (const valid of ['С багажом второй вариант стоит 215 000 ₽.', 'Второй дешевле?', 'До пляжа пять минут.', 'Итого 215 тыс. рублей.', 'Без багажа 209 000 ₽.', 'Рейс SU 303.']) {
       await field.fill(valid);
       await expect(review).toBeEnabled({timeout:900});
     }
@@ -5514,6 +5516,8 @@ for (const width of [390,1440]) {
     await toggle.click();
     await apply('1');
     await expect(dialog.locator('.m3in-outdated')).toHaveText(correct);
+    await field.fill('Второй стоит 215 000 ₽ с багажом.');
+    await expect(review).toBeDisabled();
     await toggle.click();
     await apply('2');
     await field.fill('Без багажа 209 000 ₽.');
@@ -6467,5 +6471,90 @@ for (const lost of [false,true]) {
     await stale.evaluate(b=>b.click());
     expect(await output.textContent()).toBe('');
     expect(errors).toEqual([]);
+  });
+}
+
+for (const width of [320,1440]) {
+  base('Manager3 CORE retires a manual recommendation after narrowing the reply at '+width,async({page})=>{
+    const {errors,calls}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:800});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+    const toggle=dialog.locator('.m3in-trip-toggle'), groups=dialog.locator('fieldset');
+    const outdated=dialog.locator('.m3in-outdated'), review=dialog.getByRole('checkbox');
+    const check=dialog.locator('.m3in-check'), preview=dialog.locator('.m3in-answer');
+    const apply=async()=>{
+      await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+      await dialog.locator('.m3in-trip-apply').click();
+    };
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(groups,'Море','214000');
+    await dialog.getByText('Добавить второй вариант').click();
+    const second=groups.last();
+    await fillTrip(second,'Сад','209000','extra');
+    await second.locator('[data-trip=outFee]').fill('3000');
+    await second.locator('[data-trip=inFee]').fill('3000');
+    await apply();
+    const claim='С багажом первый вариант выгоднее.', note='🌴 Рядом пляж.';
+    const text=claim+' '+note+' До моря пять минут.';
+    await field.fill(text);
+    await expect(outdated).toBeHidden();
+    await field.fill('Выгоднее второй вариант.');
+    await expect(outdated).toHaveText('Выгоднее второй вариант.',{timeout:1000});
+    await field.fill(text);
+    await toggle.click();
+    await dialog.getByRole('combobox',{name:'В ответ туристу',exact:true}).selectOption('1');
+    await apply();
+    await expect(field).toHaveValue(text);
+    await expect(outdated).toHaveText(claim);
+    await expect(review).toBeDisabled();
+    await expect(check).toBeDisabled();
+    for (const phrase of ['Второй вариант дешевле с багажом.','По цене выгоднее вариант 1.','Первый обойдётся дешевле.']) {
+      await field.fill(phrase);
+      await expect(outdated).toHaveText(phrase);
+    }
+    for (const phrase of ['Первый вариант выгоднее?','Второй удобнее по времени.','Пляж ближе.','Уточню, какой вариант дешевле.']) {
+      await field.fill(phrase);
+      await expect(outdated).toBeHidden();
+    }
+    await field.fill(text);
+    const start=text.indexOf('пляж'), selection=()=>field.evaluate(t=>[t.selectionStart,t.selectionEnd,t.selectionDirection]);
+    await field.evaluate((t,i)=>t.setSelectionRange(i,i+4,'backward'),start);
+    await dialog.getByText('Отложить неподтверждённые фразы').click();
+    await expect(field).toHaveValue(note+' До моря пять минут.');
+    const offset=note.indexOf('пляж');
+    expect(await selection()).toEqual([offset,offset+4,'backward']);
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(note);
+    await expect(preview).toContainText('Море · 214 000 ₽');
+    await expect(preview).not.toContainText('выгоднее');
+    await expect(preview).not.toContainText('Сад');
+    await check.click();
+    await dialog.getByText('Предыдущий текст',{exact:true}).click();
+    await dialog.getByText('Вернуть прежний текст').click();
+    await expect(field).toHaveValue(text);
+    expect(await selection()).toEqual([start,start+4,'backward']);
+    await toggle.click();
+    await dialog.getByText('Убрать подборку').click();
+    await expect(outdated).toHaveText(claim);
+    for (const phrase of ['Первый вариант с учётом багажа выгоднее.', 'Первый вариант выгоднее второго.']) {
+      await field.fill(phrase);
+      await expect(outdated).toHaveText(phrase,{timeout:1100});
+    }
+    const rest='рядом пляж.\n  Тихий пляж.';
+    const mixed=claim+' '+rest;
+    await field.fill(mixed);
+    await expect(outdated).toHaveText(claim);
+    await field.evaluate(t=>t.setSelectionRange(t.value.lastIndexOf('пляж'),t.value.length-1,'backward'));
+    await dialog.getByText('Отложить неподтверждённые фразы').click();
+    await expect(field).toHaveValue(rest);
+    expect(await selection()).toEqual([rest.lastIndexOf('пляж'),rest.length-1,'backward']);
+    await field.fill('Первый дешевле.');
+    await expect(review).toBeDisabled();
+    expect(errors).toEqual([]);
+    expect(calls.every(([action])=>['session','inbox','conversation'].includes(action))).toBe(true);
   });
 }
