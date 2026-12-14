@@ -2739,3 +2739,85 @@ test('Native Ghost Text keeps passive access checks scoped to their request '+mo
   expect(state.aiCalls().map(c=>c.action)).toEqual(mode==='inspect'?[]:['prepared']);
   clean(state);
 });
+
+for(const width of [390,1440])for(const mode of ['return','online','disabled','forbidden','manual','still unavailable','manual denial','other account'])
+test('Native Ghost Text waits for fresh preferences after session recovery '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  let reads=0;
+  const state=await setup(page,{nativeGhost:true,preparationControls:true,readiness:true,previewHandler:async()=>{
+    const draft=reads?'Свежий ответ':'До проверки сеанса';
+    return {body:prepared({preparation_source:'manager2_automatic',draft,draft_suggestion:nativeSuggestion(35,{
+      draft,latest_message_id:35,ghost_version:(reads?'b':'a').repeat(64)})})};
+  }});
+  const reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhostText');
+  await expect(ghost).toHaveText('До проверки сеанса');
+  if(mode==='manual')await reply.fill('Своя формулировка');
+  await page.route('**/manager/personal-workspace-api.php',async route=>{
+    if(route.request().postDataJSON().action!=='snapshot')return route.fallback();
+    if(++reads===1||mode==='still unavailable')return mode==='forbidden'?route.fulfill({status:403,json:{ok:false,error:'forbidden'}}):
+      mode==='online'?route.abort('internetdisconnected'):route.fulfill({status:503,json:{ok:false,error:'storage_unavailable'}});
+    if(mode==='disabled'||mode==='manual denial')state.personal.state.ai_preparation={next_rule_version:2,all:{enabled:false,until_utc:null,version:1},conversations:{}};
+    return route.fallback();
+  });
+  if(mode==='other account')await page.route('**/manager/api.php',route=>route.request().postDataJSON().action==='login'
+    ?route.fulfill({json:{ok:true,manager:{id:8,role:'manager',is_working:true},csrf:'fixture-csrf',projects:[]}}):route.fallback());
+  await page.evaluate(()=>WorkspaceV2.showAuthRecovery());
+  await page.locator('#managerAuthLogin').fill('synthetic-account');
+  await page.locator('#managerAuthPassword').fill('synthetic-password');
+  await page.locator('#managerAuthSubmit').click();
+  await expect(page.locator('#managerAuthRecovery')).toBeHidden();
+  if(mode!=='other account')await expect(reply).toBeEnabled();
+  await expect.poll(()=>reads).toBe(1);
+  await settled(page);
+  expect(await page.evaluate(()=>WorkspaceV2PersonalWorkspace.supportsAiReadiness())).toBe(false);
+  await expect(ghost).toHaveText('');
+  expect(state.statusCalls()).toHaveLength(1);
+  expect(state.previewCalls()).toHaveLength(1);
+  if(mode==='online'){
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  }else{
+    await ghostTabHidden(page,true);
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await settled(page);
+    expect(reads).toBe(1);
+    if(mode==='still unavailable'||mode==='manual denial'){
+      // Both events wait for the same transcript. A deliberate reload of
+      // preferences can consume the retry first, including a new prohibition.
+      let release;
+      const holdDetail=async route=>{
+        if(route.request().postDataJSON().action==='detail')await new Promise(resolve=>{release=resolve});
+        return route.fallback();
+      };
+      await page.route('**/manager/api.php',holdDetail);
+      await ghostTabHidden(page,false);
+      await expect.poll(()=>!!release).toBe(true);
+      try{
+        await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+        await settled(page);
+        expect(reads).toBe(1);
+        if(mode==='manual denial')expect(await page.evaluate(()=>WorkspaceV2PersonalWorkspace.snapshot())).toBe(true);
+      }finally{release()}
+      await page.evaluate(()=>WorkspaceV2Conversation.waitForVisibleRefresh());
+      await page.unroute('**/manager/api.php',holdDetail);
+    }else await ghostTabHidden(page,false);
+  }
+  await settled(page);
+  if(mode==='forbidden'||mode==='other account'){
+    expect(reads).toBe(1);
+  }else{
+    await expect.poll(()=>reads,{timeout:1000}).toBe(2);
+    if(mode==='still unavailable'){
+      await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+      await settled(page);
+      expect(reads).toBe(2);
+    }else await expect.poll(()=>page.evaluate(()=>WorkspaceV2PersonalWorkspace.supportsAiReadiness())).toBe(true);
+  }
+  if(mode==='manual'){await expect(reply).toHaveValue('Своя формулировка');await reply.fill('')}
+  if(mode==='manual denial')expect(await page.evaluate(()=>WorkspaceV2PersonalWorkspace.preparationPermission().allowed)).toBe(false);
+  const allowed=['manual','online','return'].includes(mode);
+  await expect(ghost).toHaveText(allowed?'Свежий ответ':'',{timeout:1800});
+  expect(state.statusCalls()).toHaveLength(allowed?2:1);
+  expect(state.previewCalls()).toHaveLength(allowed?2:1);
+  expect(state.aiCalls()).toEqual([]);
+  clean(state);
+});
