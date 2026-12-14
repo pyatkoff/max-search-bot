@@ -152,10 +152,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   const rubles=n=>Math.floor(n/100).toLocaleString('ru-RU')+(n%100?','+String(n%100).padStart(2,'0'):'')+' ₽';
   const dateLabel=date=>date.split('-').reverse().join('.');
+  function comparison(facts) {
+    const [a,b]=facts, delta=a.total-b.total;
+    const dates=a.depart!==b.depart || a.back!==b.back?'Даты различаются. ':'';
+    return dates+(delta?'Вариант '+(delta<0?1:2)+' дешевле на '+rubles(Math.abs(delta))+' за всех.':'Итоги за всех равны.');
+  }
   function tripSummary(plan) {
     if (!/^[1-9]\d?$/.test(plan.people)) return null;
     const lines=[], facts=[];
-    for (const offer of plan.offers) {
+    for (const [index,offer] of plan.offers.entries()) {
+      if (plan.reply && plan.reply!==index+1) continue;
       const {hotel,depart,back,outbound,inbound,bag}=offer;
       if (!hotel?.trim() || !outbound?.trim() || !inbound?.trim() ||
           !/^\d{4}-\d\d-\d\d$/.test(depart) || !/^\d{4}-\d\d-\d\d$/.test(back) ||
@@ -169,29 +175,58 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         total+=outward+home;
         baggage='один чемодан, в итог входит доплата туда '+rubles(outward)+' и обратно '+rubles(home);
       }
-      facts.push({hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),base,baggage,total});
+      facts.push({number:index+1,hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),base,baggage,total});
       lines.push(hotel.trim()+' · '+rubles(total)+' за всех\n'+dateLabel(depart)+' — '+outbound.trim()+
         '\n'+dateLabel(back)+' — '+inbound.trim()+'\nБагаж — '+baggage+'.');
     }
+    if (!facts.length) return null;
     return {text:'Туристов — '+plan.people+'.\n'+lines.join('\n\n'),people:plan.people,facts};
   }
 
+  // An incomplete itinerary must never supply a quote, but its previous
+  // amounts still matter when checking the manager's own words.
+  function retirePrices(offer,retired) {
+    const base=kopecks(offer.base);
+    if (!base) return;
+    retired.add(base);
+    if (offer.bag!=='extra') return;
+    const out=kopecks(offer.outFee), back=kopecks(offer.inFee);
+    if (out!==null && back!==null) retired.add(base+out+back);
+  }
+
   // Compare only confirmed values from this trip. Never infer conditions from a message.
-  function reviseQuote(item,next) {
+  function reviseQuote(item,next,excluded) {
     const old=item.confirmed;
     item.confirmed=next;
-    if ((!old && !item.revision) || old?.text===next?.text) return;
+    const removed=item.plan?.removed;
+    if (!excluded && !removed && ((!old && !item.revision) || old?.text===next?.text)) return;
     const lines=[];
     const offers=next?.facts || [];
     const retired=new Set(item.revision?.retired);
-    for (const offer of old?.facts || []) retired.add(offer.total);
+    if (removed) {
+      for (const price of removed) retired.add(price);
+      delete item.plan.removed;
+      if (next) lines.push('Условия подборки изменились. Проверьте свой текст.');
+    }
+    if (excluded) {
+      // An omitted option must not leak back into the answer via a manual note.
+      lines.push('В ответе только вариант '+offers[0].number+'. Другой сохранён в подборке.');
+      retirePrices(excluded,retired);
+    }
+    for (const offer of old?.facts || []) {
+      retired.add(offer.total);
+      if (!offers.some(now=>now.number===offer.number && now.base===offer.base)) retired.add(offer.base);
+    }
     for (const offer of offers) retired.delete(offer.total);
-    if (!old) lines.push('Подборка добавлена заново.');
-    else if (!next) lines.push('Подборка убрана. Проверьте текст без расчёта.');
+    if (!next) lines.push('Подборка убрана. Проверьте текст без расчёта.');
+    else if (!old) {
+      if (!excluded && !removed) lines.push('Подборка добавлена заново.');
+    }
     else {
       if (old.people!==next.people) lines.push('Туристов — '+old.people+' → '+next.people);
-      for (let i=0;i<Math.max(old.facts.length,offers.length);i++) {
-        const a=old.facts[i], b=offers[i], changes=[];
+      for (const number of [1,2]) {
+        const a=old.facts.find(o=>o.number===number), b=offers.find(o=>o.number===number), changes=[];
+        if (!a && !b) continue;
         if (!a || !b) changes.push(b?'добавлен':'убран');
         else {
           if (a.total!==b.total) changes.push(rubles(a.total)+' → '+rubles(b.total));
@@ -200,12 +235,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           if (a.outbound!==b.outbound || a.inbound!==b.inbound) changes.push('рейс или маршрут');
           if (a.baggage!==b.baggage) changes.push('багаж');
         }
-        if (changes.length) lines.push('Вариант '+(i+1)+' · '+changes.join(', '));
+        if (changes.length) lines.push('Вариант '+number+' · '+changes.join(', '));
       }
-      if (offers.length===2) {
-        const delta=offers[0].total-offers[1].total;
-        lines.push(delta?'Вариант '+(delta<0?1:2)+' дешевле на '+rubles(Math.abs(delta))+' за всех.':'Итоги за всех равны.');
-      }
+      if (offers.length===2) lines.push(comparison(offers));
     }
     item.revision={message:lines.join('\n'),retired};
   }
@@ -267,14 +299,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       panel.hidden=false;
       const plan=item.plan || {people:'',offers:[{}]};
       const result=el('p','m3in-trip-result');
-      function deadline() {
+      function deadline(summary) {
         const time=new Date(until.value).getTime();
-        return time>Date.now() && plan.offers.every(o=>time<=new Date(o.depart+'T23:59:59').getTime()) ? time : null;
+        return time>Date.now() && summary.facts.every(o=>time<=new Date(o.depart+'T23:59:59').getTime()) ? time : null;
       }
       function refresh() {
         const summary=tripSummary(plan);
         result.textContent=summary?.text || 'Заполните условия обоих перелётов и все доплаты. Неизвестную сумму оставьте пустой.';
-        confirm.disabled=changed() || !summary || !deadline();
+        if (summary?.facts.length===2) result.textContent+='\n\n'+comparison(summary.facts);
+        if (sameHotel) sameHotel.hidden=!plan.offers[0].hotel?.trim();
+        confirm.disabled=changed() || !summary || !deadline(summary);
       }
       function input(parent,model,name,label,type='text') {
         const wrap=el('label','',label);
@@ -297,6 +331,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         parent.append(wrap);
         control.addEventListener('input',()=>{
           if (!active() || !panel.contains(control)) return;
+          if ((name==='bag' || (!control.value && type==='money')) && model[name]) {
+            retirePrices(model,plan.removed??=new Set());
+          }
           model[name]=control.value;
           item.plan=plan;
           if (name!=='until') until.value='';
@@ -333,22 +370,50 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         panel.append(group);
       });
       const second=plan.offers.length===2;
-      const resize=button('',second?'Убрать второй вариант':'Добавить второй вариант',event=>{
+      function resize(event,copyHotel=false) {
         if (!active() || !panel.contains(event.currentTarget) || event.detail>1) return;
-        if (second) plan.offers.pop();
-        else plan.offers.push({});
+        if (second) {
+          plan.removed??=new Set();
+          retirePrices(plan.offers.pop(),plan.removed);
+        } else plan.offers.push(copyHotel?{hotel:plan.offers[0].hotel}:{});
+        plan.reply=0;
         item.plan=plan;
         build();
         onChange();
-        panel.querySelector('fieldset:last-of-type').scrollIntoView({block:'start'});
-      });
-      panel.append(resize,result);
+        const group=panel.querySelector('fieldset:last-of-type');
+        group.scrollIntoView({block:'start'});
+        if (copyHotel) group.querySelector('[data-trip=depart]').focus({preventScroll:true});
+      }
+      const sameHotel=second?null:button('','Этот отель на другие даты',event=>resize(event,true));
+      if (sameHotel) panel.append(sameHotel);
+      panel.append(button('',second?'Убрать второй вариант':'Добавить второй вариант',resize));
+      if (second) {
+        const wrap=el('label','','В ответ туристу');
+        const reply=el('select','');
+        reply.autocomplete='off';
+        for (const [i,title] of ['Оба варианта','Только вариант 1','Только вариант 2'].entries()) {
+          const option=el('option','',title);
+          option.value=String(i);
+          reply.append(option);
+        }
+        reply.value=String(plan.reply||0);
+        reply.addEventListener('change',()=>{
+          if (!active() || !panel.contains(reply)) return;
+          plan.reply=Number(reply.value);
+          until.value='';
+          refresh();
+          onChange();
+        });
+        wrap.append(reply);
+        panel.append(wrap);
+      }
+      panel.append(result);
       until=input(panel,{},'until','Цены действуют до (местное время)','datetime-local');
       confirm=button('m3in-trip-apply','Сверил условия · добавить к ответу',event=>{
         if (!active() || !panel.contains(event.currentTarget) || changed()) return;
-        const quote=tripSummary(plan), limit=deadline();
+        const quote=tripSummary(plan), limit=quote && deadline(quote);
         if (!quote || !limit) return refresh();
-        reviseQuote(item,quote);
+        reviseQuote(item,quote,plan.reply?plan.offers[2-plan.reply]:null);
         close();
         accepted={text:quote.text,deadline:limit};
         expire();
@@ -357,6 +422,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       });
       const remove=button('','Убрать подборку',event=>{
         if (!active() || !panel.contains(event.currentTarget)) return;
+        if (item.plan) {
+          for (const offer of plan.offers) retirePrices(offer,plan.removed??=new Set());
+        }
         reviseQuote(item,null);
         delete item.plan;
         close();
