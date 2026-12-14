@@ -580,6 +580,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // A lowercase continuation can follow a complete comparison. Avoid
   // splitting currency abbreviations such as “тыс. рублей”.
   const sentenceBreak=/(?<=[.!?…])(?=[ \t\u00a0\u2009\u202f]+[\p{Lu}\p{Extended_Pictographic}0-9«])|(?<=(?:выгоднее|дороже|дешевле|первого|второго|багажом|багажа|₽)[.!])(?=\s+\p{Ll})/u;
+  const clauseSeparator=/(?:,(?!\d)|;) ?(?:(?:а|и|но) )?| и /gu;
   // A stop inside “St. Regis” is not a sentence boundary. Keep original
   // whitespace so that deferring a claim preserves the selection offsets.
   function* replyParts(line,offers,retired) {
@@ -590,25 +591,31 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       yield* parts;
       return;
     }
+    let part='';
     for (let i=0;i<parts.length;i++) {
-      let part=parts[i];
-      let prefix=canonical(part.trimStart()).toLowerCase();
-      for (let j=i+1;j<parts.length && prefix.length<144;j++) {
-        prefix+=canonical(parts[j].slice(0,144)).toLowerCase();
-        const hotel=hotelPrefix(prefix,offers,retired);
-        if (hotel && hotel.end>canonical(part.trimStart()).length) {
-          part+=parts.slice(i+1,j+1).join('');
-          i=j;
+      part+=parts[i];
+      if (i+1<parts.length) {
+        // A hotel may start after a personal note or a different option.
+        const left=canonical(part.trimStart()).toLowerCase();
+        const starts=left.length<144?[0]:[];
+        for (const sep of left.matchAll(clauseSeparator)) {
+          const start=sep.index+sep[0].length;
+          if (left.length-start<144) starts.push(start);
         }
+        let right='';
+        for (let j=i+1;j<parts.length && right.length<144;j++)
+          right+=canonical(parts[j].slice(0,144)).toLowerCase();
+        if (starts.some(start=>hotelPrefix(left.slice(start)+right,offers,retired)?.end>left.length-start)) continue;
       }
       yield part;
+      part='';
     }
   }
   // Keep a question, “туда и обратно”, a comparison and its total,
   // and a date and its flight together. A decimal comma is not a break.
   function clauseBreak(text) {
     if (text.endsWith('?')) return null;
-    for (const match of text.matchAll(/(?:,(?!\d)|;) ?(?:(?:а|и|но) )?| и /gu)) {
+    for (const match of text.matchAll(clauseSeparator)) {
       const left=text.slice(0,match.index), right=text.slice(match.index+match[0].length);
       if (left.endsWith('туда') && right.startsWith('обратно')) continue;
       if (/(?:дешевле|выгоднее|дороже)(?: (?:первого|второго)(?: варианта)?)?$/u.test(left) &&
@@ -620,10 +627,28 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return null;
   }
 
+  // Both search and draft correction need UTF-16 positions in the original
+  // text, not offsets in the normalized string or the first matching copy.
+  function sourceRange(text,hit,length) {
+    const source=text.trimStart(),lead=text.length-source.length;
+    const units=new RegExp(horizontalGap.source+'|'+russianPair.source+'|.','gisu');
+    let offset=0,start;
+    for (const {0:unit,index} of source.matchAll(units)) {
+      // Keep whole letters even when lowercasing expands a character.
+      offset+=(unit.length===1 ? unit : canonical(unit)).toLowerCase().length;
+      if (offset<=hit) continue;
+      start??=lead+index;
+      if (offset<hit+length) continue;
+      const end=lead+index+unit.length;
+      return {start,end};
+    }
+  }
+
   // Keep the sentence intact for review and undo. Within it, a hotel or
   // option applies to the following clauses until another one is named.
   function* replyClauses(part,facts,offers,retired) {
     let rest=canonical(part.trim()).toLowerCase();
+    const length=rest.length;
     let scope;
     do {
       const context=offerContext(rest,facts,offers,retired);
@@ -633,7 +658,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const separator=clauseBreak(text);
       const end=separator?separator.index:text.length;
       const clause=text.slice(0,end);
-      yield {raw:rest.slice(0,rest.length-text.length+end),inherited,
+      yield {raw:rest.slice(0,rest.length-text.length+end),inherited,offset:length-text.length,
         context:{...(scope || context),text:clause}};
       if (!separator) break;
       rest=text.slice(end+separator[0].length);
@@ -643,14 +668,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function inspectReply(text,retired,facts,offers=[]) {
     if (!text) return null;
     const removed=[], kept=[], spans=[];
-    let input=0, output=0;
+    let input=0, output=0, correction;
     let ambiguous=false, obsolete=false, conflict=false, unconfirmed=false, route=false, bags=false;
     for (const line of text.split('\n')) {
       const lineStart=input, spanStart=spans.length;
       let rest='', affected=false;
       for (const part of replyParts(line,offers,retired)) {
         let flagged=false;
-        for (const {raw,context,inherited} of replyClauses(part,facts,offers,retired)) {
+        for (const {raw,context,inherited,offset} of replyClauses(part,facts,offers,retired)) {
           // A difference may equal a retired fee. Only a fully matched
           // claim can establish what the amount refers to.
           const prices=inherited?context.offers:facts;
@@ -659,6 +684,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           const bagMismatch=!!(facts || retired) && baggageMismatch(context.text,context.offers);
           const mismatch=!!(facts || retired) && routeMismatch(context);
           if (!issue && claim!==false && claim!=='ambiguous' && !mismatch && !bagMismatch) continue;
+          if (!flagged && !removed.length) {
+            // Keep the itinerary label unless it is ambiguous, retired or omitted.
+            const label=raw.length-context.text.length;
+            const includeLabel=claim==='ambiguous' || typeof context.number==='string' || !context.offers?.length;
+            const target=(includeLabel?raw:context.text).replace(/[.!]+$/u,'').trimEnd();
+            const range=target && sourceRange(part,includeLabel?offset-label:offset,target.length);
+            if (range) correction={start:input+range.start,end:input+range.end,
+              highlight:range.start-(part.length-part.trimStart().length)};
+          }
           flagged=true;
           ambiguous ||= claim==='ambiguous' || context.number==='ambiguous';
           bags ||= bagMismatch;
@@ -699,7 +733,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       }
       return last;
     }
-    return {before:text,position,ambiguous,after:kept.join('\n'),phrases:removed.join('\n'),obsolete,conflict,unconfirmed,route,bags};
+    return {before:text,correction,position,ambiguous,after:kept.join('\n'),phrases:removed.join('\n'),obsolete,conflict,unconfirmed,route,bags};
   }
 
   function tripEditor(item,active,changed,onChange) {
@@ -1205,6 +1239,20 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const needsReview=()=>!!item.revision && !!field.value.trim();
     const inspect=()=>inspectReply(field.value,item.revision?.retired,item.confirmed?.facts,item.plan?.offers);
     const outdated=el('p','m3in-outdated');
+    const lead=doc.createTextNode(''), focusTerm=el('strong',''), tail=doc.createTextNode('');
+    outdated.append(lead,focusTerm,tail);
+    let correct=null;
+    function selectTerm(event) {
+      if (!active() || event.currentTarget!==correct || event.detail>1 || changed || !preview.hidden ||
+          !trip.panel.hidden || trip.value()===null || proposal?.before!==field.value ||
+          item.draft?.text!==field.value || !proposal.correction) return;
+      const {start,end}=proposal.correction;
+      field.focus();
+      field.setSelectionRange(start,end);
+      remember();
+    }
+    const correctionBox=el('div','m3in-correction');
+    correctionBox.append(outdated);
     const overwrite=el('small','','Сохранится только последняя версия текста.');
     const history=el('details',''), prior=el('p','m3in-prior');
     let proposal=null;
@@ -1256,6 +1304,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     });
     history.append(el('summary','','Предыдущий текст'),prior,undo);
     function showPrices(ready,issue) {
+      const previous=proposal;
       proposal=issue && item.draft?.text===field.value ? issue : null;
       const mixed=issue && (issue.obsolete || issue.unconfirmed || issue.conflict);
       const label=issue?.ambiguous?'Отложить неподтверждённые фразы':issue?.bags?
@@ -1271,10 +1320,24 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (inserted && valid() && suggestion.text===proposal.after) proposal.ghostOnly=true;
         else proposal=null;
       }
-      park.hidden=outdated.hidden=!proposal;
+      park.hidden=correctionBox.hidden=!proposal;
       overwrite.hidden=!proposal || !item.previous;
       const phrases=proposal?.phrases||'';
-      if (outdated.textContent!==phrases) outdated.textContent=phrases;
+      const range=proposal?.correction;
+      // A delayed tap must never select the next issue after a correction.
+      if (correct && (!range || previous.before!==proposal.before ||
+          previous.correction.start!==range.start || previous.correction.end!==range.end)) {
+        correct.remove();
+        correct=null;
+      }
+      if (range && !correct) {
+        correct=button('m3in-correct','Выделить в черновике',selectTerm);
+        correctionBox.append(correct);
+      }
+      const start=range?.highlight ?? 0, end=start+(range?range.end-range.start:0);
+      lead.data=phrases.slice(0,start);
+      focusTerm.textContent=phrases.slice(start,end);
+      tail.data=phrases.slice(end);
       history.hidden=!ready || !item.previous;
       if (history.hidden) history.open=false;
       const text=history.hidden?'':item.previous.draft.text;
@@ -1471,7 +1534,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       showPrices(false,false);
       missed.textContent=note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    regular.append(idea,insert,trip.toggle,trip.panel,compare,diff,receipt,note,clarify,outdated,overwrite,park,field,history,confirmText,only,preview,missed,check);
+    regular.append(idea,insert,trip.toggle,trip.panel,compare,diff,receipt,note,clarify,correctionBox,overwrite,park,field,history,confirmText,only,preview,missed,check);
     body.append(regular);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
@@ -1563,20 +1626,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (!query || !fields || fields.name.includes(query) || composingList()) return;
     const hit=fields.preview.indexOf(query);
     if (hit<0) return;
-    const text=row.preview,source=text.trimStart(),lead=text.length-source.length;
-    const units=new RegExp(horizontalGap.source+'|'+russianPair.source+'|.','gisu');
-    let offset=0,start;
-    for (const {0:unit,index} of source.matchAll(units)) {
-      // Keep whole letters even when lowercasing expands a character.
-      offset+=(unit.length===1 ? unit : canonical(unit)).toLowerCase().length;
-      if (offset<=hit) continue;
-      start??=lead+index;
-      if (offset<hit+query.length) continue;
-      const end=lead+index+unit.length;
-      const mark=el('mark','',text.slice(start,end));
-      body.replaceChildren(text.slice(0,start),mark,text.slice(end));
-      return mark;
-    }
+    const text=row.preview,range=sourceRange(text,hit,query.length);
+    if (!range) return;
+    const {start,end}=range;
+    const mark=el('mark','',text.slice(start,end));
+    body.replaceChildren(text.slice(0,start),mark,text.slice(end));
+    return mark;
   }
   function previewRow(row,item,opener) {
     cancelHold();

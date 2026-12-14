@@ -150,7 +150,10 @@
 .m3in-compose .m3in-missed{margin:8px 0;padding:8px 12px;font-size:14px;line-height:1.4}
 .m3in-question,.m3in-missed{background:var(--pane);border-left:3px solid var(--green)}
 .m3in-compose .m3in-idea,.m3in-compose .m3in-answer{background:var(--mint);margin-top:10px}
-.m3in-compose .m3in-warning,.m3in-compose .m3in-outdated{color:var(--highlight);background:var(--sand);margin:8px 0}
+.m3in-compose .m3in-warning,.m3in-correction{color:var(--highlight);background:var(--sand);margin:8px 0;border-radius:12px}
+.m3in-compose .m3in-outdated{margin:0;padding-bottom:4px}
+.m3in-outdated strong{text-decoration:underline;text-underline-offset:3px}
+.m3in-compose .m3in-correct{width:100%;padding:0 12px}
 .m3in-compose summary{cursor:pointer;padding:12px 0;color:var(--green);min-height:44px}
 .m3in-compose textarea{width:100%;resize:vertical;border:1px solid var(--rule);border-radius:12px;
   background:var(--paper);color:inherit;font:inherit;font-size:16px;padding:12px;margin-top:8px}
