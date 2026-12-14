@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {binding, recordState} = require('../tools/release_slot_close');
 const root = path.resolve(__dirname, '..');
+const crossed = !process.argv.includes('--joined');
 const repo = {full_name: 'pyatkoff/max-search-bot'};
 
 async function exercise(dir) {
@@ -31,7 +32,9 @@ async function exercise(dir) {
     fs.copyFileSync(path.join(root, file), path.join(app, file));
   }
   fs.writeFileSync(path.join(app,'unrelated.txt'),'excluded fixture body');
-  const base = commit('core');
+  const rootCommit=commit('root');
+  const ancestor=git('commit-tree','HEAD^{tree}','-p',rootCommit,'-m','ancestor');
+  const base=git('commit-tree','HEAD^{tree}','-p',ancestor,'-m','base');
   // Two paths to the same base, including a longer intermediate chain.
   // Merely including the two parents of the final merge is insufficient.
   const baseTree=git('rev-parse',base+'^{tree}');
@@ -39,13 +42,28 @@ async function exercise(dir) {
   const mid=git('commit-tree',baseTree,'-p',branch,'-m','intermediate');
   const side=git('commit-tree',baseTree,'-p',base,'-m','other');
   const joined=git('commit-tree',baseTree,'-p',mid,'-p',side,'-m','join');
-  git('checkout','-q','--detach',joined);
+  git('checkout','-q','--detach',crossed ? ancestor : joined);
   for (const file of ['assets/manager3.css', 'manager3-inbox.css', 'assets/manager3.js', 'manager3-inbox.mjs']) {
     fs.appendFileSync(path.join(app, 'manager3', file), '\n/* fixture */\n');
   }
-  const source = commit('interface'), tree = git('rev-parse', 'HEAD^{tree}');
+  const change = commit('interface'), tree = git('rev-parse', 'HEAD^{tree}');
+  // A -> B, A -> X, source = merge(X, B). The older boundary A must
+  // be authenticated via B. B remains the first parent of the final merge.
+  const source=crossed ? git('commit-tree',tree,'-p',change,'-p',base,'-m','merge base') : change;
+  if(crossed){
+    const boundary=git('rev-list','--boundary',base+'..'+source).split('\n').filter(id=>id[0]==='-');
+    assert.deepEqual(boundary.sort(),['-'+ancestor,'-'+base].sort());
+  }
   const sibling = git('commit-tree', tree, '-p', base, '-m', 'same bytes');
   const merge = (head, result = tree) => git('commit-tree', result, '-p', base, '-p', head, '-m', 'merged');
+  if(crossed){
+    const {exportRestoreHistory}=require('../tools/manager3_restore_history');
+    const reject=head=>assert.throws(()=>exportRestoreHistory(app,{base,source:head,merge:merge(head)}),
+      /restore_history_invalid/);
+    reject(change); // X shares A, but does not descend from B.
+    const unrelated=git('commit-tree',tree,'-m','unrelated root');
+    reject(git('commit-tree',tree,'-p',unrelated,'-p',base,'-m','unrelated side'));
+  }
   const main = merge(source);
   const prepare = (head, dest) => JSON.parse(run('python3', '-B', path.join(root, 'tools/manager3_ui_package.py'),
     'prepare', '--interface', '--repository', app, '--base', base, '--source', head, '--output', dest));
@@ -1306,7 +1324,9 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   const {preview:result,preparation,history_receipt}=await receive();
   assert.equal(history_receipt.sha256,sha(history));
   assert.equal(history_receipt.bytes,history.length);
-  assert.equal(history_receipt.commits,5);
+  assert.equal(history_receipt.commits,crossed?2:5);
+  assert.equal(history_receipt.boundaries,crossed?2:1);
+  assert.equal(history_receipt.base_commits,crossed?2:1);
   assert.equal(history_receipt.base,base);
   assert.equal(history_receipt.source,source);
   assert.equal(history_receipt.merge,merge);
