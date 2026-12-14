@@ -748,7 +748,8 @@ function actionControl(target,lifecycle=null){
       if(pendingActions.get(target)!==flight)return;
       pendingActions.delete(target);
     }
-    if(Number(S.current)===target)setBusy(value);
+    const active=pendingActions.has(Number(S.current));
+    if(busy!==active)setBusy(active);
   };
 }
 async function sendReply(reconcileAction='send_receipt'){
