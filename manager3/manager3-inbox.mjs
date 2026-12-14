@@ -268,7 +268,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const offer=offers[index];
       if (amount===offer?.total) continue;
       const end=start+raw.trimEnd().length;
-      return {start,end,message:offer
+      return {start,end,replacement:offer ? rubles(offer.total) : null,message:offer
         ? 'Вариант '+(index+1)+' стоит '+rubles(offer.total)+' за всех. Сверьте сумму в тексте.'
         : 'Варианта '+(index+1)+' нет в подборке. Сверьте текст.'};
     }
@@ -651,7 +651,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       preview.hidden=true;
       field.hidden=false;
     }
+    const priceAction=el('div','m3in-price-action');
+    let undoPrice=null;
     const trip=tripEditor(item,active,()=>changed,()=>{
+      undoPrice=null;
       verified.checked=false;
       edit();
       review=!!field.value;
@@ -668,6 +671,34 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       field.setSelectionRange(mismatch.start,mismatch.end);
       remember();
     });
+    function renderPriceAction(mismatch,quote) {
+      // A tap belongs to the exact button rendered for this amount and trip.
+      priceAction.replaceChildren();
+      priceAction.hidden=true;
+      if (!quote || !preview.hidden || changed || !trip.panel.hidden) return;
+      const undo=undoPrice;
+      const change=undo || mismatch;
+      if (!change?.replacement) return;
+      const {start,end,replacement}=change;
+      const before=field.value.slice(start,end);
+      const action=button('m3in-replace-price',undo?'Отменить замену':'Заменить на '+replacement,event=>{
+        if (event.detail>1 || !active() || !priceAction.contains(action) || !preview.hidden ||
+            field.hidden || changed || !trip.panel.hidden || (inserted && !valid())) return;
+        if (trip.value()!==quote || field.value.slice(start,end)!==before) return update();
+        if (!undo) {
+          const now=offerMismatch();
+          if (!now || now.start!==start || now.end!==end || now.replacement!==replacement) return update();
+        }
+        field.setRangeText(replacement,start,end,'select');
+        undoPrice=undo?null:{start,end:start+replacement.length,replacement:before};
+        saveText();
+        field.focus();
+        field.setSelectionRange(start,start+replacement.length);
+        remember();
+      });
+      priceAction.append(action);
+      priceAction.hidden=false;
+    }
     function conflict(mismatch) {
       if (mismatch) return mismatch.message;
       if (oldTotal(field.value,item.revision?.retired)) return 'В тексте прежняя сумма. Исправьте её или уберите.';
@@ -690,6 +721,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const revised=ready && item.revision;
       const mismatch=ready && quote && offerMismatch();
       locate.hidden=!mismatch;
+      renderPriceAction(mismatch,quote);
       const warningText=ready && conflict(mismatch);
       confirmText.hidden=!ready || !(needsReview() || warningText);
       verified.disabled=confirmText.hidden || !!warningText;
@@ -756,15 +788,21 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       update();
     });
     function leave() {
+      undoPrice=null;
+      priceAction.replaceChildren();
       verified.checked=false;
       remember();
       trip.close();
       edit();
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(idea,insert,...(example?[example]:[]),trip.toggle,trip.panel,receipt,note,field,locate,confirmText,only,preview,check,advance);
+    body.append(idea,insert,...(example?[example]:[]),trip.toggle,trip.panel,receipt,note,field,locate,priceAction,confirmText,only,preview,check,advance);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
+      undoPrice=null;
+      saveText();
+    });
+    function saveText() {
       verified.checked=false;
       if (inserted && field.value===suggestion?.text) {
         // Undo back to the exact proposal is not a personal edit.
@@ -778,7 +816,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         inserted=review=false;
       }
       update();
-    });
+    }
     function restore() {
       field.value=item.draft?.text ?? (inserted && valid()?suggestion.text:'');
       update();
@@ -787,7 +825,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     function sync(next,stale=false) {
       suggestion=next;
       changed=stale;
-      if (stale) {verified.checked=false;trip.close()}
+      if (stale) {undoPrice=null;verified.checked=false;trip.close()}
       if (stale || (inserted && !valid())) {
         if (!item.draft) field.value='';
         inserted=false;
