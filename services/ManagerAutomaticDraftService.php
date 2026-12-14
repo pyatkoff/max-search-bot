@@ -107,10 +107,10 @@ final class ManagerAutomaticDraftService
                     ++$calls;
                     ++$fallback;
                     $proposal=self::projectCompact(self::invoke($qwen,[$context,$images]),$context,true);
-                }
-                if(!self::valid($proposal,$context)){
-                    $state='failed';
-                    return compact('state','calls','fallback');
+                    if(!self::valid($proposal,$context)){
+                        $state='failed';
+                        return compact('state','calls','fallback');
+                    }
                 }
             }
 
