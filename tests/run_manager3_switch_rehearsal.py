@@ -16,12 +16,12 @@ from manager3_ui_switch_result import prepare_observer
 # Injected only into a temporary copy of the prewrite process by the test.
 # The workflow always exits before any mutation for this stage.
 STAND = r"""
-import json, os, sys
+import fcntl, json, os, sys, time
 from pathlib import Path
 from hashlib import sha256
 sys.path.append(str(Path.cwd() / 'tools'))
 from manager3_deploy_prewrite import inspect_slot
-from manager3_ui_snapshot import _same
+from manager3_ui_snapshot import _same, PreparedInterface
 import manager3_ui_switch as switch
 from manager3_ui_switch import perform, inspect_attempt, Replay
 from manager3_ui_switch_result import prepare_observer
@@ -55,6 +55,10 @@ def stop(where):
         admission.write_text(json.dumps(dict(json.loads(admission.read_text()), price_clear=False)))
     if cut == 'writer_replaced' and where == 'before':
         (private / 'app-writer-state.json').write_bytes(b'original')
+    if cut == 'lost_activation' and where == 'before':
+        (private / (sha256((merge + '/activate').encode()).hexdigest() + '.attempt')).unlink()
+    if cut == 'changed_core' and where == 'before':
+        (app / 'services/Manager3PreviewAccess.php').write_bytes(b'changed')
     if cut == 'lost_proof' and where == 'before':
         (private / (sha256((merge + '/activate').encode()).hexdigest() + '.confirmed')).unlink()
 
@@ -65,33 +69,53 @@ def sync_and_interrupt(directory):
 switch._sync = sync_and_interrupt
 
 def confirm(intent):
-    if cut == 'lost_activation':
-        (private / (sha256((merge + '/activate').encode()).hexdigest() + '.attempt')).unlink()
     _same(home / 'grant', wire)
     _same(private / 'app-writer-state.json', b'original')
-    expected = dict(operation=op, action=action, package=package, repository_sha=merge)
+    expected = dict(operation=op, action=action, package=package, repository_sha=merge,
+                    publisher_digest=grant['publisher_digest'])
     if 'recovery_snapshot' in grant:
         expected['recovery_snapshot'] = grant['recovery_snapshot']
     return intent == expected and grant['price_clear'] is True
 
-observer = prepare_observer(app, merge, package, action, op)
+building = time.monotonic_ns()
+prepared = PreparedInterface(app, package['base'], package['source'])
+if prelock:
+    print('fixture_prepared_ns=' + str(time.monotonic_ns() - building), flush=True)
+    import manager3_ui_package as ui
+    def forbidden(*args, **kwargs):
+        raise AssertionError('rebuilt interface after preparation')
+    ui.package = ui._reader = ui.read_blobs = forbidden
+    paths = (monitor, private / 'hotel-catalogue-releases/operation.lock',
+             private / 'manager2-style-releases/operation.lock', root / 'operation.lock')
+    started = time.monotonic_ns()
+    for fd, path in zip((9, 8, 7, 6), paths, strict=True):
+        original = os.open(path, os.O_RDONLY)
+        if original != fd:
+            os.dup2(original, fd)
+            os.close(original)
+        fcntl.flock(fd, (fcntl.LOCK_SH if fd == 6 else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+
+observer = prepare_observer(app, merge, package, action, op, prepared=prepared,
+                            publisher_digest=grant['publisher_digest'])
 active = 'current' in os.listdir(root)
 try:
     if cut == 'reconcile':
-        import fcntl
         fcntl.flock(6, fcntl.LOCK_EX | fcntl.LOCK_NB)
         state = inspect_attempt(observer, monitor)
         if action == 'activate' and state == 'v3':
             observer.observe_locked()
             (home / 'recovery').write_text(observer.snapshot_digest())
     elif use_runner:
-        state = switch.activate_locked(observer, monitor, b'original')
+        change = switch.activate_locked if action == 'activate' else switch.restore_locked
+        state = change(observer, monitor, b'original')
     else:
-        if inspect_slot(app, merge, monitor, active=active) != package:
+        if inspect_slot(app, merge, monitor, active=active, prepared=prepared) != package:
             raise ValueError('different receipt')
         state = perform(observer, monitor, confirm, recovery_snapshot=grant.get('recovery_snapshot'))
 except Replay:
     sys.exit('fixture_replay_refused')
+if prelock:
+    print('fixture_locked_ns=' + str(time.monotonic_ns() - started), flush=True)
 print('fixture_observed=' + state, flush=True)
 """
 
@@ -126,17 +150,23 @@ class Switch(unittest.TestCase):
         self.before = reader._observe(self.app, {})
         self.assets = {name: (self.stage / name).read_bytes() for name in ui.INTERFACE}
 
-    def transition(self, action, cut='complete', mode='ok'):
+    def transition(self, action, cut='complete', mode='ok', *, prelock=False):
+        publisher = dict(pr=7, owner_id=8 if mode == 'replacement' else 9, comment_id=14,
+                         updated_at='2026-01-01T00:00:00Z')
         operation = sha256((self.merge + '/' + action).encode()).hexdigest()
         grant = dict(action=action, operation=operation, repository_sha=self.merge, package=self.package,
+                     publisher_digest=sha256(json.dumps(publisher, sort_keys=True).encode()).hexdigest(),
                      synthetic=True, price_clear=True)
+        if cut == 'wrong_publisher_pin':
+            grant['publisher_digest'] = '0' * 64
+        self.publisher_digest = grant['publisher_digest']
         if action == 'restore' and (self.home / 'recovery').exists():
             grant['recovery_snapshot'] = (self.home / 'recovery').read_text()
-        use_runner = action == 'activate' and cut != 'reconcile'
+        use_runner = cut != 'reconcile' and 'recovery_snapshot' not in grant
         runner = None
         if use_runner:
             admission = dict(action=action, operation=operation, repository_sha=self.merge, package=self.package,
-                             publisher=dict(pr=7, owner_id=9, comment_id=14, updated_at='2026-01-01T00:00:00Z'),
+                             publisher=publisher,
                              run_id='14', run_attempt=1, admitted=True, price_clear=True,
                              writer_sha256=sha256(b'original').hexdigest())
             if cut == 'wrong_version':
@@ -145,6 +175,8 @@ class Switch(unittest.TestCase):
                 admission['run_id'] = '15'
             if cut == 'wrong_operation':
                 admission['operation'] = sha256((self.merge + '/restore').encode()).hexdigest()
+            if cut == 'activation_grant':
+                admission.update(action='activate', operation=sha256((self.merge + '/activate').encode()).hexdigest())
             (self.home / 'admission').write_text(json.dumps(admission))
             runner = self.home / 'runner.py'
             runner.write_text(f"import sys\nsys.path.insert(0, {str(fixture.ROOT / 'tools')!r})\n" + RUNNER)
@@ -153,29 +185,39 @@ class Switch(unittest.TestCase):
         if cut != 'reconcile':
             (self.home / 'grant').write_text(json.dumps(grant, sort_keys=True))
         (self.home / 'stand.py').write_text(
-            f'use_runner={use_runner!r}\nfixture_path={str(self.app)!r}\ngrant={grant!r}\ncut={cut!r}\n' + STAND)
+            f'prelock={prelock!r}\nuse_runner={use_runner!r}\nfixture_path={str(self.app)!r}\ngrant={grant!r}\ncut={cut!r}\n' + STAND)
         # Reuse the production lock sequence and runner. Substitute only the
         # test process and explicitly refuse the ordinary APP continuation.
         script = self.script().replace('python3 -ISB tools/manager3_deploy_prewrite.py "$1" "$deploy_monitor_journal"',
                                        'python3 -ISB ../stand.py').replace(
             '    python3 -ISB ../stand.py || return 1', '    python3 -ISB ../stand.py || return 1\n    return 1')
-        self.channel[1].write_text(script.replace('deploy_invalidate_writer_state "$1"',
-                                                 'deploy_invalidate_writer_state ' + self.merge))
+        script = script.replace('deploy_invalidate_writer_state "$1"', 'deploy_invalidate_writer_state ' + self.merge)
+        if prelock:
+            # This synthetic server starts before the locks. All other cases
+            # continue to exercise the existing lock-owning shell.
+            script = 'python3 -ISB ../stand.py'
+        self.channel[1].write_text(script)
         log = self.send(self.channel, mode, runner_script=runner)
+        self.assertNotIn('manager3_v3_restore=', log)
         self.assertEqual(self.package, json.loads((self.registry / 'receipt.json').read_bytes()))
         active = (self.registry / 'current').is_symlink()
         def responses():
             return reader._observe(self.app, self.assets if active else {}, self.stage.name if active else None)
 
+        if cut == 'changed_core':
+            self.assertTrue(active)
+            self.assertEqual((self.app / 'services/Manager3PreviewAccess.php').read_bytes(), b'changed')
+            return log
         if cut == 'changed_stage':
             self.assertFalse(active)
             self.assertNotEqual((self.stage / 'reader.js').read_bytes(), self.assets['reader.js'])
         self.assertEqual(self.assets if active else self.before, responses())
         if cut == 'complete' and mode == 'ok':
             self.assertIn('fixture_observed=' + ('v3' if action == 'activate' else 'bundled'), log)
-            self.assertEqual({k: grant[k] for k in ('action', 'operation', 'package', 'repository_sha')},
+            self.assertEqual({k: grant[k] for k in ('action', 'operation', 'package', 'repository_sha', 'publisher_digest')},
                              json.loads((self.private / (operation + '.confirmed')).read_bytes())['intent'])
-            observer = prepare_observer(self.app, self.merge, self.package, action, operation)
+            observer = prepare_observer(self.app, self.merge, self.package, action, operation,
+                                        publisher_digest=self.publisher_digest)
             with (self.registry / 'operation.lock').open('rb') as lock:
                 fd = lock.fileno()
                 fcntl.flock(fd, fcntl.LOCK_EX)
@@ -202,6 +244,68 @@ class Switch(unittest.TestCase):
             print(json.dumps(result, sort_keys=True), flush=True)
         return log
 
+    def test_prepared_round_trip(self):
+        for action in ('activate', 'restore'):
+            log = self.transition(action, prelock=True)
+            self.assertIn('fixture_locked_ns=', log)
+            # The independent receipt collector also reads main twice after activation.
+            self.assertEqual((self.home / 'reads').read_text(), '121212' if action == 'activate' else '1212')
+            (self.home / 'reads').unlink()
+
+    def refused_restore(self, cut, mode='ok', reads='1212'):
+        self.transition('activate')
+        (self.home / 'reads').unlink()
+        log = self.transition('restore', cut, mode, prelock=True)
+        self.assertNotIn('fixture_observed=', log)
+        self.assertEqual((self.home / 'reads').read_text(), reads)
+        self.assertTrue((self.registry / 'current').is_symlink())
+        self.assertEqual(len(list(self.private.glob('*.attempt'))), 2)
+        self.assertEqual(len(list(self.private.glob('*.confirmed'))), 1)
+
+    def test_restore_requires_distinct_grant(self):
+        self.refused_restore('activation_grant', reads='12')
+
+    def test_restore_is_not_a_cli_capability(self):
+        self.refused_restore('no_grant', reads='12')
+
+    def test_restore_refuses_revocation(self):
+        self.refused_restore('revoke')
+        self.assertIn('fixture_replay_refused', self.transition('restore', 'retry'))
+
+    def test_restore_refuses_price_revocation(self):
+        self.refused_restore('price_revoked')
+
+    def test_restore_rechecks_writer_identity(self):
+        self.refused_restore('writer_replaced')
+
+    def test_restore_rechecks_core(self):
+        self.refused_restore('changed_core')
+
+    def test_restore_rechecks_monitor(self):
+        self.refused_restore('changed_price_lock')
+
+    def test_restore_refuses_different_publisher_even_with_its_own_grant(self):
+        self.transition('activate')
+        log = self.transition('restore', 'other_grant', 'replacement', prelock=True)
+        self.assertNotIn('fixture_observed=', log)
+        self.assertTrue((self.registry / 'current').is_symlink())
+        self.assertEqual(len(list(self.private.glob('*.attempt'))), 1)
+
+    def test_restore_rechecks_owner(self):
+        self.refused_restore('owner', 'new_owner')
+
+    def test_restore_rechecks_slot(self):
+        self.refused_restore('released', 'late_release')
+
+    def test_restore_rechecks_single_publisher(self):
+        self.refused_restore('duplicate', 'late_duplicate', reads='121')
+
+    def test_restore_rechecks_main(self):
+        self.refused_restore('main', 'late_main')
+
+    def test_restore_rechecks_version(self):
+        self.refused_restore('wrong_version', reads='12')
+
     def test_install_then_restore_and_retain_version(self):
         self.transition('activate')
         self.transition('restore')
@@ -212,7 +316,8 @@ class Switch(unittest.TestCase):
     def test_replaced_link_or_incomplete_read_blocks_confirmation(self):
         self.transition('activate')
         operation = sha256((self.merge + '/activate').encode()).hexdigest()
-        observer = prepare_observer(self.app, self.merge, self.package, 'activate', operation)
+        observer = prepare_observer(self.app, self.merge, self.package, 'activate', operation,
+                                    publisher_digest=self.publisher_digest)
         with (self.registry / 'operation.lock').open('rb') as lock:
             fd = lock.fileno()
             with self.assertRaises(ValueError):
@@ -242,6 +347,9 @@ class Switch(unittest.TestCase):
 
     def test_observation_is_insufficient(self):
         self.refused('no_grant')
+
+    def test_runner_refuses_a_different_server_publisher_pin(self):
+        self.refused('wrong_publisher_pin')
 
     def test_no_authority_for_another_run(self):
         self.refused('wrong_run')
@@ -286,7 +394,8 @@ class Switch(unittest.TestCase):
     def test_changed_pointer_between_processes(self):
         self.transition('activate')
         operation = sha256((self.merge + '/activate').encode()).hexdigest()
-        observer = prepare_observer(self.app, self.merge, self.package, 'activate', operation)
+        observer = prepare_observer(self.app, self.merge, self.package, 'activate', operation,
+                                    publisher_digest=self.publisher_digest)
         with (self.registry / 'operation.lock').open('rb') as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             (self.registry / 'current').unlink()

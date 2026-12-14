@@ -40,7 +40,7 @@ def exchange(request, response):
 
 
 def inspect_slot(app, candidate, monitor, *, active, observed_probe=None, prepared=None):
-    """Observe exactly one specified edge. Only the fixture observes a restore."""
+    """Observe exactly one specified edge. The CLI never requests a restore."""
     private = app.parent / 'max-search-bot-private-logs'
     registry = private / 'manager3-ui-releases'
 
@@ -62,7 +62,7 @@ def inspect_slot(app, candidate, monitor, *, active, observed_probe=None, prepar
         raise ValueError('unexpected Manager3 merge')
     # The observation-only CLI never accepts a prepared result over the wire.
     if prepared is None:
-        prepared = PreparedInterface(app, base, source)
+        prepared = PreparedInterface(app, base, source, observation_only=True)
     if type(prepared) is not PreparedInterface:
         raise ValueError('invalid Manager3 precheck')
     receipt = prepared.receipt_for(base, source)

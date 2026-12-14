@@ -1,4 +1,4 @@
-"""One initial Manager3 pointer change for the existing locked publisher.
+"""First Manager3 switch and confirmed restoration for the existing locked publisher.
 
 No CLI. Caller owns the trusted operation, live admission, recovery decision and
 outer journal. Local confirmation does not close #1122 or prove public delivery.
@@ -8,6 +8,7 @@ import fcntl
 from hashlib import sha256
 import json
 import os
+import re
 
 from manager3_deploy_prewrite import held, inspect_slot, exchange
 import manager3_ui_package as ui
@@ -19,9 +20,13 @@ class Replay(ValueError):
 
 
 def _intent(observer, action):
+    # An immediate rollback belongs to the original active #1122 binding.
+    # The runner verifies this pin independently. It is not a grant or run ID.
+    if not re.fullmatch('[0-9a-f]{64}', observer.publisher_digest or ''):
+        raise ValueError('missing Manager3 publisher')
     base, source, version = observer.expected.receipt
     op = sha256((observer.merge + '/' + action).encode()).hexdigest()
-    return dict(action=action, operation=op, repository_sha=observer.merge,
+    return dict(action=action, operation=op, repository_sha=observer.merge, publisher_digest=observer.publisher_digest,
                 package=dict(base=base, source=source, version=version))
 
 
@@ -84,8 +89,21 @@ def activate_locked(observer, monitor, writer_bytes):
     """
     if observer.action != 'activate':
         raise ValueError('initial activation required')
+    return _switch_locked(observer, monitor, writer_bytes)
+
+
+def restore_locked(observer, monitor, writer_bytes):
+    """Restore a confirmed activation only. Crash recovery needs separate evidence."""
+    if observer.action != 'restore':
+        raise ValueError('restoration required')
+    return _switch_locked(observer, monitor, writer_bytes)
+
+
+def _switch_locked(observer, monitor, writer_bytes):
     private = observer.app.parent / 'max-search-bot-private-logs'
-    op = _intent(observer, 'activate')['operation']
+    action = observer.action
+    intent = _intent(observer, action)
+    op = intent['operation']
     if os.path.lexists(private / (op + '.attempt')) or os.path.lexists(private / (op + '.confirmed')):
         raise Replay('existing Manager3 attempt')
     writer = private / 'app-writer-state.json'
@@ -93,16 +111,17 @@ def activate_locked(observer, monitor, writer_bytes):
     _same(writer, writer_bytes)
     writer_digest = sha256(writer_bytes).hexdigest()
     probes = []
-    receipt = inspect_slot(observer.app, observer.merge, monitor, active=False,
+    receipt = inspect_slot(observer.app, observer.merge, monitor, active=action == 'restore',
                            observed_probe=probes.append, prepared=observer.prepared)
-    if receipt != _intent(observer, 'activate')['package']:
+    if receipt != intent['package']:
         raise ValueError('different Manager3 receipt')
     probe, = probes
 
     def confirm(intent):
         # Keep all outer locks. Allow PHP readers during the second network
         # round trip. perform() rechecks all four locks and identities on return.
-        request = f"manager3_v3_activate={probe}:{intent['operation']}:{writer_digest}:{os.urandom(32).hex()}"
+        request = (f"manager3_v3_{action}={probe}:{intent['operation']}:{writer_digest}:"
+                   f"{intent['publisher_digest']}:{os.urandom(32).hex()}")
         fcntl.flock(6, fcntl.LOCK_SH | fcntl.LOCK_NB)
         held(private / 'manager3-ui-releases/operation.lock', 6, 'READ')
         exchange(request, 'admitted')

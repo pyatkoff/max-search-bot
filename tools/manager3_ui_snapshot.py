@@ -128,12 +128,18 @@ class PreparedInterface:
     base: InitVar[str]
     source: InitVar[str]
     expected: ExpectedStyles = field(init=False)
+    observation_only: InitVar[bool] = field(default=False, kw_only=True)
+    bundled_reader: bytes | None = field(init=False, repr=False)
 
-    def __post_init__(self, repo, base, source):
+    def __post_init__(self, repo, base, source, observation_only):
         receipt, files = ui.package(repo, base, source, interface=True)
         core = ui.read_blobs(repo, base, ui.INTERFACE_CORE)
         expected = ExpectedStyles(base, (base, source, receipt['version']), tuple(files.items()), tuple(core.items()))
+        # The bundled reader is also assembled by PHP. Keep both directions
+        # ready before acquiring any publisher lock.
+        bundled = None if observation_only else ui._reader(core, core[ui.INTERFACE['reader.js']])
         object.__setattr__(self, 'expected', expected)
+        object.__setattr__(self, 'bundled_reader', bundled)
 
     def receipt_for(self, base, source):
         original, head, version = self.expected.receipt

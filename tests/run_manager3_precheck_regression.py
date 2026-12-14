@@ -45,7 +45,8 @@ class Precheck(unittest.TestCase):
             raise AssertionError('rebuilding Manager3 after precheck')
 
         ui.package = ui._reader = ui.read_blobs = forbidden
-        observer = prepare_observer(self.app, self.merge, self.package, 'activate', self.op, prepared=self.prepared)
+        observer = prepare_observer(self.app, self.merge, self.package, 'activate', self.op,
+                                    prepared=self.prepared, publisher_digest='1' * 64)
         monitor = self.app.parent / 'monitor'
         locks = (monitor, self.private / 'hotel-catalogue-releases/operation.lock',
                  self.private / 'manager2-style-releases/operation.lock', self.registry / 'operation.lock')
@@ -116,6 +117,14 @@ class Precheck(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'different Manager3 precheck'):
             prepare_observer(self.app, merge, dict(self.package, source=sibling), 'activate',
                              sha256((merge + '/activate').encode()).hexdigest(), prepared=self.prepared)
+
+    def test_observation_only_cannot_prepare_a_switch(self):
+        observed = PreparedInterface(self.app, self.base, self.source, observation_only=True)
+        self.assertIsNone(observed.bundled_reader)
+        for action in ('activate', 'restore'):
+            op = sha256((self.merge + '/' + action).encode()).hexdigest()
+            with self.assertRaisesRegex(ValueError, 'different Manager3 package'):
+                prepare_observer(self.app, self.merge, self.package, action, op, prepared=observed)
 
     def test_changed_receipt_or_supplied_file_list(self):
         for package, prepared in ((dict(self.package, version='other'), self.prepared),

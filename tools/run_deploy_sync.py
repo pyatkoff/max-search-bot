@@ -46,25 +46,29 @@ def observe_manager3(line, sha, capability, read_admission):
     # Only an independent caller may supply the original operation and fresh
     # admission. Never construct that authority from the SSH request or #1122.
     _, base, source, version = (part.decode('ascii') for part in match.groups())
-    operation = hashlib.sha256((sha + '/activate').encode()).hexdigest()
 
     def canonical(value):
         return json.dumps(value, sort_keys=True, allow_nan=False)
 
+    publisher_digest = hashlib.sha256(canonical(publisher).encode()).hexdigest()
     original = canonical(read_admission())
 
     def confirm(request):
-        row = re.fullmatch(rb'manager3_v3_activate=([a-f0-9]{64}):([a-f0-9]{64}):([a-f0-9]{64}):[a-f0-9]{64}\n',
-                           request)
-        if not row or row[1] != digest.encode() or row[2] != operation.encode():
-            raise RuntimeError('unexpected Manager3 activation')
-        expected = canonical(dict(action='activate', operation=operation, repository_sha=sha,
+        row = re.fullmatch(rb'manager3_v3_(activate|restore)=([a-f0-9]{64}):([a-f0-9]{64}):'
+                           rb'([a-f0-9]{64}):([a-f0-9]{64}):[a-f0-9]{64}\n', request)
+        if not row or row[2] != digest.encode():
+            raise RuntimeError('unexpected Manager3 request')
+        action = row[1].decode('ascii')
+        operation = hashlib.sha256((sha + '/' + action).encode()).hexdigest()
+        if row[3] != operation.encode() or row[5] != publisher_digest.encode():
+            raise RuntimeError('unexpected Manager3 operation')
+        expected = canonical(dict(action=action, operation=operation, repository_sha=sha,
                                   package=dict(base=base, source=source, version=version),
                                   publisher=publisher, run_id=env['GITHUB_RUN_ID'], run_attempt=1,
-                                  writer_sha256=row[3].decode(), admitted=True, price_clear=True))
+                                  writer_sha256=row[4].decode(), admitted=True, price_clear=True))
         if (original != expected or read_publisher() != publisher
                 or canonical(read_admission()) != original):
-            raise RuntimeError('Manager3 activation refused')
+            raise RuntimeError('Manager3 operation refused')
         return b'manager3_v3_admitted=' + hashlib.sha256(request[:-1]).hexdigest().encode() + b'\n'
 
     return observed, confirm
@@ -114,9 +118,9 @@ def run(script, receipt, sha, deadline, connection, *, read_admission=None):
                     if confirm is None:
                         remote.stdin.close()
                     continue
-                if raw.startswith(b'manager3_v3_activate='):
+                if raw.startswith((b'manager3_v3_activate=', b'manager3_v3_restore=')):
                     if confirm is None:
-                        raise RuntimeError('unexpected Manager3 activation')
+                        raise RuntimeError('unexpected Manager3 operation')
                     remote.stdin.write(confirm(raw))
                     confirm = None
                     remote.stdin.close()

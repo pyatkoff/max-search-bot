@@ -18,6 +18,7 @@ class Observer:
     action: str
     operation: str
     bodies: tuple
+    publisher_digest: str | None = None
     _first: tuple | None = field(default=None, init=False)
 
     @property
@@ -67,7 +68,7 @@ class Observer:
         return self.result(dict(self.bodies))
 
 
-def prepare_observer(app, merge, package, action, operation, *, prepared=None):
+def prepare_observer(app, merge, package, action, operation, *, prepared=None, publisher_digest=None):
     """Prepare outside the reader-critical section. Pass the original trusted package receipt."""
     app = Path(app).absolute()
     if (app.resolve(strict=True) != app or action not in ('activate', 'restore')
@@ -79,11 +80,13 @@ def prepare_observer(app, merge, package, action, operation, *, prepared=None):
         raise ValueError('different Manager3 merge')
     if prepared is None:
         prepared = PreparedInterface(app, base, source)
-    if type(prepared) is not PreparedInterface or package != prepared.receipt_for(base, source):
+    if (type(prepared) is not PreparedInterface or prepared.bundled_reader is None
+            or package != prepared.receipt_for(base, source)):
         raise ValueError('different Manager3 package')
     files = dict(prepared.expected.files)
     if action == 'restore':
         core = dict(prepared.expected.core)
         files = {name: core[path] for name, path in ui.INTERFACE.items()}
-        files['reader.js'] = ui._reader(core, files['reader.js'])
-    return Observer(app, merge, prepared, action, operation, tuple((name, files[name]) for name in ui.INTERFACE))
+        files['reader.js'] = prepared.bundled_reader
+    return Observer(app, merge, prepared, action, operation,
+                    tuple((name, files[name]) for name in ui.INTERFACE), publisher_digest)
