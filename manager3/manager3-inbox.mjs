@@ -144,6 +144,27 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // when message IDs match (edits in place, changed flags or expired offers).
   const journeys=new Map();
   const draftKey=row=>row.channel+'/'+row.id;
+  // A label helps a person choose. It never keys a draft, request or selection.
+  const duplicates=new Set();
+  function labelKey(row) { return row.channel+'/'+normalize(row.name || 'Без имени') }
+  function channelLabel(row) {
+    return channel[row.channel]+(duplicates.has(row.id)?' · №'+row.id:'');
+  }
+  function portrait(row) {
+    const node=el('span','m3in-portrait');
+    node.setAttribute('aria-hidden','true');
+    node.dataset.initial=(Array.from((row.name || '').trim())[0] || '•').toLocaleUpperCase('ru');
+    node.dataset.tone=String(row.id%4);
+    if (row.portrait) {
+      const photo=el('img','');
+      photo.alt='';
+      photo.decoding='async';
+      photo.addEventListener('error',()=>photo.remove(),{once:true});
+      photo.src=row.portrait;
+      node.append(photo);
+    }
+    return node;
+  }
   let composer=null;
   // A working quote is separate from the editable answer. Never use a price
   // parsed from chat, Ghost or the other offer. Both fees cover ONE shared bag.
@@ -384,7 +405,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const phrase=row.action==='reply' && question && question===messages.at(-1)
       && row.name===header.name && row.preview===question.text ? ideaFor(row)[2] : null;
     const dialog=el('dialog','m3in-compose');
-    const recipient=(header.name||'Без имени')+' · '+channel[header.channel];
+    const recipient=(header.name||'Без имени')+' · '+channelLabel(header);
     dialog.setAttribute('aria-label','Черновик для '+recipient);
     const top=el('div','m3in-person');
     const bar=el('div','m3in-journey'), pick=el('select',''), label=el('input','');
@@ -556,7 +577,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         person.action!=='review' && !hasDraft(person));
       if (!candidate) return;
       const [person]=candidate;
-      advance.textContent='Дальше · '+(person.name || 'Без имени')+' · '+channel[person.channel]+' — '+ideaFor(person)[0];
+      advance.textContent='Дальше · '+(person.name || 'Без имени')+' · '+channelLabel(person)+' — '+ideaFor(person)[0];
       advance.hidden=false;
     }
     const active=()=>isCurrent() && body.contains(field);
@@ -837,7 +858,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     header.append(el('strong','',row.name||'Без имени'),close);
     const body=el('p','',row.preview||'Нет текста');
     const mark=previewMatch(row,body);
-    dialog.append(header,el('small','',channel[row.channel]),body);
+    dialog.append(header,el('small','',channelLabel(row)),body);
     const actions=el('footer','m3in-person');
     if (row.reason && row.priority!=='recent') actions.append(el('small','',row.reason));
     actions.append(button('m3in-enter',selected===row?'К диалогу':'Открыть диалог',()=>{
@@ -925,6 +946,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     pendingQuery='';
     channelFilter.hidden=true;
     searchText.clear();
+    duplicates.clear();
     visible.clear();
     lastFilter=previousFilter=missedPosition=null;
     rows=[];
@@ -981,7 +1003,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (!row) return;
     const [action,reason,phrase]=ideaFor(row);
     const card=el('section','m3in-first');
-    card.append(el('small','',reason+' · '+channel[row.channel]),el('h2','',row.name || 'Без имени'),
+    card.append(portrait(row),el('small','',reason+' · '+channelLabel(row)),el('h2','',row.name || 'Без имени'),
       el('p','m3in-quote',row.preview || 'Нет текста'),el('h3','',action));
     if (phrase) card.append(el('p','m3in-sample',phrase));
     const open=button('m3in-primary','Открыть переписку',event=>{
@@ -1007,7 +1029,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     });
     item.setAttribute('aria-pressed',String(row===selected));
     const heading=el('span','m3in-person');
-    heading.append(el('strong','',row.name||'Без имени'),el('small','',channel[row.channel]));
+    if (row.action) heading.append(portrait(row));
+    heading.append(el('strong','',row.name||'Без имени'),el('small','',channelLabel(row)));
     item.append(heading);
     if (ideas && row.action) {
       const [action,reason,phrase]=ideaFor(row);
@@ -1647,7 +1670,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       change.setAttribute('aria-haspopup','dialog');
       name.append(change);
     }
-    head.append(back,name,el('small','',channel[view.header.channel]));
+    head.append(back,name,el('small','',channelLabel(view.header)));
     const history=el('div','m3in-history');
     history.tabIndex=0;
     if (view.hasEarlier) history.append(el('p','m3in-info','Показаны последние сообщения'));
@@ -1700,7 +1723,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (earlier.length) layOutEarlier(history,earlier);
     history.scrollTop=history.scrollHeight;
     jumpState.update();
-    if ((chatFocused || (mobile.matches
+    // A cached MediaQueryList can still report the old viewport in WebKit
+    // when the read finishes just after a rotation. Follow actual layout.
+    if ((chatFocused || (side.getClientRects().length===0
         && (doc.activeElement===doc.body || doc.activeElement===visible.get(selected))))
         && !doc.querySelector('.m3-menu[open]')) {
       (backFocused?back:name).focus({preventScroll:true});
@@ -1744,6 +1769,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const query=composingList() ? lastFilter?.query ?? '' : normalize(search.value);
       if (rows.length) clearRows();
       rows=view.rows;
+      const seen=new Map();
+      for (const row of rows) {
+        const key=labelKey(row);
+        if (seen.has(key)) {
+          duplicates.add(seen.get(key));
+          duplicates.add(row.id);
+        } else seen.set(key,row.id);
+      }
       const admitted=new Set(rows.map(draftKey));
       for (const key of journeys.keys()) if (!admitted.has(key)) journeys.delete(key);
       // Keep a missing channel selected until the user explicitly clears it.

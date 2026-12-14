@@ -4569,13 +4569,18 @@ for(const action of ['read','search','write','leave']){
 
 // Real shell, reader and transport. Give each selection its own transcript
 // revision, so A → B → A cannot pass with the original screen for A.
-async function switchInbox(page,width,ideas=false) {
+async function switchInbox(page,width,ideas=false,twins=false) {
   const conversations=[
     {id:7,channel:'telegram',project_key:'anytour',display_name:'Я',last_preview_text:'Май'},
     {id:8,channel:'max',project_key:'anytour',display_name:'Мария',last_preview_text:'Июнь'},
     {id:9,channel:'telegram',project_key:'anytour',display_name:'Мария',last_preview_text:'Июль'}
   ];
   if(ideas) for(const row of conversations) row.next_action='reply';
+  if(twins) {
+    for(const row of conversations) Object.assign(row,{display_name:'Мария',channel:'telegram'});
+    conversations[0].portrait='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+    conversations[1].portrait='https://invalid.example/photo';
+  }
   const {calls,errors}=await openCoreInbox(page,null,{inbox:{conversations}});
   await page.setViewportSize({width,height:700});
   let revision=0;
@@ -4804,5 +4809,36 @@ base('Manager3 Ideas advances by explicit name after preview and keeps the first
   expect(await field.evaluate(e=>[e.selectionStart,e.selectionEnd])).toEqual([3,5]);
   expect(calls.filter(c=>c[0]==='conversation').map(c=>c[1])).toEqual([7,8,7]);
   expect(calls.filter(c=>c[0]==='inbox')).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 Ideas keeps identical names on one channel separate by conversation ID',async({page})=>{
+  const {calls,errors,rows,change,bubble}=await switchInbox(page,390,true,true);
+  const write=page.locator('.m3in-write'), field=page.locator('.m3in-compose textarea');
+  await expect(page.locator('.m3in-head')).toContainText('Telegram · №7');
+  await write.click();
+  await field.fill('Первый ответ');
+  await page.locator('.m3in-check').click();
+  const next=page.locator('.m3in-next');
+  await expect(next).toContainText('Мария · Telegram · №8');
+  await next.click();
+  await expect(bubble).toHaveText('Версия 2');
+  await write.click();
+  await expect(field).toHaveValue('');
+  await field.fill('Отдельный ответ');
+  await page.getByText('К диалогу',{exact:true}).click();
+  await change.click();
+  const image=rows.first().locator('.m3in-portrait img');
+  await expect(image).toHaveCount(1);
+  expect(await image.evaluate(async el=>{await el.decode();return el.naturalWidth})).toBe(1);
+  await expect(rows.nth(1).locator('img')).toHaveCount(0);
+  await rows.filter({hasText:'№7'}).click();
+  await expect(bubble).toHaveText('Версия 3');
+  await write.click();
+  await expect(field).toHaveValue('Первый ответ');
+  expect(calls.filter(c=>c[0]==='conversation').map(c=>c[1])).toEqual([7,8,7]);
+  expect(calls.filter(c=>c[0]==='inbox')).toHaveLength(1);
+  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  await expect(page.locator('#m3-inbox img,.m3in-compose')).toHaveCount(0);
   expect(errors).toEqual([]);
 });

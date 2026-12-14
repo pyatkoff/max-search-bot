@@ -84,7 +84,7 @@ final class PreparedReplyPdo extends PDO
         if ($this->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') return;
         $database = parent::query('SELECT DATABASE()')->fetchColumn();
         if (!is_string($database) || preg_match('/\Amaxbot_prepared_test(?:_[a-zA-Z0-9_]+)?\z/D', $database) !== 1) throw new RuntimeException('unsafe_mysql_fixture_database');
-        foreach (['manager_group_territory_regions','manager_group_territories','manager_regional_access',...self::TABLES] as $table) parent::exec('DROP TABLE IF EXISTS '.$table);
+        foreach (['customer_channels','manager_group_territory_regions','manager_group_territories','manager_regional_access',...self::TABLES] as $table) parent::exec('DROP TABLE IF EXISTS '.$table);
     }
 
     public function observe(string $sql): void
@@ -861,10 +861,17 @@ function preparedReplyShiftInboundClock(PreparedReplyPdo $pdo): void
     }
 }
 
+function preparedReplyPortraitSchema(PreparedReplyPdo $pdo): void
+{
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN customer_channel_id INTEGER;
+        CREATE TABLE customer_channels(id INTEGER PRIMARY KEY,customer_id INTEGER,project_key TEXT,channel TEXT,external_user_id TEXT)");
+}
+
 function preparedReplyManager3Inbox(): void
 {
     require_once dirname(__DIR__).'/services/Manager3InboxSnapshot.php';
     $pdo=preparedReplyFixture();
+    preparedReplyPortraitSchema($pdo);
     $viewer=static fn():int=>2;
     $read=static fn()=>Manager3InboxSnapshot::read($viewer);
     $start=count($pdo->executed);
@@ -874,6 +881,35 @@ function preparedReplyManager3Inbox(): void
         ($single['conversations'][0]??null)===['id'=>101,'project_key'=>'anytour','channel'=>'telegram',
             'display_name'=>'PRIVATE working label','last_preview_text'=>'Подберите тур в Турцию на двоих, бюджет 200000 рублей.',
             'priority_reason'=>'recent','next_action'=>'reply'] && !$single['has_more'] && $single['viewer_id']===2);
+    $dir=sys_get_temp_dir().'/m3-portrait-'.bin2hex(random_bytes(6));
+    mkdir($dir,0700);
+    $fetches=0;
+    $photos=new ManagerCustomerAvatarService($dir,static function()use(&$fetches){++$fetches;return null;});
+    $key=hash('sha256',json_encode(['anytour','telegram','PRIVATE_PROVIDER_ID']));
+    $path=$dir.'/'.(hexdec(substr($key,0,4))%ManagerCustomerAvatarService::CACHE_SLOTS).'.json';
+    $png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+    try {
+        $pdo->mutate("INSERT INTO customer_channels VALUES(17,10,'anytour','telegram','PRIVATE_PROVIDER_ID');
+            UPDATE conversations SET customer_channel_id=17 WHERE id=101");
+        $record=['key'=>$key,'bytes'=>$png,'expires'=>time()+120];
+        foreach (['hit'=>[], 'expired'=>['expires'=>time()-1], 'collision'=>['key'=>'different'],
+            'bad'=>['bytes'=>base64_encode('<svg/>')], 'oversized'=>['bytes'=>str_repeat('A',34000)]] as $case=>$delta) {
+            file_put_contents($path,json_encode($delta+$record));
+            $start=count($pdo->executed);
+            $result=Manager3InboxSnapshot::read($viewer,$photos);
+            preparedReplyCheck('M3 no-network portrait '.$case,$result!==null && count($pdo->executed)-$start<=$cost
+                && ($result['conversations'][0]['portrait']??null)===($case==='hit'?'data:image/png;base64,'.$png:null)
+                && !str_contains(json_encode($result),'PRIVATE_PROVIDER_ID') && !$fetches);
+        }
+        file_put_contents($path,json_encode($record));
+        $checks=0;
+        $changed=Manager3InboxSnapshot::read(static function()use(&$checks,$pdo):int{
+            if (++$checks===3) $pdo->mutate("UPDATE customer_channels SET external_user_id='other' WHERE id=17");
+            return 2;
+        },$photos);
+        preparedReplyCheck('M3 withholds the page on portrait identity change',$changed===null && !$fetches);
+        $pdo->mutate("UPDATE conversations SET customer_channel_id=NULL WHERE id=101");
+    } finally { if (is_file($path)) unlink($path); rmdir($dir); }
     foreach ([0,1,3] as $actor) {
         preparedReplyCheck("M3 list refuses actor $actor",Manager3InboxSnapshot::read(static fn():int=>$actor)===null);
     }
