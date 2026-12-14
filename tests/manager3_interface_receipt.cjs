@@ -71,6 +71,9 @@ async function refusals() {
   for (const name of Object.keys(bodies)) {
     // The old v3 assets remain readable by version after restore.
     const old = fs.readFileSync(output + '/' + pkg.version + '/' + name);
+    // A partial release may leave this asset identical to bundled. In that
+    // case change one byte so the negative read still tests integrity.
+    if (old.equals(Buffer.from(bodies[name], 'base64'))) old[0] ^= 1;
     await refuse({readAsset: async url => url.includes('asset=' + name + '&')
       ? {...await replay(url), bytes: old} : replay(url)}, /interface_readback_mismatch/);
   }
