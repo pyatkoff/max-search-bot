@@ -29,6 +29,9 @@ INTERFACE = {**STYLES, 'manager3.js': SHELL_FILES['manager3.js'], 'reader.js': '
 # entire fixed module graph, never a mixture of installed and incoming JS.
 READER_MODULES = tuple(path for path in CORE if path.endswith('.mjs'))
 INTERFACE_INPUTS = (*STYLES.values(), SHELL_FILES['manager3.js'], *READER_MODULES)
+# Only the presentation and response parser may change with the inbox.
+# Session lifecycle, transport and startup remain pinned to the installed CORE.
+INTERFACE_CHANGES = (*INTERFACE.values(), 'manager3/manager3-reader.mjs')
 INTERFACE_CORE = (*CORE, *LOADER, *STYLES.values())
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 1 << 20
@@ -128,7 +131,7 @@ def package(repo, base, source, *, styles=False, interface=False):
         changes = diff.removesuffix(b'\0').split(b'\0')
         paths = changes[1::2]
         if (not diff.endswith(b'\0') or changes[::2] != [b'M'] * len(paths)
-                or len(paths) != len(set(paths)) or not set(paths) <= {p.encode() for p in INTERFACE_INPUTS}):
+                or len(paths) != len(set(paths)) or not set(paths) <= {p.encode() for p in INTERFACE_CHANGES}):
             raise ValueError('manager3_requires_core')
     elif diff not in allowed:
         raise ValueError('manager3_requires_core')
