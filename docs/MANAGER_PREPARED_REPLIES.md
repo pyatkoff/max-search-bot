@@ -790,6 +790,22 @@ milliseconds. Only a committed usable draft supplies a ready timestamp.
 transport time to first byte and total time, with token timing unavailable.
 The existing scheduled shadow reader excludes automatic Ghost Text jobs.
 Their frozen input receipts remain available for offline comparison.
+
+Automatic Ghost has no live inventory or price confirmation. A narrow
+Russian-language check catches explicit current quotes, confirmations,
+availability and inclusions. The worker records a completed `check_offer`
+decision with no customer draft when this check fires. It does not request
+another completion, save the rejected wording or count it as a usable
+answer. Existing automatic rows pass the same check before display without
+rewriting their receipts. This is a limited pattern check. Budget questions,
+historical references and requests to verify terms can still be useful.
+It cannot verify factual accuracy or recognize every paraphrase.
+
+The fresh automatic scan checks the effective preparation policy before
+collecting history. Enqueue rechecks it independently to honor changes
+between capture and insertion. Retiring previously queued work can still
+require a separate check.
+
 The UI's `shown` receipt is a separate server event. When available, its
 millisecond server timestamp can be matched to the claim. Acceptance
 requires a prior impression and edits require actual input

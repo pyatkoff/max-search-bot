@@ -111,6 +111,17 @@ final class ManagerAutomaticDraftService
                 }
             }
 
+            // A correct wire response can still assert an unverified offer.
+            // Complete once as a manager check, without retaining unsafe text
+            // or spending another inference on the same evidence.
+            if(ManagerGhostOfferCheck::required($proposal['draft'])){
+                $proposal['should_draft']=false;
+                $proposal['draft']=null;
+                $proposal['next_action']='check_offer';
+                $proposal['reason']='Условия предложения требуют проверки.';
+                $proposal['checks']=['Уточнить актуальные цену, наличие и состав тура.'];
+                $proposal['manager_promises']=[];
+            }
             $result=ManagerPreparedReplyService::complete(
                 $jobId,$packet['revision'],$proposal,automatic:true,automaticEvidence:$evidence
             );

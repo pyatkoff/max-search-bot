@@ -73,10 +73,13 @@ final class ManagerPreparationEligibility
     }
 
     /** Completed input stays handled after TTL or reference/instruction changes. */
-    public static function handled(PDO $pdo,int $cid,int $actor,string $project,string $input,bool $pending=false): ?string
+    public static function handled(PDO $pdo,int $cid,int $actor,string $project,string $input,bool $pending=false,?bool &$allowed=null): ?string
     {
         $policy=ManagerPreparationPolicy::effective($pdo,$actor,$cid,$project);
-        if(!$policy['allowed'])return null;
+        // A miss and a disabled scope both lack a job. Expose the decision
+        // for this scan only. Enqueue independently rechecks the current rule.
+        $allowed=$policy['allowed'];
+        if(!$allowed)return null;
         $q=$pdo->prepare("SELECT job_id,status,proposal_json,proposal_sha256 FROM manager_prepared_replies WHERE conversation_id=? AND manager_id=? AND project_key=? AND purpose='background' AND customer_input_revision=? AND (status='ready'"
             .($pending?" OR (status='pending' AND expires_at>?)":'').') AND (preparation_policy_revision=? OR (preparation_policy_revision IS NULL AND ? IS NULL)) ORDER BY created_at DESC,job_id DESC LIMIT 1');
         $args=[$cid,$actor,$project,$input];if($pending)$args[]=gmdate('Y-m-d H:i:s');

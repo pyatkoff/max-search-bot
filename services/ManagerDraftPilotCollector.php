@@ -75,7 +75,10 @@ final class ManagerDraftPilotCollector
                         $source=ManagerPreparationEligibility::source($pdo,$id,$capturedAtUtc);
                         $input=$source['revision']??null;
                         if($input===null){self::skip($skipped,'changed_since_selection');continue;}
-                        $handled=ManagerPreparationEligibility::handled($pdo,$id,$actor,(string)$candidate['project_key'],$input,true);
+                        $handled=ManagerPreparationEligibility::handled($pdo,$id,$actor,(string)$candidate['project_key'],$input,true,$allowed);
+                        if(!empty($selection['automatic'])&&!$allowed){
+                            self::skip($skipped,'preparation_disabled');continue;
+                        }
                         $skip=empty($selection['automatic'])?$handled!==null
                             : !ManagerPreparedReplyService::needsBackgroundRefresh($pdo,$id,$actor,$source,$handled,(int)$candidate['latest_message_id'],$revisionCheck);
                         if($skip){

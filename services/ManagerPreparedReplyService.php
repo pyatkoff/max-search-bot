@@ -14,6 +14,7 @@ require_once __DIR__.'/ManagerAiReplyAdmission.php';
 require_once __DIR__.'/ManagerAiDraftProposal.php';
 require_once __DIR__.'/ManagerAiDraftFeedbackService.php';
 require_once __DIR__.'/ManagerQwenShadowService.php';
+require_once __DIR__.'/ManagerGhostOfferCheck.php';
 
 /** Private work metadata and reviewed proposals; never a transcript or delivery queue. */
 final class ManagerPreparedReplyService
@@ -828,6 +829,8 @@ final class ManagerPreparedReplyService
             if ($row === null || !self::currentRow($row) || !hash_equals($row['context_revision'], $expectedRevision)) return self::failure('job_unavailable');
             $snapshot = self::snapshotFor($pdo, $row);
             if ($snapshot === null) return self::failure('stale_context');
+            if($automatic && is_string($proposal['draft']??null) && ManagerGhostOfferCheck::required($proposal['draft']))
+                return self::failure('invalid_proposal');
             $json = self::validatedJson($proposal, $snapshot);
             if ($json === null) return self::failure('invalid_proposal');
             $hash = hash('sha256', $json);
@@ -966,6 +969,8 @@ final class ManagerPreparedReplyService
                 || !self::revision($row['proposal_sha256'] ?? null) || !hash_equals($row['proposal_sha256'], hash('sha256', $json))) return $empty;
             $proposal = json_decode($json, true, 16, JSON_THROW_ON_ERROR);
             if (!is_array($proposal) || self::validatedJson($proposal, $fresh) !== $json) return $empty;
+            // Apply the same rule to old automatic rows without rewriting them.
+            if(self::isAutomaticJob($row['job_id']) && ManagerGhostOfferCheck::required($proposal['draft']))return $empty;
             return ['ok'=>true,'prepared'=>true,'proposal'=>$proposal,'job_id'=>$row['job_id'],
                 'revision'=>$fresh['revision'],'latest_message_id'=>(int)$row['latest_message_id'],
                 'prepared_at'=>$row['prepared_at'],'expires_at'=>$until??$row['expires_at'],'preparation_source'=>self::isAutomaticJob($row['job_id'])?'manager2_automatic':'chatgpt_assistant'];

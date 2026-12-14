@@ -649,6 +649,7 @@ function preparedReplyRun(): void
     $startedWith = $preparedReplyPassed;
     require_once __DIR__.'/support/preparation-controls-cases.php';
     preparationControlsCases();
+    preparedReplyDisabledCollector();
     if(getenv('PREPARATION_CONTROLS_ONLY')==='1'){echo 'PREPARATION CONTROLS PASS '.($preparedReplyPassed-$startedWith)."\n";return;}
     preparedReplyAutomaticFreshness();
     preparedReplyManager3Read();
@@ -657,6 +658,7 @@ function preparedReplyRun(): void
     preparedReplyLateClarifications();
     preparedReplyTransferRetries();
     preparedReplyLatePending();
+    preparedReplyOfferClaims();
     preparedReplyGhostAudit();
     require_once __DIR__.'/support/manager-supervision-regression.php';
     managerSupervisorRegression();
@@ -1165,6 +1167,74 @@ function preparedReplyManager3Read(): void
     }
 }
 
+function preparedReplyOfferClaims(): void
+{
+    require_once dirname(__DIR__).'/services/Manager3ConversationSnapshot.php';
+    foreach([
+        'assumed current quote'=>['Цена 85 000 ₽ на сегодня подходит?',false],
+        'copied price'=>['Тур стоит 85 000 ₽ на двоих.',false],
+        'budget as actual price'=>['Стоимость тура — 200 000 рублей.',false],
+        'unsupported seats'=>['Здравствуйте! На рейсе есть места.',false],
+        'unsupported inclusions'=>['Перелёт и трансфер включены в стоимость.',false],
+        'confirmed price'=>['Цена подтверждена, можно бронировать.',false],
+        'booking price'=>['Сегодня можно забронировать за 90 000 ₽.',false],
+        'short price'=>['Цена от 115 тыс. ₽ за двоих.',false],
+        'transfer claim'=>['В стоимость входит трансфер.',false],
+        'confirmation'=>['Подтверждаю стоимость тура.',false],
+        'fallback availability'=>['Свободные номера есть.',false],
+        'budget'=>['Вижу ваш бюджет 200 000 ₽. Проверю стоимость и наличие мест.',true],
+        'question'=>['Уточню, есть ли места и включён ли трансфер. Какие даты подойдут?',true],
+        'uncertain'=>['Цена не подтверждена. Уточню условия.',true],
+        'duration'=>['Уточню стоимость 7 ночей в этом отеле.',true],
+        'hotel class'=>['Проверю стоимость 5* с завтраком.',true],
+        'non-inventory'=>['На месте есть места для отдыха.',true],
+        'historical inclusion'=>['По прошлому предложению перелёт включён. Сейчас уточню.',true],
+        'date'=>['Какова цена 12 июня?',true],
+    ] as $case=>[$text,$allowed]){
+        $pdo=preparedReplyFixture();
+        $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
+            ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32);
+            UPDATE messages SET text='В прошлом сезоне тур стоил 85 000 ₽.' WHERE id=1");
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $answer=['next_action'=>'answer_question','draft'=>$text];
+        $fallback=$case==='fallback availability';
+        $run=ManagerAutomaticDraftService::run($job,true,static fn()=>$fallback?null:$answer,
+            static fn()=>$answer+['rationale'=>'synthetic']);
+        $json=$pdo->query('SELECT proposal_json FROM manager_prepared_replies')->fetchColumn();
+        $saved=json_decode($json,true,16,JSON_THROW_ON_ERROR);
+        $expected=$allowed?$text:null;
+        preparedReplyCheck("$case keeps a complete usable text or only a review decision",
+            $run['state']==='ready' && $run['calls']===($fallback?2:1) && $saved['draft']===$expected
+            && $saved['should_draft']===$allowed && ($allowed || ($saved['next_action']==='check_offer'
+                && !str_contains($json,$text) && !str_contains($json,'synthetic'))));
+        $m2=ManagerAutomaticDraftService::suggestion(101,1,2);
+        $m3=Manager3ConversationSnapshot::read(101,static fn():int=>2);
+        preparedReplyCheck("$case agrees in the editor and passive audit without retry",
+            !empty($m3['ok']) && ($m3['ghost_audit']['draft']??null)===$expected && ($m2['draft']??null)===$expected
+            && (ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true)['queue']['inserted']??-1)===0
+            && ManagerAutomaticDraftService::run($job,true,static fn()=>$answer)['calls']===0);
+        if($case==='assumed current quote'){
+            $then=time()-3700;
+            $pdo->mutate("UPDATE manager_prepared_replies SET created_at='".gmdate('Y-m-d H:i:s',$then-1)
+                ."',prepared_at='".gmdate('Y-m-d H:i:s',$then)."',expires_at='".gmdate('Y-m-d H:i:s',$then+3600)."'");
+            preparedReplyCheck('a withheld offer does not trigger hourly inference',
+                (ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true)['queue']['inserted']??-1)===0
+                && ManagerPreparedReplyService::automaticJobId(101,2)===$job);
+        }
+        if($case==='budget'){
+            $saved['draft']='Стоимость тура 85 000 ₽.';
+            $old=ManagerAiDraftProposal::json($saved);
+            $pdo->mutate("UPDATE manager_prepared_replies SET proposal_json=".$pdo->quote($old)
+                .",proposal_sha256='".hash('sha256',$old)."'");
+            $writes=$pdo->cacheWrites;
+            $audit=Manager3ConversationSnapshot::read(101,static fn():int=>2);
+            preparedReplyCheck('a previously stored unverified price is hidden without rewriting the receipt',
+                ManagerAutomaticDraftService::suggestion(101,1,2)===null && !empty($audit['ok'])
+                && !isset($audit['ghost_audit']) && $pdo->cacheWrites===$writes);
+        }
+    }
+}
+
 function preparedReplyLatePending(): void
 {
     $pdo=preparedReplyFixture('max');
@@ -1213,6 +1283,40 @@ function preparedReplyLatePending(): void
     $state=$pdo->quote(json_encode(['ai_preparation'=>$policy],JSON_THROW_ON_ERROR));
     $pdo->mutate("INSERT INTO manager_personal_workspace_states VALUES(1,1,$state,'".gmdate('Y-m-d H:i:s')."')");
     preparedReplyCheck('disabled preparation suppresses the pre-enqueue hint',$status()===$empty);
+}
+
+function preparedReplyDisabledCollector(): void
+{
+    foreach(['all','conversation','queue'] as $scope){
+        $pdo=preparedReplyFixture('max');
+        $pdo->preferenceWrites=true;
+        $queue=$scope==='queue';
+        if($queue)$pdo->mutate("UPDATE conversations SET manager_id=NULL,status='waiting_manager' WHERE id=101");
+        $set=static function(bool $enabled)use($scope,$queue):void{
+            $actor=$queue?2:1;
+            $input=['scope'=>$queue?'all':$scope,'enabled'=>$enabled,
+                'expected_version'=>ManagerPersonalWorkspaceService::snapshot($actor)['version'],
+                'operation_id'=>'disabled-collector-'.$scope.'-'.(int)$enabled];
+            if($scope==='conversation')$input['conversation_id']=101;
+            if($queue)$input['expected_queue_version']=ManagerPersonalWorkspaceService::queuePolicy($actor)['queue_policy']['version'];
+            $result=ManagerPersonalWorkspaceService::mutate($actor,$queue?'queue_preparation_policy':'preparation_policy',$input);
+            if(empty($result['ok']))throw new RuntimeException('FAIL setting collector policy');
+        };
+        $page=ManagerDraftPilotCollector::collect($pdo,[1],includeUnassigned:true,selection:['lane'=>'fresh','automatic'=>true,'after_id'=>0]);
+        $set(false);
+        $late=ManagerPreparedReplyService::enqueue($page['conversations'],true,true);
+        preparedReplyCheck("$scope revocation after capture blocks a late enqueue",
+            $page['exported_count']===1&&$late['inserted']===0&&$late['skipped']===1);
+        $pdo->executed=[];
+        $off=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+        preparedReplyCheck("$scope disabled automatic preparation skips history and export",
+            ($off['candidate_count']??null)===1&&$off['exported_count']===0&&$off['queue']['inserted']===0
+            &&!array_filter($pdo->executed,'preparedReplyHistoryRead'));
+        $set(true);
+        $on=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+        preparedReplyCheck("$scope re-enabled preparation uses the new authorization",
+            ($on['queue']['inserted']??null)===1&&!$pdo->sourceWriteAttempts);
+    }
 }
 
 function preparedReplyTransferRetries(): void
@@ -1478,9 +1582,12 @@ function preparedReplySolAutomatic(): void
 
     $pdo=$auditFixture();
     preparedReplyShiftInboundClock($pdo);
+    $pdo->mutate("UPDATE messages SET text='Вчера видел тур за 85 000 ₽. Сколько он стоит сегодня?' WHERE id=2");
     $job=ManagerAutomaticDraftService::request(101,2);
-    $dated=static fn():array=>['next_action'=>'clarify','draft'=>'Цена 85 000 ₽ на сегодня подходит?'];
+    $dated=static fn():array=>['next_action'=>'clarify','draft'=>'Вчера цена была 85 000 ₽. Проверю стоимость на сегодня.'];
     ManagerAutomaticDraftService::run($job,true,$dated);
+    preparedReplyCheck('the explicitly historical quote is available before expiry',
+        (ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null)===$dated()['draft']);
     $ageQuote=static function(string $id)use($pdo):void{
         $pdo->mutate("UPDATE manager_prepared_replies SET created_at='".gmdate('Y-m-d H:i:s',time()-3700)."', prepared_at='".gmdate('Y-m-d H:i:s',time()-3680)."',expires_at='".gmdate('Y-m-d H:i:s',time()-80)."' WHERE job_id='$id'");
     };
@@ -1515,6 +1622,7 @@ function preparedReplySolAutomatic(): void
             $pdo=$auditFixture('max');
             if(!$owner)$pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
             $pdo->mutate("UPDATE messages SET text='Вылет из Москвы',sender_type='customer',direction='inbound' WHERE id=1");
+            $pdo->mutate("UPDATE messages SET text='Вчера видел тур за 85 000 ₽. Сколько он стоит сегодня?' WHERE id=2");
             $first=ManagerAutomaticDraftService::request(101,2);
             $initial=ManagerAutomaticDraftService::run($first,true,$dated);
             $input=ManagerPreparationEligibility::input($pdo,101);
@@ -1931,7 +2039,7 @@ function preparedReplySolAutomatic(): void
         $answer=static function($instructions,$context)use(&$seen,$phase,$save){
             $seen[]=$context['request_profile']['version']??-1;
             if(count($seen)===1&&$phase==='inflight')$save('Вторая поездка');
-            return ['next_action'=>'clarify','draft'=>count($seen)===1?'Цена 85 000 ₽ на сегодня подходит?':'Когда вылет?'];
+            return ['next_action'=>'clarify','draft'=>count($seen)===1?'Вы указали бюджет 200 000 ₽. Перепроверю цену на сегодня.':'Когда вылет?'];
         };
         $sent=[];
         $run=ManagerAutomaticDraftService::run($job,true,$answer,static fn()=>null,['event',ManagerGhostTriggerLatency::now()],static function(...$args)use(&$sent){$sent[]=$args;});
@@ -1958,7 +2066,7 @@ function preparedReplySolAutomatic(): void
             preparedReplyCheck("$phase restores one answer without another generation or opening",
                 ($again['queue']['inserted']??-1)===0&&count($seen)===1+(int)$changed
                 &&(ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null)===
-                    ($changed?'Когда вылет?':'Цена 85 000 ₽ на сегодня подходит?'));
+                    ($changed?'Когда вылет?':'Вы указали бюджет 200 000 ₽. Перепроверю цену на сегодня.'));
             continue;
         }
         if($phase!=='inflight')$save('Вторая поездка');
