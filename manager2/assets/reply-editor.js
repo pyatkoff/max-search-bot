@@ -204,7 +204,9 @@
     }
   });
   function ghostEditorBlocked(){
+    const mobile=window.WorkspaceV2Mobile;
     return unavailable()||reply.disabled||reply.value!==''||document.hidden||composing
+      ||(mobile?.isMobile()&&mobile.getScreen?.()!=='conversation')
       ||window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()===false
       ||window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()
       ||$('replyFile')?.files?.length;
@@ -259,10 +261,8 @@
   const ghostProbeOffsets=[];
   for(const wait of [...ghostProbeDelays,1800,2300])ghostProbeOffsets.push((ghostProbeOffsets.at(-1)||0)+wait);
   function scheduleGhostProbe(){
-    const mobile=window.WorkspaceV2Mobile;
-    const isOpen=()=>!mobile?.isMobile()||mobile.getScreen?.()==='conversation';
     const detail=S.detail,latestId=Number(detail?.messages?.at(-1)?.id);
-    if(!isOpen()||ghostEditorBlocked()||!detail?.ghost_pending||detail.draft_suggestion||!Number.isSafeInteger(latestId)||latestId<1)return;
+    if(ghostEditorBlocked()||!detail?.ghost_pending||detail.draft_suggestion||!Number.isSafeInteger(latestId)||latestId<1)return;
     const scope=context(),key=JSON.stringify([scope,latestId]);
     if(ghostProbe?.key!==key){
       clearTimeout(ghostProbe?.timer);
@@ -275,7 +275,7 @@
     while(probe.next<ghostProbeOffsets.length&&ghostProbeOffsets[probe.next]<=elapsed)++probe.next;
     const resume=probe.resume,epoch=probe.epoch;
     if(!resume&&probe.next>=ghostProbeOffsets.length)return;
-    const current=()=>ghostProbe===probe&&probe.epoch===epoch&&sameContext(scope)&&isOpen()&&!ghostEditorBlocked()
+    const current=()=>ghostProbe===probe&&probe.epoch===epoch&&sameContext(scope)&&!ghostEditorBlocked()
       &&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&Number(S.detail.messages?.at(-1)?.id)===latestId;
     // Give the normal foreground refresh a short head start: it can supply
     // the suggestion itself and make the lightweight check unnecessary.
@@ -357,8 +357,13 @@
     }
     syncGhost();
   });
-  const media=$('mediaSelection');
-  if(media&&typeof MutationObserver==='function')new MutationObserver(syncGhost).observe(media,{attributes:true,childList:true});
+  if(typeof MutationObserver==='function'){
+    const observer=new MutationObserver(syncGhost),media=$('mediaSelection'),root=$('workspaceRoot');
+    if(media)observer.observe(media,{attributes:true,childList:true});
+    // The mobile card covers the composer without moving it out of the viewport.
+    // Back can reveal the same detail without a refresh or an intersection change.
+    if(root)observer.observe(root,{attributes:true,attributeFilter:['data-mobile-screen']});
+  }
   function ghostSuggestion(){return !ghost.hidden?ghost:reply.value===''?main.querySelector('.aiSuggestionGhost:not([hidden])'):null}
   function positionGhost(){
     const overlay=ghostSuggestion();if(!overlay)return;

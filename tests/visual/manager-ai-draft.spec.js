@@ -1330,3 +1330,33 @@ test('Native Ghost Text never retries a shown receipt against a successor versio
   expect(versions()).toEqual([first,second]);
   clean(state);
 });
+
+for(const width of [390,768])test('Native Ghost Text waits for the conversation when Back restores the client card '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const state=await setup(page,{nativeGhost:true}),root=page.locator('#workspaceRoot');
+  const events=()=>state.calls.filter(c=>c.action==='ghost_text_event').map(c=>[c.event,c.conversation_id]);
+  await page.locator('#conversationTitle').click();
+  await expect(root).toHaveAttribute('data-mobile-screen','lead');
+  await page.evaluate(()=>WorkspaceV2Conversation.open(12));
+  await expect(root).toHaveAttribute('data-mobile-screen','conversation');
+  state.suggestions.set(11,nativeSuggestion(35,{latest_message_id:35,ghost_version:'1'.repeat(64)}));
+  await page.goBack();
+  await expect(root).toHaveAttribute('data-mobile-screen','lead');
+  await settled(page);
+  await expect(page.locator('#leadZone')).toBeInViewport();
+  expect(await page.locator('#replyText').evaluate(reply=>{
+    const box=reply.getBoundingClientRect();
+    return !!document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)?.closest('#leadZone');
+  })).toBe(true);
+  expect(events()).toEqual([]);
+  await ghostTabHidden(page,true);
+  await ghostTabHidden(page,false);
+  await settled(page);
+  expect(events()).toEqual([]);
+  await page.locator('#mobileLeadClose').click();
+  await expect(root).toHaveAttribute('data-mobile-screen','conversation');
+  await expect(page.locator('.m2ReplyGhost')).toBeInViewport();
+  await expect.poll(events).toEqual([['shown',11]]);
+  expect(state.calls.filter(c=>c.action==='ghost_text_status')).toEqual([]);
+  clean(state);
+});
