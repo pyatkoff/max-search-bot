@@ -56,19 +56,21 @@ async function exercise(dir) {
   }
   const sibling = git('commit-tree', tree, '-p', base, '-m', 'same bytes');
   const merge = (head, result = tree) => git('commit-tree', result, '-p', base, '-p', head, '-m', 'merged');
+  // The actual build runs before the merge object or slot even exists.
+  const {prepareRestoreBuild,withRestoreBuild}=require('../tools/manager3_restore_history');
+  const build=head=>prepareRestoreBuild(app,{base,source:head},output+'-'+head);
   if(crossed){
-    const {exportRestoreHistory}=require('../tools/manager3_restore_history');
-    const reject=head=>assert.throws(()=>exportRestoreHistory(app,{base,source:head,merge:merge(head)}),
-      /restore_history_invalid/);
+    const reject=head=>assert.throws(()=>build(head),/restore_history_invalid/);
     reject(change); // X shares A, but does not descend from B.
     const unrelated=git('commit-tree',tree,'-m','unrelated root');
     reject(git('commit-tree',tree,'-p',unrelated,'-p',base,'-m','unrelated side'));
   }
+  const transfer=prepareRestoreBuild(app,{base,source},output);
+  const versionAt=dir=>JSON.parse(fs.readFileSync(path.join(dir,'receipt.json'))).version;
+  const version=versionAt(output);
+  const twin=build(sibling);
+  assert.equal(versionAt(output+'-'+sibling),version);
   const main = merge(source);
-  const prepare = (head, dest) => JSON.parse(run('python3', '-B', path.join(root, 'tools/manager3_ui_package.py'),
-    'prepare', '--interface', '--repository', app, '--base', base, '--source', head, '--output', dest));
-  const {version} = prepare(source, output);
-  assert.equal(prepare(sibling, output + '-sibling').version, version);
 
   const marker = {comment_id: 14, owner_id: 9, updated_at: '2026-01-01T00:00:00Z', head_sha: source};
   const body = value => '<!-- release-slot-close:v1 ' + JSON.stringify(value) + ' -->';
@@ -79,6 +81,11 @@ async function exercise(dir) {
   const snapshot = {pr, record, main, installed: base, admitted: true};
   const expected = {pr: 7, merge: main, base, source, version, comment_id: 14, owner_id: 9, updated_at: marker.updated_at};
   const wrongTree = merge(source, git('rev-parse', base + '^{tree}'));
+  const reversed=git('commit-tree',tree,'-p',source,'-p',base,'-m','reversed');
+  for(const invalid of [wrongTree,reversed,merge(sibling)]){
+    await assert.rejects(withRestoreBuild(transfer,app,{...expected,merge:invalid},
+      ()=>assert.fail('unexpected merge reached the publisher')),/restore_history_invalid/);
+  }
   const forged = {...pr, merge_commit_sha: wrongTree};
   assert.equal(recordState(record, binding(forged, wrongTree)), 'active');
   console.log('Existing slot check alone accepts a different merge tree');
@@ -89,7 +96,7 @@ async function exercise(dir) {
   assert.deepEqual(result, expected);
   // The installed checkout remains on the synthetic CORE throughout.
   git('checkout', '-q', '--detach', base);
-  await verifyInterface(app, output, expected, snapshot, sibling);
+  await verifyInterface(app, output, expected, snapshot, sibling, transfer, twin);
   let rejected = 0;
   async function refuse(pin, observations, pattern) {
     await assert.rejects(checkPublisher(app, output, pin, async () => observations.shift()), pattern);
@@ -121,7 +128,7 @@ async function exercise(dir) {
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'manager3-slot-'));
 exercise(tmp).finally(() => fs.rmSync(tmp, {recursive: true, force: true}));
 
-async function verifyInterface(app, output, expected, snapshot, sibling) {
+async function verifyInterface(app, output, expected, snapshot, sibling, transfer, twin) {
   const {base, merge: main, source, version, ...binding} = expected;
   const marker = {comment_id: binding.comment_id, owner_id: binding.owner_id, updated_at: binding.updated_at};
   const {collectInterfaceProof} = require('../tools/manager3_ui_proof');
@@ -169,7 +176,7 @@ print(json.dumps(observer.result(responses)))
   await assert.rejects(collectInterfaceProof(app, output, {...pin, operation: other.operation},
     other, async () => ({...await observe(), active: other}), read), /invalid_switch_pin/);
   const proof = await prove();
-  await interfaceClosure(app, output, pin, activated, read);
+  await interfaceClosure(app, output, pin, activated, read, transfer, twin);
   assert.equal(proof.application_sha, base);
   assert.equal(proof.repository_sha, main);
   assert.equal(proof.baseline_eligible, false);
@@ -597,7 +604,7 @@ async function interfaceReaders(f, manager3, location, answer, pin, proof, activ
   console.log(JSON.stringify({synthetic: true, readers: readers.length, ...expectedRead}));
 }
 
-async function interfaceClosure(repository, output, expected, activation, readAsset) {
+async function interfaceClosure(repository, output, expected, activation, readAsset, build, twin) {
   const R = require('../tools/deployment_release');
   const C = require('../tools/release_slot_close');
   const {fixture, installNoopJobs} = require('./run_deployment_release_regression');
@@ -637,7 +644,7 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   const manager3 = {repository, output, observe:liveRead(observe), readAsset};
   const check = (change = {}, options = {}) => C.closeRelease({...f.options(), prepare: true,
     manager3: {...manager3, ...change, observe:liveRead(change.observe || observe)}, ...options});
-  await restorePreview(f,repository,output,pin,proof,deploy,verify);
+  await restorePreview(f,repository,output,pin,proof,deploy,verify,build,twin);
   const end=deploy.completed_at;
   deploy.completed_at = verify.completed_at;
   await assert.rejects(check(), /interface_job_order/, 'verify started before deploy completed');
@@ -939,7 +946,7 @@ async function interfaceClosure(repository, output, expected, activation, readAs
 
 // Exercise the existing closer with a separately signed restore in the same
 // single artifact slot. Replay deploy and verify before the existing closer.
-async function restorePreview(f, repository, output, original, proof, deploy, verify) {
+async function restorePreview(f, repository, output, original, proof, deploy, verify, build, twin) {
   const R=require('../tools/deployment_release'), C=require('../tools/release_slot_close');
   const T=require('../tools/manager3_ui_proof');
   const {transfer,...installed}=proof;
@@ -1258,8 +1265,12 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   const closerEnv={...f.wave.env,GITHUB_WORKFLOW_SHA:merge,GITHUB_EVENT_PATH:closerEvent,GITHUB_WORKSPACE:shallow,
     GITHUB_TOKEN:'fixture',GITHUB_REPOSITORY_ID:String(parent.repository.id)};
   const {prepareRestoreClosure}=require('../tools/manager3_restore_closer');
-  const {exportRestoreHistory}=require('../tools/manager3_restore_history');
-  const history=exportRestoreHistory(repository,pin);
+  const offset=build.readUInt32BE()+4;
+  const history=build.subarray(offset);
+  const pkg=build.subarray(4,offset);
+  assert(!history.includes(merge+' commit '));
+  assert(pkg.includes(fs.readFileSync(path.join(output,version,'reader.js'))));
+  assert(pkg.includes(fs.readFileSync(path.join(output,'receipt.json'))));
   assert(!history.includes('excluded fixture body'));
   const read=(...args)=>execFileSync('git',['-C',repository,...args],{encoding:'utf8'}).trim();
   const middle=read('rev-parse',source+'~2');
@@ -1278,12 +1289,21 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   const extended=Buffer.concat([history.subarray(0,pos),extra,history.subarray(pos)]);
   assert(Buffer.isBuffer(history));
   const receive=(changes={},config={})=>prepareRestoreClosure({env:{...closerEnv,...config},
-    fetchImpl,history,output,restore,readAsset,observe,...changes});
-  await assert.rejects(receive({history:shallow}),/restore_history_packet/);
+    fetchImpl,build,restore,readAsset,observe,...changes});
+  for(const invalid of [output,Buffer.alloc(0),Buffer.alloc((16<<20)+1)])
+    await assert.rejects(receive({build:invalid}),/restore_history_packet/);
   const damaged=Buffer.from(history);
   damaged[damaged.length-2]^=1;
   for(const invalid of [missing,extended,damaged,history.subarray(0,-1),Buffer.concat([history,history])])
-    await assert.rejects(receive({history:invalid}),/restore_history_invalid/);
+    await assert.rejects(receive({build:Buffer.concat([build.subarray(0,offset),invalid])}),/restore_history_invalid/);
+  const corrupt=Buffer.from(build);
+  corrupt[offset-1]^=1;
+  const empty=Buffer.from(build);
+  empty.writeUInt32BE(0);
+  const mixed=Buffer.concat([twin.subarray(0,twin.readUInt32BE()+4),history]);
+  for(const invalid of [corrupt,empty,twin,mixed,build.subarray(0,offset),Buffer.concat([build,build])])
+    await assert.rejects(receive({build:invalid}),/restore_history_invalid/);
+  await assert.rejects(receive({restore:{...restore,pin:{...pin,version:'0'.repeat(129)}}}),/restore_build_version/);
   await assert.rejects(receive({fetchImpl:denyArchive}),/api_http_403/);
   await assert.rejects(receive({},{PREPARED_RECORD_DIGEST:digest}),/restore_closer_context/);
   await assert.rejects(receive({},{GITHUB_JOB:'verify'}),/restore_closer_context/);
@@ -1321,7 +1341,15 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
     assert.equal(elapsed,10000);
   } finally { closingClock.mock.restore(); }
   const beforeClosure=zipReads;
-  const {preview:result,preparation,history_receipt}=await receive();
+  // The receiving job cannot use the sender's package directory.
+  fs.renameSync(output,output+'-away');
+  const {preview:result,preparation,history_receipt}=await receive()
+    .finally(()=>fs.renameSync(output+'-away',output));
+  assert.equal(history_receipt.version,version);
+  assert.equal(history_receipt.package_sha256,sha(pkg));
+  assert.equal(history_receipt.package_bytes,pkg.length);
+  assert.equal(history_receipt.transfer_sha256,sha(build));
+  assert.equal(history_receipt.transfer_bytes,build.length);
   assert.equal(history_receipt.sha256,sha(history));
   assert.equal(history_receipt.bytes,history.length);
   assert.equal(history_receipt.commits,crossed?2:5);

@@ -1,4 +1,4 @@
-"""Offline transfer of the Git objects needed by Manager3 checkSource."""
+"""Private pre-merge UI package and Git history for Manager3 checkSource."""
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-from manager3_ui_package import INTERFACE, INTERFACE_CORE, git
+from manager3_ui_package import INTERFACE, INTERFACE_CORE, git, prepare
 
 LIMIT = 16 << 20
 MAX_COMMITS = 1024
@@ -39,7 +39,7 @@ def base_layers(repo, base, *, targets=None, present=None):
     return seen, layer
 
 
-def collect(repo, base, source, merge):
+def collect(repo, base, source):
     # Keep the whole source graph down to the pinned base. Never infer
     # ancestry from depth, merge parents alone or the sender's object count.
     git(repo, 'merge-base', '--is-ancestor', base, source)
@@ -52,10 +52,7 @@ def collect(repo, base, source, merge):
             and all(len(row) > 1 and set(row[1:]) <= commits | boundaries for row in rows))
     ancestors, _ = base_layers(repo, base, targets=boundaries)
     require(not commits & ancestors and len(commits) + len(ancestors) <= MAX_COMMITS + 1)
-    tree = git(repo, 'rev-parse', source + '^{tree}').decode().strip()
-    require(git(repo, 'show', '-s', '--no-notes', '--format=%P %T', merge).decode().strip()
-            == ' '.join((base, source, tree)))
-    ids = {merge, *commits, *ancestors}
+    ids = commits | ancestors
     for ref, paths in ((base, INTERFACE_CORE), (source, INTERFACE.values())):
         ids.add(git(repo, 'rev-parse', ref + '^{tree}').decode().strip())
         # Include ancestor trees, but no blobs outside the package verifier's
@@ -77,9 +74,32 @@ def collect(repo, base, source, merge):
     return wire, len(commits), len(ids), len(boundaries), len(ancestors)
 
 
-def receive(repo, base, source, merge):
-    wire = sys.stdin.buffer.read(LIMIT + 1)
-    require(0 < len(wire) <= LIMIT)
+def build(repo, base, source, output):
+    # Fixed order, no sender-provided paths or archive extraction. The receiver
+    # runs the same trusted builder and compares every byte, including receipt.
+    receipt = prepare(repo, base, source, output, interface=True)
+    directory = output / receipt['version']
+    members = [output / 'receipt.json', directory / 'manifest.json', *(directory / key for key in INTERFACE)]
+    packet = bytearray()
+    for member in members:
+        data = member.read_bytes()
+        packet.extend(len(data).to_bytes(4, 'big'))
+        packet.extend(data)
+    return bytes(packet), receipt
+
+
+def send(repo, base, source, output):
+    history = collect(repo, base, source)[0]
+    package, _ = build(repo, base, source, output)
+    require(4 + len(package) + len(history) <= LIMIT)
+    return len(package).to_bytes(4, 'big') + package + history
+
+
+def receive(repo, base, source, merge, checkout):
+    packet = sys.stdin.buffer.read(LIMIT + 1)
+    end = 4 + int.from_bytes(packet[:4], 'big')
+    require(4 < end < len(packet) <= LIMIT)
+    package, wire = packet[4:end], packet[end:]
     repo.mkdir(mode=0o700)
     git(repo, 'init', '-q', '--bare', '--template=')
     stream = BytesIO(wire)
@@ -98,25 +118,42 @@ def receive(repo, base, source, merge):
                     input=body) == header[1] + b'\n')
         if header[2] == b'commit':
             present.add(header[1].decode())
-    require({base, source, merge} <= present)
+    require({base, source} <= present and merge not in present)
     _, frontier = base_layers(repo, base, present=present)
     if frontier:
         (repo / 'shallow').write_text(''.join(oid + '\n' for oid in sorted(frontier)))
-    rebuilt, commits, objects, boundaries, ancestors = collect(repo, base, source, merge)
+    rebuilt, commits, objects, boundaries, ancestors = collect(repo, base, source)
     require(rebuilt == wire)
+
+    # The merge does not exist when the UI is built. Take only that object
+    # from the pinned depth-one checkout, then verify its actual parents in
+    # our private repository (the shallow checkout conceals them).
+    size = int(git(checkout, 'cat-file', '-s', merge))
+    require(0 < size <= LIMIT - len(packet))
+    body = git(checkout, 'cat-file', 'commit', merge)
+    require(len(body) == size and git(repo, 'hash-object', '-w', '-t', 'commit', '--stdin',
+                                     input=body) == merge.encode() + b'\n')
+    tree = git(repo, 'rev-parse', source + '^{tree}').decode().strip()
+    require(git(repo, 'show', '-s', '--no-notes', '--format=%P %T', merge).decode().strip()
+            == ' '.join((base, source, tree)))
+    expected, receipt = build(repo, base, source, repo.parent / 'package')
+    require(package == expected)
     return dict(base=base, source=source, merge=merge, commits=commits, objects=objects,
-                boundaries=boundaries, base_commits=ancestors, bytes=len(wire), sha256=sha256(wire).hexdigest())
+                boundaries=boundaries, base_commits=ancestors, bytes=len(wire), sha256=sha256(wire).hexdigest(),
+                version=receipt['version'], package_bytes=len(package), package_sha256=sha256(package).hexdigest(),
+                transfer_bytes=len(packet), transfer_sha256=sha256(packet).hexdigest())
 
 
 if __name__ == '__main__':
     try:
-        mode, path, *pins = sys.argv[1:]
+        mode, path, extra, *pins = sys.argv[1:]
         os.umask(0o077)
-        require(len(set(pins)) == len(pins) == 3 and all(re.fullmatch('[a-f0-9]{40}', v) for v in pins))
-        if mode == 'export':
-            sys.stdout.buffer.write(collect(Path(path), *pins)[0])
+        require(len(set(pins)) == len(pins) and all(re.fullmatch('[a-f0-9]{40}', v) for v in pins))
+        if mode == 'prepare':
+            require(len(pins) == 2)
+            sys.stdout.buffer.write(send(Path(path), *pins, Path(extra)))
         else:
-            require(mode == 'receive')
-            print(json.dumps(receive(Path(path), *pins)))
+            require(mode == 'receive' and len(pins) == 3)
+            print(json.dumps(receive(Path(path), *pins, Path(extra))))
     except (OSError, ValueError, subprocess.SubprocessError):
         sys.exit('invalid restore history')

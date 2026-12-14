@@ -5,7 +5,7 @@
 const R = require('./deployment_release');
 const C = require('./release_slot_close');
 const {checkCheckout} = require('./manager3_restore_verify');
-const {withRestoreHistory} = require('./manager3_restore_history');
+const {withRestoreBuild} = require('./manager3_restore_history');
 const checkout = 'Checkout exact installed release tools without persisted credentials';
 const prepare = 'Prepare the exact release proof before terminal publication';
 
@@ -31,7 +31,7 @@ async function activePreparation(get, c, started) {
   return {job_id:job.id, step_number:current.number, started_at:current.started_at};
 }
 
-async function prepareRestoreClosure({env, fetchImpl, history, output, restore, readAsset, observe}) {
+async function prepareRestoreClosure({env, fetchImpl, build, restore, readAsset, observe}) {
   env = {...env};
   const event = R.readJson(env.GITHUB_EVENT_PATH);
   const c = C.context(env, event);
@@ -74,7 +74,7 @@ async function prepareRestoreClosure({env, fetchImpl, history, output, restore, 
     started = performance.now();
     return observe(...args);
   };
-  const {preview, history_receipt} = await withRestoreHistory(history, restore.pin, repository =>
+  const {preview, history_receipt} = await withRestoreBuild(build, env.GITHUB_WORKSPACE, restore.pin, (repository, output) =>
     C.closeRelease({api, env, event, prepare:true,
       sleep:async () => { throw new R.Refusal('restore_closer_waiting'); },
       manager3:{repository, output, restore, readAsset, observe:live}}));
