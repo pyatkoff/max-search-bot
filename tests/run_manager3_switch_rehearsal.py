@@ -135,11 +135,17 @@ from pathlib import Path
 import json
 import subprocess
 import time
+import select
+import signal
 from contextlib import closing
 from types import SimpleNamespace
 import run_deploy_sync
 
 delay = 0
+if cut in ('stall_probe', 'stall_prewrite'):
+    run_deploy_sync.ADMISSION_TIMEOUT = 0.5
+if cut == 'short_checkout':
+    sys.argv[4] = str(int(time.time()) + 2)
 run_deploy_sync.time = SimpleNamespace(time=time.time, monotonic=lambda: time.monotonic() + delay)
 with subprocess.Popen(['node', str(Path(sys.path[0]).parent / 'tests/manager3_admission_fixture.cjs')],
                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as issuer, closing(issuer.stdin):
@@ -150,6 +156,20 @@ with subprocess.Popen(['node', str(Path(sys.path[0]).parent / 'tests/manager3_ad
 
     def fresh(query):
         global saved, delay
+        if cut == 'stall_' + query['stage'] or cut == 'short_checkout':
+            # No request on the issuer pipe. Its output cannot become ready.
+            started = time.monotonic()
+            armed = signal.getitimer(signal.ITIMER_REAL)[0]
+            try:
+                select.select([issuer.stdout], [], [], 4)
+            except Exception:
+                # A transport may catch TimeoutError and resume its wait.
+                Path('../timeout-caught').touch()
+                select.select([issuer.stdout], [], [], 4)
+            finally:
+                Path('../wait.json').write_text(json.dumps(dict(stage=query['stage'], armed=armed,
+                    elapsed=time.monotonic()-started)))
+            raise AssertionError('issuer wait was not interrupted')
         if saved and cut in ('replay_admission', 'price_replay'):
             return saved
         if saved and cut == 'late_admission':
@@ -362,6 +382,51 @@ class Switch(unittest.TestCase):
 
     def test_restore_refuses_late_signed_response(self):
         self.refused_restore('late_admission')
+
+    def stalled_admission(self, cut, stage):
+        self.transition('activate')
+        log = self.transition('restore', cut, prelock=True)
+        self.assertFalse((self.home / 'timeout-caught').exists())
+        self.assertIn('TimeoutError:', log)
+        self.assertNotIn('fixture_observed=', log)
+        wait = json.loads((self.home / 'wait.json').read_text())
+        self.assertEqual(wait['stage'], stage)
+        ceiling = 2 if cut == 'short_checkout' else 0.5
+        self.assertTrue(0 < wait['armed'] <= ceiling)
+        self.assertLess(wait['elapsed'], ceiling + 1)
+        self.assertTrue((self.registry / 'current').is_symlink())
+        self.assertEqual(len(list(self.private.glob('*.attempt'))), 2 if stage == 'prewrite' else 1)
+        self.assertEqual(len(list(self.private.glob('*.confirmed'))), 1)
+        with ExitStack() as locks:
+            for path in (self.home / 'monitor', self.private / 'hotel-catalogue-releases/operation.lock',
+                         self.private / 'manager2-style-releases/operation.lock', self.registry / 'operation.lock'):
+                fd = locks.enter_context(path.open('rb')).fileno()
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if stage == 'prewrite':
+            self.assertIn('fixture_replay_refused', self.transition('restore', 'retry'))
+
+    def test_successful_read_restores_only_remaining_checkout_budget(self):
+        import signal
+        import time
+        from run_deploy_sync import admission_window
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0, 0))
+        signal.setitimer(signal.ITIMER_REAL, 40)
+        try:
+            with admission_window():
+                self.assertTrue(0 < signal.getitimer(signal.ITIMER_REAL)[0] <= 10)
+                time.sleep(0.05)
+            self.assertTrue(10 < signal.getitimer(signal.ITIMER_REAL)[0] < 39.96)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+
+    def test_stalled_probe_stops_before_intent(self):
+        self.stalled_admission('stall_probe', 'probe')
+
+    def test_stalled_prewrite_preserves_intent_without_replay(self):
+        self.stalled_admission('stall_prewrite', 'prewrite')
+
+    def test_shorter_checkout_budget_survives_admission(self):
+        self.stalled_admission('short_checkout', 'probe')
 
     def test_restore_refuses_wrong_challenge(self):
         self.refused_restore('other_nonce')

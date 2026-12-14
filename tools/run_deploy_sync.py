@@ -9,11 +9,49 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
+
+
+ADMISSION_TIMEOUT = 10
 
 
 def checkout_timeout(_signum, _frame):
     raise TimeoutError("checkout and public containment deadline exceeded")
+
+
+class _AdmissionExpired(BaseException):
+    """Interrupt even a transport that handles ordinary timeout exceptions."""
+
+
+def _interrupt_admission(_signum, _frame):
+    raise _AdmissionExpired()
+
+
+@contextmanager
+def admission_window():
+    """Borrow the checkout alarm for one issuer read and signature check."""
+    started = time.monotonic()
+    checkout, _ = signal.getitimer(signal.ITIMER_REAL)
+    if checkout <= 0:
+        raise TimeoutError('Manager3 checkout deadline unavailable')
+    # Never replace an earlier deadline. On any error run() aborts the
+    # exchange and cancels the alarm; no subsequent read or acknowledgement.
+    shorter = ADMISSION_TIMEOUT < checkout
+    previous = signal.signal(signal.SIGALRM, _interrupt_admission)
+    try:
+        if shorter:
+            signal.setitimer(signal.ITIMER_REAL, ADMISSION_TIMEOUT)
+        yield
+        elapsed = time.monotonic() - started
+        if elapsed >= min(checkout, ADMISSION_TIMEOUT) or signal.getitimer(signal.ITIMER_REAL)[0] <= 0:
+            raise _AdmissionExpired()
+        if shorter:
+            signal.setitimer(signal.ITIMER_REAL, checkout - elapsed)
+    except _AdmissionExpired:
+        raise TimeoutError('Manager3 admission deadline exceeded') from None
+    finally:
+        signal.signal(signal.SIGALRM, previous)
 
 
 def observe_manager3(line, sha, capability, read_admission, admission_key):
@@ -61,19 +99,19 @@ def observe_manager3(line, sha, capability, read_admission, admission_key):
         query = dict(schema='anytour.manager3-prewrite.v1', repository=env['GITHUB_REPOSITORY'],
                      stage=stage, nonce=os.urandom(32).hex(), probe_digest=digest,
                      request_digest=request_digest, previous_signature=previous)
-        started = time.monotonic()
-        response = json.loads(canonical(read_admission(query.copy())))
-        if (not isinstance(response, dict) or set(response) != {'grant', 'signature'}
-                or not isinstance(response['signature'], str)
-                or not re.fullmatch('[a-f0-9]{128}', response['signature'])):
-            raise RuntimeError('Manager3 admission missing')
-        check = canonical(dict(authority=admission_key, query=query, **response))
-        result = subprocess.run(['node', str(Path(__file__).with_name('manager3_admission.js'))],
-                                input=check.encode(), env={'PATH': env['PATH']},
-                                capture_output=True, timeout=10)
-        if result.returncode or time.monotonic() - started >= 10:
-            raise RuntimeError('Manager3 admission unconfirmed')
-        return canonical(response['grant']), response['signature']
+        with admission_window():
+            response = json.loads(canonical(read_admission(query.copy())))
+            if (not isinstance(response, dict) or set(response) != {'grant', 'signature'}
+                    or not isinstance(response['signature'], str)
+                    or not re.fullmatch('[a-f0-9]{128}', response['signature'])):
+                raise RuntimeError('Manager3 admission missing')
+            check = canonical(dict(authority=admission_key, query=query, **response))
+            result = subprocess.run(['node', str(Path(__file__).with_name('manager3_admission.js'))],
+                                    input=check.encode(), env={'PATH': env['PATH']},
+                                    capture_output=True, timeout=ADMISSION_TIMEOUT)
+            if result.returncode:
+                raise RuntimeError('Manager3 admission unconfirmed')
+            return canonical(response['grant']), response['signature']
 
     def expected_grant(action, writer):
         return canonical(dict(action=action, operation=hashlib.sha256((sha + '/' + action).encode()).hexdigest(),
