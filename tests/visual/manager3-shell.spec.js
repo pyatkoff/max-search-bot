@@ -4794,3 +4794,132 @@ for (const expireFirst of [true,false]) {
     }
   });
 }
+
+async function interruptedCoreReply(page,width,secondName) {
+  const conversations=['Елена','Мария','Алексей'].map((display_name,i)=>({
+    id:i+7,display_name,project_key:'anytour',channel:'telegram',last_preview_text:'Вопрос '+(i+7)
+  }));
+  const {calls,errors}=await openCoreInbox(page,null,{inbox:{conversations}});
+  await page.setViewportSize({width,height:760});
+  const state={conversations,reads:[]};
+  await page.route('**/manager/manager3-read.php',async route=>{
+    const {action,conversation_id:id}=route.request().postDataJSON();
+    if (action==='inbox') {
+      state.reads.push('inbox');
+      return route.fulfill({headers:{'Cache-Control':'no-store'},json:{ok:true,viewer_id:2,conversations:state.conversations}});
+    }
+    if (action!=='conversation') return route.fallback();
+    state.reads.push(id);
+    const conversation={...conversations.find(c=>c.id===id)};
+    const returning=id===7 && state.reads.filter(key=>key===7).length>1;
+    if (returning && state.wait) await state.wait;
+    if (secondName && id===8) conversation.display_name=secondName;
+    if (returning && state.rename) conversation.display_name='Новый контакт';
+    if (returning && state.denied) return route.fulfill({status:403,headers:{'Cache-Control':'no-store'},json:{ok:false}});
+    await route.fulfill({headers:{'Cache-Control':'no-store'},json:{
+      ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},
+      messages:[{id:1,conversation_id:id,sender_type:'customer',text:returning?'Вылет перенесём?':'Вопрос '+id}]
+    }});
+  });
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+  const rows=page.locator('.m3in-row'), write=page.locator('.m3in-write');
+  const resume=page.locator('.m3in-resume');
+  const close=()=>dialog.getByText('К диалогу',{exact:true}).click();
+  await rows.first().click();
+  await write.click();
+  await dialog.getByRole('combobox',{name:'Поездка',exact:true}).selectOption('new');
+  await field.fill('Проверяю вылет для семьи.');
+  await field.evaluate(e=>e.setSelectionRange(2,6));
+  await close();
+  if (width<701) await page.locator('.m3in-back').click();
+  await rows.nth(1).click();
+  await expect(page.locator('.m3in-head h2')).toHaveText(secondName||'Мария');
+  return {state,calls,errors,dialog,field,rows,write,resume,close};
+}
+
+for (const width of [320,390,1160]) {
+  base('Manager3 CORE resumes an interrupted trip with one fresh read at '+width,async({page})=>{
+    const {state,calls,errors,dialog,field,write,resume,close}=await interruptedCoreReply(page,width);
+    await expect(resume).toContainText('Елена',{timeout:1200});
+    await expect(resume).toContainText('Поездка 2');
+    await expect(resume).not.toContainText('Проверяю');
+    await write.click();
+    await expect(field).toHaveValue('');
+    await field.fill('Уточню багаж для Марии.');
+    await close();
+    const before=state.reads.length;
+    await resume.evaluate(button=>{window.oldReturn=button;button.click();button.click()});
+    await expect(field).toHaveValue('Проверяю вылет для семьи.');
+    await expect(dialog.locator('.m3in-question')).toHaveText('Вылет перенесём?');
+    await expect(dialog.getByRole('combobox',{name:'Поездка',exact:true})).toHaveValue('1');
+    expect(await field.evaluate(e=>[e.selectionStart,e.selectionEnd])).toEqual([2,6]);
+    await expect(dialog).not.toContainText('Марии');
+    await expect(dialog.locator('.m3in-warning')).toContainText('Сверьте');
+    await close();
+    await expect(resume).toContainText('Мария');
+    await page.evaluate(()=>oldReturn.click());
+    expect(state.reads.slice(before)).toEqual([7]);
+    expect(await resume.evaluate(e=>e.getBoundingClientRect().height>=44 && e.closest('.m3in-chat').scrollWidth<=e.closest('.m3in-chat').clientWidth)).toBe(true);
+    await resume.click();
+    await expect(field).toHaveValue('Уточню багаж для Марии.');
+    expect(state.reads.slice(before)).toEqual([7,8]);
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox']);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const action of ['search','focus','third chat','leave','denied','renamed']) {
+  base('Manager3 interrupted reply cannot steal a later selection or stale admission on '+action,async({page})=>{
+    const {state,errors,dialog,rows,resume}=await interruptedCoreReply(page,1160);
+    let release;
+    state.wait=new Promise(done=>release=done);
+    state.denied=action==='denied';
+    state.rename=action==='renamed';
+    const response=['leave','third chat'].includes(action)?null:page.waitForResponse(r=>r.url().endsWith('manager3-read.php') && r.request().postDataJSON().conversation_id===7,
+      {timeout:4000}).catch(()=>null);
+    try {
+      await resume.click();
+      await expect.poll(()=>state.reads.at(-1)).toBe(7);
+      await expect(dialog).toHaveCount(0);
+      await expect(page.locator('.m3in-chat')).not.toContainText('Проверяю');
+      if (action==='search') await page.locator('.m3in-search').fill('Мария');
+      if (action==='focus') await page.locator('.m3in-search').focus();
+      if (action==='third chat') await rows.last().click();
+      if (action==='leave') await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    } finally {release()}
+    if (action==='leave' || action==='denied') {
+      await expect(page.locator('.m3in-row')).toHaveCount(0);
+      await expect(page.locator('.m3in')).not.toContainText('Елена');
+    } else {
+      await expect(page.locator('.m3in-head h2')).toHaveText(action==='third chat'?'Алексей':action==='renamed'?'Новый контакт':'Елена');
+      if (action==='search') {
+        await expect(page.locator('.m3in-search')).toBeFocused();
+        await expect(rows).toHaveCount(1);
+      }
+    }
+    if (response) expect(await response).not.toBeNull();
+    if (action==='focus') await expect(page.locator('.m3in-search')).toBeFocused({timeout:900});
+    await expect(page.locator('dialog[open],textarea')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 returning to a draft requires an unambiguous admitted recipient',async({page})=>{
+  const {state,rows,resume,errors}=await interruptedCoreReply(page,390);
+  await expect(resume).toBeVisible();
+  const [first,second,third]=state.conversations;
+  for (const next of [[first,second,{...third,display_name:'ЕЛЕНА'}],[{...first,display_name:'Ирина'},second,third],[second,third]]) {
+    state.conversations=next;
+    await page.locator('.m3in-back').click();
+    await expect(page.locator('.m3in-notice')).not.toContainText('Обновляем');
+    await rows.filter({hasText:'Мария'}).click();
+    await expect(page.locator('.m3in-head h2')).toHaveText('Мария');
+    await expect(resume).toHaveCount(0);
+  }
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 never offers a namesake when the fresh header supersedes the list',async({page})=>{
+  const {resume}=await interruptedCoreReply(page,390,'Елена');
+  await expect(resume).toHaveCount(0,{timeout:900});
+});

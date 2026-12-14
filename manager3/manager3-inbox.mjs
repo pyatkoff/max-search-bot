@@ -145,7 +145,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   let composer=null;
   // A working quote is separate from the editable answer. Never use a price
   // parsed from chat, Ghost or the other offer. Both fees cover ONE shared bag.
-  const hasDraft=row=>journeys.get(draftKey(row))?.items.some(item=>item.draft || item.plan || item.previous) || false;
+  const unfinished=item=>item.draft || item.plan || item.previous;
+  const hasDraft=row=>journeys.get(draftKey(row))?.items.some(unfinished) || false;
   function kopecks(raw) {
     const match=/^([0-9]{1,9}|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3}){1,2})(?:[.,]([0-9]{1,2}))?$/.exec(raw?.trim());
     return match ? Number(match[1].replace(/\s/g,''))*100+Number((match[2]||'').padEnd(2,'0')) : null;
@@ -572,8 +573,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (question) dialog.append(el('p','m3in-question',question.text || (question.attachment?'Вложение':'Сообщение без текста')));
     dialog.append(bar,bind,body,el('small','','Без отправки. При уходе из окна черновики удалятся.'));
     dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
-    const open=button('m3in-write','Черновик',()=>{
+    function openEditor() {
       if (closed || root.hidden || doc.hidden || rendered!==messages || row!==selected || dialog.open) return;
+      // Map order tracks explicit editor visits, never incoming messages.
+      journeys.delete(key);
+      set.contact=header.name;
       journeys.set(key,set);
       choices();
       chat.append(dialog);
@@ -581,10 +585,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       layout?.pause();
       if (editor) editor.restore();
       else load();
-    });
+    }
+    const open=button('m3in-write','Черновик',openEditor);
     open.setAttribute('aria-haspopup','dialog');
     footer.append(open);
-    return {sync(next,stale=false) {
+    return {resume() {
+      // A changed name requires inspecting the new conversation first.
+      if (header.name===row.name && !changed) openEditor();
+    },sync(next,stale=false) {
       ghost=next;
       changed=changed || stale;
       showLink();
@@ -1025,6 +1033,50 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       && !searchText.get(row).name.includes(lastFilter.query) ? query : '';
     item.setAttribute('aria-pressed','true');
     reader.open(row);
+  }
+  // One way back to an interrupted answer. Use only the most recent
+  // unfinished trip in the current admission. Never project draft text.
+  function addReturnToDraft(header) {
+    const from=selected;
+    let key,number;
+    for (const [id,set] of journeys) {
+      if (id!==draftKey(from) && unfinished(set.items[set.index])) {
+        key=id;
+        number=set.index+1;
+      }
+    }
+    if (!key) return;
+    const target=rows.find(row=>draftKey(row)===key);
+    if (!target?.name.trim() || target.name!==journeys.get(key).contact) return;
+    const name=normalize(target.name);
+    const namesake=row=>row.channel===target.channel && normalize(row.name)===name;
+    if (namesake(header) || rows.some(row=>row!==target && namesake(row))) return;
+    const resume=button('m3in-resume','',async event=>{
+      if (closed || busy || sheet || event.detail>1 || root.hidden || doc.hidden ||
+          selected!==from || !chat.contains(resume) || chat.querySelector('dialog[open]') ||
+          (connect && !doc.hasFocus()) || !rows.includes(target) || !hasDraft(target)) return;
+      // The chat must be read again through the existing session and ACL
+      // checks. A later interaction cancels the request to focus its editor.
+      const intent=new AbortController();
+      try {
+        for (const name of ['pointerdown','keydown','input']) {
+          doc.addEventListener(name,()=>intent.abort(),{capture:true,signal:intent.signal});
+        }
+        visible.get(selected)?.setAttribute('aria-pressed','false');
+        selected=target;
+        visible.get(target)?.setAttribute('aria-pressed','true');
+        pendingQuery='';
+        if (!await reader.open(target) || intent.signal.aborted || closed || selected!==target ||
+            sheet || root.hidden || doc.hidden || (connect && !doc.hasFocus()) ||
+            doc.querySelector('.m3-menu[open]')) return;
+        const focused=doc.activeElement;
+        if (focused!==doc.body && focused!==chat && focused!==chat.querySelector('h2')) return;
+        composer?.resume();
+      } finally {intent.abort()}
+    });
+    resume.setAttribute('aria-haspopup','dialog');
+    resume.append(el('span','','К черновику · '+target.name),el('small','',channel[target.channel]+' · Поездка '+number));
+    chat.append(resume);
   }
   function createRow(row) {
     const item=button('m3in-row','',event=>{
@@ -1707,6 +1759,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     footer.append(status);
     jumpState=addHistoryJump(history,footer);
     footer.append(refresh);
+    addReturnToDraft(view.header);
     chat.append(footer);
     composer=addComposer(view,footer);
     if (earlier.length) layOutEarlier(history,earlier);
