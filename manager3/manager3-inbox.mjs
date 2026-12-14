@@ -207,7 +207,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const {hotel,depart,back,outbound,inbound}=offer;
       const charges=fees.map(([,amount])=>amount);
       const total=charges.reduce((sum,amount)=>sum+amount,base), baggage=describeBags(plan,fees);
-      facts.push({number:index+1,hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),base,baggage,total,charges,fees});
+      facts.push({number:index+1,hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),base,baggage,total,charges,fees,
+        people:Number(plan.people),bag:offer.bag,outBags:Number(plan.outBags),inBags:Number(plan.inBags)});
       lines.push(hotel.trim()+' · '+rubles(total)+' за всех\n'+dateLabel(depart)+' — '+outbound.trim()+
         '\n'+dateLabel(back)+' — '+inbound.trim()+'\n'+baggage+'.');
     }
@@ -290,9 +291,53 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     item.revision={message:lines.join('\n'),retired};
   }
 
+  // An unqualified baggage promise must hold for every option in the answer.
+  // Counts refer to the whole party, never to cabin baggage or weight.
+  function baggageMismatch(text,offers) {
+    text=text.replace(/ё/g,'е').replace(/[.!]+$/u,'');
+    const suitcase=/^(один чемодан(?: на двоих)?|по одному чемодану на каждого)( включен)?$/u.exec(text);
+    if (suitcase) {
+      return !offers?.length || offers.some(offer=>{
+        const places=suitcase[1].startsWith('по ')?offer.people:1;
+        return (suitcase[1].endsWith('на двоих') && offer.people!==2) ||
+          (suitcase[2] && offer.bag!=='included') || offer.outBags!==places || offer.inBags!==places;
+      });
+    }
+    const noBags=/^(?:(?:перелет )?без (?:сдаваемого )?багажа|(?:сдаваемый )?багаж не нужен)$/u.test(text);
+    if (noBags) return !offers?.length || offers.some(o=>o.outBags || o.inBags);
+    const claim=/^(?:(туда|обратно) )?(?:сдаваемый )?багаж(?: (туда и обратно|туда|обратно))?(?: ?[:—–-] ?| )(.+)$/u.exec(text);
+    if (!claim) return false;
+    const leg=claim[1] || claim[2], value=claim[3];
+    const count=/^(\d{1,2}) мест(?:о|а)?$/u.exec(value);
+    const inclusion=/^(не )?включен(?: в (?:цену|стоимость|тариф))?$/u.exec(value);
+    const extra=value==='за доплату' || value==='платный' || value==='с доплатой';
+    const free=value==='без доплаты' || value==='бесплатный';
+    if (!count && !inclusion && !extra && !free) return false;
+    if (!offers?.length || (claim[1] && claim[2] && claim[1]!==claim[2])) return true;
+    return offers.some(offer=>{
+      const legs=[['туда',offer.outBags],['обратно',offer.inBags]];
+      return legs.some(([name,places])=>{
+        if (leg && leg!=='туда и обратно' && name!==leg) return false;
+        if (count) return places!==Number(count[1]);
+        if (!places) return true;
+        if (inclusion) return offer.bag!==(inclusion[1]?'extra':'included');
+        const paid=offer.fees.some(([dir,fee])=>dir===name && fee>0);
+        return extra?!paid:paid;
+      });
+    });
+  }
+
+  function baggageContext(part,facts) {
+    const text=canonical(part.trim()).toLowerCase();
+    const label=/^(?:вариант ([12])|(первый|второй)(?: вариант)?|у (первого|второго)(?: варианта)?)(?: ?[:—–-] ?| )/.exec(text);
+    if (!label) return {text,offers:facts};
+    const number=label[1]?Number(label[1]):(label[2]||label[3]).startsWith('перв')?1:2;
+    return {text:text.slice(label[0].length),offers:facts?.filter(offer=>offer.number===number)};
+  }
+
   // The trip is the only source of confirmed amounts. A date or a flight
   // number on its own is not a price. Work in kopecks throughout.
-  function amountIssue(text,retired,facts) {
+  function amountIssue(text,retired,facts,feeOffers=facts) {
     if (!/\d/.test(text)) return null;
     // No exchange rate is part of the verified ruble quote.
     if (/(?:[$€£¥] *\d|\d\s*(?:[$€£¥]|usd|eur|доллар[а-я]*|евро))/iu.test(text)) return 'unconfirmed';
@@ -319,10 +364,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (!money && !price && !fee) continue;
       // A base fare without the supplements cannot stand for a full total.
       // Explicit base and difference statements are handled by checkClaim.
-      if (!facts?.some(offer=>{
+      if (!(fee?feeOffers:facts)?.some(offer=>{
         if (!fee) return offer.total===amount;
         const after=/^ *(туда и обратно|за оба перелёта|туда|обратно)(?![а-яё])/iu.exec(suffix)?.[1].toLowerCase();
-        const before=/(туда и обратно|за оба перелёта|туда|обратно)$/u.exec(cue)?.[1];
+        const before=/(туда и обратно|за оба перелёта|туда|обратно)(?: (?:доплата |доплата за |за )?багаж| доплата)?$/u.exec(cue)?.[1];
         if (before && after && before!==after) return false;
         const leg=before || after;
         if (leg==='за оба перелёта' || leg==='туда и обратно') return offer.charges.length>0 && amount===offer.total-offer.base;
@@ -435,16 +480,19 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function inspectReply(text,retired,facts) {
     if (!text) return null;
     const removed=[], kept=[];
-    let obsolete=false, conflict=false, unconfirmed=false, route=false;
+    let obsolete=false, conflict=false, unconfirmed=false, route=false, bags=false;
     for (const line of text.split('\n')) {
       let rest='', affected=false;
       for (const part of line.split(/(?<=[.!?…])(?=[ \t\u00a0\u2009\u202f]+[\p{Lu}\p{Extended_Pictographic}0-9«])/u)) {
         // A current difference can equal a retired fee. Only a fully
         // matched statement can establish what the amount refers to.
         const claim=checkClaim(part,facts);
-        const issue=claim===true?null:amountIssue(part,retired,facts);
+        const context=baggageContext(part,facts);
+        const issue=claim===true?null:amountIssue(part,retired,facts,context.offers);
+        const bagMismatch=!!(facts || retired) && baggageMismatch(context.text,context.offers);
         const mismatch=!!(facts || retired) && routeMismatch(part,facts);
-        if (issue || claim===false || mismatch) {
+        if (issue || claim===false || mismatch || bagMismatch) {
+          bags ||= bagMismatch;
           route ||= mismatch;
           obsolete ||= issue==='obsolete';
           conflict ||= claim===false;
@@ -457,7 +505,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       else if (rest) kept.push(rest);
     }
     if (!removed.length) return null;
-    return {before:text,after:kept.join('\n'),phrases:removed.join('\n'),obsolete,conflict,unconfirmed,route};
+    return {before:text,after:kept.join('\n'),phrases:removed.join('\n'),obsolete,conflict,unconfirmed,route,bags};
   }
 
   function tripEditor(item,active,changed,onChange) {
@@ -970,8 +1018,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     history.append(el('summary','','Предыдущий текст'),prior,undo);
     function showPrices(ready,issue) {
       proposal=issue && item.draft?.text===field.value ? issue : null;
-      const label=issue?.route?
-        (issue.obsolete || issue.unconfirmed || issue.conflict?'Отложить неподтверждённые фразы':'Отложить фразы о перелёте'):
+      const mixed=issue && (issue.obsolete || issue.unconfirmed || issue.conflict);
+      const label=issue?.bags?
+        (issue.route || mixed?'Отложить неподтверждённые фразы':'Отложить фразы о багаже'):
+        issue?.route?
+        (mixed?'Отложить неподтверждённые фразы':'Отложить фразы о перелёте'):
         issue?.unconfirmed && !issue.obsolete?'Отложить неподтверждённые фразы':
         issue?.conflict && !issue.obsolete
         ? (item.confirmed.facts.length===1?'Отложить неподтверждённые фразы':'Отложить неверное сравнение')
@@ -1010,6 +1061,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       only.hidden=!ready || !quote || (!issue && !needsReview());
       const warning=!preview.hidden?'':changed?'Диалог изменился. Обновите переписку перед сверкой.':
         quote===null?'Подборка требует сверки. Подтвердите условия и срок действия цен.':
+        issue?.bags && (issue.route || issue.obsolete || issue.unconfirmed || issue.conflict)?
+          'Сверьте багаж и другие условия в отмеченных фразах.':
+        issue?.bags?
+          (quote?'Сверьте багаж в отмеченных фразах. Проверьте вариант, направление, число мест и доплату.':
+            'Подборка убрана. Сверьте условия багажа в тексте.'):
         issue?.route && (issue.obsolete || issue.unconfirmed || issue.conflict)?
           'Сверьте перелёт и суммы в отмеченных фразах.':
         issue?.route?

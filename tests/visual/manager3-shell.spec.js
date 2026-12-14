@@ -5780,6 +5780,81 @@ for (const priced of [true,false]) {
 }
 
 for (const width of [320,1160]) {
+  base('Manager3 CORE checks baggage after a change at the same total at '+width,async({page})=>{
+    const {calls,errors}=await openCoreChat(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:760});
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+    const toggle=dialog.locator('.m3in-trip-toggle'), until=dialog.locator('[data-trip=until]');
+    const apply=dialog.locator('.m3in-trip-apply'), groups=dialog.locator('fieldset'), second=groups.last();
+    const review=dialog.getByRole('checkbox'), check=dialog.locator('.m3in-check'), preview=dialog.locator('.m3in-answer');
+    const wrong='Вариант 2: багаж включён.';
+    const right='Вариант 2: багаж за доплату.';
+    const keep='Пляж песчаный. Ручная кладь включена?';
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(groups,'Сад','214000');
+    await dialog.getByText('Добавить второй вариант').click();
+    await fillTrip(second,'Море','214000');
+    await until.fill('2097-04-01T10:00');
+    await apply.click();
+    await field.fill(wrong+' '+keep);
+    await check.click();
+    await expect(preview).toContainText(wrong);
+    await check.click();
+    await toggle.click();
+    await second.locator('[data-trip=base]').fill('211000');
+    await second.locator('[data-trip=bag]').selectOption('extra');
+    await second.locator('[data-trip=outFee]').fill('1000');
+    await second.locator('[data-trip=inFee]').fill('2000');
+    await until.fill('2097-04-01T10:00');
+    await apply.click();
+    await expect(field).toHaveValue(wrong+' '+keep);
+    await expect(review).toBeDisabled({timeout:1000});
+    await expect(dialog.locator('.m3in-outdated')).toHaveText(wrong);
+    await expect(check).toBeDisabled();
+    for (const text of ['У второго багаж включен в стоимость.', 'Вариант 1 — багаж туда 1 000 ₽.',
+      'Вариант 2: туда багаж 2 000 ₽.', 'Вариант 2: багаж туда и обратно 1 000 ₽.',
+      'Второй вариант — багаж обратно 1 000 ₽.', 'Багаж включён.', 'Вариант 2: багаж без доплаты.',
+      'Вариант 2: один чемодан на двоих включён.', 'По одному чемодану на каждого.',
+      'Вариант 1: багаж не включён.',
+      'Вариант 2: без багажа.', 'Вариант 1: багаж за доплату.', 'Багаж туда 2 места.']) {
+      await field.fill(text);
+      await expect(review).toBeDisabled({timeout:1000});
+      await expect(dialog.locator('.m3in-outdated')).toHaveText(text);
+    }
+    for (const text of ['Вариант 1: багаж включён.', 'У второго багаж за доплату.', 'Багаж включён?',
+      'Ручная кладь включена.', 'Багаж туда 1 место.', 'Один чемодан на двоих.',
+      'Вариант 1: один чемодан на двоих включён.', 'Вариант 2: багаж не включён.', 'Вариант 2: багаж обратно 2 000 ₽.',
+      'Вариант 2: туда багаж 1 000 ₽.', 'Вариант 2: багаж туда и обратно 3 000 ₽.',
+      'Вариант 2: доплата за багаж 3 000 ₽ за оба перелёта.']) {
+      await field.fill(text);
+      await expect(review).toBeEnabled({timeout:1000});
+    }
+    await field.fill(wrong+' '+keep);
+    await dialog.getByText('Отложить фразы о багаже').click();
+    await expect(field).toHaveValue(keep);
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(keep);
+    await expect(preview).not.toContainText(wrong);
+    await expect(preview).toContainText('туда 1 000 ₽ и обратно 2 000 ₽');
+    await check.click();
+    await dialog.locator('summary').click();
+    await dialog.getByText('Вернуть прежний текст').click();
+    await expect(field).toHaveValue(wrong+' '+keep);
+    await expect(review).toBeDisabled();
+    await field.fill(right+' '+keep);
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(right+' '+keep);
+    await expect(preview).toContainText('Сад · 214 000 ₽ за всех');
+    await expect(preview).toContainText('Море · 214 000 ₽ за всех');
+    expect(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation']);
+    expect(errors).toEqual([]);
+  });
+
   base('Manager3 CORE separates the old flight from an equal fare on a different date at '+width,async({page})=>{
     const {calls,errors}=await openCoreChat(page,null,{size:3,messageAge:86400000});
     await page.setViewportSize({width,height:760});
@@ -5848,6 +5923,42 @@ for (const width of [320,1160]) {
     expect(errors).toEqual([]);
   });
 }
+
+base('Manager3 CORE keeps checked baggage tied to selected offer and leg',async({page})=>{
+  await openCoreChat(page,null,{size:3,messageAge:86400000});
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+  const toggle=dialog.locator('.m3in-trip-toggle'), groups=dialog.locator('fieldset');
+  const check=dialog.locator('.m3in-check'), preview=dialog.locator('.m3in-answer');
+  const review=dialog.getByRole('checkbox');
+  await toggle.click();
+  await dialog.locator('[data-trip=people]').fill('2');
+  await dialog.locator('[data-trip=outBags]').fill('0');
+  await fillTrip(groups,'Сад','214000');
+  await dialog.getByText('Добавить второй вариант').click();
+  await fillTrip(groups.last(),'Море','214000');
+  await dialog.getByRole('combobox',{name:'В ответ туристу',exact:true}).selectOption('2');
+  await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+  await dialog.locator('.m3in-trip-apply').click();
+  for (const text of ['Вариант 1: багаж обратно включён.', 'Туда багаж включён.',
+    'Багаж туда и обратно включен.', 'Багаж обратно 2 места.', 'Вариант 2: без багажа.']) {
+    await field.fill(text);
+    await expect(dialog.locator('.m3in-outdated')).toHaveText(text,{timeout:1000});
+    await expect(check).toBeDisabled();
+  }
+  const good='Вариант 2: обратно багаж включён. Багаж туда 0 мест. Багаж обратно 1 место.';
+  await field.fill(good);
+  await review.check();
+  await check.click();
+  await expect(preview).toContainText(good);
+  await expect(preview).not.toContainText('Сад');
+  await check.click();
+  await toggle.click();
+  await dialog.getByText('Убрать подборку').click();
+  await expect(field).toHaveValue(good);
+  await expect(review).toBeDisabled();
+  await expect(dialog.locator('.m3in-outdated')).toContainText('Багаж обратно 1 место.');
+});
 
 base('Manager3 CORE cannot revive an omitted itinerary by matching the other flight',async({page})=>{
   await openCoreChat(page,null,{size:3,messageAge:86400000});
