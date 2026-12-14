@@ -1906,3 +1906,57 @@ for(const width of [390,1440])test.describe('Native Ghost Text late tap '+width,
     clean(state);
   });
 });
+
+for(const width of [390,1440])for(const first of ['detail','status','unavailable'])test('Native Ghost Text validates late readiness across a foreground refresh without a pending hint '+first+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  let foreground=false,probes=0,releaseDetail,releaseStatus;
+  const state=await setup(page,{nativeGhost:true,ghostProbe:async()=>{
+    if(!foreground)return {ok:true,ghost_pending:true,draft_suggestion:null};
+    const attempt=++probes;
+    if(attempt===1)await new Promise(resolve=>{releaseStatus=resolve});
+    if(first==='unavailable')return {ok:true,ghost_pending:false,draft_suggestion:null};
+    return {ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(35,{
+      latest_message_id:35,draft:attempt===1?'До обновления':'Проверенный ответ',ghost_version:String(attempt).repeat(64)
+    })};
+  }});
+  const reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  await ghostTabHidden(page,true);
+  // Advance the polling deadline without running the 15-second inbox refresh.
+  await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+12100});
+  await page.route('**/manager/api.php',async route=>{
+    if(route.request().postDataJSON().action!=='detail')return route.fallback();
+    await new Promise(resolve=>{releaseDetail=resolve});
+    return route.fulfill({json:{ok:true,conversation:{id:11,status:'manager',manager_id:7,display_name:'После возврата',channel:'telegram'},
+      messages:state.messages.get(11),ghost_pending:false,draft_suggestion:null}});
+  });
+  foreground=true;
+  await ghostTabHidden(page,false);
+  await expect.poll(()=>!!releaseDetail&&!!releaseStatus).toBe(true);
+  await reply.fill('Пишу сам');
+  const detail=async()=>{
+    releaseDetail();
+    await expect(page.locator('#conversationTitle')).toHaveText('После возврата');
+  };
+  const status=async()=>{
+    const response=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='ghost_text_status');
+    releaseStatus();
+    await (await response).finished();
+    await settled(page);
+  };
+  if(first!=='status'){await detail();await status()}else{await status();await detail()}
+  await expect(reply).toHaveValue('Пишу сам');
+  await expect(ghost).toBeHidden();
+  expect(probes).toBe(1);
+  await reply.fill('');
+  if(first==='unavailable'){
+    await settled(page);
+    await expect(ghost).toBeHidden();
+    expect(probes).toBe(1);
+    clean(state);return;
+  }
+  await expect(ghost.locator('.m2ReplyGhostText')).toHaveText('Проверенный ответ',{timeout:1300});
+  await expect.poll(()=>state.calls.filter(c=>c.action==='ghost_text_event').map(c=>[c.event,c.ghost_version]))
+    .toEqual([['shown','2'.repeat(64)]]);
+  expect(probes).toBe(2);
+  clean(state);
+});

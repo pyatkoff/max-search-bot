@@ -173,7 +173,7 @@
   // Keep only the current version in memory. An opening means switching to
   // this conversation, including restored sessions, not its first-ever read.
   let delivery=null,tripRevision=0;
-  function receiveGhostDetail(detail,via,requestedTrip){
+  function receiveGhostDetail(detail,via,requestedTrip,pendingAtStart=false){
     // A detail that began before the profile save can carry an unseen
     // version. Keep its transcript, but never adopt that Ghost or its poll.
     if(requestedTrip!==tripRevision){
@@ -183,6 +183,18 @@
     // An edited question can start another job for the same last ID.
     // Repeated pending snapshots still share the original bounded checks.
     if(via==='refresh'&&detail.ghost_pending&&!detail.draft_suggestion&&S.detail?.ghost_pending===false)stopGhostProbe();
+    // A foreground refresh can outlive the pending hint and race a ready
+    // status. Never reuse the old text. Allow one check of the new snapshot.
+    if(ghostProbe){
+      const latest=Number(detail.messages?.at(-1)?.id);
+      const ready=S.detail?.draft_suggestion;
+      ghostProbe.crossed=pendingAtStart&&requestedTrip===tripRevision&&!ghostProbe.rechecked
+        &&detail.ghost_pending===false&&!detail.draft_suggestion
+        &&ghostProbe.key===JSON.stringify([context(),latest]);
+      if(ghostProbe.crossed&&ready?.state==='ready'&&ready.latest_message_id===latest){
+        ghostProbe.rechecked=ghostProbe.deferred=true;
+      }
+    }
     noteGhostDelivery(detail,via);
   }
   function stopGhostProbe(){
@@ -339,9 +351,11 @@
   for(const wait of [...ghostProbeDelays,1800,2300])ghostProbeOffsets.push((ghostProbeOffsets.at(-1)||0)+wait);
   function scheduleGhostProbe(){
     const detail=S.detail,latestId=Number(detail?.messages?.at(-1)?.id);
-    if(ghostEditorBlocked()||!detail?.ghost_pending||detail.draft_suggestion||!Number.isSafeInteger(latestId)||latestId<1)return;
+    if(ghostEditorBlocked()||!detail||detail.draft_suggestion||!Number.isSafeInteger(latestId)||latestId<1)return;
+    if(!detail.ghost_pending&&!(ghostProbe?.crossed&&ghostProbe.deferred))return;
     const scope=context(),key=JSON.stringify([scope,latestId]);
     if(ghostProbe?.key!==key){
+      if(!detail.ghost_pending)return;
       stopGhostProbe();
       ghostProbe={key,next:0,timer:0,reading:false,rechecked:false,started:Date.now(),resume:false,resumed:false,epoch:0};
     }
@@ -352,7 +366,8 @@
     const resume=probe.resume,epoch=probe.epoch;
     if(!resume&&!probe.deferred&&probe.next>=ghostProbeOffsets.length)return;
     const current=()=>ghostProbe===probe&&probe.epoch===epoch&&sameContext(scope)&&!ghostEditorBlocked({receiving:probe.reading})
-      &&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&Number(S.detail.messages?.at(-1)?.id)===latestId;
+      &&(S.detail?.ghost_pending||probe.crossed&&(probe.reading||probe.deferred))
+      &&!S.detail.draft_suggestion&&Number(S.detail.messages?.at(-1)?.id)===latestId;
     // Give the normal foreground refresh a short head start: it can supply
     // the suggestion itself and make the lightweight check unnecessary.
     const delay=resume?200:probe.deferred?0:ghostProbeOffsets[probe.next]-elapsed;
