@@ -218,6 +218,33 @@ for (const width of [390,1160]) {
   });
 }
 
+for (const width of [390,1440]) {
+  base('Manager3 accepts current Ghost from an empty draft without replacing typing '+width,async({page})=>{
+    await openInbox(page,width);
+    await page.locator('.m3in-row').first().click();
+    await page.getByRole('button',{name:'Черновик',exact:true}).click();
+    const modal=page.getByRole('dialog'), field=modal.getByRole('textbox');
+    await expect(modal.getByText('Вставить Ghost')).toBeVisible();
+    const key=options=>field.evaluate((el,opts)=>el.dispatchEvent(new KeyboardEvent('keydown',
+      {bubbles:true,cancelable:true,...opts})),options);
+    expect(await key({key:'ArrowRight',keyCode:229})).toBe(true);
+    await field.dispatchEvent('compositionstart');
+    expect(await key({key:'Tab'})).toBe(true);
+    await expect(field).toHaveValue('');
+    await field.dispatchEvent('compositionend');
+    await field.press('ArrowRight');
+    await expect(field).toHaveValue('Подсказка для 1');
+    await field.fill('Мой ответ');
+    await field.press('ArrowRight');
+    await expect(field).toHaveValue('Мой ответ');
+    await field.fill('');
+    await field.press('Tab');
+    await expect(field).toHaveValue('Подсказка для 1');
+    await expect(field).toBeFocused();
+    await expect(modal.getByText('Вставить Ghost')).toBeHidden();
+  });
+}
+
 for (const width of [320,1160]) {
   base('Manager3 answer draft follows the recipient and keeps manual selection at '+width,async({page})=>{
     await openInbox(page,width);
@@ -578,6 +605,34 @@ base('Manager3 quote-only preview refuses a deferred Ghost click and saves the a
   await expect(dialog.locator('.m3in-journey option:checked')).toHaveText('1 · Май');
 });
 
+for (const width of [390,430]) {
+  base('Manager3 late Ghost keeps the focused answer visible on a short screen '+width,async({page})=>{
+    await page.clock.install();
+    await openInbox(page,width);
+    await page.setViewportSize({width,height:360});
+    await page.evaluate(()=>{
+      window.snapshot={messages:[{id:5,conversation_id:1,sender_type:'customer',
+        text:'Вопрос '.repeat(60),created_at:new Date().toISOString().slice(0,19)+'Z'}]};
+    });
+    await page.locator('.m3in-row').first().click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport();
+    await page.evaluate(()=>{
+      snapshot.current_source_id=5;
+      snapshot.ghost_audit={state:'ready',draft:'Подсказка '.repeat(90),viewer_id:2,conversation_id:1,
+        latest_message_id:5,last_tourist_message_id:5,
+        expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')};
+    });
+    await page.clock.runFor(1600);
+    await expect(dialog.getByText('Вставить Ghost')).toBeInViewport();
+    await expect(field).toBeInViewport({ratio:0.98,timeout:1200});
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('');
+  });
+}
+
 base('Manager3 shared question needs explicit trip selection for late Ghost and forgets it on reread',async({page})=>{
   let release;
   const gate=new Promise(done=>release=done);
@@ -618,6 +673,29 @@ base('Manager3 shared question needs explicit trip selection for late Ghost and 
   await expect(bind).toHaveAttribute('aria-pressed','false');
   await expect(field).toHaveValue('Для родителей уточню номер.');
   expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation','conversation','conversation']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 undo to an unchanged multiline late Ghost does not make it a saved trip draft',async({page})=>{
+  const {calls,errors}=await openCoreChat(page,null,{size:3,draft:'Даты?\r\nСколько туристов?'});
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), pick=dialog.getByLabel('Поездка',{exact:true});
+  await pick.selectOption('new');
+  await dialog.locator('.m3in-bind').click();
+  await dialog.getByText('Вставить Ghost').click();
+  await field.press('x');
+  await field.press('Backspace');
+  await expect(field).toHaveValue('Даты?\nСколько туристов?');
+  await pick.selectOption('0');
+  await expect(field).toHaveValue('');
+  await field.fill('Свой ответ');
+  await pick.selectOption('1');
+  await dialog.locator('.m3in-bind').click();
+  await expect(dialog.getByText('Вставить Ghost')).toBeHidden();
+  await expect(field).toHaveValue('',{timeout:800});
+  await pick.selectOption('0');
+  await expect(field).toHaveValue('Свой ответ');
+  expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation','conversation']);
   expect(errors).toEqual([]);
 });
 
@@ -4841,4 +4919,59 @@ base('Manager3 Ideas keeps identical names on one channel separate by conversati
   await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
   await expect(page.locator('#m3-inbox img,.m3in-compose')).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+for(const width of [390,1440])base.describe('Manager3 touch during a Ghost update at '+width,()=>{
+  base.use({hasTouch:true});
+  base('stops a held insertion across two linked trips',async({page})=>{
+    await openInbox(page,width);
+    await page.locator('.m3in-row').first().click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'),pick=dialog.getByLabel('Поездка',{exact:true});
+    const bind=dialog.locator('.m3in-bind'),insert=dialog.getByText('Вставить Ghost'),field=dialog.locator('textarea');
+    await pick.selectOption('new');
+    await bind.click();
+    await pick.selectOption('0');
+    await bind.click();
+    await expect(insert).toBeVisible();
+    await pick.evaluate(node=>document.addEventListener('pointerup',()=>{
+      node.value='1';
+      node.dispatchEvent(new Event('change',{bubbles:true}));
+    },{once:true,capture:true}));
+    await insert.tap();
+    await expect(pick).toHaveValue('1');
+    expect(await field.inputValue()).toBe('');
+    await insert.tap();
+    await expect(field).toHaveValue('Подсказка для 1');
+    expect(await page.evaluate(()=>[reads,localStorage.length,sessionStorage.length])).toEqual([[1],0,0]);
+  });
+  base('stops unintended insertion on a late answer',async({page})=>{
+    await openInbox(page,width);
+    await page.locator('.m3in-row').first().click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'),insert=dialog.getByText('Вставить Ghost'),field=dialog.locator('textarea');
+    // Locate where the button will appear, then start a new read without it.
+    const box=await insert.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
+    await dialog.getByText('К диалогу',{exact:true}).click();
+    await page.evaluate(()=>{
+      window.snapshot={current_source_id:5,messages:[{id:5,conversation_id:1,sender_type:'customer',text:'<img src=x> Вопрос 1',created_at:new Date().toISOString().replace(/\.\d{3}Z$/,'Z')}]};
+    });
+    await page.locator('.m3in-recheck').click();
+    await page.locator('.m3in-write').click();
+    await expect(insert).toBeHidden();
+    await page.evaluate(()=>{
+      window.waitForRead=true;
+      snapshot.ghost_audit={state:'ready',draft:'Подсказка для 1',viewer_id:2,conversation_id:1,latest_message_id:5,
+        last_tourist_message_id:5,expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')};
+    });
+    await page.waitForFunction(()=>!!window.releaseRead);
+    // The answer arrives while the manager taps the control underneath.
+    await page.evaluate(()=>document.addEventListener('pointerup',()=>window.releaseRead(),{once:true,capture:true}));
+    await page.touchscreen.tap(x,y);
+    await expect(page.locator('.m3in-ghost')).toContainText('Подсказка для 1');
+    expect(await field.inputValue()).toBe('');
+    await insert.tap();
+    await expect(field).toHaveValue('Подсказка для 1');
+    expect(await page.evaluate(()=>reads)).toEqual([1,1,1]);
+  });
 });

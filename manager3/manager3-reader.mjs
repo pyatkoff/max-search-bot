@@ -74,9 +74,8 @@ function latestQuestion(messages) {
 // The server must authorize the audit and bind the projection to this read.
 // A missing or stale suggestion must never prevent reading the conversation.
 // The view must discard the text at expiresAt and on any context change.
-function currentGhost(result, id, questionId) {
+function verifiedExpiry(result, id, questionId, last) {
   const ghost = result.ghost_audit;
-  const last = result.messages.at(-1);
   if (ghost?.state !== 'ready' || !last
       || typeof ghost.draft !== 'string' || !ghost.draft.trim()
       || typeof ghost.expires_at !== 'string'
@@ -92,11 +91,19 @@ function currentGhost(result, id, questionId) {
         || positiveId(ghost.last_tourist_message_id) !== sourceId) return null;
     const utc = ghost.expires_at.replace(' ', 'T') + '.000Z';
     const expiresAt = Date.parse(utc);
-    if (!(expiresAt > Date.now()) || new Date(expiresAt).toISOString() !== utc) return null;
-    return {text: ghost.draft, expiresAt};
+    if (!Number.isFinite(expiresAt) || new Date(expiresAt).toISOString() !== utc) return null;
+    return expiresAt;
   } catch {
     return null;
   }
+}
+
+function currentGhost(result, id, questionId) {
+  const expiresAt = verifiedExpiry(result, id, questionId, result.messages.at(-1));
+  if (expiresAt === null || expiresAt <= Date.now()) return null;
+  // Match textarea.value so undoing an edit cannot turn an unchanged
+  // multiline Ghost into a manual draft that survives unlinking a trip.
+  return {text: result.ghost_audit.draft.replace(/\r\n?/g, '\n'), expiresAt};
 }
 
 function transcript(result, selected) {
@@ -179,7 +186,9 @@ export async function boundedManagerRead(controller, start) {
   }
 }
 
-const followUpDelays = [1500, 2000, 4000, 8000];
+// Keep four sequential reads and the same 15.5 s timer budget. Cover the
+// observed readiness window around four to five seconds without a reload.
+const followUpDelays = [1500, 2500, 1500, 10000];
 
 /**
  * currentSession() is a synchronous local observation of the existing admission.
@@ -244,15 +253,32 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       readConversation({conversation_id: row.id, before_id: 0, open_unread: false}, signal, followUp));
   }
 
+  function checkMissing(row, ticket, session, initial, result, started, attempt) {
+    const sentAt = parseMessageTime(initial.questionTime);
+    if (sentAt === null) return;
+    if (result.ghost_audit == null) {
+      checkLater(row, ticket, session, initial, sentAt, attempt);
+      return;
+    }
+    // A non-empty but expired audit is normally terminal. Only when expiry
+    // crossed this read may the server renew it once, within the same budget.
+    const expiry = verifiedExpiry(result, row.id, initial.questionId, initial.view.messages.at(-1));
+    if (expiry > started && expiry <= Date.now() && sentAt <= expiry) {
+      checkLater(row, ticket, session, initial, expiry, attempt, true);
+    }
+  }
+
   // One bounded series per selection. No list refresh, overlapping reads or
   // subscription. Switching away invalidates even a response already in flight.
-  function checkLater(row, ticket, session, initial, recorded, attempt = 0) {
+  function checkLater(row, ticket, session, initial, recorded, attempt = 0, afterExpiry = false) {
     const {view} = initial;
+    const delay = afterExpiry ? 0 : followUpDelays[attempt];
     if (recorded === null || attempt >= followUpDelays.length || ticket !== intent
-        || recorded > Date.now() || Date.now() + followUpDelays[attempt] > recorded + 120000) return;
+        || recorded > Date.now() || Date.now() + delay > recorded + 120000) return;
     followUp = setTimeout(async () => {
       if (ticket !== intent) return;
       followUp = null;
+      const started = Date.now();
       try {
         requireValid(opened === row && matches(scope(), session));
         if (Date.now() < recorded || Date.now() > recorded + 120000) return;
@@ -282,13 +308,13 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
           next.messages = view.messages;
           scheduleExpiry(next, ticket, session);
           present(next);
-        } else if (result.ghost_audit == null) {
-          checkLater(row, ticket, session, initial, recorded, attempt + 1);
+        } else if (!afterExpiry) {
+          checkMissing(row, ticket, session, initial, result, started, attempt + 1);
         }
       } catch {
         if (ticket === intent) clear('unavailable');
       }
-    }, followUpDelays[attempt]);
+    }, delay);
     followUp.unref?.();
   }
 
@@ -312,6 +338,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session));
       controller = new AbortController();
+      const started = Date.now();
       const result = isInbox
         ? await boundedManagerRead(controller, signal => readInbox({queue: input, project_key: 'anytour'}, signal))
         : await readDetail(input);
@@ -328,10 +355,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       } else {
         opened = input;
         if (view.ghost) scheduleExpiry(view, ticket, session);
-        else if (result.ghost_audit == null) {
-          // Only schedule against an unambiguous UTC timestamp from the first read.
-          checkLater(input, ticket, session, initial, parseMessageTime(initial.questionTime));
-        }
+        else checkMissing(input, ticket, session, initial, result, started, 0);
       }
       present(view);
       return true;

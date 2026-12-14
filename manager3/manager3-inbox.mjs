@@ -623,6 +623,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (example) example.hidden=!showExample;
       idea.hidden=!available && !showExample;
       idea.textContent=available?suggestion.text:showExample?phrase:'';
+      if (available) field.setAttribute('aria-keyshortcuts','Tab ArrowRight');
+      else field.removeAttribute('aria-keyshortcuts');
       const revised=preview.hidden && !changed && quote!==null && trip.panel.hidden && item.revision;
       confirmText.hidden=!revised || !needsReview();
       const obsolete=!!revised && previousTotal();
@@ -648,8 +650,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       field.dispatchEvent(new Event('input'));
       field.focus();
     }) : null;
-    const insert=button('','Вставить Ghost',()=>{
-      if (!active() || !preview.hidden || field.value) return;
+    // Touch can dispatch click to a replacement button after a trip switch.
+    // Keyboard and assistive activation do not need a pointer gesture.
+    let pressed=false;
+    const insert=button('','Вставить Ghost',event=>{
+      const retargeted=event.detail>0 && !pressed;
+      pressed=false;
+      if (retargeted || !active() || !preview.hidden || field.value) return;
       if (!valid()) return update();
       verified.checked=false;
       field.value=suggestion.text;
@@ -658,6 +665,23 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       update();
       field.focus();
       field.setSelectionRange(field.value.length,field.value.length);
+    });
+    insert.addEventListener('pointerdown',()=>{pressed=true});
+    insert.addEventListener('pointercancel',()=>{pressed=false});
+    // Candidate navigation belongs to the IME even on unflagged keydowns.
+    let composing=false;
+    field.addEventListener('compositionstart',()=>{composing=true;});
+    field.addEventListener('compositionend',()=>{composing=false;});
+    field.addEventListener('blur',()=>{composing=false;});
+    // Keyboard and touch use the same current-trip and expiry checks.
+    field.addEventListener('keydown',event=>{
+      if (event.defaultPrevented || composing || event.isComposing || event.keyCode===229 ||
+          event.repeat || event.shiftKey ||
+          event.ctrlKey || event.altKey || event.metaKey ||
+          (event.key!=='Tab' && event.key!=='ArrowRight')) return;
+      if (!active() || field.hidden || field.value || insert.hidden || !valid()) return;
+      event.preventDefault();
+      insert.click();
     });
     verified.addEventListener('change',()=>{if (active()) update()});
     const only=button('m3in-only','Посмотреть только подборку',event=>{
@@ -719,6 +743,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       resume();
     }
     function sync(next,stale=false) {
+      if (next!==suggestion) pressed=false;
       suggestion=next;
       changed=stale;
       if (stale) {verified.checked=false;trip.close()}
@@ -728,7 +753,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         review=!!item.draft;
         edit();
       }
-      if (active()) update();
+      if (active()) {
+        update();
+        // A late suggestion adds height above the caret on short screens.
+        if (next && !idea.hidden && doc.activeElement===field) field.scrollIntoView({block:'nearest'});
+      }
     }
     return {sync,restore,leave,destroy() {
       if (active()) leave();
