@@ -843,9 +843,11 @@ final class ManagerPreparedReplyService
             if(!self::currentRow($row)||!self::readyTimes($row)){
                 if($automaticJob===null||($until=self::renewableUntil($row))===null)return $empty;
             }
-            if($passive&&!ManagerPreparationPolicy::matchesJob($pdo,$row)
-                &&($automaticJob===null||self::waitingTakeOwner($pdo,$row)!==$actor))return $empty;
-            if(self::isAutomaticJob($row['job_id']) && self::snapshotFor($pdo,$row)===null)return $empty;
+            // snapshotFor checks the current policy and both sides of a waiting
+            // take. Bind that check to this reader instead of repeating it here.
+            if(self::isAutomaticJob($row['job_id'])){
+                if(self::snapshotFor($pdo,$row,$passive?$actor:null)===null)return $empty;
+            }elseif($passive&&!ManagerPreparationPolicy::matchesJob($pdo,$row))return $empty;
             $json = $row['proposal_json'] ?? null;
             if (!is_string($json) || strlen($json) > self::MAX_PROPOSAL_BYTES
                 || !self::revision($row['proposal_sha256'] ?? null) || !hash_equals($row['proposal_sha256'], hash('sha256', $json))) return $empty;
@@ -972,7 +974,7 @@ final class ManagerPreparedReplyService
         return $owner;
     }
 
-    private static function snapshotFor(PDO $pdo, array $row): ?array
+    private static function snapshotFor(PDO $pdo, array $row, ?int $expectedOwner=null): ?array
     {
         $takenOwner=null;
         if(!ManagerPreparationPolicy::matchesJob($pdo,$row)){
@@ -998,6 +1000,7 @@ final class ManagerPreparedReplyService
                 $snapshot=ManagerAiDraftContextService::preparationSnapshot((int)$row['conversation_id'],$owner);
             }
         }
+        if($expectedOwner!==null&&$owner!==$expectedOwner)return null;
         if($takenOwner!==null){
             $snapshot['revision']=$snapshot['preparation_revision']??null;
             if(self::waitingTakeOwner($pdo,$row)!==$takenOwner)return null;

@@ -59,6 +59,7 @@ final class PreparedReplyPdo extends PDO
     public ?Closure $beforeOpenBindingRead = null;
     public ?Closure $beforeAiInboxConfirmation = null;
     public ?Closure $beforeQuietGate = null;
+    public ?Closure $beforeJobPolicy = null;
 
     public function __construct()
     {
@@ -109,6 +110,9 @@ final class PreparedReplyPdo extends PDO
         if ($this->beforeOpenBindingRead !== null && str_starts_with($sql,"SELECT * FROM manager_prepared_replies WHERE conversation_id=? AND requested_by_manager_id=? AND purpose='open_chat' AND project_key=? AND manager_id=?")){$callback=$this->beforeOpenBindingRead;$this->beforeOpenBindingRead=null;$callback($this);}
         if ($this->beforeAiInboxConfirmation !== null && str_starts_with($sql,'SELECT c.id,c.project_key,c.source_id,c.channel,c.status,c.manager_id,v.role,')){$callback=$this->beforeAiInboxConfirmation;$this->beforeAiInboxConfirmation=null;$callback($this);}
         if ($this->beforeQuietGate!==null&&str_starts_with($sql,'SELECT m.id,m.metadata_json,c.status FROM conversations'))($this->beforeQuietGate)($this);
+        if ($this->beforeJobPolicy!==null&&str_starts_with($sql,'SELECT manager_id,status,project_key FROM conversations WHERE id=?')){
+            $callback=$this->beforeJobPolicy;$this->beforeJobPolicy=null;$callback($this);
+        }
         if($this->beforeReceiptLink!==null&&str_starts_with($sql,'INSERT INTO manager_prepared_reply_input_links')){$cb=$this->beforeReceiptLink;$this->beforeReceiptLink=null;$cb();}
         $this->executed[] = $sql;
         if (preg_match('/\A\s*SELECT\b/i', $sql)) return;
@@ -1244,6 +1248,8 @@ function preparedReplySolAutomatic(): void
     $reads=array_slice($pdo->executed,$readsBefore);
     $historyReads=count(array_filter($reads,static fn(string $sql):bool=>str_starts_with($sql,'SELECT id,metadata_json FROM messages')));
     preparedReplyCheck('owned ready suggestion captures history once before and once after the cache read', $historyReads===2);
+    $policyReads=count(array_filter($reads,static fn(string $sql):bool=>str_starts_with($sql,'SELECT state_json FROM manager_personal_workspace_states')));
+    preparedReplyCheck('owned suggestion checks personal policy once on each side of the cache read',$policyReads===2);
     preparedReplyCheck('only one call and authorized opening gets the current draft',
         $run['state']==='ready'&&$duplicate['calls']===0&&$calls===1
         &&$ready['state']==='ready'&&$ready['last_tourist_message_id']===2
@@ -1292,17 +1298,33 @@ function preparedReplySolAutomatic(): void
             !ManagerGhostTextTelemetry::record(101,1,2,'shown',$ready['ghost_version'])
             &&!ManagerGhostTextTelemetry::record(101,1,2,'shown')
             &&!ManagerGhostTextTelemetry::record(101,1,2,'accepted',$current['ghost_version']));
+        $delivery=['via'=>'status','to_visible_ms'=>23,'unexpected'=>'discard'];
         preparedReplyCheck('an opaque version binds display, acceptance and edits to only the current job',
             $current['ghost_version']!==$ready['ghost_version'] && $current['ghost_version']!==$changed
-            &&ManagerGhostTextTelemetry::record(101,1,2,'shown',$current['ghost_version'])
+            &&ManagerGhostTextTelemetry::record(101,1,2,'shown',$current['ghost_version'],$delivery)
+            &&ManagerGhostTextTelemetry::record(101,1,2,'shown',$current['ghost_version'],['via'=>'open','to_visible_ms'=>42])
             &&!ManagerGhostTextTelemetry::record(101,1,2,'accepted',$ready['ghost_version'])
-            &&ManagerGhostTextTelemetry::record(101,1,2,'accepted',$current['ghost_version'])
+            &&ManagerGhostTextTelemetry::record(101,1,2,'accepted',$current['ghost_version'],$delivery)
             &&!ManagerGhostTextTelemetry::record(101,1,2,'edited',$ready['ghost_version'])
             &&ManagerGhostTextTelemetry::record(101,1,2,'edited',$current['ghost_version']));
         $receipts=$pdo->query("SELECT payload_json FROM conversation_events WHERE conversation_id=101
             AND event_type IN ('manager_ghost_shown','manager_ghost_accepted','manager_ghost_edited')")->fetchAll(PDO::FETCH_COLUMN);
         preparedReplyCheck('no receipt is copied to or from another job',
             array_map(static fn($json)=>json_decode($json,true)['job_id'],$receipts)===[$changed,$changed,$changed]);
+        $events=array_map(static fn($json)=>json_decode($json,true),$receipts);
+        preparedReplyCheck('only the first display retains bounded browser timing and an allowlisted delivery path',
+            array_column($events,'delivery_via')===['status']&&array_column($events,'received_to_visible_ms')===[23]
+            &&array_column($events,'unexpected')===[]&&count(array_column($events,'shown_ms'))===1);
+        foreach([['via'=>'unknown','to_visible_ms'=>2],['via'=>'open','to_visible_ms'=>-1],
+            ['via'=>'refresh','to_visible_ms'=>86400001],['via'=>'status','to_visible_ms'=>'1']] as $invalid){
+            $pdo->exec("DELETE FROM conversation_events WHERE conversation_id=101 AND event_type='manager_ghost_shown'");
+            $recorded=ManagerGhostTextTelemetry::record(101,1,2,'shown',$current['ghost_version'],$invalid);
+            $receipt=json_decode($pdo->query("SELECT payload_json FROM conversation_events WHERE conversation_id=101
+                AND event_type='manager_ghost_shown'")->fetchColumn(),true);
+            preparedReplyCheck('invalid diagnostic metadata cannot pollute or suppress a genuine display',
+                $recorded&&$receipt['job_id']===$changed&&is_int($receipt['shown_ms'])
+                &&!array_key_exists('delivery_via',$receipt)&&!array_key_exists('received_to_visible_ms',$receipt));
+        }
     } finally { $pdo->guard=true; }
     $pdo->mutate("UPDATE manager_prepared_replies SET created_at='".gmdate('Y-m-d H:i:s',time()-3700)."', prepared_at='".gmdate('Y-m-d H:i:s',time()-3680)."',expires_at='".gmdate('Y-m-d H:i:s',time()-80)."' WHERE job_id='$changed'");
     preparedReplyCheck('legacy neutral question survives the hour only while the same input is still current',
@@ -1437,14 +1459,14 @@ function preparedReplySolAutomatic(): void
             $q->execute([$id,gmdate('Y-m-d H:i:s',intdiv($recordedMs,1000)),json_encode($clock,JSON_THROW_ON_ERROR)]);
         } finally {$pdo->guard=true;}
     };
-    $take=static function()use($pdo):void{
+    $take=static function(int $actor=1)use($pdo):void{
         $pdo->guard=false;
         try{
             $pdo->beginTransaction();
-            $pdo->exec("UPDATE conversations SET status='manager',manager_id=1 WHERE id=101");
-            ConversationControlService::event(101,'manager_taken','manager',1);
+            $pdo->prepare("UPDATE conversations SET status='manager',manager_id=? WHERE id=101")->execute([$actor]);
+            ConversationControlService::event(101,'manager_taken','manager',$actor);
             try {
-                ManagerPreparedReplyService::recordWaitingTake($pdo,101,1);
+                ManagerPreparedReplyService::recordWaitingTake($pdo,101,$actor);
             } catch (RuntimeException $error) {
                 // takeResult keeps the assignment even when optional telemetry fails.
                 if($error->getMessage()!=='fixture_take_metric_failed')throw $error;
@@ -1472,9 +1494,15 @@ function preparedReplySolAutomatic(): void
         ($auditor['owner_id']??-1)===0&&(ManagerAutomaticDraftService::auditSuggestion(101,$auditor)['draft']??null)==='Откуда вылет?'
         &&$before===preparedReplySourceState($pdo)&&$writes===$pdo->cacheWrites);
     $take();
+    $readsBefore=count($pdo->executed);
+    $firstTaken=ManagerAutomaticDraftService::suggestion(101,1,5);
+    $reads=array_slice($pdo->executed,$readsBefore);
+    $takeReads=count(array_filter($reads,static fn(string $sql):bool=>str_contains($sql,"event_type IN ('manager_waiting_ghost_bound'")));
+    preparedReplyCheck('the waiting take is verified once on each side of the final snapshot',
+        $takeReads===2&&($firstTaken['draft']??null)==='Откуда вылет?');
     preparedReplyCheck('a take invalidates the old auditor snapshot while keeping the current real owner draft',
         ManagerAutomaticDraftService::auditSuggestion(101,$auditor)===null
-        &&ManagerAutomaticDraftService::auditSuggestion(101,ManagerAiDraftContextService::viewerSnapshot(101,2))===ManagerAutomaticDraftService::suggestion(101,1,5));
+        &&ManagerAutomaticDraftService::auditSuggestion(101,ManagerAiDraftContextService::viewerSnapshot(101,2))===$firstTaken);
     preparedReplyCheck('lawful take makes the waiting draft available to its new owner without generation',
         (ManagerAutomaticDraftService::suggestion(101,1,5)['draft']??null)==='Откуда вылет?'
         &&ManagerAutomaticDraftService::suggestion(101,2,5)===null
@@ -1500,6 +1528,14 @@ function preparedReplySolAutomatic(): void
     preparedReplyCheck('acceptance and editing denominators use the same job and manager shown in the window',
         $stats['shown_cohort']===['shown'=>2,'accepted'=>1,'edited'=>1,'no_acceptance_observed_by_end'=>1,
             'accepted_ratio'=>0.5,'edited_among_accepted_ratio'=>1]);
+
+    $pdo->beforeJobPolicy=static function(PreparedReplyPdo $pdo)use($take):void{
+        $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
+        $take(2);
+    };
+    preparedReplyCheck('a new valid take during the read cannot authorize the previous owner',
+        ManagerAutomaticDraftService::suggestion(101,1,5)===null&&$pdo->beforeJobPolicy===null
+        &&(ManagerAutomaticDraftService::suggestion(101,2,5)['draft']??null)==='Откуда вылет?');
 
     $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
     $post(6,(int)(microtime(true)*1000)-5000);

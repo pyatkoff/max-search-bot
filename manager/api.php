@@ -213,7 +213,7 @@ if($action==='ghost_text_event'){
     try{
         require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
         ProjectAccessService::initializeReadOnly();
-        $recorded=ManagerGhostTextTelemetry::record($cid,(int)$m['id'],$mid,$event,$version);
+        $recorded=ManagerGhostTextTelemetry::record($cid,(int)$m['id'],$mid,$event,$version,$data['ghost_delivery']??null);
     }catch(Throwable $ignored){$recorded=false;}
     out(['ok'=>true,'recorded'=>$recorded]);
 }

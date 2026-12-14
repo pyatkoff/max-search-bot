@@ -10,7 +10,7 @@ final class ManagerGhostTextTelemetry
     private const TAKE='manager_waiting_ghost_at_take';
     private const UI=['shown','accepted','edited'];
 
-    public static function record(int $cid,int $manager,int $message,string $event,?string $version=null): bool
+    public static function record(int $cid,int $manager,int $message,string $event,?string $version=null,mixed $delivery=null): bool
     {
         if(ProjectConfig::projectId()!=='anytour'||!in_array($event,self::UI,true)||$cid<1||$manager<1||$message<1)return false;
         $pdo=ConversationDb::connection();
@@ -53,8 +53,20 @@ final class ManagerGhostTextTelemetry
             if($event==='accepted'&&!isset($seen['manager_ghost_shown']))return false;
             if($event==='edited'&&!isset($seen['manager_ghost_accepted']))return false;
 
-            $shown=$event==='shown'?ManagerGhostTriggerLatency::now():null;
-            ConversationControlService::event($cid,$type,'manager',$manager,['job_id'=>$job]+($shown===null?[]:['shown_ms'=>$shown]));
+            $metadata=['job_id'=>$job];
+            if($event==='shown'){
+                $metadata['shown_ms']=ManagerGhostTriggerLatency::now();
+                // Optional browser diagnostics for a confirmed version. Never store
+                // arbitrary fields or mix the client's duration with server timestamps.
+                if($version!==null&&is_array($delivery)
+                    &&in_array($delivery['via']??null,['open','refresh','status'],true)
+                    &&is_int($delivery['to_visible_ms']??null)
+                    &&$delivery['to_visible_ms']>=0&&$delivery['to_visible_ms']<=86400000){
+                    $metadata['delivery_via']=$delivery['via'];
+                    $metadata['received_to_visible_ms']=$delivery['to_visible_ms'];
+                }
+            }
+            ConversationControlService::event($cid,$type,'manager',$manager,$metadata);
             $pdo->commit();
             return true;
         } finally {
