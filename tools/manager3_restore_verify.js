@@ -60,4 +60,4 @@ async function collectRestoreOutputs({env, fetchImpl, output, restore, observe, 
   return result;
 }
 
-module.exports = {collectRestoreOutputs};
+module.exports = {collectRestoreOutputs, checkCheckout};

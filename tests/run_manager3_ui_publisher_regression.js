@@ -1203,7 +1203,82 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
     return observe(...args);
   }}),/restore_signature_invalid/);
   verify.id--;
-  const result=await check();
+  // The actual release-slot checkout defaults to depth 1. Its HEAD can
+  // identify this run, but cannot by itself prove the original clean merge.
+  const shallow=repository+'-closer';
+  const git=(...args)=>execFileSync('git',args,{cwd:shallow,encoding:'utf8',stdio:'pipe',
+    env:{PATH:process.env.PATH,GIT_ALLOW_PROTOCOL:'file',GIT_NO_LAZY_FETCH:'1'}}).trim();
+  fs.mkdirSync(shallow);
+  git('init','-q');
+  git('fetch','--depth=1','--no-tags',repository,merge);
+  git('checkout','--detach','-q','FETCH_HEAD');
+  assert.equal(git('rev-parse','--is-shallow-repository'),'true');
+  assert.equal(git('rev-parse','HEAD'),merge);
+  await assert.rejects(check({repository:shallow}),/rev-parse [a-f0-9]{40}\^\{tree\}/);
+  const slot=f.jobs.get(own.id).find(j=>j.name==='release-slot');
+  const originalSlot=R.clone(slot);
+  const checkout='Checkout exact installed release tools without persisted credentials';
+  const prepare='Prepare the exact release proof before terminal publication';
+  const at=own.run_started_at;
+  const steps=['Set up job',checkout,prepare,R.TERMINAL_BINDING_STEP,R.TERMINAL_STEP];
+  Object.assign(slot,{started_at:at,completed_at:null,steps:steps.map((name,i)=>({
+    name,number:i+1,status:i<2?'completed':i===2?'in_progress':'pending',
+    conclusion:i<2?'success':null,started_at:i<=2?at:null,completed_at:i<2?at:null
+  }))});
+  const closerEvent=shallow+'-event.json';
+  fs.writeFileSync(closerEvent,R.wire({...f.wave.event,repository:parent.repository}));
+  own.repository=own.head_repository=parent.repository;
+  const closerEnv={...f.wave.env,GITHUB_WORKFLOW_SHA:merge,GITHUB_EVENT_PATH:closerEvent,GITHUB_WORKSPACE:shallow,
+    GITHUB_TOKEN:'fixture',GITHUB_REPOSITORY_ID:String(parent.repository.id)};
+  const {prepareRestoreClosure}=require('../tools/manager3_restore_closer');
+  const receive=(changes={},config={})=>prepareRestoreClosure({env:{...closerEnv,...config},
+    fetchImpl,history:repository,output,restore,readAsset,observe,...changes});
+  await assert.rejects(receive({history:shallow}),/rev-parse [a-f0-9]{40}\^\{tree\}/);
+  await assert.rejects(receive({fetchImpl:denyArchive}),/api_http_403/);
+  await assert.rejects(receive({},{PREPARED_RECORD_DIGEST:digest}),/restore_closer_context/);
+  await assert.rejects(receive({},{GITHUB_JOB:'verify'}),/restore_closer_context/);
+  await assert.rejects(receive({},{GITHUB_REPOSITORY_ID:'1'}),/restore_closer_context/);
+  slot.steps[2].status='pending';
+  await assert.rejects(receive(),/restore_closer_step/);
+  slot.steps[2].status='in_progress';
+  const changeAfterResponse=mutate=>receive({observe:async (...args)=>{
+    const answer=await observe(...args);
+    mutate();
+    return answer;
+  }});
+  await assert.rejects(changeAfterResponse(()=>slot.id+=9000),/restore_closer_changed/);
+  slot.id-=9000;
+  await assert.rejects(changeAfterResponse(()=>slot.steps[3].status='in_progress'),/interface_terminal_started/);
+  slot.steps[3].status='pending';
+  const gate=wave.find(r=>r.path.endsWith('max-tls-preflight.yml'));
+  await assert.rejects(changeAfterResponse(()=>gate.conclusion='failure'),/required_gate_failed/);
+  gate.conclusion='success';
+  const originalEnd=parent.updated_at;
+  await assert.rejects(changeAfterResponse(()=>parent.updated_at=at),/restore_closer_parent/);
+  parent.updated_at=originalEnd;
+  await assert.rejects(receive({observe:async (...args)=>({...await observe(...args),
+    admission:{...grant,price_clear:false}})}),/restore_admission_changed/);
+  let elapsed=0,answered=false;
+  const closingClock=require('node:test').mock.method(performance,'now',()=>now()+elapsed);
+  try {
+    await assert.rejects(receive({
+      observe:async (...args)=>{answered=true;return observe(...args);},
+      fetchImpl:async (...args)=>{
+        if(answered)elapsed=10000;
+        return fetchImpl(...args);
+      }
+    }),/restore_admission_expired/);
+    assert.equal(elapsed,10000);
+  } finally { closingClock.mock.restore(); }
+  const beforeClosure=zipReads;
+  const {preview:result,preparation}=await receive();
+  assert.equal(zipReads,beforeClosure+1);
+  assert.deepEqual(preparation,{job_id:slot.id,step_number:3,started_at:at});
+  assert.equal(git('rev-parse','--is-shallow-repository'),'true');
+  assert.equal(git('status','--porcelain'),'');
+  delete slot.started_at;
+  delete slot.completed_at;
+  Object.assign(slot,originalSlot);
   assert.equal(result.verify_job_id,verify.id);
   assert.deepEqual(result.verify_attestation,att);
   assert.deepEqual(result.proof_binding,verified.proof_binding);
@@ -1263,7 +1338,7 @@ print(json.dumps(dict(confirmation=o.result(dict(o.bodies)),bodies={k:b64encode(
   vs.name=names[1];
   await assert.rejects(check(),/interface_publication_mismatch/);
   assert(f.calls.slice(started).every(c=>c.method==='GET'));
-  console.log(JSON.stringify({synthetic:true,restore_preview:result,writes:0,runner_output:runnerOutput,verify_job_id:verify.id,verify_attestation:att,
+  console.log(JSON.stringify({synthetic:true,restore_preview:result,preparation,writes:0,runner_output:runnerOutput,verify_job_id:verify.id,verify_attestation:att,
     proof_digest:verified.proof_digest,receipt_binding:bound.slice(-64),verify_steps:[validBinding,validSignature],
     public_key:publicKey.export({format:'der',type:'spki'}).toString('hex'),installed,confirmation}));
   ds.name=names[0];
