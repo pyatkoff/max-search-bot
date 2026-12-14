@@ -295,3 +295,34 @@ deduplicate only with actual binding and content evidence. Sent bot text,
 manager replies, unaccepted proposals, historical replay and manager edits are
 different evidence. Insertion intent is not proof of use or approval.
 Customer text and individual identifiers remain private and out of GitHub.
+
+### Review an edited Ghost send
+
+The private usage result advertises an optional `edits_cursor` for exactly
+its seven-day window. The usage query never reads message bodies. Pass the
+returned cursor to `list_current_dialogues` with limit 25 and follow each
+`next_cursor`. Only the confirmed `sent_edited` subset is eligible. Check
+`total` against that count. An empty set and unavailable evidence are
+different outcomes. If membership changes, restart with fresh usage.
+
+Use `get_dialogue_review_context` with each `record_ref`. Apply the same
+contiguous byte and projection checks as for proposals. Keep only a signature
+of the opaque `edit_key` and projection for deduplication across windows.
+The redacted `sol_draft` and `manager_reply` are the pair captured at first
+send. They can differ from a later prepared answer or edited transcript.
+The optional `context_tail` is limited to the last 12 saved message entries.
+It omits callback details, post bodies and attachments. A missing pair
+cannot be reconstructed from a similar message.
+
+The comparison uses word occurrences after case folding and removal of
+known redaction markers. With at least four tokens on each side, overlap of
+at most a quarter of the shorter text flags a possible rewrite. Overlap of
+at least four fifths of the longer text flags high reuse. These are review
+hints only. Check numbers, questions, negation, changed conditions and next
+steps even when most words match. Redaction can erase the difference.
+
+For private review, distinguish a cosmetic edit, partial reuse, a substantively
+new answer and insufficient evidence. A replacement changes the core answer
+and action even if the greeting survives. A close paraphrase may retain both.
+Separate corrections from information newly available at send time. Never
+infer keystrokes or disclose private text in logs, tickets or public reports.

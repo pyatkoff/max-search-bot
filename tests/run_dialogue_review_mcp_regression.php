@@ -252,10 +252,11 @@ try{
         ($inventory['result']['structuredContent']['quality_history']['scope']??null)===$qualityScope
         &&array_keys($inventory['result']['structuredContent']['quality_history']['lanes'])===['native','archive','manual','prepared','virtual']);
     $ghostDescriptor=$inventory['result']['structuredContent']['quality_history']['lanes']['prepared']['ghost_usage']??[];
-    dialogueMcpCheck('the Ghost usage descriptor exposes only an optional aggregate selector',
+    dialogueMcpCheck('Ghost discovery advertises the optional edits cursor field without issuing a cursor',
         ($ghostDescriptor['required_scopes']??null)===[$qualityScope]
         &&$ghostDescriptor['text_materialized']===false&&$ghostDescriptor['window_seconds']===7*86400
-        &&!isset($ghostDescriptor['counts']));
+        &&($ghostDescriptor['edits_cursor_field']??null)==='edits_cursor'
+        &&!isset($ghostDescriptor['counts'])&&!isset($ghostDescriptor['edits_cursor']));
     $ghostStepUp=$invoke('list_current_dialogues',['cursor'=>$ghostDescriptor['start_cursor']]);
     dialogueMcpCheck('a dialogue grant alone never discloses Ghost usage',
         str_contains(dialogueMcpChallenge($ghostStepUp),'scope="'.$dialogueScope.' '.$qualityScope.'"')
@@ -491,7 +492,8 @@ try{
     $missingAudit=$nativeCall($native,$ghostGrant,'list_current_dialogues',$ghostArgs);
     dialogueMcpCheck('missing Ghost sources do not masquerade as zero usage',
         ($missingAudit['result']['structuredContent']['reason']??null)==='unavailable'
-        &&!isset($missingAudit['result']['structuredContent']['counts']));
+        &&!isset($missingAudit['result']['structuredContent']['counts'])
+        &&!isset($missingAudit['result']['structuredContent']['edits_cursor']));
     $pdo->exec("ALTER TABLE messages ADD COLUMN sender_id TEXT;
         ALTER TABLE conversation_events ADD COLUMN actor_type TEXT;
         ALTER TABLE conversation_events ADD COLUMN actor_id TEXT;
@@ -503,12 +505,38 @@ try{
     $ghostChanges=(int)$pdo->query('SELECT total_changes()')->fetchColumn();
     $ghostCall=$nativeCall($native,$ghostGrant,'list_current_dialogues',$ghostArgs);
     $ghostResult=$ghostCall['result']['structuredContent']??[];
+    $editsCursor=$ghostResult[$ghostDescriptor['edits_cursor_field']]??null;
     dialogueMcpCheck('the real review adapter returns aggregate Ghost usage without private rows or writes',
         ($ghostResult['operation']??null)==='quality_history_ghost_usage'
         &&$ghostResult['counts']===['shown'=>1,'accepted'=>0,'sent_exact'=>0,'sent_edited'=>0]
+        &&is_string($editsCursor)&&$editsCursor!==''&&!isset($ghostResult['records'])
         &&json_decode($ghostCall['result']['content'][0]['text'],true)===$ghostResult
         &&!str_contains(json_encode($ghostCall),$ghostJob)
         &&(int)$pdo->query('SELECT total_changes()')->fetchColumn()===$ghostChanges);
+    $editsArgs=['cursor'=>$editsCursor,'limit'=>25];
+    $editsCall=$nativeCall($native,$ghostGrant,'list_current_dialogues',$editsArgs);
+    $edits=$editsCall['result']['structuredContent']??[];
+    $editsWire=json_encode($editsCall,JSON_THROW_ON_ERROR);
+    dialogueMcpCheck('zero audited sends yield an empty private Ghost edits page for the same period',
+        ($edits['operation']??null)==='quality_history_ghost_edits'&&$edits['ok']===true
+        &&$edits['records']===[]&&$edits['quality_period']===$ghostResult['quality_period']
+        &&$edits['has_more']===false&&$edits['next_cursor']===null
+        &&json_decode($editsCall['result']['content'][0]['text'],true)===$edits
+        &&!str_contains($editsWire,$ghostJob)&&!str_contains($editsWire,'PRIVATE_SOURCE')&&!str_contains($editsWire,'"actor_id"'));
+    $editsDenied=$nativeCall($native,$contexts[$dialogueScope],'list_current_dialogues',$editsArgs);
+    dialogueMcpCheck('Ghost edit pages require separate quality consent and withhold the cursor on denial',
+        str_contains(dialogueMcpChallenge($editsDenied),'scope="'.$dialogueScope.' '.$qualityScope.'"')
+        &&!isset($editsDenied['result']['structuredContent']['records'])&&!str_contains(json_encode($editsDenied),$editsCursor));
+    $otherGrant=$nativeCall($native,$contexts[$qualityScope],'list_current_dialogues',$editsArgs);
+    dialogueMcpCheck('a separate quality grant cannot reuse the signed Ghost edits cursor',
+        ($otherGrant['result']['structuredContent']['reason']??null)==='stale_cursor'
+        &&!isset($otherGrant['result']['structuredContent']['records']));
+    $fullUsage=$nativeCall($native,$contexts[$allScope],'list_current_dialogues',$ghostArgs);
+    $fullCursor=$fullUsage['result']['structuredContent']['edits_cursor']??null;
+    $retainedEdits=$nativeCall($native,$contexts[$allScope],'list_retained_dialogues',['cursor'=>$fullCursor]);
+    dialogueMcpCheck('the retained forecast reader refuses a valid Ghost edits cursor from its own grant',
+        is_string($fullCursor)&&$fullCursor!==''&&($retainedEdits['error']['code']??null)===-32602
+        &&!isset($retainedEdits['result'])&&(int)$pdo->query('SELECT total_changes()')->fetchColumn()===$ghostChanges);
     $sourceRef=$nativeInventory['result']['structuredContent']['dialogues'][0]['dialogue_ref']??null;
     dialogueMcpCheck('actual dual grant reaches a canonical current source reference',is_string($sourceRef));
     DialogueSelectionGrantStatement::$payloadRead=false;
