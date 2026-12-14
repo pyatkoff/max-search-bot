@@ -169,6 +169,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // A working quote is separate from the editable answer. Never use a price
   // parsed from chat, Ghost or the other offer. Both fees cover ONE shared bag.
   const hasDraft=row=>journeys.get(draftKey(row))?.items.some(item=>item.draft || item.plan) || false;
+  // Follow only the trip the manager left active. A full preview stops
+  // suggesting this draft until the next edit, without marking anything sent.
+  function interrupted(row) {
+    const set=journeys.get(draftKey(row));
+    const draft=set?.items[set.index]?.draft;
+    return !!draft && !draft.previewed;
+  }
   function kopecks(raw) {
     const match=/^([0-9]{1,9}|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3}){1,2})(?:[.,]([0-9]{1,2}))?$/.exec(raw?.trim());
     return match ? Number(match[1].replace(/\s/g,''))*100+Number((match[2]||'').padEnd(2,'0')) : null;
@@ -506,12 +513,19 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       endRename();
       dialog.close();
       dialog.remove();
+      if (ideas && row.action==='review' && !hasDraft(row)) renderRows(undefined,true);
       layout?.resume();
     }
     top.append(el('strong','',recipient),button('','К диалогу',finish));
     bar.append(pick,label,rename);
     dialog.append(top);
-    if (question) dialog.append(el('p','m3in-question',question.text || (question.attachment?'Вложение':'Сообщение без текста')));
+    // The reader has already resolved the open question. A trailing service
+    // event must not hide a manager reply or displace a newer customer turn.
+    const latest=!question && hasDraft(row) && messages.findLast(message=>message.author==='manager');
+    if (latest) {
+      dialog.append(el('p','m3in-question','Менеджер уже ответил. Сверьте черновик с сообщением ниже.'),
+        el('p','m3in-quote',latest.text || 'Сообщение без текста'));
+    } else if (question) dialog.append(el('p','m3in-question',question.text || (question.attachment?'Вложение':'Сообщение без текста')));
     dialog.append(bar,bind,body,el('small','','Без отправки. Черновик хранится только в этой вкладке, пока есть доступ.'));
     dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
     function openEditor() {
@@ -566,19 +580,24 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const advance=button('m3in-next','',event=>{
       if (!active() || preview.hidden || advance.hidden || changed || event.detail>1 ||
           !candidate || busy || !ideas || (connect && !doc.hasFocus())) return;
-      const [person,entry]=candidate;
-      if (visible.get(person)!==entry || !list.contains(entry) || hasDraft(person)) return;
+      const {person,entry,resume}=candidate;
+      if (visible.get(person)!==entry || !list.contains(entry) ||
+          (resume ? !interrupted(person) : hasDraft(person))) return;
       finish();
-      openRow(person,entry);
+      openRow(person,entry,resume);
     });
     advance.hidden=true;
     function proposeNext() {
       if (!ideas || !hasDraft(row) || !visible.has(row)) return;
-      candidate=Array.from(visible).find(([person])=>person!==row && person.action &&
-        person.action!=='review' && !hasDraft(person));
-      if (!candidate) return;
-      const [person]=candidate;
-      advance.textContent='Дальше · '+(person.name || 'Без имени')+' · '+channelLabel(person)+' — '+ideaFor(person)[0];
+      // Keep due tasks first, then fresh work, then an unfinished reply.
+      const others=Array.from(visible.keys()).filter(person=>person!==row && person.action);
+      const person=others.find(p=>p.action==='task' && (!hasDraft(p) || interrupted(p))) ||
+        others.find(p=>p.action!=='review' && !hasDraft(p)) || others.find(interrupted);
+      if (!person) return;
+      const resume=interrupted(person);
+      candidate={person,entry:visible.get(person),resume};
+      const action=resume ? 'Сверить черновик' : ideaFor(person)[0];
+      advance.textContent=(resume?'Вернуться':'Дальше')+' · '+(person.name || 'Без имени')+' · '+channelLabel(person)+' — '+action;
       advance.hidden=false;
     }
     const active=()=>isCurrent() && body.contains(field);
@@ -707,6 +726,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         preview.textContent=[field.value,quote].filter(Boolean).join('\n\n');
         preview.hidden=false;
         field.hidden=true;
+        if (item.draft) item.draft.previewed=true;
         proposeNext();
       } else {
         edit();
@@ -1022,6 +1042,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // The admitted inbox supplies order and direction. Never predict a reply
   // from an outgoing message, a task title or a callback label.
   function ideaFor(row) {
+    if (row.action==='review' && hasDraft(row)) return ['Сверить черновик','Проверьте последнюю реплику'];
     if (row.action==='task') return ['Проверить задачу','Наступил срок'];
     if (row.action==='assign') return ['Найти ответственного','Диалог без менеджера'];
     if (row.action!=='reply') return ['Посмотреть переписку','Последняя активность'];
@@ -1050,10 +1071,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       el('p','m3in-quote',row.question || row.preview || 'Нет текста'),el('h3','',action));
     if (row.question) card.append(el('p','m3in-preview',row.preview));
     if (phrase) card.append(el('p','m3in-sample',phrase));
-    const open=button('m3in-primary','Открыть переписку',event=>{
+    const open=button('m3in-primary',row.action==='review'?action:'Открыть переписку',event=>{
       if (event.detail>1 || !chat.contains(card) || selected || busy || visible.get(row)!==item ||
           (connect && !doc.hasFocus())) return;
-      openRow(row,item);
+      openRow(row,item,row.action==='review');
     });
     card.append(open);
     chat.append(card);
@@ -1069,7 +1090,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (rendered!==null && event.detail<=1) refreshSelected(false);
         return;
       }
-      openRow(row,item);
+      openRow(row,item,ideas && row.action==='review' && hasDraft(row));
     });
     item.setAttribute('aria-pressed',String(row===selected));
     const heading=el('span','m3in-person');
@@ -1181,10 +1202,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     list.querySelector('.m3in-return')?.classList.remove('m3in-return');
     const prior=lastFilter;
     lastFilter=filterRows(q,restore);
-    // A reply already sent by a colleague stays searchable in Dialogues.
+    // An outgoing turn needs no reply. Keep a local draft for review only.
     // Stable sort preserves server order within each kind of action.
     const rank={task:0,reply:1,assign:2};
-    const matches=ideas ? lastFilter.found.filter(row=>row.action!=='review')
+    const matches=ideas ? lastFilter.found.filter(row=>row.action!=='review' || hasDraft(row))
       .sort((a,b)=>(rank[a.action]??3)-(rank[b.action]??3)) : lastFilter.found;
     // Capture before removing the rows. Only an exact return through empty
     // results can restore the independent list, never the whole search column.
@@ -1844,7 +1865,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (requested) {
         const row=rows.find(candidate=>draftKey(candidate)===requested.key);
         const item=visible.get(row);
-        if (item && !requested.preview) return openRow(row,item);
+        if (item && !requested.preview) return openRow(row,item,ideas && row.action==='review' && hasDraft(row));
         if (item) previewRow(row,item,requested.more?item.nextElementSibling:item);
         else notice.textContent='Диалога больше нет в этом списке. '+notice.textContent;
       }
