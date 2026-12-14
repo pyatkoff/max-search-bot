@@ -67,7 +67,7 @@ final class ManagerAutomaticDraftService
             $claimed=ManagerPreparedReplyService::claimAutomatic($jobId);
             if(!$claimed){$stop='claim_not_acquired';return compact('state','calls','fallback');}
             if($trigger!==null)ManagerGhostTriggerLatency::claimed($jobId,$gate,$source,$attempt,ManagerGhostTriggerLatency::now());
-            $packet=ManagerPreparedReplyService::context($jobId,automatic:true,fast:$fast);
+            $packet=ManagerPreparedReplyService::context($jobId,automatic:true,fast:$fast,finishAutomatic:$finish);
             if(empty($packet['ok'])){
                 $state=$packet['error']==='stale_context'?'stale':'failed';
                 return compact('state','calls','fallback');
@@ -125,9 +125,7 @@ final class ManagerAutomaticDraftService
                 $proposal['checks']=['Уточнить актуальные цену, наличие и состав тура.'];
                 $proposal['manager_promises']=[];
             }
-            $result=ManagerPreparedReplyService::complete(
-                $jobId,$packet['revision'],$proposal,automatic:true,automaticEvidence:$evidence
-            );
+            $result=$finish($proposal,$evidence);
             $state=!empty($result['ok'])?'ready':(($result['error']??null)==='stale_context'?'stale':'failed');
             if($state==='ready'){
                 $completedAt=ManagerGhostTriggerLatency::now();

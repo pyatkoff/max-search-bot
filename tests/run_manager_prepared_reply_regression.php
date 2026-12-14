@@ -1436,6 +1436,21 @@ function preparedReplyLateClarifications(): void
         'hotel preference'=>['Есть ли у вас пожелания по отелю?',true],
         'destination and dates'=>["Здравствуйте! Какое направление рассматриваете?\nКакие даты вам удобны?",true],
         'room request'=>['Какие пожелания по размещению?',true],
+        'group and ages'=>['Подскажите, пожалуйста, сколько взрослых и детей поедет? Если с детьми, сколько им будет лет на момент поездки?',true],
+        'family trip'=>["Здравствуйте! Из какого города вам удобно вылетать?\nБудут ли с вами дети? Если да, сколько им лет?",true],
+        'three preferences'=>['Откуда вылет? На сколько ночей планируете отдых? Есть ли у вас пожелания по отелю и питанию?',true],
+        'party and departure'=>['Уточните, пожалуйста, из какого города планируете вылет и на сколько ночей? Сколько человек поедет?',true],
+        'three short questions'=>['Откуда вылет? Сколько взрослых? Сколько лет детям?',true],
+        'late price'=>['Откуда вылет? Сколько взрослых? Цена сто тысяч подходит?',false],
+        'late relative date'=>['Откуда вылет? Сколько взрослых? Завтра вылет?',false],
+        'late absolute date'=>['Откуда вылет? Сколько взрослых? Вылет 12 июля?',false],
+        'late commitment'=>['Откуда вылет? Сколько взрослых? Забронирую номер.',false],
+        'late conditions'=>['Откуда вылет? Сколько взрослых? Трансфер уже включён?',false],
+        'late availability'=>['Откуда вылет? Сколько взрослых? Есть вылет?',false],
+        'early assertion'=>['Места остались. Будут ли с вами дети? Если да, сколько им лет?',false],
+        'mixed unsafe clause'=>['Есть вылет? Сколько человек поедет?',false],
+        'mixed loose third'=>['Вылет есть? Сколько взрослых? Сколько лет детям?',false],
+        'tail after triple'=>['Откуда вылет? Сколько взрослых? Сколько лет детям? Уточню.',false],
         'meal inclusion'=>['Какой тип питания включён в стоимость?',false],
         'unverified rooms'=>['Какие пожелания по отелю? Есть свободные номера?',false],
         'invented term'=>['Какой тип питания вы предпочитаете? Трансфер включён?',false],
@@ -1525,6 +1540,9 @@ function preparedReplySolAutomatic(): void
         return ['next_action'=>'clarify','draft'=>'Подскажите, из какого города планируете вылет?'];
     };
     $run=ManagerAutomaticDraftService::run($job,true,$sol);
+    $afterSol=array_slice($pdo->executed,$workerStart+count($workerReads));
+    preparedReplyCheck('automatic completion captures full history once after Sol for the final revision check',
+        $run['state']==='ready'&&count(array_filter($afterSol,'preparedReplyHistoryRead'))===1);
     preparedReplyCheck('worker rechecks ownership and policy with both job reads before Sol',
         count(array_filter($workerReads,static fn(string $sql):bool=>str_contains($sql,'AS policy_current_owner')))===2
         &&!array_filter($workerReads,static fn(string $sql):bool=>str_starts_with($sql,'SELECT state_json FROM manager_personal_workspace_states')));
@@ -1767,6 +1785,26 @@ function preparedReplySolAutomatic(): void
             $readCount===2&&$aborted['state']==='stale'&&$aborted['calls']===0);
     }
 
+    $disabled=ManagerPreparationPolicy::apply(null,['scope'=>'all','enabled'=>false]);
+    $disabledState=json_encode(['ai_preparation'=>$disabled],JSON_THROW_ON_ERROR);
+    foreach([
+        'earlier edit'=>"UPDATE messages SET text='Из Москвы' WHERE id=1",
+        'same ID'=>"UPDATE messages SET text='Из Казани' WHERE id=2",
+        'earlier attachment'=>"UPDATE messages SET metadata_json='{\"attachments\":[{\"type\":\"photo\"}]}' WHERE id=1",
+        'handoff'=>"UPDATE conversations SET manager_id=2 WHERE id=101",
+        'policy'=>"INSERT INTO manager_personal_workspace_states VALUES(1,1,'$disabledState','".gmdate('Y-m-d H:i:s')."')",
+    ] as $change=>$sql){
+        $pdo=$auditFixture();
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $changed=ManagerAutomaticDraftService::run($job,true,static function()use($pdo,$sql):array{
+            $pdo->mutate($sql);
+            return ['next_action'=>'clarify','draft'=>'Откуда вылет?'];
+        },static fn()=>null,dispatch:static fn()=>null);
+        preparedReplyCheck("worker validation cannot authorize a stale completion after $change",
+            $changed['state']==='stale'&&$changed['calls']===1
+            &&!(int)$pdo->query("SELECT COUNT(*) FROM manager_prepared_replies WHERE status='ready' OR proposal_json IS NOT NULL")->fetchColumn());
+    }
+
     $pdo=$auditFixture();
     $job=ManagerAutomaticDraftService::request(101,2);
     $newJob=null;
@@ -1971,13 +2009,17 @@ function preparedReplySolAutomatic(): void
         ManagerAutomaticDraftService::run($lateJob,true,$draft)['calls']===1
         && ($lateStatus(1)['draft_suggestion']['draft']??null)==='Откуда вылет?');
 
-    foreach([11=>'neutral',12=>'preference',13=>'old price',14=>'invalid shape',15=>'disabled'] as $message=>$case){
-        $allowed=in_array($case,['neutral','preference'],true);
+    foreach([11=>'neutral',12=>'preference',13=>'old price',14=>'invalid shape',15=>'family',16=>'disabled'] as $message=>$case){
+        $allowed=in_array($case,['neutral','preference','family'],true);
         $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101");
         $at=time()-(in_array($case,['old price','invalid shape'],true)?60:4500);
         $post($message,$at*1000);
         $job=ManagerAutomaticDraftService::request(101,$message);
-        $question=$message===11?'Откуда вылет?':'Есть ли у вас пожелания по отелю?';
+        $question=match($case){
+            'neutral'=>'Откуда вылет?',
+            'family'=>'Из какого города вам удобно вылетать? Будут ли с вами дети? Если да, сколько им лет?',
+            default=>'Есть ли у вас пожелания по отелю?',
+        };
         $result=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>$question]);
         preparedReplyCheck("neutral waiting answer prepared once before take $message",
             $result['state']==='ready'&&$result['calls']===1);

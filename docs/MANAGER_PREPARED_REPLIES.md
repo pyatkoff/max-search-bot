@@ -776,6 +776,10 @@ message and current preparation policy are rechecked before claiming the job
 and before saving. Opening an owned chat can enqueue a missing draft.
 The minute tick is the fallback.
 A completed waiting draft can follow an authorized take of the same input.
+After an hour, selected clarification questions can still be displayed
+on an authorized read of the same revision. For three questions or the
+additional family and departure phrases, each must match a complete
+request. This neither rewrites the job nor extends its stored lifetime.
 An open editor briefly probes the exact latest input for a ready suggestion.
 A retired automatic job ends the probes while its deduplication key is retained.
 No background entry point delivers a reply.
@@ -790,6 +794,13 @@ milliseconds. Only a committed usable draft supplies a ready timestamp.
 transport time to first byte and total time, with token timing unavailable.
 The existing scheduled shadow reader excludes automatic Ghost Text jobs.
 Their frozen input receipts remain available for offline comparison.
+
+The automatic worker validates the proposal against the canonical context
+it verified immediately before inference. Only that invocation retains
+the validation inputs, separately from the projected provider packet.
+Before saving, the worker reads the full current context again and checks
+the revision, job, assignment and preparation policy. Other completion
+paths still obtain their own validation snapshot.
 
 Automatic Ghost has no live inventory or price confirmation. A narrow
 Russian-language check catches explicit current quotes, confirmations,

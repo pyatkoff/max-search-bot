@@ -650,8 +650,10 @@ final class ManagerPreparedReplyService
     }
 
     /** Canonical authorization is repeated before exposing each private context. */
-    public static function context(string $jobId, ?callable $selectionTransport = null, bool $automatic = false, bool $fast = false): array
+    public static function context(string $jobId, ?callable $selectionTransport = null, bool $automatic = false,
+        bool $fast = false, ?Closure &$finishAutomatic = null): array
     {
+        $finishAutomatic = null;
         try {
             $pdo = ConversationDb::connection();
             if ($pdo->inTransaction() || !self::revision($jobId) || self::isAutomaticJob($jobId)!==$automatic) return self::failure('job_unavailable');
@@ -673,14 +675,24 @@ final class ManagerPreparedReplyService
             // Network I/O must not expose a now-revoked/edited/expired job.
             $fresh = self::load($pdo, $jobId, $automatic);
             if ($fresh === null || $fresh['status'] !== 'pending' || !self::currentRow($fresh)) return self::failure('job_unavailable');
-            if (self::snapshotFor($pdo, $fresh) === null) return self::failure('stale_context');
-            return ['ok'=>true,'job_id'=>$jobId,'revision'=>$row['context_revision'],
+            $checked = self::snapshotFor($pdo, $fresh);
+            if ($checked === null || $fresh['context_revision'] !== $row['context_revision']) return self::failure('stale_context');
+            $packet = ['ok'=>true,'job_id'=>$jobId,'revision'=>$row['context_revision'],
                 'preparation_scope'=>self::openRequest($row) ? 'opened_chat' : ((int)$row['manager_id'] === 0 ? 'unassigned_waiting' : 'assigned_manager'),
                 'latest_message_id'=>(int)$row['latest_message_id'],
                 'context'=>$input['context'],'image_inputs'=>$input['images']??[],
                 'company_knowledge'=>['facts'=>$knowledge->facts(),'revision'=>$knowledge->revision()],
                 'instructions'=>ManagerAiDraftService::instructions($input['context']),'instruction_revision'=>$row['instruction_revision']]
                 + ($automatic ? ['preflight'=>$input['preflight']] : []);
+            if ($automatic) {
+                // Keep the unprojected validation inputs local to this worker. They
+                // never enter the model packet, a receipt or a process-wide cache.
+                $validation = array_intersect_key($checked, array_flip(['context','company_knowledge','reference_context']));
+                $revision = $row['context_revision'];
+                $finishAutomatic = static fn(array $proposal, ?ManagerPreparedInputEvidence $evidence): array =>
+                    self::saveProposal($jobId,$revision,$proposal,automatic:true,automaticEvidence:$evidence,validation:$validation);
+            }
+            return $packet;
         } catch (Throwable $ignored) { return self::failure('job_unavailable'); }
     }
 
@@ -821,23 +833,32 @@ final class ManagerPreparedReplyService
     /** Imported analysis is validated locally. This path never selects a provider transport. */
     public static function complete(string $jobId, string $expectedRevision, array $proposal, ?string $inputReceipt=null, int $admin=0, ?string $connection=null, ?callable $authorize=null, bool $automatic=false, ?ManagerPreparedInputEvidence $automaticEvidence=null): array
     {
+        return self::saveProposal($jobId,$expectedRevision,$proposal,$inputReceipt,$admin,$connection,$authorize,$automatic,$automaticEvidence);
+    }
+
+    private static function saveProposal(string $jobId, string $expectedRevision, array $proposal, ?string $inputReceipt=null,
+        int $admin=0, ?string $connection=null, ?callable $authorize=null, bool $automatic=false,
+        ?ManagerPreparedInputEvidence $automaticEvidence=null, ?array $validation=null): array
+    {
         $pdo=null;$started=false;
         try {
             $pdo = ConversationDb::connection();
             if ($pdo->inTransaction() || !self::revision($jobId) || !self::revision($expectedRevision) || self::isAutomaticJob($jobId)!==$automatic) return self::failure('invalid_job');
             $row = self::load($pdo, $jobId);
             if ($row === null || !self::currentRow($row) || !hash_equals($row['context_revision'], $expectedRevision)) return self::failure('job_unavailable');
-            $snapshot = self::snapshotFor($pdo, $row);
+            $snapshot = $validation ?? self::snapshotFor($pdo, $row);
             if ($snapshot === null) return self::failure('stale_context');
             if($automatic && is_string($proposal['draft']??null) && ManagerGhostOfferCheck::required($proposal['draft']))
                 return self::failure('invalid_proposal');
             $json = self::validatedJson($proposal, $snapshot);
-            if ($json === null) return self::failure('invalid_proposal');
-            $hash = hash('sha256', $json);
+            if ($json === null && $validation === null) return self::failure('invalid_proposal');
             if (!in_array($row['status'],['pending','ready'],true)) return self::failure('job_unavailable');
-            // This validation snapshot is never recorded as historical worker input.
+            // The prior snapshot only validates the proposal. Recheck current
+            // access, policy, full evidence revision and head after inference.
             $snapshot=self::snapshotFor($pdo,$row);
             if($snapshot===null)return self::failure('stale_context');
+            if ($json === null) return self::failure('invalid_proposal');
+            $hash = hash('sha256', $json);
             if($authorize!==null)$authorize();
             $pdo->beginTransaction();$started=true;
             if(!ManagerPreparationPolicy::lockJobPolicy($pdo,$row,$automatic
@@ -1371,22 +1392,35 @@ final class ManagerPreparedReplyService
         // Match the entire draft. A safe first question cannot vouch for a
         // price, commitment or relative date in a second sentence.
         $text=mb_strtolower(trim($proposal['draft']));
-        if(!preg_match('/\A(?:здравствуйте[!,]\s+)?([а-яё ,]+)\?(?:\s+([а-яё ,]+)\?)?\z/u',$text,$parts))return null;
+        if(!preg_match('/\A(?:здравствуйте[!,]\s+)?([а-яё ,]+)\?(?:\s+([а-яё ,]+)\?)?(?:\s+([а-яё ,]+)\?)?\z/u',$text,$parts))return null;
         $neutral=explode(' ','подскажите пожалуйста откуда из какого города какой город куда когда на какие даты сколько ночей '
             .'каков есть ли возраст возраста вылет вылета летите планируете планируется вылетать вылететь отдых поездку поездки отдыха '
             .'тур вы вам бы хотели хотите рассматриваете взрослых и детей дети детям ребёнку ребенку лет человек туристов '
             .'бюджет ориентировочный для всех удобнее удобен удобны интересуют подходят момент');
-        foreach(array_slice($parts,1) as $question){
+        // Keep the original word list limited to at most two questions.
+        // A longer draft or new wording must match whole requests throughout.
+        $questions=array_slice($parts,1);
+        $original=count($questions)<=2;
+        $specific=true;
+        foreach($questions as $question){
             $words=preg_split('/[ ,]+/u',$question,-1,PREG_SPLIT_NO_EMPTY);
             if(count($words)<2)return null;
-            if(!array_diff($words,$neutral))continue;
-            // Match complete preference requests. Adding hotel or meal words
-            // to the shared bag could also admit claims about an offer.
             $request=implode(' ',$words);
-            if(!preg_match('/\A(?:подскажите (?:пожалуйста )?)?(?:'
+            if(preg_match('/\A(?:подскажите (?:пожалуйста )?)?(?:'
                 .'(?:есть ли|какие)(?: у вас)? пожелания по (?:отелю|питанию|размещению|курорту)'
                 .'|(?:какой (?:тип питания|курорт|отель)|какое направление) (?:вы )?(?:предпочитаете|рассматриваете)'
-                .')\z/u',$request))return null;
+                .')\z/u',$request))continue;
+            $original=$original&&!array_diff($words,$neutral);
+            $specific=$specific&&preg_match('/\A(?:(?:подскажите|уточните) (?:пожалуйста )?)?(?:'
+                .'откуда вылет|из какого города (?:вы )?планируете вылет(?: и на сколько ночей)?'
+                .'|из какого города (?:вам )?удобн(?:о|ее) вылет(?:ать|еть)'
+                .'|на сколько ночей (?:вы )?планируете (?:отдых|поездку)'
+                .'|сколько (?:человек|взрослых(?: и детей)?)(?: поедет| поедут)?'
+                .'|(?:будут|поедут) ли с вами дети|сколько лет детям'
+                .'|(?:если (?:да|с детьми) )?сколько (?:им|детям|реб[её]нку) (?:будет )?лет(?: на момент поездки)?'
+                .'|(?:есть ли|какие)(?: у вас)? пожелания по отелю и питанию'
+                .')\z/u',$request);
+            if(!$original&&!$specific)return null;
         }
         // A short display lease, refreshed only on an authorized live read.
         return self::utc(min(time()+300,$prepared+ManagerPreparationEligibility::WINDOW_SECONDS));
