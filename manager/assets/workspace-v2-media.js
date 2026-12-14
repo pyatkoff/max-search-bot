@@ -1,10 +1,11 @@
 (()=>{
-const state={csrf:'',conversationId:0,busy:false,restored:null,notice:'',sendingRow:null,progress:''};
+const state={csrf:'',conversationId:0,uploadKey:null,restored:null,notice:'',sendingRow:null,progress:''};
 const attachmentDrafts=new Map(),captionSent=new Map(),uncertainFiles=new Set();
 let bound=false,restoreSequence=0,persistenceSequence=0,persistenceNotice='',restoring=false;
 const MAX_FILES=10; // A bounded selection, sent as individual canonical messages, never an album.
 const account=()=>Number(window.WorkspaceV2?.S?.manager?.id||0);
 const draftKey=id=>account()+':'+Number(id||0);
+const uploadingHere=()=>state.uploadKey===draftKey(state.conversationId);
 const $=id=>document.getElementById(id);
 const input=()=>$('replyFile'),selection=()=>$('mediaSelection');
 const fileKey=(file,key=draftKey(state.conversationId))=>key+':'+file.name+':'+file.size+':'+(file.lastModified||0);
@@ -69,7 +70,7 @@ function renderPersistenceStatus(box=selection()){
  let status=$('mediaDraftStatus');if(!status){status=document.createElement('div');status.id='mediaDraftStatus';status.className='mediaDraftStatus';status.setAttribute('role','status');box.insertAdjacentElement('afterend',status)}status.textContent=persistenceNotice;status.hidden=!persistenceNotice;
 }
 function render(noticeFirst=false){
- const rows=files(),box=selection();if(!box)return;box.setAttribute?.('data-sending',String(state.busy));
+ const rows=files(),box=selection();if(!box)return;box.setAttribute?.('data-sending',String(uploadingHere()));
  window.WorkspaceV2MediaPreflight?.render([],box);
  // Storage progress is independent from the selected File list. Keep it outside
  // that list so saving cannot change the list's content or scroll position.
@@ -79,9 +80,9 @@ function render(noticeFirst=false){
  box.innerHTML=(noticeFirst?hint:'')+rows.map((row,index)=>`<div class="mediaSelectedItem"><span class="mediaPreview"></span><span class="mediaFileInfo"><span class="mediaFileName"></span><span class="mediaFileSize"></span></span><button class="mediaRemove" type="button" data-index="${index}" aria-label="Убрать вложение ${index+1}">×</button></div>`).join('')+(noticeFirst?'':hint);
  // querySelector fallback keeps the small non-browser context harness supported.
  const items=box.querySelectorAll?Array.from(box.querySelectorAll('.mediaSelectedItem')):rows.map(()=>box);
- items.forEach((item,index)=>{const row=rows[index],f=row.file;item.querySelector('.mediaFileName').textContent=f.name||'Скриншот';item.querySelector('.mediaFileSize').textContent=row.status==='unknown'?'Исход неизвестен — повтор заблокирован':state.busy&&state.sendingRow===row?'Отправляем '+state.progress:Number(f.size||0)<1024*1024?`${(Number(f.size||0)/1024).toFixed(1)} КБ`:`${(Number(f.size||0)/1024/1024).toFixed(2)} МБ`;
- const remove=item.querySelector('.mediaRemove');remove.disabled=state.busy;remove.title=row.status==='unknown'?'Убрать только из черновика. Файл и подпись могли отправиться.':'';remove.onclick=()=>{
-  if(state.busy)return;
+ items.forEach((item,index)=>{const row=rows[index],f=row.file;item.querySelector('.mediaFileName').textContent=f.name||'Скриншот';item.querySelector('.mediaFileSize').textContent=row.status==='unknown'?'Исход неизвестен — повтор заблокирован':uploadingHere()&&state.sendingRow===row?'Отправляем '+state.progress:Number(f.size||0)<1024*1024?`${(Number(f.size||0)/1024).toFixed(1)} КБ`:`${(Number(f.size||0)/1024/1024).toFixed(2)} МБ`;
+ const remove=item.querySelector('.mediaRemove');remove.disabled=uploadingHere();remove.title=row.status==='unknown'?'Убрать только из черновика. Файл и подпись могли отправиться.':'';remove.onclick=()=>{
+  if(uploadingHere())return;
   const focused=document.activeElement===remove,current=files(),uncertain=current[index]?.status==='unknown';revoke([current[index]]);current.splice(index,1);save(current);
   // Removing a local row neither resolves delivery nor clears uncertainFiles.
   state.notice=uncertain?'Файл убран только из черновика. Файл и подпись могли отправиться; повтор файла заблокирован.':'';render(uncertain);
@@ -136,7 +137,9 @@ function settleRecovery(record){
  if(state.conversationId===record.conversation_id&&state.restored===rows)render();
 }
 async function send(caption='',calculation=null){
- if(state.busy||restoring||!hasFile()||!state.conversationId)return{ok:false,error:'media_not_ready'};
+ // Keep uploads serialized, but let another chat remove its own file and send text.
+ if(state.uploadKey&&!uploadingHere())return{ok:false,error:'media_not_ready',error_message:'В другом диалоге ещё загружается файл. Дождитесь окончания загрузки или уберите вложение и отправьте текст.'};
+ if(state.uploadKey||restoring||!hasFile()||!state.conversationId)return{ok:false,error:'media_not_ready'};
  const selected=files(),linked=selected.some(row=>row.calculationIntentId!==undefined||row.calculationPartIndex!==undefined);
  if(linked||calculation){
   if(!calculation||!matchesSelection(calculation.snapshot)||!/^[a-f0-9]{32}$/.test(calculation.intentId||'')||selected.some(row=>row.calculationIntentId!==calculation.intentId||!Number.isInteger(row.calculationPartIndex)||row.calculationPartIndex<0||row.calculationPartIndex>9)||selected[0].calculationPartIndex>0&&caption.trim()!=='')return{ok:false,error:'calculation_changed',error_message:'Связанный состав изменился. Проверьте расчёт; отправка не начата.'};
@@ -150,7 +153,7 @@ async function send(caption='',calculation=null){
  if(blockedRow){const prior=recovery.blocking(blockedRow.file,target);return{ok:false,error:'media_unknown',conversation_id:target,media_operation_id:prior?.operation_id,error_message:'Исход отправки файла пока неизвестен. Проверьте сохранённый результат; повтор заблокирован.'};}
  const snapshot=rows.slice();let batch;
  try{batch=recovery.newBatch();for(const row of snapshot)if(!row.batchId)row.batchId=batch}catch(e){return{ok:false,error:'media_recovery_unavailable',error_message:'Безопасная отправка файлов недоступна. Текст и файлы сохранены.'}}
- save(rows);state.busy=true;render();let lastOperationId='',sent=0,captionConfirmed=captionSent.get(sourceKey)?.batch===snapshot[0]?.batchId&&captionSent.get(sourceKey)?.caption===(caption||'');
+ save(rows);state.uploadKey=sourceKey;render();let lastOperationId='',sent=0,captionConfirmed=captionSent.get(sourceKey)?.batch===snapshot[0]?.batchId&&captionSent.get(sourceKey)?.caption===(caption||'');
  const result=j=>({...j,conversation_id:target,sent_count:sent,confirmed_count:sent,media_operation_id:lastOperationId,caption_sent:captionConfirmed,unknown:rows.some(row=>row.status==='unknown'),remaining_count:rows.length});
  const sameSession=()=>generation===window.WorkspaceV2?.S?.authGeneration&&manager===account()&&!window.WorkspaceV2?.S?.authExpired;
  try{
@@ -191,17 +194,17 @@ async function send(caption='',calculation=null){
   }
   if(rows.length)return result({ok:false,error:'additional_files_pending',error_message:`Отправлено файлов: ${sent}. Добавленные во время отправки вложения сохранены; отправьте их отдельно.`});
   return result({ok:true});
- }finally{if(sameSession()&&attachmentDrafts.get(sourceKey)===rows)persist(rows,target,manager);else if(sameSession()&&!rows.length&&!attachmentDrafts.has(sourceKey))persist([],target,manager);state.busy=false;state.sendingRow=null;state.progress='';if(sameSession()&&state.conversationId===target){state.notice='';render()}}
+ }finally{if(sameSession()&&attachmentDrafts.get(sourceKey)===rows)persist(rows,target,manager);else if(sameSession()&&!rows.length&&!attachmentDrafts.has(sourceKey))persist([],target,manager);state.uploadKey=null;state.sendingRow=null;state.progress='';if(sameSession()&&state.conversationId===target){state.notice='';render()}}
 }
 
 function forgetDraft(id){const key=draftKey(id),rows=attachmentDrafts.get(key);if(rows)revoke(rows);attachmentDrafts.delete(key);captionSent.delete(key);window.WorkspaceV2MediaDrafts?.forget(account(),Number(id));if(Number(id)===state.conversationId){restoreSequence++;restoring=false;state.restored=[];persistenceNotice='';state.notice='';if(input())input().value='';render()}}
 function captureSelection(){
- if(state.busy||restoring||account()<=0||state.conversationId<=0)return null;
+ if(state.uploadKey||restoring||account()<=0||state.conversationId<=0)return null;
  return {actor:account(),conversationId:state.conversationId,rows:(attachmentDrafts.get(draftKey(state.conversationId))||[]).map(row=>({row,fields:Object.entries(row)}))};
 }
 function matchesSelection(snapshot){
  const rows=attachmentDrafts.get(draftKey(state.conversationId))||[];
- return !!snapshot&&snapshot.actor===account()&&snapshot.conversationId===state.conversationId&&!state.busy&&!restoring&&rows.length===snapshot.rows.length&&!rows.some((row,i)=>row!==snapshot.rows[i].row||Object.entries(row).length!==snapshot.rows[i].fields.length||snapshot.rows[i].fields.some(([key,value])=>row[key]!==value));
+ return !!snapshot&&snapshot.actor===account()&&snapshot.conversationId===state.conversationId&&!state.uploadKey&&!restoring&&rows.length===snapshot.rows.length&&!rows.some((row,i)=>row!==snapshot.rows[i].row||Object.entries(row).length!==snapshot.rows[i].fields.length||snapshot.rows[i].fields.some(([key,value])=>row[key]!==value));
 }
 function hasPendingCalculation(intentId){const all=window.WorkspaceV2MediaRecovery?.entries?.();return all===null||(all||[]).some(r=>r.actor===account()&&r.conversation_id===state.conversationId&&r.calculation_intent_id&&(!intentId||r.calculation_intent_id===intentId)&&['processing','unknown','not_found'].includes(r.state))}
 async function bindCalculation(snapshot,intentId){
@@ -212,7 +215,7 @@ async function bindCalculation(snapshot,intentId){
  return actor===account()&&target===state.conversationId&&rows.every((row,index)=>attachmentDrafts.get(draftKey(target))?.[index]===row);
 }
 async function unbindCalculation(intentId){
- if(state.busy||restoring||hasPendingCalculation(intentId))return false;
+ if(state.uploadKey||restoring||hasPendingCalculation(intentId))return false;
  const target=state.conversationId,actor=account(),rows=attachmentDrafts.get(draftKey(target))||[];
  if(rows.some(row=>row.calculationIntentId===intentId&&row.status==='unknown'))return false;
  for(const row of rows)if(row.calculationIntentId===intentId){delete row.calculationIntentId;delete row.calculationPartIndex}
