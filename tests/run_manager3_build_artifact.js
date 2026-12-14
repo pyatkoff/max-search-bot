@@ -25,6 +25,42 @@ with zipfile.ZipFile(sys.stdout.buffer, 'w', compression=zipfile.ZIP_DEFLATED) a
 `,String(Number(extra))],bytes);
 }
 
+function checkPair(pin, fixture, observed) {
+  const match = (proof, expected=observed) => B.matchPairedBuild(pin, proof, expected);
+  const receipt = match(fixture);
+  assert.equal(receipt.rollback_version, observed.current_version);
+  assert.equal(receipt.next_version, pin.version);
+  assert.throws(()=>match({...fixture,manager3_admitted:true}), /build_pair_fixture/);
+  assert.throws(()=>match({...fixture,perform_actions:true}), /build_pair_fixture/);
+  assert.throws(()=>match(fixture,{...observed,fixture_sha256:hash('other')}), /build_pair_fixture/);
+  assert.throws(()=>match(fixture,{...observed,core_sha256:hash('other')}), /build_pair_base/);
+  assert.throws(()=>match(fixture,{...observed,current_version:pin.version}), /build_pair_rollback/);
+  assert.throws(()=>match(fixture,{...observed,current_review_sha256:hash('other')}), /build_pair_review/);
+  for (const asset of Object.keys(observed.bundled)) {
+    const bundled={...observed.bundled,[asset]:hash('other')};
+    assert.throws(()=>match(fixture,{...observed,bundled}), /build_pair_assets/);
+  }
+  // Even a freshly hashed rehearsal must agree with the independent pins.
+  function changed(edit, error) {
+    const {fixture_sha256,manager3_admitted,perform_actions,...proof}=R.clone(fixture);
+    edit(proof);
+    const digest=R.digest(proof);
+    assert.throws(()=>match({...proof,fixture_sha256:digest,manager3_admitted,perform_actions},
+      {...observed,fixture_sha256:digest}), error);
+  }
+  changed(p=>{delete p.switched.retained_assets['reader.js'];}, /build_pair_rollback/);
+  changed(p=>{p.restored.assets['reader.css']=hash('other');}, /build_pair_rollback/);
+  changed(p=>{p.reviews.reverse();}, /build_pair_review/);
+  changed(p=>{p.reviews[1].transfer_sha256=hash('other');}, /build_pair_review/);
+  changed(p=>{
+    p.before.assets['reader.js']=p.switched.retained_assets['reader.js']=p.restored.assets['reader.js']=hash('other');
+  }, /build_pair_assets/);
+  changed(p=>{
+    p.switched.assets['reader.js']=p.before.retained_assets['reader.js']=p.restored.retained_assets['reader.js']=hash('other');
+  }, /build_pair_assets/);
+  return receipt;
+}
+
 async function exercise(dir,kind) {
   const producer = path.join(dir,'producer'), checkout = path.join(dir,'consumer');
   const cert = path.join(dir,'recipient.pem'), key = path.join(dir,'private.pem');
@@ -41,11 +77,20 @@ async function exercise(dir,kind) {
   const files = ['manager3/workspace.php','manager3/assets/manager3.css','manager3/assets/manager3.js',
     'manager3/assets/release.php','manager3/manager3-inbox.css','services/Manager3WorkspaceAssets.php',
     'services/Manager3PreviewAccess.php',...['reader','session','transport','inbox','start'].map(n=>'manager3/manager3-'+n+'.mjs')];
-  for (const file of files) {
+  const apiFiles = R.parseJson(execute('python3',['-B','-c',`
+import json, sys
+sys.path.insert(0,sys.argv[1])
+from manager3_build_source import READ_API
+print(json.dumps(READ_API))
+`,path.join(root,'tools')]));
+  for (const file of [...files,...apiFiles]) {
     fs.mkdirSync(path.join(producer,path.dirname(file)),{recursive:true});
     fs.copyFileSync(path.join(root,file),path.join(producer,file));
   }
   const base = commit('core');
+  fs.appendFileSync(path.join(producer,kind==='js'?'manager3/assets/manager3.js':'manager3/manager3-inbox.css'),
+    '\n/* retained interface */\n');
+  const current = commit('retained interface');
   for(const file of files) {
     const isStyle = file.endsWith('.css') && kind.includes('css');
     const isScript = /\.m?js$/.test(file) && kind.includes('js');
@@ -53,13 +98,25 @@ async function exercise(dir,kind) {
     fs.appendFileSync(path.join(producer,file),'\n/* local fixture: '+file+' */\n');
   }
   const source = commit('interface');
-  const review = R.parseJson(execute('python3',['-B','-c',`
+  const {review,fixture,observed} = R.parseJson(execute('python3',['-B','-c',`
 import json, sys
 from pathlib import Path
 sys.path.insert(0,sys.argv[1])
-from manager3_build_source import observe_source
-print(json.dumps(observe_source(Path(sys.argv[2]),sys.argv[3],sys.argv[4],sys.argv[4])))
-`,path.join(root,'tools'),producer,base,source]));
+from manager3_build_source import observe_source, READ_API, _digest
+from manager3_ui_pair import rehearse
+import manager3_ui_package as ui
+from hashlib import sha256
+repo, base, current, source = Path(sys.argv[2]), *sys.argv[3:]
+prior = observe_source(repo, base, current, current)
+review = observe_source(repo, base, source, source)
+fixture = rehearse(repo, base, (current, prior['version']), (source, review['version']),
+                   current_reviewed=current, next_reviewed=source)
+files = ui.read_blobs(repo, base, (*ui.INTERFACE_CORE, *READ_API))
+observed = dict(fixture_sha256=fixture['fixture_sha256'], bundled=prior['bundled'],
+                core_sha256=_digest({k: sha256(v).hexdigest() for k,v in files.items()}),
+                current_review_sha256=prior['review_sha256'], current_version=prior['version'])
+print(json.dumps(dict(review=review, fixture=fixture, observed=observed)))
+`,path.join(root,'tools'),producer,base,current,source]));
   assert.throws(()=>B.prepareBuildArtifact(producer,{base,source,certificate_sha256:'0'.repeat(64)},cert,output),/build_recipient/);
   const authority = crypto.generateKeyPairSync('ed25519');
   function destination(change={}, expires_at=R.iso(()=>Date.now()+60000)) {
@@ -174,13 +231,21 @@ print(json.dumps(observe_source(Path(sys.argv[2]),sys.argv[3],sys.argv[4],sys.ar
     let temporary;
     const trustedKey=(scenario==='foreign'?foreign:authority).publicKey;
     const runner = scenario==='wrong checkout'?{...env,GITHUB_WORKSPACE:producer}:env;
-    const read = B.inspectBuildArtifact({api,checkout,expected,cert,key,env:runner,event,trustedKey,observe},(repo,output)=>{
+    const context={api,checkout,expected,cert,key,env:runner,event,trustedKey,observe};
+    const inspect=(repo,output)=>{
       inspections++;
       temporary=repo;
       const verified = R.parseJson(execute('python3',['-B',path.join(root,'tools/manager3_ui_package.py'),
         'verify','--repository',repo,'--base',base,'--source',source,'--output',output,'--interface']));
       assert.ok(R.same(verified,{base,source,version:pin.version}));
-    });
+    };
+    if (success) {
+      await assert.rejects(B.inspectPairedBuild(context,fixture,
+        {...observed,current_version:expected.version},inspect), /build_pair_rollback/);
+      assert.deepEqual([gets,downloads,inspections,observations],[0,0,0,0]);
+    }
+    const read = success ? B.inspectPairedBuild(context,fixture,observed,inspect)
+      : B.inspectBuildArtifact(context,inspect);
     if(!success) {
       await assert.rejects(read,error=>error instanceof R.Refusal &&
         (reason?error.code===reason:/^(build_|restore_|untrusted_artifact)/.test(error.code)));
@@ -191,6 +256,7 @@ print(json.dumps(observe_source(Path(sys.argv[2]),sys.argv[3],sys.argv[4],sys.ar
       return;
     }
     const result = await read;
+    assert.deepEqual(result.pair,checkPair(pin,fixture,observed));
     assert.equal(fs.existsSync(temporary),false);
     assert.deepEqual([gets,downloads,inspections,observations],[11,1,1,2]);
     assert.deepEqual([result.receiver_run_id,result.receiver_job_id,result.receiver_step,result.kind],[61,65,3,kind]);

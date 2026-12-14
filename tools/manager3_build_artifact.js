@@ -154,4 +154,54 @@ async function inspectBuildArtifact(context, inspect) {
     run_id:pin.run_id, job_id:pin.job_id, step:initial.step.number, manager3_admitted:false, perform_actions:false};
 }
 
-module.exports = {prepareBuildArtifact, inspectBuildArtifact, uploadStep, artifactName};
+// Bind the pre-lock A -> B -> A rehearsal to the exact received B. The publisher
+// must independently supply the rehearsal digest and authenticated current APP
+// and UI observations. This check grants no admission or filesystem authority.
+function matchPairedBuild(pin, fixture, observed) {
+  check(R.keys(observed,['fixture_sha256','core_sha256','current_version','current_review_sha256','bundled'])
+    && R.keys(fixture,['schema','base','reviews','core_sha256','current_source','next_source','before',
+      'switched','restored','fixture_sha256','manager3_admitted','perform_actions']), 'build_pair_fields');
+  const {fixture_sha256, manager3_admitted, perform_actions, ...proof} = fixture;
+  const {base, reviews, core_sha256, current_source, next_source, before, switched, restored} = proof;
+  check(proof.schema==='anytour.manager3-pair-fixture.v2' && manager3_admitted===false
+    && perform_actions===false && digest(fixture_sha256) && fixture_sha256===observed.fixture_sha256
+    && R.digest(proof)===fixture_sha256, 'build_pair_fixture');
+  check(R.sha(base) && base===pin.base && digest(core_sha256) && core_sha256===observed.core_sha256
+    && R.sha(current_source) && next_source===pin.source && current_source!==next_source
+    && Array.isArray(reviews) && reviews.length===2, 'build_pair_base');
+  const assets = ['manager3.css','reader.css','manager3.js','reader.js'];
+  const complete = files => R.keys(files,assets) && assets.every(key=>digest(files[key]));
+  const reading = record => R.keys(record,['version','assets','retained','retained_assets'])
+    && complete(record.assets) && complete(record.retained_assets);
+  check(complete(observed.bundled) && reading(before) && reading(switched) && R.same(before,restored)
+    && before.version===observed.current_version && switched.version===pin.version
+    && before.version!==switched.version && before.version===switched.retained
+    && switched.version===before.retained && R.same(before.assets,switched.retained_assets)
+    && R.same(switched.assets,before.retained_assets), 'build_pair_rollback');
+  for (const [index, visible] of [before,switched].entries()) {
+    const review = reviews[index];
+    check(R.keys(review,['reviewed','source','version','changed','review_only','review_sha256','transfer_sha256'])
+      && R.sha(review.reviewed) && R.sha(review.source) && digest(review.transfer_sha256)
+      && review.source===(index ? next_source : current_source) && review.version===visible.version
+      && typeof review.version==='string' && /^[a-f0-9]{64}-[a-f0-9]{64}$/.test(review.version)
+      && review.review_sha256===(index ? pin.review_sha256 : observed.current_review_sha256)
+      && (!index || (review.reviewed===pin.reviewed && review.transfer_sha256===pin.transfer_sha256)),
+      'build_pair_review');
+    // withReviewedBuild recomputes B from the decrypted transfer. Bind A to
+    // the same independently observed bundled fallback, including both scripts.
+    const {reviewed, source, version, transfer_sha256} = review;
+    check(R.digest({schema:'anytour.manager3-reviewed-ui.v1',reviewed,base,source,version,transfer_sha256,
+      assets:visible.assets,bundled:observed.bundled})===review.review_sha256, 'build_pair_assets');
+  }
+  return {fixture_sha256,core_sha256,rollback_version:before.version,
+    rollback_review_sha256:reviews[0].review_sha256,next_version:switched.version};
+}
+
+async function inspectPairedBuild(context, fixture, observed, inspect) {
+  const expected = R.clone(context.expected);
+  const pair = matchPairedBuild(expected, fixture, observed);
+  const receipt = await inspectBuildArtifact({...context,expected}, inspect);
+  return {...receipt,pair};
+}
+
+module.exports = {prepareBuildArtifact, inspectBuildArtifact, matchPairedBuild, inspectPairedBuild, uploadStep, artifactName};
