@@ -111,6 +111,14 @@ final class ManagerAiDraftContextService
 
 final class ManagerAutomaticDraftService
 {
+    public static function preview(int $cid,int $actor,array $prepared,array $proposal,array $before): array
+    {
+        $state=managerAiHttpFixtureState();
+        managerAiHttpFixtureEvent('preview_check',['owner'=>$before['owner_id']??null,'latest'=>$before['latest_message_id']??null]);
+        if(($prepared['job_id']??null)!==($state['preview_job']??null))return ['ok'=>false,'error'=>'context_stale'];
+        return ['ok'=>true,'admission'=>ManagerAiReplyAdmission::unavailable(),'draft_suggestion'=>['draft'=>$proposal['draft'],'latest_message_id'=>$prepared['latest_message_id']]];
+    }
+
     public static function auditSuggestion(int $cid,array $snapshot): ?array
     {
         managerAiHttpFixtureEvent('ghost_audit',['conversation_id'=>$cid,'owner_id'=>$snapshot['owner_id'],
@@ -129,12 +137,20 @@ final class ManagerAutomaticDraftService
 
 final class ManagerPreparedReplyService
 {
-    public static function admission(int $cid,int $viewer,array $before,array $prepared,array $proposal): array { return ['ok'=>true,'admission'=>ManagerAiReplyAdmission::unavailable()]; }
+    public static function admission(int $cid,int $viewer,array $before,array $prepared,array $proposal): array
+    {
+        if(isset(managerAiHttpFixtureState()['preview_job']))managerAiHttpFixtureEvent('separate_admission',[]);
+        return ['ok'=>true,'admission'=>ManagerAiReplyAdmission::unavailable()];
+    }
 
     public const TTL_SECONDS=3600;
 
     public static function tryGeneration(int $cid): bool { return true; }
-    public static function releaseGeneration(int $cid): void {}
+    public static function releaseGeneration(int $cid): void
+    {
+        if((managerAiHttpFixtureState()['prepared_result']['error']??null)==='prepared_unavailable')
+            managerAiHttpFixtureEvent('released_after_failure',[]);
+    }
     public static function retireQueuedForManual(int $cid,int $owner,array $snapshot): void {}
 
     public static function hasPendingForViewer(int $cid,int $viewer,array $snapshot,bool $startedOnly=false): bool
@@ -158,13 +174,14 @@ final class ManagerPreparedReplyService
         return managerAiHttpFixtureState()['ensure_result']??['ok'=>true,'requested'=>true,'preparation_state'=>'pending'];
     }
 
-    public static function prepared(int $cid,int $actor,array $snapshot,bool $passive=false):array
+    public static function prepared(int $cid,int $actor,array $snapshot,bool $passive=false,?string $automaticJob=null,bool $reportUnavailable=false,?array $pollPolicy=null):array
     {
         managerAiHttpFixtureEvent('prepared_read',['conversation_id'=>$cid,'manager_id'=>$actor,
-            'session_closed'=>session_status()!==PHP_SESSION_ACTIVE]);
+            'session_closed'=>session_status()!==PHP_SESSION_ACTIVE,'poll_policy'=>$pollPolicy]);
         self::waitForPrepared();
         if($passive&&(managerAiHttpFixtureState()['preparation_policy']['allowed']??true)===false)return ['ok'=>true,'prepared'=>false];
-        return managerAiHttpFixtureState()['prepared_result']??['ok'=>true,'prepared'=>false];
+        $result=managerAiHttpFixtureState()['prepared_result']??['ok'=>true,'prepared'=>false];
+        return !$reportUnavailable&&empty($result['ok'])?['ok'=>true,'prepared'=>false]:$result;
     }
 
     public static function waitForPrepared(): void

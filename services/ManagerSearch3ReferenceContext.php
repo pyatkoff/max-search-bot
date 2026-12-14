@@ -8,6 +8,7 @@ require_once __DIR__.'/ManagerAiTextRedactor.php';
 /** Frozen native Search3 entry evidence inside the authorized reply snapshot. */
 final class ManagerSearch3ReferenceContext
 {
+    public const MESSAGE_TYPE = 'tour_search_inquiry';
     public const MAX_EVIDENCE_BYTES = 32768;
     private const MAX_METADATA_BYTES = 16384;
     private const MAX_EVENT_BYTES = 32768;
@@ -47,7 +48,7 @@ final class ManagerSearch3ReferenceContext
                 if ($meta === null) return null;
                 $type = $meta['type'] ?? 'message';
                 if ($type === 'message') continue;
-                if ($type !== 'tour_search_inquiry' || !self::hex($meta['handoff_id'] ?? null, 32)
+                if ($type !== self::MESSAGE_TYPE || !self::hex($meta['handoff_id'] ?? null, 32)
                     || ($meta['native_event_type'] ?? null) !== ($channel === 'telegram' ? 'message' : 'bot_started')) return null;
                 $entry = ['message'=>$row,'metadata'=>$meta];
                 break;

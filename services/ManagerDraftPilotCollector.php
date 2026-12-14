@@ -70,10 +70,18 @@ final class ManagerDraftPilotCollector
                 if ($id <= 0 || isset($seen[$id])) continue;
                 $seen[$id] = true;
                 try {
+                    $revisionCheck=null;
                     if (($selection['lane']??null)==='fresh') {
-                        $input=ManagerPreparationEligibility::input($pdo,$id,$capturedAtUtc);
+                        $source=ManagerPreparationEligibility::source($pdo,$id,$capturedAtUtc);
+                        $input=$source['revision']??null;
                         if($input===null){self::skip($skipped,'changed_since_selection');continue;}
-                        if(ManagerPreparationEligibility::handled($pdo,$id,$actor,(string)$candidate['project_key'],$input,true)!==null){
+                        $handled=ManagerPreparationEligibility::handled($pdo,$id,$actor,(string)$candidate['project_key'],$input,true,$allowed);
+                        if(!empty($selection['automatic'])&&!$allowed){
+                            self::skip($skipped,'preparation_disabled');continue;
+                        }
+                        $skip=empty($selection['automatic'])?$handled!==null
+                            : !ManagerPreparedReplyService::needsBackgroundRefresh($pdo,$id,$actor,$source,$handled,(int)$candidate['latest_message_id'],$revisionCheck);
+                        if($skip){
                             self::skip($skipped,'already_prepared');continue;
                         }
                     }
@@ -83,6 +91,9 @@ final class ManagerDraftPilotCollector
                     if (!is_array($captured) || ($captured['ok'] ?? false) !== true) {
                         self::skip($skipped, self::safeReason(is_array($captured) ? ($captured['error'] ?? null) : null));
                         continue;
+                    }
+                    if($revisionCheck!==null&&$revisionCheck($captured)){
+                        self::skip($skipped,'already_prepared');continue;
                     }
                     $normalized = self::normalize($captured, $id);
                     if ($normalized === null) {

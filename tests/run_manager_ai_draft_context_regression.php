@@ -351,6 +351,32 @@ function draftSearch3Fixture(int $messages = 1): array
 
 function draftSearch3Checks(): void
 {
+    $searchReads=static fn(DraftContextPdo $db):int=>count(array_filter(draftContextMessageReads($db),
+        static fn(string $sql):bool=>str_contains($sql,"m.sender_type='customer'")&&str_contains($sql,'ORDER BY m.id DESC LIMIT 121')));
+    [$pdo,,$metadata]=draftSearch3Fixture(120);
+    $pdo->exec("UPDATE messages SET metadata_json=NULL WHERE id=1");
+    $pdo->executed=[];
+    $ordinary=draftContextCapture($pdo);
+    $reads=$searchReads($pdo);
+    $conversation=$pdo->query('SELECT * FROM conversations WHERE id=1')->fetch();
+    $full=ManagerAiDraftReferenceContext::capture($pdo,$conversation,$ordinary['context']);
+    draftContextCheck('a complete ordinary transcript skips the second Search3 scan without changing the evidence binding',
+        $reads===0 && $ordinary['reference_context']->revision()===$full->revision()
+        && $ordinary['reference_context']->forContext($ordinary['context'])===$full->forContext($ordinary['context']));
+    $pdo->prepare('UPDATE messages SET metadata_json=? WHERE id=1')->execute([json_encode($metadata,JSON_THROW_ON_ERROR)]);
+    $pdo->executed=[];
+    $edit=draftContextCapture($pdo);
+    draftContextCheck('a same-ID edit to the oldest customer message restores the full native entry check',
+        $searchReads($pdo)===1 && $edit['revision']!==$ordinary['revision']
+        && $edit['preparation_revision']!==$ordinary['preparation_revision']
+        && ($edit['reference_context']->forContext($edit['context'])['search3_inquiry']['message_id']??null)===1);
+    $pdo->exec("UPDATE messages SET metadata_json='{' WHERE id=1");
+    $pdo->executed=[];
+    $unknown=draftContextCapture($pdo);
+    draftContextCheck('uncertain metadata keeps the canonical evidence read and cannot retain an earlier inquiry',
+        $unknown['history_incomplete'] && $searchReads($pdo)===1
+        && !isset($unknown['reference_context']->forContext($unknown['context'])['search3_inquiry']));
+
     [$pdo,$payload]=draftSearch3Fixture();
     $before=$pdo->query('SELECT * FROM messages ORDER BY id')->fetchAll();
     $snapshot=draftContextCapture($pdo);$input=draftWorkingInput($snapshot);$source=$input['context']['search3_inquiry']??[];
@@ -534,8 +560,40 @@ if (($argv[1]??'')==='--hotel-knowledge-http') {
 
 try {
     draftRepairBoundaryChecks();
+    $pdo = draftContextFixture(121);
+    $pdo->exec("UPDATE messages SET direction='outbound',sender_type='manager',sender_id=1,
+        text='&quot;Перелёт&quot; &amp; питание' WHERE id IN (1,120)");
+    $pdo->exec("UPDATE messages SET text='&amp; вопрос' WHERE id=121");
+    $pdo->executed=[];
+    $captured=draftContextCapture($pdo);
+    $queries=$pdo->executed;
+    $replyProbes=static fn(array $sql):int=>count(array_filter($sql,
+        static fn(string $q):bool=>str_contains($q,"SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=? AND direction='outbound' AND sender_type='manager')")));
+    draftContextCheck('a manager reply already in the bounded transcript needs no separate probe',
+        $captured['has_manager_reply']&&$replyProbes($queries)===0);
+    $canonical=ManagerConversationService::detail(1,1,0,120,false);
+    draftContextCheck('draft window preserves canonical author text, literal customer text and chronological order',
+        $captured['ok']&&$captured['has_manager_reply']&&$captured['history_incomplete']
+        &&array_column($captured['context']['messages'],'text')===array_column($canonical['messages'],'text')
+        &&draftContextIds($captured)===range(2,121));
+    draftContextCheck('draft reads one bounded transcript with metadata and skips UI author and queue lookups',
+        count(array_filter($queries,static fn($q)=>str_contains($q,'WHERE conversation_id=? ORDER BY id DESC LIMIT 121')
+            &&str_contains($q,'metadata_json')))===1
+        &&count(array_filter($queries,static fn($q)=>str_starts_with($q,'SELECT c.id,c.project_key,c.source_id,c.channel,c.entry_channel')))===1
+        &&!array_filter($queries,static fn($q)=>str_contains($q,'SELECT id,display_name FROM managers WHERE id IN')
+            ||str_contains($q,'SELECT id,metadata_json FROM messages')));
+    $pdo->exec("UPDATE messages SET direction='inbound',sender_type='customer',sender_id=NULL WHERE id=120");
+    $pdo->executed=[];
+    draftContextCheck('a reply before the retained window still counts as a prior manager reply',
+        draftContextCapture($pdo)['has_manager_reply']&&$replyProbes($pdo->executed)===1);
     $pdo = draftContextFixture();
+    $pdo->executed=[];
     $unmarkedClock = draftContextCapture($pdo);
+    draftContextCheck('only the visibility policy loads project memberships during capture',
+        $unmarkedClock['ok'] && count(array_filter($pdo->executed, static fn(string $sql): bool =>
+            str_contains($sql, 'LEFT JOIN manager_regional_access ra') && str_contains($sql, 'FROM projects p JOIN manager_projects mp'))) === 1);
+    draftContextCheck('a complete transcript without a reply also needs no separate probe',
+        !$unmarkedClock['has_manager_reply']&&$replyProbes($pdo->executed)===0);
     $clockReceipt = json_encode(ConversationRecordClock::stamp(['type'=>'message'], strtotime('2026-11-04T07:26:00Z')), JSON_THROW_ON_ERROR);
     $pdo->prepare('UPDATE messages SET created_at=?,metadata_json=? WHERE id=1')->execute(['2026-11-04 10:26:00',$clockReceipt]);
     $pdo->prepare('UPDATE messages SET created_at=?,metadata_json=? WHERE id=2')->execute(['2026-11-04 07:26:00',$clockReceipt]);
@@ -672,7 +730,7 @@ try {
     $empty = draftContextCapture($pdo);
     draftContextCheck('empty conversation remains empty and does not invent a latest ID', $empty['ok'] && $empty['latest_message_id'] === 0 && $empty['context']['messages'] === []);
     $pdo = draftContextFixture();
-    $pdo->failQuery = 'SELECT id,metadata_json FROM messages';
+    $pdo->failQuery = 'created_at,metadata_json FROM messages';
     draftContextCheck('failed metadata read has a safe refusal and releases the snapshot', draftContextCapture($pdo) === ['ok'=>false,'error'=>'context_unavailable']);
     $pdo = draftContextFixture();
     $pdo->beginTransaction();
@@ -778,6 +836,15 @@ INSERT INTO catalog_countries VALUES(1,'Египет',1),(4,'Турция',1),(9
             && !$reference['coverage_complete'] && !$reference['current_price_verified']
             && $reference['matrix_pair_counts']===['all'=>3,'direct'=>2,'charter'=>2,'direct_charter'=>1]);
         $catalogReader=new ReflectionMethod(ManagerAiDraftReferenceContext::class,'catalogRoutes');
+        $syncTime=strtotime($synced.' UTC');
+        $readAt=static fn(int $delta,string $text='из Краснодара'):array=>$catalogReader->invoke(null,[$text],$syncTime+$delta);
+        $current=$readAt(0);
+        draftContextCheck('repeat projections use current time for both stale and future clock boundaries',
+            $current===$readAt(86400) && $readAt(86401)['catalog_stale']
+            && $readAt(-301)['catalog_stale'] && !$readAt(-300)['catalog_stale']
+            && $readAt(-300)['catalog_synced_at']===gmdate('Y-m-d\TH:i:s\Z',$syncTime-300));
+        draftContextCheck('the same catalogue follows changed customer text immediately',
+            array_column($readAt(0,'из Москвы')['departures'],'departure_id')===[1] && $current===$readAt(0));
         $staleCatalog=$catalogReader->invoke(null,['из Краснодара'],time()+86401);
         draftContextCheck('a readable old catalogue is explicitly stale',
             $staleCatalog['status']==='available' && $staleCatalog['catalog_stale']);
@@ -793,7 +860,29 @@ INSERT INTO catalog_countries VALUES(1,'Египет',1),(4,'Турция',1),(9
         $changed=draftContextCapture($pdo);
         draftContextCheck('a matrix change invalidates the reply context without a new customer message',
             $beforeRevision!==$changed['reference_context']->revision());
+        $prior=$readAt(0);
+        $catalog->exec("UPDATE catalog_countries SET name='Ливан' WHERE id=1");
+        $renamed=$readAt(0);
+        draftContextCheck('same sync time and row count cannot mask a country rename',
+            $prior['catalog_synced_at']===$renamed['catalog_synced_at']
+            && $prior['departures'][0]['countries'][0]['country']==='Египет'
+            && $renamed['departures'][0]['countries'][0]['country']==='Ливан');
+        $ahead=time()+180;
+        foreach(['','_direct','_charter','_direct_charter'] as $suffix){
+            $catalog->prepare("UPDATE catalog_departure_countries$suffix SET synced_at=?")->execute([gmdate('Y-m-d H:i:s',$ahead)]);
+        }
+        $skewed=draftContextCapture($pdo);
+        $ref=$skewed['reference_context'];
+        $data=$ref->forContext($skewed['context']);
+        $displayTime=$data['travel_reference']['catalog_synced_at'];
+        $data['travel_reference']['catalog_synced_at']=gmdate('Y-m-d\TH:i:s\Z',$ahead);
+        $expected=hash('sha256',json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+        draftContextCheck('clock skew caps the displayed time but binds fresh and cached revisions to the stable source time',
+            is_string($displayTime)&&strtotime($displayTime)<=time()&&!$data['travel_reference']['catalog_stale']
+            &&$expected===$ref->revision()&&draftContextCapture($pdo)['reference_context']->revision()===$expected);
         $catalog->exec('DROP TABLE catalog_departure_countries_direct');
+        draftContextCheck('a failed SQL read cannot reuse previously available routes',
+            $readAt(0)['status']==='unavailable');
         $failed=ManagerAiDraftReferenceContext::travelReferenceHealth();
         draftContextCheck('unreadable catalogue fallback exposes only fixed failure metadata',
             isset($failed['catalog_reason']) && !str_contains(json_encode($failed),'SQLSTATE')

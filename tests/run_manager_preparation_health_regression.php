@@ -79,17 +79,18 @@ class ManagerPreparationMcpService {
 class ManagerDraftPilotCollector {public static function collect($pdo,$cohort,$limit){return ['ok'=>true,'candidate_count'=>0,'exported_count'=>0,'conversations'=>[]];}}
 class ManagerPreparedReplyService {public static function collectAndEnqueue($cohort,$automatic=false){if(is_file(__DIR__.'/enqueuefail'))return ['ok'=>false,'stage'=>'enqueue'];if(is_file(__DIR__.'/collectionfail'))return ['ok'=>false];return ['ok'=>true,'candidate_count'=>0,'exported_count'=>0,'queue'=>['ok'=>true,'inserted'=>0,'existing'=>0,'skipped'=>0]];}public static function pending($automatic=false){return ['ok'=>true,'jobs'=>[['job_id'=>'synthetic']]];}
     public static function inboundQuietGate(int $conversation,int $message): array {
-        if($conversation!==101||$message!==2)throw new RuntimeException('unexpected open input');
-        return ['message'=>$message,'remaining_ms'=>0];
+        if($conversation!==101||!in_array($message,[0,2],true))throw new RuntimeException('unexpected open input');
+        return ['message'=>2,'remaining_ms'=>0];
     }
 }
 class ManagerAutomaticDraftService {
     public static function request(int $conversation,int $message): ?string {
         return $conversation===101&&$message===2?'synthetic':null;
     }
-    public static function run(string $job, bool $fast, ?array $trigger=null): array {
+    public static function run(string $job, bool $fast, ?array $trigger=null, int $continuationMessageId=0): array {
         if(($GLOBALS['argv'][1]??null)==='open'){
             $expected=is_file(__DIR__.'/trace-fail')?'event':null;
+            if($continuationMessageId!==(count($GLOBALS['argv'])===4?(int)$GLOBALS['argv'][3]:0))throw new RuntimeException('unexpected continuation');
             if($job!=='synthetic'||!$fast||($trigger[0]??null)!==$expected)throw new RuntimeException('unexpected open request');
             echo "open draft worker called\n";
             return ['state'=>'ready','calls'=>1,'fallback'=>0];
@@ -111,6 +112,8 @@ PHP;
         exec($script.' open 101 2'.$argument.' 2>&1',$out,$code);
         healthCheck('real CLI processes open with '.$label.' telemetry stamp',$code===0&&$out===['open draft worker called']);
     }
+    $out=[];$code=-1;exec($script.' open 101 0 2>&1',$out,$code);
+    healthCheck('opening the editor never grants background retry authority',$code===0&&$out===['open draft worker called']);
     file_put_contents($app.'/trace-fail','1');
     $past=(string)((int)(microtime(true)*1000)-1000);
     $out=[];$code=-1;exec($script.' open 101 2 '.escapeshellarg($past).' 2>&1',$out,$code);
