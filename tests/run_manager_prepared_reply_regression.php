@@ -1223,6 +1223,8 @@ function preparedReplySolAutomatic(): void
     $reads=array_slice($pdo->executed,$queries);
     preparedReplyCheck('a repeated automatic request reuses the canonical job before reading transcript history',
         is_string($job)&&$repeated===$job&&!array_filter($reads,'preparedReplyHistoryRead'));
+    preparedReplyCheck('a duplicate inbound resolves the current revision and reads its job in one statement',
+        count(array_filter($reads,static fn(string $sql):bool=>str_contains($sql,'FROM manager_prepared_replies')))===1);
     $cron=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
     preparedReplyCheck('Telegram recording clock admits inbound and cron with one private job',
         is_string($job)&&$job===ManagerAutomaticDraftService::request(101,2)
@@ -1291,8 +1293,13 @@ function preparedReplySolAutomatic(): void
         ManagerAutomaticDraftService::auditSuggestion(101,$auditor)===null);
 
     $changed=ManagerAutomaticDraftService::request(101,2);
+    $beforeReplay=count($pdo->executed);
+    $replayed=ManagerAutomaticDraftService::request(101,2);
+    preparedReplyCheck('a duplicate edit selects its immutable successor without a second job lookup',
+        $replayed===$changed&&count(array_filter(array_slice($pdo->executed,$beforeReplay),
+            static fn(string $sql):bool=>str_contains($sql,'FROM manager_prepared_replies')))===1);
     preparedReplyCheck('same-ID edit gets one fresh task without overwriting the former receipt',
-        is_string($changed)&&$changed!==$job&&ManagerAutomaticDraftService::request(101,2)===$changed
+        is_string($changed)&&$changed!==$job
         &&ManagerAutomaticDraftService::run($job,true,$sol)['calls']===0
         &&ManagerPreparedInputService::linked($pdo,$job)!==null);
     $answer=static fn():array=>['next_action'=>'clarify','draft'=>'Откуда вылет?'];
@@ -1743,8 +1750,19 @@ function preparedReplySolAutomatic(): void
         &&(ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true)['queue']['inserted']??-1)===0
         &&(int)$pdo->query("SELECT COUNT(*) FROM manager_prepared_replies")->fetchColumn()===2);
 
-    preparedReplyCheck('exhausted retry does not rescan the transcript on every tick',
+    preparedReplyCheck('an unchanged exhausted revision is not exported again',
         (ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true)['exported_count']??-1)===0);
+    $pdo->mutate("UPDATE messages SET text='Вылет теперь из Казани' WHERE id=1");
+    $writes=$pdo->cacheWrites;
+    preparedReplyCheck('opening after an earlier edit cannot spend a new attempt on a retired job',
+        ManagerAutomaticDraftService::request(101,reconcile:true)===$second&&$writes===$pdo->cacheWrites);
+    $afterEdit=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+    $fresh=ManagerPreparedReplyService::automaticJobId(101,2);
+    preparedReplyCheck('a changed context after two failed jobs gets one fresh background answer',
+        ($afterEdit['queue']['inserted']??0)===1&&$fresh!==$second
+        &&ManagerAutomaticDraftService::run($fresh,true,static fn()=>['next_action'=>'clarify','draft'=>'Когда вылет?'])['calls']===1
+        &&(ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null)==='Когда вылет?'
+        &&(ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true)['exported_count']??-1)===0);
     $pdo=preparedReplyFixture('max');
     preparedReplyShiftInboundClock($pdo);
     $job=ManagerAutomaticDraftService::request(101,2);

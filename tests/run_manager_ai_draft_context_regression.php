@@ -541,6 +541,10 @@ try {
     $pdo->executed=[];
     $captured=draftContextCapture($pdo);
     $queries=$pdo->executed;
+    $replyProbes=static fn(array $sql):int=>count(array_filter($sql,
+        static fn(string $q):bool=>str_contains($q,"SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=? AND direction='outbound' AND sender_type='manager')")));
+    draftContextCheck('a manager reply already in the bounded transcript needs no separate probe',
+        $captured['has_manager_reply']&&$replyProbes($queries)===0);
     $canonical=ManagerConversationService::detail(1,1,0,120,false);
     draftContextCheck('draft window preserves canonical author text, literal customer text and chronological order',
         $captured['ok']&&$captured['has_manager_reply']&&$captured['history_incomplete']
@@ -553,10 +557,14 @@ try {
         &&!array_filter($queries,static fn($q)=>str_contains($q,'SELECT id,display_name FROM managers WHERE id IN')
             ||str_contains($q,'SELECT id,metadata_json FROM messages')));
     $pdo->exec("UPDATE messages SET direction='inbound',sender_type='customer',sender_id=NULL WHERE id=120");
+    $pdo->executed=[];
     draftContextCheck('a reply before the retained window still counts as a prior manager reply',
-        draftContextCapture($pdo)['has_manager_reply']);
+        draftContextCapture($pdo)['has_manager_reply']&&$replyProbes($pdo->executed)===1);
     $pdo = draftContextFixture();
+    $pdo->executed=[];
     $unmarkedClock = draftContextCapture($pdo);
+    draftContextCheck('a complete transcript without a reply also needs no separate probe',
+        !$unmarkedClock['has_manager_reply']&&$replyProbes($pdo->executed)===0);
     $clockReceipt = json_encode(ConversationRecordClock::stamp(['type'=>'message'], strtotime('2026-11-04T07:26:00Z')), JSON_THROW_ON_ERROR);
     $pdo->prepare('UPDATE messages SET created_at=?,metadata_json=? WHERE id=1')->execute(['2026-11-04 10:26:00',$clockReceipt]);
     $pdo->prepare('UPDATE messages SET created_at=?,metadata_json=? WHERE id=2')->execute(['2026-11-04 07:26:00',$clockReceipt]);

@@ -29,17 +29,27 @@ final class ManagerPreparedReplyService
     // Existing receipts keep their original ID. Successors share an indexed hex
     // range for this input and contract. Two writers observing the same head
     // choose the same primary key, even within the same SQL timestamp.
-    private static function automaticHead(int $cid,int $message): array
+    private static function automaticHead(int $cid,int $message,bool $includeJob=false,bool $withPolicy=false): array
     {
         $base=self::automaticBaseId($cid,$message);
         $prefix=self::AUTOMATIC_JOB_PREFIX.substr(hash('sha256','ghost-revision-v1:'.$base),0,44);
-        $q=ConversationDb::connection()->prepare("SELECT job_id FROM manager_prepared_replies
-            WHERE job_id BETWEEN ? AND ? AND conversation_id=? ORDER BY job_id DESC LIMIT 1");
-        $q->execute([$prefix.'00000001',$prefix.'ffffffff',$cid]);
-        $head=$q->fetchColumn();$q->closeCursor();
-        $n=$head===false?0:hexdec(substr($head,-8));
+        $headSql="SELECT job_id FROM manager_prepared_replies
+            WHERE job_id BETWEEN ? AND ? AND conversation_id=? ORDER BY job_id DESC LIMIT 1";
+        $args=[$prefix.'00000001',$prefix.'ffffffff',$cid];
+        if($includeJob){
+            // Read the head and its immutable row in one statement. ID-only
+            // checks (including a manual take) never load proposal text here.
+            $select=$withPolicy?'SELECT j.*,'.self::POLICY_FROM:'SELECT j.* FROM manager_prepared_replies j';
+            $headSql=$select." WHERE j.job_id=COALESCE(($headSql),?) AND j.conversation_id=?";
+            array_push($args,$base,$cid);
+        }
+        $q=ConversationDb::connection()->prepare($headSql);
+        $q->execute($args);
+        $row=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+        $head=$row['job_id']??$base;
+        $n=$head===$base?0:hexdec(substr($head,-8));
         if($n>=0xffffffff)throw new RuntimeException('ghost_revision_overflow');
-        return [$head===false?$base:$head,$prefix.sprintf('%08x',$n+1),$n];
+        return [$head,$prefix.sprintf('%08x',$n+1),$n,$includeJob?self::checkedJob($row):null];
     }
 
     public static function automaticJobId(int $conversationId,int $touristMessageId): string
@@ -227,14 +237,13 @@ final class ManagerPreparedReplyService
                 if($handled!==null){++$out['existing'];$out['job_ids'][]=$handled;continue;}
                 $automaticId=null;$prior=null;
                 if($automatic){
-                    [$automaticId,$successor,$generation]=self::automaticHead($cid,$source['id']);
-                    $prior=self::load($pdo,$automaticId);
-                    // Opening an existing ready version can only read it. Changes
-                    // to the history or trip are reconciled by the collector.
+                    [$automaticId,$successor,$generation,$prior]=self::automaticHead($cid,$source['id'],includeJob:true);
+                    // An opening with the same final input can only read existing
+                    // work. Changes to the history or trip belong to the collector.
                     // Explicit inbound workers still own their bounded retries.
                     $opening=$captureCurrent&&!isset($candidate['tourist_message_id']);
                     if($captureCurrent&&$prior!==null&&$prior['customer_input_revision']===$input
-                        &&(!$renewExpired||($opening&&$prior['status']==='ready'))){
+                        &&(!$renewExpired||$opening)){
                         if(ManagerPreparationEligibility::source($pdo,$cid)!==$source
                             ||self::projectFor($pdo,$cid,$actor)!==$project
                             ||ManagerPreparationPolicy::effective($pdo,$actor,$cid,$project)!==$policy){
@@ -268,7 +277,7 @@ final class ManagerPreparedReplyService
                         // browser. Clock expiry alone must not trigger hourly inference.
                         $reuse=$sameInput&&!$renewExpired;
                         if($same){
-                            $reuse=$reuse||$opening||self::currentRow($prior)||self::noContact($prior,$snapshot)
+                            $reuse=$reuse||self::currentRow($prior)||self::noContact($prior,$snapshot)
                                 ||self::renewableUntil($prior)!==null;
                             if(!$reuse&&$generation>0){
                                 $last=self::previousAutomatic($pdo,$cid,$source['id'],$id,$generation);
@@ -332,8 +341,7 @@ final class ManagerPreparedReplyService
         if($handled!==null&&!self::isAutomaticJob($handled))return false;
         // A historical receipt can match the text again after A -> B -> A.
         // Only the current head determines whether the editor can see a draft.
-        [$id,,$generation]=self::automaticHead($cid,$source['id']);
-        $row=self::load($pdo,$id,true);
+        [$id,,$generation,$row]=self::automaticHead($cid,$source['id'],includeJob:true,withPolicy:true);
         if(!$row||$row['customer_input_revision']!==$source['revision']
             ||(int)$row['latest_message_id']!==$latest||$row['instruction_revision']!==self::instructionRevision())return true;
         $bound=self::matchesLoadedPolicy($pdo,$row);
@@ -347,7 +355,9 @@ final class ManagerPreparedReplyService
                 &&$previous['context_revision']===$row['context_revision']
                 &&($row['status']==='ready'||$previous['status']==='pending');
         }
-        if($row['status']==='pending')return !$exhausted;
+        // A failed retry only exhausts its own context. A different earlier
+        // message, attachment or trip can leave the final input unchanged.
+        if($row['status']==='pending'&&!$exhausted)return true;
         if(!$current&&!$exhausted&&self::renewableUntil($row)===null){
             $proposal=json_decode($row['proposal_json']??'',true,16);
             if(!empty($proposal['should_draft'])&&($proposal['next_action']??'no_contact')!=='no_contact')return true;
@@ -1206,7 +1216,11 @@ final class ManagerPreparedReplyService
         $q = $pdo->prepare($withPolicy?'SELECT j.*,'.self::POLICY_FROM.' WHERE j.job_id=?'
             :'SELECT * FROM manager_prepared_replies WHERE job_id=?');
         $q->execute([$id]);
-        $row = $q->fetch(PDO::FETCH_ASSOC);
+        return self::checkedJob($q->fetch(PDO::FETCH_ASSOC));
+    }
+
+    private static function checkedJob(array|false $row): ?array
+    {
         return $row && self::validRow($row) && $row['project_key'] === ProjectConfig::projectId() ? $row : null;
     }
 

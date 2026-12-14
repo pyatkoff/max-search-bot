@@ -838,6 +838,14 @@ revision after assignment. An unchanged version is skipped before export.
 If the last customer input is unchanged, opening the editor cannot request
 a replacement for a ready job. The scheduled pass repairs a changed
 context even when the previous version reached its price refresh limit.
+If both providers fail twice, an unchanged revision stays retired. The
+collector still checks the revision of that retired work, so an earlier
+edit, attachment or profile change can be prepared without a browser.
+The same final input cannot spend that retry by reopening the editor.
+For the current job, the collector and the inbound worker resolve the
+latest revision and read its row in one statement. ID-only checks keep
+their narrow query. The context reader checks for a manager reply outside
+the retained history only when the history is truncated and none is visible.
 
 
 The audit stores the text of the first successfully sent manual reply (plain

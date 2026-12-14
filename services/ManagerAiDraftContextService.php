@@ -133,10 +133,7 @@ final class ManagerAiDraftContextService
             $hasMore=count($rows)>self::MAX_MESSAGES;
             if($hasMore)array_pop($rows);
             $latest=(int)($rows[0]['id']??0);
-            // A previous reply may precede the bounded transcript.
-            $q=$pdo->prepare("SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=? AND direction='outbound' AND sender_type='manager')");
-            $q->execute([$conversationId]);
-            $hasManagerReply=(bool)$q->fetchColumn();
+            $hasManagerReply=false;
             $metadata = [];
             $projected = [];
             $source = [];
@@ -144,6 +141,7 @@ final class ManagerAiDraftContextService
             $metadataIncomplete = false;
             foreach (array_reverse($rows) as $row) {
                 $id = (int)$row['id'];
+                if($row['direction']==='outbound'&&$row['sender_type']==='manager')$hasManagerReply=true;
                 // Match detail() before both redaction and revision hashing.
                 if ($row['sender_type']==='manager') $row['text']=html_entity_decode((string)$row['text'],ENT_QUOTES|ENT_HTML5,'UTF-8');
                 $raw = $metadata[$id] = (string)($row['metadata_json']??'');
@@ -178,6 +176,12 @@ final class ManagerAiDraftContextService
                 // identical. Raw metadata/identities are never returned or logged.
                 $source[] = [$id, (string)$row['direction'], (string)$row['sender_type'],
                     (string)$row['text'], (string)$row['created_at'], hash('sha256', $raw)];
+            }
+            if($hasMore&&!$hasManagerReply){
+                // A prior human reply may predate the retained transcript.
+                $q=$pdo->prepare("SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=? AND direction='outbound' AND sender_type='manager')");
+                $q->execute([$conversationId]);
+                $hasManagerReply=(bool)$q->fetchColumn();
             }
             $incomplete = $hasMore || $metadataIncomplete;
             $messages = [];
