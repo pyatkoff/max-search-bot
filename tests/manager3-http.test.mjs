@@ -33,8 +33,18 @@ if (isset($_SERVER['HTTP_X_TEST_BOT'])) {
     $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','Бот',$stamp,'telegram',
         '{\"is_bot\":true,\"type\":\"message\"}',NULL,NULL)");
 }
+if (isset($_SERVER['HTTP_X_TEST_TRANSCRIPT'])) {
+    // Keep the same projected timestamps across requests, even across a second boundary.
+    $stamp=$pdo->quote(getenv('TEST_TRANSCRIPT_TIME'));
+    $text=$pdo->quote(str_repeat('Подробности перелёта и проживания. ',50));
+    $pdo->mutate("UPDATE messages SET created_at=$stamp WHERE id=2;
+        UPDATE messages SET text=$text WHERE id=1");
+    if (isset($_SERVER['HTTP_X_TEST_EDIT'])) $pdo->mutate("UPDATE messages SET text='Исправлено' WHERE id=1");
+}
 $job=ManagerAutomaticDraftService::request(101,2);
-ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>'Когда хотите вылететь?']);
+if (!isset($_SERVER['HTTP_X_TEST_PENDING'])) {
+    ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>'Когда хотите вылететь?']);
+}
 $writes=$pdo->cacheWrites;
 register_shutdown_function(static function()use($pdo,$writes){
     if ($pdo->sourceWriteAttempts || $pdo->cacheWrites!==$writes) error_log('UNEXPECTED_WRITE');
@@ -69,7 +79,8 @@ export async function fixture(t) {
   await writeFile(path,router);
   const php=spawn('php',['-d','session.save_path='+dir,'-d','session.cache_limiter=public',
     '-d','session.use_strict_mode=1','-d','display_errors=0','-S','127.0.0.1:0',path],
-    {cwd:dir,env:{...process.env,TEST_ROOT:fileURLToPath(new URL('..',import.meta.url))}});
+    {cwd:dir,env:{...process.env,TEST_ROOT:fileURLToPath(new URL('..',import.meta.url)),
+      TEST_TRANSCRIPT_TIME:new Date(Date.now()-60000).toISOString().slice(0,19).replace('T',' ')}});
   let logs='';
   t.after(async()=>{
     if (php.exitCode===null && !php.signalCode) {
@@ -102,6 +113,7 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   };
   const send=async (url,options)=>{
     const r=await fetch(base+url,{...options,headers:{Cookie:cookie,...options.headers}});
+    if (!r.ok || JSON.parse(options.body).action!=='conversation') assert.equal(r.headers.get('X-Manager3-Transcript'),null);
     assert.equal(r.headers.get('cache-control'),'no-store');
     assert.equal(r.headers.get('set-cookie'),null);
     assert.equal(r.headers.get('vary'),'Cookie');
@@ -152,6 +164,39 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   await expectDenied(400,{action:'conversation',conversation_id:101,open_unread:true});
   await expectDenied(400,{csrf:'x'.repeat(2100)});
   const detail={action:'conversation',conversation_id:101};
+  const header='X-Manager3-Transcript';
+  const read=async headers=>{
+    const r=await send(path,{method:'POST',headers:{'Content-Type':'application/json',
+      'X-Manager3-Read':'1','X-Manager3-Binding':session.binding,'X-Test-Transcript':'1',...headers},
+      body:JSON.stringify({...detail,csrf:session.csrf})});
+    assert.equal(r.status,200);
+    const raw=await r.text();
+    return {digest:r.headers.get(header),data:JSON.parse(raw),bytes:Buffer.byteLength(raw)};
+  };
+  const initial=await read({'X-Test-Pending':'1'});
+  assert.match(initial.digest,/^[0-9a-f]{64}$/);
+  assert.equal(initial.data.messages.length,2);
+  const repeat={[header]:initial.digest};
+  const pending=await read({...repeat,'X-Test-Pending':'1'});
+  assert.equal(pending.digest,initial.digest);
+  assert.deepEqual(pending.data,{ok:true,viewer_id:2,same_transcript:true,current_source_id:null,ghost_audit:null});
+  const ready=await read(repeat);
+  assert.equal(ready.digest,initial.digest);
+  const invalid=await read({[header]:initial.digest+'0'});
+  assert.equal(invalid.digest,initial.digest);
+  assert.deepEqual(invalid.data.messages,initial.data.messages);
+  assert.equal(invalid.data.ghost_audit.draft,'Когда хотите вылететь?');
+  // Each HTTP request prepares a new synthetic draft with its own expiry.
+  assert.match(ready.data.ghost_audit.expires_at,/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
+  assert.deepEqual(ready.data,{ok:true,viewer_id:2,same_transcript:true,current_source_id:2,
+    ghost_audit:{...invalid.data.ghost_audit,expires_at:ready.data.ghost_audit.expires_at}});
+  assert.ok(ready.bytes<initial.bytes && pending.bytes<initial.bytes);
+  t.diagnostic(`Transcript response bytes: full ${initial.bytes}, pending ${pending.bytes}, ready ${ready.bytes}`);
+  const edit=await read({...repeat,'X-Test-Edit':'1'});
+  assert.notEqual(edit.digest,initial.digest);
+  assert.equal(edit.data.messages[0].id,initial.data.messages[0].id);
+  assert.equal(edit.data.messages[0].text,'Исправлено');
+  await expectDenied(403,detail,{...repeat,'X-Test-Transcript':'1','X-Test-Race':'revoke'});
   await expectDenied(403,{...detail,conversation_id:102});
   await expectDenied(401,detail,{'X-Test-Race':'logout'});
   await expectDenied(403,detail,{'X-Test-Race':'revoke'});
@@ -174,6 +219,9 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
     await expectDenied(403);
     await expectDenied(403,detail);
     session=newer;
+    const rebound=await read(repeat);
+    assert.notEqual(rebound.digest,initial.digest);
+    assert.deepEqual(rebound.data.messages,initial.data.messages);
     assert.equal(await reader.list('all'),true);
   }
   session=await login(1);
@@ -195,6 +243,7 @@ test('session admission discloses only the existing credentials to an active sam
       body:JSON.stringify(body)});
     assert.equal(r.status,status);
     assert.equal(r.headers.get('cache-control'),'no-store');
+    assert.equal(r.headers.get('X-Manager3-Transcript'),null);
     assert.equal(r.headers.get('set-cookie'),null);
     assert.equal(r.headers.get('vary'),'Cookie');
     const data=await r.json();
