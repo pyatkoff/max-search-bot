@@ -311,21 +311,60 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return false;
   }
 
-  // Offer the exact affected phrases for review. Never substitute a new
-  // amount into a sentence that might still recommend the wrong option.
-  function separatePrices(text,retired) {
+  // Only direct statements about the numbered offers. Questions, qualified
+  // comparisons and unlabeled amounts still need the manager's judgment.
+  function checkClaim(part,facts) {
+    if (facts?.length!==2) return null;
+    const text=canonical(part.trim()).replace(/[.!]+$/u,'').toLowerCase();
+    const label=/^(первый|второй)(?: вариант)? |^вариант ([12]) |^у (первого|второго) /.exec(text);
+    if (!label) return null;
+    const first=label[2] ? label[2]==='1' : (label[1]||label[3]).startsWith('перв');
+    const [own,other]=first ? facts : [facts[1],facts[0]];
+    const claim=text.slice(label[0].length);
+    const delta=own.total-other.total;
+    if (label[3]) {
+      if (claim==='ниже цена' || claim==='цена ниже') return delta<0;
+      if (claim==='выше цена' || claim==='цена выше') return delta>0;
+      return null;
+    }
+    const comparison=/^(дешевле|дороже)(?:( на |, всего )(.+))?$/.exec(claim);
+    const price=/^(?:стоит|—|–|-) (.+)$/.exec(claim);
+    if (!comparison && !price) return null;
+    const correctOrder=!comparison || (comparison[1]==='дешевле' ? delta<0 : delta>0);
+    if (comparison && !comparison[2]) return correctOrder;
+    const money=/^([\d ,.]{1,15}?) ?(тыс\.?)? ?(₽|р\.?|руб\.?|рублей)?(?: за всех)?$/u.exec(price?.[1]||comparison[3]);
+    if (!money || (!money[2] && !money[3])) return null;
+    const value=kopecks(money[1]);
+    if (value===null) return null;
+    const amount=value*(money[2]?1000:1);
+    return correctOrder && amount===(comparison?.[2]===' на ' ? Math.abs(delta) : own.total);
+  }
+
+  // Keep the original words. Never replace a number in a sentence that
+  // might still recommend the wrong option.
+  function inspectReply(text,retired,facts) {
+    if (!text || (!retired && facts?.length!==2)) return null;
     const removed=[], kept=[];
+    let obsolete=false, conflict=false;
     for (const line of text.split('\n')) {
-      if (!oldTotal(line,retired)) {kept.push(line);continue}
-      let rest='';
-      for (const part of line.split(/(?<=[.!?…])(?=[ \t\u00a0\u202f]+[\p{Lu}\p{Extended_Pictographic}0-9«])/u)) {
-        if (oldTotal(part,retired)) removed.push(part.trim());
-        else rest+=rest?part:part.trimStart();
+      let rest='', affected=false;
+      for (const part of line.split(/(?<=[.!?…])(?=[ \t\u00a0\u2009\u202f]+[\p{Lu}\p{Extended_Pictographic}0-9«])/u)) {
+        // A current difference can equal a retired fee. Only a fully
+        // matched statement can establish what the amount refers to.
+        const claim=checkClaim(part,facts);
+        const stale=claim!==true && oldTotal(part,retired), wrong=claim===false;
+        if (stale || wrong) {
+          obsolete ||= stale;
+          conflict ||= wrong;
+          affected=true;
+          removed.push(part.trim());
+        } else rest+=rest?part:part.trimStart();
       }
-      if (rest) kept.push(rest);
+      if (!affected) kept.push(line);
+      else if (rest) kept.push(rest);
     }
     if (!removed.length) return null;
-    return {before:text,after:kept.join('\n'),phrases:removed.join('\n')};
+    return {before:text,after:kept.join('\n'),phrases:removed.join('\n'),obsolete,conflict};
   }
 
   function tripEditor(item,active,changed,onChange) {
@@ -784,7 +823,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       update();
     });
     const needsReview=()=>!!item.revision && !!field.value.trim();
-    const previousTotal=()=>oldTotal(field.value,item.revision?.retired);
+    const inspect=()=>inspectReply(field.value,item.revision?.retired,item.confirmed?.facts);
     const outdated=el('p','m3in-outdated');
     const overwrite=el('small','','Сохранится только последняя версия текста.');
     const history=el('details',''), prior=el('p','m3in-prior');
@@ -835,8 +874,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       replaceDraft(draft);
     });
     history.append(el('summary','','Предыдущий текст'),prior,undo);
-    function showPrices(revised,obsolete) {
-      proposal=obsolete && item.draft?.text===field.value ? separatePrices(field.value,revised.retired) : null;
+    function showPrices(ready,issue) {
+      proposal=issue && item.draft?.text===field.value ? issue : null;
+      const label=issue?.conflict && !issue.obsolete?'Отложить неверное сравнение':'Отложить фразы с прежней ценой';
+      if (park.textContent!==label) park.textContent=label;
       if (proposal && proposal.after===original(item.draft)) {
         if (inserted && valid() && suggestion.text===proposal.after) proposal.ghostOnly=true;
         else proposal=null;
@@ -845,7 +886,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       overwrite.hidden=!proposal || !item.previous;
       const phrases=proposal?.phrases||'';
       if (outdated.textContent!==phrases) outdated.textContent=phrases;
-      history.hidden=!revised || !item.previous;
+      history.hidden=!ready || !item.previous;
       if (history.hidden) history.open=false;
       const text=history.hidden?'':item.previous.draft.text;
       if (prior.textContent!==text) prior.textContent=text;
@@ -860,22 +901,24 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const available=preview.hidden && valid() && !field.value;
       idea.hidden=insert.hidden=!available;
       idea.textContent=available?suggestion.text:'';
-      const revised=preview.hidden && !changed && quote!==null && trip.panel.hidden && item.revision;
-      confirmText.hidden=!revised || !needsReview();
-      const obsolete=!!revised && previousTotal();
-      showPrices(revised,obsolete);
-      verified.disabled=confirmText.hidden || obsolete;
-      only.hidden=confirmText.hidden || !quote;
+      const ready=preview.hidden && !changed && quote!==null && trip.panel.hidden;
+      const revised=ready && item.revision;
+      const issue=ready && inspect();
+      confirmText.hidden=!ready || !needsReview();
+      showPrices(ready,issue);
+      verified.disabled=confirmText.hidden || !!issue;
+      only.hidden=!ready || !quote || (!issue && !needsReview());
       const warning=!preview.hidden?'':changed?'Диалог изменился. Обновите переписку перед сверкой.':
         quote===null?'Подборка требует сверки. Подтвердите условия и срок действия цен.':
-        revised?revised.message+(obsolete?'\nВ тексте прежняя сумма. Исправьте её или уберите.':
+        issue?.conflict && !issue.obsolete?'Сверьте текст. '+comparison(item.confirmed.facts)+(proposal?' Исправьте сравнение или отложите фразу.':' Исправьте сравнение.'):
+        revised?revised.message+(issue?.obsolete?'\nВ тексте прежняя сумма. Исправьте её или уберите.':
           needsReview()?'\nСверьте суммы и выводы в своём тексте.':''):
         quote && field.value?'Сверьте суммы и выводы в своём тексте с подборкой.':
         review?'Сверьте ответ с последней репликой, условиями и полной ценой.':'';
       if (note.textContent!==warning) note.textContent=warning;
       note.hidden=!warning;
       check.disabled=changed || !trip.panel.hidden || quote===null || (!quote && !field.value.trim()) ||
-        (preview.hidden && needsReview() && (obsolete || !verified.checked));
+        !!issue || (preview.hidden && needsReview() && !verified.checked);
       check.textContent=!preview.hidden?'К правке':quote && field.value?'Сверил текст · посмотреть':review?'Сверил · посмотреть':'Предпросмотр';
       visible.get(row)?.classList.toggle('m3in-has-draft',hasDraft(row));
     }
@@ -908,7 +951,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (quote===null || (!quote && !field.value.trim())) {edit();update();return}
       if (inserted && !valid()) return sync(null);
       if (preview.hidden) {
-        if (needsReview() && (!verified.checked || previousTotal())) return update();
+        if (inspect() || (needsReview() && !verified.checked)) return update();
         remember();
         preview.textContent=[field.value,quote].filter(Boolean).join('\n\n');
         preview.hidden=false;

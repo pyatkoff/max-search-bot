@@ -477,6 +477,8 @@ for (const width of [320,1160]) {
     await expect(field).toHaveValue(manual);
     await field.fill('Второй дешевле. У него песчаный пляж.');
     await expect(check).toBeDisabled();
+    await expect(review).toBeDisabled();
+    await field.fill('Первый дешевле. У второго песчаный пляж.');
     await review.check();
     await field.fill('У второго песчаный пляж.');
     await expect(review).not.toBeChecked();
@@ -5338,5 +5340,96 @@ for (const edit of ['new flight','empty hotel','same focus']) {
     await expect(dialog.locator('.m3in-check')).toBeDisabled();
     await dialog.getByText('Отложить фразы с прежней ценой').click();
     await expect(field).toHaveValue('Рядом пляж.');
+  });
+}
+
+for (const width of [390,1440]) {
+  base('Manager3 CORE checks the stated winner against both current totals at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:800});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), toggle=dialog.locator('.m3in-trip-toggle');
+    const check=dialog.locator('.m3in-check'), preview=dialog.locator('.m3in-answer');
+    const groups=dialog.locator('fieldset'), apply=dialog.locator('.m3in-trip-apply');
+    const until=dialog.locator('[data-trip=until]'), review=dialog.getByRole('checkbox');
+    const second=groups.last(), saved='Второй дешевле. До моря пять минут.';
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(groups,'Море','214000');
+    await dialog.getByText('Добавить второй вариант').click();
+    await fillTrip(second,'Сад','209000','extra');
+    await second.locator('[data-trip=outFee]').fill('1000');
+    await second.locator('[data-trip=inFee]').fill('1000');
+    const confirm=async()=>{
+      await until.fill('2097-04-01T10:00');
+      await apply.click();
+    };
+    await confirm();
+    await field.fill('Первый дешевле. Рядом пляж.');
+    await expect(check).toBeDisabled({timeout:1000});
+    await dialog.getByText('Отложить неверное сравнение').click();
+    await expect(field).toHaveValue('Рядом пляж.');
+    await dialog.getByText('Предыдущий текст',{exact:true}).click();
+    await dialog.getByText('Вернуть прежний текст').click();
+    await expect(check).toBeDisabled();
+    await field.fill(saved);
+    await check.click();
+    await expect(preview).toContainText(saved);
+    await check.click();
+    await toggle.click();
+    await second.locator('[data-trip=outFee]').fill('3000');
+    await second.locator('[data-trip=inFee]').fill('3000');
+    await confirm();
+    await expect(field).toHaveValue(saved);
+    await expect(review).toBeDisabled({timeout:1000});
+    await expect(dialog.locator('.m3in-outdated')).toHaveText('Второй дешевле.');
+    await dialog.getByRole('button',{name:'Посмотреть только подборку'}).click();
+    await expect(preview).not.toContainText('дешевле');
+    await check.click();
+    await dialog.getByText('Отложить неверное сравнение').click();
+    await expect(field).toHaveValue('До моря пять минут.');
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText('До моря пять минут.');
+    await expect(preview).not.toContainText('Второй дешевле');
+    await check.click();
+    await dialog.getByText('Предыдущий текст',{exact:true}).click();
+    await dialog.getByText('Вернуть прежний текст').click();
+    await expect(field).toHaveValue(saved);
+    await expect(review).toBeDisabled();
+    const right='Первый вариант дешевле на 1 000 ₽.';
+    await field.fill(right+' Второй дешевле. Рядом пляж.');
+    await dialog.getByText('Отложить неверное сравнение').click({timeout:1500});
+    await expect(field).toHaveValue(right+' Рядом пляж.');
+    for (const wrong of [
+      'Второй дешевле, всего 214 000 ₽.','Второй стоит 214 000 руб. за всех.',
+      'Второй стоит 214 тыс. рублей.','У второго цена ниже.',
+      'ВАРИАНТ 2 дешевле на 3 000 ₽.','Первый вариант дороже.','У второго ниже цена.','Второй стоит 214 000 ₽.','Первый дешевле на 2 тыс.','Вариант 1 — 215 тыс. ₽.']) {
+      await field.fill(wrong);
+      await expect(review).toBeDisabled({timeout:900});
+      await expect(check).toBeDisabled();
+    }
+    for (const ok of [
+      'Первый дешевле на 1 тыс. руб.','Вариант 1 дешевле на 1 000 руб. за всех.',
+      'Первый дешевле, всего 214 000 ₽.',
+      'Второй дешевле?','Второй дешевле без багажа.','Первый вариант дешевле на 1 000 ₽.','Второй дороже.','Второй стоит 215 000 ₽.','Рейс SU 2140.','Был вопрос, второй дешевле?']) {
+      await field.fill(ok);
+      await expect(review).toBeEnabled({timeout:900});
+      await review.check();
+      await expect(check).toBeEnabled();
+    }
+    await toggle.click();
+    await second.locator('[data-trip=inFee]').fill('2000');
+    await confirm();
+    await field.fill('Первый дешевле.');
+    await expect(review).toBeDisabled();
+    await field.fill('Итоги равны.');
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText('Итоги равны.');
+    expect(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    expect(calls.every(([action])=>['session','inbox','conversation'].includes(action))).toBe(true);
   });
 }
