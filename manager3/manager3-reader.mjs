@@ -64,16 +64,17 @@ function inbox(result) {
 
 // A trailing button or system event does not replace the question. Treat
 // unmarked customer input, including an attachment without text, as a new turn.
-function latestQuestion(messages) {
+function unansweredQuestions(messages) {
+  const indices = [];
   for (let i = messages.length - 1; i >= 0; --i) {
     const m = messages[i];
     if (m.sender_type === 'manager') break;
     if (m.sender_type !== 'customer' || m.service_action) continue;
-    if (m.is_bot != null && typeof m.is_bot !== 'boolean') return null;
+    if (m.is_bot != null && typeof m.is_bot !== 'boolean') break;
     if (m.is_bot || ['callback','start','bot_started','spam'].includes(m.event_type)) continue;
-    return m;
+    indices.push(i);
   }
-  return null;
+  return indices.reverse();
 }
 
 // The server must authorize the audit and bind the projection to this read.
@@ -135,12 +136,15 @@ function transcript(result, selected) {
   const view = {state: 'conversation', header, messages, hasEarlier: result.history.has_more};
   // Event flags can change which question a reply answers without changing
   // any displayed text. Keep the normalized ID private to the read series.
-  const source = latestQuestion(result.messages);
+  const earlier = unansweredQuestions(result.messages);
+  const questionIndex = earlier.pop();
+  const source = result.messages[questionIndex];
   const questionId = source ? positiveId(source.id) : null;
   const ghost = currentGhost(result, header.id, questionId);
   // Only the verified question may be targeted. Its position is local to this
   // exact transcript, including when a late suggestion reuses the first view.
-  if (source) view.questionIndex = result.messages.indexOf(source);
+  if (source) view.questionIndex = questionIndex;
+  if (earlier.length) view.earlierQuestions = earlier;
   if (ghost) view.ghost = {...ghost, sourceIndex: view.questionIndex};
   return {view, questionId, questionTime: source?.created_at};
 }
@@ -150,6 +154,10 @@ function transcript(result, selected) {
 function sameTranscript(a, b) {
   if (a.header.name !== b.header.name || a.hasEarlier !== b.hasEarlier
       || a.messages.length !== b.messages.length) return false;
+  // An earlier turn can become a service event while the last question
+  // and all visible strings remain unchanged.
+  if (a.earlierQuestions?.length !== b.earlierQuestions?.length ||
+      a.earlierQuestions?.some((index,i) => index !== b.earlierQuestions[i])) return false;
   return a.messages.every((m, i) => {
     const n = b.messages[i];
     return m.id === n.id && m.author === n.author && m.callback === n.callback

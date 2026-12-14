@@ -5383,3 +5383,63 @@ for(const outcome of ['updated','denied','list']){
     expect(errors).toEqual([]);
   });
 }
+
+base('Manager3 Ideas checks all unanswered turns directly from a draft after Ghost is ready',async({page})=>{
+  const {calls,errors}=await openCoreChat(page,null,{size:1,question:'Когда вылет?',draft:'Уточню вылет.'});
+  await page.setViewportSize({width:390,height:740});
+  await expect(page.locator('.m3in-ghost')).toContainText('Уточню вылет.');
+  await page.locator('.m3in-write').click();
+  const dialog=page.locator('.m3in-compose'),field=dialog.locator('textarea');
+  await field.fill('Я уточню время.');
+  await field.evaluate(node=>node.setSelectionRange(2,8,'backward'));
+  await dialog.locator('.m3in-check').click();
+  const requests=[];
+  await page.route('**/manager/manager3-read.php',async route=>{
+    const req=route.request().postDataJSON();
+    requests.push([req.action,req.conversation_id]);
+    const messages=[
+      {text:'Уже обсуждали'}, {sender_type:'manager',text:'Уточняю'},
+      {text:'На пятницу'}, {service_action:{type:'callback',label:'Кнопка'}},
+      {text:'Из Казани'}, {text:'А во сколько прилёт?'}
+    ].map((m,i)=>({id:i+1,conversation_id:7,sender_type:'customer',created_at:'2025-01-01T10:00:00Z',...m}));
+    await route.fulfill({headers:{'Cache-Control':'no-store'},json:{ok:true,viewer_id:2,
+      conversation:{id:7,channel:'telegram',project_key:'anytour',display_name:'Гость'},
+      history:{mode:'latest',has_more:false},messages}});
+  });
+  await dialog.getByRole('button',{name:'Проверить новые сообщения'}).evaluate(node=>{node.click();node.click()});
+  await expect(dialog.locator('.m3in-context')).toHaveText('На пятницу\nИз Казани');
+  await expect(dialog.locator('.m3in-question')).toHaveText('А во сколько прилёт?');
+  await expect(dialog.locator('.m3in-idea')).toBeHidden();
+  await expect(dialog.locator('.m3in-answer')).toBeHidden();
+  await expect(field).toHaveValue('Я уточню время.');
+  expect(await field.evaluate(node=>[node.selectionStart,node.selectionEnd,node.selectionDirection])).toEqual([2,8,'backward']);
+  expect(calls.map(([a,id])=>id??a)).toEqual(['session','inbox',7,7]);
+  expect(requests).toEqual([['conversation',7]]);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 Ideas resumes a previously previewed reply when a new question arrived',async({page})=>{
+  const {calls,errors,change,rows}=await switchInbox(page,390,true,true);
+  const dialog=page.locator('.m3in-compose'),field=dialog.locator('textarea'),next=dialog.locator('.m3in-next');
+  await page.locator('.m3in-write').click();
+  await field.fill('Уточню вылет');
+  await dialog.locator('.m3in-check').click();
+  await dialog.getByRole('button',{name:'Проверить новые сообщения'}).click();
+  await expect(dialog.locator('.m3in-question')).toHaveText('Версия 2');
+  await dialog.getByText('К диалогу',{exact:true}).click();
+  await change.click();
+  await rows.filter({hasText:'№8'}).click();
+  for(const id of [8,9]){
+    await page.locator('.m3in-write').click();
+    await field.fill('Ответ '+id);
+    await dialog.locator('.m3in-check').click();
+    await expect(next).toContainText(id===8?'№9':'Вернуться · Мария · Telegram · №7');
+    await next.click();
+  }
+  await expect(field).toHaveValue('Уточню вылет');
+  await expect(dialog.locator('.m3in-question')).toHaveText('Версия 5');
+  await dialog.locator('.m3in-check').click();
+  await expect(next).toBeHidden();
+  expect(calls.map(([a,id])=>id??a)).toEqual(['session','inbox',7,7,8,9,7]);
+  expect(errors).toEqual([]);
+});

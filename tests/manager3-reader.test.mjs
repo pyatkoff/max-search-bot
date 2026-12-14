@@ -889,3 +889,39 @@ for (const state of ['ready','edited','wrong digest','no digest','wrong source',
     reader.clear();
   });
 }
+
+test('editor groups unanswered customer turns without retargeting Ghost or reviving previous topics',async()=>{
+  const data=detail(11);
+  data.messages.push(...[
+    {text:'Перенесём на пятницу'}, {event_type:'start'}, {event_type:'spam'},
+    {is_bot:true}, {sender_type:'system'}, {attachments:[{}]}, {text:'Когда прилёт?'},
+    {service_action:{type:'callback',label:'Кнопка'}}
+  ].map((turn,i)=>({id:47+i,conversation_id:11,sender_type:'customer',...turn})));
+  data.current_source_id=53;
+  data.ghost_audit={viewer_id:7,conversation_id:11,latest_message_id:54,last_tourist_message_id:53,
+    state:'ready',draft:'Уточню прилёт',expires_at:'2099-12-12 12:30:00'};
+  const f=fixture({conversation:()=>freeze(data)});
+  await f.reader.list('all');
+  assert.equal(await f.reader.open(f.rows[0]),true);
+  const view=f.views.at(-1);
+  assert.equal(view.messages[view.ghost.sourceIndex].id,53);
+  assert.deepEqual(view.earlierQuestions.map(index=>view.messages[index].id),[47,52]);
+});
+
+test('late Ghost cannot cross a reclassified earlier turn with identical text',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  let reads=0;
+  const f=fixture({conversation:()=>{
+    const later=++reads>1;
+    const data=recent(11,later);
+    data.messages.unshift({...data.messages[0],id:43,event_type:later?'start':'message'});
+    return data;
+  }});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  assert.deepEqual(f.views.at(-1).earlierQuestions,[0]);
+  await advance(t,1500);
+  assert.equal(f.views.at(-1).changed,true);
+  assert.equal(f.views.at(-1).ghost,undefined);
+  f.reader.clear();
+});

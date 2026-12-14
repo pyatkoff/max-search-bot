@@ -170,11 +170,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // parsed from chat, Ghost or the other offer. Both fees cover ONE shared bag.
   const hasDraft=row=>journeys.get(draftKey(row))?.items.some(item=>item.draft || item.plan) || false;
   // Follow only the trip the manager left active. A full preview stops
-  // suggesting this draft until the next edit, without marking anything sent.
+  // suggesting this draft until an edit or a newly read turn. Nothing is sent.
   function interrupted(row) {
     const set=journeys.get(draftKey(row));
     const draft=set?.items[set.index]?.draft;
-    return !!draft && !draft.previewed;
+    return !!draft && !draft.previewedTurn;
   }
   function kopecks(raw) {
     const match=/^([0-9]{1,9}|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3}){1,2})(?:[.,]([0-9]{1,2}))?$/.exec(raw?.trim());
@@ -404,7 +404,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (changed() && confirm) confirm.disabled=true;
     }};
   }
-  function addComposer({header,messages,questionIndex,ghost},footer) {
+  function addComposer({header,messages,questionIndex,earlierQuestions,ghost},footer) {
     const row=selected, key=draftKey(header);
     const question=messages[questionIndex];
     // A feed example is not an authenticated Ghost. Offer it only after
@@ -425,6 +425,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const body=el('section','');
     let editor=null, changed=false;
     const set=journeys.get(key) || {index:0,items:[{}]};
+    // A completed preview belongs to the turn it answered. Keep no history
+    // or Ghost in a draft. A matching ID never waives review on reopen.
+    const lastTurn=question?.id ?? messages.findLast(m=>m.author==='manager')?.id ?? -1;
+    for (const item of set.items) {
+      if (item.draft?.previewedTurn && item.draft.previewedTurn!==lastTurn) delete item.draft.previewedTurn;
+    }
     const current=()=>set.items[set.index];
     const active=()=>!closed && !root.hidden && !doc.hidden && row===selected &&
       messages===rendered && dialog.open && chat.contains(dialog);
@@ -489,7 +495,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     });
     function load() {
       const item=current();
-      editor=composeJourney(item,row,body,set.items.length>1,phrase,finish,()=>active() && item===current());
+      editor=composeJourney(item,row,body,set.items.length>1,phrase,lastTurn,finish,()=>active() && item===current());
       showLink();
       editor.sync(scopedGhost(),changed);
       editor.restore();
@@ -525,7 +531,20 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (latest) {
       dialog.append(el('p','m3in-question','Менеджер уже ответил. Сверьте черновик с сообщением ниже.'),
         el('p','m3in-quote',latest.text || 'Сообщение без текста'));
-    } else if (question) dialog.append(el('p','m3in-question',question.text || (question.attachment?'Вложение':'Сообщение без текста')));
+    } else if (question) {
+      const describe=m=>m.text || (m.attachment?'Вложение':'Сообщение без текста');
+      if (earlierQuestions) {
+        // Reuse only this read's sanitized turns. Keep the Ghost and trip
+        // controls anchored to the last question, even with a trailing callback.
+        const context=el('p','m3in-context',earlierQuestions.map(i=>describe(messages[i])).join('\n'));
+        if (earlierQuestions.length>3) {
+          const group=el('details','');
+          group.append(el('summary','','Ещё сообщения туриста · '+earlierQuestions.length),context);
+          dialog.append(group);
+        } else dialog.append(context);
+      }
+      dialog.append(el('p','m3in-question',describe(question)));
+    }
     dialog.append(bar,bind,body,el('small','','Без отправки. Черновик хранится только в этой вкладке, пока есть доступ.'));
     dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
     function openEditor() {
@@ -556,7 +575,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   // Recreate all editing controls on an explicit trip change. Native undo
   // history, pending events and an untouched Ghost must not cross trips.
-  function composeJourney(item,row,body,multiple,phrase,finish,isCurrent) {
+  function composeJourney(item,row,body,multiple,phrase,lastTurn,finish,isCurrent) {
     let suggestion=null, changed=false, review=!!item.draft, inserted=false;
     const field=el('textarea','');
     field.setAttribute('aria-label','Ответ туристу');
@@ -566,9 +585,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     field.rows=5;
     const note=el('p','m3in-warning'), idea=el('p','m3in-idea');
     const recheck=button('m3in-update','Обновить переписку',async event=>{
-      if (!active() || !changed || event.detail>1 || busy || (connect && !doc.hasFocus())) return;
-      // The follow-up only invalidated the old transcript. Re-read the
-      // original recipient, even if another message arrived since then.
+      if (!active() || recheck.hidden || event.detail>1 || busy || (connect && !doc.hasFocus())) return;
+      // Ghost follow-ups are bounded and stop once a suggestion is ready.
+      // A manager can also request a fresh read directly from a manual draft.
       finish();
       resumeDraft=hasDraft(row) ? draftKey(row) : null;
       if (await refreshSelected(false)) resumeEditorFor(row);
@@ -671,7 +690,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         review?'Сверьте ответ с последней репликой, условиями и полной ценой.':'';
       if (note.textContent!==warning) note.textContent=warning;
       note.hidden=!warning;
-      recheck.hidden=!changed;
+      recheck.hidden=!changed && (!item.draft || !trip.panel.hidden);
+      const action=changed?'Обновить переписку':'Проверить новые сообщения';
+      if (recheck.textContent!==action) recheck.textContent=action;
       check.disabled=changed || !trip.panel.hidden || quote===null || (!quote && !field.value.trim()) ||
         (preview.hidden && needsReview() && (obsolete || !verified.checked));
       check.textContent=!preview.hidden?'К правке':quote && field.value?'Сверил текст · посмотреть':review?'Сверил · посмотреть':'Предпросмотр';
@@ -740,7 +761,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         preview.textContent=[field.value,quote].filter(Boolean).join('\n\n');
         preview.hidden=false;
         field.hidden=true;
-        if (item.draft) item.draft.previewed=true;
+        if (item.draft) item.draft.previewedTurn=lastTurn;
         proposeNext();
       } else {
         edit();
@@ -755,7 +776,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       edit();
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(idea,insert,...(example?[example]:[]),trip.toggle,trip.panel,receipt,note,recheck,field,confirmText,only,preview,check,advance);
+    body.append(idea,insert,...(example?[example]:[]),trip.toggle,trip.panel,receipt,note,field,confirmText,only,preview,check,recheck,advance);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       verified.checked=false;
@@ -783,7 +804,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       changed=stale;
       if (stale) {
         verified.checked=false;
-        if (item.draft) delete item.draft.previewed;
+        if (item.draft) delete item.draft.previewedTurn;
         trip.close();
       }
       if (stale || (inserted && !valid())) {
