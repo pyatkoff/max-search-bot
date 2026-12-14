@@ -559,6 +559,21 @@ for (const [before, after] of [[false,true],[true,false],[true,true],[false,fals
   });
 }
 
+test('a Ghost ready at four seconds appears on the original selection by four seconds',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const f=fixture({conversation:()=>recent(11,Date.now()>=startTime+4000)});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  const messages=f.messages;
+  for(const ms of [1500,2499]) await advance(t,ms);
+  assert.equal(f.views.at(-1).ghost,undefined);
+  await advance(t,1);
+  assert.equal(f.views.at(-1).ghost?.text,'Даты?');
+  assert.equal(f.messages,messages);
+  await advance(t,12000);
+  assert.equal(f.calls.length,4);
+});
+
 test('already ready Ghost needs no follow-up',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
   const f=fixture({conversation:()=>recent(11,true)});
@@ -587,7 +602,7 @@ test('list filtering and delayed Ghost use only the released conversation reques
   const [selected]=views.at(-1).rows;
   assert.equal(selected.priority,'task_due');
   assert.equal(await reader.open(selected),true);
-  for(const delay of [1500,2000,4000,8000]) await advance(t,delay);
+  for(const delay of [1500,2500,1500,10000]) await advance(t,delay);
   const request=body=>['/manager/manager3-read.php','POST','no-store',{...body,csrf:'demo'}];
   assert.deepEqual(calls,[request({action:'inbox'}),
     ...Array.from({length:5},()=>request({action:'conversation',conversation_id:11}))]);
@@ -607,7 +622,7 @@ test('bounded passive reads stop after four checks and never overlap',async t=>{
   assert.equal(count,2);
   slow.resolve(recent());
   await advance(t,0);
-  for(const ms of [2000,4000,8000,60000]) await advance(t,ms);
+  for(const ms of [2500,1500,10000,60000]) await advance(t,ms);
   assert.equal(count,5);
   assert.equal(f.views.length,4);
 });

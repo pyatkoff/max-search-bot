@@ -218,6 +218,26 @@ for (const width of [390,1160]) {
   });
 }
 
+for (const width of [390,1440]) {
+  base('Manager3 accepts current Ghost from an empty draft without replacing typing '+width,async({page})=>{
+    await openInbox(page,width);
+    await page.locator('.m3in-row').first().click();
+    await page.getByRole('button',{name:'Черновик',exact:true}).click();
+    const modal=page.getByRole('dialog'), field=modal.getByRole('textbox');
+    await expect(modal.getByText('Вставить Ghost')).toBeVisible();
+    await field.press('ArrowRight');
+    await expect(field).toHaveValue('Подсказка для 1');
+    await field.fill('Мой ответ');
+    await field.press('ArrowRight');
+    await expect(field).toHaveValue('Мой ответ');
+    await field.fill('');
+    await field.press('Tab');
+    await expect(field).toHaveValue('Подсказка для 1');
+    await expect(field).toBeFocused();
+    await expect(modal.getByText('Вставить Ghost')).toBeHidden();
+  });
+}
+
 for (const width of [320,1160]) {
   base('Manager3 answer draft follows the recipient and keeps manual selection at '+width,async({page})=>{
     await openInbox(page,width);

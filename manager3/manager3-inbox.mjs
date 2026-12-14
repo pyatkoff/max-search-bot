@@ -564,6 +564,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (receipt.textContent!==summary) receipt.textContent=summary;
       const available=preview.hidden && valid() && !field.value;
       idea.hidden=insert.hidden=!available;
+      if (available) field.setAttribute('aria-keyshortcuts','Tab ArrowRight');
+      else field.removeAttribute('aria-keyshortcuts');
       idea.textContent=available?suggestion.text:'';
       const revised=preview.hidden && !changed && quote!==null && trip.panel.hidden && item.revision;
       confirmText.hidden=!revised || !needsReview();
@@ -593,6 +595,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       update();
       field.focus();
       field.setSelectionRange(field.value.length,field.value.length);
+    });
+    // Keyboard and touch use the same current-trip and expiry checks.
+    field.addEventListener('keydown',event=>{
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.shiftKey ||
+          event.ctrlKey || event.altKey || event.metaKey ||
+          (event.key!=='Tab' && event.key!=='ArrowRight')) return;
+      if (!active() || field.hidden || field.value || insert.hidden || !valid()) return;
+      event.preventDefault();
+      insert.click();
     });
     verified.addEventListener('change',()=>{if (active()) update()});
     const only=button('m3in-only','Посмотреть только подборку',event=>{
