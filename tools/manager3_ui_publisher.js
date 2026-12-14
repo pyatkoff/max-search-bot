@@ -48,7 +48,7 @@ function checkSource(repo, output, pin) {
     throw new Error('changed Manager3 receipt');
 }
 
-async function checkPublisher(repo, output, expected, readFresh) {
+async function checkPublisher(repo, output, expected, readFresh, verifyReadback) {
   // Keep the original tuple stable even if a later read updates the caller's context.
   const {pr, merge, base, source, version, comment_id, owner_id, updated_at} = expected;
   if (![merge, base, source].every(value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)))
@@ -56,6 +56,7 @@ async function checkPublisher(repo, output, expected, readFresh) {
   const pin = Object.freeze({pr, merge, base, source, version, comment_id, owner_id, updated_at});
   checkObservation(pin, await readFresh());
   checkSource(repo, output, pin);
+  if (verifyReadback) await verifyReadback();
   checkObservation(pin, await readFresh());
   return pin;
 }

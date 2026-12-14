@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('node:crypto');
 
 const assert = require('node:assert/strict');
 const {execFileSync} = require('node:child_process');
@@ -59,6 +60,7 @@ async function exercise(dir) {
   const result = await checkPublisher(app, output, expected, async () => { reads++; return snapshot; });
   assert.equal(reads, 2);
   assert.deepEqual(result, expected);
+  await verifyInterface(app, output, expected, snapshot, sibling);
   let rejected = 0;
   async function refuse(pin, observations, pattern) {
     await assert.rejects(checkPublisher(app, output, pin, async () => observations.shift()), pattern);
@@ -89,3 +91,71 @@ async function exercise(dir) {
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'manager3-slot-'));
 exercise(tmp).finally(() => fs.rmSync(tmp, {recursive: true, force: true}));
+
+async function verifyInterface(app, output, expected, snapshot, sibling) {
+  const {base, merge: main, source, version, ...binding} = expected;
+  const marker = {comment_id: binding.comment_id, owner_id: binding.owner_id, updated_at: binding.updated_at};
+  const {collectInterfaceProof} = require('../tools/manager3_ui_proof');
+  const R = require('../tools/deployment_release');
+  const receipt = {schema: 2, sha: base, run_id: '123', install_attempt: 1, smoke_attempt: 1,
+    diagnostics_attempt: 1, reported_at: marker.updated_at,
+    ...Object.fromEntries(R.INSTALL_STAGES.map(s => [s, 'success']))};
+  const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+  const operation = sha256('operation');
+  const activated = {schema: 'anytour.manager3-ui-switch.v1', action: 'activate', operation,
+    application_sha: base, repository_sha: main, source, version,
+    assets: JSON.parse(fs.readFileSync(path.join(output, version, 'manifest.json'))).assets};
+  const installed = R.releaseRecord(receipt, {sha: base, id: receipt.run_id, attempt: 1, event: 'push'},
+    {content: R.contentSummary(null, base, base), intent: {status: 'no_registered_intent'}});
+  const previous = installed.repository_release;
+  previous.phase = 'pending_terminal';
+  previous.closure = {run_id: '125', run_attempt: 1, job: 'release-slot', terminal_step: R.TERMINAL_STEP,
+    binding: {...marker, pr: 6, head_sha: '9'.repeat(40)}, expected_terminal: R.terminalBody('installed', 6),
+    gates: require('../tools/release_slot_close').REQUIRED.map(([file], i) => ({
+      path: R.PREFIX + file, run_id: String(100 + i), run_attempt: 1, head_sha: base, conclusion: 'success'}))};
+  const coreRef = {commit: '1'.repeat(40), blob: '2'.repeat(40), record_digest: R.digest(installed)};
+  const pin = {...expected, operation, run_id: '456', core: coreRef};
+  const read = async url => {
+    const file = new URL(url, 'https://test.invalid').searchParams.get('asset');
+    assert.equal(url, '/manager3/assets/release.php?asset=' + file + '&release=' + version);
+    return {status: 200, redirected: false,
+      contentType: file.endsWith('.css') ? 'text/css; charset=utf-8' : 'application/javascript',
+      bytes: fs.readFileSync(path.join(output, version, file))};
+  };
+  const observe = async () => ({...snapshot, active: activated, location: {...coreRef, record: installed}});
+  const prove = (proof = activated, current = observe, readFile = read) =>
+    collectInterfaceProof(app, output, pin, proof, current, readFile);
+  const proof = await prove();
+  assert.equal(proof.application_sha, base);
+  assert.equal(proof.repository_sha, main);
+  assert.equal(proof.baseline_eligible, false);
+  assert.equal(proof.kind, 'manager3_interface');
+  assert.equal(proof.core.record_digest, R.digest(installed));
+  assert.deepEqual(proof.assets, activated.assets);
+  assert.throws(() => R.validateRelease({...receipt, repository_release: proof}));
+  for (const delta of [{action: 'restore'}, {application_sha: main}, {repository_sha: base},
+      {operation: sha256('another')}, {version: version + '1'}, {source: sibling}, {assets: {}},
+      {assets: {...activated.assets, 'reader.js': sha256('other')}}, {migration: 'success'}]) {
+    await assert.rejects(prove({...activated, ...delta}), /switch/);
+  }
+  for (const file of Object.keys(activated.assets)) {
+    await assert.rejects(prove(activated, observe, async url => url.includes('asset=' + file + '&') ?
+      {status: 200, redirected: false, bytes: Buffer.from('old version')} : read(url)), /readback/);
+  }
+  await assert.rejects(prove(activated, observe, async url => ({...await read(url), redirected: true})), /readback/);
+  await assert.rejects(prove(activated, observe, async url => ({...await read(url), contentType: 'text/html'})), /readback/);
+  let activeReads = 0;
+  await assert.rejects(prove(activated, async () => {
+    const current = await observe();
+    if (++activeReads === 2) current.active = {...activated, action: 'restore'};
+    return current;
+  }), /inactive_switch/);
+  assert.equal(activeReads, 2);
+  let observations = 0;
+  await assert.rejects(prove(activated, async () => {
+    const live = await observe();
+    if (++observations === 2) live.location.blob = '3'.repeat(40);
+    return live;
+  }), /CORE/);
+  assert.equal(observations, 2);
+}
