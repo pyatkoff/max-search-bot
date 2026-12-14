@@ -301,10 +301,19 @@ test('Manager2 Ghost audit falls back to slow reads after the initial window',as
 });
 test('Manager2 Ghost audit picks up a new result promptly and stops rapid reads once visible',async({page})=>{
   await page.clock.install();
-  let reads=0;
-  const state=await setup(page,{owner:true,profilePanel:true,ghostAudit:()=>++reads===1?null:auditSuggestion()});
+  let release;
+  const state=await setup(page,{owner:true,profilePanel:true,
+    ghostAudit:()=>release?auditSuggestion():new Promise(resolve=>{release=resolve})});
+  // Start the audit polling clock at the empty response, independent of
+  // navigation and fixture latency. The first quick read is due at 1 s.
+  await expect.poll(()=>!!release).toBe(true);
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+500)));
+  const first=page.waitForResponse(r=>r.url().endsWith('/manager/ai-draft.php')&&r.request().postDataJSON()?.ghost_audit===true);
+  release(null);
+  await (await first).finished();
+  await page.clock.runFor(1200);
   const audit=page.locator('#m2Assistant .m2GhostAudit');
-  await expect(audit).toContainText(proposal().draft,{timeout:2000});
+  await expect(audit).toContainText(proposal().draft);
   expect(state.statusCalls()).toHaveLength(2);
   await page.clock.fastForward(3000);
   expect(state.statusCalls()).toHaveLength(2);
@@ -1538,6 +1547,41 @@ for(const width of [390,1440])test('Native Ghost Text adds a delivery receipt to
   clean(state);
 });
 
+for(const width of [390,1440])for(const mode of ['open','refresh','wrong question','missing','invalid','auditor'])test('Native Ghost Text reports the pending version on read '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const state=await setup(page,{nativeGhost:true});
+  const id=mode==='open'||mode==='auditor'?12:11;
+  const pending={message_id:mode==='wrong question'?33:35,pending_version:mode==='invalid'?'bad':'7'.repeat(64),ignored:'omit'};
+  const reply=page.locator('#replyText');
+  if(id===11)await reply.fill('Свой текст');
+  enableGhostRead(state,id);
+  await page.route('**/manager/api.php',async route=>{
+    const data=route.request().postDataJSON();
+    if(data.action==='ghost_text_status')return route.fulfill({json:{ok:true,ghost_pending:true,draft_suggestion:null}});
+    if(data.action!=='detail'||data.conversation_id!==id)return route.fallback();
+    return route.fulfill({json:{ok:true,read_state:state.readStates.get(id),supervisor_read:mode==='auditor',
+      conversation:{id,manager_id:mode==='auditor'?9:7,status:'manager',channel:'telegram'},
+      messages:state.messages.get(id),ghost_pending:true,draft_suggestion:null,
+      ghost_pending_read:mode==='missing'?undefined:pending}});
+  });
+  if(id===12)await page.evaluate(()=>WorkspaceV2Conversation.open(12));
+  else await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+  const reads=()=>state.calls.filter(c=>c.action==='ack_read');
+  if(mode==='auditor'){
+    await page.waitForTimeout(250);
+    expect(reads()).toEqual([]);
+  }else{
+    await expect.poll(()=>reads().length).toBe(1);
+    if(mode==='open'||mode==='refresh'){
+      expect(reads()[0].ghost_receipt).toEqual({message_id:35,pending_version:'7'.repeat(64),via:mode});
+    }else expect(reads()[0]).not.toHaveProperty('ghost_receipt');
+  }
+  if(id===11)await expect(reply).toHaveValue('Свой текст');
+  expect(state.calls.filter(c=>c.action==='ghost_text_event')).toEqual([]);
+  await expect(page.locator('.m2ReplyGhost')).toBeHidden();
+  clean(state);
+});
+
 test('Native Ghost Text adds a first-open receipt only for the selected chat',async({page})=>{
   const state=await setup(page,{nativeGhost:true}),version='b'.repeat(64);
   enableGhostRead(state,12);
@@ -2116,5 +2160,67 @@ for(const width of [390,1440])for(const mode of ['ready','manual','expired','cha
     expect(events()).toEqual([]);
   }
   expect(probes).toBe(['expired','trip','chat','fresh detail'].includes(mode)?1:2);
+  clean(state);
+});
+
+for(const width of [390,1440])for(const mode of ['early','failure','old','reading','manual','edited','revoked','trip','version','question'])test('Native Ghost Text bounds a slow refresh during renewal '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const version='1'.repeat(64);
+  let returning=false,release,finishDetail,finishRenewal,probes=0,old;
+  const state=await setup(page,{nativeGhost:true,ghostProbe:async()=>{
+    if(!returning)return {ok:true,ghost_pending:true,draft_suggestion:null};
+    if(++probes===1){
+      await new Promise(resolve=>{release=resolve});
+      return {ok:true,ghost_pending:false,draft_suggestion:old};
+    }
+    if(mode==='reading')await new Promise(resolve=>{finishRenewal=resolve});
+    return {ok:true,ghost_pending:false,draft_suggestion:{...old,expires_at:new Date(Date.now()+3911000).toISOString()}};
+  }});
+  const reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  await ghostTabHidden(page,true);
+  const prepared=Date.now();
+  old=nativeSuggestion(35,{latest_message_id:35,ghost_version:version,prepared_at:new Date(prepared).toISOString(),
+    expires_at:new Date(prepared+3600000).toISOString()});
+  await page.route('**/manager/api.php',async route=>{
+    if(route.request().postDataJSON().action!=='detail')return route.fallback();
+    await new Promise(resolve=>{finishDetail=resolve});
+    if(mode==='revoked'||mode==='early'||mode==='failure')return route.fulfill({status:mode==='failure'?503:403,json:{ok:false}});
+    if(mode==='question')state.messages.get(11).push({id:36,sender_type:'customer',text:'Новый вопрос'});
+    if(mode==='version')old={...old,ghost_version:'2'.repeat(64)};
+    if(mode==='edited')state.messages.get(11).at(-1).text='Уже другая поездка';
+    return route.fulfill({json:{ok:true,conversation:{id:11,status:'manager',manager_id:7,channel:'telegram'},
+      messages:state.messages.get(11),ghost_pending:false,draft_suggestion:old}});
+  });
+  await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+3590000});
+  returning=true;
+  await ghostTabHidden(page,false);
+  await expect.poll(()=>!!release&&!!finishDetail).toBe(true);
+  if(mode==='manual')await reply.fill('Свой ответ');
+  await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+11000});
+  release();
+  if(mode==='early'){
+    finishDetail();
+    await expect(reply).toBeHidden();
+    await expect(ghost).toBeHidden();
+    expect(probes).toBe(1);
+    clean(state);return;
+  }
+  try{
+    if(mode==='manual'){
+      await page.waitForTimeout(650);
+      await expect(reply).toHaveValue('Свой ответ');
+      expect(probes).toBe(1);
+      await reply.fill('');
+    }
+    if(mode==='reading')await expect.poll(()=>!!finishRenewal,{timeout:1500}).toBe(true);
+    else await expect(ghost).toBeInViewport({timeout:1400});
+    if(mode==='trip')await page.evaluate(()=>WorkspaceV2ReplyEditor.invalidateTripGhost());
+  }finally{finishDetail()}
+  await settled(page);
+  finishRenewal?.();
+  if(['edited','revoked','trip','version','question'].includes(mode))await expect(ghost).toBeHidden();
+  else await expect(ghost).toBeInViewport({timeout:1300});
+  await settled(page);
+  expect(probes).toBe(2);
   clean(state);
 });

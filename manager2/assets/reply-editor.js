@@ -207,9 +207,24 @@
         const matches=via==='open'||via==='status'||(pendingAtStart&&!S.detail?.draft_suggestion)
           ?detail.messages.some(m=>Number(m.id)===draft.last_tourist_message_id&&m.sender_type==='customer'&&(!m.direction||m.direction==='inbound'))
           :S.detail?.draft_suggestion?.latest_message_id===latest&&ghostKey(S.current,S.detail.draft_suggestion)===key;
-        if(matches&&!dismissedSuggestions.has(key)){
+        const scopeKey=JSON.stringify([{...context(),conversationId:target},latest]);
+        if(via==='refresh'&&ghostProbe?.refresh&&ghostProbe.refresh===window.WorkspaceV2Conversation?.waitForVisibleRefresh?.()){
+          // This exact read lost the race. Do not spend a third request or
+          // discard a newer server lease for an unchanged, still-owned chat.
           detail.draft_suggestion=null;
-          startGhostProbe(JSON.stringify([{...context(),conversationId:target},latest]),key);
+          if(matches&&ghostProbe.key===scopeKey&&ghostProbe.renewalKey===key
+              &&!detail.owner_read&&!detail.supervisor_read&&detail.conversation.status==='manager'
+              &&Number(detail.conversation.manager_id)===Number(S.manager?.id)
+              &&detail.conversation.channel===S.detail.conversation.channel
+              &&detail.conversation.project_key===S.detail.conversation.project_key
+              &&detail.delivery_failure?.category!=='suspended'
+              &&JSON.stringify(detail.messages)===JSON.stringify(S.detail.messages)){
+            ghostProbe.crossed=true;
+            if(readySuggestion()?.key===key)detail.draft_suggestion=S.detail.draft_suggestion;
+          }
+        }else if(matches&&!dismissedSuggestions.has(key)){
+          detail.draft_suggestion=null;
+          startGhostProbe(scopeKey,key);
         }
       }
     }
@@ -232,7 +247,12 @@
       resetGhostProbe();
       return;
     }
-    if(!draft?.ghost_version){delivery=null;return}
+    if(!draft?.ghost_version){
+      const pending=detail.ghost_pending_read;
+      delivery=!draft&&detail.ghost_pending===true&&pending&&(via==='open'||via==='refresh')
+        ?{pending,via}:null;
+      return;
+    }
     const key=ghostKey(Number(c.id),draft);
     if(via==='open'||delivery?.key!==key)delivery={key,via,received:performance.now()};
   }
@@ -315,6 +335,14 @@
   // the composer is empty or the suggestion was ever rendered.
   function ghostReadReceipt(){
     if(!delivery||document.hidden||draftUnavailable()||S.detail.owner_read||S.detail.supervisor_read)return;
+    // Only the existing visible-question acknowledgement may carry this
+    // marker. A ready response or another detail supersedes it immediately.
+    if(delivery.pending){
+      if(S.detail.ghost_pending!==true||S.detail.draft_suggestion||S.detail.ghost_pending_read!==delivery.pending)return;
+      const {message_id,pending_version}=delivery.pending;
+      if(!Number.isSafeInteger(message_id)||message_id<1||typeof pending_version!=='string'||!/^[a-f0-9]{64}$/.test(pending_version))return;
+      return {message_id,pending_version,via:delivery.via};
+    }
     const suggestion=readySuggestion();
     if(suggestion?.key!==delivery.key||typeof suggestion.version!=='string'||!/^[a-f0-9]{64}$/.test(suggestion.version))return;
     return {message_id:suggestion.messageId,version:suggestion.version,via:delivery.via};
@@ -408,6 +436,7 @@
         const requestedAt=Date.now();
         let result=await read();
         if(!current()||!result?.ok)return;
+        if(probe.refresh&&probe.crossed)observed=S.detail;
         if(S.detail!==observed){
           // A concurrent detail refresh still says pending. Never transfer text
           // across snapshots; revalidate once, even on the last scheduled poll.
@@ -425,11 +454,12 @@
           const expires=window.ManagerTime.parse(result.draft_suggestion.expires_at)?.getTime();
           if(!probe.rechecked&&requestedAt<expires&&expires<=Date.now()){
             // A resumed tab can receive its first status near the hour mark.
-            // Let the foreground read settle before asking for the same renewal.
-            await window.WorkspaceV2Conversation?.waitForVisibleRefresh?.();
+            // Give the transcript a head start without waiting for its network timeout.
+            const refresh=window.WorkspaceV2Conversation?.waitForVisibleRefresh?.();
+            if(refresh)await Promise.race([refresh,new Promise(resolve=>setTimeout(resolve,450))]);
             if(ghostProbe!==probe||probe.epoch!==epoch||!sameContext(scope)||S.detail!==observed)return;
             receiveGhostDetail(observed,'status',tripRevision,false,requestedAt);
-            if(ghostProbe!==probe)syncGhost();
+            if(ghostProbe&&ghostProbe!==probe){ghostProbe.refresh=refresh;syncGhost()}
           }else noteGhostDelivery(observed,'status');
         }
       }catch(e){/* Ordinary conversation refresh remains available. */}
