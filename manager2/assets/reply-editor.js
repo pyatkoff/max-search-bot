@@ -158,28 +158,151 @@
   ghostAccept.className='m2ReplyGhostAccept';ghostAccept.type='button';ghostAccept.textContent='Принять подсказку';
   ghost.append(ghostText,ghostTap,ghostAccept);main.insertBefore(ghost,reply);
 
+  const review=document.createElement('div');
+  review.id='m2GhostReview';review.className='replyStatus error';review.hidden=true;review.style.marginTop='6px';
+  review.setAttribute('role','status');review.textContent='Проверьте цену и условия перед отправкой.';
+  main.appendChild(review);
   let ghostExpiry=0,ghostTimer=0,composing=false,acceptedGhost=null,ghostProbe=null;
   const ghostProbeDelays=[500,900,1400,2100,3000];
   const reportedGhostEvents=new Map();
-  function reportGhost(event,suggestion){
+  // Editing an inbound message can replace its prepared answer without
+  // changing either the message ID or the text the manager sees.
+  function ghostKey(conversationId,draft){
+    return JSON.stringify([S.manager?.id,conversationId,draft?.last_tourist_message_id,draft?.ghost_version]);
+  }
+  // Keep only the current version in memory. An opening means switching to
+  // this conversation, including restored sessions, not its first-ever read.
+  let delivery=null,tripRevision=0;
+  function receiveGhostDetail(detail,via,requestedTrip,pendingAtStart=false,requestedAt,emptyAtStart=false){
+    // A detail that began before the profile save can carry an unseen
+    // version. Keep its transcript, but never adopt that Ghost or its poll.
+    if(requestedTrip!==tripRevision){
+      detail.draft_suggestion=null;
+      detail.ghost_pending=false;
+    }
+    // An omitted binding supports older servers. A malformed one must never
+    // downgrade a versioned check to an unbound read.
+    if(detail.ghost_binding!==undefined&&(typeof detail.ghost_binding!=='string'||!/^[a-f0-9]{64}$/.test(detail.ghost_binding))){
+      stopGhostProbe();
+      detail.draft_suggestion=null;
+      detail.ghost_pending=false;
+    }
+    // An edited question can start another job for the same last ID.
+    // Repeated pending snapshots still share the original bounded checks.
+    if(via==='refresh'&&detail.ghost_pending&&!detail.draft_suggestion
+        &&(S.detail?.ghost_pending===false||detail.ghost_binding!==S.detail?.ghost_binding))stopGhostProbe();
+    // A foreground refresh can outlive the pending hint and race a ready
+    // status. Never reuse the old text. Allow one check of the new snapshot.
+    if(ghostProbe){
+      const latest=Number(detail.messages?.at(-1)?.id);
+      const ready=S.detail?.draft_suggestion;
+      ghostProbe.crossed=pendingAtStart&&requestedTrip===tripRevision&&!ghostProbe.rechecked
+        &&detail.ghost_pending===false&&!detail.draft_suggestion
+        &&ghostProbe.key===JSON.stringify([context(),latest]);
+      if(ghostProbe.crossed&&ready?.state==='ready'&&ready.latest_message_id===latest){
+        ghostProbe.rechecked=ghostProbe.deferred=true;
+      }
+    }
+    // A passive preview may have filled an empty screen while this older
+    // transcript was in flight. Recheck that exact version once, never copy it.
+    if(emptyAtStart&&requestedTrip===tripRevision&&detail.ghost_pending===false&&!detail.draft_suggestion
+        &&!detail.owner_read&&!detail.supervisor_read&&detail.conversation.status==='manager'
+        &&Number(detail.conversation.manager_id)===Number(S.manager?.id)){
+      const shown=readySuggestion();
+      if(shown?.version&&!dismissedSuggestions.has(shown.key)
+          &&JSON.stringify(detail.messages)===JSON.stringify(S.detail.messages)){
+        startGhostProbe(JSON.stringify([context(),shown.latestMessageId]),shown.key);
+      }
+    }
+    // A detail may cross expiry in transit. Only the server can renew it.
+    const draft=detail.draft_suggestion;
+    if(requestedAt&&detail.ghost_pending===false&&draft?.state==='ready'
+        &&draft.next_action!=='no_contact'&&typeof draft.draft==='string'&&draft.draft.trim()
+        &&typeof draft.ghost_version==='string'&&/^[a-f0-9]{64}$/.test(draft.ghost_version)){
+      const latest=Number(detail.messages?.at(-1)?.id),expires=window.ManagerTime.parse(draft.expires_at)?.getTime();
+      if(requestedAt<expires&&expires<=Date.now()&&draft.latest_message_id===latest){
+        // Opening is admitted before S.current moves to the selected chat.
+        const target=Number(detail.conversation.id),key=ghostKey(target,draft);
+        const matches=via==='open'||via==='status'||(pendingAtStart&&!S.detail?.draft_suggestion)
+          ?detail.messages.some(m=>Number(m.id)===draft.last_tourist_message_id&&m.sender_type==='customer'&&(!m.direction||m.direction==='inbound'))
+          :S.detail?.draft_suggestion?.latest_message_id===latest&&ghostKey(S.current,S.detail.draft_suggestion)===key;
+        const scopeKey=JSON.stringify([{...context(),conversationId:target},latest]);
+        if(via==='refresh'&&ghostProbe?.refresh&&ghostProbe.refresh===window.WorkspaceV2Conversation?.waitForVisibleRefresh?.()){
+          // This exact read lost the race. Do not spend a third request or
+          // discard a newer server lease for an unchanged, still-owned chat.
+          detail.draft_suggestion=null;
+          if(matches&&ghostProbe.key===scopeKey&&ghostProbe.renewalKey===key
+              &&!detail.owner_read&&!detail.supervisor_read&&detail.conversation.status==='manager'
+              &&Number(detail.conversation.manager_id)===Number(S.manager?.id)
+              &&detail.conversation.channel===S.detail.conversation.channel
+              &&detail.conversation.project_key===S.detail.conversation.project_key
+              &&detail.delivery_failure?.category!=='suspended'
+              &&JSON.stringify(detail.messages)===JSON.stringify(S.detail.messages)){
+            ghostProbe.crossed=true;
+            if(readySuggestion()?.key===key)detail.draft_suggestion=S.detail.draft_suggestion;
+          }
+        }else if(matches&&!dismissedSuggestions.has(key)){
+          detail.draft_suggestion=null;
+          startGhostProbe(scopeKey,key);
+        }
+      }
+    }
+    noteGhostDelivery(detail,via);
+  }
+  function stopGhostProbe(){
+    clearTimeout(ghostProbe?.timer);
+    ghostProbe?.controller?.abort();
+    ghostProbe=null;
+  }
+  function resetGhostProbe(){
+    stopGhostProbe();
+    acceptedGhost=delivery=null;
+  }
+  function noteGhostDelivery(detail,via){
+    const c=detail.conversation,draft=detail.draft_suggestion;
+    if(detail.owner_read||detail.supervisor_read
+        ||c?.status!=='manager'||Number(c.manager_id)!==Number(S.manager?.id)){
+      // Reassignment can keep the same open conversation and last message.
+      resetGhostProbe();
+      return;
+    }
+    if(!draft?.ghost_version){
+      const pending=detail.ghost_pending_read;
+      delivery=!draft&&detail.ghost_pending===true&&pending&&(via==='open'||via==='refresh')
+        ?{pending,via}:null;
+      return;
+    }
+    const key=ghostKey(Number(c.id),draft);
+    if(via==='open'||delivery?.key!==key)delivery={key,via,received:performance.now()};
+  }
+  function reportGhost(event,suggestion,accepting=false){
     const record=reportedGhostEvents.get(suggestion.key)||{events:new Set(),sent:Promise.resolve()};
     if(record.events.has(event))return;
+    let attempts=2;
     if(event==='shown'){
-      // Multiple observers may see the same appearance. Only a fresh render
-      // after hiding or switching drafts may retry an unconfirmed impression.
-      if(record.appearance===ghostAppearance)return;
+      // Ignore repeated observer callbacks. Explicit acceptance of the visible
+      // text can recover one missing receipt before accepted and edited.
+      if(record.appearance===ghostAppearance){
+        if(!accepting)return;
+        attempts=1;
+      }
       record.appearance=ghostAppearance;
+      if(delivery?.key===suggestion.key){
+        // A retry after acceptance must not include the manager's decision time.
+        record.delivery??={via:delivery.via,to_visible_ms:Math.round(performance.now()-delivery.received)};
+      }
     }else record.events.add(event);
     // Serialize shown → accepted → edited. A successful HTTP response can
     // still mean no event was recorded. Retry once within the original scope.
     record.sent=record.sent.then(async()=>{
       if(event==='shown'&&record.events.has(event))return;
-      const {conversationId,messageId,latestMessageId,key,expires}=suggestion;
-      for(let attempt=0;attempt<2;attempt++){
-        if(JSON.stringify([S.manager?.id,S.current,messageId])!==key
+      const {conversationId,messageId,latestMessageId,key,expires,version}=suggestion;
+      for(let attempt=0;attempt<attempts;attempt++){
+        if(ghostKey(S.current,S.detail?.draft_suggestion)!==key
           ||Number(S.detail?.messages?.at(-1)?.id)!==latestMessageId||Date.now()>=expires)return;
         try{
-          const result=await api('ghost_text_event',{event,conversation_id:conversationId,message_id:messageId});
+          const result=await api('ghost_text_event',{event,conversation_id:conversationId,message_id:messageId,
+            ghost_version:version,ghost_delivery:event==='shown'?record.delivery:undefined});
           if(result?.recorded===true){record.events.add(event);return}
         }catch{/* Best effort only. Never block the editor. */}
       }
@@ -198,15 +321,19 @@
       acceptedGhost=null;
     }
   });
-  function ghostEditorBlocked(){
-    return unavailable()||reply.disabled||reply.value!==''||document.hidden||composing
+  function ghostEditorBlocked({receiving=false}={}){
+    const mobile=window.WorkspaceV2Mobile;
+    // Typing hides the suggestion and prevents new requests. A read already
+    // in flight can still populate the same snapshot without touching the draft.
+    return unavailable()||reply.disabled||(!receiving&&reply.value!=='')||document.hidden||composing
+      ||(mobile?.isMobile()&&mobile.getScreen?.()!=='conversation')
       ||window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()===false
       ||window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()
       ||$('replyFile')?.files?.length;
   }
-  function currentSuggestion(){
+  function readySuggestion(){
     const detail=S.detail,draft=detail?.draft_suggestion;
-    if(ghostEditorBlocked()||draft?.state!=='ready'||draft.next_action==='no_contact'
+    if(draft?.state!=='ready'||draft.next_action==='no_contact'
       ||typeof draft.draft!=='string'||!draft.draft.trim())return null;
     const latest=detail.messages?.at(-1),latestId=Number(latest?.id);
     const id=draft.last_tourist_message_id;
@@ -214,18 +341,58 @@
     if(draft.latest_message_id===undefined){
       if(latest.sender_type!=='customer'||id!==latestId)return null;
     }else if(draft.latest_message_id!==latestId||id>latestId)return null;
-    const key=JSON.stringify([S.manager.id,S.current,id]);
+    const key=ghostKey(S.current,draft);
     const expires=window.ManagerTime.parse(draft.expires_at)?.getTime();
-    if(!(expires>Date.now())||dismissedSuggestions.has(key))return null;
-    return {text:draft.draft,key,expires,conversationId:Number(S.current),messageId:id,latestMessageId:latestId};
+    if(!(expires>Date.now()))return null;
+    return {text:draft.draft,key,version:draft.ghost_version,expires,conversationId:Number(S.current),messageId:id,latestMessageId:latestId};
   }
-  let renderedGhostKey=null,ghostAppearance=0;
-  function reportVisibleGhost(){
+  function currentSuggestion(){
+    const suggestion=ghostEditorBlocked()?null:readySuggestion();
+    return suggestion&&!dismissedSuggestions.has(suggestion.key)?suggestion:null;
+  }
+  // Delivery alongside a visible customer question is independent of whether
+  // the composer is empty or the suggestion was ever rendered.
+  function ghostReadReceipt(){
+    if(!delivery||document.hidden||draftUnavailable()||S.detail.owner_read||S.detail.supervisor_read)return;
+    // Only the existing visible-question acknowledgement may carry this
+    // marker. A ready response or another detail supersedes it immediately.
+    if(delivery.pending){
+      if(S.detail.ghost_pending!==true||S.detail.draft_suggestion||S.detail.ghost_pending_read!==delivery.pending)return;
+      const {message_id,pending_version}=delivery.pending;
+      if(!Number.isSafeInteger(message_id)||message_id<1||typeof pending_version!=='string'||!/^[a-f0-9]{64}$/.test(pending_version))return;
+      return {message_id,pending_version,via:delivery.via};
+    }
+    const suggestion=readySuggestion();
+    if(suggestion?.key!==delivery.key||typeof suggestion.version!=='string'||!/^[a-f0-9]{64}$/.test(suggestion.version))return;
+    return {message_id:suggestion.messageId,version:suggestion.version,via:delivery.via};
+  }
+  let renderedGhostKey=null,ghostAppearance=0,ghostPress=null;
+  // A modal can leave the entire editor in the viewport but inaccessible.
+  // Some viewers remove their dialog instead of firing a close event.
+  const coverSelector=window.CSS?.supports?.('selector(dialog:modal)')
+    ?'dialog:modal:not(#m2ReplyEditor)':'dialog[open]:not(#m2ReplyEditor):not([role="region"])';
+  let coverObserver=null;
+  function behindDialog(){
+    const cover=document.querySelector(coverSelector);
+    if(!cover)return false;
+    if(!coverObserver&&typeof MutationObserver==='function'){
+      coverObserver=new MutationObserver(()=>{
+        if(cover.isConnected&&cover.open)return;
+        coverObserver.disconnect();coverObserver=null;
+        requestAnimationFrame(reportVisibleGhost);
+      });
+      coverObserver.observe(cover,{attributes:true,attributeFilter:['open']});
+      coverObserver.observe(cover.parentNode,{childList:true});
+    }
+    return true;
+  }
+  function reportVisibleGhost(source){
     const suggestion=currentSuggestion();
     if(!suggestion||ghost.hidden||renderedGhostKey!==suggestion.key||ghostText.textContent!==suggestion.text)return;
+    if(behindDialog())return;
     const bounds=ghost.getBoundingClientRect();
     if(bounds.width>0&&bounds.height>0&&bounds.bottom>0&&bounds.right>0&&bounds.top<innerHeight&&bounds.left<innerWidth)
-      reportGhost('shown',suggestion);
+      reportGhost('shown',suggestion,source==='accept');
   }
   if(typeof IntersectionObserver==='function'){
     new IntersectionObserver(entries=>{
@@ -233,11 +400,20 @@
     }).observe(ghost);
   }
   function renderGhost(){
+    const version=window.WorkspaceV2Conversation?.draftGhostVersion?.();
+    const accepted=version&&reply.value!==''&&!draftUnavailable();
+    const active=accepted?readySuggestion():null;
+    const replaced=typeof active?.version==='string'&&/^[a-f0-9]{64}$/.test(active.version)?active.version!==version:undefined;
+    const changed=accepted&&(window.WorkspaceV2Conversation?.rememberGhostReplacement?.(replaced)??replaced);
+    const stale=!!accepted&&!!(changed||window.WorkspaceV2Conversation?.ghostProfileSaved?.());
+    const reviewChanged=review.hidden===stale;
+    if(reviewChanged)review.hidden=!stale;
     const suggestion=currentSuggestion(),text=suggestion?.text||'';
     const hidden=!suggestion,key=suggestion?.key??null,keyChanged=renderedGhostKey!==key;
     if(suggestion&&keyChanged)++ghostAppearance;
     renderedGhostKey=key;
     const visibilityChanged=ghost.hidden!==hidden, textChanged=ghostText.textContent!==text;
+    if(ghostPress&&(textChanged||keyChanged))ghostPress.changed=true;
     if(textChanged)ghostText.textContent=text;
     // The composer observes hidden attributes throughout its subtree.
     if(visibilityChanged)ghost.hidden=hidden;
@@ -247,57 +423,102 @@
       clearTimeout(ghostTimer);ghostExpiry=expires;
       if(expires)ghostTimer=setTimeout(syncGhost,Math.min(expires-Date.now(),2147483647));
     }
-    return visibilityChanged||textChanged;
+    return visibilityChanged||textChanged||reviewChanged;
   }
   // Keep the initial cadence and cover the rest of the server's 12 s pending
   // window. Skip missed slots instead of replaying them after a slow request.
   const ghostProbeOffsets=[];
   for(const wait of [...ghostProbeDelays,1800,2300])ghostProbeOffsets.push((ghostProbeOffsets.at(-1)||0)+wait);
+  let mismatchRefresh;
+  function startGhostProbe(key,renewalKey=null){
+    const recheck=!!renewalKey;
+    stopGhostProbe();
+    // Never chain automatic reloads, even if a stale replica alternates
+    // bindings. The next ordinary transcript refresh remains available.
+    const refreshed=mismatchRefresh&&mismatchRefresh===window.WorkspaceV2Conversation?.waitForVisibleRefresh?.();
+    ghostProbe={key,renewalKey,refreshed,next:recheck?ghostProbeOffsets.length:0,timer:0,reading:false,rechecked:recheck,
+      started:Date.now(),resume:false,resumed:recheck,epoch:0,crossed:recheck,deferred:recheck};
+  }
   function scheduleGhostProbe(){
-    const mobile=window.WorkspaceV2Mobile;
-    const isOpen=()=>!mobile?.isMobile()||mobile.getScreen?.()==='conversation';
     const detail=S.detail,latestId=Number(detail?.messages?.at(-1)?.id);
-    if(!isOpen()||ghostEditorBlocked()||!detail?.ghost_pending||detail.draft_suggestion||!Number.isSafeInteger(latestId)||latestId<1)return;
+    if(ghostEditorBlocked()||!detail||detail.draft_suggestion||!Number.isSafeInteger(latestId)||latestId<1)return;
+    if(!detail.ghost_pending&&!(ghostProbe?.crossed&&ghostProbe.deferred))return;
     const scope=context(),key=JSON.stringify([scope,latestId]);
     if(ghostProbe?.key!==key){
-      clearTimeout(ghostProbe?.timer);
-      ghostProbe?.controller?.abort();
-      ghostProbe={key,next:0,timer:0,reading:false,rechecked:false,started:Date.now(),resume:false,resumed:false,epoch:0};
+      if(!detail.ghost_pending)return;
+      startGhostProbe(key);
     }
     const probe=ghostProbe;
     if(probe.timer||probe.reading)return;
+    // A context mismatch invalidates this binding. Defer the single visible
+    // reload while typing. An unchanged pending snapshot cannot start a loop.
+    if(probe.changed){
+      if(!probe.refreshed){
+        probe.refreshed=true;
+        void window.WorkspaceV2Conversation?.refreshVisible?.();
+        mismatchRefresh=window.WorkspaceV2Conversation?.waitForVisibleRefresh?.();
+      }
+      return;
+    }
     const elapsed=Date.now()-probe.started;
     while(probe.next<ghostProbeOffsets.length&&ghostProbeOffsets[probe.next]<=elapsed)++probe.next;
     const resume=probe.resume,epoch=probe.epoch;
-    if(!resume&&probe.next>=ghostProbeOffsets.length)return;
-    const current=()=>ghostProbe===probe&&probe.epoch===epoch&&sameContext(scope)&&isOpen()&&!ghostEditorBlocked()
-      &&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&Number(S.detail.messages?.at(-1)?.id)===latestId;
+    if(!resume&&!probe.deferred&&probe.next>=ghostProbeOffsets.length)return;
+    const current=()=>ghostProbe===probe&&probe.epoch===epoch&&sameContext(scope)&&!ghostEditorBlocked({receiving:probe.reading})
+      &&(S.detail?.ghost_pending||probe.crossed&&(probe.reading||probe.deferred))
+      &&!S.detail.draft_suggestion&&Number(S.detail.messages?.at(-1)?.id)===latestId;
     // Give the normal foreground refresh a short head start: it can supply
     // the suggestion itself and make the lightweight check unnecessary.
-    const delay=resume?200:ghostProbeOffsets[probe.next]-elapsed;
+    const delay=resume?200:probe.deferred?0:ghostProbeOffsets[probe.next]-elapsed;
     probe.timer=setTimeout(async()=>{
       probe.timer=0;
       if(!current())return;
       let observed=S.detail;
       if(resume){probe.resume=false;probe.resumed=true}
-      else ++probe.next;
+      else if(!probe.deferred)++probe.next;
+      probe.deferred=false;
       probe.reading=true;
       probe.controller=typeof AbortController==='function'?new AbortController():null;
       try{
-        const read=()=>api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId},{isCurrent:current,signal:probe.controller?.signal});
+        const read=async()=>{
+          const binding=S.detail.ghost_binding;
+          const result=await api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId,
+            ...(binding?{ghost_binding:binding}:{})},{isCurrent:current,signal:probe.controller?.signal});
+          if(result?.ghost_context_changed===true){
+            if(result.ok&&binding&&current()&&S.detail.ghost_binding===binding)probe.changed=true;
+            return;
+          }
+          return result;
+        };
+        const requestedAt=Date.now();
         let result=await read();
         if(!current()||!result?.ok)return;
+        if(probe.refresh&&probe.crossed)observed=S.detail;
         if(S.detail!==observed){
           // A concurrent detail refresh still says pending. Never transfer text
           // across snapshots; revalidate once, even on the last scheduled poll.
           if(probe.rechecked||result.draft_suggestion?.state!=='ready'||result.draft_suggestion.latest_message_id!==latestId)return;
           probe.rechecked=true;
+          if(reply.value!==''){probe.deferred=true;return}
           observed=S.detail;
           result=await read();
           if(!current()||S.detail!==observed||!result?.ok)return;
         }
-        if(result.draft_suggestion?.latest_message_id===latestId)observed.draft_suggestion=result.draft_suggestion;
+        if(probe.renewalKey&&ghostKey(scope.conversationId,result.draft_suggestion)!==probe.renewalKey)return;
         observed.ghost_pending=result.ghost_pending===true;
+        if(result.draft_suggestion?.latest_message_id===latestId){
+          observed.draft_suggestion=result.draft_suggestion;
+          const expires=window.ManagerTime.parse(result.draft_suggestion.expires_at)?.getTime();
+          if(!probe.rechecked&&requestedAt<expires&&expires<=Date.now()){
+            // A resumed tab can receive its first status near the hour mark.
+            // Give the transcript a head start without waiting for its network timeout.
+            const refresh=window.WorkspaceV2Conversation?.waitForVisibleRefresh?.();
+            if(refresh)await Promise.race([refresh,new Promise(resolve=>setTimeout(resolve,450))]);
+            if(ghostProbe!==probe||probe.epoch!==epoch||!sameContext(scope)||S.detail!==observed)return;
+            receiveGhostDetail(observed,'status',tripRevision,false,requestedAt);
+            if(ghostProbe&&ghostProbe!==probe){ghostProbe.refresh=refresh;syncGhost()}
+          }else noteGhostDelivery(observed,'status');
+        }
       }catch(e){/* Ordinary conversation refresh remains available. */}
       finally{
         probe.reading=false;probe.controller=null;
@@ -305,12 +526,32 @@
       }
     },delay);
   }
+  function isGhostDismissed(draft){
+    return typeof draft?.ghost_version==='string'&&/^[a-f0-9]{64}$/.test(draft.ghost_version)&&dismissedSuggestions.has(ghostKey(S.current,draft));
+  }
+  function dismissGhost(key){
+    dismissedSuggestions.add(key);
+    if(dismissedSuggestions.size>100)dismissedSuggestions.delete(dismissedSuggestions.values().next().value);
+  }
+  function invalidateTripGhost({external=false}={}){
+    ++tripRevision;
+    // A confirmed save can precede the next ready version.
+    window.WorkspaceV2Conversation?.markGhostProfileSaved?.();
+    // A local save supersedes the old version. For an external save the
+    // detail may already carry its successor, so allow a fresh server check.
+    const draft=S.detail?.draft_suggestion;
+    if(!external&&draft?.ghost_version)dismissGhost(ghostKey(S.current,draft));
+    resetGhostProbe();
+    if(S.detail){S.detail.draft_suggestion=null;S.detail.ghost_pending=false}
+    syncGhost();
+  }
   function syncGhost(){if(renderGhost())schedule();scheduleGhostProbe()}
   function acceptGhost({focus=true}={}){
     const suggestion=currentSuggestion();if(!suggestion)return false;
-    reportVisibleGhost();
+    reportVisibleGhost('accept');
     reply.value=suggestion.text;
     reply.dispatchEvent(new Event('input',{bubbles:true}));
+    window.WorkspaceV2Conversation?.rememberAcceptedGhost?.(suggestion.version);
     acceptedGhost=suggestion;
     reportGhost('accepted',suggestion);
     if(focus)reply.focus({preventScroll:true});
@@ -318,9 +559,18 @@
     if(focus)revealCaret();
     return true;
   }
-  ghostAccept.addEventListener('click',()=>acceptGhost());
+  // A refresh can replace the offer under a finger without replacing the button.
+  ghost.addEventListener('pointerdown',()=>{ghostPress={changed:false}});
+  ghost.addEventListener('pointercancel',()=>{ghostPress=null});
+  function clickGhost(event){
+    // Touch can retarget a tap that began on the empty textarea.
+    const press=ghostPress;ghostPress=null;
+    if(event.detail&&(!press||press.changed))return;
+    acceptGhost({focus:event.currentTarget===ghostAccept});
+  }
+  ghostAccept.addEventListener('click',clickGhost);
   ghostTap.addEventListener('mousedown',event=>event.preventDefault());
-  ghostTap.addEventListener('click',()=>acceptGhost({focus:false}));
+  ghostTap.addEventListener('click',clickGhost);
   reply.addEventListener('compositionstart',()=>{syncEdits();imeScope=context();composing=true;syncGhost()});
   reply.addEventListener('compositionend',()=>{
     // A final insertCompositionText can arrive after compositionend. Keep
@@ -335,8 +585,7 @@
     if(event.defaultPrevented||event.isComposing||event.repeat||event.shiftKey||event.altKey||event.ctrlKey||event.metaKey)return;
     const suggestion=currentSuggestion();if(!suggestion)return;
     if(event.key==='Escape'){
-      dismissedSuggestions.add(suggestion.key);
-      if(dismissedSuggestions.size>100)dismissedSuggestions.delete(dismissedSuggestions.values().next().value);
+      dismissGhost(suggestion.key);
       syncGhost();
     }else if(narrow.matches?event.key===' ':['Tab','ArrowRight'].includes(event.key))acceptGhost();
     else return;
@@ -352,8 +601,13 @@
     }
     syncGhost();
   });
-  const media=$('mediaSelection');
-  if(media&&typeof MutationObserver==='function')new MutationObserver(syncGhost).observe(media,{attributes:true,childList:true});
+  if(typeof MutationObserver==='function'){
+    const observer=new MutationObserver(syncGhost),media=$('mediaSelection'),root=$('workspaceRoot');
+    if(media)observer.observe(media,{attributes:true,childList:true});
+    // The mobile card covers the composer without moving it out of the viewport.
+    // Back can reveal the same detail without a refresh or an intersection change.
+    if(root)observer.observe(root,{attributes:true,attributeFilter:['data-mobile-screen']});
+  }
   function ghostSuggestion(){return !ghost.hidden?ghost:reply.value===''?main.querySelector('.aiSuggestionGhost:not([hidden])'):null}
   function positionGhost(){
     const overlay=ghostSuggestion();if(!overlay)return;
@@ -456,6 +710,7 @@
     resize();restoreSelection(saved,restoreFocus&&current);
   }
   function sync(){
+    if(window.WorkspaceV2Conversation?.hasReadAccess?.()===false)resetGhostProbe();
     syncEdits();
     if(view&&(!sameContext(view.context)||unavailable()))close(false);
     expand.disabled=!!reply.disabled||!!unavailable();syncGhost();
@@ -493,8 +748,7 @@
     if($('messages'))observer.observe($('messages'));
   }
   function settleGhostEvents(conversationId){
-    const c=S.detail?.draft_suggestion;
-    const key=JSON.stringify([S.manager.id,conversationId,c?.last_tourist_message_id]);
+    const key=ghostKey(conversationId,S.detail?.draft_suggestion);
     const pending=reportedGhostEvents.get(key)?.sent;
     if(!pending)return;
     // Audit acknowledgement is best-effort. It cannot strand a human send.
@@ -503,6 +757,6 @@
       pending.finally(()=>{clearTimeout(timer);resolve()});
     });
   }
-  window.WorkspaceV2ReplyEditor={resize,sync,close,syncGhost,settleGhostEvents};
+  window.WorkspaceV2ReplyEditor={resize,sync,close,syncGhost,settleGhostEvents,receiveGhostDetail,ghostReadReceipt,invalidateTripGhost,isGhostDismissed,get tripRevision(){return tripRevision}};
   sync();
 })();
