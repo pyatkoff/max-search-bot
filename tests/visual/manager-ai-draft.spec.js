@@ -2460,17 +2460,28 @@ test('Native Ghost Text separates prepared attempts in one second '+mode+' '+wid
   if(manual)await reply.fill('Мой ответ');
   await openAi(page);
   await expect(page.locator('.aiDraftText')).toHaveText('Прежние условия');
-  // The independent transcript poll cannot supply the new text here.
-  await page.route('**/manager/api.php',route=>route.request().postDataJSON().action==='detail'
-    ?route.fulfill({status:503,json:{ok:false}}):route.fallback());
+  // The periodic detail read can still be in flight when status arrives.
+  // refreshVisible coalesces that read, so let either path serve the new detail.
+  let allowDetail;
+  const detailReady=new Promise(resolve=>{allowDetail=resolve});
+  await page.route('**/manager/api.php',async route=>{
+    if(route.request().postDataJSON().action!=='detail')return route.fallback();
+    if(mode!=='newer')return route.fulfill({status:503,json:{ok:false}});
+    await detailReady;
+    return route.fallback();
+  });
   next=replacement;
   await page.clock.fastForward(16000);
   await expect.poll(()=>state.statusCalls().length).toBe(2);
   if(mode==='newer'){
     await expect.poll(()=>!!releaseStatus).toBe(true);
-    await page.unroute('**/manager/api.php');
-    await refreshGhost(page,state,35,{latest_message_id:35,ghost_version:'c'.repeat(64),draft:'Новый снимок'});
+    state.suggestions.set(11,nativeSuggestion(35,{latest_message_id:35,ghost_version:'c'.repeat(64),draft:'Новый снимок'}));
+    allowDetail();
+    await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+    await expect(ghost).toHaveText('Новый снимок');
+    const status=page.waitForResponse(r=>r.url().endsWith('/manager/ai-draft.php')&&r.request().postDataJSON().action==='prepared_status');
     releaseStatus();
+    await (await status).finished();
     await settled(page);
     await expect(ghost).toHaveText('Новый снимок');
     expect(state.previewCalls()).toHaveLength(1);
