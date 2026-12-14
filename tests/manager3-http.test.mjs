@@ -93,7 +93,8 @@ export async function fixture(t,{dir:existing,script=router}={}) {
   const dir=existing ?? await mkdtemp(join(tmpdir(),'m3-http-'));
   const path=join(dir,'router.php');
   await writeFile(path,script);
-  const php=spawn('php',['-d','session.save_path='+dir,'-d','session.cache_limiter=public',
+  const php=spawn('php',[...(existing?['-d','allow_url_fopen=0','-d','disable_functions=curl_init,curl_exec,curl_setopt_array,curl_setopt,curl_getinfo,curl_errno,curl_close']:[]),
+    '-d','session.save_path='+dir,'-d','session.cache_limiter=public',
     '-d','session.use_strict_mode=1','-d','display_errors=0','-S','127.0.0.1:0',path],
     {cwd:dir,env:{...process.env,TEST_ROOT:fileURLToPath(new URL('..',import.meta.url)),
       TEST_TRANSCRIPT_TIME:new Date(Date.now()-60000).toISOString().slice(0,19).replace('T',' ')}});
@@ -328,6 +329,31 @@ test('session admission discloses only the existing credentials to an active sam
 // Only the small shared read layer is present. Add each projection to the
 // fixture *after* verifying the preceding route works without its files.
 const isolated = String.raw`<?php
+// The isolated PHP process has no network transport. Only the two synthetic
+// Telegram responses below are available, through the real stream callbacks.
+foreach (['CURLOPT_CONNECTTIMEOUT','CURLOPT_TIMEOUT','CURLOPT_FOLLOWLOCATION','CURLOPT_PROTOCOLS',
+    'CURLPROTO_HTTPS','CURLOPT_SSL_VERIFYPEER','CURLOPT_SSL_VERIFYHOST','CURLOPT_WRITEFUNCTION',
+    'CURLOPT_POST','CURLOPT_POSTFIELDS','CURLINFO_HTTP_CODE'] as $i=>$name) {
+    if (!defined($name)) define($name, 100000+$i);
+}
+function curl_init($url) { return (object)['url'=>$url,'options'=>[]]; }
+function curl_setopt_array($ch,$options) { $ch->options=$options; return true; }
+function curl_setopt($ch,$key,$value) { $ch->options[$key]=$value; return true; }
+function curl_getinfo($ch,$key) { return $key===CURLINFO_HTTP_CODE ? 200 : null; }
+function curl_errno($ch) { return 0; }
+function curl_close($ch) {}
+function curl_exec($ch) {
+    if (($_SERVER['HTTP_X_TEST_MEDIA']??'')!=='telegram') throw new RuntimeException('unexpected media fetch');
+    $data=match ($ch->url) {
+        'https://api.telegram.org/botsynthetic/getFile'=>
+            ($ch->options[CURLOPT_POSTFIELDS]??null)==='file_id=synthetic'
+                ? '{"ok":true,"result":{"file_path":"documents/trip.pdf"}}'
+                : throw new RuntimeException('unexpected file'),
+        'https://api.telegram.org/file/botsynthetic/documents/trip.pdf'=>file_get_contents(__DIR__.'/archive/trip.pdf'),
+        default=>throw new RuntimeException('unexpected URL'),
+    };
+    return $ch->options[CURLOPT_WRITEFUNCTION]($ch,$data)===strlen($data);
+}
 if (PHP_SAPI !== 'cli-server' || $_SERVER['REMOTE_ADDR'] !== '127.0.0.1') exit;
 require __DIR__.'/services/Manager3ReadHttp.php';
 $_SERVER['SCRIPT_NAME'] = $_SERVER['REQUEST_URI'];
@@ -357,6 +383,18 @@ $pdo->exec("CREATE TABLE projects(id INTEGER PRIMARY KEY,project_key TEXT,displa
     CREATE TABLE messages(id INTEGER PRIMARY KEY,conversation_id INTEGER,direction TEXT,sender_type TEXT,text TEXT,
         created_at TEXT,channel TEXT,metadata_json TEXT);
     INSERT INTO messages VALUES(10,9,'inbound','customer','Есть багаж?',datetime('now'),'telegram','{}');");
+if (isset($_SERVER['HTTP_X_TEST_MEDIA'])) {
+    putenv('MAX_SEARCH_INCOMING_MEDIA_DIR='.__DIR__.'/archive');
+    $channel=$_SERVER['HTTP_X_TEST_MEDIA']==='max'?'max':'telegram';
+    $item=$channel==='max'
+        ? ['type'=>'image','provider'=>'max','local_media'=>['id'=>str_repeat('a',32),'type'=>'image']]
+        : ['type'=>'file','provider'=>'telegram','telegram_file_id'=>'synthetic','size'=>$_SERVER['HTTP_X_TEST_MEDIA']==='oversize'?25000000:128];
+    if ($channel==='telegram') define('TELEGRAM_BOT_TOKEN','synthetic');
+    $pdo->exec('ALTER TABLE conversations ADD COLUMN external_chat_id TEXT');
+    $pdo->prepare('UPDATE conversations SET channel=? WHERE id=9')->execute([$channel]);
+    $pdo->prepare('UPDATE messages SET channel=?,metadata_json=? WHERE id=10')
+        ->execute([$channel,json_encode(['attachments'=>[$item]],JSON_THROW_ON_ERROR)]);
+}
 if (isset($_SERVER['HTTP_X_TEST_REVOKED'])) $pdo->exec('DELETE FROM manager_projects');
 $pdo->exec('PRAGMA query_only=ON');
 Manager3ReadHttp::serve(ManagerHttp::startJson(...));
@@ -407,6 +445,43 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
   const detail=await read(request);
   assert.equal(detail.messages[0].text,'Есть багаж?');
   assert.equal(detail.ghost_audit,null);
+  for (const path of [
+    'integrations/MaxCredentialProvider.php',
+    'integrations/MaxInboundMediaDownloadAdapter.php',
+    'services/DiagnosticLogger.php',
+    'services/ManagerMaxMediaService.php',
+    'services/ManagerMediaConversation.php',
+    'services/ManagerTelegramMediaService.php',
+    'services/MaxInboundMediaArchiveService.php',
+    'services/ProjectClientCredentialStore.php',
+    'services/ProjectClientRegistry.php',
+    'services/ProjectMaxConnection.php',
+  ]) await copy(path);
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/2kAAAAASUVORK5CYII=','base64');
+  await mkdir(join(dir,'archive'));
+  await writeFile(join(dir,'archive','a'.repeat(32)+'.bin'),png);
+  const pdf=Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n');
+  await writeFile(join(dir,'archive','trip.pdf'),pdf);
+  for (const channel of ['max','telegram','oversize']) {
+    const source={'X-Test-Media':channel};
+    const message=(await read(request,200,source)).messages[0];
+    const {index,revision}=message.attachments[0];
+    const fields={...request,action:'attachment',message_id:message.id,attachment:index,revision};
+    const stale=(revision[0]==='0'?'1':'0')+revision.slice(1);
+    await read({...fields,revision:stale},404,source);
+    await read(fields,403,{...source,'X-Test-Revoked':'1'});
+    if (channel==='oversize') {
+      await read(fields,413,source);
+      continue;
+    }
+    const download=await fetch(base+'/manager/manager3-read.php',{method:'POST',
+      headers:{...headers,...source},body:JSON.stringify(fields)});
+    assert.equal(download.status,200);
+    assert.equal(download.headers.get('cache-control'),'no-store');
+    assert.equal(download.headers.get('content-disposition'),'attachment');
+    assert.equal(download.headers.get('content-type'),channel==='max'?'image/png':'application/pdf');
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()),channel==='max'?png:pdf);
+  }
   for (const fields of [request,{action:'inbox',csrf}]) {
     assert.deepEqual(await read(fields,403,{'X-Test-Revoked':'1'}),{ok:false,error:'unavailable'});
   }

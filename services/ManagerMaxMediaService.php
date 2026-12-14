@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/ConversationDb.php';
-require_once __DIR__.'/ManagerConversationService.php';
+require_once __DIR__.'/ManagerMediaConversation.php';
 require_once __DIR__.'/MaxInboundMediaArchiveService.php';
 require_once __DIR__.'/ProjectMaxConnection.php';
 
@@ -16,7 +16,7 @@ final class ManagerMaxMediaService
         $q->execute([$messageId]);
         $row = $q->fetch();
         if (!$row || (string)$row['channel'] !== 'max' || (string)$row['direction'] !== 'inbound') return null;
-        $conversation = ManagerConversationService::visibleConversation((int)$row['conversation_id'], $managerId);
+        $conversation = ManagerMediaConversation::visible((int)$row['conversation_id'], $managerId);
         if (!$conversation || (string)$conversation['channel'] !== 'max'
             || ProjectMaxConnection::forConversation($conversation) === null) return null;
         $meta = json_decode((string)($row['metadata_json'] ?? ''), true);
