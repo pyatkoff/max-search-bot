@@ -6,7 +6,7 @@ require_once __DIR__.'/ManagerConversationAccessPolicy.php';
 require_once __DIR__.'/ProjectConfig.php';
 require_once __DIR__.'/../integrations/MaxCustomerAvatarAdapter.php';
 
-/** Optional channel portraits. No business writes; never called by list/detail APIs. */
+/** Optional channel portraits. List APIs can read bounded cached thumbnails only. Provider calls stay outside list/detail APIs. */
 final class ManagerCustomerAvatarService
 {
     public const MAX_BYTES = 262144;
@@ -29,6 +29,53 @@ final class ManagerCustomerAvatarService
         $this->max=$max ?? new MaxCustomerAvatarAdapter();
     }
 
+    private static function cacheKey(array $identity, bool $full, int $photo): string
+    {
+        $cacheIdentity=[(string)$identity['project_key'],(string)$identity['channel'],(string)$identity['external_user_id']];
+        // Version the newly supported provider and bind its stored-message proof
+        // to this conversation/channel, without invalidating Telegram's cache.
+        if ($identity['channel']==='max') $cacheIdentity=['max-private-v1',...$cacheIdentity,(int)$identity['id'],(int)$identity['customer_channel_id']];
+        if ($full) $cacheIdentity=['full-v1',...$cacheIdentity,$photo];
+        return hash('sha256',json_encode($cacheIdentity,JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * Only for rows already admitted by the current manager's conversation ACL.
+     * No provider, locks, directory creation, full photos or cache refresh on a list read.
+     * The writer publishes complete records by atomic rename. Require the exact key
+     * even if two identities map to the same slot.
+     */
+    public function cachedThumbnails(array $visible): array
+    {
+        $portraits=[];
+        $budget=98304;
+        try {
+            $dir=$this->privateDirectory(true);
+            if ($dir===null) return [];
+            $project=ProjectConfig::projectId();
+            foreach (array_slice($visible,0,20) as $identity) {
+                if ($identity['project_key']!==$project || !in_array($identity['channel'],['telegram','max'],true)
+                    || empty($identity['customer_channel_id']) || empty($identity['external_user_id'])) continue;
+                $key=self::cacheKey($identity,false,0);
+                $path=$dir.'/'.(hexdec(substr($key,0,4))%self::CACHE_SLOTS).'.json';
+                // Bound disk I/O before reading, even when the cached photo is too large.
+                $limit=min($budget,32768);
+                $record=$this->readRecord($path,false,$limit+512);
+                if (($record['key']??null)!==$key || !is_int($record['expires']??null) || $record['expires']<=time()
+                    || !is_string($record['bytes']??null) || strlen($record['bytes'])>$limit) continue;
+                $bytes=base64_decode($record['bytes'],true);
+                $image=is_string($bytes)?self::image($bytes):null;
+                if (!$image) continue;
+                $portraits[(int)$identity['id']]='data:'.$image['mime'].';base64,'.$record['bytes'];
+                $budget-=strlen($record['bytes']);
+                if ($budget<128) break;
+            }
+        } catch (Throwable $ignored) {
+            // Unavailable optional artwork must never delay or disable the queue.
+        }
+        return $portraits;
+    }
+
     /** Returns validated bytes and MIME or null. Authorization precedes ALL cache reads. */
     public function avatar(int $managerId, int $conversationId, string $size='thumb', int $photo=0, ?string $expectedChannel=null): ?array
     {
@@ -46,12 +93,7 @@ final class ManagerCustomerAvatarService
         // every project a manager can view. Never try another project's token.
         if ((string)$identity['project_key']!==ProjectConfig::projectId()) return null;
         if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
-        $cacheIdentity=[(string)$identity['project_key'],(string)$identity['channel'],(string)$identity['external_user_id']];
-        // Version the newly supported provider and bind its stored-message proof
-        // to this conversation/channel, without invalidating Telegram's cache.
-        if ($identity['channel']==='max') $cacheIdentity=['max-private-v1',...$cacheIdentity,(int)$identity['id'],(int)$identity['customer_channel_id']];
-        if ($full) $cacheIdentity=['full-v1',...$cacheIdentity,$photo];
-        $key=hash('sha256',json_encode($cacheIdentity,JSON_THROW_ON_ERROR));
+        $key=self::cacheKey($identity,$full,$photo);
         $dir=$this->privateDirectory();if ($dir===null) return null;
         // Independent fixed full slots cannot evict thumbnails. Both namespaces
         // bound records AND lock files; a full identity hash guards collisions.
@@ -159,7 +201,7 @@ final class ManagerCustomerAvatarService
         return ['bytes'=>$bytes,'mime'=>$mime];
     }
 
-    private function privateDirectory(): ?string
+    private function privateDirectory(bool $readOnly=false): ?string
     {
         $dir=$this->directory;
         if ($dir==='' || $dir[0]!=='/' || is_link($dir)) return null;
@@ -170,15 +212,18 @@ final class ManagerCustomerAvatarService
         foreach ([realpath(dirname(__DIR__)),realpath((string)($_SERVER['DOCUMENT_ROOT']??''))] as $root) {
             if ($root!==false && ($resolved===$root || str_starts_with($resolved,rtrim($root,'/').'/'))) return null;
         }
+        if ($readOnly) {
+            return is_dir($dir) && realpath($dir)===$resolved && (@fileperms($dir)&0777)===0700 ? $resolved : null;
+        }
         if (!is_dir($dir) && !@mkdir($dir,0700)) return null;
         $actual=realpath($dir);
         if ($actual!==$resolved || !@chmod($dir,0700)) return null;
         return $actual;
     }
 
-    private function readRecord(string $path, bool $full=false): ?array
+    private function readRecord(string $path, bool $full=false, ?int $ceiling=null): ?array
     {
-        $limit=self::recordLimit($full);
+        $limit=$ceiling ?? self::recordLimit($full);
         if (!is_file($path) || is_link($path) || filesize($path)>$limit) return null;
         $bytes=@file_get_contents($path,false,null,0,$limit+1);
         return is_string($bytes) && strlen($bytes)<=$limit && is_array($data=json_decode($bytes,true))?$data:null;
