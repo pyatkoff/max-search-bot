@@ -1352,7 +1352,8 @@ for(const width of [390,768])test('Native Ghost Text waits for the conversation 
   await expect(root).toHaveAttribute('data-mobile-screen','lead');
   await settled(page);
   await expect(page.locator('#leadZone')).toBeInViewport();
-  expect(await page.locator('#replyText').evaluate(reply=>{
+  // The sliding card can intersect the viewport before it covers the editor.
+  await expect.poll(()=>page.locator('#replyText').evaluate(reply=>{
     const box=reply.getBoundingClientRect();
     return !!document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)?.closest('#leadZone');
   })).toBe(true);
