@@ -5067,3 +5067,32 @@ for(const width of [320,390,1160]){
     expect(errors).toEqual([]);
   });
 }
+
+for (const width of [320,390,1160]) {
+  base('Manager3 Ideas keeps the newest request and the internal promise together at '+width,async({page})=>{
+    const due='2026-12-14T06:00:00Z';
+    const task='Проверить бронь у оператора';
+    const question='Перезвоните, пожалуйста';
+    const inbox={conversations:[{id:7,display_name:'Гость',channel:'telegram',project_key:'anytour',
+      last_preview_text:question,next_action:'task',priority_reason:'task_due',fresh_question:true,
+      task_due_at:due,due_count:2,due_tasks:[{due_at:due,title:task},
+        {due_at:'2025-12-14T06:00:00Z',title:'Уточнить даты'}]}]};
+    const {calls,errors}=await openCoreInbox(page,null,{inbox,question,prepared:true});
+    await page.setViewportSize({width,height:740});
+    if (width>700) {
+      await expect(page.locator('.m3in-first h3')).toHaveText('Договориться о звонке');
+      await expect(page.locator('.m3in-first .m3in-tasks')).toContainText(task);
+    }
+    await page.locator('.m3in-more').click();
+    const sheet=page.locator('.m3in-sheet');
+    await expect(sheet.locator('.m3in-why')).toContainText('Договориться о звонке');
+    await expect(sheet.locator('.m3in-tasks time')).toHaveText([/2026.*09:00/,/2025.*09:00/]);
+    await expect(sheet.locator('.m3in-tasks')).toContainText(task);
+    await expect(sheet.locator('.m3in-decide')).toHaveCount(0);
+    await sheet.locator('.m3in-enter').click();
+    await expect(page.locator('.m3in-ghost p')).toHaveText('Какие даты?');
+    await expect(page.locator('.m3in-history')).not.toContainText(task);
+    expect(calls.map(x=>x[0])).toEqual(['session','inbox','conversation']);
+    expect(errors).toEqual([]);
+  });
+}

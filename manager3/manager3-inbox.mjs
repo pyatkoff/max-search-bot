@@ -1013,12 +1013,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const mark=previewMatch(row,body);
     dialog.append(header,el('small','',channelLabel(row)),body);
     const actions=el('footer','m3in-person');
-    if (ideas && row.tasks) {
-      showDueTasks(dialog,row);
-    } else if (ideas && row.action) {
+    if (ideas && row.action && showIdeaAction(row)) {
       const [action,why]=ideaFor(row);
       dialog.append(el('small','m3in-why',action+' · '+why));
     }
+    if (ideas && row.tasks) showDueTasks(dialog,row);
     if (!(ideas && row.tasks) && row.reason && row.priority!=='recent') actions.append(el('small','',row.reason));
     actions.append(button('m3in-enter',selected===row?'К диалогу':'Открыть диалог',()=>{
       if (sheet?.dialog!==dialog || closed || busy || root.hidden || doc.hidden ||
@@ -1167,13 +1166,23 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (row.freshDeadline) return 1;
     return row.action==='task'?2:row.action==='reply'?3:row.action==='assign'?4:5;
   }
+  // A live question and an internal commitment can both need attention.
+  function showIdeaAction(row) {
+    return !row.tasks || (row.freshQuestion && !thanksOnly(row));
+  }
+  let taskClock;
+  function taskTime(due) {
+    taskClock??=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',year:'numeric',
+      hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
+    return taskClock.format(parseMessageTime(due));
+  }
   function showDueTasks(parent,row) {
     const tasks=el('ol','m3in-tasks');
     tasks.setAttribute('aria-label','Задачи со сроком');
     for (const [i,task] of row.tasks.entries()) {
       const entry=el('li','');
       const oldest=i===2 && row.taskCount>3;
-      const time=el('time','',(oldest?'Самая ранняя · ':'Срок · ')+briefTime(task.due)+' МСК');
+      const time=el('time','',(oldest?'Самая ранняя · ':'Срок · ')+taskTime(task.due)+' МСК');
       time.dateTime=task.due;
       entry.append(time,el('span','',task.title || 'Без названия'));
       tasks.append(entry);
@@ -1275,8 +1284,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const card=el('section','m3in-first');
     card.append(portrait(row),el('small','',reason+' · '+channelLabel(row)),el('h2','',row.name || 'Без имени'),
       el('p','m3in-quote',row.preview || 'Нет текста'));
+    if (showIdeaAction(row)) card.append(el('h3','',action));
     if (row.tasks) showDueTasks(card,row);
-    else card.append(el('h3','',action));
     const open=button('m3in-primary',row.freshQuestion && !thanksOnly(row)?'Перейти к ответу':'Открыть переписку',event=>{
       if (event.detail>1 || !chat.contains(card) || selected || busy || visible.get(row)!==item ||
           (connect && !doc.hasFocus())) return;
@@ -1317,7 +1326,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const stamp=el(when?'time':'span','m3in-date',when||'Дата неизвестна');
       if (when) stamp.dateTime=row.recorded||row.day;
       if (row.recorded) stamp.title='Московское время';
-      const reason=row.due?'Срок · '+briefTime(row.due):
+      const reason=row.due?'Срок · '+(row.tasks?taskTime(row.due):briefTime(row.due)):
         row.action==='assign'?'Без менеджера':row.action==='task'?'Срок наступил':
         row.priority==='unassigned'?'Без менеджера':ideaFor(row)[1];
       meta.append(stamp,el('span','m3in-action',reason));
