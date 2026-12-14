@@ -14,17 +14,23 @@ async function acknowledgeShown(){
   const view=readView,box=$('messages');if(!view||!readCurrent(view)||view.pending||!box?.getBoundingClientRect)return;
   const rect=box.getBoundingClientRect();if(rect.height<=0||rect.width<=0)return;
   const customer=new Set((S.detail?.messages||[]).filter(m=>m.direction==='inbound'&&m.sender_type==='customer').map(m=>Number(m.id)));
+  let receipt,questionVisible=false;
+  try{receipt=window.WorkspaceV2ReplyEditor?.ghostReadReceipt?.()}catch{/* A diagnostic failure cannot block read acknowledgement. */}
   for(const node of box.children){
     const id=Number(node.dataset.scrollMessageKey);if(id<=view.last||!customer.has(id))continue;
     const r=node.getBoundingClientRect(),top=Math.max(rect.top,r.top,0),bottom=Math.min(rect.bottom,r.bottom,window.innerHeight),left=Math.max(rect.left,r.left,0),right=Math.min(rect.right,r.right,window.innerWidth);
     if(bottom<=top||right<=left)continue;
     const hit=document.elementFromPoint?.((left+right)/2,(top+bottom)/2);if(hit&&!node.contains(hit))continue;
+    // seen may include earlier frames. A receipt needs a current hit on this row.
+    if(hit&&receipt?.message_id===id)questionVisible=true;
     view.seen.add(id);
   }
   const ids=[...view.seen].filter(id=>id>view.last).sort((a,b)=>a-b).slice(0,200),attempt=JSON.stringify(ids);
   if(!ids.length||view.attempt===attempt)return;view.attempt=attempt;view.pending=true;
   try{
-    const result=await api('ack_read',{conversation_id:Number(S.current),message_ids:ids,read_context:view.context},{isCurrent:()=>readCurrent(view)});
+    const data={conversation_id:Number(S.current),message_ids:ids,read_context:view.context};
+    if(questionVisible&&ids.includes(receipt.message_id))data.ghost_receipt=receipt;
+    const result=await api('ack_read',data,{isCurrent:()=>readCurrent(view)});
     if(!readCurrent(view)||result?.ok!==true||result.read_state?.context!==view.context)return;
     const previous=view.last;view.last=Math.max(view.last,Number(result.read_state.last_read_message_id)||0);S.detail.read_state=result.read_state;window.WorkspaceV2History?.render();
     for(const id of view.seen)if(id<=view.last)view.seen.delete(id);

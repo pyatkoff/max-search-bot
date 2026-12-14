@@ -244,9 +244,9 @@
       ||window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()
       ||$('replyFile')?.files?.length;
   }
-  function currentSuggestion(){
+  function readySuggestion(){
     const detail=S.detail,draft=detail?.draft_suggestion;
-    if(ghostEditorBlocked()||draft?.state!=='ready'||draft.next_action==='no_contact'
+    if(draft?.state!=='ready'||draft.next_action==='no_contact'
       ||typeof draft.draft!=='string'||!draft.draft.trim())return null;
     const latest=detail.messages?.at(-1),latestId=Number(latest?.id);
     const id=draft.last_tourist_message_id;
@@ -256,8 +256,20 @@
     }else if(draft.latest_message_id!==latestId||id>latestId)return null;
     const key=ghostKey(S.current,draft);
     const expires=window.ManagerTime.parse(draft.expires_at)?.getTime();
-    if(!(expires>Date.now())||dismissedSuggestions.has(key))return null;
+    if(!(expires>Date.now()))return null;
     return {text:draft.draft,key,version:draft.ghost_version,expires,conversationId:Number(S.current),messageId:id,latestMessageId:latestId};
+  }
+  function currentSuggestion(){
+    const suggestion=ghostEditorBlocked()?null:readySuggestion();
+    return suggestion&&!dismissedSuggestions.has(suggestion.key)?suggestion:null;
+  }
+  // Delivery alongside a visible customer question is independent of whether
+  // the composer is empty or the suggestion was ever rendered.
+  function ghostReadReceipt(){
+    if(!delivery||document.hidden||draftUnavailable()||S.detail.owner_read||S.detail.supervisor_read)return;
+    const suggestion=readySuggestion();
+    if(suggestion?.key!==delivery.key||typeof suggestion.version!=='string'||!/^[a-f0-9]{64}$/.test(suggestion.version))return;
+    return {message_id:suggestion.messageId,version:suggestion.version,via:delivery.via};
   }
   let renderedGhostKey=null,ghostAppearance=0;
   function reportVisibleGhost(source){
@@ -564,6 +576,6 @@
       pending.finally(()=>{clearTimeout(timer);resolve()});
     });
   }
-  window.WorkspaceV2ReplyEditor={resize,sync,close,syncGhost,settleGhostEvents,receiveGhostDetail,invalidateTripGhost,get tripRevision(){return tripRevision}};
+  window.WorkspaceV2ReplyEditor={resize,sync,close,syncGhost,settleGhostEvents,receiveGhostDetail,ghostReadReceipt,invalidateTripGhost,get tripRevision(){return tripRevision}};
   sync();
 })();
