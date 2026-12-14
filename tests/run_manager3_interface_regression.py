@@ -49,12 +49,33 @@ class Interface(unittest.TestCase):
             ui.package(self.app, self.base, self.edit(INBOX), styles=True)
 
     def test_app_preserves_active_interface_before_invalidating_writer_state(self):
+        owner = 'manager/lib/ManagerHttp.php'
+        http = self.app / owner
+        http.parent.mkdir(parents=True)
+        http.write_bytes((ROOT / owner).read_bytes())
+        self.base = self.commit()
         source = self.edit(INBOX, SHELL, *ui.STYLES.values())
         version = ui.prepare(self.app, self.base, source, self.out, interface=True)['version']
         self.git('switch', '--detach', self.base)
         good = self.edit('other.php')
         bad = [source]
-        for path in ('manager3/workspace.php', 'services/Manager3ReadHttp.php', 'manager3/assets/release.php'):
+        # Changing a shared method is outside the Manager3 path prefixes.
+        # Even a callable new signature is not proof about the method body.
+        original = http.read_bytes()
+        for old, new in (
+            (b'startJson()', b'startJson(string $required)'),
+            (b'startJson()', b'startJson(?string $optional = null)'),
+            (b'Cache-Control: no-store', b'Cache-Control: public'),
+            (b'require_once', b'file_put_contents("candidate-ran", "1"); require_once'),
+        ):
+            changed = original.replace(old, new, 1)
+            self.assertNotEqual(original, changed)
+            http.write_bytes(changed)
+            bad.append(self.commit())
+            self.git('switch', '--detach', good)
+        for path in ('manager3/workspace.php', 'services/Manager3ReadHttp.php', 'manager3/assets/release.php',
+                     'services/ManagerRequestContext.php', 'services/ManagerAuthService.php',
+                     'services/ManagerConversationAccessPolicy.php', 'services/ManagerPreparedReplyService.php'):
             bad.append(self.edit(path))
             self.git('switch', '--detach', good)
         self.git('switch', '--detach', self.base)
@@ -79,12 +100,13 @@ if [[ "$3" == moved ]]; then mv ../max-search-bot-private-logs/manager3-ui-relea
 deploy_invalidate_writer_state
 git reset --hard "$2"
 '''
-        def sync(candidate, *, allowed=False, moved=False):
+        def sync(candidate, *, allowed=False, moved=False, installed=None):
             result = subprocess.run(['bash', '-c', script, 'sync', ROOT / 'tools', candidate,
                                      'moved' if moved else 'stable'],
                                     cwd=self.app, capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 0 if allowed else 1, result)
-            self.assertEqual(self.git('rev-parse', 'HEAD'), candidate if allowed else self.base)
+            self.assertEqual(self.git('rev-parse', 'HEAD'), candidate if allowed else (installed or self.base))
+            self.assertFalse((self.app / 'candidate-ran').exists())
             if moved:
                 (self.app.parent / 'old').rename(registry / 'current')
             self.assertEqual((registry / 'current').readlink(), package)
@@ -98,7 +120,13 @@ git reset --hard "$2"
                 self.assertEqual(state.read_bytes(), b'prior')
 
         for candidate in bad:
-            sync(candidate)
+            with self.subTest(candidate=candidate):
+                sync(candidate)
+        # The installed checkout must also match the active base, even if
+        # the incoming commit restores that base's shared method.
+        self.git('switch', '--detach', bad[1])
+        sync(good, installed=bad[1])
+        self.git('switch', '--detach', self.base)
         (package / 'reader.js').write_bytes(b'corrupt')
         sync(good)
         (package / 'reader.js').write_bytes(assets['reader.js'])

@@ -118,7 +118,7 @@ deploy_lock_manager3_release() {
 }
 
 deploy_manager3_ui_guard() {
-  local root="$1" candidate="$2" base revision
+  local root="$1" candidate="$2" base installed revision
   [[ -n "$deploy_manager3_target" ]] || return 0
   # Ask the installed reader to validate the pointer, manifest, bound CORE
   # and every asset. Do not load code from the proposed checkout.
@@ -133,12 +133,30 @@ deploy_manager3_ui_guard() {
   [[ "$base" =~ ^[0-9a-f]{40}$ ]] || return 1
   # A retained overlay must not mask a new bundled UI or outlive its
   # Manager3 read endpoints. Adoption needs a separate coordinated switch.
-  for revision in HEAD "$candidate"; do
+  # startJson(), its session/ACL boundary and the shared readers are not
+  # Manager3-prefixed. Without independent evidence for these exact commits
+  # require unchanged Git objects and modes. Do not run proposed PHP.
+  installed="$(git --no-replace-objects rev-parse --verify HEAD)" || return 1
+  [[ "$installed" =~ ^[0-9a-f]{40}$ && "$candidate" =~ ^[0-9a-f]{40}$ ]] || return 1
+  for revision in "$base" "$installed" "$candidate"; do
+    [[ "$(git --no-replace-objects cat-file -t "$revision")" == commit ]] || return 1
+  done
+  for revision in "$installed" "$candidate"; do
     git --no-replace-objects merge-base --is-ancestor "$base" "$revision" || return 1
     git --no-replace-objects diff --quiet --no-ext-diff --no-renames --ignore-submodules=none \
       "$base" "$revision" -- manager3 ':(exclude)manager3/README.md' \
-      'manager/manager3-*' 'services/Manager3*' || return 1
+      'manager/manager3-*' 'services/Manager3*' manager/lib/ManagerHttp.php \
+      services/ManagerRequestContext.php services/ManagerAuthService.php \
+      services/ManagerConversationAccessPolicy.php services/ManagerSupervisorAccessService.php \
+      services/RoutingAccessService.php services/ManagerAvailabilityService.php \
+      services/ProjectAccessService.php services/ProjectConfig.php \
+      services/ConversationDb.php services/ConversationRecordClock.php \
+      services/ManagerConversationService.php services/ManagerCustomerAvatarService.php \
+      services/ManagerCallbackPresentationService.php services/ManagerAiDraftContextService.php \
+      services/ManagerAutomaticDraftService.php services/ManagerPreparationEligibility.php \
+      services/ManagerPreparedReplyService.php || return 1
   done
+  [[ "$(git --no-replace-objects rev-parse --verify HEAD)" == "$installed" ]] || return 1
   deploy_check_manager3_lock "$root" || return 1
   printf '%s\n' manager3_ui_guard=compatible
 }
