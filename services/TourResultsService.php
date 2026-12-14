@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/ProjectConfig.php';
 require_once __DIR__ . '/ButtonFactory.php';
+require_once __DIR__ . '/DialogueStateMachine.php';
 
 /**
  * Builds the post-search result screen independently from a concrete messenger.
@@ -12,15 +13,15 @@ class TourResultsService
     {
         $savedData = (array)MaxSearchApi::getSavedData($chatId);
         $savedData['NAME'] = $name;
-        $claimUrl = (string)MaxSearchApi::saveClaim($chatId, $savedData);
+        MaxSearchApi::saveClaim($chatId, $savedData);
 
-        $claim = MaxSearchApi::getLastClaimForChat($chatId);
-        if (is_array($claim) && $claim) {
-            $claimUrl = ProjectConfig::searchUrlFromClaim(
-                $claim,
-                (string)MaxSearchApi::getLatestYclid($chatId)
-            );
-        }
+        // The latest claim can still describe a previous search. Use the same
+        // snapshot that was submitted, including the single selected day.
+        $claimUrl = ProjectConfig::searchUrlFromSavedData(
+            $savedData,
+            DialogueStateMachine::statusMap(),
+            (string)MaxSearchApi::getLatestYclid($chatId)
+        );
 
         return [
             'claim_url' => $claimUrl,

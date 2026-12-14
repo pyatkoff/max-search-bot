@@ -4,7 +4,7 @@ This is the default execution order for autonomous work.
 
 ## One pass
 
-1. Read `START_HERE.md`, then `AGENTS.md` and the relevant durable docs.
+1. Read `START_HERE.md`, then `AGENTS.md` and all applicable rules. Start with the [handoff through Task routing](../START_HERE.md#resume-or-start). Reuse unchanged instructions already in context.
 2. Check current `main`, open PRs and latest production/deploy state.
 3. Read the newest production snapshot/diagnostics artifact.
 4. Inspect fresh live conversations first, including exact customer input and bot/manager replies.
@@ -17,6 +17,14 @@ This is the default execution order for autonomous work.
 11. Verify deploy, migrations, smoke, diagnostics and production SHA.
 12. Review fresh live evidence once after deploy when available.
 13. Update issue #55 with verified facts, remaining uncertainty and the next safe priority.
+
+## Resuming an existing task
+
+Follow the [local context guide](CODEX_CONTEXT.md). Resume by task and run ID,
+refresh live gates, then inspect changed evidence. Reopen originals when a summary
+is incomplete, ambiguous or needed to verify a decision. Replace the working
+checkpoint after a transition. Keep full artifacts in the approved private
+location. Do not append old runs to the startup instructions.
 
 ## Evidence hierarchy
 

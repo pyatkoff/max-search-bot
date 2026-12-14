@@ -544,3 +544,10 @@ the operation awaiting readback. HOTEL status reports the bounded receipt.
 An authorized server-side release producer remains responsible for placing the
 snapshot and manifest. Until they appear, the collection cron continues with
 its active VPS snapshot.
+
+For monitoring, request `hotel_work_status` with `view=summary`. The current
+events, coverage, reasons, queue and delivery state remain. When candidate
+rows are available the compact view replaces the inventory with its count
+and a digest over sorted JSON rows. Unavailable inventory stays null. Fetch
+the default response (or `view=full`) to verify identities and changes.
+Neither view proves a host dispatch or authorizes a claim.

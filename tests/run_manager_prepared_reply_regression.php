@@ -49,6 +49,7 @@ final class PreparedReplyPdo extends PDO
     public ?Closure $beforeReceiptLink = null;
     public ?Closure $beforeLegacyBindingRead = null;
     public ?Closure $beforeInputAnnotation = null;
+    public bool $failDraftProbeOnce = false;
     public bool $failSnapshotOnce = false;
     public ?Closure $beforeOpenBindingRead = null;
     public ?Closure $beforeAiInboxConfirmation = null;
@@ -89,6 +90,10 @@ final class PreparedReplyPdo extends PDO
     public function observe(string $sql): void
     {
         if (!$this->guard) return;
+        if ($this->failDraftProbeOnce && str_contains($sql, 'FROM manager_prepared_replies') && str_contains($sql, 'JSON_VALID')) {
+            $this->failDraftProbeOnce = false;
+            throw new PDOException('synthetic_draft_probe_failure');
+        }
         if ($this->beforeCursorUpdate !== null && str_starts_with($sql, 'UPDATE manager_preparation_cursors SET')) {
             $callback=$this->beforeCursorUpdate; $this->beforeCursorUpdate=null; $callback($this);
         }
@@ -898,6 +903,31 @@ function preparedReplyManager3Inbox(): void
     $pdo->mutate("UPDATE messages SET metadata_json='{\"type\":\"callback\",\"extra\":\"".str_repeat('x',4100)."\"}' WHERE id=5");
     preparedReplyCheck('M3 never renders a payload when callback metadata exceeds the preview bound',
         ($read()['conversations'][1]['last_preview_text']??null)==='');
+    $pdo->mutate("UPDATE messages SET metadata_json='{\"attachments\":[{\"type\":\"file\",\"name\":\"PRIVATE_FILE.pdf\"}]}' WHERE id=4;
+        UPDATE messages SET metadata_json='{\"type\":\"callback\",\"attachments\":[{\"type\":\"image\"}]}' WHERE id=3;
+        UPDATE messages SET text='',metadata_json='{\"attachments\":[{\"type\":\"audio\",\"telegram_file_id\":\"PRIVATE_AUDIO\"}]}' WHERE id=2;
+        UPDATE messages SET text='  ',metadata_json='{\"attachments\":[{\"type\":\"image\",\"token\":\"PRIVATE_IMAGE\"}]}' WHERE id=5");
+    $media=$read();
+    preparedReplyCheck('M3 labels captionless media without disclosing metadata or replacing captions and buttons',
+        array_column($media['conversations'],'last_preview_text')===['A & B','Вложение','Нажата кнопка «Нравится»','Вложение']
+        && !str_contains(json_encode($media,JSON_THROW_ON_ERROR),'PRIVATE_'));
+    $pdo->mutate("UPDATE messages SET metadata_json='{\"attachments\":[{\"type\":\"video\"}]}' WHERE id=2;
+        UPDATE messages SET text='',metadata_json='{\"attachments\":[{\"type\":\"file\"}]}' WHERE id=4;
+        UPDATE messages SET text='📎 Фото' WHERE id=5");
+    preparedReplyCheck('M3 keeps existing media descriptions and handles video and file attachments',
+        array_column($read()['conversations'],'last_preview_text')===['Вложение','📎 Фото','Нажата кнопка «Нравится»','Вложение']);
+    $mediaJson='{"attachments":[{"type":"image"}],"pad":""}';
+    $atLimit=substr_replace($mediaJson,str_repeat('x',4096-strlen($mediaJson)),-2,0);
+    $pdo->mutate('UPDATE messages SET metadata_json='.$pdo->quote($atLimit).' WHERE id=2');
+    preparedReplyCheck('M3 recognizes media at the exact preview byte limit',
+        ($read()['conversations'][3]['last_preview_text']??null)==='Вложение');
+    foreach (['empty'=>'{"attachments":[]}','unknown'=>'{"attachments":[true,{},{"type":"unknown"}]}',
+        'scalar'=>'{"attachments":"PRIVATE"}','quoted'=>'{"linked_message":{"attachments":[{"type":"image"}]}}',
+        'broken'=>'{"attachments":[{"type":"image"}]','oversize'=>$atLimit.' '] as $case=>$raw) {
+        $pdo->mutate('UPDATE messages SET metadata_json='.$pdo->quote($raw).' WHERE id=2');
+        preparedReplyCheck("M3 skips $case attachment metadata",
+            ($read()['conversations'][3]['last_preview_text']??null)==='');
+    }
     $checks=0;
     $changed=Manager3InboxSnapshot::read(static function()use(&$checks,$pdo):int{
         if(++$checks===2)$pdo->mutate("UPDATE conversations SET project_key='other' WHERE id=101;
@@ -909,13 +939,33 @@ function preparedReplyManager3Inbox(): void
         array_column($changed['conversations']??[],'id')===[104]);
     $pdo->mutate("INSERT INTO conversations(id,customer_id,project_key,channel,status,manager_id,started_at)
         VALUES ".implode(',',array_map(static fn($i)=>"($i,10,'anytour','max','manager',1,'2026-01-01 00:00:00')",range(201,301))).";
-        INSERT INTO lead_tasks VALUES(5,201,1,'open','2020-01-01 00:00:00')");
+        INSERT INTO lead_tasks VALUES(5,201,1,'open','2020-01-01 00:00:00');
+        INSERT INTO customers(id,display_name) VALUES(11,'Fallback name');
+        UPDATE conversations SET customer_id=11 WHERE id=301;
+        INSERT INTO conversations(id,customer_id,project_key,channel,status,started_at)
+            VALUES(302,99,'anytour','max','waiting_manager','2019-01-01 00:00:00')");
+    $nameReads=0;
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite') {
+        // Count actual label projections without timing the query or depending on its SQL text.
+        $pdo->sqliteCreateFunction('count_label',static function($value)use(&$nameReads){
+            ++$nameReads;
+            return $value;
+        },1);
+        $pdo->mutate('CREATE TEMP VIEW manager_customer_names AS SELECT customer_id,
+            count_label(working_name) AS working_name,version FROM main.manager_customer_names');
+    }
     $before=preparedReplySourceState($pdo);
     $start=count($pdo->executed);
     $full=$read();
     $queries=array_slice($pdo->executed,$start);
     preparedReplyCheck('M3 ranks before truncation and reports the overflow',
         ($full['has_more']??false) && array_column($full['conversations'],'id')===[201,104,...range(301,204)]);
+    preparedReplyCheck('M3 skips missing customers before limiting and preserves fallback names',
+        array_slice(array_column($full['conversations'],'display_name'),1,2)===['PRIVATE working label','Fallback name']);
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite') {
+        $pdo->mutate('DROP VIEW temp.manager_customer_names');
+        preparedReplyCheck('M3 projects working names for at most one ranked page',$nameReads>0 && $nameReads<=101);
+    }
     preparedReplyCheck('M3 uses constant SQL round trips and never reads or generates suggestions in the list',
         count($queries)<=$cost && !str_contains(implode(' ',$queries),'manager_prepared_replies')
         && $pdo->cacheWrites===0 && $pdo->sourceWriteAttempts===0 && preparedReplySourceState($pdo)===$before);
@@ -955,16 +1005,35 @@ function preparedReplyManager3Read(): void
             ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32)");
         return $pdo;
     };
+    $builtContext=static fn(PreparedReplyPdo $pdo,int $start):bool=>(bool)array_filter(array_slice($pdo->executed,$start),static fn(string $sql):bool=>
+            str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages'));
     $viewer=static fn():int=>2;
     $read=static fn()=>Manager3ConversationSnapshot::read(101,$viewer);
+    // Match the reader's last-question test without forwarding arbitrary metadata.
+    foreach ([
+        [['type'=>'message','is_bot'=>true],['is_bot'=>true]],
+        [['type'=>'start'],['event_type'=>'start']],
+        [['type'=>'bot_started'],['event_type'=>'bot_started']],
+        [['type'=>'spam'],['event_type'=>'spam']],
+        [['type'=>'message','is_bot'=>false],[]],
+        [['type'=>'PRIVATE','is_bot'=>'true'],[]],
+    ] as [$meta,$flags]) {
+        $pdo=$fixture();
+        $json=json_encode($meta+['raw_payload'=>'PRIVATE'],JSON_THROW_ON_ERROR);
+        $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','Вопрос','2026-10-19 10:02:00','telegram',"
+            .$pdo->quote($json).",NULL,NULL)");
+        $message=$read()['messages'][2]??[];
+        preparedReplyCheck('M3 exposes only recognized customer event flags '.json_encode($meta,JSON_THROW_ON_ERROR),
+            ($message['id']??0)===3 && array_intersect_key($message,['event_type'=>1,'is_bot'=>1])===$flags
+            && !str_contains(json_encode($message,JSON_THROW_ON_ERROR),'PRIVATE'));
+    }
     $pdo=$fixture();
     $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','tour_like_PRIVATE','2026-10-19 10:02:00','telegram','{\"type\":\"callback\"}',NULL,NULL)");
     $job=ManagerAutomaticDraftService::request(101,2);
     $start=count($pdo->executed);
     $pending=$read();
     preparedReplyCheck('M3 pending lookup skips expensive AI context snapshots',
-        !array_filter(array_slice($pdo->executed,$start),static fn(string $sql):bool=>
-            str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages')));
+        !$builtContext($pdo,$start));
     preparedReplyCheck('M3 reads a pending conversation without disclosing the pending job',
         !empty($pending['ok'])&&$pending['ghost_audit']===null&&count($pending['messages'])===3);
     $draft=static fn():array=>['next_action'=>'clarify','draft'=>'Когда хотите вылететь?'];
@@ -992,6 +1061,17 @@ function preparedReplyManager3Read(): void
         Manager3ConversationSnapshot::read(101,static function()use(&$checks):int{return ++$checks===1?2:0;})===null&&$checks===2);
     preparedReplyCheck('M3 audit has zero business or cache writes',
         $writes===$pdo->cacheWrites&&$pdo->sourceWriteAttempts===0&&$before===preparedReplySourceState($pdo));
+    // Both private payloads have the same visible button label and message ID.
+    $checks=0;
+    $changed=Manager3ConversationSnapshot::read(101,static function()use(&$checks,$pdo):int{
+        if(++$checks===3)$pdo->mutate("UPDATE messages SET text='tour_like_OTHER_PRIVATE' WHERE id=3");
+        return 2;
+    });
+    preparedReplyCheck('M3 discards Ghost on a redacted button edit during final session revalidation',
+        $checks===3 && ($changed['messages']??null)===$result['messages']
+        && $changed['ghost_audit']===null && $changed['current_source_id']===null
+        && $writes===$pdo->cacheWrites && $pdo->sourceWriteAttempts===0);
+    $pdo->mutate("UPDATE messages SET text='tour_like_PRIVATE' WHERE id=3");
     $pdo->mutate("UPDATE messages SET text='Уточнение даты' WHERE id=2");
     $result=$read();
     preparedReplyCheck('M3 keeps history but drops Ghost after an in-place edit',
@@ -1031,6 +1111,37 @@ function preparedReplyManager3Read(): void
         return 2;
     });
     preparedReplyCheck('M3 rechecks project access after a session lock wait',$revoked===null&&$checks===2);
+    foreach (['no_contact','check_offer'] as $action) {
+        $pdo=$fixture();
+        $prior=$read();
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $complete=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>$action,'draft'=>null]);
+        preparedReplyCheck("M3 $action fixture has a completed decision",$complete['state']==='ready');
+        $writes=$pdo->cacheWrites;
+        $start=count($pdo->executed);
+        $view=$read();
+        preparedReplyCheck("M3 $action keeps the same private history without building draft context",
+            !empty($view['ok']) && $view===$prior && $pdo->cacheWrites===$writes && !$pdo->sourceWriteAttempts
+            && !$builtContext($pdo,$start));
+    }
+    $pdo=$fixture();
+    $job=ManagerAutomaticDraftService::request(101,2);
+    preparedReplyCheck('M3 fallback fixture prepares a genuine suggestion',
+        ManagerAutomaticDraftService::run($job,true,$draft)['state']==='ready');
+    $normal=$read();
+    $pdo->failDraftProbeOnce=true;
+    $fallback=$read();
+    preparedReplyCheck('M3 optional filter failure preserves the verified suggestion',
+        !$pdo->failDraftProbeOnce && !empty($normal['ghost_audit']) && $fallback===$normal);
+    foreach (['{"should_draft":"false"}','{"should_draft":0}','{"should_draft":null}',
+        '{"nested":{"should_draft":false}}','{"should_draft":false,'] as $json) {
+        $pdo->mutate('UPDATE manager_prepared_replies SET proposal_json='.$pdo->quote($json));
+        $start=count($pdo->executed);
+        $view=$read();
+        preparedReplyCheck("M3 leaves an ambiguous decision to the canonical reader: $json",
+            !empty($view['ok']) && $view['ghost_audit']===null
+            && $builtContext($pdo,$start));
+    }
     $pdo=$fixture();
     preparedReplyShiftInboundClock($pdo);
     $recorded=ConversationRecordClock::read($pdo->query('SELECT metadata_json FROM messages WHERE id=2')->fetchColumn());
@@ -1082,9 +1193,15 @@ function preparedReplySolAutomatic(): void
     $auditor=ManagerAiDraftContextService::viewerSnapshot(101,2);
     preparedReplyCheck('audit ignores pending jobs',ManagerAutomaticDraftService::auditSuggestion(101,$auditor)===null);
     $calls=0;
-    $sol=static function(string $instructions,array $context,array $images,bool $fast) use (&$calls):array {
+    $fastInstructions='';
+    $sol=static function(string $instructions,array $context,array $images,bool $fast) use (&$calls,&$fastInstructions):array {
         ++$calls;
         $wire=ManagerDraftClient::automaticBody($instructions,$context,$images,$fast);
+        $fastInstructions=$wire['input'][0]['content'][0]['text'].$wire['input'][1]['content'][0]['text'];
+        preparedReplyCheck('fast rules follow the shared and contextual instructions exactly once',
+            $wire['input'][1]['role']==='developer'
+            &&!str_contains($instructions,ManagerDraftClient::AUTOMATIC_FAST_SUFFIX)
+            &&$fastInstructions===$instructions.ManagerDraftClient::AUTOMATIC_FAST_SUFFIX);
         preparedReplyCheck('fast Sol has stable prompt prefix, low reasoning and no rationale schema',
             $fast&&$wire['model']==='gpt-6.2-sol'&&$wire['reasoning']['effort']==='low'
             &&$wire['max_output_tokens']===240
@@ -1112,6 +1229,11 @@ function preparedReplySolAutomatic(): void
     $baseline=(new ManagerQwenShadowBaselineReader($pdo,'all'))->next(static fn(array $candidate):bool=>false,time());
     preparedReplyCheck('scheduled Qwen skips native Sol while the private input receipt remains linked',
         $baseline===null&&ManagerPreparedInputService::linked($pdo,$job)!==null);
+    $query=$pdo->prepare('SELECT job_id AS preparation_job_id,project_key,conversation_id,latest_message_id,instruction_revision,proposal_json FROM manager_prepared_replies WHERE job_id=?');
+    $query->execute([$job]);
+    $receipt=ManagerPreparedInputService::read($pdo,$query->fetch(PDO::FETCH_ASSOC));
+    preparedReplyCheck('historical Ghost input retains the exact developer instructions used for this answer',
+        ($receipt['prepared_packet']['instructions']??null)===$fastInstructions);
     $pdo->mutate("UPDATE messages SET text='Другая дата.' WHERE id=2");
     preparedReplyCheck('audit ignores a stale proposal after an edit with the same message id',
         ManagerAutomaticDraftService::auditSuggestion(101,$auditor)===null);
@@ -1398,6 +1520,13 @@ function preparedReplyGhostAudit(): void
                 $until=intdiv($now,1000)+5;
                 $pdo->beginTransaction();
                 try {
+                    preparedReplyCheck('missing Sol usage remains unknown',
+                        $cron['sol_input_tokens']['cached_sum']===null&&$cron['sol_input_tokens']['uncached_sum']===null);
+                    $pdo->prepare('UPDATE manager_ghost_sol_metrics SET input_tokens=1200,cached_tokens=1024 WHERE job_id=?')->execute([$job]);
+                    $usage=ManagerGhostTriggerLatency::stats($pdo,$from,$until);
+                    preparedReplyCheck('Sol usage sums separate cached and uncached input tokens',
+                        array_values($usage['groups'])[0]['mine']['cron']['sol_input_tokens']===
+                            ['input_observed'=>1,'input_sum'=>1200,'cache_known_input_sum'=>1200,'cached_sum'=>1024,'uncached_sum'=>176]);
                     $pdo->exec("DELETE FROM conversation_events WHERE conversation_id=101 AND event_type='manager_ghost_shown'");
                     ConversationControlService::event(102,'manager_ghost_shown','manager',1,$shown);
                     ConversationControlService::event(101,'manager_ghost_shown','manager',1,
@@ -1457,6 +1586,10 @@ function preparedReplyGhostAudit(): void
             preparedReplyCheck($status.' saves the auditable pair once',
                 ManagerGhostAuditService::record($pdo,3,101,1,2,$fence,$reply)
                 &&!ManagerGhostAuditService::record($pdo,3,101,1,2,$fence,$reply));
+            $summary=ManagerGhostAuditService::summary($pdo,10);
+            preparedReplyCheck($status.' aggregate excludes bodies and counts just the saved pair',
+                $summary['sample_count']===1&&$summary['counts'][$status]===1&&array_sum($summary['counts'])===1
+                &&array_keys($summary)===['scope','limit','sample_count','counts']);
             $pairs=ManagerGhostAuditService::sample($pdo,10);
             $json=json_encode($pairs,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
             preparedReplyCheck($status.' judge input keeps the classification and strips emails and joins',
@@ -1466,12 +1599,102 @@ function preparedReplyGhostAudit(): void
         unset($pdo);
     }
 
+    foreach(['Пожалуйста, не звоните мне больше.', 'Спасибо, больше не пишите.', 'Не пишите мне, пожалуйста!',
+        'Спасибо! Прошу больше мне не писать.', 'Мы уже купили тур.'] as $stop){
+        $pdo=preparedReplyFixture();
+        $pdo->mutate("UPDATE messages SET text=".$pdo->quote($stop)." WHERE id=2");
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $run=ManagerAutomaticDraftService::run($job,true,static fn()=>throw new RuntimeException('unexpected inference'),
+            static fn()=>throw new RuntimeException('unexpected fallback'));
+        preparedReplyCheck('an explicit no-contact message generates no model call and no suggestion',
+            $run['state']==='ready'&&$run['calls']===0&&$run['fallback']===0&&ManagerAutomaticDraftService::suggestion(101,1,2)===null);
+    }
+
+    // A bare thank-you or a request for a different contact channel needs
+    // context. Only an unambiguous opt-out may short-circuit the provider.
+    foreach(['Спасибо!', 'Спасибо, не звоните, пожалуйста, ответьте в чате. Сколько стоит?',
+        'Спасибо, не звоните.', 'Прошу не звонить.'] as $mixed){
+        $pdo=preparedReplyFixture();
+        $pdo->mutate("UPDATE messages SET text='Сколько стоит? Ответьте здесь.' WHERE id=2");
+        $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer',".$pdo->quote($mixed).",".
+            $pdo->quote(gmdate('Y-m-d H:i:s',time()-1)).",'telegram',NULL,'synthetic','mixed')");
+        $before=preparedReplySourceState($pdo);
+        $job=ManagerAutomaticDraftService::request(101,3);
+        $run=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'check_offer','draft'=>null]);
+        preparedReplyCheck('contextual decision remains available after thanks or a new explicit question',
+            $run['state']==='ready'&&$run['calls']===1&&$run['fallback']===0
+            &&preparedReplySourceState($pdo)===$before);
+    }
+
     $pdo=preparedReplyFixture();
-    $pdo->mutate("UPDATE messages SET text='Пожалуйста, не звоните мне больше.' WHERE id=2");
-    $job=ManagerAutomaticDraftService::request(101,2);
-    $run=ManagerAutomaticDraftService::run($job,true,static fn()=>throw new RuntimeException('unexpected inference'));
-    preparedReplyCheck('an explicit no-contact message generates no model call and no suggestion',
-        $run['state']==='ready'&&$run['calls']===0&&ManagerAutomaticDraftService::suggestion(101,1,2)===null);
+    $pdo->mutate("UPDATE messages SET text='Больше не пишите' WHERE id=2");
+    $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','Можно снова спросить?',".
+        $pdo->quote(gmdate('Y-m-d H:i:s',time()-1)).",'telegram','{\"type\":\"other\"}',NULL,'other-input')");
+    $job=ManagerAutomaticDraftService::request(101,3);
+    $run=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'check_offer','draft'=>null]);
+    preparedReplyCheck('an unknown newer input cannot inherit the prior deterministic stop',
+        $run['state']==='ready'&&$run['calls']===1&&$run['fallback']===0);
+
+    // Neither a greeting nor an unread reply target determines whether
+    // someone answered the tourist's question. Use only their own words.
+    foreach(['telegram','max'] as $channel){
+        foreach([
+            ['Добрый день! Я ваш менеджер.', 'Прошу не звонить.', false, 'check_offer'],
+            ['Добрый день! Я ваш менеджер.', 'Больше не пишите.', true, 'no_contact'],
+            ['Да, это цена за номер на двоих.', 'Спасибо!', false, 'no_contact'],
+            ['Да, это цена за номер на двоих.', 'Спасибо, а есть номер дешевле?', false, 'check_offer'],
+        ] as [$reply,$last,$quoted,$action]){
+            $pdo=preparedReplyFixture($channel);
+            $pdo->mutate("UPDATE messages SET text='Это цена за номер на двоих? Ответьте здесь.' WHERE id=2");
+            $meta=$quoted ? $pdo->quote('{"type":"message","linked_message":{"type":"reply"}}') : 'NULL';
+            $pdo->mutate("INSERT INTO messages VALUES(3,101,'outbound','manager',".$pdo->quote($reply).",".
+                $pdo->quote(gmdate('Y-m-d H:i:s',time()-2)).",'$channel',NULL,'1','manager-reply'),".
+                "(4,101,'inbound','customer',".$pdo->quote($last).",".
+                $pdo->quote(gmdate('Y-m-d H:i:s',time()-1)).",'$channel',$meta,'synthetic','follow-up')");
+            $before=preparedReplySourceState($pdo);
+            $job=ManagerAutomaticDraftService::request(101,4);
+            $seen=[];
+            $stub=static function(string $instructions,array $context)use(&$seen,$action,$quoted):array{
+                $seen=array_column($context['messages'],'text','id');
+                return $action==='no_contact'&&!$quoted ? ['next_action'=>'no_contact','draft'=>null]
+                    : ['next_action'=>'check_offer','draft'=>'Для ответа нужна цена за номер на двоих.'];
+            };
+            $run=ManagerAutomaticDraftService::run($job,true,$stub);
+            $shown=ManagerAutomaticDraftService::suggestion(101,1,4);
+            preparedReplyCheck($channel.' preserves contact scope and context after manager message: '.$last,
+                $run['state']==='ready'&&$run['calls']===($quoted?0:1)&&$run['fallback']===0
+                &&($quoted ? !$seen : (isset($seen[2])&&$seen[3]===$reply&&$seen[4]===$last))
+                &&($action==='no_contact' ? $shown===null : ($shown['next_action']??null)===$action)
+                &&preparedReplySourceState($pdo)===$before);
+        }
+    }
+
+    // The stub verifies the evidence boundary, including the second turn.
+    foreach(['telegram','max'] as $channel){
+        $pdo=preparedReplyFixture($channel);
+        $original='Из Уфы, только прямой рейс, двое взрослых и ребёнок 8 лет, 8 дней и 7 ночей, вернуться до 20 июня. Сколько стоит?';
+        $correction='Спасибо! Меняем только вылет на Казань.';
+        $pdo->mutate('UPDATE messages SET text='.$pdo->quote($original).' WHERE id=2');
+        $first=ManagerAutomaticDraftService::request(101,2);
+        $inputs=[];
+        $capture=static function(string $instructions,array $context,array $images,bool $fast) use (&$inputs):array {
+            $body=ManagerDraftClient::automaticBody($instructions,$context,$images,$fast);
+            $wire=json_decode($body['input'][2]['content'][0]['text'],true,512,JSON_THROW_ON_ERROR);
+            $inputs[] = array_column($wire['messages'],'text','id');
+            return ['next_action'=>'check_offer','draft'=>null];
+        };
+        $one=ManagerAutomaticDraftService::run($first,true,$capture);
+        $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer',".$pdo->quote($correction).",".
+            $pdo->quote(gmdate('Y-m-d H:i:s',time()-1)).",'$channel',NULL,'synthetic','change-city')");
+        $second=ManagerAutomaticDraftService::request(101,3);
+        $two=ManagerAutomaticDraftService::run($second,true,$capture);
+        preparedReplyCheck($channel.' fast Ghost isolates each version and retains the original constraints alongside a correction',
+            $first!==$second && $one['state']==='ready' && $two['state']==='ready'
+            && count($inputs)===2 && !isset($inputs[0][3])
+            && ($inputs[0][2]??null)===$original && ($inputs[1][2]??null)===$original
+            && ($inputs[1][3]??null)===$correction
+            && ManagerAutomaticDraftService::suggestion(101,1,3)===null);
+    }
 
     $pdo=preparedReplyFixture();
     $now=(int)(microtime(true)*1000);

@@ -9,23 +9,46 @@ class DestinationResolver
     private static $regionHL = 3;
     private static $hotelHL = 6;
 
-    public static function resolveAndStore($chatId, $text)
+    /** A complete destination answer, never a mention, exclusion, choice or departure clause. */
+    public static function resortAnswer(string $text): ?array
+    {
+        return preg_match('/\A(?:на\h+)?(?:бали|bali)[.!]?\z/iu', trim($text)) === 1
+            ? ['country'=>'Индонезия', 'region'=>'Бали'] : null;
+    }
+
+    /** A scalar answer already resolved by the catalog in this turn. */
+    public static function matchesStoredPlace($chatId, string $text, string $country): bool
+    {
+        $place = self::getStored($chatId);
+        if (($place['source_text'] ?? '') !== $text || ($place['country'] ?? '') !== $country
+            || preg_match('/\A[\p{L}-]+[.!]?\z/u', $text) !== 1) return false;
+        return in_array(self::norm($text), [self::norm($country), self::norm($place['region'] ?? '')], true);
+    }
+
+    public static function resolveAndStore($chatId, $text, ?array $resort = null)
     {
         $text = trim((string)$text);
-        if ($text === '') return [];
+        if ($text === '' || ($resort !== null && $resort !== self::resortAnswer($text))) return [];
 
         // Для поиска destination используем только часть сообщения про место отдыха.
         // Город после «из» / «с вылетом из» не должен превращаться в страну/регион.
-        $destinationText = self::destinationPart($text);
+        $destinationText = $resort['region'] ?? self::destinationPart($text);
 
         $current = MaxSearchApi::getAiSearchContext($chatId);
-        $old = self::getStored($chatId);
+        $old = $resort === null ? self::getStored($chatId) : [];
 
         $country = !empty($current['country']) ? self::findCountryByName($current['country']) : null;
         $explicitReplacement = (bool)preg_match('/^\s*не\s+.+?\s*,?\s+а\s+(.+?)\s*$/ui', $destinationText);
         $choiceText = self::countryChoiceText($destinationText);
         if ($choiceText === null) return []; // question/exclusion/alternative: no state mutation
-        $mentioned = $choiceText !== '' ? self::findCountryInText($choiceText) : null;
+        if ($resort !== null) {
+            // The name is a hint, not a catalog ID. Do not revive the source
+            // hotel or overwrite another turn that has already chosen a country.
+            if (!empty($current['country'])) return [];
+            $country = self::findCountryByName($resort['country']);
+            if ((int)($country['UF_CID'] ?? 0) <= 0) return [];
+        }
+        $mentioned = $resort === null && $choiceText !== '' ? self::findCountryInText($choiceText) : null;
         if ($mentioned && $country && !$explicitReplacement && !self::isExplicitCountryChoice($choiceText, $mentioned)) return [];
         if ($mentioned) {
             $country = $mentioned;
@@ -33,7 +56,14 @@ class DestinationResolver
         }
 
         $countryId = $country ? (int)$country['UF_CID'] : 0;
-        $region = $destinationText !== '' ? self::findRegionInText($destinationText, $countryId) : null;
+        if ($resort !== null) {
+            // A specific island must not silently widen to the country or
+            // narrow to one of several similarly named subregions.
+            $region = self::findIsland($destinationText, $countryId);
+            if (!$region) return [];
+        } else {
+            $region = $destinationText !== '' ? self::findRegionInText($destinationText, $countryId) : null;
+        }
         if ($region && !$countryId) {
             $country = self::findCountryById((int)$region['UF_CID']);
             $countryId = $country ? (int)$country['UF_CID'] : (int)$region['UF_CID'];
@@ -44,7 +74,7 @@ class DestinationResolver
         // РФ и Абхазию подбираем как обычные направления, но справочник отелей HL6
         // для них намеренно не используем: названия дают слишком много ложных совпадений.
         $skipHotels = self::isHotelResolutionDisabledCountry($country);
-        $hotelResult = ($skipHotels || $destinationText === '')
+        $hotelResult = ($resort !== null || $skipHotels || $destinationText === '')
             ? ['hotel'=>null,'ambiguous'=>false,'matches'=>0]
             : self::findHotelInText($destinationText, $countryId, $regionId);
         $hotel = $hotelResult['hotel'] ?? null;
@@ -108,9 +138,26 @@ class DestinationResolver
 
         if ($data['country_id'] || $data['region_id'] || $data['hotel_id'] || $data['hotel_ambiguous']) {
             self::store($chatId,$data);
+            // A country alone does not confirm the requested island.
+            if ($resort !== null && self::getStored($chatId) !== $data) return [];
             MaxSearchApi::funnelLog($chatId,'destination_resolved',$data);
         }
         return $data;
+    }
+
+    /** Remove the declined post hotel only; country, resort and a different explicit hotel survive. */
+    public static function clearRejectedHotel($chatId, string $hotelName): void
+    {
+        $place = self::getStored($chatId);
+        if (!is_string($place['hotel'] ?? null) || trim($place['hotel']) === '') return;
+        // Post headings omit the star suffix that can still be in the catalog.
+        $storedName = preg_replace('/\s*[1-5]\s*[★⭐*]\s*\z/u', '', $place['hotel']);
+        if (self::norm($storedName) !== self::norm($hotelName)) return;
+        $place['hotel'] = '';
+        $place['hotel_id'] = 0;
+        $place['hotel_matches'] = 0;
+        $place['hotel_ambiguous'] = false;
+        self::store($chatId, $place);
     }
 
     public static function getStored($chatId) { $f=self::storeFile($chatId); if(!is_file($f)) return []; $d=json_decode((string)@file_get_contents($f),true); return is_array($d)?$d:[]; }
@@ -187,6 +234,21 @@ class DestinationResolver
     private static function findCountryByName($name) { $r=self::query(self::$countryHL,['=UF_NAME'=>trim((string)$name)],['UF_CID','UF_NAME'],1); return $r[0]??null; }
     private static function findCountryById($cid) { if((int)$cid<=0)return null;$r=self::query(self::$countryHL,['=UF_CID'=>(int)$cid],['UF_CID','UF_NAME'],1);return $r[0]??null; }
     private static function findRegionByTid($tid) { if((int)$tid<=0)return null;$r=self::query(self::$regionHL,['=UF_TID'=>(int)$tid],['UF_TID','UF_CID','UF_NAME','UF_PARENT_TID'],1);return $r[0]??null; }
+
+    private static function findIsland(string $name, int $countryId): ?array
+    {
+        $rows = self::query(self::$regionHL, ['=UF_CID'=>$countryId, '%UF_NAME'=>$name],
+            ['UF_TID','UF_CID','UF_NAME','UF_PARENT_TID'], 30);
+        if (count($rows) >= 30) return null;
+        $target = self::norm($name);
+        $matches = [];
+        foreach ($rows as $row) {
+            $label = preg_replace('/^(?:о|остров) | (?:о|остров)$/u', '', self::norm($row['UF_NAME'] ?? ''));
+            if ((int)($row['UF_CID'] ?? 0) === $countryId && (int)($row['UF_TID'] ?? 0) > 0
+                && $label === $target) $matches[(int)$row['UF_TID']] = $row;
+        }
+        return count($matches) === 1 ? reset($matches) : null;
+    }
 
     private static function findRegionInText($text,$countryId=0)
     {

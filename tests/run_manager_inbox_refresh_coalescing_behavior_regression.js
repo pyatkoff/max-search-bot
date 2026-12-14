@@ -102,6 +102,49 @@ test('automatic cycle remains coalesced until visible-conversation refresh compl
   assert.equal(lists(h).length,before+2);
 });
 
+for(const [endpoint,action] of [
+  ['pipeline-api.php','list'],['api.php','detail'],['api.php','list'],['personal-workspace-api.php','list']
+])test('stalled '+endpoint+' '+action+' releases automatic refresh and ignores late authentication errors',async()=>{
+  const deadlines=new Set(),pending=deferred();
+  const h=createHarness({inbox:true,clock:{
+    setTimeout(fn,ms){if(ms===20000)deadlines.add(fn);return fn;},
+    clearTimeout(fn){deadlines.delete(fn);}
+  }});
+  await h.start();await h.draft('Keep the mobile draft');
+  const inbox=h.window.WorkspaceV2Inbox,generation=h.W.S.authGeneration;
+  const fallback=endpoint==='api.php'&&action==='list';
+  if(fallback)h.W.S.queue='mine';
+  if(endpoint==='personal-workspace-api.php'){
+    h.loadAsset('workspace-v2-personal-workspace.js');
+    const state={tabs:[{id:7,kind:'group',group_label_id:9,name:'Group',queue:'mine'}],
+      labels:[{id:9,name:'Group'}],members:{9:[101]},pins:[],settings:{start_tab:'tab:7'}};
+    h.setHook((url,r)=>r.action==='snapshot'?response({ok:true,version:1,state}):null);
+    assert.equal(await h.window.WorkspaceV2PersonalWorkspace.activate(h.W.S.manager.id),true);
+  }
+  let signal,stalled=true;
+  h.setHook((url,request,options)=>{
+    if(fallback&&url==='pipeline-api.php'&&request.action==='list')return response({ok:false},503);
+    if(!stalled)return request.action==='list'?response({ok:true,conversations:rows(101)}):null;
+    if(request.action!==action||url!==endpoint)return null;
+    signal=options.signal;
+    // Drop the connection before headers or while reading the JSON body.
+    return action==='list'?pending.promise:{ok:false,status:403,json:()=>pending.promise};
+  });
+  assert.equal(inbox.autoRefresh(true),true);await flush();
+  assert.equal(inbox.autoRefresh(true),false);
+  for(const fire of [...deadlines])fire();
+  await flush();
+  stalled=false;
+  const before=h.calls.length;
+  assert.equal(inbox.autoRefresh(true),true,'a fresh cycle can start after 20 seconds');await flush();
+  assert.equal(signal.aborted,true);
+  assert.ok(h.calls.slice(before).some(r=>r.url===endpoint&&r.action===action));
+  assert.equal(deadlines.size,0);
+  pending.resolve(action==='list'?response({},401):{ok:false,error:'csrf'});await flush();
+  assert.equal(h.W.S.authGeneration,generation);assert.equal(h.W.S.authExpired,false);
+  assert.deepEqual(renderedIds(h),[101]);assert.equal(h.ids.get('replyText').value,'Keep the mobile draft');
+});
+
 for(const failure of ['http','network','conversation'])test('automatic guard clears after '+failure+' failure',async()=>{
   const h=await setup();let transcriptRefreshes=0;
   h.C.refreshVisible=async()=>{transcriptRefreshes++;if(failure==='conversation')throw new Error('Synthetic transcript outage');return true;};
@@ -208,6 +251,49 @@ test('late previous-session finally cannot release a current transcript cycle',a
   assert.equal(h.window.WorkspaceV2Inbox.autoRefresh(true),false);assert.equal(lists(h).length,before);
   current.resolve();await flush();
   assert.equal(h.window.WorkspaceV2Inbox.autoRefresh(true),true);await flush();
+});
+
+async function mobileInbox(){
+  const h=createHarness({mobile:true}),root=h.ids.get('workspaceRoot');
+  let notify;
+  h.window.Manager2Presentation={enhanceInbox(){},enhanceConversationActions(){},syncNavigation(){}};
+  h.loadAsset('workspace-v2-inbox.js',{MutationObserver:class{
+    constructor(callback){this.callback=callback}
+    observe(target,options){if(target===root&&options.attributeFilter.includes('data-mobile-screen'))notify=this.callback}
+  }});
+  await h.start();await flush();h.calls.length=0;
+  return {...h,root,screenChanged:async()=>{notify();await flush()}};
+}
+
+for(const destination of ['back','desktop'])test('Manager2 polls the visible chat and reloads one deferred list on '+destination,async()=>{
+  const h=await mobileInbox(),inbox=h.window.WorkspaceV2Inbox;
+  const details=()=>h.calls.filter(c=>c.action==='detail'&&c.url==='api.php').length;
+  const counts=()=>h.calls.filter(c=>c.action==='counts').length;
+  await h.draft('Сохранить текст');
+  for(let i=0;i<4;i++){inbox.autoRefresh(true);await flush()}
+  assert.deepEqual([lists(h).length,counts(),details()],[0,0,4]);
+  h.window.WorkspaceV2Mobile.showLead();await h.screenChanged();inbox.autoRefresh(true);await flush();
+  assert.deepEqual([lists(h).length,counts(),details()],[0,0,4]);
+  await h.history.back();await h.screenChanged();assert.equal(lists(h).length,0);
+  if(destination==='back')await h.history.back();
+  else{h.window.matchMedia=()=>({matches:false});delete h.root.dataset.mobileScreen}
+  await h.screenChanged();await h.screenChanged();
+  assert.deepEqual([lists(h).length,counts(),details()],[1,1,4]);
+  assert.equal(h.ids.get('replyText').value,'Сохранить текст');
+  inbox.autoRefresh(true);await flush();
+  assert.deepEqual([lists(h).length,counts(),details()],[2,2,destination==='desktop'?5:4]);
+});
+
+test('a later explicit load or a new identity supersedes a deferred mobile list',async()=>{
+  for(const change of ['manual','identity']){
+    const h=await mobileInbox(),inbox=h.window.WorkspaceV2Inbox;
+    inbox.autoRefresh(true);await flush();
+    assert.equal(lists(h).length,0);
+    await h.history.back();
+    if(change==='manual')await inbox.load({preserveScroll:false});else h.W.S.authGeneration++;
+    await h.screenChanged();
+    assert.equal(lists(h).length,change==='manual'?1:0);
+  }
 });
 
 test('next selection is scoped to loaded filters, current account and auth generation',async()=>{

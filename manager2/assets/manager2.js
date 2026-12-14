@@ -348,16 +348,37 @@
     const activity=el.querySelector('.leadActivityTime'),formatted=formatInboxActivity(c.last_message_at||c.started_at||'',now);
     if(activity){if(formatted){activity.textContent=formatted.text;activity.title='Последняя активность: '+formatted.exact;activity.setAttribute('aria-label',activity.title);if(activity.parentElement!==line)line?.appendChild(activity)}else activity.remove()}
   }
-  let pendingInboxOpen=null;
+  let pendingInboxOpen=null,rowStatus=null;
+  function clearRowStatus(){rowStatus?.remove();rowStatus=null}
+  function showRowStatus(attempt,failed=false){
+    const mobile=window.WorkspaceV2Mobile;
+    if(!mobile?.isMobile()||mobile.getScreen()!=='inbox'||S.authExpired||attempt.auth!==S.authGeneration
+      ||attempt.generation!==window.WorkspaceV2Conversation.getOpenGeneration())return;
+    const button=$('inboxList').querySelector(`[data-conversation-id="${attempt.id}"] .m2RowOpen`);
+    if(!button)return;
+    const status=document.createElement('span');
+    status.className=failed?'inboxLoadStatus error':'inboxLoadStatus';
+    status.setAttribute('role','status');
+    status.textContent=failed?'Не удалось открыть. Нажмите ещё раз.':'Открываем диалог…';
+    button.appendChild(status);rowStatus=status;
+    if(failed)setTimeout(()=>{if(rowStatus===status)clearRowStatus()},8000);
+  }
   function openInboxRow(id,openLead){
     const conversation=window.WorkspaceV2Conversation,generation=conversation.getOpenGeneration(),auth=S.authGeneration;
     if(pendingInboxOpen?.id===id&&pendingInboxOpen.generation===generation&&pendingInboxOpen.auth===auth)return pendingInboxOpen.promise;
     const promise=openLead(),next=conversation.getOpenGeneration();
     // A refused navigation (for example an unsaved task) never supersedes the current read.
     if(next===generation)return promise;
+    clearRowStatus();clearTimeout(pendingInboxOpen?.timer);
     const attempt={id,generation:next,auth,promise};pendingInboxOpen=attempt;
-    const settle=()=>{if(pendingInboxOpen===attempt)pendingInboxOpen=null;};
-    Promise.resolve(promise).then(settle,settle);
+    // On phones the transcript's loading/error message is off screen until the chat opens.
+    if(window.WorkspaceV2Mobile?.isMobile())attempt.timer=setTimeout(()=>showRowStatus(attempt),600);
+    const settle=opened=>{
+      if(pendingInboxOpen!==attempt)return;
+      pendingInboxOpen=null;clearTimeout(attempt.timer);clearRowStatus();
+      if(!opened)showRowStatus(attempt,true);
+    };
+    Promise.resolve(promise).then(settle,()=>settle(false));
     return promise;
   }
   function enhanceInbox(rows,{changedNodes}={}){

@@ -16,6 +16,110 @@ function dcrCheck(string $name, bool $ok): void {
 $chatId = -926082702;
 DateContextResolver::clear($chatId);
 
+// The AI conversation owns the meaning of two endpoints. The legacy scalar
+// parser below still serves wizard and compatibility callers.
+$turn = static fn(string $text, string $field='date', string $previous='') =>
+    DateContextResolver::departureTurn($chatId, $text, $previous, $field);
+dcrCheck('two valid dates split over the new year need clarification',
+    !empty($turn('28.12.2030 – 06.01')['ask']) &&
+    PendingMonthStore::get($chatId)['departure_choice']['to'] === '06.01.2031');
+dcrCheck('a flexible answer clarifies what those dates mean', empty($turn('Второй вариант')['ask'])
+    && PendingMonthStore::get($chatId)['departure_choice']['kind'] === 'window');
+dcrCheck('cross-year selection needs a month and inherits its year',
+    $turn('4') === ['ask'=>true] && $turn('4 января') === ['date'=>'04.01.2031',
+        'preview_for'=>['from'=>'28.12.2030','to'=>'06.01.2031','kind'=>'window']]);
+dcrCheck('a confirmed window does not consume answers to other questions',
+    $turn('Без разницы', 'city') === null && $turn('7 ночей') === null && $turn('2 взрослых') === null);
+dcrCheck('impossible and reversed periods never commit their first endpoint',
+    !empty($turn('31.02.2030-10.03.2030')['invalid']) && !empty($turn('20.03.2030 - 10.03.2030')['invalid']));
+DateContextResolver::clear($chatId);
+$turn('10.02.2030 - 25.02.2030');
+$turn('Второй вариант');
+dcrCheck('only plus a plain count is not a departure while collecting the party size',
+    $turn('только 2', 'adults') === null && $turn('Только 16 февраля', 'adults') === ['date'=>'16.02.2030']
+    && $turn('Только 16', 'date') === ['date'=>'16.02.2030']);
+$turn('10.02.2030 - 25.02.2030');
+$turn('Вылет и возвращение');
+dcrCheck('a return deadline is retained, not used as another possible departure',
+    PendingMonthStore::get($chatId)['departure_choice'] === ['from'=>'10.02.2030','to'=>'25.02.2030','kind'=>'trip']
+    && $turn('25 февраля') === ['ask'=>true]);
+DateContextResolver::clear($chatId);
+dcrCheck('a replacement is not an additional date',
+    $turn('Только 3 февраля', 'date', '01.02.2030') === null
+    && $turn('Не 1 февраля, а 3 февраля', 'date', '01.02.2030') === null);
+$turn('Можно и 3 февраля', 'date', '01.02.2030');
+dcrCheck('an added day inherits the trip year and does not include intervening days',
+    $turn('2') === ['ask'=>true] && $turn('3 февраля') === ['date'=>'03.02.2030',
+        'preview_for'=>['from'=>'01.02.2030','to'=>'03.02.2030','kind'=>'either']]);
+DateContextResolver::clear($chatId);
+foreach (['4 или 6 апреля 2030','04.04 или 06.04.2030','4 апреля 2030 либо 6 апреля'] as $alternatives) {
+    $turn($alternatives);
+    dcrCheck('only two discrete days can be previewed: '.$alternatives,
+        $turn('5') === ['ask'=>true] && ($turn('6')['date'] ?? '') === '06.04.2030'
+        && ($turn('4')['date'] ?? '') === '04.04.2030');
+    DateContextResolver::clear($chatId);
+}
+$year = (int)date('Y');
+dcrCheck('yearless alternatives straddle the upcoming New Year',
+    DateParser::departurePair('28 декабря или 3 января')
+        === ['from'=>'28.12.'.$year,'to'=>'03.01.'.($year+1),'kind'=>'either']
+    && DateParser::departurePair('3 января или 28 декабря')
+        === ['from'=>'03.01.'.($year+1),'to'=>'28.12.'.$year,'kind'=>'either']);
+foreach ([
+    ['28 декабря 2030 или 3 января', '28.12.2030', '03.01.2031'],
+    ['28.12 или 03.01.2031', '28.12.2030', '03.01.2031'],
+    ['3 января 2031 либо 28 декабря', '03.01.2031', '28.12.2030'],
+    ['03.01 или 28.12.2030', '03.01.2031', '28.12.2030'],
+    ['3 января 2031 или 28 декабря 2031', '03.01.2031', '28.12.2031'],
+    ['6 или 4 апреля 2030', '06.04.2030', '04.04.2030'],
+] as [$text,$from,$to]) {
+    $turn($text);
+    dcrCheck('alternatives preserve their order and the stated years: '.$text,
+        (PendingMonthStore::get($chatId)['departure_choice'] ?? null) === ['from'=>$from,'to'=>$to,'kind'=>'either']
+        && ($turn(substr($from,0,5))['date'] ?? null) === $from
+        && ($turn(substr($to,0,5))['date'] ?? null) === $to);
+    DateContextResolver::clear($chatId);
+}
+$turn('Можно и 3 января', 'date', '28.12.2030');
+dcrCheck('a later January alternative follows the original December',
+    $turn('1 января') === ['ask'=>true] && ($turn('3 января')['date'] ?? null) === '03.01.2031');
+DateContextResolver::clear($chatId);
+$turn('Можно и 28 декабря', 'date', '03.01.2031');
+dcrCheck('a December alternative precedes the original January',
+    ($turn('28 декабря')['date'] ?? null) === '28.12.2030');
+DateContextResolver::clear($chatId);
+dcrCheck('a duration is not a departure pair', $turn('4 или 6 ночей') === null);
+$turn('Вылет 4 апреля, возврат 12 апреля 2030');
+dcrCheck('explicit return stays distinct from a window',
+    (PendingMonthStore::get($chatId)['departure_choice'] ?? null) === ['from'=>'04.04.2030','to'=>'12.04.2030','kind'=>'trip']
+    && $turn('4 апреля') === ['ask'=>true]);
+dcrCheck('a scalar guess cannot supersede a hard return',
+    AiDateContextService::applyAiGuard($chatId, 'вылет 4 апреля', ['date'=>'04.04.2030']) === ['date'=>null]
+    && PendingMonthStore::requiresClarification($chatId));
+DateContextResolver::clear($chatId);
+$preview = ['from'=>'04.04.2030','to'=>'06.04.2030','kind'=>'either','preview'=>'06.04.2030'];
+PendingMonthStore::set($chatId,0,0,false,$preview);
+$turn('Вернуться нужно до 15 апреля','','06.04.2030');
+$trip=PendingMonthStore::get($chatId)['departure_choice']??[];
+dcrCheck('adding a separate return keeps both options and revokes self-service search',
+    !empty($trip) && PendingMonthStore::requiresClarification($chatId) && !isset($trip['preview'])
+    && PendingMonthStore::tripLabels($trip)===['04.04.2030 или 06.04.2030','до 15.04.2030']);
+$turn('Только 7 апреля');
+$trip=PendingMonthStore::get($chatId)['departure_choice']??[];
+dcrCheck('replacing outbound options cannot cancel an independent deadline',
+    !empty($trip) && PendingMonthStore::requiresClarification($chatId)
+    && PendingMonthStore::tripLabels($trip)===['07.04.2030','до 15.04.2030']);
+DateContextResolver::clear($chatId);
+PendingMonthStore::set($chatId, 0, 0, false, $preview);
+dcrCheck('a preview belongs only to its own selected day',
+    PendingMonthStore::currentChoice($chatId, '06.04.2030') === $preview
+    && PendingMonthStore::currentChoice($chatId, '07.04.2030') === null);
+dcrCheck('a later unrelated answer cannot discard the preview',
+    AiDateContextService::applyAiGuard($chatId, 'два взрослых', ['date'=>'04.04.2030']) === ['date'=>null]
+    && PendingMonthStore::currentChoice($chatId, '06.04.2030') === $preview);
+DateContextResolver::clear($chatId);
+dcrCheck('reset clears the preview with the rest of the trip', PendingMonthStore::get($chatId) === []);
+
 // Synthetic reproduction: a month at the end of a full numeric date must not
 // become the first day of a shorthand range (24.11-29.11 -> 11-29.11).
 // Unsupported full-endpoint ranges retain the existing first-literal-date

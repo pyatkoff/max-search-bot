@@ -16,6 +16,21 @@ require_once(__DIR__ . '/../services/SourceHandlingService.php');
 
 class AiMessageHandler
 {
+    public static function handleDepartureChoice($chatId, string $text, string $previous, string $firstMissing): bool
+    {
+        $choice = AiDateContextService::applyDepartureChoice($chatId, $text, $previous, $firstMissing);
+        if ($choice === null) return false;
+        if (!empty($choice['ask']) || !empty($choice['invalid'])) {
+            MissingFieldQuestionService::send($chatId, 'date', ['invalid_period'=>!empty($choice['invalid'])]);
+            return true;
+        }
+        if (!empty($choice['no_children'])) {
+            NeedApplicationService::applyParameters($chatId, ['children'=>0]);
+        }
+        NeedProgressionService::advance($chatId, ['source_need_applied'=>true]);
+        return true;
+    }
+
     public static function handle($message, $chat_id, $resolvedDeparture = false, ?array $missingBeforeTurn = null)
     {
                 $userText = trim((string)$message['text']);
@@ -35,6 +50,28 @@ class AiMessageHandler
                     return;
                 }
                 $firstMissing = (string)($missingNow[0] ?? '');
+                $dayDuration = NightsParser::dayDuration($userText);
+                $durationOptions = $dayDuration !== null ? ['days_only'=>true] : [];
+                if ($dayDuration === rtrim($userText, ' .!') && in_array('nights', $missingNow, true)) {
+                    // Keep the normal order for other numeric fields. A bare
+                    // answer there would otherwise change the party or ages.
+                    if ($firstMissing === 'city') {
+                        MissingFieldQuestionService::send($chat_id, 'nights', $durationOptions);
+                    } else {
+                        NeedProgressionService::advance($chat_id, $durationOptions);
+                    }
+                    return;
+                }
+                // A labelled answer to the clarification may arrive before
+                // departure. It must not silently select the default city.
+                if ($firstMissing === 'city' && preg_match('/ноч(?:ь|и|ей)[.!]?\z/ui', $userText)) {
+                    $nightAnswer = AiNeedCompletionService::resolveApplyAndAdvance($chat_id, 'nights', $userText);
+                    if (!empty($nightAnswer['advanced'])) return;
+                    if (!empty($nightAnswer['recognized'])) {
+                        MissingFieldQuestionService::send($chat_id, 'nights');
+                        return;
+                    }
+                }
                 $unsupportedShortFormat = ($firstMissing === 'adults'
                         && preg_match('/\A[1-6]\s*ч\.?\z/ui', $userText) === 1)
                     || ($firstMissing === 'nights'
@@ -44,6 +81,8 @@ class AiMessageHandler
                     return;
                 }
                 $sourceQualification=SourceHandlingService::qualifyingTurn($chat_id);
+
+                if (self::handleDepartureChoice($chat_id, $userText, (string)($current['date'] ?? ''), $firstMissing)) return;
 
                 // The controller may already have confirmed this turn's
                 // departure. Wizard free-text enters here directly and must use
@@ -151,6 +190,17 @@ class AiMessageHandler
                     $otherFacts = LocalAiFallbackService::parameters($userText, $current);
                     unset($otherFacts['city']);
                     if ($otherFacts === []) {
+                        // The custom hotel prompt asks for the destination first.
+                        // A newly confirmed place is not a failed departure.
+                        if ($sourceQualification && in_array('country', $missingBeforeTurn, true)
+                            && !empty($current['country'])
+                            && (SourceHandlingService::sourcePostContext($chat_id)['hotel_request_intent']['status'] ?? '') === 'custom_request') {
+                            require_once __DIR__ . '/../services/DestinationResolver.php';
+                            if (DestinationResolver::matchesStoredPlace($chat_id, $userText, $current['country'])) {
+                                NeedProgressionService::advance($chat_id);
+                                return;
+                            }
+                        }
                         MissingFieldQuestionService::send($chat_id, 'city', ['unresolved_city'=>true]);
                         return;
                     }
@@ -190,7 +240,9 @@ class AiMessageHandler
                     // A post can name a different departure. Do not persist the
                     // local Moscow default before the existing router sees it.
                     // Explicit departures have already been applied by the controller.
-                    if($sourceQualification&&empty($current['city']))unset($localParams['city']);
+                    if (($sourceQualification || $dayDuration !== null) && empty($current['city'])) {
+                        unset($localParams['city']);
+                    }
 
                     // Stateful month-only/date clarification policy lives behind one boundary.
                     $localDate = $dateContext;
@@ -237,7 +289,7 @@ class AiMessageHandler
                         MissingFieldQuestionService::sendForMissing(
                             $chat_id,
                             $missingLocal,
-                            ['month_only'=>$localMonthOnly]
+                            ['month_only'=>$localMonthOnly] + $durationOptions
                         );
                         return;
                     }
@@ -247,6 +299,9 @@ class AiMessageHandler
 
                 // $ai уже получен либо через RICH_AI, либо через SHORT_AI.
                 // Ни local fallback, ни второй AiRouter здесь повторно не запускаются.
+                if ($dayDuration !== null && is_array($ai['parameters'] ?? null)) {
+                    unset($ai['parameters']['nights']);
+                }
 
                 // A newer scalar turn can finish while this inference is in flight.
                 // Empty results and exact echoes of already saved facts add no
@@ -276,7 +331,9 @@ class AiMessageHandler
                     if (is_array($ai['parameters'] ?? null)) {
                         $ai['parameters'] = DepartureSuggestionService::withoutDefaultCity($ai['parameters'], $current, $departureSuggestion, $sourceRawParams);
                     }
-                    if($sourceQualification&&empty($sourceRawParams['city'])&&empty($current['city']))unset($ai['parameters']['city']);
+                    if (($sourceQualification || $dayDuration !== null) && empty($sourceRawParams['city']) && empty($current['city'])) {
+                        unset($ai['parameters']['city']);
+                    }
                 }
 
                 if (!is_array($ai) || !empty($ai['_error'])) {
@@ -294,7 +351,7 @@ class AiMessageHandler
                             'Сейчас не получилось ответить. Попробуйте, пожалуйста, ещё раз.');
                         return;
                     }
-                    MissingFieldQuestionService::sendForMissing($chat_id, $missingAfterError);
+                    MissingFieldQuestionService::sendForMissing($chat_id, $missingAfterError, $durationOptions);
                     return;
                 }
 
@@ -320,7 +377,7 @@ class AiMessageHandler
                 }
 
                 AiRuntimeLogger::debug("ROUTE AFTER AI: APPLY_PARAMETERS\n");
-                $questionOptions=['country_explicit'=>true];
+                $questionOptions=['country_explicit'=>true] + $durationOptions;
                 // If the named departure cannot be applied, explain that result
                 // instead of asking the same initial question. Progression still
                 // decides whether city remains missing after canonical application.

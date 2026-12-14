@@ -77,6 +77,21 @@ final class Manager3ReadHttp
             if (!$data || $data['viewer_id'] !== $actor) self::deny(403);
             // Each snapshot validates access *after* its last session wait.
             // Starting another session here could make that authorization stale.
+            if ($action === 'conversation') {
+                // Only trim the response after a fresh authorized read. Bind every
+                // projected field (including viewer, conversation and history) to
+                // this login, while allowing Ghost to change independently.
+                $transcript = $data;
+                unset($transcript['ghost_audit'], $transcript['current_source_id']);
+                $digest = hash('sha256', json_encode([$binding, $transcript],
+                    JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+                header('X-Manager3-Transcript: '.$digest);
+                if (hash_equals($digest, $_SERVER['HTTP_X_MANAGER3_TRANSCRIPT'] ?? '')) {
+                    $data = ['ok'=>true, 'viewer_id'=>$actor, 'same_transcript'=>true,
+                        'current_source_id'=>$data['current_source_id'] ?? null,
+                        'ghost_audit'=>$data['ghost_audit'] ?? null];
+                }
+            }
             ManagerHttp::respond($data);
         } catch (Throwable $ignored) {
             self::deny(503);

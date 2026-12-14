@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createManager3Transport,connectManager3} from '../manager3/manager3-transport.mjs';
-import {createManager3Reader} from '../manager3/manager3-reader.mjs';
+import {boundedManagerRead,createManager3Reader} from '../manager3/manager3-reader.mjs';
 
 const inbox = {queue:'all', project_key:'anytour'};
 const selection = {conversation_id:101, before_id:0, open_unread:false};
@@ -39,9 +39,14 @@ test('passive until explicit reader actions, two exact same-origin requests with
   assert.equal(view.state, 'conversation');
   assert.equal(view.hasEarlier, true);
   const {csrf, binding} = f.current;
+  const signals=f.requests.map(([,options])=>options.signal);
+  assert.ok(signals.every(signal=>signal instanceof AbortSignal));
+  assert.equal(signals[0].aborted,true);
+  assert.equal(signals[1].aborted,false);
   assert.deepEqual(f.requests, [
     {action:'inbox', csrf}, {action:'conversation', conversation_id:101, csrf}
-  ].map(body => ['/manager/manager3-read.php', {
+  ].map((body,i) => ['/manager/manager3-read.php', {
+    signal:signals[i],
     method:'POST', mode:'same-origin', credentials:'same-origin', redirect:'error', cache:'no-store',
     headers:{'Content-Type':'application/json', 'X-Manager3-Read':'1', 'X-Manager3-Binding':binding},
     body:JSON.stringify(body)
@@ -194,4 +199,112 @@ test('reject malformed, non-private or superseded admission before using any dat
     assert.equal(sent,when!=='before');
     assert.equal(decoded,when==='body');
   }
+});
+
+test('closing the panel aborts the pending read and ignores a transport that still completes',async()=>{
+  let finish,view;
+  const f=fixture(n=>n===2 ? new Promise(resolve=>finish=resolve) : response());
+  const reader=createManager3Reader({...f.transport,currentSession:f.currentSession,present:value=>view=value});
+  await reader.list('all');
+  const pending=reader.open(view.rows[0]);
+  const signal=f.requests[1][1].signal;
+  reader.clear();
+  assert.equal(signal.aborted,true);
+  await reader.list('all');
+  const fresh=view;
+  finish(response(detail));
+  assert.equal(await pending,false);
+  assert.equal(view,fresh);
+  assert.equal(f.requests[2][1].signal.aborted,false);
+});
+
+for (const action of ['inbox','conversation']) {
+  for (const phase of ['headers','body']) {
+    test('bounded '+action+' waits for '+phase+' and discards late completion',async t=>{
+      t.mock.timers.enable({apis:['setTimeout']});
+      let release,view;
+      const slow=new Promise(resolve=>release=resolve);
+      const target=action==='inbox'?1:2;
+      const f=fixture(n=>{
+        if (n!==target) return response();
+        if (phase==='headers') return slow;
+        const r=response();
+        r.json=()=>slow;
+        return r;
+      });
+      const reader=createManager3Reader({...f.transport,currentSession:f.currentSession,present:v=>view=v});
+      if (action==='conversation') await reader.list('all');
+      const pending=action==='inbox'?reader.list('all'):reader.open(view.rows[0]);
+      const signal=f.requests.at(-1)[1].signal;
+      await new Promise(resolve=>setImmediate(resolve));
+      t.mock.timers.tick(19999);
+      assert.equal(signal.aborted,false);
+      assert.equal(view.state,'loading-'+action);
+      t.mock.timers.tick(1);
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(signal.aborted,true);
+      assert.deepEqual(view,{state:'unavailable'});
+      assert.equal(await pending,false);
+      assert.equal(f.requests.length,target);
+      assert.equal(await reader.list('all'),true);
+      const fresh=view;
+      const data=action==='inbox'?page:detail;
+      release(phase==='headers'?response(data):data);
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(view,fresh);
+      assert.equal(f.requests.length,target+1);
+    });
+  }
+}
+
+test('a read completed just before its deadline leaves the selection usable',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let release,view;
+  const f=fixture(n=>n===1?response():new Promise(resolve=>release=resolve));
+  const reader=createManager3Reader({...f.transport,currentSession:f.currentSession,present:v=>view=v});
+  await reader.list('all');
+  const selected=view.rows[0],pending=reader.open(selected);
+  t.mock.timers.tick(19999);
+  release(response(detail));
+  assert.equal(await pending,true);
+  t.mock.timers.tick(21000);
+  assert.equal(f.requests.at(-1)[1].signal.aborted,false);
+  assert.equal(view.state,'conversation');
+  assert.equal(reader.manager2Intent(selected).conversation_id,101);
+});
+
+for (const elapsed of [19999,20000,20001]) {
+  test('body decoded before the queued timeout callback at '+elapsed+' ms',async t=>{
+    // The clock advances during decoding, without running the timer task.
+    t.mock.timers.enable({apis:['setTimeout']});
+    let now=100;
+    t.mock.method(performance,'now',()=>now);
+    const views=[];
+    const f=fixture(n=>{
+      const res=response();
+      if(n===2) res.json=async()=>{now+=elapsed;return detail;};
+      return res;
+    });
+    const reader=createManager3Reader({...f.transport,currentSession:f.currentSession,present:v=>views.push(v)});
+    await reader.list('all');
+    const admitted=elapsed<20000;
+    assert.equal(await reader.open(views.at(-1).rows[0]),admitted);
+    t.mock.timers.tick(21000);
+    assert.equal(f.requests[1][1].signal.aborted,!admitted);
+    assert.equal(views.at(-1).state,admitted?'conversation':'unavailable');
+    assert.equal(views.some(v=>v.state==='conversation'),admitted);
+    assert.equal(f.requests.length,2);
+    assert.equal(await reader.list('all'),true);
+    assert.equal(f.requests.length,3);
+    reader.clear();
+  });
+}
+
+test('cancellation wins after resolution but before returning the decoded result',async()=>{
+  const controller=new AbortController();
+  const pending=boundedManagerRead(controller,()=>{
+    queueMicrotask(()=>queueMicrotask(()=>controller.abort()));
+    return detail;
+  });
+  await denied(pending);
 });

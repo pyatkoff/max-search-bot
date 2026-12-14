@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {createManager3Transport} from '../manager3/manager3-transport.mjs';
 import assert from 'node:assert/strict';
 import {createManager3Reader, bindManager3Lifetime} from '../manager3/manager3-reader.mjs';
 
@@ -66,9 +67,9 @@ test('inert until requested, fixed AnyTour reads only, no acknowledgement, joins
   assert.deepEqual(f.views.at(-1), {
     state:'conversation',header:{id:11, channel:'telegram', name:'Демо 11'},hasEarlier:true,
     messages:[
-      {id:44,author:'customer',text:'<b>Тест 11</b>',attachment:false,createdAt:'2026-12-12 12:00:00'},
-      {id:45,author:'manager',text:'',attachment:true,createdAt:'2026-12-12T10:00:00Z'},
-      {id:46,author:'customer',text:'Выбрана дата',attachment:false,createdAt:''}
+      {id:44,author:'customer',callback:false,text:'<b>Тест 11</b>',attachment:false,createdAt:'2026-12-12 12:00:00'},
+      {id:45,author:'manager',callback:false,text:'',attachment:true,createdAt:'2026-12-12T10:00:00Z'},
+      {id:46,author:'customer',callback:true,text:'Выбрана дата',attachment:false,createdAt:''}
     ]
   });
   assert.doesNotMatch(JSON.stringify(f.views), /RAW|PRIVATE/);
@@ -287,7 +288,7 @@ test('show only an already prepared reply for this viewer, chat and latest incom
     await f.reader.list('all');
     assert.equal(await f.reader.open(f.rows[0]), true);
     assert.deepEqual(f.views.at(-1).ghost, valid ? {
-      text:'Проверить даты?', expiresAt:Date.UTC(2099,11,12,12,30)
+      text:'Проверить даты?', expiresAt:Date.UTC(2099,11,12,12,30), sourceIndex:0
     } : undefined);
     assert.doesNotMatch(JSON.stringify(f.views), /PRIVATE/);
     assert.equal(f.calls.length, 2);
@@ -322,6 +323,7 @@ test('audit distinguishes the triggering customer input from the latest transcri
     await f.reader.list('all');
     assert.equal(await f.reader.open(f.rows[0]), true);
     assert.equal(f.views.at(-1).ghost?.text, valid ? 'Даты?' : undefined);
+    assert.equal(f.views.at(-1).ghost?.sourceIndex, valid ? 0 : undefined);
   }
 });
 
@@ -398,3 +400,377 @@ test('same actor and generation cannot reuse a row after the login binding chang
   assert.deepEqual(f.views.at(-1), {state:'unavailable'});
   assert.equal(f.calls.length, 1);
 });
+
+const startTime = Date.UTC(2026,11,12,12,0,0);
+function recent(id=11, ready=false) {
+  const data=detail(id);
+  data.messages.splice(1,1);
+  data.messages[0].created_at='2026-12-12T11:59:55Z';
+  if (ready) {
+    data.current_source_id=44;
+    data.ghost_audit={viewer_id:7,conversation_id:id,latest_message_id:46,state:'ready',
+      draft:'Даты?',last_tourist_message_id:44,expires_at:'2026-12-12 12:00:30'};
+  }
+  return data;
+}
+async function advance(t,ms) {
+  t.mock.timers.tick(ms);
+  await new Promise(resolve=>setImmediate(resolve));
+}
+for (const late of [false,true]) {
+  for (const [kind, tail, valid] of [
+    ['typed text',{text:'Выбрана дата'},false],
+    ['attachment',{text:'',attachments:[true]},false],
+    ['button',{service_action:{type:'callback',label:'Выбрана дата'}},true],
+    ['bot',{is_bot:true},true],
+    ['button on bot message',{is_bot:true,service_action:{type:'callback',label:'Даты'}},true],
+    ['ambiguous bot marker',{is_bot:'false'},false],
+    ['bot started',{event_type:'bot_started'},true],
+    ['callback marker',{event_type:'callback'},true],
+    ['start',{event_type:'start'},true],
+    ['spam',{event_type:'spam'},true]
+  ]) {
+    test('Ghost after a second customer event: '+kind+(late?' late':' on open'),async t=>{
+      t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+      let reads=0;
+      const f=fixture({conversation:()=>{
+        const data=recent(11,++reads===1+Number(late));
+        data.messages.splice(1,0,{id:45,conversation_id:11,sender_type:'customer',
+          created_at:'2026-12-12T11:59:59Z',...tail});
+        // Make the malformed flag arrive with the draft so a follow-up
+        // actually starts on an initially unambiguous transcript.
+        if (late && reads===1 && typeof tail.is_bot==='string') delete data.messages[1].is_bot;
+        return freeze(data);
+      }});
+      await f.reader.list('all');
+      assert.equal(await f.reader.open(f.rows[0]),true);
+      if (late) await advance(t,1500);
+      assert.equal(f.views.at(-1).state,'conversation');
+      assert.equal(f.messages.length,3);
+      assert.equal(f.messages[1].author,kind==='bot'?'bot':'customer');
+      assert.equal(f.views.at(-1).ghost?.text,valid?'Даты?':undefined);
+      await advance(t,16000);
+      assert.equal(reads,late?2:1);
+    });
+  }
+}
+
+for (const [name,before,after,changed] of [
+  ['customer becomes bot',{}, {is_bot:true},true],
+  ['callback becomes customer',{event_type:'callback'}, {},true],
+  ['same source but new author',{event_type:'callback'}, {is_bot:true},true],
+  ['same source despite new marker',{event_type:'callback'}, {event_type:'start'},false],
+  ['same customer',{}, {is_bot:false},false]
+]) {
+  test('late Ghost source: '+name,async t=>{
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+    let reads=0;
+    const f=fixture({conversation:()=>{
+      const ready=++reads===2;
+      const data=recent(11,ready);
+      const flags=ready?after:before;
+      data.messages.splice(1,0,{id:45,conversation_id:11,sender_type:'customer',
+        text:'Июль',created_at:'2026-12-12T11:59:56Z',...flags});
+      if (ready && !flags.is_bot && !flags.event_type) data.current_source_id=data.ghost_audit.last_tourist_message_id=45;
+      return freeze(data);
+    }});
+    await f.reader.list('all');
+    await f.reader.open(f.rows[0]);
+    const original=f.views.at(-1);
+    await advance(t,1500);
+    const next=f.views.at(-1);
+    assert.equal(next.messages,original.messages);
+    assert.equal(next.ghost?.text,changed?undefined:'Даты?');
+    assert.equal(next.ghost?.sourceIndex,changed?undefined:(after.event_type?0:1));
+    assert.equal(next.changed,changed?true:undefined);
+    await advance(t,9000);
+    assert.equal(reads,2);
+    f.reader.clear();
+  });
+}
+
+test('a changed question stops pending checks even before Ghost is ready',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  let reads=0;
+  const f=fixture({conversation:()=>{
+    const data=recent();
+    if (++reads>1) data.messages[0].is_bot=true;
+    return freeze(data);
+  }});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  const original=f.views.at(-1);
+  await advance(t,1500);
+  await advance(t,16000);
+  assert.equal(reads,2);
+  assert.equal(f.views.at(-1).changed,true);
+  assert.equal(f.views.at(-1).messages,original.messages);
+  assert.ok(f.views.every(view=>!view.ghost));
+  f.reader.clear();
+});
+
+test('late Ghost arrives on the open transcript, keeps its identity and expires',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  let ready=false;
+  const f=fixture({conversation:()=>recent(11,ready)});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  const messages=f.messages;
+  ready=true;
+  await advance(t,1499);
+  assert.equal(f.calls.length,2);
+  await advance(t,1);
+  assert.equal(f.views.at(-1).ghost?.text,'Даты?');
+  assert.equal(f.messages,messages);
+  assert.equal(messages[f.views.at(-1).ghost.sourceIndex].id,44);
+  assert.deepEqual(f.calls[2],f.calls[1]);
+  await advance(t,28500);
+  assert.equal(f.views.at(-1).ghost,undefined);
+  assert.equal(f.calls.length,3);
+});
+
+for (const [before, after] of [[false,true],[true,false],[true,true],[false,false]]) {
+  test('late Ghost distinguishes a button from matching customer text: '+before+' to '+after,async t=>{
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+    let ready=false;
+    const f=fixture({conversation:()=>{
+      const data=recent(11,ready);
+      const callback=ready?after:before;
+      const last=data.messages.at(-1);
+      last.created_at='2026-12-12T11:59:59Z';
+      last.service_action.label='Нажата кнопка «Нравится»';
+      last.text=callback?'':last.service_action.label;
+      if (!callback) delete last.service_action;
+      if (ready && !callback) data.current_source_id=data.ghost_audit.last_tourist_message_id=last.id;
+      return freeze(data);
+    }});
+    await f.reader.list('all');
+    await f.reader.open(f.rows[0]);
+    const messages=f.messages;
+    ready=true;
+    await advance(t,1500);
+    const view=f.views.at(-1);
+    assert.equal(view.messages,messages);
+    assert.equal(view.ghost?.text,before===after?'Даты?':undefined);
+    assert.equal(view.changed,before===after?undefined:true);
+    assert.doesNotMatch(JSON.stringify(view),/RAW|PRIVATE/);
+    await advance(t,10000);
+    assert.equal(f.calls.length,3);
+  });
+}
+
+test('already ready Ghost needs no follow-up',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const f=fixture({conversation:()=>recent(11,true)});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  await advance(t,1500);
+  assert.equal(f.views.at(-1).ghost.text,'Даты?');
+  assert.equal(f.calls.length,2);
+});
+
+test('list filtering and delayed Ghost use only the released conversation request',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const session={admitted:true,actorId:7,generation:1,binding:'b'.repeat(64),csrf:'demo'};
+  const currentSession=()=>session;
+  const calls=[],views=[];
+  const transport=createManager3Transport({currentSession,async fetchImpl(url,init){
+    const body=JSON.parse(init.body);
+    calls.push([url,init.method,init.cache,body]);
+    const data=body.action==='inbox'
+      ? {...list(),conversations:[{...row(11),priority_reason:'task_due'}]}
+      : recent(11,calls.length===6);
+    return Response.json(data,{headers:{'Cache-Control':'no-store'}});
+  }});
+  const reader=createManager3Reader({...transport,currentSession,present:view=>views.push(view)});
+  assert.equal(await reader.list('all'),true);
+  const [selected]=views.at(-1).rows;
+  assert.equal(selected.priority,'task_due');
+  assert.equal(await reader.open(selected),true);
+  for(const delay of [1500,2000,4000,8000]) await advance(t,delay);
+  const request=body=>['/manager/manager3-read.php','POST','no-store',{...body,csrf:'demo'}];
+  assert.deepEqual(calls,[request({action:'inbox'}),
+    ...Array.from({length:5},()=>request({action:'conversation',conversation_id:11}))]);
+  assert.equal(views.at(-1).ghost?.text,'Даты?');
+  reader.clear();
+});
+
+test('bounded passive reads stop after four checks and never overlap',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const slow=delayed();
+  let count=0;
+  const f=fixture({conversation:()=>++count===2 ? slow.promise : recent()});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  await advance(t,1500);
+  await advance(t,9000);
+  assert.equal(count,2);
+  slow.resolve(recent());
+  await advance(t,0);
+  for(const ms of [2000,4000,8000,60000]) await advance(t,ms);
+  assert.equal(count,5);
+  assert.equal(f.views.length,4);
+});
+
+test('an impossible UTC date cannot trigger a Ghost check on the next day',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.UTC(2026,2,1,0,0,5)});
+  const data=recent();
+  const f=fixture({conversation:()=>data});
+  await f.reader.list('all');
+  for (const stamp of ['2026-02-29T00:00:00Z','2026-02-28T24:00:00Z','2026-03-01T00:00:00Z']) {
+    data.messages[0].created_at=stamp;
+    const before=f.calls.length;
+    await f.reader.open(f.rows[0]);
+    await advance(t,1500);
+    assert.equal(f.calls.length-before,stamp==='2026-03-01T00:00:00Z'?2:1);
+  }
+  f.reader.clear();
+});
+
+test('no follow-up after an answer, stale or ambiguous clocks or a suspended timer',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const data=recent();
+  const f=fixture({conversation:()=>data});
+  await f.reader.list('all');
+  for(const stamp of ['2026-12-12 12:00:00','2026-12-12T11:57:00Z','2026-12-12T12:01:00Z',null]){
+    data.messages[0].created_at=stamp;
+    await f.reader.open(f.rows[0]);
+    await advance(t,2000);
+  }
+  data.messages[0].created_at='2026-12-12T12:00:00Z';
+  data.messages.push({id:47,conversation_id:11,sender_type:'manager'});
+  await f.reader.open(f.rows[0]);
+  await advance(t,2000);
+  data.messages.pop();
+  await f.reader.open(f.rows[0]);
+  await advance(t,130000);
+  assert.equal(f.calls.length,7);
+});
+
+for(const outcome of ['newer','edit','author','time','attachment','name','earlier','logout','denied','wrong viewer','A-B-A','cleared','late failure']){
+  test('late Ghost cannot cross context: '+outcome,async t=>{
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+    const wait=delayed();
+    let count=0;
+    const f=fixture({conversation:({conversation_id:id})=>++count===2 ? wait.promise : recent(id)});
+    await f.reader.list('all');
+    await f.reader.open(f.rows[0]);
+    await advance(t,1500);
+    const data=recent(11,true);
+    if(outcome==='newer') data.messages.push({id:47,conversation_id:11,sender_type:'customer',text:'Другая дата'});
+    if(outcome==='edit') data.messages[0].text='Другая дата';
+    if(outcome==='author') data.messages.at(-1).sender_type='system';
+    if(outcome==='time') data.messages[0].created_at='2026-12-12T11:59:56Z';
+    if(outcome==='attachment') data.messages[0].attachments=[true];
+    if(outcome==='name') data.conversation.display_name='Другое имя';
+    if(outcome==='earlier') data.history.has_more=false;
+    if(outcome==='logout') f.session.binding='replaced';
+    if(outcome==='wrong viewer') data.viewer_id=2;
+    if(outcome==='cleared') f.reader.clear();
+    if(outcome==='A-B-A'||outcome==='late failure'){
+      await f.reader.open(f.rows[1]);
+      await f.reader.open(f.rows[0]);
+    }
+    const active=f.views.at(-1);
+    if(outcome==='denied'||outcome==='late failure') wait.reject(Error('private'));
+    else wait.resolve(data);
+    await advance(t,0);
+    if(['denied','wrong viewer','logout'].includes(outcome)) assert.deepEqual(f.views.at(-1),{state:'unavailable'});
+    else if(['newer','edit','author','time','attachment','name','earlier'].includes(outcome)) {
+      assert.deepEqual(f.views.at(-1),{...active,changed:true});
+      assert.equal(f.messages,active.messages);
+    } else assert.equal(f.views.at(-1),active);
+    assert.equal(f.views.at(-1).ghost,undefined);
+    f.reader.clear();
+    await advance(t,10000);
+    assert.equal(count,['A-B-A','late failure'].includes(outcome)?4:2);
+  });
+}
+
+test('a stalled Ghost check clears the private view and cannot resume after a manual retry',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const slow=delayed();
+  let count=0;
+  const f=fixture({conversation:()=>++count===2 ? slow.promise : recent()});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  await advance(t,1500);
+  await advance(t,19999);
+  assert.equal(f.views.at(-1).state,'conversation');
+  await advance(t,1);
+  assert.deepEqual(f.views.at(-1),{state:'unavailable'});
+  assert.equal(count,2);
+  assert.equal(await f.reader.list('all'),true);
+  const fresh=f.views.at(-1);
+  slow.resolve(recent(11,true));
+  await advance(t,0);
+  await advance(t,60000);
+  assert.equal(f.views.at(-1),fresh);
+  assert.equal(count,2);
+});
+
+test('a superseded read cannot time out its successor or expose a late failure',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const a=delayed(),b=delayed();
+  const f=fixture({conversation:({conversation_id:id})=>id===11?a.promise:b.promise});
+  await f.reader.list('all');
+  const previous=f.reader.open(f.rows[0]);
+  await advance(t,15000);
+  const selected=f.reader.open(f.rows[1]);
+  await advance(t,5000);
+  assert.equal(f.views.at(-1).state,'loading-conversation');
+  b.resolve(detail(12));
+  assert.equal(await selected,true);
+  const visible=f.views.at(-1);
+  a.reject(new Error('late'));
+  assert.equal(await previous,false);
+  await advance(t,20000);
+  assert.equal(f.views.at(-1),visible);
+  assert.equal(visible.header.id,12);
+  assert.equal(f.calls.length,3);
+});
+
+for (const state of ['ready','edited','wrong digest','no digest','wrong source','missing audit','extra fields']) {
+  test('conditional Ghost follow-up, '+state,async t=>{
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+    const currentSession=()=>({admitted:true,actorId:7,generation:1,binding:'b'.repeat(64),csrf:'demo'});
+    const calls=[],views=[],header='X-Manager3-Transcript',digest='a'.repeat(64);
+    const transport=createManager3Transport({currentSession,async fetchImpl(url,init){
+      const headers={'Cache-Control':'no-store'};
+      if(JSON.parse(init.body).action==='inbox') return Response.json(list(11),{headers});
+      calls.push(init.headers[header]);
+      headers[header]=digest;
+      const data=recent(11,true);
+      if(!init.headers[header]) return Response.json(recent(),{headers});
+      if(state==='edited') {
+        headers[header]='d'.repeat(64);
+        data.messages[0].text='Другие даты';
+        return Response.json(data,{headers});
+      }
+      if(state==='wrong digest') headers[header]='d'.repeat(64);
+      if(state==='no digest') delete headers[header];
+      const body={ok:true,viewer_id:7,same_transcript:true,current_source_id:44,ghost_audit:data.ghost_audit};
+      if(state==='wrong source') body.current_source_id=42;
+      if(state==='missing audit') delete body.ghost_audit;
+      if(state==='extra fields') body.messages=[];
+      return Response.json(body,{headers});
+    }});
+    const reader=createManager3Reader({...transport,currentSession,present:v=>views.push(v)});
+    await reader.list('all');
+    const [selected]=views.at(-1).rows;
+    await reader.open(selected);
+    const messages=views.at(-1).messages;
+    await advance(t,1500);
+    assert.deepEqual(calls,[undefined,digest]);
+    const last=views.at(-1);
+    assert.equal(last.ghost?.text,state==='ready'?'Даты?':undefined);
+    if(['ready','edited','wrong source'].includes(state)){
+      assert.equal(last.messages,messages);
+      assert.equal(!!last.changed,state==='edited');
+      await reader.open(selected);
+      assert.equal(calls[2],undefined);
+    } else assert.equal(last.state,'unavailable');
+    assert.equal(JSON.stringify(views).includes(digest),false);
+    reader.clear();
+  });
+}

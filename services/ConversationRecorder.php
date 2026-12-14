@@ -165,6 +165,13 @@ class ConversationRecorder
         }
     }
 
+    /** A native request boundary. Never guess from the mutable latest row. */
+    public static function currentInputId(int $conversationId): ?int
+    {
+        return (self::$wizardInput['conversation_id'] ?? null) === $conversationId
+            ? (int)self::$wizardInput['input_message_id'] : null;
+    }
+
     /** Observe only a successful deterministic application of this request's input. */
     public static function wizardValueApplied($chatId, string $field, string $value): bool
     {

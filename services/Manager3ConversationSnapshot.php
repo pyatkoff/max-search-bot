@@ -42,7 +42,10 @@ final class Manager3ConversationSnapshot
             } catch (Throwable $ignored) {
                 $before = null;
             }
-            $history = self::history($pdo, $cid);
+            $rows = self::latestRows($pdo, $cid, 201);
+            $history = self::history($rows);
+            $window = $before ? self::draftWindow($rows) : null;
+            unset($rows);
             $latest = $history['messages'] ? $history['messages'][array_key_last($history['messages'])]['id'] : 0;
             $candidate = null;
             if ($before && $before['latest_message_id'] === $latest) {
@@ -72,7 +75,11 @@ final class Manager3ConversationSnapshot
                         && ($before['viewer_access_revision'] ?? null) === ($after['viewer_access_revision'] ?? null)
                         && $candidate['state'] === 'ready' && $candidate['latest_message_id'] === $latest
                         && $candidate['last_tourist_message_id'] === $source['id']
-                        && $source === ManagerPreparationEligibility::source($pdo, $cid)) {
+                        && $source === ManagerPreparationEligibility::source($pdo, $cid)
+                        // The question can stay unchanged across a new button or an
+                        // edit to an earlier message during the final session wait.
+                        && $window === self::draftWindow(self::latestRows(
+                            $pdo, $cid, ManagerAiDraftContextService::MAX_MESSAGES + 1))) {
                         $ghost = ['viewer_id'=>$actor, 'conversation_id'=>$cid] +
                             array_intersect_key($candidate, array_flip(['state','draft','expires_at',
                                 'latest_message_id','last_tourist_message_id']));
@@ -94,9 +101,29 @@ final class Manager3ConversationSnapshot
     // input revision, policy, expiry and assignment checks of the canonical reader.
     private static function ready(PDO $pdo, int $cid, int $source, int $owner): bool
     {
-        $q = $pdo->prepare("SELECT 1 FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
-            AND status='ready' AND expires_at>?");
-        $q->execute([ManagerPreparedReplyService::automaticJobId($cid, $source), $owner, gmdate('Y-m-d H:i:s')]);
+        $where = "FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
+            AND status='ready' AND expires_at>?";
+        $args = [ManagerPreparedReplyService::automaticJobId($cid, $source), $owner, gmdate('Y-m-d H:i:s')];
+        // A completed decision may intentionally have no draft. Only an explicit
+        // JSON boolean false rules one out. Never fetch the proposal here.
+        try {
+            if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+                // The production cache stores the canonical JSON as VARBINARY.
+                $doc = 'CONVERT(proposal_json USING utf8mb4)';
+                $flag = "JSON_EXTRACT($doc, '$.should_draft')";
+                $skip = "JSON_TYPE($flag)='BOOLEAN' AND JSON_UNQUOTE($flag)='false'";
+            } else {
+                $doc = 'CAST(proposal_json AS TEXT)';
+                $skip = "JSON_TYPE($doc, '$.should_draft')='false'";
+            }
+            $q = $pdo->prepare("SELECT CASE WHEN JSON_VALID($doc)
+                THEN CASE WHEN $skip THEN 0 ELSE 1 END ELSE 1 END $where");
+            if ($q && $q->execute($args)) return (bool)$q->fetchColumn();
+        } catch (PDOException $ignored) {
+            // A missing JSON function must not hide a valid suggestion.
+        }
+        $q = $pdo->prepare("SELECT 1 $where");
+        $q->execute($args);
         return (bool)$q->fetchColumn();
     }
 
@@ -121,12 +148,24 @@ final class Manager3ConversationSnapshot
         return ($s['viewer_id'] ?? null) === $actor && !empty($s['supervisor_read']) && !empty($s['owner_read']) ? $s : null;
     }
 
-    private static function history(PDO $pdo, int $cid): array
+    private static function latestRows(PDO $pdo, int $cid, int $limit): array
     {
         $q = $pdo->prepare('SELECT id,conversation_id,direction,sender_type,text,created_at,metadata_json
-            FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 201');
+            FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT '.$limit);
         $q->execute([$cid]);
-        $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+        return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    // Compare the draft input before display formatting or callback redaction.
+    // The extra row determines history completeness. Never include raw rows in the response.
+    private static function draftWindow(array $rows): array
+    {
+        $limit = ManagerAiDraftContextService::MAX_MESSAGES;
+        return [array_slice($rows, 0, $limit), count($rows) > $limit];
+    }
+
+    private static function history(array $rows): array
+    {
         $more = count($rows) > 200;
         if ($more) array_pop($rows);
         $messages = [];
@@ -142,6 +181,14 @@ final class Manager3ConversationSnapshot
                 'sender_type'=>$row['sender_type'], 'created_at'=>$recorded === null
                     ? $row['created_at'] : gmdate('Y-m-d\TH:i:s\Z', $recorded),
                 'text'=>$action ? '' : $text];
+            // The reader independently checks the last eligible question.
+            // Expose only the flags it recognizes, never the metadata object.
+            if ($row['direction'] === 'inbound' && $row['sender_type'] === 'customer' && is_array($meta)) {
+                if (($meta['is_bot'] ?? null) === true) $message['is_bot'] = true;
+                if (in_array($meta['type'] ?? null, ['start','bot_started','spam'], true)) {
+                    $message['event_type'] = $meta['type'];
+                }
+            }
             if ($action) $message['service_action'] = ['type'=>'callback','label'=>$action['label']];
             if (is_array($meta['attachments'] ?? null) && $meta['attachments']) $message['attachments'] = [true];
             $messages[] = $message;

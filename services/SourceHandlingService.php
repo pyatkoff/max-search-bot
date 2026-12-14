@@ -46,6 +46,7 @@ class SourceHandlingService
 
             $callback=$type==='callback'?(string)($incoming['callback_data']??''):'';
             if(in_array($callback,['back_check','tours_checked'],true)){
+                if($row['status']==='manager'||(int)($row['manager_id']??0)>0)return false;
                 self::recordChoice($platform,$chatId,self::AI,'handoff_back',['source_id'=>(int)($row['source_id']??0)]);
                 return false;
             }
@@ -97,6 +98,7 @@ class SourceHandlingService
                     return true;
                 }
                 if($type==='callback'&&str_starts_with($callback,'hotel_intent_')){
+                    if(!$qualifying)return true;
                     $selection=SourceHotelIntentService::callback($callback);
                     $selected=$selection?SourceHotelIntentService::choose((int)$row['id'],$selection,
                         (string)($incoming['callback_id']??$incoming['message_id']??'')):[];
@@ -228,6 +230,10 @@ class SourceHandlingService
     {
         $chatId=$incoming['user']['chat_id'];
         require_once __DIR__.'/DialogueView.php';
+        if(!empty($selected['changed_hotel'])){
+            require_once __DIR__.'/DestinationResolver.php';
+            DestinationResolver::clearRejectedHotel($chatId,$selected['hotel_name']);
+        }
         self::$qualificationTurn=['incoming'=>$incoming,'conversation_id'=>(int)$row['id'],
             'project_key'=>ProjectConfig::projectId(),'source_id'=>(int)$row['source_id'],
             'before'=>self::needContext($chatId),'hotel_choice_applied'=>true];
@@ -309,10 +315,13 @@ class SourceHandlingService
         return false;
     }
 
-    /** A confirmed current hotel supplies handoff intent, never a search country ID. */
+    /** A confirmed hotel or departure window can qualify a handoff, never a search ID or date. */
     public static function qualificationMissingFields($chatId,array $missing): array
     {
-        if(!in_array('country',$missing,true)||!self::qualifyingTurn($chatId))return $missing;
+        if(!self::qualifyingTurn($chatId))return $missing;
+        $dates = in_array('date', $missing, true) && class_exists('PendingMonthStore', false)
+            ? PendingMonthStore::get($chatId)['departure_choice'] ?? null : null;
+        if(!$dates&&!in_array('country',$missing,true))return $missing;
         try{
             $turn=self::$qualificationTurn;
             $incoming=$turn['incoming'];
@@ -323,6 +332,11 @@ class SourceHandlingService
                 ||(int)($row['manager_id']??0)!==0||(int)$row['source_id']!==$turn['source_id']
                 ||!self::qualificationSource($row,$platform)
                 ||!self::isQualificationChoice(self::latestChoiceData((int)$row['id']),$row))return $missing;
+            if ($dates && in_array($dates['kind'], ['window','either','trip'], true)
+                && NativeDateService::isTodayOrFuture($dates['from']) && NativeDateService::isTodayOrFuture($dates['to'])) {
+                $missing = array_values(array_diff($missing, ['date']));
+            }
+            if (!in_array('country', $missing, true)) return $missing;
             $intent=SourceHotelIntentService::current((int)$row['id']);
             if(($intent['choice']??'')!=='same'||(int)($intent['source_id']??0)!==(int)$row['source_id'])return $missing;
             return array_values(array_diff($missing,['country']));

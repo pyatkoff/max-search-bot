@@ -44,23 +44,26 @@ final class Manager3InboxSnapshot
 
     private static function page(PDO $pdo): array
     {
-        // Rank the whole eligible set, then fetch only one preview per selected row.
+        // Customer existence affects eligibility. Only resolve the optional working
+        // name and last message for the ranked page, including its overflow row.
         // Use one snapshot for task state, overflow and content. Activity is not wait time.
         $open = Manager3ReadAccess::openPredicate($pdo);
         $order = "CASE WHEN due IS NOT NULL THEN 0 WHEN c.manager_id IS NULL THEN 1 ELSE 2 END,
             due, CASE WHEN c.manager_id IS NULL THEN c.started_at END,
             COALESCE(c.last_message_at,c.started_at) DESC, c.id DESC";
-        $q = $pdo->prepare("SELECT c.*,m.direction,m.sender_type,SUBSTR(m.text,1,240) AS text,
+        $q = $pdo->prepare("SELECT c.id,c.project_key,c.channel,c.source_id,c.customer_id,c.manager_id,c.status,
+                c.started_at,c.last_message_at,c.due,COALESCE(cn.working_name,c.display_name) AS display_name,
+                m.direction,m.sender_type,SUBSTR(m.text,1,240) AS text,
                 SUBSTR(m.metadata_json,1,4097) AS metadata_json
             FROM (
                 SELECT c.id,c.project_key,c.channel,c.source_id,c.customer_id,c.manager_id,c.status,
-                    c.started_at,c.last_message_at,t.due,COALESCE(cn.working_name,cu.display_name) AS display_name
+                    c.started_at,c.last_message_at,t.due,cu.display_name
                 FROM conversations c JOIN customers cu ON cu.id=c.customer_id
-                LEFT JOIN manager_customer_names cn ON cn.customer_id=c.customer_id
                 LEFT JOIN (SELECT conversation_id, MIN(due_at_utc) AS due FROM lead_tasks
                     WHERE status='open' AND due_at_utc<=? GROUP BY conversation_id) t ON t.conversation_id=c.id
                 WHERE $open ORDER BY $order LIMIT 101
             ) c
+            LEFT JOIN manager_customer_names cn ON cn.customer_id=c.customer_id
             LEFT JOIN messages m ON m.id=(SELECT lm.id FROM messages lm
                 WHERE lm.conversation_id=c.id ORDER BY lm.id DESC LIMIT 1)
             ORDER BY $order");
@@ -90,11 +93,20 @@ final class Manager3InboxSnapshot
 
     private static function preview(array $row): string
     {
-        $metadata = $row['metadata_json'];
-        if ($metadata !== null && (strlen($metadata)>4096 || !is_array(json_decode($metadata, true)))) return '';
-        $action = ManagerCallbackPresentationService::fromMessage($row);
+        $raw = $row['metadata_json'];
+        if ($raw !== null && strlen($raw)>4096) return '';
+        $metadata = $raw === null ? [] : json_decode($raw, true);
+        if (!is_array($metadata)) return '';
+        $action = ManagerCallbackPresentationService::fromMessage($row, $metadata);
         if ($action) return $action['label'];
         $text = (string)$row['text'];
-        return $row['sender_type']==='manager' ? html_entity_decode($text, ENT_QUOTES|ENT_HTML5, 'UTF-8') : $text;
+        if ($row['sender_type']==='manager') $text = html_entity_decode($text, ENT_QUOTES|ENT_HTML5, 'UTF-8');
+        $attachments = $metadata['attachments'] ?? null;
+        if (is_array($attachments) && array_is_list($attachments) && preg_match('/^\s*$/uD', $text)) {
+            foreach ($attachments as $file) {
+                if (is_array($file) && in_array($file['type'] ?? null, ['image','video','audio','file'], true)) return 'Вложение';
+            }
+        }
+        return $text;
     }
 }

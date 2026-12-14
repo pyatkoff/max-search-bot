@@ -29,34 +29,32 @@ final class OptionalBudgetPromptService
         );
     }
 
-    public static function sendSavedConfirmation($chatId): bool
+    public static function sendSavedConfirmation($chatId, bool $cleared = false): bool
     {
         try {
-            $context = class_exists('MaxSearchApi') ? (array)MaxSearchApi::getAiSearchContext($chatId) : [];
+            $context = MaxSearchApi::getAiSearchContext($chatId);
         } catch (Throwable $e) {
-            $context = [];
+            $context = null;
         }
 
-        $line = self::budgetLine($context);
+        $line = is_array($context) ? self::budgetLine($context) : null;
         $text = $line !== null
-            ? $line . ". Можно использовать кнопки в сообщении с параметрами."
-            : "💰 Ограничение по бюджету снято. Можно сразу открыть туры или обратиться к менеджеру кнопками в сообщении с параметрами.";
+            ? $line . '. Это пожелание для подбора. На сайте задайте фильтр цены отдельно.'
+            : ($cleared && is_array($context) && !isset($context['budget'])
+                ? '💰 Ограничение по бюджету снято. Можно сразу открыть туры или обратиться к менеджеру кнопками в сообщении с параметрами.'
+                : 'Не удалось подтвердить сохранение бюджета. Пожалуйста, повторите сумму или сообщите её менеджеру.');
 
         return (bool)IntegrationRegistry::messenger()->send($chatId, $text);
     }
 
-    /** A short ceiling without units is a clarification, never a money value. */
-    public static function isUnitlessCeiling(string $text): bool
+    public static function sendUnitClarification($chatId, array $pending): bool
     {
-        return preg_match('/\Aдо\s*[1-9][0-9]{0,2}[.!]?\z/ui', trim($text)) === 1;
-    }
-
-    public static function sendUnitClarification($chatId): bool
-    {
-        return (bool)IntegrationRegistry::messenger()->send(
-            $chatId,
-            'Уточните, пожалуйста, единицу суммы и валюту, а также бюджет на всех или на человека. Напишите полную фразу, например: «до 120 тыс. рублей на всех». Пока бюджет не сохраняю; можно также перейти к турам или менеджеру кнопками в сообщении с параметрами.'
-        );
+        $amount = $pending['amount'];
+        $basis = ($pending['basis'] ?? '') === 'per_person' ? 'на человека' : 'на всех';
+        $text = isset($pending['basis'])
+            ? "До $amount $basis — в каких единицах и валюте указана сумма? Например, в тысячах рублей."
+            : "До $amount — в каких единицах и валюте? Это на всех или на человека?";
+        return (bool)IntegrationRegistry::messenger()->send($chatId, $text);
     }
 
     /**

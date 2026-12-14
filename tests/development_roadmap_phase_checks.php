@@ -103,6 +103,15 @@ function devRoadmapPhaseChecks(): void
     $afterRpc=devRoadmapRpc($pdo,$q,$clock,$fresh,'development_work_status',['queue_id'=>$args['queue_id']]);
     devAssert(($afterRpc['result']['structuredContent']['execution_kind']??null)==='server_saved_finance',
         'roadmap_real_generic_MCP_status_reads_fresh_current_phase_after_admission');
+    $summary=devRoadmapRpc($pdo,$q,$clock,$fresh,'development_work_status',['queue_id'=>$args['queue_id'],'view'=>'summary']);
+    $brief=$summary['result']['structuredContent']['server_roadmap']??[];
+    $proof=$afterRpc['result']['structuredContent']['server_roadmap'];
+    devAssert(($brief['readback_contract']??null)==='monitoring_summary_v1'
+        &&$brief['full_proof_sha256']===DevelopmentWorkServerContract::hash($proof)
+        &&!isset($brief['manifest_base64'])&&!isset($brief['steps'][0]['input_base64'])
+        &&$brief['steps'][0]['input_sha256']===$proof['steps'][0]['input_sha256']
+        &&$brief['steps'][0]['read_history']===$proof['steps'][0]['read_history'],
+        'roadmap_summary_preserves_history_and_hashes_without_originals');
     $again=$q->roadmap_admit(1,$fresh,$args);
     devAssert($again['roadmap_admission_status']==='already_recorded_do_not_replay'
         &&$again['task_count']===$armed['task_count'],'roadmap_exact_admission_repeat_does_not_reset_budget_or_task');

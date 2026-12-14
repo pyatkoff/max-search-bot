@@ -62,6 +62,11 @@ class ConversationControlService
                 $current = self::statusForProject($projectKey, $platform, $chatId);
                 return $current && in_array((string)$current['status'], ['waiting_manager','manager'], true);
             }
+            if ($legacyGoals && $projectKey === 'anytour' && in_array($platform,['max','telegram'],true)
+                && is_callable(['ConversationRecorder','currentInputId'])) {
+                $boundary = ConversationRecorder::currentInputId((int)$row['id']);
+                if ($boundary !== null) $payload['trip_after_message_id'] = $boundary;
+            }
             self::event((int)$row['id'], 'waiting_manager', 'customer', null, $payload);
             if ($ownTransaction) $pdo->commit();
             elseif ($legacyGoals) MetrikaConversionGoalService::managerRequest((int)$row['id']);
@@ -88,7 +93,9 @@ class ConversationControlService
     {
         $row = self::statusByChat($platform, $chatId);
         if (!$row || (string)$row['status'] !== 'waiting_manager') return false;
-        ConversationDb::connection()->prepare('UPDATE conversations SET status=?, manager_id=NULL WHERE id=?')->execute(['ai',(int)$row['id']]);
+        $change=ConversationDb::connection()->prepare("UPDATE conversations SET status='ai' WHERE id=? AND status='waiting_manager' AND manager_id IS NULL");
+        $change->execute([(int)$row['id']]);
+        if ($change->rowCount() !== 1) return false;
         self::event((int)$row['id'], 'ai_resumed', 'customer', null, ['reason'=>$reason]);
         return true;
     }

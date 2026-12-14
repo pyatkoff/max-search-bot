@@ -28,15 +28,11 @@ final class TripContextMetadataPolicy
 
         $value = json_decode($raw, true);
         if (!is_array($value) || ($value['kind'] ?? null) !== self::KIND
-            || array_diff(array_keys($value), ['kind','budget','preferences','negative_preferences']) !== []
-            || count($value) !== 4 || !is_array($value['budget'] ?? null)) {
+            || !isset($value['budget'], $value['preferences'], $value['negative_preferences'])) {
             return null;
         }
-        if (!self::validBudget($value['budget'])) return null;
-        $preferences = self::normalizeList($value['preferences'] ?? null);
-        $negative = self::normalizeList($value['negative_preferences'] ?? null);
-        if ($preferences === null || $negative === null || self::listsOverlap($preferences, $negative)) return null;
-        return ['budget'=>$value['budget'], 'preferences'=>$preferences, 'negative_preferences'=>$negative];
+        unset($value['kind']);
+        return self::normalizeContext($value);
     }
 
     /** Keep budget-only sessions byte-compatible until wishes are actually stored. */
@@ -44,7 +40,7 @@ final class TripContextMetadataPolicy
     {
         $normalized = self::normalizeContext($context);
         if ($normalized === null) throw new InvalidArgumentException('invalid_trip_context');
-        if ($normalized['preferences'] === [] && $normalized['negative_preferences'] === []) {
+        if (!isset($normalized['pending_budget']) && $normalized['preferences'] === [] && $normalized['negative_preferences'] === []) {
             if ($normalized['budget'] === []) return '';
             return TripBudgetPolicy::toStartValue($normalized['budget']);
         }
@@ -98,13 +94,22 @@ final class TripContextMetadataPolicy
 
     private static function normalizeContext(array $context): ?array
     {
-        if (array_diff(array_keys($context), ['budget','preferences','negative_preferences']) !== []) return null;
+        if (array_diff(array_keys($context), ['budget','preferences','negative_preferences','pending_budget']) !== []) return null;
         $budget = $context['budget'] ?? [];
         if (!is_array($budget) || !self::validBudget($budget)) return null;
         $preferences = self::normalizeList($context['preferences'] ?? []);
         $negative = self::normalizeList($context['negative_preferences'] ?? []);
         if ($preferences === null || $negative === null || self::listsOverlap($preferences, $negative)) return null;
-        return ['budget'=>$budget,'preferences'=>$preferences,'negative_preferences'=>$negative];
+        $normalized = ['budget'=>$budget,'preferences'=>$preferences,'negative_preferences'=>$negative];
+        // Never expose a unitless figure as a saved budget to AI, handoff or search.
+        if (array_key_exists('pending_budget', $context)) {
+            $pending = $context['pending_budget'];
+            if (!is_array($pending) || array_diff(array_keys($pending), ['amount','basis']) !== []
+                || !is_int($pending['amount'] ?? null) || $pending['amount'] < 1 || $pending['amount'] > 999
+                || (array_key_exists('basis', $pending) && !in_array($pending['basis'], ['total','per_person'], true))) return null;
+            $normalized['pending_budget'] = $pending;
+        }
+        return $normalized;
     }
 
     private static function validBudget(array $budget): bool

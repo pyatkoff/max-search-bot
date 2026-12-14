@@ -40,17 +40,32 @@ function inbox(result) {
     seen.add(item.id);
     if (row.priority_reason !== undefined) {
       requireValid(reasons.has(row.priority_reason));
-      item.reason = reasons.get(row.priority_reason);
+      item.priority = row.priority_reason;
+      item.reason = reasons.get(item.priority);
     }
     // Use the server's display projection, never the raw callback payload.
     return Object.freeze({...item, preview: text(row.last_preview_text)});
   });
 }
 
+// A trailing button or system event does not replace the question. Treat
+// unmarked customer input, including an attachment without text, as a new turn.
+function latestQuestion(messages) {
+  for (let i = messages.length - 1; i >= 0; --i) {
+    const m = messages[i];
+    if (m.sender_type === 'manager') break;
+    if (m.sender_type !== 'customer' || m.service_action) continue;
+    if (m.is_bot != null && typeof m.is_bot !== 'boolean') return null;
+    if (m.is_bot || ['callback','start','bot_started','spam'].includes(m.event_type)) continue;
+    return m;
+  }
+  return null;
+}
+
 // The server must authorize the audit and bind the projection to this read.
 // A missing or stale suggestion must never prevent reading the conversation.
 // The view must discard the text at expiresAt and on any context change.
-function currentGhost(result, id) {
+function currentGhost(result, id, questionId) {
   const ghost = result.ghost_audit;
   const last = result.messages.at(-1);
   if (ghost?.state !== 'ready' || !last
@@ -61,10 +76,7 @@ function currentGhost(result, id) {
     // Service events may follow the last eligible customer input. Requiring
     // identical IDs would hide a valid reply after a callback or status update.
     const sourceId = positiveId(result.current_source_id);
-    const source = result.messages.find(message => positiveId(message.id) === sourceId);
-    if (source?.sender_type !== 'customer' || source.service_action || source.is_bot
-        || ['callback','start','bot_started','spam'].includes(source.event_type)
-        || result.messages.some(message => message.sender_type === 'manager' && positiveId(message.id) > sourceId)
+    if (questionId !== sourceId
         || positiveId(ghost.viewer_id) !== positiveId(result.viewer_id)
         || positiveId(ghost.conversation_id) !== id
         || positiveId(ghost.latest_message_id) !== positiveId(last.id)
@@ -89,19 +101,76 @@ function transcript(result, selected) {
     requireValid(id > previous);
     previous = id;
     requireValid(positiveId(message.conversation_id) === header.id);
-    const author = ['customer','manager','ai','bot','system'].includes(message.sender_type)
+    let author = ['customer','manager','ai','bot','system'].includes(message.sender_type)
       ? message.sender_type : 'other';
     const action = message.service_action;
     if (action != null) requireValid(action.type === 'callback' && typeof action.label === 'string');
-    return {id, author, text: text(action ? action.label : message.text),
+    // A callback may refer to the bot's original message, not the actor who clicked it.
+    if (author === 'customer' && action == null && message.is_bot === true) author = 'bot';
+    return {id, author, callback: action != null, text: text(action ? action.label : message.text),
       attachment: Array.isArray(message.attachments) && message.attachments.length > 0,
       createdAt: text(message.created_at)};
   });
   const view = {state: 'conversation', header, messages, hasEarlier: result.history.has_more};
-  const ghost = currentGhost(result, header.id);
-  if (ghost) view.ghost = ghost;
-  return view;
+  // Event flags can change which question a reply answers without changing
+  // any displayed text. Keep the normalized ID private to the read series.
+  const source = latestQuestion(result.messages);
+  const questionId = source ? positiveId(source.id) : null;
+  const ghost = currentGhost(result, header.id, questionId);
+  // Only the verified question may be targeted. Its position is local to this
+  // exact transcript, including when a late suggestion reuses the first view.
+  if (source) view.questionIndex = result.messages.indexOf(source);
+  if (ghost) view.ghost = {...ghost, sourceIndex: view.questionIndex};
+  return {view, questionId, questionTime: source?.created_at};
 }
+
+// The same label can be typed by a customer or projected from a button click.
+// Compare only the projected fields, without serializing either transcript.
+function sameTranscript(a, b) {
+  if (a.header.name !== b.header.name || a.hasEarlier !== b.hasEarlier
+      || a.messages.length !== b.messages.length) return false;
+  return a.messages.every((m, i) => {
+    const n = b.messages[i];
+    return m.id === n.id && m.author === n.author && m.callback === n.callback
+      && m.text === n.text && m.attachment === n.attachment && m.createdAt === n.createdAt;
+  });
+}
+
+// Use the same clock for displayed messages and follow-up scheduling.
+// A parser can normalize impossible dates and 24:00 into the next day.
+export function parseMessageTime(stamp) {
+  if (typeof stamp !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(stamp)) return null;
+  const time = Date.parse(stamp);
+  return Number.isFinite(time) && new Date(time).toISOString() === stamp.slice(0,-1) + '.000Z' ? time : null;
+}
+
+// Bound the whole read, including JSON decoding. A cancelled adapter can
+// still settle later, or ignore its signal and never settle at all.
+export async function boundedManagerRead(controller, start) {
+  const {signal} = controller;
+  signal.throwIfAborted();
+  const limit = 20000;
+  const started = performance.now();
+  let cancel;
+  const timer = setTimeout(() => controller.abort(), limit);
+  try {
+    const result = await new Promise((resolve, reject) => {
+      cancel = () => reject(new Error('manager3_read_unavailable'));
+      signal.addEventListener('abort', cancel, {once:true});
+      Promise.resolve(start(signal)).then(resolve, reject);
+    });
+    // Decoding can keep the event loop busy past the deadline. Promise
+    // callbacks can then run before the timer, even on a successful read.
+    if (performance.now() - started >= limit) controller.abort();
+    if (signal.aborted) throw new Error('manager3_read_unavailable');
+    return result;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
+const followUpDelays = [1500, 2000, 4000, 8000];
 
 /**
  * currentSession() is a synchronous local observation of the existing admission.
@@ -113,10 +182,16 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
   let intent = 0;
   let opened = null;
   let expiry = null;
+  let followUp = null;
+  let controller = null;
   function resetSelection() {
     opened = null;
+    clearTimeout(followUp);
+    followUp = null;
     clearTimeout(expiry);
     expiry = null;
+    controller?.abort();
+    controller = null;
   }
   function scheduleExpiry(view, ticket, session) {
     const {ghost, ...withoutGhost} = view;
@@ -155,29 +230,87 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
     inboxScope = null;
     present({state});
   }
-  async function load(isInbox, input) {
+  function readDetail(row, followUp = false) {
+    return boundedManagerRead(controller, signal =>
+      readConversation({conversation_id: row.id, before_id: 0, open_unread: false}, signal, followUp));
+  }
+
+  // One bounded series per selection. No list refresh, overlapping reads or
+  // subscription. Switching away invalidates even a response already in flight.
+  function checkLater(row, ticket, session, initial, recorded, attempt = 0) {
+    const {view} = initial;
+    if (recorded === null || attempt >= followUpDelays.length || ticket !== intent
+        || recorded > Date.now() || Date.now() + followUpDelays[attempt] > recorded + 120000) return;
+    followUp = setTimeout(async () => {
+      if (ticket !== intent) return;
+      followUp = null;
+      try {
+        requireValid(opened === row && matches(scope(), session));
+        if (Date.now() < recorded || Date.now() > recorded + 120000) return;
+        const result = await readDetail(row, true);
+        if (ticket !== intent) return;
+        requireValid(opened === row && matches(scope(), session) && result?.ok === true
+          && positiveId(result.viewer_id) === session.actor);
+        // The transport accepts a compact answer only for this selection's
+        // authenticated projection. Still verify the Ghost against the visible question.
+        const unchanged = result.same_transcript === true;
+        let next, questionId;
+        if (unchanged) {
+          const ghost = currentGhost({...result, messages:view.messages}, row.id, initial.questionId);
+          next = ghost ? {...view, ghost:{...ghost, sourceIndex:view.questionIndex}} : view;
+        } else {
+          ({view:next, questionId} = transcript(result, row));
+        }
+        if (ticket !== intent) return;
+        requireValid(matches(scope(), session));
+        // A message may be edited in place. Never attach a different context
+        // to the transcript being read, even if the last ID is unchanged.
+        if (!unchanged && (questionId !== initial.questionId || !sameTranscript(view, next))) {
+          present({...view,changed:true});
+          return;
+        }
+        if (next.ghost) {
+          next.messages = view.messages;
+          scheduleExpiry(next, ticket, session);
+          present(next);
+        } else if (result.ghost_audit == null) {
+          checkLater(row, ticket, session, initial, recorded, attempt + 1);
+        }
+      } catch {
+        if (ticket === intent) clear('unavailable');
+      }
+    }, followUpDelays[attempt]);
+    followUp.unref?.();
+  }
+
+  async function load(isInbox, input, returningFrom) {
     const ticket = ++intent;
     resetSelection();
     try {
       const session = scope();
       if (isInbox) {
         requireValid(queues.includes(input));
+        // Reuse only the visible side panel from this exact admission.
+        // Withdraw all row capabilities even on return, before starting I/O.
+        if (returningFrom) requireValid(matches(inboxScope, session) && listed.has(returningFrom));
         inboxScope = null;
         listed = new WeakSet();
       } else {
         requireValid(matches(inboxScope, session) && listed.has(input));
       }
       // Revoke the previous transcript before awaiting any I/O, including A → B → A.
-      present({state: isInbox ? 'loading-inbox' : 'loading-conversation'});
+      present({state: isInbox ? 'loading-inbox' : 'loading-conversation'}, returningFrom);
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session));
+      controller = new AbortController();
       const result = isInbox
-        ? await readInbox({queue: input, project_key: 'anytour'})
-        : await readConversation({conversation_id: input.id, before_id: 0, open_unread: false});
+        ? await boundedManagerRead(controller, signal => readInbox({queue: input, project_key: 'anytour'}, signal))
+        : await readDetail(input);
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session) && result?.ok === true);
       requireValid(positiveId(result.viewer_id) === session.actor);
-      const view = isInbox ? {state: 'inbox', rows: inbox(result), hasMore: result.has_more === true} : transcript(result, input);
+      const initial = isInbox ? null : transcript(result, input);
+      const view = isInbox ? {state: 'inbox', rows: inbox(result), hasMore: result.has_more === true} : initial.view;
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session));
       if (isInbox) {
@@ -186,6 +319,10 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       } else {
         opened = input;
         if (view.ghost) scheduleExpiry(view, ticket, session);
+        else if (result.ghost_audit == null) {
+          // Only schedule against an unambiguous UTC timestamp from the first read.
+          checkLater(input, ticket, session, initial, parseMessageTime(initial.questionTime));
+        }
       }
       present(view);
       return true;
@@ -196,7 +333,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
     }
   }
   return Object.freeze({
-    list: queue => load(true, queue),
+    list: (queue, returningFrom) => load(true, queue, returningFrom),
     open: row => load(false, row),
     // In-process selection only. Do not encode as a URL, persist or auto-open.
     // A future destination must verify the originating session and ACL itself.

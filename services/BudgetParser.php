@@ -5,6 +5,25 @@ declare(strict_types=1);
 /** Explicit tour-budget phrases only. Bare ages/dates/nights and offer prices are not budgets. */
 final class BudgetParser
 {
+    /** A short amount is an unfinished answer, never a currency amount. */
+    public static function unitlessCeiling(string $text): ?array
+    {
+        if (!preg_match('/\A(?:бюджет\s*:?\s*)?до\s*([1-9]\d{0,2})(?:\s+(на всех|общий|на человека|на одного|на каждого|с каждого))?[.!]?\z/ui', trim($text), $m)) return null;
+        $pending = ['amount'=>(int)$m[1]];
+        if (isset($m[2])) $pending['basis'] = self::personal($m[2]) ? 'per_person' : 'total';
+        return $pending;
+    }
+
+    /** Only the scale/currency of a previously stated figure, never another number. */
+    public static function unitAnswer(string $text, array $pending): ?array
+    {
+        if (!$pending || !preg_match('/\A[\p{L}.\s₽€$]+\z/u', trim($text))) return null;
+        $text = preg_replace('/\A(?:в\s+)?тысячах\b/ui', 'тысяч', trim($text));
+        $parsed = self::parse('до '.$pending['amount'].' '.$text);
+        if (empty($parsed['only_budget'])) return null;
+        return $parsed['changes'];
+    }
+
     public static function parse(string $text): ?array
     {
         if (strlen($text) > 16000 || !preg_match('//u', $text)) return null;
@@ -41,6 +60,7 @@ final class BudgetParser
             $m=$matches[0];
             if (($m['unit'][0]??'')==='' && ($m['currency'][0]??'')==='') return null;
         }
+        if (empty($m['unit'][0]) && empty($m['currency'][0]) && preg_match('/\A[1-9]\d{0,2}\z/', $m['amount'][0])) return null;
         $span=$m[0][0];$offset=$m[0][1];
         $before=substr($text,0,$offset);$after=substr($text,$offset+strlen($span));
         // Validate the whole money clause, not just a regex prefix. Ambiguous
@@ -86,7 +106,9 @@ final class BudgetParser
         elseif (preg_match('/^общий\s+бюджет/iu',ltrim($span))) $changes['budget.basis']='total';
         $rest=trim($before.' '.$after," \t\r\n,;.!?");
         $only=$rest==='' || preg_match('/^(?:нет|да|тогда|давайте|теперь|лучше)$/iu',$rest)===1;
-        return ['changes'=>$changes,'only_budget'=>$only];
+        $result=['changes'=>$changes,'only_budget'=>$only];
+        if (!$only) $result['remaining_text']=preg_replace('/\Aи\s+|\s+и\z/ui', '', $rest);
+        return $result;
     }
 
     private static function personal(string $value): bool

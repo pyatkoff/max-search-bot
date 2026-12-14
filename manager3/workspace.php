@@ -20,10 +20,8 @@ function manager3Render(string $css, string $js, ?string $readerCss = null, ?str
 <base href="/manager/">
 <title>AnyTour — Manager3</title>
 <link rel="stylesheet" href="<?=$escape($css)?>">
-<script src="<?=$escape($js)?>" defer></script>
 <?php if ($live): ?>
 <link rel="stylesheet" href="<?=$escape($readerCss)?>">
-<script type="module" src="<?=$escape($readerJs)?>"></script>
 <?php endif; ?>
 </head>
 <body class="manager3" data-view="dialogues" data-mobile="list">
@@ -73,6 +71,11 @@ function manager3Render(string $css, string $js, ?string $readerCss = null, ?str
     </section>
   </main>
 </div>
+<?php // Both roots are complete. Navigation and session admission can now start independently. ?>
+<script src="<?=$escape($js)?>" async></script>
+<?php if ($live): ?>
+<script type="module" async fetchpriority="high" src="<?=$escape($readerJs)?>"></script>
+<?php endif; ?>
 </body>
 </html>
 <?php
