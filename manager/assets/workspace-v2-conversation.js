@@ -505,6 +505,7 @@ async function refreshVisible(){
   const flight={key};refreshPending=flight;
   let accepted=false;
   try{
+    const requestedTrip=window.WorkspaceV2ReplyEditor?.tripRevision;
     const d=await api('detail',{conversation_id:target},{isCurrent:stillCurrent});
     if(!stillCurrent())return false;
     if(!d?.ok){
@@ -513,7 +514,7 @@ async function refreshVisible(){
       return false;
     }
     if(Number(d.conversation?.id)!==target){setRefreshStatus('Не удалось обновить переписку. Показаны последние загруженные сообщения.');return false}
-    window.WorkspaceV2ReplyEditor?.noteGhostDelivery?.(d,'refresh');
+    window.WorkspaceV2ReplyEditor?.receiveGhostDetail?.(d,'refresh',requestedTrip);
     const previous=S.detail,c=d.conversation;d.messages=window.WorkspaceV2History?.applyLatest(d)||d.messages||[];const changed=JSON.stringify(previous.messages||[])!==JSON.stringify(d.messages||[]),failureChanged=JSON.stringify(previous.delivery_failure||null)!==JSON.stringify(d.delivery_failure||null);
     const choicesChanged=JSON.stringify(previous.tour_choices||null)!==JSON.stringify(d.tour_choices||null);
     const actionsChanged=accessLost||failureChanged||previous.supervisor_read!==d.supervisor_read||previous.owner_read!==d.owner_read||JSON.stringify([previous.conversation.manager_id,previous.conversation.status,previous.conversation.manager_name])!==JSON.stringify([c.manager_id,c.status,c.manager_name]);
@@ -574,6 +575,7 @@ async function open(id,options={}){
   // never holds the authorized transcript or composer behind a slow card request.
   // Card editors need catalog options; the transcript and composer do not.
   const leadRequest=Promise.all([Promise.resolve().then(()=>pipe('detail',{conversation_id:target},{isCurrent:validContext})),W.whenCatalogReady?.()]).then(([lead])=>lead).catch(()=>null);
+  const requestedTrip=window.WorkspaceV2ReplyEditor?.tripRevision;
   const openUnread=switching&&options.stickToBottom!==true;
   let d;try{d=await api('detail',{conversation_id:target,...(openUnread?{open_unread:true}:{})},{signal:options.signal,isCurrent:validContext})}catch(e){d=null}
   if(opening===seq)opening=0;
@@ -586,7 +588,7 @@ async function open(id,options={}){
   }
   // Explicit planning must not erase a task edit started while these reads waited.
   if(taskDraftBlocks()){restoreRetainedOpen(previous);setLoadStatus();return false}
-  window.WorkspaceV2ReplyEditor?.noteGhostDelivery?.(d,switching?'open':'refresh');
+  window.WorkspaceV2ReplyEditor?.receiveGhostDetail?.(d,switching?'open':'refresh',requestedTrip);
   if(switching){window.WorkspaceV2ConversationSearch?.reset();window.WorkspaceV2ConversationMaterials?.reset();window.WorkspaceV2Media?.preserveDraft?.(previous)}
   clearLifecycleIssue();accessLost=false;S.current=target;S.detail={...d,lead:null};S.detail.messages=window.WorkspaceV2History?.applyLatest(S.detail,{reset:!retainLoaded,retainLoaded})||d.messages||[];rememberSelection(target);setReplyStatus();setLoadStatus();
   window.WorkspaceV2Media?.configure(S.csrf,target);

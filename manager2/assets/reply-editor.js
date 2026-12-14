@@ -168,7 +168,16 @@
   }
   // Keep only the current version in memory. An opening means switching to
   // this conversation, including restored sessions, not its first-ever read.
-  let delivery=null;
+  let delivery=null,tripRevision=0;
+  function receiveGhostDetail(detail,via,requestedTrip){
+    // A detail that began before the profile save can carry an unseen
+    // version. Keep its transcript, but never adopt that Ghost or its poll.
+    if(requestedTrip!==tripRevision){
+      detail.draft_suggestion=null;
+      detail.ghost_pending=false;
+    }
+    noteGhostDelivery(detail,via);
+  }
   function noteGhostDelivery(detail,via){
     const c=detail.conversation,draft=detail.draft_suggestion;
     if(!draft?.ghost_version||detail.owner_read||detail.supervisor_read
@@ -225,9 +234,11 @@
       acceptedGhost=null;
     }
   });
-  function ghostEditorBlocked(){
+  function ghostEditorBlocked({receiving=false}={}){
     const mobile=window.WorkspaceV2Mobile;
-    return unavailable()||reply.disabled||reply.value!==''||document.hidden||composing
+    // Typing hides the suggestion and prevents new requests. A read already
+    // in flight can still populate the same snapshot without touching the draft.
+    return unavailable()||reply.disabled||(!receiving&&reply.value!=='')||document.hidden||composing
       ||(mobile?.isMobile()&&mobile.getScreen?.()!=='conversation')
       ||window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()===false
       ||window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()
@@ -296,18 +307,19 @@
     const elapsed=Date.now()-probe.started;
     while(probe.next<ghostProbeOffsets.length&&ghostProbeOffsets[probe.next]<=elapsed)++probe.next;
     const resume=probe.resume,epoch=probe.epoch;
-    if(!resume&&probe.next>=ghostProbeOffsets.length)return;
-    const current=()=>ghostProbe===probe&&probe.epoch===epoch&&sameContext(scope)&&!ghostEditorBlocked()
+    if(!resume&&!probe.deferred&&probe.next>=ghostProbeOffsets.length)return;
+    const current=()=>ghostProbe===probe&&probe.epoch===epoch&&sameContext(scope)&&!ghostEditorBlocked({receiving:probe.reading})
       &&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&Number(S.detail.messages?.at(-1)?.id)===latestId;
     // Give the normal foreground refresh a short head start: it can supply
     // the suggestion itself and make the lightweight check unnecessary.
-    const delay=resume?200:ghostProbeOffsets[probe.next]-elapsed;
+    const delay=resume?200:probe.deferred?0:ghostProbeOffsets[probe.next]-elapsed;
     probe.timer=setTimeout(async()=>{
       probe.timer=0;
       if(!current())return;
       let observed=S.detail;
       if(resume){probe.resume=false;probe.resumed=true}
-      else ++probe.next;
+      else if(!probe.deferred)++probe.next;
+      probe.deferred=false;
       probe.reading=true;
       probe.controller=typeof AbortController==='function'?new AbortController():null;
       try{
@@ -319,6 +331,7 @@
           // across snapshots; revalidate once, even on the last scheduled poll.
           if(probe.rechecked||result.draft_suggestion?.state!=='ready'||result.draft_suggestion.latest_message_id!==latestId)return;
           probe.rechecked=true;
+          if(reply.value!==''){probe.deferred=true;return}
           observed=S.detail;
           result=await read();
           if(!current()||S.detail!==observed||!result?.ok)return;
@@ -334,6 +347,21 @@
         if(ghostProbe===probe)syncGhost();
       }
     },delay);
+  }
+  function dismissGhost(key){
+    dismissedSuggestions.add(key);
+    if(dismissedSuggestions.size>100)dismissedSuggestions.delete(dismissedSuggestions.values().next().value);
+  }
+  function invalidateTripGhost(){
+    ++tripRevision;
+    // Also dismiss a known version if a later read still returns it.
+    const draft=S.detail?.draft_suggestion;
+    if(draft?.ghost_version)dismissGhost(ghostKey(S.current,draft));
+    clearTimeout(ghostProbe?.timer);
+    ghostProbe?.controller?.abort();
+    ghostProbe=acceptedGhost=delivery=null;
+    if(S.detail){S.detail.draft_suggestion=null;S.detail.ghost_pending=false}
+    syncGhost();
   }
   function syncGhost(){if(renderGhost())schedule();scheduleGhostProbe()}
   function acceptGhost({focus=true}={}){
@@ -365,8 +393,7 @@
     if(event.defaultPrevented||event.isComposing||event.repeat||event.shiftKey||event.altKey||event.ctrlKey||event.metaKey)return;
     const suggestion=currentSuggestion();if(!suggestion)return;
     if(event.key==='Escape'){
-      dismissedSuggestions.add(suggestion.key);
-      if(dismissedSuggestions.size>100)dismissedSuggestions.delete(dismissedSuggestions.values().next().value);
+      dismissGhost(suggestion.key);
       syncGhost();
     }else if(narrow.matches?event.key===' ':['Tab','ArrowRight'].includes(event.key))acceptGhost();
     else return;
@@ -537,6 +564,6 @@
       pending.finally(()=>{clearTimeout(timer);resolve()});
     });
   }
-  window.WorkspaceV2ReplyEditor={resize,sync,close,syncGhost,settleGhostEvents,noteGhostDelivery};
+  window.WorkspaceV2ReplyEditor={resize,sync,close,syncGhost,settleGhostEvents,receiveGhostDetail,invalidateTripGhost,get tripRevision(){return tripRevision}};
   sync();
 })();

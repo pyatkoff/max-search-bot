@@ -161,6 +161,7 @@
       ||data.conversation_id!==context.conversation||data.viewer_id!==context.manager)return;
     if(data.action==='saved'){
       dialogState.textContent='Профиль сохранён. Проверьте ответ с учётом новых условий.';dialogState.hidden=false;
+      window.WorkspaceV2ReplyEditor?.invalidateTripGhost?.();
       window.WorkspaceV2AiDraft?.resetSession();window.WorkspaceV2AiDraft?.sync();
       void load();
     }else if(data.action==='editing'){

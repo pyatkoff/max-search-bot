@@ -1396,3 +1396,119 @@ for(const width of [390,1440])test('Native Ghost Text recovers a missing impress
   expect(impressions).toBe(3);
   clean(state);
 });
+
+for(const width of [390,1440])test('Native Ghost Text retains an in-flight result while the manager types '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  let release,probes=0;
+  const state=await setup(page,{nativeGhost:true,ghostProbe:async()=>{
+    if(++probes===1)await new Promise(resolve=>{release=resolve});
+    return {ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(35,{
+      latest_message_id:35,ghost_version:'6'.repeat(64)
+    })};
+  }});
+  const reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  const events=()=>state.calls.filter(c=>c.action==='ghost_text_event').map(c=>[c.event,c.conversation_id]);
+  await expect.poll(()=>!!release).toBe(true);
+  await reply.fill('Свой ответ');
+  const response=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='ghost_text_status');
+  release();
+  await (await response).finished();
+  await settled(page);
+  await expect(reply).toHaveValue('Свой ответ');
+  await expect(ghost).toBeHidden();
+  expect(events()).toEqual([]);
+  await reply.fill('');
+  await expect(ghost).toBeInViewport();
+  await expect.poll(events).toEqual([['shown',11]]);
+  expect(probes).toBe(1);
+  await page.evaluate(()=>WorkspaceV2Conversation.open(12));
+  await expect(ghost).toBeHidden();
+  await expect(reply).toHaveValue('');
+  clean(state);
+});
+
+test('Native Ghost Text never keeps a draft across a saved trip change',async({page})=>{
+  const state=await setup(page,{nativeGhost:true,profilePanel:true});
+  const reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  await reply.fill('Не потерять');
+  await refreshGhost(page,state,36,{latest_message_id:36,draft:'Старые условия',ghost_version:'1'.repeat(64)});
+  await openRequestProfile(page);
+  const profile=page.frameLocator('#m2RequestProfilePanel iframe');
+  await profile.locator('#profileLabel').fill('Новая поездка');
+  await profile.locator('#profileSave').click();
+  await expect(page.locator('#m2CurrentTrip strong')).toHaveText('Новая поездка');
+  await page.getByRole('button',{name:'Готово',exact:true}).click();
+  await expect(reply).toHaveValue('Не потерять');
+  await reply.fill('');
+  await settled(page);
+  await expect(ghost).toBeHidden();
+  expect(state.calls.filter(c=>c.action==='ghost_text_event')).toEqual([]);
+  await refreshGhost(page,state,36,{latest_message_id:36,draft:'Новые условия',ghost_version:'2'.repeat(64)});
+  await expect(ghost.locator('.m2ReplyGhostText')).toHaveText('Новые условия');
+  clean(state);
+});
+
+test('Native Ghost Text defers a same-ID recheck until typing stops after the last slot',async({page})=>{
+  await page.clock.install();
+  let release,probes=0;
+  const state=await setup(page,{nativeGhost:true,ghostProbe:async()=>{
+    if(++probes===1)await new Promise(resolve=>{release=resolve});
+    return {ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(35,{
+      latest_message_id:35,draft:probes===1?'Старый снимок':proposal().draft
+    })};
+  }});
+  await expect.poll(()=>!!release).toBe(true);
+  const reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  await reply.fill('Пишу');
+  state.messages.get(11).at(-1).text='Изменённый вопрос';
+  expect(await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible())).toBe(true);
+  await page.clock.fastForward(12100);
+  const response=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='ghost_text_status');
+  release();
+  await (await response).finished();
+  await settled(page);
+  expect(probes).toBe(1);
+  await expect(ghost).toBeHidden();
+  await reply.fill('');
+  await expect(ghost.locator('.m2ReplyGhostText')).toHaveText(proposal().draft,{timeout:1500});
+  expect(probes).toBe(2);
+  clean(state);
+});
+
+test('Native Ghost Text rejects an unseen detail version arriving after a trip save',async({page})=>{
+  const state=await setup(page,{nativeGhost:true,profilePanel:true});
+  const reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  await reply.fill('Мой ответ');
+  await openRequestProfile(page);
+  const profile=page.frameLocator('#m2RequestProfilePanel iframe');
+  await profile.locator('#profileLabel').fill('Другая поездка');
+  let release,held=false;
+  await page.route('**/manager/api.php',async route=>{
+    if(!held&&route.request().postDataJSON()?.action==='detail'){
+      held=true;
+      await new Promise(resolve=>{release=resolve});
+    }
+    await route.fallback();
+  });
+  state.suggestions.set(11,nativeSuggestion(35,{latest_message_id:35,ghost_version:'a'.repeat(64),draft:'Предыдущая поездка'}));
+  const refresh=page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+  try{
+    await expect.poll(()=>!!release).toBe(true);
+    await profile.locator('#profileSave').click();
+    await expect(page.locator('#m2CurrentTrip strong')).toHaveText('Другая поездка');
+  }finally{release?.()}
+  expect(await refresh).toBe(true);
+  // Only this held response predates the save. Closing the panel can also
+  // request a fresh, authorized transcript before the new answer is ready.
+  state.suggestions.delete(11);
+  expect(await page.evaluate(()=>WorkspaceV2.S.detail.draft_suggestion)).toBeNull();
+  await page.getByRole('button',{name:'Готово',exact:true}).click();
+  await expect(reply).toHaveValue('Мой ответ');
+  await reply.fill('');
+  await settled(page);
+  await expect(ghost).toBeHidden({timeout:800});
+  expect(state.calls.filter(c=>c.action==='ghost_text_event')).toEqual([]);
+  await refreshGhost(page,state,35,{latest_message_id:35,ghost_version:'b'.repeat(64),draft:'Актуальная поездка'});
+  await expect(ghost.locator('.m2ReplyGhostText')).toHaveText('Актуальная поездка');
+  clean(state);
+});
