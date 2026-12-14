@@ -1,5 +1,7 @@
 """Existing Deploy only. Inspect the first staged v3. Never activate or authorize it."""
 import fcntl
+import hashlib
+import signal
 import json
 import os
 from pathlib import Path
@@ -51,18 +53,35 @@ def inspect(app, candidate, monitor):
     core = ui.read_blobs(app, base, ui.INTERFACE_CORE)
     expected = ExpectedStyles(base, (base, source, version), tuple(files.items()), tuple(core.items()))
 
-    # No wait with readers blocked. A flock upgrade can drop the shared
-    # lock, so inspect the complete state again after obtaining exclusivity.
-    fcntl.flock(6, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    if locks('WRITE') != names or set(os.listdir(registry / version)) != set(files):
-        raise ValueError('changed Manager3 stage')
-    _same(registry / 'receipt.json', json.dumps(receipt, sort_keys=True).encode())
-    observed = expected.first_switch(app, 6)
-    if observed.state != 'bundled' or ui.git(app, 'rev-parse', 'HEAD').decode().strip() != base:
-        raise ValueError('changed Manager3 base')
-    expected.recheck_first_switch(app, 6, observed)
-    if locks('WRITE') != names:
+    def verify_stage(previous=None):
+        fcntl.flock(6, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if locks('WRITE') != names or set(os.listdir(registry / version)) != set(files):
+            raise ValueError('changed Manager3 stage')
+        _same(registry / 'receipt.json', json.dumps(receipt, sort_keys=True).encode())
+        observed = expected.first_switch(app, 6)
+        if observed.state != 'bundled' or ui.git(app, 'rev-parse', 'HEAD').decode().strip() != base:
+            raise ValueError('changed Manager3 base')
+        if (previous is not None and observed != previous) or locks('WRITE') != names:
+            raise ValueError('changed Manager3 stage')
+        return observed
+
+    observed = verify_stage()
+    # Do not block PHP readers during runner I/O. Both lock conversions may
+    # drop the lock. Recheck the staged identities and all bytes on return.
+    fcntl.flock(6, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    if locks('READ') != names:
         raise ValueError('changed Manager3 locks')
+    probe = f'manager3_v3_probe={candidate}:{base}:{source}:{version}:{os.urandom(32).hex()}'
+    expected_reply = b'manager3_v3_observed=' + hashlib.sha256(probe.encode()).hexdigest().encode() + b'\n'
+    print('manager3_v3=verified', flush=True)
+    print(probe, flush=True)
+    signal.alarm(50)
+    try:
+        if sys.stdin.buffer.readline(len(expected_reply) + 1) != expected_reply:
+            sys.exit('manager3_v3=publisher_required')
+    finally:
+        signal.alarm(0)
+    verify_stage(observed)
     return receipt
 
 
@@ -73,6 +92,5 @@ if __name__ == '__main__':
     except (OSError, ValueError, subprocess.SubprocessError):
         sys.exit('manager3_v3=refused')
     if result:
-        # A local receipt cannot replace fresh independent #1122 reads.
-        # Do not let an ordinary APP reset stand in for the pending switch.
-        sys.exit('manager3_v3=verified publisher_required')
+        # The observed slot does not authorize an installation or APP fallback.
+        sys.exit('manager3_v3=slot_observed switch_disabled')

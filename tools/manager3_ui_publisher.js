@@ -11,7 +11,10 @@ const {binding, recordState} = require('./release_slot_close');
 function checkObservation(pin, observation) {
   if (observation?.admitted !== true || observation.main !== pin.merge || observation.installed !== pin.base)
     throw new Error('stale Manager3 publisher context');
-  const {pr, record} = observation;
+  checkBinding(pin, observation.pr, observation.record);
+}
+
+function checkBinding(pin, pr, record) {
   const slot = binding(pr, pin.merge);
   if (!slot || slot.pr !== pin.pr || slot.head_sha !== pin.source || slot.owner_id !== pin.owner_id
       || slot.comment_id !== pin.comment_id || slot.updated_at !== pin.updated_at
@@ -57,4 +60,4 @@ async function checkPublisher(repo, output, expected, readFresh) {
   return pin;
 }
 
-module.exports = {checkPublisher};
+module.exports = {checkPublisher, checkBinding, checkSource};

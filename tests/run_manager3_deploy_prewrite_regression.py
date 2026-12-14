@@ -1,7 +1,10 @@
 """Run Deploy's real invalidation boundary against synthetic Git and private locks only."""
 from pathlib import Path
 import fcntl
+import json
 import os
+import shutil
+import time
 import subprocess
 import sys
 import tempfile
@@ -60,7 +63,7 @@ class Prewrite(unittest.TestCase):
         (self.registry / 'operation.lock').touch()
         return self.registry / receipt['version']
 
-    def run_boundary(self, *, candidate=None, before='', expected=False):
+    def script(self, before=''):
         monitor = (ROOT / 'tools/deploy_monitor_lock.sh').read_text().replace(
             '/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl', str(self.app.parent / 'monitor'))
         script = monitor + (ROOT / 'tools/deploy_locked_migrations.sh').read_text() + """
@@ -70,8 +73,12 @@ exec 7< "$private/manager2-style-releases/operation.lock"
 flock -xn 8
 flock -xn 7
 """ + before + '\ndeploy_invalidate_writer_state "$1"\n'
+        return script
+
+    def run_boundary(self, *, candidate=None, before='', expected=False):
+        script = self.script(before)
         result = subprocess.run(['bash', '-c', script, 'fixture', candidate or self.merge], cwd=self.app,
-                                env={'PATH': os.environ['PATH']}, capture_output=True, text=True, timeout=15)
+                                env={'PATH': os.environ['PATH']}, capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode == 0, expected, result.stdout + result.stderr)
         if expected:
             self.assertFalse(self.writer.exists())
@@ -136,6 +143,59 @@ flock -xn 7
             file.write_bytes(original)
         (self.registry / 'current').symlink_to('unknown')
         self.assertNotIn('manager3_v3=verified', self.run_boundary())
+
+
+    def test_locked_slot_roundtrip(self):
+        stage = self.stage()
+        home = self.app.parent
+        runner = home / 'runner'
+        shutil.copytree(self.app, runner)
+        ui.git(runner, 'switch', '-q', '--detach', self.merge)
+        script = home / 'script'
+        script.write_text(self.script().replace('deploy_invalidate_writer_state "$1"', 'deploy_invalidate_writer_state ' + self.merge))
+        # Execute the real duplex script locally. The fake SSH endpoint must
+        # never inherit the runner's API token, even on a failed observation.
+        binary = home / 'bin'
+        binary.mkdir()
+        (binary / 'ssh').write_text("""#!/bin/bash
+set -eu
+test -z "${MANAGER3_SLOT_READ+x}"
+cd ../app
+exec bash -c "${!#}"
+""")
+        (binary / 'ssh').chmod(0o700)
+        (binary / 'node').write_text('#!/bin/bash\nexec ' + shutil.which('node') + ' --require ' +
+                                     str(ROOT / 'tests/manager3_slot_fixture.cjs') + ' "$@"\n')
+        (binary / 'node').chmod(0o700)
+        env = {'PATH': str(binary) + ':' + os.environ['PATH'], 'MANAGER3_SLOT_READ': 'fixture-only',
+               'GITHUB_SHA': self.merge, 'GITHUB_REPOSITORY': 'pyatkoff/max-search-bot',
+               'GITHUB_EVENT_NAME': 'push', 'GITHUB_EVENT_PATH': str(home / 'event.json'),
+               'GITHUB_JOB': 'deploy', 'GITHUB_RUN_ID': '14', 'GITHUB_RUN_ATTEMPT': '1',
+               'GITHUB_REF': 'refs/heads/main',
+               'GITHUB_WORKFLOW_REF': 'pyatkoff/max-search-bot/.github/workflows/deploy.yml@refs/heads/main'}
+        event = dict(before=self.base, after=self.merge, ref=env['GITHUB_REF'], forced=False,
+                     repository={'full_name': env['GITHUB_REPOSITORY']})
+        for mode in ('ok', 'late', 'released', 'changed_main', 'other_owner', 'drift'):
+            with self.subTest(mode=mode):
+                (home / 'event.json').write_text(json.dumps(dict(event, mode=mode, source=self.source)))
+                result = subprocess.run(['python3', '-B', str(ROOT / 'tools/run_deploy_sync.py'),
+                                         str(script), str(home / 'receipt'), self.merge,
+                                         str(int(time.time()) + 40), 'fixture'], cwd=runner, env=env,
+                                        capture_output=True, text=True, timeout=12)
+                log = result.stdout + result.stderr
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn('fixture-only', log)
+                self.assertNotIn('manager3_v3_probe=', log)
+                self.assertIn('manager3_v3=verified', log)
+                self.assertEqual('slot_observed switch_disabled' in log, mode == 'ok', log)
+                self.assertEqual((home / 'reads').read_text(), '1' if mode == 'late' else '12')
+                (home / 'reads').unlink()
+                self.assertFalse((home / 'receipt').exists())
+                self.assertEqual(self.writer.read_bytes(), b'original')
+                self.assertEqual(self.git('rev-parse', 'HEAD'), self.base)
+                self.assertFalse((self.registry / 'current').exists())
+                if mode == 'drift':
+                    self.assertTrue((stage / 'reader.js').read_bytes().endswith(b'changed'))
 
 
 if __name__ == '__main__':

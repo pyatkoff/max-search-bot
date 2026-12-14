@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Keep the existing remote checkout locks while the runner checks the public fence."""
 
+import hashlib
+import os
 import re
 import signal
 import subprocess
@@ -13,7 +15,25 @@ def checkout_timeout(_signum, _frame):
     raise TimeoutError("checkout and public containment deadline exceeded")
 
 
+def observe_manager3(line, sha, capability):
+    match = re.fullmatch(rb'manager3_v3_probe=([a-f0-9]{40}):([a-f0-9]{40}):([a-f0-9]{40}):'
+                         rb'([a-f0-9]{64}-[a-f0-9]{64}):[a-f0-9]{64}', line)
+    if not match or match[1] != sha.encode() or not capability:
+        raise RuntimeError('invalid Manager3 probe')
+    env = {key: os.environ[key] for key in ('PATH', 'GITHUB_SHA', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT',
+           'GITHUB_REF', 'GITHUB_REPOSITORY', 'GITHUB_WORKFLOW_REF', 'GITHUB_JOB', 'GITHUB_EVENT_NAME',
+           'GITHUB_EVENT_PATH') if key in os.environ}
+    env['MANAGER3_SLOT_READ'] = capability
+    result = subprocess.run(['node', str(Path(__file__).with_name('manager3_slot_observation.js')),
+                             *(part.decode('ascii') for part in match.groups())],
+                            env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=40)
+    if result.returncode or result.stdout != b'observed\n':
+        raise RuntimeError('Manager3 slot not confirmed')
+    return b'manager3_v3_observed=' + hashlib.sha256(line).hexdigest().encode() + b'\n'
+
+
 def run(script, receipt, sha, deadline, connection):
+    capability = os.environ.pop('MANAGER3_SLOT_READ', None)
     payload = script.read_bytes()
     if not payload or len(payload) > 65536 or not re.fullmatch(r"[a-f0-9]{40}", sha):
         raise SystemExit("invalid locked deployment input")
@@ -26,8 +46,8 @@ def run(script, receipt, sha, deadline, connection):
 
     ready = f"app_migration_gate_ready={sha}"
     pending_zero = f"app_migration_pending_zero={sha}"
-    # Read just the script first. The remaining SSH stdin carries exactly one
-    # runner acknowledgement after the external public containment check.
+    # A Manager3 observation and the ordinary migration acknowledgement
+    # are mutually exclusive. Neither can stand in for the other.
     command = f'bash -c "$(head -c {len(payload)})"'
     with subprocess.Popen(
         ["ssh", "-T", *connection, command],
@@ -35,6 +55,7 @@ def run(script, receipt, sha, deadline, connection):
     ) as remote:
         acknowledged = False
         verified = False
+        probed = False
         # Migrations retain the enclosing Deploy job's budget. Only the original
         # checkout and public gate share the 45-minute sync limit.
         signal.signal(signal.SIGALRM, checkout_timeout)
@@ -43,11 +64,19 @@ def run(script, receipt, sha, deadline, connection):
             remote.stdin.write(payload)
             remote.stdin.flush()
             for raw in remote.stdout:
+                if raw.startswith(b'manager3_v3_probe='):
+                    if probed or acknowledged or not raw.endswith(b'\n'):
+                        raise RuntimeError('unexpected Manager3 probe')
+                    probed = True
+                    answer = observe_manager3(raw[:-1], sha, capability)
+                    remote.stdin.write(answer)
+                    remote.stdin.close()
+                    continue
                 sys.stdout.buffer.write(raw)
                 sys.stdout.buffer.flush()
                 line = raw.rstrip(b"\n")
                 if line == ready.encode():
-                    if acknowledged or verified:
+                    if probed or acknowledged or verified:
                         raise RuntimeError("duplicate locked migration gate")
                     subprocess.run(
                         ["bash", "tools/check_public_runtime_log_fence.sh", "structured_events.log"],

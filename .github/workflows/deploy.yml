@@ -240,9 +240,12 @@ jobs:
           EXPECTED_SHA: ${{ github.sha }}
           EXPECTED_CHECKOUT_SHA: ${{ steps.release_plan.outputs.expected_checkout_sha }}
           PREVIOUS_MAIN_SHA: ${{ github.event.before }}
+          MANAGER3_SLOT_READ: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
+          slot_read="${MANAGER3_SLOT_READ:-}"
+          unset MANAGER3_SLOT_READ
           checkout_deadline=$(( $(date +%s) + 45 * 60 ))
           key_file="$RUNNER_TEMP/deploy_key"
           bundle_file="$RUNNER_TEMP/production-deploy.bundle"
@@ -407,7 +410,7 @@ jobs:
           transfer_seconds=$(( checkout_deadline - $(date +%s) ))
           (( transfer_seconds > 0 ))
           timeout "$transfer_seconds" scp "${ssh_opts[@]}" "$bundle_file" "$DEPLOY_USER@$DEPLOY_HOST:$remote_bundle"
-          python3 tools/run_deploy_sync.py "$sync_script" "$RUNNER_TEMP/locked-migrations.receipt" "$EXPECTED_SHA" "$checkout_deadline" \
+          MANAGER3_SLOT_READ="$slot_read" python3 tools/run_deploy_sync.py "$sync_script" "$RUNNER_TEMP/locked-migrations.receipt" "$EXPECTED_SHA" "$checkout_deadline" \
             "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST"
 
       - name: Apply database migrations and fence the old hotel contour
