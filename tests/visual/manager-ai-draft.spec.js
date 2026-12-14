@@ -2887,7 +2887,7 @@ test('Native Ghost Text rechecks a late passive read after an empty detail '+mod
   clean(state);
 });
 
-for(const width of [390,1440])for(const mode of ['late','empty','typing','trip','newer','miss','offline','dismissed','replacement','once'])
+for(const width of [390,1440])for(const mode of ['late','empty','typing','trip','newer','miss','offline','replacement','once'])
 test('Native Ghost Text verifies a cached attempt on a fresh empty detail '+mode+' '+width,async({page})=>{
   await page.setViewportSize({width,height:900});
   // Keep the browser's real paint callbacks for the impression check.
@@ -2918,7 +2918,6 @@ test('Native Ghost Text verifies a cached attempt on a fresh empty detail '+mode
   await expect(page.locator('.m2ReplyGhost')).toBeInViewport();
   const impressions=()=>state.calls.filter(c=>c.action==='ghost_text_event'&&c.event==='shown').map(c=>c.ghost_version);
   if(mode==='once')await expect.poll(impressions).toEqual(['a'.repeat(64)]);
-  if(mode==='dismissed'){await reply.focus();await reply.press('Escape');await expect(ghost).toHaveText('')}
   if(mode==='replacement'){await openAi(page);await expect(page.locator('.aiDraftText')).toHaveText(answer.draft)}
   await settled(page);
   if(mode==='empty')await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
@@ -2936,7 +2935,7 @@ test('Native Ghost Text verifies a cached attempt on a fresh empty detail '+mode
   releasePreview();await (await response).finished();await settled(page);
   await expect(reply).toHaveValue(mode==='typing'?'Свой ответ':'');
   if(mode==='typing'){await expect(ghost).toHaveText('');await reply.fill('')}
-  await expect(ghost).toHaveText(mode==='newer'?'Новый ответ':['trip','miss','offline','dismissed','replacement'].includes(mode)?'':answer.draft);
+  await expect(ghost).toHaveText(mode==='newer'?'Новый ответ':['trip','miss','offline','replacement'].includes(mode)?'':answer.draft);
   if(mode==='replacement'){
     await expect(page.locator('.aiDraftText')).toHaveCount(0);
     await expect(page.locator('#aiDraftStatus')).toContainText('Готовый ответ изменился');
@@ -2945,6 +2944,75 @@ test('Native Ghost Text verifies a cached attempt on a fresh empty detail '+mode
   if(mode==='once')expect(impressions()).toEqual(['a'.repeat(64)]);
   expect(reads).toBe(2);
   expect(previews).toBe(2);
+  expect(state.aiCalls()).toEqual([]);
+  clean(state);
+});
+
+for(const width of [390,1440])for(const mode of ['unchanged','replaced','typing','trip','panel'])
+test('Native Ghost Text limits Escape to the dismissed passive version '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  await page.clock.install();
+  let reads=0,previews=0,releaseInitial,releaseDetail,releaseStatus;
+  // Same question, wording, revision and SQL second. Only the attempt changes.
+  const first={ok:true,prepared:true,latest_message_id:35,should_draft:true,revision:'1'.repeat(64),
+    prepared_at:visualPreparedAt,expires_at:prepared().expires_at,preparation_source:'manager2_automatic',prepared_version:'1'.repeat(64)};
+  const next={...first,prepared_version:'2'.repeat(64)};
+  const replaced=()=>mode!=='panel'&&reads>=(mode==='unchanged'?3:2);
+  const state=await setup(page,{nativeGhost:true,preparedStatus:async()=>{
+    if(++reads===2)await new Promise(resolve=>{releaseStatus=resolve});
+    return replaced()?next:first;
+  },previewHandler:async()=>{
+    if(++previews===1)await new Promise(resolve=>{releaseInitial=resolve});
+    else if(mode==='panel')return {body:{ok:true,prepared:false}};
+    const current=replaced()?next:first;
+    return {body:prepared({...current,draft_suggestion:nativeSuggestion(35,{
+      latest_message_id:35,ghost_version:(current===next?'b':'a').repeat(64)})})};
+  }});
+  const ghost=page.locator('.m2ReplyGhostText'),reply=page.locator('#replyText');
+  await expect.poll(()=>!!releaseInitial).toBe(true);
+  await settled(page);
+  releaseInitial();
+  await expect(ghost).toHaveText(proposal().draft);
+  await reply.focus();await reply.press('Escape');await expect(ghost).toHaveText('');
+  if(mode==='panel'){await openAi(page);await expect(page.locator('.aiDraftText')).toHaveText(proposal().draft)}
+  // Start status on A, then let the empty transcript arrive before status.
+  await page.route('**/manager/api.php',async route=>{
+    if(route.request().postDataJSON().action==='detail'){
+      if(releaseDetail)return route.fulfill({status:503,json:{ok:false}});
+      await new Promise(resolve=>{releaseDetail=resolve});
+    }
+    return route.fallback();
+  });
+  await page.clock.fastForward(16000);
+  await expect.poll(()=>!!releaseStatus&&!!releaseDetail).toBe(true);
+  if(mode==='typing')await reply.fill('Своя правка');
+  if(mode==='trip')await page.evaluate(()=>WorkspaceV2ReplyEditor.invalidateTripGhost());
+  releaseDetail();
+  await page.evaluate(()=>WorkspaceV2Conversation.waitForVisibleRefresh());
+  const status=page.waitForResponse(r=>r.url().endsWith('/manager/ai-draft.php')&&r.request().postDataJSON().action==='prepared_status');
+  releaseStatus();await (await status).finished();await settled(page);
+  expect(reads).toBe(2);
+  if(mode==='unchanged'){
+    expect(previews).toBe(1);
+    await expect(ghost).toHaveText('');
+    await page.clock.fastForward(16000);
+  }
+  if(mode==='panel'){
+    await expect(page.locator('#aiDraftStatus')).toContainText('Готовый ответ больше недоступен');
+    await expect(page.locator('.aiDraftText')).toHaveCount(0);
+  }
+  if(mode==='typing'){
+    await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.draft_suggestion?.ghost_version)).toBe('b'.repeat(64));
+    await expect(ghost).toHaveText('');
+    await expect(reply).toHaveValue('Своя правка');
+    await reply.fill('');
+  }
+  const show=!['trip','panel'].includes(mode);
+  await expect(ghost).toHaveText(show?proposal().draft:'');
+  if(show)expect(await page.evaluate(()=>WorkspaceV2.S.detail.draft_suggestion.ghost_version)).toBe('b'.repeat(64));
+  await expect(reply).toHaveValue('');
+  expect(reads).toBe(mode==='unchanged'?3:2);
+  expect(previews).toBe(mode==='trip'?1:2);
   expect(state.aiCalls()).toEqual([]);
   clean(state);
 });

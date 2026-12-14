@@ -511,6 +511,9 @@
       }
     },delay);
   }
+  function isGhostDismissed(draft){
+    return typeof draft?.ghost_version==='string'&&/^[a-f0-9]{64}$/.test(draft.ghost_version)&&dismissedSuggestions.has(ghostKey(S.current,draft));
+  }
   function dismissGhost(key){
     dismissedSuggestions.add(key);
     if(dismissedSuggestions.size>100)dismissedSuggestions.delete(dismissedSuggestions.values().next().value);
@@ -738,6 +741,6 @@
       pending.finally(()=>{clearTimeout(timer);resolve()});
     });
   }
-  window.WorkspaceV2ReplyEditor={resize,sync,close,syncGhost,settleGhostEvents,receiveGhostDetail,ghostReadReceipt,invalidateTripGhost,get tripRevision(){return tripRevision}};
+  window.WorkspaceV2ReplyEditor={resize,sync,close,syncGhost,settleGhostEvents,receiveGhostDetail,ghostReadReceipt,invalidateTripGhost,isGhostDismissed,get tripRevision(){return tripRevision}};
   sync();
 })();

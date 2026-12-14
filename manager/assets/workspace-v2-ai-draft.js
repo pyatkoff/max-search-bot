@@ -398,14 +398,20 @@
           // removed it from the editor. Verify on that screen with a fresh
           // preview. Never restore cached text or repeat the metadata read.
           const prior=nativeGhost&&passiveAttempts.get(ready?.draft_suggestion);
-          const verify=prior&&result.prepared_version&&samePrepared(prior,result)
+          // A replacement can arrive while the transcript drops the old
+          // attempt. Fetch its own preview on the new screen in this poll.
+          const refresh=prior?.prepared_version&&result.prepared_version
             &&prior.trip===trip&&trip===window.WorkspaceV2ReplyEditor?.tripRevision
             &&prior.channel===S.detail.conversation.channel&&canCompose()&&empty(S.detail)
             &&(empty(detail)||detail.draft_suggestion===ready.draft_suggestion);
-          if(verify)detail=S.detail;
+          const verify=refresh&&samePrepared(prior,result);
+          if(refresh)detail=S.detail;
           else if(nativeGhost&&crossedEmpty()){current.crossed=true;return}
           rememberReady(result,saved.snapshot,'prepared');
-          if((verify||!hasReadyProposal(ready,saved.snapshot))&&(!nativeGhost||acceptsPassiveGhost())){
+          // Escape dismisses only this exact version. An open panel still
+          // needs its full check, even if the editor won't display it.
+          const dismissed=verify&&panel.hidden&&window.WorkspaceV2ReplyEditor?.isGhostDismissed?.(ready?.draft_suggestion);
+          if(((verify&&!dismissed)||!hasReadyProposal(ready,saved.snapshot))&&(!nativeGhost||acceptsPassiveGhost())){
             // Passive full-text reads never generate, register use or move focus.
             const proposal=await W.request('ai-draft.php','prepared_preview',{conversation_id:saved.snapshot.context.conversationId,latest_message_id:saved.snapshot.latest},{signal:current.controller?.signal,isCurrent});
             if(!isCurrent())return;
