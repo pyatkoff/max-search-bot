@@ -173,7 +173,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // suggesting this draft until an edit or a newly read turn. Nothing is sent.
   function activeDraft(row) {
     const set=journeys.get(draftKey(row));
-    return set?.items[set.index]?.draft;
+    const item=set?.items[set.index];
+    return item?.draft || item?.plan ? item : null;
+  }
+  function selectionOnly(row) {
+    const item=activeDraft(row);
+    return !!item?.plan && !item.draft;
   }
   function newerReply(row) {
     if (!row.latest) return false;
@@ -200,7 +205,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const resume=interrupted(person);
     const reply=direct && canReply(person);
     const action=person.action==='task' || newerReply(person)?ideaFor(person)[0]:
-      resume?'Сверить черновик':reply?'К ответу':ideaFor(person)[0];
+      resume?(selectionOnly(person)?'Продолжить подборку':'Сверить черновик'):
+      reply?'К ответу':ideaFor(person)[0];
     const label=(resume?'Вернуться':'Дальше')+' · '+(person.name || 'Без имени')+' · '+channelLabel(person)+' — '+action;
     return {person,entry:visible.get(person),resume,reply,label};
   }
@@ -297,7 +303,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (!active()) return;
       if (panel.hidden) build();
       else close();
-      onChange();
+      onChange(!!item.plan);
       if (!panel.hidden) panel.scrollIntoView({block:'start'});
     });
     function invalidate() {
@@ -466,7 +472,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const lastTurn=question?.id ?? lastReply?.id ?? -1;
     if (reviewedTurns.get(row)!==lastTurn) reviewedTurns.delete(row);
     for (const item of set.items) {
-      if (item.draft?.previewedTurn && item.draft.previewedTurn!==lastTurn) delete item.draft.previewedTurn;
+      if (item.previewedTurn!==lastTurn) delete item.previewedTurn;
     }
     const current=()=>set.items[set.index];
     const active=()=>!closed && !root.hidden && !doc.hidden && row===selected &&
@@ -680,7 +686,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       // Timers may be late after a background pause.
       if (inserted && !valid()) return sync(null);
       if (trip.value()===null) {
-        if (item.draft) delete item.draft.previewedTurn;
+        delete item.previewedTurn;
         edit();
         update();
         return;
@@ -720,7 +726,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       preview.hidden=true;
       field.hidden=false;
     }
-    const trip=tripEditor(item,active,()=>changed,()=>{
+    // Progress belongs to the trip, even before the first typed word.
+    // Never persist the accepted quote or Ghost as proof of a preview.
+    function edited() {
+      reviewedTurns.delete(row);
+      delete item.previewedTurn;
+      item.basedOn=rendered.at(-1)?.id ?? 0;
+    }
+    const trip=tripEditor(item,active,()=>changed,(changedPlan=true)=>{
+      if (changedPlan) edited();
       verified.checked=false;
       edit();
       review=!!field.value;
@@ -759,7 +773,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         review?'Сверьте ответ с последней репликой, условиями и полной ценой.':'';
       if (note.textContent!==warning) note.textContent=warning;
       note.hidden=!warning;
-      recheck.hidden=!changed && (!item.draft || !trip.panel.hidden);
+      recheck.hidden=!changed && (!(item.draft || item.plan) || !trip.panel.hidden);
       const action=changed?'Обновить переписку':'Проверить новые сообщения';
       if (recheck.textContent!==action) recheck.textContent=action;
       check.disabled=changed || !trip.panel.hidden || quote===null || (!quote && !field.value.trim()) ||
@@ -830,9 +844,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         preview.textContent=[field.value,quote].filter(Boolean).join('\n\n');
         preview.hidden=false;
         field.hidden=true;
-        if (item.draft) {
-          item.draft.previewedTurn=lastTurn;
-          item.draft.basedOn=rendered.at(-1)?.id ?? 0;
+        if (item.draft || item.plan) {
+          item.previewedTurn=lastTurn;
+          item.basedOn=rendered.at(-1)?.id ?? 0;
         } else if (inserted && ideas && canReply(row)) reviewedTurns.set(row,lastTurn);
         proposeNext();
       } else {
@@ -852,13 +866,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       verified.checked=false;
-      reviewedTurns.delete(row);
+      edited();
       if (inserted && field.value===suggestion?.text) {
         // Undo back to the exact proposal is not a personal edit.
         delete item.draft;
         if (!valid()) return sync(null);
       } else if (field.value) {
-        item.draft={text:field.value,basedOn:rendered.at(-1)?.id ?? 0};
+        item.draft={text:field.value};
         remember();
       } else {
         delete item.draft;
@@ -877,7 +891,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       changed=stale;
       if (stale) {
         verified.checked=false;
-        if (item.draft) delete item.draft.previewedTurn;
+        delete item.previewedTurn;
         trip.close();
       }
       if (stale || (inserted && !valid())) {
@@ -1175,6 +1189,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     if (row.action==='assign') return ['Найти ответственного','Диалог без менеджера'];
     if (row.action!=='reply') return ['Посмотреть переписку','Последняя активность'];
+    if (selectionOnly(row)) {
+      if (newerReply(row)) return [row.question?'Новая реакция · сверить подборку':'Новая реплика · сверить подборку','Проверьте условия по последнему сообщению'];
+      if (interrupted(row)) return ['Продолжить подборку','Сверьте условия и срок действия цен'];
+    }
     if (newerReply(row)) return row.question
       ? ['Новая реакция · сверить ответ','После вашей правки турист нажал кнопку']
       : ['Новая реплика · сверить ответ','Турист написал после вашей правки'];

@@ -5214,6 +5214,50 @@ base('Manager3 foreground survives a second interruption while reopening the edi
   expect(errors).toEqual([]);
 });
 
+base('Manager3 Ideas resumes a selection without typed text and requires a fresh quote before preview',async({page})=>{
+  const {calls,errors,change,rows}=await switchInbox(page,390,true,true);
+  const dialog=page.locator('.m3in-compose'), check=dialog.locator('.m3in-check');
+  const toggle=dialog.locator('.m3in-trip-toggle'), until=dialog.locator('[data-trip=until]');
+  const apply=dialog.locator('.m3in-trip-apply'), next=dialog.locator('.m3in-next');
+  await page.locator('.m3in-write').click();
+  await toggle.click();
+  await dialog.locator('[data-trip=people]').fill('2');
+  await fillTrip(dialog.locator('fieldset'),'Первый','214000');
+  await until.fill('2097-04-01T10:00');
+  await apply.click();
+  await expect(check).toBeEnabled();
+  await dialog.getByText('К диалогу',{exact:true}).click();
+  await change.click();
+  await rows.filter({hasText:'№8'}).click();
+  for(const id of [8,9]){
+    await page.locator('.m3in-write').click();
+    await expect(toggle).toHaveText('Подборка');
+    await dialog.locator('textarea').fill('Ответ '+id);
+    await check.click();
+    await expect(next).toContainText(id===8?'№9':'№7 — Продолжить подборку');
+    await next.click();
+  }
+  await expect(dialog.locator('.m3in-question')).toHaveText('Версия 4');
+  await expect(dialog.locator('textarea')).toHaveValue('');
+  await expect(check).toBeDisabled();
+  await expect(dialog.locator('.m3in-trip-receipt')).toBeEmpty();
+  await toggle.click();
+  await expect(dialog.locator('[data-trip=hotel]')).toHaveValue('Первый');
+  await expect(until).toHaveValue('');
+  await expect(apply).toBeDisabled();
+  await until.fill('2097-04-01T10:00');
+  await apply.click();
+  await check.click();
+  await expect(dialog.locator('.m3in-answer')).toContainText('214 000 ₽');
+  await expect(next).toBeHidden();
+  await dialog.getByRole('button',{name:'Проверить новые сообщения'}).click();
+  await expect(dialog.locator('.m3in-question')).toHaveText('Версия 5');
+  await expect(check).toBeDisabled();
+  await expect(dialog.locator('.m3in-answer')).toBeHidden();
+  expect(calls.map(([a,id])=>id??a)).toEqual(['session','inbox',7,8,9,7,7]);
+  expect(errors).toEqual([]);
+});
+
 base('Manager3 Ideas returns to the interrupted twin after urgent work, without cycling through previewed drafts',async({page})=>{
   const {calls,errors,rows,change}=await switchInbox(page,390,true,true);
   const field=page.locator('.m3in-compose textarea'), next=page.locator('.m3in-next');
