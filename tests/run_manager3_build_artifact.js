@@ -51,6 +51,13 @@ async function exercise(dir,kind) {
     fs.appendFileSync(path.join(producer,file),'\n/* local fixture */\n');
   }
   const source = commit('interface');
+  const review = R.parseJson(execute('python3',['-B','-c',`
+import json, sys
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+from manager3_build_source import observe_source
+print(json.dumps(observe_source(Path(sys.argv[2]),sys.argv[3],sys.argv[4],sys.argv[4])))
+`,path.join(root,'tools'),producer,base,source]));
   assert.throws(()=>B.prepareBuildArtifact(producer,{base,source,certificate_sha256:'0'.repeat(64)},cert,output),/build_recipient/);
   const authority = crypto.generateKeyPairSync('ed25519');
   function destination(change={}, expires_at=R.iso(()=>Date.now()+60000)) {
@@ -95,7 +102,8 @@ async function exercise(dir,kind) {
       status:'completed',conclusion:'success'}]};
   const meta = {id:47,name:B.artifactName(42),expired:false,created_at:time,
     workflow_run:{id:42,head_sha:merge,head_branch:'main',repository_id:24,head_repository_id:24}};
-  const pin = {...build,merge,run_id:42,job_id:45,repository_id:24,artifact_id:47,upload_number:4,
+  const pin = {...build,merge,reviewed:review.reviewed,review_sha256:review.review_sha256,
+    run_id:42,job_id:45,repository_id:24,artifact_id:47,upload_number:4,
     receiver_run_id:61,receiver_job_id:65};
   const owner = {...run,id:61,path:R.CLOSER,event:'workflow_run',display_title:'deploy-proof:v1:42:1',
     status:'in_progress',conclusion:null};
@@ -185,6 +193,9 @@ async function exercise(dir,kind) {
     assert.deepEqual([gets,downloads,inspections,observations],[11,1,1,2]);
     assert.deepEqual([result.receiver_run_id,result.receiver_job_id,result.receiver_step,result.kind],[61,65,3,kind]);
     assert.equal(result.history_receipt.transfer_sha256,pin.transfer_sha256);
+    assert.equal(result.review_sha256,review.review_sha256);
+    assert.ok(R.same(result.history_receipt.assets,review.assets));
+    assert.ok(R.same(result.history_receipt.bundled,review.bundled));
     assert.equal(result.perform_actions,false);
     assert.equal(result.manager3_admitted,false);
     return {result,gets,downloads,inspections,observations,failures,app_refusals:3,destination_refusals:5};
@@ -203,6 +214,8 @@ async function exercise(dir,kind) {
   await attempt({scenario:'late cancellation',reason:'build_receiver_job'});
   await attempt({scenario:'wrong checkout',reason:'build_receiver_context'});
   await attempt({override:{kind:kind==='css'?'js':'css'},scenario:'downstream',reason:'build_class'});
+  await attempt({override:{reviewed:base},scenario:'downstream',reason:'build_review_changed'});
+  await attempt({override:{review_sha256:'a'.repeat(64)},scenario:'downstream',reason:'build_review_changed'});
   await attempt({extra:{expired:true}});
   await attempt({extra:{size_in_bytes:R.MAX_ARCHIVE+1}});
   await attempt({scenario:'downstream',body:archive(sealed,true),reason:'build_transport_invalid'});

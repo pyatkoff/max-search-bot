@@ -33,11 +33,29 @@ async function withRestoreBuild(bytes, checkout, {base, source, merge, version},
     const repo = path.join(temp, 'objects.git');
     const history_receipt = R.parseJson(history('receive', repo, checkout, [base, source, merge], bytes));
     R.requireValue(history_receipt.version === version, 'restore_build_version');
-    const preview = await inspect(repo, path.join(temp, 'package'));
+    const preview = await inspect(repo, path.join(temp, 'package'), history_receipt);
     return {preview, history_receipt};
   } finally {
     fs.rmSync(temp, {recursive:true, force:true});
   }
 }
 
-module.exports = {prepareRestoreBuild, withRestoreBuild};
+// The reviewed commit is not part of the transfer graph. Bind its independent
+// observation to the received package and to the exact bundled rollback bytes
+// before exposing either temporary directory to a consumer.
+async function withReviewedBuild(bytes, checkout, expected, inspect) {
+  const pin = R.clone(expected);
+  const {reviewed, review_sha256} = pin;
+  R.requireValue(R.sha(reviewed) && typeof review_sha256 === 'string' && /^[a-f0-9]{64}$/.test(review_sha256),
+    'build_review_required');
+  return withRestoreBuild(bytes, checkout, pin, async (repo, output, receipt) => {
+    const {base, source, version, transfer_sha256, assets, bundled} = receipt;
+    const binding = {schema:'anytour.manager3-reviewed-ui.v1', reviewed, base, source, version,
+      transfer_sha256, assets, bundled};
+    R.requireValue(transfer_sha256 === pin.transfer_sha256 && R.digest(binding) === review_sha256,
+      'build_review_changed');
+    return inspect(repo, output);
+  });
+}
+
+module.exports = {prepareRestoreBuild, withRestoreBuild, withReviewedBuild};

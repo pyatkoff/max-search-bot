@@ -9,7 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const R = require('./deployment_release');
 const {transferMetadata} = require('./manager3_transfer');
-const {prepareRestoreBuild, withRestoreBuild} = require('./manager3_restore_history');
+const {prepareRestoreBuild, withReviewedBuild} = require('./manager3_restore_history');
 const {receiverCheck, confirmDestination} = require('./manager3_build_receiver');
 const check = R.requireValue;
 const uploadStep = 'Transfer sealed Manager3 build';
@@ -117,13 +117,13 @@ async function origin(api, pin) {
 async function inspectBuildArtifact(context, inspect) {
   const {api, checkout, expected, cert, key} = context;
   const pin = R.clone(expected);
-  check(R.keys(pin,['base','source','merge','kind','version','certificate_sha256','sealed_sha256',
+  check(R.keys(pin,['base','source','reviewed','review_sha256','merge','kind','version','certificate_sha256','sealed_sha256',
     'transfer_sha256','zip_sha256','run_id','repository_id','job_id','artifact_id','upload_number',
     'receiver_run_id','receiver_job_id']) && ['css','js','css+js'].includes(pin.kind)
     && [pin.run_id,pin.repository_id,pin.job_id,pin.artifact_id,pin.upload_number,
       pin.receiver_run_id,pin.receiver_job_id].every(id)
-    && [pin.base,pin.source,pin.merge].every(R.sha)
-    && [pin.zip_sha256,pin.sealed_sha256,pin.transfer_sha256].every(digest)
+    && [pin.base,pin.source,pin.merge,pin.reviewed].every(R.sha)
+    && [pin.zip_sha256,pin.sealed_sha256,pin.transfer_sha256,pin.review_sha256].every(digest)
     && typeof pin.version === 'string' && /^[a-f0-9]{64}-[a-f0-9]{64}$/.test(pin.version)
     && typeof inspect === 'function', 'build_pin');
   const current = receiverCheck(context, pin);
@@ -139,7 +139,7 @@ async function inspectBuildArtifact(context, inspect) {
   const packet = bounded('openssl', ['cms','-decrypt','-binary','-inform','DER','-recip',cert,
     '-inkey',key,'-passin','pass:'], sealed);
   check(hash(packet) === pin.transfer_sha256, 'build_packet');
-  const {history_receipt} = await withRestoreBuild(packet, checkout, pin, async (repository, output) => {
+  const {history_receipt} = await withReviewedBuild(packet, checkout, pin, async (repository, output) => {
     check(scope(repository, pin.base, pin.source) === pin.kind, 'build_class');
     check(R.same(initial, await origin(api, pin)), 'build_changed');
     check(R.same(receiver, await current('inspect')), 'build_receiver_changed');
@@ -147,6 +147,7 @@ async function inspectBuildArtifact(context, inspect) {
     await inspect(repository, output);
   });
   return {phase:'transport_only', kind:pin.kind, binding_sha256:R.digest(pin),
+    reviewed:pin.reviewed, review_sha256:pin.review_sha256,
     receiver_run_id:pin.receiver_run_id, receiver_job_id:pin.receiver_job_id, receiver_step:receiver.step.number,
     history_receipt, artifact_id:pin.artifact_id, zip_sha256:pin.zip_sha256,
     run_id:pin.run_id, job_id:pin.job_id, step:initial.step.number, manager3_admitted:false, perform_actions:false};

@@ -6,7 +6,7 @@ import re
 import tempfile
 
 import manager3_ui_package as ui
-from manager3_restore_history import send
+from manager3_restore_history import bundled_digests, send
 
 REVIEW_ONLY = ('manager3/README.md', 'tests/visual/manager3-shell.spec.js')
 
@@ -45,8 +45,14 @@ def observe_source(repo: Path, base: str, reviewed: str, source: str):
         manifest = json.loads((output / receipt['version'] / 'manifest.json').read_bytes())
     css = bool(changed.intersection(ui.STYLES.values()))
     js = bool(changed.difference(ui.STYLES.values()))
-    return dict(phase='source_observation_only', reviewed=reviewed, **receipt,
+    # The receiver independently recomputes this exact wire format using
+    # deployment_release.digest and the bytes it actually recovered.
+    binding = dict(schema='anytour.manager3-reviewed-ui.v1', reviewed=reviewed, **receipt,
+                   assets=manifest['assets'], bundled=bundled_digests(repo, base),
+                   transfer_sha256=sha256(packet).hexdigest())
+    wire = json.dumps(binding, sort_keys=True, separators=(',', ':')) + '\n'
+    return dict(phase='source_observation_only', **binding,
                 kind='css+js' if css and js else 'css' if css else 'js',
                 changed=sorted(changed), review_only=sorted(reviewed_files - changed),
-                assets=manifest['assets'], transfer_sha256=sha256(packet).hexdigest(),
+                review_sha256=sha256(wire.encode()).hexdigest(),
                 manager3_admitted=False, perform_actions=False)

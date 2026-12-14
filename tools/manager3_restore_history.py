@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 
-from manager3_ui_package import INTERFACE, INTERFACE_CORE, git, prepare
+from manager3_ui_package import INTERFACE, INTERFACE_CORE, _reader, git, prepare, read_blobs
 
 LIMIT = 16 << 20
 MAX_COMMITS = 1024
@@ -95,6 +95,15 @@ def send(repo, base, source, output):
     return len(package).to_bytes(4, 'big') + package + history
 
 
+def bundled_digests(repo, base):
+    # Rebuild the old reader with all five modules from the old CORE. Never
+    # infer rollback bytes from the candidate or its supplied manifest.
+    core = read_blobs(repo, base, INTERFACE_CORE)
+    bundled = {name: core[path] for name, path in INTERFACE.items()}
+    bundled['reader.js'] = _reader(core, bundled['reader.js'])
+    return {name: sha256(data).hexdigest() for name, data in bundled.items()}
+
+
 def receive(repo, base, source, merge, checkout):
     packet = sys.stdin.buffer.read(LIMIT + 1)
     end = 4 + int.from_bytes(packet[:4], 'big')
@@ -138,7 +147,10 @@ def receive(repo, base, source, merge, checkout):
             == ' '.join((base, source, tree)))
     expected, receipt = build(repo, base, source, repo.parent / 'package')
     require(package == expected)
+    directory = repo.parent / 'package' / receipt['version']
+    assets = {name: sha256((directory / name).read_bytes()).hexdigest() for name in INTERFACE}
     return dict(base=base, source=source, merge=merge, commits=commits, objects=objects,
+                assets=assets, bundled=bundled_digests(repo, base),
                 boundaries=boundaries, base_commits=ancestors, bytes=len(wire), sha256=sha256(wire).hexdigest(),
                 version=receipt['version'], package_bytes=len(package), package_sha256=sha256(package).hexdigest(),
                 transfer_bytes=len(packet), transfer_sha256=sha256(packet).hexdigest())
