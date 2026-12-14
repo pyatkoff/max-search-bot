@@ -2194,8 +2194,12 @@ async function confirmPendingRecord(api,location) {
   }
 }
 async function observeManager3Interface({pin,activation,observe}) {
-  const current=await observe();
-  requireValue(current?.admitted===true&&current.price_clear===true&&current.installed===pin.base
+  // The independent publisher must supply its own current acquisition digest.
+  // A recorded affirmative answer (including one from this run) cannot be reused.
+  const challenge=crypto.randomBytes(32).toString('hex');
+  const current=await observe(challenge);
+  requireValue(current?.challenge===challenge&&current.pin_digest===digest(pin)
+    &&current.admitted===true&&current.price_clear===true&&current.installed===pin.base
     &&current.operation===pin.operation&&current.run_id===pin.run_id,'interface_admission_revoked');
   requireValue(current.active&&same(current.active,activation),'inactive_switch');
   return {installed:pin.base,active:activation,admitted:true};
@@ -2211,16 +2215,18 @@ async function resolveManager3Interface(api,c,location,preview) {
 }
 
 // Synthetic producer only. No command, upload, receipt write or activation.
-// The caller supplies the publisher's original pin and switch receipt. Do not
-// take a completed proof from the producer, or depend on its future Jobs step.
-async function prepareManager3Evidence({api,env,event,repository,output,pin,activation,observe,readAsset}) {
+// Receive the original deploy receipt, never a caller-supplied proof.
+async function prepareManager3Evidence({api,env,event,...inputs}) {
   const {verifyInterfaceProducer,requireInterfaceBinding}=require('./release_slot_close');
-  ({pin,activation}=clone({pin,activation}));
-  const preview={repository,output,pin,activation,observe,readAsset};
-  const check=()=>verifyInterfaceProducer(api,env,event,pin,activation);
+  const {receiveReceipt}=require('./manager3_ui_proof');
+  const c=await sourceContext(env,event,api,DEPLOY);
+  requireValue(c.job==='verify'&&c.attempt===1&&c.event==='push','interface_producer_context');
+  const preview=await receiveReceipt(api,c.run,inputs);
+  const {pin,proof}=preview;
+  const check=()=>verifyInterfaceProducer(api,env,event,pin,proof);
   const original=await check();
   const location=await readRecord(api);
-  const result=await collectManager3Interface(api,{sha:pin.merge,deploy:Number(pin.run_id)},location,preview);
+  const result=await resolveManager3Interface(api,{sha:pin.merge,deploy:Number(pin.run_id)},location,preview);
   requireValue(same(original,await check()),'interface_jobs_changed');
   await requireOps(api,pin.base);
   await observeManager3Interface(preview);
@@ -2230,7 +2236,7 @@ async function prepareManager3Evidence({api,env,event,repository,output,pin,acti
   return {...result,proof_digest:digest(result.interface)};
 }
 
-async function collectManager3Interface(api,c,location,{repository,output,pin,activation,observe,readAsset}) {
+async function collectManager3Interface(api,c,location,{repository,output,pin,activation,observe,readAsset,proof}) {
   const {collectInterfaceProof}=require('./manager3_ui_proof');
   const {installation,release:prior}=validateRelease(location.record);
   requireValue(pin.merge===c.sha&&pin.run_id===String(c.deploy)&&pin.base===installation.sha
@@ -2252,7 +2258,7 @@ async function collectManager3Interface(api,c,location,{repository,output,pin,ac
     const record=await api('GET',API_ROOT+'/issues/comments/'+pin.comment_id);
     return {...current,location:fresh,pr,main,record};
   };
-  const result=await collectInterfaceProof(repository,output,pin,activation,live,readAsset);
+  const result=await collectInterfaceProof(repository,output,pin,activation,live,readAsset,proof.transfer);
   return {kind:result.kind,phase:result.phase,repository_sha:c.sha,application_sha:installation.sha,
     baseline_eligible:false,ready:false,perform_actions:false,installation,interface:result};
 }
@@ -2282,7 +2288,7 @@ async function readInterfaceTerminal(api,c,location,observe,pending) {
   await verifyInterfaceWave(api,r,jobs,bindingName);
   await resolveCurrent(api,{sha:installation.sha},original);
   await requireOps(api,installation.sha);
-  await observeManager3Interface({pin:{...p.publisher,operation:p.operation,run_id:p.run_id},
+  await observeManager3Interface({pin:{...p.publisher,operation:p.operation,run_id:p.run_id,core:p.core},
     activation:interfaceActivation(p),observe});
   return {...resolution(c.sha,installation.sha,r.kind,false),baseline_eligible:false,interface_version:p.publisher.version};
 }
@@ -2870,8 +2876,9 @@ async function resolveRankedHotelTransfer(inputs,p=HOTEL_RANKED_46) {
 // Test-only, pre-terminal route. Diagnostics must still contain the pinned
 // closed APP. A Jobs-bound proposal may resolve metadata for its direct gates,
 // but cannot prove closure or serve as a new installation baseline.
-async function readInterfacePreview(api,c,parent,location,preview) {
+async function readInterfacePreview(api,c,parent,location,inputs) {
   const {verifyInterfaceReader,requireInterfaceBinding}=require('./release_slot_close');
+  const preview=await require('./manager3_ui_proof').receiveReceipt(api,parent,inputs);
   const {pin}=preview;
   const check=()=>verifyInterfaceReader(api,c,parent,preview);
   const jobs=await check();
@@ -2886,11 +2893,8 @@ async function readInterfacePreview(api,c,parent,location,preview) {
 async function resolveConsumer({env,event,api,manager3Observation=null,manager3Preview=null,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),now=()=>performance.now()}) {
   if(manager3Preview!==null){
     requireValue(manager3Observation===null&&env.GITHUB_EVENT_NAME==='workflow_run'
-      &&env.GITHUB_REF==='refs/heads/main'&&object(manager3Preview)&&object(manager3Preview.pin)
-      &&object(manager3Preview.proof)&&object(manager3Preview.activation)&&typeof manager3Preview.observe==='function'
-      &&typeof manager3Preview.readAsset==='function','interface_consumer_unsupported');
-    const {repository,output,observe,readAsset,pin,activation,proof}=manager3Preview;
-    manager3Preview={repository,output,observe,readAsset,...clone({pin,activation,proof})};
+      &&env.GITHUB_REF==='refs/heads/main'&&object(manager3Preview),'interface_consumer_unsupported');
+    manager3Preview={...manager3Preview};
   }
   if(manager3Observation!==null)requireValue(typeof manager3Observation==='function'
     &&env.GITHUB_REF==='refs/heads/main'&&['schedule','workflow_dispatch'].includes(env.GITHUB_EVENT_NAME),

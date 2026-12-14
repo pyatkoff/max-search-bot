@@ -199,12 +199,13 @@ async function checkLastBinding(f, observation, resolve) {
 
 // Build the synthetic Jobs response from the checked-in Deploy step names.
 // Only the UI receipt, collection and binding steps are prospective.
-function interfaceJobs(f, activation) {
+function interfaceJobs(f) {
   const R=require('../tools/deployment_release');
   const yaml=fs.readFileSync(path.join(root, R.DEPLOY),'utf8');
   const native=key=>yaml.split('\n  '+key+':\n')[1].split(/\n  [a-z-]+:/)[0]
     .split('\n').filter(line=>line.startsWith('      - name: ')).map(line=>line.slice(14));
   const {parent,own,wave}=f.wave;
+  parent.repository = parent.head_repository = {...repo, id:12345};
   const at=minute=>new Date(Date.parse(parent.created_at)+minute*60000).toISOString().replace('.000Z','Z');
   for(const row of [...wave,own].filter(r=>r.event==='workflow_run')){
     row.created_at=row.run_started_at=row.updated_at=at(5);
@@ -219,7 +220,8 @@ function interfaceJobs(f, activation) {
     const skipped=new Set();
     if(lane==='deploy'){
       names.slice(6,-1).forEach(name=>skipped.add(name));
-      names.splice(6,0,'Activate the exact Manager3 interface','Bind the Manager3 switch receipt — '+R.digest(activation));
+      names.splice(6,0,'Activate the exact Manager3 interface','Upload the Manager3 switch receipt',
+        'Bind the Manager3 switch receipt — ');
     }
     if(lane==='verify'){
       names[names.findIndex(n=>n.startsWith(R.PENDING_BINDING_STEP))]=R.PENDING_BINDING_STEP;
@@ -239,11 +241,16 @@ function proofBinding(verify) {
   return verify.steps.find(s=>s.name.startsWith('Bind the Manager3 interface proof — '));
 }
 
-async function produceEvidence(f, inputs, observation) {
+// Stand-in for the trusted, separately queried publisher. The packet cannot
+// answer a fresh challenge, confirm PRICE or make a revoked grant valid.
+const liveRead = read => async challenge => ({...await read(), challenge});
+
+async function produceEvidence(f, inputs, observation, pin, activation) {
   const R=require('../tools/deployment_release');
-  const {pin,activation}=inputs;
+  const T=require('../tools/manager3_ui_proof');
+  const {storedZip}=require('./run_deployment_release_regression');
   const {parent,wave,own}=f.wave;
-  const {jobs,deploy,verify}=interfaceJobs(f,activation);
+  const {jobs,deploy,verify}=interfaceJobs(f);
   const later=[...wave,own].filter(r=>r.event==='workflow_run');
   for(const r of later) f.runs.delete(r.id);
   const before=f.calls.length;
@@ -256,9 +263,53 @@ async function produceEvidence(f, inputs, observation) {
   const env={...f.wave.env,GITHUB_EVENT_NAME:'push',GITHUB_RUN_ID:String(parent.id),GITHUB_JOB:'verify',
     GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+R.DEPLOY+'@refs/heads/main'};
   const event={repository:repo,ref:'refs/heads/main',before:pin.base,after:pin.merge,forced:false};
-  const prepare=(changes={})=>R.prepareManager3Evidence({api:f.api,env,event,...inputs,...changes});
+  const options={api:f.api,env,event,...inputs};
+  const prepare=(changes={})=>R.prepareManager3Evidence({...options,...changes,
+    observe:liveRead(changes.observe || inputs.observe)});
   const switchStep=deploy.steps.find(s=>s.name.startsWith('Bind the Manager3 switch'));
-  const receipt=switchStep.name;
+  await assert.rejects(prepare(),/publication_artifact_missing/,'verify requires a native receipt');
+  const upload=deploy.steps.find(s=>s.name===T.upload);
+  const packet=T.receiptPacket(pin,activation,deploy.id);
+  // A streaming, compressed ZIP with a data descriptor, as opposed to a
+  // caller-provided parsed JSON value. Fixed metadata keeps the digest stable.
+  const archive=execFileSync('python3',['-B','-c',`
+import sys, zipfile
+entry = zipfile.ZipInfo(sys.argv[1])
+entry.compress_type = zipfile.ZIP_DEFLATED
+with zipfile.ZipFile(sys.stdout.buffer, 'w') as z:
+    z.writestr(entry, sys.stdin.buffer.read())
+`,T.member],{input:R.wire(packet)});
+  const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+  const origin={id:parent.id,repository_id:parent.repository.id,head_repository_id:parent.head_repository.id,
+    head_branch:'main',head_sha:parent.head_sha};
+  const meta={id:8700,name:T.artifactName(parent.id),expired:false,size_in_bytes:archive.length,
+    digest:'sha256:'+sha(archive),created_at:upload.started_at,workflow_run:origin};
+  const transfer={job_id:deploy.id,artifact_id:meta.id,zip_sha256:sha(archive),created_at:meta.created_at};
+  const receipt=switchStep.name+R.digest({transfer,switch_digest:R.digest(activation)});
+  switchStep.name=receipt;
+  f.artifacts.set(parent.id,[meta]);
+  f.archives.set(meta.id,archive);
+  await assert.rejects(prepare({activation}),/interface_transfer_inputs/);
+  f.archives.set(meta.id,Buffer.alloc(archive.length));
+  await assert.rejects(prepare(),/artifact_digest_mismatch/);
+  const alternate=storedZip(T.member,{...packet,pin:{...pin,pr:57}});
+  f.archives.set(meta.id,alternate);
+  f.artifacts.set(parent.id,[{...meta,digest:'sha256:'+sha(alternate),size_in_bytes:alternate.length}]);
+  await assert.rejects(prepare(),/interface_publication_mismatch/,'different valid ZIP');
+  f.archives.set(meta.id,archive);
+  f.artifacts.set(parent.id,[{...meta,workflow_run:{...origin,head_repository_id:12346}}]);
+  await assert.rejects(prepare(),/interface_artifact_origin/);
+  f.artifacts.set(parent.id,[{...meta,created_at:deploy.started_at}]);
+  await assert.rejects(prepare(),/interface_transfer_job/);
+  f.artifacts.set(parent.id,[meta,{...meta,id:meta.id+1}]);
+  await assert.rejects(prepare(),/publication_artifact_missing/);
+  f.artifacts.set(parent.id,[meta]);
+  let savedAnswer;
+  await assert.rejects(R.prepareManager3Evidence({...options,observe:async challenge=>
+    savedAnswer ||= {...observation,challenge}}),/interface_admission_revoked/,'stale affirmative');
+  await assert.rejects(prepare({observe:async()=>({...observation,pin_digest:R.digest({...pin,pr:57})})}),
+    /interface_admission_revoked/,'superseded acquisition');
+  console.log(JSON.stringify({synthetic:true,artifact:meta.name,...transfer,staleReplyRejected:true}));
   switchStep.name+='x';
   await assert.rejects(prepare(),/interface_publication_mismatch/);
   switchStep.name=receipt;
@@ -310,7 +361,7 @@ async function produceEvidence(f, inputs, observation) {
   await assert.rejects(prepare(),/interface_job_order/);
   application.started_at=start;
   const originalId=deploy.id;
-  await assert.rejects(prepare({observe:async()=>{deploy.id=81234;return observation;}}),/interface_jobs_changed/);
+  await assert.rejects(prepare({observe:async()=>{deploy.id=81234;return observation;}}),/interface_transfer_job/);
   deploy.id=originalId;
   for(const key of ['admitted','price_clear']){
     let reads=0;
@@ -361,10 +412,11 @@ async function produceEvidence(f, inputs, observation) {
   return {jobs,deploy,verify,proof:result.interface};
 }
 
-async function interfaceReaders(f, manager3, location, observation) {
+async function interfaceReaders(f, manager3, location, observation, pin, proof) {
   const R = require('../tools/deployment_release');
   const C = require('../tools/release_slot_close');
-  const {pin, observe, proof, activation, readAsset} = manager3;
+  const {observe, readAsset} = manager3;
+  const activation = observation.active;
   const {base, merge} = pin;
   const {parent, own} = f.wave;
   const deploy = f.jobs.get(parent.id).find(job => job.name === 'deploy');
@@ -397,20 +449,25 @@ async function interfaceReaders(f, manager3, location, observation) {
   }
   const live = {...readers[0], status: 'in_progress', conclusion: null};
   f.runs.set(live.id, live);
-  const preview = changes => early(live, {manager3Preview: {...manager3, ...changes}});
+  const preview = changes => early(live, {manager3Preview: {...manager3, ...changes,
+    observe:changes.observe ? liveRead(changes.observe) : observe}});
   const created=live.created_at;
   live.created_at=verify.started_at;
   await assert.rejects(early(live), /interface_job_order/);
   live.created_at=created;
   const originalId=deploy.id;
-  await assert.rejects(preview({observe:async()=>{deploy.id=123456;return observation;}}),/interface_jobs_changed/);
+  await assert.rejects(preview({observe:async()=>{deploy.id=123456;return observation;}}),/interface_transfer_job/);
   deploy.id=originalId;
   await assert.rejects(early(live, {manager3Preview: null}), /superseded_deployment_result/);
   await assert.rejects(early(live, {}, {GITHUB_JOB: 'release-slot'}), /interface_consumer/);
   f.runs.set(own.id, own);
   await assert.rejects(early(own), /interface_consumer/);
   f.runs.delete(own.id);
-  await assert.rejects(preview({proof: {...proof, run_id: '1200'}}), /interface_publication/);
+  await assert.rejects(preview({proof: {...proof, run_id: '1200'}}), /interface_transfer_inputs/);
+  const [meta]=f.artifacts.get(parent.id);
+  meta.expired=true;
+  await assert.rejects(early(live),/untrusted_artifact/);
+  meta.expired=false;
   await assert.rejects(preview({observe: async () => ({...observation, price_clear: false})}), /admission_revoked/);
   await assert.rejects(preview({observe: async () => ({...observation, active: {...activation, version: 'old'}})}), /inactive_switch/);
   await assert.rejects(preview({readAsset: async url => ({...await readAsset(url), bytes: Buffer.from('stale')})}), /readback/);
@@ -490,30 +547,29 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   const {commit, blob, record_digest} = location;
   const {parent, own} = f.start(merge, 3100, 3200, 56);
   installNoopJobs(f);
-  const marker = {comment_id: f.comment.id, head_sha: source, owner_id: f.comment.user.id,
-    updated_at: f.comment.updated_at};
+  const publisher = {comment_id: f.comment.id, owner_id: f.comment.user.id, updated_at: f.comment.updated_at};
   f.pr.head.sha = source;
-  f.pr.body = '<!-- release-slot-close:v1 ' + JSON.stringify(marker) + ' -->';
+  f.pr.body = '<!-- release-slot-close:v1 ' + JSON.stringify({...publisher, head_sha: source}) + ' -->';
   f.pr.merged_at = parent.created_at;
-  const pin = {...expected, ...marker, pr: f.pr.number, run_id: String(parent.id), core: {commit, blob, record_digest}};
+  const pin = {...expected, ...publisher, pr: f.pr.number, run_id: String(parent.id), core: {commit, blob, record_digest}};
   const observation = {admitted: true, price_clear: true, active: activation, installed: base,
-    operation: pin.operation, run_id: pin.run_id};
+    operation: pin.operation, run_id: pin.run_id, pin_digest:R.digest(pin)};
   const {jobs,deploy,verify,proof}=await produceEvidence(f,
-    {repository,output,pin,activation,observe:async()=>R.clone(observation),readAsset},observation);
+    {repository,output,observe:async()=>R.clone(observation),readAsset},observation,pin,activation);
   const slot = f.jobs.get(own.id).find(j => j.name === 'release-slot');
   slot.steps = [R.TERMINAL_BINDING_STEP, R.TERMINAL_STEP].map((name, i) =>
     ({name, number: i + 1, status: 'pending', conclusion: null}));
   const start = f.calls.length;
   let reads = 0;
   const observe = async () => { reads++; return R.clone(observation); };
-  const manager3 = {repository, output, pin, activation, proof, observe, readAsset};
+  const manager3 = {repository, output, observe:liveRead(observe), readAsset};
   const check = (change = {}, options = {}) => C.closeRelease({...f.options(), prepare: true,
-    manager3: {...manager3, ...change}, ...options});
+    manager3: {...manager3, ...change, observe:liveRead(change.observe || observe)}, ...options});
   const end=deploy.completed_at;
   deploy.completed_at = verify.completed_at;
   await assert.rejects(check(), /interface_job_order/, 'verify started before deploy completed');
   deploy.completed_at=end;
-  await interfaceReaders(f, manager3, location, observation);
+  await interfaceReaders(f, manager3, location, observation, pin, proof);
   reads = 0;
   const result = await check();
   assert.equal(result.kind, 'manager3_interface');
@@ -532,9 +588,9 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   assert.throws(() => R.terminalBody(result.kind, 56));
   await assert.rejects(check({}, {prepare: false}), /interface_preview_only/);
   await assert.rejects(check({}, {env: {...f.wave.env, PREPARED_RECORD_DIGEST: R.digest(result)}}), /interface_preview_only/);
-  await assert.rejects(check({proof: {...proof, switch_digest: 'a'.repeat(64)}}), /interface_publication/);
-  await assert.rejects(check({activation: {...activation, action: 'restore'}}), /switch_receipt/);
-  await assert.rejects(check({pin: {...pin, run_id: '999'}}), /interface_source/);
+  await assert.rejects(check({proof: {...proof, switch_digest: 'a'.repeat(64)}}), /interface_transfer_inputs/);
+  await assert.rejects(check({activation: {...activation, action: 'restore'}}), /interface_transfer_inputs/);
+  await assert.rejects(check({pin: {...pin, run_id: '999'}}), /interface_transfer_inputs/);
   await assert.rejects(check({readAsset: async url => ({...await readAsset(url), bytes: Buffer.from('x')})}), /readback/);
   for (const [delta, error] of [[{active: null}, /inactive_switch/], [{admitted: false}, /admission/],
     [{price_clear: false}, /admission/], [{operation: '0'.repeat(64)}, /admission/]]) {
@@ -572,7 +628,7 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   const originalBinding = proofBinding(verify).name;
   const forged = {...proof, application_sha: merge};
   proofBinding(verify).name = 'Bind the Manager3 interface proof — ' + R.digest(forged);
-  await assert.rejects(check({proof: forged}), /interface_proof_changed/);
+  await assert.rejects(check(), /interface_publication_mismatch/);
   proofBinding(verify).name = originalBinding;
   const originalHead = f.head;
   for (const changedAt of [2, 3]) {
@@ -646,12 +702,16 @@ async function interfaceClosure(repository, output, expected, activation, readAs
   const consume = (manager3Observation = observe, eventName = 'schedule') => {
     run.event = eventName;
     return R.resolveConsumer({api: f.api, env: {...env, GITHUB_EVENT_NAME: eventName},
-      event: {repository: repo, schedule: '2-59/5 * * * *'}, manager3Observation});
+      event: {repository: repo, schedule: '2-59/5 * * * *'},
+      manager3Observation:manager3Observation && liveRead(manager3Observation)});
   };
   await assert.rejects(consume(null), /invalid_repository_release/);
   assert.equal((await consume()).ready, false);
   await assert.rejects(consume(observe, 'workflow_dispatch'), /release_pending/);
   f.complete();
+  // Historical readers must be able to validate the publication via Jobs.
+  f.artifacts.delete(parent.id);
+  f.archives.delete(proof.transfer.artifact_id);
   const accepted = await consume();
   assert.deepEqual(accepted, {repository_sha: merge, application_sha: base, kind: 'manager3_interface',
     perform_actions: false, ready: true, baseline_eligible: false, interface_version: pin.version});

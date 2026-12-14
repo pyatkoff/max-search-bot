@@ -483,8 +483,8 @@ function interfaceJobSteps(job,required,skipped,post,pending=false) {
   }
 }
 
-async function verifyInterfaceJobs(get,c,parent,{switchDigest,proof=null},children=[]) {
-  const producing=proof===null;
+async function verifyInterfaceJobs(get,c,parent,{proof,producing=false},children=[]) {
+  const {receiptBinding,upload}=require('./manager3_ui_proof');
   const jobs=release.boundedList(await get('/actions/runs/'+c.deploy+'/attempts/1/jobs?per_page=100'),
     'jobs','incomplete_interface_jobs');
   const names=[...INSTALL_JOBS,'verify'];
@@ -519,7 +519,8 @@ async function verifyInterfaceJobs(get,c,parent,{switchDigest,proof=null},childr
   interfaceJobSteps(deploy,['Require the complete deployment verification','Checkout exact deployment SHA',
     'Verify deployment SHA is current main','Resolve original accepted installation and complete release intent',
     'Prepare canonical SSH private key','Select installation or prove the unchanged application without mutation',
-    'Activate the exact Manager3 interface',bound(deploy,SWITCH_BINDING,switchDigest),'Fail failed installation'],
+    'Activate the exact Manager3 interface',upload,bound(deploy,SWITCH_BINDING,receiptBinding(proof,deploy)),
+    'Fail failed installation'],
     ['Build exact deployment bundle','Sync canonical production checkout',
       'Apply database migrations and fence the old hotel contour','Reconcile canonical MAX webhook ownership',
       'Ensure Metrika offline uploader cron','Apply profile and retain exact diagnostic snapshot'],
@@ -546,12 +547,12 @@ function directInterfaceChild(r){
 function completedInterfaceJobs(get,c,parent,proof,runs){
   requireValue(release.object(proof),'interface_proof_missing');
   const children=runs.filter(directInterfaceChild);
-  return verifyInterfaceJobs(get,c,parent,{switchDigest:proof.switch_digest,proof},children);
+  return verifyInterfaceJobs(get,c,parent,{proof},children);
 }
 
 // Called only by the synthetic verify step. It cannot wait for itself, a
 // workflow_run consumer, a terminal, or the publication it is about to bind.
-async function verifyInterfaceProducer(api,env,event,pin,activation){
+async function verifyInterfaceProducer(api,env,event,pin,proof){
   const c=await release.sourceContext(env,event,api,release.DEPLOY);
   requireValue(c.event==='push'&&c.attempt===1&&c.job==='verify'&&event.forced===false
     &&event.ref==='refs/heads/main'&&event.before===pin.base&&event.after===pin.merge&&c.sha===pin.merge
@@ -569,7 +570,7 @@ async function verifyInterfaceProducer(api,env,event,pin,activation){
     &&parent.head_commit?.id===pin.merge&&release.same(parent.head_commit,c.run.head_commit)
     &&typeof parent.head_commit.message==='string'&&!parent.head_commit.message.includes(ACTIVATION.marker),
     'interface_origin');
-  const jobs=await verifyInterfaceJobs(get,{sha:c.sha,deploy:parent.id},parent,{switchDigest:release.digest(activation)});
+  const jobs=await verifyInterfaceJobs(get,{sha:c.sha,deploy:parent.id},parent,{proof,producing:true});
   await requireInterfaceBinding(api,pin,parent.created_at);
   return {jobs,created_at:parent.created_at};
 }
@@ -613,7 +614,9 @@ function interfaceTerminalRecord(preview) {
   const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
   requireValue(release.same(installation,release.installationReceipt(installation))
     &&release.keys(p,['kind','phase','baseline_eligible','repository_sha','application_sha','core',
-      'publisher','run_id','operation','switch_digest','assets'])
+      'publisher','run_id','operation','switch_digest','assets','transfer'])
+    &&release.keys(p.transfer,['job_id','artifact_id','zip_sha256','created_at'])
+    &&id(p.transfer.job_id)&&id(p.transfer.artifact_id)&&hex(p.transfer.zip_sha256)&&release.stamp(p.transfer.created_at)
     &&release.keys(pin,['pr','merge','base','source','version','comment_id','owner_id','updated_at'])
     &&release.keys(core,['commit','blob','record_digest'])&&sha(core.commit)&&sha(core.blob)&&hex(core.record_digest)
     &&p.kind==='manager3_interface'&&p.phase==='pending_closure'&&p.baseline_eligible===false
@@ -688,9 +691,9 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
     requireValue(prepare===true&&proofFile===null&&env.PREPARED_RECORD_DIGEST===undefined
       &&env.GITHUB_JOB==='release-slot'&&!c.deployAttempt&&!c.activation&&c.configure==='skipped',
       'interface_preview_only');
-    const {repository,output,observe,readAsset,pin,activation,proof}=manager3;
-    manager3={repository,output,observe,readAsset,...release.clone({pin,activation,proof})};
+    const inputs={...manager3};
     await release.sourceContext(env,event,api,release.CLOSER);
+    manager3=await require('./manager3_ui_proof').receiveReceipt(api,event.workflow_run,inputs);
   }
   const endpoint = path => '/repos/' + REPOSITORY + path;
   const get = path => api('GET', endpoint(path));
