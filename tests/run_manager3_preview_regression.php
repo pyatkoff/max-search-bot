@@ -338,6 +338,11 @@ PHP, $currentClass);
     if(!$lock||!flock($lock,LOCK_EX|LOCK_NB))throw new RuntimeException('fixture_lock_failed');
     try{m3check($enter()['status']===503,'busy independent release lock refuses');}finally{fclose($lock);}
     m3check(!file_exists($private.'/manager2-ui-releases'),'no Manager2 release path was created');
+    // The required PHP group exercises the shell. Run the synthetic HTTP
+    // boundary here too, including the installation with no legacy workspace.
+    $http=proc_open(['node','--test','tests/manager3-http.test.mjs'],
+        [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR],$httpPipes,$root);
+    m3check(is_resource($http)&&proc_close($http)===0,'Manager3 session, feed and transcript over HTTP');
     echo "MANAGER3 PREVIEW: $passed passed\n";
 }finally{
     if(is_resource($server)){proc_terminate($server);foreach($pipes as $pipe)if(is_resource($pipe))fclose($pipe);proc_close($server);}
