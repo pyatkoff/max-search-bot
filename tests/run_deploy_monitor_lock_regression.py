@@ -175,6 +175,10 @@ class DeployMonitorLockRegression(unittest.TestCase):
                     (work / "tools/deploy_hotel_catalogue_guard.sh").write_bytes(catalogue_guard)
                     private_logs = work.parent / "max-search-bot-private-logs"
                     private_logs.mkdir(exist_ok=True)
+                    interface = private_logs / "manager3-ui-releases"
+                    interface.mkdir(exist_ok=True)
+                    interface_lock = interface / "operation.lock"
+                    interface_lock.touch()
                     writer_state = private_logs / "app-writer-state.json"
                     writer_state.write_text("predecessor")
                     runner = (ROOT / "tools/run_deploy_sync.py").read_bytes()
@@ -277,6 +281,7 @@ class DeployMonitorLockRegression(unittest.TestCase):
                     if workflow == "deploy.yml":
                         catalogue_lock = work.parent / "max-search-bot-private-logs/hotel-catalogue-releases/operation.lock"
                         self.assert_locked(catalogue_lock)
+                        self.assert_locked(interface_lock)
                         self.assertFalse(writer_state.exists())
                     release.touch()
                     if workflow == "deploy.yml" and case != "fence_denied":
@@ -284,12 +289,14 @@ class DeployMonitorLockRegression(unittest.TestCase):
                         self.assertTrue(migrations_entered.exists())
                         self.assert_locked()
                         self.assert_locked(catalogue_lock)
+                        self.assert_locked(interface_lock)
                         status_release.touch()
                     if workflow == "deploy.yml" and case == "clean":
                         self.wait_for(state_entered.exists, output)
                         self.assertFalse(writer_state.exists())
                         self.assert_locked()
                         self.assert_locked(catalogue_lock)
+                        self.assert_locked(interface_lock)
                         state_release.touch()
                     self.finish(process, output, 0 if case == "clean" else 1)
                 if workflow == "deploy.yml":
@@ -304,6 +311,8 @@ class DeployMonitorLockRegression(unittest.TestCase):
                     if case == "fence_denied":
                         self.assertFalse(migrations_entered.exists())
                         self.assertFalse(status_entered.exists())
+                    with interface_lock.open("rb") as contender:
+                        fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     with catalogue_lock.open("rb") as contender:
                         fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 self.assert_unlocked()
