@@ -2,6 +2,7 @@
 // Replay the disposable SSH rehearsal through the runner's evidence collector.
 // All API responses come from the same synthetic publisher as the lock test.
 const fs = require('node:fs');
+const {generateKeyPairSync, sign} = require('node:crypto');
 const R = require('../tools/deployment_release');
 const {collectInterfaceProof, collectRestoreProof} = require('../tools/manager3_ui_proof');
 const [app, output] = process.argv.slice(2);
@@ -38,23 +39,44 @@ async function replay(url) {
   return {status: 200, redirected: false, bytes: Buffer.from(bodies[name], 'base64'),
     contentType: name.endsWith('.css') ? 'text/css' : 'application/javascript'};
 }
+// In-memory rehearsal only. The signing side reads the original activation
+// independently of any claim submitted to the collector.
+const issuer = generateKeyPairSync('ed25519');
 const context = {api, env: process.env, event: R.readJson('../event.json')};
+if (prior && !negative) {
+  fs.writeFileSync('../synthetic-authority.der', issuer.publicKey.export({type:'spki', format:'der'}));
+}
 const writer_sha256 = require('node:crypto').createHash('sha256').update('original').digest('hex');
 
 function restore({original = prior, result = confirmation, last = final, readAsset = replay,
-                  change = () => {}, transport = api, cached = false} = {}) {
+                  change = () => {}, transport = api, cached = false, relabel = false,
+                  authority = issuer.publicKey, alterStatement = () => {}, afterSigning = () => {}} = {}) {
   let reads = 0;
   let saved;
-  const read = async challenge => {
+  const read = async (challenge, stage, previous_digest) => {
     if (cached && saved) return saved;
+    if (relabel && saved) return {...saved, challenge};
     const current = {challenge, pin_digest: R.digest(pin), confirmation: ++reads === 1 ? result : last,
       admission: R.readJson('../admission')};
     if (reads === 2) change(current);
+    const statement = {schema:'anytour.manager3-restore-admission.v1', repository:R.REPOSITORY,
+      stage, previous_digest, challenge, pin_digest:current.pin_digest, origin_digest:R.digest(prior),
+      grant_digest:R.digest(current.admission), switch_digest:R.digest(current.confirmation)};
+    if (reads === 2) alterStatement(statement);
+    current.signature = sign(null, Buffer.from(R.wire(statement)), issuer.privateKey).toString('hex');
+    if (reads === 2) afterSigning(current);
     saved = current;
     return current;
   };
-  return collectRestoreProof({...context, api: transport}, output, {pin, writer_sha256},
+  return collectRestoreProof({...context, restoreAuthority:authority, api: transport}, output, {pin, writer_sha256},
     original, result, read, readAsset);
+}
+
+function mockClock() {
+  const actual = performance.now.bind(performance);
+  const clock = {elapsed:0, restore: () => { delete performance.now; }};
+  Object.defineProperty(performance, 'now', {configurable:true, value:() => actual() + clock.elapsed});
+  return clock;
 }
 
 async function refusals() {
@@ -77,6 +99,24 @@ async function refusals() {
     await refuse({readAsset: async url => url.includes('asset=' + name + '&')
       ? {...await replay(url), bytes: old} : replay(url)}, /interface_readback_mismatch/);
   }
+  for (const authority of [null, issuer.privateKey]) {
+    await refuse({authority}, /restore_authority_required/);
+  }
+  await refuse({authority:generateKeyPairSync('ed25519').publicKey}, /restore_signature_invalid/);
+  for (const field of ['repository', 'schema', 'stage', 'previous_digest', 'origin_digest', 'switch_digest',
+                       'grant_digest', 'pin_digest']) {
+    await refuse({alterStatement: row => { row[field] = 'a'.repeat(64); }}, /restore_signature_invalid/);
+  }
+  await refuse({afterSigning: row => { delete row.signature; }}, /restore_signature_invalid/);
+  await refuse({afterSigning: row => { row.signature += 'ff'; }}, /restore_signature_invalid/);
+  await refuse({afterSigning: row => { row.authority = 'replacement'; }}, /restore_signature_invalid/);
+  const clock = mockClock();
+  try {
+    await refuse({afterSigning: () => { clock.elapsed = 10001; }}, /restore_admission_expired/);
+  } finally {
+    clock.restore();
+  }
+  await refuse({relabel: true}, /restore_signature_invalid/);
   await refuse({cached: true}, /restore_admission_changed/);
   await refuse({change: row => { row.pin_digest = R.digest({...pin, pr: 8}); }}, /restore_admission_changed/);
   await refuse({last: {...final, assets: prior.assets}}, /restore_confirmation_changed/);

@@ -3,7 +3,7 @@
 // Collect evidence for the existing publisher. This is not a deploy_status
 // record, terminal decision or admission. The caller must pin the authenticated
 // previous CORE and the operation before switching. Never infer them from SSH.
-const {createHash, randomBytes} = require('node:crypto');
+const {createHash, KeyObject, randomBytes, verify: verifySignature} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const R = require('./deployment_release');
@@ -195,6 +195,12 @@ async function collectInterfaceProof(repo, output, expected, activation, observe
 async function collectRestoreProof(context, output, expected, previous, confirmation, observe, readAsset) {
   R.requireValue(R.keys(expected, ['pin', 'writer_sha256']), 'invalid_restore_pin');
   const {pin, writer_sha256} = R.clone(expected);
+  // The runner supplies an independent, trusted public key. An observation
+  // cannot select a key or turn a challenge echo into evidence of fresh consent.
+  // Sign only fixed-size digests, scoped to this repository and operation.
+  const {restoreAuthority} = context;
+  R.requireValue(restoreAuthority instanceof KeyObject && restoreAuthority.type === 'public'
+    && restoreAuthority.asymmetricKeyType === 'ed25519', 'restore_authority_required');
   const {core, operation, run_id, ...publisher} = pin;
   const {base, merge, source, version, pr, owner_id, comment_id, updated_at} = publisher;
   validatePin(pin, 'restore');
@@ -207,27 +213,42 @@ async function collectRestoreProof(context, output, expected, previous, confirma
   const grant = {action:'restore', operation, repository_sha:merge, package:{base, source, version},
     publisher:{pr, owner_id, comment_id, updated_at}, run_id, run_attempt:1, admitted:true, price_clear:true, writer_sha256};
   const result = R.clone(confirmation);
-  const checkLive = async () => {
+  const digests = {pin_digest:R.digest(pin), origin_digest:R.digest(installed),
+    grant_digest:R.digest(grant), switch_digest:R.digest(result)};
+  const attestations = [];
+  const checkLive = async stage => {
     const live = await readPublisher(context, publisher);
     R.requireValue(context.env.GITHUB_RUN_ID === run_id && R.same(live, publisher), 'changed_restore_publisher');
     verifyCore(pin, await R.readRecord(context.api));
     const challenge = randomBytes(32).toString('hex');
-    const current = await observe(challenge);
-    R.requireValue(current?.challenge === challenge && current.pin_digest === R.digest(pin)
+    const started = performance.now();
+    const previous_digest = attestations.length ? R.digest(attestations[0]) : null;
+    const current = R.clone(await observe(challenge, stage, previous_digest));
+    R.requireValue(performance.now() - started < 10000, 'restore_admission_expired');
+    R.requireValue(current?.challenge === challenge && current.pin_digest === digests.pin_digest
       && R.same(current.admission, grant), 'restore_admission_changed');
     R.requireValue(R.same(current.confirmation, result), 'restore_confirmation_changed');
+    const statement = {schema:'anytour.manager3-restore-admission.v1', repository:R.REPOSITORY,
+      stage, previous_digest, challenge, ...digests};
+    const {signature} = current;
+    R.requireValue(R.keys(current, ['challenge','pin_digest','confirmation','admission','signature'])
+      && typeof signature === 'string' && /^[a-f0-9]{128}$/.test(signature)
+      && verifySignature(null, Buffer.from(R.wire(statement)), restoreAuthority, Buffer.from(signature, 'hex')),
+      'restore_signature_invalid');
+    attestations.push({stage, challenge, signature});
   };
-  await checkLive();
+  await checkLive('before_readback');
   const verify = () => checkSource(process.cwd(), output, pin, {bundled:true});
   const bundled = verify();
   R.requireValue(R.keys(bundled, assets) && assets.every(name => hex(bundled[name]))
     && R.same(result, {...common, action:'restore', operation, assets:bundled}), 'unexpected_restore_receipt');
   await readBack(readAsset, bundled);
   R.requireValue(R.same(verify(), bundled), 'restore_source_changed');
-  await checkLive();
+  await checkLive('after_readback');
   return {kind:'manager3_restore', phase:'bundled_verified', baseline_eligible:false,
     application_sha:base, repository_sha:merge, core, publisher, run_id, operation,
-    activation_digest:installed.switch_digest, switch_digest:R.digest(result), grant_digest:R.digest(grant),
+    activation_digest:installed.switch_digest, ...digests,
+    authority_digest:hash(restoreAuthority.export({type:'spki', format:'der'})), attestations,
     assets:bundled, perform_actions:false, ready:false};
 }
 
