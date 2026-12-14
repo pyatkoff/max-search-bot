@@ -266,8 +266,11 @@ final class ManagerPreparedReplyService
                         // browser. Clock expiry alone must not trigger hourly inference.
                         $reuse=$sameInput&&!$renewExpired;
                         if(!$same&&$sameInput&&$captureCurrent&&!isset($candidate['tourist_message_id'])
-                            &&$prior['status']==='ready'&&self::profileMayHaveChanged($pdo,$prior)){
-                            // A changed trip belongs to the collector even if the editor opens first.
+                            &&$prior['status']==='ready'
+                            &&((!$assigned&&self::waitingTakeOwner($pdo,$prior)===$actor)
+                                ||self::profileMayHaveChanged($pdo,$prior))){
+                            // The collector refreshes a changed trip or taken waiting
+                            // context even if the editor opens before its next pass.
                             $reuse=true;
                         }
                         if($same){
@@ -331,8 +334,9 @@ final class ManagerPreparedReplyService
     }
 
     /** Check cheap transcript changes before skipping an already handled input. */
-    public static function needsBackgroundRefresh(PDO $pdo,int $cid,int $actor,array $source,?string $handled,int $latest): bool
+    public static function needsBackgroundRefresh(PDO $pdo,int $cid,int $actor,array $source,?string $handled,int $latest,?string &$takenRevision): bool
     {
+        $takenRevision=null;
         if($handled!==null&&!self::isAutomaticJob($handled))return false;
         // A historical receipt can match the text again after A -> B -> A.
         // Only the current head determines whether the editor can see a draft.
@@ -340,9 +344,16 @@ final class ManagerPreparedReplyService
         $row=self::load($pdo,$id);
         if(!$row||$row['customer_input_revision']!==$source['revision']
             ||(int)$row['latest_message_id']!==$latest||$row['instruction_revision']!==self::instructionRevision())return true;
-        if(!ManagerPreparationPolicy::matchesJob($pdo,$row)
-            &&self::waitingTakeOwner($pdo,$row)!==$actor)return true;
-        if($row['status']==='ready'&&self::profileMayHaveChanged($pdo,$row))return true;
+        if(!ManagerPreparationPolicy::matchesJob($pdo,$row)){
+            if(self::waitingTakeOwner($pdo,$row)!==$actor)return true;
+            if($row['status']==='ready'&&(self::currentRow($row)||self::renewableUntil($row)!==null)){
+                // A take can put the same profile version into review. Edits to
+                // earlier messages also leave the last input ID unchanged.
+                // Compare the owner-independent revision in the collector only.
+                $takenRevision=$row['context_revision'];
+                return true;
+            }
+        }elseif($row['status']==='ready'&&self::profileMayHaveChanged($pdo,$row))return true;
         if(self::currentRow($row)||self::renewableUntil($row)!==null)return false;
         if($generation>0){
             $previous=self::previousAutomatic($pdo,$cid,$source['id'],$id,$generation);

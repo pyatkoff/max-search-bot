@@ -1739,19 +1739,27 @@ function preparedReplySolAutomatic(): void
         ($rescue['reconciliation']['retired']??0)===1&&($rescue['queue']['inserted']??0)===1
         &&ManagerPreparedReplyService::automaticJobId(101,2)!==$job);
 
-    foreach(['ready','inflight','disabled'] as $phase){
+    foreach(['ready','inflight','disabled','take_profile','take_edit','take_unchanged'] as $phase){
         $pdo=preparedReplyFixture();
+        $waiting=str_starts_with($phase,'take_');
+        if($waiting){
+            $pdo->mutate("ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40) DEFAULT NULL");
+            if(PreparedReplyPdo::$mysqlFixture)$pdo->mutate('ALTER TABLE conversation_events MODIFY id INTEGER NOT NULL AUTO_INCREMENT');
+            $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=101;
+                UPDATE messages SET text='Когда вылет?',sender_type='customer',direction='inbound' WHERE id=1");
+        }
         $pdo->mutate("CREATE TEMPORARY TABLE manager_request_profiles(conversation_id INTEGER,version INTEGER,trip_id TEXT,boundary_message_id INTEGER,manager_id INTEGER,operation_id VARCHAR(32),request_sha256 TEXT,context_sha256 TEXT,profile_json TEXT,profile_sha256 TEXT,changed_fields_json TEXT,created_at TEXT,PRIMARY KEY(conversation_id,version),UNIQUE(manager_id,operation_id))");
-        $save=static function(string $label)use($pdo){
-            $view=ManagerRequestProfileService::read(1,101);
+        $save=static function(string $label)use($pdo,$waiting){
+            $actor=$waiting?2:1;
+            $view=ManagerRequestProfileService::read($actor,101);
             if(empty($view['ok']))throw new RuntimeException("read ".($view['error']??'unknown'));
             $cmd=['version'=>$view['profile']['version'],'context_sha256'=>$view['context_sha256'],'operation_id'=>bin2hex(random_bytes(16)),'boundary_message_id'=>2,'new_trip'=>$view['profile']['version']>0,'label'=>$label,'fields'=>[]];
             $pdo->guard=false;
-            try{$result=ManagerRequestProfileService::save(1,101,$cmd);}finally{$pdo->guard=true;}
+            try{$result=ManagerRequestProfileService::save($actor,101,$cmd);}finally{$pdo->guard=true;}
             if(empty($result['ok']))throw new RuntimeException("save ".($result['error']??'unknown'));
             return $result;
         };
-        $save('Первая поездка');
+        if(!$waiting||$phase==='take_profile')$save('Первая поездка');
         $job=ManagerAutomaticDraftService::request(101,2);
         $seen=[];
         $answer=static function($instructions,$context)use(&$seen,$phase,$save){
@@ -1761,6 +1769,32 @@ function preparedReplySolAutomatic(): void
         };
         $sent=[];
         $run=ManagerAutomaticDraftService::run($job,true,$answer,static fn()=>null,['event',ManagerGhostTriggerLatency::now()],static function(...$args)use(&$sent){$sent[]=$args;});
+        if($waiting){
+            if($phase==='take_edit')$pdo->mutate("UPDATE messages SET text='Вылет из Москвы.' WHERE id=1");
+            $pdo->guard=false;
+            $pdo->beginTransaction();
+            $pdo->exec("UPDATE conversations SET status='manager',manager_id=1 WHERE id=101");
+            ConversationControlService::event(101,'manager_taken','manager',1);
+            ManagerPreparedReplyService::recordWaitingTake($pdo,101,1);
+            $pdo->commit();
+            $pdo->guard=true;
+            $changed=$phase!=='take_unchanged';
+            preparedReplyCheck("$phase keeps only a current waiting answer on take",
+                $run['state']==='ready'&&(ManagerAutomaticDraftService::suggestion(101,1,2)===null)===$changed);
+            preparedReplyCheck("$phase an early editor reconciliation cannot start a new job",
+                ManagerAutomaticDraftService::request(101,reconcile:true)===$job);
+            $pass=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+            $head=ManagerPreparedReplyService::automaticJobId(101,2);
+            preparedReplyCheck("$phase schedules only a changed context after assignment",
+                ($pass['queue']['inserted']??-1)===(int)$changed&&($head!==$job)===$changed);
+            if($changed)ManagerAutomaticDraftService::run($head,true,$answer,static fn()=>null);
+            $again=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+            preparedReplyCheck("$phase restores one answer without another generation or opening",
+                ($again['queue']['inserted']??-1)===0&&count($seen)===1+(int)$changed
+                &&(ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null)===
+                    ($changed?'Когда вылет?':'Цена 85 000 ₽ на сегодня подходит?'));
+            continue;
+        }
         if($phase!=='inflight')$save('Вторая поездка');
         if($phase==='disabled'){
             $policy=ManagerPreparationPolicy::apply(null,['scope'=>'all','enabled'=>false]);
