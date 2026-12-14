@@ -766,7 +766,9 @@ base('Manager3 shared question needs explicit trip selection for late Ghost and 
   expect(errors).toEqual([]);
 });
 
-base('Manager3 trip quote closes on an updated question from CORE without replacing the manual answer',async({page})=>{
+for(const fromEditor of [false,true]){
+base(fromEditor?'Manager3 rechecks the question in the editor and requires fresh trip confirmation':
+  'Manager3 trip quote closes on an updated question from CORE without replacing the manual answer',async({page})=>{
   let release;
   const gate=new Promise(done=>release=done);
   const {calls,errors}=await openCoreChat(page,gate,{size:3,nextQuestion:'А на неделю позже?'});
@@ -787,15 +789,22 @@ base('Manager3 trip quote closes on an updated question from CORE without replac
   await expect(dialog.locator('.m3in-trip-receipt')).toBeEmpty();
   await expect(check).toBeDisabled();
   await expect(field).toHaveValue('У отеля песчаный пляж.');
-  await dialog.getByText('К диалогу').click();
-  await page.locator('.m3in-recheck').click();
-  await page.locator('.m3in-write').click();
+  if(fromEditor){
+    await dialog.getByRole('button',{name:'Обновить переписку'}).click();
+  }else{
+    await dialog.getByText('К диалогу').click();
+    await page.locator('.m3in-recheck').click();
+    await page.locator('.m3in-write').click();
+  }
   await expect(dialog.locator('.m3in-question')).toHaveText('А на неделю позже?');
   await expect(check).toBeDisabled();
+  await expect(dialog.locator('.m3in-trip-receipt')).toBeEmpty();
+  await expect(dialog.locator('.m3in-warning')).toContainText('Подборка требует сверки');
   await expect(field).toHaveValue('У отеля песчаный пляж.');
   expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation','conversation','conversation']);
   expect(errors).toEqual([]);
 });
+}
 
 base('Manager3 trip quote expires independently of Ghost and is wiped on session change',async({page})=>{
   await page.clock.install();
@@ -5072,3 +5081,84 @@ base('Manager3 Ideas keeps identical names on one channel separate by conversati
   await expect(page.locator('#m3-inbox img,.m3in-compose')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+for(const outcome of ['updated','preview','stale','denied','list']){
+  base('Manager3 rechecks the conversation from the editor '+outcome,async({page})=>{
+    const inbox={conversations:[{id:7,channel:'telegram',display_name:'Гость',project_key:'anytour',
+      next_action:'reply',last_preview_text:'Когда вылет?'}]};
+    let release;
+    const gate=new Promise(done=>release=done);
+    const {calls,errors}=await openCoreChat(page,gate,{inbox,size:3,question:'Когда вылет?',
+      nextQuestion:outcome==='preview'?undefined:'А если позже?'});
+    await page.setViewportSize({width:outcome==='list'?1160:outcome==='stale'?320:390,height:740});
+    const dialog=page.locator('.m3in-compose'),field=dialog.locator('textarea');
+    const manual='Проверю время и напишу.';
+    try{
+      await page.locator('.m3in-write').click();
+      await field.fill(manual);
+      await field.evaluate(el=>el.setSelectionRange(2,8,'backward'));
+      await dialog.locator('.m3in-check').click();
+      await expect(dialog.locator('.m3in-answer')).toHaveText(manual);
+    }finally{release()}
+    if(outcome==='preview'){
+      await expect(page.locator('.m3in-ghost')).toContainText('Какие даты?');
+      await expect(dialog.locator('.m3in-answer')).toHaveText(manual);
+    }else{
+      await expect(dialog.locator('.m3in-warning')).toContainText('Диалог изменился');
+      await expect(dialog.locator('.m3in-check')).toBeDisabled();
+    }
+    const recheck=dialog.getByRole('button',{name:'Обновить переписку',exact:true});
+    await expect(recheck).toBeVisible({timeout:1200});
+    const requests=[];
+    let complete;
+    const pending=new Promise(done=>complete=done);
+    await page.route('**/manager/manager3-read.php',async route=>{
+      const req=route.request().postDataJSON();
+      if(req.action==='inbox')return route.fallback();
+      requests.push([req.action,req.conversation_id]);
+      if(outcome==='list')await pending;
+      const headers={'Cache-Control':'no-store'};
+      if(outcome==='denied') return route.fulfill({status:403,headers,json:{ok:false}});
+      return route.fulfill({headers,json:{ok:true,viewer_id:2,conversation:inbox.conversations[0],
+        current_source_id:4,ghost_audit:{state:'ready',viewer_id:2,conversation_id:7,latest_message_id:outcome==='stale'?3:4,last_tourist_message_id:4,
+          draft:'Уточню время прилёта.',expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')},
+        history:{mode:'latest',has_more:false},messages:[{id:4,conversation_id:7,sender_type:'customer',
+          text:'Уже определились. А во сколько прилёт?',created_at:'2025-01-01T10:00:00Z'}]}});
+    });
+    if(outcome==='list')await recheck.evaluate(button=>{button.click();button.click()});
+    else await recheck.click();
+    if(outcome==='list'){
+      try{
+        await expect.poll(()=>requests.length).toBe(1);
+        await page.locator('.m3in-refresh').click();
+        await expect.poll(()=>calls.length).toBe(5);
+        await expect(page.locator('.m3in-refresh')).toBeEnabled();
+        await expect(page.locator('.m3in-row')).toHaveClass(/m3in-has-draft/);
+        await expect(dialog).toHaveCount(0);
+        await expect(page.locator('.m3in-bubble')).toHaveCount(0);
+      }finally{complete()}
+    }else if(outcome==='denied'){
+      await expect(page.locator('.m3in-row')).toHaveCount(0);
+      await expect(dialog).toHaveCount(0);
+      await expect(page.locator('body')).not.toContainText(manual);
+    }else{
+      await expect(dialog.locator('.m3in-question')).toHaveText('Уже определились. А во сколько прилёт?');
+      await expect(field).toHaveValue(manual);
+      expect(await field.evaluate(el=>[el.selectionStart,el.selectionEnd,el.selectionDirection])).toEqual([2,8,'backward']);
+      await expect(dialog.locator('.m3in-answer')).toBeHidden();
+      await expect(dialog.locator('.m3in-warning')).toContainText('Сверьте');
+      await expect(recheck).toBeHidden();
+      const idea=dialog.locator('.m3in-idea');
+      if(outcome==='stale')await expect(idea).toBeEmpty();
+      else await expect(idea).toHaveText('Ghost · Уточню время прилёта.');
+      await expect(dialog.getByText('Вставить Ghost')).toBeHidden();
+      await dialog.locator('.m3in-check').click();
+      await expect(dialog.locator('.m3in-answer')).toHaveText(manual);
+    }
+    const expected=['session','inbox','conversation','conversation'];
+    if(outcome==='list')expected.push('inbox');
+    expect(calls.map(c=>c[0])).toEqual(expected);
+    expect(requests).toEqual([['conversation',7]]);
+    expect(errors).toEqual([]);
+  });
+}

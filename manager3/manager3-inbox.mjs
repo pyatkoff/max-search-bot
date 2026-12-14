@@ -562,7 +562,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (question?.files) media.add(dialog,question,false);
     dialog.append(bar,bind,body,el('small','','Без отправки. При уходе из окна черновики удалятся.'));
     dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
-    const open=button('m3in-write','Черновик',()=>{
+    function openEditor(fromRecheck=false) {
       if (closed || root.hidden || doc.hidden || rendered!==messages || row!==selected || dialog.open) return;
       journeys.set(key,set);
       choices();
@@ -571,10 +571,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       layout?.pause();
       if (editor) editor.restore();
       else load();
-    });
+      if (fromRecheck) dialog.scrollTop=0;
+    }
+    const open=button('m3in-write','Черновик',()=>openEditor());
     open.setAttribute('aria-haspopup','dialog');
     footer.append(open);
-    return {sync(next,stale=false) {
+    return {openEditor,sync(next,stale=false) {
       ghost=next;
       changed=changed || stale;
       showLink();
@@ -651,6 +653,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       preview.hidden=true;
       field.hidden=false;
     }
+    const recheck=button('m3in-update','Обновить переписку',event=>{
+      if (!active() || recheck.hidden || event.detail>1 || busy || (connect && !doc.hasFocus())) return;
+      // Save the selection before the reader withdraws the old transcript.
+      finish();
+      return refreshSelected(false,true);
+    });
+    recheck.hidden=true;
     const priceAction=el('div','m3in-price-action');
     let undoPrice=null;
     const trip=tripEditor(item,active,()=>changed,()=>{
@@ -715,8 +724,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const showExample=example && !changed && !suggestion && preview.hidden && !field.value;
       insert.hidden=!available;
       if (example) example.hidden=!showExample;
-      idea.hidden=!available && !showExample;
-      idea.textContent=available?suggestion.text:showExample?phrase:'';
+      // A fresh suggestion may help compare a restored reply. Insertion
+      // still requires an empty field and a deliberate action.
+      const compare=review && preview.hidden && valid() && field.value && !inserted &&
+        !item.plan && !item.revision && suggestion.text!==field.value;
+      idea.hidden=!available && !showExample && !compare;
+      idea.textContent=compare?'Ghost · '+suggestion.text:available?suggestion.text:showExample?phrase:'';
+      // Ghost follow-ups are bounded. At preview time the manager can
+      // still check for a later question without leaving this recipient.
+      recheck.hidden=!changed && preview.hidden;
       const ready=preview.hidden && !changed && quote!==null && trip.panel.hidden;
       const revised=ready && item.revision;
       const mismatch=ready && quote && offerMismatch();
@@ -796,7 +812,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       edit();
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(idea,insert,...(example?[example]:[]),trip.toggle,trip.panel,receipt,note,field,locate,priceAction,confirmText,only,preview,check,advance);
+    body.append(idea,insert,...(example?[example]:[]),trip.toggle,trip.panel,receipt,note,recheck,field,locate,priceAction,confirmText,only,preview,check,advance);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       undoPrice=null;
@@ -1661,9 +1677,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         || (connect && !doc.hasFocus())) return;
     return refreshSelected(true);
   }
-  // Both controls refresh the same transcript. Only the footer button is
-  // replaced during loading, so a keyboard user can stay on the list row.
-  async function refreshSelected(focusHistory) {
+  // A request to resume belongs only to this read. A superseding list or
+  // contact selection invalidates the read even when returning to the same row.
+  async function refreshSelected(focusHistory,resumeEditor=false) {
     layout?.finish();
     pendingQuery='';
     const row=selected;
@@ -1701,6 +1717,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // A reader may already be on the replacement back button.
     if (focusHistory && (doc.activeElement===doc.body || doc.activeElement===chat.querySelector('.m3in-head h2'))
         && !doc.querySelector('.m3-menu[open]')) history.focus({preventScroll:true});
+    if (resumeEditor && !root.hidden && !doc.hidden && doc.hasFocus() &&
+        !switcher && !sheet && !doc.querySelector('.m3-menu[open]')) composer?.openEditor(true);
   }
   function addHistoryJump(history,footer) {
     let firstAdded=null;
