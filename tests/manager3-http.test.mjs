@@ -74,6 +74,7 @@ if (isset($_SERVER['HTTP_X_TEST_RACE'])) {
             if (++$this->reads===($_SERVER['HTTP_X_TEST_DURING_SESSION']??'' ? 2 : 3)) {
                 if ($_SERVER['HTTP_X_TEST_RACE']==='logout') return '';
                 $pdo->mutate(match ($_SERVER['HTTP_X_TEST_RACE']) {
+                    'demote'=>"UPDATE managers SET role='manager' WHERE id=2",
                     'moved'=>"UPDATE conversations SET project_key='other' WHERE id=101",
                     'replaced'=>"UPDATE messages SET metadata_json='{}' WHERE id=2",
                     'removed'=>"DELETE FROM messages WHERE id=2",
@@ -260,6 +261,8 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   await expectDenied(403,detail,{'X-Test-Race':'revoke'});
   await expectDenied(403,detail,{'X-Test-Race':'moved'});
   await expectDenied(403,{}, {'X-Test-Race':'moved'});
+  await expectDenied(403,{}, {'X-Test-Race':'demote'});
+  await expectDenied(403,detail,{'X-Test-Race':'demote'});
   for (const race of ['edit','button','earlier']) {
     const edited=await send(path,{method:'POST',headers:{'Content-Type':'application/json',
       'X-Manager3-Read':'1','X-Manager3-Binding':session.binding,'X-Test-Race':race},

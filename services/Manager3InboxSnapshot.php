@@ -28,10 +28,11 @@ final class Manager3InboxSnapshot
 
             // Check the unlocked session before reading any conversation and again after I/O.
             if ($sessionActor() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) return null;
-            $visible = self::page($pdo, $actor, $role);
+            $cutoff = gmdate('Y-m-d H:i:s');
+            $visible = self::page($pdo, $actor, $role, $cutoff);
             $portraits=($avatars ?? new ManagerCustomerAvatarService())->cachedThumbnails($visible);
             if ($sessionActor() !== $actor
-                || $pdo->inTransaction() || !self::stillOpen($pdo, $visible)
+                || $pdo->inTransaction() || !self::stillOpen($pdo, $visible, $role === 'manager' ? $actor : null, $cutoff)
                 || ($role === 'manager' && ManagerConversationAccessPolicy::visibleRows($actor, $visible) !== $visible)
                 || Manager3ReadAccess::role($actor) !== $role) return null;
             // Keep the original dialogue order. Ideas ranks this same admitted page locally.
@@ -69,7 +70,7 @@ final class Manager3InboxSnapshot
         }
     }
 
-    private static function page(PDO $pdo, int $actor, string $role): array
+    private static function page(PDO $pdo, int $actor, string $role, string $cutoff): array
     {
         // Customer existence affects eligibility. Only resolve the optional working
         // name and last message for the ranked page, including its overflow row.
@@ -113,7 +114,7 @@ final class Manager3InboxSnapshot
         // incoming questions. Compare calendar days, never infer UTC wait times.
         $today = new DateTimeImmutable('today', new DateTimeZone('Europe/Moscow'));
         $args = [$today->modify('-1 day')->format('Y-m-d H:i:s'),
-            $today->modify('+1 day')->format('Y-m-d H:i:s'),gmdate('Y-m-d H:i:s',time()-86400),gmdate('Y-m-d H:i:s'), ...$params];
+            $today->modify('+1 day')->format('Y-m-d H:i:s'),gmdate('Y-m-d H:i:s',time()-86400),$cutoff, ...$params];
         $visible = [];
         // A group filter can leave an entire candidate page invisible.
         // Only authorized rows count toward the page and its overflow flag.
@@ -133,16 +134,21 @@ final class Manager3InboxSnapshot
     }
 
     /** A reassignment, closure or change of customer during the read invalidates this page. */
-    private static function stillOpen(PDO $pdo, array $page): bool
+    private static function stillOpen(PDO $pdo, array $page, ?int $owner, string $cutoff): bool
     {
         if (!$page) return true;
         $ids = array_column($page, 'id');
         $params = implode(',', array_fill(0, count($ids), '?'));
+        // Tasks can be reassigned independently of the conversation. Compare
+        // the same deadline at the original cutoff in the final read.
+        $due = $owner === null ? '' : ", (SELECT MIN(lt.due_at_utc) FROM lead_tasks lt
+            WHERE lt.conversation_id=c.id AND lt.assigned_manager_id=? AND lt.status='open'
+                AND lt.due_at_utc<=?) AS due";
         $q = $pdo->prepare("SELECT c.id,c.customer_id,c.manager_id,c.source_id,c.channel,c.status,c.started_at,c.last_message_at,
-                c.customer_channel_id,cc.external_user_id
+                c.customer_channel_id,cc.external_user_id$due
             FROM conversations c LEFT JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                 AND cc.project_key=c.project_key AND cc.channel=c.channel WHERE c.id IN ($params) AND ".Manager3ReadAccess::openPredicate($pdo));
-        $q->execute($ids);
+        $q->execute($owner === null ? $ids : [$owner, $cutoff, ...$ids]);
         $fresh = array_column($q->fetchAll(PDO::FETCH_ASSOC), null, 'id');
         foreach ($page as $row) {
             $now = $fresh[$row['id']] ?? null;

@@ -1118,6 +1118,13 @@ function preparedReplyManager3Scope(): void
     $own=array_column($inbox()['conversations']??[],null,'id');
     preparedReplyCheck('M3 shows the actual deadline assigned to this manager',
         ($own[101]['task_due_at']??null)==='2020-01-02T00:00:00Z' && $own[101]['next_action']==='task');
+    $checks=0;
+    $reassigned=Manager3InboxSnapshot::read(static function()use(&$checks,$pdo):int{
+        if (++$checks===3) $pdo->mutate('UPDATE lead_tasks SET assigned_manager_id=2 WHERE id=3');
+        return 1;
+    });
+    preparedReplyCheck('M3 discards a late reassigned deadline without changing the owner of the chat',
+        $checks===3 && $reassigned===null && !isset(array_column($inbox()['conversations'],null,'id')[101]['task_due_at']));
     $pdo->mutate("INSERT INTO manager_group_members(group_id,manager_id) VALUES(41,1)");
     preparedReplyCheck('M3 group access is re-evaluated for overflow',($inbox()['has_more']??false)===true);
     $checks=0;
