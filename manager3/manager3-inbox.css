@@ -207,18 +207,23 @@
 
 .m3in-compose .m3in-next{background:var(--soft);border-radius:12px;overflow-wrap:anywhere;width:100%}
 .m3in .m3in-queue{font-size:18px;letter-spacing:-.5px;flex:none}
-.m3in-action{font-size:14px;font-weight:600;color:var(--green)}
+.m3in-entry:has([data-action]){align-items:flex-start}
+.m3in-entry:has([data-action]) .m3in-more{margin-top:8px;display:grid;place-items:center;padding:0}
+.m3in .m3in-row[data-action]{padding:13px 4px 12px 12px;gap:5px}
+.m3in-row[data-action] .m3in-person{height:34px}
+.m3in-row[data-action] .m3in-preview{order:1;width:100%;display:-webkit-box;white-space:normal;
+  -webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere;color:var(--ink)}
+.m3in-meta{order:2;width:100%;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;
+  gap:2px 6px;font-size:12px;color:var(--gray);font-variant-numeric:tabular-nums}
+.m3in-action{font-weight:550;color:var(--green)}
 [data-action=task] .m3in-action{color:var(--highlight)}
-[data-action=review] .m3in-action{color:var(--gray);font-weight:500}
-.m3in-row[data-action] .m3in-preview{order:1}
-.m3in-sample{order:2;color:var(--green);font-size:14px;white-space:normal;overflow-wrap:anywhere}
-.m3in-sample::before{content:'«'}
-.m3in-sample::after{content:'»'}
+.m3in-why{padding-bottom:8px;color:var(--green)}
+.m3in-bar:has(.m3in-queue[hidden]){padding:6px 14px;justify-content:flex-end}
+.m3in-bar:has(.m3in-queue[hidden]) .m3in-channel{margin-right:auto}
 .m3in-first{margin:auto;padding:28px;width:min(100%,520px);overflow:auto;overflow-wrap:anywhere}
 .m3in-first h2{margin:6px 0 16px;font-size:26px}
 .m3in-first .m3in-quote{padding:18px;border-radius:4px 20px 20px;background:var(--paper);white-space:pre-wrap}
 .m3in-first h3{margin:22px 0 4px;font-size:18px}
-.m3in-first .m3in-sample{font-size:16px}
 .m3in .m3in-primary{margin-top:20px;min-height:44px;background:var(--green);color:var(--paper);border-radius:12px;padding:10px 18px;font-weight:600}
 
 .m3in-portrait{position:relative;display:inline-grid;place-items:center;flex:none;width:34px;height:34px;
