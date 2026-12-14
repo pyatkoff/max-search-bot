@@ -662,6 +662,7 @@ function preparedReplyRun(): void
     preparedReplyLatePending();
     preparedReplyScreenBinding();
     preparedReplyPreviewBinding();
+    preparedReplyOwnerPoll();
     preparedReplyPendingRead();
     preparedReplyOfferClaims();
     preparedReplyGhostAudit();
@@ -1307,6 +1308,53 @@ function preparedReplyPendingRead(): void
                 &&array_diff_key($data,['_recorded_clock'=>true,'read_ack_ms'=>true])===['job_id'=>$job,'delivery_via'=>'open']);
         }finally{$pdo->guard=true;}
     }
+}
+
+function preparedReplyOwnerPoll(): void
+{
+    $pdo=preparedReplyFixture('max');
+    preparedReplyShiftInboundClock($pdo);
+    $before=ManagerAiDraftContextService::viewerSnapshot(101,1);
+    $read=static fn()=>ManagerPreparedReplyService::prepared(101,1,$before,true);
+    $poll=static function(string $state,?string $expected)use($pdo,$read):void{
+        $start=count($pdo->executed);
+        $writes=$pdo->cacheWrites;
+        $result=$read();
+        $queries=array_slice($pdo->executed,$start);
+        preparedReplyCheck("owner poll reads only the history needed to validate $state",
+            ($result['ok']??false) && $result['prepared']===($expected!==null)
+            && ($result['job_id']??null)===$expected && count(array_filter($queries,'preparedReplyHistoryRead'))===($expected===null?0:1)
+            && $writes===$pdo->cacheWrites && !$pdo->inTransaction());
+    };
+    $poll('an empty queue',null);
+    $job=ManagerAutomaticDraftService::request(101,2);
+    $poll('pending work',null);
+    ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>'Откуда вылет?'],static fn()=>null);
+    $poll('the exact ready attempt',$job);
+    $strict=static fn()=>ManagerPreparedReplyService::prepared(101,1,$before,true,null,true);
+    $unavailable=['ok'=>false,'error'=>'prepared_unavailable'];
+    $pdo->failSnapshotOnce=true;
+    preparedReplyCheck('a failed lookup is not a confirmed absence',$strict()===$unavailable&&!$pdo->failSnapshotOnce);
+    $pdo->beforeJobPolicy=static function(PreparedReplyPdo $pdo):void{
+        $pdo->failSnapshotOnce=true;
+    };
+    preparedReplyCheck('a failed validation never substitutes the caller snapshot',
+        $strict()===$unavailable && !$pdo->failSnapshotOnce && $pdo->beforeJobPolicy===null);
+    $poll('the same attempt after recovery',$job);
+    $pdo->beforeJobPolicy=static function(PreparedReplyPdo $pdo):void{
+        $pdo->mutate("UPDATE messages SET text='Изменились даты поездки.' WHERE id=2");
+    };
+    preparedReplyCheck('an edit after selection cancels the passive result even with the same ID',
+        $strict()===['ok'=>true,'prepared'=>false] && $pdo->beforeJobPolicy===null);
+
+    $pdo=preparedReplyFixture();
+    $before=ManagerAiDraftContextService::viewerSnapshot(101,1);
+    $legacy=preparedReplyQueue($before);
+    ManagerPreparedReplyService::complete($legacy,$before['revision'],preparedReplyProposal());
+    $readLegacy=static fn()=>ManagerPreparedReplyService::prepared(101,1,$before,true);
+    preparedReplyCheck('assigned passive reader still checks a non-automatic proposal',($readLegacy()['job_id']??null)===$legacy);
+    $pdo->mutate("UPDATE messages SET text='Поменялось число туристов.' WHERE id=2");
+    preparedReplyCheck('a legacy proposal cannot rely on an older viewer snapshot',empty($readLegacy()['prepared']));
 }
 
 function preparedReplyPreviewBinding(): void

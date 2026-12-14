@@ -917,6 +917,22 @@ input and independently refreshed suggestions untouched. Older servers
 without the key on both responses retain the legacy comparison and cannot
 distinguish attempts with otherwise identical metadata.
 
+For assigned AnyTour readiness and preview reads, the first viewer
+snapshot supplies lookup keys only. A miss or pending job needs no second
+history capture. A selected automatic reply must still pass the fresh
+job check, including current access, policy, context and expiry. Other
+selected proposals still require a fresh viewer or owner snapshot.
+The waiting queue and audit paths retain their separate checks.
+
+An unavailable owner cache read returns HTTP 503 `prepared_unavailable`.
+The editor keeps a still-valid passive suggestion across a transport
+failure. A confirmed miss or HTTP 409 `context_stale` withdraws that
+suggestion without clearing typed text or a newer independently loaded
+suggestion. The server change must precede the editor change because older
+servers may mask read errors as misses. An unsuccessful cache recheck
+during an explicit fallback cannot start a duplicate generation. Asking
+for another variant remains a separate action.
+
 The separate waiting-queue readiness flag at take is a candidate count.
 It excludes malformed proposals and legacy text blocked by the automatic
 offer check. The take transaction does not rebuild the message history.

@@ -184,13 +184,14 @@ try {
         // This only retrieves a separately prepared, current-context proposal.
         // It never invokes the model or changes the manager's composer/read state.
         session_write_close();
-        $prepared=ManagerPreparedReplyService::prepared($cid,$owner,$before,$action!=='prepared');
+        $prepared=ManagerPreparedReplyService::prepared($cid,$owner,$before,$action!=='prepared',reportUnavailable:!$supervisor);
         if($supervisor||$passivePreview){
             ManagerHttp::revalidateSession($actor,(string)$data['csrf']);
             $access=ManagerAiDraftContextService::viewerSnapshot($cid,$actor);
             if(empty($access['ok']))aiDraftRespond($access);
             if(!hash_equals($before['revision'],$access['revision'])||($access['viewer_access_revision']??null)!==($before['viewer_access_revision']??null))aiDraftRespond(['ok'=>false,'error'=>'context_stale']);
         }
+        if(empty($prepared['ok']))aiDraftRespond(['ok'=>false,'error'=>'prepared_unavailable']);
         if(aiDraftForeignGhost($supervisor,$prepared)){
             aiDraftRespond(['ok'=>true,'prepared'=>false,'automatic_preparation'=>false]);
         }
@@ -283,7 +284,7 @@ try {
     // Only the click's fallback prefers that result; Another variant is explicit.
     $preferredRead=$data['prefer_prepared']??null;
     if (in_array($preferredRead,['preview','explicit'],true)) {
-        $prepared=ManagerPreparedReplyService::prepared($cid,$owner,$before,$preferredRead==='preview');
+        $prepared=ManagerPreparedReplyService::prepared($cid,$owner,$before,$preferredRead==='preview',reportUnavailable:!$supervisor);
         $existing=$prepared['proposal']??[];
         if (!aiDraftForeignGhost($supervisor,$prepared)&&!empty($prepared['prepared'])&&(!empty($existing['should_draft'])||($existing['next_action']??null)==='no_contact')) {
             aiDraftRespondPreparation('ready',$cid,$actor,(string)$data['csrf'],$before,$projection);
@@ -292,6 +293,13 @@ try {
     if(!$supervisor&&in_array($preferredRead,['preview','explicit'],true)
         &&($manual=ManagerAiDraftFeedbackService::currentManual($cid,$actor,$before,ManagerPreparedReplyService::TTL_SECONDS))!==null)
         aiDraftRespondManual($manual,$cid,$actor,(string)$data['csrf'],$before);
+    // An uncertain recheck cannot establish that a new model call is needed.
+    // Explicit generation of another variant does not use this fallback.
+    if(isset($prepared) && empty($prepared['ok'])){
+        ManagerPreparedReplyService::releaseGeneration($cid);
+        $generationLocked=false;
+        aiDraftRespond(['ok'=>false,'error'=>'prepared_unavailable']);
+    }
     if(aiDraftHasActivePreparation($cid,$actor,$before,!$supervisor))
         aiDraftRespondPreparation('pending',$cid,$actor,(string)$data['csrf'],$before,$projection);
     $inputEvidence = null;

@@ -141,7 +141,11 @@ final class ManagerPreparedReplyService
     public const TTL_SECONDS=3600;
 
     public static function tryGeneration(int $cid): bool { return true; }
-    public static function releaseGeneration(int $cid): void {}
+    public static function releaseGeneration(int $cid): void
+    {
+        if((managerAiHttpFixtureState()['prepared_result']['error']??null)==='prepared_unavailable')
+            managerAiHttpFixtureEvent('released_after_failure',[]);
+    }
     public static function retireQueuedForManual(int $cid,int $owner,array $snapshot): void {}
 
     public static function hasPendingForViewer(int $cid,int $viewer,array $snapshot,bool $startedOnly=false): bool
@@ -165,13 +169,14 @@ final class ManagerPreparedReplyService
         return managerAiHttpFixtureState()['ensure_result']??['ok'=>true,'requested'=>true,'preparation_state'=>'pending'];
     }
 
-    public static function prepared(int $cid,int $actor,array $snapshot,bool $passive=false):array
+    public static function prepared(int $cid,int $actor,array $snapshot,bool $passive=false,bool $reportUnavailable=false):array
     {
         managerAiHttpFixtureEvent('prepared_read',['conversation_id'=>$cid,'manager_id'=>$actor,
             'session_closed'=>session_status()!==PHP_SESSION_ACTIVE]);
         self::waitForPrepared();
         if($passive&&(managerAiHttpFixtureState()['preparation_policy']['allowed']??true)===false)return ['ok'=>true,'prepared'=>false];
-        return managerAiHttpFixtureState()['prepared_result']??['ok'=>true,'prepared'=>false];
+        $result=managerAiHttpFixtureState()['prepared_result']??['ok'=>true,'prepared'=>false];
+        return !$reportUnavailable&&empty($result['ok'])?['ok'=>true,'prepared'=>false]:$result;
     }
 
     public static function waitForPrepared(): void

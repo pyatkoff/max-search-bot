@@ -190,6 +190,21 @@ try {
     $assertNoProvider('automatic readiness never calls the provider');
     managerAiEndpointCheck('automatic readiness never records feedback',!in_array('feedback_record',array_column($events(),'event'),true));
     $previewRequest=array_replace($body,['action'=>'prepared_preview']);
+    $writeState(['prepared_result'=>['ok'=>false,'error'=>'prepared_unavailable']]);$clearEvents();
+    foreach([$statusRequest,$previewRequest,$prepared] as $read){
+        $expectError($read['action'].' distinguishes an outage from an empty cache',
+            $request($read,$cookie),503,'prepared_unavailable');
+    }
+    managerAiEndpointCheck('unavailable reads do not enqueue, generate or register an insertion',
+        !array_intersect(['provider','native_preparation_requested','feedback_record','feedback_insert_request'],array_column($events(),'event')));
+    foreach(['preview','explicit'] as $mode){
+        $clearEvents();
+        $expectError("a failed $mode recheck cannot start a second generation",
+            $request($body+['prefer_prepared'=>$mode],$cookie),503,'prepared_unavailable');
+        managerAiEndpointCheck("an uncertain $mode result releases its slot without provider or feedback",
+            in_array('released_after_failure',array_column($events(),'event'),true)
+            && !array_intersect(['provider','feedback_record','native_preparation_requested'],array_column($events(),'event')));
+    }
     $writeState(['prepared_result'=>$statusStored]);$clearEvents();
     $inlinePreview=$request($previewRequest,$cookie);
     managerAiEndpointCheck('passive preview returns full current proposal without private job identity',
