@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/ConversationDb.php';
-require_once __DIR__.'/ManagerConversationService.php';
+require_once __DIR__.'/ManagerMediaConversation.php';
 require_once __DIR__.'/ProjectConfig.php';
 
 /** Saved Telegram file references are resolved only after conversation authorization. */
@@ -26,7 +26,7 @@ final class ManagerTelegramMediaService
         $q->execute([$messageId]);
         $row = $q->fetch();
         if (!$row || $row['channel'] !== 'telegram' || $row['direction'] !== 'inbound') return null;
-        $conversation = ManagerConversationService::visibleConversation((int)$row['conversation_id'], $managerId);
+        $conversation = ManagerMediaConversation::visible((int)$row['conversation_id'], $managerId);
         if (!$conversation || ($conversation['channel'] ?? '') !== 'telegram') return null;
         $meta = json_decode((string)$row['metadata_json'], true);
         $items = array_values(array_filter((array)($meta['attachments'] ?? []), static fn($a)=>is_array($a) && in_array((string)($a['type'] ?? ''), ['image','video','audio','file'], true)));
