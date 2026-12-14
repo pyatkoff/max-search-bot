@@ -145,8 +145,7 @@ flock -xn 7
         self.assertNotIn('manager3_v3=verified', self.run_boundary())
 
 
-    def test_locked_slot_roundtrip(self):
-        stage = self.stage()
+    def duplex(self):
         home = self.app.parent
         runner = home / 'runner'
         shutil.copytree(self.app, runner)
@@ -175,24 +174,36 @@ exec bash -c "${!#}"
                'GITHUB_WORKFLOW_REF': 'pyatkoff/max-search-bot/.github/workflows/deploy.yml@refs/heads/main'}
         event = dict(before=self.base, after=self.merge, ref=env['GITHUB_REF'], forced=False,
                      repository={'full_name': env['GITHUB_REPOSITORY']})
+        return runner, script, env, event
+
+    def send(self, channel, mode):
+        runner, script, env, event = channel
+        home = self.app.parent
+        (home / 'event.json').write_text(json.dumps(dict(event, mode=mode, source=self.source)))
+        result = subprocess.run(['python3', '-B', str(ROOT / 'tools/run_deploy_sync.py'),
+                                 str(script), str(home / 'receipt'), self.merge,
+                                 str(int(time.time()) + 40), 'fixture'], cwd=runner, env=env,
+                                capture_output=True, text=True, timeout=12)
+        log = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('fixture-only', log)
+        self.assertNotIn('manager3_v3_probe=', log)
+        self.assertFalse((home / 'receipt').exists())
+        self.assertEqual(self.writer.read_bytes(), b'original')
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.base)
+        return log
+
+    def test_locked_slot_roundtrip(self):
+        stage = self.stage()
+        home = self.app.parent
+        channel = self.duplex()
         for mode in ('ok', 'late', 'released', 'changed_main', 'other_owner', 'drift'):
             with self.subTest(mode=mode):
-                (home / 'event.json').write_text(json.dumps(dict(event, mode=mode, source=self.source)))
-                result = subprocess.run(['python3', '-B', str(ROOT / 'tools/run_deploy_sync.py'),
-                                         str(script), str(home / 'receipt'), self.merge,
-                                         str(int(time.time()) + 40), 'fixture'], cwd=runner, env=env,
-                                        capture_output=True, text=True, timeout=12)
-                log = result.stdout + result.stderr
-                self.assertNotEqual(result.returncode, 0)
-                self.assertNotIn('fixture-only', log)
-                self.assertNotIn('manager3_v3_probe=', log)
+                log = self.send(channel, mode)
                 self.assertIn('manager3_v3=verified', log)
                 self.assertEqual('slot_observed switch_disabled' in log, mode == 'ok', log)
                 self.assertEqual((home / 'reads').read_text(), '1' if mode == 'late' else '12')
                 (home / 'reads').unlink()
-                self.assertFalse((home / 'receipt').exists())
-                self.assertEqual(self.writer.read_bytes(), b'original')
-                self.assertEqual(self.git('rev-parse', 'HEAD'), self.base)
                 self.assertFalse((self.registry / 'current').exists())
                 if mode == 'drift':
                     self.assertTrue((stage / 'reader.js').read_bytes().endswith(b'changed'))
