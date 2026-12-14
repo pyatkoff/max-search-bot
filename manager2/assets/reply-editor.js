@@ -180,9 +180,17 @@
       detail.draft_suggestion=null;
       detail.ghost_pending=false;
     }
+    // An omitted binding supports older servers. A malformed one must never
+    // downgrade a versioned check to an unbound read.
+    if(detail.ghost_binding!==undefined&&(typeof detail.ghost_binding!=='string'||!/^[a-f0-9]{64}$/.test(detail.ghost_binding))){
+      stopGhostProbe();
+      detail.draft_suggestion=null;
+      detail.ghost_pending=false;
+    }
     // An edited question can start another job for the same last ID.
     // Repeated pending snapshots still share the original bounded checks.
-    if(via==='refresh'&&detail.ghost_pending&&!detail.draft_suggestion&&S.detail?.ghost_pending===false)stopGhostProbe();
+    if(via==='refresh'&&detail.ghost_pending&&!detail.draft_suggestion
+        &&(S.detail?.ghost_pending===false||detail.ghost_binding!==S.detail?.ghost_binding))stopGhostProbe();
     // A foreground refresh can outlive the pending hint and race a ready
     // status. Never reuse the old text. Allow one check of the new snapshot.
     if(ghostProbe){
@@ -395,10 +403,14 @@
   // window. Skip missed slots instead of replaying them after a slow request.
   const ghostProbeOffsets=[];
   for(const wait of [...ghostProbeDelays,1800,2300])ghostProbeOffsets.push((ghostProbeOffsets.at(-1)||0)+wait);
+  let mismatchRefresh;
   function startGhostProbe(key,renewalKey=null){
     const recheck=!!renewalKey;
     stopGhostProbe();
-    ghostProbe={key,renewalKey,next:recheck?ghostProbeOffsets.length:0,timer:0,reading:false,rechecked:recheck,
+    // Never chain automatic reloads, even if a stale replica alternates
+    // bindings. The next ordinary transcript refresh remains available.
+    const refreshed=mismatchRefresh&&mismatchRefresh===window.WorkspaceV2Conversation?.waitForVisibleRefresh?.();
+    ghostProbe={key,renewalKey,refreshed,next:recheck?ghostProbeOffsets.length:0,timer:0,reading:false,rechecked:recheck,
       started:Date.now(),resume:false,resumed:recheck,epoch:0,crossed:recheck,deferred:recheck};
   }
   function scheduleGhostProbe(){
@@ -412,6 +424,16 @@
     }
     const probe=ghostProbe;
     if(probe.timer||probe.reading)return;
+    // A context mismatch invalidates this binding. Defer the single visible
+    // reload while typing. An unchanged pending snapshot cannot start a loop.
+    if(probe.changed){
+      if(!probe.refreshed){
+        probe.refreshed=true;
+        void window.WorkspaceV2Conversation?.refreshVisible?.();
+        mismatchRefresh=window.WorkspaceV2Conversation?.waitForVisibleRefresh?.();
+      }
+      return;
+    }
     const elapsed=Date.now()-probe.started;
     while(probe.next<ghostProbeOffsets.length&&ghostProbeOffsets[probe.next]<=elapsed)++probe.next;
     const resume=probe.resume,epoch=probe.epoch;
@@ -432,7 +454,16 @@
       probe.reading=true;
       probe.controller=typeof AbortController==='function'?new AbortController():null;
       try{
-        const read=()=>api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId},{isCurrent:current,signal:probe.controller?.signal});
+        const read=async()=>{
+          const binding=S.detail.ghost_binding;
+          const result=await api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId,
+            ...(binding?{ghost_binding:binding}:{})},{isCurrent:current,signal:probe.controller?.signal});
+          if(result?.ghost_context_changed===true){
+            if(result.ok&&binding&&current()&&S.detail.ghost_binding===binding)probe.changed=true;
+            return;
+          }
+          return result;
+        };
         const requestedAt=Date.now();
         let result=await read();
         if(!current()||!result?.ok)return;

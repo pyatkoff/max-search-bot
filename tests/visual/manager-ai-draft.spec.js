@@ -13,7 +13,7 @@ const visualPreparedAt=new Date().toISOString();
 const prepared=(changes={})=>proposal({prepared:true,prepared_at:visualPreparedAt,expires_at:new Date(Date.now()+3600000).toISOString(),source:'chatgpt',draft_id:null,...changes});
 // Render the actual PHP shell and canonical assets. Every identity, message,
 // proposal and HTTP response in this fixture is synthetic and stays in loopback.
-async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hideNotice=false,supervisor=false,owner=false,ownerState='manager',previewHandler=null,blocked=false,manualTask=false,profilePanel=false,preparationControls=false,unsupportedProject=false,nativeGhost=false,ghostProbe=null,ghostEvent=null,ghostAudit=null}={}){
+async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hideNotice=false,supervisor=false,owner=false,ownerState='manager',previewHandler=null,blocked=false,manualTask=false,profilePanel=false,preparationControls=false,unsupportedProject=false,nativeGhost=false,ghostProbe=null,ghostBinding=null,ghostEvent=null,ghostAudit=null}={}){
   const calls=[],unexpected=[],errors=[],messages=new Map(),suggestions=new Map(),readStates=new Map();
   let preparationHandler=null;const personal=require('./fixtures/personal-workspace-default').emptyPersonalWorkspaceSnapshot();
   let profileHandler=null,profileRevision='1'.repeat(64);const profiles=new Map(),handoffContexts=new Map();
@@ -57,7 +57,7 @@ async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hi
       if(data.action==='ack_read'&&readStates.has(data.conversation_id))return reply({ok:true,read_state:{
         ...readStates.get(data.conversation_id),last_read_message_id:Math.max(...data.message_ids)
       }});
-      if(data.action==='detail')return reply({ok:true,read_state:readStates.get(data.conversation_id),conversation:conversation(data.conversation_id),messages:messages.get(data.conversation_id),...(nativeGhost?{draft_suggestion:suggestions.get(data.conversation_id)||null,ghost_pending:!!ghostProbe&&data.conversation_id===11}:{}),...(handoffContexts.has(Number(data.conversation_id))?{handoff_context:handoffContexts.get(Number(data.conversation_id))}:{}),delivery_failure:deliveryBlocked&&data.conversation_id===11?{category:'suspended',message:'Клиент недоступен в MAX'}:null,supervisor_read:(supervisor||owner)&&data.conversation_id===11,owner_read:owner&&data.conversation_id===11});
+      if(data.action==='detail')return reply({ok:true,read_state:readStates.get(data.conversation_id),conversation:conversation(data.conversation_id),messages:messages.get(data.conversation_id),...(nativeGhost?{draft_suggestion:suggestions.get(data.conversation_id)||null,ghost_pending:!!ghostProbe&&data.conversation_id===11,ghost_binding:data.conversation_id===11?ghostBinding?.():undefined}:{}),...(handoffContexts.has(Number(data.conversation_id))?{handoff_context:handoffContexts.get(Number(data.conversation_id))}:{}),delivery_failure:deliveryBlocked&&data.conversation_id===11?{category:'suspended',message:'Клиент недоступен в MAX'}:null,supervisor_read:(supervisor||owner)&&data.conversation_id===11,owner_read:owner&&data.conversation_id===11});
       if(data.action==='ghost_text_status'&&ghostProbe)return reply(await ghostProbe(data));
       if(data.action==='ghost_text_event'&&nativeGhost)return reply(ghostEvent?await ghostEvent(data):{ok:true,recorded:true});
       if(data.action==='counts')return reply({ok:true,counts:{waiting:{count:2,unread:0},mine:{count:2}}});
@@ -2222,5 +2222,65 @@ for(const width of [390,1440])for(const mode of ['early','failure','old','readin
   else await expect(ghost).toBeInViewport({timeout:1300});
   await settled(page);
   expect(probes).toBe(2);
+  clean(state);
+});
+
+for(const width of [390,1440])for(const mode of ['changed','manual','same','cycle','invalid','trip','chat','replace','clear','second'])
+test('Native Ghost Text binds lightweight checks to pending detail '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const first='a'.repeat(64),next='b'.repeat(64),sent=[];
+  let binding=mode==='invalid'?'invalid':first,release;
+  const state=await setup(page,{nativeGhost:true,ghostBinding:()=>binding,ghostProbe:async data=>{
+    const attempt=sent.push(data.ghost_binding);
+    if(attempt===1)await new Promise(resolve=>{release=resolve});
+    if(mode==='cycle'||(mode==='second'?attempt===2:attempt===1&&!['replace','clear'].includes(mode))){
+      if(mode!=='same')binding=binding===first?next:first;
+      return {ok:true,ghost_context_changed:true,ghost_pending:false,draft_suggestion:null};
+    }
+    return {ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(35,{
+      latest_message_id:35,draft:attempt===1?'Недействительный ответ':'Проверенный ответ',ghost_version:'c'.repeat(64)
+    })};
+  }});
+  const ghost=page.locator('.m2ReplyGhost'),reply=page.locator('#replyText');
+  const details=()=>state.calls.filter(c=>c.path==='/manager/api.php'&&c.action==='detail'&&c.conversation_id===11).length;
+  const before=details();
+  if(mode==='invalid'){
+    expect(await page.evaluate(()=>WorkspaceV2.S.detail.ghost_pending)).toBe(false);
+    release?.();
+    expect(sent).toEqual([]);
+    await expect(ghost).toBeHidden();
+    clean(state);return;
+  }
+  await expect.poll(()=>!!release).toBe(true);
+  try{
+    if(mode==='manual')await reply.fill('Ручной ответ');
+    if(mode==='trip')await page.evaluate(()=>WorkspaceV2ReplyEditor.invalidateTripGhost());
+    if(mode==='chat')await page.evaluate(()=>WorkspaceV2Conversation.open(12));
+    if(['replace','clear','second'].includes(mode)){
+      if(mode!=='second')binding=mode==='clear'?undefined:next;
+      await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+      // A different attempt starts independently, even while the old request hangs.
+      if(mode!=='second')await expect.poll(()=>sent.length,{timeout:1700}).toBe(2);
+    }
+  }finally{release()}
+  if(mode==='manual'){
+    await settled(page);
+    await expect(reply).toHaveValue('Ручной ответ');
+    await expect(ghost).toBeHidden();
+    expect(details()).toBe(before);
+    await reply.fill('');
+  }
+  if(['same','trip','chat','cycle'].includes(mode)){
+    await page.waitForTimeout(1100);
+    await expect(ghost).toBeHidden();
+    expect(sent).toEqual(mode==='cycle'?[first,next]:[first]);
+    expect(details()).toBe(before+Number(['same','cycle'].includes(mode)));
+    expect(state.calls.filter(c=>c.action==='ghost_text_event')).toEqual([]);
+  }else{
+    await expect(ghost.locator('.m2ReplyGhostText')).toHaveText('Проверенный ответ',{timeout:2700});
+    expect(sent).toEqual(mode==='second'?[first,first,next]:[first,mode==='clear'?undefined:next]);
+    expect(details()).toBe(before+(mode==='second'?2:1));
+    await expect.poll(()=>state.calls.filter(c=>c.action==='ghost_text_event').map(c=>c.event)).toEqual(['shown']);
+  }
   clean(state);
 });
