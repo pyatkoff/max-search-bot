@@ -50,7 +50,7 @@
 .m3in-chat{background:var(--pane)}
 .m3in-head{padding:6px 24px;border-bottom:1px solid var(--rule);background:var(--paper)}
 .m3in h2{font-size:18px;letter-spacing:-.3px}
-.m3in-back{display:none}
+.m3in-back,.m3in-switch{display:none}
 .m3in-empty{margin:auto;text-align:center;padding:24px;font:16px/1.5 system-ui,sans-serif;color:var(--gray,inherit)}
 .m3in-history{overflow:auto;flex:1;min-height:0;padding:clamp(12px,3vw,36px);overscroll-behavior:contain}
 .m3in-bubble{background:var(--paper);border:1px solid var(--rule);padding:10px 15px 13px;margin-bottom:12px;
@@ -75,12 +75,23 @@
 @media(max-width:700px) {
   .m3in{display:flex;font-size:16px}
   .m3in-side,.m3in-chat{width:100%;border:0}
-  .m3in:not(.m3in-open) .m3in-chat,.m3in-open .m3in-side{display:none}
+  .m3in:not(.m3in-open) .m3in-chat,.m3in-open>.m3in-side{display:none}
   .m3in-back{display:block;flex-shrink:0}
   .m3in-head{gap:6px;padding:4px 8px}
   .m3in h2{font-size:16px}
+  .m3in-head:not(.m3in-searching) h2:has(.m3in-switch){position:relative;line-height:44px;
+    min-width:44px;padding:0 24px 0 7px;background:var(--mint);border-radius:12px}
+  .m3in-head:not(.m3in-searching) .m3in-switch{display:block;position:absolute;inset:0;width:100%;border-radius:inherit}
+  .m3in-switch::after{content:"";position:absolute;right:10px;top:16px;width:7px;height:7px;
+    border:solid var(--green);border-width:0 2px 2px 0;transform:rotate(45deg)}
   .m3in-bubble{max-width:92%}
 }
+.m3in-switcher{margin:auto auto 0;padding:0;width:min(100%,480px);max-width:100%;
+  height:90dvh;max-height:100%;border:0;border-radius:20px 20px 0 0;background:var(--paper);color:var(--ink)}
+.m3in-switcher::backdrop{background:rgb(8 25 21 / 32%)}
+.m3in-switcher .m3in-side{height:100%}
+.m3in-switcher .m3in-refresh{display:none}
+.m3in-switcher .m3in-close{color:var(--green);font-size:14px;font-weight:600;min-height:44px}
 #m3-inbox{flex:1;min-width:0;min-height:0}
 #m3-inbox a{text-decoration:underline;text-underline-offset:3px}
 #m3-inbox .m3in-empty{margin:auto}

@@ -678,6 +678,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }};
   }
   function clearChat() {
+    closeSwitcher();
     if (layout) page.cancelAnimationFrame(layout.frame);
     layout=null;
     composer?.destroy();
@@ -737,9 +738,49 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       return mark;
     }
   }
+  // One admitted list. Borrow its actual controls for the modal so that
+  // ordering, filtering, previews and row identity stay on the desktop path.
+  const mobile=page.matchMedia('(max-width: 700px)');
+  let switcher=null;
+  function closeSwitcher(restore=false) {
+    if (!switcher) return;
+    const {dialog,opener,close}=switcher;
+    switcher=null;
+    dismissPreview();
+    close.remove();
+    shell.prepend(side);
+    dialog.close();
+    dialog.remove();
+    if (restore && chat.contains(opener)) opener.focus({preventScroll:true});
+  }
+  function changeChat(event) {
+    const opener=event.currentTarget;
+    if (closed || busy || sheet || switcher || !mobile.matches || !chat.contains(opener) ||
+        root.hidden || doc.hidden || !root.isConnected || (connect && !doc.hasFocus()) ||
+        chat.querySelector('dialog[open],.m3in-find')) return;
+    const dialog=el('dialog','m3in-switcher');
+    dialog.setAttribute('aria-label','Выбор диалога');
+    function cancel(event) {
+      event.preventDefault();
+      if (switcher?.dialog===dialog) closeSwitcher(true);
+    }
+    const close=button('m3in-close','Закрыть',cancel);
+    dialog.addEventListener('cancel',cancel);
+    switcher={dialog,opener,close};
+    bar.append(close);
+    dialog.append(side);
+    shell.append(dialog);
+    dialog.showModal();
+    const target=visible.get(selected) || close;
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:'nearest'});
+  }
+  function canUseList() {
+    return !mobile.matches || !selected || !!switcher;
+  }
   function previewRow(row,item,opener) {
     cancelHold();
-    if (closed || sheet || root.hidden || doc.hidden || !root.isConnected ||
+    if (closed || sheet || !canUseList() || root.hidden || doc.hidden || !root.isConnected ||
         visible.get(row)!==item || !list.contains(item) || (connect && !doc.hasFocus())) return;
     if (busy) {
       queuedOpen={key:draftKey(row),preview:true,more:opener!==item};
@@ -762,6 +803,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       dismissPreview();
       // A return to an open chat must not refresh it or reset its reading position.
       if (selected===row) {
+        if (switcher) return closeSwitcher(true);
         (chat.querySelector('.m3in-history') || chat).focus({preventScroll:true});
         return;
       }
@@ -874,11 +916,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function createRow(row) {
     const item=button('m3in-row','',event=>{
-      if (closed || sheet || root.hidden || doc.hidden || !list.contains(item) || !rows.includes(row)) return;
+      if (closed || sheet || !canUseList() || root.hidden || doc.hidden || !list.contains(item) ||
+          !rows.includes(row) || (connect && !doc.hasFocus())) return;
       // A filter can recreate the button during a read. Track the admitted row,
       // and ignore the second click even if the first response was immediate.
       if (selected===row) {
-        if (rendered!==null && event.detail<=1 && (!connect || doc.hasFocus())) refreshSelected(false);
+        if (switcher) return closeSwitcher(true);
+        if (rendered!==null && event.detail<=1) refreshSelected(false);
         return;
       }
       openRow(row,item);
@@ -1505,6 +1549,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const back=button('m3in-back','‹ К списку',backToList);
     const name=el('h2','',view.header.name||'Без имени');
     name.tabIndex=-1;
+    if (rows.length>1) {
+      const change=button('m3in-switch','',changeChat);
+      change.setAttribute('aria-label','Сменить диалог');
+      change.setAttribute('aria-haspopup','dialog');
+      name.append(change);
+    }
     head.append(back,name,el('small','',channel[view.header.channel]));
     const history=el('div','m3in-history');
     history.tabIndex=0;
@@ -1558,7 +1608,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (earlier.length) layOutEarlier(history,earlier);
     history.scrollTop=history.scrollHeight;
     jumpState.update();
-    if ((chatFocused || (page.matchMedia('(max-width: 700px)').matches
+    if ((chatFocused || (mobile.matches
         && (doc.activeElement===doc.body || doc.activeElement===visible.get(selected))))
         && !doc.querySelector('.m3-menu[open]')) {
       (backFocused?back:name).focus({preventScroll:true});
@@ -1695,7 +1745,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // A held Enter can outlive a fast read or follow focus back to the search opener.
     // Keep native repeat for moving between matches in the search field.
     if (event.key==='Enter' && event.repeat &&
-        (sheet || current===reload || list.contains(current) || current.classList.contains('m3in-find-open')
+        (sheet || switcher || current===reload || list.contains(current) || current.classList.contains('m3in-switch')
+          || current.classList.contains('m3in-find-open')
           || current.classList.contains('m3in-ghost-toggle'))) {
       event.preventDefault();
       return;
@@ -1714,7 +1765,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         case 'Home': target=control(list.firstElementChild); break;
         case 'End': target=control(list.lastElementChild); break;
         case 'Escape':
-          if (doc.querySelector('.m3-menu[open]')) return;
+          if (switcher || doc.querySelector('.m3-menu[open]')) return;
           target=search;
           break;
       }
@@ -1767,6 +1818,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (closed || root.hidden || doc.hidden) return;
       const active=doc.activeElement;
       if (list.contains(active)) active.scrollIntoView({block:'nearest'});
+    },{signal:lifetime.signal});
+    mobile.addEventListener('change',()=>{
+      if (!switcher || mobile.matches) return;
+      const active=doc.activeElement;
+      closeSwitcher();
+      const target=side.contains(active)?active:visible.get(selected) || search;
+      target.focus({preventScroll:true});
+      target.scrollIntoView({block:'nearest'});
     },{signal:lifetime.signal});
     stopWatch=watchManagerSession(page,revoke);
     sessionEvents.addEventListener('change',revoke);
