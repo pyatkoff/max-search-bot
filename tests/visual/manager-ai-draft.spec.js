@@ -2119,6 +2119,7 @@ for(const width of [390,1440])for(const mode of ['ready','manual','expired','cha
       ghost_version:mode==='changed'?'2'.repeat(64):version,expires_at:new Date(Date.now()+3911000).toISOString()}};
   }});
   const reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');
+  if(mode.endsWith('detail'))await settled(page);
   await ghostTabHidden(page,true);
   // The question was pending at hide. The worker finished while the tab was away.
   const prepared=Date.now();
@@ -2136,17 +2137,19 @@ for(const width of [390,1440])for(const mode of ['ready','manual','expired','cha
   await page.evaluate(ms=>{const now=Date.now;Date.now=()=>now()+ms},mode==='expired'?3601000:3590000);
   returning=true;
   await ghostTabHidden(page,false);
-  await expect.poll(()=>!!release).toBe(true);
+  await expect.poll(()=>!!release&&(!mode.endsWith('detail')||!!releaseDetail)).toBe(true);
   if(mode==='manual')await reply.fill('Свой ответ');
   if(mode==='chat')await page.evaluate(()=>WorkspaceV2Conversation.open(12));
   if(mode==='trip')await page.evaluate(()=>WorkspaceV2ReplyEditor.invalidateTripGhost());
   await page.evaluate(()=>{const now=Date.now;Date.now=()=>now()+11000});
   release();
-  await settled(page);
   if(mode.endsWith('detail')){
+    // The renewal gives the transcript 450 ms. Waiting for all UI animations
+    // here can turn this into the slow-refresh case covered separately below.
+    await page.waitForFunction(expires=>WorkspaceV2.S.detail.draft_suggestion?.expires_at===expires,old.expires_at,{polling:10,timeout:2000});
     expect(probes).toBe(1);
     releaseDetail();
-  }
+  }else await settled(page);
   if(mode==='manual'){
     await expect(reply).toHaveValue('Свой ответ');
     expect(probes).toBe(1);
