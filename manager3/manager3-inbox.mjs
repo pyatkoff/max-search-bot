@@ -423,7 +423,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     label.placeholder='Например, родители';
     label.hidden=true;
     const body=el('section','');
-    let editor=null, changed=false;
+    let editor=null, changed=false, direct=false;
     const set=journeys.get(key) || {index:0,items:[{}]};
     // A completed preview belongs to the turn it answered. Keep no history
     // or Ghost in a draft. A matching ID never waives review on reopen.
@@ -495,7 +495,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     });
     function load() {
       const item=current();
-      editor=composeJourney(item,row,body,set.items.length>1,phrase,lastTurn,finish,()=>active() && item===current());
+      editor=composeJourney(item,row,body,set.items.length>1,phrase,lastTurn,finish,()=>direct,()=>active() && item===current());
       showLink();
       editor.sync(scopedGhost(),changed);
       editor.restore();
@@ -547,8 +547,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     dialog.append(bar,bind,body,el('small','','Без отправки. Черновик хранится только в этой вкладке, пока есть доступ.'));
     dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
-    function openEditor() {
+    function openEditor(fromQueue=false) {
       if (closed || root.hidden || doc.hidden || rendered!==messages || row!==selected || dialog.open) return;
+      // A colleague may have answered since the list was rendered. Leave
+      // the fresh conversation open instead of proposing another reply.
+      if (fromQueue && !question && !hasDraft(row)) return;
+      direct=fromQueue;
       journeys.set(key,set);
       choices();
       chat.append(dialog);
@@ -557,7 +561,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (editor) editor.restore();
       else load();
     }
-    const open=button('m3in-write','Черновик',openEditor);
+    const open=button('m3in-write','Черновик',()=>openEditor());
     open.setAttribute('aria-haspopup','dialog');
     footer.append(open);
     return {openEditor,sync(next,stale=false) {
@@ -575,7 +579,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   // Recreate all editing controls on an explicit trip change. Native undo
   // history, pending events and an untouched Ghost must not cross trips.
-  function composeJourney(item,row,body,multiple,phrase,lastTurn,finish,isCurrent) {
+  function composeJourney(item,row,body,multiple,phrase,lastTurn,finish,fromQueue,isCurrent) {
     let suggestion=null, changed=false, review=!!item.draft, inserted=false;
     const field=el('textarea','');
     field.setAttribute('aria-label','Ответ туристу');
@@ -612,7 +616,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (visible.get(person)!==entry || !list.contains(entry) ||
           (resume ? !interrupted(person) : hasDraft(person))) return;
       finish();
-      openRow(person,entry,resume);
+      openRow(person,entry,resume,fromQueue() && person.action==='reply');
     });
     advance.hidden=true;
     function proposeNext() {
@@ -624,7 +628,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (!person) return;
       const resume=interrupted(person);
       candidate={person,entry:visible.get(person),resume};
-      const action=resume ? 'Сверить черновик' : ideaFor(person)[0];
+      const action=resume?'Сверить черновик':fromQueue() && person.action==='reply'?'К ответу':ideaFor(person)[0];
       advance.textContent=(resume?'Вернуться':'Дальше')+' · '+(person.name || 'Без имени')+' · '+channelLabel(person)+' — '+action;
       advance.hidden=false;
     }
@@ -999,6 +1003,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     more.setAttribute('aria-label','Быстрый просмотр — '+(row.name||'Без имени'));
     more.setAttribute('aria-haspopup','dialog');
     entry.append(item,more);
+    if (ideas && row.action==='reply') {
+      entry.classList.add('m3in-can-reply');
+      entry.append(replyButton(row,item));
+    }
     // Escape can close the dialog before pointerup. Discard the click from
     // this press only, leaving the keyboard and the next tap independent.
     let consumed=false;
@@ -1055,8 +1063,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     notice.textContent='';
     shell.classList.remove('m3in-open');
   }
-  function openRow(row,item,resumeEditor=false) {
+  function openRow(row,item,resumeEditor=false,direct=false) {
     if (closed || sheet || root.hidden || doc.hidden || visible.get(row)!==item || !list.contains(item)) return;
+    if (direct && (busy || !ideas || row.action!=='reply' ||
+        (selected===row && !rendered))) return;
     // A tap during return is an intent only. Never pass an old row to the reader.
     if (busy) {
       queuedOpen={key:draftKey(row)};
@@ -1069,15 +1079,18 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     pendingQuery=query && !composingList() && normalize(query)===lastFilter.query
       && !searchText.get(row).name.includes(lastFilter.query) ? query : '';
     item.setAttribute('aria-pressed','true');
-    resumeDraft=resumeEditor ? draftKey(row) : null;
+    resumeDraft=resumeEditor || direct ? draftKey(row) : null;
     const read=reader.open(row);
-    if (resumeEditor) read.then(ok=>{if (ok) resumeEditorFor(row)});
+    if (resumeEditor || direct) read.then(ok=>{
+      if (!ok || (direct && (resumeDraft!==draftKey(row) || !ideas || visible.get(row)!==item))) return;
+      resumeEditorFor(row,direct);
+    });
   }
-  function resumeEditorFor(row) {
+  function resumeEditorFor(row,direct=false) {
     if (selected!==row) return;
     resumeDraft=null;
     if (!closed && !root.hidden && !doc.hidden && doc.hasFocus() &&
-        !switcher && !sheet && !doc.querySelector('.m3-menu[open]')) composer?.openEditor();
+        !switcher && !sheet && !doc.querySelector('.m3-menu[open]')) composer?.openEditor(direct);
   }
   // The admitted inbox supplies order and direction. Never predict a reply
   // from an outgoing message, a task title or a callback label.
@@ -1099,6 +1112,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     return ['Подготовить ответ','Написал турист'];
   }
+  function replyButton(row,item) {
+    const reply=button('m3in-reply','К ответу',event=>{
+      if (event.detail>1 || !ideas || busy || sheet || !canUseList() || !shell.contains(reply)
+          || (connect && !doc.hasFocus()) || chat.querySelector('.m3in-compose[open]')) return;
+      openRow(row,item,false,true);
+    });
+    reply.setAttribute('aria-label','К ответу · '+(row.name || 'Без имени')+' · '+channelLabel(row));
+    reply.setAttribute('aria-haspopup','dialog');
+    return reply;
+  }
   function showFirstIdea() {
     if (selected || busy) return;
     if (!ideas || !rows[0]?.action) { chat.querySelector('.m3in-first')?.remove(); return }
@@ -1116,6 +1139,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           (connect && !doc.hasFocus())) return;
       openRow(row,item,row.action==='review');
     });
+    if (row.action==='reply') card.append(replyButton(row,item));
     card.append(open);
     chat.append(card);
   }
@@ -2022,7 +2046,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (composingList()) return;
       if (event.key==='ArrowDown') target=list.firstElementChild?.firstElementChild;
     } else if (list.contains(current)) {
-      const control=entry=>current.classList.contains('m3in-more') ? entry?.lastElementChild : entry?.firstElementChild;
+      const control=entry=>current.classList.contains('m3in-more') ? entry?.querySelector('.m3in-more')
+        :current.classList.contains('m3in-reply') && entry?.querySelector('.m3in-reply') || entry?.firstElementChild;
       switch (event.key) {
         case 'ArrowDown': target=control(current.parentElement.nextElementSibling); break;
         case 'ArrowUp': target=control(current.parentElement.previousElementSibling) || search; break;

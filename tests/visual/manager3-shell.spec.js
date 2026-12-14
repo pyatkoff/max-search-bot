@@ -5443,3 +5443,66 @@ base('Manager3 Ideas resumes a previously previewed reply when a new question ar
   expect(calls.map(([a,id])=>id??a)).toEqual(['session','inbox',7,7,8,9,7]);
   expect(errors).toEqual([]);
 });
+
+for(const width of [320,1160]){
+  base('Manager3 Ideas goes straight from the queue to two separate answers at '+width,async({page})=>{
+    const conversations=[7,8].map(id=>({id,channel:'telegram',project_key:'anytour',display_name:'Гость',
+      last_preview_text:'Вопрос '+id,next_action:'reply'}));
+    const {calls,errors}=await openCoreInbox(page,null,{inbox:{conversations}});
+    await page.setViewportSize({width,height:740});
+    const requests=[];
+    await page.route('**/manager/manager3-read.php',route=>{
+      const {action,conversation_id:id}=route.request().postDataJSON();
+      requests.push([action,id]);
+      const conversation=conversations.find(person=>person.id===id);
+      return route.fulfill({headers:{'Cache-Control':'no-store'},json:{
+        ok:true,viewer_id:2,conversation,current_source_id:1,history:{mode:'latest',has_more:false},
+        messages:[{id:1,conversation_id:id,sender_type:'customer',text:'Вопрос '+id,created_at:'2025-01-01T10:00:00Z'}],
+        ghost_audit:{state:'ready',draft:'Подсказка '+id,viewer_id:2,conversation_id:id,latest_message_id:1,
+          last_tourist_message_id:1,expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}
+      }});
+    });
+    const entries=page.locator('.m3in-entry .m3in-reply');
+    await expect(entries).toHaveCount(2);
+    await expect(entries.first()).toBeInViewport();
+    await expect(entries.first()).toHaveAccessibleName(/№7/);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    if(width===320)await entries.first().click();
+    else await page.locator('.m3in-first .m3in-reply').press('Enter');
+    const editor=page.locator('.m3in-compose'),field=editor.locator('textarea');
+    await expect(editor.locator('.m3in-question')).toHaveText('Вопрос 7');
+    await expect(field).toHaveValue('');
+    await editor.getByRole('button',{name:'Вставить Ghost'}).click();
+    await expect(field).toHaveValue('Подсказка 7');
+    await field.fill('Мой ответ первому');
+    await field.evaluate(el=>el.setSelectionRange(2,8,'backward'));
+    await editor.locator('.m3in-check').click();
+    await expect(editor.locator('.m3in-next')).toContainText('№8');
+    await editor.locator('.m3in-next').click();
+    await expect(editor.locator('.m3in-question')).toHaveText('Вопрос 8');
+    await expect(editor.locator('.m3in-idea')).toHaveText('Подсказка 8');
+    await expect(field).toHaveValue('');
+    await editor.getByText('К диалогу',{exact:true}).click();
+    if(width===320)await page.getByRole('button',{name:'Сменить диалог'}).click();
+    await entries.first().click();
+    await expect(field).toHaveValue('Мой ответ первому');
+    expect(await field.evaluate(el=>[el.selectionStart,el.selectionEnd,el.selectionDirection])).toEqual([2,8,'backward']);
+    expect(requests).toEqual([['conversation',7],['conversation',8],['conversation',7]]);
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox']);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 Ideas stops the direct reply sequence when a colleague answered',async({page})=>{
+  const {calls,errors,rows,conversations}=await switchInbox(page,1160,true,true);
+  const action=page.locator('.m3in-entry .m3in-reply').nth(1);
+  conversations[1].next_action='review';
+  await action.evaluate(button=>{button.click();button.click()});
+  await expect(page.locator('.m3in-bubble p')).toHaveText('Версия 2');
+  await expect(page.locator('.m3in-compose')).toHaveCount(0);
+  await rows.last().click();
+  await expect(page.locator('.m3in-bubble p')).toHaveText('Версия 3');
+  await expect(page.locator('.m3in-compose')).toHaveCount(0);
+  expect(calls.map(([a,id])=>id??a)).toEqual(['session','inbox',7,8,9]);
+  expect(errors).toEqual([]);
+});
