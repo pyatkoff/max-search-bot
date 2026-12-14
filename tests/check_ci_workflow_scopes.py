@@ -23,7 +23,7 @@ def check(condition, message):
 
 def gate_passes(job, env, step_name=None):
     step = next(s for s in job['steps'] if s.get('name') == step_name) if step_name else job['steps'][-1]
-    return subprocess.run(['bash', '-e', '-c', step['run']], env={**os.environ, 'HOTEL_PROOF':'false', 'HOTEL_RESULT':'skipped', **env}, capture_output=True).returncode == 0
+    return subprocess.run(['bash', '-e', '-c', step['run']], env={**os.environ, 'HOTEL_PROOF':'false', 'HOTEL_RESULT':'skipped', 'VISUAL_SCOPE':'full', **env}, capture_output=True).returncode == 0
 
 # Required regression owns PR policy validation. Known companions omit only
 # the identical selftest prelude, never their selector or native checks.
@@ -68,7 +68,10 @@ for name in ['regression-tests.yml','workspace-v2-visual-qa.yml','workspace-soun
     check(load(name)['jobs']['change-scope']['uses'] == './.github/workflows/ci-change-scope.yml', name + ' must use canonical selector')
 for name, jobs in [('workspace-v2-visual-qa.yml',['selection','firefox-history','firefox-notifications']),('workspace-sound.yml',['sound','native-mysql']),('channel-post-context.yml',['browser','native-mysql'])]:
     for job in jobs:
-        check(load(name)['jobs'][job]['if'] == "needs.change-scope.outputs.mode == 'full'", name + '/' + job + ' must require full mode')
+        condition = "needs.change-scope.outputs.mode == 'full'"
+        if name == 'workspace-v2-visual-qa.yml':
+            condition += " && needs.change-scope.outputs.visual == 'full'"
+        check(load(name)['jobs'][job]['if'] == condition, name + '/' + job + ' must require its exact full mode')
         check('change-scope' in load(name)['jobs'][job]['needs'], name + '/' + job + ' must await selector')
 sound = load('workspace-sound.yml')['jobs']['sound']
 check(set(sound['strategy']['matrix']['browser']) == {'chromium', 'webkit'}, 'sound keeps both browser engines')
@@ -413,6 +416,26 @@ for mode,proof,full,oauth,tour_result in [('tour-selection','false','skipped','s
     for field,values in [('CI_MODE',['','unknown','oauth']),('TOUR_PROOF',['','invalid','0','1'])]:
         for value in values:
             check(not gate_passes(visual['screenshots'],{**valid,field:value}),'malformed profile/proof may not pass')
+
+# Only the separately proved documentation profile may omit every visual job.
+# It never accepts a failed, missing or foreign job, or a component CI proof.
+no_visual = dict(CI_MODE='full', TOUR_PROOF='false', SCOPE_RESULT='success',
+    FULL_RESULT='skipped', OAUTH_RESULT='skipped', TOUR_RESULT='skipped',
+    VISUAL_SCOPE='documentation-only')
+check(gate_passes(visual['screenshots'],no_visual),'exact documentation proof passes the stable visual gate')
+for field, values in [('CI_MODE',['oauth','tour-selection','']),('TOUR_PROOF',['true','']),
+                      ('SCOPE_RESULT',['failure','cancelled','skipped','']),
+                      ('FULL_RESULT',['success','failure','']),
+                      ('OAUTH_RESULT',['success','failure','']),
+                      ('TOUR_RESULT',['success','failure','']),
+                      ('VISUAL_SCOPE',['','unknown','full'])]:
+    for value in values:
+        check(not gate_passes(visual['screenshots'],{**no_visual,field:value}),
+              'documentation profile hid missing/foreign evidence: '+field+'='+value)
+check(visual_triggered('manager/ARCHITECTURE.md'),'architecture document still receives the stable visual gate')
+check("git show \"$base:tools/ci_change_scope.js\"" in scope_step['run']
+      and 'BASE_SCOPE_RESULT' in scope_step['run'] and 'isDeepStrictEqual' in scope_step['run'],
+      'no visual shortcut may rely only on a candidate-controlled selector')
 
 # Metadata-only release closure joins the existing post-deploy tail.
 # It must not change value operations, timers, check execution, or credentials.
