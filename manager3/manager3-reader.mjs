@@ -46,6 +46,10 @@ function inbox(result) {
     if (row.next_action !== undefined) {
       requireValid(['task','reply','assign','review'].includes(row.next_action));
       item.action = row.next_action;
+      if (row.latest_message_id !== undefined) {
+        requireValid(item.action === 'reply' || item.action === 'task');
+        item.latest = positiveId(row.latest_message_id);
+      }
     }
     // No provider URLs, SVG, remote fallbacks or persistent profile cache.
     if (typeof row.portrait==='string' && row.portrait.length<=32800 &&

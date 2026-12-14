@@ -97,7 +97,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   search.setAttribute('aria-label','Поиск по загруженным диалогам');
   const notice=el('p','m3in-notice'), list=el('div','m3in-list');
   notice.setAttribute('role','status');
-  side.append(bar,search,notice,list);
+  const postponed=el('details','m3in-postponed');
+  postponed.hidden=true;
+  side.append(bar,search,notice,postponed,list);
   chat.setAttribute('aria-label','Переписка');
   chat.tabIndex=-1;
   shell.append(side,chat);
@@ -875,6 +877,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (selected===row) chat.focus({preventScroll:true});
     }));
     dialog.append(actions);
+    ideaActions(dialog,row,item);
     dialog.addEventListener('cancel',event=>{
       event.preventDefault();
       dismissPreview(true);
@@ -941,6 +944,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   list.addEventListener('scroll',cancelHold);
   side.addEventListener('scroll',cancelHold);
   function clearRows() {
+    resetDecisionsView();
     queuedOpen=null;
     dismissPreview();
     pendingQuery='';
@@ -954,6 +958,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function wipe() {
     journeys.clear();
+    decisions.clear();
     clearChat();
     clearRows();
     selectedChannel=channelFilter.value='';
@@ -995,6 +1000,73 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     return ['Подготовить ответ','Написал турист'];
   }
+  // Private to this admitted tab and this question. Never snooze a task,
+  // an unassigned contact, or a later question from the same person.
+  const decisions=new Map();
+  let wake;
+  const optional=row=>row.action==='reply' && row.priority==='recent' && !!row.latest;
+  function ideaActions(parent,row,item) {
+    if (!ideas || !optional(row)) return;
+    const controls=el('div','m3in-decide');
+    function decide(event,minutes) {
+      if (event.detail>1 || !ideas || closed || busy || root.hidden || doc.hidden ||
+          !controls.isConnected || visible.get(row)!==item || !list.contains(item) ||
+          (connect && !doc.hasFocus())) return;
+      decisions.set(draftKey(row),{latest:row.latest,until:minutes ? Date.now()+minutes*60000 : Infinity});
+      postponed.open=true;
+      renderRows(undefined,true);
+    }
+    controls.append(button('m3in-delay','Отложить на 15 мин',event=>decide(event,15)),
+      button('m3in-dismiss','Убрать идею',event=>decide(event,0)));
+    parent.append(controls);
+  }
+  function resetDecisionsView() {
+    page.clearTimeout(wake);
+    postponed.replaceChildren();
+    postponed.hidden=true;
+  }
+  function renderDecisions() {
+    resetDecisionsView();
+    if (!decisions.size) return;
+    const current=new Map(rows.map(row=>[draftKey(row),row]));
+    const now=Date.now();
+    let first=Infinity;
+    const summary=el('summary','');
+    const entries=el('div','m3in-held');
+    for (const [key,decision] of decisions) {
+      const row=current.get(key);
+      if (!row || !optional(row) || decision.latest!==row.latest || decision.until<=now) {
+        decisions.delete(key);
+        continue;
+      }
+      if (!ideas) continue;
+      first=Math.min(first,decision.until);
+      const entry=el('div','m3in-person');
+      const when=decision.until===Infinity?'Убрано':'До '+new Date(decision.until)
+        .toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+      entry.append(el('span','',when+' · '+(row.name || 'Без имени')+' · '+channelLabel(row)),
+        button('m3in-undo','Вернуть',event=>{
+          if (!ideas || closed || busy || root.hidden || doc.hidden || event.detail>1 ||
+              !postponed.contains(entry) || decisions.get(key)!==decision || (connect && !doc.hasFocus())) return;
+          decisions.delete(key);
+          renderRows(undefined,true);
+          visible.get(row)?.focus({preventScroll:true});
+        }));
+      entries.append(entry);
+    }
+    if (!ideas || !decisions.size) return;
+    summary.textContent='Отложенные и убранные ('+decisions.size+')';
+    postponed.append(summary,entries);
+    postponed.hidden=false;
+    if (Number.isFinite(first)) wake=page.setTimeout(function returnDue(){
+      if (closed || !ideas || root.hidden || doc.hidden || !rows.length) return;
+      if (sheet || hold || busy || chat.querySelector('dialog[open]')) {
+        wake=page.setTimeout(returnDue,1000);
+        return;
+      }
+      renderRows(undefined,true);
+    },Math.max(0,first-Date.now()));
+  }
   function showFirstIdea() {
     if (selected || busy) return;
     if (!ideas || !rows[0]?.action) { chat.querySelector('.m3in-first')?.remove(); return }
@@ -1012,6 +1084,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       openRow(row,item);
     });
     card.append(open);
+    ideaActions(card,row,item);
     chat.append(card);
   }
   function createRow(row) {
@@ -1135,7 +1208,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // A reply already sent by a colleague stays searchable in Dialogues.
     // Stable sort preserves server order within each kind of action.
     const rank={task:0,reply:1,assign:2};
-    const matches=ideas ? lastFilter.found.filter(row=>row.action!=='review')
+    renderDecisions();
+    const matches=ideas ? lastFilter.found.filter(row=>row.action!=='review' && !decisions.has(draftKey(row)))
       .sort((a,b)=>(rank[a.action]??3)-(rank[b.action]??3)) : lastFilter.found;
     // Capture before removing the rows. Only an exact return through empty
     // results can restore the independent list, never the whole search column.
