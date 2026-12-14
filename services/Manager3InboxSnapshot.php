@@ -28,6 +28,7 @@ final class Manager3InboxSnapshot
             $page = self::page($pdo);
             $visible = ManagerConversationAccessPolicy::visibleRows($actor, $page);
             if (count($visible) !== count($page)) return null;
+            $questions=self::unanswered($pdo, array_slice($visible, 0, 100));
             $portraits=($avatars ?? new ManagerCustomerAvatarService())->cachedThumbnails($visible);
             if ($sessionActor() !== $actor
                 || $pdo->inTransaction() || !self::stillOpen($pdo, $page)
@@ -37,15 +38,17 @@ final class Manager3InboxSnapshot
             foreach (array_slice($visible, 0, 100) as $row) {
                 $reason = $row['due'] !== null ? 'task_due' : ($row['manager_id'] === null ? 'unassigned' : 'recent');
                 [$preview, $reply] = self::preview($row);
+                $context = $questions[$row['id']] ?? null;
                 $next = match (true) {
                     $reason === 'task_due' => 'task',
-                    $reply => 'reply',
+                    $reply || $context !== null => 'reply',
                     $reason === 'unassigned' => 'assign',
                     default => 'review',
                 };
                 $entry = ['id'=>(int)$row['id'], 'project_key'=>'anytour', 'channel'=>$row['channel'],
                     'display_name'=>$row['display_name'], 'last_preview_text'=>$preview,
                     'priority_reason'=>$reason, 'next_action'=>$next];
+                if ($context !== null) $entry['reply_context']=$context;
                 if (isset($portraits[$entry['id']])) $entry['portrait']=$portraits[$entry['id']];
                 $rows[]=$entry;
             }
@@ -66,7 +69,7 @@ final class Manager3InboxSnapshot
             COALESCE(c.last_message_at,c.started_at) DESC, c.id DESC";
         $q = $pdo->prepare("SELECT c.id,c.project_key,c.channel,c.source_id,c.customer_id,c.manager_id,c.status,
                 c.started_at,c.last_message_at,c.due,c.customer_channel_id,cc.external_user_id,COALESCE(cn.working_name,c.display_name) AS display_name,
-                m.direction,m.sender_type,SUBSTR(m.text,1,240) AS text,
+                m.id AS message_id,m.direction,m.sender_type,SUBSTR(m.text,1,240) AS text,
                 SUBSTR(m.metadata_json,1,4097) AS metadata_json
             FROM (
                 SELECT c.id,c.project_key,c.channel,c.source_id,c.customer_id,c.manager_id,c.status,
@@ -84,6 +87,46 @@ final class Manager3InboxSnapshot
             ORDER BY $order");
         $q->execute([gmdate('Y-m-d H:i:s')]);
         return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /** A reaction can follow an open question. Never skip a human reply, file or unknown event. */
+    private static function reaction(array $row): bool
+    {
+        if ($row['direction'] !== 'inbound' || $row['sender_type'] !== 'customer') return false;
+        $raw=$row['metadata_json'];
+        if (!is_string($raw) || strlen($raw)>4096) return false;
+        $metadata=json_decode($raw,true);
+        return is_array($metadata) && ($metadata['type'] ?? null)==='callback'
+            && empty($metadata['is_deleted']) && empty($metadata['is_bot']);
+    }
+
+    /** At most one extra round trip, only for admitted conversations ending in a reaction.
+     * Each indexed lookup stops after six messages, independent of transcript length.
+     * @return array<int,string>
+     */
+    private static function unanswered(PDO $pdo, array $rows): array
+    {
+        $parts=$params=[];
+        foreach ($rows as $row) {
+            if ($row['due']!==null || !self::reaction($row)) continue;
+            $parts[]="SELECT * FROM (SELECT id,conversation_id,direction,sender_type,
+                SUBSTR(text,1,240) AS text,SUBSTR(metadata_json,1,4097) AS metadata_json
+                FROM messages WHERE conversation_id=? AND id<? ORDER BY id DESC LIMIT 6) AS recent";
+            $params[]=$row['id'];
+            $params[]=$row['message_id'];
+        }
+        if (!$parts) return [];
+        $q=$pdo->prepare(implode(' UNION ALL ',$parts).' ORDER BY id DESC');
+        $q->execute($params);
+        $seen=$questions=[];
+        while ($prior=$q->fetch(PDO::FETCH_ASSOC)) {
+            $id=$prior['conversation_id'];
+            if (isset($seen[$id]) || self::reaction($prior)) continue;
+            $seen[$id]=true;
+            [$text,$reply]=self::preview($prior);
+            if ($reply) $questions[$id]=$text;
+        }
+        return $questions;
     }
 
     /** A reassignment, closure or change of customer during the read invalidates this page. */

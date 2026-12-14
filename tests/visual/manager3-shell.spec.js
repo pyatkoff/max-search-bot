@@ -2107,7 +2107,7 @@ for (const scenario of ['resume','logout','unavailable','timeout','delayed timer
   });
 }
 
-async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,styles,shellWait}={}) {
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,afterQuestion,inbox,styles,shellWait}={}) {
   const origin='https://manager.invalid';
   const {html,assets}=JSON.parse(execFileSync('php',['-r',`
     require 'services/Manager3WorkspaceAssets.php';
@@ -2143,6 +2143,8 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
   const messages=Array.from({length:size},(_,i)=>({id:i+1,conversation_id:7,sender_type:'customer',
     text:'Сообщение '+i,created_at:new Date(Date.now()-messageAge).toISOString().replace(/\.\d{3}Z$/,'Z')}));
   if (question) messages.at(-1).text=question;
+  if (afterQuestion) messages.push({...messages.at(-1),id:size+1,text:'',
+    service_action:{type:'callback',label:afterQuestion}});
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',async route=>{
@@ -2163,7 +2165,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
       :action==='inbox'?{ok:true,viewer_id:2,...(inbox??{conversations:[conversation]})}
       :{ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},messages,
         current_source_id:ready?size:null,ghost_audit:ready?{state:'ready',draft,viewer_id:2,
-          conversation_id:7,latest_message_id:size,last_tourist_message_id:size,
+          conversation_id:7,latest_message_id:messages.at(-1).id,last_tourist_message_id:size,
           expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}:null};
     await route.fulfill({headers:{'Cache-Control':'no-store'},json});
   });
@@ -4845,6 +4847,41 @@ base('Manager3 Ideas can use the proposed phrase only after a fresh matching rea
   await page.locator('.m3in-check').click();
   await expect(page.locator('.m3in-answer')).toHaveText('Добрый день! Когда вам удобно поговорить?');
   expect(calls.map(x=>x[0])).toEqual(['session','inbox','conversation']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 Ideas keeps the question beside a later button and waits for a verified Ghost',async({page})=>{
+  const question='Можно мне перезвонить?', event='Понравился отель';
+  const inbox={conversations:[{id:7,display_name:'Гость',channel:'telegram',project_key:'anytour',
+    next_action:'reply',last_preview_text:event,reply_context:question}]};
+  const {calls,errors}=await openCoreInbox(page,null,{inbox,question,afterQuestion:event,draft:'Когда вам удобно?'});
+  const row=page.locator('.m3in-row');
+  await expect(row).toContainText(question);
+  await expect(row).toContainText(event);
+  await expect(page.locator('.m3in-first .m3in-quote')).toHaveText(question);
+  const search=page.locator('.m3in-search');
+  await search.fill('перезвонить');
+  await expect(row).toHaveCount(1);
+  await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole('button',{name:'Идеи',exact:true}).click();
+  await expect(row).toContainText(question);
+  await search.fill('');
+  await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+  await expect(row).toContainText(event);
+  await expect(row).not.toContainText(question);
+  await page.getByRole('button',{name:'Идеи',exact:true}).click();
+  expect(calls.map(x=>x[0])).toEqual(['session','inbox']);
+  await row.click();
+  await page.locator('.m3in-write').click();
+  await expect(page.locator('.m3in-question')).toHaveText(question);
+  await expect(page.getByRole('button',{name:'Вставить фразу'})).toHaveCount(0);
+  const field=page.locator('.m3in-compose textarea');
+  await expect(page.locator('.m3in-idea')).toHaveText('Когда вам удобно?');
+  await expect(field).toHaveValue('');
+  await page.getByRole('button',{name:'Вставить Ghost'}).click();
+  await expect(field).toHaveValue('Когда вам удобно?');
+  expect(calls.map(x=>x[0])).toEqual(['session','inbox','conversation','conversation']);
   expect(errors).toEqual([]);
 });
 

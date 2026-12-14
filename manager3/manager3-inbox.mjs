@@ -1014,6 +1014,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (row.action==='task') return ['Проверить задачу','Наступил срок'];
     if (row.action==='assign') return ['Найти ответственного','Диалог без менеджера'];
     if (row.action!=='reply') return ['Посмотреть переписку','Последняя активность'];
+    // A later reaction may change the intent. Keep both turns visible and
+    // wait for the fresh conversation before offering a reply.
+    if (row.question) return ['Подготовить ответ','После вопроса турист нажал кнопку'];
     const text=normalize(row.preview);
     if (/(?:перезвоните|позвоните|можно мне перезвонить|давайте созвонимся)/u.test(text)
         && !/(?:^|[^\p{L}])(?:не |без |уже |в \d|после \d)/u.test(text)) {
@@ -1033,7 +1036,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const [action,reason,phrase]=ideaFor(row);
     const card=el('section','m3in-first');
     card.append(portrait(row),el('small','',reason+' · '+channelLabel(row)),el('h2','',row.name || 'Без имени'),
-      el('p','m3in-quote',row.preview || 'Нет текста'),el('h3','',action));
+      el('p','m3in-quote',row.question || row.preview || 'Нет текста'),el('h3','',action));
+    if (row.question) card.append(el('p','m3in-preview',row.preview));
     if (phrase) card.append(el('p','m3in-sample',phrase));
     const open=button('m3in-primary','Открыть переписку',event=>{
       if (event.detail>1 || !chat.contains(card) || selected || busy || visible.get(row)!==item ||
@@ -1067,6 +1071,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const label=el('span','m3in-action',action);
       label.title=reason;
       item.append(label);
+      if (row.question) item.append(el('span','m3in-sample',row.question));
       if (phrase) item.append(el('span','m3in-sample',phrase));
     }
     item.append(el('span','m3in-preview',row.preview||'Нет текста'));
@@ -1119,6 +1124,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       searchText.set(row,fields);
     }
     if (fields.name.includes(q)) return true;
+    if (ideas && row.question) {
+      fields.question??=normalize(row.question);
+      if (fields.question.includes(q)) return true;
+    }
     fields.preview??=normalize(row.preview);
     const hit=fields.preview.indexOf(q);
     if (hit<0) return false;
@@ -1987,7 +1996,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         visible.clear();
         list.replaceChildren();
         missedPosition=null;
-        renderRows();
+        // The extra question is searchable only where it is visible.
+        renderRows(lastFilter?.query ?? '',true);
       }
       const opener=chat.querySelector('.m3in-switch');
       if (selected) showSwitcher(opener || target);

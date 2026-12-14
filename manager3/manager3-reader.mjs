@@ -46,6 +46,11 @@ function inbox(result) {
     if (row.next_action !== undefined) {
       requireValid(['task','reply','assign','review'].includes(row.next_action));
       item.action = row.next_action;
+      if (row.reply_context !== undefined) {
+        requireValid(item.action === 'reply' && typeof row.reply_context === 'string'
+          && row.reply_context.trim() && Array.from(row.reply_context).length <= 240);
+        item.question = row.reply_context;
+      }
     }
     // No provider URLs, SVG, remote fallbacks or persistent profile cache.
     if (typeof row.portrait==='string' && row.portrait.length<=32800 &&
