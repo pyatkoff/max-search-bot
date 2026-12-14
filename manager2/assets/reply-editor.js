@@ -158,6 +158,10 @@
   ghostAccept.className='m2ReplyGhostAccept';ghostAccept.type='button';ghostAccept.textContent='Принять подсказку';
   ghost.append(ghostText,ghostTap,ghostAccept);main.insertBefore(ghost,reply);
 
+  const review=document.createElement('div');
+  review.id='m2GhostReview';review.className='replyStatus error';review.hidden=true;review.style.marginTop='6px';
+  review.setAttribute('role','status');review.textContent='Подсказка изменилась. Проверьте цену и условия перед отправкой.';
+  main.appendChild(review);
   let ghostExpiry=0,ghostTimer=0,composing=false,acceptedGhost=null,ghostProbe=null;
   const ghostProbeDelays=[500,900,1400,2100,3000];
   const reportedGhostEvents=new Map();
@@ -290,6 +294,12 @@
     }).observe(ghost);
   }
   function renderGhost(){
+    const version=window.WorkspaceV2Conversation?.draftGhostVersion?.();
+    const accepted=version&&reply.value!==''&&!draftUnavailable();
+    const active=accepted?readySuggestion():null;
+    const stale=!!accepted&&typeof active?.version==='string'&&/^[a-f0-9]{64}$/.test(active.version)&&active.version!==version;
+    const reviewChanged=review.hidden===stale;
+    if(reviewChanged)review.hidden=!stale;
     const suggestion=currentSuggestion(),text=suggestion?.text||'';
     const hidden=!suggestion,key=suggestion?.key??null,keyChanged=renderedGhostKey!==key;
     if(suggestion&&keyChanged)++ghostAppearance;
@@ -304,7 +314,7 @@
       clearTimeout(ghostTimer);ghostExpiry=expires;
       if(expires)ghostTimer=setTimeout(syncGhost,Math.min(expires-Date.now(),2147483647));
     }
-    return visibilityChanged||textChanged;
+    return visibilityChanged||textChanged||reviewChanged;
   }
   // Keep the initial cadence and cover the rest of the server's 12 s pending
   // window. Skip missed slots instead of replaying them after a slow request.
@@ -386,6 +396,7 @@
     reportVisibleGhost('accept');
     reply.value=suggestion.text;
     reply.dispatchEvent(new Event('input',{bubbles:true}));
+    window.WorkspaceV2Conversation?.rememberAcceptedGhost?.(suggestion.version);
     acceptedGhost=suggestion;
     reportGhost('accepted',suggestion);
     if(focus)reply.focus({preventScroll:true});

@@ -147,6 +147,11 @@ function sendFailureNotice(failure,fallback=''){
 }
 function renderDeliveryFailure(failure,fallback=''){const el=$('deliveryFailure');if(!el)return;const f=failure||null;if(!f){el.textContent='';el.classList.add('hidden');applyInteractionState();return}const message=sendFailureNotice(f,fallback);el.textContent=message;el.classList.remove('hidden');el.classList.toggle('suspended',String(f.category||'')==='suspended');applyInteractionState()}
 function autoGrow(){if(window.WorkspaceV2ReplyEditor?.resize())return;const el=$('replyText');if(!el)return;el.style.height='auto';el.style.height=Math.min(150,Math.max(38,el.scrollHeight))+'px'}
+// Advisory only: the version lives with this in-memory draft and is never persisted.
+function rememberAcceptedGhost(version){
+  const draft=drafts.get(Number(S.current));
+  if(draft?.text&&typeof version==='string'&&/^[a-f0-9]{64}$/.test(version))draft.ghostVersion=version;
+}
 function saveDraft(id=S.current,aiDraftId=undefined,aiPreview=undefined){
   const reply=$('replyText'),key=Number(id||0);if(!reply||!key)return;
   const text=reply.value,previous=drafts.get(key),candidate=aiDraftId===undefined?previous?.aiDraftId:aiDraftId;
@@ -154,7 +159,7 @@ function saveDraft(id=S.current,aiDraftId=undefined,aiPreview=undefined){
   // Untouched AI text is a local preview, never a persisted human draft.
   const preview=aiPreview===undefined&&previous?.text===text?previous.aiPreview:aiPreview;
   const version=previous&&previous.text===text&&(previous.aiDraftId||null)===trackedId?previous.version:++draftSequence;
-  drafts.delete(key);if(text||previous?.attempt)drafts.set(key,{text,updatedAt:Date.now(),version,...(trackedId?{aiDraftId:trackedId}:{}),...(preview?{aiPreview:preview}:{}),...(previous?.attempt?{attempt:previous.attempt}:{})});persistReplySession();reply.classList.toggle('aiDraftPreview',!!preview);applyComposerState();
+  drafts.delete(key);if(text||previous?.attempt)drafts.set(key,{text,updatedAt:Date.now(),version,...(trackedId?{aiDraftId:trackedId}:{}),...(text&&!preview&&previous?.ghostVersion?{ghostVersion:previous.ghostVersion}:{}),...(preview?{aiPreview:preview}:{}),...(previous?.attempt?{attempt:previous.attempt}:{})});persistReplySession();reply.classList.toggle('aiDraftPreview',!!preview);applyComposerState();
 }
 function restoreDraft(id=S.current){const reply=$('replyText'),key=Number(id||0);if(!reply)return;// Returning to a chat requires a new authorized ready read, not a stored preview.
   if(drafts.get(key)?.aiPreview&&!pendingAttempt(key))drafts.delete(key);
@@ -897,9 +902,22 @@ function bind(){
   // moving the native click target. Keep pointer focus stable; keyboard focus and
   // the native click/submit remain unchanged. Never send from a pointer-down event.
   $('sendReply')?.addEventListener('mousedown',e=>{if(e.button===0)e.preventDefault()});
+  // Only detach an accepted version if the same draft actually changed
+  // after a full selection. A cancelled paste must leave the warning intact.
+  let replacingGhost=null;
+  reply.addEventListener('beforeinput',event=>{
+    const draft=drafts.get(Number(S.current));
+    replacingGhost=event.isTrusted&&draft?.ghostVersion&&event.inputType?.startsWith('insert')
+      &&reply.selectionStart===0&&reply.selectionEnd===reply.value.length?draft:null;
+  });
+  reply.addEventListener('input',event=>{
+    if(event.isTrusted&&replacingGhost&&replacingGhost===drafts.get(Number(S.current))&&reply.value!==replacingGhost.text)
+      delete replacingGhost.ghostVersion;
+    replacingGhost=null;
+  });
   reply.addEventListener('input',()=>{saveDraft(S.current,undefined,null);autoGrow()});
   reply.addEventListener('keydown',e=>{if(!e.isComposing&&e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();form.requestSubmit()}});
   document.querySelectorAll('.quickReplies [data-reply]').forEach(b=>b.onclick=()=>addQuickReply(b.dataset.reply))
 }
-window.WorkspaceV2Conversation={syncComposer:applyInteractionState,pendingCalculation:intentId=>{const a=pendingAttempt();return !!calculationAttempt(a)&&(!intentId||a.calculationIntentId===intentId)},hasReadAccess:()=>!accessLost&&!S.authExpired,renderHandoffContext,invalidateMessageAccess:loseHistoryAccess,renderMessageContext,canNavigateMessages:()=>isCurrentHistory(historyContext()),acceptReadPage,bind,open,cancelPendingOpen,refreshVisible,capturePushTarget,refreshFromPush,captureRefreshContext:historyContext,activateReplySession,rememberSelection,getSavedSelection:()=>savedSelection,getOpenGeneration:()=>openSeq,suspendForAuthRecovery,resetForIdentityChange,refreshLeadData,renderMessages,loadOlder,renderHeader,renderDeliveryFailure,messageTime,sendReply,settleMediaFeedback,saveDraft,restoreDraft,setLoadStatus,captureReplyContext,captureQuickReplyReplacement,canReplaceQuickReply,insertQuickReply,insertAiDraft,previewAiDraft,discardAiPreview,aiDraftPreview,openSearch,nextWaiting};
+window.WorkspaceV2Conversation={rememberAcceptedGhost,draftGhostVersion:()=>drafts.get(Number(S.current))?.ghostVersion,syncComposer:applyInteractionState,pendingCalculation:intentId=>{const a=pendingAttempt();return !!calculationAttempt(a)&&(!intentId||a.calculationIntentId===intentId)},hasReadAccess:()=>!accessLost&&!S.authExpired,renderHandoffContext,invalidateMessageAccess:loseHistoryAccess,renderMessageContext,canNavigateMessages:()=>isCurrentHistory(historyContext()),acceptReadPage,bind,open,cancelPendingOpen,refreshVisible,capturePushTarget,refreshFromPush,captureRefreshContext:historyContext,activateReplySession,rememberSelection,getSavedSelection:()=>savedSelection,getOpenGeneration:()=>openSeq,suspendForAuthRecovery,resetForIdentityChange,refreshLeadData,renderMessages,loadOlder,renderHeader,renderDeliveryFailure,messageTime,sendReply,settleMediaFeedback,saveDraft,restoreDraft,setLoadStatus,captureReplyContext,captureQuickReplyReplacement,canReplaceQuickReply,insertQuickReply,insertAiDraft,previewAiDraft,discardAiPreview,aiDraftPreview,openSearch,nextWaiting};
 })();
