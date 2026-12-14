@@ -5,7 +5,7 @@
   const {S,$}=W;
   let context=null,read=null,stamp='',sequence=0,openIntent=0,dialog=null,frame=null,nonce='',opener=null;
   let row=null,label=null,criteria=null,state=null,button=null,dialogState=null,overlayHeld=false,handoffSlot=null,handoffAnchor=null,content=null,profileInMenu=false;
-  let menu=null;
+  let menu=null,profileVersion=null;
   function restoreHandoff(){const source=$('handoffContext');if(source&&handoffAnchor?.parentNode&&source.parentNode!==handoffAnchor.parentNode)handoffAnchor.parentNode.insertBefore(source,handoffAnchor.nextSibling);}
   function groupHandoff(){const source=$('handoffContext');if(!source||!handoffSlot)return;if(!handoffAnchor){handoffAnchor=document.createComment('Original request context position');source.before(handoffAnchor);}if(source.parentNode!==handoffSlot)handoffSlot.appendChild(source);}
   const capture=()=>{
@@ -28,7 +28,7 @@
     }
   }
   function reset(){
-    ++sequence;read?.abort();read=null;stamp='';context=null;close({restoreFocus:false,destroy:true});restoreHandoff();
+    ++sequence;read?.abort();read=null;stamp='';profileVersion=null;context=null;close({restoreFocus:false,destroy:true});restoreHandoff();
     if(row){row.hidden=true;row.open=false;label.textContent='';criteria.textContent='';state.textContent='';state.hidden=true;button.disabled=true;button.hidden=true;delete row.dataset.state;}
     if(dialogState){dialogState.textContent='';dialogState.hidden=true;}
   }
@@ -97,7 +97,21 @@
         {signal:read.signal,isCurrent:()=>ticket===sequence&&current(saved)});
       if(ticket!==sequence||!current(saved))return false;
       if(r.ok&&r.viewer_id!==saved.manager){reset();W.showAuthRecovery('Аккаунт изменился. Войдите снова, чтобы открыть условия этой поездки.');return false;}
-      if(r.ok&&r.viewer_id===saved.manager&&r.conversation_id===saved.conversation&&r.profile){render(r.profile);return true;}
+      if(r.ok&&r.viewer_id===saved.manager&&r.conversation_id===saved.conversation&&r.profile){
+        const version=r.profile.version;
+        // Another tab can save new conditions without changing the messages.
+        // Only a confirmed advance within this conversation invalidates a read.
+        if(Number.isSafeInteger(version)&&version>=0){
+          const changed=profileVersion!==null&&version>profileVersion;
+          profileVersion=version;
+          if(changed){
+            window.WorkspaceV2ReplyEditor?.invalidateTripGhost?.({external:true});
+            window.WorkspaceV2AiDraft?.resetSession();
+            window.WorkspaceV2AiDraft?.sync({recheckPrepared:true});
+          }
+        }
+        render(r.profile);return true;
+      }
       else{render(null);if([403,404].includes(r.http_status)){button.disabled=true;state.textContent='Профиль недоступен в этом диалоге';close({restoreFocus:false,destroy:true});}}
     }catch(error){if(ticket===sequence&&current(saved)&&error.name!=='AbortError'){render(null);state.textContent='Не удалось загрузить условия. Откройте профиль для повторной проверки.';}}
     finally{if(ticket===sequence)read=null;}
@@ -160,6 +174,7 @@
       ||!data||data.type!=='anytour.request-profile'||data.panel!==nonce
       ||data.conversation_id!==context.conversation||data.viewer_id!==context.manager)return;
     if(data.action==='saved'){
+      profileVersion=null; // The local save already invalidates the editor below.
       dialogState.textContent='Профиль сохранён. Проверьте ответ с учётом новых условий.';dialogState.hidden=false;
       window.WorkspaceV2ReplyEditor?.invalidateTripGhost?.();
       window.WorkspaceV2AiDraft?.resetSession();window.WorkspaceV2AiDraft?.sync();

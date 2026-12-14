@@ -459,7 +459,7 @@
       }
     }
   }
-  function syncWatch(){
+  function syncWatch(recheckPrepared){
     syncAutomaticIdentity();
     // A server predating the new preference does not advertise readiness support.
     if(!manager2()||!(canCompose()||ownerRead())||!visible()||window.WorkspaceV2PersonalWorkspace?.supportsAiReadiness?.()===false){stopWatching();return}
@@ -473,7 +473,7 @@
     if(prior&&(!permission.allowed||prior.policyToken!==permission.token))withdrawPassiveAttempt();
     if(!permission.allowed){stopWatching({keepManual:true});return}
     if(watch&&watch.audit===audit&&watch.policyToken===permission.token&&currentSnapshot(watch.snapshot))return;
-    stopWatching({keepManual:true});watch={snapshot:snapshot(),audit,auditQuickUntil:audit?Date.now()+15000:0,policyToken:permission.token,until:Math.min(Date.now()+600000,permission.until||Infinity)};void readStatus(watch);
+    stopWatching({keepManual:true});watch={snapshot:snapshot(),audit,auditQuickUntil:audit?Date.now()+15000:0,policyToken:permission.token,until:Math.min(Date.now()+600000,permission.until||Infinity)};void readStatus(watch,recheckPrepared);
   }
   function selection(){const reply=$('replyText');return {start:reply.selectionStart,end:reply.selectionEnd,direction:reply.selectionDirection,top:reply.scrollTop,left:reply.scrollLeft}}
   function restoreSelection(saved){
@@ -518,7 +518,7 @@
     retry.textContent='Подготовить новый ответ';
     status.textContent='Переписка изменилась. Сформируйте ответ заново.';setBusy(false);
   }
-  function sync(){
+  function sync({recheckPrepared=false}={}){
     if(!bound)return;
     const supervised=supervisorRead(),host=editablePreview()?(supervised?$('conversationZone'):$('composer')):assistantHost()||(supervised?$('conversationZone'):$('composer'));
     if(host&&panel.parentElement!==host)host.appendChild(panel);
@@ -531,7 +531,7 @@
     if(view&&!currentSnapshot(view.snapshot))stale();
     const disabled=!canAnalyze()||!!flight;if(button.disabled!==disabled)button.disabled=disabled;
     if(preparationSettings){if(editablePreview())window.Manager2Presentation?.registerConversationTool?.(preparationSettings);const c=S.detail?.conversation;const hidden=!!$('m2ReplyEditor')?.open||!(Number(c?.id)===Number(S.current)&&(Number(c.manager_id)===Number(S.manager?.id)&&c.status==='manager'||ownerRead()&&Number(c.manager_id||0)===0));if(preparationSettings.hidden!==hidden)preparationSettings.hidden=hidden;}
-    syncWatch();renderButton();
+    syncWatch(recheckPrepared);renderButton();
     positionPanel();
   }
   function addText(tag,className,text){

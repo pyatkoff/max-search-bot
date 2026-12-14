@@ -367,18 +367,33 @@
     return {message_id:suggestion.messageId,version:suggestion.version,via:delivery.via};
   }
   let renderedGhostKey=null,ghostAppearance=0,ghostPress=null;
+  // A modal can leave the entire editor in the viewport but inaccessible.
+  // Some viewers remove their dialog instead of firing a close event.
+  const coverSelector=window.CSS?.supports?.('selector(dialog:modal)')
+    ?'dialog:modal:not(#m2ReplyEditor)':'dialog[open]:not(#m2ReplyEditor):not([role="region"])';
+  let coverObserver=null;
+  function behindDialog(){
+    const cover=document.querySelector(coverSelector);
+    if(!cover)return false;
+    if(!coverObserver&&typeof MutationObserver==='function'){
+      coverObserver=new MutationObserver(()=>{
+        if(cover.isConnected&&cover.open)return;
+        coverObserver.disconnect();coverObserver=null;
+        requestAnimationFrame(reportVisibleGhost);
+      });
+      coverObserver.observe(cover,{attributes:true,attributeFilter:['open']});
+      coverObserver.observe(cover.parentNode,{childList:true});
+    }
+    return true;
+  }
   function reportVisibleGhost(source){
     const suggestion=currentSuggestion();
     if(!suggestion||ghost.hidden||renderedGhostKey!==suggestion.key||ghostText.textContent!==suggestion.text)return;
-    // A full-screen trip editor covers the composer without changing its bounds.
-    if($('m2RequestProfilePanel')?.open)return;
+    if(behindDialog())return;
     const bounds=ghost.getBoundingClientRect();
     if(bounds.width>0&&bounds.height>0&&bounds.bottom>0&&bounds.right>0&&bounds.top<innerHeight&&bounds.left<innerWidth)
       reportGhost('shown',suggestion,source==='accept');
   }
-  document.addEventListener('close',event=>{
-    if(event.target.id==='m2RequestProfilePanel')requestAnimationFrame(reportVisibleGhost);
-  },true);
   if(typeof IntersectionObserver==='function'){
     new IntersectionObserver(entries=>{
       if(entries.some(entry=>entry.isIntersecting))reportVisibleGhost();
@@ -518,13 +533,14 @@
     dismissedSuggestions.add(key);
     if(dismissedSuggestions.size>100)dismissedSuggestions.delete(dismissedSuggestions.values().next().value);
   }
-  function invalidateTripGhost(){
+  function invalidateTripGhost({external=false}={}){
     ++tripRevision;
     // A confirmed save can precede the next ready version.
     window.WorkspaceV2Conversation?.markGhostProfileSaved?.();
-    // Also dismiss a known version if a later read still returns it.
+    // A local save supersedes the old version. For an external save the
+    // detail may already carry its successor, so allow a fresh server check.
     const draft=S.detail?.draft_suggestion;
-    if(draft?.ghost_version)dismissGhost(ghostKey(S.current,draft));
+    if(!external&&draft?.ghost_version)dismissGhost(ghostKey(S.current,draft));
     resetGhostProbe();
     if(S.detail){S.detail.draft_suggestion=null;S.detail.ghost_pending=false}
     syncGhost();

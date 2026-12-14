@@ -3016,3 +3016,126 @@ test('Native Ghost Text limits Escape to the dismissed passive version '+mode+' 
   expect(state.aiCalls()).toEqual([]);
   clean(state);
 });
+
+for(const width of [390,1024])for(const mode of ['photo','replacement','editor'])
+test('Native Ghost Text records only a version visible after a modal '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:800});
+  const state=await setup(page,{nativeGhost:true});
+  const impressions=()=>state.calls.filter(c=>c.action==='ghost_text_event'&&c.event==='shown').map(c=>c.ghost_version);
+  const ghost=page.locator('.m2ReplyGhostText');
+  if(mode==='editor'){
+    await page.locator('#m2ReplyExpand').click();
+    await expect(page.locator('#m2ReplyEditor')).toBeVisible();
+  }else{
+    await page.route('**/fixture.svg',route=>route.fulfill({contentType:'image/svg+xml',
+      body:'<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><rect width="48" height="48" fill="blue"/></svg>'}));
+    state.messages.get(11).at(-1).attachments=[{type:'image',name:'fixture.svg',url:'/fixture.svg'}];
+    await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+    await page.locator('#messages .photoPreview').click();
+    await expect(page.locator('.photoViewerStage img')).toBeVisible();
+  }
+  const show=version=>refreshGhost(page,state,35,{latest_message_id:35,ghost_version:version.repeat(64)});
+  await show('a');await expect(ghost).toHaveText(proposal().draft);await settled(page);
+  if(mode!=='editor'){
+    expect(await ghost.evaluate(el=>{
+      const r=el.getBoundingClientRect(),panel=document.querySelector('.photoViewer'),b=panel.getBoundingClientRect();
+      return b.left<=r.left&&b.right>=r.right&&b.top<=r.top&&b.bottom>=r.bottom&&panel.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    })).toBe(true);
+    expect(impressions()).toEqual([]);
+    if(mode==='replacement'){await show('b');await settled(page);expect(impressions()).toEqual([])}
+    await page.getByRole('button',{name:'Закрыть фото'}).click();
+  }
+  await expect.poll(impressions).toEqual([(mode==='replacement'?'b':'a').repeat(64)]);
+  await expect(page.locator('#replyText')).toHaveValue('');
+  expect(state.aiCalls()).toEqual([]);
+  clean(state);
+});
+
+for(const width of [390,1440])for(const mode of ['new','same','missing','typing'])
+test('Native Ghost Text checks an external trip change during passive preview '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  await page.clock.install();
+  const changed=mode!=='same';
+  let reads=0,previews=0,next=false,releaseStatus,releaseProfile,releaseOld,releaseNew;
+  const meta=b=>({ok:true,prepared:true,latest_message_id:35,should_draft:true,revision:'1'.repeat(64),
+    preparation_source:'manager2_automatic',prepared_version:(b?'2':'1').repeat(64),
+    prepared_at:visualPreparedAt,expires_at:prepared().expires_at});
+  const text=b=>b?'Ответ для новой поездки':'Ответ для прежней поездки';
+  const state=await setup(page,{profilePanel:true,nativeGhost:true,preparedStatus:async()=>{
+    const b=next;
+    if(++reads===2)await new Promise(resolve=>{releaseStatus=resolve});
+    if(b&&mode==='missing')return {ok:true,prepared:false,automatic_preparation:true};
+    return meta(b);
+  },previewHandler:async()=>{
+    const b=next,draft=text(b);
+    if(++previews===2)await new Promise(resolve=>{releaseOld=resolve});
+    if(b)await new Promise(resolve=>{releaseNew=resolve});
+    return {body:prepared({...meta(b),draft,draft_suggestion:nativeSuggestion(35,{
+      latest_message_id:35,draft,ghost_version:(b?'b':'a').repeat(64)})})};
+  }});
+  const title=page.locator('#m2CurrentTrip strong'),ghost=page.locator('.m2ReplyGhostText');
+  const panel=page.locator('#aiDraftPanel'),reply=page.locator('#replyText');
+  await expect(ghost).toHaveText(text(false));
+  await expect(title).toHaveText('Семейная поездка в Турцию');
+  // Prime a real trip identifier. No local save or iframe message follows.
+  let primed=false;
+  state.setProfileHandler(async data=>{
+    if(data.action!=='get')return;
+    if(primed&&!releaseProfile)await new Promise(resolve=>{releaseProfile=resolve});
+    return {body:{ok:true,viewer_id:7,conversation_id:11,can_edit:true,context_sha256:'a'.repeat(64),
+      profile:{version:next?2:1,trip_id:(next?'b':'a').repeat(32),status:'fresh',
+        label:next?'Новая поездка':'Прежняя поездка',boundary_message_id:1,fields:{dates:{value:'Апрель'}}}}};
+  });
+  await page.evaluate(()=>WorkspaceV2RequestProfile.refresh());
+  await expect(title).toHaveText('Прежняя поездка');
+  primed=true;
+  await openAi(page);
+  await expect(panel.locator('.aiDraftText')).toHaveText(text(false));
+  await settled(page);
+  await page.clock.fastForward(16000);
+  await expect.poll(()=>!!releaseStatus&&!!releaseProfile).toBe(true);
+  await expect(ghost).toHaveText('');
+  const oldRequest=page.waitForRequest(r=>r.url().endsWith('/manager/ai-draft.php')&&r.postDataJSON().action==='prepared_preview');
+  releaseStatus();
+  const old=await oldRequest;
+  await expect.poll(()=>!!releaseOld).toBe(true);
+  let done=false;
+  const finish=r=>{if(r===old)done=true};
+  page.on('requestfinished',finish);page.on('requestfailed',finish);
+  if(mode==='typing')await reply.fill('Сохранить правку');
+  next=changed;
+  releaseProfile();
+  await expect(title).toHaveText(changed?'Новая поездка':'Прежняя поездка');
+  releaseOld();
+  await expect.poll(()=>done).toBe(true);
+  await settled(page);
+  if(changed){
+    await expect(panel).not.toContainText(text(false));
+    await expect(ghost).toHaveText('');
+    if(mode==='missing'){
+      await expect.poll(()=>reads).toBe(3);
+      await settled(page);
+      expect(previews).toBe(2);
+      expect(state.aiCalls()).toEqual([]);
+      clean(state);return;
+    }
+    await expect.poll(()=>!!releaseNew).toBe(true);
+    releaseNew();
+    if(mode==='typing'){
+      await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.draft_suggestion?.ghost_version)).toBe('b'.repeat(64));
+      await expect(ghost).toHaveText('');
+      await expect(reply).toHaveValue('Сохранить правку');
+      await reply.fill('');
+    }
+    await expect(ghost).toHaveText(text(true));
+    if(!await panel.isVisible())await openAi(page);
+  }
+  await expect(panel.locator('.aiDraftText')).toHaveText(text(changed));
+  await expect(ghost).toHaveText(text(changed));
+  await expect(reply).toHaveValue('');
+  expect(reads).toBe(changed?3:2);
+  expect(previews).toBe(changed?3:2);
+  expect(state.aiCalls()).toEqual([]);
+  expect(state.calls.filter(c=>c.action==='save')).toEqual([]);
+  clean(state);
+});
