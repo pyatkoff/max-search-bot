@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/Manager3ReadAccess.php';
+require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/ManagerCustomerAvatarService.php';
 require_once __DIR__.'/ManagerCallbackPresentationService.php';
 
@@ -46,6 +47,14 @@ final class Manager3InboxSnapshot
                 $entry = ['id'=>(int)$row['id'], 'project_key'=>'anytour', 'channel'=>$row['channel'],
                     'display_name'=>$row['display_name'], 'last_preview_text'=>$preview,
                     'priority_reason'=>$reason, 'next_action'=>$next];
+                // A legacy DATETIME has a calendar date, but its offset is unknown.
+                $recorded = ConversationRecordClock::read($row['metadata_json']);
+                if ($recorded !== null) $entry['recorded_at'] = gmdate('Y-m-d\TH:i:s\Z', $recorded);
+                elseif (is_string($row['created_at'])) $entry['message_day'] = substr($row['created_at'], 0, 10);
+                if ($row['due'] !== null) $entry['task_due_at'] = str_replace(' ', 'T', $row['due']).'Z';
+                // Use the sanitized classification, never a button or service event.
+                if ((int)$row['activity_band'] === 0 && $reply) $entry['fresh_question'] = true;
+                if ((int)$row['activity_band'] === 1) $entry['fresh_deadline'] = true;
                 // An identical question sent again is a new turn. No extra query.
                 if ($next === 'reply' && (int)$row['message_id'] > 0 && (int)$row['message_id'] <= 9007199254740991) {
                     $entry['latest_message_id'] = (int)$row['message_id'];
@@ -65,16 +74,20 @@ final class Manager3InboxSnapshot
         // name and last message for the ranked page, including its overflow row.
         // Use one snapshot for task state, overflow and content. Activity is not wait time.
         $open = Manager3ReadAccess::openPredicate($pdo);
-        $order = "CASE WHEN due IS NOT NULL THEN 0 WHEN c.manager_id IS NULL THEN 1 ELSE 2 END,
-            due, CASE WHEN c.manager_id IS NULL THEN c.started_at END,
+        $order = "activity_band, CASE WHEN due IS NOT NULL THEN 0 WHEN c.manager_id IS NULL THEN 1 ELSE 2 END,
+            due DESC, CASE WHEN c.manager_id IS NULL THEN c.started_at END,
             COALESCE(c.last_message_at,c.started_at) DESC, c.id DESC";
         $q = $pdo->prepare("SELECT c.id,c.project_key,c.channel,c.source_id,c.customer_id,c.manager_id,c.status,
                 c.started_at,c.last_message_at,c.due,c.customer_channel_id,cc.external_user_id,COALESCE(cn.working_name,c.display_name) AS display_name,
-                m.id AS message_id,m.direction,m.sender_type,SUBSTR(m.text,1,240) AS text,
+                c.activity_band, m.id AS message_id,m.created_at,m.direction,m.sender_type,SUBSTR(m.text,1,240) AS text,
                 SUBSTR(m.metadata_json,1,4097) AS metadata_json
             FROM (
                 SELECT c.id,c.project_key,c.channel,c.source_id,c.customer_id,c.manager_id,c.status,
-                    c.started_at,c.last_message_at,t.due,c.customer_channel_id,cu.display_name
+                    c.started_at,c.last_message_at,t.due,c.customer_channel_id,cu.display_name,
+                    CASE WHEN c.last_message_at >= ? AND c.last_message_at < ? AND
+                        (SELECT CASE WHEN x.direction='inbound' AND x.sender_type='customer' THEN 1 ELSE 0 END
+                         FROM messages x WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1)=1 THEN 0
+                        WHEN t.due >= ? THEN 1 ELSE 2 END AS activity_band
                 FROM conversations c JOIN customers cu ON cu.id=c.customer_id
                 LEFT JOIN (SELECT conversation_id, MIN(due_at_utc) AS due FROM lead_tasks
                     WHERE status='open' AND due_at_utc<=? GROUP BY conversation_id) t ON t.conversation_id=c.id
@@ -86,7 +99,11 @@ final class Manager3InboxSnapshot
             LEFT JOIN messages m ON m.id=(SELECT lm.id FROM messages lm
                 WHERE lm.conversation_id=c.id ORDER BY lm.id DESC LIMIT 1)
             ORDER BY $order");
-        $q->execute([gmdate('Y-m-d H:i:s')]);
+        // Rank before LIMIT so a backlog of old tasks cannot crowd out today's
+        // incoming questions. Compare calendar days, never infer UTC wait times.
+        $today = new DateTimeImmutable('today', new DateTimeZone('Europe/Moscow'));
+        $q->execute([$today->modify('-1 day')->format('Y-m-d H:i:s'),
+            $today->modify('+1 day')->format('Y-m-d H:i:s'),gmdate('Y-m-d H:i:s',time()-86400),gmdate('Y-m-d H:i:s')]);
         return $q->fetchAll(PDO::FETCH_ASSOC);
     }
 

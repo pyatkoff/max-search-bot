@@ -67,7 +67,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   const shell=el('section','m3in'), side=el('aside','m3in-side'), chat=el('section','m3in-chat');
   const nav=doc.querySelector('.m3-nav');
   let ideas=doc.body.dataset.view==='ideas';
-  const bar=el('header','m3in-bar'), title=el('h2','m3in-queue',ideas?'Очередь':'Диалоги');
+  const bar=el('header','m3in-bar'), title=el('h2','m3in-queue','Диалоги');
+  title.hidden=ideas;
   const reload=button('m3in-refresh','Обновить',event=>{
     if (event.detail>1) return;
     loadList();
@@ -1025,6 +1026,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const mark=previewMatch(row,body);
     dialog.append(header,el('small','',channelLabel(row)),body);
     const actions=el('footer','m3in-person');
+    if (ideas && row.action) {
+      const [action,why]=ideaFor(row);
+      dialog.append(el('small','m3in-why',action+' · '+why));
+    }
     if (row.reason && row.priority!=='recent') actions.append(el('small','',row.reason));
     actions.append(button('m3in-enter',selected===row?'К диалогу':'Открыть диалог',()=>{
       if (sheet?.dialog!==dialog || closed || busy || root.hidden || doc.hidden ||
@@ -1149,10 +1154,25 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   // The admitted inbox supplies order and direction. Never predict a reply
   // from an outgoing message, a task title or a callback label.
+  let ideaClock, calendar;
+  function calendarDay(day) {
+    if (!/^\d{4}-\d\d-\d\d$/.test(day) || parseMessageTime(day+'T00:00:00Z')===null) return '';
+    calendar??=new Intl.DateTimeFormat('ru-RU',{year:'numeric',month:'short',day:'numeric',timeZone:'UTC'});
+    return calendar.format(Date.parse(day+'T00:00:00Z'));
+  }
+  function briefTime(stamp) {
+    ideaClock??=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
+    return ideaClock.format(parseMessageTime(stamp));
+  }
+  function ideaRank(row) {
+    if (row.freshQuestion) return 0;
+    if (row.freshDeadline) return 1;
+    return row.action==='task'?2:row.action==='reply'?3:row.action==='assign'?4:5;
+  }
   function ideaFor(row) {
-    if (row.action==='task') return ['Проверить задачу','Наступил срок'];
+    if (row.action==='task' && !row.freshQuestion) return ['Вернуться к задаче',row.due?'Срок · '+briefTime(row.due)+' МСК':'Наступил срок'];
     if (row.action==='assign') return ['Найти ответственного','Диалог без менеджера'];
-    if (row.action!=='reply') return ['Посмотреть переписку','Последняя активность'];
+    if (row.action!=='reply' && !row.freshQuestion) return ['Посмотреть переписку','Последняя активность'];
     const text=normalize(row.preview);
     if (/(?:перезвоните|позвоните|можно мне перезвонить|давайте созвонимся)/u.test(text)
         && !/(?:^|[^\p{L}])(?:не |без |уже |в \d|после \d)/u.test(text)) {
@@ -1236,12 +1256,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     chat.replaceChildren();
     const [row,item]=visible.entries().next().value || [];
     if (!row) return;
-    const [action,reason,phrase]=ideaFor(row);
+    const [action,reason]=ideaFor(row);
     const card=el('section','m3in-first');
     card.append(portrait(row),el('small','',reason+' · '+channelLabel(row)),el('h2','',row.name || 'Без имени'),
       el('p','m3in-quote',row.preview || 'Нет текста'),el('h3','',action));
-    if (phrase) card.append(el('p','m3in-sample',phrase));
-    const open=button('m3in-primary','Открыть переписку',event=>{
+    const open=button('m3in-primary',row.freshQuestion?'Перейти к ответу':'Открыть переписку',event=>{
       if (event.detail>1 || !chat.contains(card) || selected || busy || visible.get(row)!==item ||
           (connect && !doc.hasFocus())) return;
       openRow(row,item);
@@ -1269,12 +1288,17 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     heading.append(el('strong','',row.name||'Без имени'),el('small','',channelLabel(row)));
     item.append(heading);
     if (ideas && row.action) {
-      const [action,reason,phrase]=ideaFor(row);
       item.dataset.action=row.action;
-      const label=el('span','m3in-action',action);
-      label.title=reason;
-      item.append(label);
-      if (phrase) item.append(el('span','m3in-sample',phrase));
+      const meta=el('span','m3in-meta');
+      const when=row.recorded?briefTime(row.recorded):calendarDay(row.day);
+      const stamp=el(when?'time':'span','m3in-date',when||'Дата неизвестна');
+      if (when) stamp.dateTime=row.recorded||row.day;
+      if (row.recorded) stamp.title='Московское время';
+      const reason=row.due?'Срок · '+briefTime(row.due):
+        row.action==='assign'?'Без менеджера':row.action==='task'?'Срок наступил':
+        row.priority==='unassigned'?'Без менеджера':row.freshQuestion?'Ждёт ответа':ideaFor(row)[1];
+      meta.append(stamp,el('span','m3in-action',reason));
+      item.append(meta);
     }
     item.append(el('span','m3in-preview',row.preview||'Нет текста'));
     item.classList.toggle('m3in-has-draft',hasDraft(row));
@@ -1370,10 +1394,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     lastFilter=filterRows(q,restore);
     // A reply already sent by a colleague stays searchable in Dialogues.
     // Stable sort preserves server order within each kind of action.
-    const rank={task:0,reply:1,assign:2};
     renderDecisions();
     const matches=ideas ? lastFilter.found.filter(row=>row.action!=='review' && !decisions.has(draftKey(row)))
-      .sort((a,b)=>(rank[a.action]??3)-(rank[b.action]??3)) : lastFilter.found;
+      .sort((a,b)=>ideaRank(a)-ideaRank(b)) : lastFilter.found;
     // Capture before removing the rows. Only an exact return through empty
     // results can restore the independent list, never the whole search column.
     const editing=!restore && prior?.channel===selectedChannel && q!==prior.query;
@@ -1405,7 +1428,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     visible=next;
     if (!queuedOpen) showFirstIdea();
     notice.textContent=(!matches.length ? (selectedChannel || q?'Ничего не найдено. ':ideas && rows.length?'В загруженных диалогах пока нет идей. ':'Нет открытых диалогов. ') : '')+
-      (more?'Загружены первые '+rows.length+' диалогов.':'');
+      (!ideas && more?'Загружены первые '+rows.length+' диалогов.':'');
     if (!restore) {
       side.scrollTop=0;
       list.scrollTop=returning && list.clientWidth===returning.width ? returning.top : 0;
@@ -1936,6 +1959,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         const stamp=el('time','',clockText);
         stamp.dateTime=message.createdAt;
         label.append(' · ',stamp);
+      } else if (/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(message.createdAt)) {
+        const day=message.createdAt.slice(0,10), date=calendarDay(day);
+        if (date) {
+          const stamp=el('time','',date);
+          stamp.dateTime=day;
+          label.append(' · ',stamp);
+        }
       }
       bubble.append(label);
       if (message.text) bubble.append(el('p','',message.text));
@@ -2036,6 +2066,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       wipe();
       search.disabled=true;
       if (view.state==='unavailable') recovery='unavailable';
+      else if (connect && view.state==='cleared' && !recovery) recovery='paused';
       if (recovery==='unavailable') {
         notice.textContent='Не удалось открыть диалоги.';
         if (connect) notice.append(' ',reopen());
@@ -2059,10 +2090,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     unbind=bindManager3Lifetime(reader,sessionEvents,page);
     loadList();
   }
-  function admitWhenActive() {
-    if (closed || connecting || reader || root.hidden || doc.hidden || !doc.hasFocus()) return;
+  function admitWhenActive(event) {
+    if (closed || root.hidden || doc.hidden || !doc.hasFocus() || (reader && event?.target===reload)) return;
+    // The paused view has already discarded every private field. Re-read
+    // once with the original session binding. Refusal and offline stay manual.
+    if (reader) {
+      if (recovery==='paused') loadList();
+      return;
+    }
+    if (connecting) return;
     connecting=true;
-    page.removeEventListener('focus',admitWhenActive);
     notice.textContent='Проверяем доступ…';
     boundedManagerRead(lifetime,signal=>connect({signal,onDenied:revoke})).then(start).catch(revoke);
   }
@@ -2077,7 +2114,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // Cancel the pending admission or private snapshot. Network hints do not
     // authorize a retry or prevent an explicit refresh on the same session.
     if (!reader) return pause();
-    if (!busy && search.disabled) return; // Keep the existing pause or denial.
+    if (recovery==='unavailable') return;
     recovery='offline';
     reader.clear();
   }
@@ -2147,8 +2184,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (closed) return;
     if (root.hidden || records.some(change=>change.oldValue===null)) reader?.clear();
     if (root.hidden) return;
-    if (reader) loadList();
-    else if (connect) admitWhenActive();
+    if (connect) admitWhenActive();
+    else if (reader) loadList();
   });
   let stopWatch, unbind;
   function revoke() {
@@ -2163,6 +2200,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     page.removeEventListener('blur',pause);
     page.removeEventListener('offline',onDisconnect);
     page.removeEventListener('focus',admitWhenActive);
+    page.removeEventListener('pageshow',admitWhenActive);
+    doc.removeEventListener('pointerup',admitWhenActive);
     doc.removeEventListener('visibilitychange',onVisibility);
     stopWatch?.();
     sessionEvents.removeEventListener('change',revoke);
@@ -2192,7 +2231,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const next=target.dataset.view==='ideas';
       if (next!==ideas) {
         ideas=next;
-        title.textContent=ideas?'Очередь':'Диалоги';
+        title.hidden=ideas;
         cancelOpen();
         cancelHold();
         visible.clear();
@@ -2223,6 +2262,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     page.addEventListener('pagehide',revoke);
     if (connect) {
       page.addEventListener('focus',admitWhenActive);
+      page.addEventListener('pageshow',admitWhenActive);
+      doc.addEventListener('pointerup',admitWhenActive);
       page.addEventListener('blur',pause);
       page.addEventListener('offline',onDisconnect);
       doc.addEventListener('visibilitychange',onVisibility);

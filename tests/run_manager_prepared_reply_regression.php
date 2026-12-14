@@ -873,14 +873,17 @@ function preparedReplyManager3Inbox(): void
     $pdo=preparedReplyFixture();
     preparedReplyPortraitSchema($pdo);
     $viewer=static fn():int=>2;
+    // Keep the baseline outside the current activity window on any CI date.
+    $pdo->mutate("UPDATE conversations SET last_message_at='2020-01-01 10:00:00' WHERE id=101");
     $read=static fn()=>Manager3InboxSnapshot::read($viewer);
     $start=count($pdo->executed);
     $single=$read();
     $cost=count($pdo->executed)-$start;
+    $day=substr($pdo->query('SELECT created_at FROM messages WHERE id=2')->fetchColumn(),0,10);
     preparedReplyCheck('M3 list uses working name and current message only',
         ($single['conversations'][0]??null)===['id'=>101,'project_key'=>'anytour','channel'=>'telegram',
             'display_name'=>'PRIVATE working label','last_preview_text'=>'Подберите тур в Турцию на двоих, бюджет 200000 рублей.',
-            'priority_reason'=>'recent','next_action'=>'reply','latest_message_id'=>2] && !$single['has_more'] && $single['viewer_id']===2);
+            'priority_reason'=>'recent','next_action'=>'reply','message_day'=>$day,'latest_message_id'=>2] && !$single['has_more'] && $single['viewer_id']===2);
     $dir=sys_get_temp_dir().'/m3-portrait-'.bin2hex(random_bytes(6));
     mkdir($dir,0700);
     $fetches=0;
@@ -1036,6 +1039,24 @@ function preparedReplyManager3Inbox(): void
     preparedReplyCheck('M3 classifies only the visible 100 without reordering dialogues',
         $ordered['has_more'] && array_column($ordered['conversations'],'id')===[201,104,...range(301,204)]
         && array_count_values(array_column($ordered['conversations'],'next_action'))===['task'=>1,'assign'=>1,'review'=>96,'reply'=>2]);
+    // A fresh question outside the old page must win before LIMIT, even
+    // when an entire page of historic overdue tasks is still open.
+    $now=time()-60;
+    $clock=json_encode(ConversationRecordClock::stamp([], $now),JSON_THROW_ON_ERROR);
+    $local=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('Y-m-d H:i:s');
+    $pdo->mutate("INSERT INTO lead_tasks VALUES ".implode(',',array_map(
+        static fn($id)=>"($id,$id,1,'open','2020-01-02 00:00:00')",range(204,301))).",
+        (104,104,1,'open','2020-01-02 00:00:00');
+        UPDATE conversations SET last_message_at='$local' WHERE id=203;
+        UPDATE messages SET metadata_json=".$pdo->quote($clock)." WHERE id=7");
+    $urgent=$read();
+    $top=$urgent['conversations'][0]??[];
+    preparedReplyCheck('M3 selects a current question ahead of historic overdue work and supplies a verified instant',
+        ($top['id']??0)===203 && ($top['fresh_question']??false) && ($top['recorded_at']??'')===gmdate('Y-m-d\TH:i:s\Z',$now)
+        && ($urgent['conversations'][1]['task_due_at']??'')==='2020-01-02T00:00:00Z' && $urgent['has_more']);
+    $pdo->mutate("DELETE FROM lead_tasks WHERE id>=204 OR id=104;
+        UPDATE conversations SET last_message_at=NULL WHERE id=203;
+        UPDATE messages SET metadata_json=NULL WHERE id=7");
     $checks=0;
     $updated=Manager3InboxSnapshot::read(static function()use(&$checks,$pdo):int{
         if(++$checks===2)$pdo->mutate("UPDATE lead_tasks SET status='done' WHERE conversation_id=201;
