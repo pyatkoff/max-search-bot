@@ -168,10 +168,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return fees;
   }
   function describeBags(plan,fees) {
-    if (withoutBags(plan)) return 'без сдаваемого багажа';
-    const count='мест сдаваемого багажа туда '+plan.outBags+', обратно '+plan.inBags;
-    if (!fees.length) return count+'. Включено в стоимость';
-    return count+'. В итог входит доплата за всю группу '+fees.map(([leg,amount])=>leg+' '+rubles(amount)).join(' и ');
+    if (withoutBags(plan)) return 'Перелёт без сдаваемого багажа';
+    const count='Сдаваемый багаж (мест) — туда '+plan.outBags+', обратно '+plan.inBags;
+    if (!fees.length) return count+'. Багаж включён в стоимость';
+    return count+'. В цену входит доплата за группу '+fees.map(([leg,amount])=>leg+' '+rubles(amount)).join(' и ');
   }
   function tripSummary(plan) {
     if (!/^[1-9]\d?$/.test(plan.people)) return null;
@@ -189,7 +189,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const total=charges.reduce((sum,amount)=>sum+amount,base), baggage=describeBags(plan,fees);
       facts.push({number:index+1,hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),base,baggage,total,charges});
       lines.push(hotel.trim()+' · '+rubles(total)+' за всех\n'+dateLabel(depart)+' — '+outbound.trim()+
-        '\n'+dateLabel(back)+' — '+inbound.trim()+'\nБагаж — '+baggage+'.');
+        '\n'+dateLabel(back)+' — '+inbound.trim()+'\n'+baggage+'.');
     }
     if (!facts.length) return null;
     return {text:'Туристов — '+plan.people+'.\n'+lines.join('\n\n'),people:plan.people,facts};
@@ -271,14 +271,18 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function oldTotal(text,retired) {
     if (!retired?.totals.size && !retired?.fees.size) return false;
     const amounts=canonical(text).matchAll(/(?:^|[^0-9.,])(\d{1,3}(?: \d{3}){1,3}|\d{1,10})(?:[.,](\d{1,2}))?(?!\d|[.,]\d)(?:\s*(тыс(?:яч[аиу]?)?|₽|руб(?:лей|ля|ль)?|р)(?![а-яё]))?/giu);
-    for (const [,whole,fraction,unit] of amounts) {
+    for (const match of amounts) {
+      const [,whole,fraction,unit]=match;
       const cents=Number(whole.replaceAll(' ',''))*100+Number((fraction||'').padEnd(2,'0'));
       // A small bare number can be a room, date or flight number.
-      if (!unit && cents<100000) continue;
       const amount=cents*(/^т/i.test(unit)?1000:1);
-      if (retired.totals.has(amount)) return true;
-      // Bare flight numbers often coincide with a previous supplement.
-      if ((unit || whole.includes(' ')) && retired.fees.has(amount)) return true;
+      if ((unit || cents>=100000) && retired.totals.has(amount)) return true;
+      if (!retired.fees.has(amount)) continue;
+      if (unit || whole.includes(' ')) return true;
+      // Bare flight numbers often coincide with a supplement. Require a
+      // price cue immediately before an unformatted number without a unit.
+      const prefix=match.input.slice(Math.max(0,match.index-32),match.index+1);
+      if (/(?:^|[^а-яё])(?:доплат[аыуе]|доплатить|за багаж) *(?:—|-|:|=)? *$/iu.test(prefix)) return true;
     }
     return false;
   }
@@ -359,7 +363,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         const wrap=el('label','',label);
         const control=el(type==='select'?'select':'input','');
         if (type==='select') {
-          for (const [v,title] of [['','Уточнить'],['included','Весь указанный багаж включён'],['extra','Доплата по направлениям']]) {
+          for (const [v,title] of [['','Уточнить'],['included','Включён в цену'],['extra','С доплатой']]) {
             const option=el('option','',title);
             option.value=v;
             control.append(option);

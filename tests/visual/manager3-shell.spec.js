@@ -4966,6 +4966,8 @@ for (const width of [320,390,1160]) {
     await expect(review).toBeDisabled();
     await field.fill('Багаж за оба перелёта 6 000 ₽.');
     await expect(review).toBeDisabled();
+    await field.fill('Доплата 3000. Рядом пляж.');
+    await expect(review).toBeDisabled({timeout:1000});
     await field.fill('Рейс SU 3000. Рядом пляж.');
     await expect(review).toBeEnabled({timeout:1000});
     await review.check();
