@@ -920,12 +920,24 @@ function hook_has_local_attempt(array $pending): bool {
 function monitor_hook_telegram_button_pending(array $state): bool {
     $pending=$state['pending']??[];
     $cycle=$state['nightly_cycle']??[];
-    return ($cycle['native_receipt_sha256']??null)==='7ea916ace289cd36b918b5db929f6bd567ef7c6b82b9a1d6b3849ddff037973b'
-        && ($cycle['collection_started_at']??null)==='2026-12-11T02:30:02+00:00'
-        && ($cycle['state']??null)==='started'
+    $tv=$pending['tourvisor_hotel_id']??null;
+    $operation=$pending['operation']??null;
+    $receipt=$cycle['native_receipt_sha256']??null;
+    if ($tv===66860) {
+        // The original receipt and operation are one indivisible identity.
+        if (!is_string($receipt) || !is_string($operation)
+            || !preg_match('/\Acommercial-monitor-price-h66860-[a-f0-9]{64}\z/D',$operation)
+            || hash('sha256',$receipt.'|'.$operation)!=='10c97f2011de1f4763060305d62440b701b7823bc7ba531226d8f545d9b9a77d'
+            || ($cycle['collection_started_at']??null)!=='2026-12-14T05:30:02+00:00'
+            || ($pending['at']??null)!=='2026-12-14T06:08:53+00:00' || isset($state['feed_batch'])) return false;
+    } elseif ($tv!==2591 || $receipt!=='7ea916ace289cd36b918b5db929f6bd567ef7c6b82b9a1d6b3849ddff037973b'
+        || ($cycle['collection_started_at']??null)!=='2026-12-11T02:30:02+00:00'
+        || $operation!=='commercial-monitor-price-h2591-a791a7471d91f67b290d8698c363d96c8d574d29831fb4775009bed6d2eeba56') {
+        return false;
+    }
+    return ($cycle['state']??null)==='started'
         && ($pending['collector_cycle']??null)===monitor_hook_preflight_cycle_identity($cycle)
-        && ($pending['tourvisor_hotel_id']??null)===2591 && ($pending['phase']??null)==='post_started'
-        && ($pending['operation']??null)==='commercial-monitor-price-h2591-a791a7471d91f67b290d8698c363d96c8d574d29831fb4775009bed6d2eeba56'
+        && ($pending['phase']??null)==='post_started'
         && ($pending['defer_feed']??null)===true && !isset($pending['feed_operation'])
         && ($pending['child_failure']['exit_code']??null)===2
         && ($pending['child_failure']['error']??null)==='telegram_button_outcome_not_confirmed';
@@ -935,15 +947,22 @@ function monitor_hook_hold_telegram_button_attempt(array $state, array $child, i
     $reason='hook_telegram_button_evidence_changed_stop';
     $pending=$state['pending']??[];
     $artifact=$pending['attempt_readback']??[];
-    $siblings=array_keys($state['feed_batch']['pairs']??[]);sort($siblings);
-    $urls=['max'=>'https://max.ru/channel_anytour/AaHp6rt9fyg','telegram'=>'https://t.me/any_toour/775'];
     monitor_price_require(monitor_hook_telegram_button_pending($state)
-        && ($child['complete']??false)===false && ($child['feed_binding']['posts']??null)===$urls
-        && ($state['feed_batch']['cycle']??null)===$pending['collector_cycle']
-        && array_key_exists('started',$state['feed_batch']) && $state['feed_batch']['started']===null
-        && $siblings===[2810,43236,50869,51238,77625],$reason);
-
-    $logical='commercial-hotel-2591-v1';
+        && ($child['complete']??false)===false && ($child['operation']??null)===$pending['operation'],$reason);
+    $tv=$pending['tourvisor_hotel_id'];
+    if ($tv===66860) {
+        $urls=['max'=>'https://max.ru/channel_anytour/AaHqRG4QLAY','telegram'=>'https://t.me/any_toour/827'];
+        $messageId='827';
+    } else {
+        $urls=['max'=>'https://max.ru/channel_anytour/AaHp6rt9fyg','telegram'=>'https://t.me/any_toour/775'];
+        $messageId='775';
+        $siblings=array_keys($state['feed_batch']['pairs']??[]);sort($siblings);
+        monitor_price_require(($state['feed_batch']['cycle']??null)===$pending['collector_cycle']
+            && array_key_exists('started',$state['feed_batch']) && $state['feed_batch']['started']===null
+            && $siblings===[2810,43236,50869,51238,77625],$reason);
+    }
+    monitor_price_require(($child['feed_binding']['posts']??null)===$urls,$reason);
+    $logical='commercial-hotel-'.$tv.'-v1';
     foreach($urls as $platform=>$url){
         $post=$artifact['posts'][$platform]??[];
         $plan=$child['posts'][$platform.':'.$logical]['plan']??[];
@@ -978,7 +997,7 @@ function monitor_hook_hold_telegram_button_attempt(array $state, array $child, i
         && ($telegram['state']??null)==='provider_response_recorded' && !isset($telegram['receipt'])
         && ($response['http']??null)===200 && ($response['data']['ok']??null)===true
         && (string)($message['chat']['id']??'')==='-1002262666616' && ($message['chat']['type']??null)==='channel'
-        && (string)($message['message_id']??'')==='775' && $telegram['plan']['message_id']==='775'
+        && (string)($message['message_id']??'')===$messageId && $telegram['plan']['message_id']===$messageId
         && ($snapshot['post_url']??null)===$urls['telegram'] && ($message['caption']??null)===$telegram['plan']['text']
         && count($photos)===1 && ($photos[0]['type']??null)==='image'
         && 'telegram:'.($photos[0]['file_unique_id']??'')===$telegram['plan']['photo_signature']
@@ -994,12 +1013,12 @@ function monitor_hook_hold_telegram_button_attempt(array $state, array $child, i
     // Account for the original attempt without accepting its result or adding it to a feed batch.
     $next=monitor_hook_apply_attempt_readback($state,$child,['max'=>'unavailable','telegram'=>'unavailable'],[
         'hotel-posts-telegram.xml'=>'unavailable','hotel-posts-max.xml'=>'unavailable','hotel-posts-all.xml'=>'unavailable'],$now);
-    return monitor_hook_close_interrupted_attempt($next,$pending,$child,$next['holds'][2591]['reason'],$now);
+    return monitor_hook_close_interrupted_attempt($next,$pending,$child,$next['holds'][$tv]['reason'],$now);
 }
 
 function hook_reconcile_telegram_button_hold(array &$state,$lock,string $installed,callable $allow):void {
     $operation=$state['pending']['operation']??'';
-    hook_need(is_string($operation) && preg_match('/\Acommercial-monitor-price-h2591-[a-f0-9]{64}\z/D',$operation)===1,
+    hook_need(monitor_hook_telegram_button_pending($state),
         'hook_telegram_button_evidence_changed_stop');
     $path='/var/www/anytoour/data/channel-post-operations/'.$operation.'/receipt.jsonl';
     hook_need(realpath($path)===$path && is_file($path) && !is_link($path),'hook_telegram_button_receipt_unavailable_stop');
@@ -1014,7 +1033,10 @@ function hook_reconcile_telegram_button_hold(array &$state,$lock,string $install
         $raw=stream_get_contents($receipt,10000001);
         hook_need(is_string($raw) && strlen($raw)<=10000000 && strlen($raw)===($opened['size']??null),
             'hook_telegram_button_receipt_unavailable_stop');
-        hook_need(hash('sha256',$raw)==='5e82812a2164b28a8fd558da078b2e0b1bbdf0812d1a638da59605f2a607edb6',
+        $digest=hash('sha256',$raw);
+        hook_need($state['pending']['tourvisor_hotel_id']===66860
+            ? hash('sha256',$operation.'|'.$digest)==='4f41aaca1dc78b36352921264c307a616604f74f061b8c7c0b6fbc455c1d6b75'
+            : $digest==='5e82812a2164b28a8fd558da078b2e0b1bbdf0812d1a638da59605f2a607edb6',
             'hook_telegram_button_evidence_changed_stop');
         $child=monitor_hook_parse_journal($raw,$operation);
         $adapter='integrations/ChannelPostIncomingAdapter.php';
