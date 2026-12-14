@@ -293,7 +293,7 @@ final class ManagerAutomaticDraftService
         $source=ManagerPreparationEligibility::source($pdo,$conversationId);
         if($source===null)return $status;
         $id=ManagerPreparedReplyService::automaticJobId($conversationId,$source['id']);
-        $q=$pdo->prepare("SELECT status,expires_at FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
+        $q=$pdo->prepare("SELECT status,expires_at,customer_input_revision FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
             AND latest_message_id=?");
         $q->execute([$id,$viewer,$displayedLatest]);
         $job=$q->fetch(PDO::FETCH_ASSOC);
@@ -302,8 +302,11 @@ final class ManagerAutomaticDraftService
         if($job!==false&&$job['status']!=='ready'&&$job['expires_at']<=gmdate('Y-m-d H:i:s'))return $status;
         if(($job['status']??null)!=='ready'){
             // Only a recent server-stamped input may start a bounded browser probe.
-            if(!$checkPending||$source['id']!==$displayedLatest||$source['recorded_at']===null)return $status;
+            if(!$checkPending||$source['recorded_at']===null)return $status;
             if($job!==false&&$job['status']!=='pending')return $status;
+            // A service reply can follow the customer. In that case require a
+            // real pending job for both this screen and the same customer input.
+            if($source['id']!==$displayedLatest&&($job['customer_input_revision']??null)!==$source['revision'])return $status;
             $age=time()-$source['recorded_at'];
             if($age<0||$age>=12)return $status;
             $latest=$pdo->prepare('SELECT MAX(id) FROM messages WHERE conversation_id=?');
@@ -316,6 +319,12 @@ final class ManagerAutomaticDraftService
         return $status;
     }
 
+    /** A browser receipt identifies one immutable attempt without exposing the queue ID. */
+    public static function ghostVersion(string $job): string
+    {
+        return hash('sha256','ghost-ui-v1:'.$job);
+    }
+
     private static function readySuggestion(int $conversationId,int $viewer,int $displayedLatest,?array $snapshot,array $source,string $id): ?array
     {
         $ready=$snapshot===null
@@ -325,7 +334,8 @@ final class ManagerAutomaticDraftService
         if(($ready['job_id']??null)!==$id||($ready['latest_message_id']??null)!==$displayedLatest
             ||($proposal['next_action']??null)==='no_contact'||empty($proposal['should_draft']))return null;
         if(ManagerPreparationEligibility::source(ConversationDb::connection(),$conversationId)!==$source)return null;
-        return ['state'=>'ready','last_tourist_message_id'=>$source['id'],'latest_message_id'=>$displayedLatest,'draft'=>$proposal['draft'],
+        return ['state'=>'ready','ghost_version'=>self::ghostVersion($id),
+            'last_tourist_message_id'=>$source['id'],'latest_message_id'=>$displayedLatest,'draft'=>$proposal['draft'],
             'next_action'=>$proposal['next_action'],'prepared_at'=>$ready['prepared_at'],'expires_at'=>$ready['expires_at']];
     }
 }

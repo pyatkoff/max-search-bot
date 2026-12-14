@@ -205,12 +205,15 @@ if($action==='ghost_text_status'){
 }
 if($action==='ghost_text_event'){
     $cid=$data['conversation_id']??null;$mid=$data['message_id']??null;$event=$data['event']??null;
-    if(!is_int($cid)||!is_int($mid)||!is_string($event))out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
+    $version=$data['ghost_version']??null;
+    if(!is_int($cid)||!is_int($mid)||!is_string($event)
+        ||(array_key_exists('ghost_version',$data)&&(!is_string($version)||!preg_match('/^[a-f0-9]{64}$/D',$version))))
+        out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
     session_write_close();
     try{
         require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
         ProjectAccessService::initializeReadOnly();
-        $recorded=ManagerGhostTextTelemetry::record($cid,(int)$m['id'],$mid,$event);
+        $recorded=ManagerGhostTextTelemetry::record($cid,(int)$m['id'],$mid,$event,$version);
     }catch(Throwable $ignored){$recorded=false;}
     out(['ok'=>true,'recorded'=>$recorded]);
 }

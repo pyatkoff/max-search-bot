@@ -47,7 +47,7 @@ final class ManagerPreparedReplyService
         return self::automaticHead($conversationId,$touristMessageId)[0];
     }
 
-    private static function automaticBaseId(int $conversationId, int $touristMessageId): string
+    public static function automaticBaseId(int $conversationId, int $touristMessageId): string
     {
         static $contract = null;
         $contract ??= hash('sha256',serialize([
@@ -266,7 +266,10 @@ final class ManagerPreparedReplyService
                         // browser. Clock expiry alone must not trigger hourly inference.
                         $reuse=$sameInput&&!$renewExpired;
                         if($same){
-                            $reuse=$reuse||self::currentRow($prior)||self::noContact($prior,$snapshot)
+                            // An editor opening has no triggering message. It can
+                            // fill a missing revision, but cannot spend a retry.
+                            $opening=$captureCurrent&&!isset($candidate['tourist_message_id']);
+                            $reuse=$reuse||$opening||self::currentRow($prior)||self::noContact($prior,$snapshot)
                                 ||self::renewableUntil($prior)!==null;
                             if(!$reuse&&$generation>0){
                                 $last=self::previousAutomatic($pdo,$cid,$source['id'],$id,$generation);

@@ -10,7 +10,7 @@ final class ManagerGhostTextTelemetry
     private const TAKE='manager_waiting_ghost_at_take';
     private const UI=['shown','accepted','edited'];
 
-    public static function record(int $cid,int $manager,int $message,string $event): bool
+    public static function record(int $cid,int $manager,int $message,string $event,?string $version=null): bool
     {
         if(ProjectConfig::projectId()!=='anytour'||!in_array($event,self::UI,true)||$cid<1||$manager<1||$message<1)return false;
         $pdo=ConversationDb::connection();
@@ -19,7 +19,7 @@ final class ManagerGhostTextTelemetry
         $latest->execute([$cid]);$displayedLatest=(int)$latest->fetchColumn();$latest->closeCursor();
         $suggestion=ManagerAutomaticDraftService::suggestion($cid,$manager,$displayedLatest);
         if(($suggestion['last_tourist_message_id']??null)!==$message)return false;
-        $job=ManagerPreparedReplyService::automaticJobId($cid,$message);
+        if($version!==null&&$version!==$suggestion['ghost_version'])return false;
         $type='manager_ghost_'.$event;
 
         $pdo->beginTransaction();
@@ -29,6 +29,12 @@ final class ManagerGhostTextTelemetry
                 AND is_test=0 AND status='manager'".$suffix);
             $q->execute([$cid,$manager]);$owned=$q->fetchColumn()!==false;$q->closeCursor();
             if(!$owned)return false;
+
+            // A same-ID edit may have replaced the job since the authorized read.
+            // Legacy tabs can identify only the original attempt.
+            $job=ManagerPreparedReplyService::automaticJobId($cid,$message);
+            if($suggestion['ghost_version']!==ManagerAutomaticDraftService::ghostVersion($job)
+                ||($version===null&&$job!==ManagerPreparedReplyService::automaticBaseId($cid,$message)))return false;
 
             $q=$pdo->prepare('SELECT MAX(id) FROM messages WHERE conversation_id=?');
             $q->execute([$cid]);$latest=(int)$q->fetchColumn();$q->closeCursor();
