@@ -29,13 +29,22 @@ final class Manager3InboxSnapshot
             if (count($visible) !== count($page) || $sessionActor() !== $actor
                 || $pdo->inTransaction() || !self::stillOpen($pdo, $page)
                 || !Manager3ReadAccess::admitted($actor)) return null;
-            $rows = [];
+            // Group only the visible page, preserving its SQL order within each action.
+            $groups = ['task'=>[], 'reply'=>[], 'assign'=>[], 'review'=>[]];
             foreach (array_slice($visible, 0, 100) as $row) {
                 $reason = $row['due'] !== null ? 'task_due' : ($row['manager_id'] === null ? 'unassigned' : 'recent');
-                $rows[] = ['id'=>(int)$row['id'], 'project_key'=>'anytour', 'channel'=>$row['channel'],
-                    'display_name'=>$row['display_name'], 'last_preview_text'=>self::preview($row),
-                    'priority_reason'=>$reason];
+                [$preview, $reply] = self::preview($row);
+                $next = match (true) {
+                    $reason === 'task_due' => 'task',
+                    $reply => 'reply',
+                    $reason === 'unassigned' => 'assign',
+                    default => 'review',
+                };
+                $groups[$next][] = ['id'=>(int)$row['id'], 'project_key'=>'anytour', 'channel'=>$row['channel'],
+                    'display_name'=>$row['display_name'], 'last_preview_text'=>$preview,
+                    'priority_reason'=>$reason, 'next_action'=>$next];
             }
+            $rows = array_merge(...array_values($groups));
             return ['ok'=>true, 'viewer_id'=>$actor, 'has_more'=>count($visible)>100, 'conversations'=>$rows];
         } catch (Throwable $ignored) {
             return null;
@@ -91,22 +100,30 @@ final class Manager3InboxSnapshot
         return true;
     }
 
-    private static function preview(array $row): string
+    /** @return array{string,bool} Safe preview and whether the last row is a customer text to answer. */
+    private static function preview(array $row): array
     {
         $raw = $row['metadata_json'];
-        if ($raw !== null && strlen($raw)>4096) return '';
+        if ($raw !== null && strlen($raw)>4096) return ['', false];
         $metadata = $raw === null ? [] : json_decode($raw, true);
-        if (!is_array($metadata)) return '';
+        if (!is_array($metadata)) return ['', false];
         $action = ManagerCallbackPresentationService::fromMessage($row, $metadata);
-        if ($action) return $action['label'];
+        if ($action) return [$action['label'], false];
         $text = (string)$row['text'];
         if ($row['sender_type']==='manager') $text = html_entity_decode($text, ENT_QUOTES|ENT_HTML5, 'UTF-8');
         $attachments = $metadata['attachments'] ?? null;
         if (is_array($attachments) && array_is_list($attachments) && preg_match('/^\s*$/uD', $text)) {
             foreach ($attachments as $file) {
-                if (is_array($file) && in_array($file['type'] ?? null, ['image','video','audio','file'], true)) return 'Вложение';
+                if (is_array($file) && in_array($file['type'] ?? null, ['image','video','audio','file'], true)) return ['Вложение', false];
             }
         }
-        return $text;
+        // Never promote a service event or a recorder-generated attachment description.
+        $reply = $row['direction'] === 'inbound' && $row['sender_type'] === 'customer'
+            && ($metadata['type'] ?? 'message') === 'message'
+            && empty($metadata['is_bot']) && empty($metadata['is_deleted'])
+            && !($attachments && str_starts_with($text, '📎 '))
+            && preg_match('/[\p{L}\p{N}]/u', $text) === 1
+            && preg_match('~\A\s*/start(?:\s+\S+)?\s*\z~iu', $text) === 0;
+        return [$text, $reply];
     }
 }
