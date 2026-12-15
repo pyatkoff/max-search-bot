@@ -565,8 +565,11 @@ def volume_case(root, outcome, other, nonce, *, answer, observe, challenges, bas
                 newer_install_before_git_refused=True, revoked_before_git_refused=True, writes_replayed=0)
 
 
-def restart_receipt(*, with_recovery=False, with_volume=False, with_owner=False, with_sync=False):
+def restart_receipt(*, with_recovery=False, with_volume=False, with_owner=False, with_sync=False,
+                    with_supervisor=False):
     results, evidence, volumes, owners, syncs = [], [], [], [], []
+    supervisors = []
+    with_sync = with_sync or with_supervisor
     with_owner = with_owner or with_sync
     for phase in ('before', 'switched'):
         with tempfile.TemporaryDirectory() as tmp:
@@ -669,6 +672,9 @@ def restart_receipt(*, with_recovery=False, with_volume=False, with_owner=False,
                                  restored_cache_refused=True, installation_unchanged=True, writes_replayed=0))
             # A separate history starting from the original handoff and
             # restored volume. No in-memory responses after this stop.
+            if with_supervisor:
+                from manager3_pair_supervisor import supervisor_case
+                supervisors.append(supervisor_case(root.parent, expected, observe, challenges, results[-1], reads))
             if with_sync:
                 syncs.append(uncertain_sync_case(authority, expected, observe, challenges, completion))
             if with_owner:
@@ -683,6 +689,8 @@ def restart_receipt(*, with_recovery=False, with_volume=False, with_owner=False,
         receipt.update(owner_restarts=owners)
     if with_sync:
         receipt.update(receipt_sync=syncs)
+    if with_supervisor:
+        receipt.update(supervisor_restarts=supervisors)
     if with_recovery:
         receipt.update(authority='anonymous_pipes', recovery=evidence)
     return receipt
