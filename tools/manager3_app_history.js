@@ -29,8 +29,8 @@ function origin(run) {
 function ownerRun(run,base,action,slot,completed) {
   R.runIdentity(run,{id:run.id,attempt:1,head:base,workflow:ROUTE,event:'workflow_dispatch',completed});
   check(Number.isSafeInteger(run.id) && run.id>0 && repository(run.repository) && repository(run.head_repository)
-    && run.name==='Manager3 interface request' && run.actor?.id===OWNER && run.triggering_actor?.id===OWNER
-    && run.display_title===title(action,slot) && run.created_at>=slot.updated_at
+    && run.display_title===title(action,slot) && (run.name==='Manager3 interface request' || run.name===run.display_title)
+    && run.actor?.id===OWNER && run.triggering_actor?.id===OWNER && run.created_at>=slot.updated_at
     && (completed ? R.stamp(run.updated_at) : run.status==='in_progress'),'manager3_route_origin');
 }
 

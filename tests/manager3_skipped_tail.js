@@ -32,10 +32,24 @@ module.exports = async function () {
   const clean=await select();
   assert.deepEqual(clean.runs,{total_count:2,workflow_runs:[own,parent]});
   assert.equal(clean.waiting,false);
+  for(const action of ['activate','rollback']){
+    const title=parent.display_title.replace('rollback',action);
+    const dynamic=await select(x=>{
+      x.parent.name=x.parent.display_title=title;
+      x.child.name=x.child.display_title;
+    });
+    assert.deepEqual(dynamic.runs.workflow_runs,[own,{...parent,name:title,display_title:title}]);
+    assert.equal(dynamic.waiting,false);
+  }
   const pending=await select(x=>Object.assign(x.child,{status:'queued',conclusion:null}));
   assert.equal(pending.waiting,true);
   assert.equal(pending.pending[0].run_id,'21');
   for(const change of [
+    x=>x.parent.name=x.parent.display_title.replace('rollback','activate'),
+    x=>x.parent.name=x.parent.display_title+' ', x=>x.parent.name=x.parent.display_title='other',
+    x=>x.parent.name=x.parent.display_title=x.parent.display_title.replace(':100:',':0100:'),
+    x=>x.parent.name=x.parent.display_title=x.parent.display_title.replace('12-15','02-31'),
+    x=>x.child.name=x.child.display_title+' ', x=>x.parent.display_title=undefined,
     x=>x.parent.event='push', x=>x.parent.path=C.CLOSER, x=>x.parent.actor.id++,
     x=>x.parent.run_attempt++, x=>x.parent.head_sha='b'.repeat(40), x=>x.parent.conclusion='success',
     x=>x.parent.updated_at='2026-12-15T11:00:00Z', x=>x.parent.display_title='other',

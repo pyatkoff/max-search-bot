@@ -109,6 +109,12 @@ module.exports=async function cases({setup,result}) {
   Object.assign(runs[1],{status:'in_progress',conclusion:null});
   const read=api.artifact;
   assert.equal((await rollback()).publisher.action,'rollback');
+  for(const run of runs)run.name=run.display_title;
+  const activation={...runs[0],status:'in_progress',conclusion:null};
+  await H.checkRequest(async()=>list('workflow_runs',[activation]),result);
+  await assert.rejects(H.checkRequest(async()=>list('workflow_runs',[{...activation,name:runs[1].name}]),result),
+    {code:'manager3_route_origin'});
+  assert.equal((await rollback()).publisher.action,'rollback');
   api.artifact=async meta=>{
     const bytes=await read(meta);
     if(meta.id===artifacts[runs[0].id].artifacts[0].id) state.comment.updated_at=stamp(15);
@@ -120,6 +126,15 @@ module.exports=async function cases({setup,result}) {
   Object.assign(runs[1],ready);
 
   const exec=prepare=>close({api,env,event,prepare,fetchImpl:state.fetchImpl,web});
+  // The event, REST detail and REST list may each use the workflow name or the exact run title.
+  const names=[env.PARENT_WORKFLOW,runs[1].display_title];
+  for(const fromEvent of names)for(const detail of names)for(const listed of names){
+    event.workflow_run.name=fromEvent;
+    runs[1].name=detail;
+    history.workflow_runs=[runs[0],{...runs[1],name:listed}];
+    assert.equal((await exec(true)).proof.expected_terminal,native);
+  }
+  history.workflow_runs=runs;
   const prepared=await exec(true);
   assert.equal(patches,0);
   assert.equal(prepared.proof.expected_terminal,native);
@@ -139,6 +154,14 @@ module.exports=async function cases({setup,result}) {
   }
   await reject(env,'GITHUB_RUN_ATTEMPT','2','manager3_closer_context');
   await reject(env,'CONFIGURE_RESULT','success','manager3_closer_context');
+  await reject(env,'PARENT_WORKFLOW',runs[1].display_title,'manager3_closer_context');
+  for(const run of [event.workflow_run,runs[1]]) {
+    await reject(run,'name',runs[0].display_title,'manager3_route_origin');
+    await reject(run,'display_title',runs[0].display_title,'manager3_route_origin');
+  }
+  await reject(event,'workflow_run',{...runs[1],name:'other',display_title:'other'},'manager3_route_origin');
+  await reject(history,'workflow_runs',[runs[0],{...runs[1],name:runs[1].name+' '}],'manager3_route_origin');
+  await reject(runs[0],'name',runs[1].display_title,'manager3_route_origin');
   await reject(tail,'display_title','deploy-proof:v1:5402:1','manager3_closer_origin');
   await reject(history,'total_count',3,'manager3_route_inventory');
   await reject(runs[0],'conclusion','failure','producer_not_successful');
