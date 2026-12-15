@@ -236,18 +236,34 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     item.revision={message:lines.join('\n'),retired};
   }
 
-  // This catches explicit previous totals, not all ways of quoting a price.
-  // A separate review covers conclusions without numbers and other wording.
-  function oldTotal(text,retired) {
-    if (!retired?.size) return false;
-    const amounts=canonical(text).matchAll(/(?:^|[^0-9.,])(\d{1,3}(?: \d{3}){1,3}|\d{1,10})(?:[.,](\d{1,2}))?(?!\d|[.,]\d)(?:\s*(тыс(?:яч[аиу]?)?|₽|руб(?:лей|ля|ль)?|р)(?![а-яё]))?/giu);
-    for (const [,whole,fraction,unit] of amounts) {
+  // Explicit prices in a draft are review cues only. Never build an offer
+  // or infer a verified price from a message.
+  function reviewDraft(text,revision,offers) {
+    const source=canonical(text);
+    const amounts=source.matchAll(/(?:^|[^0-9.,])(\d{1,3}(?: \d{3}){1,3}|\d{1,10})(?:[.,](\d{1,2}))?(?!\d|[.,]\d)(?:\s*(тыс(?:яч[аиу]?)?|т\. *р\.?|₽|руб(?:лей|ля|ль)?|р)(?![а-яё]))?/giu);
+    let required=!!revision && !!text.trim();
+    for (const match of amounts) {
+      const [,whole,fraction,unit]=match;
       const cents=Number(whole.replaceAll(' ',''))*100+Number((fraction||'').padEnd(2,'0'));
-      // A small bare number can be a room, date or flight number.
-      if (!unit && cents<100000) continue;
-      if (retired.has(cents*(/^т/i.test(unit)?1000:1))) return true;
+      const value=cents*(/^т/i.test(unit)?1000:1);
+      if ((unit || value>=1000*100) && revision?.retired.has(value)) {
+        return {required:true,conflict:'В тексте прежняя сумма. Исправьте её или уберите.'};
+      }
+      if (offers?.some(offer=>offer.total===value)) continue;
+      // A deposit or surcharge can differ from the trip total. Only a clear
+      // claim about the whole trip conflicts with all confirmed offers.
+      const start=match.index+match[0].search(/\d/);
+      const prefix=source.slice(Math.max(0,start-80),start);
+      const total=(!!unit || value>=1000*100) &&
+        /(?:(?:^|[.!?;\n]) *(?:итого(?: за всех)?|за всех)|(?:^|[^\p{L}])(?:полная цена тура|стоимость тура|тур(?: на двоих)? стоит))\s*[:—–-]?\s*$/iu.test(prefix);
+      if (total && offers?.length) {
+        return {required:true,conflict:'Итог в тексте не совпадает с подборкой. Исправьте сумму или уберите её.'};
+      }
+      // Ordinary dates and short flight numbers alone do not need a price check.
+      if (total || unit || whole.includes(' ') || value>=10000*100 ||
+          /(?:^|[^\p{L}])(?:доплата|аванс|цена|стоимость)\s*[:—–-]?\s*$/iu.test(prefix)) required=true;
     }
-    return false;
+    return {required};
   }
 
   function tripEditor(item,active,changed,onChange) {
@@ -555,7 +571,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const confirmText=el('label','m3in-verify-text'), verified=el('input','');
     verified.type='checkbox';
     verified.autocomplete='off';
-    confirmText.append(verified,'Сверил свой текст и вывод с новыми условиями');
+    const reviewLabel=el('span','');
+    confirmText.append(verified,reviewLabel);
     const preview=el('p','m3in-answer');
     preview.tabIndex=-1;
     preview.hidden=true;
@@ -619,8 +636,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (canCompare()) comparing=!comparing;
       update();
     });
-    const needsReview=()=>!!item.revision && !!field.value.trim();
-    const previousTotal=()=>oldTotal(field.value,item.revision?.retired);
+    const draftReview=quote=>reviewDraft(field.value,item.revision,quote?item.confirmed?.facts:null);
     function update() {
       const quote=trip.value();
       trip.update(!preview.hidden);
@@ -637,22 +653,25 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       idea.hidden=!available && !comparing;
       const hint=idea.hidden?'':suggestion.text;
       if (idea.textContent!==hint) idea.textContent=hint;
-      const revised=preview.hidden && !changed && quote!==null && trip.panel.hidden && item.revision;
-      confirmText.hidden=!revised || !needsReview();
-      const obsolete=!!revised && previousTotal();
-      verified.disabled=confirmText.hidden || obsolete;
+      const ready=preview.hidden && !changed && quote!==null && trip.panel.hidden;
+      const revised=ready && item.revision;
+      const {required,conflict}=ready?draftReview(quote):{};
+      confirmText.hidden=!required;
+      const prompt=revised?'Сверил свой текст и вывод с новыми условиями':'Сверил сумму и условия по текущему запросу';
+      if (required && reviewLabel.textContent!==prompt) reviewLabel.textContent=prompt;
+      verified.disabled=confirmText.hidden || !!conflict;
       only.hidden=confirmText.hidden || !quote;
       const warning=!preview.hidden?'':changed?'Диалог изменился. Обновите переписку перед сверкой.':
         quote===null?'Подборка требует сверки. Подтвердите условия и срок действия цен.':
-        revised?revised.message+(obsolete?'\nВ тексте прежняя сумма. Исправьте её или уберите.':
-          needsReview()?'\nСверьте суммы и выводы в своём тексте.':''):
+        revised?revised.message+(conflict?'\n'+conflict:required?'\nСверьте суммы и выводы в своём тексте.':''):
+        conflict || (required?'Сверьте сумму в тексте с актуальной ценой или уберите её.':
         quote && field.value?'Сверьте суммы и выводы в своём тексте с подборкой.':
-        review?'Сверьте ответ с последней репликой, условиями и полной ценой.':'';
+        review?'Сверьте ответ с последней репликой, условиями и полной ценой.':'');
       if (note.textContent!==warning) note.textContent=warning;
       note.hidden=!warning;
       check.disabled=changed || !trip.panel.hidden || quote===null || (!quote && !field.value.trim()) ||
-        (preview.hidden && needsReview() && (obsolete || !verified.checked));
-      check.textContent=!preview.hidden?'К правке':quote && field.value?'Сверил текст · посмотреть':review?'Сверил · посмотреть':'Предпросмотр';
+        !!conflict || (!!required && !verified.checked);
+      check.textContent=!preview.hidden?'К правке':required?'Предпросмотр':quote && field.value?'Сверил текст · посмотреть':review?'Сверил · посмотреть':'Предпросмотр';
       visible.get(row)?.classList.toggle('m3in-has-draft',hasDraft(row));
     }
     const insert=button('','Вставить Ghost',()=>{
@@ -684,7 +703,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (quote===null || (!quote && !field.value.trim())) {edit();update();return}
       if (inserted && !valid()) return sync(null);
       if (preview.hidden) {
-        if (needsReview() && (!verified.checked || previousTotal())) return update();
+        const {required,conflict}=draftReview(quote);
+        if (conflict || (required && !verified.checked)) return update();
         remember();
         preview.textContent=[field.value,quote].filter(Boolean).join('\n\n');
         preview.hidden=false;
@@ -730,8 +750,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (suggestion!==next || stale) comparing=false;
       suggestion=next;
       changed=stale;
-      if (stale) {verified.checked=false;trip.close()}
+      if (stale) trip.close();
       if (stale || (inserted && !valid())) {
+        verified.checked=false;
         if (!item.draft) field.value='';
         inserted=false;
         review=!!item.draft;
