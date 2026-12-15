@@ -23,6 +23,19 @@ READ_API = (
     'services/ManagerMaxMediaService.php', 'services/ManagerTelegramMediaService.php', 'services/MaxInboundMediaArchiveService.php',
     'services/Manager3ReadAccess.php', 'services/Manager3ReadHttp.php',
     'services/Manager3ConversationSnapshot.php', 'services/Manager3InboxSnapshot.php',
+    # Include shared access, routing and conversation readers in both switch
+    # and rollback evidence. Their bytes come from the installed APP only.
+    'services/ManagerRequestContext.php', 'services/ManagerAuthService.php',
+    'services/ManagerConversationAccessPolicy.php', 'services/ManagerSupervisorAccessService.php',
+    'services/RoutingAccessService.php', 'services/RegionalRoutingScopeService.php',
+    'services/ManagerAvailabilityService.php', 'services/RegionalTerritoryCatalog.php',
+    'services/ConversationEntryRegionService.php', 'services/ProjectConfiguration.php',
+    'services/ProjectAccessService.php', 'services/ProjectConfig.php',
+    'services/ConversationDb.php', 'services/ConversationRecordClock.php',
+    'services/ManagerConversationService.php', 'services/ManagerCustomerAvatarService.php',
+    'services/ManagerCallbackPresentationService.php', 'services/ManagerAiDraftContextService.php',
+    'services/ManagerAutomaticDraftService.php', 'services/ManagerPreparationEligibility.php',
+    'services/ManagerPreparedReplyService.php',
 )
 
 REVIEW_ONLY = ('manager3/README.md', 'tests/visual/manager3-shell.spec.js')

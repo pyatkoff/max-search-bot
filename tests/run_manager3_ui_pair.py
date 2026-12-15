@@ -143,7 +143,8 @@ class Pair(unittest.TestCase):
 
     def test_recheck_both_directories_and_installed_api_before_rollback(self):
         observe = pair.page._observe
-        for target in ('api', 'standby', 'current'):
+        for target in ('api', 'services/ManagerRequestContext.php',
+                       'services/ManagerConversationAccessPolicy.php', 'standby', 'current'):
             seen = []
 
             def drift(app, files, version):
@@ -154,6 +155,8 @@ class Pair(unittest.TestCase):
                     if target == 'api':
                         path = app / 'services/Manager3ReadHttp.php'
                         path.write_bytes(path.read_bytes() + b' ')
+                    elif target.startswith('services/'):
+                        (app / target).write_bytes((fixtures.ROOT / target).read_bytes() + b' ')
                     elif target == 'standby':
                         path = registry / self.first[1] / 'reader.js'
                         copy = app.parent / 'copy'
