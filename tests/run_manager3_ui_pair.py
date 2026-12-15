@@ -139,6 +139,11 @@ class Pair(unittest.TestCase):
         self.assertNotEqual(other['review_sha256'], b['review_sha256'])
         with self.assertRaisesRegex(ValueError, 'different received'):
             prepare(dict(prepared, pin=pin(other)))
+        def rebuild_reviewed_pair():
+            prior = pair.prepare_received_switch(self.repo, a, **evidence)
+            return prepare(prepared, prior)
+
+        self.rebuild_reviewed_pair = rebuild_reviewed_pair
         ready = prepare(prepared)
         # A second valid merge of A has the same tree and a different identity.
         another = self.local.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
@@ -210,7 +215,57 @@ class Pair(unittest.TestCase):
         for case in proof['checkouts']:
             self.assertEqual(case['rebind']['restored_sha256'], case['before_sha256'])
 
-    def core_receipt(self, rebind=False):
+    def test_resume_after_publisher_exit(self):
+        proof = self.core_receipt(resume=True)
+        self.assertEqual(len(proof['checkouts']), 2)
+        for case in proof['checkouts']:
+            self.assertEqual(case['publisher_exit'], 75)
+            self.assertEqual(case['rebind']['restored_sha256'], case['before_sha256'])
+
+    def test_resume_rejects_replacements_with_identical_bytes(self):
+        ready, receipts, _ = self.received_inputs()
+        self.local.git('checkout', '-q', '--detach', self.base)
+        candidate = self.local.commit('unrelated.txt')
+        prepared = ready.prepare_next_core(self.repo, candidate)
+        prior = dict(receipts[0]['intent'], operation='retain_manager3_pair', candidate=candidate)
+        prior['retained'] = prior.pop('target')
+        active = prior['active']['version']
+        record = fixture_record(candidate, '12')
+        intent = dict(prior, installed=candidate, record_sha256=pair._digest(record),
+                      operation='resume_manager3_pair', checkout_sha256=pair._digest(prior))
+        del intent['candidate']
+        for changed in ('active', 'retained', 'confirmation', 'pointer'):
+            with self.subTest(changed=changed), pair._disposable_registry() as (app, registry, writer, _, _):
+                self.install_pair(ready, app, registry)
+                pointer = registry / 'current'
+                pointer.symlink_to(registry / active)
+                history = registry.parent / 'manager3-ui-operations'
+                journal = history / ('confirmed-' + active) / 'operation.json'
+                journal.parent.mkdir()
+                journal.write_bytes(pair._operation(prior['retained']['version'], active, receipts[1]['intent_sha256']))
+                context = dict(monitor=app.parent / 'monitor.jsonl', active_version=active,
+                               publisher_sha256=prior['publisher_sha256'])
+                with writer() as (outer, inner):
+                    _, capture = prepared.capture_for_rebind(
+                        app, inner, app_fd=outer, read_intent=lambda: prior, **context)
+                    checkpoint = capture.private_checkpoint_sha256()
+                    (app / '.git/HEAD').write_text(candidate + '\n')
+                copy = app.parent / 'copy'
+                if changed == 'pointer':
+                    original = pointer
+                    copy.symlink_to(pointer.readlink())
+                else:
+                    original = journal if changed == 'confirmation' else registry / prior[changed]['version'] / 'reader.js'
+                    copy.write_bytes(original.read_bytes())
+                copy.replace(original)
+                with writer() as (outer, inner), self.assertRaisesRegex(ValueError, 'private Manager3 checkpoint'):
+                    prepared.resume_after_checkout(
+                        app, inner, app_fd=outer, read_intent=lambda: intent, read_checkpoint=lambda: checkpoint,
+                        record_digest=pair._digest(record), read_record=lambda: record, **context)
+                self.assertEqual(pointer.readlink(), registry / active)
+                self.assertFalse((history / 'pending').exists())
+
+    def core_receipt(self, rebind=False, resume=False):
         ready, receipts, proof = self.received_inputs()
         self.local.git('checkout', '-q', '--detach', self.base)
         candidate = self.local.commit('unrelated.txt')
@@ -251,6 +306,11 @@ class Pair(unittest.TestCase):
                 monitor_path = app.parent / 'monitor.jsonl'
                 intent = dict(receipt['intent'], operation='retain_manager3_pair', candidate=candidate)
                 intent['retained'] = intent.pop('target')
+                ordered = receipts if phase == 'before' else receipts[::-1]
+                if resume:
+                    checkouts.append(self.restart_after_checkout(
+                        prepared, ordered, app, registry, writer, switch, intent, proof, phase))
+                    continue
                 with writer() as (app_fd, fd):
                     def check(read, outer=app_fd, journal=monitor_path):
                         return prepared.check_before_checkout(
@@ -259,7 +319,6 @@ class Pair(unittest.TestCase):
 
                     with patch.object(ui, 'git', side_effect=AssertionError('Git in compatibility check')):
                         self.challenge_core(check, intent, receipt['intent'], registry, app_fd, fd)
-                        ordered = receipts if phase == 'before' else receipts[::-1]
                         if rebind:
                             # Both directions were already acknowledged on this APP.
                             self.roundtrip(ready, ordered, app, registry, app_fd, fd, switch, proof)
@@ -287,7 +346,7 @@ class Pair(unittest.TestCase):
                     if rebind:
                         with patch.object(ui, 'git', side_effect=AssertionError('Git during rebind')):
                             checkouts[-1]['rebind'] = self.rebind(
-                                captured, ordered, app, registry, app_fd, fd, switch, proof)
+                                prepared, ordered, app, registry, app_fd, fd, switch, proof, captured=captured)
         return dict(synthetic=True, installed=self.base, candidate=candidate, refused=refused,
                     core_sha256=proof['core_sha256'], checkouts=checkouts,
                     manager3_admitted=False, perform_actions=False)
@@ -316,30 +375,99 @@ class Pair(unittest.TestCase):
             self.fail('repeated confirmed switch')
         return pair._digest(reading)
 
-    def rebind(self, captured, receipts, app, registry, app_fd, fd, switch, proof):
-        candidate = captured.prepared.candidate
-        old = captured.prepared.pair
+    def restart_after_checkout(self, prepared, receipts, app, registry, writer, switch, intent, proof, phase):
+        ready, candidate = prepared.pair, prepared.candidate
+        version = intent['active']['version']
+        active, retained = ready.current.expected, ready.successor.expected
+        if version != active.receipt[2]:
+            active, retained = retained, active
+        checkpoint = app.parent / 'private-checkpoint'
+        context = dict(monitor=app.parent / 'monitor.jsonl', active_version=version,
+                       publisher_sha256=intent['publisher_sha256'], read_intent=lambda: intent)
+
+        def interrupt():
+            with writer() as (app_fd, fd):
+                self.assertEqual(self.roundtrip(ready, receipts, app, registry, app_fd, fd, switch, proof),
+                                 pair._digest(proof[phase]))
+                observed, captured = prepared.capture_for_rebind(app, fd, app_fd=app_fd, **context)
+                digest = captured.private_checkpoint_sha256()
+                self.assertNotIn(digest, json.dumps(observed))
+                # Model the publisher's private store outside the UI and APP trees.
+                with checkpoint.open('x') as stream:
+                    stream.write(digest)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                pair._sync_dir(app.parent)
+                ui.git(app, 'checkout', '-q', '--detach', candidate)
+                os._exit(75)
+
+        owner = multiprocessing.get_context('fork').Process(target=interrupt)
+        owner.start()
+        owner.join(30)
+        if owner.is_alive():
+            owner.kill()
+            owner.join()
+        self.assertEqual(owner.exitcode, 75)
+        self.assertEqual(ui.git(app, 'rev-parse', 'HEAD').decode().strip(), candidate)
+        # No captured object or inherited lock. Resolve the candidate again.
+        rebuilt = self.rebuild_reviewed_pair().prepare_next_core(app, candidate)
+        with writer() as (app_fd, fd), patch.object(ui, 'git', side_effect=AssertionError('Git on resume')):
+            with self.assertRaisesRegex(ValueError, 'changed Manager3 checkout'):
+                rebuilt.capture_for_rebind(app, fd, app_fd=app_fd, **context)
+            after = pair._read_versions(app, fd, registry, active, retained)
+            self.assertEqual(after, proof[phase])
+            result = self.rebind(rebuilt, receipts, app, registry, app_fd, fd, switch, proof,
+                                 checkpoint=checkpoint)
+        return dict(active=version, retained=retained.receipt[2], publisher_exit=owner.exitcode,
+                    intent_sha256=pair._digest(intent), before_sha256=pair._digest(proof[phase]),
+                    after_sha256=pair._digest(after), rebind=result)
+
+    def rebind(self, prepared, receipts, app, registry, app_fd, fd, switch, proof, *, captured=None, checkpoint=None):
+        candidate, old = prepared.candidate, prepared.pair
         record = fixture_record(candidate, '12')
-        active = captured.active_version
+        previous = dict(receipts[0]['intent'], operation='retain_manager3_pair', candidate=candidate)
+        previous['retained'] = previous.pop('target')
+        active = previous['active']['version']
         target = receipts[0]['intent']['target']['version']
         history = registry.parent / 'manager3-ui-operations'
         originals = {f: (pair._identity(f), f.read_bytes()) for f in history.glob('confirmed-*/operation.json')}
         self.assertEqual(len(originals), 2)
-        publisher = pair._digest(['new APP', candidate, active])
+        if captured:
+            self.assertEqual(captured.checkout_sha256, pair._digest(previous))
+            publisher = pair._digest(['new APP', candidate, active])
+            operation = 'rebind_manager3_pair'
+        else:
+            publisher = previous['publisher_sha256']
+            operation = 'resume_manager3_pair'
         intent = dict(receipts[0]['intent'], installed=candidate, record_sha256=pair._digest(record),
-                      publisher_sha256=publisher, operation='rebind_manager3_pair',
-                      checkout_sha256=captured.checkout_sha256)
+                      publisher_sha256=publisher, operation=operation, checkout_sha256=pair._digest(previous))
         intent['retained'] = intent.pop('target')
 
         def bind(inner=fd, **changes):
             args = dict(monitor=app.parent / 'monitor.jsonl', app_fd=app_fd,
                         record_digest=pair._digest(record), read_record=lambda: record,
                         publisher_sha256=publisher, read_intent=iter((intent, intent)).__next__)
-            return captured.rebind(app, inner, **{**args, **changes})
+            if captured:
+                return captured.rebind(app, inner, **{**args, **changes})
+            args.update(active_version=active, read_checkpoint=checkpoint.read_text)
+            return prepared.resume_after_checkout(app, inner, **{**args, **changes})
 
-        previous = dict(receipts[0]['intent'], operation='retain_manager3_pair', candidate=candidate)
-        previous['retained'] = previous.pop('target')
-        self.assertEqual(captured.checkout_sha256, pair._digest(previous))
+        if checkpoint:
+            private = checkpoint.read_text()
+            with self.assertRaisesRegex(ValueError, 'missing private'):
+                bind(read_checkpoint=None)
+            for bad in (None, pair._digest(previous), pair._digest(intent), '0' * 64):
+                with self.assertRaisesRegex(ValueError, 'private Manager3 checkpoint'):
+                    bind(read_checkpoint=iter((private, bad)).__next__)
+            with self.assertRaisesRegex(ValueError, 'stale Manager3 publisher'):
+                bind(read_intent=lambda: dict(intent, operation='rebind_manager3_pair'))
+            # A replacement publisher cannot substitute even matching decisions.
+            changed = '1' * 64
+            other = dict(intent, publisher_sha256=changed,
+                         checkout_sha256=pair._digest(dict(previous, publisher_sha256=changed)))
+            with self.assertRaisesRegex(ValueError, 'private Manager3 checkpoint'):
+                bind(publisher_sha256=changed, read_intent=lambda: other)
+            self.assertFalse((history / 'pending').exists())
         for stale in (previous, receipts[0]['intent'], dict(intent, revoked=True),
                       dict(intent, checkout_sha256='0' * 64), dict(intent, retained=intent['active'])):
             with self.assertRaisesRegex(ValueError, 'stale Manager3 publisher'):
@@ -979,12 +1107,14 @@ class Pair(unittest.TestCase):
 
 if __name__ == '__main__':
     if sys.argv[1:] in (['--receipt'], ['--before-write-receipt'], ['--switch-receipt'], ['--core-receipt'],
-                        ['--rebind-receipt']):
+                        ['--rebind-receipt'], ['--resume-receipt']):
         fixture = Pair()
         try:
             fixture.setUp()
             if sys.argv[1] == '--receipt':
                 result = fixture.run_pair()
+            elif sys.argv[1] == '--resume-receipt':
+                result = fixture.core_receipt(resume=True)
             elif sys.argv[1] in ('--core-receipt', '--rebind-receipt'):
                 result = fixture.core_receipt(rebind=sys.argv[1] == '--rebind-receipt')
             elif sys.argv[1] == '--switch-receipt':

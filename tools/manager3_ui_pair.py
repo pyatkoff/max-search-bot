@@ -1,7 +1,7 @@
 """Rehearse two pinned Manager3 v3 versions on a disposable copy of one installed APP."""
 import argparse
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import astuple, dataclass, replace
 import fcntl
 from hashlib import sha256
 import json
@@ -144,17 +144,64 @@ class PreparedPairCore:
         evidence, _ = self.capture_for_rebind(app, fd, **context)
         return evidence
 
+    def _checkout_intent(self, active_version, publisher_sha256, read_intent):
+        return dict(self.pair._binding(active_version, publisher_sha256, read_intent),
+                    operation='retain_manager3_pair', candidate=self.candidate)
+
     def capture_for_rebind(self, app, fd, *, monitor, app_fd, active_version,
                            publisher_sha256, read_intent):
-        # Filesystem identities stay in this process. The public receipt on
-        # its own cannot establish continuity across checkout.
-        intent = dict(self.pair._binding(active_version, publisher_sha256, read_intent),
-                      operation='retain_manager3_pair', candidate=self.candidate)
+        intent = self._checkout_intent(active_version, publisher_sha256, read_intent)
         continuity = _check_window(self.pair, app, fd, monitor, app_fd, active_version, intent, read_intent)
         digest = _digest(intent)
         evidence = dict(phase='before_checkout_observation_only', intent=intent, intent_sha256=digest,
                         manager3_admitted=False, perform_actions=False)
         return evidence, CheckedPairCore(self, active_version, continuity, digest)
+
+    def resume_after_checkout(self, app, fd, *, monitor, app_fd, active_version, publisher_sha256,
+                              record_digest, read_record, read_intent, read_checkpoint):
+        """Read only, after independently rebuilding the reviewed pair and checking the candidate.
+
+        The original publisher must authenticate its private pre-checkout digest
+        and a fresh resume decision locally. Never derive either from the live
+        tree, the public receipt or a pending operation. No checkout or retry.
+        """
+        if not callable(read_checkpoint):
+            raise ValueError('missing private Manager3 checkpoint')
+        checkout = self._checkout_intent(active_version, publisher_sha256, read_intent)
+        digest = _digest(checkout)
+
+        def verify(continuity):
+            expected = _checkpoint_digest(digest, continuity)
+            observed = read_checkpoint()
+            if not isinstance(observed, str) or observed != expected:
+                raise ValueError('changed private Manager3 checkpoint across checkout')
+
+        return self._observe_rebind(
+            app, fd, monitor=monitor, app_fd=app_fd, active_version=active_version,
+            publisher_sha256=publisher_sha256, record_digest=record_digest, read_record=read_record,
+            read_intent=read_intent, checkout_sha256=digest, operation='resume_manager3_pair', verify=verify)
+
+    def _observe_rebind(self, app, fd, *, monitor, app_fd, active_version, publisher_sha256,
+                        record_digest, read_record, read_intent, checkout_sha256, operation, verify):
+        def update(item):
+            return replace(item, expected=replace(item.expected, installed=self.candidate),
+                           record_digest=record_digest, read_record=read_record)
+
+        if not callable(read_record):
+            raise ValueError('missing Manager3 installation receipt')
+        old = self.pair
+        pair = ReceivedPair(update(old.current), update(old.successor), old.fixture_digest)
+        intent = dict(pair._binding(active_version, publisher_sha256, read_intent),
+                      operation=operation, checkout_sha256=checkout_sha256)
+        pair = replace(pair, rebind_sha256=_digest(intent))
+        _check_window(pair, app, fd, monitor, app_fd, active_version, intent, read_intent, verify)
+        return pair
+
+
+def _checkpoint_digest(checkout_sha256, continuity):
+    journal, (active, retained) = continuity
+    return _digest(dict(schema='anytour.manager3-pair-checkpoint.v1', checkout_sha256=checkout_sha256,
+                        journal=journal, active=astuple(active), retained=retained))
 
 
 @dataclass(frozen=True)
@@ -164,30 +211,24 @@ class CheckedPairCore:
     continuity: tuple
     checkout_sha256: str
 
+    def private_checkpoint_sha256(self):
+        """For the publisher's authenticated local storage only, before checkout."""
+        return _checkpoint_digest(self.checkout_sha256, self.continuity)
+
     def rebind(self, app, fd, *, monitor, app_fd, record_digest, read_record, publisher_sha256, read_intent):
-        """Recheck the same pair against the publisher's independently authenticated new APP record.
+        """Recheck the same pair against the publisher's independently authenticated new APP record."""
+        def verify(continuity):
+            if continuity != self.continuity:
+                raise ValueError('changed Manager3 pair across checkout')
 
-        Preserve both original base/source/version receipts and reviews. Never
-        treat the pre-check or this observation as permission to switch UI.
-        """
-        def update(item):
-            return replace(item, expected=replace(item.expected, installed=self.prepared.candidate),
-                           record_digest=record_digest, read_record=read_record)
-
-        if not callable(read_record):
-            raise ValueError('missing Manager3 installation receipt')
-        old = self.prepared.pair
-        pair = ReceivedPair(update(old.current), update(old.successor), old.fixture_digest)
-        intent = dict(pair._binding(self.active_version, publisher_sha256, read_intent),
-                      operation='rebind_manager3_pair', checkout_sha256=self.checkout_sha256)
-        pair = replace(pair, rebind_sha256=_digest(intent))
-        continuity = _check_window(pair, app, fd, monitor, app_fd, self.active_version, intent, read_intent)
-        if continuity != self.continuity:
-            raise ValueError('changed Manager3 pair across checkout')
-        return pair
+        return self.prepared._observe_rebind(
+            app, fd, monitor=monitor, app_fd=app_fd, active_version=self.active_version,
+            publisher_sha256=publisher_sha256, record_digest=record_digest, read_record=read_record,
+            read_intent=read_intent, checkout_sha256=self.checkout_sha256, operation='rebind_manager3_pair',
+            verify=verify)
 
 
-def _check_window(pair, app, fd, monitor, app_fd, active_version, intent, read_intent):
+def _check_window(pair, app, fd, monitor, app_fd, active_version, intent, read_intent, verify=None):
     history = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-operations'
     available = history / 'available'
 
@@ -210,15 +251,18 @@ def _check_window(pair, app, fd, monitor, app_fd, active_version, intent, read_i
 
     journal = idle()
     state = pair.observe(app, fd, active_version=active_version)
+    _, files = state
+    continuity = journal, files
     for _ in range(2):
         _check_intent(intent, read_intent)
+        if verify is not None:
+            verify(continuity)
         pair.recheck(app, fd, state, active_version=active_version)
         if idle() != journal:
             raise ValueError('changed Manager3 operation history')
     # The APP receipt changes across checkout, both UI directories,
     # pointer, operation lock and all compatible CORE files must survive.
-    _, files = state
-    return journal, files
+    return continuity
 
 
 def _check_intent(intent, read_intent):
