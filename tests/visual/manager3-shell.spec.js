@@ -2000,6 +2000,67 @@ for(const width of [390,430,768,1440]) {
   });
 }
 
+base('Manager3 marks a shorter Ghost and a changed space without adding text',async({page})=>{
+  await openInbox(page,390);
+  const hint='Уточняю время.';
+  await page.evaluate(draft=>{
+    window.snapshot={current_source_id:6,messages:[{id:6,conversation_id:1,sender_type:'customer',text:'Когда выезд?'}],
+      ghost_audit:{state:'ready',draft,viewer_id:2,conversation_id:1,latest_message_id:6,last_tourist_message_id:6,
+        expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}};
+  },hint);
+  await page.locator('.m3in-row').first().click();
+  await page.locator('.m3in-write').click();
+  const dialog=page.locator('.m3in-compose'), field=dialog.locator('textarea'), idea=dialog.locator('.m3in-idea');
+  const mark=idea.locator('mark'), answer=hint+' Напишу после обеда.';
+  await field.fill(answer);
+  await dialog.locator('.m3in-compare').click();
+  expect(await idea.textContent()).toBe(hint);
+  await expect(mark).toBeVisible({timeout:1100});
+  await expect(mark).toHaveAccessibleName('Конец подсказки');
+  await expect(field).toHaveValue(answer);
+  await field.fill('Уточняю  время.');
+  expect(await idea.textContent()).toBe(hint);
+  await expect(mark).toBeVisible();
+  await expect(mark).toHaveAccessibleName('Пробел или перенос строки');
+  await dialog.locator('.m3in-difference').click();
+  expect(await field.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd))).toBe('  ');
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
+base('Manager3 comparison survives a repeated presentation of the same CRLF Ghost',async({page})=>{
+  await openInbox(page,390);
+  // Replay one admitted snapshot at the presentation boundary. The original
+  // reader still verifies the synthetic transcript and controls expiration.
+  await page.route('**/manager3/reader-core.mjs',route=>route.fulfill({
+    path:root+'/manager3/manager3-reader.mjs',contentType:'text/javascript'}));
+  await page.route('**/manager3/manager3-reader.mjs',route=>route.fulfill({contentType:'text/javascript',body:`
+    export * from './reader-core.mjs';
+    import {createManager3Reader as create} from './reader-core.mjs';
+    export function createManager3Reader(options) {
+      return create({...options,present(view,from) {
+        if (view.ghost) window.represent=()=>options.present(view,from);
+        options.present(view,from);
+      }});
+    }`}));
+  await page.reload();
+  await page.evaluate(()=>{
+    window.snapshot={current_source_id:6,messages:[{id:6,conversation_id:1,sender_type:'customer',text:'Когда выезд?'}],
+      ghost_audit:{state:'ready',draft:'Добрый день!\r\nВ 16:00',viewer_id:2,conversation_id:1,latest_message_id:6,last_tourist_message_id:6,
+        expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}};
+  });
+  await page.locator('.m3in-row').first().click();
+  await page.locator('.m3in-write').click();
+  const dialog=page.locator('.m3in-compose'), field=dialog.locator('textarea'), idea=dialog.locator('.m3in-idea');
+  const answer='Добрый день!\nВ 14:00';
+  await field.fill(answer);
+  await dialog.locator('.m3in-compare').click();
+  await expect(idea.locator('mark')).toHaveText('16:00');
+  await page.evaluate(()=>represent());
+  await expect(idea.locator('mark')).toHaveText('16:00',{timeout:1100});
+  await expect(field).toHaveValue(answer);
+  expect(await page.evaluate(()=>reads)).toEqual([1]);
+});
+
 base('Manager3 answer draft in CORE keeps manual input when Ghost arrives without writing',async({page})=>{
   let release;
   const gate=new Promise(done=>release=done);
