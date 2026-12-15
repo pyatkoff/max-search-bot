@@ -8,17 +8,21 @@ import stat
 import manager3_ui_package as ui
 
 
-def _locked(root, fd):
+def _exclusive(path, fd, owner):
     # Never reopen, convert or acquire the publisher's lock. The same inode
     # opened twice is insufficient: the inherited description must own it.
-    named = (root / 'operation.lock').lstat()
-    if (root.resolve(strict=True) != root or not stat.S_ISREG(named.st_mode)
+    named = path.lstat()
+    if (path.resolve(strict=True) != path or not stat.S_ISREG(named.st_mode)
             or named.st_nlink != 1 or not os.path.samestat(named, os.fstat(fd))):
-        raise ValueError('invalid Manager3 lock')
+        raise ValueError(f'invalid {owner} lock')
     info = Path(f'/proc/self/fdinfo/{fd}').read_text()
     if not any(parts[:1] == ['lock:'] and parts[2:5] == ['FLOCK', 'ADVISORY', 'WRITE']
                and parts[7:] == ['0', 'EOF'] for parts in map(str.split, info.splitlines())):
-        raise ValueError('exclusive Manager3 lock required')
+        raise ValueError(f'exclusive {owner} lock required')
+
+
+def _locked(root, fd):
+    _exclusive(root / 'operation.lock', fd, 'Manager3')
     names = os.listdir(root)
     if 'pending.json' in names:
         raise ValueError('pending Manager3 operation')

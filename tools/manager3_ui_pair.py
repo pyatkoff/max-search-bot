@@ -16,7 +16,7 @@ import manager3_ui_preflight as page
 from manager3_build_source import (READ_API, ReceivedSwitch, _changed, _digest, observe_source,
                                    prepare_received_switch)
 from manager3_restore_history import MAX_COMMITS
-from manager3_ui_snapshot import ExpectedStyles, _identity, _locked, _same
+from manager3_ui_snapshot import ExpectedStyles, _exclusive, _identity, _locked, _same
 
 
 def _pair_state(app, fd, registry, active, retained):
@@ -203,11 +203,30 @@ def _disposable_registry():
         journal = pending / 'operation.json'
         _sync_dir(registry.parent)
 
+        # The installed APP holds the monitor journal flock (deploy_monitor_lock.sh,
+        # FD 9) across checkout and migrations. Model that existing outer mutex,
+        # never the real monitor journal or a caller-supplied path. PHP needs to
+        # share the inner Manager3 lock while the publisher still owns the outer.
+        monitor = top / 'monitor.jsonl'
+        monitor.touch(exist_ok=False)
+        lock = registry / 'operation.lock'
+        lock.touch(exist_ok=False)
+
         @contextmanager
-        def switch(fd, version, check, verify, *, intent_sha256=None):
+        def writer():
+            with monitor.open('rb') as owner, lock.open('rb') as inner:
+                app_fd, fd = owner.fileno(), inner.fileno()
+                fcntl.flock(app_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _exclusive(monitor, app_fd, 'APP')
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                yield app_fd, fd
+
+        @contextmanager
+        def switch(app_fd, fd, version, check, verify, *, intent_sha256=None, read_intent=None):
             """Keep both directions fenced until the caller accepts the readback."""
             if not re.fullmatch('[0-9a-f]{64}-[0-9a-f]{64}', version):
                 raise ValueError('invalid fixture target')
+            _exclusive(monitor, app_fd, 'APP')
             prior = _locked(registry, fd)
             confirmed = history / ('confirmed-' + version)
             if (confirmed.exists() or pending.exists() or not available.is_dir()
@@ -232,19 +251,24 @@ def _disposable_registry():
             observation = check(version)
             # The bare package rehearsal has no publisher. A received switch
             # must bind its fresh decision to the durable attempt before writing.
-            if isinstance(observation, dict) or intent_sha256 is not None:
-                if (not isinstance(observation, dict) or not intent_sha256
-                        or observation.get('intent_sha256') != intent_sha256
-                        or _digest(observation.get('intent')) != intent_sha256):
-                    raise ValueError('different Manager3 journal intent')
-            _same(journal, wire)
+            def recheck():
+                if isinstance(observation, dict) or intent_sha256 is not None or read_intent is not None:
+                    if (not isinstance(observation, dict) or not intent_sha256 or not callable(read_intent)
+                            or observation.get('intent_sha256') != intent_sha256
+                            or _digest(observation.get('intent')) != intent_sha256):
+                        raise ValueError('different Manager3 journal intent')
+                    _check_intent(observation['intent'], read_intent)
+                _same(journal, wire)
+                _exclusive(monitor, app_fd, 'APP')
+
+            recheck()
             if staged.readlink() != registry / version or _locked(registry, fd) != prior:
                 raise ValueError('changed fixture target')
             staged.replace(registry / 'current')
             _sync_dir(registry)
             result = verify()
             yield observation, result
-            _same(journal, wire)
+            recheck()
             if _locked(registry, fd) != str(registry / version):
                 raise ValueError('changed fixture readback')
             attempt.rmdir()
@@ -253,12 +277,13 @@ def _disposable_registry():
             available.mkdir()
             _sync_dir(history)
 
-        def reconcile(fd, received, *, active_version, target_version, publisher_sha256, read_intent):
+        def reconcile(app_fd, fd, received, *, active_version, target_version, publisher_sha256, read_intent):
             """Read both installed versions only. A matching page cannot acknowledge a write."""
             intent = received._intent(active_version, target_version, publisher_sha256, read_intent)
             digest = _digest(intent)
             wire = _operation(active_version, target_version, digest)
             versions = {item.expected.receipt[2]: item.expected for item in (received.current, received.successor)}
+            _exclusive(monitor, app_fd, 'APP')
             pointer = _locked(registry, fd)
             current = next((v for v in versions if pointer == str(registry / v)), None)
             if current is None:
@@ -273,6 +298,7 @@ def _disposable_registry():
                 if available.exists() or _identity(journal) != identity:
                     raise ValueError('changed Manager3 journal')
                 received.recheck(app, fd, state, active_version=current)
+                _exclusive(monitor, app_fd, 'APP')
 
             recheck()
             reading = _read_versions(app, fd, registry, versions[current], versions[other])
@@ -281,7 +307,7 @@ def _disposable_registry():
                         intent_sha256=digest, journal_sha256=sha256(wire).hexdigest(),
                         manager3_admitted=False, perform_actions=False)
 
-        yield app, registry, switch, reconcile
+        yield app, registry, writer, switch, reconcile
 
 
 def _read_versions(app, fd, registry, active, retained):
@@ -304,7 +330,7 @@ def _read_versions(app, fd, registry, active, retained):
 
 def rehearse(repo, base, current, successor, *, current_reviewed, next_reviewed):
     """The reviewer supplies both reviewed IDs separately from each (source, version)."""
-    with _disposable_registry() as (app, registry, switch, _):
+    with _disposable_registry() as (app, registry, writer, switch, _):
         top = app.parent
         pointer = registry / 'current'
         snapshots = [ExpectedStyles.prepare(repo, base, active=(base, source, version), interface=True)
@@ -346,15 +372,13 @@ def rehearse(repo, base, current, successor, *, current_reviewed, next_reviewed)
         # Only this disposable registry is writable. Real PHP readers take
         # a shared lock so release the writer during each page observation.
         readings = []
-        with (registry / 'operation.lock').open('xb') as lock:
-            fd = lock.fileno()
-            fcntl.flock(fd, fcntl.LOCK_EX)
+        with writer() as (app_fd, fd):
             if first.first_switch(app, fd).state != 'bundled':
                 raise ValueError('unexpected Manager3 fixture')
             pointer.symlink_to(registry / current[1])
             readings.append(_read_versions(app, fd, registry, first, second))
             for active, retained in ((first, second), (second, first)):
-                with switch(fd, retained.receipt[2],
+                with switch(app_fd, fd, retained.receipt[2],
                             lambda _: _pair_state(app, fd, registry, active, retained),
                             lambda: _read_versions(app, fd, registry, retained, active)) as (_, result):
                     readings.append(result)

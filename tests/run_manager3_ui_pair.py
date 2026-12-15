@@ -6,10 +6,12 @@ import json
 import multiprocessing
 import os
 import shutil
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
 
+import run_deploy_monitor_lock_regression as monitor
 import run_manager3_build_source as fixtures
 import manager3_ui_pair as pair
 import manager3_ui_package as ui
@@ -202,6 +204,8 @@ class Pair(unittest.TestCase):
 
         def decision():
             calls.append(1)
+            if (case, len(calls)) in (('late_revocation', 3), ('ack_revocation', 4)):
+                return dict(intent, revoked=True)
             if len(calls) == 2:
                 if case == 'revoked':
                     return dict(intent, revoked=True)
@@ -222,23 +226,22 @@ class Pair(unittest.TestCase):
             ready.recheck(app, fd, state, active_version=dst)
             return result
 
-        return check, verify
+        return check, verify, decision
 
     def restart(self, ready, receipt, active, target, case, before, after):
         # Only the fixture owner survives. Sibling processes inherit no open
         # lock, observed state or result from the other process.
-        with pair._disposable_registry() as (app, registry, switch, reconcile):
+        with pair._disposable_registry() as (app, registry, writer, switch, reconcile):
             self.install_pair(ready, app, registry)
             src, dst = active.receipt[2], target.receipt[2]
             pointer = registry / 'current'
             pointer.symlink_to(registry / src)
             lock = registry / 'operation.lock'
-            lock.touch(exist_ok=False)
             original_lock = pair._identity(lock)
             expected = before if case == 'before' else after
 
-            def interrupt(fd):
-                check, verify = self.transition(ready, receipt, app, registry, fd, active, target, case)
+            def interrupt(app_fd, fd):
+                check, verify, decision = self.transition(ready, receipt, app, registry, fd, active, target, case)
                 replace, observe = Path.replace, pair.page._observe
 
                 def write(path, dest):
@@ -256,13 +259,14 @@ class Pair(unittest.TestCase):
                     return visible
 
                 with patch.object(Path, 'replace', write), patch.object(pair.page, '_observe', read):
-                    with switch(fd, dst, check, verify, intent_sha256=receipt['intent_sha256']) as (checked, result):
+                    with switch(app_fd, fd, dst, check, verify, intent_sha256=receipt['intent_sha256'],
+                                read_intent=decision) as (checked, result):
                         self.assertEqual(checked, receipt)
                         self.assertEqual(result, after)
                         self.assertEqual(case, 'ack')
                         os._exit(75)
 
-            def inspect(fd):
+            def inspect(app_fd, fd):
                 self.assertFalse((app.parent / 'unconfirmed').exists())
                 identity = pair._identity(pointer)
                 journal = registry.parent / 'manager3-ui-operations/pending/operation.json'
@@ -274,13 +278,13 @@ class Pair(unittest.TestCase):
 
                 def blocked():
                     for version in (dst, src):
-                        with self.assertRaises(FileExistsError), switch(fd, version, self.fail, self.fail):
+                        with self.assertRaises(FileExistsError), switch(app_fd, fd, version, self.fail, self.fail):
                             self.fail('unconfirmed switch accepted')
                     self.assertEqual(pair._identity(pointer), identity)
 
                 blocked()
                 decisions = iter((intent, intent))
-                result = reconcile(fd, ready, read_intent=decisions.__next__, **evidence)
+                result = reconcile(app_fd, fd, ready, read_intent=decisions.__next__, **evidence)
                 self.assertIsNone(next(decisions, None))
                 self.assertEqual(result, dict(phase='unconfirmed_observation_only',
                     observed=expected['version'], readings_sha256=pair._digest(expected),
@@ -289,14 +293,12 @@ class Pair(unittest.TestCase):
                 self.assertEqual(pair._identity(journal), attempt)
                 blocked()
                 if case == 'ack':
-                    self.challenge_recovery(app, fd, ready, reconcile, journal, intent, evidence, blocked)
+                    self.challenge_recovery(app, app_fd, fd, ready, reconcile, journal, intent, evidence, blocked)
                 sender.send(dict(**result, staging_discarded=True, retry_blocked=True, reverse_blocked=True))
 
             def run(worker):
-                with lock.open('rb') as stream, patch.object(ui, 'git', side_effect=AssertionError('Git inside lock')):
-                    fd = stream.fileno()
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    worker(fd)
+                with writer() as locks, patch.object(ui, 'git', side_effect=AssertionError('Git inside lock')):
+                    worker(*locks)
 
             context = multiprocessing.get_context('fork')
             receiver, sender = context.Pipe(duplex=False)
@@ -318,9 +320,9 @@ class Pair(unittest.TestCase):
                 self.assertTrue(receiver.poll())
                 return receiver.recv()
 
-    def challenge_recovery(self, app, fd, ready, reconcile, journal, intent, evidence, blocked):
+    def challenge_recovery(self, app, app_fd, fd, ready, reconcile, journal, intent, evidence, blocked):
         def inspect(read=lambda: intent, **changes):
-            return reconcile(fd, ready, read_intent=read, **{**evidence, **changes})
+            return reconcile(app_fd, fd, ready, read_intent=read, **{**evidence, **changes})
 
         # Neither another publisher nor the exact opposite authorized intent
         # can explain the unknown outcome, even with both versions installed.
@@ -342,9 +344,10 @@ class Pair(unittest.TestCase):
                 yield intent
             inspect(decide().__next__)
 
-        with self.assertRaisesRegex(ValueError, 'exclusive'):
-            during_readback(lambda: fcntl.flock(fd, fcntl.LOCK_UN))
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        for locked in (fd, app_fd):
+            with self.assertRaisesRegex(ValueError, 'exclusive'):
+                during_readback(lambda: fcntl.flock(locked, fcntl.LOCK_UN))
+            fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
         core = app / 'services/Manager3ReadHttp.php'
         original = core.read_bytes()
         with self.assertRaisesRegex(ValueError, 'different Manager3 bytes'):
@@ -364,30 +367,85 @@ class Pair(unittest.TestCase):
             inspect()
         blocked()
 
+    def test_app_checkout_owns_window_first(self):
+        with pair._disposable_registry() as (app, registry, writer, _, _):
+            journal = app.parent / 'monitor.jsonl'
+            guard = monitor.DeployMonitorLockRegression().guard(journal, wait=0)
+            with subprocess.Popen(['bash', '-c', guard + '\nread -r -t 5 release'],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE) as owner:
+                try:
+                    self.assertIn(b'lock=waiting', owner.stdout.readline())
+                    self.assertIn(b'lock=acquired', owner.stdout.readline())
+                    with self.assertRaises(BlockingIOError), writer():
+                        self.fail('entered during APP checkout')
+                    self.assertFalse((registry.parent / 'manager3-ui-operations/pending').exists())
+                finally:
+                    owner.communicate(b'release\n', timeout=6)
+                self.assertEqual(owner.returncode, 0)
+            with writer():
+                self.assertEqual(journal.read_bytes(), b'')
+
+    def contend(self, app, registry, writer, operation, receipt, readings):
+        # Run the real checkout mutex in a separate process. The existing
+        # regression substitutes only the synthetic journal path and timeout.
+        journal = app.parent / 'monitor.jsonl'
+        guard = monitor.DeployMonitorLockRegression().guard(journal, wait=0)
+        phases = []
+        replace, observe = Path.replace, pair.page._observe
+
+        def blocked(phase):
+            competing = subprocess.run(['bash', '-c', guard], capture_output=True, timeout=5)
+            self.assertEqual(competing.returncode, 75, competing.stderr)
+            with self.assertRaises(BlockingIOError), writer():
+                self.fail('second Manager3 writer entered')
+            phases.append(dict(phase=phase, app_exit=competing.returncode, second_manager3_blocked=True))
+
+        def write(path, dest):
+            self.assertEqual(dest, registry / 'current')
+            blocked('replace')
+            return replace(path, dest)
+
+        def read(*args):
+            # Prove the inner lock is actually free here.
+            with (registry / 'operation.lock').open('rb') as other:
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            blocked('php')
+            return observe(*args)
+
+        with patch.object(Path, 'replace', write), patch.object(pair.page, '_observe', read):
+            with operation as (checked, result):
+                self.assertEqual(checked, receipt)
+                readings.append(result)
+                blocked('ack')
+        self.assertEqual([event['phase'] for event in phases], ['replace', 'php', 'ack'])
+        return phases
+
     def switch_receipt(self, ready, receipts, proof):
         readings, unknown, refused = [], {}, []
+        conflicts, unconfirmed = [], []
         first, second = ready.current.expected, ready.successor.expected
-        for case in ('success', 'revoked', 'core', 'before', 'after', 'readback', 'lock', 'sync', 'intent'):
-            with pair._disposable_registry() as (app, registry, switch, _):
+        for case in ('success', 'revoked', 'core', 'before', 'after', 'readback', 'lock', 'sync', 'intent',
+                     'late_revocation', 'ack_revocation', 'app_lock', 'app_replaced', 'app_ack'):
+            with pair._disposable_registry() as (app, registry, writer, switch, _):
                 self.install_pair(ready, app, registry)
                 pointer = registry / 'current'
                 pointer.symlink_to(registry / first.receipt[2])
-                with (registry / 'operation.lock').open('xb') as lock, patch.object(
-                        ui, 'git', side_effect=AssertionError('Git inside lock')):
-                    fd = lock.fileno()
+                with writer() as (app_fd, fd), patch.object(ui, 'git', side_effect=AssertionError('Git inside lock')):
                     if case == 'lock':
-                        with self.assertRaisesRegex(ValueError, 'exclusive'), switch(
-                                fd, second.receipt[2], self.fail, self.fail):
-                            self.fail('unlocked switch accepted')
-                        self.assertFalse((app.parent / 'unconfirmed').exists())
-                    fcntl.flock(fd, fcntl.LOCK_EX)
+                        for locked in (fd, app_fd):
+                            fcntl.flock(locked, fcntl.LOCK_UN)
+                            with self.assertRaisesRegex(ValueError, 'exclusive'), switch(
+                                    app_fd, fd, second.receipt[2], self.fail, self.fail):
+                                self.fail('unlocked switch accepted')
+                            self.assertFalse((app.parent / 'unconfirmed').exists())
+                            fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     if case == 'success':
                         readings.append(pair._read_versions(app, fd, registry, first, second))
                     for receipt, active, target in zip(receipts, (first, second), (second, first)):
                         src, dst = active.receipt[2], target.receipt[2]
-                        check, verify = self.transition(ready, receipt, app, registry, fd, active, target, case)
+                        check, verify, decision = self.transition(ready, receipt, app, registry, fd, active, target, case)
                         digest = '0' * 64 if case == 'intent' else receipt['intent_sha256']
-                        operation = switch(fd, dst, check, verify, intent_sha256=digest)
+                        operation = switch(app_fd, fd, dst, check, verify, intent_sha256=digest, read_intent=decision)
                         if case in ('sync', 'intent'):
                             if case == 'sync':
                                 with patch.object(os, 'fsync', side_effect=OSError('journal sync')), \
@@ -398,30 +456,51 @@ class Pair(unittest.TestCase):
                                     self.fail('unbound journal accepted')
                             self.assertEqual(pointer.readlink(), registry / src)
                             for version in (dst, src):
-                                with self.assertRaises(FileExistsError), switch(fd, version, self.fail, self.fail):
+                                with self.assertRaises(FileExistsError), switch(app_fd, fd, version, self.fail, self.fail):
                                     self.fail('failed journal accepted')
                             break
                         if case == 'success':
-                            with operation as (checked, result):
-                                self.assertEqual(checked, receipt)
-                                readings.append(result)
-                            with self.assertRaises(FileExistsError), switch(fd, dst, self.fail, self.fail):
+                            phases = self.contend(app, registry, writer, operation, receipt, readings)
+                            conflicts.append(phases)
+                            with self.assertRaises(FileExistsError), switch(app_fd, fd, dst, self.fail, self.fail):
                                 self.fail('duplicate switch accepted')
                             continue
-                        if case in ('revoked', 'core'):
-                            reason = 'stale Manager3 publisher' if case == 'revoked' else 'different'
+                        if case in ('app_lock', 'app_replaced'):
+                            def lose_app(*args):
+                                observation = check(*args)
+                                if case == 'app_lock':
+                                    fcntl.flock(app_fd, fcntl.LOCK_UN)
+                                else:
+                                    path = app.parent / 'monitor.jsonl'
+                                    path.rename(path.with_suffix('.old'))
+                                    path.touch()
+                                return observation
+
+                            with self.assertRaisesRegex(ValueError, 'APP lock'), switch(
+                                    app_fd, fd, dst, lose_app, verify, intent_sha256=digest, read_intent=decision):
+                                self.fail('APP lock lost before replacement')
+                            self.assertEqual(pointer.readlink(), registry / src)
+                            refused.append(case)
+                            break
+                        if case in ('revoked', 'core', 'late_revocation'):
+                            reason = 'different' if case == 'core' else 'stale Manager3 publisher'
                             with self.assertRaisesRegex(ValueError, reason), operation:
                                 self.fail('stale switch accepted')
                             self.assertEqual(pointer.readlink(), registry / src)
                             refused.append(case)
                             break
-                        if case == 'lock':
-                            with self.assertRaisesRegex(ValueError, 'exclusive'), operation:
-                                fcntl.flock(fd, fcntl.LOCK_UN)
-                            fcntl.flock(fd, fcntl.LOCK_EX)
-                            with self.assertRaises(FileExistsError), switch(fd, src, self.fail, self.fail):
-                                self.fail('lost lock accepted')
+                        if case in ('lock', 'app_ack', 'ack_revocation'):
+                            lost = fd if case == 'lock' else app_fd
+                            reason = 'stale Manager3 publisher' if case == 'ack_revocation' else 'exclusive'
+                            with self.assertRaisesRegex(ValueError, reason), operation:
+                                if case != 'ack_revocation':
+                                    fcntl.flock(lost, fcntl.LOCK_UN)
+                            fcntl.flock(lost, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            for version in (src, dst):
+                                with self.assertRaises(FileExistsError), switch(app_fd, fd, version, self.fail, self.fail):
+                                    self.fail('lost lock accepted')
                             self.assertEqual(pointer.readlink(), registry / dst)
+                            unconfirmed.append(case)
                             break
                         replace = Path.replace
 
@@ -437,7 +516,7 @@ class Pair(unittest.TestCase):
                         with fault, self.assertRaisesRegex(OSError, 'unknown'), operation:
                             self.fail('fault ignored')
                         for version in (dst, src):
-                            with self.assertRaises(FileExistsError), switch(fd, version, self.fail, self.fail):
+                            with self.assertRaises(FileExistsError), switch(app_fd, fd, version, self.fail, self.fail):
                                 self.fail('unconfirmed switch accepted')
                         version = src if case == 'before' else dst
                         ready.observe(app, fd, active_version=version)
@@ -453,7 +532,8 @@ class Pair(unittest.TestCase):
             restarts[direction] = {case: self.restart(ready, receipt, active, target, case, before, after)
                                    for case in ('before', 'after', 'readback', 'ack')}
         return dict(synthetic=True, manager3_admitted=False, perform_actions=False, readings=readings, restarts=restarts,
-                    unknown=unknown, refused=refused, checks=receipts, core_sha256=proof['core_sha256'])
+                    unknown=unknown, refused=refused, checks=receipts, core_sha256=proof['core_sha256'],
+                    app_conflicts=conflicts, unconfirmed_at_ack=unconfirmed)
 
     def check_publisher(self, ready, app, fd, fresh, active, target, record, digest, registry):
         def side(pin):
