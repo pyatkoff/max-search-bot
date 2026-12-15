@@ -1066,6 +1066,13 @@ function preparedReplyManager3Inbox(): void
         ($today[1]['id']??0)===201 && !empty($today[1]['fresh_deadline']) && $today[1]['due_count']===2
         && $today[1]['due_tasks'][0]['title']==='Проверить срок брони'
         && $today[1]['due_tasks'][1]['due_at']==='2020-01-01T00:00:00Z');
+    $pdo->mutate("INSERT INTO lead_tasks VALUES
+        (403,203,1,'open','$deadline','Уточнить обратный рейс'),
+        (404,203,1,'open','$deadline','Проверить багаж')");
+    $both=$read()['conversations'][0]??[];
+    preparedReplyCheck('M3 keeps an independent deadline when a current customer turn wins the activity band',
+        ($both['id']??null)===203 && !empty($both['fresh_question']) && !empty($both['fresh_deadline'])
+        && $both['due_count']===2 && array_column($both['due_tasks'],'title')===['Проверить багаж','Уточнить обратный рейс']);
     $pdo->mutate("DELETE FROM lead_tasks WHERE id>=204 OR id=104;
         UPDATE conversations SET last_message_at=NULL WHERE id=203;
         UPDATE messages SET metadata_json=NULL WHERE id=7");
@@ -1153,7 +1160,11 @@ function preparedReplyManager3Scope(): void
     $current=array_column($changed['conversations'],null,'id')[101];
     preparedReplyCheck('M3 never pairs a reassigned title with the identical deadline of a remaining task',
         $current['due_count']===3 && $current['due_tasks'][0]['title']==='Сверить рейс'
-        && !str_contains(json_encode($current['due_tasks'],JSON_THROW_ON_ERROR),'Проверить багаж'));
+        && array_column($current['due_tasks'],'title')===['Сверить рейс','Второй срок','Связаться с отелем']);
+    $pdo->mutate("UPDATE lead_tasks SET status='done' WHERE id IN (12,13)");
+    $last=array_column($inbox()['conversations'],null,'id')[101];
+    preparedReplyCheck('M3 does not duplicate a single remaining task or count another owner',
+        $last['due_count']===1 && $last['due_tasks']===[['title'=>'Связаться с отелем','due_at'=>'2020-01-01T00:00:00Z']]);
     $pdo->mutate("INSERT INTO manager_group_members(group_id,manager_id) VALUES(41,1)");
     preparedReplyCheck('M3 group access is re-evaluated for overflow',($inbox()['has_more']??false)===true);
     $checks=0;

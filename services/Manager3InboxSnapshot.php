@@ -28,8 +28,10 @@ final class Manager3InboxSnapshot
 
             // Check the unlocked session before reading any conversation and again after I/O.
             if ($sessionActor() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) return null;
-            $cutoff = gmdate('Y-m-d H:i:s');
-            $visible = self::page($pdo, $actor, $role, $cutoff);
+            $now = time();
+            $cutoff = gmdate('Y-m-d H:i:s', $now);
+            $recent = gmdate('Y-m-d H:i:s', $now - 86400);
+            $visible = self::page($pdo, $actor, $role, $cutoff, $recent);
             $portraits=($avatars ?? new ManagerCustomerAvatarService())->cachedThumbnails($visible);
             if ($sessionActor() !== $actor
                 || $pdo->inTransaction() || !self::stillOpen($pdo, $visible, $role === 'manager' ? $actor : null, $cutoff)
@@ -60,7 +62,8 @@ final class Manager3InboxSnapshot
                 }
                 // Use the sanitized classification, never a button or service event.
                 if ((int)$row['activity_band'] === 0 && $reply) $entry['fresh_question'] = true;
-                if ((int)$row['activity_band'] === 1) $entry['fresh_deadline'] = true;
+                // The same dialogue may have both a new message and a deadline.
+                if ($row['due'] !== null && $row['due'] >= $recent) $entry['fresh_deadline'] = true;
                 // An identical question sent again is a new turn. No extra query.
                 if ($next === 'reply' && (int)$row['message_id'] > 0 && (int)$row['message_id'] <= 9007199254740991) {
                     $entry['latest_message_id'] = (int)$row['message_id'];
@@ -74,7 +77,7 @@ final class Manager3InboxSnapshot
         }
     }
 
-    private static function page(PDO $pdo, int $actor, string $role, string $cutoff): array
+    private static function page(PDO $pdo, int $actor, string $role, string $cutoff, string $recent): array
     {
         // Customer existence affects eligibility. Only resolve the optional working
         // name and last message for the ranked page, including its overflow row.
@@ -118,7 +121,7 @@ final class Manager3InboxSnapshot
         // incoming questions. Compare calendar days, never infer UTC wait times.
         $today = new DateTimeImmutable('today', new DateTimeZone('Europe/Moscow'));
         $args = [$today->modify('-1 day')->format('Y-m-d H:i:s'),
-            $today->modify('+1 day')->format('Y-m-d H:i:s'),gmdate('Y-m-d H:i:s',time()-86400),$cutoff, ...$params];
+            $today->modify('+1 day')->format('Y-m-d H:i:s'),$recent,$cutoff, ...$params];
         $visible = [];
         // A group filter can leave an entire candidate page invisible.
         // Only authorized rows count toward the page and its overflow flag.
@@ -143,41 +146,50 @@ final class Manager3InboxSnapshot
         if (!$page) return true;
         $ids = array_column($page, 'id');
         $params = implode(',', array_fill(0, count($ids), '?'));
-        // Read task text only for the admitted page at the final visibility check.
-        // Keep the two newest due items and the oldest outstanding promise, even
-        // when many deadlines coincide. No additional trip per conversation.
-        $assignee = $owner === null ? '' : ' AND assigned_manager_id=?';
+        // One final read, at most one result row per admitted conversation.
+        // Ordered scalar lookups work without window functions. Use the exact
+        // same assignee, cutoff and open state for the count and all three IDs.
+        $scope = "lt.conversation_id=c.id AND lt.status='open' AND lt.due_at_utc<=?";
+        $bind = [$cutoff];
+        if ($owner !== null) {
+            $scope .= ' AND lt.assigned_manager_id=?';
+            $bind[] = $owner;
+        }
+        $latest = "SELECT lt.id FROM lead_tasks lt WHERE $scope ORDER BY lt.due_at_utc DESC,lt.id DESC LIMIT 1";
+        $oldest = "SELECT lt.id FROM lead_tasks lt WHERE $scope ORDER BY lt.due_at_utc ASC,lt.id ASC LIMIT 1";
         $q = $pdo->prepare("SELECT c.id,c.customer_id,c.manager_id,c.source_id,c.channel,c.status,c.started_at,c.last_message_at,
-                c.customer_channel_id,cc.external_user_id,t.title,t.due_at_utc,t.task_count
+                c.customer_channel_id,cc.external_user_id,
+                CASE WHEN recent.id IS NULL THEN 0 WHEN prior_task.id IS NULL THEN 1
+                    ELSE (SELECT COUNT(*) FROM lead_tasks lt WHERE $scope) END AS task_count,
+                recent.due_at_utc AS due,recent.title AS latest_title,
+                prior_task.due_at_utc AS second_due,prior_task.title AS second_title,
+                earliest.due_at_utc AS oldest_due,earliest.title AS oldest_title
             FROM conversations c LEFT JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                 AND cc.project_key=c.project_key AND cc.channel=c.channel
-            LEFT JOIN (
-                SELECT conversation_id,title,due_at_utc,
-                    ROW_NUMBER() OVER (PARTITION BY conversation_id ORDER BY due_at_utc DESC,id DESC) AS task_pos,
-                    COUNT(*) OVER (PARTITION BY conversation_id) AS task_count
-                FROM lead_tasks WHERE conversation_id IN ($params)
-                    AND status='open' AND due_at_utc<=?$assignee
-            ) t ON t.conversation_id=c.id AND (t.task_pos<=2 OR t.task_pos=t.task_count)
-            WHERE c.id IN ($params) AND ".Manager3ReadAccess::openPredicate($pdo)." ORDER BY t.task_pos");
-        $args = [...$ids, $cutoff];
-        if ($owner !== null) $args[] = $owner;
-        $q->execute([...$args, ...$ids]);
-        $fresh = [];
-        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $record) $fresh[$record['id']][] = $record;
+            LEFT JOIN lead_tasks recent ON recent.id=($latest)
+            LEFT JOIN lead_tasks prior_task ON prior_task.id=CASE WHEN recent.id IS NOT NULL THEN ($latest OFFSET 1) END
+            LEFT JOIN lead_tasks earliest ON earliest.id=CASE WHEN prior_task.id IS NOT NULL THEN ($oldest) END
+            WHERE c.id IN ($params) AND ".Manager3ReadAccess::openPredicate($pdo));
+        $q->execute([...$bind, ...$bind, ...$bind, ...$bind, ...$ids]);
+        $fresh = array_column($q->fetchAll(PDO::FETCH_ASSOC), null, 'id');
         foreach ($page as $index=>$row) {
-            $records = $fresh[$row['id']] ?? [];
-            if (!$records || $row['due'] !== $records[0]['due_at_utc']) return false;
-            $now = $records[0];
-            unset($now['title'], $now['due_at_utc'], $now['task_count']);
+            $now = $fresh[$row['id']] ?? null;
+            if (!$now) return false;
+            $count = (int)$now['task_count'];
+            $titles = [$now['latest_title'], $now['second_title'], $now['oldest_title']];
+            $deadlines = [$now['due'], $now['second_due'], $now['oldest_due']];
+            unset($now['task_count'], $now['latest_title'], $now['second_title'], $now['oldest_title'], $now['second_due'], $now['oldest_due']);
             foreach ($now as $field=>$value) {
                 if ($row[$field] !== $value) return false;
             }
-            if ($row['due'] === null) continue;
-            $page[$index]['task_count'] = (int)$records[0]['task_count'];
-            foreach ($records as $task) {
+            if ($count === 0) continue;
+            $page[$index]['task_count'] = $count;
+            // For one or two tasks the oldest is already in the leading pair.
+            for ($i=0; $i<min(3, $count); $i++) {
+                if ($deadlines[$i] === null) return false;
                 $page[$index]['tasks'][] = [
-                    'title'=>(string)$task['title'],
-                    'due_at'=>str_replace(' ', 'T', $task['due_at_utc']).'Z',
+                    'title'=>(string)$titles[$i],
+                    'due_at'=>str_replace(' ', 'T', $deadlines[$i]).'Z',
                 ];
             }
         }
