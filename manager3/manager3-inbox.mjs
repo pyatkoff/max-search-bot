@@ -1259,10 +1259,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       entry.append(el('span','',when+' · '+(row.name || 'Без имени')+' · '+channelLabel(row)),
         button('m3in-undo',due?'Обновить список':'Вернуть',event=>{
           if (!ideas || closed || busy || root.hidden || doc.hidden || event.detail>1 ||
-              !postponed.contains(entry) || decisions.get(key)!==decision || (connect && !doc.hasFocus())) return;
+              !canUseList() || !postponed.contains(entry) || decisions.get(key)!==decision || (connect && !doc.hasFocus())) return;
           if (decision.until<=Date.now()) {
             if (!due && selected) return renderDecisions();
-            if (!sheet && !switcher && !hold && !chat.querySelector('dialog[open]')) loadList(selected || undefined);
+            if (!sheet && !hold && !chat.querySelector('dialog[open]')) loadList(selected || undefined);
             return;
           }
           decisions.delete(key);
