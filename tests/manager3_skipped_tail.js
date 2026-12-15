@@ -32,7 +32,7 @@ module.exports = async function () {
   const clean=await select();
   assert.deepEqual(clean.runs,{total_count:2,workflow_runs:[own,parent]});
   assert.equal(clean.waiting,false);
-  for(const action of ['activate','rollback']){
+  for(const action of ['activate','rollback','publish','restore']){
     const title=parent.display_title.replace('rollback',action);
     const dynamic=await select(x=>{
       x.parent.name=x.parent.display_title=title;

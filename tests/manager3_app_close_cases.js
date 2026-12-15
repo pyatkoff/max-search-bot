@@ -349,5 +349,47 @@ module.exports=async function cases({setup,result}) {
   tail.conclusion=own.conclusion='success';
   own.steps[2]=step(R.TERMINAL_STEP);
   assert.equal((await next()).allowed,true);
+  // A later publish has its own acquisition and must close even if the
+  // previous legacy return was already proven. Free text is insufficient.
+  const second={...runs[1],id:5500,created_at:stamp(15),updated_at:stamp(12),
+    display_title:'m3-ui:v1:publish:'+slot.comment_id+':'+stamp(16),name:'Manager3 interface request'};
+  const third={...second,id:5501,created_at:stamp(6),updated_at:stamp(5),
+    display_title:'m3-ui:v1:restore:'+slot.comment_id+':'+stamp(7)};
+  const more=[];
+  state.hook=p=>{
+    if(p.startsWith('/actions/runs?head_sha='+base+'&event=workflow_dispatch&'))
+      return list('workflow_runs',[...runs,...more]);
+    return originalHook(p);
+  };
+  more.push(second);
+  await assert.rejects(next(),{code:'interface_return_unconfirmed'});
+  function complete(run,id,age) {
+    const child={...tail,id,created_at:stamp(age),display_title:'m3-return:v1:'+run.id+':1'};
+    closers.workflow_runs.push(child);
+    closers.total_count++;
+    jobs[id]=R.clone(jobs[tail.id]);
+    for (const j of jobs[id].jobs) {j.run_id=id;j.id+=id;}
+    return child;
+  }
+  const checkJob=state.hook;
+  state.hook=p=>{
+    const j=/^\/actions\/runs\/(72[12]0)\/attempts\/1\/jobs/.exec(p);
+    if(j)return jobs[j[1]];
+    return checkJob(p);
+  };
+  const publish=complete(second,7210,10);
+  assert.equal((await next()).allowed,true);
+  more.push(third);
+  await assert.rejects(next(),{code:'interface_return_unconfirmed'});
+  complete(third,7220,3);
+  assert.equal((await next()).allowed,true);
+  publish.conclusion='failure';
+  await assert.rejects(next(),{code:'interface_return_unconfirmed'});
+  publish.conclusion='success';
+  jobs[7220].jobs[1].steps[2].conclusion='skipped';
+  await assert.rejects(next(),{code:'interface_return_unconfirmed'});
+  jobs[7220].jobs[1].steps[2].conclusion='success';
+  more.push({...third,id:5502});
+  await assert.rejects(next(),{code:'ambiguous_interface_return'});
   console.log('Manager3 original pair, single terminal update and next APP admission verified');
 };

@@ -190,7 +190,9 @@ jobs:
       github.event.workflow_run.repository.id == github.event.repository.id && github.event.workflow_run.head_repository.id == github.event.repository.id &&
       github.event.workflow_run.head_sha == github.sha && github.event.workflow_run.actor.id == 226193297 &&
       github.event.workflow_run.triggering_actor.id == 226193297 && github.event.workflow_run.run_attempt == 1 && github.run_attempt == 1 &&
-      startsWith(github.event.workflow_run.display_title, 'm3-ui:v1:rollback:') && needs.configure.result == 'skipped'))
+      (startsWith(github.event.workflow_run.display_title, 'm3-ui:v1:rollback:') ||
+      startsWith(github.event.workflow_run.display_title, 'm3-ui:v1:publish:') ||
+      startsWith(github.event.workflow_run.display_title, 'm3-ui:v1:restore:')) && needs.configure.result == 'skipped'))
     permissions:
       # Only diagnostics/deploy_status.json and its existing privacy cleanup;
       # no production credential, main update or server operation is added.

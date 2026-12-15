@@ -218,7 +218,7 @@ async function skippedManager3Tail(run,runs,c,get,origins) {
   origins.add(parentId);
   const parent=runs.find(r=>r.id===parentId);
   const title=typeof parent?.display_title==='string'
-    &&/^m3-ui:v1:(?:activate|rollback):([1-9][0-9]*):(.+)$/.exec(parent.display_title);
+    &&/^m3-ui:v1:(?:activate|rollback|publish|restore):([1-9][0-9]*):(.+)$/.exec(parent.display_title);
   requireValue(title&&id(Number(title[1]))&&release.stamp(title[2])&&title[2]<=parent.created_at,
     'manager3_tail_parent');
   validRun(parent,c,PREFIX+'manager3-ui-route.yml','workflow_dispatch','Manager3 interface request',title[0]);
