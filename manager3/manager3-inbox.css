@@ -217,6 +217,14 @@
   gap:2px 6px;font-size:12px;color:var(--gray);font-variant-numeric:tabular-nums}
 .m3in-action{font-weight:550;color:var(--green)}
 [data-action=task] .m3in-action{color:var(--highlight)}
+.m3in-task{display:flex;align-items:baseline;width:100%;color:var(--highlight);font-size:14px;font-weight:600}
+.m3in-task span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.m3in-task span::before{content:"Задача · "}
+.m3in-task small{flex:none;white-space:pre}
+.m3in-tasks{flex:none;list-style:none;padding:0;margin:0 0 12px;overflow-wrap:anywhere}
+.m3in-tasks li{display:grid;gap:3px;padding:9px 0;border-top:1px solid var(--rule)}
+.m3in-tasks time,.m3in-count{font-size:12px;color:var(--highlight)}
+.m3in-sheet:has(.m3in-tasks) p{flex:none}
 .m3in-why{padding-bottom:8px;color:var(--green)}
 .m3in-bar:has(.m3in-queue[hidden]){padding:6px 14px;justify-content:flex-end}
 .m3in-bar:has(.m3in-queue[hidden]) .m3in-channel{margin-right:auto}

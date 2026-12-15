@@ -5102,7 +5102,12 @@ for(const width of [320,390,1160]){
       {...row(9,'max','Гость из ноября'),next_action:'task',priority_reason:'task_due',
         last_preview_text:'Спасибо',message_day:'2026-11-02',task_due_at:'2026-11-02T06:00:00Z'},
       {...row(8,'max','Срок сегодня'),next_action:'task',priority_reason:'task_due',fresh_deadline:true,
-        last_preview_text:'Перезвоните',task_due_at:'2026-12-14T06:00:00Z'},
+        last_preview_text:'Перезвоните',task_due_at:'2026-12-14T06:00:00Z',due_count:4,
+        due_tasks:[
+          {due_at:'2026-12-14T06:00:00Z',title:'Позвонить по поводу багажа'},
+          {due_at:'2026-12-13T06:00:00Z',title:'Сверить <b>рейс</b>'},
+          {due_at:'2026-11-02T06:00:00Z',title:'Уточнить даты'}
+        ]},
       {...row(7,'telegram','Гость'),next_action:'reply',priority_reason:'recent',fresh_question:true,
         last_preview_text:question,recorded_at:'2026-12-14T08:30:00Z',latest_message_id:3}
     ]};
@@ -5115,6 +5120,18 @@ for(const width of [320,390,1160]){
     await expect(rows.locator('.m3in-date')).toHaveText([/14 дек.*11:30/,'Дата неизвестна',/2 нояб.*2026/]);
     await expect(rows.nth(1).locator('.m3in-action')).toContainText('09:00');
     await expect(rows.first().locator('.m3in-preview')).toHaveText(question);
+    await expect(rows.nth(1).locator('.m3in-task')).toContainText('Позвонить по поводу багажа · ещё 3');
+    await expect(rows.nth(1).locator('.m3in-preview')).toHaveText('Перезвоните');
+    await expect(rows.last().locator('.m3in-task')).toHaveCount(0);
+    await page.locator('.m3in-more').nth(1).click();
+    const sheet=page.locator('.m3in-sheet');
+    await expect(sheet.locator('.m3in-tasks li span')).toHaveText([
+      'Позвонить по поводу багажа','Сверить <b>рейс</b>','Уточнить даты'
+    ]);
+    await expect(sheet.locator('.m3in-tasks b,.m3in-decide')).toHaveCount(0);
+    await expect(sheet.locator('.m3in-count')).toContainText('3 из 4');
+    expect(await sheet.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    await sheet.locator('.m3in-close').click();
     const alignment=await page.locator('.m3in-entry').evaluateAll(entries=>entries.map(entry=>{
       const rect=sel=>entry.querySelector(sel).getBoundingClientRect();
       const menu=rect('.m3in-more'),channel=rect('.m3in-person small');

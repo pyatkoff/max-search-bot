@@ -774,3 +774,21 @@ for (const state of ['ready','edited','wrong digest','no digest','wrong source',
     reader.clear();
   });
 }
+
+test('Ideas keeps scoped obligations separate from the tourist message and drops them with the session', async () => {
+  const due='2026-12-15T08:00:00Z';
+  const tasks=[{due_at:due,title:'Проверить чемодан',owner:'PRIVATE'}, {due_at:'2026-11-02T06:00:00Z',title:'Уточнить даты'}];
+  const task={next_action:'task',priority_reason:'task_due',task_due_at:due,due_tasks:tasks,due_count:2};
+  const f=fixture({inbox:()=>({ok:true,viewer_id:7,conversations:[
+    {...row(11),...task}, {...row(12),...task,next_action:'reply',priority_reason:'recent'},
+    {...row(13),...task,task_due_at:'2026-12-15T08:01:00Z'}, {...row(14),...task,due_tasks:undefined}
+  ]})});
+  assert.equal(await f.reader.list('all'),true);
+  assert.deepEqual(f.rows[0].tasks,[{due,title:'Проверить чемодан'},{due:'2026-11-02T06:00:00Z',title:'Уточнить даты'}]);
+  assert.equal(f.rows[0].taskCount,2);
+  assert.equal(f.rows[0].preview,'Текст 11');
+  for(const item of f.rows.slice(1)) assert.equal(item.tasks,undefined);
+  assert.equal(JSON.stringify(f.rows).includes('PRIVATE'),false);
+  f.reader.clear();
+  assert.deepEqual(f.rows,[]);
+});
