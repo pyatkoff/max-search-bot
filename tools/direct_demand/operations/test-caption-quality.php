@@ -19,6 +19,7 @@ foreach ($cohort['rows'] as $row) {
 }
 $old = "✈️ Туры в A & B 🏖\nСтарый текст.";
 $new = "✈️ Туры в A & B 🏖\nТекст с <уголками> & кавычками.";
+rejects(fn()=>captionQualityProviderText('max',$old,$new."\nhttps://obsolete.test/poisk-turov/?hotel=1"),'legacy_search_path');
 $max = captionQualityProviderText('max',$old,$new);
 need(str_contains($max['max_html'],'A &amp; B') && str_contains($max['max_html'],'&lt;уголками&gt;'), 'html_escaping');
 need($max['markup'][0]['length'] === 18, 'astral_emoji_counted_as_two_utf16_units');

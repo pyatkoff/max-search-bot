@@ -74,24 +74,34 @@ dcrCheck('spaced explicit date clears obsolete month context', PendingMonthStore
 $spacedGuard = AiDateContextService::applyAiGuard($chatId, '18 . 11.2030', ['date'=>'20.12.2030']);
 dcrCheck('spaced explicit user date wins over AI guess', ($spacedGuard['date'] ?? '') === '18.11.2030');
 
-$monthOnly = DateContextResolver::resolveFromText($chatId, 'в декабре 2026');
-dcrCheck('month-only text is recognized without inventing a day', empty($monthOnly['date']) && ($monthOnly['month'] ?? null) === 12 && ($monthOnly['year'] ?? null) === 2026);
+// Test month memory independently of the current month's past-day rollover.
+$futureYear = (int)date('Y') + 1;
+$monthOnly = DateContextResolver::resolveFromText($chatId, 'в декабре ' . $futureYear);
+dcrCheck('month-only text is recognized without inventing a day', empty($monthOnly['date']) && ($monthOnly['month'] ?? null) === 12 && ($monthOnly['year'] ?? null) === $futureYear);
 $pending = PendingMonthStore::get($chatId);
-dcrCheck('month-only recognition stores pending context', ($pending['month'] ?? null) === 12 && ($pending['year'] ?? null) === 2026);
+dcrCheck('month-only recognition stores pending context', ($pending['month'] ?? null) === 12 && ($pending['year'] ?? null) === $futureYear);
 
-dcrCheck('pending short day resolves against remembered month', DateContextResolver::resolvePendingShortDate($chatId, '14') === '14.12.2026');
+dcrCheck('pending short day resolves against remembered month', DateContextResolver::resolvePendingShortDate($chatId, '14') === '14.12.' . $futureYear);
 dcrCheck('successful short day clears pending context', PendingMonthStore::get($chatId) === []);
 
-DateContextResolver::resolveFromText($chatId, 'декабрь 2026');
-dcrCheck('pending day range keeps existing midpoint semantics', DateContextResolver::resolvePendingShortDate($chatId, '28-31') === '30.12.2026');
+DateContextResolver::resolveFromText($chatId, 'декабрь ' . $futureYear);
+dcrCheck('pending day range keeps existing midpoint semantics', DateContextResolver::resolvePendingShortDate($chatId, '28-31') === '30.12.' . $futureYear);
 
-DateContextResolver::resolveFromText($chatId, 'декабрь 2026');
-dcrCheck('pending end-of-month keeps existing anchor semantics', DateContextResolver::resolvePendingShortDate($chatId, 'конец месяца') === '28.12.2026');
+DateContextResolver::resolveFromText($chatId, 'декабрь ' . $futureYear);
+dcrCheck('pending end-of-month keeps existing anchor semantics', DateContextResolver::resolvePendingShortDate($chatId, 'конец месяца') === '28.12.' . $futureYear);
 
-DateContextResolver::resolveFromText($chatId, 'декабрь 2026');
+DateContextResolver::resolveFromText($chatId, 'декабрь ' . $futureYear);
 dcrCheck('invalid short day is rejected', DateContextResolver::resolvePendingShortDate($chatId, '99') === '');
 $pendingAfterInvalid = PendingMonthStore::get($chatId);
-dcrCheck('invalid clarification does not discard pending month', ($pendingAfterInvalid['month'] ?? null) === 12 && ($pendingAfterInvalid['year'] ?? null) === 2026);
+dcrCheck('invalid clarification does not discard pending month', ($pendingAfterInvalid['month'] ?? null) === 12 && ($pendingAfterInvalid['year'] ?? null) === $futureYear);
+
+if ((int)date('j') > 1) {
+    $month = (int)date('n');
+    PendingMonthStore::set($chatId, $month, (int)date('Y'));
+    dcrCheck('elapsed day in the current month rolls to next year',
+        DateContextResolver::resolvePendingShortDate($chatId, '1') === sprintf('01.%02d.%04d', $month, $futureYear));
+    dcrCheck('rolled short day clears pending context', PendingMonthStore::get($chatId) === []);
+}
 
 $exact = DateContextResolver::resolveFromText($chatId, '15.11.2026');
 dcrCheck('explicit full date keeps DateParser canonical value', ($exact['date'] ?? '') === '15.11.2026');

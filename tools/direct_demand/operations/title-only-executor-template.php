@@ -400,7 +400,7 @@ function captionQualityProviderText(string $platform, string $oldText, string $n
         && $oldText !== $newText && !str_contains($newText, "\r")
         && strlen(mb_convert_encoding($newText, 'UTF-16LE', 'UTF-8')) / 2 <= 1024,
         'quality_unchanged_short_heading_required');
-    need(!str_contains($newText, 'https://anytour.online/poisk-turov/')
+    need(!str_contains($newText, '/poisk-turov/')
         && !str_contains($newText, '🕒 Проверено') && !str_contains($newText, '✈️ Вылет:')
         && !str_contains($newText, 'Нажмите'), 'quality_legacy_block_remaining');
     $length = intdiv(strlen(mb_convert_encoding($new[0], 'UTF-16LE', 'UTF-8')), 2);

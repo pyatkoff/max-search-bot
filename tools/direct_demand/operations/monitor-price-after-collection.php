@@ -1010,15 +1010,62 @@ function monitor_hook_hold_telegram_button_attempt(array $state, array $child, i
         && ($button['reason']??null)==='provider_read_failed'
         && ($button['receipt']['write_attempts']??null)===0,$reason);
 
+    return monitor_hook_close_button_hold($state,$pending,$child,$now);
+}
+
+function monitor_hook_close_button_hold(array $state,array $pending,array $child,int $now):array {
+    $tv=$pending['tourvisor_hotel_id'];
     // Account for the original attempt without accepting its result or adding it to a feed batch.
     $next=monitor_hook_apply_attempt_readback($state,$child,['max'=>'unavailable','telegram'=>'unavailable'],[
         'hotel-posts-telegram.xml'=>'unavailable','hotel-posts-max.xml'=>'unavailable','hotel-posts-all.xml'=>'unavailable'],$now);
     return monitor_hook_close_interrupted_attempt($next,$pending,$child,$next['holds'][$tv]['reason'],$now);
 }
 
-function hook_reconcile_telegram_button_hold(array &$state,$lock,string $installed,callable $allow):void {
+// One observed MAX edit. A failed channel-rights read is never a successful button or a retry permit.
+function monitor_hook_max_button_pending(array $state): bool {
+    $p=$state['pending']??[];
+    $c=$state['nightly_cycle']??[];
+    $b=$state['feed_batch']??[];
+    $op=$p['operation']??null;
+    $receipt=$c['native_receipt_sha256']??null;
+    return ($p['tourvisor_hotel_id']??null)===68661 && is_string($op) && is_string($receipt)
+        && preg_match('/\Acommercial-monitor-price-h68661-[a-f0-9]{64}\z/D',$op)===1
+        && hash('sha256',$receipt.'|'.$op)==='5a103f186a8dc05bc8bf80bfc8cfefa0a3017132f98cc039a80119e203bc0354'
+        && ($c['state']??null)==='started' && ($c['night_date']??null)==='2026-12-15'
+        && ($c['collection_started_at']??null)==='2026-12-15T01:00:01+00:00'
+        && ($c['collector_run_id']??null)===monitor_hook_native_cycle_id($c['collection_started_at'])
+        && ($c['started_at']??null)==='2026-12-15T01:24:44+00:00'
+        && ($p['at']??null)==='2026-12-15T01:26:06+00:00' && ($p['phase']??null)==='post_started'
+        && ($p['defer_feed']??null)===true && !isset($p['feed_operation']) && !isset($p['local_attempt_failure'])
+        && ($p['child_failure']['exit_code']??null)===2 && ($p['child_failure']['error']??null)==='max_button_outcome_not_confirmed'
+        && ($p['collector_cycle']??null)===monitor_hook_preflight_cycle_identity($c)
+        && ($b['cycle']??null)===$p['collector_cycle'] && array_key_exists('started',$b) && $b['started']===null
+        && is_array($b['pairs']??null) && array_keys($b['pairs'])===[4074,108167,4091,54193,4078,4095,23766,41149,55721];
+}
+
+function monitor_hook_hold_max_button_attempt(array $state,array $child,int $now):array {
+    $pending=$state['pending']??[];
+    $entry=is_array($child['posts']??null) ? (array_values($child['posts'])[0]??[]) : [];
+    $plan=$entry['plan']??[];
+    $button=$entry['button_result']??[];
+    $original=$button['receipt']??[];
+    monitor_price_require(monitor_hook_max_button_pending($state)
+        && ($child['operation']??null)===$pending['operation'] && ($child['complete']??false)===false
+        && !isset($child['terminal']) && is_array($child['posts']??null) && count($child['posts'])===1
+        && ($entry['state']??null)==='text_edit_returned' && !isset($entry['receipt'])
+        && ($entry['provider_edit_returned']??null)===true && ($entry['provider_write_attempts']??null)===1
+        && ($plan['platform']??null)==='max' && ($plan['post_url']??null)==='https://max.ru/channel_anytour/AaHR2BwWCmU'
+        && ($plan['monitor_price']['record_id']??null)===($child['monitor_snapshot']['item']['offers'][0]['recordId']??false)
+        && ($button['state']??null)==='requires_attention' && ($button['reason']??null)==='provider_read_failed'
+        && ($button['reconcile_only']??null)===false && ($original['request_count']??null)===2
+        && ($original['write_attempts']??null)===0,'hook_max_button_evidence_changed_stop');
+    return monitor_hook_close_button_hold($state,$pending,$child,$now);
+}
+
+function hook_reconcile_button_hold(array &$state,$lock,string $installed,callable $allow):void {
     $operation=$state['pending']['operation']??'';
-    hook_need(monitor_hook_telegram_button_pending($state),
+    $max=monitor_hook_max_button_pending($state);
+    hook_need($max || monitor_hook_telegram_button_pending($state),
         'hook_telegram_button_evidence_changed_stop');
     $path='/var/www/anytoour/data/channel-post-operations/'.$operation.'/receipt.jsonl';
     hook_need(realpath($path)===$path && is_file($path) && !is_link($path),'hook_telegram_button_receipt_unavailable_stop');
@@ -1034,16 +1081,24 @@ function hook_reconcile_telegram_button_hold(array &$state,$lock,string $install
         hook_need(is_string($raw) && strlen($raw)<=10000000 && strlen($raw)===($opened['size']??null),
             'hook_telegram_button_receipt_unavailable_stop');
         $digest=hash('sha256',$raw);
-        hook_need($state['pending']['tourvisor_hotel_id']===66860
-            ? hash('sha256',$operation.'|'.$digest)==='4f41aaca1dc78b36352921264c307a616604f74f061b8c7c0b6fbc455c1d6b75'
-            : $digest==='5e82812a2164b28a8fd558da078b2e0b1bbdf0812d1a638da59605f2a607edb6',
-            'hook_telegram_button_evidence_changed_stop');
+        if ($max) {
+            // hook_append's exact final line binds the untouched batch, parent and original child together.
+            $tail=hash('sha256',json_encode($state,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n");
+            hook_need(hash('sha256',$tail.'|'.$operation.'|'.$digest)==='e23f91e4cf0610b4dfab4ed4e1d6422d67fff01036b2b5a8e44e1b18390f2dce',
+                'hook_max_button_evidence_changed_stop');
+        } else {
+            hook_need($state['pending']['tourvisor_hotel_id']===66860
+                ? hash('sha256',$operation.'|'.$digest)==='4f41aaca1dc78b36352921264c307a616604f74f061b8c7c0b6fbc455c1d6b75'
+                : $digest==='5e82812a2164b28a8fd558da078b2e0b1bbdf0812d1a638da59605f2a607edb6',
+                'hook_telegram_button_evidence_changed_stop');
+        }
         $child=monitor_hook_parse_journal($raw,$operation);
         $adapter='integrations/ChannelPostIncomingAdapter.php';
         hook_need(hook_git(['hash-object','--',$adapter],'hook_runtime_changed')==='1b8f343c521af8a359e5c5a4f4c4e5f5938f8d6b',
             'hook_runtime_changed');
         require_once getcwd().'/'.$adapter;
-        $next=monitor_hook_hold_telegram_button_attempt($state,$child,time());
+        $next=$max ? monitor_hook_hold_max_button_attempt($state,$child,time())
+            : monitor_hook_hold_telegram_button_attempt($state,$child,time());
         $allow();
         clearstatcache(true,$path);
         $after=fstat($receipt);
@@ -1572,11 +1627,11 @@ try{
             }
         }
         if ($newNativeReceipt && is_array($pending['collector_cycle']??null)) {
-            $reconcileTelegram=monitor_hook_telegram_button_pending($state);
-            if ($reconcileTelegram || hook_can_recover_interrupted_attempt($pending)) {
+            $reconcileButton=monitor_hook_telegram_button_pending($state) || monitor_hook_max_button_pending($state);
+            if ($reconcileButton || hook_can_recover_interrupted_attempt($pending)) {
                 hook_measure($out,'writer_permit',$checkWindow);
-                if ($reconcileTelegram) {
-                    hook_reconcile_telegram_button_hold($state,$lock,$installed,$checkWindow);
+                if ($reconcileButton) {
+                    hook_reconcile_button_hold($state,$lock,$installed,$checkWindow);
                 } else {
                     hook_resolve_local_attempt($state,$lock,$installed,$checkWindow,$nativeReceipt['deadline'],true);
                 }
