@@ -1214,7 +1214,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // Private to this admitted tab and this question. Never snooze a task,
   // an unassigned contact, or a later question from the same person.
   const decisions=new Map();
-  let wake;
+  let wake, inboxRequestedAt=0, inboxCheckedAt=0;
   const optional=row=>row.action==='reply' && row.priority==='recent' && !!row.latest;
   function ideaActions(parent,row,item) {
     if (!ideas || !optional(row)) return;
@@ -1246,19 +1246,25 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const entries=el('div','m3in-held');
     for (const [key,decision] of decisions) {
       const row=current.get(key);
-      if (!row || !optional(row) || decision.latest!==row.latest || decision.until<=now) {
+      if (!row || !optional(row) || decision.latest!==row.latest || decision.until<=inboxCheckedAt) {
         decisions.delete(key);
         continue;
       }
       if (!ideas) continue;
-      first=Math.min(first,decision.until);
+      const due=decision.until<=now;
+      if (!due || !selected) first=Math.min(first,decision.until);
       const entry=el('div','m3in-person');
-      const when=decision.until===Infinity?'Убрано':'До '+new Date(decision.until)
+      const when=due?'Пора вернуться':decision.until===Infinity?'Убрано':'До '+new Date(decision.until)
         .toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
       entry.append(el('span','',when+' · '+(row.name || 'Без имени')+' · '+channelLabel(row)),
-        button('m3in-undo','Вернуть',event=>{
+        button('m3in-undo',due?'Обновить список':'Вернуть',event=>{
           if (!ideas || closed || busy || root.hidden || doc.hidden || event.detail>1 ||
               !postponed.contains(entry) || decisions.get(key)!==decision || (connect && !doc.hasFocus())) return;
+          if (decision.until<=Date.now()) {
+            if (!due && selected) return renderDecisions();
+            if (!sheet && !switcher && !hold && !chat.querySelector('dialog[open]')) loadList(selected || undefined);
+            return;
+          }
           decisions.delete(key);
           renderRows(undefined,true);
           visible.get(row)?.focus({preventScroll:true});
@@ -1271,11 +1277,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     postponed.hidden=false;
     if (Number.isFinite(first)) wake=page.setTimeout(function returnDue(){
       if (closed || !ideas || root.hidden || doc.hidden || !rows.length) return;
-      if (sheet || hold || busy || chat.querySelector('dialog[open]')) {
+      // A timer cannot vouch for the last turn. A colleague may have
+      // replied. Never leave another conversation or replace its editor.
+      if (busy) return;
+      if (selected) return renderDecisions();
+      if (sheet || hold || composingList() || doc.activeElement===search || doc.querySelector('dialog[open],.m3-menu[open]')) {
         wake=page.setTimeout(returnDue,1000);
         return;
       }
-      renderRows(undefined,true);
+      loadList();
     },Math.max(0,first-Date.now()));
   }
   function showFirstIdea() {
@@ -2042,6 +2052,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function present(view,returningFrom) {
     if (closed) return;
     busy=view.state==='loading-inbox';
+    // Only a successful inbox read started at or after expiry releases
+    // a deferred turn. A local filter or an older in-flight read cannot.
+    if (busy) inboxRequestedAt=Date.now();
+    if (view.state==='inbox') inboxCheckedAt=inboxRequestedAt;
     // Native disabled drops keyboard focus on the next frame. loadList
     // already refuses every activation while busy, including synthetic clicks.
     if (busy && doc.activeElement===reload) {
