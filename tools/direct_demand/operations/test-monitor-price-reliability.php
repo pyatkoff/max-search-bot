@@ -6,11 +6,14 @@ require_once __DIR__.'/monitor-price-hook-contract.php';
 require_once __DIR__.'/../../../integrations/ChannelPostIncomingAdapter.php';
 $driverSource=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
 $incidentStart=strpos($driverSource,'/** Preserve the accepted caption');
-$incidentEnd=strpos($driverSource,'function hook_reconcile_telegram_button_hold(',$incidentStart);
+$incidentEnd=strpos($driverSource,'function hook_reconcile_button_hold(',$incidentStart);
 // Bind the TV66860 branch to synthetic identifiers only in this fixture.
 $fixture66860='commercial-monitor-price-h66860-'.str_repeat('b',64);
 $fixture66860Pin=hash('sha256',str_repeat('c',64).'|'.$fixture66860);
 $driverSource=str_replace('10c97f2011de1f4763060305d62440b701b7823bc7ba531226d8f545d9b9a77d',$fixture66860Pin,$driverSource);
+$fixture68661='commercial-monitor-price-h68661-'.str_repeat('6',64);
+$pin68661=hash('sha256',str_repeat('7',64).'|'.$fixture68661);
+$driverSource=str_replace('5a103f186a8dc05bc8bf80bfc8cfefa0a3017132f98cc039a80119e203bc0354',$pin68661,$driverSource);
 eval(substr($driverSource,$incidentStart,$incidentEnd-$incidentStart));
 $checks=0;
 function reliability_check(bool $ok,string $name):void {
@@ -278,6 +281,65 @@ foreach ([
 }
 
 // Test the driver's two locks and original file checks against a temporary child receipt.
+// One MAX edit returned. No Telegram edit or button write followed.
+$maxStart='2026-12-15T01:00:01+00:00';
+$maxRun=monitor_hook_native_cycle_id($maxStart);
+$maxCase=$emptyCase;
+$maxCase['nightly_cycle']=['night_date'=>'2026-12-15','collector_run_id'=>$maxRun,'collection_started_at'=>$maxStart,
+    'started_at'=>'2026-12-15T01:24:44+00:00','state'=>'started','native_receipt_sha256'=>str_repeat('7',64)];
+$maxCase['pending']['collector_cycle']=$maxIdentity=monitor_hook_preflight_cycle_identity($maxCase['nightly_cycle']);
+$maxCase['pending']['at']='2026-12-15T01:26:06+00:00';
+$maxCase['pending']['operation']=$fixture68661;
+$maxCase['pending']['tourvisor_hotel_id']=68661;
+$maxCase['pending']['child_failure']['error']='max_button_outcome_not_confirmed';
+$maxCase['feed_batch']=['cycle'=>$maxIdentity,'started'=>null,
+    'pairs'=>array_fill_keys([4074,108167,4091,54193,4078,4095,23766,41149,55721],['confirmed fixture'])];
+$maxCase['holds'][66860]=$held66860['holds'][66860];
+$maxUrl='https://max.ru/channel_anytour/AaHR2BwWCmU';
+$maxChild=$child66860;
+$maxChild['operation']=$fixture68661;
+$maxChild['feed_binding']=$maxCase['pending']['attempt_readback']['binding']=['tourvisor_hotel_id'=>68661,
+    'posts'=>['max'=>$maxUrl,'telegram'=>'https://t.me/any_toour/588']];
+$maxKey='max:commercial-hotel-68661-v1';
+$record=$maxChild['monitor_snapshot']['item']['offers'][0]['recordId']=substr($fixture68661,-64);
+$maxChild['posts']=[$maxKey=>['state'=>'text_edit_returned','provider_edit_returned'=>true,
+    'provider_write_attempts'=>1,'edit_request_start_ms'=>1797297966000,
+    'plan'=>['platform'=>'max','post_url'=>$maxUrl,'monitor_price'=>['tourvisor_hotel_id'=>68661,'record_id'=>$record]],
+    'button_result'=>['state'=>'requires_attention','reason'=>'provider_read_failed','reconcile_only'=>false,
+        'receipt'=>['request_count'=>2,'write_attempts'=>0]]]];
+$maxNow=strtotime('2026-12-15T02:51:00Z');
+$heldMax=monitor_hook_hold_max_button_attempt($maxCase,$maxChild,$maxNow);
+reliability_check($heldMax['pending']===null && $heldMax['completed']===$maxCase['completed']
+    && $heldMax['holds'][66860]===$maxCase['holds'][66860] && $heldMax['feed_batch']===$maxCase['feed_batch']
+    && $heldMax['nightly_cycle']['attempt_recovery']['post_writes']===0
+    && $heldMax['nightly_cycle']['attempt_recovery']['feed_writes']===0
+    && monitor_hook_hold_reason(68661,$heldMax['holds'][68661],$maxChild)==='partial_write_or_readback_unavailable'
+    && !monitor_hook_attempt_recheck_due($heldMax['holds'][68661],'later'),'max_hold_only_no_retry');
+$seen=monitor_hook_attempted_collector_runs([reliability_line($heldMax)]);
+$laterStart='2026-12-15T02:30:01+00:00';
+$laterRun=monitor_hook_native_cycle_id($laterStart);
+$laterReceipt=['collection_started_at'=>$laterStart,'collector_run_id'=>$laterRun,'deadline'=>strtotime($laterStart)+1800,
+    'receipt_sha256'=>str_repeat('8',64)];
+reliability_check(isset($seen['run:'.$maxRun]) && monitor_hook_nightly_gate($heldMax,$maxNow,$laterStart,$laterRun,$seen,$laterReceipt)['due'],
+    'max_later_cycle_can_check_prior_feed');
+foreach ([
+    static function(&$s,&$c){$s['pending']['operation'].='a';},
+    static function(&$s,&$c){$s['nightly_cycle']['native_receipt_sha256']=str_repeat('3',64);},
+    static function(&$s,&$c){unset($s['feed_batch']['pairs'][4074]);},
+    static function(&$s,&$c){$s['feed_batch']['started']=[];},
+    static function(&$s,&$c){$s['pending']['feed_operation']='unexpected';},
+    static function(&$s,&$c){$c['posts']['telegram']=[];},
+    static function(&$s,&$c,$k){$c['posts'][$k]['provider_edit_returned']=false;},
+    static function(&$s,&$c,$k){$c['posts'][$k]['button_result']['receipt']['write_attempts']=1;},
+    static function(&$s,&$c,$k){$c['posts'][$k]['button_result']['reason']='other';},
+    static function(&$s,&$c,$k){$c['posts'][$k]['provider_write_attempts']=2;},
+    static function(&$s,&$c){$c['complete']=true;},
+] as $mutate){
+    $s=$maxCase;$c=$maxChild;$mutate($s,$c,$maxKey);
+    reliability_reject(fn()=>monitor_hook_hold_max_button_attempt($s,$c,$maxNow),'hook_max_button_evidence_changed_stop');
+}
+$maxBytes=reliability_line($maxChild);
+$maxProof=hash('sha256',hash('sha256',reliability_line($maxCase)).'|'.$fixture68661.'|'.hash('sha256',$maxBytes));
 $root=sys_get_temp_dir().'/telegram-price-fixture-'.bin2hex(random_bytes(6));
 $dir=$root.'/'.$telegramOperation;
 reliability_check(mkdir($dir,0700,true),'telegram_fixture_directory');
@@ -286,8 +348,8 @@ $bytes=reliability_line($telegramChild);
 $bytes66860=reliability_line($child66860);
 $proof66860=hash('sha256',$fixture66860.'|'.hash('sha256',$bytes66860));
 file_put_contents($receipt,$bytes);
-$driver=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
-$from=strpos($driver,'function hook_reconcile_telegram_button_hold(');
+$driver=str_replace('e23f91e4cf0610b4dfab4ed4e1d6422d67fff01036b2b5a8e44e1b18390f2dce',$maxProof,file_get_contents(__DIR__.'/monitor-price-after-collection.php'));
+$from=strpos($driver,'function hook_reconcile_button_hold(');
 $to=strpos($driver,'function hook_can_recover_interrupted_attempt(',$from);
 eval('namespace TelegramPriceHoldFixture;'
     .' function hook_need(bool $ok,string $reason):void { if (!$ok) throw new \\RuntimeException($reason); }'
@@ -304,7 +366,7 @@ try{
     $state=$telegramState;
     reliability_check(flock($active,LOCK_EX|LOCK_NB),'telegram_original_writer_fixture_is_active');
     $apply=static function(callable $permit)use(&$state):void {
-        TelegramPriceHoldFixture\hook_reconcile_telegram_button_hold($state,null,'fixture-app',$permit);
+        TelegramPriceHoldFixture\hook_reconcile_button_hold($state,null,'fixture-app',$permit);
     };
     reliability_reject(fn()=>$apply(static function():void { throw new RuntimeException('unexpected_permit_read'); }),
         'hook_telegram_button_receipt_busy_stop');
@@ -345,6 +407,31 @@ try{
     } finally {
         unlink($file66860);
         rmdir($dir66860);
+    }
+
+    $dirMax=$root.'/'.$fixture68661;
+    reliability_check(mkdir($dirMax,0700),'prepare_max_case');
+    $fileMax=$dirMax.'/receipt.jsonl';
+    try {
+        $state=$maxCase;
+        $GLOBALS['telegramPriceAppends']=[];
+        $permitMax=static function():void {};
+        file_put_contents($fileMax,$maxBytes."\n");
+        reliability_reject(fn()=>$apply($permitMax),'hook_max_button_evidence_changed_stop');
+        file_put_contents($fileMax,$maxBytes);
+        $state['feed_batch']['pairs'][4074]=['changed'];
+        reliability_reject(fn()=>$apply($permitMax),'hook_max_button_evidence_changed_stop');
+        $state=$maxCase;
+        reliability_reject(fn()=>$apply(static function():void {throw new RuntimeException('permit_revoked');}),'permit_revoked');
+        reliability_check($state===$maxCase && $GLOBALS['telegramPriceAppends']===[],'max_no_append_after_failure');
+        $apply($permitMax);
+        reliability_check($GLOBALS['telegramPriceAppends']===[$state] && $state['pending']===null && isset($state['holds'][68661])
+            && $state['feed_batch']===$maxCase['feed_batch'] && file_get_contents($fileMax)===$maxBytes,'max_preserve_batch_and_original');
+        reliability_reject(fn()=>$apply($permitMax),'hook_telegram_button_evidence_changed_stop');
+        reliability_check($GLOBALS['telegramPriceAppends']===[$state],'max_no_second_append');
+    } finally {
+        unlink($fileMax);
+        rmdir($dirMax);
     }
 }finally{
     fclose($active);
