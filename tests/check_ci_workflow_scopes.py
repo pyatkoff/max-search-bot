@@ -441,7 +441,7 @@ check(tail_events['workflow_run'] == {'workflows':['Deploy production', 'Manager
 check(set(tail_workflow['jobs']) == {'release-slot-recovery', 'configure', 'release-slot'},
       'Manager3 return must reuse the existing publisher')
 check(tail_workflow['run-name'] == "${{ github.event_name == 'workflow_run' && "
-      "(github.event.workflow_run.name == 'Manager3 interface request' && format('m3-return:v1:{0}:{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) || "
+      "(github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.path == '.github/workflows/manager3-ui-route.yml' && format('m3-return:v1:{0}:{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) || "
       "format('deploy-proof:v1:{0}:{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt)) || 'Configure AnyTour modeled value goal' }}",
       'Manager3 returns never impersonate Deploy proof')
 markers = ['[anytour-value-launch-1288]', '[anytour-value-history-1293]', '[anytour-value-history-fortnight-v1]']
@@ -463,7 +463,7 @@ expected_close_if = (
     "((github.event.workflow_run.name == 'Deploy production' && github.event.workflow_run.event == 'push' && "
     "(github.event.workflow_run.run_attempt == 1 || github.event.workflow_run.run_attempt == 2) && "
     "(needs.configure.result == 'success' || needs.configure.result == 'skipped')) || "
-    "(github.event.workflow_run.name == 'Manager3 interface request' && github.event.workflow_run.event == 'workflow_dispatch' && "
+    "((github.event.workflow_run.name == 'Manager3 interface request' || github.event.workflow_run.name == github.event.workflow_run.display_title) && github.event.workflow_run.event == 'workflow_dispatch' && "
     "github.event.workflow_run.path == '.github/workflows/manager3-ui-route.yml' && "
     "github.event.workflow_run.repository.id == github.event.repository.id && github.event.workflow_run.head_repository.id == github.event.repository.id && "
     "github.event.workflow_run.head_sha == github.sha && github.event.workflow_run.actor.id == 226193297 && "
@@ -477,10 +477,10 @@ check(len(close['steps']) == 4, 'proof preparation and upload precede the only t
 checkout, prepared, publication, closing = close['steps']
 check(checkout['name'] == 'Checkout exact installed release tools without persisted credentials'
       and checkout['uses'] == 'actions/checkout@v4' and checkout['with'] == {
-    'ref':"${{ github.event.workflow_run.name == 'Manager3 interface request' && github.sha || github.event.workflow_run.head_sha }}",
+    'ref':"${{ github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.path == '.github/workflows/manager3-ui-route.yml' && github.sha || github.event.workflow_run.head_sha }}",
     'persist-credentials':False}, 'trusted main for Manager3 and exact installed source for Deploy')
 close_env = {'GITHUB_TOKEN':'${{ github.token }}', 'CONFIGURE_RESULT':'${{ needs.configure.result }}',
-             'PARENT_WORKFLOW':'${{ github.event.workflow_run.name }}'}
+             "PARENT_WORKFLOW":"${{ github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.path == '.github/workflows/manager3-ui-route.yml' && 'Manager3 interface request' || github.event.workflow_run.name }}"}
 check(prepared['id'] == 'prepared' and prepared['name'] == 'Prepare the exact release proof before terminal publication'
       and prepared['env'] == close_env and not prepared.get('continue-on-error') and not prepared.get('if'),
       'prepare waits for the original gates and saves the exact terminal candidate before closure')

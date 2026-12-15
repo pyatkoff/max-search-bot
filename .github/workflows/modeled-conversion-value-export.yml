@@ -1,7 +1,7 @@
 name: Configure AnyTour modeled value goal
 run-name: >-
   ${{ github.event_name == 'workflow_run' &&
-  (github.event.workflow_run.name == 'Manager3 interface request' && format('m3-return:v1:{0}:{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) ||
+  (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.path == '.github/workflows/manager3-ui-route.yml' && format('m3-return:v1:{0}:{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) ||
   format('deploy-proof:v1:{0}:{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt)) || 'Configure AnyTour modeled value goal' }}
 on:
   push:
@@ -172,6 +172,8 @@ jobs:
 
 
   release-slot:
+    # Actions may use the run title as the name. Route by the exact workflow path.
+    # The closer verifies the full title against both the event and the original run.
     needs: configure
     # Keep Deploy's two attempts. Manager3 returns only from an original owner
     # dispatch at this trusted main revision, with no value operation.
@@ -182,7 +184,8 @@ jobs:
       ((github.event.workflow_run.name == 'Deploy production' && github.event.workflow_run.event == 'push' &&
       (github.event.workflow_run.run_attempt == 1 || github.event.workflow_run.run_attempt == 2) &&
       (needs.configure.result == 'success' || needs.configure.result == 'skipped')) ||
-      (github.event.workflow_run.name == 'Manager3 interface request' && github.event.workflow_run.event == 'workflow_dispatch' &&
+      ((github.event.workflow_run.name == 'Manager3 interface request' || github.event.workflow_run.name == github.event.workflow_run.display_title) &&
+      github.event.workflow_run.event == 'workflow_dispatch' &&
       github.event.workflow_run.path == '.github/workflows/manager3-ui-route.yml' &&
       github.event.workflow_run.repository.id == github.event.repository.id && github.event.workflow_run.head_repository.id == github.event.repository.id &&
       github.event.workflow_run.head_sha == github.sha && github.event.workflow_run.actor.id == 226193297 &&
@@ -201,14 +204,14 @@ jobs:
       - name: Checkout exact installed release tools without persisted credentials
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.name == 'Manager3 interface request' && github.sha || github.event.workflow_run.head_sha }}
+          ref: ${{ github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.path == '.github/workflows/manager3-ui-route.yml' && github.sha || github.event.workflow_run.head_sha }}
           persist-credentials: false
       - name: Prepare the exact release proof before terminal publication
         id: prepared
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CONFIGURE_RESULT: ${{ needs.configure.result }}
-          PARENT_WORKFLOW: ${{ github.event.workflow_run.name }}
+          PARENT_WORKFLOW: ${{ github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.path == '.github/workflows/manager3-ui-route.yml' && 'Manager3 interface request' || github.event.workflow_run.name }}
         run: |
           case "$PARENT_WORKFLOW" in
             'Deploy production') node tools/release_slot_close.js --prepare-closure --proof "$RUNNER_TEMP/deployment-release-publication.json" >> "$GITHUB_OUTPUT" ;;
@@ -229,7 +232,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           CONFIGURE_RESULT: ${{ needs.configure.result }}
           PREPARED_RECORD_DIGEST: ${{ steps.prepared.outputs.record_digest }}
-          PARENT_WORKFLOW: ${{ github.event.workflow_run.name }}
+          PARENT_WORKFLOW: ${{ github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.path == '.github/workflows/manager3-ui-route.yml' && 'Manager3 interface request' || github.event.workflow_run.name }}
         run: |
           case "$PARENT_WORKFLOW" in
             'Deploy production') node tools/release_slot_close.js ;;
