@@ -229,10 +229,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         }
         if (changes.length) lines.push('Вариант '+(i+1)+' · '+changes.join(', '));
       }
-      if (offers.length===2) {
-        const delta=offers[0].total-offers[1].total;
-        lines.push(delta?'Вариант '+(delta<0?1:2)+' дешевле на '+rubles(Math.abs(delta))+' за всех.':'Итоги за всех равны.');
-      }
+      if (offers.length===2) lines.push(compareTotals(offers));
     }
     item.revision={message:lines.join('\n'),retired};
   }
@@ -321,17 +318,53 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       terms:[raw.slice(0,label.index),remaining].filter(Boolean).join(', ')};
   }
 
+  function compareTotals(offers) {
+    const delta=offers[0].total-offers[1].total;
+    return delta?'Вариант '+(delta<0?1:2)+' дешевле на '+rubles(Math.abs(delta))+' за всех.':'Итоги за всех равны.';
+  }
+
+  // Compare complete group totals only. A question, an individual service
+  // or a conditional saving is not a claim about the order of the offers.
+  function comparisonConflict(raw,offers) {
+    const text=canonical(raw).toLowerCase()
+      .replace(/ с (?:багажом|уч[её]том багажа)$/u,'');
+    if (/^(?:оба варианта стоят одинаково|итоги(?: за всех)? равны|цены одинаковые)$/u.test(text)) {
+      return offers.length!==2 || offers[0].total!==offers[1].total;
+    }
+    const label=/^(?:(первый|второй)(?: вариант)?|вариант №? ?([12])) (дешевле|дороже)(?:(?: (первого|второго)(?: варианта)?)|(?:, чем (первый|второй)(?: вариант)?))?(?: с багажом)?/u.exec(text);
+    if (!label) return false;
+    const first=label[1]==='первый' || label[2]==='1';
+    if (label[4]===(first?'первого':'второго') || label[5]===(first?'первый':'второй')) return false;
+    const tail=text.slice(label[0].length);
+    const price=/^( на |, всего )(\d{1,3}(?: \d{3}){1,2}|\d{1,9})([.,]\d{1,2})? *(тыс(?:яч[аиу]?)?)? *(?:₽|руб(?:лей|ля|ль)?|р)?(?: за всех)?$/u.exec(tail);
+    if (tail && tail!==' за всех' && !price) return false;
+    if (offers.length!==2) return true;
+    const [own,other]=first?offers:[offers[1],offers[0]];
+    const delta=own.total-other.total;
+    if (label[3]==='дешевле'?delta>=0:delta<=0) return true;
+    if (!price) return false;
+    const value=kopecks(price[2]+(price[3]||''))*(price[4]?1000:1);
+    return value!==(price[1]===' на '?Math.abs(delta):own.total);
+  }
+
   // Keep offsets in the original draft. A line break after an option label and
   // abbreviations within an amount are not statement boundaries.
-  function reviewTerms(text,offers) {
+  function reviewTerms(text,offers,revision) {
     if (!offers?.length || !text) return null;
     const statements=text.replace(/(?:(?:первый|второй) вариант|вариант №? ?[12]):[ \t]*\n/giu,s=>s.slice(0,-1)+' ')
-      .replace(/(?:тыс|руб|[\d \u00a0\u2009\u202f]р)\.(?=[ \t\u00a0\u2009\u202f]*(?:туда|обратно|и |,|\?|₽|руб|за |без |на ))/giu,s=>s.slice(0,-1)+' ');
+      .replace(/тыс\.(?=р\.)/giu,s=>s.slice(0,-1)+' ')
+      .replace(/(?:тыс|руб|[\d \u00a0\u2009\u202f]р)\.(?=[ \t\u00a0\u2009\u202f]*(?:туда|обратно|и |,|\?|₽|руб|р\.|за |без |на |с |при |по |если ))/giu,s=>s.slice(0,-1)+' ');
     let required=false;
     for (const match of statements.matchAll(/[^.!?;\n]+(?:\.(?=\d)[^.!?;\n]+)*/gu)) {
       const raw=match[0].trim();
       if (!raw || statements[match.index+match[0].length]==='?') continue;
       const start=match.index+match[0].indexOf(raw);
+      if (comparisonConflict(raw,offers)) {
+        const message=offers.length===2 ? compareTotals(offers) : 'В подборке остался один вариант.';
+        const shown=revision?.message?.endsWith(message);
+        return {required:true,conflict:(shown?'':message+' ')+'Исправьте сравнение или уберите его.',
+          range:[start,start+raw.length],action:'Выделить сравнение'};
+      }
       const label=/^(во? +(?:первом|втором) +варианте|(?:первый|второй) +вариант|вариант *№? *[12])(?: *[:—–-] *| +)/iu.exec(raw.replace(horizontalSpace,' '));
       const offset=label?.[0].length || 0;
       const body=raw.slice(offset);
@@ -374,7 +407,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function reviewDraft(text,revision,offers) {
     const source=canonical(text);
     const amounts=source.matchAll(/(?:^|[^0-9.,])(\d{1,3}(?: \d{3}){1,3}|\d{1,10})(?:[.,](\d{1,2}))?(?!\d|[.,]\d)(?:\s*(тыс(?:яч[аиу]?)?|т\. *р\.?|₽|руб(?:лей|ля|ль)?|р)(?![а-яё]))?/giu);
-    const terms=reviewTerms(text,offers);
+    const terms=reviewTerms(text,offers,revision);
     if (terms?.conflict) return terms;
     let required=!!terms?.required || (!!revision && !!text.trim());
     for (const match of amounts) {
