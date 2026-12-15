@@ -4773,6 +4773,48 @@ for (const reason of ['blur','pagehide','denied']) {
   });
 }
 
+for (const width of [320,390]) {
+  base('Manager3 refreshes a due idea inside the phone switcher and keeps the open draft at '+width,async({page})=>{
+    await page.clock.install();
+    const lead=(id,display_name)=>({id,display_name,channel:'telegram',project_key:'anytour',
+      next_action:'reply',latest_message_id:id,priority_reason:'recent',last_preview_text:'Нужен отель'});
+    const inbox={conversations:[lead(7,'Гость'),lead(8,'Второй турист')]};
+    const {calls,errors}=await openCoreInbox(page,null,{inbox,size:7,messageAge:180000});
+    await page.setViewportSize({width,height:720});
+    const rows=page.locator('.m3in-row');
+    await page.locator('.m3in-more').last().click();
+    await page.locator('.m3in-sheet .m3in-delay').click();
+    await rows.click();
+    await page.locator('.m3in-write').click();
+    const field=page.locator('.m3in-compose textarea');
+    await field.fill('Уточню время вылета');
+    await field.evaluate(node=>node.setSelectionRange(7,12));
+    await page.locator('.m3in-compose').getByRole('button',{name:'К диалогу',exact:true}).click();
+    await page.getByRole('button',{name:'Сменить диалог'}).click();
+    const picker=page.locator('.m3in-switcher');
+    Object.assign(inbox.conversations[1],{latest_message_id:19,last_preview_text:'Какой багаж включён?',fresh_question:true});
+    await page.clock.fastForward(901000);
+    const refresh=picker.getByRole('button',{name:'Обновить список',exact:true});
+    await expect(refresh).toBeVisible();
+    expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7]);
+    const stale=await refresh.elementHandle();
+    await picker.getByRole('button',{name:'Закрыть',exact:true}).click();
+    await stale.evaluate(node=>node.click());
+    await page.getByRole('button',{name:'Сменить диалог'}).click();
+    expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7]);
+    await refresh.click();
+    await expect(picker).toHaveCount(0);
+    await expect(rows.first()).toContainText('Какой багаж включён?');
+    await stale.evaluate(node=>node.click());
+    await rows.filter({hasText:'Гость'}).click();
+    await page.locator('.m3in-write').click();
+    await expect(field).toHaveValue('Уточню время вылета');
+    expect(await field.evaluate(node=>[node.selectionStart,node.selectionEnd])).toEqual([7,12]);
+    expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,'inbox',7]);
+    expect(errors).toEqual([]);
+  });
+}
+
 for (const width of [390,1160]) {
   base('Manager3 postpones one question, restores it, and never hides the next turn or due task at '+width,async({page})=>{
     const row=(id,next_action)=>({id,next_action,display_name:'Диалог '+id,channel:'telegram',project_key:'anytour',
