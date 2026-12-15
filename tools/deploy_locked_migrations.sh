@@ -57,10 +57,10 @@ def identify(path, directory=True):
     state.append((path.name, info.st_dev, info.st_ino, info.st_ctime_ns))
     return info
 
-def held(path, fd):
+def held(path, fd, mode='WRITE'):
     require(os.path.samestat(identify(path, False), os.fstat(fd)), 'lock_replaced')
     rows = Path('/proc/self/fdinfo/' + str(fd)).read_text().splitlines()
-    require(any(p[:1] == ['lock:'] and p[2:5] == ['FLOCK', 'ADVISORY', 'WRITE']
+    require(any(p[:1] == ['lock:'] and p[2:5] == ['FLOCK', 'ADVISORY', mode]
                 and p[7:] == ['0', 'EOF'] for p in map(str.split, rows)), 'lock_lost')
 
 def bundled():
@@ -71,7 +71,7 @@ def bundled():
     if sys.argv[2] == '0':
         require(root.name not in names and history.name not in names, 'unpaired_registry')
         return
-    held(root / 'operation.lock', 6)
+    held(root / 'operation.lock', 6, 'READ')
     identify(root)
     entries = set(os.listdir(root))
     require('current' not in entries, 'active_requires_compatible_core')
@@ -124,7 +124,9 @@ deploy_manager3_core_guard() {
     [[ -d "$root" && "$(realpath -e -- "$root")" == "$root" &&
        -f "$root/operation.lock" && ! -L "$root/operation.lock" ]] || return 1
     exec 6< "$root/operation.lock" || return 1
-    flock --exclusive --timeout 15 --conflict-exit-code 75 6 || return 1
+    # APP never writes this registry. Allow PHP readers throughout migrations
+    # while excluding every pointer change, which requires an exclusive flock.
+    flock --shared --timeout 15 --conflict-exit-code 75 6 || return 1
     deploy_manager3_registered=1
   fi
   deploy_manager3_observation="$(deploy_manager3_snapshot)" || return 1
