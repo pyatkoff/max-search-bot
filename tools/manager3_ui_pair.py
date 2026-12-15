@@ -80,14 +80,42 @@ class ReceivedPair:
         return dict(phase='before_write_observation_only', intent=intent, intent_sha256=_digest(intent),
                     manager3_admitted=False, perform_actions=False)
 
+    def prepare_next_core(self, repo, candidate):
+        """Resolve only the APP's Git objects before locking. UI source trees may be absent."""
+        installed = self.current.expected.installed
+        if (not isinstance(candidate, str) or not re.fullmatch('[a-f0-9]{40}', candidate)
+                or candidate == installed or ui.git(repo, 'cat-file', '-t', candidate) != b'commit\n'):
+            raise ValueError('expected a new full CORE commit ID')
+        ui.git(repo, 'merge-base', '--is-ancestor', installed, candidate)
+        paths = (*ui.INTERFACE_CORE, *READ_API)
+        core = tuple(ui.read_blobs(repo, candidate, paths).items())
+        if any(version.expected.core != core for version in (self.current, self.successor)):
+            raise ValueError('incompatible Manager3 CORE')
+        # Indirect dependencies still require separate review. Compare only
+        # committed trees, never a runtime configuration or the working tree.
+        if ui.git(repo, 'diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none',
+                  '--no-renames', '--name-only', '-z', installed, candidate, '--',
+                  'manager', 'manager3', 'services', 'integrations', 'migrations', 'ai',
+                  'tools/manager3_ui_package.py', 'tools/manager3_ui_snapshot.py',
+                  'tools/manager3_build_source.py', 'tools/manager3_ui_pair.py', 'config.php'):
+            raise ValueError('review changed Manager3 contracts')
+        return PreparedPairCore(self, candidate)
+
     def _intent(self, active_version, target_version, publisher_sha256, read_intent):
+        binding = self._binding(active_version, publisher_sha256, read_intent)
+        target = binding.pop('retained')
+        if target['version'] != target_version:
+            raise ValueError('invalid Manager3 transition')
+        return dict(binding, target=target)
+
+    def _binding(self, active_version, publisher_sha256, read_intent):
         if (not isinstance(publisher_sha256, str) or not re.fullmatch('[0-9a-f]{64}', publisher_sha256)
                 or not callable(read_intent)):
             raise ValueError('invalid Manager3 publisher')
         active, target = self.current, self.successor
         if active_version == target.expected.receipt[2]:
             active, target = target, active
-        if (active_version, target_version) != (active.expected.receipt[2], target.expected.receipt[2]):
+        if active_version != active.expected.receipt[2]:
             raise ValueError('invalid Manager3 transition')
 
         def side(item):
@@ -96,7 +124,44 @@ class ReceivedPair:
 
         return dict(publisher_sha256=publisher_sha256, fixture_sha256=self.fixture_digest,
                     installed=active.expected.installed, record_sha256=active.record_digest,
-                    active=side(active), target=side(target), revoked=False)
+                    active=side(active), retained=side(target), revoked=False)
+
+
+@dataclass(frozen=True)
+class PreparedPairCore:
+    """Read-only pre-check for the existing APP publisher. No switch or checkout."""
+    pair: ReceivedPair
+    candidate: str
+
+    def check_before_checkout(self, app, fd, *, monitor, app_fd, active_version,
+                              publisher_sha256, read_intent):
+        # The publisher owns both descriptors and the fresh local decision.
+        # An intent to switch UI is never an intent to retain it across CORE.
+        intent = dict(self.pair._binding(active_version, publisher_sha256, read_intent),
+                      operation='retain_manager3_pair', candidate=self.candidate)
+        history = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-operations'
+        available = history / 'available'
+
+        def idle():
+            _exclusive(monitor, app_fd, 'APP')
+            if os.path.samestat(os.fstat(app_fd), os.fstat(fd)):
+                raise ValueError('distinct APP and Manager3 locks required')
+            # The registry's pending.json and the durable attempt are distinct.
+            # Even after a crash before writing operation.json, refuse checkout.
+            if ('pending' in os.listdir(history) or available.resolve(strict=True) != available
+                    or os.listdir(available)):
+                raise ValueError('pending Manager3 attempt')
+            return _identity(history), _identity(available)
+
+        journal = idle()
+        state = self.pair.observe(app, fd, active_version=active_version)
+        for _ in range(2):
+            _check_intent(intent, read_intent)
+            self.pair.recheck(app, fd, state, active_version=active_version)
+            if idle() != journal:
+                raise ValueError('changed Manager3 operation history')
+        return dict(phase='before_checkout_observation_only', intent=intent, intent_sha256=_digest(intent),
+                    manager3_admitted=False, perform_actions=False)
 
 
 def _check_intent(intent, read_intent):

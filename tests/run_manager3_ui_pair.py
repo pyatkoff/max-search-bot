@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -93,6 +94,10 @@ class Pair(unittest.TestCase):
         self.assertNotEqual(forward['intent_sha256'], rollback['intent_sha256'])
 
     def received_receipts(self, *, switch=False):
+        ready, receipts, proof = self.received_inputs()
+        return self.switch_receipt(ready, receipts, proof) if switch else receipts
+
+    def received_inputs(self):
         proof = self.run_pair()
         receipts = []
 
@@ -140,8 +145,12 @@ class Pair(unittest.TestCase):
                                  'commit-tree', a['source'] + '^{tree}', '-p', self.base, '-p', a['source'],
                                  '-m', 'another retained merge')
         replacement = prepare(prepared, pair.prepare_received_switch(self.repo, dict(a, merge=another), **evidence))
+        # Keep staged registries outside the Git source. A subsequent APP
+        # commit must not include temporary symlinks or generated files.
+        fixtures_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(fixtures_dir.cleanup)
         for active, other in ((a, b), (b, a)):
-            app = self.repo / active['version'][:16] / 'app'
+            app = Path(fixtures_dir.name).resolve() / active['version'][:16] / 'app'
             registry = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-releases'
             self.install_pair(ready, app, registry)
             pointer = registry / 'current'
@@ -173,7 +182,7 @@ class Pair(unittest.TestCase):
                     ready.recheck(app, fd, fresh, active_version=version)
                 receipts.append(self.check_publisher(ready, app, fd, fresh, active, other, record, digest, registry))
                 self.assertEqual(pointer.readlink(), registry / version)
-        return self.switch_receipt(ready, receipts, proof) if switch else receipts
+        return ready, receipts, proof
 
     def install_pair(self, ready, app, registry):
         current = ready.current
@@ -182,11 +191,139 @@ class Pair(unittest.TestCase):
         for path, data in current.expected.core:
             (app / path).parent.mkdir(parents=True, exist_ok=True)
             (app / path).write_bytes(data)
-        for snap in (current.expected, ready.successor.expected):
+        self.stage_pair(ready, registry)
+
+    def stage_pair(self, ready, registry):
+        for snap in (ready.current.expected, ready.successor.expected):
             dest = registry / snap.receipt[2]
             dest.mkdir(parents=True)
             for name, data in snap.files:
                 (dest / name).write_bytes(data)
+
+    def test_core_preserves_active_and_retained(self):
+        proof = self.core_receipt()
+        self.assertEqual(len(proof['checkouts']), 2)
+
+    def core_receipt(self):
+        ready, receipts, proof = self.received_inputs()
+        self.local.git('checkout', '-q', '--detach', self.base)
+        candidate = self.local.commit('unrelated.txt')
+        self.assertEqual(self.local.git('diff', '--name-only', self.base, candidate), 'unrelated.txt')
+        # Only the APP's own history arrives. Neither UI branch nor its
+        # synthetic merge exists in the checkout used for this check.
+        pack = ui.git(self.repo, 'pack-objects', '--stdout', '--revs', input=(candidate + '\n').encode())
+        refused = []
+        for path in (ui.CORE[0], self.module, ui.INTERFACE['reader.css'], 'services/Manager3ReadHttp.php',
+                     'services/ManagerRequestContext.php', 'services/indirect.php'):
+            self.local.git('checkout', '-q', '--detach', candidate)
+            changed = self.local.commit(path)
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'incompatible|contracts'):
+                ready.prepare_next_core(self.repo, changed)
+            refused.append(path)
+        with self.assertRaisesRegex(ValueError, 'full CORE'):
+            ready.prepare_next_core(self.repo, self.base)
+        with self.assertRaisesRegex(ValueError, 'full CORE'):
+            ready.prepare_next_core(self.repo, candidate[:12])
+        unrelated = self.local.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                                   'commit-tree', candidate + '^{tree}', '-m', 'no parent')
+        with self.assertRaises(subprocess.CalledProcessError):
+            ready.prepare_next_core(self.repo, unrelated)
+        checkouts = []
+        a, b = ready.current.expected, ready.successor.expected
+        for receipt, active, retained, phase in zip(receipts, (a, b), (b, a), ('before', 'switched')):
+            with pair._disposable_registry() as (app, registry, writer, _, _):
+                app.mkdir()
+                ui.git(app, 'init', '-q', '--template=')
+                ui.git(app, 'unpack-objects', '-q', input=pack)
+                ui.git(app, 'checkout', '-q', '--detach', self.base)
+                with self.assertRaises(subprocess.CalledProcessError):
+                    ui.git(app, 'cat-file', '-e', active.receipt[1])
+                self.stage_pair(ready, registry)
+                version = active.receipt[2]
+                (registry / 'current').symlink_to(registry / version)
+                prepared = ready.prepare_next_core(app, candidate)
+                monitor_path = app.parent / 'monitor.jsonl'
+                intent = dict(receipt['intent'], operation='retain_manager3_pair', candidate=candidate)
+                intent['retained'] = intent.pop('target')
+                with writer() as (app_fd, fd):
+                    def check(read, outer=app_fd, journal=monitor_path):
+                        return prepared.check_before_checkout(
+                            app, fd, monitor=journal, app_fd=outer, active_version=version,
+                            publisher_sha256=intent['publisher_sha256'], read_intent=read)
+
+                    with patch.object(ui, 'git', side_effect=AssertionError('Git in compatibility check')):
+                        self.challenge_core(check, intent, receipt['intent'], registry, app_fd, fd)
+                        state = pair._pair_state(app, fd, registry, active, retained)
+                        before = pair._read_versions(app, fd, registry, active, retained)
+                        checked = check(iter((intent, intent)).__next__)
+                    self.assertEqual(checked['intent_sha256'], pair._digest(intent))
+                    self.assertFalse(checked['manager3_admitted'] or checked['perform_actions'])
+                    self.assertEqual(ui.git(app, 'rev-parse', 'HEAD').decode().strip(), self.base)
+                    ui.git(app, 'checkout', '-q', '--detach', candidate)
+                    self.assertEqual(ui.git(app, 'rev-parse', 'HEAD').decode().strip(), candidate)
+                    self.assertTrue((app / 'unrelated.txt').is_file())
+                    after = pair._read_versions(app, fd, registry, active, retained)
+                    self.assertEqual(state, pair._pair_state(app, fd, registry, active, retained))
+                    self.assertEqual(before, proof[phase])
+                    self.assertEqual(after, before)
+                    # The old APP receipt cannot authorize another operation.
+                    with self.assertRaisesRegex(ValueError, 'changed Manager3 checkout'):
+                        check(lambda: intent)
+                    checkouts.append(dict(active=version, retained=retained.receipt[2],
+                                          intent_sha256=checked['intent_sha256'],
+                                          before_sha256=pair._digest(before), after_sha256=pair._digest(after)))
+        return dict(synthetic=True, installed=self.base, candidate=candidate, refused=refused,
+                    core_sha256=proof['core_sha256'], checkouts=checkouts,
+                    manager3_admitted=False, perform_actions=False)
+
+    def challenge_core(self, check, intent, switch, registry, app_fd, fd):
+        for changed in (switch, dict(intent, revoked=True), dict(intent, candidate=self.base),
+                        dict(intent, retained=intent['active'])):
+            with self.assertRaisesRegex(ValueError, 'stale Manager3 publisher'):
+                check(iter((intent, changed)).__next__)
+        for locked in (fd, app_fd):
+            fcntl.flock(locked, fcntl.LOCK_UN)
+            with self.assertRaisesRegex(ValueError, 'exclusive'):
+                check(lambda: intent)
+            fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with self.assertRaisesRegex(ValueError, 'distinct APP'):
+            check(lambda: intent, fd, registry / 'operation.lock')
+        history = registry.parent / 'manager3-ui-operations'
+        pending = history / 'pending'
+        available = history / 'available'
+        available.rename(pending)
+        with self.assertRaisesRegex(ValueError, 'pending'):
+            check(lambda: intent)
+        pending.rename(available)
+
+        def interrupt():
+            yield intent
+            pending.mkdir()
+            yield intent
+
+        with self.assertRaisesRegex(ValueError, 'pending'):
+            check(interrupt().__next__)
+        pending.rmdir()
+
+        def replace_available():
+            yield intent
+            available.rename(history / 'old')
+            available.mkdir()
+            yield intent
+
+        with self.assertRaisesRegex(ValueError, 'changed Manager3 operation history'):
+            check(replace_available().__next__)
+
+        def replace_retained():
+            yield intent
+            standby = registry / intent['retained']['version'] / 'reader.js'
+            copy = registry.parent / 'copy'
+            copy.write_bytes(standby.read_bytes())
+            copy.replace(standby)
+            yield intent
+
+        with self.assertRaisesRegex(ValueError, 'stale received'):
+            check(replace_retained().__next__)
 
     def test_received_switch_roundtrip(self):
         result = self.received_receipts(switch=True)
@@ -728,12 +865,14 @@ class Pair(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] in (['--receipt'], ['--before-write-receipt'], ['--switch-receipt']):
+    if sys.argv[1:] in (['--receipt'], ['--before-write-receipt'], ['--switch-receipt'], ['--core-receipt']):
         fixture = Pair()
         try:
             fixture.setUp()
             if sys.argv[1] == '--receipt':
                 result = fixture.run_pair()
+            elif sys.argv[1] == '--core-receipt':
+                result = fixture.core_receipt()
             elif sys.argv[1] == '--switch-receipt':
                 result = fixture.received_receipts(switch=True)
             else:
