@@ -1,5 +1,6 @@
 """Rehearse two pinned Manager3 v3 versions on a disposable copy of one installed APP."""
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import fcntl
 from hashlib import sha256
@@ -163,13 +164,57 @@ def _review(repo, base, reviewed, snapshot, *, previous=None):
                                         'review_sha256', 'transfer_sha256')}
 
 
-def rehearse(repo, base, current, successor, *, current_reviewed, next_reviewed):
-    """The reviewer supplies both reviewed IDs separately from each (source, version)."""
+@contextmanager
+def _disposable_registry():
+    """Only expose a switch bound to this temporary tree, never a caller-supplied path."""
     with tempfile.TemporaryDirectory() as tmp:
         top = Path(tmp).resolve()
-        app = top / 'app'
         registry = top / 'max-search-bot-private-logs' / 'manager3-ui-releases'
         registry.mkdir(parents=True)
+
+        def switch(version, check, verify):
+            if not re.fullmatch('[0-9a-f]{64}-[0-9a-f]{64}', version):
+                raise ValueError('invalid fixture target')
+            confirmed = top / ('confirmed-' + version)
+            if confirmed.exists():
+                raise FileExistsError('already confirmed')
+            attempt = top / 'unconfirmed'
+            attempt.mkdir()  # Lost acknowledgement fences both directions for this fixture.
+            staged = attempt / 'next'
+            staged.symlink_to(registry / version)
+            observation = check(version)
+            if staged.readlink() != registry / version:
+                raise ValueError('changed fixture target')
+            staged.replace(registry / 'current')
+            result = verify()
+            attempt.rename(confirmed)
+            return observation, result
+
+        yield top / 'app', registry, switch
+
+
+def _read_versions(app, fd, registry, active, retained):
+    state = _pair_state(app, fd, registry, active, retained)
+    fcntl.flock(fd, fcntl.LOCK_UN)
+    try:
+        visible = page._observe(app, dict(active.files), active.receipt[2])
+        other = {name: page._php(app, f'{page.ENDPOINT}?asset={name}&release={retained.receipt[2]}')
+                 for name in ui.INTERFACE}
+        expected = dict(retained.files)
+        if any(other[name] != expected[name] for name in ui.INTERFACE):
+            raise ValueError('lost retained Manager3 asset')
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    if state != _pair_state(app, fd, registry, active, retained):
+        raise ValueError('stale Manager3 pair')
+    return dict(version=active.receipt[2], assets=_hashes(visible),
+                retained=retained.receipt[2], retained_assets=_hashes(other))
+
+
+def rehearse(repo, base, current, successor, *, current_reviewed, next_reviewed):
+    """The reviewer supplies both reviewed IDs separately from each (source, version)."""
+    with _disposable_registry() as (app, registry, switch):
+        top = app.parent
         pointer = registry / 'current'
         snapshots = [ExpectedStyles.prepare(repo, base, active=(base, source, version), interface=True)
                      for source, version in (current, successor)]
@@ -216,24 +261,12 @@ def rehearse(repo, base, current, successor, *, current_reviewed, next_reviewed)
             if first.first_switch(app, fd).state != 'bundled':
                 raise ValueError('unexpected Manager3 fixture')
             pointer.symlink_to(registry / current[1])
-            for index, (active, retained) in enumerate(((first, second), (second, first), (first, second))):
-                state = _pair_state(app, fd, registry, active, retained)
-                fcntl.flock(fd, fcntl.LOCK_UN)
-                visible = page._observe(app, dict(active.files), active.receipt[2])
-                other = {name: page._php(app, f'{page.ENDPOINT}?asset={name}&release={retained.receipt[2]}')
-                         for name in ui.INTERFACE}
-                expected = dict(retained.files)
-                if any(other[name] != expected[name] for name in ui.INTERFACE):
-                    raise ValueError('lost retained Manager3 asset')
-                fcntl.flock(fd, fcntl.LOCK_EX)
-                if state != _pair_state(app, fd, registry, active, retained):
-                    raise ValueError('stale Manager3 pair')
-                readings.append(dict(version=active.receipt[2], assets=_hashes(visible),
-                                     retained=retained.receipt[2], retained_assets=_hashes(other)))
-                if index < 2:
-                    staged = top / 'next'
-                    staged.symlink_to(registry / retained.receipt[2])
-                    staged.replace(pointer)
+            readings.append(_read_versions(app, fd, registry, first, second))
+            for active, retained in ((first, second), (second, first)):
+                _, result = switch(retained.receipt[2],
+                                   lambda _: _pair_state(app, fd, registry, active, retained),
+                                   lambda: _read_versions(app, fd, registry, retained, active))
+                readings.append(result)
 
         before, switched, restored = readings
         if (before != restored or before['assets'] != switched['retained_assets']

@@ -1,6 +1,7 @@
 """Offline A -> B -> A regression and optional synthetic receipt. No live registry."""
 import fcntl
 from hashlib import sha256
+from pathlib import Path
 import json
 import sys
 import unittest
@@ -29,7 +30,7 @@ class Pair(unittest.TestCase):
         self.base = self.local.base
         self.module = 'manager3/manager3-reader.mjs'
         changes_a = (ui.STYLES['reader.css'], self.module)
-        changes_b = (ui.SHELL_FILES['manager3.js'], ui.INTERFACE['reader.js'])
+        changes_b = (ui.SHELL_FILES['manager3.js'], ui.INTERFACE['reader.js'], ui.STYLES['reader.css'])
         self.first = self.pin(self.local.commit(*changes_a))
         self.second = self.pin(self.local.commit(*changes_b))
         # Independently reviewed commits include the visual regression. The
@@ -86,7 +87,7 @@ class Pair(unittest.TestCase):
         self.assertEqual(forward['intent']['target'], rollback['intent']['active'])
         self.assertNotEqual(forward['intent_sha256'], rollback['intent_sha256'])
 
-    def received_receipts(self):
+    def received_receipts(self, *, switch=False):
         proof = self.run_pair()
         receipts = []
 
@@ -136,17 +137,8 @@ class Pair(unittest.TestCase):
         replacement = prepare(prepared, pair.prepare_received_switch(self.repo, dict(a, merge=another), **evidence))
         for active, other in ((a, b), (b, a)):
             app = self.repo / active['version'][:16] / 'app'
-            (app / '.git').mkdir(parents=True)
-            (app / '.git/HEAD').write_text(self.base + '\n')
-            for path, data in current.expected.core:
-                (app / path).parent.mkdir(parents=True, exist_ok=True)
-                (app / path).write_bytes(data)
             registry = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-releases'
-            for snap in (current.expected, ready.successor.expected):
-                dest = registry / snap.receipt[2]
-                dest.mkdir(parents=True)
-                for name, data in snap.files:
-                    (dest / name).write_bytes(data)
+            self.install_pair(ready, app, registry)
             pointer = registry / 'current'
             with (registry / 'operation.lock').open('xb') as lock, patch.object(
                     ui, 'git', side_effect=AssertionError('Git inside lock')):
@@ -176,7 +168,106 @@ class Pair(unittest.TestCase):
                     ready.recheck(app, fd, fresh, active_version=version)
                 receipts.append(self.check_publisher(ready, app, fd, fresh, active, other, record, digest, registry))
                 self.assertEqual(pointer.readlink(), registry / version)
-        return receipts
+        return self.switch_receipt(ready, receipts, proof) if switch else receipts
+
+    def install_pair(self, ready, app, registry):
+        current = ready.current
+        (app / '.git').mkdir(parents=True)
+        (app / '.git/HEAD').write_text(self.base + '\n')
+        for path, data in current.expected.core:
+            (app / path).parent.mkdir(parents=True, exist_ok=True)
+            (app / path).write_bytes(data)
+        for snap in (current.expected, ready.successor.expected):
+            dest = registry / snap.receipt[2]
+            dest.mkdir(parents=True)
+            for name, data in snap.files:
+                (dest / name).write_bytes(data)
+
+    def test_received_switch_roundtrip(self):
+        result = self.received_receipts(switch=True)
+        self.assertEqual(result['readings'][0], result['readings'][2])
+        self.assertEqual(set(result['unknown']), {'before', 'after', 'readback'})
+
+    def switch_receipt(self, ready, receipts, proof):
+        readings, unknown, refused = [], {}, []
+        first, second = ready.current.expected, ready.successor.expected
+        for case in ('success', 'revoked', 'core', 'before', 'after', 'readback'):
+            with pair._disposable_registry() as (app, registry, switch):
+                self.install_pair(ready, app, registry)
+                pointer = registry / 'current'
+                pointer.symlink_to(registry / first.receipt[2])
+                with (registry / 'operation.lock').open('xb') as lock, patch.object(
+                        ui, 'git', side_effect=AssertionError('Git inside lock')):
+                    fd = lock.fileno()
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    if case == 'success':
+                        readings.append(pair._read_versions(app, fd, registry, first, second))
+                    for receipt, active, target in zip(receipts, (first, second), (second, first)):
+                        src, dst = active.receipt[2], target.receipt[2]
+                        observed = ready.observe(app, fd, active_version=src)
+                        intent = receipt['intent']
+                        calls = []
+
+                        def decision():
+                            calls.append(1)
+                            if len(calls) == 2:
+                                if case == 'revoked':
+                                    return dict(intent, revoked=True)
+                                if case == 'core':
+                                    (app / 'services/Manager3ReadHttp.php').write_bytes(b'changed')
+                            return intent
+
+                        def check(version):
+                            return ready.check_before_write(
+                                app, fd, observed, active_version=src, target_version=version,
+                                publisher_sha256=intent['publisher_sha256'], read_intent=decision)
+
+                        def verify():
+                            state = ready.observe(app, fd, active_version=dst)
+                            result = pair._read_versions(app, fd, registry, target, active)
+                            ready.recheck(app, fd, state, active_version=dst)
+                            return result
+
+                        if case == 'success':
+                            checked, result = switch(dst, check, verify)
+                            self.assertEqual(checked, receipt)
+                            with self.assertRaises(FileExistsError):
+                                switch(dst, self.fail, self.fail)
+                            readings.append(result)
+                            continue
+                        if case in ('revoked', 'core'):
+                            reason = 'stale Manager3 publisher' if case == 'revoked' else 'different'
+                            with self.assertRaisesRegex(ValueError, reason):
+                                switch(dst, check, verify)
+                            self.assertEqual(pointer.readlink(), registry / src)
+                            refused.append(case)
+                            break
+                        replace = Path.replace
+
+                        def interrupted(path, dest):
+                            if case == 'after':
+                                replace(path, dest)
+                            raise OSError('unknown result')
+
+                        if case == 'readback':
+                            fault = patch.object(pair.page, '_observe', side_effect=OSError('unknown readback'))
+                        else:
+                            fault = patch.object(Path, 'replace', interrupted)
+                        with fault, self.assertRaisesRegex(OSError, 'unknown'):
+                            switch(dst, check, verify)
+                        # Simulate a fresh caller with no in-memory indication of the attempt.
+                        for version in (dst, src):
+                            with self.assertRaises(FileExistsError):
+                                switch(version, self.fail, self.fail)
+                        version = src if case == 'before' else dst
+                        ready.observe(app, fd, active_version=version)
+                        unknown[case] = dict(observed=version, retry_blocked=True, rollback_blocked=True)
+                        break
+        self.assertEqual(readings, [proof[key] for key in ('before', 'switched', 'restored')])
+        for asset in ('reader.css', 'reader.js', 'manager3.js'):
+            self.assertNotEqual(readings[0]['assets'][asset], readings[1]['assets'][asset])
+        return dict(synthetic=True, manager3_admitted=False, perform_actions=False, readings=readings,
+                    unknown=unknown, refused=refused, checks=receipts, core_sha256=proof['core_sha256'])
 
     def check_publisher(self, ready, app, fd, fresh, active, target, record, digest, registry):
         def side(pin):
@@ -371,12 +462,14 @@ class Pair(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] in (['--receipt'], ['--before-write-receipt']):
+    if sys.argv[1:] in (['--receipt'], ['--before-write-receipt'], ['--switch-receipt']):
         fixture = Pair()
         try:
             fixture.setUp()
             if sys.argv[1] == '--receipt':
                 result = fixture.run_pair()
+            elif sys.argv[1] == '--switch-receipt':
+                result = fixture.received_receipts(switch=True)
             else:
                 forward, rollback = fixture.received_receipts()
                 result = dict(synthetic=True, forward=forward, rollback=rollback)
