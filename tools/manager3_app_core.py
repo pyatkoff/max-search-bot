@@ -1,0 +1,160 @@
+"""Read-only checks around the APP publisher's existing checkout and locked migrations.
+
+Prepare from two trusted local APP trees before locking. The *caller* must
+own the normal monitor, catalogue and style locks and the Manager3 operation
+lock throughout. No acquisition, checkout, receipt publication or UI switch.
+The writer state precedes smoke and diagnostics. It is never installation
+evidence for a rebind or permission to resume after a process interruption.
+"""
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import stat
+from typing import Callable
+
+import deploy_app_writer_state as writer
+from manager3_build_source import _checkout, _digest
+from manager3_ui_pair import CheckedPairCore, PreparedPairCore, _check_intent, _check_window, _pair_state
+import manager3_ui_package as ui
+from manager3_ui_snapshot import _exclusive, _identity, _same
+
+
+def _expected(repo, sha):
+    # Reuse the APP issuer's complete Git/working-tree inventory outside
+    # the lock. Exact canonical bytes also reject duplicate keys and bools.
+    record = dict(schema='anytour.app-writer-state.v1', app_sha=sha, pending=0,
+                  checksum_mismatch=0, dependencies_sha256=writer.inventory(repo, sha))
+    return (json.dumps(record, sort_keys=True, separators=(',', ':')) + '\n').encode('ascii')
+
+
+def prepare(pair, installed_repo, candidate_repo, candidate):
+    """candidate_repo must include the installed ancestor and the candidate's checked-out files."""
+    core = pair.prepare_next_core(candidate_repo, candidate)
+    installed = pair.current.expected.installed
+    if ui.git(candidate_repo, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames',
+              '--name-only', '-z', installed, candidate, '--', 'tools/manager3_app_core.py',
+              'tools/deploy_app_writer_state.py', 'tools/deploy_locked_migrations.sh',
+              'tools/deploy_monitor_lock.sh', 'tools/deploy_hotel_catalogue_guard.sh'):
+        raise ValueError('review changed APP publisher contracts')
+    return _Plan(core, _expected(installed_repo, installed), _expected(candidate_repo, candidate))
+
+
+@dataclass(frozen=True)
+class _Locks:
+    app: Path
+    app_fd: int
+    hotel_fd: int
+    style_fd: int
+    fd: int
+
+    @property
+    def monitor(self):
+        return self.app.parent.parent / 'channel-post-operations/monitor-price-after-collection-v1.jsonl'
+
+    @property
+    def private(self):
+        return self.app.parent / 'max-search-bot-private-logs'
+
+    def check(self):
+        _exclusive(self.monitor, self.app_fd, 'APP')
+        identities = []
+        for name, fd in (('hotel-catalogue-releases', self.hotel_fd),
+                         ('manager2-style-releases', self.style_fd),
+                         ('manager3-ui-releases', self.fd)):
+            directory = self.private / name
+            lock = directory / 'operation.lock'
+            _exclusive(lock, fd, name)
+            if 'pending.json' in os.listdir(directory):
+                raise ValueError('pending APP component')
+            identities.append(_identity(lock))
+        return tuple(identities)
+
+    def receipt(self, expected):
+        path = self.private / 'app-writer-state.json'
+        identity = _identity(path)
+        info = path.lstat()
+        if info.st_mode != (stat.S_IFREG | 0o600) or info.st_uid != os.geteuid():
+            raise ValueError('invalid private APP writer receipt')
+        _same(path, expected)
+        if _identity(path) != identity:
+            raise ValueError('changed APP writer receipt')
+        return identity
+
+
+@dataclass(frozen=True)
+class _Plan:
+    core: PreparedPairCore
+    installed: bytes
+    candidate: bytes
+
+    def before_checkout(self, app, *, app_fd, hotel_fd, style_fd, fd, active_version,
+                        publisher_sha256, read_intent):
+        """Check immediately before deploy_invalidate_writer_state. Keep the window in memory."""
+        locks = _Locks(app, app_fd, hotel_fd, style_fd, fd)
+        identities = locks.check()
+        prior = locks.receipt(self.installed)
+        # Read the decision before the pair checks. The final decision inside
+        # capture_for_rebind is followed by another UI and journal read.
+        _check_intent(self.core._checkout_intent(active_version, publisher_sha256, read_intent), read_intent)
+        evidence, checked = self.core.capture_for_rebind(
+            app, fd, monitor=locks.monitor, app_fd=app_fd, active_version=active_version,
+            publisher_sha256=publisher_sha256, read_intent=read_intent)
+        if locks.receipt(self.installed) != prior or locks.check() != identities:
+            raise ValueError('changed APP publisher window')
+        return evidence, _Window(checked, locks, identities, self.candidate, publisher_sha256, read_intent)
+
+
+@dataclass(frozen=True)
+class _Window:
+    checked: CheckedPairCore
+    locks: _Locks
+    identities: tuple
+    expected: bytes
+    publisher: str
+    read_intent: Callable[[], dict]
+
+    def after_migrations(self):
+        """Observe only, after deploy_locked_migrations and before the publisher releases its locks."""
+        core, active = self.checked.prepared, self.checked.active_version
+        intent = core._checkout_intent(active, self.publisher, self.read_intent)
+        if _digest(intent) != self.checked.checkout_sha256:
+            raise ValueError('different APP checkout')
+        locks = self.locks
+        # The new installation record cannot exist yet. Reuse the normal
+        # journal and lock checks with a local observer, never a fake record.
+        # Bracket all decisions, including the last, with the original
+        # receipt identity. _check_window rereads files after each callback.
+        if locks.check() != self.identities:
+            raise ValueError('changed APP publisher locks')
+        initial = locks.receipt(self.expected)
+        _check_intent(intent, self.read_intent)
+        continuity = _check_window(self, locks.app, locks.fd, locks.monitor, locks.app_fd,
+                                   active, intent, self.read_intent)
+        if continuity != self.checked.continuity:
+            raise ValueError('changed Manager3 pair across APP migration')
+        if locks.receipt(self.expected) != initial or locks.check() != self.identities:
+            raise ValueError('changed APP publisher locks')
+        return dict(phase='after_migrations_observation_only', candidate=core.candidate,
+                    intent_sha256=self.checked.checkout_sha256, writer_sha256=sha256(self.expected).hexdigest(),
+                    manager3_admitted=False, perform_actions=False)
+
+    def observe(self, app, fd, *, active_version):
+        core = self.checked.prepared
+        active, retained = core.pair.current.expected, core.pair.successor.expected
+        if active_version != active.receipt[2]:
+            active, retained = retained, active
+        if active_version != active.receipt[2] or self.locks.check() != self.identities:
+            raise ValueError('unexpected APP publisher window')
+        _checkout(app, core.candidate)
+        receipt = self.locks.receipt(self.expected)
+        files = _pair_state(app, fd, self.locks.private / 'manager3-ui-releases', active, retained)
+        _checkout(app, core.candidate)
+        if self.locks.receipt(self.expected) != receipt:
+            raise ValueError('unstable APP writer receipt')
+        return receipt, files
+
+    def recheck(self, app, fd, observed, *, active_version):
+        if self.observe(app, fd, active_version=active_version) != observed:
+            raise ValueError('changed APP migration observation')
