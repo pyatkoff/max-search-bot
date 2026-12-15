@@ -1930,6 +1930,76 @@ base('Manager3 answer draft disappears on disconnect before an explicit CORE rel
   expect(errors).toEqual([]);
 });
 
+for(const width of [390,430,768,1440]) {
+  base('Manager3 locates a change in a fresh Ghost after switching clients and trips at '+width,async({page})=>{
+    await page.clock.install();
+    await openInbox(page,width);
+    const dialog=page.locator('.m3in-compose'), pick=dialog.getByLabel('Поездка',{exact:true});
+    const field=dialog.locator('textarea'), idea=dialog.locator('.m3in-idea'), compare=dialog.locator('.m3in-compare');
+    const jump=dialog.getByRole('button',{name:'К первому отличию'});
+    const prefix='🌴 Подтвердим отель после согласования.\n'.repeat(16)+'Трансфер в ';
+    const tail=' от главного входа.\n'+'🚐 Время местное.\n'.repeat(12);
+    const answer=prefix+'14:00'+tail, current=prefix+'16:00'+tail;
+    const open=async index=>{
+      await page.locator('.m3in-row').nth(index).click();
+      await page.locator('.m3in-write').click();
+    };
+    const close=async()=>{
+      await dialog.getByText('К диалогу',{exact:true}).click();
+      if(width<701) await page.locator('.m3in-back').click();
+    };
+    await open(0);
+    await dialog.getByText('Вставить Ghost').click();
+    await field.fill(answer);
+    await field.evaluate(e=>e.setSelectionRange(3,13));
+    await pick.selectOption('new');
+    await field.fill('Для родителей трансфер отдельно.');
+    await close();
+    await open(1);
+    await field.fill('Ответ другому клиенту.');
+    await close();
+    await page.evaluate(draft=>{
+      window.snapshot={current_source_id:6,messages:[{id:6,conversation_id:1,sender_type:'customer',text:'А во сколько трансфер?'}],
+        ghost_audit:{state:'ready',draft,viewer_id:2,conversation_id:1,latest_message_id:6,last_tourist_message_id:6,
+          expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}};
+    },current.replaceAll('\n','\r\n'));
+    await open(0);
+    await expect(field).toHaveValue('Для родителей трансфер отдельно.');
+    await pick.selectOption('0');
+    await expect(compare).toBeHidden();
+    await dialog.locator('.m3in-bind').click();
+    await expect(idea).toBeEmpty();
+    await compare.click();
+    await expect(idea).toHaveText(current);
+    await expect(idea.locator('mark')).toHaveText('16:00',{timeout:1200});
+    await expect(idea.locator('mark')).toBeInViewport();
+    await expect(field).toHaveValue(answer);
+    expect(await field.evaluate(e=>[e.selectionStart,e.selectionEnd])).toEqual([3,13]);
+    const stale=await jump.elementHandle();
+    await field.evaluate(e=>{e.scrollTop=0});
+    await jump.click();
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport();
+    expect(await field.evaluate(e=>e.scrollTop)).toBeGreaterThan(0);
+    expect(await field.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd))).toBe('14:00');
+    await expect(field).toHaveValue(answer);
+    await page.keyboard.insertText('15:00');
+    const edited=prefix+'15:00'+tail;
+    await expect(field).toHaveValue(edited);
+    await pick.selectOption('1');
+    await stale.evaluate(e=>e.click());
+    await expect(field).toHaveValue('Для родителей трансфер отдельно.');
+    await expect(jump).toBeHidden();
+    await pick.selectOption('0');
+    await compare.click();
+    await page.clock.fastForward(65000);
+    await expect(idea).toBeEmpty();
+    await expect(jump).toBeHidden();
+    await expect(field).toHaveValue(edited);
+    expect(await page.evaluate(()=>reads)).toEqual([1,2,1]);
+  });
+}
+
 base('Manager3 answer draft in CORE keeps manual input when Ghost arrives without writing',async({page})=>{
   let release;
   const gate=new Promise(done=>release=done);
