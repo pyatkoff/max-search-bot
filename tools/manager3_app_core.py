@@ -18,7 +18,8 @@ from typing import Callable
 
 import deploy_app_writer_state as writer
 from manager3_build_source import ReceivedObservation, ReceivedSwitch, _checkout, _digest
-from manager3_ui_pair import CheckedPairCore, PreparedPairCore, _check_intent, _check_window, _operation, _pair_state
+from manager3_ui_pair import (CheckedPairCore, PreparedPairCore, _check_core_source, _check_intent,
+                              _check_window, _operation, _pair_state)
 import manager3_ui_package as ui
 from manager3_ui_snapshot import _exclusive, _identity, _same
 
@@ -31,22 +32,31 @@ def _expected(repo, sha):
     return (json.dumps(record, sort_keys=True, separators=(',', ':')) + '\n').encode('ascii')
 
 
+_DEPLOY_GUARDS = ('.github/workflows/deploy.yml', 'tools/deploy_locked_migrations.sh',
+                  'tools/deploy_hotel_catalogue_guard.sh')
+_PUBLISHER_FILES = (
+    *_DEPLOY_GUARDS,
+    'tools/manager3_app_core.py', 'tools/manager3_app_switch.py', 'tools/manager3_app_admission.js',
+    'tools/manager3_app_publish.js', 'tools/manager3_app_delivery.py', 'tools/manager3_app_close.js',
+    'tools/release_slot_close.js', 'tools/manager3_app_history.js', 'tools/release_priority.js',
+    'tools/deployment_release.js', '.github/workflows/modeled-conversion-value-export.yml',
+    'tools/manager3_app_transport.sh', '.github/workflows/manager3-ui-route.yml',
+    'tools/deploy_app_writer_state.py', 'tools/deploy_monitor_lock.sh', 'tools/run_deploy_sync.py',
+    'tools/manager3_restore_history.js', 'tools/manager3_restore_history.py', 'tools/manager3_ui_preflight.py',
+)
+
+
+def _check_publisher_source(candidate_repo, installed, candidate):
+    if ui.git(candidate_repo, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames',
+              '--ignore-submodules=none', '--name-only', '-z', installed, candidate, '--', *_PUBLISHER_FILES):
+        raise ValueError('review changed APP publisher contracts')
+
+
 def prepare(pair, installed_repo, candidate_repo, candidate):
     """candidate_repo must include the installed ancestor and the candidate's checked-out files."""
     core = pair.prepare_next_core(candidate_repo, candidate)
     installed = pair.current.expected.installed
-    if ui.git(candidate_repo, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames',
-              '--ignore-submodules=none', '--name-only', '-z', installed, candidate, '--', 'tools/manager3_app_core.py',
-              'tools/manager3_app_switch.py', 'tools/manager3_app_admission.js',
-              'tools/manager3_app_publish.js', 'tools/manager3_app_delivery.py',
-              'tools/manager3_app_close.js', 'tools/release_slot_close.js',
-              'tools/manager3_app_history.js', 'tools/release_priority.js',
-              'tools/deployment_release.js', '.github/workflows/modeled-conversion-value-export.yml',
-              'tools/manager3_app_transport.sh', '.github/workflows/manager3-ui-route.yml',
-              '.github/workflows/deploy.yml', 'tools/deploy_app_writer_state.py',
-              'tools/deploy_locked_migrations.sh',
-              'tools/deploy_monitor_lock.sh', 'tools/deploy_hotel_catalogue_guard.sh'):
-        raise ValueError('review changed APP publisher contracts')
+    _check_publisher_source(candidate_repo, installed, candidate)
     return _Plan(core, _expected(installed_repo, installed), _expected(candidate_repo, candidate))
 
 
@@ -184,6 +194,21 @@ def prepare_first_switch(received, installed_repo):
 class _FirstPlan:
     received: ReceivedSwitch
     writer_state: bytes
+
+    def observe_core_source(self, repo, candidate):
+        """Offline comparison only, before locks. Never admit a checkout or change the return base."""
+        installed, source, version = self.received.expected.receipt
+        _check_core_source(repo, candidate, self.received)
+        _check_publisher_source(repo, installed, candidate)
+        # An empty diff cannot establish that the APP guards existed in the
+        # reviewed base. Compare with the trusted publisher outside the candidate.
+        installed_guards = ui.read_blobs(repo, installed, _DEPLOY_GUARDS, mode_only=_PUBLISHER_FILES)
+        if any(data != (ui.ROOT / name).read_bytes() for name, data in installed_guards.items()):
+            raise ValueError('unreviewed APP guards')
+        return dict(phase='first_core_source_observation_only', installed=installed, candidate=candidate,
+                    source=source, version=version, merge=self.received.merge,
+                    review_sha256=self.received.review_digest, record_sha256=self.received.record_digest,
+                    manager3_admitted=False, perform_actions=False)
 
     def intent(self, *, active, target, publisher_sha256):
         """Expected facts only. Never use as a substitute for the publisher's decision."""

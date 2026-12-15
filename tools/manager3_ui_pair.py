@@ -42,6 +42,28 @@ def _hashes(files):
     return {name: sha256(data).hexdigest() for name, data in files.items()}
 
 
+def _check_core_source(repo, candidate, first, *others):
+    """Compare a first v3 or both reviewed versions with committed APP objects only."""
+    installed = first.expected.installed
+    if (not isinstance(candidate, str) or not re.fullmatch('[a-f0-9]{40}', candidate)
+            or candidate == installed or ui.git(repo, 'cat-file', '-t', candidate) != b'commit\n'):
+        raise ValueError('expected a new full CORE commit ID')
+    ui.git(repo, 'merge-base', '--is-ancestor', installed, candidate)
+    paths = (*ui.INTERFACE_CORE, *READ_API)
+    core = tuple(ui.read_blobs(repo, candidate, paths).items())
+    if any(version.expected.installed != installed or version.expected.core != core
+           for version in (first, *others)):
+        raise ValueError('incompatible Manager3 CORE')
+    # Indirect dependencies still require separate review. Compare only
+    # committed trees, never a runtime configuration or the working tree.
+    if ui.git(repo, 'diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none',
+              '--no-renames', '--name-only', '-z', installed, candidate, '--',
+              'manager', 'manager3', 'services', 'integrations', 'migrations', 'ai',
+              'tools/manager3_ui_package.py', 'tools/manager3_ui_snapshot.py',
+              'tools/manager3_build_source.py', 'tools/manager3_ui_pair.py', 'config', 'config.php'):
+        raise ValueError('review changed Manager3 contracts')
+
+
 @dataclass(frozen=True)
 class ReceivedPair:
     """Read-only evidence for the existing publisher. Never infer the intended direction."""
@@ -89,23 +111,7 @@ class ReceivedPair:
 
     def prepare_next_core(self, repo, candidate):
         """Resolve only the APP's Git objects before locking. UI source trees may be absent."""
-        installed = self.current.expected.installed
-        if (not isinstance(candidate, str) or not re.fullmatch('[a-f0-9]{40}', candidate)
-                or candidate == installed or ui.git(repo, 'cat-file', '-t', candidate) != b'commit\n'):
-            raise ValueError('expected a new full CORE commit ID')
-        ui.git(repo, 'merge-base', '--is-ancestor', installed, candidate)
-        paths = (*ui.INTERFACE_CORE, *READ_API)
-        core = tuple(ui.read_blobs(repo, candidate, paths).items())
-        if any(version.expected.core != core for version in (self.current, self.successor)):
-            raise ValueError('incompatible Manager3 CORE')
-        # Indirect dependencies still require separate review. Compare only
-        # committed trees, never a runtime configuration or the working tree.
-        if ui.git(repo, 'diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none',
-                  '--no-renames', '--name-only', '-z', installed, candidate, '--',
-                  'manager', 'manager3', 'services', 'integrations', 'migrations', 'ai',
-                  'tools/manager3_ui_package.py', 'tools/manager3_ui_snapshot.py',
-                  'tools/manager3_build_source.py', 'tools/manager3_ui_pair.py', 'config.php'):
-            raise ValueError('review changed Manager3 contracts')
+        _check_core_source(repo, candidate, self.current, self.successor)
         return PreparedPairCore(self, candidate)
 
     def _intent(self, active_version, target_version, publisher_sha256, read_intent):
