@@ -471,13 +471,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
 
   // Extract only an explicit whole-party price. Preserve the original spelling
   // and offsets so editing the amount cannot change the itinerary or the notes.
-  function linkedFare(raw,group,named) {
+  function linkedFare(raw,group,named,timed=false) {
     const spaced=raw.replace(horizontalSpace,' ');
     // Preserve selection offsets when the group is part of the price label.
     const source=group?spaced.slice(0,group.index)+' '.repeat(group[0].length)+
       spaced.slice(group.index+group[0].length):spaced;
     const direct=named && /^(?:стоит +|[·:—–-] *)/iu.exec(source);
-    const label=direct || /(?:^|, *)(?:(?:полная )?цена(?: тура)?|стоимость(?: тура)?|итого|всего|тур +стоит)(?: за всех)?(?: *[:—–-] *| +)/iu.exec(source);
+    const bare=timed && /^(?=\d)/u.exec(source);
+    const label=direct || /(?:^|, *)(?:(?:полная )?цена(?: тура)?|стоимость(?: тура)?|итого|всего|тур +стоит)(?: за всех)?(?: *[:—–-] *| +)/iu.exec(source) || bare;
     if (!label) return null;
     const start=label.index+label[0].length;
     const price=/^((\d{1,3}(?: \d{3}){1,2}|\d{1,9})([.,]\d{1,2})?(?: *(тыс(?:яч[аиу]?)?))?(?: *(?:₽|руб(?:лей|ля|ль)?|р))?)(?: +за всех)?(?:,? +(?:действует +)?до +(?:[01]?\d|2[0-3]):[0-5]\d)? *(?=$|, *[а-яё])/iu.exec(source.slice(start));
@@ -530,7 +531,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function statementSource(text) {
     return text.replace(/(?:(?:первый|второй) вариант|вариант №? ?[12]):[ \t]*\n/giu,s=>s.slice(0,-1)+' ')
       .replace(/тыс\.(?=р\.)/giu,s=>s.slice(0,-1)+' ')
-      .replace(/(?:тыс|руб|[\d \u00a0\u2009\u202f]р)\.(?=[ \t\u00a0\u2009\u202f]*(?:туда|обратно|и |,|\?|₽|руб|р\.|за |без |на |с |при |по |если ))/giu,
+      .replace(/(?:тыс|руб|[\d \u00a0\u2009\u202f]р)\.(?=[ \t\u00a0\u2009\u202f]*(?:туда|обратно|и |,|\?|₽|руб|р\.|за |без |на |с |при |по |если |до +\d|действует +до |актуальна +до ))/giu,
         (s,offset,input)=>/^[ \t\u00a0\u2009\u202f]+[А-ЯЁ](?:[а-яё]|\s)/u.test(input.slice(offset+s.length))?s:s.slice(0,-1)+' ');
   }
 
@@ -555,15 +556,61 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return null;
   }
 
+  // Only compare an explicit fare deadline with the manager's local input.
+  // Do not infer a date from a clock or interpret a callback time as a fare.
+  function reviewDeadline(raw,quote,revision,start) {
+    if (!/до +\d/iu.test(raw)) return null;
+    const [day,time]=quote.validUntil.split('T');
+    const date=dateLabel(day);
+    const deadlines=/(?:, *| +)(?:(?:действует|актуальн[ао]?|зафиксирована) +)?до +((?:(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))? +)?(\d{1,2}):(\d{2}))(?![\d:])/giu;
+    const label=/(?:^|[^\p{L}])(?:(?:цена|стоимость)(?: +тура)?|тур +стоит|тариф|итого|всего)(?: +за всех)? *[:—–-]? *$/iu;
+    const amount=/(?:\d{1,3}(?: \d{3}){1,2}|\d{1,9})(?:[.,]\d{1,2})? *(?:тыс(?:яч[аиу]?)? *)?(?:₽|руб(?:лей|ля|ль)?|р)?$/iu;
+    let terms=raw, matched=false;
+    for (const match of raw.matchAll(deadlines)) {
+      const prefix=raw.slice(0,match.index).trimEnd().replace(/ +за всех$/iu,'');
+      const sum=amount.exec(prefix);
+      const lead=sum?prefix.slice(0,sum.index).trimEnd():prefix;
+      // Payment and service deadlines (e.g. a deposit) are independent.
+      // Only a standalone sum, a price label or a named offer binds the time.
+      if (!label.test(lead)) {
+        if (!sum || !/[₽рт]/iu.test(sum[0])) continue;
+        const offer=prefix.replace(/^(?:(?:первый|второй) +вариант|вариант *№? *[12]) *[:—–-]? */iu,'');
+        if (offer!==sum[0]) {
+          const stay=namedStay(offer,quote.facts,revision);
+          if (!stay.length || offer.slice(stay.length).replace(/^(?:стоит +|[·:—–-] *)/iu,'')!==sum[0]) continue;
+        }
+      }
+      const [tail,written,d,m,y,h,min]=match;
+      const clock=h.padStart(2,'0')+':'+min;
+      const when=d && d.padStart(2,'0')+'.'+m.padStart(2,'0')+'.'+(y||day.slice(0,4));
+      const end=match.index+tail.length;
+      if (clock!==time || (when && when!==date)) {
+        return {required:true,conflict:'В подборке цена до '+date+' '+time+' (местное время). Исправьте срок в тексте или уберите его.',
+          action:'Выделить срок цены',range:[start+end-written.length,start+end]};
+      }
+      // Mask, never splice. Preserve offsets for subsequent fare/flight checks.
+      terms=terms.slice(0,end-tail.length)+' '.repeat(tail.length)+terms.slice(end);
+      matched=true;
+    }
+    return matched?{terms,validity:date+' '+time}:null;
+  }
+
   function reviewTerms(text,quote,revision) {
     const offers=quote?.facts;
     if (!offers?.length || !text) return null;
     const statements=statementSource(text);
-    let required=false;
+    let required=false, validity='';
     for (const match of statements.matchAll(/[^.!?;\n]+(?:\.(?=\d)[^.!?;\n]+)*/gu)) {
-      const raw=match[0].trim();
+      let raw=match[0].trim();
       if (!raw || statements[match.index+match[0].length]==='?') continue;
       const start=match.index+match[0].indexOf(raw);
+      const deadline=quote.validUntil && reviewDeadline(raw.replace(horizontalSpace,' '),quote,revision,start);
+      if (deadline?.conflict) return deadline;
+      if (deadline) {
+        required=true;
+        validity=deadline.validity;
+        raw=deadline.terms;
+      }
       if (comparisonConflict(raw,offers)) {
         const message=offers.length===2 ? compareTotals(offers) : 'В подборке остался один вариант.';
         const shown=revision?.message?.endsWith(message);
@@ -579,12 +626,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const party=partyConflict(body,quote,group);
       if (party) return {required:true,conflict:party.conflict,action:'Выделить состав группы',
         range:[start+offset+party.offset,start+offset+party.end]};
-      const fare=linkedFare(body,group,stay.length);
+      const fare=linkedFare(body,group,stay.length,!!deadline);
+      // A stated price with a validity window is a quote, even without a room.
+      const timedTotal=deadline && fare?.labelIndex===0;
       let phrase=canonical(fare?fare.terms:body).toLowerCase();
       const inline=/^(?:доплата за )?(?:багаж|чемодан)( во? (?:первом|втором) варианте)/u.exec(phrase);
       if (inline) phrase=phrase.replace(inline[1],'');
       const {flight,baggage}=offerConditions(phrase,!!label);
-      if (!stay.length && !flight && !baggage.some(Boolean) && !(fare && (label || fare.group))) continue;
+      if (!stay.length && !flight && !baggage.some(Boolean) && !timedTotal && !(fare && (label || fare.group))) continue;
       if (stay.length || baggage.some(Boolean)) required=true;
       if (label && inline) continue;
       const target=label?.[1] || inline?.[1];
@@ -620,7 +669,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         return {required:true,conflict,range:[start+offset+fare.start,start+offset+fare.end],action:'Выделить сумму'};
       }
     }
-    return required ? {required:true} : null;
+    return required ? {required:true,validity} : null;
   }
 
   // Explicit prices in a draft are review cues only. Never build an offer
@@ -669,7 +718,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (total || unit || whole.includes(' ') || value>=10000*100 ||
           /(?:^|[^\p{L}])(?:доплата|аванс|цена|стоимость)\s*[:—–-]?\s*$/iu.test(prefix)) required=true;
     }
-    return {required};
+    return {required,validity:terms?.validity};
   }
 
   // Leave the draft and its selection untouched. Only offer whole sentences,
@@ -882,9 +931,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         delete plan.partyChanged;
         delete plan.bagsChanged;
         for (const offer of plan.offers) delete offer.stayChanged;
+        const validUntil=until.value;
         reviseQuote(item,quote);
         close();
-        accepted={text:quote.text,deadline:limit};
+        accepted={text:quote.text,deadline:limit,quote:{...quote,validUntil}};
         expire();
         onChange();
         toggle.focus();
@@ -900,7 +950,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       panel.append(confirm,remove);
       refresh();
     }
-    return {toggle,panel,value,close,build,update(previewing) {
+    return {toggle,panel,value,confirmed:()=>accepted?.quote,close,build,update(previewing) {
       toggle.hidden=previewing;
       toggle.setAttribute('aria-expanded',String(!panel.hidden));
       toggle.textContent=!panel.hidden?'Свернуть подборку':!item.plan?'Подборка':
@@ -1147,10 +1197,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (canCompare()) comparing=!comparing;
       update();
     });
-    const draftReview=quote=>reviewDraft(field.value,item.revision,quote?item.confirmed:null);
+    const draftReview=quote=>reviewDraft(field.value,item.revision,quote?trip.confirmed():null);
     function remainder(quote) {
       if (!quote || !item.draft || item.draft.text!==field.value || (inserted && !valid())) return '';
-      return remainingAnswer(field.value,item.revision,item.confirmed);
+      return remainingAnswer(field.value,item.revision,trip.confirmed());
     }
     const omit=button('m3in-omit','Сверить без устаревших фраз',event=>{
       if (!active() || omit.hidden || event.detail>1 || !preview.hidden || changed || !trip.panel.hidden) return;
@@ -1192,14 +1242,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (idea.textContent!==hint) idea.textContent=hint;
       const ready=preview.hidden && !changed && quote!==null && trip.panel.hidden;
       const revised=ready && item.revision;
-      const {required,conflict,action}=partial?{required:true}:ready?draftReview(quote):{};
+      const {required,conflict,action,validity}=partial?{required:true}:ready?draftReview(quote):{};
       omit.hidden=!conflict || !remainder(quote);
       kept.hidden=backToDraft.hidden=!partial;
       if (partial && kept.textContent!==partial.text) kept.textContent=partial.text;
       locate.hidden=!action;
       if (action && locate.textContent!==action) locate.textContent=action;
       confirmText.hidden=!required;
-      const prompt=partial?'Сверил оставшийся текст с подборкой':revised?'Сверил свой текст и вывод с новыми условиями':'Сверил сумму и условия по текущему запросу';
+      const prompt=partial?'Сверил оставшийся текст с подборкой':
+        validity?'Сверил условия и срок цены до '+validity+' (местное время)':revised?'Сверил свой текст и вывод с новыми условиями':'Сверил сумму и условия по текущему запросу';
       if (required && reviewLabel.textContent!==prompt) reviewLabel.textContent=prompt;
       verified.disabled=confirmText.hidden || !!conflict;
       only.hidden=!!partial || confirmText.hidden || !quote;
