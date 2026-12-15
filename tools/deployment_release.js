@@ -1348,6 +1348,7 @@ function makeReadApi(token,fetchImpl=globalThis.fetch,{sleep=waitForRetry}={}) {
       || require('./partial_install_1918_forward').allowedLog(job)
       || ([147602751874,147602752842,147602750054,147602752420,147602753262].includes(job)
         &&require('./release_slot_1921_recovery').allowedLog(job))
+      || job===152632355302 // Original #2059 publish refusal only.
       || [148280082813,148284036209].includes(job)
       || job === require('./unstarted_1704_forward').JOB
       || [138826764785,138849924897].includes(job),'untrusted_terminal_log');
