@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 
 import manager3_ui_package as ui
-from manager3_ui_journal import require_compatible
+from manager3_ui_journal import CONTRACT_DIFF, INTERFACE_PATHS, check_contract_diff
 import manager3_ui_preflight as page
 from manager3_build_source import (READ_API, ReceivedSwitch, _changed, _digest, observe_source,
                                    prepare_received_switch)
@@ -99,8 +99,9 @@ class ReceivedPair:
         core = tuple(ui.read_blobs(repo, candidate, paths).items())
         if any(version.expected.core != core for version in (self.current, self.successor)):
             raise ValueError('incompatible Manager3 CORE')
-        # Apply the same indirect dependency check as the lock-owning deploy.
-        require_compatible(repo, installed, candidate)
+        # Apply the same rule as deploy to the interface paths. APP publisher
+        # files remain subject to the separate issuer check in manager3_app_core.
+        check_contract_diff(ui.git(repo, 'diff', *CONTRACT_DIFF, installed, candidate, '--', *INTERFACE_PATHS))
         return PreparedPairCore(self, candidate)
 
     def _intent(self, active_version, target_version, publisher_sha256, read_intent):

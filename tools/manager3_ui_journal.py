@@ -15,17 +15,22 @@ import stat
 import subprocess
 
 
-CONTRACT_PATHS = (
+CONTRACT_DIFF = ('--no-ext-diff', '--no-textconv', '--ignore-submodules=none', '--no-renames',
+                 '--raw', '--no-abbrev', '-z')
+INTERFACE_PATHS = (
     'manager', 'manager3', 'services', 'integrations', 'migrations', 'ai', 'config.php',
     'tools/manager3_ui_package.py', 'tools/manager3_ui_snapshot.py', 'tools/manager3_build_source.py',
-    'tools/manager3_ui_pair.py', 'tools/manager3_app_core.py', 'tools/manager3_app_switch.py',
+    'tools/manager3_ui_pair.py', 'tools/manager3_ui_journal.py', 'tools/manager3_app_rotation.py',
+    'tools/manager3_restore_history.py',
+)
+CONTRACT_PATHS = (
+    *INTERFACE_PATHS, 'tools/manager3_app_core.py', 'tools/manager3_app_switch.py',
     'tools/manager3_app_admission.js', 'tools/manager3_app_publish.js', 'tools/manager3_app_delivery.py',
     'tools/manager3_app_close.js', 'tools/release_slot_close.js', 'tools/manager3_app_history.js',
     'tools/release_priority.js', 'tools/deployment_release.js', '.github/workflows/modeled-conversion-value-export.yml',
     'tools/manager3_app_transport.sh', '.github/workflows/manager3-ui-route.yml', '.github/workflows/deploy.yml',
     'tools/deploy_app_writer_state.py', 'tools/deploy_locked_migrations.sh', 'tools/deploy_monitor_lock.sh',
-    'tools/deploy_hotel_catalogue_guard.sh', 'tools/manager3_ui_journal.py', 'tools/manager3_app_rotation.py',
-    'tools/manager3_restore_history.py',
+    'tools/deploy_hotel_catalogue_guard.sh',
 )
 INTERFACE_CORE = (
     'manager3/workspace.php', 'manager3/assets/manager3.js', 'manager3/manager3-reader.mjs',
@@ -72,8 +77,10 @@ def require_compatible(app, installed, candidate):
     for ref in (installed, candidate):
         _check(_matches('[0-9a-f]{40}', ref) and _git(app, 'cat-file', '-t', ref) == b'commit\n')
     _git(app, 'merge-base', '--is-ancestor', installed, candidate)
-    changes = _git(app, 'diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none',
-                   '--no-renames', '--raw', '--no-abbrev', '-z', installed, candidate, '--', *CONTRACT_PATHS)
+    check_contract_diff(_git(app, 'diff', *CONTRACT_DIFF, installed, candidate, '--', *CONTRACT_PATHS))
+
+
+def check_contract_diff(changes):
     # This composer is loaded only by /manager/ and /manager2/. The adjacent
     # workspace-v2.js owns shared logout and must still block a transition.
     # Limit the exception to an ordinary edit between committed trees. Keep
