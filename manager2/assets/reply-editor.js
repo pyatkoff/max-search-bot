@@ -159,7 +159,9 @@
   ghost.append(ghostText,ghostTap,ghostAccept);main.insertBefore(ghost,reply);
 
   let ghostExpiry=0,ghostTimer=0,composing=false,acceptedGhost=null,ghostProbe=null;
-  const ghostProbeDelays=[500,900,1400,2100,3000];
+  // Relative waits, excluding request time. Split the long gap around
+  // four seconds for pending drafts. Total timer budget stays at 7900 ms.
+  const ghostProbeDelays=[500,900,1400,1200,1200,2700];
   const reportedGhostEvents=new Map();
   function reportGhost(event,suggestion){
     const previous=reportedGhostEvents.get(suggestion.key);
