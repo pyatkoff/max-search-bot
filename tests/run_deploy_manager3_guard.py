@@ -100,6 +100,15 @@ class DeployManager3Guard(unittest.TestCase):
         self.assertTrue((self.registry / VERSION).is_dir())
         self.assertEqual(record.read_bytes(), original)
 
+    def test_unbound_version_is_not_a_bundled_rollback(self):
+        self.provision()
+        (self.registry / VERSION).mkdir()
+        self.execute(reject=True)
+        self.confirm('bundled', VERSION)
+        self.confirm(VERSION, 'bundled')
+        (self.registry / VERSION.replace('1', '3')).mkdir()
+        self.execute(reject=True)
+
     def test_interrupted_before_or_after_confirmation(self):
         self.provision()
         pending = (self.history / 'available').rename(self.history / 'pending')
@@ -210,6 +219,141 @@ class DeployManager3Guard(unittest.TestCase):
             finally:
                 if proc.poll() is None:
                     proc.kill()
+
+    def rotated_registry(self, *, change='new-endpoint.php', substitute=False, restore=False):
+        """Create a real checkout and a confirmed publish. Only SQL is stubbed."""
+        from manager3_build_source import _digest, READ_API
+        import manager3_ui_journal as journal
+
+        def git(*args):
+            return ui.git(self.app, *args).decode().strip()
+
+        def commit():
+            git('add', '.')
+            git('-c', 'user.name=Guard', '-c', 'user.email=test@example.invalid',
+                'commit', '-qm', 'APP fixture')
+            return git('rev-parse', 'HEAD')
+
+        self.provision()
+        git('init', '-q', '--template=')
+        for path in (*ui.INTERFACE_CORE, *READ_API, 'tools/manager3_ui_journal.py',
+                     'tools/deploy_locked_migrations.sh', 'tools/deploy_app_writer_state.py'):
+            target = self.app / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((ROOT / path).read_bytes())
+        for directory in ('config', 'migrations'):
+            (self.app / directory).mkdir()
+            (self.app / directory / 'fixture').write_bytes(b'data')
+        base = commit()
+        (self.app / 'manager3/manager3-inbox.css').write_text('.reviewed {color:green}')
+        source = commit()
+        pin, files = ui.package(self.app, base, source, interface=True)
+        version = pin['version']
+        git('checkout', '-q', '--detach', base)
+        target = self.app / change
+        target.parent.mkdir(exist_ok=True, parents=True)
+        target.write_text('open("executed-substitute","w").close()\n' if substitute else 'changed')
+        candidate = commit()
+        git('checkout', '-q', '--detach', base)
+        self.guard = self.guard.replace(CANDIDATE, candidate)
+        self.prefix = self.prefix.replace(CANDIDATE, candidate)
+        with self.lock.open('rb') as fd:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            state = journal.observe(self.app, fd.fileno(), installed=base)
+            p = dict(slot=dict(comment_id=123, owner_id=456, updated_at='2026-01-01T10:00:00Z'),
+                     pr=11, base=base, source=source, version=version, previous='bundled',
+                     action='publish', run_id='13', merge='c'*40, record_sha256='d'*64)
+            owner = {k: p[k] for k in ('slot', 'pr', 'base', 'source', 'version', 'previous')}
+            intent = dict(operation='manager3_interface_rotation', action=p['action'], run_id=p['run_id'],
+                          publisher_sha256=_digest(owner), active='bundled', target=version,
+                          installed=base, source=source, merge=p['merge'], review_sha256='a'*64,
+                          record_sha256=p['record_sha256'], revoked=False)
+            saved = self.history / 'confirmed-rotation-00000001'
+            saved.mkdir(mode=0o700)
+            operation = saved / 'operation.json'
+            operation.write_bytes(journal.next_operation(state, intent, p))
+            operation.chmod(0o600)
+            package = self.registry / version
+            package.mkdir(mode=0o700)
+            for name, raw in files.items():
+                (package / name).write_bytes(raw)
+            pointer = self.registry / 'current'
+            pointer.symlink_to(package)
+            if restore:
+                state = journal.observe(self.app, fd.fileno(), installed=base)
+                p.update(action='restore', run_id='14')
+                p['slot']['updated_at'] = '2026-01-01T10:01:00Z'
+                intent.update(action=p['action'], active=version, target='bundled', run_id=p['run_id'],
+                              publisher_sha256=_digest(owner))
+                second = self.history / 'confirmed-rotation-00000002'
+                second.mkdir(mode=0o700)
+                path = second / 'operation.json'
+                path.write_bytes(journal.next_operation(state, intent, p))
+                path.chmod(0o600)
+                pointer.unlink()
+        return candidate, package
+
+    def test_active_survives_compatible_checkout_and_writer_reseal(self):
+        candidate, package = self.rotated_registry()
+        pointer = self.registry / 'current'
+        identity = pointer.lstat()
+        script = self.prefix + self.guard + f"""
+deploy_invalidate_writer_state
+git checkout -q --detach {candidate}
+deploy_locked_hotel_op() {{ :; }}
+php() {{
+  if [[ "$2" == migration-status ]]; then printf 'PENDING: 0\\nCHECKSUM_MISMATCH: 0\\n'; fi
+}}
+deploy_locked_migrations {candidate} <<< "public_log_fence_ok={candidate}"
+"""
+        result = subprocess.run(['bash', '-c', script], cwd=self.app, text=True, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('app_migration_pending_zero=' + candidate, result.stdout)
+        self.assertEqual(json.loads(self.receipt.read_bytes())['app_sha'], candidate)
+        self.assertEqual(pointer.readlink(), package)
+        self.assertEqual(identity.st_ctime_ns, pointer.lstat().st_ctime_ns)
+        php = "require 'services/Manager3WorkspaceAssets.php'; echo Manager3WorkspaceAssets::active(getcwd());"
+        self.assertEqual(subprocess.check_output(['php', '-n', '-r', php], cwd=self.app, timeout=5),
+                         package.name.encode())
+
+    def test_restored_bundled_keeps_history_without_pinning_inactive_core(self):
+        _, package = self.rotated_registry(change='manager3/manager3-inbox.css', restore=True)
+        self.execute(reject=True, between='touch ' + shlex.quote(str(package / 'reader.js')))
+        self.execute()
+
+    def test_active_refuses_different_checkout_before_migration(self):
+        candidate, _ = self.rotated_registry()
+        script = self.prefix + self.guard + f'deploy_locked_migrations {candidate} </dev/null'
+        result = subprocess.run(['bash', '-c', script], cwd=self.app, text=True, capture_output=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('manager3_core_guard=checkout_changed', result.stderr)
+        self.assertNotIn('app_migration_gate_ready', result.stdout)
+
+    def test_active_rejects_changed_publisher_before_execution(self):
+        self.rotated_registry(change='tools/manager3_ui_journal.py', substitute=True)
+        self.execute(reject=True)
+        self.assertFalse((self.app / 'executed-substitute').exists())
+
+    def test_active_rejects_changed_indirect_contract(self):
+        self.rotated_registry(change='services/Manager3ReadHttp.php')
+        self.execute(reject=True)
+
+    def test_active_rejects_changed_bundled_core(self):
+        self.rotated_registry(change='manager3/manager3-inbox.css')
+        self.execute(reject=True)
+
+    def test_observer_uses_pinned_objects_and_detects_drift(self):
+        _, package = self.rotated_registry()
+        self.execute(reject=True, between='flock -u 6')
+        self.execute(reject=True, between='echo changed >> tools/manager3_ui_journal.py')
+        ui.git(self.app, 'restore', 'tools/manager3_ui_journal.py')
+        self.execute(reject=True, between='touch ' + shlex.quote(str(package / 'reader.css')))
+        self.execute(reject=True, between='echo changed >> manager3/workspace.php')
+        ui.git(self.app, 'restore', 'manager3/workspace.php')
+        self.execute(reject=True, between='mv ../max-search-bot-private-logs/manager3-ui-operations/{available,pending}')
+        (self.history / 'pending').rename(self.history / 'available')
+        (self.registry / 'current').unlink()
+        self.execute(reject=True)
 
 
 if __name__ == '__main__':
