@@ -717,9 +717,13 @@ base('Manager3 answer draft rejects expired insertion and preserves edited text 
   await modal.getByText('Вставить Ghost').click();
   await field.press('End');
   await field.pressSequentially(' 215000');
+  await expect(modal.locator('.m3in-check')).toBeDisabled();
+  await modal.getByRole('checkbox').check();
   await modal.getByText('Предпросмотр').click();
   await page.clock.fastForward(65000);
   await expect(field).toHaveValue('Подсказка для 1 215000');
+  await expect(modal.getByRole('checkbox')).not.toBeChecked();
+  await expect(modal.locator('.m3in-check')).toBeDisabled();
   await expect(modal.locator('.m3in-answer')).toBeEmpty();
   await expect(modal).toContainText('Сверьте');
   await expect(modal.getByText('Вставить Ghost')).toBeHidden();
@@ -4827,6 +4831,112 @@ for (const [action,width] of [['dismiss',390],['delay',1160]]) {
     expect(errors).toEqual([]);
   });
 }
+
+base('Manager3 keeps a conflicting manual tour total out of a confirmed offer but allows a checked deposit',async({page})=>{
+  const {errors}=await openCoreInbox(page,null,{size:3,messageAge:180000});
+  await page.setViewportSize({width:320,height:760});
+  await page.locator('.m3in-row').click();
+  await page.locator('.m3in-write').click();
+  const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+  const check=dialog.locator('.m3in-check'), review=dialog.getByRole('checkbox');
+  await field.fill('Тур на двоих стоит 209 000 ₽. Пляж песчаный.');
+  await dialog.locator('.m3in-trip-toggle').click();
+  await dialog.locator('[data-trip=people]').fill('2');
+  await fillTrip(dialog.locator('fieldset'),'У моря','215000');
+  await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+  await dialog.locator('.m3in-trip-apply').click();
+  await expect(review).toBeDisabled({timeout:1200});
+  await expect(check).toBeDisabled();
+  await dialog.locator('.m3in-only').click();
+  const preview=dialog.locator('.m3in-answer');
+  await expect(preview).toContainText('215 000');
+  await expect(preview).not.toContainText('209 000');
+  await check.click();
+  await expect(field).toHaveValue('Тур на двоих стоит 209 000 ₽. Пляж песчаный.');
+  for(const value of ['Итого — 209 тыс.','Полная цена тура: 209000 рублей','За всех 209 000 ₽']){
+    await field.fill(value);
+    await expect(review).toBeDisabled();
+    await expect(check).toBeDisabled();
+  }
+  await field.fill('Доплата за всех 15 000 ₽.');
+  await expect(review).toBeEnabled({timeout:1200});
+  await expect(check).toBeDisabled();
+  await field.fill('Итого 215 000 ₽. Аванс 15 000 ₽.');
+  await expect(review).toBeEnabled();
+  await expect(check).toBeDisabled();
+  await review.check();
+  await check.click();
+  await expect(preview).toContainText('Аванс 15 000 ₽');
+  await check.click();
+  await field.fill('Итого 2 взрослых. Тур стоит 215 тыс. Пляж песчаный.');
+  await expect(review).toHaveCount(0);
+  await expect(check).toBeEnabled();
+  expect(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 Ideas requires a fresh manual price review after an edited question',async({page})=>{
+  const lead={id:7,display_name:'Гость',channel:'telegram',project_key:'anytour',
+    next_action:'reply',latest_message_id:3,priority_reason:'recent',fresh_question:true,last_preview_text:'Сколько стоит тур?'};
+  const inbox={conversations:[lead]};
+  const question='А если с чемоданом на двоих?';
+  const {calls,errors}=await openCoreInbox(page,null,{inbox,question,size:3,prepared:true,draft:'Уточню условия багажа.'});
+  await page.setViewportSize({width:390,height:780});
+  await page.route('**/manager/manager3-read.php',async route=>{
+    await route.fulfill({headers:{'Cache-Control':'no-store'},json:{ok:true,viewer_id:2,
+      conversation:{id:7,display_name:'Гость',channel:'telegram',project_key:'anytour'},
+      history:{mode:'latest',has_more:false},messages:[{id:3,conversation_id:7,sender_type:'customer',
+        text:lead.last_preview_text,created_at:'2026-12-15T07:00:00Z'}]}});
+  },{times:1});
+  const row=page.locator('.m3in-row'),write=page.locator('.m3in-write');
+  const editor=page.getByRole('dialog'),field=editor.locator('textarea'),preview=editor.locator('.m3in-answer');
+  const check=editor.locator('.m3in-check'),review=editor.getByRole('checkbox');
+  await row.click();
+  await write.click();
+  await field.fill('Рейс SU 1234, вылет 14.01.2027. Двое взрослых.');
+  await expect(check).toBeEnabled();
+  await expect(review).toHaveCount(0);
+  const manual='Тур на двоих стоит 209 000 ₽. Пляж песчаный.';
+  await field.fill(manual);
+  await expect(check).toBeDisabled({timeout:1200});
+  await review.check();
+  await check.click();
+  await expect(preview).toHaveText(manual);
+  await check.click();
+  await field.evaluate(el=>el.setSelectionRange(20,27));
+  await editor.getByText('К диалогу').click();
+  await page.getByRole('button',{name:/К списку/}).click();
+  await page.locator('.m3in-more').click();
+  await page.locator('.m3in-sheet .m3in-delay').click();
+  lead.last_preview_text=question;
+  await page.locator('.m3in-refresh').click();
+  await expect(row).toContainText('Сообщение изменено');
+  await row.click();
+  await write.click();
+  await expect(editor.locator('.m3in-question')).toHaveText(question);
+  await expect(field).toHaveValue(manual);
+  expect(await field.evaluate(el=>[el.selectionStart,el.selectionEnd])).toEqual([20,27]);
+  await expect(review).not.toBeChecked();
+  await expect(check).toBeDisabled();
+  await editor.locator('.m3in-compare').click();
+  await expect(check).toBeDisabled();
+  await expect(preview).toBeEmpty();
+  for (const value of ['215 тыс.','215 т.р.','Доплата 9900','215000','215 000 рублей','215000,50 ₽','3 000 руб. за багаж']) {
+    await field.fill(value);
+    await expect(review).not.toBeChecked();
+    await expect(check).toBeDisabled();
+    await review.check();
+  }
+  await field.fill('С чемоданом тур стоит 215 000 ₽. Пляж песчаный.');
+  await expect(check).toBeDisabled();
+  await review.check();
+  await check.click();
+  await expect(preview).toContainText('215 000 ₽');
+  await expect(preview).not.toContainText('209');
+  await expect(preview).not.toContainText('Уточню');
+  expect(calls.every(([name])=>['session','inbox','conversation'].includes(name))).toBe(true);
+  expect(errors).toEqual([]);
+});
 
 base('Manager3 rechecks a possibly truncated idea and preserves the draft on an edited question',async({page})=>{
   await page.clock.install();
