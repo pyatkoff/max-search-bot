@@ -180,6 +180,15 @@ same PR and check the new binding before dispatch. Never renew a reservation.
 | restore | Same PR, version and APP as the top publication | Its original predecessor | Pop that publication and serve its predecessor |
 | retire | Rebuild of the active interface on a different, compatible APP | Active version from the older APP | Serve bundled after matching both manifests, all four assets and the CORE |
 
+For publish, restore and retire, a busy initial file lock can delay the
+operation by at most one second within the original five-second admission.
+The receiver releases every acquired lock before waiting and checks the
+same files and deadlines again. This applies only before any reservation
+or registry change. There is no new dispatch or repeat of a write. If the
+publisher reports an unsent challenge reply, retain the slot until the
+original run has been reconciled. A missing receipt is never a successful
+switch or a reason to clear the slot.
+
 Each command has its own original dispatch, receipt and terminal. Keep the
 acquisition through the final readback. A later publish may reuse reviewed
 bytes with a new acquisition. The immutable journal pins the order of writes,
