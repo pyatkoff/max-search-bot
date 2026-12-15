@@ -1322,6 +1322,84 @@ for (const width of [320,1160]) {
   });
 }
 
+for (const width of [390,430,768,1440]) {
+  base('Manager3 CORE binds a saving and a total to the same offer when bag fees swap the winner at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:780});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), toggle=dialog.locator('.m3in-trip-toggle');
+    const check=dialog.locator('.m3in-check'), review=dialog.getByRole('checkbox'), preview=dialog.locator('.m3in-answer');
+    const groups=dialog.locator('fieldset'), until=dialog.locator('[data-trip=until]'), apply=dialog.locator('.m3in-trip-apply');
+    const fees=async(group,out,back)=>{
+      await group.locator('[data-trip=outFee]').fill(out);
+      await group.locator('[data-trip=inFee]').fill(back);
+    };
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(groups.first(),'Сад','209000','extra');
+    await dialog.getByText('Добавить второй вариант').click();
+    await fillTrip(groups.last(),'Море','209000','extra');
+    await fees(groups.first(),'2000','3000');
+    await fees(groups.last(),'1000','1000');
+    await until.fill('2097-04-01T10:00');
+    await apply.click();
+    const intro='🌊 Пляж песчаный. ', old='Второй выгоднее на 3 000 ₽', tail=', итого 211 000 ₽ за всех.';
+    await field.fill(intro+old+tail);
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(old+tail);
+    await check.click();
+    await toggle.click();
+    await fees(groups.first(),'1000','1000');
+    await fees(groups.last(),'3000','3000');
+    await expect(until).toHaveValue('');
+    await expect(apply).toBeDisabled();
+    await until.fill('2097-04-01T10:00');
+    await apply.click();
+    await expect(field).toHaveValue(intro+old+tail);
+    await expect(review).toBeDisabled({timeout:1000});
+    await expect(check).toBeDisabled();
+    await expect(dialog.locator('.m3in-warning')).toContainText('Вариант 1 дешевле на 4 000 ₽');
+    await field.evaluate(e=>e.setSelectionRange(3,7,'backward'));
+    await dialog.locator('.m3in-omit').click();
+    await expect(dialog.locator('.m3in-kept')).toHaveText(intro.trim());
+    await dialog.locator('.m3in-back-draft').click();
+    expect(await field.evaluate(e=>[e.selectionStart,e.selectionEnd,e.selectionDirection])).toEqual([3,7,'backward']);
+    const selected=()=>field.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd));
+    await dialog.getByRole('button',{name:'Выделить сравнение'}).click();
+    expect(await selected()).toBe(old);
+    const corrected='Второй дороже на 4 000 ₽';
+    await page.keyboard.insertText(corrected);
+    await expect(review).toBeDisabled();
+    await dialog.getByRole('button',{name:'Выделить сумму'}).click();
+    expect(await selected()).toBe('211 000 ₽');
+    await page.keyboard.insertText('215 000 ₽');
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(intro+corrected+', итого 215 000 ₽ за всех.');
+    await check.click();
+    for (const claim of ['Второй дешевле на 4 тыс. ₽, всего 215 000 ₽.', 'Первый выгоднее на 4 000,01 ₽, цена 211 000 ₽.',
+      'Первый дешевле на 4 000 ₽, итого 215 000 ₽.', 'Второй выгоднее на 4 000 ₽.',
+      'Второй дороже, итого 211 000 ₽ за всех.', 'Второй дешевле, цена 215 000 ₽.',
+      'Вариант 2 дешевле на 4 тыс. ₽, итого 215 000 ₽ с багажом.',
+      'Второй дороже на 4 000 ₽ с учётом багажа, всего 211 000 ₽ за всех.']) {
+      await field.fill(claim);
+      await expect(review,claim).toBeDisabled();
+    }
+    for (const claim of ['Первый выгоднее на 4 тыс. ₽, всего 211 000 ₽.', 'Второй выгоднее по расположению.',
+      'Второй выгоднее на 4 000 ₽ за человека.', 'Второй дешевле на 4 000 ₽, итого 215 000 ₽?',
+      'Если второй дешевле на 4 000 ₽, итого 211 000 ₽.', 'Второй выгоднее на 4 000 ₽ без багажа.']) {
+      await field.fill(claim);
+      await expect(review,claim).toBeEnabled();
+    }
+    expect(await dialog.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+    expect(calls.filter(([action])=>action==='conversation')).toEqual([['conversation',7]]);
+    expect(calls.every(([action])=>['session','inbox','conversation'].includes(action))).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
+
 for (const width of [320,1160]) {
   base('Manager3 CORE reprices the shared bag and separates an old answer at '+width,async({page})=>{
     const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});

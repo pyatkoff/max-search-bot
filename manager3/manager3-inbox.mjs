@@ -491,6 +491,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       terms:[raw.slice(0,label.index),remaining].filter(Boolean).join(', ')};
   }
 
+  function fareConflict(fare,candidates,start) {
+    const totals=new Set(candidates.map(offer=>offer.total));
+    const conflict=totals.size===1?'Итог по этим условиям — '+rubles(candidates[0].total)+' за всех. Исправьте сумму в тексте.':
+      'Сумма не совпадает с условиями. Сверьте вариант и полную цену.';
+    return {required:true,conflict,range:[start+fare.start,start+fare.end],action:'Выделить сумму'};
+  }
+
   function compareTotals(offers) {
     const delta=offers[0].total-offers[1].total;
     return delta?'Вариант '+(delta<0?1:2)+' дешевле на '+rubles(Math.abs(delta))+' за всех.':'Итоги за всех равны.';
@@ -498,32 +505,51 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
 
   // Compare complete group totals only. A question, an individual service
   // or a conditional saving is not a claim about the order of the offers.
-  function comparisonConflict(raw,offers) {
-    const text=canonical(raw).toLowerCase()
-      .replace(/ с (?:багажом|уч[её]том багажа)$/u,'');
+  function comparisonConflict(raw,offers,start,revision) {
+    const conflict=(end=raw.length)=>{
+      const message=offers.length===2 ? compareTotals(offers) : 'В подборке остался один вариант.';
+      const shown=revision?.message?.endsWith(message);
+      return {required:true,conflict:(shown?'':message+' ')+'Сверьте вывод с итогами. Исправьте фразу или уберите её.',
+        range:[start,start+end],action:'Выделить сравнение'};
+    };
+    const baggageSuffix=/ с +(?:багажом|уч[её]том +багажа)$/iu;
+    const source=raw.trimEnd().replace(horizontalSpace,' ').replace(baggageSuffix,'').trimEnd();
+    const text=canonical(source).toLowerCase();
     if (/^(?:оба варианта стоят одинаково|итоги(?: за всех)? равны|цены одинаковые)$/u.test(text)) {
-      return offers.length!==2 || offers[0].total!==offers[1].total;
+      return (offers.length!==2 || offers[0].total!==offers[1].total) && conflict();
     }
     const relative=/^у (первого|второго)(?: варианта)? (?:цена (ниже|выше)|(ниже|выше) цена)$/u.exec(text);
     if (relative) {
-      if (offers.length!==2) return true;
+      if (offers.length!==2) return conflict();
       const [own,other]=relative[1]==='первого'?offers:[offers[1],offers[0]];
-      return (relative[2]||relative[3])==='ниже'?own.total>=other.total:own.total<=other.total;
+      const wrong=(relative[2]||relative[3])==='ниже'?own.total>=other.total:own.total<=other.total;
+      return wrong && conflict();
     }
-    const label=/^(?:(первый|второй)(?: вариант)?|вариант №? ?([12])) (дешевле|дороже)(?:(?: (первого|второго)(?: варианта)?)|(?:, чем (первый|второй)(?: вариант)?))?(?: с багажом)?/u.exec(text);
+    const label=/^(?:(первый|второй)(?: вариант)?|вариант №? ?([12])) (дешевле|дороже|выгоднее)(?:(?: (первого|второго)(?: варианта)?)|(?:, чем (первый|второй)(?: вариант)?))?(?: с багажом)?/u.exec(text);
     if (!label) return false;
     const first=label[1]==='первый' || label[2]==='1';
     if (label[4]===(first?'первого':'второго') || label[5]===(first?'первый':'второй')) return false;
-    const tail=text.slice(label[0].length);
-    const price=/^( на |, всего )(\d{1,3}(?: \d{3}){1,2}|\d{1,9})([.,]\d{1,2})? *(тыс(?:яч[аиу]?)?)? *(?:₽|руб(?:лей|ля|ль)?|р)?(?: за всех)?$/u.exec(tail);
+    // A difference followed by a full fare refers to the same option.
+    // Split at the price label in the source, never at a decimal comma.
+    const fare=linkedFare(source,null,false);
+    const comparison=fare ? canonical(fare.terms.trimEnd()).toLowerCase().replace(baggageSuffix,'') : text;
+    const tail=comparison.slice(label[0].length);
+    const price=/^( на |, всего )(\d{1,3}(?: \d{3}){1,2}|\d{1,9})([.,]\d{1,2})? *(тыс(?:яч[аиу]?)?)? *(₽|руб(?:лей|ля|ль)?|р)?(?: за всех)?$/u.exec(tail);
     if (tail && tail!==' за всех' && !price) return false;
-    if (offers.length!==2) return true;
+    // 'Выгоднее' alone may describe the location or another amenity.
+    if (label[3]==='выгоднее' && !(price && price[1]===' на ' && (price[4] || price[5]))) return false;
+    if (offers.length!==2) return conflict();
     const [own,other]=first?offers:[offers[1],offers[0]];
     const delta=own.total-other.total;
-    if (label[3]==='дешевле'?delta>=0:delta<=0) return true;
-    if (!price) return false;
-    const value=kopecks(price[2]+(price[3]||''))*(price[4]?1000:1);
-    return value!==(price[1]===' на '?Math.abs(delta):own.total);
+    const wrong=label[3]==='дороже'?delta<=0:delta>=0;
+    const value=price && kopecks(price[2]+(price[3]||''))*(price[4]?1000:1);
+    if (wrong || (price && value!==(price[1]===' на '?Math.abs(delta):own.total))) {
+      return conflict(fare && price ? raw.slice(0,fare.labelIndex).trimEnd().length : raw.length);
+    }
+    // Keep a simple comparison together. If both amounts are present,
+    // allow correcting the full fare without selecting the checked difference.
+    if (fare && fare.value!==own.total) return price ? fareConflict(fare,[own],start) : conflict();
+    return false;
   }
 
   // Keep offsets in the original draft. A line break after an option label and
@@ -611,12 +637,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         validity=deadline.validity;
         raw=deadline.terms;
       }
-      if (comparisonConflict(raw,offers)) {
-        const message=offers.length===2 ? compareTotals(offers) : 'В подборке остался один вариант.';
-        const shown=revision?.message?.endsWith(message);
-        return {required:true,conflict:(shown?'':message+' ')+'Сверьте вывод с итогами. Исправьте фразу или уберите её.',
-          range:[start,start+raw.length],action:'Выделить сравнение'};
-      }
+      const comparison=comparisonConflict(raw,offers,start,revision);
+      if (comparison) return comparison;
       const label=/^(во? +(?:первом|втором) +варианте|(?:первый|второй) +вариант|вариант *№? *[12])(?: *[:—–-] *| +)/iu.exec(raw.replace(horizontalSpace,' '));
       const labelLength=label?.[0].length || 0;
       const stay=namedStay(raw.slice(labelLength).replace(horizontalSpace,' '),offers,revision);
@@ -663,10 +685,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           action:matches!==flight?'Выделить фразу о багаже':'Выделить фразу о перелёте'};
       }
       if (fare && !candidates.some(offer=>offer.total===fare.value)) {
-        const totals=new Set(candidates.map(offer=>offer.total));
-        const conflict=totals.size===1?'Итог по этим условиям — '+rubles(candidates[0].total)+' за всех. Исправьте сумму в тексте.':
-          'Сумма не совпадает с условиями. Сверьте вариант и полную цену.';
-        return {required:true,conflict,range:[start+offset+fare.start,start+offset+fare.end],action:'Выделить сумму'};
+        return fareConflict(fare,candidates,start+offset);
       }
     }
     return required ? {required:true,validity} : null;
