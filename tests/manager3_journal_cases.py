@@ -88,6 +88,8 @@ class JournalCases(unittest.TestCase):
         active, target = p['previous'], p['version']
         if action == 'restore':
             active, target = target, active
+        elif action == 'retire':
+            target = BUNDLED
         intent = dict(operation='manager3_interface_rotation', action=action, run_id=p['run_id'],
                       publisher_sha256=_digest({k: p[k] for k in journal.OWNER}), active=active, target=target,
                       installed=p['base'], source=p['source'], merge=p['merge'], review_sha256='b' * 64,
@@ -270,6 +272,43 @@ class JournalCases(unittest.TestCase):
 
         with patch.object(journal._Read, 'finish', release), self.assertRaises(ValueError):
             self.read()
+
+    def test_retire_rebuilt_active_after_app_upgrade_and_start_again(self):
+        self.rotate(1, self.a)
+        self.rotate(2, self.b, self.a)
+        with self.assertRaises(ValueError):
+            journal.next_operation(self.read(), *self.command(3, self.a, self.b, 'retire'))
+        self.fixture.git('checkout', '-q', '--detach', self.clean)
+        ui.git(self.app, 'checkout', '-q', '--detach', self.clean)
+        fresh_a = self.pack(self.fixture.commit(ui.INTERFACE['reader.css']), self.clean)
+        fresh_b = self.pack(self.fixture.commit(ui.INTERFACE['reader.js']), self.clean)
+        self.rotate(3, fresh_b, self.b, 'retire')
+        retired = self.read(installed=self.clean)
+        self.assertEqual((retired.stack, retired.active), ((), BUNDLED))
+        self.assertEqual(retired.assets[self.version(self.b)], retired.assets[self.version(fresh_b)])
+        self.assertEqual(len(retired.assets), 3)
+        with self.assertRaises(ValueError):
+            journal.next_operation(retired, *self.command(4, fresh_b, self.b, 'retire'))
+        self.rotate(4, fresh_a)
+        self.rotate(5, fresh_a, action='restore')
+
+    def test_retire_rejects_different_content_under_reservation_and_in_history(self):
+        self.rotate(1, self.a)
+        ui.git(self.app, 'checkout', '-q', '--detach', self.clean)
+        self.fixture.git('checkout', '-q', '--detach', self.clean)
+        changed = self.pack(self.fixture.commit(ui.INTERFACE['reader.js']), self.clean)
+        args = self.command(2, changed, self.a, 'retire')
+        data = journal.next_operation(self.read(installed=self.clean), *args)
+        self.available.rename(self.pending)
+        self.record(self.pending, data)
+        self.stage(changed)
+        with self.assertRaises(ValueError):
+            self.read(installed=self.clean, pending=data)
+        self.pending.rename(self.history / 'confirmed-rotation-00000002')
+        self.current.unlink()
+        self.available.mkdir()
+        with self.assertRaises(ValueError):
+            self.read(installed=self.clean)
 
     def test_compatible_app_preserves_active_then_accepts_fresh_build(self):
         self.rotate(1, self.a)

@@ -205,7 +205,7 @@ class Snapshot:
     ready: bool
 
 
-def _transition(data, sequence, tip, stack, slot, runs):
+def _transition(data, sequence, tip, stack, slot, runs, retirements):
     record = _mapping(data)
     _check(set(record) == {'schema', 'sequence', 'parent', 'owner', 'intent', 'intent_sha256'}
            and record['schema'] == 'anytour.manager3-ui-rotation.v1'
@@ -224,10 +224,14 @@ def _transition(data, sequence, tip, stack, slot, runs):
         _check(stamp > slot['updated_at'] and {**slot, 'updated_at': stamp} == current)
     version, previous = owner['version'], owner['previous']
     action, run = intent.get('action'), intent.get('run_id')
-    _check(action in ('publish', 'restore') and _matches('[1-9][0-9]{0,19}', run) and run not in runs
+    _check(action in ('publish', 'restore', 'retire') and _matches('[1-9][0-9]{0,19}', run) and run not in runs
            and _matches(VERSION, version) and version != previous
            and (previous == BUNDLED or _matches(VERSION, previous)))
-    active, target = (previous, version) if action == 'publish' else (version, previous)
+    if action == 'retire':
+        _check(stack and owner['base'] != stack[-1]['base'])
+        active, target = previous, BUNDLED
+    else:
+        active, target = (previous, version) if action == 'publish' else (version, previous)
     _check(active == (stack[-1]['version'] if stack else BUNDLED))
     _check(set(intent) == {'operation', 'action', 'run_id', 'publisher_sha256', 'active', 'target',
                            'installed', 'source', 'merge', 'review_sha256', 'record_sha256', 'revoked'}
@@ -243,8 +247,13 @@ def _transition(data, sequence, tip, stack, slot, runs):
     pair.update({k: intent[k] for k in ('merge', 'review_sha256', 'record_sha256')})
     if action == 'publish':
         stack.append(pair)
-    else:
+    elif action == 'restore':
         _check(stack.pop() == pair)
+    else:
+        # A current-base review may retire only the exact interface left
+        # active by an earlier APP. Keep all earlier receipts and versions.
+        retirements.append((previous, version))
+        stack.clear()
     runs.add(run)
     return current, owner
 
@@ -257,7 +266,7 @@ def next_operation(snapshot, intent, publisher):
     data = _wire(dict(schema='anytour.manager3-ui-rotation.v1', sequence=snapshot.sequence + 1,
                       parent=snapshot.tip, owner={k: publisher[k] for k in OWNER},
                       intent=intent, intent_sha256=_hash(_wire(intent))))
-    _transition(data, snapshot.sequence, snapshot.tip, list(snapshot.stack), snapshot.slot, set(snapshot.runs))
+    _transition(data, snapshot.sequence, snapshot.tip, list(snapshot.stack), snapshot.slot, set(snapshot.runs), [])
     return data
 
 
@@ -283,11 +292,11 @@ def observe(app, fd, *, installed, candidate=None, pending=None, switched=False,
     rotations = sorted(n for n in names if n.startswith(ROTATION))
     versions, tip = _legacy(read, history, names - set(rotations))
     raw = None
-    stack, slot, runs = [], None, set()
+    stack, slot, runs, retirements = [], None, set(), []
     for i, name in enumerate(rotations):
         _check(name == f'{ROTATION}{i + 1:08d}')
         raw = _record(read, history, name)
-        slot, owner = _transition(raw, i, tip, stack, slot, runs)
+        slot, owner = _transition(raw, i, tip, stack, slot, runs, retirements)
         versions.add(owner['version'])
         tip = _hash(raw)
     if confirmed is not None:
@@ -297,7 +306,7 @@ def observe(app, fd, *, installed, candidate=None, pending=None, switched=False,
     if stack:
         needed.add(stack[-1]['previous'])
     if pending is not None:
-        _, owner = _transition(pending, len(rotations), tip, list(stack), slot, runs.copy())
+        _, owner = _transition(pending, len(rotations), tip, list(stack), slot, runs.copy(), retirements)
         _check(owner['base'] == installed)
         versions.add(owner['version'])
         needed.update((owner['version'], owner['previous']))
@@ -311,6 +320,10 @@ def observe(app, fd, *, installed, candidate=None, pending=None, switched=False,
         expected.add('current')
     _check(entries == expected)
     manifests = {v: _manifest(read, root, v) for v in sorted(versions)}
+    for previous, version in retirements:
+        original, rebuilt = manifests[previous], manifests[version]
+        _check(original['base'] != rebuilt['base'] and original['core'] == rebuilt['core']
+               and original['assets'] == rebuilt['assets'])
     needed.discard(BUNDLED)
     if needed:
         files = {path: read.read(app / path, 1 << 20) for path in INTERFACE_CORE}
