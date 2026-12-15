@@ -85,7 +85,8 @@ def prepare_received_pair(repo, preparation, *, current, fixture_sha256, install
     if (not a.receipt or a.receipt[0] != installed or a.receipt[2] == b.receipt[2] or a.core != b.core
             or preparation['pair'] != dict(fixture_sha256=fixture_sha256,
                 core_sha256=_digest(_hashes(dict(b.core))), rollback_version=a.receipt[2],
-                rollback_review_sha256=current.review_digest, next_version=b.receipt[2])):
+                rollback_review_sha256=current.review_digest, next_version=b.receipt[2],
+                next_review_sha256=successor.review_digest)):
         raise ValueError('different received Manager3 pair')
     return ReceivedPair(current, successor, fixture_sha256)
 

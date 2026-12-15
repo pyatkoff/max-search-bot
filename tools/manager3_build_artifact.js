@@ -196,7 +196,8 @@ function matchPairedBuild(pin, fixture, observed) {
   check(assets.every(name => before.assets[name] === observed.bundled[name]
     || switched.assets[name] !== observed.bundled[name]), 'build_pair_implicit_rollback');
   return {fixture_sha256,core_sha256,rollback_version:before.version,
-    rollback_review_sha256:reviews[0].review_sha256,next_version:switched.version};
+    rollback_review_sha256:reviews[0].review_sha256,next_version:switched.version,
+    next_review_sha256:reviews[1].review_sha256};
 }
 
 async function inspectPairedBuild(context, fixture, observed, inspect) {

@@ -11,6 +11,15 @@ import manager3_ui_pair as pair
 import manager3_ui_package as ui
 
 
+def fixture_record(base):
+    record = dict.fromkeys(('provenance', 'key', 'bundle', 'sync', 'migration', 'max_webhook',
+                            'metrika_cron', 'install_checks', 'smoke', 'diagnostics'), 'success')
+    record.update(schema=2, sha=base, run_id='11', install_attempt=1, repository_release={
+        'kind': 'installed', 'phase': 'pending_terminal', 'repository_sha': base,
+        'application_sha': base, 'release': {'run_id': '11'}})
+    return record
+
+
 class Pair(unittest.TestCase):
     def setUp(self):
         self.local = fixtures.Source()
@@ -82,18 +91,14 @@ class Pair(unittest.TestCase):
             return dict(base=self.base, merge=merge, **{k: review[k] for k in keys})
 
         a, b = map(pin, proof['reviews'])
-        record = dict.fromkeys(('provenance', 'key', 'bundle', 'sync', 'migration', 'max_webhook',
-                                'metrika_cron', 'install_checks', 'smoke', 'diagnostics'), 'success')
-        record.update(schema=2, sha=self.base, run_id='11', install_attempt=1, repository_release={
-            'kind': 'installed', 'phase': 'pending_terminal', 'repository_sha': self.base,
-            'application_sha': self.base, 'release': {'run_id': '11'}})
+        record = fixture_record(self.base)
         evidence = dict(installed_repo=self.repo, installed=self.base,
                         record_digest=pair._digest(record), read_record=lambda: record)
         current = pair.prepare_received_switch(self.repo, a, **evidence)
         digest = proof['fixture_sha256']
         binding = dict(fixture_sha256=digest, core_sha256=proof['core_sha256'],
                        rollback_version=a['version'], rollback_review_sha256=a['review_sha256'],
-                       next_version=b['version'])
+                       next_version=b['version'], next_review_sha256=b['review_sha256'])
         prepared = dict(pin=b, pair=binding, manager3_admitted=False, perform_actions=False)
 
         def prepare(plan, prior=current):
@@ -109,6 +114,13 @@ class Pair(unittest.TestCase):
         for field in binding:
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'different received'):
                 prepare(dict(prepared, pair={**binding, field: 'wrong'}))
+        # The same interface bytes can have another valid review. That
+        # review was not the B rehearsed with A, even if the version matches.
+        other = pair.observe_source(self.repo, self.base, b['source'], b['source'])
+        self.assertEqual(other['version'], b['version'])
+        self.assertNotEqual(other['review_sha256'], b['review_sha256'])
+        with self.assertRaisesRegex(ValueError, 'different received'):
+            prepare(dict(prepared, pin=pin(other)))
         ready = prepare(prepared)
         for active, other in ((a, b), (b, a)):
             app = self.repo / active['version'][:16] / 'app'
