@@ -433,6 +433,94 @@ for (const width of [320,1160]) {
 }
 
 for (const width of [320,1160]) {
+  base('Manager3 CORE reviews manual baggage claims even when repricing keeps the same total at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:720});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), toggle=dialog.locator('.m3in-trip-toggle');
+    const check=dialog.locator('.m3in-check'), preview=dialog.locator('.m3in-answer');
+    const groups=dialog.locator('fieldset'), second=groups.last(), review=dialog.getByRole('checkbox');
+    const locate=dialog.getByRole('button',{name:'Выделить фразу о багаже'});
+    const confirm=async()=>{
+      await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+      await dialog.locator('.m3in-trip-apply').click();
+    };
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(groups,'Север','214000');
+    await dialog.getByText('Добавить второй вариант').click();
+    await fillTrip(second,'Юг','215000');
+    await confirm();
+    const beach='На юге песчаный пляж. ', claim='Во втором варианте чемодан без доплаты';
+    await field.fill(beach+claim+'.');
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(claim);
+    await check.click();
+    await toggle.click();
+    await fillTrip(second,'Юг','209000','extra');
+    await second.locator('[data-trip=outFee]').fill('3000');
+    await second.locator('[data-trip=inFee]').fill('3000');
+    await confirm();
+    await expect(review).toBeDisabled({timeout:1200});
+    await expect(dialog.locator('.m3in-warning')).toContainText('багаж');
+    await expect(check).toBeDisabled();
+    await dialog.locator('.m3in-only').click();
+    await expect(preview).not.toContainText(claim);
+    await expect(preview).toContainText('215 000');
+    await expect(locate).toBeHidden();
+    await check.click();
+    await locate.click();
+    await expect(field).toHaveValue(beach+claim+'.');
+    expect(await field.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd))).toBe(claim);
+    await page.keyboard.insertText('Во втором варианте багаж за доплату');
+    await expect(field).toHaveValue(beach+'Во втором варианте багаж за доплату.');
+    await expect(locate).toBeHidden();
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(beach.trim());
+    await expect(preview).toContainText('Во втором варианте багаж за доплату.');
+    await expect(preview).not.toContainText('без доплаты');
+    await check.click();
+    for(const phrase of ['Вариант 1 — багаж за доплату.', 'Доплата за багаж во втором варианте — 5 000 ₽.',
+        'Во втором варианте доплата за багаж туда 6 000 ₽.', 'Во втором варианте багаж бесплатно.']) {
+      await field.fill(phrase);
+      await expect(review).toBeDisabled();
+      await expect(locate).toBeVisible();
+    }
+    for(const phrase of ['Вариант 1 — багаж без доплаты.', 'Во втором варианте ручная кладь бесплатная.',
+        'Во втором варианте багаж бесплатно?', 'Во втором варианте доплата за багаж туда 3 000 ₽.',
+        'Доплата за багаж во втором варианте — 6 000 ₽.', 'Багаж без доплаты.']) {
+      await field.fill(phrase);
+      await expect(review).toBeEnabled();
+      await expect(locate).toBeHidden();
+    }
+    await toggle.click();
+    await second.locator('[data-trip=outFee]').fill('4000');
+    await second.locator('[data-trip=inFee]').fill('2000');
+    await confirm();
+    const fees='Во втором варианте доплата за багаж ';
+    await field.fill(fees+'туда 2 000 ₽ и обратно 4 000 ₽.');
+    await expect(locate).toBeVisible({timeout:1200});
+    await field.fill(fees+'4 000 руб. туда и 2 000 руб. обратно.');
+    await expect(review).toBeEnabled();
+    await field.fill(fees+'4 000 руб.?');
+    await expect(review).toBeEnabled();
+    await toggle.click();
+    await dialog.getByText('Убрать второй вариант').click();
+    await confirm();
+    for (const phrase of ['Багаж во втором варианте без доплаты.', 'Вариант 2:\nБагаж без доплаты.']) {
+      await field.fill(phrase);
+      await expect(locate).toBeVisible();
+      await expect(review).toBeDisabled();
+    }
+    expect(calls.every(([action])=>['session','inbox','conversation'].includes(action))).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const width of [320,1160]) {
   base('Manager3 CORE reprices the shared bag and separates an old answer at '+width,async({page})=>{
     const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
     await page.setViewportSize({width,height:720});
