@@ -1,0 +1,123 @@
+'use strict';
+
+// Read-only APP decision. The caller independently verifies the interface diff,
+// package bytes, active state and journal, and repeats admission before writing.
+const R = require('./deployment_release');
+const {recordState} = require('./release_slot_close');
+const {runGuard} = require('./release_priority');
+const check = R.requireValue;
+const REPO = 1342493152, OWNER = 226193297;
+const ROUTE = R.PREFIX + 'manager3-ui-route.yml';
+const COMMAND_TTL_MS = 30 * 60 * 1000;
+const INPUTS = ['action','pr_number','source_sha','core_sha','version','slot_id','slot_updated_at'];
+const CI = [
+  ['regression-tests.yml', 'Regression tests', 'regression'],
+  ['retired-domain-guard.yml', 'Retired domain guard', 'guard'],
+  ['workspace-v2-visual-qa.yml', 'Workspace V2 visual QA', 'screenshots']
+];
+const repository = r => r?.id === REPO && r.full_name === R.REPOSITORY;
+const id = n => Number.isSafeInteger(n) && n > 0;
+
+function request(env, event) {
+  const i = event?.inputs;
+  check(env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_RUN_ATTEMPT === '1'
+    && env.GITHUB_REPOSITORY_ID === String(REPO) && env.GITHUB_ACTOR_ID === String(OWNER)
+    && repository(event?.repository) && event.sender?.id === OWNER
+    && ['main','refs/heads/main'].includes(event.ref), 'manager3_dispatch');
+  check(R.object(i) && Object.keys(i).length === INPUTS.length
+    && INPUTS.every(k => Object.hasOwn(i,k) && typeof i[k] === 'string')
+    && ['activate','rollback'].includes(i.action) && R.positive(i.pr_number) && R.positive(i.slot_id)
+    && R.stamp(i.slot_updated_at) && R.sha(i.core_sha) && i.core_sha === env.GITHUB_SHA
+    && i.core_sha === env.GITHUB_WORKFLOW_SHA && R.sha(i.source_sha) && i.source_sha !== i.core_sha
+    && /^[a-f0-9]{64}-[a-f0-9]{64}$/.test(i.version), 'manager3_inputs');
+  return {action:i.action, pr:Number(i.pr_number), base:i.core_sha, source:i.source_sha, version:i.version,
+    slot:{comment_id:Number(i.slot_id), owner_id:OWNER, updated_at:i.slot_updated_at}};
+}
+
+async function command(api, env, event, input) {
+  // The workflow_call context belongs to the dispatching route, including
+  // workflow_ref and the native run path. Never substitute deploy.yml here.
+  const {run,id:run_id} = await R.sourceContext(env,event,api,ROUTE);
+  check(repository(run.repository) && repository(run.head_repository)
+    && run.actor?.id === OWNER && run.triggering_actor?.id === OWNER, 'manager3_operator');
+  // Expire each command, never the publisher. A later rollback must arrive
+  // on a new dispatch and independently prove the same active acquisition.
+  const start = Date.parse(run.created_at), now = Date.now();
+  check(input.slot.updated_at <= run.created_at && start <= now && now < start + COMMAND_TTL_MS,
+    'manager3_command_expired');
+  return {run_id, expires_at:R.iso(() => start + COMMAND_TTL_MS)};
+}
+
+async function current(get, {pr,base,source,slot}) {
+  const p = await get('/pulls/' + pr);
+  check(p?.number === pr && p.state === 'open' && p.draft === false && p.merged === false
+    && p.mergeable === true && p.mergeable_state === 'clean' && R.sha(p.merge_commit_sha)
+    && p.base?.ref === 'main' && p.base.sha === base && repository(p.base.repo)
+    && p.head?.sha === source && repository(p.head.repo) && typeof p.head.ref === 'string' && p.head.ref
+    && ['OWNER','MEMBER','COLLABORATOR'].includes(p.author_association)
+    && typeof p.body === 'string' && p.body.length <= 65536, 'manager3_pr');
+  const binding = {...slot,active:'PR' + pr + ': выпуск занят',released:'PR' + pr + ': установлено, выпуск свободен'};
+  check(recordState(await get('/issues/comments/' + slot.comment_id),binding) === 'active','manager3_released');
+  // runGuard verifies the exact release-slot-close:v1 marker in this body.
+  return {merge:p.merge_commit_sha,branch:p.head.ref,body_sha256:R.digest(p.body)};
+}
+
+async function checks(get, {base,source,pr}, {branch}) {
+  const results = [];
+  for (const [file,name,job] of CI) {
+    // Select by PR head, not the caller SHA. Never take the first green run
+    // from an ambiguous list or mix the latest run with an earlier job.
+    const page = await get('/actions/workflows/' + file + '/runs?head_sha=' + source + '&event=pull_request&per_page=100');
+    const runs = R.boundedList(page,'workflow_runs','manager3_ci_inventory');
+    check(runs.length === 1, 'manager3_ci_origin');
+    const [run] = runs;
+    R.runIdentity(run,{id:run.id,attempt:run.run_attempt,head:source,branch,workflow:R.PREFIX+file,event:'pull_request'});
+    const links = run.pull_requests;
+    check(id(run.id) && id(run.workflow_id) && id(run.run_attempt) && run.name === name
+      && repository(run.repository) && repository(run.head_repository)
+      && Array.isArray(links) && links.length === 1 && links[0].number === pr
+      && links[0].base?.ref === 'main' && links[0].base.sha === base && links[0].base.repo?.id === REPO
+      && links[0].head?.ref === branch && links[0].head.sha === source && links[0].head.repo?.id === REPO,
+    'manager3_ci_binding');
+    const jobs = R.boundedList(await get('/actions/runs/' + run.id + '/jobs?filter=latest&per_page=100'),
+      'jobs','manager3_ci_jobs');
+    const matches = jobs.filter(j => j.name === job);
+    check(jobs.every(j => id(j.id) && j.run_id === run.id && j.head_sha === source
+        && j.status === 'completed' && ['success','skipped'].includes(j.conclusion))
+      && matches.length === 1 && matches[0].run_attempt === run.run_attempt
+      && matches[0].conclusion === 'success', 'manager3_ci_job');
+    results.push({name:job,run:run.id,attempt:run.run_attempt,job:matches[0].id});
+  }
+  return results;
+}
+
+async function authorize({api,env,event,fetchImpl=fetch}) {
+  const input = request(env,event);
+  const {base,source,pr,slot} = input;
+  const get = path => api('GET',R.API_ROOT + path);
+  const dispatch = await command(api,env,event,input);
+  const pull = await current(get,input);
+  const merge = await get('/git/commits/' + pull.merge);
+  const head = await get('/git/commits/' + source);
+  check(merge?.sha === pull.merge && Array.isArray(merge.parents) && merge.parents.length === 2
+    && merge.parents[0].sha === base && merge.parents[1].sha === source
+    && head?.sha === source && R.sha(head.tree?.sha) && head.tree.sha === merge.tree?.sha,'manager3_merge');
+  const location = await R.readRecord(api);
+  const release = location.record.repository_release;
+  check(release?.kind === 'installed' && release.phase === 'pending_terminal'
+    && release.release?.event === 'push' && location.record.sha === base,'manager3_installation');
+  const accepted = await R.resolveCurrent(api,{sha:base},location);
+  check(accepted.ready === true && accepted.kind === 'installed' && accepted.repository_sha === base
+    && accepted.application_sha === base && accepted.perform_actions === true,'manager3_core');
+  const ci = await checks(get,input,pull);
+  const decision = await runGuard({env,fetchImpl,admission:{repository:R.REPOSITORY,
+    prNumber:pr,headSha:source,baseSha:base,publisher:slot}});
+  check(decision.allowed === true && decision.reason === 'active_publisher', 'manager3_priority');
+  const latest = await R.readRecord(api);
+  check(latest.blob === location.blob && latest.record_digest === location.record_digest
+    && R.same(pull,await current(get,input)) && R.same(dispatch,await command(api,env,event,input)),
+  'manager3_changed');
+  return {record:location.record,publisher:{...input,...pull,...dispatch,ci,record_sha256:location.record_digest}};
+}
+
+module.exports = {authorize};
