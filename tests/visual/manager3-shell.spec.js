@@ -4803,6 +4803,61 @@ for (const width of [390,1160]) {
     await expect(page.locator('.m3in-postponed')).toBeHidden();
     expect(errors).toEqual([]);
   });
+  base('Manager3 rechecks expired ideas once and keeps a colleague reply out of Ideas at '+width,async({page})=>{
+    await page.clock.install();
+    const row=id=>({id,display_name:'Диалог '+id,channel:'telegram',project_key:'anytour',
+      next_action:'reply',latest_message_id:id,priority_reason:'recent',last_preview_text:'Старый вопрос '+id});
+    const inbox={conversations:[row(7),row(8)]};
+    const {calls,errors}=await openCoreInbox(page,null,{inbox});
+    await page.setViewportSize({width,height:800});
+    for(const id of [7,8]){
+      await page.locator('.m3in-entry').filter({hasText:'Диалог '+id}).locator('.m3in-more').click();
+      await page.locator('.m3in-sheet .m3in-delay').click();
+    }
+    await expect(page.locator('.m3in-row')).toHaveCount(0);
+    inbox.conversations=[{...row(7),latest_message_id:12,last_preview_text:'А багаж включён?'},
+      {...row(8),latest_message_id:undefined,next_action:'review',last_preview_text:'Ответ коллеги'}];
+    await page.clock.fastForward(901000);
+    const rows=page.locator('.m3in-row');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toContainText('А багаж включён?');
+    await expect(page.locator('.m3in-postponed')).toBeHidden();
+    await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+    await expect(rows.last()).toContainText('Ответ коллеги');
+    await page.clock.fastForward(901000);
+    expect(calls.map(x=>x[0])).toEqual(['session','inbox','inbox']);
+    expect(errors).toEqual([]);
+  });
+
+  base('Manager3 never switches away from a draft to wake an idea at '+width,async({page})=>{
+    await page.clock.install();
+    const row=id=>({id,display_name:id===7?'Гость':'Другой диалог',channel:'telegram',project_key:'anytour',
+      next_action:'reply',latest_message_id:id,priority_reason:'recent',last_preview_text:'Нужен отель'});
+    const inbox={conversations:[row(7),row(8)]};
+    const {calls,errors}=await openCoreInbox(page,null,{inbox,size:7,messageAge:180000});
+    await page.setViewportSize({width,height:800});
+    await page.locator('.m3in-entry').filter({hasText:'Другой диалог'}).locator('.m3in-more').click();
+    await page.locator('.m3in-sheet .m3in-delay').click();
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const field=page.locator('.m3in-compose textarea');
+    await field.fill('Уточню даты');
+    await field.evaluate(node=>node.setSelectionRange(3,3));
+    Object.assign(inbox.conversations[1],{next_action:'task',priority_reason:'task_due',fresh_deadline:true,
+      task_due_at:'2026-12-15T06:00:00Z',due_count:1,due_tasks:[{due_at:'2026-12-15T06:00:00Z',title:'Сверить бронь'}]});
+    await page.clock.fastForward(901000);
+    await expect(field).toHaveValue('Уточню даты');
+    expect(await field.evaluate(node=>node.selectionStart)).toBe(3);
+    expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7]);
+    await page.locator('.m3in-compose').getByRole('button',{name:'К диалогу',exact:true}).click();
+    if (width===390) await page.locator('.m3in-back').click();
+    else await page.locator('.m3in-postponed').getByRole('button',{name:'Обновить список'}).click();
+    await expect(page.locator('.m3in-row').first()).toContainText('Сверить бронь');
+    await expect(page.locator('.m3in-postponed')).toBeHidden();
+    expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,'inbox']);
+    expect(errors).toEqual([]);
+  });
+
   base('Manager3 Ideas shares one admitted list with Dialogues and loads only the chosen reply at '+width,async({page})=>{
     const lead=(id,name,next_action,last_preview_text)=>({id,display_name:name,next_action,last_preview_text,
       project_key:'anytour',channel:'telegram',priority_reason:next_action==='task'?'task_due':'recent'});
