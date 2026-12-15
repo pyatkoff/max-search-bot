@@ -451,6 +451,120 @@ for (const width of [320,1160]) {
 }
 
 for (const width of [320,1160]) {
+  base('Manager3 CORE checks group baggage counts on each flight before comparing offers at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:780});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), groups=dialog.locator('fieldset'), field=dialog.locator('textarea');
+    const input=(name,parent=dialog)=>parent.locator('[data-trip='+name+']');
+    const toggle=dialog.locator('.m3in-trip-toggle'), apply=dialog.locator('.m3in-trip-apply');
+    const result=dialog.locator('.m3in-trip-result'), until=input('until'), first=groups.first(), second=groups.last();
+    const review=dialog.getByRole('checkbox'), preview=dialog.locator('.m3in-answer'), check=dialog.locator('.m3in-check');
+    const deadline=()=>until.fill('2097-04-01T10:00');
+    await toggle.click();
+    await input('people').fill('3');
+    await input('ages').fill('7');
+    await fillTrip(first,'Сад','214000');
+    await dialog.getByText('Добавить второй вариант').click();
+    await fillTrip(second,'Море','209000','extra');
+    await input('outFee',second).fill('3000');
+    await input('inFee',second).fill('3000');
+    await deadline();
+    await apply.click();
+    const beach='Пляж песчаный. ', old='Обратно один чемодан.';
+    await field.fill(beach+old);
+    await toggle.click();
+    await expect(input('inBags')).toHaveValue('1',{timeout:900});
+    await input('inBags').fill('2');
+    await expect(input('outBags')).toHaveValue('1');
+    await expect(input('ages')).toHaveValue('7');
+    await expect(input('base',second)).toHaveValue('209000');
+    for (const group of [first,second]) {
+      for (const key of ['bag','outFee','inFee']) await expect(input(key,group)).toHaveValue('');
+    }
+    await input('bag',first).selectOption('included');
+    await input('bag',second).selectOption('extra');
+    await input('outFee',second).fill('3000');
+    await deadline();
+    await expect(apply).toBeDisabled();
+    await expect(result).not.toContainText('₽');
+    await input('inFee',second).fill('3000');
+    await expect(until).toHaveValue('');
+    await expect(result).toContainText('215 000');
+    await expect(result).not.toContainText('218 000');
+    await deadline();
+    await apply.click();
+    await expect(field).toHaveValue(beach+old);
+    await expect(review).toBeDisabled();
+    await expect(check).toBeDisabled();
+    await expect(dialog.locator('.m3in-warning')).toContainText('обратно 1 → 2');
+    await dialog.locator('.m3in-locate').click();
+    expect(await field.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd))).toBe('Обратно один чемодан');
+    await page.keyboard.insertText('Обратно два чемодана');
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(beach+'Обратно два чемодана.');
+    await expect(preview).toContainText('туда 1, обратно 2');
+    await expect(preview).toContainText('215 000');
+    await check.click();
+    await toggle.click();
+    await input('outBags').fill('0');
+    await input('bag',first).selectOption('included');
+    await input('bag',second).selectOption('extra');
+    await expect(input('outFee',second)).toBeHidden();
+    await expect(input('inFee',second)).toHaveValue('');
+    await input('inFee',second).fill('3000');
+    await expect(result).toContainText('212 000');
+    await deadline();
+    await apply.click();
+    for (const text of ['Туда один чемодан.', 'Багаж обратно — 1 место.', 'Без сдаваемого багажа.',
+      'Сдаваемый багаж (мест) — туда 1, обратно 2.', 'По одному чемодану на каждого.',
+      'Вариант 2: багаж обратно включён в стоимость.',
+      'Вариант 2: багаж обратно включён.', 'Вариант 1: багаж туда включён.', 'Первый дешевле.']) {
+      await field.fill(text);
+      await expect(review,text).toBeDisabled();
+    }
+    for (const text of ['Обратно два чемодана.', 'Багаж обратно — 2 места.', 'Ручная кладь включена.',
+      'Туда один чемодан?', 'Вариант 2: багаж обратно за доплату.', 'Второй дешевле.']) {
+      await field.fill(text);
+      await expect(review,text).toBeEnabled();
+    }
+    await toggle.click();
+    for (const value of ['','-1','1.5','01','100']) {
+      await input('inBags').fill(value);
+      await deadline();
+      await expect(apply).toBeDisabled();
+      await expect(result).not.toContainText('₽');
+    }
+    await input('inBags').fill('0');
+    await expect(input('bag',first)).toBeHidden();
+    await expect(input('base',first)).toHaveValue('');
+    await input('base',first).fill('214000');
+    await input('base',second).fill('209000');
+    await expect(result).toContainText('Без сдаваемого багажа');
+    await expect(result).not.toContainText('доплата');
+    await deadline();
+    await apply.click();
+    await field.fill('Багаж включён.');
+    await expect(review).toBeDisabled();
+    await field.fill('Без сдаваемого багажа.');
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText('209 000');
+    await expect(preview).not.toContainText('215 000');
+    await check.click();
+    await toggle.click();
+    await input('outBags').fill('1');
+    await expect(input('base',second)).toHaveValue('');
+    await expect(input('bag',second)).toHaveValue('');
+    await expect(input('inFee',second)).toHaveValue('');
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation']);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const width of [320,1160]) {
   base('Manager3 CORE rechecks both group fares and a manual party claim even at the same total at '+width,async({page})=>{
     const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
     await page.setViewportSize({width,height:760});
