@@ -389,18 +389,25 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // Check the longest complete name first, within the editor's field limit.
     const ends=[];
     for (const match of part.matchAll(/[,·:—–]| - | стоит |$/giu)) {
-      if (match.index>tripFieldLimit) break;
-      ends.push(match.index);
+      const stop=part.slice(0,match.index).trimEnd().length;
+      if (stop>tripFieldLimit) break;
+      ends.push(stop);
     }
     for (const stop of ends.reverse()) {
-      const name=part.slice(0,stop).trimEnd();
+      const name=part.slice(0,stop);
       if (!/\p{L}/u.test(name)) continue;
       const key=stayKey(name);
       if (!offers.some(offer=>stayKey(offer[field])===key) && !revision?.names?.[field].has(key)) continue;
       const end=start+name.length;
       if (!label) {
-        const fare=linkedFare(text.slice(end).trimStart(),null,true);
-        if (!fare || fare.labelIndex!==0) return null;
+        const tail=text.slice(end).trimStart();
+        const fare=linkedFare(tail,null,true);
+        if (!fare) return null;
+        // Only bind a price across a recognized condition, not a side note.
+        if (fare.labelIndex) {
+          const terms=canonical(tail.slice(0,fare.labelIndex).replace(/^, */u,'')).toLowerCase();
+          if (!baggageClaim(terms) && !flightClaim(terms,false)) return null;
+        }
       }
       return {field,key,start,end};
     }
