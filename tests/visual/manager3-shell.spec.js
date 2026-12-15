@@ -5797,6 +5797,79 @@ for (const width of [320,390,430,700]) {
   });
 }
 
+base('Manager3 Ideas offers to resume only an edited Ghost answer',async({page})=>{
+  const inbox={conversations:[{id:7,display_name:'Гость',channel:'telegram',project_key:'anytour',
+    next_action:'reply',last_preview_text:'Май'}]};
+  const {calls,errors}=await openCoreInbox(page,null,{inbox,size:2,prepared:true,draft:'Уточните даты.'});
+  const dialog=page.locator('.m3in-compose'), field=dialog.locator('textarea'), sheet=page.locator('.m3in-sheet');
+  const resume=sheet.getByRole('button',{name:'Продолжить ответ',exact:true});
+  await page.locator('.m3in-row').click();
+  await page.locator('.m3in-write').click();
+  await dialog.getByText('Вставить Ghost').click();
+  await expect(field).toHaveValue('Уточните даты.');
+  await dialog.getByText('К диалогу').click();
+  await page.locator('.m3in-more').click();
+  await expect(resume).toHaveCount(0);
+  await sheet.locator('.m3in-close').click();
+  await page.locator('.m3in-write').click();
+  await field.fill('Уточните даты и город вылета.');
+  await dialog.getByText('К диалогу').click();
+  await page.locator('.m3in-more').click();
+  await expect(sheet).not.toContainText('Уточните');
+  await resume.click();
+  await expect(field).toHaveValue('Уточните даты и город вылета.');
+  await expect(dialog.getByText('Вставить Ghost')).toBeHidden();
+  await dialog.getByText('Сверить с Ghost').click();
+  await expect(dialog.locator('.m3in-idea')).toHaveText('Уточните даты.');
+  await expect(field).toHaveValue('Уточните даты и город вылета.');
+  expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,7]);
+  expect(errors).toEqual([]);
+});
+
+for(const width of [390,430,768,1440]) {
+  base('Manager3 Ideas resumes the requested manual answer after switching clients at '+width,async({page})=>{
+    const {calls,errors,rows,change,bubble}=await switchInbox(page,width,true,true);
+    const dialog=page.locator('.m3in-compose'), field=dialog.locator('textarea');
+    const pick=dialog.getByLabel('Поездка',{exact:true}), sheet=page.locator('.m3in-sheet');
+    const note='Уточняю трансфер для родителей.';
+    await page.locator('.m3in-write').click();
+    await field.fill(note);
+    await field.evaluate(e=>e.setSelectionRange(8,16));
+    await pick.selectOption('new');
+    await field.fill('Для семьи');
+    await dialog.locator('.m3in-trip-toggle').click();
+    await dialog.locator('[data-trip=hotel]').fill('Частный отель');
+    await pick.selectOption('new');
+    await dialog.getByText('К диалогу',{exact:true}).click();
+    if(width<701) await change.click();
+    await rows.nth(1).click();
+    await expect(bubble).toHaveText('Версия 2');
+    if(width<701) await change.click();
+    await page.locator('.m3in-more').first().click();
+    const resume=sheet.getByRole('button',{name:'Продолжить ответ · поездка 1',exact:true});
+    await expect(resume).toBeVisible({timeout:1500});
+    await expect(sheet.getByText(/Продолжить ответ/)).toHaveCount(1);
+    await expect(sheet.getByText('Сверить подборку · поездка 2')).toBeVisible();
+    await expect(sheet).not.toContainText(/родителей|семьи|Частный отель/);
+    expect(await sheet.evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+    expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,8]);
+    const stale=await resume.elementHandle();
+    await resume.click();
+    await stale.evaluate(e=>e.click());
+    await expect(dialog).toContainText('№7');
+    await expect(dialog.locator('.m3in-question')).toHaveText('Версия 3');
+    await expect(pick).toHaveValue('0');
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue(note);
+    expect(await field.evaluate(e=>[e.selectionStart,e.selectionEnd])).toEqual([8,16]);
+    await expect(dialog.locator('.m3in-warning')).toContainText('Сверьте');
+    await expect(dialog.locator('.m3in-bind')).toHaveAttribute('aria-pressed','false');
+    await expect(dialog.locator('.m3in-trips')).toBeHidden();
+    expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,8,7]);
+    expect(errors).toEqual([]);
+  });
+}
+
 for(const width of [320,1080]) {
   base('Manager3 Ideas reopens the chosen trip for review with the current question at '+width,async({page})=>{
     const {calls,errors,rows,change}=await switchInbox(page,width,true,true);
