@@ -424,7 +424,7 @@ terminal_branches = ['ops/recover-pr1505-terminal-20261112', 'ops/recover-pr1529
                      'ops/recover-pr1701-terminal-20261125', 'ops/recover-pr1720-terminal-20261125',
                      'ops/recover-pr1785-terminal-20261128', 'ops/recover-pr1921-terminal-20261208',
                      'ops/recover-pr1973-terminal-20261210',
-                     'ops/recover-pr2027-terminal-20261214']
+                     'ops/recover-pr2027-terminal-20261214', 'ops/recover-pr2059-terminal-20261215']
 check(tail_events['push'] == {'branches': terminal_branches}, 'terminal continuations use only the fixed owner branches, no timer')
 recovery = tail_workflow['jobs']['release-slot-recovery']
 check(recovery['if'] == "github.event_name == 'push' && (" +
@@ -456,7 +456,32 @@ check(tail_workflow['concurrency'] == {'group':'anytour-modeled-value-configurat
 check(tail_workflow['permissions'] == {'contents':'read', 'actions':'read'}, 'business job permissions unchanged')
 route = load('manager3-ui-route.yml')
 route_events = route.get('on', route.get(True))
-check(set(route_events) == {'workflow_dispatch'}, 'Manager3 only by explicit dispatch')
+check(set(route_events) == {'workflow_dispatch', 'push'} and
+      route_events['push'] == {'branches':['ops/recover-pr2059-terminal-20261215']},
+      'only the exact #2059 observation may run on push')
+for name in ('prepare', 'manager3-interface'):
+    check("github.event_name == 'workflow_dispatch'" in route['jobs'][name]['if'] and
+          "github.ref == 'refs/heads/main'" in route['jobs'][name]['if'], 'only dispatch on main can switch Manager3')
+inspection = route['jobs']['inspect-2059']
+check(inspection['if'] == "github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' && "
+      "github.ref == 'refs/heads/ops/recover-pr2059-terminal-20261215' && github.event.created == true && "
+      "github.event.deleted == false && github.event.forced == false && github.event.sender.id == 226193297 && "
+      "github.run_attempt == 1 && github.workflow_ref == 'pyatkoff/max-search-bot/.github/workflows/manager3-ui-route.yml@refs/heads/ops/recover-pr2059-terminal-20261215'",
+      'inspect a single original owner push, no retries or manual substitutions')
+check('permissions' not in inspection and set(route['permissions'].values()) == {'read'} and
+      inspection['concurrency'] == {'group':'production-deploy','cancel-in-progress':False} and
+      inspection['timeout-minutes'] == 5, 'read-only observation keeps the production lock')
+read_steps = inspection['steps']
+check(len(read_steps) == 5 and read_steps[0]['uses'] == 'actions/checkout@v4' and
+      read_steps[0]['with'] == {'ref':'${{ github.sha }}','persist-credentials':False} and
+      read_steps[1]['run'] == 'node tools/manager3_refused_publish_reconcile.js authorize' and
+      read_steps[2]['run'] == 'bash tools/manager3_inspect_channel_2059.sh > "$RUNNER_TEMP/manager3-read.json"' and
+      set(read_steps[2]['env']) == {'DEPLOY_HOST','DEPLOY_USER','KEY_VALUE'} and
+      read_steps[3]['run'] == 'node tools/manager3_refused_publish_reconcile.js verify' and
+      read_steps[4]['uses'] == 'actions/upload-artifact@v4' and
+      read_steps[4]['with']['if-no-files-found'] == 'error' and
+      all('if' not in s and 'continue-on-error' not in s for s in read_steps) and
+      all('secrets.' not in str(s) for i,s in enumerate(read_steps) if i != 2), 'observation order and isolated channel')
 route_inputs = route_events['workflow_dispatch']['inputs']
 check(set(route_inputs) == {'action', 'previous', 'pr_number', 'source_sha', 'core_sha', 'version',
                             'slot_id', 'slot_updated_at'} and
@@ -464,7 +489,7 @@ check(set(route_inputs) == {'action', 'previous', 'pr_number', 'source_sha', 'co
       route_inputs['previous']['default'] == '' and
       all(v.get('required') is (k != 'previous') for k, v in route_inputs.items()),
       'Manager3 exact actions and explicit rotation predecessor')
-check(set(route['jobs']) == {'prepare', 'manager3-interface'} and
+check(set(route['jobs']) == {'prepare', 'manager3-interface', 'inspect-2059'} and
       route['jobs']['manager3-interface']['concurrency'] == {'group':'production-deploy', 'cancel-in-progress':False},
       'Manager3 retains the original deployment mutex')
 close = tail_workflow['jobs']['release-slot']
