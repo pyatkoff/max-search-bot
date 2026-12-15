@@ -331,6 +331,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (/^(?:оба варианта стоят одинаково|итоги(?: за всех)? равны|цены одинаковые)$/u.test(text)) {
       return offers.length!==2 || offers[0].total!==offers[1].total;
     }
+    const relative=/^у (первого|второго)(?: варианта)? (?:цена (ниже|выше)|(ниже|выше) цена)$/u.exec(text);
+    if (relative) {
+      if (offers.length!==2) return true;
+      const [own,other]=relative[1]==='первого'?offers:[offers[1],offers[0]];
+      return (relative[2]||relative[3])==='ниже'?own.total>=other.total:own.total<=other.total;
+    }
     const label=/^(?:(первый|второй)(?: вариант)?|вариант №? ?([12])) (дешевле|дороже)(?:(?: (первого|второго)(?: варианта)?)|(?:, чем (первый|второй)(?: вариант)?))?(?: с багажом)?/u.exec(text);
     if (!label) return false;
     const first=label[1]==='первый' || label[2]==='1';
@@ -349,11 +355,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
 
   // Keep offsets in the original draft. A line break after an option label and
   // abbreviations within an amount are not statement boundaries.
+  function statementSource(text) {
+    return text.replace(/(?:(?:первый|второй) вариант|вариант №? ?[12]):[ \t]*\n/giu,s=>s.slice(0,-1)+' ')
+      .replace(/тыс\.(?=р\.)/giu,s=>s.slice(0,-1)+' ')
+      .replace(/(?:тыс|руб|[\d \u00a0\u2009\u202f]р)\.(?=[ \t\u00a0\u2009\u202f]*(?:туда|обратно|и |,|\?|₽|руб|р\.|за |без |на |с |при |по |если ))/giu,
+        (s,offset,input)=>/^[ \t\u00a0\u2009\u202f]+[А-ЯЁ](?:[а-яё]|\s)/u.test(input.slice(offset+s.length))?s:s.slice(0,-1)+' ');
+  }
+
   function reviewTerms(text,offers,revision) {
     if (!offers?.length || !text) return null;
-    const statements=text.replace(/(?:(?:первый|второй) вариант|вариант №? ?[12]):[ \t]*\n/giu,s=>s.slice(0,-1)+' ')
-      .replace(/тыс\.(?=р\.)/giu,s=>s.slice(0,-1)+' ')
-      .replace(/(?:тыс|руб|[\d \u00a0\u2009\u202f]р)\.(?=[ \t\u00a0\u2009\u202f]*(?:туда|обратно|и |,|\?|₽|руб|р\.|за |без |на |с |при |по |если ))/giu,s=>s.slice(0,-1)+' ');
+    const statements=statementSource(text);
     let required=false;
     for (const match of statements.matchAll(/[^.!?;\n]+(?:\.(?=\d)[^.!?;\n]+)*/gu)) {
       const raw=match[0].trim();
@@ -362,7 +373,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (comparisonConflict(raw,offers)) {
         const message=offers.length===2 ? compareTotals(offers) : 'В подборке остался один вариант.';
         const shown=revision?.message?.endsWith(message);
-        return {required:true,conflict:(shown?'':message+' ')+'Исправьте сравнение или уберите его.',
+        return {required:true,conflict:(shown?'':message+' ')+'Сверьте вывод с итогами. Исправьте фразу или уберите её.',
           range:[start,start+raw.length],action:'Выделить сравнение'};
       }
       const label=/^(во? +(?:первом|втором) +варианте|(?:первый|второй) +вариант|вариант *№? *[12])(?: *[:—–-] *| +)/iu.exec(raw.replace(horizontalSpace,' '));
@@ -448,6 +459,31 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           /(?:^|[^\p{L}])(?:доплата|аванс|цена|стоимость)\s*[:—–-]?\s*$/iu.test(prefix)) required=true;
     }
     return {required};
+  }
+
+  // Leave the draft and its selection untouched. Only offer whole sentences,
+  // never splice a price out of a claim or promote a partial line to a quote.
+  function remainingAnswer(text,revision,offers) {
+    // Do not guess where a wrapped amount ends. Keep decimal points, dates
+    // and the abbreviation "т. р." inside the same span.
+    if (/(?:\d|тыс\.?|т\.)[ \t]*\n[ \t]*(?:\d|₽|руб|р\.|тыс|т\.)/iu.test(text)) return '';
+    const source=statementSource(text).replace(/т\.(?= *р(?![а-яё]))/giu,s=>s[0]+' ');
+    let start=0, removed=false, gap=false, result='';
+    function consider(end) {
+      const part=text.slice(start,end);
+      start=end;
+      if (reviewDraft(part.trim(),revision,offers).conflict) {
+        removed=gap=true;
+      } else if (!gap) result+=part;
+      else if (part.trim()) {
+        result=result.trimEnd()+'\n'+part.trimStart();
+        gap=false;
+      }
+    }
+    for (const match of source.matchAll(/[.!?]+(?=\s|$)|\n/gu)) consider(match.index+match[0].length);
+    consider(text.length);
+    result=result.trim();
+    return removed && result && !reviewDraft(result,revision,offers).conflict ? result : '';
   }
 
   function tripEditor(item,active,changed,onChange) {
@@ -792,7 +828,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const valid=()=>!changed && suggestion && suggestion.expiresAt>Date.now();
     function remember() {
       const draft=item.draft;
-      if (draft) {
+      if (draft && !field.hidden) {
         draft.start=field.selectionStart;
         draft.end=field.selectionEnd;
         draft.direction=field.selectionDirection;
@@ -804,7 +840,18 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       else field.focus();
       if (draft) field.setSelectionRange(draft.start,draft.end,draft.direction);
     }
+    const kept=el('p','m3in-kept');
+    kept.tabIndex=-1;
+    let partial=null;
+    function resetPartial() {
+      partial=null;
+      kept.hidden=true;
+      kept.textContent='';
+      backToDraft.hidden=true;
+      verified.checked=false;
+    }
     function edit() {
+      resetPartial();
       candidate=null;
       advance.hidden=true;
       advance.textContent='';
@@ -821,7 +868,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // Comparison is read-only. A late or replaced suggestion must never
     // open itself or enter the manager's answer.
     let comparing=false;
-    const canCompare=()=>preview.hidden && trip.panel.hidden && valid() && !!item.draft &&
+    const canCompare=()=>preview.hidden && !partial && trip.panel.hidden && valid() && !!item.draft &&
       !!field.value && field.value!==suggestion.text;
     const compare=button('m3in-compare','Сверить с Ghost',event=>{
       if (!active() || compare.hidden || event.detail>1) return;
@@ -829,8 +876,34 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       update();
     });
     const draftReview=quote=>reviewDraft(field.value,item.revision,quote?item.confirmed?.facts:null);
+    function remainder(quote) {
+      if (!quote || !item.draft || item.draft.text!==field.value || (inserted && !valid())) return '';
+      return remainingAnswer(field.value,item.revision,item.confirmed.facts);
+    }
+    const omit=button('m3in-omit','Сверить без устаревших фраз',event=>{
+      if (!active() || omit.hidden || event.detail>1 || !preview.hidden || changed || !trip.panel.hidden) return;
+      const quote=trip.value(), text=remainder(quote);
+      if (!text || !draftReview(quote).conflict) return update();
+      remember();
+      partial={draft:item.draft,confirmed:item.confirmed,text};
+      verified.checked=false;
+      field.hidden=true;
+      update();
+      kept.focus();
+    });
+    const backToDraft=button('m3in-back-draft','Вернуться к черновику',event=>{
+      if (!active() || !partial || backToDraft.hidden || event.detail>1) return;
+      edit();
+      update();
+      resume();
+    });
+    function currentPartial(quote) {
+      return quote && item.draft===partial.draft && item.confirmed===partial.confirmed &&
+        field.value===item.draft.text && (!inserted || valid());
+    }
     function update() {
       const quote=trip.value();
+      if (partial && (!currentPartial(quote) || changed || !trip.panel.hidden)) edit();
       trip.update(!preview.hidden);
       receipt.hidden=!quote || !preview.hidden;
       const summary=receipt.hidden?'':quote;
@@ -847,16 +920,20 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (idea.textContent!==hint) idea.textContent=hint;
       const ready=preview.hidden && !changed && quote!==null && trip.panel.hidden;
       const revised=ready && item.revision;
-      const {required,conflict,action}=ready?draftReview(quote):{};
+      const {required,conflict,action}=partial?{required:true}:ready?draftReview(quote):{};
+      omit.hidden=!conflict || !remainder(quote);
+      kept.hidden=backToDraft.hidden=!partial;
+      if (partial && kept.textContent!==partial.text) kept.textContent=partial.text;
       locate.hidden=!action;
       if (action && locate.textContent!==action) locate.textContent=action;
       confirmText.hidden=!required;
-      const prompt=revised?'Сверил свой текст и вывод с новыми условиями':'Сверил сумму и условия по текущему запросу';
+      const prompt=partial?'Сверил оставшийся текст с подборкой':revised?'Сверил свой текст и вывод с новыми условиями':'Сверил сумму и условия по текущему запросу';
       if (required && reviewLabel.textContent!==prompt) reviewLabel.textContent=prompt;
       verified.disabled=confirmText.hidden || !!conflict;
-      only.hidden=confirmText.hidden || !quote;
+      only.hidden=!!partial || confirmText.hidden || !quote;
       const warning=!preview.hidden?'':changed?'Диалог изменился. Обновите переписку перед сверкой.':
         quote===null?'Подборка требует сверки. Подтвердите условия и срок действия цен.':
+        partial?'Проверьте оставшийся текст. Полный черновик сохранён.':
         revised?revised.message+(conflict?'\n'+conflict:required?'\nСверьте суммы и выводы в своём тексте.':''):
         conflict || (required?'Сверьте сумму в тексте с актуальной ценой или уберите её.':
         quote && field.value?'Сверьте суммы и выводы в своём тексте с подборкой.':
@@ -906,10 +983,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (quote===null || (!quote && !field.value.trim())) {edit();update();return}
       if (inserted && !valid()) return sync(null);
       if (preview.hidden) {
-        const {required,conflict}=draftReview(quote);
-        if (conflict || (required && !verified.checked)) return update();
-        remember();
-        preview.textContent=[field.value,quote].filter(Boolean).join('\n\n');
+        const answer=partial?partial.text:field.value;
+        if (partial) {
+          if (!verified.checked || !currentPartial(quote) || answer!==remainder(quote)) return update();
+          resetPartial();
+        } else {
+          const {required,conflict}=draftReview(quote);
+          if (conflict || (required && !verified.checked)) return update();
+          remember();
+        }
+        preview.textContent=[answer,quote].filter(Boolean).join('\n\n');
         preview.hidden=false;
         field.hidden=true;
         proposeNext();
@@ -927,7 +1010,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       edit();
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(compare,idea,insert,trip.toggle,trip.panel,receipt,note,locate,field,confirmText,only,preview,check,advance);
+    body.append(compare,idea,insert,trip.toggle,trip.panel,receipt,note,locate,field,omit,kept,backToDraft,confirmText,only,preview,check,advance);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       verified.checked=false;
@@ -967,6 +1050,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return {sync,restore,leave,destroy() {
       if (active()) leave();
       else trip.close();
+      resetPartial();
       suggestion=null;
       note.textContent='';
       field.value=preview.textContent=receipt.textContent=idea.textContent='';
