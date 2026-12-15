@@ -1,0 +1,51 @@
+# Unmodified originals, including three files retained here in updated form.
+# Repository pyatkoff/max-search-bot, immutable commit cb967be10bb5f483a68357fa0a9c74edbe928b56
+# In an isolated checkout of that revision, from the repository root, verify with
+# sha256sum -c /path/to/archived-hotel-operations.sha256
+# Read historical inputs, scripts and their dated dependants only in that snapshot.
+# Never replay these operations or rebind a historical plan to a new host or executor.
+ce97ba5666b3b2786c2d433209feca119801863b9af10726d0bc4a3dba23e9f1  tools/direct_demand/operations/caption-quality-functions.php
+782d23614db58285d070669d7ee239c1b711339a8b9fa2c724e10cdf98bacf8f  tools/direct_demand/operations/commercial-existing-hotel-regions-20261107-6-inputs.json
+4242dbf13846315f3c150e649660f8dbcb69648eff518ea7463a622830bcd4de  tools/direct_demand/operations/commercial-existing-hotel-regions-20261107-7-inputs.json
+bb7893164e8dbb7bf5d1937fce123e032f8704dd178537c024dd6809bb09a678  tools/direct_demand/operations/commercial-hotel-offer-update-20261105-manual1-execution-plan.json
+8b6efcbfc9c98c686fa82287dc79d89cf9faddc7c1a841a9a0b9ee843bca73e8  tools/direct_demand/operations/commercial-hotel-offer-update-20261105-manual1-plan.json
+571cb5f4734a707be86e98b80d199188820200ab001f9daca12ab247d015291b  tools/direct_demand/operations/commercial-hotel-prices-and-search-links-20261105-next-after-normal7-plan1.json
+16aab9c0a1075c744f5bf49a1787aafb1b08d5931fc65291365892481884dbb3  tools/direct_demand/operations/commercial-hotel-search-links-20261105-remaining107-plan1.json
+5cb9d7dff5f58913a6a49480a4aa0365cc291ec7096275aa199ee8110a98b18b  tools/direct_demand/operations/commercial-legacy-hotel-headings-20261107-8-inputs.json
+f8c4c06a5651fa1396708683d3e68e2bd84678e1f952c15f7e92a02b51af9810  tools/direct_demand/operations/commercial-legacy-hotel-headings-20261107-8-readback2-inputs.json
+c672f50073a71cb4400e7aad8e034d248e376c21db65feade065fab5fb875fdd  tools/direct_demand/operations/commercial-legacy-hotel-headings-20261107-9-inputs.json
+d552d15a202966a21db9dcb82188126e222f9399e42d72f49792f2c3936bde42  tools/direct_demand/operations/commercial-legacy-hotel-headings-20261107-9-readback2-inputs.json
+a2153f7e46d0abadb7d214cb0da25ec66a2219e9bea7eeb21705001b3cfdba30  tools/direct_demand/operations/commercial-rixos-existing-headings-20261107-inputs.json
+eb814824477a0ada4e365519c0c84f6e2fba2fe934c8ff754bd47ac89f933976  tools/direct_demand/operations/continue-reconciled-hotel-offer273-20261105.php
+37987fe551a199aef631f94af1e3fd8585a0f2b85dbed0fdee471fd64ab94e7f  tools/direct_demand/operations/continue-repaired-normal-hotel-offer157359-20261105.php
+be5b9ac07b72280b8c129b23843ec5ce875ba86b5d37f07e17e5a23bc5378741  tools/direct_demand/operations/prepare-copy-only-two-hotel-offers-20261105.py
+ac1b2b7435f3a49866092ec2df5b17c1d4e525cdf4e7002a5a44194a2171d50f  tools/direct_demand/operations/prepare-current-hotel-offer-updates-20261105-manual1.py
+b9b2c1b3adc0ef9d09aed1e0cad6cfa00fc45563b0b0892613c8b92dd0aabb1b  tools/direct_demand/operations/prepare-hotel-search-links-explicit-noquote-20261105-data-bound.py
+4657e9dc7c289a240332242179c1dd88547b1a6923ccbb80711b25c5e02c1f9c  tools/direct_demand/operations/prepare-hotel-search-links-explicit-noquote-20261105-ten1.py
+8248968adf0c00c07962d20c2ffbcbdc59fa7d3d08ebf08d898c2cb80868585c  tools/direct_demand/operations/prepare-hotel-search-links-explicit-noquote-20261105-ten2.py
+aea530e2e9743a6a6a98d06737cf3bad78b458988f3bd3b1ed5ad7ae22327da9  tools/direct_demand/operations/prepare-legacy-priced-hotel-inline-price-link-20261105.py
+e13d687b95058ba392540d39ac9be75db0df6cd7a6b03319f9240e96612e1147  tools/direct_demand/operations/prepare-new-normal674-hotel-offers-20261105.py
+89cb704d417e96fe46074e0d659bdbf93a25130e4222c8a57f5a87e1a85f368c  tools/direct_demand/operations/prepare-priced-hotel-inline-price-link-20261105-data-bound.py
+a11d1f54131b174cb645631611d52ddc2a412075ce924f528c2b723034b20936  tools/direct_demand/operations/prepare-priced-hotel-inline-price-link-20261105-small1.py
+a3b2d64737b0378b47c3e2ee090c9ae0cbaa3853c90ac6da8ca0d5e99645891f  tools/direct_demand/operations/prepare-priced-hotel-search-links-explicit-noquote-20261105.py
+a92a349febcb849cf9531914e284f010e75df8b9f5d582d8c7e85182b8a82769  tools/direct_demand/operations/project-approved-price-source-and-search-links-20261105.py
+62cc43c7b8d752729e5aeac561eaa4c46175fd168bb562886f1fa3e5d55b9cbc  tools/direct_demand/operations/project-legacy-priced-hotel-inline-inputs-20261105.py
+9ba71c2217fb65dbd9f1ec4bf1dbc2b93296d4aac13bf6e28d26f5a8e7b1351b  tools/direct_demand/operations/project-priced-hotel-search-link-manifests-20261105-priced10b.py
+e4715424fb146b57605ece484f27d415667b853e65b69d35333c46b51b10d2cd  tools/direct_demand/operations/project-priced-hotel-search-link-original-manifests-20261105.py
+908a592af73b2c048bee60003929ea64acd6b6160ab2571e7b21f4deb52bca64  tools/direct_demand/operations/read-hotel-search-links-current-contexts-20261105-context17.php
+6590082b00a35c4ffdf5e3b29a137ca81d319b3872c80fd0f1a0c6446acd9f1f  tools/direct_demand/operations/read-hotel-search-links-current-contexts-20261105-context18.php
+b21ec258652f5299bc3d523b12ea9b546ebc6a932e9ce35fd19f8c6f62f1fc31  tools/direct_demand/operations/read-hotel-search-links-current-contexts-20261105-data-bound.php
+899126768bf42f9e1489be79e2c1996d0e67a99adf54ee9099aaa00061103ab5  tools/direct_demand/operations/read-legacy-priced-hotel-inline-contexts-20261105.php
+af212d45249a916c72e19d0857ae4e0df48c4cd9bbdfe82bfdbaad93c567dde9  tools/direct_demand/operations/read-priced-hotel-inline-contexts-20261105-small1.php
+650c1285cf198b70ef094db9d4d805c5f18c73f54c62d4b7f91b2d68544196bb  tools/direct_demand/operations/read-priced-hotel-search-links-current-contexts-20261105.php
+e5632aa71cf0e7718d5709ba8ef059dc9d9d484f4156acb025eb6f1936573860  tools/direct_demand/operations/test-title-only-markup.php
+5ca5508525e1e5d29d627633c4fc6e00bbd49920f1db5ddf8bc2d487e86c4e7b  tools/direct_demand/operations/title-only-executor-template.php
+c73d0ac77d7c23409c2c01532c070fbc415ad25ba06085b170fa2ffbdd789ba6  tools/direct_demand/operations/update-copy-only-two-hotel-offers-20261105.php
+cc3e04f24e93178ef1ffa773fa9636abe4e2220b0c189802b19adbbf72cad246  tools/direct_demand/operations/update-current-hotel-offers-20261105-manual1.php
+2bbea83f52ba3f6cb517303793180a1ebeb39852cf4dd0722229927599baa6ad  tools/direct_demand/operations/update-hotel-search-links-explicit-noquote-20261105-data-bound.php
+d5315073bf1eb9677936b5065b85d27ebc59599e2f8533bfb1ff1061e5a275af  tools/direct_demand/operations/update-hotel-search-links-explicit-noquote-20261105-ten1.php
+c98e9d95bbc53adedc5b8979616e995f8e3d26e23dc3119ca5ae967ccc38b609  tools/direct_demand/operations/update-hotel-search-links-explicit-noquote-20261105-ten2.php
+9b3d2964f4970948f174cb44e1412faabc856c8f33dfb35643f6d7c04fec2975  tools/direct_demand/operations/update-legacy-priced-hotel-inline-price-search-link-20261105.php
+1a5c2c00a82ab59833d74bc8d2cd86ba01eab5dcf31c5f9bda0b87ca668806a8  tools/direct_demand/operations/update-new-normal674-hotel-offers-20261105.php
+aaf6cbe778fc4ba1fdeaedb7cfa0c1d6b25fb89aaf0e4f2e130fbff9103d55b0  tools/direct_demand/operations/update-priced-hotel-inline-price-search-link-20261105.php
+dc2a1f05ae2e24b2d599d811a8e933a02349504c0dc96658c61607f54479be6b  tools/direct_demand/operations/update-priced-hotel-search-links-explicit-noquote-20261105.php

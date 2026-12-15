@@ -82,14 +82,15 @@ markupReject(static fn() => shortTitleProviderText('max', $old, $new,
 markupReject(static fn() => shortTitleProviderText('telegram', $old, "Hotel\nChanged", []),
     'only_first_line_suffix_removal_allowed');
 
-// Exact public caption and spans from the read-only Susesi probe, run 42439607760.
+// Derived from probe 42439607760 with a reserved test host of equal UTF-16 length.
+// The unmodified fixture and its digest are indexed in archived-hotel-operations.sha256.
 $susesiFixtureJson = <<<'SUSESI_NATIVE_UTF16'
 {
-  "probe_run_id": 42439607760,
+  "source_probe_run_id": 42439607760,
   "publication_id": 432,
   "version_id": 668,
-  "text": "✈️ Туры в Susesi Luxury Resort с перелётом\n📍 Белек, Турция.\n\n🏖 Пляж и бассейны на территории.\n🧖 Спа La Calisse.\n🍽 Рестораны с кухнями разных стран.\n🛏 Есть номера Deluxe и семейные категории.\n\n💡 Собственный бассейн и услуги дворецкого предусмотрены в отдельных особых категориях размещения.\n\n\n✈️ Вылет: Москва\n📅 09.11.2026 по 15.11.2026, 6 ночей\n👥 2 взрослых\n🛏 Номер: deluxe land view\n🍽 Питание: UAI\n💰 222 267 ₽ за тур\n🕒 Проверено 05.11.2026 06:35 UTC\n\n🔎 Подобрать тур:\nhttps://anytour.online/poisk-turov/?days_from=6&days_till=6&from=1&count_people=2&country=4&hotel=1543&date_from=2026-11-09&date_till=2026-11-09\n\n✈️ Нажмите кнопку, чтобы узнать стоимость тура в Susesi Luxury Resort.",
-  "text_sha256": "7bd4c85d689770f0c9f6a5875112b5e4ad014d10436a757eb428c3999a01df36",
+  "text": "✈️ Туры в Susesi Luxury Resort с перелётом\n📍 Белек, Турция.\n\n🏖 Пляж и бассейны на территории.\n🧖 Спа La Calisse.\n🍽 Рестораны с кухнями разных стран.\n🛏 Есть номера Deluxe и семейные категории.\n\n💡 Собственный бассейн и услуги дворецкого предусмотрены в отдельных особых категориях размещения.\n\n\n✈️ Вылет: Москва\n📅 09.11.2026 по 15.11.2026, 6 ночей\n👥 2 взрослых\n🛏 Номер: deluxe land view\n🍽 Питание: UAI\n💰 222 267 ₽ за тур\n🕒 Проверено 05.11.2026 06:35 UTC\n\n🔎 Подобрать тур:\nhttps://example01.test/poisk-turov/?days_from=6&days_till=6&from=1&count_people=2&country=4&hotel=1543&date_from=2026-11-09&date_till=2026-11-09\n\n✈️ Нажмите кнопку, чтобы узнать стоимость тура в Susesi Luxury Resort.",
+  "text_sha256": "06adbb322a37c5666f570974c58ee2c17c3384cda1434f3c1674f3a86a827710",
   "native_markup": [
     {
       "from": 0,
@@ -97,7 +98,7 @@ $susesiFixtureJson = <<<'SUSESI_NATIVE_UTF16'
       "type": "strong"
     },
     {
-      "url": "https://anytour.online/poisk-turov/?days_from=6&days_till=6&from=1&count_people=2&country=4&hotel=1543&date_from=2026-11-09&date_till=2026-11-09",
+      "url": "https://example01.test/poisk-turov/?days_from=6&days_till=6&from=1&count_people=2&country=4&hotel=1543&date_from=2026-11-09&date_till=2026-11-09",
       "from": 482,
       "length": 144,
       "type": "link"
@@ -110,14 +111,14 @@ $susesiFixtureJson = <<<'SUSESI_NATIVE_UTF16'
       "type": "url"
     }
   ],
-  "expected_new_text_sha256": "baea794371d21a2a9ca376277fa259d7f2e5cb1e5d2f1f4e3535dad0065b72fb",
-  "expected_max_html_sha256": "fc593c823f0941a52f2cd6c43dfaeb728e2f5c7b633e11394cec9fc37cc11c93"
+  "expected_new_text_sha256": "a787da23fb6453360427f451993063b6add0eac0aa5e71bd5a675b4a7ac1b179",
+  "expected_max_html_sha256": "f60a3b9def68f549defdf69ed54e3f157578bc092ec2588ed6524d58664216ac"
 }
 SUSESI_NATIVE_UTF16;
 $susesiFixture = json_decode($susesiFixtureJson, true, 16, JSON_THROW_ON_ERROR);
 $susesiOld = $susesiFixture['text'];
-markupAssert(hash('sha256', $susesiOld) === '7bd4c85d689770f0c9f6a5875112b5e4ad014d10436a757eb428c3999a01df36',
-    'susesi_original_fixture_changed');
+markupAssert(hash('sha256', $susesiOld) === '06adbb322a37c5666f570974c58ee2c17c3384cda1434f3c1674f3a86a827710',
+    'susesi_test_fixture_changed');
 $susesiNew = '✈️ Туры в Susesi Luxury Resort' . substr($susesiOld, strpos($susesiOld, "\n"));
 markupAssert(hash('sha256', $susesiNew) === $susesiFixture['expected_new_text_sha256'], 'susesi_body_bytes_changed');
 $susesiMax = shortTitleProviderText('max', $susesiOld, $susesiNew, $susesiFixture['native_markup']);
