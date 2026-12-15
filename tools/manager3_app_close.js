@@ -13,6 +13,26 @@ const member='deployment-release-publication.json';
 
 const prepareStep='Prepare the exact release proof before terminal publication';
 
+const checkoutStep='Checkout exact installed release tools without persisted credentials';
+const active=s=>s.status==='in_progress' && s.conclusion===null;
+const pending=s=>['pending','queued'].includes(s.status) && s.conclusion===null;
+
+// A delayed Jobs snapshot can still show checkout. Wait only when the
+// exact preparation step is present and the preceding checkout is known.
+function preparationState({steps}) {
+  const preparations=steps.filter(s=>s.name===prepareStep);
+  const checkouts=steps.filter(s=>s.name===checkoutStep);
+  const [prepare]=preparations, [checkout]=checkouts;
+  const index=steps.indexOf(checkout);
+  check(preparations.length===1 && checkouts.length===1 && steps[index+1]===prepare &&
+    steps.slice(0,index).every(s=>s.status==='completed' && ['success','skipped'].includes(s.conclusion)) &&
+    steps.slice(index+2).every(pending),'manager3_closer_step');
+  const done=checkout.status==='completed' && checkout.conclusion==='success';
+  if(done && active(prepare)) return 'ready';
+  check(pending(prepare) && (done || active(checkout)),'manager3_closer_step');
+  return done?'pending':'checkout';
+}
+
 // Only a named transition from this exact upload to the waiting terminal can
 // lag. Never treat a missing step or a contradictory snapshot as pending.
 function terminalState(job,digest) {
@@ -22,8 +42,6 @@ function terminalState(job,digest) {
   check(/^[0-9a-f]{64}$/.test(digest) && bindings.length===1 &&
     upload.name===R.TERMINAL_BINDING_STEP+digest,'manager3_closer_upload');
   check(terminals.length===1 && C.stepResult(job,prepareStep)==='success','manager3_closer_step');
-  const active=s=>s.status==='in_progress' && s.conclusion===null;
-  const pending=s=>['pending','queued'].includes(s.status) && s.conclusion===null;
   check(job.steps.every(s=>s===upload || s===terminal || pending(s) ||
     (s.status==='completed' && ['success','skipped'].includes(s.conclusion))),'manager3_closer_step');
   if (active(upload)) {
@@ -60,11 +78,7 @@ async function context(api,env,event,prepare) {
     && jobs.jobs.every(j=>j===job || (['configure','release-slot-recovery'].includes(j.name)
       && j.status==='completed' && j.conclusion==='skipped')),'manager3_closer_job');
   check(Array.isArray(job.steps) && job.steps.every(s=>typeof s?.name==='string'),'manager3_closer_step');
-  if (prepare) {
-    const running=job.steps.filter(s=>s.status==='in_progress');
-    check(running.length===1 && running[0].name===prepareStep && running[0].conclusion===null,'manager3_closer_step');
-  }
-  return {run,job:job.id,state:prepare?'ready':terminalState(job,env.PREPARED_RECORD_DIGEST)};
+  return {run,job:job.id,state:prepare?preparationState(job):terminalState(job,env.PREPARED_RECORD_DIGEST)};
 }
 
 async function close({api,env,event,prepare=false,fetchImpl=fetch,web=fetch,sleep=wait,now=()=>performance.now()}) {
@@ -72,8 +86,8 @@ async function close({api,env,event,prepare=false,fetchImpl=fetch,web=fetch,slee
   // A snapshot spans several GETs. Bound them together from the first
   // request, including an already-ready Jobs response. Never time the write
   // with the polling signal.
-  const signal=prepare?null:AbortSignal.timeout(budget);
-  const poll=prepare?api:async (method,path)=>{
+  const signal=AbortSignal.timeout(budget);
+  const poll=async (method,path)=>{
     check(method==='GET' && now()<deadline,'manager3_closer_timeout');
     const value=await api(method,path,undefined,false,signal);
     check(!signal.aborted && now()<deadline,'manager3_closer_timeout');
@@ -88,9 +102,9 @@ async function close({api,env,event,prepare=false,fetchImpl=fetch,web=fetch,slee
     if (snapshot.state==='ready') break;
     check(now()+delay<deadline,'manager3_closer_timeout');
     await sleep(delay);
-    const next=await context(poll,env,event,false);
+    const next=await context(poll,env,event,prepare);
     check(sameCloser(next) &&
-      !(snapshot.state==='pending' && next.state==='uploading'),'manager3_closer_changed');
+      !(snapshot.state==='pending' && ['checkout','uploading'].includes(next.state)),'manager3_closer_changed');
     snapshot=next;
   }
   check(snapshot.state==='ready','manager3_closer_timeout');

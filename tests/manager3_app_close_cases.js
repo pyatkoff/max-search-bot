@@ -60,7 +60,8 @@ module.exports=async function cases({setup,result}) {
   const proofs=runs.map((r,i)=>packageRun(r,i?'rollback':'activate'));
   const savePair=()=>runs.forEach((r,i)=>save(r,'manager3-confirmed-'+r.id,'manager3-result.json',proofs[i]));
   savePair();
-  const own=job(tail,'release-slot',133,[step('Prepare the exact release proof before terminal publication','in_progress')]);
+  const checkout=step('Checkout exact installed release tools without persisted credentials');
+  const own=job(tail,'release-slot',133,[checkout,step('Prepare the exact release proof before terminal publication','in_progress')]);
   jobs[tail.id]=list('jobs',[{...job(tail,'configure',132,[]),status:'completed',conclusion:'skipped'},own]);
   const env={...state.env,GITHUB_JOB:'release-slot',GITHUB_EVENT_NAME:'workflow_run',GITHUB_RUN_ID:String(tail.id),
     GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+R.CLOSER+'@refs/heads/main',CONFIGURE_RESULT:'skipped',
@@ -141,7 +142,7 @@ module.exports=async function cases({setup,result}) {
   assert.notEqual(native,'PR2047: установлено, выпуск свободен');
   env.PREPARED_RECORD_DIGEST=prepared.record_digest;
   save(tail,prepared.publication_artifact,'deployment-release-publication.json',prepared.proof);
-  own.steps=[step(own.steps[0].name),step(R.TERMINAL_BINDING_STEP+prepared.record_digest),step(R.TERMINAL_STEP,'in_progress')];
+  own.steps=[step(own.steps[1].name),step(R.TERMINAL_BINDING_STEP+prepared.record_digest),step(R.TERMINAL_STEP,'in_progress')];
 
   // The terminal command has started, but Jobs may still show the upload.
   const originalHook=state.hook;
@@ -161,11 +162,46 @@ module.exports=async function cases({setup,result}) {
     }
     return originalHook(path);
   };
-  const lagged=()=>close({api,env,event,fetchImpl:state.fetchImpl,web,sleep:async ms=>{
+  const lagged=(prepare=false)=>close({api,env,event,prepare,fetchImpl:state.fetchImpl,web,sleep:async ms=>{
     assert.equal(patches,0);
     assert.equal(reads,0);
     delays.push(ms);
   }});
+  // The very first read can also precede Jobs switching from checkout
+  // to the preparation step. Only a proven transition may be polled.
+  const preparing=step(preparedStep.name,'in_progress');
+  const waiting=step(preparedStep.name,'pending');
+  const checkedOut={steps:[checkout,waiting,pending]};
+  const checkingOut={steps:[step(checkout.name,'in_progress'),waiting,pending]};
+  const started={steps:[checkout,preparing,pending]};
+  snapshots=[checkingOut,checkedOut,started];
+  assert.deepEqual(await lagged(true),prepared);
+  assert.deepEqual(delays,[2000,4000]);
+  assert.equal(jobReads,3);
+  assert.equal(patches,0);
+  assert.equal(reads,0);
+  for(const [sequence,code,expected] of [
+    [[checkedOut,checkedOut,checkedOut,checkedOut],'manager3_closer_timeout',[2000,4000,8000]],
+    [[checkedOut,checkingOut],'manager3_closer_changed',[2000]],
+    [[checkedOut,{...started,id:own.id+1}],'manager3_closer_changed',[2000]],
+    [[{steps:[checkout]}],'manager3_closer_step',[]],
+    [[{steps:[waiting]}],'manager3_closer_step',[]],
+    [[checkedOut,{steps:[preparing]}],'manager3_closer_step',[2000]],
+    [[{steps:[checkout,waiting,step(terminal.name)]}],'manager3_closer_step',[]],
+    [[{steps:[waiting,checkout]}],'manager3_closer_step',[]],
+    [[{steps:[checkout,waiting,preparing]}],'manager3_closer_step',[]],
+    [[{steps:[checkout,waiting,terminal]}],'manager3_closer_step',[]],
+    [[{steps:[{...checkout,conclusion:'failure'},waiting]}],'manager3_closer_step',[]],
+    [[{steps:[checkout,{...waiting,conclusion:'failure'}]}],'manager3_closer_step',[]],
+  ]) {
+    snapshots=sequence.slice();
+    delays.length=jobReads=0;
+    await assert.rejects(lagged(true),{code});
+    assert.deepEqual(delays,expected);
+    assert.equal(jobReads,sequence.length);
+    assert.equal(patches,0);
+    assert.equal(reads,0);
+  }
   const stale={steps:[preparedStep,uploading,pending]};
   const acquired=R.clone(state.comment);
   const queued={steps:[preparedStep,upload,step(terminal.name,'queued')]};
