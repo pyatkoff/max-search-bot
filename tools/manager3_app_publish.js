@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const {spawn,execFileSync} = require('node:child_process');
 const R = require('./deployment_release');
-const {authorize} = require('./manager3_app_admission');
+const {authorize,rotation} = require('./manager3_app_admission');
 const {verifyReceipt,checkRequest} = require('./manager3_app_history');
 const check = R.requireValue;
 const offline = () => ({PATH:process.env.PATH,GIT_ALLOW_PROTOCOL:'',GIT_NO_LAZY_FETCH:'1',
@@ -65,7 +65,8 @@ async function readback(receipt, pin, request = fetch) {
   // the web PHP worker returns, including links on pages opened before return.
   const signals = AbortSignal.timeout(15000);
   const versions = [[receipt.target,receipt.served]];
-  if (receipt.target === 'bundled') versions.push([pin.version,pin.assets]);
+  if (receipt.phase === 'rotation_confirmed') versions.push([receipt.active,receipt.retained]);
+  else if (receipt.target === 'bundled') versions.push([pin.version,pin.assets]);
   for (const [release,assets] of versions) {
     await Promise.all(['manager3.css','reader.css','manager3.js','reader.js'].map(async asset => {
       const url = new URL('https://app.anytoour.ru/manager3/assets/release.php');
@@ -92,7 +93,10 @@ async function readback(receipt, pin, request = fetch) {
 async function command(mode, env) {
   const event = R.readJson(env.GITHUB_EVENT_PATH);
   const api = R.makeReadApi(env.GITHUB_TOKEN);
-  const refresh = () => authorize({api,env,event,beforeGuard:checkRequest});
+  // A standalone operation rechecks its single dispatch on both sides of
+  // the guard. Legacy rollback also verifies the earlier activation archive.
+  const beforeGuard = rotation(event.inputs?.action) ? undefined : checkRequest;
+  const refresh = () => authorize({api,env,event,beforeGuard});
   const decision = await refresh();
   if (mode === 'prepare') {
     const pin = R.parseJson(project('prepare',decision.publisher));

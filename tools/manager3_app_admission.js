@@ -10,6 +10,8 @@ const REPO = 1342493152, OWNER = 226193297;
 const ROUTE = R.PREFIX + 'manager3-ui-route.yml';
 const COMMAND_TTL_MS = 30 * 60 * 1000;
 const INPUTS = ['action','pr_number','source_sha','core_sha','version','slot_id','slot_updated_at'];
+const rotation = action => action === 'publish' || action === 'restore';
+const version = value => typeof value === 'string' && /^[a-f0-9]{64}-[a-f0-9]{64}$/.test(value);
 const CI = [
   ['regression-tests.yml', 'Regression tests', 'regression'],
   ['retired-domain-guard.yml', 'Retired domain guard', 'guard'],
@@ -27,13 +29,21 @@ function request(env, event) {
 }
 
 function inputs(i, base, workflow) {
-  check(R.object(i) && Object.keys(i).length === INPUTS.length
+  const independent = rotation(i?.action);
+  const hasPrevious = R.object(i) && Object.hasOwn(i,'previous');
+  // The optional workflow input can be absent or empty for a legacy pair.
+  // Never add it to a legacy publisher, whose digest is already in receipts.
+  check(R.object(i) && Object.keys(i).length === INPUTS.length + Number(hasPrevious)
     && INPUTS.every(k => Object.hasOwn(i,k) && typeof i[k] === 'string')
-    && ['activate','rollback'].includes(i.action) && R.positive(i.pr_number) && R.positive(i.slot_id)
+    && (independent
+      ? hasPrevious && i.previous !== i.version && (i.previous === 'bundled' || version(i.previous))
+      : ['activate','rollback'].includes(i.action) && (!hasPrevious || i.previous === ''))
+    && R.positive(i.pr_number) && R.positive(i.slot_id)
     && R.stamp(i.slot_updated_at) && R.sha(i.core_sha) && i.core_sha === base
     && i.core_sha === workflow && R.sha(i.source_sha) && i.source_sha !== i.core_sha
-    && /^[a-f0-9]{64}-[a-f0-9]{64}$/.test(i.version), 'manager3_inputs');
+    && version(i.version), 'manager3_inputs');
   return {action:i.action, pr:Number(i.pr_number), base:i.core_sha, source:i.source_sha, version:i.version,
+    ...(independent ? {previous:i.previous} : {}),
     slot:{comment_id:Number(i.slot_id), owner_id:OWNER, updated_at:i.slot_updated_at}};
 }
 
@@ -42,6 +52,11 @@ async function command(api, env, event, input) {
   const {run,id:run_id} = await R.sourceContext(env,event,api,ROUTE);
   check(repository(run.repository) && repository(run.head_repository)
     && run.actor?.id === OWNER && run.triggering_actor?.id === OWNER, 'manager3_operator');
+  if (rotation(input.action)) {
+    const history = require('./manager3_app_history');
+    history.ownerRun(run,input.base,input.action,input.slot,false);
+    await history.checkRequest(api,{publisher:{...input,...history.origin(run)}});
+  }
   // Expire each command, never the publisher. A later rollback must arrive
   // on a new dispatch and independently prove the same active acquisition.
   const start = Date.parse(run.created_at), now = Date.now();
@@ -136,4 +151,4 @@ async function review({api,env,fetchImpl,input,beforeGuard,dispatch}) {
   return candidate;
 }
 
-module.exports = {authorize,review,inputs,current,OWNER,ROUTE,repository,COMMAND_TTL_MS};
+module.exports = {authorize,review,inputs,current,rotation,version,OWNER,ROUTE,repository,COMMAND_TTL_MS};

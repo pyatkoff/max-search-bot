@@ -4,10 +4,11 @@
 // reviewed source, installed APP, prepared bytes and CI, including job attempts.
 const R = require('./deployment_release');
 const {stepResult} = require('./release_slot_close');
-const {OWNER,ROUTE,repository,COMMAND_TTL_MS} = require('./manager3_app_admission');
+const {OWNER,ROUTE,repository,COMMAND_TTL_MS,rotation,version:isVersion} = require('./manager3_app_admission');
 const check = R.requireValue;
-const hashes = v => R.keys(v,['manager3.css','reader.css','manager3.js','reader.js'])
-  && Object.values(v).every(d=>typeof d==='string' && /^[0-9a-f]{64}$/.test(d));
+const assets = ['manager3.css','reader.css','manager3.js','reader.js'];
+const hashes = v => R.object(v) && Object.keys(v).length===assets.length
+  && assets.every(k=>Object.hasOwn(v,k) && typeof v[k]==='string' && /^[0-9a-f]{64}$/.test(v[k]));
 
 function validatePin(pin,p) {
   const {schema,base,source,version,reviewed,assets,bundled,transfer_sha256} = pin;
@@ -41,8 +42,10 @@ async function inventory(api,input,completed) {
   const runs=R.boundedList(data,'workflow_runs','manager3_route_inventory');
   // Never infer that a failed or still pending request left the server unchanged.
   check(runs.every(r=>R.stamp(r.created_at)),'manager3_route_inventory');
-  const current=runs.filter(r=>r.created_at>=slot.updated_at || r.status!=='completed');
-  const actions=action==='activate'?['activate']:['activate','rollback'];
+  const current=runs.filter(r=>r.created_at>=slot.updated_at || r.status!=='completed' ||
+    (rotation(action) && (!R.stamp(r.updated_at) || r.updated_at>slot.updated_at)));
+  check(rotation(action) || ['activate','rollback'].includes(action),'manager3_route_origin');
+  const actions=action==='rollback'?['activate','rollback']:[action];
   check(current.length===actions.length,'manager3_route_count');
   const pair=actions.map(a=>{
     const row=current.find(r=>r.display_title===title(a,slot));
@@ -76,23 +79,43 @@ async function evidence(api,run,action) {
 
 function verifyReceipt(receipt, decision, pin) {
   const p = decision.publisher;
-  const [active,target] = p.action === 'activate' ? ['bundled',p.version] : [p.version,'bundled'];
-  const intent = {operation:'first_manager3_interface',active,target,installed:p.base,source:p.source,
-    merge:p.merge,publisher_sha256:R.digest({slot:p.slot,pr:p.pr,base:p.base,source:p.source,version:p.version}),review_sha256:pin.review_sha256,
-    record_sha256:p.record_sha256,revoked:false};
-  check(R.object(receipt) && /^[a-f0-9]{64}$/.test(receipt.writer_sha256) &&
-    R.same(receipt,{phase:'first_switch_confirmed',active,target,installed:p.base,source:p.source,
-      pr:p.pr,run_id:p.run_id,version:p.version,command_sha256:R.digest(p),review_sha256:pin.review_sha256,
-      writer_sha256:receipt.writer_sha256,intent_sha256:R.digest(intent),
-      manager3_admitted:false,perform_actions:false,served:target === 'bundled' ? pin.bundled : pin.assets}),
-    'manager3_unconfirmed');
+  const {action,run_id,slot,pr,base,source,version} = p;
+  const independent = rotation(action);
+  const previous = independent ? p.previous : 'bundled';
+  const forward = action==='publish' || action==='activate';
+  const [active,target] = forward ? [previous,version] : [version,previous];
+  const owner = {slot,pr,base,source,version};
+  const operation = independent ? {operation:'manager3_interface_rotation',action,run_id}
+    : {operation:'first_manager3_interface'};
+  validatePin(pin,p);
+  check(R.object(receipt) && typeof receipt.writer_sha256==='string' && /^[a-f0-9]{64}$/.test(receipt.writer_sha256) &&
+    (independent || ['activate','rollback'].includes(action)),'manager3_unconfirmed');
+  // The installed receiver checks a retained v3 manifest under the lock.
+  // Its archived hashes are checked again against the four immutable URLs.
+  let prior=pin.bundled;
+  if (independent) {
+    owner.previous=previous;
+    if (previous!=='bundled') {
+      prior=forward?receipt.retained:receipt.served;
+      check(previous!==version && isVersion(previous) && hashes(prior),'manager3_unconfirmed');
+    }
+  }
+  const intent = {...operation,active,target,installed:base,source,merge:p.merge,
+    publisher_sha256:R.digest(owner),review_sha256:pin.review_sha256,record_sha256:p.record_sha256,revoked:false};
+  check(R.same(receipt,{phase:independent?'rotation_confirmed':'first_switch_confirmed',
+    active,target,installed:base,source,pr,run_id,version,command_sha256:R.digest(p),review_sha256:pin.review_sha256,
+    writer_sha256:receipt.writer_sha256,intent_sha256:R.digest(intent),
+    manager3_admitted:false,perform_actions:false,served:forward?pin.assets:prior,
+    ...(independent?{previous,retained:forward?prior:pin.assets}:{})}),'manager3_unconfirmed');
   return receipt;
 }
 
 function confirm({proof},run,decision,action) {
   const publisher={...decision.publisher,action,...origin(run)};
+  // Only a legacy rollback may reconstruct another command's publisher.
+  if (rotation(action) || rotation(decision.publisher.action))
+    check(R.same(publisher,decision.publisher),'manager3_request_changed');
   const bound={record:decision.record,publisher};
-  validatePin(proof.pin,publisher);
   check(R.same(proof.slot,publisher.slot) && proof.binding===R.digest({decision:bound,pin:proof.pin}),
     'manager3_preparation_changed');
   verifyReceipt(proof.receipt,bound,proof.pin);
@@ -101,7 +124,8 @@ function confirm({proof},run,decision,action) {
 async function checkRequest(api,decision) {
   const p=decision.publisher;
   const runs=await inventory(api,p,false);
-  check(String(runs.at(-1).id)===p.run_id,'manager3_request_changed');
+  check(String(runs.at(-1).id)===p.run_id && (!rotation(p.action) || origin(runs[0]).expires_at===p.expires_at),
+    'manager3_request_changed');
   if (p.action==='rollback') confirm(await evidence(api,runs[0],'activate'),runs[0],decision,'activate');
 }
 
