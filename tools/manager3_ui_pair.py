@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 
 import manager3_ui_package as ui
+from manager3_ui_journal import CONTRACT_DIFF, INTERFACE_PATHS, check_contract_diff
 import manager3_ui_preflight as page
 from manager3_build_source import (READ_API, ReceivedSwitch, _changed, _digest, observe_source,
                                    prepare_received_switch)
@@ -98,14 +99,9 @@ class ReceivedPair:
         core = tuple(ui.read_blobs(repo, candidate, paths).items())
         if any(version.expected.core != core for version in (self.current, self.successor)):
             raise ValueError('incompatible Manager3 CORE')
-        # Indirect dependencies still require separate review. Compare only
-        # committed trees, never a runtime configuration or the working tree.
-        if ui.git(repo, 'diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none',
-                  '--no-renames', '--name-only', '-z', installed, candidate, '--',
-                  'manager', 'manager3', 'services', 'integrations', 'migrations', 'ai',
-                  'tools/manager3_ui_package.py', 'tools/manager3_ui_snapshot.py',
-                  'tools/manager3_build_source.py', 'tools/manager3_ui_pair.py', 'config.php'):
-            raise ValueError('review changed Manager3 contracts')
+        # Apply the same rule as deploy to the interface paths. APP publisher
+        # files remain subject to the separate issuer check in manager3_app_core.
+        check_contract_diff(ui.git(repo, 'diff', *CONTRACT_DIFF, installed, candidate, '--', *INTERFACE_PATHS))
         return PreparedPairCore(self, candidate)
 
     def _intent(self, active_version, target_version, publisher_sha256, read_intent):

@@ -34,7 +34,9 @@ class Pair(unittest.TestCase):
         self.addCleanup(self.local.doCleanups)
         self.local.setUp()
         self.repo = self.local.repo
-        self.base = self.local.base
+        self.composer = 'manager/assets/workspace-v2-conversation.js'
+        (self.repo / self.composer).parent.mkdir(exist_ok=True)
+        self.base = self.local.commit(self.composer, 'manager/assets/workspace-v2.js')
         self.module = 'manager3/manager3-reader.mjs'
         changes_a = (ui.STYLES['reader.css'], self.module)
         changes_b = (ui.SHELL_FILES['manager3.js'], ui.INTERFACE['reader.js'], ui.STYLES['reader.css'])
@@ -206,6 +208,26 @@ class Pair(unittest.TestCase):
             dest.mkdir(parents=True)
             for name, data in snap.files:
                 (dest / name).write_bytes(data)
+
+    def test_core_preserves_pair_only_for_unrelated_composer_edits(self):
+        ready, _, _ = self.received_inputs()
+        self.local.git('checkout', '-q', '--detach', self.base)
+        candidate = self.local.commit(self.composer)
+        ready.prepare_next_core(self.repo, candidate)
+        for path in ('manager/assets/workspace-v2.js', 'manager/assets/unknown.js',
+                     'manager/manager3-read.php', 'tools/manager3_ui_journal.py'):
+            self.local.git('checkout', '-q', '--detach', candidate)
+            (self.repo / path).parent.mkdir(exist_ok=True)
+            mixed = self.local.commit(path)
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, 'incompatible|contracts'):
+                ready.prepare_next_core(self.repo, mixed)
+        self.local.git('checkout', '-q', '--detach', candidate)
+        (self.repo / self.composer).chmod(0o755)
+        with self.assertRaises(ValueError):
+            ready.prepare_next_core(self.repo, self.local.commit())
+        (self.repo / self.composer).unlink()
+        with self.assertRaises(ValueError):
+            ready.prepare_next_core(self.repo, self.local.commit())
 
     def test_core_preserves_active_and_retained(self):
         proof = self.core_receipt()

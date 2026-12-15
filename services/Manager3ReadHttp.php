@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/Manager3ReadAccess.php';
+require_once __DIR__.'/Manager3ReadV1.php';
 
 /** Passive Manager3 reads. The endpoint supplies the canonical session starter. */
 final class Manager3ReadHttp
@@ -45,7 +46,7 @@ final class Manager3ReadHttp
                 header('Allow: POST');
                 self::deny(405);
             }
-            if (($_SERVER['HTTP_X_MANAGER3_READ'] ?? '') !== '1'
+            if (($_SERVER['HTTP_X_MANAGER3_READ'] ?? '') !== Manager3ReadV1::VERSION
                 || ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? 'same-origin') !== 'same-origin') self::deny(403);
             if (strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0])) !== 'application/json') self::deny(415);
             $raw = file_get_contents('php://input', false, null, 0, 2049);
@@ -116,6 +117,7 @@ final class Manager3ReadHttp
                 $type = in_array($file['mime'], ['image/jpeg','image/png','image/webp','image/gif',
                     'audio/mpeg','audio/mp4','audio/ogg','audio/wav','audio/webm','video/mp4','video/webm',
                     'application/pdf'],true) ? $file['mime'] : 'application/octet-stream';
+                header('X-Manager3-Read: '.Manager3ReadV1::VERSION);
                 header('Content-Security-Policy: sandbox');
                 header('Content-Disposition: attachment');
                 header('Content-Length: '.(int)$file['size']);
@@ -128,21 +130,10 @@ final class Manager3ReadHttp
             if (!$data || $data['viewer_id'] !== $actor || Manager3ReadAccess::role($actor) !== $role) self::deny(403);
             // Each snapshot validates access *after* its last session wait.
             // Starting another session here could make that authorization stale.
-            if ($action === 'conversation') {
-                // Only trim the response after a fresh authorized read. Bind every
-                // projected field (including viewer, conversation and history) to
-                // this login, while allowing Ghost to change independently.
-                $transcript = $data;
-                unset($transcript['ghost_audit'], $transcript['current_source_id']);
-                $digest = hash('sha256', json_encode([$binding, $transcript],
-                    JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
-                header('X-Manager3-Transcript: '.$digest);
-                if (hash_equals($digest, $_SERVER['HTTP_X_MANAGER3_TRANSCRIPT'] ?? '')) {
-                    $data = ['ok'=>true, 'viewer_id'=>$actor, 'same_transcript'=>true,
-                        'current_source_id'=>$data['current_source_id'] ?? null,
-                        'ghost_audit'=>$data['ghost_audit'] ?? null];
-                }
-            }
+            [$data, $digest] = Manager3ReadV1::project($action, $data, $binding,
+                $_SERVER['HTTP_X_MANAGER3_TRANSCRIPT'] ?? '');
+            if ($digest !== null) header('X-Manager3-Transcript: '.$digest);
+            header('X-Manager3-Read: '.Manager3ReadV1::VERSION);
             ManagerHttp::respond($data);
         } catch (Throwable $ignored) {
             self::deny(503);
@@ -163,6 +154,7 @@ final class Manager3ReadHttp
             || $current() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) {
             self::deny(403);
         }
+        header('X-Manager3-Read: '.Manager3ReadV1::VERSION);
         ManagerHttp::respond(['ok'=>true, 'actorId'=>$actor, 'csrf'=>$csrf, 'binding'=>$binding]);
     }
 

@@ -19,6 +19,7 @@ import manager3_ui_package as ui
 
 VERSION = '1' * 64 + '-' + '2' * 64
 CANDIDATE = 'a' * 40
+CONVERSATION = 'manager/assets/workspace-v2-conversation.js'
 
 
 class DeployManager3Guard(unittest.TestCase):
@@ -220,7 +221,8 @@ class DeployManager3Guard(unittest.TestCase):
                 if proc.poll() is None:
                     proc.kill()
 
-    def rotated_registry(self, *, change='new-endpoint.php', substitute=False, restore=False):
+    def rotated_registry(self, *, change='new-endpoint.php', substitute=False, restore=False,
+                         with_api=False, symlink=False):
         """Create a real checkout and a confirmed publish. Only SQL is stubbed."""
         from manager3_build_source import _digest, READ_API
         import manager3_ui_journal as journal
@@ -236,7 +238,7 @@ class DeployManager3Guard(unittest.TestCase):
 
         self.provision()
         git('init', '-q', '--template=')
-        for path in (*ui.INTERFACE_CORE, *READ_API, 'tools/manager3_ui_journal.py',
+        for path in (*ui.INTERFACE_CORE, *READ_API, CONVERSATION, 'manager/api.php', 'tools/manager3_ui_journal.py',
                      'tools/deploy_locked_migrations.sh', 'tools/deploy_app_writer_state.py'):
             target = self.app / path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -252,7 +254,13 @@ class DeployManager3Guard(unittest.TestCase):
         git('checkout', '-q', '--detach', base)
         target = self.app / change
         target.parent.mkdir(exist_ok=True, parents=True)
-        target.write_text('open("executed-substitute","w").close()\n' if substitute else 'changed')
+        if symlink:
+            target.unlink()
+            target.symlink_to('../api.php')
+        else:
+            target.write_text('open("executed-substitute","w").close()\n' if substitute else 'changed')
+        if with_api:
+            (self.app / 'manager/api.php').write_text('<?php // changed API')
         candidate = commit()
         git('checkout', '-q', '--detach', base)
         self.guard = self.guard.replace(CANDIDATE, candidate)
@@ -294,7 +302,23 @@ class DeployManager3Guard(unittest.TestCase):
         return candidate, package
 
     def test_active_survives_compatible_checkout_and_writer_reseal(self):
-        candidate, package = self.rotated_registry()
+        self.assert_compatible_checkout(*self.rotated_registry())
+
+    def test_active_survives_regular_change_to_other_workspace_composer(self):
+        candidate, package = self.rotated_registry(change=CONVERSATION)
+        self.execute(reject=True, between='echo dirty >> ' + CONVERSATION)
+        ui.git(self.app, 'restore', CONVERSATION)
+        self.assert_compatible_checkout(candidate, package)
+
+    def test_active_rejects_other_workspace_composer_with_api_change(self):
+        self.rotated_registry(change=CONVERSATION, with_api=True)
+        self.execute(reject=True)
+
+    def test_active_rejects_other_workspace_composer_replaced_by_symlink(self):
+        self.rotated_registry(change=CONVERSATION, symlink=True)
+        self.execute(reject=True)
+
+    def assert_compatible_checkout(self, candidate, package):
         pointer = self.registry / 'current'
         identity = pointer.lstat()
         script = self.prefix + self.guard + f"""
