@@ -391,8 +391,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const value=cents*(/^т/i.test(unit)?1000:1);
       // A question or a per-person amount still needs a manual check, but
       // it is not an assertion about the confirmed total for the group.
-      const suffix=source.slice(match.index+match[0].length,match.index+match[0].length+50);
-      if ((unit || value>=1000*100) && /^\.? *(?:\?|(?:за|на) (?:человека|одного|туриста)(?![а-яё]))/iu.test(suffix)) {
+      const end=match.index+match[0].length;
+      let suffix=source.slice(end,end+64);
+      if (/^т/iu.test(unit)) suffix=suffix.replace(/^\.? *(?:₽|руб(?:лей|ля|ль)?|р)(?![а-яё])/iu,'');
+      if (/^(?:тыс|руб|р)$/iu.test(unit)) suffix=suffix.replace(/^\./,'');
+      if ((unit || value>=1000*100) && /^ *(?:(?:за всех *)?\?|(?:за|на) (?:человека|одного|туриста)(?![а-яё]))/iu.test(suffix)) {
         required=true;
         continue;
       }
