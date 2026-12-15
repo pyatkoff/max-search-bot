@@ -1101,6 +1101,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   side.addEventListener('scroll',cancelHold);
   function clearRows() {
     resetDecisionsView();
+    // CORE gives us at most 240 characters. On a new read an unchanged
+    // prefix cannot prove that the rest of a long message is still the same.
+    for (const [key,decision] of decisions) {
+      if (Array.from(decision.preview).length>=240) decisions.delete(key);
+    }
     queuedOpen=null;
     dismissPreview();
     pendingQuery='';
@@ -1223,7 +1228,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (event.detail>1 || !ideas || closed || busy || root.hidden || doc.hidden ||
           !controls.isConnected || visible.get(row)!==item || !list.contains(item) ||
           (connect && !doc.hasFocus())) return;
-      decisions.set(draftKey(row),{latest:row.latest,until:minutes ? Date.now()+minutes*60000 : Infinity});
+      // An edit can reuse the message ID. Keep only the admitted excerpt
+      // alongside it in this session, never the full row or transcript.
+      decisions.set(draftKey(row),{latest:row.latest,preview:row.preview,until:minutes ? Date.now()+minutes*60000 : Infinity});
       postponed.open=true;
       renderRows(undefined,true);
     }
@@ -1246,7 +1253,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const entries=el('div','m3in-held');
     for (const [key,decision] of decisions) {
       const row=current.get(key);
-      if (!row || !optional(row) || decision.latest!==row.latest || decision.until<=inboxCheckedAt) {
+      if (!row || !optional(row) || decision.latest!==row.latest ||
+          decision.preview!==row.preview || decision.until<=inboxCheckedAt) {
         decisions.delete(key);
         continue;
       }
