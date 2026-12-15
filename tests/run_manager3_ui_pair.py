@@ -1378,15 +1378,49 @@ class Restart(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'changed Manager3 recovery root'):
                 pair._verified_resume_intent({}, self.fail, root=root, identity=old)
 
+    def test_owner_never_reissues_or_recovers_an_unfinished_grant(self):
+        import manager3_pair_restart as restart
+        digest = 'a' * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            sync = pair._sync_dir
+
+            def interrupt(path):
+                if path.name == 'issued':
+                    raise OSError('unknown binding sync')
+                sync(path)
+
+            with patch.object(pair, '_sync_dir', interrupt), self.assertRaisesRegex(OSError, 'unknown binding sync'):
+                restart.issue_owner(root, digest)
+            self.assertTrue((root / 'issued/binding').is_file())
+            with self.assertRaisesRegex(ValueError, 'incomplete owner decision'):
+                restart.owner_reply(root, 'test')
+            with patch.object(restart, 'write_once', side_effect=self.fail), self.assertRaises(FileExistsError):
+                restart.issue_owner(root, digest)
+
+    def test_owner_stop_survives_lost_marker(self):
+        import manager3_pair_restart as restart
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            restart.issue_owner(root, 'a' * 64)
+            self.assertIs(restart.owner_reply(root, 'first')['revoked'], False)
+            restart.owner_process(root, 'revoke')
+            (root / 'issued/revoked').rmdir()
+            self.assertIs(restart.owner_reply(root, 'again')['revoked'], True)
+
     def test_resume_without_original_interpreter(self):
         from manager3_pair_restart import restart_receipt
-        proof = restart_receipt(with_volume=True)
+        proof = restart_receipt(with_volume=True, with_owner=True)
+        self.assertEqual(len(proof['owner_restarts']), 2)
         self.assertEqual(len(proof['checkouts']), 2)
         self.assertEqual(len(proof['volume']), 2)
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--volume-receipt']:
+    if sys.argv[1:] == ['--owner-receipt']:
+        from manager3_pair_restart import restart_receipt
+        print(json.dumps(restart_receipt(with_recovery=True, with_volume=True, with_owner=True), sort_keys=True))
+    elif sys.argv[1:] == ['--volume-receipt']:
         from manager3_pair_restart import restart_receipt
         print(json.dumps(restart_receipt(with_recovery=True, with_volume=True), sort_keys=True))
     elif sys.argv[1:] == ['--recovery-receipt']:

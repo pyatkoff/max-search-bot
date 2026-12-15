@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import select
 import shutil
@@ -78,6 +79,102 @@ def grant(nonce):
     # This on-disk copy is a cache, never an authority.
     owner = Path.cwd() / 'owner'
     write_once(owner / 'decision', decision_for(read_private(owner / 'installation'), nonce))
+
+
+def owner_seal(slot, binding):
+    return dict(schema='anytour.manager3-fixture-owner.v1', decision_sha256=pair._digest(binding),
+                directory=list(pair._private_directory(slot)), file=list(pair._identity(slot / 'binding')))
+
+
+def issue_owner(root, digest):
+    # The sole input is the digest from the original private handoff. No
+    # grant, journal or path from the recoverable volume enters this store.
+    pair._private_directory(root)
+    if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
+        raise ValueError('invalid owner digest')
+    if os.listdir(root):
+        raise FileExistsError('owner already attempted')
+    slot = root / 'issued'
+    slot.mkdir(mode=0o700)
+    pair._sync_dir(root)
+    binding = dict(decision_sha256=digest)
+    write_once(slot / 'binding', binding)
+    seal = owner_seal(slot, binding)
+    if read_private(slot / 'binding') != binding:
+        raise ValueError('changed owner binding')
+    write_once(root / 'receipt', seal)
+
+
+def owner_reply(root, challenge):
+    identity = pair._private_directory(root)
+    slot = root / 'issued'
+    if set(os.listdir(root)) != {'issued', 'receipt'}:
+        raise ValueError('incomplete owner decision')
+    pair._private_directory(slot)
+    binding = read_private(slot / 'binding')
+    seal = owner_seal(slot, binding)
+    saved = read_private(root / 'receipt')
+    # A one-way stop remains a refusal even if the marker is later
+    # removed. That changes the sealed directory's ctime.
+    revoked = (os.listdir(slot) != ['binding'] or wire(saved) != wire(seal)
+               or pair._private_directory(root) != identity or owner_seal(slot, binding) != seal)
+    return dict(challenge=challenge, decision_sha256=binding['decision_sha256'], revoked=revoked)
+
+
+def owner_request(action):
+    root = Path.cwd()
+    value = json.load(sys.stdin)
+    if action == 'issue':
+        issue_owner(root, value)
+    elif action == 'revoke':
+        slot = root / 'issued'
+        pair._private_directory(root)
+        pair._private_directory(slot)
+        (slot / 'revoked').mkdir(mode=0o700)
+        pair._sync_dir(slot)
+    elif action == 'read':
+        print(json.dumps(owner_reply(root, value)))
+    else:
+        raise AssertionError('unknown owner operation')
+
+
+def owner_process(authority, action, value=None):
+    # Each request starts a new interpreter. Reads get only the challenge.
+    script = ('import sys; sys.path.insert(0, sys.argv[1]); '
+              'import manager3_pair_restart as test; test.owner_request(sys.argv[2])')
+    result = subprocess.run([sys.executable, '-IB', '-c', script, str(Path(__file__).resolve().parent), action],
+                            cwd=authority, env={}, input=wire(value), stdout=subprocess.PIPE,
+                            close_fds=True, check=True, timeout=5)
+    return json.loads(result.stdout) if result.stdout else None
+
+
+def owner_case(authority, observe, challenges, baseline, reads):
+    def answer(token):
+        check.assertNotIn(token, challenges)
+        challenges.add(token)
+        return owner_process(authority, 'read', token)
+
+    start = len(challenges)
+    check.assertEqual(observe('recover', answer), baseline)
+    check.assertEqual(len(challenges) - start, reads)
+    start = len(challenges)
+
+    def revoke(token):
+        final = len(challenges) - start == reads - 1
+        if final:
+            owner_process(authority, 'revoke')
+        reply = answer(token)
+        check.assertIs(reply['revoked'], final)
+        return reply
+
+    observe('denied', revoke)
+    check.assertEqual(len(challenges) - start, reads)
+    # Another new reader sees the original, still valid cache, but must
+    # stop before opening Git or taking the installation locks.
+    observe('denied_before_git', answer)
+    check.assertEqual(len(challenges) - start, reads + 1)
+    return dict(fresh_process_reads=reads, final_revocation_refused=True,
+                restarted_revocation_before_git_refused=True, writes_replayed=0)
 
 
 def read_owner(challenge):
@@ -402,8 +499,8 @@ def volume_case(root, outcome, other, nonce, *, answer, observe, challenges, bas
                 newer_install_before_git_refused=True, revoked_before_git_refused=True, writes_replayed=0)
 
 
-def restart_receipt(*, with_recovery=False, with_volume=False):
-    results, evidence, volumes = [], [], []
+def restart_receipt(*, with_recovery=False, with_volume=False, with_owner=False):
+    results, evidence, volumes, owners = [], [], [], []
     for phase in ('before', 'switched'):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve() / 'volume'
@@ -434,6 +531,11 @@ def restart_receipt(*, with_recovery=False, with_volume=False):
             check.assertIs(outcome['intent']['revoked'], False)
             nonce = secrets.token_hex(32)
             expected = pair._digest(decision_for(outcome, nonce))
+            if with_owner:
+                authority = root.parent / 'authority'
+                authority.mkdir(mode=0o700)
+                pair._sync_dir(authority.parent)
+                owner_process(authority, 'issue', expected)
             check.assertEqual(run('grant', nonce), b'')
 
             def inventory(include_cache):
@@ -498,12 +600,18 @@ def restart_receipt(*, with_recovery=False, with_volume=False):
             evidence.append(dict(fresh_reads=reads, installation_mismatch_refused=True,
                                  unavailable_refused=True, final_revocation_refused=True,
                                  restored_cache_refused=True, installation_unchanged=True, writes_replayed=0))
+            # A separate history starting from the original handoff and
+            # restored volume. No in-memory responses after this stop.
+            if with_owner:
+                owners.append(owner_case(authority, observe, challenges, results[-1], reads))
     check.assertEqual(results[0]['active'], results[1]['retained'])
     check.assertEqual(results[0]['retained'], results[1]['active'])
     receipt = dict(synthetic=True, host_reboot=False, publisher_shell_exit=75, checkouts=results,
                    manager3_admitted=False, perform_actions=False)
     if with_volume:
         receipt.update(volume=volumes)
+    if with_owner:
+        receipt.update(owner_restarts=owners)
     if with_recovery:
         receipt.update(authority='anonymous_pipes', recovery=evidence)
     return receipt
