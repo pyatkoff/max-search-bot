@@ -4773,6 +4773,89 @@ for (const reason of ['blur','pagehide','denied']) {
   });
 }
 
+for (const [action,width] of [['dismiss',390],['delay',1160]]) {
+  base('Manager3 restores an edited question with the same message ID after '+action,async({page})=>{
+    const question='Спасибо! Чемодан на двоих входит в стоимость?';
+    const draft='Проверю условия багажа на обоих рейсах.';
+    const lead={id:7,display_name:'Гость',channel:'telegram',project_key:'anytour',
+      next_action:'reply',latest_message_id:7,priority_reason:'recent',fresh_question:true,last_preview_text:'Спасибо!'};
+    const inbox={conversations:[{...lead,id:8,display_name:'Второй турист',latest_message_id:8,
+      next_action:'task',priority_reason:'task_due',fresh_question:false,fresh_deadline:true,
+      task_due_at:'2026-12-15T08:00:00Z',last_preview_text:'Перезвоните'},lead]};
+    const {calls,errors}=await openCoreInbox(page,null,{inbox,question,draft,size:7,prepared:true});
+    await page.setViewportSize({width,height:740});
+    const guest=page.locator('.m3in-entry').filter({hasText:'Гость'});
+    await guest.locator('.m3in-more').click();
+    await page.locator('.m3in-sheet .m3in-'+action).click();
+    const reload=page.locator('.m3in-refresh');
+    await reload.click();
+    await expect(page.locator('.m3in-undo')).toBeVisible();
+    await expect(guest).toHaveCount(0);
+    const stale=await page.locator('.m3in-undo').elementHandle();
+    lead.last_preview_text=question;
+    await reload.click();
+    await expect(page.locator('.m3in-row').first()).toContainText(question);
+    await expect(page.locator('.m3in-postponed')).toBeHidden();
+    await stale.evaluate(node=>node.click());
+    await guest.locator('.m3in-row').click();
+    await expect(page.locator('.m3in-bubble').last()).toContainText(question);
+    await expect(page.locator('.m3in-ghost p')).toHaveText(draft);
+    await page.locator('.m3in-write').click();
+    const editor=page.locator('.m3in-compose');
+    await expect(editor.locator('textarea')).toHaveValue('');
+    await editor.getByText('Вставить Ghost').click();
+    await expect(editor.locator('textarea')).toHaveValue(draft);
+    expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox','inbox','inbox',7]);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 rechecks a possibly truncated idea and preserves the draft on an edited question',async({page})=>{
+  const prefix='🏖'+'а'.repeat(239);
+  const question=prefix+' А чемодан на двоих?';
+  const lead={id:7,display_name:'Гость',channel:'telegram',project_key:'anytour',
+    next_action:'reply',latest_message_id:7,priority_reason:'recent',fresh_question:true,last_preview_text:prefix};
+  const inbox={conversations:[lead,{...lead,id:8,display_name:'Другой',latest_message_id:8,
+    last_preview_text:'🏖'+'а'.repeat(238)}]};
+  const {calls,errors}=await openCoreInbox(page,null,{inbox,question,size:7,prepared:true,draft:'Уточню норму багажа.'});
+  const rows=page.locator('.m3in-row'),field=page.locator('.m3in-compose textarea');
+  // Same source ID, old ending. The next read will supply the edited full text.
+  await page.route('**/manager/manager3-read.php',async route=>{
+    const {action,conversation_id}=route.request().postDataJSON();
+    calls.push([action,conversation_id]);
+    await route.fulfill({headers:{'Cache-Control':'no-store'},json:{ok:true,viewer_id:2,
+      conversation:{id:7,display_name:'Гость',channel:'telegram',project_key:'anytour'},
+      history:{mode:'latest',has_more:false},messages:[{id:7,conversation_id:7,sender_type:'customer',
+        text:prefix+' Какой пляж?',created_at:'2026-12-15T07:00:00Z'}]}});
+  },{times:1});
+  await rows.first().click();
+  await page.locator('.m3in-write').click();
+  await field.fill('Проверю для вас пляж.');
+  await field.evaluate(node=>node.setSelectionRange(16,20));
+  await page.locator('.m3in-compose').getByRole('button',{name:'К диалогу',exact:true}).click();
+  for (const name of ['Другой','Гость']) {
+    await page.locator('.m3in-entry').filter({hasText:name}).locator('.m3in-more').click();
+    await page.locator('.m3in-sheet .m3in-delay').click();
+  }
+  await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+  await expect(rows).toHaveCount(2);
+  await page.getByRole('button',{name:'Идеи',exact:true}).click();
+  await expect(rows).toHaveCount(0);
+  await page.locator('.m3in-refresh').click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Гость');
+  await expect(page.locator('.m3in-held')).toContainText('Другой');
+  await rows.click();
+  await expect(page.locator('.m3in-ghost p')).toHaveText('Уточню норму багажа.');
+  await page.locator('.m3in-write').click();
+  await expect(page.locator('.m3in-question')).toContainText('А чемодан на двоих?');
+  await expect(field).toHaveValue('Проверю для вас пляж.');
+  expect(await field.evaluate(node=>node.value.slice(node.selectionStart,node.selectionEnd))).toBe('пляж');
+  await expect(page.getByText('Вставить Ghost')).toBeHidden();
+  expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,'inbox',7]);
+  expect(errors).toEqual([]);
+});
+
 for (const width of [320,390]) {
   base('Manager3 refreshes a due idea inside the phone switcher and keeps the open draft at '+width,async({page})=>{
     await page.clock.install();
