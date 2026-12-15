@@ -784,6 +784,20 @@ base('Manager3 answer draft in CORE keeps manual input when Ghost arrives withou
   await expect(page.locator('.m3in-ghost')).toContainText('Какие даты?');
   await expect(field).toHaveValue('Проверю условия перелёта');
   await expect(modal.getByText('Вставить Ghost')).toBeHidden();
+  const toggle=modal.getByRole('button',{name:'Сверить с Ghost'});
+  await toggle.click();
+  await expect(modal.locator('.m3in-idea')).toHaveText('Какие даты?');
+  await expect(field).toHaveValue('Проверю условия перелёта');
+  await modal.locator('.m3in-check').click();
+  await expect(modal.locator('.m3in-answer')).toHaveText('Проверю условия перелёта');
+  await expect(modal.locator('.m3in-idea')).toBeEmpty();
+  await modal.locator('.m3in-check').click();
+  await expect(toggle).toHaveAttribute('aria-expanded','false');
+  await toggle.click();
+  await modal.getByRole('button',{name:'К диалогу',exact:true}).click();
+  await page.locator('.m3in-write').click();
+  await expect(toggle).toHaveAttribute('aria-expanded','false');
+  await expect(field).toHaveValue('Проверю условия перелёта');
   await field.fill('');
   await modal.getByText('Вставить Ghost').click();
   await expect(field).toHaveValue('Какие даты?');
@@ -4795,6 +4809,10 @@ for (const [action,width] of [['dismiss',390],['delay',1160]]) {
     lead.last_preview_text=question;
     await reload.click();
     await expect(page.locator('.m3in-row').first()).toContainText(question);
+    await expect(guest.locator('.m3in-action')).toHaveText('Сообщение изменено');
+    await guest.locator('.m3in-more').click();
+    await expect(page.locator('.m3in-why')).toContainText('Сообщение изменено');
+    await page.locator('.m3in-sheet .m3in-close').click();
     await expect(page.locator('.m3in-postponed')).toBeHidden();
     await stale.evaluate(node=>node.click());
     await guest.locator('.m3in-row').click();
@@ -4811,6 +4829,7 @@ for (const [action,width] of [['dismiss',390],['delay',1160]]) {
 }
 
 base('Manager3 rechecks a possibly truncated idea and preserves the draft on an edited question',async({page})=>{
+  await page.clock.install();
   const prefix='🏖'+'а'.repeat(239);
   const question=prefix+' А чемодан на двоих?';
   const lead={id:7,display_name:'Гость',channel:'telegram',project_key:'anytour',
@@ -4844,6 +4863,7 @@ base('Manager3 rechecks a possibly truncated idea and preserves the draft on an 
   await page.locator('.m3in-refresh').click();
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('Гость');
+  await expect(rows).not.toContainText('Сообщение изменено');
   await expect(page.locator('.m3in-held')).toContainText('Другой');
   await rows.click();
   await expect(page.locator('.m3in-ghost p')).toHaveText('Уточню норму багажа.');
@@ -4851,7 +4871,18 @@ base('Manager3 rechecks a possibly truncated idea and preserves the draft on an 
   await expect(page.locator('.m3in-question')).toContainText('А чемодан на двоих?');
   await expect(field).toHaveValue('Проверю для вас пляж.');
   expect(await field.evaluate(node=>node.value.slice(node.selectionStart,node.selectionEnd))).toBe('пляж');
-  await expect(page.getByText('Вставить Ghost')).toBeHidden();
+  const editor=page.locator('.m3in-compose');
+  const compare=editor.getByRole('button',{name:'Сверить с Ghost',exact:true});
+  await expect(compare).toBeVisible();
+  await expect(editor.locator('.m3in-idea')).toBeEmpty();
+  await compare.click();
+  await expect(editor.locator('.m3in-idea')).toHaveText('Уточню норму багажа.');
+  await expect(editor.getByText('Вставить Ghost')).toBeHidden();
+  expect(await field.evaluate(node=>node.value.slice(node.selectionStart,node.selectionEnd))).toBe('пляж');
+  await page.clock.fastForward(65000);
+  await expect(editor.locator('.m3in-idea')).toBeEmpty();
+  await expect(editor.locator('.m3in-compare')).toBeHidden();
+  await expect(field).toHaveValue('Проверю для вас пляж.');
   expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,'inbox',7]);
   expect(errors).toEqual([]);
 });
@@ -4925,6 +4956,7 @@ for (const width of [390,1160]) {
     inbox.conversations[0].latest_message_id++;
     await page.locator('.m3in-refresh').click();
     await expect(more(7)).toBeVisible();
+    await expect(page.locator('.m3in-row')).not.toContainText(['Сообщение изменено']);
     await expect(page.locator('.m3in-postponed')).toBeHidden();
     expect(errors).toEqual([]);
   });
