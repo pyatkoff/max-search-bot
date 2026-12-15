@@ -266,7 +266,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       }
       if (offers.length===2) lines.push(compareTotals(offers));
     }
-    item.revision={message:lines.join('\n'),retired};
+    // Remember names, not previous offers. A second change must not make
+    // the original category look current again merely because the totals agree.
+    const names=item.revision?.names || {hotel:new Set(),room:new Set()};
+    for (const offer of old?.facts || []) {
+      for (const field of ['hotel','room']) if (offer[field]) names[field].add(stayKey(offer[field]));
+    }
+    item.revision={message:lines.join('\n'),retired,names};
   }
 
   // A fee for one leg must never validate the other leg, even if the total is unchanged.
@@ -370,19 +376,54 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     return null;
   }
-  // Only an explicit accommodation label identifies a stay. A flight number,
-  // a room for two and an open question are not room category assertions.
+  const tripFieldLimit=120;
   const stayKey=name=>canonical((name||'').trim()).toLowerCase();
-  function namedStay(text) {
+  // Without quotes, only recognize a whole name confirmed on this trip.
+  // A bare category also needs an explicit price, never a mention in prose.
+  function plainStay(text,offers,revision) {
+    const label=/^(отель|номер|категория номера)(?: *[:—–-] *| +)/iu.exec(text);
+    const field=label?.[1].toLowerCase()==='отель'?'hotel':'room';
+    const start=label?.[0].length || 0;
+    const part=text.slice(start);
+    // A separator can belong to the name itself ("Стандарт — вид на море").
+    // Check the longest complete name first, within the editor's field limit.
+    const ends=[];
+    for (const match of part.matchAll(/[,·:—–]| - | стоит |$/giu)) {
+      if (match.index>tripFieldLimit) break;
+      ends.push(match.index);
+    }
+    for (const stop of ends.reverse()) {
+      const name=part.slice(0,stop).trimEnd();
+      if (!/\p{L}/u.test(name)) continue;
+      const key=stayKey(name);
+      if (!offers.some(offer=>stayKey(offer[field])===key) && !revision?.names?.[field].has(key)) continue;
+      const end=start+name.length;
+      if (!label) {
+        const fare=linkedFare(text.slice(end).trimStart(),null,true);
+        if (!fare || fare.labelIndex!==0) return null;
+      }
+      return {field,key,start,end};
+    }
+    return null;
+  }
+
+  function namedStay(text,offers,revision) {
     const claims=[];
     let length=0;
     while (claims.length<2) {
-      const match=/^(отель|номер|категория номера) *[:—–-]? *[«"“]([^»"”]+)[»"”](?= *[,·:—–-]| +стоит | *$)/iu.exec(text.slice(length));
-      if (!match) break;
-      const field=match[1].toLowerCase()==='отель'?'hotel':'room';
-      const name=match[2], end=length+match[0].length-1;
-      claims.push({field,key:stayKey(name),start:end-name.length,end});
-      length=end+1;
+      const part=text.slice(length);
+      const match=/^(отель|номер|категория номера) *[:—–-]? *[«"“]([^»"”]+)[»"”](?= *[,·:—–-]| +стоит | *$)/iu.exec(part);
+      if (match) {
+        const field=match[1].toLowerCase()==='отель'?'hotel':'room';
+        const name=match[2], end=length+match[0].length-1;
+        claims.push({field,key:stayKey(name),start:end-name.length,end});
+        length=end+1;
+      } else {
+        const claim=plainStay(part,offers,revision);
+        if (!claim) break;
+        claims.push({...claim,start:length+claim.start,end:length+claim.end});
+        length+=claim.end;
+      }
       length+=/^ *(?:, *)?/u.exec(text.slice(length))[0].length;
     }
     return {claims,length};
@@ -405,7 +446,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const value=kopecks(whole+(fraction||''))*(thousands?1000:1);
     if (!thousands && !/[₽р]/iu.test(amount) && value<100000) return null;
     const remaining=raw.slice(start+clause.length).replace(/^,\s*/u,'');
-    return {value,start,end:start+amount.length,group,
+    return {value,start,end:start+amount.length,group,labelIndex:label.index,
       terms:[raw.slice(0,label.index),remaining].filter(Boolean).join(', ')};
   }
 
@@ -491,7 +532,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       }
       const label=/^(во? +(?:первом|втором) +варианте|(?:первый|второй) +вариант|вариант *№? *[12])(?: *[:—–-] *| +)/iu.exec(raw.replace(horizontalSpace,' '));
       const labelLength=label?.[0].length || 0;
-      const stay=namedStay(raw.slice(labelLength).replace(horizontalSpace,' '));
+      const stay=namedStay(raw.slice(labelLength).replace(horizontalSpace,' '),offers,revision);
       const offset=labelLength+stay.length;
       const body=raw.slice(offset);
       const group=fareParty(body.replace(horizontalSpace,' '));
@@ -690,7 +731,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           }
         } else {
           control.type=type==='money'?'text':type;
-          if (name!=='ages') control.maxLength=type==='money'?18:120;
+          if (name!=='ages') control.maxLength=type==='money'?18:tripFieldLimit;
           if (type==='money') control.inputMode='decimal';
           control.autocomplete='off';
         }
