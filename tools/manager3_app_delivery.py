@@ -26,6 +26,7 @@ from manager3_app_core import _Locks, prepare_first_switch
 
 HEADER = 256 * 1024
 WINDOW = 5
+ROTATIONS = ('publish', 'restore', 'retire')
 
 
 def require(ok):
@@ -38,9 +39,11 @@ def pins(publisher):
     require(all(re.fullmatch('[a-f0-9]{40}', s) for s in (base, source, merge)))
     version = r'[a-f0-9]{64}-[a-f0-9]{64}'
     require(re.fullmatch(version, publisher['version']))
-    if publisher['action'] in ('publish', 'restore'):
+    if publisher['action'] in ROTATIONS:
         previous = publisher['previous']
         require(previous != publisher['version'] and (previous == 'bundled' or re.fullmatch(version, previous)))
+        if publisher['action'] == 'retire':
+            require(previous != 'bundled' and not previous.endswith('-' + sha256(base.encode()).hexdigest()))
     else:
         require(publisher['action'] in ('activate', 'rollback'))
     return base, source, merge
@@ -176,7 +179,7 @@ def install(app, temp, meta, stream, refresh):
         live()
         _, _, fd = provision(stack, private, temp, publisher['action'], publisher.get('previous'))
         locks = _Locks(app, app_fd, hotel_fd, style_fd, fd)
-        if publisher['action'] in ('publish', 'restore'):
+        if publisher['action'] in ROTATIONS:
             from manager3_app_rotation import rotate
             result = rotate(plan, locks, pin, publisher, staged, live)
         else:

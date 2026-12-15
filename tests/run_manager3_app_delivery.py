@@ -95,11 +95,11 @@ class Delivery(unittest.TestCase):
         self.assertEqual(published['served'], activated['served'])
         self.assertEqual({path: path.read_bytes() for path in legacy}, legacy)
 
-    def successor(self):
+    def successor(self, body=b'\n/* B */\n'):
         src = self.source
         base = self.decision['publisher']['base']
         src.git('checkout', '-q', '--detach', base)
-        source = src.commit(ui.INTERFACE['reader.css'], ui.INTERFACE['reader.js'], body=b'\n/* B */\n')
+        source = src.commit(ui.INTERFACE['reader.css'], ui.INTERFACE['reader.js'], body=body)
         merge = src.git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
                         'commit-tree',source+'^{tree}','-p',base,'-p',source,'-m','synthetic PR B')
         return dict(self.decision['publisher'], pr=15, source=source, merge=merge,
@@ -147,6 +147,59 @@ class Delivery(unittest.TestCase):
         self.assertFalse((self.registry/'current').is_symlink())
         self.assertEqual(len(list(self.history.glob('confirmed-rotation-*'))),4)
         self.assertEqual(ui.git(self.app,'status','--porcelain'),b'')
+
+    def advance_app(self, first, path):
+        # Simulate the separately approved APP checkout and its writer receipt.
+        self.source.git('checkout', '-q', '--detach', first['base'])
+        base = self.source.commit(path)
+        ui.git(self.app, 'fetch', '-q', str(self.source.repo), base)
+        ui.git(self.app, 'checkout', '-q', '--detach', base)
+        (self.registry.parent / 'app-writer-state.json').rename(self.top / 'prior-receipt')
+        writer.publish(self.app, base, 'PENDING: 0\nCHECKSUM_MISMATCH: 0\n')
+        record = fixture_record(base, run_id='21')
+        self.decision = dict(record=record, publisher=dict(first, base=base, record_sha256=_digest(record)))
+        return base
+
+    def test_retire_rejects_different_core_even_if_all_four_assets_match(self):
+        first = self.decision['publisher']
+        old = self.rotate(first, 'publish', 'bundled', 1)['target']
+        self.advance_app(first, 'manager3/workspace.php')
+        same = self.successor(body=b'\n/* fixture */\n')
+        with self.assertRaises(ValueError):
+            self.rotate(same, 'retire', old, 2)
+        self.assertFalse((self.history / 'pending').exists())
+        self.assertEqual((self.registry / 'current').readlink(), self.registry / old)
+
+    def test_retire_requires_new_base_and_exact_active_assets_before_reserving(self):
+        first = self.decision['publisher']
+        live = self.rotate(first, 'publish', 'bundled', 1)
+        old = live['target']
+        with self.assertRaises(ValueError):
+            self.rotate(self.successor(), 'retire', old, 2)
+
+        base = self.advance_app(first, 'README.md')
+        wrong = self.successor()
+        with self.assertRaises(ValueError):
+            self.rotate(wrong, 'retire', old, 2)
+        self.assertFalse((self.registry / wrong['version']).exists())
+        self.assertFalse((self.history / 'pending').exists())
+        self.assertTrue((self.history / 'available').is_dir())
+        self.assertEqual((self.registry / 'current').readlink(), self.registry / old)
+
+        same = self.successor(body=b'\n/* fixture */\n')
+        self.assertNotEqual(same['version'], old)
+        with self.assertRaises(ValueError):
+            self.rotate(same, 'retire', 'bundled', 2)
+        retired = self.rotate(same, 'retire', old, 2, channel=True)
+        self.assertEqual((retired['active'], retired['target']), (old, 'bundled'))
+        self.assertEqual(retired['served'], live['retained'])
+        self.assertEqual(retired['retained'], live['served'])
+        self.assertFalse((self.registry / 'current').is_symlink())
+        for version in (old, same['version']):
+            self.assertTrue((self.registry / version / 'manifest.json').is_file())
+        self.assertEqual(ui.git(self.app, 'rev-parse', 'HEAD').decode().strip(), base)
+        self.assertEqual(ui.git(self.app, 'status', '--porcelain'), b'')
+        self.assertEqual(self.rotate(wrong, 'publish', 'bundled', 3)['target'], wrong['version'])
 
     def test_rotation_holds_slot_on_identical_file_replacement_during_readback(self):
         first = self.decision['publisher']

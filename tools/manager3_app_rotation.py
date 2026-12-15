@@ -1,4 +1,4 @@
-"""One checked publish or restore in the installed APP publisher's lock window.
+"""One checked publish, restore or retire in the installed APP publisher's lock window.
 
 The existing history is append-only. A pending attempt is never resumed here.
 Only PHP's isolated readback temporarily releases the innermost lock.
@@ -28,9 +28,12 @@ def _intent(plan, publisher):
     base, source, version = received.expected.receipt
     owner = {key: publisher[key] for key in ('slot', 'pr', 'base', 'source', 'version', 'previous')}
     previous, action = publisher['previous'], publisher['action']
-    _require(action in ('publish', 'restore') and (base, source, version) ==
+    _require(action in ('publish', 'restore', 'retire') and (base, source, version) ==
              (owner['base'], owner['source'], owner['version']) and base == received.expected.installed)
-    active, target = (previous, version) if action == 'publish' else (version, previous)
+    if action == 'retire':
+        active, target = previous, 'bundled'
+    else:
+        active, target = (previous, version) if action == 'publish' else (version, previous)
     return dict(operation='manager3_interface_rotation', action=action, run_id=publisher['run_id'],
                 active=active, target=target, installed=base, source=source, merge=received.merge,
                 publisher_sha256=_digest(owner), review_sha256=received.review_digest,
@@ -128,6 +131,11 @@ def rotate(plan, locks, pin, publisher, staged, live):
     intent = _intent(plan, publisher)
     active, target = intent['active'], intent['target']
     before = window.snapshot()
+    if intent['action'] == 'retire':
+        # The PR on the installed APP proves the exact current UI again.
+        # Its version is recorded but never assigned to the pointer. Reject
+        # drift before reserving, while the old page is still available.
+        _require(before.active == active and before.assets.get(active) == pin['assets'])
     wire = next_operation(before, intent, publisher)
     slot = _identity(available)
     confirmed = history / f'confirmed-rotation-{before.sequence+1:08d}'
@@ -142,7 +150,7 @@ def rotate(plan, locks, pin, publisher, staged, live):
         # Reserve before adding any new directory to the immutable registry.
         operation = _reserve(history, wire, slot)
         if version not in before.assets:
-            _require(publisher['action'] == 'publish' and version not in os.listdir(root))
+            _require(publisher['action'] in ('publish', 'retire') and version not in os.listdir(root))
             staged.rename(root / version)
             _sync_dir(root)
             _sync_dir(staged.parent)
