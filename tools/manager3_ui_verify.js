@@ -67,8 +67,8 @@ function installedClosure(location,sha,slot) {
 async function terminal(api,get,parent,input,transition,original) {
   const {base,source,pr,slot,action,previous,version}=input;
   const title='m3-return:v1:'+parent.id+':1';
-  const matches=R.boundedList(await get('/actions/workflows/modeled-conversion-value-export.yml/runs?head_sha='+
-    base+'&event=workflow_run&per_page=100'),'workflow_runs','manager3_closer_inventory')
+  const matches=(await H.readRuns(get,'/actions/workflows/modeled-conversion-value-export.yml/runs?head_sha='+
+    base+'&event=workflow_run','manager3_closer_inventory'))
     .filter(r=>r.display_title===title);
   const [run]=matches;
   check(matches.length===1 && id(run.id) && A.repository(run.repository) && A.repository(run.head_repository) &&

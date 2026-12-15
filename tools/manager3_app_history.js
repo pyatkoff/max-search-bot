@@ -35,11 +35,58 @@ function ownerRun(run,base,action,slot,completed) {
     && (completed ? R.stamp(run.updated_at) : run.status==='in_progress'),'manager3_route_origin');
 }
 
+// A new UI command produces a separate workflow_run. Count that entire
+// history, including other commands and their children, even when a single
+// response would exceed the JSON budget. Never treat a page as a proof.
+// Every accepted time range has its own complete bounded GitHub inventory.
+async function readRuns(get,query,code) {
+  const size=40, path=query+'&per_page='+size;
+  const first=await get(path);
+  const bounded=data=>R.boundedList(data,'workflow_runs',code);
+  if(!(first?.total_count>size))return bounded(first);
+  const runs=[],seen=new Map();
+  const range=filter=>get(path+'&created='+encodeURIComponent(filter));
+  let upper=null, data=first;
+  // GitHub caps a filtered workflow search at 1000. Do not accept a
+  // saturated search, or use a timestamp to drop a tied record.
+  for(let pass=0;;pass++){
+    const count=data?.total_count, rows=data?.workflow_runs;
+    check(pass<32 && Number.isSafeInteger(count) && count>0 && count<1000 &&
+      runs.length+count===first.total_count && Array.isArray(rows) &&
+      rows.length===Math.min(count,size) && new Set(rows.map(r=>r?.id)).size===rows.length,code);
+    for(const row of rows) {
+      check(Number.isSafeInteger(row?.id) && row.id>0 && R.stamp(row.created_at) &&
+        (!upper || row.created_at<upper) && (!seen.has(row.id)||R.same(seen.get(row.id),row)),code);
+      seen.set(row.id,row);
+    }
+    if(count<=size){
+      runs.push(...bounded(data));
+      break;
+    }
+    // Keep every record in the oldest second on the older side. That
+    // second may be split between this API page and the following page.
+    const times=rows.map(r=>r.created_at).sort();
+    const start=times.find(t=>t>times[0]);
+    check(start,code);
+    const window=upper ? start+'..'+R.iso(()=>Date.parse(upper)-1000) : '>='+start;
+    const batch=bounded(await range(window));
+    check(batch.length===rows.filter(r=>r.created_at>=start).length &&
+      batch.every(r=>r.created_at>=start && (!upper||r.created_at<upper) &&
+        seen.has(r.id) && R.same(seen.get(r.id),r)),code);
+    runs.push(...batch);
+    upper=start;
+    data=await range('<'+upper);
+  }
+  check(runs.length===first.total_count && seen.size===runs.length &&
+    new Set(runs.map(r=>r.id)).size===runs.length && R.same(first,await get(path)),code);
+  return runs;
+}
+
 async function inventory(api,input,completed) {
   const {base,action,slot} = input;
-  const data = await api('GET',R.API_ROOT+'/actions/workflows/manager3-ui-route.yml/runs?head_sha='
-    +base+'&event=workflow_dispatch&per_page=100');
-  const runs=R.boundedList(data,'workflow_runs','manager3_route_inventory');
+  const runs=await readRuns(path=>api('GET',R.API_ROOT+path),
+    '/actions/workflows/manager3-ui-route.yml/runs?head_sha='+base+'&event=workflow_dispatch',
+    'manager3_route_inventory');
   // Never infer that a failed or still pending request left the server unchanged.
   check(runs.every(r=>R.stamp(r.created_at)),'manager3_route_inventory');
   const current=runs.filter(r=>r.created_at>=slot.updated_at || r.status!=='completed' ||
@@ -134,4 +181,4 @@ async function checkRequest(api,decision) {
   if (p.action==='rollback') confirm(await evidence(api,runs[0],'activate'),runs[0],decision,'activate');
 }
 
-module.exports={inventory,origin,ownerRun,evidence,verifyReceipt,confirm,checkRequest};
+module.exports={readRuns,inventory,origin,ownerRun,evidence,verifyReceipt,confirm,checkRequest};

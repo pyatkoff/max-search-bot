@@ -195,6 +195,15 @@ bytes with a new acquisition. The immutable journal pins the order of writes,
 their parents, exact versions and original run IDs. Never clear pending state
 or retry a command with an unknown outcome. Reconcile the original run.
 
+On long histories the Manager3 readers request up to 40 runs at a time to
+stay within the existing JSON limits. They verify disjoint creation times
+against the complete count, keep tied seconds together, check the initial
+page again and retain the checks for every earlier operation. The UI route,
+its closer, verification and APP admission use the same history reader.
+An incomplete or changing inventory, a saturated GitHub search (1000 runs),
+an unsplittable second or exhaustion of the 32-window bound stops the check.
+These reads do not renew an admission or repeat a command.
+
 Before merging APP with an active interface, call
 `manager3_ui_journal.require_compatible` on the installed and proposed commits
 in the trusted full checkout. Review the complete contract list there. The

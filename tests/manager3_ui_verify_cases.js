@@ -87,9 +87,10 @@ module.exports=async function cases({f,result}) {
         snapshots++;
         return inventory;
       }
-      if(p==='/actions/workflows/manager3-ui-route.yml/runs?head_sha='+base+'&event=workflow_dispatch&per_page=100')
+      if(p==='/actions/workflows/manager3-ui-route.yml/runs?head_sha='+base+'&event=workflow_dispatch&per_page=40')
         return list('workflow_runs',[request]);
-      if(p.startsWith('/actions/workflows/modeled-conversion-value-export.yml/'))return list('workflow_runs',[closer]);
+      if(p.startsWith('/actions/workflows/modeled-conversion-value-export.yml/'))
+        return action==='retire'?require('./manager3_history_windows').closers(closer,p):list('workflow_runs',[closer]);
       if(p.startsWith('/commits?sha='+next.head+'&path=deploy_status.json&until='))return [{sha:prior}];
       if(p==='/compare/'+prior+'...'+next.head+'?per_page=1')return {status:'ahead',merge_base_commit:{sha:prior}};
       if(p==='/contents/deploy_status.json?ref='+prior)return f.api('GET',R.API_ROOT+'/contents/deploy_status.json?ref='+f.head);

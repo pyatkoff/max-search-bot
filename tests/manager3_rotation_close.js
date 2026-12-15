@@ -28,9 +28,12 @@ module.exports=async function checkClose({state,run,jobs,zip,meta,proof,web,deci
   const response={ [base]:run,[child]:tail,[base+'/attempts/1/jobs?per_page=100']:jobs,
     [child+'/attempts/1/jobs?per_page=100']:childJobs,
     [base+'/artifacts?per_page=100']:{total_count:1,artifacts:[meta]} };
+  const longHistory=action==='publish'&&previous==='bundled';
+  let duplicate=false;
   state.hook=p=>{
     if(p.startsWith('/actions/runs?head_sha=')||p.startsWith('/actions/workflows/manager3-ui-route.yml/'))return list(run);
-    if(p.startsWith('/actions/workflows/modeled-conversion-value-export.yml/'))return list(tail);
+    if(p.startsWith('/actions/workflows/modeled-conversion-value-export.yml/'))
+      return longHistory?require('./manager3_history_windows').closers(tail,p,duplicate):list(tail);
     return response[p];
   };
   let patches=0, manifest;
@@ -45,6 +48,12 @@ module.exports=async function checkClose({state,run,jobs,zip,meta,proof,web,deci
   const original=api.artifact;
   api.artifact=async item=>item.id===meta.id?zip:item.id===89?manifest:original(item);
   const exec=(prepare,read=web)=>close({api,env,event,prepare,fetchImpl:state.fetchImpl,web:read});
+  if(longHistory){
+    duplicate=true;
+    await assert.rejects(exec(true),{code:'manager3_closer_origin'});
+    assert.equal(patches,0);
+    duplicate=false;
+  }
   const prepared=await exec(true);
   assert.equal(prepared.proof.schema,'manager3-rotation-v1');
   assert.equal(prepared.proof.action,action);

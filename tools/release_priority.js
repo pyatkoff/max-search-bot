@@ -270,8 +270,9 @@ async function previousInterfaceReturn(api, context, binding) {
   const C = require('./release_slot_close');
   const base = context.baseSha;
   const get = path => api('GET', R.API_ROOT + path);
-  const runs = R.boundedList(await get('/actions/runs?head_sha=' + base +
-    '&event=workflow_dispatch&per_page=100'), 'workflow_runs', 'incomplete_interface_runs');
+  const {readRuns} = require('./manager3_app_history');
+  const runs = await readRuns(get, '/actions/runs?head_sha=' + base +
+    '&event=workflow_dispatch', 'incomplete_interface_runs');
   const completed = runs.filter(r => r.path === R.PREFIX + 'manager3-ui-route.yml' &&
     r.event === 'workflow_dispatch' && r.conclusion === 'success');
   const leases = new Map();
@@ -300,8 +301,8 @@ async function previousInterfaceReturn(api, context, binding) {
     if (context.publisher?.comment_id === binding.comment_id && context.publisher.updated_at === stamp) continue;
     const parent = lease.rollback || lease.publish || lease.restore || lease.retire;
     if (!parent || (lease.rollback && !lease.activate)) refusal('interface_return_unconfirmed');
-    history ??= R.boundedList(await get('/actions/workflows/modeled-conversion-value-export.yml/runs?head_sha='
-      + base + '&event=workflow_run&per_page=100'), 'workflow_runs', 'incomplete_interface_closers');
+    history ??= await readRuns(get, '/actions/workflows/modeled-conversion-value-export.yml/runs?head_sha='
+      + base + '&event=workflow_run', 'incomplete_interface_closers');
     const closers = history.filter(r => r.display_title === 'm3-return:v1:' + parent.id + ':1');
     if (closers.length !== 1 || closers[0].conclusion !== 'success') refusal('interface_return_unconfirmed');
     const [run] = closers;
