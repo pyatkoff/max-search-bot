@@ -1379,7 +1379,31 @@ for (const width of [390,430,768,1440]) {
     await check.click();
     await expect(preview).toContainText(intro+corrected+', итого 215 000 ₽ за всех.');
     await check.click();
+    await field.fill(intro+old+', итого 211 000 ₽ за двоих.');
+    await expect(review).toBeDisabled({timeout:1000});
+    await dialog.getByRole('button',{name:'Выделить сравнение'}).click();
+    expect(await selected()).toBe(old);
+    await page.keyboard.insertText(corrected);
+    await expect(review).toBeDisabled();
+    await dialog.getByRole('button',{name:'Выделить сумму'}).click();
+    expect(await selected()).toBe('211 000 ₽');
+    await page.keyboard.insertText('215 000 ₽');
+    await expect(field).toHaveValue(intro+corrected+', итого 215 000 ₽ за двоих.');
+    await expect(review).toBeEnabled();
+    await field.fill(intro+old+', итого на троих 211 000 ₽.');
+    await dialog.getByRole('button',{name:'Выделить состав группы'}).click();
+    expect(await selected()).toBe('на троих');
+    await page.keyboard.insertText('на двоих');
+    await expect(review).toBeDisabled();
+    await dialog.getByRole('button',{name:'Выделить сравнение'}).click();
+    expect(await selected()).toBe(old);
+    await field.fill(intro+corrected+', итого на двоих 211 000 ₽.');
+    await dialog.getByRole('button',{name:'Выделить сумму'}).click();
+    expect(await selected()).toBe('211 000 ₽');
+    await page.keyboard.insertText('215 000 ₽');
+    await expect(review).toBeEnabled();
     for (const claim of ['Второй дешевле на 4 тыс. ₽, всего 215 000 ₽.', 'Первый выгоднее на 4 000,01 ₽, цена 211 000 ₽.',
+      'Второй выгоднее на 3 000 ₽, цена за 2 туристов 215 000 ₽.',
       'Первый дешевле на 4 000 ₽, итого 215 000 ₽.', 'Второй выгоднее на 4 000 ₽.',
       'Второй дороже, итого 211 000 ₽ за всех.', 'Второй дешевле, цена 215 000 ₽.',
       'Вариант 2 дешевле на 4 тыс. ₽, итого 215 000 ₽ с багажом.',

@@ -531,7 +531,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (label[4]===(first?'первого':'второго') || label[5]===(first?'первый':'второй')) return false;
     // A difference followed by a full fare refers to the same option.
     // Split at the price label in the source, never at a decimal comma.
-    const fare=linkedFare(source,null,false);
+    // The fare can name the party before or after the amount. Its offsets
+    // here include the option label, unlike the body used by reviewTerms.
+    const fare=linkedFare(source,fareParty(source),false);
     const comparison=fare ? canonical(fare.terms.trimEnd()).toLowerCase().replace(baggageSuffix,'') : text;
     const tail=comparison.slice(label[0].length);
     const price=/^( на |, всего )(\d{1,3}(?: \d{3}){1,2}|\d{1,9})([.,]\d{1,2})? *(тыс(?:яч[аиу]?)?)? *(₽|руб(?:лей|ля|ль)?|р)?(?: за всех)?$/u.exec(tail);
@@ -637,8 +639,6 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         validity=deadline.validity;
         raw=deadline.terms;
       }
-      const comparison=comparisonConflict(raw,offers,start,revision);
-      if (comparison) return comparison;
       const label=/^(во? +(?:первом|втором) +варианте|(?:первый|второй) +вариант|вариант *№? *[12])(?: *[:—–-] *| +)/iu.exec(raw.replace(horizontalSpace,' '));
       const labelLength=label?.[0].length || 0;
       const stay=namedStay(raw.slice(labelLength).replace(horizontalSpace,' '),offers,revision);
@@ -648,6 +648,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const party=partyConflict(body,quote,group);
       if (party) return {required:true,conflict:party.conflict,action:'Выделить состав группы',
         range:[start+offset+party.offset,start+offset+party.end]};
+      const comparison=comparisonConflict(raw,offers,start,revision);
+      if (comparison) return comparison;
       const fare=linkedFare(body,group,stay.length,!!deadline);
       // A stated price with a validity window is a quote, even without a room.
       const timedTotal=deadline && fare?.labelIndex===0;
