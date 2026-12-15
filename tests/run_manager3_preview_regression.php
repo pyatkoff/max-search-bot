@@ -343,20 +343,41 @@ PHP, $currentClass);
     // boundary here too, including the installation with no legacy workspace.
     require_once $root.'/services/Manager3ReadV1.php';
     $binding = str_repeat('a',64);
-    $snapshot = ['ok'=>true,'viewer_id'=>1,'conversation'=>['id'=>7],'current_source_id'=>null,
-        'ghost_audit'=>null,'history'=>['mode'=>'latest','has_more'=>false],'messages'=>[]];
+    $snapshot = ['ok'=>true,'viewer_id'=>1,'conversation'=>['id'=>7,'project_key'=>'anytour',
+        'channel'=>'max','display_name'=>'Имя'],'current_source_id'=>null,
+        'ghost_audit'=>null,'history'=>['mode'=>'latest','has_more'=>false],'messages'=>[
+            ['id'=>5,'conversation_id'=>7,'sender_type'=>'customer','created_at'=>null,'text'=>'Тур / море',
+             'service_action'=>['type'=>'callback','label'=>'Показать'],
+             'attachments'=>[['type'=>'image','index'=>0,'revision'=>str_repeat('c',64)]]],
+            ['id'=>6,'conversation_id'=>7,'sender_type'=>'customer','created_at'=>null,'text'=>'','attachments'=>[true]],
+        ]];
     $transcript = $snapshot;
     unset($transcript['ghost_audit'], $transcript['current_source_id']);
     $prior = hash('sha256',json_encode([$binding,$transcript],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
     $extended = $snapshot + ['future_field'=>'must stay in APP'];
+    $extended['conversation']['private'] = 'future';
+    $extended['history']['private'] = 'future';
+    $extended['messages'][0]['private'] = 'future';
+    $extended['messages'][0]['service_action']['private'] = 'future';
+    $extended['messages'][0]['attachments'][0]['private'] = 'future';
     [$full,$digest] = Manager3ReadV1::project('conversation',$extended,$binding,'');
     m3check($full === $snapshot && $digest === $prior,'v1 retains the previous tab digest and response fields');
     [$short] = Manager3ReadV1::project('conversation',$extended,$binding,$prior);
     m3check(($short['same_transcript'] ?? null) === true && !isset($short['future_field']),'v1 legacy follow-up');
     [$fresh,$changed] = Manager3ReadV1::project('conversation',$extended,str_repeat('b',64),$prior);
     m3check($fresh === $snapshot && $changed !== $prior,'v1 requires fresh history on session change');
-    $inbox = ['ok'=>true,'viewer_id'=>1,'has_more'=>false,'conversations'=>[]];
-    m3check(Manager3ReadV1::project('inbox',$inbox + ['future_field'=>true],$binding,$prior) === [$inbox,null],
+    $extended['ghost_audit'] = ['viewer_id'=>1,'conversation_id'=>7,'state'=>'ready','draft'=>'Ответ',
+        'expires_at'=>'2030-01-01 01:00:00','latest_message_id'=>6,'last_tourist_message_id'=>6,'private'=>'future'];
+    $extended['current_source_id'] = 6;
+    [$delta] = Manager3ReadV1::project('conversation',$extended,$binding,$prior);
+    m3check($delta['ghost_audit']['draft'] === 'Ответ' && !isset($delta['ghost_audit']['private']),
+        'v1 keeps only the public suggestion fields after a transcript match');
+    $inbox = ['ok'=>true,'viewer_id'=>1,'has_more'=>false,'conversations'=>[
+        ['id'=>7,'project_key'=>'anytour','channel'=>'max','display_name'=>'Имя','last_preview_text'=>'Тур',
+        'priority_reason'=>'recent','next_action'=>'reply','fresh_question'=>true]]];
+    $additional = $inbox + ['future_field'=>true];
+    $additional['conversations'][0]['private'] = 'future';
+    m3check(Manager3ReadV1::project('inbox',$additional,$binding,$prior) === [$inbox,null],
         'v1 inbox excludes additional APP fields and transcript hints');
     $missing = false;
     try { Manager3ReadV1::project('conversation',$inbox,$binding,$prior); }
