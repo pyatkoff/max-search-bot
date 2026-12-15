@@ -3,6 +3,7 @@ import argparse
 from contextlib import contextmanager
 from dataclasses import astuple, dataclass, replace
 import fcntl
+from functools import partial
 from hashlib import sha256
 import json
 import os
@@ -237,6 +238,9 @@ def _check_window(pair, app, fd, monitor, app_fd, active_version, intent, read_i
         _exclusive(monitor, app_fd, 'APP')
         if os.path.samestat(os.fstat(app_fd), os.fstat(fd)):
             raise ValueError('distinct APP and Manager3 locks required')
+        # The last installation read in pair.recheck runs after the UI file
+        # checks. Both original lock descriptions must still be held then.
+        _locked(history.parent / 'manager3-ui-releases', fd)
         # A crash before writing operation.json also blocks checkout.
         if ('pending' in os.listdir(history) or available.resolve(strict=True) != available
                 or os.listdir(available)):
@@ -354,6 +358,17 @@ def _sync_dir(directory):
 
 
 @contextmanager
+def _pair_locks(monitor, lock):
+    with monitor.open('rb') as owner, lock.open('rb') as inner:
+        app_fd, fd = owner.fileno(), inner.fileno()
+        fcntl.flock(app_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _exclusive(monitor, app_fd, 'APP')
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _exclusive(lock, fd, 'Manager3')
+        yield app_fd, fd
+
+
+@contextmanager
 def _disposable_registry():
     """Only expose operations bound to this temporary tree, never a caller-supplied path."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -379,14 +394,7 @@ def _disposable_registry():
         lock = registry / 'operation.lock'
         lock.touch(exist_ok=False)
 
-        @contextmanager
-        def writer():
-            with monitor.open('rb') as owner, lock.open('rb') as inner:
-                app_fd, fd = owner.fileno(), inner.fileno()
-                fcntl.flock(app_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                _exclusive(monitor, app_fd, 'APP')
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                yield app_fd, fd
+        writer = partial(_pair_locks, monitor, lock)
 
         @contextmanager
         def switch(app_fd, fd, version, check, verify, *, intent_sha256=None, read_intent=None, rebound=None):
@@ -517,6 +525,70 @@ def _private_digest(path):
     return raw.decode('ascii'), identity
 
 
+def _private_directory(path):
+    info = path.lstat()
+    if (info.st_mode != (stat.S_IFDIR | 0o700) or info.st_uid != os.geteuid()
+            or path.resolve(strict=True) != path):
+        raise ValueError('invalid private Manager3 checkpoint directory')
+    return _identity(path)
+
+
+def _checkpoint_seal(spent, publisher, checkout, digest, identity):
+    return _digest(dict(schema='anytour.manager3-publisher-checkpoint.v1',
+                        publisher_sha256=publisher, checkout_sha256=checkout,
+                        checkpoint_sha256=digest, directory=_private_directory(spent), file=identity))
+
+
+def _checkpoint_completion(custody, ack, identity):
+    # The original APP installer must attest to this exact successful
+    # save. Neither visible file proves its own fsync completed.
+    return _digest(dict(schema='anytour.manager3-publisher-ack.v1',
+                        ack_sha256=ack, directory=_private_directory(custody), file=identity))
+
+
+def _read_checkpoint(app, registry, app_fd, fd, publisher, checkout, read_seal, record_digest=None):
+    monitor = app.parent / 'monitor.jsonl'
+    private = app.parent / 'publisher'
+    spent = private / 'spent'
+    custody = app.parent / 'publisher-receipts'
+    record = spent / 'checkpoint'
+    receipt = custody / 'ack'
+    _exclusive(monitor, app_fd, 'APP')
+    _locked(registry, fd)
+    expected = read_seal() if callable(read_seal) else None
+    _private_directory(private)
+    _private_directory(spent)
+    _private_directory(custody)
+    if (not isinstance(expected, str) or os.listdir(private) != ['spent']
+            or os.listdir(spent) != ['checkpoint'] or os.listdir(custody) != ['ack']):
+        raise ValueError('missing private Manager3 checkpoint acknowledgement')
+    digest, identity = _private_digest(record)
+    ack, receipt_id = _private_digest(receipt)
+    confirmed = _checkpoint_completion(custody, ack, receipt_id)
+    if record_digest is not None:
+        confirmed = _digest(dict(record_sha256=record_digest, completion_sha256=confirmed))
+    if (ack != _checkpoint_seal(spent, publisher, checkout, digest, identity)
+            or confirmed != expected or _identity(record) != identity):
+        raise ValueError('changed private Manager3 checkpoint')
+    _exclusive(monitor, app_fd, 'APP')
+    _locked(registry, fd)
+    return digest
+
+
+def _resume_checkpoint(app, registry, prepared, app_fd, fd, *, active_version, publisher_sha256,
+                       read_intent, read_seal, record_digest, read_record):
+    """Read-only fixture recovery. Requires fresh owner evidence and both existing locks."""
+    checkout = prepared._checkout_intent(active_version, publisher_sha256, read_intent)
+
+    def checkpoint():
+        return _read_checkpoint(app, registry, app_fd, fd, publisher_sha256, _digest(checkout), read_seal, record_digest)
+
+    return prepared.resume_after_checkout(
+        app, fd, app_fd=app_fd, monitor=app.parent / 'monitor.jsonl', active_version=active_version,
+        publisher_sha256=publisher_sha256, read_intent=read_intent, read_checkpoint=checkpoint,
+        record_digest=record_digest, read_record=read_record)
+
+
 @contextmanager
 def _disposable_publisher():
     """One synthetic checkout attempt. No path, lease, checkout or UI writer of its own."""
@@ -535,13 +607,6 @@ def _disposable_publisher():
         _sync_dir(app.parent)
         provisioned = _identity(private), _identity(available), _identity(custody)
 
-        def directory(path):
-            info = path.lstat()
-            if (info.st_mode != (stat.S_IFDIR | 0o700) or info.st_uid != os.geteuid()
-                    or path.resolve(strict=True) != path):
-                raise ValueError('invalid private Manager3 checkpoint directory')
-            return _identity(path)
-
         def write(path, digest):
             output = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             try:
@@ -554,46 +619,13 @@ def _disposable_publisher():
             _sync_dir(path.parent)
             return info.st_dev, info.st_ino, info.st_ctime_ns
 
-        def seal(publisher, checkout, digest, identity):
-            return _digest(dict(schema='anytour.manager3-publisher-checkpoint.v1',
-                                publisher_sha256=publisher, checkout_sha256=checkout,
-                                checkpoint_sha256=digest, directory=directory(spent), file=identity))
-
-        def completion(ack, identity):
-            # The original APP installer must attest to this exact successful
-            # save. Neither visible file proves its own fsync completed.
-            return _digest(dict(schema='anytour.manager3-publisher-ack.v1',
-                                ack_sha256=ack, directory=directory(custody), file=identity))
-
-        def read(app_fd, fd, publisher, checkout, read_seal, record_digest=None):
-            _exclusive(monitor, app_fd, 'APP')
-            _locked(registry, fd)
-            expected = read_seal() if callable(read_seal) else None
-            directory(private)
-            directory(spent)
-            directory(custody)
-            if (not isinstance(expected, str) or os.listdir(private) != ['spent']
-                    or os.listdir(spent) != ['checkpoint'] or os.listdir(custody) != ['ack']):
-                raise ValueError('missing private Manager3 checkpoint acknowledgement')
-            digest, identity = _private_digest(record)
-            ack, receipt_id = _private_digest(receipt)
-            confirmed = completion(ack, receipt_id)
-            if record_digest is not None:
-                confirmed = _digest(dict(record_sha256=record_digest, completion_sha256=confirmed))
-            if (ack != seal(publisher, checkout, digest, identity)
-                    or confirmed != expected or _identity(record) != identity):
-                raise ValueError('changed private Manager3 checkpoint')
-            _exclusive(monitor, app_fd, 'APP')
-            _locked(registry, fd)
-            return digest
-
         def save(prepared, app_fd, fd, *, active_version, publisher_sha256, read_intent):
             context = dict(monitor=monitor, app_fd=app_fd, active_version=active_version,
                            publisher_sha256=publisher_sha256, read_intent=read_intent)
             evidence, checked = prepared.capture_for_rebind(app, fd, **context)
-            if (directory(private) != provisioned[0] or os.listdir(private) != ['available']
-                    or directory(available) != provisioned[1] or os.listdir(available)
-                    or directory(custody) != provisioned[2] or os.listdir(custody)):
+            if (_private_directory(private) != provisioned[0] or os.listdir(private) != ['available']
+                    or _private_directory(available) != provisioned[1] or os.listdir(available)
+                    or _private_directory(custody) != provisioned[2] or os.listdir(custody)):
                 raise FileExistsError('already attempted Manager3 checkpoint')
             # Consume the pre-provisioned slot durably before any record I/O.
             # No cleanup, retry or reconstruction after loss or uncertainty.
@@ -606,31 +638,21 @@ def _disposable_publisher():
             identity = write(record, digest)
             _, fresh = prepared.capture_for_rebind(app, fd, **context)
             if (fresh.private_checkpoint_sha256() != digest or _private_digest(record) != (digest, identity)
-                    or directory(custody) != provisioned[2] or os.listdir(custody)):
+                    or _private_directory(custody) != provisioned[2] or os.listdir(custody)):
                 raise ValueError('changed private Manager3 checkpoint before acknowledgement')
-            ack = seal(publisher_sha256, checked.checkout_sha256, digest, identity)
+            ack = _checkpoint_seal(spent, publisher_sha256, checked.checkout_sha256, digest, identity)
             _check_intent(evidence['intent'], read_intent)
             _exclusive(monitor, app_fd, 'APP')
             _locked(registry, fd)
-            confirmed = completion(ack, write(receipt, ack))
+            confirmed = _checkpoint_completion(custody, ack, write(receipt, ack))
             _, fresh = prepared.capture_for_rebind(app, fd, **context)
-            stored = read(app_fd, fd, publisher_sha256, checked.checkout_sha256, lambda: confirmed)
+            stored = _read_checkpoint(app, registry, app_fd, fd, publisher_sha256, checked.checkout_sha256,
+                                      lambda: confirmed)
             if stored != fresh.private_checkpoint_sha256():
                 raise ValueError('changed private Manager3 checkpoint before checkout')
             return evidence, confirmed
 
-        def resume(prepared, app_fd, fd, *, active_version, publisher_sha256, read_intent, read_seal,
-                   record_digest, read_record):
-            checkout = prepared._checkout_intent(active_version, publisher_sha256, read_intent)
-
-            def checkpoint():
-                return read(app_fd, fd, publisher_sha256, _digest(checkout), read_seal, record_digest)
-
-            return prepared.resume_after_checkout(
-                app, fd, app_fd=app_fd, monitor=monitor, active_version=active_version,
-                publisher_sha256=publisher_sha256, read_intent=read_intent, read_checkpoint=checkpoint,
-                record_digest=record_digest, read_record=read_record)
-
+        resume = partial(_resume_checkpoint, app, registry)
         yield app, registry, writer, switch, save, resume
 
 
@@ -645,7 +667,8 @@ def _read_versions(app, fd, registry, active, retained):
         if any(other[name] != expected[name] for name in ui.INTERFACE):
             raise ValueError('lost retained Manager3 asset')
     finally:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        # Another writer during the PHP readback ends this observation.
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     if state != _pair_state(app, fd, registry, active, retained):
         raise ValueError('stale Manager3 pair')
     return dict(version=active.receipt[2], assets=_hashes(visible),

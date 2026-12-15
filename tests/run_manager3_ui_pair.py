@@ -143,6 +143,7 @@ class Pair(unittest.TestCase):
             prior = pair.prepare_received_switch(self.repo, a, **evidence)
             return prepare(prepared, prior)
 
+        self.review_inputs = dict(prior=record, current=a, preparation=prepared, fixture_sha256=digest)
         self.rebuild_reviewed_pair = rebuild_reviewed_pair
         ready = prepare(prepared)
         # A second valid merge of A has the same tree and a different identity.
@@ -461,7 +462,7 @@ class Pair(unittest.TestCase):
                 self.assertEqual(pointer.readlink(), registry / active)
                 self.assertFalse((history / 'pending').exists())
 
-    def core_receipt(self, rebind=False, resume=False):
+    def core_receipt(self, rebind=False, resume=False, *, stop_phase=None, handoff=None):
         ready, receipts, proof = self.received_inputs()
         self.local.git('checkout', '-q', '--detach', self.base)
         candidate = self.local.commit('unrelated.txt')
@@ -488,6 +489,8 @@ class Pair(unittest.TestCase):
         checkouts = []
         a, b = ready.current.expected, ready.successor.expected
         for receipt, active, retained, phase in zip(receipts, (a, b), (b, a), ('before', 'switched')):
+            if stop_phase is not None and phase != stop_phase:
+                continue
             with pair._disposable_publisher() as (app, registry, writer, switch, save, recover):
                 app.mkdir()
                 ui.git(app, 'init', '-q', '--template=')
@@ -505,7 +508,7 @@ class Pair(unittest.TestCase):
                 ordered = receipts if phase == 'before' else receipts[::-1]
                 if resume:
                     checkouts.append(self.restart_after_checkout(
-                        prepared, ordered, app, registry, writer, switch, intent, proof, phase, save, recover))
+                        prepared, ordered, app, registry, writer, switch, intent, proof, phase, save, recover, handoff))
                     continue
                 with writer() as (app_fd, fd):
                     def check(read, outer=app_fd, journal=monitor_path):
@@ -572,7 +575,7 @@ class Pair(unittest.TestCase):
         return pair._digest(reading)
 
     def restart_after_checkout(self, prepared, receipts, app, registry, writer, switch, intent, proof, phase,
-                               save, recover):
+                               save, recover, handoff=None):
         ready, candidate = prepared.pair, prepared.candidate
         version = intent['active']['version']
         active, retained = ready.current.expected, ready.successor.expected
@@ -608,6 +611,9 @@ class Pair(unittest.TestCase):
                 pair._sync_dir(app.parent)
                 pending.unlink()
                 pair._sync_dir(app.parent)
+                if handoff:
+                    handoff(dict(**self.review_inputs, source=self.repo.name, tree=app.parent.name,
+                                 intent=intent, record=record, seal=seal, reading=pair._digest(proof[phase])))
                 os._exit(75)
 
         def restart():
@@ -625,6 +631,8 @@ class Pair(unittest.TestCase):
                 self.assertNotIn(path.read_text(), wire)
             result.write_text(wire)
 
+        if handoff:
+            interrupt()  # The entire test interpreter exits, including its fixture owner.
         owner = self.publisher_process(interrupt, 75)
         continuation = self.publisher_process(restart, 0)
         self.assertNotEqual(owner.pid, continuation.pid)
@@ -1333,8 +1341,18 @@ class Pair(unittest.TestCase):
             self.run_pair()
 
 
+class Restart(unittest.TestCase):
+    def test_resume_without_original_interpreter(self):
+        from manager3_pair_restart import restart_receipt
+        proof = restart_receipt()
+        self.assertEqual(len(proof['checkouts']), 2)
+
+
 if __name__ == '__main__':
-    if sys.argv[1:] in (['--receipt'], ['--before-write-receipt'], ['--switch-receipt'], ['--core-receipt'],
+    if sys.argv[1:] == ['--restart-receipt']:
+        from manager3_pair_restart import restart_receipt
+        print(json.dumps(restart_receipt(), sort_keys=True))
+    elif sys.argv[1:] in (['--receipt'], ['--before-write-receipt'], ['--switch-receipt'], ['--core-receipt'],
                         ['--rebind-receipt'], ['--resume-receipt']):
         fixture = Pair()
         try:
