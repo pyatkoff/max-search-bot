@@ -216,11 +216,28 @@ class Pair(unittest.TestCase):
             self.assertEqual(case['rebind']['restored_sha256'], case['before_sha256'])
 
     def test_resume_after_publisher_exit(self):
-        proof = self.core_receipt(resume=True)
+        with patch.object(multiprocessing, 'Pipe', side_effect=AssertionError('surviving publisher channel')):
+            proof = self.core_receipt(resume=True)
         self.assertEqual(len(proof['checkouts']), 2)
         for case in proof['checkouts']:
             self.assertEqual(case['publisher_exit'], 75)
             self.assertEqual(case['rebind']['restored_sha256'], case['before_sha256'])
+
+    def publisher_process(self, target, status):
+        process = multiprocessing.get_context('fork').Process(target=target)
+        process.start()
+        process.join(30)
+        if process.is_alive():
+            process.kill()
+            process.join()
+        self.assertEqual(process.exitcode, status)
+        return process
+
+    def installation_seal(self, app):
+        files = os.listdir(app.parent)
+        if 'installation' not in files or 'installation.pending' in files:
+            return None
+        return pair._private_digest(app.parent / 'installation')[0]
 
     def test_private_checkpoint_stops_before_replay(self):
         ready, receipts, _ = self.received_inputs()
@@ -237,7 +254,11 @@ class Pair(unittest.TestCase):
         del intent['candidate']
         for case in ('slot_sync', 'short', 'file_sync', 'directory_sync', 'revoked', 'loss', 'copy',
                      'symbolic', 'hardlink', 'mode', 'directory_mode', 'truncated', 'extra', 'malformed',
-                     'app_unlock', 'ui_unlock'):
+                     'app_unlock', 'ui_unlock', 'ack_file_sync', 'ack_directory_sync', 'ack_short',
+                     'ack_loss', 'ack_copy', 'ack_symbolic', 'ack_hardlink', 'ack_mode', 'ack_directory_mode',
+                     'ack_truncated', 'ack_extra', 'ack_malformed', 'ack_revoked', 'ack_app_unlock',
+                     'ack_ui_unlock', 'both_lost', 'ack_swapped', 'crash_ack', 'crash_saved',
+                     'crash_checkout', 'crash_installation', 'crash_linked'):
             with self.subTest(case=case), pair._disposable_publisher() as (app, registry, writer, _, save, resume):
                 self.install_pair(ready, app, registry)
                 pointer = registry / 'current'
@@ -245,8 +266,51 @@ class Pair(unittest.TestCase):
                 history = registry.parent / 'manager3-ui-operations'
                 private = app.parent / 'publisher'
                 path = private / 'spent/checkpoint'
+                receipt = app.parent / 'publisher-receipts/ack'
                 head = app / '.git/HEAD'
                 unchanged = tuple(map(pair._identity, (pointer, history)))
+                if case.startswith('crash_'):
+                    def interrupt():
+                        fsync = os.fsync
+
+                        def uncertain(fd):
+                            fsync(fd)
+                            if case == 'crash_ack' and receipt.exists():
+                                os._exit(75)
+
+                        with writer() as (outer, inner), patch.object(os, 'fsync', uncertain):
+                            _, completed = save(prepared, outer, inner, read_intent=lambda: prior, **context)
+                            if case == 'crash_saved':
+                                os._exit(75)
+                            head.write_text(candidate + '\n')
+                            if case in ('crash_installation', 'crash_linked'):
+                                value = pair._digest(dict(record_sha256=pair._digest(record),
+                                                          completion_sha256=completed))
+                                pending = app.parent / 'installation.pending'
+                                pending.write_text(value)
+                                if case == 'crash_linked':
+                                    os.link(pending, app.parent / 'installation')
+                            os._exit(75)
+
+                    def restart():
+                        with writer() as (outer, inner), patch.object(os, 'write', side_effect=AssertionError('replay')):
+                            if case in ('crash_ack', 'crash_saved'):
+                                with self.assertRaisesRegex(FileExistsError, 'already attempted'):
+                                    save(prepared, outer, inner, read_intent=lambda: prior, **context)
+                            else:
+                                with self.assertRaisesRegex(ValueError, 'private Manager3 checkpoint'):
+                                    resume(prepared, outer, inner, read_seal=lambda: self.installation_seal(app),
+                                           read_intent=lambda: intent, record_digest=pair._digest(record),
+                                           read_record=lambda: record, **context)
+
+                    self.publisher_process(interrupt, 75)
+                    self.assertEqual(receipt.stat().st_size, 64)
+                    evidence = tuple(map(pair._identity, (path, receipt, head)))
+                    self.publisher_process(restart, 0)
+                    self.assertEqual(tuple(map(pair._identity, (path, receipt, head))), evidence)
+                    self.assertEqual(tuple(map(pair._identity, (pointer, history))), unchanged)
+                    continue
+
                 with writer() as (outer, inner), patch.object(ui, 'git', side_effect=AssertionError('Git in guard')):
                     def attempt(read=lambda: prior):
                         return save(prepared, outer, inner, read_intent=read, **context)
@@ -264,7 +328,8 @@ class Pair(unittest.TestCase):
 
                     ack = None
                     if case.endswith('_sync'):
-                        index = ('slot_sync', 'file_sync', 'directory_sync').index(case)
+                        index = ('slot_sync', 'file_sync', 'directory_sync',
+                                 'ack_file_sync', 'ack_directory_sync').index(case)
                         fsync = os.fsync
                         syncs = iter(range(index + 1))
 
@@ -278,52 +343,68 @@ class Pair(unittest.TestCase):
                             attempt()
                         if index:
                             self.assertEqual(path.stat().st_size, 64)
-                    elif case == 'short':
+                        if index >= 3:
+                            self.assertEqual(receipt.stat().st_size, 64)
+                    elif case in ('short', 'ack_short'):
                         write = os.write
-                        with patch.object(os, 'write', lambda fd, data: write(fd, data[:10])), \
-                                self.assertRaisesRegex(OSError, 'short Manager3'):
+
+                        def short(fd, data):
+                            return write(fd, data[:10] if case == 'short' or receipt.exists() else data)
+
+                        with patch.object(os, 'write', short), self.assertRaisesRegex(OSError, 'short Manager3'):
                             attempt()
-                    elif case == 'revoked':
+                    elif case in ('revoked', 'ack_revoked'):
+                        trigger = receipt if case == 'ack_revoked' else path
                         with self.assertRaisesRegex(ValueError, 'stale Manager3 publisher'):
-                            attempt(lambda: dict(prior, revoked=path.exists()))
-                        self.assertEqual(path.stat().st_size, 64)
+                            attempt(lambda: dict(prior, revoked=trigger.exists()))
+                        self.assertEqual(trigger.stat().st_size, 64)
                     elif case.endswith('_unlock'):
-                        lock = outer if case == 'app_unlock' else inner
+                        lock = outer if case.endswith('app_unlock') else inner
+                        trigger = path if case.startswith('ack_') else private / 'spent'
 
                         def drop_lock():
-                            if (private / 'spent').exists():
+                            if trigger.exists():
                                 fcntl.flock(lock, fcntl.LOCK_UN)
                             return prior
 
                         with self.assertRaisesRegex(ValueError, 'exclusive'):
                             attempt(drop_lock)
-                        self.assertFalse(path.exists())
+                        self.assertFalse((receipt if case.startswith('ack_') else path).exists())
                         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     else:
-                        _, ack = attempt()
+                        _, confirmed = attempt()
+                        ack = pair._digest(dict(record_sha256=pair._digest(record), completion_sha256=confirmed))
                     self.assertEqual(head.read_text(), self.base + '\n')
                     self.assertEqual(os.listdir(private), ['spent'])
-                    if case == 'loss':
+                    damage = case.removeprefix('ack_')
+                    if case == 'both_lost':
+                        receipt.unlink()
                         path.unlink()
-                    elif case == 'copy':
+                    elif case == 'ack_swapped':
+                        receipt.write_bytes(path.read_bytes())
+                    if case.startswith('ack_'):
+                        path = receipt
+                    if damage == 'loss':
+                        path.unlink()
+                    elif damage == 'copy':
                         replacement = app.parent / 'duplicate'
                         shutil.copy(path, replacement)
                         replacement.replace(path)
-                    elif case == 'symbolic':
+                    elif damage == 'symbolic':
                         duplicate = app.parent / 'linked'
                         path.rename(duplicate)
                         path.symlink_to(duplicate)
-                    elif case == 'hardlink':
+                    elif damage == 'hardlink':
                         os.link(path, app.parent / 'extra-link')
-                    elif case == 'mode':
+                    elif damage == 'mode':
                         path.chmod(0o644)
-                    elif case == 'directory_mode':
+                    elif damage == 'directory_mode':
                         path.parent.chmod(0o755)
-                    elif case == 'truncated':
+                    elif damage == 'truncated':
                         path.write_bytes(path.read_bytes()[:60])
-                    elif case == 'extra':
+                    elif damage == 'extra':
                         path.write_bytes(path.read_bytes() + b'\n')
-                    elif case == 'malformed':
+                    elif damage == 'malformed':
                         path.write_bytes(b'\xff' * 64)
                     with self.assertRaisesRegex(FileExistsError, 'already attempted'):
                         attempt()
@@ -497,45 +578,59 @@ class Pair(unittest.TestCase):
         active, retained = ready.current.expected, ready.successor.expected
         if version != active.receipt[2]:
             active, retained = retained, active
-        # Model the original publisher's separate, private custody of its acknowledgement.
-        receiver, sender = multiprocessing.Pipe(duplex=False)
-        self.addCleanup(receiver.close)
-        self.addCleanup(sender.close)
+        # The harness predates both processes. No private digest, descriptor,
+        # captured state or acknowledgement travels from one process to the next.
         context = dict(active_version=version, publisher_sha256=intent['publisher_sha256'], read_intent=lambda: intent)
+        installation = app.parent / 'installation'
+        pending = app.parent / 'installation.pending'
+        result = app.parent / 'public-result.json'
 
         def interrupt():
             with writer() as (app_fd, fd):
                 self.assertEqual(self.roundtrip(ready, receipts, app, registry, app_fd, fd, switch, proof),
                                  pair._digest(proof[phase]))
-                observed, ack = save(prepared, app_fd, fd, **context)
-                self.assertNotIn(ack, json.dumps(observed))
+                observed, confirmed = save(prepared, app_fd, fd, **context)
+                self.assertNotIn(confirmed, json.dumps(observed))
                 self.assertNotIn((app.parent / 'publisher/spent/checkpoint').read_text(), json.dumps(observed))
-                sender.send_bytes(ack.encode('ascii'))
                 ui.git(app, 'checkout', '-q', '--detach', candidate)
+                # Stand-in for the original installer's independent trusted
+                # result. A completed checkpoint alone cannot attest a checkout.
+                record = fixture_record(candidate, '12')
+                seal = pair._digest(dict(record_sha256=pair._digest(record), completion_sha256=confirmed))
+                with open(pending, 'xb', opener=lambda name, flags: os.open(name, flags, 0o600)) as stream:
+                    self.assertEqual(stream.write(seal.encode('ascii')), 64)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                pair._sync_dir(app.parent)
+                # Never replace an existing result. Both names are refused
+                # until the original pending entry has gone away.
+                os.link(pending, installation)
+                pair._sync_dir(app.parent)
+                pending.unlink()
+                pair._sync_dir(app.parent)
                 os._exit(75)
 
-        owner = multiprocessing.get_context('fork').Process(target=interrupt)
-        owner.start()
-        owner.join(30)
-        if owner.is_alive():
-            owner.kill()
-            owner.join()
-        self.assertEqual(owner.exitcode, 75)
-        sender.close()
-        ack = receiver.recv_bytes(64).decode('ascii')
-        self.assertEqual(ui.git(app, 'rev-parse', 'HEAD').decode().strip(), candidate)
-        # No captured object or inherited lock. Resolve the candidate again.
-        rebuilt = self.rebuild_reviewed_pair().prepare_next_core(app, candidate)
-        with writer() as (app_fd, fd), patch.object(ui, 'git', side_effect=AssertionError('Git on resume')):
-            with self.assertRaisesRegex(ValueError, 'changed Manager3 checkout'):
-                save(rebuilt, app_fd, fd, **context)
-            after = pair._read_versions(app, fd, registry, active, retained)
-            self.assertEqual(after, proof[phase])
-            result = self.rebind(rebuilt, receipts, app, registry, app_fd, fd, switch, proof,
-                                 checkpoint=(recover, ack))
+        def restart():
+            self.assertEqual(ui.git(app, 'rev-parse', 'HEAD').decode().strip(), candidate)
+            rebuilt = self.rebuild_reviewed_pair().prepare_next_core(app, candidate)
+            with writer() as (app_fd, fd), patch.object(ui, 'git', side_effect=AssertionError('Git on resume')):
+                with self.assertRaisesRegex(ValueError, 'changed Manager3 checkout'):
+                    save(rebuilt, app_fd, fd, **context)
+                after = pair._read_versions(app, fd, registry, active, retained)
+                self.assertEqual(after, proof[phase])
+                rebound = self.rebind(rebuilt, receipts, app, registry, app_fd, fd, switch, proof,
+                                      checkpoint=(recover, lambda: self.installation_seal(app)))
+            wire = json.dumps(dict(after_sha256=pair._digest(after), rebind=rebound))
+            for path in (installation, app.parent / 'publisher/spent/checkpoint', app.parent / 'publisher-receipts/ack'):
+                self.assertNotIn(path.read_text(), wire)
+            result.write_text(wire)
+
+        owner = self.publisher_process(interrupt, 75)
+        continuation = self.publisher_process(restart, 0)
+        self.assertNotEqual(owner.pid, continuation.pid)
         return dict(active=version, retained=retained.receipt[2], publisher_exit=owner.exitcode,
                     intent_sha256=pair._digest(intent), before_sha256=pair._digest(proof[phase]),
-                    after_sha256=pair._digest(after), rebind=result)
+                    **json.loads(result.read_text()))
 
     def rebind(self, prepared, receipts, app, registry, app_fd, fd, switch, proof, *, captured=None, checkpoint=None):
         candidate, old = prepared.candidate, prepared.pair
@@ -567,17 +662,26 @@ class Pair(unittest.TestCase):
             args.update(active_version=active)
             if 'read_checkpoint' in changes:
                 return prepared.resume_after_checkout(app, inner, **{**args, **changes})
-            recover, ack = checkpoint
+            recover, read_seal = checkpoint
             del args['monitor']
-            args['read_seal'] = lambda: ack
+            args['read_seal'] = read_seal
             return recover(prepared, fd=inner, **{**args, **changes})
 
         if checkpoint:
             private = (app.parent / 'publisher/spent/checkpoint').read_text()
-            _, ack = checkpoint
-            for bad in (None, private, pair._digest(previous), pair._digest(intent), '0' * 64):
+            _, read_seal = checkpoint
+            ack = read_seal()
+            receipt = (app.parent / 'publisher-receipts/ack').read_text()
+            for bad in (None, private, receipt, pair._digest(previous), pair._digest(intent), '0' * 64):
                 with self.assertRaisesRegex(ValueError, 'private Manager3 checkpoint'):
                     bind(read_seal=iter((ack, bad)).__next__)
+            # A different successful run at the same SHA with an updated
+            # intent still lacks this installer's original completion proof.
+            another = fixture_record(candidate, '13')
+            other_digest = pair._digest(another)
+            with self.assertRaisesRegex(ValueError, 'private Manager3 checkpoint'):
+                bind(read_intent=lambda: dict(intent, record_sha256=other_digest),
+                     read_record=lambda: another, record_digest=other_digest)
             with self.assertRaisesRegex(ValueError, 'missing private'):
                 bind(read_checkpoint=None)
             for bad in (None, pair._digest(previous), pair._digest(intent), '0' * 64):
