@@ -134,6 +134,18 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
   const [listed]=await H.inventory(read,input,true);
   check(listed.id===run && listed.created_at===parent.created_at && listed.updated_at===parent.updated_at,
     'manager3_request_changed');
+  // Immutable asset URLs keep working after a different release. Across
+  // APP installs inspect the entire interval, including intermediate heads
+  // and failed or unrecognized requests. Require the original as an anchor.
+  const checkInterval=async()=>{
+    if(base===installed)return;
+    const runs=R.boundedList(await get('/actions/workflows/manager3-ui-route.yml/runs?created='+
+      encodeURIComponent('>='+slot.updated_at)+'&per_page=100'),'workflow_runs','manager3_route_inventory');
+    check(runs.length===1 && runs[0].id===run && runs[0].created_at===parent.created_at &&
+      runs[0].updated_at===parent.updated_at,'manager3_intervening_request');
+    H.ownerRun(runs[0],base,action,slot,true);
+  };
+  await checkInterval();
   const {proof,ref}=await H.evidence(read,parent,action);
   // A subsequent APP has its own terminal. Recover the historical installation
   // from the diagnostics history, and bind its digest to the original closer.
@@ -166,6 +178,7 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
       served:action==='publish'?pin.assets:prior,retained:action==='publish'?prior:pin.assets}),'manager3_unconfirmed');
   check(await readback(r,pin,web)===8,'manager3_terminal_web');
   await R.requireOps(read,installed);
+  await checkInterval();
   const latest=await R.readRecord(read);
   check(latest.blob===current.blob && latest.record_digest===current.record_digest &&
     await released()===stamp,'manager3_verify_changed');

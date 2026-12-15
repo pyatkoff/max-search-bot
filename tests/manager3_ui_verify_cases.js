@@ -75,12 +75,20 @@ module.exports=async function cases({f,result}) {
     const jobs=[job(closer,'configure',14,[]),job(closer,'release-slot',15,[
       'Prepare the exact release proof before terminal publication',R.TERMINAL_BINDING_STEP+R.digest(terminal),R.TERMINAL_STEP])];
     const prior='3'.repeat(40);
+    const acrossApps='/actions/workflows/manager3-ui-route.yml/runs?created='+
+      encodeURIComponent('>='+slot.updated_at)+'&per_page=100';
+    let inventory=list('workflow_runs',[request]), snapshots=0;
     const api=async(method,url,...args)=>{
       assert.equal(method,'GET');
       const p=url.slice(R.API_ROOT.length);
       if(p==='/issues/comments/'+slot.comment_id)return comment;
       if(p==='/actions/runs/'+request.id)return request;
-      if(p.startsWith('/actions/workflows/manager3-ui-route.yml/'))return list('workflow_runs',[request]);
+      if(p===acrossApps) {
+        snapshots++;
+        return inventory;
+      }
+      if(p==='/actions/workflows/manager3-ui-route.yml/runs?head_sha='+base+'&event=workflow_dispatch&per_page=100')
+        return list('workflow_runs',[request]);
       if(p.startsWith('/actions/workflows/modeled-conversion-value-export.yml/'))return list('workflow_runs',[closer]);
       if(p.startsWith('/commits?sha='+next.head+'&path=deploy_status.json&until='))return [{sha:prior}];
       if(p==='/compare/'+prior+'...'+next.head+'?per_page=1')return {status:'ahead',merge_base_commit:{sha:prior}};
@@ -107,6 +115,7 @@ module.exports=async function cases({f,result}) {
     assert.equal(accepted.perform_actions,false);
     assert.equal(accepted.installed,installed);
     assert.equal(accepted.target_at_switch,target);
+    assert.equal(snapshots,installed===base?0:2);
     const shifted=async(method,url,...args)=>url.endsWith('/actions/runs/'+(request.id+1))?request:api(method,url,...args);
     shifted.artifact=api.artifact;
     await assert.rejects(verify({...options,api:shifted,pins:{...pins,run:request.id+1}}),{code:'manager3_request_changed'});
@@ -119,6 +128,26 @@ module.exports=async function cases({f,result}) {
     }}),{code:'manager3_verify_changed'});
     comment.updated_at=previousStamp;
     if(installed!==base) {
+      // The old head still lists only the genuine request. Both sets of
+      // immutable URLs work even when another APP has since switched the UI.
+      const later={...request,id:5402,head_sha:installed,created_at:time(115),updated_at:time(135)};
+      const intermediate={...later,head_sha:'6'.repeat(40),created_at:time(75),updated_at:time(85)};
+      for(const row of [later,intermediate,{...later,conclusion:'failure'},
+        {...intermediate,status:'queued',conclusion:null},
+        {...later,display_title:'unknown',event:'push',head_sha:null}]) {
+        inventory=list('workflow_runs',[request,row]);
+        await assert.rejects(verify(options),{code:'manager3_intervening_request'});
+      }
+      inventory={...list('workflow_runs',[request]),total_count:2};
+      await assert.rejects(verify(options),{code:'manager3_route_inventory'});
+      inventory=list('workflow_runs',[]);
+      await assert.rejects(verify(options),{code:'manager3_intervening_request'});
+      inventory=list('workflow_runs',[request]);
+      await assert.rejects(verify({...options,web:url=>{
+        inventory=list('workflow_runs',[later,request]);
+        return web(url);
+      }}),{code:'manager3_intervening_request'});
+      inventory=list('workflow_runs',[request]);
       const wrongHistory=async(method,url,...args)=>url.includes('/commits?sha=')?[]:api(method,url,...args);
       wrongHistory.artifact=api.artifact;
       await assert.rejects(verify({...options,api:wrongHistory}),{code:'manager3_original_installation'});
