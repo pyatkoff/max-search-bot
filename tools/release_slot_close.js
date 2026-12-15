@@ -217,14 +217,15 @@ async function skippedManager3Tail(run,runs,c,get,origins) {
   requireValue(id(parentId)&&run.id!==c.run&&!origins.has(parentId),'manager3_tail_origin');
   origins.add(parentId);
   const parent=runs.find(r=>r.id===parentId);
-  validRun(parent,c,PREFIX+'manager3-ui-route.yml','workflow_dispatch','Manager3 interface request');
-  validRun(run,c,CLOSER,'workflow_run','Configure AnyTour modeled value goal',match[0]);
-  const title=typeof parent.display_title==='string'
+  const title=typeof parent?.display_title==='string'
     &&/^m3-ui:v1:(?:activate|rollback):([1-9][0-9]*):(.+)$/.exec(parent.display_title);
+  requireValue(title&&id(Number(title[1]))&&release.stamp(title[2])&&title[2]<=parent.created_at,
+    'manager3_tail_parent');
+  validRun(parent,c,PREFIX+'manager3-ui-route.yml','workflow_dispatch','Manager3 interface request',title[0]);
+  validRun(run,c,CLOSER,'workflow_run','Configure AnyTour modeled value goal',match[0]);
   requireValue([parent,run].every(r=>r.head_commit?.id===c.sha&&r.repository?.full_name===REPOSITORY
     &&r.repository.id===1342493152&&r.head_repository.id===r.repository.id)
     &&parent.actor?.id===226193297&&parent.triggering_actor?.id===226193297
-    &&title&&id(Number(title[1]))&&stamp(title[2])&&title[2]<=parent.created_at
     &&parent.status==='completed'&&['failure','skipped'].includes(parent.conclusion)
     &&stamp(parent.updated_at)&&parent.created_at<=parent.updated_at&&parent.updated_at<=run.created_at,
     'manager3_tail_parent');
@@ -1013,8 +1014,8 @@ async function resumePublication({env,event,api,proofFile}) {
 function makeApi(token, fetchImpl = globalThis.fetch) {
   requireValue(typeof token === 'string' && token.length > 0 && typeof fetchImpl === 'function', 'missing_capability');
   const read=release.makeReadApi(token,fetchImpl);
-  const api=async (method, path, body, raw = false) => {
-    if(method==='GET')return read(method,path,body,raw);
+  const api=async (method, path, body, raw = false, signal = null) => {
+    if(method==='GET')return read(method,path,body,raw,signal);
     requireValue(['POST', 'PATCH'].includes(method) && path.startsWith('/repos/' + REPOSITORY + '/')
       && !/[\r\n\\]/.test(path), 'invalid_request');
     const comment=/^\/repos\/pyatkoff\/max-search-bot\/issues\/comments\/[1-9][0-9]*$/.test(path);

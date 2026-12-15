@@ -7,8 +7,55 @@ const C = require('./release_slot_close');
 const A = require('./manager3_app_admission');
 const H = require('./manager3_app_history');
 const {readback} = require('./manager3_app_publish');
+const {setTimeout:wait} = require('node:timers/promises');
 const check = R.requireValue;
 const member='deployment-release-publication.json';
+
+const prepareStep='Prepare the exact release proof before terminal publication';
+
+const checkoutStep='Checkout exact installed release tools without persisted credentials';
+const active=s=>s.status==='in_progress' && s.conclusion===null;
+const pending=s=>['pending','queued'].includes(s.status) && s.conclusion===null;
+
+// A delayed Jobs snapshot can still show checkout. Wait only when the
+// exact preparation step is present and the preceding checkout is known.
+function preparationState({steps}) {
+  const preparations=steps.filter(s=>s.name===prepareStep);
+  const checkouts=steps.filter(s=>s.name===checkoutStep);
+  const [prepare]=preparations, [checkout]=checkouts;
+  const index=steps.indexOf(checkout);
+  check(preparations.length===1 && checkouts.length===1 && steps[index+1]===prepare &&
+    steps.slice(0,index).every(s=>s.name!==R.TERMINAL_STEP && !s.name.startsWith(R.TERMINAL_BINDING_STEP) &&
+      s.status==='completed' && ['success','skipped'].includes(s.conclusion)) &&
+    steps.slice(index+2).every(pending),'manager3_closer_step');
+  const done=checkout.status==='completed' && checkout.conclusion==='success';
+  if(done && active(prepare)) return 'ready';
+  check(pending(prepare) && (done || active(checkout)),'manager3_closer_step');
+  return done?'pending':'checkout';
+}
+
+// Only a named transition from this exact upload to the waiting terminal can
+// lag. Never treat a missing step or a contradictory snapshot as pending.
+function terminalState(job,digest) {
+  const bindings=job.steps.filter(s=>s.name.startsWith(R.TERMINAL_BINDING_STEP));
+  const terminals=job.steps.filter(s=>s.name===R.TERMINAL_STEP);
+  const [upload]=bindings, [terminal]=terminals;
+  check(/^[0-9a-f]{64}$/.test(digest) && bindings.length===1 &&
+    upload.name===R.TERMINAL_BINDING_STEP+digest,'manager3_closer_upload');
+  const position=job.steps.indexOf(upload);
+  check(terminals.length===1 && C.stepResult(job,prepareStep)==='success' &&
+    job.steps[position-1]?.name===prepareStep && job.steps[position+1]===terminal,'manager3_closer_step');
+  check(job.steps.every(s=>s===upload || s===terminal || pending(s) ||
+    (s.status==='completed' && ['success','skipped'].includes(s.conclusion))),'manager3_closer_step');
+  if (active(upload)) {
+    check(pending(terminal),'manager3_closer_step');
+    return 'uploading';
+  }
+  check(C.stepResult(job,upload.name)==='success','manager3_closer_upload');
+  if (pending(terminal)) return 'pending';
+  check(active(terminal),'manager3_closer_step');
+  return 'ready';
+}
 
 async function context(api,env,event,prepare) {
   const parent=event.workflow_run;
@@ -33,16 +80,37 @@ async function context(api,env,event,prepare) {
     && job.head_sha===sha && job.status==='in_progress' && job.conclusion===null
     && jobs.jobs.every(j=>j===job || (['configure','release-slot-recovery'].includes(j.name)
       && j.status==='completed' && j.conclusion==='skipped')),'manager3_closer_job');
-  const step=prepare?'Prepare the exact release proof before terminal publication':R.TERMINAL_STEP;
-  const running=job.steps.filter(s=>s.status==='in_progress');
-  check(running.length===1 && running[0].name===step && running[0].conclusion===null,'manager3_closer_step');
-  if (!prepare) check(C.stepResult(job,R.TERMINAL_BINDING_STEP+env.PREPARED_RECORD_DIGEST)==='success',
-    'manager3_closer_upload');
-  return {run,job:job.id};
+  check(Array.isArray(job.steps) && job.steps.every(s=>typeof s?.name==='string'),'manager3_closer_step');
+  return {run,job:job.id,state:prepare?preparationState(job):terminalState(job,env.PREPARED_RECORD_DIGEST)};
 }
 
-async function close({api,env,event,prepare=false,fetchImpl=fetch,web=fetch}) {
-  const {run,job}=await context(api,env,event,prepare);
+async function close({api,env,event,prepare=false,fetchImpl=fetch,web=fetch,sleep=wait,now=()=>performance.now()}) {
+  const budget=30000, deadline=now()+budget;
+  // A snapshot spans several GETs. Bound them together from the first
+  // request, including an already-ready Jobs response. Never time the write
+  // with the polling signal.
+  const signal=AbortSignal.timeout(budget);
+  const poll=async (method,path)=>{
+    check(method==='GET' && now()<deadline,'manager3_closer_timeout');
+    const value=await api(method,path,undefined,false,signal);
+    check(!signal.aborted && now()<deadline,'manager3_closer_timeout');
+    return value;
+  };
+  let snapshot=await context(poll,env,event,prepare);
+  const {run,job}=snapshot;
+  const sameCloser=s=>s.run.id===run.id && s.run.created_at===run.created_at && s.job===job;
+  // Match the transfer probe's backoff. Only repeat read-only context checks
+  // here, never the final check, the release decision, or the terminal write.
+  for (const delay of [2000,4000,8000]) {
+    if (snapshot.state==='ready') break;
+    check(now()+delay<deadline,'manager3_closer_timeout');
+    await sleep(delay);
+    const next=await context(poll,env,event,prepare);
+    check(sameCloser(next) &&
+      !(snapshot.state==='pending' && ['checkout','uploading'].includes(next.state)),'manager3_closer_changed');
+    snapshot=next;
+  }
+  check(snapshot.state==='ready','manager3_closer_timeout');
   const parent=event.workflow_run;
   const base=env.GITHUB_SHA;
   const get=path=>api('GET',R.API_ROOT+path);
@@ -84,7 +152,7 @@ async function close({api,env,event,prepare=false,fetchImpl=fetch,web=fetch}) {
   check(R.same(stored,proof),'manager3_terminal_artifact');
   check(await readback(receipt,pin,web)===8,'manager3_terminal_web');
   const fresh=await context(api,env,event,false);
-  check(fresh.run.id===run.id && fresh.job===job,'manager3_closer_changed');
+  check(fresh.state==='ready' && sameCloser(fresh),'manager3_closer_changed');
   // Slow artifact and web reads are over. Re-admit both the independent
   // request and the original APP, then read the exact active record last.
   const current=await A.review({api,env,fetchImpl,input,dispatch});
