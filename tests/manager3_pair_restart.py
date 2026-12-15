@@ -81,8 +81,9 @@ def grant(nonce):
     write_once(owner / 'decision', decision_for(read_private(owner / 'installation'), nonce))
 
 
-def owner_seal(slot, binding):
-    return dict(schema='anytour.manager3-fixture-owner.v1', decision_sha256=pair._digest(binding),
+def owner_seal(slot, binding, completion):
+    return dict(schema='anytour.manager3-fixture-owner.v2', decision_sha256=pair._digest(binding),
+                completion_sha256=pair._digest(completion),
                 directory=list(pair._private_directory(slot)), file=list(pair._identity(slot / 'binding')))
 
 
@@ -99,25 +100,30 @@ def issue_owner(root, digest):
     pair._sync_dir(root)
     binding = dict(decision_sha256=digest)
     write_once(slot / 'binding', binding)
-    seal = owner_seal(slot, binding)
+    # Only the commitment reaches disk. The supervisor receives the
+    # matching value on a private pipe after both syncs and a clean exit.
+    completion = secrets.token_hex(32)
+    seal = owner_seal(slot, binding, completion)
     if read_private(slot / 'binding') != binding:
         raise ValueError('changed owner binding')
     write_once(root / 'receipt', seal)
+    return completion
 
 
-def owner_reply(root, challenge):
+def owner_reply(root, challenge, completion=None):
     identity = pair._private_directory(root)
     slot = root / 'issued'
     if set(os.listdir(root)) != {'issued', 'receipt'}:
         raise ValueError('incomplete owner decision')
     pair._private_directory(slot)
     binding = read_private(slot / 'binding')
-    seal = owner_seal(slot, binding)
+    seal = owner_seal(slot, binding, completion)
     saved = read_private(root / 'receipt')
     # A one-way stop remains a refusal even if the marker is later
     # removed. That changes the sealed directory's ctime.
-    revoked = (os.listdir(slot) != ['binding'] or wire(saved) != wire(seal)
-               or pair._private_directory(root) != identity or owner_seal(slot, binding) != seal)
+    revoked = (not isinstance(completion, str) or not re.fullmatch(r'[0-9a-f]{64}', completion)
+               or os.listdir(slot) != ['binding'] or wire(saved) != wire(seal)
+               or pair._private_directory(root) != identity or owner_seal(slot, binding, completion) != seal)
     return dict(challenge=challenge, decision_sha256=binding['decision_sha256'], revoked=revoked)
 
 
@@ -125,7 +131,27 @@ def owner_request(action):
     root = Path.cwd()
     value = json.load(sys.stdin)
     if action == 'issue':
-        issue_owner(root, value)
+        print(json.dumps(issue_owner(root, value)))
+    elif action in ('before_sync', 'after_sync'):
+        sync = pair._sync_dir
+
+        def interrupt(path):
+            if path != root or not (root / 'receipt').is_file():
+                return sync(path)
+            if action == 'after_sync':
+                sync(path)
+            # Both histories leave a complete, visible receipt. Neither
+            # gets to return the completion to the supervising process.
+            os._exit(75)
+
+        with patch.object(pair, '_sync_dir', interrupt):
+            issue_owner(root, value)
+        raise AssertionError('failed to interrupt receipt sync')
+    elif action == 'check_spent':
+        with (patch.object(Path, 'mkdir', side_effect=AssertionError('owner slot replay')),
+              patch.object(sys.modules[__name__], 'write_once', side_effect=AssertionError('owner replay')),
+              check.assertRaisesRegex(FileExistsError, 'owner already attempted')):
+            issue_owner(root, value)
     elif action == 'revoke':
         slot = root / 'issued'
         pair._private_directory(root)
@@ -133,26 +159,66 @@ def owner_request(action):
         (slot / 'revoked').mkdir(mode=0o700)
         pair._sync_dir(slot)
     elif action == 'read':
-        print(json.dumps(owner_reply(root, value)))
+        print(json.dumps(owner_reply(root, value['challenge'], value['completion'])))
     else:
         raise AssertionError('unknown owner operation')
 
 
-def owner_process(authority, action, value=None):
-    # Each request starts a new interpreter. Reads get only the challenge.
+def owner_process(authority, action, value=None, *, completion=None):
+    # A fresh interpreter has no inherited authority. Only its supervisor
+    # supplies the private completion. The volume reader never sees it.
+    if action == 'read':
+        value = dict(challenge=value, completion=completion)
     script = ('import sys; sys.path.insert(0, sys.argv[1]); '
               'import manager3_pair_restart as test; test.owner_request(sys.argv[2])')
     result = subprocess.run([sys.executable, '-IB', '-c', script, str(Path(__file__).resolve().parent), action],
                             cwd=authority, env={}, input=wire(value), stdout=subprocess.PIPE,
-                            close_fds=True, check=True, timeout=5)
+                            close_fds=True, timeout=5)
+    if action in ('before_sync', 'after_sync'):
+        check.assertEqual(result.returncode, 75)
+        check.assertEqual(result.stdout, b'')
+        return None
+    result.check_returncode()
     return json.loads(result.stdout) if result.stdout else None
 
 
-def owner_case(authority, observe, challenges, baseline, reads):
+def uncertain_sync_case(authority, expected, observe, challenges, completion):
+    for action in ('before_sync', 'after_sync'):
+        root = authority.parent / action
+        root.mkdir(mode=0o700)
+        pair._sync_dir(root.parent)
+        check.assertIsNone(owner_process(root, action, expected))
+        check.assertEqual(read_private(root / 'issued/binding'), dict(decision_sha256=expected))
+        check.assertTrue((root / 'receipt').is_file())
+
+        def inventory():
+            return {f: pair._identity(f) for f in [root, *root.rglob('*')]}
+
+        before = inventory()
+        owner_process(root, 'check_spent', expected)
+        # A missing completion and one from a different issuance for
+        # exactly the same decision must both fail on the first read.
+        for supplied in (None, completion):
+            def answer(token):
+                check.assertNotIn(token, challenges)
+                challenges.add(token)
+                reply = owner_process(root, 'read', token, completion=supplied)
+                check.assertIs(reply['revoked'], True)
+                return reply
+
+            start = len(challenges)
+            observe('denied_before_git', answer)
+            check.assertEqual(len(challenges) - start, 1)
+            check.assertEqual(inventory(), before)
+    return dict(before_sync_refused=True, after_sync_refused=True, foreign_completion_refused=True,
+                refused_before_git=True, owner_unchanged=True, writes_replayed=0)
+
+
+def owner_case(authority, observe, challenges, baseline, reads, completion):
     def answer(token):
         check.assertNotIn(token, challenges)
         challenges.add(token)
-        return owner_process(authority, 'read', token)
+        return owner_process(authority, 'read', token, completion=completion)
 
     start = len(challenges)
     check.assertEqual(observe('recover', answer), baseline)
@@ -499,8 +565,9 @@ def volume_case(root, outcome, other, nonce, *, answer, observe, challenges, bas
                 newer_install_before_git_refused=True, revoked_before_git_refused=True, writes_replayed=0)
 
 
-def restart_receipt(*, with_recovery=False, with_volume=False, with_owner=False):
-    results, evidence, volumes, owners = [], [], [], []
+def restart_receipt(*, with_recovery=False, with_volume=False, with_owner=False, with_sync=False):
+    results, evidence, volumes, owners, syncs = [], [], [], [], []
+    with_owner = with_owner or with_sync
     for phase in ('before', 'switched'):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve() / 'volume'
@@ -535,7 +602,7 @@ def restart_receipt(*, with_recovery=False, with_volume=False, with_owner=False)
                 authority = root.parent / 'authority'
                 authority.mkdir(mode=0o700)
                 pair._sync_dir(authority.parent)
-                owner_process(authority, 'issue', expected)
+                completion = owner_process(authority, 'issue', expected)
             check.assertEqual(run('grant', nonce), b'')
 
             def inventory(include_cache):
@@ -602,8 +669,10 @@ def restart_receipt(*, with_recovery=False, with_volume=False, with_owner=False)
                                  restored_cache_refused=True, installation_unchanged=True, writes_replayed=0))
             # A separate history starting from the original handoff and
             # restored volume. No in-memory responses after this stop.
+            if with_sync:
+                syncs.append(uncertain_sync_case(authority, expected, observe, challenges, completion))
             if with_owner:
-                owners.append(owner_case(authority, observe, challenges, results[-1], reads))
+                owners.append(owner_case(authority, observe, challenges, results[-1], reads, completion))
     check.assertEqual(results[0]['active'], results[1]['retained'])
     check.assertEqual(results[0]['retained'], results[1]['active'])
     receipt = dict(synthetic=True, host_reboot=False, publisher_shell_exit=75, checkouts=results,
@@ -612,6 +681,8 @@ def restart_receipt(*, with_recovery=False, with_volume=False, with_owner=False)
         receipt.update(volume=volumes)
     if with_owner:
         receipt.update(owner_restarts=owners)
+    if with_sync:
+        receipt.update(receipt_sync=syncs)
     if with_recovery:
         receipt.update(authority='anonymous_pipes', recovery=evidence)
     return receipt

@@ -1402,22 +1402,39 @@ class Restart(unittest.TestCase):
         import manager3_pair_restart as restart
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
-            restart.issue_owner(root, 'a' * 64)
-            self.assertIs(restart.owner_reply(root, 'first')['revoked'], False)
+            completion = restart.issue_owner(root, 'a' * 64)
+            self.assertIs(restart.owner_reply(root, 'first', completion)['revoked'], False)
             restart.owner_process(root, 'revoke')
             (root / 'issued/revoked').rmdir()
-            self.assertIs(restart.owner_reply(root, 'again')['revoked'], True)
+            self.assertIs(restart.owner_reply(root, 'again', completion)['revoked'], True)
+
+    def test_visible_owner_receipt_needs_private_completion_after_restart(self):
+        import manager3_pair_restart as restart
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            completion = restart.owner_process(root, 'issue', 'a' * 64)
+            seal = restart.read_private(root / 'receipt')
+            self.assertNotIn(completion, restart.wire(seal).decode('ascii'))
+            for missing in (None, False, '', 'a' * 64, seal['completion_sha256']):
+                reply = restart.owner_process(root, 'read', 'first', completion=missing)
+                self.assertIs(reply['revoked'], True)
+            reply = restart.owner_process(root, 'read', 'again', completion=completion)
+            self.assertIs(reply['revoked'], False)
 
     def test_resume_without_original_interpreter(self):
         from manager3_pair_restart import restart_receipt
-        proof = restart_receipt(with_volume=True, with_owner=True)
+        proof = restart_receipt(with_volume=True, with_sync=True)
+        self.assertEqual(len(proof['receipt_sync']), 2)
         self.assertEqual(len(proof['owner_restarts']), 2)
         self.assertEqual(len(proof['checkouts']), 2)
         self.assertEqual(len(proof['volume']), 2)
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--owner-receipt']:
+    if sys.argv[1:] == ['--sync-receipt']:
+        from manager3_pair_restart import restart_receipt
+        print(json.dumps(restart_receipt(with_recovery=True, with_volume=True, with_sync=True), sort_keys=True))
+    elif sys.argv[1:] == ['--owner-receipt']:
         from manager3_pair_restart import restart_receipt
         print(json.dumps(restart_receipt(with_recovery=True, with_volume=True, with_owner=True), sort_keys=True))
     elif sys.argv[1:] == ['--volume-receipt']:
