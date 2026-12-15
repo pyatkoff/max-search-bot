@@ -19,16 +19,19 @@ const repository = r => r?.id === REPO && r.full_name === R.REPOSITORY;
 const id = n => Number.isSafeInteger(n) && n > 0;
 
 function request(env, event) {
-  const i = event?.inputs;
   check(env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_RUN_ATTEMPT === '1'
     && env.GITHUB_REPOSITORY_ID === String(REPO) && env.GITHUB_ACTOR_ID === String(OWNER)
     && repository(event?.repository) && event.sender?.id === OWNER
     && ['main','refs/heads/main'].includes(event.ref), 'manager3_dispatch');
+  return inputs(event.inputs,env.GITHUB_SHA,env.GITHUB_WORKFLOW_SHA);
+}
+
+function inputs(i, base, workflow) {
   check(R.object(i) && Object.keys(i).length === INPUTS.length
     && INPUTS.every(k => Object.hasOwn(i,k) && typeof i[k] === 'string')
     && ['activate','rollback'].includes(i.action) && R.positive(i.pr_number) && R.positive(i.slot_id)
-    && R.stamp(i.slot_updated_at) && R.sha(i.core_sha) && i.core_sha === env.GITHUB_SHA
-    && i.core_sha === env.GITHUB_WORKFLOW_SHA && R.sha(i.source_sha) && i.source_sha !== i.core_sha
+    && R.stamp(i.slot_updated_at) && R.sha(i.core_sha) && i.core_sha === base
+    && i.core_sha === workflow && R.sha(i.source_sha) && i.source_sha !== i.core_sha
     && /^[a-f0-9]{64}-[a-f0-9]{64}$/.test(i.version), 'manager3_inputs');
   return {action:i.action, pr:Number(i.pr_number), base:i.core_sha, source:i.source_sha, version:i.version,
     slot:{comment_id:Number(i.slot_id), owner_id:OWNER, updated_at:i.slot_updated_at}};
@@ -90,11 +93,17 @@ async function checks(get, {base,source,pr}, {branch}) {
   return results;
 }
 
-async function authorize({api,env,event,fetchImpl=fetch}) {
+async function authorize({api,env,event,fetchImpl=fetch,beforeGuard}) {
   const input = request(env,event);
+  return review({api,env,fetchImpl,input,beforeGuard,dispatch:() => command(api,env,event,input)});
+}
+
+// The release-slot job is a different workflow. Verify its own native context
+// and completed parent instead of simulating a dispatch in the metadata job.
+async function review({api,env,fetchImpl,input,beforeGuard,dispatch}) {
   const {base,source,pr,slot} = input;
   const get = path => api('GET',R.API_ROOT + path);
-  const dispatch = await command(api,env,event,input);
+  const origin = await dispatch();
   const pull = await current(get,input);
   const merge = await get('/git/commits/' + pull.merge);
   const head = await get('/git/commits/' + source);
@@ -105,18 +114,26 @@ async function authorize({api,env,event,fetchImpl=fetch}) {
   const release = location.record.repository_release;
   check(release?.kind === 'installed' && release.phase === 'pending_terminal'
     && release.release?.event === 'push' && location.record.sha === base,'manager3_installation');
+  const previous = release.closure.binding;
+  check(previous.comment_id === slot.comment_id && previous.owner_id === slot.owner_id
+    && previous.pr !== pr && previous.updated_at < slot.updated_at
+    && release.closure.expected_terminal === R.terminalBody('installed',previous.pr),'manager3_previous_slot');
   const accepted = await R.resolveCurrent(api,{sha:base},location);
   check(accepted.ready === true && accepted.kind === 'installed' && accepted.repository_sha === base
     && accepted.application_sha === base && accepted.perform_actions === true,'manager3_core');
   const ci = await checks(get,input,pull);
+  const candidate = {record:location.record,publisher:{...input,...pull,...origin,ci,record_sha256:location.record_digest}};
+  // Artifact reads can be slow. Finish them before the last admission, then
+  // check owner, priority, authoritative main, PR, source and expiry again.
+  if (beforeGuard) await beforeGuard(api,candidate);
   const decision = await runGuard({env,fetchImpl,admission:{repository:R.REPOSITORY,
     prNumber:pr,headSha:source,baseSha:base,publisher:slot}});
   check(decision.allowed === true && decision.reason === 'active_publisher', 'manager3_priority');
   const latest = await R.readRecord(api);
   check(latest.blob === location.blob && latest.record_digest === location.record_digest
-    && R.same(pull,await current(get,input)) && R.same(dispatch,await command(api,env,event,input)),
+    && R.same(pull,await current(get,input)) && R.same(origin,await dispatch()),
   'manager3_changed');
-  return {record:location.record,publisher:{...input,...pull,...dispatch,ci,record_sha256:location.record_digest}};
+  return candidate;
 }
 
-module.exports = {authorize};
+module.exports = {authorize,review,inputs,current,OWNER,ROUTE,repository,COMMAND_TTL_MS};

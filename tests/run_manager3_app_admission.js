@@ -13,10 +13,10 @@ const version = 'f'.repeat(64) + '-' + '8'.repeat(64);
 const owner = 226193297, repo = {id:1342493152,full_name:R.REPOSITORY};
 const path = R.PREFIX + 'manager3-ui-route.yml', branch = 'manager3/example';
 const created = R.iso(() => Date.now() - 60000), acquired = R.iso(() => Date.now() - 3600000);
-const slot = {comment_id:648,owner_id:owner,updated_at:acquired};
+const slot = {comment_id:900,owner_id:owner,updated_at:acquired};
 
 async function main() {
-  const f = fixture(base);
+  const f = fixture(base,undefined,owner);
   const proof = await C.closeRelease({...f.options(),prepare:true});
   f.bindTerminal(proof.record_digest);
   await C.closeRelease(f.options());
@@ -56,7 +56,7 @@ async function main() {
       if (p === '/actions/runs/5401') return dispatch;
       if (p === '/pulls/2047') return pr;
       if (p.startsWith('/pulls?state=open')) return [pr,...state.extra];
-      if (p === '/issues/comments/648') return comment;
+      if (p === '/issues/comments/900') return comment;
       if (p === '/git/commits/'+merge) return mergeCommit;
       if (p === '/git/commits/'+source) return {sha:source,tree:{sha:tree}};
       for (const [index,[file]] of workflows.entries()) {
@@ -78,6 +78,7 @@ async function main() {
       return new Response(JSON.stringify(value));
     };
     const api = R.makeReadApi(env.GITHUB_TOKEN,fetchImpl);
+    state.fetchImpl = fetchImpl;
     state.authorize = () => authorize({api,env,event,fetchImpl});
     return state;
   }
@@ -112,6 +113,12 @@ async function main() {
       content:bytes.toString('base64')};
   };
   const negatives = [
+    [s => {
+      s.event.inputs.slot_id = '648';
+      s.comment.id = 648;
+      s.pr.body = s.pr.body.replace('900','648');
+      s.hook = p => p === '/issues/comments/648' ? s.comment : undefined;
+    }, 'manager3_previous_slot'],
     [s => s.event.sender.id++, 'manager3_dispatch'],
     [s => s.env.GITHUB_RUN_ATTEMPT = '2', 'manager3_dispatch'],
     [s => s.env.GITHUB_REPOSITORY_ID = '1', 'manager3_dispatch'],
@@ -175,6 +182,8 @@ async function main() {
     change(s);
     await assert.rejects(s.authorize(),{code},String(change));
   }
+  await require('./manager3_skipped_tail')();
+  await require('./manager3_app_close_cases')({setup,result});
   console.log('Manager3 APP admission passed, including '+negatives.length+' refusals');
 }
 

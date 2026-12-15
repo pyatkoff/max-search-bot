@@ -1,0 +1,113 @@
+'use strict';
+
+// This is the existing #1122 metadata job. Its only write restores the exact
+// installed APP terminal. An open interface PR is never marked as installed.
+const R = require('./deployment_release');
+const C = require('./release_slot_close');
+const A = require('./manager3_app_admission');
+const H = require('./manager3_app_history');
+const {readback} = require('./manager3_app_publish');
+const check = R.requireValue;
+const member='deployment-release-publication.json';
+
+async function context(api,env,event,prepare) {
+  const parent=event.workflow_run;
+  check(event.action==='completed' && A.repository(event.repository) && env.GITHUB_EVENT_NAME==='workflow_run'
+    && env.GITHUB_REPOSITORY_ID===String(event.repository.id) && env.GITHUB_JOB==='release-slot'
+    && env.GITHUB_RUN_ATTEMPT==='1' && env.GITHUB_WORKFLOW_SHA===env.GITHUB_SHA
+    && env.CONFIGURE_RESULT==='skipped' && env.PARENT_WORKFLOW==='Manager3 interface request'
+    && R.positive(parent?.id),'manager3_closer_context');
+  const {run,sha}=await R.sourceContext(env,event,api,R.CLOSER);
+  const title='m3-return:v1:'+parent.id+':1';
+  const get=path=>api('GET',R.API_ROOT+path);
+  const closers=R.boundedList(await get('/actions/workflows/modeled-conversion-value-export.yml/runs?head_sha='
+    +sha+'&event=workflow_run&per_page=100'),'workflow_runs','manager3_closer_inventory')
+    .filter(r=>r.display_title===title);
+  check(A.repository(run.repository) && A.repository(run.head_repository) && run.display_title===title
+    && closers.length===1 && closers[0].id===run.id && closers[0].run_attempt===1,'manager3_closer_origin');
+  const jobs=await get('/actions/runs/'+run.id+'/attempts/1/jobs?per_page=100');
+  C.verifyConfigure(jobs,{run:run.id,sha,configure:'skipped'});
+  const own=jobs.jobs.filter(j=>j.name==='release-slot');
+  const [job]=own;
+  check(own.length===1 && R.positive(job.id) && job.run_attempt===1 && job.run_id===run.id
+    && job.head_sha===sha && job.status==='in_progress' && job.conclusion===null
+    && jobs.jobs.every(j=>j===job || (['configure','release-slot-recovery'].includes(j.name)
+      && j.status==='completed' && j.conclusion==='skipped')),'manager3_closer_job');
+  const step=prepare?'Prepare the exact release proof before terminal publication':R.TERMINAL_STEP;
+  const running=job.steps.filter(s=>s.status==='in_progress');
+  check(running.length===1 && running[0].name===step && running[0].conclusion===null,'manager3_closer_step');
+  if (!prepare) check(C.stepResult(job,R.TERMINAL_BINDING_STEP+env.PREPARED_RECORD_DIGEST)==='success',
+    'manager3_closer_upload');
+  return {run,job:job.id};
+}
+
+async function close({api,env,event,prepare=false,fetchImpl=fetch,web=fetch}) {
+  const {run,job}=await context(api,env,event,prepare);
+  const parent=event.workflow_run;
+  const base=env.GITHUB_SHA;
+  const get=path=>api('GET',R.API_ROOT+path);
+  const back=await get('/actions/runs/'+parent.id);
+  R.runIdentity(back,{id:parent.id,attempt:1,head:base,workflow:A.ROUTE,event:'workflow_dispatch'});
+  const returned=await H.evidence(api,back,'rollback');
+  const {receipt,slot,pin}=returned.proof;
+  const input=A.inputs({action:'rollback',source_sha:receipt.source,pr_number:String(receipt.pr),core_sha:base,
+    version:receipt.version,slot_id:String(slot.comment_id),slot_updated_at:slot.updated_at},base,base);
+  H.ownerRun(parent,base,'rollback',input.slot,true);
+  H.ownerRun(back,base,'rollback',input.slot,true);
+  check(back.created_at===parent.created_at && back.updated_at<=run.created_at,'manager3_parent_changed');
+  const [forward,last]=await H.inventory(api,input,true);
+  check(last.id===back.id && last.created_at===back.created_at,'manager3_return_changed');
+  const first=await H.evidence(api,forward,'activate');
+  check(R.same(first.proof.pin,pin) && first.proof.receipt.writer_sha256===receipt.writer_sha256,
+    'manager3_pair_changed');
+
+  // Load both immutable receipts before repeating live authority/CI checks.
+  // Never synthesize a deployment or replace its diagnostics record.
+  const dispatch=async()=>{
+    const [a,b]=await H.inventory(api,input,true);
+    check(a.id===forward.id && a.created_at===forward.created_at && b.id===back.id && b.created_at===back.created_at
+      && Date.now()<Date.parse(H.origin(b).expires_at),'manager3_command_expired');
+    return H.origin(b);
+  };
+  const decision=await A.review({api,env,fetchImpl,input,dispatch});
+  H.confirm(first,forward,decision,'activate');
+  H.confirm(returned,back,decision,'rollback');
+  const closure=decision.record.repository_release.closure;
+  const proof={schema:'manager3-return-v1',base,source:input.source,pr:input.pr,slot:input.slot,
+    version:input.version,closer:run.id,job,installation:R.digest(decision.record),
+    activate:first.ref,rollback:returned.ref,expected_terminal:closure.expected_terminal};
+  const digest=R.digest(proof), name='manager3-return-'+run.id+'-'+digest;
+  if (prepare) return {proof,record_digest:digest,publication_artifact:name};
+
+  check(digest===env.PREPARED_RECORD_DIGEST,'manager3_terminal_changed');
+  const stored=await R.artifactJson(api,await R.findArtifact(api,run,name),member,run,name);
+  check(R.same(stored,proof),'manager3_terminal_artifact');
+  check(await readback(receipt,pin,web)===8,'manager3_terminal_web');
+  const fresh=await context(api,env,event,false);
+  check(fresh.run.id===run.id && fresh.job===job,'manager3_closer_changed');
+  // Slow artifact and web reads are over. Re-admit both the independent
+  // request and the original APP, then read the exact active record last.
+  const current=await A.review({api,env,fetchImpl,input,dispatch});
+  check(R.same(decision,current),'manager3_admission_changed');
+  const b={...input.slot,active:'PR'+input.pr+': выпуск занят',released:closure.expected_terminal};
+  check((await get('/git/ref/heads/main')).object?.sha===base,'main_changed');
+  check(C.recordState(await get('/issues/comments/'+b.comment_id),b)==='active'
+    && Date.now()<Date.parse(current.publisher.expires_at),'manager3_no_longer_active');
+  return C.writeTerminal(api,b,{strict:true});
+}
+
+module.exports={close};
+if (require.main===module) (async()=>{
+  const env=process.env, args=process.argv.slice(2);
+  check(args.length===0 || (args.length===1 && args[0]==='--prepare'),'invalid_arguments');
+  const prepare=args.length===1;
+  const result=await close({api:C.makeApi(env.GITHUB_TOKEN),env,event:R.readJson(env.GITHUB_EVENT_PATH),prepare});
+  if(prepare) {
+    R.saveJson(env.RUNNER_TEMP+'/'+member,result.proof);
+    R.outputs({record_digest:result.record_digest,publication_artifact:result.publication_artifact});
+  } else console.log('manager3_return='+result);
+})().catch(error=>{
+  console.error('manager3_return=unconfirmed reconcile original attempt; do not retry',
+    error instanceof R.Refusal ? error.code : 'unknown');
+  process.exitCode=1;
+});

@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const {spawn,execFileSync} = require('node:child_process');
 const R = require('./deployment_release');
 const {authorize} = require('./manager3_app_admission');
+const {verifyReceipt,checkRequest} = require('./manager3_app_history');
 const check = R.requireValue;
 const offline = () => ({PATH:process.env.PATH,GIT_ALLOW_PROTOCOL:'',GIT_NO_LAZY_FETCH:'1',
   GIT_OPTIONAL_LOCKS:'0',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'});
@@ -13,21 +14,6 @@ const offline = () => ({PATH:process.env.PATH,GIT_ALLOW_PROTOCOL:'',GIT_NO_LAZY_
 function project(mode, value) {
   return execFileSync('python3',['-B','tools/manager3_app_delivery.py',mode],{
     env:offline(), input:R.wire(value), timeout:90000, maxBuffer:17<<20, stdio:['pipe','pipe','pipe']});
-}
-
-function verifyReceipt(receipt, decision, pin) {
-  const p = decision.publisher;
-  const [active,target] = p.action === 'activate' ? ['bundled',p.version] : [p.version,'bundled'];
-  const intent = {operation:'first_manager3_interface',active,target,installed:p.base,source:p.source,
-    merge:p.merge,publisher_sha256:R.digest({slot:p.slot,pr:p.pr,base:p.base,source:p.source,version:p.version}),review_sha256:pin.review_sha256,
-    record_sha256:p.record_sha256,revoked:false};
-  check(R.object(receipt) && /^[a-f0-9]{64}$/.test(receipt.writer_sha256) &&
-    R.same(receipt,{phase:'first_switch_confirmed',active,target,installed:p.base,source:p.source,
-      pr:p.pr,run_id:p.run_id,version:p.version,command_sha256:R.digest(p),review_sha256:pin.review_sha256,
-      writer_sha256:receipt.writer_sha256,intent_sha256:R.digest(intent),
-      manager3_admitted:false,perform_actions:false,served:target === 'bundled' ? pin.bundled : pin.assets}),
-    'manager3_unconfirmed');
-  return receipt;
 }
 
 function transport(env) {
@@ -106,7 +92,7 @@ async function readback(receipt, pin, request = fetch) {
 async function command(mode, env) {
   const event = R.readJson(env.GITHUB_EVENT_PATH);
   const api = R.makeReadApi(env.GITHUB_TOKEN);
-  const refresh = () => authorize({api,env,event});
+  const refresh = () => authorize({api,env,event,beforeGuard:checkRequest});
   const decision = await refresh();
   if (mode === 'prepare') {
     const pin = R.parseJson(project('prepare',decision.publisher));
@@ -120,18 +106,24 @@ async function command(mode, env) {
   const {pin} = R.parseJson(frame.subarray(0,end),256*1024);
   check(R.digest({decision,pin}) === env.PREPARED_BINDING,'manager3_preparation_changed');
   const receipt = verifyReceipt(await exchange(transport(env),frame,decision,refresh),decision,pin);
-  const proof = {receipt,https:'unconfirmed'};
-  try {
-    proof.resources = await readback(receipt,pin);
-    proof.https = 'verified';
-    proof.verified_at = R.iso(Date.now());
-  } finally {
-    fs.writeFileSync(env.RUNNER_TEMP + '/manager3-result.json',R.wire(proof),{flag:'wx',mode:0o600});
-  }
+  const proof = await saveReceipt(env,decision,pin,receipt);
   console.log('Manager3 verified ' + receipt.target + ' receipt ' + R.digest(proof));
 }
 
-module.exports = {command,readback,exchange,verifyReceipt,project};
+async function saveReceipt(env,decision,pin,receipt,request=fetch) {
+  const proof = {receipt,https:'unconfirmed',pin,slot:decision.publisher.slot,
+    binding:env.PREPARED_BINDING};
+  try {
+    proof.resources = await readback(receipt,pin,request);
+    proof.https = 'verified';
+    proof.verified_at = R.iso(Date.now);
+  } finally {
+    fs.writeFileSync(env.RUNNER_TEMP + '/manager3-result.json',R.wire(proof),{flag:'wx',mode:0o600});
+  }
+  return proof;
+}
+
+module.exports = {command,saveReceipt,readback,exchange,verifyReceipt,project};
 if (require.main === module) command(process.argv[2],process.env).catch(e => {
   // A dropped channel can hide a completed switch. Never dispatch a retry.
   console.error('Manager3 stopped. Retain #1122 and reconcile before any further operation.',

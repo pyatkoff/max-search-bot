@@ -5,7 +5,7 @@ const {spawn} = require('node:child_process');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const R = require('../tools/deployment_release');
-const {exchange,readback,project,verifyReceipt} = require('../tools/manager3_app_publish');
+const {exchange,saveReceipt,readback,project,verifyReceipt} = require('../tools/manager3_app_publish');
 
 async function main() {
   const decision = JSON.parse(fs.readFileSync(0,'utf8'));
@@ -44,7 +44,13 @@ async function main() {
     const type = url.searchParams.get('asset').endsWith('.css')?'text/css':'application/javascript';
     return new Response(data,{headers:{'content-type':type+'; charset=utf-8'}});
   };
-  assert.equal(await readback(receipt,pin,responder),action==='rollback'?8:4);
+  const env={RUNNER_TEMP:fs.mkdtempSync('receipt-'), PREPARED_BINDING:R.digest({decision,pin})};
+  const proof=await saveReceipt(env,decision,pin,receipt,responder);
+  assert.ok(R.same(proof,R.readJson(env.RUNNER_TEMP+'/manager3-result.json')));
+  assert.ok(R.stamp(proof.verified_at));
+  assert.equal(proof.resources,action==='rollback'?8:4);
+  const run={id:Number(p.run_id),created_at:R.iso(()=>Date.parse(p.expires_at)-1800000)};
+  require('../tools/manager3_app_history').confirm({proof},run,decision,action);
   await assert.rejects(readback(receipt,pin,async (url,opts) => {
     const response = await responder(url,opts);
     return new Response('changed',{headers:response.headers});

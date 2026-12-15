@@ -47,7 +47,7 @@ class Delivery(unittest.TestCase):
         version = ui.package(source.repo,base,head,interface=True)[0]['version']
         self.decision = dict(record=record,publisher=dict(pr=12,slot=dict(comment_id=123,owner_id=456,updated_at='2026-01-01T10:00:00Z'),source=head,base=base,merge=merge,version=version,
             action='activate',run_id='13',record_sha256=_digest(record),
-            expires_at=(datetime.now(timezone.utc)+timedelta(minutes=10)).isoformat()))
+            expires_at=(datetime.now(timezone.utc)+timedelta(minutes=10)).strftime('%Y-%m-%dT%H:%M:%SZ')))
         self.history = private / 'manager3-ui-operations'
         self.registry = private / 'manager3-ui-releases'
 

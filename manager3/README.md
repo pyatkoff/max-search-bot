@@ -141,7 +141,9 @@ still require APP. A successful rehearsal grants no installation authority.
    and installed CORE SHAs, full version, slot comment ID and exact slot
    timestamp. A new dispatch is required for the authorized return. Keep
    the PR open, the same base and the same lease throughout this first trial.
-   An expired command does not release the slot.
+   Use the same comment and owner as the installed APP closure. An expired
+   command does not release the slot. Wait for a successful original
+   activation and its verified artifact before requesting rollback.
 3. Preparation checks the tested merge, rebuilds from allowlisted files and
    rehearses PHP readback before entering the shared production-deploy group.
    The receiver reconstructs the package privately. The publisher repeats
@@ -153,7 +155,10 @@ still require APP. A successful rehearsal grants no installation authority.
    For rollback also check that the previous four immutable URLs still work.
    Confirm the actual authorized page separately. An isolated PHP reader does
    not establish availability to an authenticated manager.
-5. On rejection, missing evidence, pending journal, lost connection or
+5. For a verified rollback, check the existing release-slot job and its
+   `manager3-return-` proof. It must restore the exact previous APP terminal
+   and confirm readback before another release. See the [return contract](../docs/RELEASE_PRIORITY.md#first-manager3-interface-return-on-an-installed-app).
+6. On rejection, missing evidence, pending journal, lost connection or
    uncertain result, keep #1122 and reconcile the same attempt. Do not retry,
    reverse automatically, recreate the journal or clear a lock. A completed
    return keeps both confirmations and the version directory. This first
