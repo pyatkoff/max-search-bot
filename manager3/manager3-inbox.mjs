@@ -266,6 +266,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // Test date and flight together on a single leg. A different offer or the
   // return leg must not substantiate a stale outbound flight.
   function flightClaim(text,numbered) {
+    // Keep the original amount in reviewDraft. A trailing fare must not hide a flight.
+    text=text.split(/, (?=(?:цена|стоимость|итого|всего|доплата)(?: |:))/u,1)[0];
     const legs=text.split(/(?:, | и )(?=(?:обратно|возвращение|обратный рейс|рейс обратно) )/u);
     const claims=legs.map(leg=>legClaim(leg,numbered)).filter(Boolean);
     return claims.length ? offer=>claims.every(matches=>matches(offer)) : null;
@@ -348,7 +350,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const prefix=source.slice(Math.max(0,start-80),start);
       // In S7 123 the carrier digit is not part of a retired fare of 7 123 ₽.
       // A separate price, even on this same line, must still be reviewed.
-      if (!unit && !fraction && /(?:^|[^\p{L}\d])[a-z]$/iu.test(prefix) && /^\d ?\d{1,4}$/.test(whole)) continue;
+      if (!unit && !fraction) {
+        if (/(?:^|[^\p{L}\d])[a-z]$/iu.test(prefix) && /^\d ?\d{1,4}$/.test(whole)) continue;
+        if (/(?:^|[^\p{L}\d])(?:[a-z][a-z0-9]|\d[a-z])[ -]?$/iu.test(prefix) && /^\d{1,4}$/.test(whole)) continue;
+      }
       const cents=Number(whole.replaceAll(' ',''))*100+Number((fraction||'').padEnd(2,'0'));
       const value=cents*(/^т/i.test(unit)?1000:1);
       if ((unit || value>=1000*100) && revision?.retired.has(value)) {
