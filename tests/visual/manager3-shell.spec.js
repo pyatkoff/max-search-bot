@@ -2058,9 +2058,8 @@ for (const scenario of ['resume','logout','unavailable','timeout','delayed timer
   });
 }
 
-async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,styles,shellWait,attachments,prepared=false}={}) {
-  const origin='https://manager.invalid';
-  const {html,assets}=JSON.parse(execFileSync('php',['-r',`
+function corePage(app,origin) {
+  return JSON.parse(execFileSync('php',['-r',`
     require 'services/Manager3WorkspaceAssets.php';
     $app=$argv[1];
     $files=['manager3.css','manager3.js','reader.css','reader.js'];
@@ -2079,15 +2078,20 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
     ob_start();
     manager3Render(...array_map(fn($name)=>$argv[2].$urls[$name],$files));
     echo json_encode(['html'=>ob_get_clean(),'assets'=>$assets],JSON_THROW_ON_ERROR);
-  `,styles?.app??'',origin],{cwd:root,encoding:'utf8'}));
+  `,app,origin],{cwd:root,encoding:'utf8'}));
+}
+
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,release,shellWait,attachments,prepared=false}={}) {
+  const origin='https://manager.invalid';
+  const {html,assets}=corePage(release?.app??'',origin);
   const files=new Map();
   for(const file of ['manager3.css','manager3.js','reader.css','reader.js']){
     const [href,body]=assets[file];
     const url=new URL(href,origin);
-    const versioned=styles&&file.endsWith('.css');
-    expect(url.searchParams.get('release')).toBe(versioned?styles.version:'bundled');
+    const versioned=release && Object.hasOwn(release.hashes,file);
+    expect(url.searchParams.get('release')).toBe(versioned?release.version:'bundled');
     expect(crypto.createHash('sha256').update(body).digest('hex')).toBe(
-      versioned?styles.hashes[file]:url.searchParams.get('sha'));
+      versioned?release.hashes[file]:url.searchParams.get('sha'));
     files.set(file,{url:url.href,body,contentType:file.endsWith('.js')?'application/javascript':'text/css'});
   }
   const calls=[],conversation={id:7,channel:'telegram',project_key:'anytour',display_name:'Гость'};
@@ -2200,35 +2204,49 @@ base('Manager3 opens the admitted inbox without waiting for the navigation scrip
   expect(errors).toEqual([]);
 });
 
-base('Manager3 reads both styles from one version while CORE opens the conversation',async({page},testInfo)=>{
+function releaseFixture(testInfo,version3=false) {
   const home=testInfo.outputPath('style-fixture');
   const app=path.join(home,'app');
   fs.mkdirSync(app,{recursive:true});
   const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
   const core={};
-  for(const file of ['manager3/workspace.php','manager3/assets/manager3.js',
-    ...['reader','session','transport','inbox','start'].map(name=>'manager3/manager3-'+name+'.mjs')]){
+  const inputs=['manager3/workspace.php','manager3/assets/manager3.js',
+    ...['reader','session','transport','inbox','start'].map(name=>'manager3/manager3-'+name+'.mjs')];
+  if(version3) inputs.push('services/Manager3WorkspaceAssets.php','services/Manager3PreviewAccess.php',
+    'manager3/assets/release.php','manager3/assets/manager3.css','manager3/manager3-inbox.css');
+  for(const file of inputs){
     const bytes=fs.readFileSync(path.join(root,file));
     core[file]=hash(bytes);
     fs.mkdirSync(path.dirname(path.join(app,file)),{recursive:true});
     fs.writeFileSync(path.join(app,file),bytes);
   }
-  const css={
+  const files={
     'manager3.css':fs.readFileSync(path.join(root,'manager3/assets/manager3.css'),'utf8')+'\nbody{--shell-proof:ready}',
     'reader.css':fs.readFileSync(path.join(root,'manager3/manager3-inbox.css'),'utf8')+'\n.m3in-row{--inbox-proof:ready}'
   };
-  const hashes=Object.fromEntries(Object.entries(css).map(([name,body])=>[name,hash(body)]));
+  if(version3) {
+    // Use the canonical PHP bundle. Mark both scripts so a bundled fallback
+    // or a mixed page cannot satisfy the browser checks.
+    const {assets}=corePage(app,'https://manager.invalid');
+    files['manager3.js']=assets['manager3.js'][1]+'\ndocument.body.dataset.shellProof="v3";';
+    files['reader.js']=assets['reader.js'][1]+'\ndocument.body.dataset.readerProof="v3";';
+  }
+  const hashes=Object.fromEntries(Object.entries(files).map(([name,body])=>[name,hash(body)]));
   const revision='b'.repeat(40);
-  const wire=JSON.stringify({schema:'anytour.manager3-ui.v2',base:revision,core,assets:hashes});
+  const wire=JSON.stringify({schema:version3?'anytour.manager3-ui.v3':'anytour.manager3-ui.v2',base:revision,core,assets:hashes});
   const version=hash(wire)+'-'+hash(revision);
   const registry=path.join(home,'max-search-bot-private-logs','manager3-ui-releases');
   const dir=path.join(registry,version);
   fs.mkdirSync(dir,{recursive:true});
   fs.writeFileSync(path.join(dir,'manifest.json'),wire);
-  for(const [name,bytes] of Object.entries(css))fs.writeFileSync(path.join(dir,name),bytes);
+  for(const [name,bytes] of Object.entries(files))fs.writeFileSync(path.join(dir,name),bytes);
   fs.writeFileSync(path.join(registry,'operation.lock'),'');
   fs.symlinkSync(dir,path.join(registry,'current'));
-  const {calls,errors}=await openCoreInbox(page,null,{styles:{app,version,hashes},messageAge:180000});
+  return {app,version,hashes,pointer:path.join(registry,'current')};
+}
+
+base('Manager3 reads both styles from one version while CORE opens the conversation',async({page},testInfo)=>{
+  const {calls,errors}=await openCoreInbox(page,null,{release:releaseFixture(testInfo),messageAge:180000});
   const row=page.locator('.m3in-row');
   await expect(page.locator('body')).toHaveCSS('--shell-proof','ready');
   await expect(row).toHaveCSS('--inbox-proof','ready');
@@ -2236,6 +2254,43 @@ base('Manager3 reads both styles from one version while CORE opens the conversat
   await expect(page.locator('.m3in-head h2')).toHaveText('Гость');
   expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation']);
   expect(errors).toEqual([]);
+});
+
+base('Manager3 runs all four v3 assets and returns to bundled without replacing an open answer',async({page},testInfo)=>{
+  const release=releaseFixture(testInfo,true);
+  const {calls,errors}=await openCoreInbox(page,null,{release,prepared:true,size:2});
+  const body=page.locator('body'), row=page.locator('.m3in-row');
+  await expect(body).toHaveCSS('--shell-proof','ready');
+  await expect(row).toHaveCSS('--inbox-proof','ready');
+  await expect(body).toHaveAttribute('data-shell-proof','v3');
+  await expect(body).toHaveAttribute('data-reader-proof','v3');
+  await row.click();
+  await page.locator('.m3in-write').click();
+  const field=page.getByLabel('Ответ туристу');
+  await page.getByText('Вставить Ghost',{exact:true}).click();
+  await expect(field).toHaveValue('Какие даты?');
+  await field.fill('Уточните даты и город вылета.');
+
+  // Simulate the publisher returning the isolated registry to bundled.
+  // Keep the original document alive, then read a new page from the same APP.
+  fs.unlinkSync(release.pointer);
+  await expect(field).toHaveValue('Уточните даты и город вылета.');
+  await page.locator('.m3in-check').click();
+  await expect(page.locator('.m3in-answer')).toHaveText('Уточните даты и город вылета.');
+  expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation']);
+  expect(errors).toEqual([]);
+
+  await page.unrouteAll({behavior:'wait'});
+  const restored=await openCoreInbox(page,null,{release:{app:release.app,hashes:{}},messageAge:180000});
+  await expect(body).not.toHaveAttribute('data-shell-proof');
+  await expect(body).not.toHaveAttribute('data-reader-proof');
+  await expect(body).not.toHaveCSS('--shell-proof','ready');
+  await expect(row).not.toHaveCSS('--inbox-proof','ready');
+  await row.click();
+  await page.locator('.m3in-write').click();
+  await expect(field).toHaveValue('');
+  expect(restored.calls.map(([action])=>action)).toEqual(['session','inbox','conversation']);
+  expect(restored.errors).toEqual([]);
 });
 
 for(const target of ['heading','settings','dismissed settings','back','back on refresh','row']) {
