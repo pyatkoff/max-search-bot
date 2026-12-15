@@ -1,17 +1,19 @@
 """Rehearse two pinned Manager3 v3 versions on a disposable copy of one installed APP."""
 import argparse
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import fcntl
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
 import manager3_ui_package as ui
 import manager3_ui_preflight as page
-from manager3_build_source import READ_API, _changed, _digest, observe_source
+from manager3_build_source import (READ_API, ReceivedSwitch, _changed, _digest, observe_source,
+                                   prepare_received_switch)
 from manager3_restore_history import MAX_COMMITS
 from manager3_ui_snapshot import ExpectedStyles, _identity, _same
 
@@ -35,6 +37,57 @@ def _pair_state(app, fd, registry, active, retained):
 
 def _hashes(files):
     return {name: sha256(data).hexdigest() for name, data in files.items()}
+
+
+@dataclass(frozen=True)
+class ReceivedPair:
+    """Read-only evidence for the existing publisher. Never infer the intended direction."""
+    current: ReceivedSwitch
+    successor: ReceivedSwitch
+    fixture_digest: str
+
+    def observe(self, app, fd, *, active_version):
+        active, retained = self.current.expected, self.successor.expected
+        if active_version == retained.receipt[2]:
+            active, retained = retained, active
+        if active_version != active.receipt[2]:
+            raise ValueError('unexpected Manager3 active version')
+        registry = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-releases'
+        self.successor._current(app)
+        state = _pair_state(app, fd, registry, active, retained)
+        self.successor._current(app)
+        return self.fixture_digest, self.successor.record_digest, self.successor.merge, state
+
+    def recheck(self, app, fd, observed, *, active_version):
+        if self.observe(app, fd, active_version=active_version) != observed:
+            raise ValueError('stale received Manager3 pair')
+
+
+def prepare_received_pair(repo, preparation, *, current, fixture_sha256, installed_repo,
+                          installed, record_digest, read_record):
+    """Called inside inspectPairedBuild, before locking, with the publisher's own fixture digest.
+
+    The receiver supplies its independently verified A. The recovered B checkout
+    need not contain A's tree. No transfer can authorize a pointer change.
+    """
+    fields = {'base', 'source', 'version', 'reviewed', 'review_sha256', 'transfer_sha256', 'merge'}
+    if (not isinstance(current, ReceivedSwitch) or current.record_digest != record_digest
+            or current.expected.installed != installed
+            or not isinstance(fixture_sha256, str) or not re.fullmatch('[0-9a-f]{64}', fixture_sha256)
+            or not isinstance(preparation, dict)
+            or set(preparation) != {'pin', 'pair', 'manager3_admitted', 'perform_actions'}
+            or not isinstance(preparation['pin'], dict) or set(preparation['pin']) != fields
+            or preparation['manager3_admitted'] is not False or preparation['perform_actions'] is not False):
+        raise ValueError('invalid received Manager3 pair')
+    successor = prepare_received_switch(repo, preparation['pin'], installed_repo=installed_repo,
+                                        installed=installed, record_digest=record_digest, read_record=read_record)
+    a, b = current.expected, successor.expected
+    if (not a.receipt or a.receipt[0] != installed or a.receipt[2] == b.receipt[2] or a.core != b.core
+            or preparation['pair'] != dict(fixture_sha256=fixture_sha256,
+                core_sha256=_digest(_hashes(dict(b.core))), rollback_version=a.receipt[2],
+                rollback_review_sha256=current.review_digest, next_version=b.receipt[2])):
+        raise ValueError('different received Manager3 pair')
+    return ReceivedPair(current, successor, fixture_sha256)
 
 
 def _lineage(repo, base, head, allowed):

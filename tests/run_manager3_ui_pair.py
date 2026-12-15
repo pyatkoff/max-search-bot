@@ -1,4 +1,5 @@
 """Offline A -> B -> A regression and optional synthetic receipt. No live registry."""
+import fcntl
 from hashlib import sha256
 import json
 import sys
@@ -69,6 +70,85 @@ class Pair(unittest.TestCase):
         self.assertEqual(proof['fixture_sha256'], pair._digest(fields))
         self.assertEqual(self.local.git('rev-parse', 'HEAD'), self.second[0])
         self.assertFalse(self.local.git('status', '--porcelain'))
+
+    def test_received_pair_before_any_pointer_change(self):
+        proof = self.run_pair()
+
+        def pin(review):
+            source = review['source']
+            merge = self.local.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                                   'commit-tree', source + '^{tree}', '-p', self.base, '-p', source, '-m', 'local')
+            keys = ('source', 'version', 'reviewed', 'review_sha256', 'transfer_sha256')
+            return dict(base=self.base, merge=merge, **{k: review[k] for k in keys})
+
+        a, b = map(pin, proof['reviews'])
+        record = dict.fromkeys(('provenance', 'key', 'bundle', 'sync', 'migration', 'max_webhook',
+                                'metrika_cron', 'install_checks', 'smoke', 'diagnostics'), 'success')
+        record.update(schema=2, sha=self.base, run_id='11', install_attempt=1, repository_release={
+            'kind': 'installed', 'phase': 'pending_terminal', 'repository_sha': self.base,
+            'application_sha': self.base, 'release': {'run_id': '11'}})
+        evidence = dict(installed_repo=self.repo, installed=self.base,
+                        record_digest=pair._digest(record), read_record=lambda: record)
+        current = pair.prepare_received_switch(self.repo, a, **evidence)
+        digest = proof['fixture_sha256']
+        binding = dict(fixture_sha256=digest, core_sha256=proof['core_sha256'],
+                       rollback_version=a['version'], rollback_review_sha256=a['review_sha256'],
+                       next_version=b['version'])
+        prepared = dict(pin=b, pair=binding, manager3_admitted=False, perform_actions=False)
+
+        def prepare(plan, prior=current):
+            return pair.prepare_received_pair(self.repo, plan, current=prior, fixture_sha256=digest, **evidence)
+
+        with self.assertRaisesRegex(ValueError, 'invalid received'):
+            prepare(prepared, None)
+        with self.assertRaisesRegex(ValueError, 'invalid received'):
+            prepare(dict(prepared, pin=dict(b, extra=True)))
+        for flag in ('manager3_admitted', 'perform_actions'):
+            with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, 'invalid received'):
+                prepare({**prepared, flag: True})
+        for field in binding:
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'different received'):
+                prepare(dict(prepared, pair={**binding, field: 'wrong'}))
+        ready = prepare(prepared)
+        for active, other in ((a, b), (b, a)):
+            app = self.repo / active['version'][:16] / 'app'
+            (app / '.git').mkdir(parents=True)
+            (app / '.git/HEAD').write_text(self.base + '\n')
+            for path, data in current.expected.core:
+                (app / path).parent.mkdir(parents=True, exist_ok=True)
+                (app / path).write_bytes(data)
+            registry = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-releases'
+            for snap in (current.expected, ready.successor.expected):
+                dest = registry / snap.receipt[2]
+                dest.mkdir(parents=True)
+                for name, data in snap.files:
+                    (dest / name).write_bytes(data)
+            pointer = registry / 'current'
+            with (registry / 'operation.lock').open('xb') as lock, patch.object(
+                    ui, 'git', side_effect=AssertionError('Git inside lock')):
+                fd = lock.fileno()
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                version = active['version']
+                with self.assertRaisesRegex(ValueError, 'expected active'):
+                    ready.observe(app, fd, active_version=version)
+                pointer.symlink_to(registry / version)
+                state = ready.observe(app, fd, active_version=version)
+                ready.recheck(app, fd, state, active_version=version)
+                with self.assertRaisesRegex(ValueError, 'pointer'):
+                    ready.observe(app, fd, active_version=other['version'])
+                standby = registry / other['version'] / 'reader.js'
+                copy = app.parent / 'copy'
+                copy.write_bytes(standby.read_bytes())
+                standby.write_bytes(b'changed')
+                with self.assertRaisesRegex(ValueError, 'different'):
+                    ready.recheck(app, fd, state, active_version=version)
+                copy.replace(standby)
+                with self.assertRaisesRegex(ValueError, 'stale'):
+                    ready.recheck(app, fd, state, active_version=version)
+                fresh = ready.observe(app, fd, active_version=version)
+                with patch.dict(record, smoke='failure'), self.assertRaisesRegex(ValueError, 'receipt'):
+                    ready.recheck(app, fd, fresh, active_version=version)
+                self.assertEqual(pointer.readlink(), registry / version)
 
     def test_other_diff_refused_before_staging(self):
         with patch.object(pair.page, '_observe', side_effect=AssertionError('unexpected rehearsal')):

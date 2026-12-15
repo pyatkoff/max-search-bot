@@ -200,9 +200,15 @@ function matchPairedBuild(pin, fixture, observed) {
 }
 
 async function inspectPairedBuild(context, fixture, observed, inspect) {
+  check(typeof inspect === 'function', 'build_pin');
   const expected = R.clone(context.expected);
   const pair = matchPairedBuild(expected, fixture, observed);
-  const receipt = await inspectBuildArtifact({...context,expected}, inspect);
+  // The recovered checkout exists only during inspect. Pass a private copy
+  // of the verified pins for read-only preparation, never the transport context.
+  const {base,source,version,reviewed,review_sha256,transfer_sha256,merge} = expected;
+  const pin = {base,source,version,reviewed,review_sha256,transfer_sha256,merge};
+  const receipt = await inspectBuildArtifact({...context,expected}, (repo, output) =>
+    inspect(repo, output, R.clone({pin,pair,manager3_admitted:false,perform_actions:false})));
   return {...receipt,pair};
 }
 

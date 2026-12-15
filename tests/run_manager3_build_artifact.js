@@ -248,20 +248,31 @@ print(json.dumps(dict(review=review, fixture=fixture, observed=observed)))
     const trustedKey=(scenario==='foreign'?foreign:authority).publicKey;
     const runner = scenario==='wrong checkout'?{...env,GITHUB_WORKSPACE:producer}:env;
     const context={api,checkout,expected,cert,key,env:runner,event,trustedKey,observe};
-    const inspect=(repo,output)=>{
+    const inspect=(repo,output,preparation)=>{
       inspections++;
       temporary=repo;
+      if (success) {
+        const {base,source,version,reviewed,review_sha256,transfer_sha256,merge} = pin;
+        assert.deepEqual(preparation, {pin:{base,source,version,reviewed,review_sha256,transfer_sha256,merge},
+          pair:B.matchPairedBuild(pin,fixture,observed),manager3_admitted:false,perform_actions:false});
+        // The inspector cannot change the final transport receipt.
+        preparation.pair.rollback_version = 'changed';
+        preparation.pin.review_sha256 = 'changed';
+      }
       const verified = R.parseJson(execute('python3',['-B',path.join(root,'tools/manager3_ui_package.py'),
         'verify','--repository',repo,'--base',base,'--source',source,'--output',output,'--interface']));
       assert.ok(R.same(verified,{base,source,version:pin.version}));
     };
     if (success) {
+      await assert.rejects(B.inspectPairedBuild(context,fixture,observed,null), /build_pin/);
       await assert.rejects(B.inspectPairedBuild(context,fixture,
         {...observed,current_version:expected.version},inspect), /build_pair_rollback/);
       assert.deepEqual([gets,downloads,inspections,observations],[0,0,0,0]);
     }
-    const read = success ? B.inspectPairedBuild(context,fixture,observed,inspect)
+    const paired = success ? {...context,expected:R.clone(expected)} : null;
+    const read = success ? B.inspectPairedBuild(paired,fixture,observed,inspect)
       : B.inspectBuildArtifact(context,inspect);
+    if (success) paired.expected.review_sha256 = 'changed';
     if(!success) {
       await assert.rejects(read,error=>error instanceof R.Refusal &&
         (reason?error.code===reason:/^(build_|restore_|untrusted_artifact)/.test(error.code)));
