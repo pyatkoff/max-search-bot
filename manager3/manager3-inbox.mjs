@@ -609,6 +609,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       review=!!field.value;
       update();
     });
+    // Comparison is read-only. A late or replaced suggestion must never
+    // open itself or enter the manager's answer.
+    let comparing=false;
+    const canCompare=()=>preview.hidden && trip.panel.hidden && valid() && !!item.draft &&
+      !!field.value && field.value!==suggestion.text;
+    const compare=button('m3in-compare','Сверить с Ghost',event=>{
+      if (!active() || compare.hidden || event.detail>1) return;
+      if (canCompare()) comparing=!comparing;
+      update();
+    });
     const needsReview=()=>!!item.revision && !!field.value.trim();
     const previousTotal=()=>oldTotal(field.value,item.revision?.retired);
     function update() {
@@ -619,8 +629,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (receipt.textContent!==summary) receipt.textContent=summary;
       const available=preview.hidden && valid() && !field.value;
       insert.hidden=!available;
-      idea.hidden=!available;
-      idea.textContent=available?suggestion.text:'';
+      compare.hidden=!canCompare();
+      if (compare.hidden) comparing=false;
+      compare.setAttribute('aria-expanded',String(comparing));
+      const label=comparing?'Скрыть подсказку':'Сверить с Ghost';
+      if (compare.textContent!==label) compare.textContent=label;
+      idea.hidden=!available && !comparing;
+      const hint=idea.hidden?'':suggestion.text;
+      if (idea.textContent!==hint) idea.textContent=hint;
       const revised=preview.hidden && !changed && quote!==null && trip.panel.hidden && item.revision;
       confirmText.hidden=!revised || !needsReview();
       const obsolete=!!revised && previousTotal();
@@ -681,13 +697,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       update();
     });
     function leave() {
+      comparing=false;
       verified.checked=false;
       remember();
       trip.close();
       edit();
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(idea,insert,trip.toggle,trip.panel,receipt,note,field,confirmText,only,preview,check,advance);
+    body.append(compare,idea,insert,trip.toggle,trip.panel,receipt,note,field,confirmText,only,preview,check,advance);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       verified.checked=false;
@@ -710,6 +727,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       resume();
     }
     function sync(next,stale=false) {
+      if (suggestion!==next || stale) comparing=false;
       suggestion=next;
       changed=stale;
       if (stale) {verified.checked=false;trip.close()}
@@ -1103,8 +1121,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     resetDecisionsView();
     // CORE gives us at most 240 characters. On a new read an unchanged
     // prefix cannot prove that the rest of a long message is still the same.
-    for (const [key,decision] of decisions) {
-      if (Array.from(decision.preview).length>=240) decisions.delete(key);
+    for (const decision of decisions.values()) {
+      if (Array.from(decision.preview).length>=240) decision.recheck=true;
     }
     queuedOpen=null;
     dismissPreview();
@@ -1201,7 +1219,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       parent.append(el('small','m3in-count','Показано 3 из '+row.taskCount+' · две последние и самая ранняя'));
     }
   }
+  const editedTurns=new WeakSet();
   function ideaFor(row) {
+    const [action,reason]=ideaAction(row);
+    return [action,editedTurns.has(row)?'Сообщение изменено':reason];
+  }
+  function ideaAction(row) {
     if (courtesy(row)) return ['Посмотреть переписку','Короткий ответ'];
     if (row.action==='task' && (!row.freshQuestion || thanksOnly(row))) return [row.tasks?.[0].title || 'Вернуться к задаче',row.due?'Срок · '+briefTime(row.due)+' МСК':'Наступил срок'];
     if (needsOwner(row)) return ['Найти ответственного','Диалог без менеджера'];
@@ -1253,8 +1276,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const entries=el('div','m3in-held');
     for (const [key,decision] of decisions) {
       const row=current.get(key);
-      if (!row || !optional(row) || decision.latest!==row.latest ||
-          decision.preview!==row.preview || decision.until<=inboxCheckedAt) {
+      // Only a changed excerpt of the same turn proves an edit. A new ID,
+      // an elapsed delay or a clipped prefix alone must not claim one.
+      const sameTurn=row && optional(row) && decision.latest===row.latest;
+      const edited=sameTurn && decision.preview!==row.preview;
+      if (edited) editedTurns.add(row);
+      if (!sameTurn || edited || decision.recheck || decision.until<=inboxCheckedAt) {
         decisions.delete(key);
         continue;
       }
