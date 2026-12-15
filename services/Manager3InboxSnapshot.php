@@ -122,7 +122,11 @@ final class Manager3InboxSnapshot
         $today = new DateTimeImmutable('today', new DateTimeZone('Europe/Moscow'));
         $args = [$today->modify('-1 day')->format('Y-m-d H:i:s'),
             $today->modify('+1 day')->format('Y-m-d H:i:s'),$recent,$cutoff, ...$params];
+        // SQL knows the direction but not whether the last turn is a real
+        // question. Keep bounded candidates until no later band can displace
+        // a row. Rank only admitted messages, before loading portraits/tasks.
         $visible = [];
+        $buckets = [[], [], []];
         // A group filter can leave an entire candidate page invisible.
         // Only authorized rows count toward the page and its overflow flag.
         for ($offset = 0; ; $offset += 101) {
@@ -132,12 +136,42 @@ final class Manager3InboxSnapshot
             $allowed = ManagerConversationAccessPolicy::visibleRows($actor, $rows);
             if ($role === 'admin' && count($allowed) !== count($rows)) throw new RuntimeException('access_changed');
             foreach ($allowed as $row) {
-                $visible[$row['id']] = $row;
-                if (count($visible) === 101) break 2;
+                $id = $row['id'];
+                if (isset($visible[$id])) continue;
+                $rank = self::pageRank($row, $recent);
+                if (count($buckets[$rank]) < 101) {
+                    $visible[$id] = $row;
+                    $buckets[$rank][$id] = true;
+                }
             }
             if (count($rows) < 101) break;
+            if (count($visible) < 101) continue;
+            // Only the SQL band bounds what can follow, even if the end
+            // of this batch was invisible to the manager.
+            $band = (int)$rows[array_key_last($rows)]['activity_band'];
+            if (count($buckets[0]) >= 100 || $band === 2
+                || ($band === 1 && count($buckets[0]) + count($buckets[1]) >= 100)) break;
         }
-        return array_values($visible);
+        if (count($visible) <= 100) return array_values($visible);
+        // Preserve dialogue order within the selected set. Keep the overflow
+        // witness separate so restoring that order cannot hide the last winner.
+        $ids = array_keys($buckets[0] + $buckets[1] + $buckets[2]);
+        $page = array_intersect_key($visible, array_flip(array_slice($ids, 0, 100)));
+        $page[] = $visible[$ids[100]];
+        return array_values($page);
+    }
+
+    private static function pageRank(array $row, string $recent): int
+    {
+        if ((int)$row['activity_band'] === 0) {
+            [$text, $reply] = self::preview($row);
+            // Match thanksOnly in Manager3. A follow-up question is a new
+            // request. A courtesy alone must not outrank today's commitments.
+            $normalized = preg_replace('/[ \t\x{a0}\x{2009}\x{202f}]+/u', ' ', $text);
+            $thanks = preg_match('/\A\s*(?:спасибо(?: большое)?|большое спасибо|благодарю|и вам)[!.… ]*\s*\z/iu', $normalized ?? '');
+            if ($reply && !$thanks) return 0;
+        }
+        return $row['due'] !== null && $row['due'] >= $recent ? 1 : 2;
     }
 
     /** A reassignment, closure or change of customer during the read invalidates this page. */

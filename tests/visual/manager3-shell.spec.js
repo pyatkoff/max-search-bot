@@ -4874,9 +4874,13 @@ base('Manager3 Ideas keeps commitments and distinguishes a courtesy from a follo
   const {calls,errors}=await openCoreInbox(page,null,{inbox});
   await page.setViewportSize({width:390,height:740});
   const rows=page.locator('.m3in-row');
-  await expect(rows.locator('strong')).toHaveText(['Вопрос','Без менеджера','Срок','Завершение']);
+  await expect(rows.locator('strong')).toHaveText(['Вопрос','Срок','Без менеджера','Завершение']);
   await expect(rows.last().locator('.m3in-action')).toHaveText('Короткий ответ');
   await page.locator('.m3in-more').nth(2).click();
+  await expect(page.locator('.m3in-sheet .m3in-why')).toContainText('Найти ответственного');
+  await expect(page.locator('.m3in-sheet .m3in-decide')).toHaveCount(0);
+  await page.locator('.m3in-sheet .m3in-close').click();
+  await page.locator('.m3in-more').nth(1).click();
   await expect(page.locator('.m3in-sheet .m3in-why')).toContainText('Вернуться к задаче');
   await expect(page.locator('.m3in-sheet .m3in-decide')).toHaveCount(0);
   await page.locator('.m3in-sheet .m3in-close').click();

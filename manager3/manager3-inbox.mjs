@@ -1160,11 +1160,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function courtesy(row) {
     return row.action==='reply' && row.priority==='recent' && thanksOnly(row);
   }
+  function needsOwner(row) {
+    return row.action==='assign' || (row.priority==='unassigned' && row.action==='reply' && thanksOnly(row));
+  }
   function ideaRank(row) {
     if (courtesy(row)) return 6;
+    if (needsOwner(row)) return 4;
     if (row.freshQuestion && (row.action!=='task' || !thanksOnly(row))) return 0;
     if (row.freshDeadline) return 1;
-    return row.action==='task'?2:row.action==='reply'?3:row.action==='assign'?4:5;
+    return row.action==='task'?2:row.action==='reply'?3:5;
   }
   // A live question and an internal commitment can both need attention.
   function showIdeaAction(row) {
@@ -1195,7 +1199,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function ideaFor(row) {
     if (courtesy(row)) return ['Посмотреть переписку','Короткий ответ'];
     if (row.action==='task' && (!row.freshQuestion || thanksOnly(row))) return [row.tasks?.[0].title || 'Вернуться к задаче',row.due?'Срок · '+briefTime(row.due)+' МСК':'Наступил срок'];
-    if (row.action==='assign') return ['Найти ответственного','Диалог без менеджера'];
+    if (needsOwner(row)) return ['Найти ответственного','Диалог без менеджера'];
     if (row.action!=='reply' && !row.freshQuestion) return ['Посмотреть переписку','Последняя активность'];
     const text=normalize(row.preview);
     if (/(?:перезвоните|позвоните|можно мне перезвонить|давайте созвонимся)/u.test(text)

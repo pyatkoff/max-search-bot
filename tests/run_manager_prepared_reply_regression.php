@@ -1066,6 +1066,26 @@ function preparedReplyManager3Inbox(): void
         ($today[1]['id']??0)===201 && !empty($today[1]['fresh_deadline']) && $today[1]['due_count']===2
         && $today[1]['due_tasks'][0]['title']==='Проверить срок брони'
         && $today[1]['due_tasks'][1]['due_at']==='2020-01-01T00:00:00Z');
+    // The whole first SQL page is recent inbound traffic, but none of it
+    // should outrank a follow-up question or today's hotel commitment.
+    $pdo->mutate("INSERT INTO conversations(id,customer_id,project_key,channel,status,manager_id,started_at,last_message_at)
+        VALUES ".implode(',',array_map(static fn($i)=>"($i,10,'anytour','max','manager',1,'$local','$local')",range(1001,1101))).";
+        INSERT INTO messages(id,conversation_id,direction,sender_type,text)
+            SELECT id,id,'inbound','customer','Спасибо!' FROM conversations WHERE id BETWEEN 1001 AND 1101;
+        UPDATE messages SET text='/start' WHERE id=1101;
+        UPDATE messages SET text='Спасибо! А багаж включён?' WHERE id=7");
+    $crowded=$read();
+    $ids=array_column($crowded['conversations']??[],'id');
+    preparedReplyCheck('M3 reserves places for the real question and current deadline beyond an entire courtesy page',
+        ($crowded['has_more']??false) && $ids===[...range(1101,1004),203,201]
+        && !empty($crowded['conversations'][98]['fresh_question'])
+        && !empty($crowded['conversations'][99]['fresh_deadline']));
+    $pdo->mutate("UPDATE messages SET text='Подберите отель' WHERE id BETWEEN 1001 AND 1101");
+    $answered=$read();
+    preparedReplyCheck('M3 keeps the first hundred genuine requests in dialogue order',
+        ($answered['has_more']??false) && array_column($answered['conversations'],'id')===range(1101,1002));
+    $pdo->mutate("DELETE FROM messages WHERE id BETWEEN 1001 AND 1101;
+        DELETE FROM conversations WHERE id BETWEEN 1001 AND 1101");
     $pdo->mutate("INSERT INTO lead_tasks VALUES
         (403,203,1,'open','$deadline','Уточнить обратный рейс'),
         (404,203,1,'open','$deadline','Проверить багаж')");
