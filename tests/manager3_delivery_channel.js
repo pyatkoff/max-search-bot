@@ -14,7 +14,7 @@ async function main() {
   assert.equal(p.record_sha256,R.digest(decision.record));
   const frame = project('build',decision);
   const pin = R.parseJson(frame.subarray(0,frame.indexOf(10))).pin;
-  if (['activate','publish','restore'].includes(action)) assert.deepEqual(R.parseJson(project('prepare',p)),pin);
+  if (['activate','publish','restore','retire'].includes(action)) assert.deepEqual(R.parseJson(project('prepare',p)),pin);
   if (action === 'damaged') frame[frame.length-1] ^= 1;
   const child = spawn('python3',['-B',path.resolve('tools/manager3_app_delivery.py'),'receive'],
     {cwd:'www/app',stdio:['pipe','pipe','inherit']});
