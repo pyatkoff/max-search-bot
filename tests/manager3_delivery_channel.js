@@ -14,7 +14,7 @@ async function main() {
   assert.equal(p.record_sha256,R.digest(decision.record));
   const frame = project('build',decision);
   const pin = R.parseJson(frame.subarray(0,frame.indexOf(10))).pin;
-  if (action === 'activate') assert.deepEqual(R.parseJson(project('prepare',p)),pin);
+  if (['activate','publish','restore','retire'].includes(action)) assert.deepEqual(R.parseJson(project('prepare',p)),pin);
   if (action === 'damaged') frame[frame.length-1] ^= 1;
   const child = spawn('python3',['-B',path.resolve('tools/manager3_app_delivery.py'),'receive'],
     {cwd:'www/app',stdio:['pipe','pipe','inherit']});
@@ -48,7 +48,7 @@ async function main() {
   const proof=await saveReceipt(env,decision,pin,receipt,responder);
   assert.ok(R.same(proof,R.readJson(env.RUNNER_TEMP+'/manager3-result.json')));
   assert.ok(R.stamp(proof.verified_at));
-  assert.equal(proof.resources,action==='rollback'?8:4);
+  assert.equal(proof.resources,action==='activate'?4:8);
   const run={id:Number(p.run_id),created_at:R.iso(()=>Date.parse(p.expires_at)-1800000)};
   require('../tools/manager3_app_history').confirm({proof},run,decision,action);
   await assert.rejects(readback(receipt,pin,async (url,opts) => {

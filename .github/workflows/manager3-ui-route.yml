@@ -6,8 +6,13 @@ on:
       action:
         description: One operation under the current APP slot
         type: choice
-        options: [activate, rollback]
+        options: [publish, restore, retire, activate, rollback]
         required: true
+      previous:
+        description: Prior version for publish/restore or active version before retire
+        type: string
+        required: false
+        default: ''
       pr_number:
         description: Ready interface-only PR
         type: string
@@ -21,7 +26,7 @@ on:
         type: string
         required: true
       version:
-        description: Complete Manager3 v3 version to activate or roll back
+        description: Complete reviewed Manager3 v3 version
         type: string
         required: true
       slot_id:

@@ -263,8 +263,8 @@ async function verifyUnboundPredecessor(api, location, native, p) {
 // Final admission alone authenticates the previous technical release. Ordinary
 // source CI must remain independent of an unrelated production wait.
 // A lost PATCH response may leave the old APP text visible even though
-// the #1122 publisher never confirmed its readback. For this single-cycle
-// route require the original return job too, before another acquisition.
+// the #1122 publisher never confirmed its readback. Account for each
+// completed handoff, including earlier independent operations on this APP.
 async function previousInterfaceReturn(api, context, binding) {
   const R = require('./deployment_release');
   const C = require('./release_slot_close');
@@ -272,32 +272,48 @@ async function previousInterfaceReturn(api, context, binding) {
   const get = path => api('GET', R.API_ROOT + path);
   const runs = R.boundedList(await get('/actions/runs?head_sha=' + base +
     '&event=workflow_dispatch&per_page=100'), 'workflow_runs', 'incomplete_interface_runs');
-  const returns = runs.filter(r => r.path === R.PREFIX + 'manager3-ui-route.yml' &&
-    r.event === 'workflow_dispatch' && r.conclusion === 'success' &&
-    r.display_title?.startsWith('m3-ui:v1:rollback:' + binding.comment_id + ':'));
-  if (!returns.length) return;
-  if (returns.length !== 1) refusal('ambiguous_interface_return');
-  const [parent] = returns;
-  const stamp = parent.display_title.slice(('m3-ui:v1:rollback:' + binding.comment_id + ':').length);
-  if (!R.stamp(stamp) || parent.actor?.id !== binding.owner_id || parent.triggering_actor?.id !== binding.owner_id)
-    refusal('foreign_interface_return');
-  R.runIdentity(parent, {id:parent.id,attempt:1,head:base,workflow:parent.path,event:'workflow_dispatch'});
-  // Only the still-active original owner may finish this acquisition. The
-  // caller goes on to prove the exact BUSY record, PR and acquisition time.
-  if (context.publisher?.comment_id === binding.comment_id && context.publisher.updated_at === stamp) return;
-  const closers = R.boundedList(await get('/actions/workflows/modeled-conversion-value-export.yml/runs?head_sha='
-    + base + '&event=workflow_run&per_page=100'), 'workflow_runs', 'incomplete_interface_closers')
-    .filter(r => r.display_title === 'm3-return:v1:' + parent.id + ':1');
-  if (closers.length !== 1 || closers[0].conclusion !== 'success') refusal('interface_return_unconfirmed');
-  const [run] = closers;
-  R.runIdentity(run, {id:run.id,attempt:1,head:base,workflow:R.CLOSER,event:'workflow_run'});
-  const data = await get('/actions/runs/' + run.id + '/attempts/1/jobs?per_page=100');
-  C.verifyConfigure(data,{run:run.id,sha:base,configure:'skipped'});
-  const jobs = data.jobs.filter(j => j.name === 'release-slot');
-  const [job] = jobs;
-  if (jobs.length !== 1 || job.run_id !== run.id || job.head_sha !== base || job.run_attempt !== 1 ||
-      job.status !== 'completed' || job.conclusion !== 'success' || C.stepResult(job,R.TERMINAL_STEP) !== 'success')
-    refusal('interface_return_unconfirmed');
+  const completed = runs.filter(r => r.path === R.PREFIX + 'manager3-ui-route.yml' &&
+    r.event === 'workflow_dispatch' && r.conclusion === 'success');
+  const leases = new Map();
+  let legacy = null;
+  for (const parent of completed) {
+    const title = /^m3-ui:v1:(activate|rollback|publish|restore|retire):([1-9][0-9]*):(.+)$/.exec(parent.display_title);
+    if (!title || title[2] !== String(binding.comment_id) || !R.stamp(title[3]) ||
+        parent.actor?.id !== binding.owner_id || parent.triggering_actor?.id !== binding.owner_id ||
+        title[3] > parent.created_at || !Number.isSafeInteger(parent.id) || parent.id < 1)
+      refusal('foreign_interface_return');
+    R.runIdentity(parent, {id:parent.id,attempt:1,head:base,workflow:parent.path,event:'workflow_dispatch'});
+    const [,action,,stamp] = title;
+    const pair = action === 'activate' || action === 'rollback';
+    if (pair && legacy && legacy !== stamp) refusal('ambiguous_interface_return');
+    if (pair) legacy = stamp;
+    const lease = leases.get(stamp) || {};
+    if (lease[action] || (Object.keys(lease).length && !(pair && (lease.activate || lease.rollback))))
+      refusal('ambiguous_interface_return');
+    lease[action] = parent;
+    leases.set(stamp,lease);
+  }
+  let history;
+  for (const [stamp,lease] of leases) {
+    // Only the exact busy owner may be inside the current terminal step.
+    // The calling guard independently confirms the binding and active tuple.
+    if (context.publisher?.comment_id === binding.comment_id && context.publisher.updated_at === stamp) continue;
+    const parent = lease.rollback || lease.publish || lease.restore || lease.retire;
+    if (!parent || (lease.rollback && !lease.activate)) refusal('interface_return_unconfirmed');
+    history ??= R.boundedList(await get('/actions/workflows/modeled-conversion-value-export.yml/runs?head_sha='
+      + base + '&event=workflow_run&per_page=100'), 'workflow_runs', 'incomplete_interface_closers');
+    const closers = history.filter(r => r.display_title === 'm3-return:v1:' + parent.id + ':1');
+    if (closers.length !== 1 || closers[0].conclusion !== 'success') refusal('interface_return_unconfirmed');
+    const [run] = closers;
+    R.runIdentity(run, {id:run.id,attempt:1,head:base,workflow:R.CLOSER,event:'workflow_run'});
+    const data = await get('/actions/runs/' + run.id + '/attempts/1/jobs?per_page=100');
+    C.verifyConfigure(data,{run:run.id,sha:base,configure:'skipped'});
+    const jobs = data.jobs.filter(j => j.name === 'release-slot');
+    const [job] = jobs;
+    if (jobs.length !== 1 || job.run_id !== run.id || job.head_sha !== base || job.run_attempt !== 1 ||
+        job.status !== 'completed' || job.conclusion !== 'success' || C.stepResult(job,R.TERMINAL_STEP) !== 'success')
+      refusal('interface_return_unconfirmed');
+  }
 }
 
 async function verifyPreviousRelease(context, token, fetchImpl) {

@@ -18,24 +18,25 @@ deploy_check_outer_migration_inodes() {
   done
 }
 
-# The ordinary APP path has no independently rebound Manager3 pair.
 # Never infer compatibility from a pointer or manufacture a registry.
 # FD 9 excludes the first provisioner even when neither directory exists.
 deploy_manager3_registered=0
 deploy_manager3_observation=''
 deploy_manager3_candidate=''
+deploy_manager3_checkout=''
 
 deploy_manager3_snapshot() {
-  # This source travels with the lock-owning script: neither checkout may
-  # substitute a different observer halfway through the migration window.
-  python3 -I -S -B - "$deploy_monitor_journal" "$deploy_manager3_registered" <<'M3_OBSERVE'
+  python3 -I -S -B - "$deploy_monitor_journal" "$deploy_manager3_registered" \
+    "$deploy_manager3_candidate" "$deploy_manager3_checkout" <<'M3_OBSERVE'
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
+import types
 
 private = Path.cwd().parent / 'max-search-bot-private-logs'
 root = private / 'manager3-ui-releases'
@@ -63,7 +64,41 @@ def held(path, fd, mode='WRITE'):
     require(any(p[:1] == ['lock:'] and p[2:5] == ['FLOCK', 'ADVISORY', mode]
                 and p[7:] == ['0', 'EOF'] for p in map(str.split, rows)), 'lock_lost')
 
-def bundled():
+def git(*args):
+    return subprocess.check_output(
+        ['git', '--no-replace-objects', *args], timeout=15, stderr=subprocess.DEVNULL,
+        env={**os.environ, 'GIT_ALLOW_PROTOCOL': '', 'GIT_NO_LAZY_FETCH': '1', 'GIT_OPTIONAL_LOCKS': '0'})
+
+def rotations(active):
+    # The bundle was fetched before acquiring fd 6. Read only the pinned Git
+    # blob, never a module imported from either mutable checkout. While active
+    # even a proposed change to the validator must be rejected before it runs.
+    candidate, expected = sys.argv[3:5]
+    installed = git('rev-parse', '--verify', 'HEAD^{commit}').decode().strip()
+    require(re.fullmatch('[a-f0-9]{40}', installed))
+    path = 'tools/manager3_ui_journal.py'
+    if active:
+        require(installed == expected, 'checkout_changed')
+        git('diff', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none',
+            installed, candidate, '--', path, 'tools/deploy_locked_migrations.sh')
+    entry = git('ls-tree', '-lz', candidate, '--', path)
+    match = re.fullmatch(rb'100644 blob ([a-f0-9]{40}) +([0-9]+)\t' + re.escape(path.encode()) + rb'\0', entry)
+    require(match and 0 < int(match[2]) <= 65536, 'observer_missing')
+    source = git('cat-file', 'blob', match[1].decode())
+    require(len(source) == int(match[2]) and
+            hashlib.sha1(b'blob ' + match[2] + b'\0' + source).hexdigest().encode() == match[1], 'observer_changed')
+    module = types.ModuleType('manager3_ui_journal')
+    sys.modules[module.__name__] = module
+    exec(compile(source, path, 'exec'), vars(module))
+    snapshot = module.observe(Path.cwd(), 6, installed=installed, candidate=candidate)
+    require(snapshot.sequence > 0 and (snapshot.active != 'bundled') == active, 'rotation_unconfirmed')
+    if active:
+        git('diff', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none',
+            installed, '--', *module.CONTRACT_PATHS)
+    require(git('rev-parse', '--verify', 'HEAD^{commit}') == (installed + '\n').encode(), 'checkout_changed')
+    state.append((match[1].decode(), snapshot.sequence, snapshot.tip, snapshot.active, snapshot.identities))
+
+def observe():
     held(Path(sys.argv[1]), 9)
     held(private / 'hotel-catalogue-releases/operation.lock', 8)
     held(private / 'manager2-style-releases/operation.lock', 7)
@@ -74,25 +109,27 @@ def bundled():
     held(root / 'operation.lock', 6, 'READ')
     identify(root)
     entries = set(os.listdir(root))
-    require('current' not in entries, 'active_requires_compatible_core')
+    identify(history)
+    journal = set(os.listdir(history))
+    if 'current' in entries or any(name.startswith('confirmed-rotation-') for name in journal):
+        return rotations('current' in entries)
     require('pending.json' not in entries, 'pending')
     versions = entries - {'operation.lock'}
     for name in sorted(versions):
         require(re.fullmatch(version, name))
         identify(root / name)
-    identify(history)
-    journal = set(os.listdir(history))
     require('pending' not in journal and 'available' in journal, 'unconfirmed')
     identify(history / 'available')
     require(not os.listdir(history / 'available'), 'unconfirmed')
     journal.remove('available')
     if not journal:
+        require(not versions, 'unconfirmed')
         return
     # In the first-switch protocol, loss of current alone is not rollback.
     # Require both directions of the same completed attempt and a fresh slot.
     require('confirmed-bundled' in journal and len(journal) == 2, 'rollback_unconfirmed')
     kind, _, target = next(iter(journal - {'confirmed-bundled'})).partition('-')
-    require(kind == 'confirmed' and target in versions)
+    require(kind == 'confirmed' and versions == {target})
     for source, dest in (('bundled', target), (target, 'bundled')):
         slot = history / ('confirmed-' + dest)
         identify(slot)
@@ -109,10 +146,10 @@ def bundled():
         require(identify(record, False).st_ctime_ns == info.st_ctime_ns)
 
 try:
-    bundled()
-except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+    observe()
+except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError):
     raise SystemExit('manager3_core_guard=unconfirmed')
-print(hashlib.sha256(json.dumps(state).encode()).hexdigest())
+print(hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest())
 M3_OBSERVE
 }
 
@@ -128,11 +165,18 @@ deploy_manager3_core_guard() {
     # while excluding every pointer change, which requires an exclusive flock.
     flock --shared --timeout 15 --conflict-exit-code 75 6 || return 1
     deploy_manager3_registered=1
+    if [[ -L "$root/current" ]]; then
+      deploy_manager3_checkout="$(git --no-replace-objects rev-parse --verify 'HEAD^{commit}')" || return 1
+    fi
   fi
+  deploy_manager3_candidate="$candidate"
   deploy_manager3_observation="$(deploy_manager3_snapshot)" || return 1
   [[ "$deploy_manager3_observation" =~ ^[0-9a-f]{64}$ ]] || return 1
-  deploy_manager3_candidate="$candidate"
-  printf '%s\n' manager3_core_guard=bundled
+  if [[ -n "$deploy_manager3_checkout" ]]; then
+    printf '%s\n' manager3_core_guard=compatible
+  else
+    printf '%s\n' manager3_core_guard=bundled
+  fi
 }
 
 deploy_check_locked_migration_inodes() {
@@ -166,6 +210,7 @@ deploy_locked_hotel_op() {
 deploy_locked_migrations() {
   local expected_sha="$1" gate
   [[ "$expected_sha" =~ ^[0-9a-f]{40}$ && "$expected_sha" == "$deploy_manager3_candidate" ]] || return 1
+  deploy_manager3_checkout="$expected_sha"
   deploy_check_locked_migration_inodes || return 1
   printf 'app_migration_gate_ready=%s\n' "$expected_sha"
   IFS= read -r -t 60 gate && [[ "$gate" == "public_log_fence_ok=$expected_sha" ]] ||

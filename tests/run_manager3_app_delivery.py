@@ -1,15 +1,21 @@
 """Both ends of the publisher channel with real Git and PHP, entirely local."""
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
+from unittest.mock import patch
 
 import run_manager3_build_source as fixture
+from manager3_journal_cases import JournalCases
 from run_manager3_ui_pair import fixture_record
 from manager3_build_source import _digest
 import deploy_app_writer_state as writer
+import manager3_app_delivery as delivery
+from manager3_app_switch import Unknown
 
 ROOT = fixture.ROOT
 ui = fixture.ui
@@ -20,7 +26,7 @@ class Delivery(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.top = Path(temp.name).resolve()
-        source = fixture.Source()
+        self.source = source = fixture.Source()
         self.addCleanup(source.doCleanups)
         source.setUp()
         for name in writer.DEPENDENCY_ROOTS:
@@ -51,9 +57,9 @@ class Delivery(unittest.TestCase):
         self.history = private / 'manager3-ui-operations'
         self.registry = private / 'manager3-ui-releases'
 
-    def channel(self, action):
+    def channel(self, action, decision=None):
         command = ['node',str(ROOT / 'tests/manager3_delivery_channel.js'),action]
-        return subprocess.run(command,cwd=self.top,input=json.dumps(self.decision).encode(),
+        return subprocess.run(command,cwd=self.top,input=json.dumps(decision or self.decision).encode(),
                               stdout=subprocess.PIPE,timeout=60,check=True).stdout
 
     def test_roundtrip(self):
@@ -81,6 +87,157 @@ class Delivery(unittest.TestCase):
         self.assertFalse((self.registry/'current').is_symlink())
         self.assertEqual(ui.git(self.app,'rev-parse','HEAD').decode().strip(),returned['installed'])
         self.assertEqual(ui.git(self.app,'status','--porcelain'),b'')
+
+        # The closed original pair remains immutable across later independent releases.
+        legacy = {path: path.read_bytes() for path in self.history.glob('confirmed-*/operation.json')}
+        self.assertEqual(len(legacy), 2)
+        published = self.rotate(self.decision['publisher'], 'publish', 'bundled', 1)
+        self.assertEqual(published['served'], activated['served'])
+        self.assertEqual({path: path.read_bytes() for path in legacy}, legacy)
+
+    def successor(self, body=b'\n/* B */\n'):
+        src = self.source
+        base = self.decision['publisher']['base']
+        src.git('checkout', '-q', '--detach', base)
+        source = src.commit(ui.INTERFACE['reader.css'], ui.INTERFACE['reader.js'], body=body)
+        merge = src.git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
+                        'commit-tree',source+'^{tree}','-p',base,'-p',source,'-m','synthetic PR B')
+        return dict(self.decision['publisher'], pr=15, source=source, merge=merge,
+                    version=ui.package(src.repo,base,source,interface=True)[0]['version'])
+
+    def rotate(self, owner, action, previous, attempt, *, channel=False):
+        self.source.git('checkout', '-q', '--detach', owner['merge'])
+        slot = dict(owner['slot'], updated_at=f'2026-01-01T10:{attempt:02d}:00Z')
+        publisher = dict(owner, slot=slot, run_id=str(100+attempt), action=action, previous=previous)
+        decision = dict(self.decision, publisher=publisher)
+        if channel:
+            result = json.loads(self.channel(action, decision))
+        else:
+            frame = BytesIO(delivery.build(self.source.repo, decision))
+            meta = json.loads(frame.readline())
+            with tempfile.TemporaryDirectory(dir=self.registry.parent) as temp:
+                result = delivery.install(self.app, Path(temp), meta, frame, lambda d: (d, int(time.time()*1000)))
+        self.assertEqual(result['phase'], 'rotation_confirmed')
+        self.assertEqual(result['previous'], previous)
+        self.assertEqual(result['command_sha256'], _digest(publisher))
+        self.assertEqual(result['installed'], owner['base'])
+        self.assertEqual(result['source'], owner['source'])
+        self.assertEqual(result['version'], owner['version'])
+        return result
+
+    def test_rotate_two_releases_and_restore_both_with_different_acquisitions(self):
+        first = self.decision['publisher']
+        second = self.successor()
+        a = self.rotate(first, 'publish', 'bundled', 1)
+        b = self.rotate(second, 'publish', a['target'], 2, channel=True)
+        self.assertEqual(b['retained'], a['served'])
+        self.assertEqual((self.registry/'current').readlink(), self.registry/second['version'])
+        with self.assertRaises(ValueError):
+            self.rotate(second, 'restore', 'bundled', 3)
+        with self.assertRaises(ValueError):
+            self.rotate(second, 'restore', a['target'], 2)
+        with self.assertRaises(ValueError):
+            self.rotate(dict(second, pr=87), 'restore', a['target'], 3)
+        self.assertFalse((self.history/'pending').exists())
+        restore = self.rotate(second, 'restore', a['target'], 3, channel=True)
+        self.assertEqual(restore['served'], a['served'])
+        self.assertEqual(restore['retained'], b['served'])
+        final = self.rotate(first, 'restore', 'bundled', 4)
+        self.assertEqual(final['served'], a['retained'])
+        self.assertFalse((self.registry/'current').is_symlink())
+        self.assertEqual(len(list(self.history.glob('confirmed-rotation-*'))),4)
+        self.assertEqual(ui.git(self.app,'status','--porcelain'),b'')
+
+    def advance_app(self, first, path):
+        # Simulate the separately approved APP checkout and its writer receipt.
+        self.source.git('checkout', '-q', '--detach', first['base'])
+        base = self.source.commit(path)
+        ui.git(self.app, 'fetch', '-q', str(self.source.repo), base)
+        ui.git(self.app, 'checkout', '-q', '--detach', base)
+        (self.registry.parent / 'app-writer-state.json').rename(self.top / 'prior-receipt')
+        writer.publish(self.app, base, 'PENDING: 0\nCHECKSUM_MISMATCH: 0\n')
+        record = fixture_record(base, run_id='21')
+        self.decision = dict(record=record, publisher=dict(first, base=base, record_sha256=_digest(record)))
+        return base
+
+    def test_retire_rejects_different_core_even_if_all_four_assets_match(self):
+        first = self.decision['publisher']
+        old = self.rotate(first, 'publish', 'bundled', 1)['target']
+        self.advance_app(first, 'manager3/workspace.php')
+        same = self.successor(body=b'\n/* fixture */\n')
+        with self.assertRaises(ValueError):
+            self.rotate(same, 'retire', old, 2)
+        self.assertFalse((self.history / 'pending').exists())
+        self.assertEqual((self.registry / 'current').readlink(), self.registry / old)
+
+    def test_retire_requires_new_base_and_exact_active_assets_before_reserving(self):
+        first = self.decision['publisher']
+        live = self.rotate(first, 'publish', 'bundled', 1)
+        old = live['target']
+        with self.assertRaises(ValueError):
+            self.rotate(self.successor(), 'retire', old, 2)
+
+        base = self.advance_app(first, 'README.md')
+        wrong = self.successor()
+        with self.assertRaises(ValueError):
+            self.rotate(wrong, 'retire', old, 2)
+        self.assertFalse((self.registry / wrong['version']).exists())
+        self.assertFalse((self.history / 'pending').exists())
+        self.assertTrue((self.history / 'available').is_dir())
+        self.assertEqual((self.registry / 'current').readlink(), self.registry / old)
+
+        same = self.successor(body=b'\n/* fixture */\n')
+        self.assertNotEqual(same['version'], old)
+        with self.assertRaises(ValueError):
+            self.rotate(same, 'retire', 'bundled', 2)
+        retired = self.rotate(same, 'retire', old, 2, channel=True)
+        self.assertEqual((retired['active'], retired['target']), (old, 'bundled'))
+        self.assertEqual(retired['served'], live['retained'])
+        self.assertEqual(retired['retained'], live['served'])
+        self.assertFalse((self.registry / 'current').is_symlink())
+        for version in (old, same['version']):
+            self.assertTrue((self.registry / version / 'manifest.json').is_file())
+        self.assertEqual(ui.git(self.app, 'rev-parse', 'HEAD').decode().strip(), base)
+        self.assertEqual(ui.git(self.app, 'status', '--porcelain'), b'')
+        self.assertEqual(self.rotate(wrong, 'publish', 'bundled', 3)['target'], wrong['version'])
+
+    def test_rotation_holds_slot_on_identical_file_replacement_during_readback(self):
+        first = self.decision['publisher']
+        self.rotate(first, 'publish', 'bundled', 1)
+        second = self.successor()
+        file = self.registry / first['version'] / 'reader.js'
+        observe = delivery.page._observe
+
+        def replace(*args):
+            result = observe(*args)
+            saved = file.rename(self.top / 'original')
+            file.write_bytes(saved.read_bytes())
+            return result
+
+        with patch.object(delivery.page, '_observe', side_effect=replace), self.assertRaises(Unknown):
+            self.rotate(second, 'publish', first['version'], 2)
+        self.assertTrue((self.history/'pending/operation.json').is_file())
+        self.assertFalse((self.history/'available').exists())
+        self.assertEqual((self.registry/'current').readlink(), self.registry/second['version'])
+
+    def test_rotation_stops_on_journal_sync_error_before_the_pointer(self):
+        first = self.decision['publisher']
+        with patch('manager3_app_rotation._sync_dir', side_effect=OSError('unknown')), self.assertRaises(Unknown):
+            self.rotate(first, 'publish', 'bundled', 1)
+        self.assertTrue((self.history/'pending').is_dir())
+        self.assertFalse((self.history/'available').exists())
+        self.assertFalse((self.registry/'current').is_symlink())
+
+    def test_rotation_never_acknowledges_partial_page_or_adopts_pending(self):
+        first = self.decision['publisher']
+        with patch.object(delivery.page, '_observe', return_value={}), self.assertRaises(Unknown):
+            self.rotate(first, 'publish', 'bundled', 1)
+        self.assertTrue((self.history/'pending/operation.json').is_file())
+        self.assertFalse((self.history/'available').exists())
+        self.assertEqual((self.registry/'current').readlink(),self.registry/first['version'])
+        with self.assertRaises(ValueError):
+            self.rotate(first, 'restore', 'bundled', 2)
+        self.assertTrue((self.history/'pending/operation.json').is_file())
 
 
 if __name__ == '__main__':

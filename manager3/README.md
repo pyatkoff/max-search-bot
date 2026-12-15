@@ -126,7 +126,7 @@ by a different CORE.
 ### First interface installation and return
 
 Install the publisher tools once through a fully approved APP release.
-The manual `manager3-ui-route.yml` entry accepts one initial v3 activation
+The legacy actions in `manager3-ui-route.yml` cover one initial v3 activation
 and its return to bundled. Normal Deploy retains its existing job inventory
 and downstream gates. PHP, session, startup, transport and mixed changes
 still require APP. A successful rehearsal grants no installation authority.
@@ -163,7 +163,39 @@ still require APP. A successful rehearsal grants no installation authority.
    reverse automatically, recreate the journal or clear a lock. A completed
    return keeps both confirmations and the version directory. This first
    procedure cannot rotate further packages or rebind an active UI to another
-   CORE. The normal APP checkout refuses an active or unconfirmed switch.
+   CORE. An unconfirmed switch blocks APP checkout.
+
+### Independent releases after the initial trial
+
+Keep the installed APP, its exact terminal and the original UI operation history.
+Use one fresh acquisition of the existing #1122 publisher per command. Use the
+current installed main and a ready, fully tested interface-only PR. Verify the
+complete package version and its tested merge. Keep the PR open. Preserve any
+priority marker, replace only an already completed slot binding when reusing the
+same PR and check the new binding before dispatch. Never renew a reservation.
+
+| Command | Reviewed version | previous | Result |
+| --- | --- | --- | --- |
+| publish | Candidate on current APP | Active version or bundled | Candidate becomes active |
+| restore | Same PR, version and APP as the top publication | Its original predecessor | Pop that publication and serve its predecessor |
+| retire | Rebuild of the active interface on a different, compatible APP | Active version from the older APP | Serve bundled after matching both manifests, all four assets and the CORE |
+
+Each command has its own original dispatch, receipt and terminal. Keep the
+acquisition through the final readback. A later publish may reuse reviewed
+bytes with a new acquisition. The immutable journal pins the order of writes,
+their parents, exact versions and original run IDs. Never clear pending state
+or retry a command with an unknown outcome. Reconcile the original run.
+
+Before merging APP with an active interface, call
+`manager3_ui_journal.require_compatible` on the installed and proposed commits
+in the trusted full checkout. Review the complete contract list there. The
+lock-owning deploy checks it again against the actual installed tree, active
+manifest, retained releases, pointer, locks and history through checkout and
+migrations. A contract change needs a verified return to bundled first.
+Across an APP update, prepare future UI reviews on the new installed commit.
+Rebuild the same UI for retire or publish a new package. Preserve the old
+version URLs. Read the original [release proof](../docs/RELEASE_PRIORITY.md#independent-manager3-operations)
+and confirm the active page separately in an authorized manager session.
 
 ## Verification
 
