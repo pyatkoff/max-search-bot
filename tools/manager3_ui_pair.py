@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import tempfile
 
@@ -496,6 +497,111 @@ def _disposable_registry():
                         manager3_admitted=False, perform_actions=False)
 
         yield app, registry, writer, switch, reconcile
+
+
+@contextmanager
+def _disposable_publisher():
+    """One synthetic checkout attempt. No path, lease, checkout or UI writer of its own."""
+    with _disposable_registry() as (app, registry, writer, switch, _):
+        monitor = app.parent / 'monitor.jsonl'
+        private = app.parent / 'publisher'
+        available = private / 'available'
+        spent = private / 'spent'
+        record = spent / 'checkpoint'
+        private.mkdir(mode=0o700)
+        available.mkdir(mode=0o700)
+        _sync_dir(private)
+        _sync_dir(app.parent)
+        provisioned = _identity(private), _identity(available)
+
+        def directory(path):
+            info = path.lstat()
+            if (info.st_mode != (stat.S_IFDIR | 0o700) or info.st_uid != os.geteuid()
+                    or path.resolve(strict=True) != path):
+                raise ValueError('invalid private Manager3 checkpoint directory')
+            return _identity(path)
+
+        def seal(publisher, checkout, digest, info):
+            # The existing publisher retains this acknowledgement independently.
+            # A complete-looking file after an uncertain write cannot supply it.
+            return _digest(dict(schema='anytour.manager3-publisher-checkpoint.v1',
+                                publisher_sha256=publisher, checkout_sha256=checkout,
+                                checkpoint_sha256=digest, directory=directory(spent),
+                                file=(info.st_dev, info.st_ino, info.st_ctime_ns)))
+
+        def read(app_fd, fd, publisher, checkout, read_seal):
+            _exclusive(monitor, app_fd, 'APP')
+            _locked(registry, fd)
+            expected = read_seal() if callable(read_seal) else None
+            directory(private)
+            directory(spent)
+            if (not isinstance(expected, str) or os.listdir(private) != ['spent']
+                    or os.listdir(spent) != ['checkpoint']):
+                raise ValueError('missing private Manager3 checkpoint acknowledgement')
+            identity = _identity(record)
+            if not stat.S_ISREG(record.lstat().st_mode):
+                raise ValueError('invalid private Manager3 checkpoint')
+            with open(record, 'rb', opener=lambda path, flags: os.open(
+                    path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+                info = os.fstat(stream.fileno())
+                if (info.st_mode != (stat.S_IFREG | 0o600) or info.st_uid != os.geteuid()
+                        or info.st_nlink != 1 or info.st_size != 64):
+                    raise ValueError('invalid private Manager3 checkpoint')
+                raw = stream.read(65)
+            if not re.fullmatch(rb'[0-9a-f]{64}', raw):
+                raise ValueError('invalid private Manager3 checkpoint bytes')
+            digest = raw.decode('ascii')
+            if (seal(publisher, checkout, digest, info) != expected
+                    or _identity(record) != identity or identity != (info.st_dev, info.st_ino, info.st_ctime_ns)):
+                raise ValueError('changed private Manager3 checkpoint')
+            _exclusive(monitor, app_fd, 'APP')
+            _locked(registry, fd)
+            return digest
+
+        def save(prepared, app_fd, fd, *, active_version, publisher_sha256, read_intent):
+            context = dict(monitor=monitor, app_fd=app_fd, active_version=active_version,
+                           publisher_sha256=publisher_sha256, read_intent=read_intent)
+            evidence, checked = prepared.capture_for_rebind(app, fd, **context)
+            if (directory(private) != provisioned[0] or os.listdir(private) != ['available']
+                    or directory(available) != provisioned[1] or os.listdir(available)):
+                raise FileExistsError('already attempted Manager3 checkpoint')
+            # Consume the pre-provisioned slot durably before any record I/O.
+            # No cleanup, retry or reconstruction after loss or uncertainty.
+            available.rename(spent)
+            _sync_dir(private)
+            _check_intent(evidence['intent'], read_intent)
+            _exclusive(monitor, app_fd, 'APP')
+            _locked(registry, fd)
+            digest = checked.private_checkpoint_sha256()
+            output = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            try:
+                if os.write(output, digest.encode('ascii')) != 64:
+                    raise OSError('short Manager3 checkpoint write')
+                os.fsync(output)
+                info = os.fstat(output)
+            finally:
+                os.close(output)
+            _sync_dir(spent)
+            ack = seal(publisher_sha256, checked.checkout_sha256, digest, info)
+            _, fresh = prepared.capture_for_rebind(app, fd, **context)
+            stored = read(app_fd, fd, publisher_sha256, checked.checkout_sha256, lambda: ack)
+            if stored != fresh.private_checkpoint_sha256():
+                raise ValueError('changed private Manager3 checkpoint before checkout')
+            return evidence, ack
+
+        def resume(prepared, app_fd, fd, *, active_version, publisher_sha256, read_intent, read_seal,
+                   record_digest, read_record):
+            checkout = prepared._checkout_intent(active_version, publisher_sha256, read_intent)
+
+            def checkpoint():
+                return read(app_fd, fd, publisher_sha256, _digest(checkout), read_seal)
+
+            return prepared.resume_after_checkout(
+                app, fd, app_fd=app_fd, monitor=monitor, active_version=active_version,
+                publisher_sha256=publisher_sha256, read_intent=read_intent, read_checkpoint=checkpoint,
+                record_digest=record_digest, read_record=read_record)
+
+        yield app, registry, writer, switch, save, resume
 
 
 def _read_versions(app, fd, registry, active, retained):
