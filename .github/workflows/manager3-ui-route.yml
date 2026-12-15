@@ -1,0 +1,113 @@
+name: Manager3 interface request
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: One operation under the current APP slot
+        type: choice
+        options: [activate, rollback]
+        required: true
+      pr_number:
+        description: Ready interface-only PR
+        type: string
+        required: true
+      source_sha:
+        description: Exact reviewed PR head
+        type: string
+        required: true
+      core_sha:
+        description: Exact installed main commit
+        type: string
+        required: true
+      version:
+        description: Complete Manager3 v3 version to activate or roll back
+        type: string
+        required: true
+      slot_id:
+        description: Existing APP publisher comment ID in issue 1122
+        type: string
+        required: true
+      slot_updated_at:
+        description: Exact active slot timestamp in UTC
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  prepare:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && github.event.sender.id == 226193297 &&
+      github.run_attempt == 1 && github.workflow_ref == 'pyatkoff/max-search-bot/.github/workflows/manager3-ui-route.yml@refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      binding: ${{ steps.review.outputs.binding }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ github.event.inputs.pr_number }}/merge
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check APP authority and rehearse both directions before the shared window
+        id: review
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/manager3_app_publish.js prepare
+
+  manager3-interface:
+    needs: prepare
+    # Same APP publisher and shared mutex, after the read-only rehearsal.
+    # No extra Deploy job or workflow_run claiming a server installation.
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    if: >-
+      needs.prepare.result == 'success' &&
+      github.repository == 'pyatkoff/max-search-bot' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && github.event.sender.id == 226193297 &&
+      github.run_attempt == 1 && github.workflow_ref == 'pyatkoff/max-search-bot/.github/workflows/manager3-ui-route.yml@refs/heads/main' &&
+      needs.prepare.outputs.binding != ''
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ github.event.inputs.pr_number }}/merge
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Revalidate and switch the installed Manager3 interface
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PREPARED_BINDING: ${{ needs.prepare.outputs.binding }}
+          DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        run: node tools/manager3_app_publish.js publish
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: manager3-confirmed-${{ github.run_id }}
+          path: ${{ runner.temp }}/manager3-result.json
+          if-no-files-found: error
+          retention-days: 7

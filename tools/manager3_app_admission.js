@@ -35,8 +35,7 @@ function request(env, event) {
 }
 
 async function command(api, env, event, input) {
-  // The workflow_call context belongs to the dispatching route, including
-  // workflow_ref and the native run path. Never substitute deploy.yml here.
+  // Check the manual route itself, never a downstream APP verification run.
   const {run,id:run_id} = await R.sourceContext(env,event,api,ROUTE);
   check(repository(run.repository) && repository(run.head_repository)
     && run.actor?.id === OWNER && run.triggering_actor?.id === OWNER, 'manager3_operator');

@@ -56,7 +56,7 @@ def _changed(repo, base, head, allowed):
 
 
 def _digest(binding):
-    wire = json.dumps(binding, sort_keys=True, separators=(',', ':')) + '\n'
+    wire = json.dumps(binding, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n'
     return sha256(wire.encode()).hexdigest()
 
 

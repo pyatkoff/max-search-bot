@@ -106,8 +106,9 @@ def bundled_digests(repo, base):
     return {name: sha256(data).hexdigest() for name, data in bundled.items()}
 
 
-def receive(repo, base, source, merge, checkout):
-    packet = sys.stdin.buffer.read(LIMIT + 1)
+def receive(repo, base, source, merge, checkout, *, packet=None):
+    if packet is None:
+        packet = sys.stdin.buffer.read(LIMIT + 1)
     end = 4 + int.from_bytes(packet[:4], 'big')
     require(4 < end < len(packet) <= LIMIT)
     package, wire = packet[4:end], packet[end:]
