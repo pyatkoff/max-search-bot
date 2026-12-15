@@ -544,6 +544,93 @@ for (const width of [320,1160]) {
     expect(errors).toEqual([]);
   });
 
+  base('Manager3 CORE verifies room, flights, baggage and total on one offer before preview at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:780});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), groups=dialog.locator('fieldset'), field=dialog.locator('textarea');
+    const first=groups.first(), second=groups.last(), input=(name,parent=dialog)=>parent.locator('[data-trip='+name+']');
+    const toggle=dialog.locator('.m3in-trip-toggle'), check=dialog.locator('.m3in-check');
+    const review=dialog.getByRole('checkbox'), preview=dialog.locator('.m3in-answer');
+    const apply=async()=>{
+      await input('until').fill('2097-04-01T10:00');
+      await dialog.locator('.m3in-trip-apply').click();
+    };
+    await toggle.click();
+    await input('people').fill('2');
+    await input('room',first).fill('Стандарт');
+    await fillTrip(first,'Сад','214000');
+    await dialog.getByText('Другой номер в этом отеле').click();
+    await input('room',second).fill('Люкс');
+    await input('outbound',second).fill('SU 201');
+    await input('inbound',second).fill('SU 202');
+    await input('base',second).fill('208000');
+    await input('bag',second).selectOption('extra');
+    await input('outFee',second).fill('3000');
+    await input('inFee',second).fill('3000');
+    await apply();
+    const note='До пляжа пять минут.', fare='цена 214 000 ₽.';
+    const mixed='Люкс, рейс SU 101, багаж без доплаты, '+fare;
+    const good='Люкс, рейс SU 201, багаж за доплату, '+fare;
+    await field.fill(good);
+    await expect(review).toBeEnabled();
+    await field.fill(note+' '+mixed);
+    await expect(review).toBeDisabled({timeout:1200});
+    await expect(check).toBeDisabled();
+    await expect(dialog.locator('.m3in-locate')).toHaveText('Выделить фразу о перелёте');
+    await dialog.locator('.m3in-omit').click();
+    await expect(dialog.locator('.m3in-kept')).toHaveText(note);
+    await dialog.locator('.m3in-back-draft').click();
+    await expect(field).toHaveValue(note+' '+mixed);
+    for (const wrong of ['Люкс, багаж без доплаты, рейс SU 201, '+fare,
+      'Люкс, рейс SU 201 и багаж без доплаты, '+fare,
+      'Люкс, багаж за доплату, вылет 11.05.2097, рейс SU 101, '+fare,
+      'Люкс, рейс SU 201, вылет 11.05, рейс SU 201, обратно 18.05, багаж за доплату, '+fare,
+      'Люкс, вылет 12.05, рейс SU 201, багаж за доплату, обратно 18.05, рейс SU 202, '+fare,
+      'Люкс, багаж за доплату, обратно 19.05, рейс SU 202, вылет 11.05, рейс SU 201, '+fare,
+      'Люкс, рейс SU 101, багаж за доплату, цена 214 000 ₽ до 18:00.',
+      'Люкс, рейс SU 101, багаж за доплату, цена 214 000 ₽, действует до 18:00.',
+      'Стандарт, рейс SU 201, багаж за доплату, '+fare]) {
+      await field.fill(wrong);
+      await expect(review,wrong).toBeDisabled();
+    }
+    for (const valid of [mixed.slice(0,-1)+'?', 'Люкс, рейс SU 201, багаж за доплату, цена 214 000 ₽ до 18:00.',
+      'Люкс, рейс SU 201, вылет 11.05, рейс SU 202, обратно 18.05, багаж за доплату, '+fare,
+      'Люкс, багаж за доплату, обратно 18.05, рейс SU 202, вылет 11.05, рейс SU 201, '+fare,
+      'Люкс, багаж за доплату, рейс SU 201, '+fare,
+      'Люкс, вылет 11.05.2097, рейс SU 201, обратно 18.05.2097, рейс SU 202, багаж за доплату, '+fare]) {
+      await field.fill(valid);
+      await expect(review,valid).toBeEnabled();
+    }
+    await field.fill(note+' '+good);
+    await toggle.click();
+    await input('base',second).fill('209000');
+    await apply();
+    await expect(field).toHaveValue(note+' '+good);
+    await expect(review).toBeDisabled();
+    await dialog.locator('.m3in-locate').click();
+    expect(await field.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd))).toBe('214 000 ₽');
+    await page.keyboard.insertText('215 000 ₽');
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(note+' '+good.replace('214','215'));
+    await check.click();
+    await toggle.click();
+    await input('room',second).fill('Номер Люкс');
+    await input('base',second).fill('209000');
+    await input('bag',second).selectOption('extra');
+    await input('outFee',second).fill('3000');
+    await input('inFee',second).fill('3000');
+    await apply();
+    await field.fill('Номер Люкс, рейс SU 201, багаж за доплату, цена 215 000 ₽.');
+    await expect(review).toBeEnabled();
+    await field.fill('Номер «Люкс», рейс SU 201, багаж за доплату, цена 215 000 ₽.');
+    await expect(review).toBeDisabled();
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation']);
+    expect(errors).toEqual([]);
+  });
+
   base('Manager3 CORE checks room terms and prices across two offers in the same hotel at '+width,async({page})=>{
     const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
     await page.setViewportSize({width,height:780});
