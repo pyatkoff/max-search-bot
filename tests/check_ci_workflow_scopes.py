@@ -460,7 +460,7 @@ check(set(route_events) == {'workflow_dispatch'}, 'Manager3 only by explicit dis
 route_inputs = route_events['workflow_dispatch']['inputs']
 check(set(route_inputs) == {'action', 'previous', 'pr_number', 'source_sha', 'core_sha', 'version',
                             'slot_id', 'slot_updated_at'} and
-      route_inputs['action']['options'] == ['publish', 'restore', 'activate', 'rollback'] and
+      route_inputs['action']['options'] == ['publish', 'restore', 'retire', 'activate', 'rollback'] and
       route_inputs['previous']['default'] == '' and
       all(v.get('required') is (k != 'previous') for k, v in route_inputs.items()),
       'Manager3 exact actions and explicit rotation predecessor')
@@ -483,7 +483,8 @@ expected_close_if = (
     "github.event.workflow_run.triggering_actor.id == 226193297 && github.event.workflow_run.run_attempt == 1 && github.run_attempt == 1 && "
     "(startsWith(github.event.workflow_run.display_title, 'm3-ui:v1:rollback:') || "
     "startsWith(github.event.workflow_run.display_title, 'm3-ui:v1:publish:') || "
-    "startsWith(github.event.workflow_run.display_title, 'm3-ui:v1:restore:')) && needs.configure.result == 'skipped'))")
+    "startsWith(github.event.workflow_run.display_title, 'm3-ui:v1:restore:') || "
+    "startsWith(github.event.workflow_run.display_title, 'm3-ui:v1:retire:')) && needs.configure.result == 'skipped'))")
 check(close['if'] == expected_close_if, 'preserve Deploy recovery and admit only original, successful owner returns on main')
 check(close['permissions'] == {'contents':'write', 'actions':'read', 'pull-requests':'read', 'issues':'write'},
       'only the metadata closer may publish the finite diagnostics record and terminal comment')

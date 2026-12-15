@@ -83,7 +83,8 @@ function verifyReceipt(receipt, decision, pin) {
   const independent = rotation(action);
   const previous = independent ? p.previous : 'bundled';
   const forward = action==='publish' || action==='activate';
-  const [active,target] = forward ? [previous,version] : [version,previous];
+  const retiring = action==='retire';
+  const [active,target] = retiring ? [previous,'bundled'] : forward ? [previous,version] : [version,previous];
   const owner = {slot,pr,base,source,version};
   const operation = independent ? {operation:'manager3_interface_rotation',action,run_id}
     : {operation:'first_manager3_interface'};
@@ -95,7 +96,11 @@ function verifyReceipt(receipt, decision, pin) {
   let prior=pin.bundled;
   if (independent) {
     owner.previous=previous;
-    if (previous!=='bundled') {
+    if (retiring) {
+      // After an APP change the same reviewed UI bytes have a new version.
+      // Compare all four retained hashes against that fresh rebuild.
+      check(isVersion(previous) && previous.slice(65)!==version.slice(65),'manager3_unconfirmed');
+    } else if (previous!=='bundled') {
       prior=forward?receipt.retained:receipt.served;
       check(previous!==version && isVersion(previous) && hashes(prior),'manager3_unconfirmed');
     }

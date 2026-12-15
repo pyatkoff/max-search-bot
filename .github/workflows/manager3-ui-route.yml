@@ -6,10 +6,10 @@ on:
       action:
         description: One operation under the current APP slot
         type: choice
-        options: [publish, restore, activate, rollback]
+        options: [publish, restore, retire, activate, rollback]
         required: true
       previous:
-        description: For publish and restore, full prior version or bundled
+        description: Prior version for publish/restore or active version before retire
         type: string
         required: false
         default: ''

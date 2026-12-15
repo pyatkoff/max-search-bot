@@ -10,7 +10,7 @@ const REPO = 1342493152, OWNER = 226193297;
 const ROUTE = R.PREFIX + 'manager3-ui-route.yml';
 const COMMAND_TTL_MS = 30 * 60 * 1000;
 const INPUTS = ['action','pr_number','source_sha','core_sha','version','slot_id','slot_updated_at'];
-const rotation = action => action === 'publish' || action === 'restore';
+const rotation = action => action === 'publish' || action === 'restore' || action === 'retire';
 const version = value => typeof value === 'string' && /^[a-f0-9]{64}-[a-f0-9]{64}$/.test(value);
 const CI = [
   ['regression-tests.yml', 'Regression tests', 'regression'],
@@ -41,7 +41,9 @@ function inputs(i, base, workflow) {
     && R.positive(i.pr_number) && R.positive(i.slot_id)
     && R.stamp(i.slot_updated_at) && R.sha(i.core_sha) && i.core_sha === base
     && i.core_sha === workflow && R.sha(i.source_sha) && i.source_sha !== i.core_sha
-    && version(i.version), 'manager3_inputs');
+    && version(i.version)
+    && (i.action !== 'retire' || (i.previous !== 'bundled' && i.previous.slice(65) !== i.version.slice(65))),
+    'manager3_inputs');
   return {action:i.action, pr:Number(i.pr_number), base:i.core_sha, source:i.source_sha, version:i.version,
     ...(independent ? {previous:i.previous} : {}),
     slot:{comment_id:Number(i.slot_id), owner_id:OWNER, updated_at:i.slot_updated_at}};

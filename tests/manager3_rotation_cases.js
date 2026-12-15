@@ -25,14 +25,16 @@ module.exports=async function rotations({setup,result}) {
   legacy.event.inputs.previous='';
   assert.deepEqual(await legacy.authorize(),result);
   for(const [action,previous] of [['publish'],['restore',''],['restore',version],['publish',null],
-    ['publish',old+' '],['restore','Bundled'],['restore',old.slice(1)],['activate',old],['rollback','bundled']]) {
+    ['publish',old+' '],['restore','Bundled'],['restore',old.slice(1)],['activate',old],['rollback','bundled'],['retire','bundled'],['retire',old]]) {
     const state=setup();
     state.event.inputs.action=action;
     if(previous!==undefined) state.event.inputs.previous=previous;
     await assert.rejects(state.authorize(),{code:'manager3_inputs'});
   }
 
-  for(const action of ['publish','restore'])for(const previous of ['bundled',old]) {
+  const migrated=hash('migrated')+'-'+hash('former-app');
+  for(const [action,previous] of [['publish','bundled'],['publish',old],['restore','bundled'],
+    ['restore',old],['retire',migrated]]) {
     const state=setup();
     Object.assign(state.event.inputs,{action,previous});
     Object.assign(state.dispatch,{name:title(action),display_title:title(action)});
@@ -52,14 +54,14 @@ module.exports=async function rotations({setup,result}) {
     state.dispatch.name=title('rollback');
     await assert.rejects(state.authorize(),{code:'manager3_route_origin'});
     state.dispatch.name=title(action);
-    const [active,target]=action==='publish'?[previous,version]:[version,previous];
+    const [active,target]=action==='retire'?[previous,'bundled']:action==='publish'?[previous,version]:[version,previous];
     const intent={operation:'manager3_interface_rotation',action,run_id:p.run_id,active,target,installed:base,
       source,merge,publisher_sha256:R.digest({slot,pr,base,source,version,previous}),
       review_sha256:pin.review_sha256,record_sha256:p.record_sha256,revoked:false};
     const receipt={phase:'rotation_confirmed',active,target,installed:base,source,pr,run_id:p.run_id,version,
       command_sha256:R.digest(p),review_sha256:pin.review_sha256,writer_sha256:hash('writer'),
       intent_sha256:R.digest(intent),manager3_admitted:false,perform_actions:false,
-      previous,served:digests(target),retained:digests(active)};
+      previous,served:digests(target),retained:action==='retire'?pin.assets:digests(active)};
     assert.equal(H.verifyReceipt(receipt,decision,pin),receipt);
     for(const delta of [{phase:'first_switch_confirmed'},{active:target},{target:active},
       {previous:version},{retained:{}},{served:{}},{run_id:'2222'},{intent_sha256:hash('another')},
@@ -74,7 +76,7 @@ module.exports=async function rotations({setup,result}) {
       assert.equal(opts.credentials,'omit');
       assert.equal(url.searchParams.get('sha'),release==='bundled'?pin.bundled[asset]:null);
       seen.push(release+asset);
-      return new Response(release+asset,{headers:{'content-type':asset.endsWith('.css')?'text/css':'application/javascript'}});
+      return new Response((release===migrated?version:release)+asset,{headers:{'content-type':asset.endsWith('.css')?'text/css':'application/javascript'}});
     }
     assert.equal(await readback(receipt,pin,web),8);
     assert.deepEqual(seen,[...assets.map(k=>target+k),...assets.map(k=>active+k)]);

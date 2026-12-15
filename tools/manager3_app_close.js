@@ -118,7 +118,7 @@ async function close({api,env,event,prepare=false,fetchImpl=fetch,web=fetch,slee
   R.runIdentity(back,{id:parent.id,attempt:1,head:base,workflow:A.ROUTE,event:'workflow_dispatch'});
   // The trusted original route supplies the direction. An activation alone
   // has no terminal. It remains occupied until the original legacy rollback.
-  const action=/^m3-ui:v1:(rollback|publish|restore):/.exec(back.display_title)?.[1];
+  const action=/^m3-ui:v1:(rollback|publish|restore|retire):/.exec(back.display_title)?.[1];
   check(action,'manager3_route_origin');
   const rotation=A.rotation(action);
   const returned=await H.evidence(api,back,action);

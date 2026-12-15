@@ -277,7 +277,7 @@ async function previousInterfaceReturn(api, context, binding) {
   const leases = new Map();
   let legacy = null;
   for (const parent of completed) {
-    const title = /^m3-ui:v1:(activate|rollback|publish|restore):([1-9][0-9]*):(.+)$/.exec(parent.display_title);
+    const title = /^m3-ui:v1:(activate|rollback|publish|restore|retire):([1-9][0-9]*):(.+)$/.exec(parent.display_title);
     if (!title || title[2] !== String(binding.comment_id) || !R.stamp(title[3]) ||
         parent.actor?.id !== binding.owner_id || parent.triggering_actor?.id !== binding.owner_id ||
         title[3] > parent.created_at || !Number.isSafeInteger(parent.id) || parent.id < 1)
@@ -298,7 +298,7 @@ async function previousInterfaceReturn(api, context, binding) {
     // Only the exact busy owner may be inside the current terminal step.
     // The calling guard independently confirms the binding and active tuple.
     if (context.publisher?.comment_id === binding.comment_id && context.publisher.updated_at === stamp) continue;
-    const parent = lease.rollback || lease.publish || lease.restore;
+    const parent = lease.rollback || lease.publish || lease.restore || lease.retire;
     if (!parent || (lease.rollback && !lease.activate)) refusal('interface_return_unconfirmed');
     history ??= R.boundedList(await get('/actions/workflows/modeled-conversion-value-export.yml/runs?head_sha='
       + base + '&event=workflow_run&per_page=100'), 'workflow_runs', 'incomplete_interface_closers');
