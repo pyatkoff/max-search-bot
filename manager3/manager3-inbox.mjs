@@ -400,6 +400,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // Without quotes, only recognize a whole name confirmed on this trip.
   // A bare category also needs an explicit price, never a mention in prose.
   function plainStay(text,offers,revision) {
+    // A copied tripSummary line starts with the hotel, without an "Отель"
+    // label. Keep the optional room and fare bound to that same offer.
+    if (text.includes('·') && / за всех *$/iu.test(text)) {
+      const hotel=stayAt(text,0,'hotel',offers,revision);
+      if (hotel && /^(?:, *номер +«[^»]+»)? *· *\d/iu.test(text.slice(hotel.end))) return hotel;
+    }
     const label=/^(отель|номер|категория номера)(?: *[:—–-] *| +)/iu.exec(text);
     const field=label?.[1].toLowerCase()==='отель'?'hotel':'room';
     const marked=label && stayAt(text,label[0].length,field,offers,revision);
