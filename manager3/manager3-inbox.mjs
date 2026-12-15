@@ -221,9 +221,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const base=kopecks(offer.base), checked=checkedBaggage(plan,offer);
       if (!base || !checked) return null;
       const total=base+checked.outFee+checked.inFee;
-      facts.push({hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),
+      const room=offer.room?.trim() || '';
+      facts.push({hotel:hotel.trim(),room,depart,back,outbound:outbound.trim(),inbound:inbound.trim(),
         base,total,people:Number(plan.people),...checked});
-      lines.push(hotel.trim()+' · '+rubles(total)+' за всех\n'+dateLabel(depart)+' — '+outbound.trim()+
+      const stay=room?hotel.trim()+', номер «'+room+'»':hotel.trim();
+      lines.push(stay+' · '+rubles(total)+' за всех\n'+dateLabel(depart)+' — '+outbound.trim()+
         '\n'+dateLabel(back)+' — '+inbound.trim()+'\n'+checked.baggage+'.');
     }
     const party='Туристов — '+plan.people+'.'+(ages?' Возраст детей — '+ages+'.':'');
@@ -254,7 +256,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (!a || !b) changes.push(b?'добавлен':'убран');
         else {
           if (a.total!==b.total) changes.push(rubles(a.total)+' → '+rubles(b.total));
-          if (a.hotel!==b.hotel) changes.push('отель или номер');
+          if (a.hotel!==b.hotel) changes.push('отель '+a.hotel+' → '+b.hotel);
+          if (a.room!==b.room) changes.push('номер '+(a.room||'не указан')+' → '+(b.room||'не указан'));
           if (a.depart!==b.depart || a.back!==b.back) changes.push('даты');
           if (a.outbound!==b.outbound || a.inbound!==b.inbound) changes.push('рейс или маршрут');
           if (a.bag!==b.bag || a.outFee!==b.outFee || a.inFee!==b.inFee) changes.push('багаж');
@@ -367,14 +370,33 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     return null;
   }
+  // Only an explicit accommodation label identifies a stay. A flight number,
+  // a room for two and an open question are not room category assertions.
+  const stayKey=name=>canonical((name||'').trim()).toLowerCase();
+  function namedStay(text) {
+    const claims=[];
+    let length=0;
+    while (claims.length<2) {
+      const match=/^(отель|номер|категория номера) *[:—–-]? *[«"“]([^»"”]+)[»"”](?= *[,·:—–-]| +стоит | *$)/iu.exec(text.slice(length));
+      if (!match) break;
+      const field=match[1].toLowerCase()==='отель'?'hotel':'room';
+      const name=match[2], end=length+match[0].length-1;
+      claims.push({field,key:stayKey(name),start:end-name.length,end});
+      length=end+1;
+      length+=/^ *(?:, *)?/u.exec(text.slice(length))[0].length;
+    }
+    return {claims,length};
+  }
+
   // Extract only an explicit whole-party price. Preserve the original spelling
   // and offsets so editing the amount cannot change the itinerary or the notes.
-  function linkedFare(raw,group) {
+  function linkedFare(raw,group,named) {
     const spaced=raw.replace(horizontalSpace,' ');
     // Preserve selection offsets when the group is part of the price label.
     const source=group?spaced.slice(0,group.index)+' '.repeat(group[0].length)+
       spaced.slice(group.index+group[0].length):spaced;
-    const label=/(?:^|, *)(?:(?:полная )?цена(?: тура)?|стоимость(?: тура)?|итого|всего|тур +стоит)(?: за всех)?(?: *[:—–-] *| +)/iu.exec(source);
+    const direct=named && /^(?:стоит +|[·:—–-] *)/iu.exec(source);
+    const label=direct || /(?:^|, *)(?:(?:полная )?цена(?: тура)?|стоимость(?: тура)?|итого|всего|тур +стоит)(?: за всех)?(?: *[:—–-] *| +)/iu.exec(source);
     if (!label) return null;
     const start=label.index+label[0].length;
     const price=/^((\d{1,3}(?: \d{3}){1,2}|\d{1,9})([.,]\d{1,2})?(?: *(тыс(?:яч[аиу]?)?))?(?: *(?:₽|руб(?:лей|ля|ль)?|р))?)(?: +за всех)? *(?=$|, *[а-яё])/iu.exec(source.slice(start));
@@ -468,13 +490,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           range:[start,start+raw.length],action:'Выделить сравнение'};
       }
       const label=/^(во? +(?:первом|втором) +варианте|(?:первый|второй) +вариант|вариант *№? *[12])(?: *[:—–-] *| +)/iu.exec(raw.replace(horizontalSpace,' '));
-      const offset=label?.[0].length || 0;
+      const labelLength=label?.[0].length || 0;
+      const stay=namedStay(raw.slice(labelLength).replace(horizontalSpace,' '));
+      const offset=labelLength+stay.length;
       const body=raw.slice(offset);
       const group=fareParty(body.replace(horizontalSpace,' '));
       const party=partyConflict(body,quote,group);
       if (party) return {required:true,conflict:party.conflict,action:'Выделить состав группы',
         range:[start+offset+party.offset,start+offset+party.end]};
-      const fare=linkedFare(body,group);
+      const fare=linkedFare(body,group,stay.length);
       let phrase=canonical(fare?fare.terms:body).toLowerCase();
       const inline=/^(?:доплата за )?(?:багаж|чемодан)( во? (?:первом|втором) варианте)/u.exec(phrase);
       if (inline) phrase=phrase.replace(inline[1],'');
@@ -483,14 +507,23 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const parts=terms.split(/(?:, | и )(?=(?:(?:туда|обратно)(?: ?[:—–-] ?| ))?(?:багаж|сдаваемый багаж|без (?:сдаваемого )?багажа|(?:(?:\d{1,2}|один|два|три|четыре|пять) )?чемодан|доплата за|рейс|вылет|обратный рейс))/u);
       const baggage=parts.map(baggageClaim);
       const flight=flightClaim(parts.filter((_,i)=>!baggage[i]).join(', '),!!label);
-      if (!flight && !baggage.some(Boolean) && !(fare && (label || fare.group))) continue;
-      if (baggage.some(Boolean)) required=true;
+      if (!stay.length && !flight && !baggage.some(Boolean) && !(fare && (label || fare.group))) continue;
+      if (stay.length || baggage.some(Boolean)) required=true;
       if (label && inline) continue;
       const target=label?.[1] || inline?.[1];
       // Intersect the candidates. A fare from a different offer can still be
       // valid in isolation after the selected flight has been repriced.
       const index=target && (/первом|первый|1/iu.test(target)?0:1);
       let candidates=target ? offers.slice(index,index+1) : offers;
+      for (const claim of stay.claims) {
+        candidates=candidates.filter(offer=>claim.key && stayKey(offer[claim.field])===claim.key);
+        if (!candidates.length) {
+          const room=claim.field==='room';
+          return {required:true,conflict:room?'Проверьте категорию номера. В этом варианте она не подтверждена.':
+            'Сверьте название отеля с подборкой.',action:room?'Выделить категорию номера':'Выделить отель',
+            range:[start+labelLength+claim.start,start+labelLength+claim.end]};
+        }
+      }
       for (const matches of [flight,...baggage]) {
         if (!matches) continue;
         candidates=candidates.filter(matches);
@@ -637,6 +670,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       function refresh() {
         const ages=childAges(plan.ages,plan.people);
         const summary=tripSummary(plan,ages);
+        if (another) another.hidden=!plan.offers[0].hotel?.trim();
         notice.textContent=ages===null?'Укажите возраст каждого ребёнка от 0 до 17 лет через запятую. Проверьте число туристов.':
           !validBags(plan)?'Укажите от 0 до 99 мест на каждом рейсе.':
           plan.partyChanged?'Состав группы изменился. Сверьте размещение, заново укажите цены и багаж.':
@@ -669,14 +703,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           const counts=(name==='outBags' || name==='inBags') && model[name]!==control.value;
           const party=(name==='people' && model.people!==control.value) ||
             (name==='ages' && childAges(model.ages)!==childAges(control.value));
+          const stay=(name==='hotel' || name==='room') && stayKey(model[name])!==stayKey(control.value);
           const wasEmpty=withoutBags(plan);
           model[name]=control.value;
           item.plan=plan;
           if (name!=='until') until.value='';
           // Recheck both options for this family. With no checked bags the
           // selector is hidden, so require a fresh base fare on that transition.
-          if (party || counts || name==='bag') {
-            for (const sync of syncOffers) sync({model,party,counts,resetBase:party || wasEmpty!==withoutBags(plan)});
+          if (party || counts || stay || name==='bag') {
+            for (const sync of syncOffers) sync({model,party,counts,stay,resetBase:party || wasEmpty!==withoutBags(plan)});
           }
           refresh();
           onChange();
@@ -695,7 +730,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       plan.offers.forEach((offer,i)=>{
         const group=el('fieldset','');
         group.append(el('legend','','Вариант '+(i+1)));
-        input(group,offer,'hotel','Отель и размещение');
+        input(group,offer,'hotel','Отель');
+        input(group,offer,'room','Категория номера, если известна');
+        const stayNotice=el('small','');
+        stayNotice.setAttribute('role','status');
+        group.append(stayNotice);
         const dates=el('div','m3in-pair');
         group.append(dates);
         input(dates,offer,'depart','Туда','date');
@@ -708,18 +747,23 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         const outFee=input(fees,offer,'outFee','Туда за всех, ₽','money');
         const inFee=input(fees,offer,'inFee','Обратно за всех, ₽','money');
         function sync(change) {
-          if (change?.counts || change?.party) {
+          // Each hotel and room has its own package fare and baggage terms.
+          const newStay=change?.stay && change.model===offer;
+          if (newStay || change?.counts || change?.party) {
             if (offer.base || offer.bag) {
-              if (change.party) plan.partyChanged=true;
+              if (newStay) offer.stayChanged=true;
+              else if (change.party) plan.partyChanged=true;
               else plan.bagsChanged=true;
             }
-            if (change.resetBase) offer.base=base.value='';
+            if (newStay || change.resetBase) offer.base=base.value='';
             offer.bag=bag.value='';
           }
           if (change && (change.counts || change.party || change.model===offer)) {
             offer.outFee=outFee.value='';
             offer.inFee=inFee.value='';
           }
+          stayNotice.hidden=!offer.stayChanged;
+          stayNotice.textContent=offer.stayChanged?'Размещение изменилось. Сверьте номер, цену и багаж для этого варианта.':'';
           bag.parentElement.hidden=withoutBags(plan);
           fees.hidden=withoutBags(plan) || offer.bag!=='extra';
           outFee.parentElement.hidden=plan.outBags==='0';
@@ -731,16 +775,25 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         panel.append(group);
       });
       const second=plan.offers.length===2;
-      const resize=button('',second?'Убрать второй вариант':'Добавить второй вариант',event=>{
+      function resize(event,sameHotel=false) {
         if (!active() || !panel.contains(event.currentTarget) || event.detail>1) return;
         if (second) plan.offers.pop();
-        else plan.offers.push({});
+        else if (sameHotel) {
+          const {hotel,depart,back,outbound,inbound}=plan.offers[0];
+          if (!hotel?.trim()) return;
+          // A second room shares the itinerary, never its price or allowance.
+          plan.offers.push({hotel,depart,back,outbound,inbound});
+        } else plan.offers.push({});
         item.plan=plan;
         build();
         onChange();
-        panel.querySelector('fieldset:last-of-type').scrollIntoView({block:'start'});
-      });
-      panel.append(resize,result);
+        const group=panel.querySelector('fieldset:last-of-type');
+        group.scrollIntoView({block:'start'});
+        if (sameHotel) group.querySelector('[data-trip=room]').focus({preventScroll:true});
+      }
+      const another=second?null:button('','Другой номер в этом отеле',event=>resize(event,true));
+      if (another) panel.append(another);
+      panel.append(button('',second?'Убрать второй вариант':'Добавить второй вариант',resize),result);
       until=input(panel,{},'until','Цены действуют до (местное время)','datetime-local');
       confirm=button('m3in-trip-apply','Сверил условия · добавить к ответу',event=>{
         if (!active() || !panel.contains(event.currentTarget) || changed()) return;
@@ -748,6 +801,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (!quote || !limit) return refresh();
         delete plan.partyChanged;
         delete plan.bagsChanged;
+        for (const offer of plan.offers) delete offer.stayChanged;
         reviseQuote(item,quote);
         close();
         accepted={text:quote.text,deadline:limit};
