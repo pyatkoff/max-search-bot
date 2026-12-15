@@ -1014,8 +1014,8 @@ async function resumePublication({env,event,api,proofFile}) {
 function makeApi(token, fetchImpl = globalThis.fetch) {
   requireValue(typeof token === 'string' && token.length > 0 && typeof fetchImpl === 'function', 'missing_capability');
   const read=release.makeReadApi(token,fetchImpl);
-  const api=async (method, path, body, raw = false) => {
-    if(method==='GET')return read(method,path,body,raw);
+  const api=async (method, path, body, raw = false, signal = null) => {
+    if(method==='GET')return read(method,path,body,raw,signal);
     requireValue(['POST', 'PATCH'].includes(method) && path.startsWith('/repos/' + REPOSITORY + '/')
       && !/[\r\n\\]/.test(path), 'invalid_request');
     const comment=/^\/repos\/pyatkoff\/max-search-bot\/issues\/comments\/[1-9][0-9]*$/.test(path);

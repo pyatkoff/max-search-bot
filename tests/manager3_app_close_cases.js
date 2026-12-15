@@ -194,12 +194,47 @@ module.exports=async function cases({setup,result}) {
   await assert.rejects(close({api,env,event,fetchImpl:state.fetchImpl,web,
     now:()=>clock,sleep:async()=>{clock=30000;}}),{code:'manager3_closer_timeout'});
   assert.equal(patches,0);
+  // The shared deadline must also interrupt a GET already in flight.
+  const stop=new AbortController();
+  const interrupted=C.makeApi('fixture',async(url,{signal})=>{
+    stop.abort();
+    signal.throwIfAborted();
+    return new Response('{}');
+  });
+  await assert.rejects(interrupted('GET',R.API_ROOT+jobPath,undefined,false,stop.signal),
+    {code:'transport_failed'});
+  // The initial ready snapshot is also inside the polling budget. An
+  // exhausted first read must not start another request.
+  for(const stopAt of ['/git/ref/heads/main',jobPath]) {
+    clock=jobReads=0;
+    const slow=async(method,path,...args)=>{
+      assert.equal(clock,0);
+      assert.ok(args[2] instanceof AbortSignal);
+      const response=await api(method,path,...args);
+      if(path===R.API_ROOT+stopAt)clock=30000;
+      return response;
+    };
+    await assert.rejects(close({api:slow,env,event,fetchImpl:state.fetchImpl,web,now:()=>clock}),
+      {code:'manager3_closer_timeout'});
+    assert.equal(jobReads,stopAt===jobPath?1:0);
+    assert.equal(patches,0);
+    assert.equal(reads,0);
+  }
   snapshots=[{},stale];
   delays.length=jobReads=0;
   await assert.rejects(lagged(),{code:'manager3_closer_changed'});
   assert.equal(patches,0);
   assert.equal(reads,8);
   assert.deepEqual(delays,[]);
+  reads=jobReads=0;
+  const pollingHook=state.hook;
+  state.hook=path=>path==='/actions/runs/'+tail.id && reads===8
+    ? {...tail,created_at:stamp(24)} : pollingHook(path);
+  await assert.rejects(lagged(),{code:'manager3_closer_changed'});
+  assert.equal(patches,0);
+  assert.equal(jobReads,2);
+  assert.equal(reads,8);
+  state.hook=pollingHook;
   reads=jobReads=0;
   snapshots=[stale,queued];
   assert.equal(await lagged(),'released');

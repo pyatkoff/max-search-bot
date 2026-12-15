@@ -68,19 +68,28 @@ async function context(api,env,event,prepare) {
 }
 
 async function close({api,env,event,prepare=false,fetchImpl=fetch,web=fetch,sleep=wait,now=()=>performance.now()}) {
-  const deadline=now()+30000;
-  let snapshot=await context(api,env,event,prepare);
+  const budget=30000, deadline=now()+budget;
+  // A snapshot spans several GETs. Bound them together from the first
+  // request, including an already-ready Jobs response. Never time the write
+  // with the polling signal.
+  const signal=prepare?null:AbortSignal.timeout(budget);
+  const poll=prepare?api:async (method,path)=>{
+    check(method==='GET' && now()<deadline,'manager3_closer_timeout');
+    const value=await api(method,path,undefined,false,signal);
+    check(!signal.aborted && now()<deadline,'manager3_closer_timeout');
+    return value;
+  };
+  let snapshot=await context(poll,env,event,prepare);
   const {run,job}=snapshot;
+  const sameCloser=s=>s.run.id===run.id && s.run.created_at===run.created_at && s.job===job;
   // Match the transfer probe's backoff. Only repeat read-only context checks
   // here, never the final check, the release decision, or the terminal write.
   for (const delay of [2000,4000,8000]) {
     if (snapshot.state==='ready') break;
     check(now()+delay<deadline,'manager3_closer_timeout');
     await sleep(delay);
-    check(now()<deadline,'manager3_closer_timeout');
-    const next=await context(api,env,event,false);
-    check(now()<deadline,'manager3_closer_timeout');
-    check(next.run.id===run.id && next.run.created_at===run.created_at && next.job===job &&
+    const next=await context(poll,env,event,false);
+    check(sameCloser(next) &&
       !(snapshot.state==='pending' && next.state==='uploading'),'manager3_closer_changed');
     snapshot=next;
   }
@@ -126,7 +135,7 @@ async function close({api,env,event,prepare=false,fetchImpl=fetch,web=fetch,slee
   check(R.same(stored,proof),'manager3_terminal_artifact');
   check(await readback(receipt,pin,web)===8,'manager3_terminal_web');
   const fresh=await context(api,env,event,false);
-  check(fresh.state==='ready' && fresh.run.id===run.id && fresh.job===job,'manager3_closer_changed');
+  check(fresh.state==='ready' && sameCloser(fresh),'manager3_closer_changed');
   // Slow artifact and web reads are over. Re-admit both the independent
   // request and the original APP, then read the exact active record last.
   const current=await A.review({api,env,fetchImpl,input,dispatch});
