@@ -433,6 +433,85 @@ for (const width of [320,1160]) {
 }
 
 for (const width of [320,1160]) {
+  base('Manager3 CORE keeps a manual total with the same flight and bag after repricing at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:760});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea');
+    const toggle=dialog.locator('.m3in-trip-toggle'), until=dialog.locator('[data-trip=until]');
+    const apply=dialog.locator('.m3in-trip-apply'), groups=dialog.locator('fieldset'), second=groups.last();
+    const review=dialog.getByRole('checkbox'), check=dialog.locator('.m3in-check'), preview=dialog.locator('.m3in-answer');
+    const locate=dialog.getByRole('button',{name:'Выделить сумму'});
+    const confirm=async()=>{await until.fill('2097-04-01T10:00');await apply.click()};
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(groups,'Сад','214000');
+    await dialog.getByText('Добавить второй вариант').click();
+    await fillTrip(second,'Море','209000','extra');
+    await second.locator('[data-trip=depart]').fill('2097-05-14');
+    await second.locator('[data-trip=outbound]').fill('SU 333 Москва — Анталья');
+    await second.locator('[data-trip=outFee]').fill('3000');
+    await second.locator('[data-trip=inFee]').fill('2000');
+    await confirm();
+    const lead='🌊 Пляж песчаный.  Вылет 14.05.2097, рейс SU‑333, полная цена ';
+    const amount='214 000 ₽', tail=' за всех. Обратно 18.05 — SU 102.';
+    const old=lead+amount+tail;
+    await field.fill(old);
+    await check.click();
+    await expect(preview).toContainText('Пляж песчаный.');
+    await check.click();
+    await toggle.click();
+    await second.locator('[data-trip=inFee]').fill('3000');
+    await confirm();
+    await expect(review).toBeDisabled({timeout:1200});
+    await expect(check).toBeDisabled();
+    await expect(dialog.locator('.m3in-warning')).toContainText('215 000 ₽');
+    await dialog.locator('.m3in-only').click();
+    await expect(preview).not.toContainText('полная цена');
+    await expect(preview).toContainText('Сад · 214 000 ₽');
+    await expect(preview).toContainText('Море · 215 000 ₽');
+    await check.click();
+    await locate.click();
+    await expect(field).toHaveValue(old);
+    expect(await field.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd))).toBe(amount);
+    await page.keyboard.insertText('215 000 ₽');
+    await expect(field).toHaveValue(lead+'215 000 ₽'+tail);
+    await expect(review).not.toBeChecked();
+    await review.check();
+    await check.click();
+    expect(await preview.textContent()).toContain(lead+'215 000 ₽'+tail);
+    await check.click();
+    for (const wrong of ['Рейс SU 333, цена 214 000 ₽.', 'Вариант 2: обратно SU 102, итого 214 тыс. ₽.',
+        'Цена 215 000 ₽, вылет 11.05 — SU 101.', 'Багаж без доплаты, всего 215 000 ₽.',
+        'Вариант 2: рейс SU 333, багаж за доплату, цена 214 000 ₽.',
+        'Рейс SU 333, итого 215 000,50 ₽.', 'Вылет 14.05, цена 209 000 ₽.',
+        'Вариант 2: цена 214 000 ₽, обратно SU 102.', 'Вариант 2: итого за всех 214 000 ₽.']) {
+      await field.fill(wrong);
+      await expect(locate,wrong).toBeVisible({timeout:1300});
+      await expect(review).toBeDisabled();
+    }
+    for (const ok of ['Рейс SU 333, цена 215 000 ₽.', 'Рейс SU 333, цена 214 тыс. ₽?',
+        'Вариант 2: рейс SU 333, цена 107 500 ₽ за человека.', 'Рейс SU 333, аванс 30 000 ₽.',
+        'Рейс SU 333, цена 107 500 р. за человека.', 'Рейс SU 333, цена 107 500 р.?',
+        'Рейс SU 333, стоимость тура 107 500 ₽?', 'Рейс SU 333, стоимость тура 107 500 ₽ за человека.',
+        'Рейс SU 333, цена 209 000 ₽ без багажа.', 'Обратно SU 102, итого 214 тыс. ₽.',
+        'Рейс SU 333, итого 215 тыс. рублей.', 'Вариант 1: багаж без доплаты, цена 214 000 ₽.']) {
+      await field.fill(ok);
+      await expect(review,ok).toBeEnabled();
+      await expect(locate).toBeHidden();
+    }
+    await field.fill('Багаж без доплаты, рейс SU 333, цена 215 000 ₽.');
+    await expect(dialog.getByRole('button',{name:'Выделить фразу о багаже'})).toBeVisible();
+    await expect(review).toBeDisabled();
+    await field.fill('Вариант 1: рейс SU 333, цена 214 000 ₽.');
+    await expect(dialog.getByRole('button',{name:'Выделить фразу о перелёте'})).toBeVisible();
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation']);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const width of [320,1160]) {
   base('Manager3 CORE corrects a manual flight on the right leg and option after an equal-price change at '+width,async({page})=>{
     const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
     await page.setViewportSize({width,height:760});
