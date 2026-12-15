@@ -83,6 +83,18 @@ class ExpectedStyles:
         """Inspect an already staged first v2/v3 under the writer lock. Never retry a write."""
         if self.receipt is None or self.receipt[0] != self.installed:
             raise ValueError('first switch requires the installed base')
+        return self._observe_staged(app, fd)
+
+    def active_v3(self, app, fd):
+        """An installed pair retains its original receipt across compatible APP updates."""
+        if self.receipt is None:
+            raise ValueError('expected active Manager3 v3')
+        state = self._observe_staged(app, fd)
+        if state.state != 'v3':
+            raise ValueError('expected active Manager3 v3')
+        return state
+
+    def _observe_staged(self, app, fd):
         root = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-releases'
         version = root / self.receipt[2]
 

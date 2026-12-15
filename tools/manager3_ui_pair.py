@@ -24,15 +24,14 @@ def _pair_state(app, fd, registry, active, retained):
     # previously opened page or by rollback. Never follow a replacement.
     other = registry / retained.receipt[2]
     paths = [other, *(other / name for name, _ in retained.files)]
-    state = active.first_switch(app, fd)
-    if state.state != 'v3':
-        raise ValueError('expected active Manager3 v3')
+    state = active.active_v3(app, fd)
     identity = tuple(map(_identity, paths))
     for name, data in retained.files:
         _same(other / name, data)
     if identity != tuple(map(_identity, paths)):
         raise ValueError('changed retained Manager3 version')
-    active.recheck_first_switch(app, fd, state)
+    if state != active.active_v3(app, fd):
+        raise ValueError('stale Manager3 active version')
     return state, identity
 
 
@@ -46,9 +45,12 @@ class ReceivedPair:
     current: ReceivedSwitch
     successor: ReceivedSwitch
     fixture_digest: str
+    rebind_sha256: str | None = None
 
     def observe(self, app, fd, *, active_version):
         active, retained = self.current.expected, self.successor.expected
+        if not self.rebind_sha256 and any(item.receipt[0] != item.installed for item in (active, retained)):
+            raise ValueError('missing Manager3 pair rebind')
         if active_version == retained.receipt[2]:
             active, retained = retained, active
         if active_version != active.receipt[2]:
@@ -58,7 +60,9 @@ class ReceivedPair:
         state = _pair_state(app, fd, registry, active, retained)
         self.successor._current(app)
         # A fresh merge of the same retained bytes must invalidate rollback evidence too.
-        return self.fixture_digest, self.successor.record_digest, self.current.merge, self.successor.merge, state
+        binding = (self.fixture_digest, self.successor.record_digest, self.current.merge, self.successor.merge,
+                   self.rebind_sha256)
+        return binding, state
 
     def recheck(self, app, fd, observed, *, active_version):
         if self.observe(app, fd, active_version=active_version) != observed:
@@ -122,9 +126,12 @@ class ReceivedPair:
             _, source, version = item.expected.receipt
             return dict(source=source, version=version, merge=item.merge, review_sha256=item.review_digest)
 
-        return dict(publisher_sha256=publisher_sha256, fixture_sha256=self.fixture_digest,
-                    installed=active.expected.installed, record_sha256=active.record_digest,
-                    active=side(active), retained=side(target), revoked=False)
+        binding = dict(publisher_sha256=publisher_sha256, fixture_sha256=self.fixture_digest,
+                       installed=active.expected.installed, record_sha256=active.record_digest,
+                       active=side(active), retained=side(target), revoked=False)
+        if self.rebind_sha256 is not None:
+            binding['rebind_sha256'] = self.rebind_sha256
+        return binding
 
 
 @dataclass(frozen=True)
@@ -133,35 +140,85 @@ class PreparedPairCore:
     pair: ReceivedPair
     candidate: str
 
-    def check_before_checkout(self, app, fd, *, monitor, app_fd, active_version,
-                              publisher_sha256, read_intent):
-        # The publisher owns both descriptors and the fresh local decision.
-        # An intent to switch UI is never an intent to retain it across CORE.
+    def check_before_checkout(self, app, fd, **context):
+        evidence, _ = self.capture_for_rebind(app, fd, **context)
+        return evidence
+
+    def capture_for_rebind(self, app, fd, *, monitor, app_fd, active_version,
+                           publisher_sha256, read_intent):
+        # Filesystem identities stay in this process. The public receipt on
+        # its own cannot establish continuity across checkout.
         intent = dict(self.pair._binding(active_version, publisher_sha256, read_intent),
                       operation='retain_manager3_pair', candidate=self.candidate)
-        history = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-operations'
-        available = history / 'available'
+        continuity = _check_window(self.pair, app, fd, monitor, app_fd, active_version, intent, read_intent)
+        digest = _digest(intent)
+        evidence = dict(phase='before_checkout_observation_only', intent=intent, intent_sha256=digest,
+                        manager3_admitted=False, perform_actions=False)
+        return evidence, CheckedPairCore(self, active_version, continuity, digest)
 
-        def idle():
-            _exclusive(monitor, app_fd, 'APP')
-            if os.path.samestat(os.fstat(app_fd), os.fstat(fd)):
-                raise ValueError('distinct APP and Manager3 locks required')
-            # The registry's pending.json and the durable attempt are distinct.
-            # Even after a crash before writing operation.json, refuse checkout.
-            if ('pending' in os.listdir(history) or available.resolve(strict=True) != available
-                    or os.listdir(available)):
-                raise ValueError('pending Manager3 attempt')
-            return _identity(history), _identity(available)
 
-        journal = idle()
-        state = self.pair.observe(app, fd, active_version=active_version)
-        for _ in range(2):
-            _check_intent(intent, read_intent)
-            self.pair.recheck(app, fd, state, active_version=active_version)
-            if idle() != journal:
-                raise ValueError('changed Manager3 operation history')
-        return dict(phase='before_checkout_observation_only', intent=intent, intent_sha256=_digest(intent),
-                    manager3_admitted=False, perform_actions=False)
+@dataclass(frozen=True)
+class CheckedPairCore:
+    prepared: PreparedPairCore
+    active_version: str
+    continuity: tuple
+    checkout_sha256: str
+
+    def rebind(self, app, fd, *, monitor, app_fd, record_digest, read_record, publisher_sha256, read_intent):
+        """Recheck the same pair against the publisher's independently authenticated new APP record.
+
+        Preserve both original base/source/version receipts and reviews. Never
+        treat the pre-check or this observation as permission to switch UI.
+        """
+        def update(item):
+            return replace(item, expected=replace(item.expected, installed=self.prepared.candidate),
+                           record_digest=record_digest, read_record=read_record)
+
+        if not callable(read_record):
+            raise ValueError('missing Manager3 installation receipt')
+        old = self.prepared.pair
+        pair = ReceivedPair(update(old.current), update(old.successor), old.fixture_digest)
+        intent = dict(pair._binding(self.active_version, publisher_sha256, read_intent),
+                      operation='rebind_manager3_pair', checkout_sha256=self.checkout_sha256)
+        pair = replace(pair, rebind_sha256=_digest(intent))
+        continuity = _check_window(pair, app, fd, monitor, app_fd, self.active_version, intent, read_intent)
+        if continuity != self.continuity:
+            raise ValueError('changed Manager3 pair across checkout')
+        return pair
+
+
+def _check_window(pair, app, fd, monitor, app_fd, active_version, intent, read_intent):
+    history = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-operations'
+    available = history / 'available'
+
+    def idle():
+        _exclusive(monitor, app_fd, 'APP')
+        if os.path.samestat(os.fstat(app_fd), os.fstat(fd)):
+            raise ValueError('distinct APP and Manager3 locks required')
+        # A crash before writing operation.json also blocks checkout.
+        if ('pending' in os.listdir(history) or available.resolve(strict=True) != available
+                or os.listdir(available)):
+            raise ValueError('pending Manager3 attempt')
+        confirmations = []
+        for name in sorted(os.listdir(history)):
+            if name.startswith('confirmed-'):
+                operation = history / name / 'operation.json'
+                if operation.resolve(strict=True) != operation:
+                    raise ValueError('invalid Manager3 confirmation')
+                confirmations.append((name, _identity(operation.parent), _identity(operation)))
+        return _identity(monitor)[:2], _identity(history), _identity(available), tuple(confirmations)
+
+    journal = idle()
+    state = pair.observe(app, fd, active_version=active_version)
+    for _ in range(2):
+        _check_intent(intent, read_intent)
+        pair.recheck(app, fd, state, active_version=active_version)
+        if idle() != journal:
+            raise ValueError('changed Manager3 operation history')
+    # The APP receipt changes across checkout, both UI directories,
+    # pointer, operation lock and all compatible CORE files must survive.
+    _, files = state
+    return journal, files
 
 
 def _check_intent(intent, read_intent):
@@ -287,20 +344,30 @@ def _disposable_registry():
                 yield app_fd, fd
 
         @contextmanager
-        def switch(app_fd, fd, version, check, verify, *, intent_sha256=None, read_intent=None):
+        def switch(app_fd, fd, version, check, verify, *, intent_sha256=None, read_intent=None, rebound=None):
             """Keep both directions fenced until the caller accepts the readback."""
             if not re.fullmatch('[0-9a-f]{64}-[0-9a-f]{64}', version):
                 raise ValueError('invalid fixture target')
             _exclusive(monitor, app_fd, 'APP')
             prior = _locked(registry, fd)
-            confirmed = history / ('confirmed-' + version)
-            if (confirmed.exists() or pending.exists() or not available.is_dir()
-                    or available.resolve(strict=True) != available):
+            # Keep every earlier confirmation. Only an independently rebound
+            # pair can use a fresh per-APP target, never a new publisher ID.
+            scope = ''
+            if rebound is not None:
+                if not rebound.rebind_sha256 or not intent_sha256:
+                    raise ValueError('expected rebound Manager3 pair')
+                scope = rebound.current.expected.installed + '-'
+            confirmed = history / ('confirmed-' + scope + version)
+            names = os.listdir(history)
+            if (confirmed.name in names or 'pending' in names
+                    or not available.is_dir() or available.resolve(strict=True) != available or os.listdir(available)):
                 raise FileExistsError('already attempted')
             source = Path(prior).name if prior else ''
             if (not re.fullmatch('[0-9a-f]{64}-[0-9a-f]{64}', source) or source == version
                     or prior != str(registry / source)):
                 raise ValueError('invalid fixture source')
+            if rebound is not None:
+                state = rebound.observe(app, fd, active_version=source)
             wire = _operation(source, version, intent_sha256)
             available.rename(pending)
             with journal.open('xb') as stream:
@@ -309,6 +376,7 @@ def _disposable_registry():
                 os.fsync(stream.fileno())
             _sync_dir(pending)
             _sync_dir(history)
+            journal_id = _identity(journal)
             attempt = top / 'unconfirmed'
             attempt.mkdir()
             staged = attempt / 'next'
@@ -316,24 +384,35 @@ def _disposable_registry():
             observation = check(version)
             # The bare package rehearsal has no publisher. A received switch
             # must bind its fresh decision to the durable attempt before writing.
-            def recheck():
+            def recheck(active):
                 if isinstance(observation, dict) or intent_sha256 is not None or read_intent is not None:
                     if (not isinstance(observation, dict) or not intent_sha256 or not callable(read_intent)
                             or observation.get('intent_sha256') != intent_sha256
                             or _digest(observation.get('intent')) != intent_sha256):
                         raise ValueError('different Manager3 journal intent')
                     _check_intent(observation['intent'], read_intent)
+                    intent = observation['intent']
+                    if rebound is not None:
+                        if intent != rebound._intent(source, version, intent['publisher_sha256'], read_intent):
+                            raise ValueError('different Manager3 journal binding')
+                        rebound.recheck(app, fd, state, active_version=active)
+                    elif 'rebind_sha256' in intent:
+                        raise ValueError('missing Manager3 journal binding')
                 _same(journal, wire)
+                if _identity(journal) != journal_id:
+                    raise ValueError('changed Manager3 journal')
                 _exclusive(monitor, app_fd, 'APP')
 
-            recheck()
+            recheck(source)
             if staged.readlink() != registry / version or _locked(registry, fd) != prior:
                 raise ValueError('changed fixture target')
             staged.replace(registry / 'current')
             _sync_dir(registry)
             result = verify()
+            if rebound is not None:
+                state = rebound.observe(app, fd, active_version=version)
             yield observation, result
-            recheck()
+            recheck(version)
             if _locked(registry, fd) != str(registry / version):
                 raise ValueError('changed fixture readback')
             attempt.rmdir()
