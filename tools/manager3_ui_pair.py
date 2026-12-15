@@ -54,7 +54,7 @@ def _lineage(repo, base, head, allowed):
                 _changed(repo, parent, child, allowed)
 
 
-def _review(repo, base, reviewed, snapshot):
+def _review(repo, base, reviewed, snapshot, *, previous=None):
     _, source, version = snapshot.receipt
     proof = observe_source(repo, base, reviewed, source)
     files = dict(snapshot.files)
@@ -62,6 +62,12 @@ def _review(repo, base, reviewed, snapshot):
     if (proof['base'], proof['reviewed'], proof['source'], proof['version'], proof['assets']) != (
             base, reviewed, source, version, assets):
         raise ValueError('different Manager3 review snapshot')
+    # Imports disappear from the bundle. Check the delivered bytes as well as the raw inputs.
+    if previous is not None:
+        prior = dict(previous.files)
+        if any(assets[name] == proof['bundled'][name] and prior[name] != files[name]
+               for name in ui.INTERFACE):
+            raise ValueError('implicit Manager3 asset rollback')
     _lineage(repo, base, source, proof['changed'])
     _lineage(repo, base, reviewed, proof['changed'] + proof['review_only'])
     return {key: proof[key] for key in ('reviewed', 'source', 'version', 'changed', 'review_only',
@@ -92,7 +98,8 @@ def rehearse(repo, base, current, successor, *, current_reviewed, next_reviewed)
         proposed = ui.read_blobs(repo, successor[0], ui.INTERFACE_INPUTS)
         if any(prior[path] != installed[path] and proposed[path] == installed[path] for path in ui.INTERFACE_INPUTS):
             raise ValueError('implicit Manager3 input rollback')
-        reviews = [_review(repo, base, current_reviewed, first), _review(repo, base, next_reviewed, second)]
+        reviews = [_review(repo, base, current_reviewed, first),
+                   _review(repo, base, next_reviewed, second, previous=first)]
         try:
             ui.git(repo, 'merge-base', '--is-ancestor', current_reviewed, next_reviewed)
         except subprocess.CalledProcessError as error:

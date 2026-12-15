@@ -141,6 +141,30 @@ class Pair(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'implicit Manager3 input rollback'):
             self.rehearse(self.first, dropped)
 
+    def test_import_format_cannot_hide_bundled_reader_rollback(self):
+        self.local.git('checkout', '-q', '--detach', self.base)
+        inbox = ui.INTERFACE['reader.js']
+        path = self.repo / inbox
+        bundled = path.read_bytes()
+        first = self.pin(self.local.commit(inbox))
+        active = path.read_bytes()
+        for restore in (True, False):
+            self.local.git('checkout', '-q', '--detach', first[0])
+            raw = bundled if restore else active
+            edited = raw.replace(b'import {', b'import { ', 1)
+            self.assertNotEqual(raw, edited)
+            path.write_bytes(edited)
+            second = self.pin(self.local.commit(ui.STYLES['reader.css']))
+            self.review_a, self.review_b = first[0], second[0]
+            if restore:
+                with self.assertRaisesRegex(ValueError, 'implicit Manager3 asset rollback'):
+                    self.rehearse(first, second)
+            else:
+                proof = self.rehearse(first, second)
+                self.assertEqual(proof['before'], proof['restored'])
+                self.assertEqual(proof['before']['assets']['reader.js'],
+                                 proof['switched']['assets']['reader.js'])
+
     def test_recheck_both_directories_and_installed_api_before_rollback(self):
         observe = pair.page._observe
         for target in ('api', 'services/ManagerRequestContext.php',

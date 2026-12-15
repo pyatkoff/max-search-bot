@@ -58,6 +58,20 @@ function checkPair(pin, fixture, observed) {
   changed(p=>{
     p.switched.assets['reader.js']=p.before.retained_assets['reader.js']=p.restored.retained_assets['reader.js']=hash('other');
   }, /build_pair_assets/);
+  if (pin.kind === 'css') {
+    // A changed the reader. B silently returns it to the bundled bytes.
+    const {fixture_sha256,manager3_admitted,perform_actions,...proof} = R.clone(fixture);
+    const {base,before,switched,restored,reviews} = proof;
+    before.assets['reader.js'] = switched.retained_assets['reader.js'] =
+      restored.assets['reader.js'] = hash('prior reader');
+    const {reviewed,source,version,transfer_sha256} = reviews[0];
+    reviews[0].review_sha256 = R.digest({schema:'anytour.manager3-reviewed-ui.v1',reviewed,base,
+      source,version,transfer_sha256,assets:before.assets,bundled:observed.bundled});
+    const sha = R.digest(proof);
+    assert.throws(()=>match({...proof,fixture_sha256:sha,manager3_admitted,perform_actions},
+      {...observed,fixture_sha256:sha,current_review_sha256:reviews[0].review_sha256}),
+      /build_pair_implicit_rollback/);
+  }
   return receipt;
 }
 

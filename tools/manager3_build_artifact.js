@@ -193,6 +193,8 @@ function matchPairedBuild(pin, fixture, observed) {
     check(R.digest({schema:'anytour.manager3-reviewed-ui.v1',reviewed,base,source,version,transfer_sha256,
       assets:visible.assets,bundled:observed.bundled})===review.review_sha256, 'build_pair_assets');
   }
+  check(assets.every(name => before.assets[name] === observed.bundled[name]
+    || switched.assets[name] !== observed.bundled[name]), 'build_pair_implicit_rollback');
   return {fixture_sha256,core_sha256,rollback_version:before.version,
     rollback_review_sha256:reviews[0].review_sha256,next_version:switched.version};
 }
