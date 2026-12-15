@@ -930,7 +930,8 @@ function diagnosticsTree(entries,record) {
   requireValue(existing,'installation_record_missing');
   edits.push({path:'deploy_status.json',mode:'100644',type:'blob',content:release.wire(record)});return edits;
 }
-async function publishDiagnostics(api,record,expected=null) {
+async function publishDiagnostics(api,record,expected=null,
+  {sleep=require('node:timers/promises').setTimeout,now=()=>performance.now()}={}) {
   release.validateRelease(record,false);
   const endpoint='/repos/'+REPOSITORY;
   const previous=await release.readRecord(api);
@@ -959,7 +960,30 @@ async function publishDiagnostics(api,record,expected=null) {
   requireValue(uncertain||updated?.object?.sha===written.sha,'diagnostics_write_unknown');
   const exact=await release.readRecord(api,written.sha);
   requireValue(release.same(exact.record,record),'diagnostics_write_unknown');
-  const fresh=await release.readRecord(api);
+  let fresh=await release.readRecord(api);
+  // Acknowledged updates can precede ref visibility. Wait only while the
+  // exact previous tip and bytes are still visible. Lost or undecodable
+  // acknowledgements retain the original one-shot reconciliation above.
+  const stale=()=>fresh.commit===previous.commit&&fresh.blob===previous.blob
+    &&fresh.record_digest===previous.record_digest;
+  if(!uncertain&&written.sha!==previous.commit&&stale()&&exact.blob===release.gitBlob(Buffer.from(release.wire(record)))){
+    const deadline=now()+30000,signal=AbortSignal.timeout(30000);
+    const checkTime=()=>requireValue(!signal.aborted&&now()<deadline,'diagnostics_write_unknown');
+    const read=async(method,path)=>{
+      requireValue(method==='GET','invalid_read_request');
+      checkTime();
+      const value=await api('GET',path,undefined,false,signal);
+      checkTime();
+      return value;
+    };
+    for(const delay of [2000,4000,8000]){
+      requireValue(now()+delay<deadline,'diagnostics_write_unknown');
+      await sleep(delay);
+      fresh=await release.readRecord(read);
+      if(!stale())break;
+    }
+    requireValue(!stale(),'diagnostics_write_unknown');
+  }
   requireValue(fresh.blob===exact.blob&&fresh.record_digest===exact.record_digest,'diagnostics_write_unknown');
   await release.requireAncestry(api,written.sha,fresh.commit);
   return exact;
