@@ -22,6 +22,25 @@ function transport(env) {
     env:{PATH,HOME,RUNNER_TEMP,DEPLOY_HOST,DEPLOY_USER,KEY_VALUE,GITHUB_SHA}});
 }
 
+// Admission can throw refusals from three different modules. Never print
+// arbitrary messages, PR data or unknown error codes from those reads.
+class PrewriteRefusal extends R.Refusal {}
+function admissionCode(error) {
+  const code = error?.code;
+  if (code === 'record_changed' || code === 'foreign_record') return code;
+  const priority = error?.isReleasePriorityRefusal === true;
+  if (!priority && !(error instanceof R.Refusal)) return 'unclassified';
+  if (typeof code === 'string' && /^api_http_[45][0-9]{2}$/.test(code))
+    return priority ? 'priority_'+code : code;
+  if (priority) return ['read_failed','invalid_api_response','publisher_changed','base_changed',
+    'invalid_publisher_binding','superseded_target','previous_release_changed'].includes(code)
+    ? 'priority_'+code : 'priority_refused';
+  return ['transport_failed','manager3_revoked','manager3_changed','manager3_pr','manager3_released',
+    'manager3_priority','manager3_command_expired','manager3_request_changed','manager3_ci_job',
+    'manager3_ci_origin','manager3_ci_binding','manager3_merge','manager3_core'].includes(code)
+    ? code : 'admission_refused';
+}
+
 async function exchange(child, frame, decision, refresh) {
   const exit = new Promise(resolve => {
     child.once('error', () => resolve(false));
@@ -42,9 +61,16 @@ async function exchange(child, frame, decision, refresh) {
         if (!sent) {
           check(R.keys(value,['challenge']) && /^[a-f0-9]{64}$/.test(value.challenge)
             && !pending && lines.length === 1,'manager3_challenge');
-          const latest = await refresh();
-          check(R.same(decision,latest) && !inputFailed && child.exitCode === null,'manager3_revoked');
-          child.stdin.end(R.wire({challenge:value.challenge,decision:latest,issued_ms:Date.now()}));
+          let reply;
+          try {
+            const latest = await refresh();
+            check(R.same(decision,latest) && !inputFailed && child.exitCode === null,'manager3_revoked');
+            reply = R.wire({challenge:value.challenge,decision:latest,issued_ms:Date.now()});
+          } catch (error) {
+            throw new PrewriteRefusal(admissionCode(error));
+          }
+          // Even a synchronous failure of end() cannot prove the reply unsent.
+          child.stdin.end(reply);
           sent = true;
         } else {
           check(!response && R.object(value),'manager3_duplicate_response');
@@ -131,6 +157,7 @@ module.exports = {command,saveReceipt,readback,exchange,verifyReceipt,project};
 if (require.main === module) command(process.argv[2],process.env).catch(e => {
   // A dropped channel can hide a completed switch. Never dispatch a retry.
   console.error('Manager3 stopped. Retain #1122 and reconcile before any further operation.',
+    e instanceof PrewriteRefusal ? 'stage=prewrite_reauthorization reply=unsent code='+e.code :
     e instanceof R.Refusal ? e.code : 'unconfirmed');
   process.exitCode = 1;
 });
