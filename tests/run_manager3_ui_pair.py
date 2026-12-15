@@ -1421,9 +1421,31 @@ class Restart(unittest.TestCase):
             reply = restart.owner_process(root, 'read', 'again', completion=completion)
             self.assertIs(reply['revoked'], False)
 
+    def test_supervisor_never_reissues_or_trusts_an_unrelated_witness(self):
+        import manager3_pair_supervisor as fixture
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            first, second = root / 'first', root / 'second'
+            for history in (first, second):
+                history.mkdir(mode=0o700)
+                fixture.supervisor(history, 'confirmed', 'a' * 64)
+                self.assertIs(fixture.supervisor(history, 'read', 'initial')['revoked'], False)
+                with (patch.object(Path, 'mkdir', side_effect=self.fail),
+                      patch.object(fixture.restart, 'owner_process', side_effect=self.fail),
+                      self.assertRaisesRegex(FileExistsError, 'already attempted')):
+                    fixture.record(history, 'confirmed', 'a' * 64)
+            # Both observations are genuine and cover the identical digest.
+            # Only the one for this particular issuance may be used.
+            (first / 'witness').rename(root / 'saved')
+            self.assertIs(fixture.supervisor(first, 'read', 'missing')['revoked'], True)
+            self.assertFalse((first / 'witness').exists())
+            (second / 'witness').rename(first / 'witness')
+            self.assertIs(fixture.supervisor(first, 'read', 'foreign')['revoked'], True)
+
     def test_resume_without_original_interpreter(self):
         from manager3_pair_restart import restart_receipt
-        proof = restart_receipt(with_volume=True, with_sync=True)
+        proof = restart_receipt(with_volume=True, with_supervisor=True)
+        self.assertEqual(len(proof['supervisor_restarts']), 2)
         self.assertEqual(len(proof['receipt_sync']), 2)
         self.assertEqual(len(proof['owner_restarts']), 2)
         self.assertEqual(len(proof['checkouts']), 2)
@@ -1431,7 +1453,10 @@ class Restart(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--sync-receipt']:
+    if sys.argv[1:] == ['--supervisor-receipt']:
+        from manager3_pair_restart import restart_receipt
+        print(json.dumps(restart_receipt(with_recovery=True, with_volume=True, with_supervisor=True), sort_keys=True))
+    elif sys.argv[1:] == ['--sync-receipt']:
         from manager3_pair_restart import restart_receipt
         print(json.dumps(restart_receipt(with_recovery=True, with_volume=True, with_sync=True), sort_keys=True))
     elif sys.argv[1:] == ['--owner-receipt']:
