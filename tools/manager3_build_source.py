@@ -21,7 +21,7 @@ READ_API = (
     'services/ProjectClientCredentialStore.php', 'services/ProjectClientRegistry.php',
     'services/ProjectMaxConnection.php', 'services/MaxTlsConfig.php',
     'services/ManagerMaxMediaService.php', 'services/ManagerTelegramMediaService.php', 'services/MaxInboundMediaArchiveService.php',
-    'services/Manager3ReadAccess.php', 'services/Manager3ReadHttp.php',
+    'services/Manager3ReadAccess.php', 'services/Manager3ReadHttp.php', 'services/Manager3ReadV1.php',
     'services/Manager3ConversationSnapshot.php', 'services/Manager3InboxSnapshot.php',
     # Include shared access, routing and conversation readers in both switch
     # and rollback evidence. Their bytes come from the installed APP only.

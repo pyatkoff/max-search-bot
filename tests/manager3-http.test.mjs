@@ -134,6 +134,7 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   const send=async (url,options)=>{
     const r=await fetch(base+url,{...options,headers:{Cookie:cookie,...options.headers}});
     if (!r.ok || JSON.parse(options.body).action!=='conversation') assert.equal(r.headers.get('X-Manager3-Transcript'),null);
+    assert.equal(r.headers.get('X-Manager3-Read'),r.ok?'1':null);
     assert.equal(r.headers.get('cache-control'),'no-store');
     assert.equal(r.headers.get('set-cookie'),null);
     assert.equal(r.headers.get('vary'),'Cookie');
@@ -164,6 +165,7 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   const requestMedia=(fields={},headers={})=>fetch(base+path,{method:'POST',
     headers:{Cookie:cookie,...mediaHeaders,...headers},body:JSON.stringify({...media,csrf:session.csrf,...fields})});
   const png=await requestMedia();
+  assert.equal(png.headers.get('X-Manager3-Read'),'1');
   assert.equal(png.status,200);
   assert.equal(png.headers.get('content-type'),'image/png');
   assert.equal(png.headers.get('cache-control'),'no-store');
@@ -213,7 +215,7 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   afterBot.clear();
   await expectDenied(403,{csrf:'wrong'});
   await expectDenied(403,{}, {'Sec-Fetch-Site':'cross-site'});
-  await expectDenied(403,{}, {'X-Manager3-Read':'0'});
+  for (const version of ['0','2','01','1, 2']) await expectDenied(403,{}, {'X-Manager3-Read':version});
   await expectDenied(415,{}, {'Content-Type':'text/plain'});
   await expectDenied(405,{}, {}, {method:'GET',body:undefined});
   await expectDenied(404,{}, {}, {},'?id=101');
@@ -320,6 +322,7 @@ test('session admission discloses only the existing credentials to an active sam
       'Content-Type':'application/json','X-Manager3-Read':'1','Sec-Fetch-Site':'same-origin','X-Test-During-Session':'1',...headers},
       body:JSON.stringify(body)});
     assert.equal(r.status,status);
+    assert.equal(r.headers.get('X-Manager3-Read'),r.ok?'1':null);
     assert.equal(r.headers.get('cache-control'),'no-store');
     assert.equal(r.headers.get('X-Manager3-Transcript'),null);
     assert.equal(r.headers.get('set-cookie'),null);
@@ -333,6 +336,7 @@ test('session admission discloses only the existing credentials to an active sam
   await check(403,{'Sec-Fetch-Site':'same-site'});
   await check(403,{'Sec-Fetch-Site':''});
   await check(403,{'X-Manager3-Read':''});
+  await check(403,{'X-Manager3-Read':'2'});
   await check(404,{},undefined,'?x=1');
   await check(400,{},{action:'session',viewer_id:2});
   await check(400,{},{action:'session',conversation_id:101});
@@ -436,7 +440,7 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
     AuditLogService CallbackGeneration ChildAgeValueContract ConversationDb
     ConversationEntryRegionService ConversationRecordClock CountryValueContract
     DateValueContract DepartureCityValueContract Manager3PreviewAccess Manager3ReadAccess
-    Manager3ReadHttp ManagerAuthService ManagerAvailabilityService
+    Manager3ReadHttp Manager3ReadV1 ManagerAuthService ManagerAvailabilityService
     ManagerCallbackPresentationService ManagerConversationAccessPolicy
     ManagerCustomerAvatarService ManagerRequestContext ManagerSupervisorAccessService
     MaxTlsConfig ProjectAccessService ProjectConfig ProjectConfiguration

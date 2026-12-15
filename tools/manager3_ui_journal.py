@@ -72,8 +72,15 @@ def require_compatible(app, installed, candidate):
     for ref in (installed, candidate):
         _check(_matches('[0-9a-f]{40}', ref) and _git(app, 'cat-file', '-t', ref) == b'commit\n')
     _git(app, 'merge-base', '--is-ancestor', installed, candidate)
-    _check(not _git(app, 'diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none',
-                    '--no-renames', '--name-only', '-z', installed, candidate, '--', *CONTRACT_PATHS))
+    changes = _git(app, 'diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none',
+                   '--no-renames', '--raw', '--no-abbrev', '-z', installed, candidate, '--', *CONTRACT_PATHS)
+    # This composer is loaded only by /manager/ and /manager2/. The adjacent
+    # workspace-v2.js owns shared logout and must still block a transition.
+    # Limit the exception to an ordinary edit between committed trees. Keep
+    # the complete CONTRACT_PATHS for the lock holder's dirty checkout check.
+    if changes:
+        _check(re.fullmatch(rb':100644 100644 [a-f0-9]{40} [a-f0-9]{40} M\x00'
+                            rb'manager/assets/workspace-v2-conversation\.js\x00', changes))
 
 
 def _verify_tree(app, ref, files):

@@ -341,6 +341,27 @@ PHP, $currentClass);
     m3check(!file_exists($private.'/manager2-ui-releases'),'no Manager2 release path was created');
     // The required PHP group exercises the shell. Run the synthetic HTTP
     // boundary here too, including the installation with no legacy workspace.
+    require_once $root.'/services/Manager3ReadV1.php';
+    $binding = str_repeat('a',64);
+    $snapshot = ['ok'=>true,'viewer_id'=>1,'conversation'=>['id'=>7],'current_source_id'=>null,
+        'ghost_audit'=>null,'history'=>['mode'=>'latest','has_more'=>false],'messages'=>[]];
+    $transcript = $snapshot;
+    unset($transcript['ghost_audit'], $transcript['current_source_id']);
+    $prior = hash('sha256',json_encode([$binding,$transcript],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+    $extended = $snapshot + ['future_field'=>'must stay in APP'];
+    [$full,$digest] = Manager3ReadV1::project('conversation',$extended,$binding,'');
+    m3check($full === $snapshot && $digest === $prior,'v1 retains the previous tab digest and response fields');
+    [$short] = Manager3ReadV1::project('conversation',$extended,$binding,$prior);
+    m3check(($short['same_transcript'] ?? null) === true && !isset($short['future_field']),'v1 legacy follow-up');
+    [$fresh,$changed] = Manager3ReadV1::project('conversation',$extended,str_repeat('b',64),$prior);
+    m3check($fresh === $snapshot && $changed !== $prior,'v1 requires fresh history on session change');
+    $inbox = ['ok'=>true,'viewer_id'=>1,'has_more'=>false,'conversations'=>[]];
+    m3check(Manager3ReadV1::project('inbox',$inbox + ['future_field'=>true],$binding,$prior) === [$inbox,null],
+        'v1 inbox excludes additional APP fields and transcript hints');
+    $missing = false;
+    try { Manager3ReadV1::project('conversation',$inbox,$binding,$prior); }
+    catch (UnexpectedValueException) { $missing = true; }
+    m3check($missing,'v1 refuses incomplete snapshots');
     $http=proc_open(['node','--test','tests/manager3-http.test.mjs'],
         [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR],$httpPipes,$root);
     m3check(is_resource($http)&&proc_close($http)===0,'Manager3 session, feed and transcript over HTTP');
