@@ -544,6 +544,77 @@ for (const width of [320,1160]) {
     expect(errors).toEqual([]);
   });
 
+  base('Manager3 CORE checks the manual price deadline after a time-only change at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:780});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), groups=dialog.locator('fieldset'), field=dialog.locator('textarea');
+    const first=groups.first(), input=(name,parent=dialog)=>parent.locator('[data-trip='+name+']');
+    const toggle=dialog.locator('.m3in-trip-toggle'), check=dialog.locator('.m3in-check');
+    const review=dialog.getByRole('checkbox'), preview=dialog.locator('.m3in-answer');
+    const confirm=async time=>{
+      await input('until').fill('2097-04-01T'+time);
+      await dialog.locator('.m3in-trip-apply').click();
+    };
+    await toggle.click();
+    await input('people').fill('2');
+    await fillTrip(first,'Сад','214000');
+    await confirm('18:00');
+    const note='До пляжа пять минут.', lead='Вариант 1: рейс SU 101, багаж без доплаты, цена 214 000 ₽ за всех';
+    const draft=note+' '+lead+', действует до 18:00. Встречу уточню до 19:00.';
+    await field.fill(draft);
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(draft);
+    await check.click();
+    await toggle.click();
+    await confirm('09:30');
+    await expect(field).toHaveValue(draft);
+    await expect(review).toBeDisabled({timeout:1200});
+    await expect(check).toBeDisabled();
+    const locate=dialog.locator('.m3in-locate');
+    await expect(locate).toHaveText('Выделить срок цены');
+    await expect(dialog.locator('.m3in-warning')).toContainText('01.04.2097 09:30');
+    await dialog.locator('.m3in-omit').click();
+    await expect(dialog.locator('.m3in-kept')).toHaveText(note+' Встречу уточню до 19:00.');
+    await dialog.locator('.m3in-back-draft').click();
+    for (const wrong of ['Цена действует до 9:31.', 'Стоимость тура актуальна до 09:03.',
+      'Цена 214 000 ₽ до 02.04.2097 09:30.', '214 000 ₽ до 18:00.', 'Цена 214 тыс. руб. до 18:00.',
+      'Цена 214 000 ₽ до 9:30. Цена до 09:31.', 'Цена до 24:10.']) {
+      await field.fill(wrong);
+      await expect(locate,wrong).toBeVisible();
+      await expect(check).toBeDisabled();
+    }
+    for (const price of ['Цена 215 000 ₽', '215 000 ₽']) {
+      await field.fill(price+' до 09:30.');
+      await expect(locate).toHaveText('Выделить сумму');
+    }
+    await field.fill('Вариант 1: рейс SU 202, цена 214 000 ₽ до 01.04.2097 09:30.');
+    await expect(locate).toHaveText('Выделить фразу о перелёте');
+    await field.fill('Вариант 1: 11.05, рейс SU 101, цена 215 000 ₽ до 09:30.');
+    await expect(locate).toHaveText('Выделить сумму');
+    await field.fill('Вариант 1: 2 чемодана, цена 214 000 ₽ до 09:30.');
+    await expect(locate).toHaveText('Выделить фразу о багаже');
+    for (const ok of ['Предоплата 40 000 ₽ до 18:00.', 'Доплата за багаж 4 000 ₽ до 18:00.',
+      'Цена 214 000 ₽ до 01.04.2097 09:30.', 'Цена до 18:00?', 'Цена действует до 9:30.',
+      'Вылет в 18:00. Багаж сдайте до 17:00.', 'Цена 214 000 ₽, отвечу до 18:00.']) {
+      await field.fill(ok);
+      await expect(locate,ok).toBeHidden();
+    }
+    await field.fill(draft);
+    await locate.click();
+    expect(await field.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd))).toBe('18:00');
+    await page.keyboard.insertText('09:30');
+    await expect(review).toHaveAccessibleName(/01\.04\.2097 09:30/);
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(draft.replace('18:00','09:30'));
+    await expect(preview).not.toContainText('18:00');
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation']);
+    expect(errors).toEqual([]);
+  });
+
   base('Manager3 CORE verifies room, flights, baggage and total on one offer before preview at '+width,async({page})=>{
     const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
     await page.setViewportSize({width,height:780});
@@ -595,7 +666,7 @@ for (const width of [320,1160]) {
       await field.fill(wrong);
       await expect(review,wrong).toBeDisabled();
     }
-    for (const valid of [mixed.slice(0,-1)+'?', 'Люкс, рейс SU 201, багаж за доплату, цена 214 000 ₽ до 18:00.',
+    for (const valid of [mixed.slice(0,-1)+'?', 'Люкс, рейс SU 201, багаж за доплату, цена 214 000 ₽ до 10:00.',
       'Люкс, рейс SU 201, вылет 11.05, рейс SU 202, обратно 18.05, багаж за доплату, '+fare,
       'Люкс, багаж за доплату, обратно 18.05, рейс SU 202, вылет 11.05, рейс SU 201, '+fare,
       'Люкс, багаж за доплату, рейс SU 201, '+fare,
