@@ -2,7 +2,7 @@
 
 The protected shell displays one ranked inbox. The first page contains at most 100 open AnyTour conversations, prioritizing overdue tasks and unassigned requests before recent activity. Search filters this page. Only the selected conversation can display its current, unexpired Ghost. A manager can explicitly insert a current Ghost into an empty local draft, edit and preview the reply. Manual edits, itinerary inputs, local trip names, the chosen trip and text selection are retained per conversation and channel in admitted memory across reads. Recheck restored text and prices against the latest question. Losing focus, hiding the workspace, losing admission or a failed read clears all drafts. No sending, generation, assignment, read receipts or server edits. Manager2 remains the working cabinet.
 
-The optional local comparison covers one or two offers for the whole party with one shared checked bag. The manager enters verified accommodation, dates, both flights and a total including all mandatory charges, then confirms that baggage is included or enters its supplement for each direction. An unknown charge is not zero. Amounts are calculated in integer kopecks. The manager checks the earliest price expiry in local time and reviews free text separately. Changing conditions, leaving the editor, a changed conversation or expiry invalidates the confirmed quote. No prices are extracted from chat or fetched from a provider.
+The optional local comparison covers one or two offers for the whole party. The manager enters verified accommodation, travel dates, flights and a total including all mandatory charges. For each direction, the manager checks the bag count and whether baggage is included or requires a supplement. An unknown charge is not zero. Amounts are calculated in integer kopecks. The manager confirms the offers and reviews free text separately. Changing conditions, leaving the editor or a changed conversation invalidates the confirmation. No prices are extracted from chat or fetched from a provider.
 
 After a confirmed quote changes, the editor compares both full totals and marks changes to accommodation, flights, dates and baggage within that trip. The manager can preview just the new offers while keeping the written reply intact. Including the reply requires a fresh review. Another edit clears that confirmation. Common numeric forms of a retired total block combined preview until corrected. The comparison cannot validate prose, amounts in words, or the attribution of a price that still appears in another offer. Managers must check those themselves.
 
@@ -180,11 +180,29 @@ same PR and check the new binding before dispatch. Never renew a reservation.
 | restore | Same PR, version and APP as the top publication | Its original predecessor | Pop that publication and serve its predecessor |
 | retire | Rebuild of the active interface on a different, compatible APP | Active version from the older APP | Serve bundled after matching both manifests, all four assets and the CORE |
 
+For publish, restore and retire, a busy initial file lock can delay the
+operation by at most one second within the original five-second admission.
+The receiver releases every acquired lock before waiting and checks the
+same files and deadlines again. This applies only before any reservation
+or registry change. There is no new dispatch or repeat of a write. If the
+publisher reports an unsent challenge reply, retain the slot until the
+original run has been reconciled. A missing receipt is never a successful
+switch or a reason to clear the slot.
+
 Each command has its own original dispatch, receipt and terminal. Keep the
 acquisition through the final readback. A later publish may reuse reviewed
 bytes with a new acquisition. The immutable journal pins the order of writes,
 their parents, exact versions and original run IDs. Never clear pending state
 or retry a command with an unknown outcome. Reconcile the original run.
+
+On long histories the Manager3 readers request up to 40 runs at a time to
+stay within the existing JSON limits. They verify disjoint creation times
+against the complete count, keep tied seconds together, check the initial
+page again and retain the checks for every earlier operation. The UI route,
+its closer, verification and APP admission use the same history reader.
+An incomplete or changing inventory, a saturated GitHub search (1000 runs),
+an unsplittable second or exhaustion of the 32-window bound stops the check.
+These reads do not renew an admission or repeat a command.
 
 Before merging APP with an active interface, call
 `manager3_ui_journal.require_compatible` on the installed and proposed commits

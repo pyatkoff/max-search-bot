@@ -67,8 +67,8 @@ async function context(api,env,event,prepare) {
   const {run,sha}=await R.sourceContext(env,event,api,R.CLOSER);
   const title='m3-return:v1:'+parent.id+':1';
   const get=path=>api('GET',R.API_ROOT+path);
-  const closers=R.boundedList(await get('/actions/workflows/modeled-conversion-value-export.yml/runs?head_sha='
-    +sha+'&event=workflow_run&per_page=100'),'workflow_runs','manager3_closer_inventory')
+  const closers=(await H.readRuns(get,'/actions/workflows/modeled-conversion-value-export.yml/runs?head_sha='
+    +sha+'&event=workflow_run','manager3_closer_inventory'))
     .filter(r=>r.display_title===title);
   check(A.repository(run.repository) && A.repository(run.head_repository) && run.display_title===title
     && closers.length===1 && closers[0].id===run.id && closers[0].run_attempt===1,'manager3_closer_origin');

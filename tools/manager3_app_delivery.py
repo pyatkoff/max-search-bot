@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import stat
 import sys
 import tempfile
 import time
@@ -26,6 +27,8 @@ from manager3_app_core import _Locks, prepare_first_switch
 
 HEADER = 256 * 1024
 WINDOW = 5
+LOCK_WAIT = 1
+LOCK_POLL = 0.025
 ROTATIONS = ('publish', 'restore', 'retire')
 
 
@@ -81,19 +84,66 @@ def build(repo, decision):
     return wire + merge + packet
 
 
-def lock(stack, path):
-    fd = stack.enter_context(open(path, 'rb', opener=lambda p, flags:
-                             os.open(p, flags | os.O_NOFOLLOW | os.O_NONBLOCK))).fileno()
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    _exclusive(path, fd, 'APP')
-    return fd
+def _open_lock(stack, path):
+    return stack.enter_context(open(path, 'rb', opener=lambda p, flags:
+                               os.open(p, flags | os.O_NOFOLLOW | os.O_NONBLOCK))).fileno()
 
 
-def provision(stack, private, temp, action, previous=None):
+def _lock_set(stack, paths, live, cutoff):
+    # Keep the original open descriptions across pauses so an unlinked inode
+    # cannot be reused. Only actual flock contention may enter the wait path.
+    fds = [_open_lock(stack, path) for path in paths]
+    while True:
+        live()
+        for path, fd in zip(paths, fds):
+            named = path.lstat()
+            require(stat.S_ISREG(named.st_mode) and named.st_nlink == 1
+                    and path.resolve(strict=True) == path and os.path.samestat(named, os.fstat(fd)))
+        for index, fd in enumerate(fds):
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                for held in reversed(fds[:index]):
+                    fcntl.flock(held, fcntl.LOCK_UN)
+                left = cutoff - time.monotonic()
+                if left <= 0:
+                    raise
+                time.sleep(min(LOCK_POLL, left))
+                live()
+                if time.monotonic() >= cutoff:
+                    raise
+                break
+        else:
+            break
+    for path, fd in zip(paths, fds):
+        _exclusive(path, fd, 'APP')
+    live()
+    return fds
+
+
+def _acquire(stack, app, temp, publisher, live, deadline, expires):
+    private = app.parent / 'max-search-bot-private-logs'
     root, history = private / 'manager3-ui-releases', private / 'manager3-ui-operations'
     names = os.listdir(private)
-    if root.name not in names and history.name not in names:
-        require(action == 'activate' or (action == 'publish' and previous == 'bundled'))
+    fresh_registry = root.name not in names and history.name not in names
+    paths = [app.parent.parent / 'channel-post-operations/monitor-price-after-collection-v1.jsonl',
+             private / 'hotel-catalogue-releases/operation.lock',
+             private / 'manager2-style-releases/operation.lock']
+    if not fresh_registry:
+        require(root.resolve(strict=True) == root and history.resolve(strict=True) == history)
+        paths.append(root / 'operation.lock')
+
+    # One budget for the entire set. Keep at least half the remaining
+    # authority for the switch. The initial legacy pair never waits.
+    start = time.monotonic()
+    remaining = min(deadline - start, (expires - datetime.now(timezone.utc)).total_seconds())
+    wait = min(LOCK_WAIT, remaining / 2) if publisher['action'] in ROTATIONS else 0
+    fds = _lock_set(stack, paths, live, start + wait)
+    if fresh_registry:
+        names = os.listdir(private)
+        require(root.name not in names and history.name not in names)
+        require(publisher['action'] == 'activate' or
+                (publisher['action'] == 'publish' and publisher.get('previous') == 'bundled'))
         # Publish only complete directories, with the lock already held.
         spool, fresh = temp / root.name, temp / history.name
         spool.mkdir(mode=0o700)
@@ -101,7 +151,10 @@ def provision(stack, private, temp, action, previous=None):
         (fresh / 'available').mkdir(mode=0o700)
         with (spool / 'operation.lock').open('xb') as stream:
             os.fsync(stream.fileno())
-        fd = lock(stack, spool / 'operation.lock')
+        fd = _open_lock(stack, spool / 'operation.lock')
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _exclusive(spool / 'operation.lock', fd, 'APP')
+        fds.append(fd)
         for path in (fresh / 'available', fresh, spool):
             _sync_dir(path)
         for directory in (fresh, spool):
@@ -110,8 +163,7 @@ def provision(stack, private, temp, action, previous=None):
             _sync_dir(temp)
     else:
         require(root.resolve(strict=True) == root and history.resolve(strict=True) == history)
-        fd = lock(stack, root / 'operation.lock')
-    return root, history, fd
+    return _Locks(app, *fds)
 
 
 def verify_page(app, pin, version):
@@ -170,15 +222,8 @@ def install(app, temp, meta, stream, refresh):
         require(time.monotonic() < deadline and datetime.now(timezone.utc) < expires)
         return True
 
-    private = app.parent / 'max-search-bot-private-logs'
-    monitor = app.parent.parent / 'channel-post-operations/monitor-price-after-collection-v1.jsonl'
     with ExitStack() as stack:
-        app_fd = lock(stack, monitor)
-        hotel_fd = lock(stack, private / 'hotel-catalogue-releases/operation.lock')
-        style_fd = lock(stack, private / 'manager2-style-releases/operation.lock')
-        live()
-        _, _, fd = provision(stack, private, temp, publisher['action'], publisher.get('previous'))
-        locks = _Locks(app, app_fd, hotel_fd, style_fd, fd)
+        locks = _acquire(stack, app, temp, publisher, live, deadline, expires)
         if publisher['action'] in ROTATIONS:
             from manager3_app_rotation import rotate
             result = rotate(plan, locks, pin, publisher, staged, live)

@@ -1947,6 +1947,54 @@ async function scheduledActivationCases(){
 async function publishedStatusReadbackCases(){
   const a='a'.repeat(40),ref=R.API_ROOT+'/git/refs/heads/diagnostics';
   const recordFor=f=>({...copy(f.record),reported_at:'2026-11-06T06:00:01Z'});
+  // A single acknowledged PATCH can precede visibility at the read endpoint.
+  // This synthetic case does not infer a production failure's cause.
+  for(const [mode,delays,reason] of [
+    ['visible',[]],['one_old',[2000]],['three_old',[2000,4000,8000]],['descendant',[2000]],
+    ['stuck',[2000,4000,8000],'diagnostics_write_unknown'],
+    ['lost_ack',[],'diagnostics_write_unknown'],['bad_ack',[],'diagnostics_write_unknown'],
+    ['foreign',[],'diagnostics_write_unknown'],['old_blob_changed',[],'diagnostics_write_unknown'],
+    ['wrong_commit_bytes',[],'diagnostics_write_unknown'],
+    ['unavailable',[2000],'transport_failed'],['changed',[2000],'diagnostics_write_unknown'],
+    ['unrelated',[2000],'unpublished_diagnostics_proof'],['deadline',[2000],'diagnostics_write_unknown'],
+    ['late_get',[2000],'diagnostics_write_unknown']
+  ]){
+    const f=fixture(a),record=recordFor(f),prior=await R.readRecord(f.api),waits=[];
+    let written,reads=0,elapsed=0;
+    const sleep=async ms=>{waits.push(ms);elapsed+=mode==='deadline'?30000:ms;};
+    const api=async(method,p,...args)=>{
+      if(written&&p===R.API_ROOT+'/git/ref/heads/diagnostics'){
+        reads++;
+        if(mode==='foreign')f.putRecord(prior.record);
+        else if(reads===2&&mode==='unavailable')throw new R.Refusal('transport_failed');
+        else if(reads===2&&mode==='late_get')elapsed=30000;
+        else if(reads===2&&mode==='changed')f.putRecord(prior.record,written);
+        else if(reads===2&&mode==='unrelated')f.putRecord(record);
+        else if(reads===2&&mode==='descendant')f.putRecord(record,written);
+        else if(mode==='stuck'||reads<=(mode==='three_old'?3:mode==='visible'?0:1))
+          return {object:{sha:prior.commit}};
+      }
+      const result=await f.api(method,p,...args);
+      if(method==='PATCH'&&p===ref){
+        written=result.object.sha;
+        if(mode==='lost_ack')throw new R.Refusal('transport_failed');
+        if(mode==='bad_ack')throw new R.Refusal('invalid_response');
+        if(mode==='wrong_commit_bytes'||mode==='old_blob_changed'){
+          const row=f.records.get(mode==='wrong_commit_bytes'?written:prior.commit);
+          row.bytes=Buffer.concat([row.bytes,Buffer.from(' ')]);
+          row.blob=R.gitBlob(row.bytes);
+        }
+      }
+      return result;
+    };
+    const publish=()=>C.publishDiagnostics(api,record,prior,{sleep,now:()=>elapsed});
+    if(reason)await refuses(publish,reason,mode);
+    else equal(await publish(),await R.readRecord(f.api,written),'original immutable result: '+mode);
+    equal(waits,delays,'only wait on the exact previous publication: '+mode);
+    equal(reads,1+delays.length-Number(mode==='deadline'),'bounded ref reads: '+mode);
+    equal(f.calls.filter(c=>c.method!=='GET').map(c=>c.method),['POST','POST','PATCH'],'one publication: '+mode);
+    equal(f.comment.body,'PR55: выпуск занят','slot remains held: '+mode);
+  }
   for(const mode of ['transport','invalid_response','descendant']){
     const f=fixture(a),record=recordFor(f),original=copy(record),base=f.api;
     let patches=0;
