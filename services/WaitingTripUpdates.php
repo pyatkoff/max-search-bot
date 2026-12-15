@@ -4,8 +4,18 @@ declare(strict_types=1);
 /** Reuse explicit trip facts only after a successful customer-initiated return. */
 final class WaitingTripUpdates
 {
+    private static ?array $unresolved = null;
+
+    public static function returningWithUnresolvedCity($chatId): bool
+    {
+        $turn = self::$unresolved;
+        return $turn && $turn['chat'] === (string)$chatId
+            && ConversationRecorder::currentInputId($turn['conversation']) === $turn['input'];
+    }
+
     public static function onReturn(int $conversationId, string $platform, $chatId): void
     {
+        self::$unresolved = null;
         try {
             $end = ConversationRecorder::currentInputId($conversationId);
             if (!$end || !is_callable(['MaxSearchApi','getAiSearchContext'])) return;
@@ -38,6 +48,17 @@ final class WaitingTripUpdates
                 $inputs[]=$text;
             }
             foreach ($inputs as $text) self::apply($chatId,$text);
+            if (empty(MaxSearchApi::getAiSearchContext($chatId)['city'])) {
+                // Only an immediately preceding bot recovery counts, never quoted customer text.
+                $prior = $db->prepare('SELECT direction,sender_type,text FROM messages
+                    WHERE conversation_id=? AND channel=? AND id<? ORDER BY id DESC LIMIT 1');
+                $prior->execute([$conversationId,$platform,$start]);
+                $last = $prior->fetch(PDO::FETCH_ASSOC);
+                if (($last['direction'] ?? '') === 'outbound' && $last['sender_type'] === 'ai'
+                    && $last['text'] === MissingFieldQuestionService::question('city',['unresolved_city'=>true])) {
+                    self::$unresolved = ['chat'=>(string)$chatId,'conversation'=>$conversationId,'input'=>$end];
+                }
+            }
         } catch (Throwable $ignored) {
             // A missing projection must not suppress the ordinary return screen.
             DiagnosticLogger::log('incoming_dispatch','waiting_trip_unavailable',[],$chatId,'warning');
@@ -73,6 +94,15 @@ final class WaitingTripUpdates
         $departure=preg_replace('/\Aвылет\s+/iu','',$text);
         $day=preg_replace('/\A(?:только|вместо этого)\s+/iu','',$departure);
         if (preg_match('/\A\d{1,2}[.!]*\z/u',$day)) return;
+        if (preg_match('/\Aпосл(?:е|\.)?\s+(.+)\z/iu',$departure,$after) && DateParser::namesDay($after[1])) {
+            if (PendingMonthStore::currentChoice($chatId,$previous)) return;
+            $first = DateParser::resolveDate($departure)['date'] ?? '';
+            if (!$first || !NativeDateService::isTodayOrFuture($first)
+                || empty(NeedApplicationService::applyParameters($chatId,['date'=>$first])['date'])) {
+                PendingMonthStore::set($chatId,0,0,true);
+            }
+            return;
+        }
         $namedDay=DateParser::namesDay($day);
         $turn=AiDateContextService::applyDepartureChoice($chatId,$namedDay ? $departure : $text,$previous,$namedDay ? 'date' : '');
         if ($turn!==null) {
@@ -105,10 +135,11 @@ final class WaitingTripUpdates
         // is allowed to supply a city on return, and only from a departure clause.
         unset($params['city']);
         if (!preg_match('/взросл|я и жена/iu',$text)) unset($params['adults']);
-        if (!preg_match('/без детей|дет(?:ей|и) нет|\d\s*(?:дет|реб[её]н)|реб[её]н(?:ок|ку)\s+\d/iu',$text)) {
+        $family = LocalAiFallbackService::familyAnswer($facts);
+        if (!$family && !preg_match('/без детей|дет(?:ей|и) нет|\d\s*(?:дет|реб[её]н)|реб[её]н(?:ок|ку)\s+\d/iu',$text)) {
             unset($params['children']);
         }
-        DepartureCityResolver::resolveAndStore($chatId,$text);
+        DepartureCityResolver::resolveAndStore($chatId,$text, $family && $family['prefix'] !== '' && empty($current['city']));
         if ($params) NeedApplicationService::applyParameters($chatId,$params);
     }
 }

@@ -22,6 +22,14 @@ function localCheck(string $name, $actual, $expected): void
 }
 
 echo "Local AI fallback regression\n";
+localCheck('family answer keeps both ages without a default departure',
+    LocalAiFallbackService::parameters('Самара. Двое взрослых, дети 7 и 12 лет', []),
+    ['adults'=>2,'children'=>2,'child_ages'=>[7,12]]);
+localCheck('family correction replaces earlier party', LocalAiFallbackService::parameters('2 взрослых, дети 5 и 14 лет',
+    ['city'=>'Самара','children'=>1,'child_ages'=>[6]]), ['adults'=>2,'children'=>2,'child_ages'=>[5,14]]);
+foreach (['2 взрослых, дети 5 или 14 лет','2 взрослых, дети 5 и 19 лет','2 взрослых, дети 5 и 7 ночей'] as $uncertain)
+    localCheck('no guessed family: '.$uncertain, LocalAiFallbackService::familyAnswer($uncertain), null);
+
 echo "============================\n\n";
 
 $route = LocalAiFallbackService::classify('Египет');

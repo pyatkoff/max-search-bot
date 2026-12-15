@@ -90,6 +90,12 @@ class AiMessageHandler
                 $departure = $resolvedDeparture ?: DepartureCityResolver::resolveAndStore(
                     $chat_id, $userText, ($missingNow[0] ?? '') === 'city'
                 );
+                if (!$departure && ($missingNow[0] ?? '') === 'city'
+                    && ($family = LocalAiFallbackService::familyAnswer($userText))) {
+                    NeedApplicationService::applyParameters($chat_id, $family['party']);
+                    MissingFieldQuestionService::send($chat_id, 'city', ['unresolved_city'=>$family['prefix'] !== '']);
+                    return;
+                }
                 $confirmedFacts = [];
                 if ($departure) {
                     $current = MaxSearchApi::getAiSearchContext($chat_id);

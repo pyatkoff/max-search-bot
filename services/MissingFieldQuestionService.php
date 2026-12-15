@@ -72,6 +72,10 @@ class MissingFieldQuestionService
             $dates = $choice['kind'] === 'either' ? "$from или $to" : "с $from по $to";
             return self::sendText($chatId, "Вылет $dates. Какую дату выберем для первого просмотра на сайте? Если хотите сравнить даты с менеджером, напишите «Позвать менеджера».");
         }
+        if ($field === 'city' && class_exists(WaitingTripUpdates::class, false)
+            && WaitingTripUpdates::returningWithUnresolvedCity($chatId)) {
+            return self::sendText($chatId, 'Указанный город вылета остался в переписке. Для него нужен подбор с менеджером. Если готовы вылететь из другого города, напишите его для онлайн-поиска.');
+        }
         if ($field === 'city' && empty($options['suppress_departure_suggestion']) && empty($options['unresolved_city']) && empty($options['departure_alternatives'])) {
             require_once __DIR__ . '/DepartureSuggestionService.php';
             require_once __DIR__ . '/DialogueView.php';

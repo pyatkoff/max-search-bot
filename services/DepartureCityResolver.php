@@ -243,7 +243,7 @@ class DepartureCityResolver
             // The existing rich-text party parsers require a whitespace word
             // boundary. Unspaced punctuation stays on the ordinary route.
             if (!preg_match('/\s$/u', substr($text, 0, $offset))) continue;
-            $cityText = trim(substr($text, 0, $offset));
+            $cityText = rtrim(trim(substr($text, 0, $offset)), '.');
             $remainingText = trim(substr($text, $offset));
             $best = self::bestFieldMatch($cityText, $rows);
             if (!$best || !self::hasSupportedTripFacts($remainingText)) continue;
@@ -257,6 +257,10 @@ class DepartureCityResolver
     /** Validate syntax only; canonical value owners still validate/apply facts. */
     private static function hasSupportedTripFacts(string $text): bool
     {
+        require_once __DIR__.'/LocalAiFallbackService.php';
+        $family = LocalAiFallbackService::familyAnswer($text);
+        if ($family && $family['prefix'] === '') return true;
+
         $day = '(?:0?[1-9]|[12][0-9]|3[01])';
         $month = '(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)';
         $date = '(?:'.$day.'\s+'.$month.'(?:\s+20[0-9]{2})?'

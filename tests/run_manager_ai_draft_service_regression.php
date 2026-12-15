@@ -5,6 +5,20 @@ declare(strict_types=1);
 require_once dirname(__DIR__).'/services/ManagerAiDraftService.php';
 
 $passed=0;$failed=0;
+$familyContext = draftContext();
+$familyContext['messages'][0]['text']='Вылет из Самары. Дети 7 и 12 лет. После 18 февраля.';
+$familyContext['messages'][2]['text']='Нужен номер с балконом';
+$familyContext['hotel_request_intent']=['status'=>'custom_request','source_hotel_name'=>'Example Bay','publication_id'=>42,'token'=>'secret'];
+$familyRef = draftHotelReferenceFixture($familyContext, ['hotel_request_intent'=>['status'=>'custom_request','source_hotel_name'=>'Example Bay']]);
+$familyInput = ManagerAiDraftService::prepareInput($familyContext,null,null,$familyRef)['context'];
+$fastFamily = ManagerAiDraftService::fastContext($familyInput);
+draftCheck('later room question retains bound hotel rejection without identifiers',
+    ($familyInput['hotel_request_intent']??null)===['status'=>'custom_request','source_hotel_name'=>'Example Bay']
+    && $fastFamily['hotel_request_intent']===$familyInput['hotel_request_intent']
+    && $fastFamily['messages'][0]['text']===$familyContext['messages'][0]['text']);
+
+draftCheck('unbound hotel status cannot assert rejection', !isset(ManagerAiDraftService::prepareInput($familyContext)['context']['hotel_request_intent']));
+
 function draftCheck(string $name,bool $ok): void
 {
     global $passed,$failed;

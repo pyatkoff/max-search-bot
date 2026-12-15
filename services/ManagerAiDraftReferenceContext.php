@@ -48,6 +48,14 @@ final class ManagerAiDraftReferenceContext
         }
         $hotel = ManagerHotelReferenceContext::capture($pdo, $conversation, $context);
         $data=['origin_posts'=>$posts,'travel_reference'=>$travel,'hotel_reference'=>$hotel];
+        // Only the authorized snapshot can bind a choice to this conversation.
+        $intent = $context['hotel_request_intent'] ?? null;
+        if (($conversation['project_key'] ?? '') === 'anytour' && is_array($intent)
+            && in_array($intent['status'] ?? null, ['post_hotel','custom_request','unconfirmed'], true)
+            && is_string($intent['source_hotel_name'] ?? null)) {
+            $data['hotel_request_intent'] = ['status'=>$intent['status'],
+                'source_hotel_name'=>self::text($intent['source_hotel_name'], 300)];
+        }
         $working=ManagerTourSelectionReferenceContext::capture($pdo,$conversation,$context);
         if($working!==null)$data['working_selection']=$working;
         $focusReference=null;

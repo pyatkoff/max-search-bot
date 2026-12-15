@@ -27,7 +27,9 @@ class ManagerHandoffContextService
         if (is_array($hotelIntent) && in_array($hotelIntent['status'] ?? '', ['post_hotel','custom_request','unconfirmed'], true)
             && is_string($hotelIntent['label'] ?? null) && is_string($hotelIntent['source_hotel_name'] ?? null)) {
             $summary = 'Запрос: '.$hotelIntent['label']."\n"
-                .'Источник: публикация '.$hotelIntent['source_hotel_name']."\n".$summary;
+                .'Источник: публикация '.$hotelIntent['source_hotel_name']."\n"
+                .($hotelIntent['status']==='custom_request' ? "Турист выбрал другой отель. Исключить исходный из подбора.\n" : '')
+                .$summary;
         }
         $note = self::latestMeaningfulCustomerNote($messages);
         $transcript = self::customerTranscript($messages);

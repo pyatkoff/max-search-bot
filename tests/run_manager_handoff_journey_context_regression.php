@@ -73,6 +73,7 @@ foreach([
 ] as [$status,$label]){
     $intent=['status'=>$status,'label'=>$label,'source_hotel_name'=>'Side Star Resort'];
     $summary=ManagerHandoffContextService::build($context,$messages,['hotel_request_intent'=>$intent]);
+    mhjCheck('exclude only rejected source hotel: '.$status,str_contains($summary,'Исключить исходный'),$status==='custom_request');
     mhjCheck('manager separates choice from advert: '.$status,str_contains($summary,'Запрос: '.$label."\nИсточник: публикация Side Star Resort"),true);
     mhjCheck('choice keeps known party and budget: '.$status,str_contains($summary,'Туристы: 2 взр. + 0 реб.')&&str_contains($summary,'250 000 RUB на всех'),true);
 }
