@@ -116,35 +116,47 @@ async function close({api,env,event,prepare=false,fetchImpl=fetch,web=fetch,slee
   const get=path=>api('GET',R.API_ROOT+path);
   const back=await get('/actions/runs/'+parent.id);
   R.runIdentity(back,{id:parent.id,attempt:1,head:base,workflow:A.ROUTE,event:'workflow_dispatch'});
-  const returned=await H.evidence(api,back,'rollback');
+  // The trusted original route supplies the direction. An activation alone
+  // has no terminal. It remains occupied until the original legacy rollback.
+  const action=/^m3-ui:v1:(rollback|publish|restore):/.exec(back.display_title)?.[1];
+  check(action,'manager3_route_origin');
+  const rotation=A.rotation(action);
+  const returned=await H.evidence(api,back,action);
   const {receipt,slot,pin}=returned.proof;
-  const input=A.inputs({action:'rollback',source_sha:receipt.source,pr_number:String(receipt.pr),core_sha:base,
-    version:receipt.version,slot_id:String(slot.comment_id),slot_updated_at:slot.updated_at},base,base);
-  H.ownerRun(parent,base,'rollback',input.slot,true);
-  H.ownerRun(back,base,'rollback',input.slot,true);
+  const input=A.inputs({action,source_sha:receipt.source,pr_number:String(receipt.pr),core_sha:base,
+    version:receipt.version,slot_id:String(slot.comment_id),slot_updated_at:slot.updated_at,
+    ...(rotation?{previous:receipt.previous}:{})},base,base);
+  H.ownerRun(parent,base,action,input.slot,true);
+  H.ownerRun(back,base,action,input.slot,true);
   check(back.created_at===parent.created_at && back.updated_at<=run.created_at,'manager3_parent_changed');
-  const [forward,last]=await H.inventory(api,input,true);
-  check(last.id===back.id && last.created_at===back.created_at,'manager3_return_changed');
-  const first=await H.evidence(api,forward,'activate');
-  check(R.same(first.proof.pin,pin) && first.proof.receipt.writer_sha256===receipt.writer_sha256,
-    'manager3_pair_changed');
+  const originals=await H.inventory(api,input,true);
+  const matches=runs=>runs.length===originals.length && runs.every((item,i)=>
+    item.id===originals[i].id && item.created_at===originals[i].created_at);
+  check(originals.at(-1).id===back.id && originals.at(-1).created_at===back.created_at,'manager3_return_changed');
+  let first;
+  if (!rotation) {
+    first=await H.evidence(api,originals[0],'activate');
+    check(R.same(first.proof.pin,pin) && first.proof.receipt.writer_sha256===receipt.writer_sha256,
+      'manager3_pair_changed');
+  }
 
-  // Load both immutable receipts before repeating live authority/CI checks.
-  // Never synthesize a deployment or replace its diagnostics record.
+  // Every rotation is one new acquisition. Re-read its exact origin, APP,
+  // PR, admission and command lifetime again before the only slot write.
   const dispatch=async()=>{
-    const [a,b]=await H.inventory(api,input,true);
-    check(a.id===forward.id && a.created_at===forward.created_at && b.id===back.id && b.created_at===back.created_at
-      && Date.now()<Date.parse(H.origin(b).expires_at),'manager3_command_expired');
-    return H.origin(b);
+    check(matches(await H.inventory(api,input,true)) &&
+      Date.now()<Date.parse(H.origin(back).expires_at),'manager3_command_expired');
+    return H.origin(back);
   };
   const decision=await A.review({api,env,fetchImpl,input,dispatch});
-  H.confirm(first,forward,decision,'activate');
-  H.confirm(returned,back,decision,'rollback');
+  if (!rotation) H.confirm(first,originals[0],decision,'activate');
+  H.confirm(returned,back,decision,action);
   const closure=decision.record.repository_release.closure;
-  const proof={schema:'manager3-return-v1',base,source:input.source,pr:input.pr,slot:input.slot,
+  const proof={schema:rotation?'manager3-rotation-v1':'manager3-return-v1',
+    base,source:input.source,pr:input.pr,slot:input.slot,
     version:input.version,closer:run.id,job,installation:R.digest(decision.record),
-    activate:first.ref,rollback:returned.ref,expected_terminal:closure.expected_terminal};
-  const digest=R.digest(proof), name='manager3-return-'+run.id+'-'+digest;
+    ...(rotation?{action,previous:input.previous,transition:returned.ref}:{activate:first.ref,rollback:returned.ref}),
+    expected_terminal:closure.expected_terminal};
+  const digest=R.digest(proof), name=(rotation?'manager3-rotation-':'manager3-return-')+run.id+'-'+digest;
   if (prepare) return {proof,record_digest:digest,publication_artifact:name};
 
   check(digest===env.PREPARED_RECORD_DIGEST,'manager3_terminal_changed');

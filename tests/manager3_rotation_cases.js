@@ -121,6 +121,7 @@ module.exports=async function rotations({setup,result}) {
     assert.throws(()=>H.confirm(verified,run,{...decision,publisher:{...p,run_id:'111'}},action));
     assert.throws(()=>H.confirm(verified,run,{...decision,publisher:{...p,action:'rollback'}},action));
     assert.throws(()=>H.confirm(verified,run,{...decision,publisher:{...p,previous:version}},action));
+    await require('./manager3_rotation_close')({state,run,jobs,zip,meta,proof,web,decision});
     meta.workflow_run.id++;
     await assert.rejects(H.evidence(api,run,action),{code:'untrusted_artifact'});
     meta.workflow_run.id=run.id;
