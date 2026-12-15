@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import run_manager3_build_source as fixture
+from manager3_journal_cases import JournalCases
 from run_manager3_ui_pair import fixture_record
 from manager3_build_source import _digest
 import deploy_app_writer_state as writer
