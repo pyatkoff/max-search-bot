@@ -184,6 +184,7 @@ async function main() {
   }
   await require('./manager3_rotation_cases')({setup,result});
   await require('./manager3_skipped_tail')();
+  require('./manager3_restore_evidence_cases');
   await require('./manager3_app_close_cases')({setup,result});
   console.log('Manager3 APP admission passed, including '+negatives.length+' refusals');
 }
