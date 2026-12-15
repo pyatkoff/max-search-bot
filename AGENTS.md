@@ -6,6 +6,12 @@ replace `<id>` with the existing task ID and run
 Follow the user's exact authorization and stop on production safety risks.
 Report to the user in Russian.
 
+## Context cost
+
+Read required instructions and current evidence. For large files use targeted search and line ranges. Filter large tool outputs locally before sending them to the model. Keep private originals available for drill-down within the task. Reuse unchanged data only for its exact revision and scope. Refresh mutable gates before acting. Record changed facts, unresolved outcomes and source links in the existing checkpoint.
+
+For a saved GitHub Actions jobs response, run `python3 tools/ci_job_delta.py current.json [--previous earlier.json]` on snapshots of one run. Details show job ID, name, status, conclusion and exceptional steps. A missing total means unknown coverage. Check pagination, run attempt, head and base independently. Inspect original failures and receipts. This summary never authorizes merges, retries or deployments.
+
 ## Scope
 
 Work only inside `pyatkoff/max-search-bot` and its production checkout.
