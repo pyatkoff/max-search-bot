@@ -664,7 +664,7 @@ class Pair(unittest.TestCase):
         def bind(inner=fd, **changes):
             args = dict(monitor=app.parent / 'monitor.jsonl', app_fd=app_fd,
                         record_digest=pair._digest(record), read_record=lambda: record,
-                        publisher_sha256=publisher, read_intent=iter((intent, intent)).__next__)
+                        publisher_sha256=publisher, read_intent=lambda: intent)
             if captured:
                 return captured.rebind(app, inner, **{**args, **changes})
             args.update(active_version=active)
@@ -1342,6 +1342,27 @@ class Pair(unittest.TestCase):
 
 
 class Restart(unittest.TestCase):
+    def test_recovery_decision_requires_fresh_independent_confirmation(self):
+        intent = dict(operation='resume_manager3_pair', revoked=False)
+        cache = dict(nonce='test', installation='fixture', intent=intent)
+        replies = []
+
+        def confirm(challenge):
+            reply = dict(challenge=challenge, decision_sha256=pair._digest(cache), revoked=False)
+            replies.append(reply)
+            return reply
+
+        self.assertEqual(pair._verified_resume_intent(cache, confirm), intent)
+        with self.assertRaisesRegex(ValueError, 'stale Manager3 publisher'):
+            pair._verified_resume_intent(cache, lambda _: replies[0])
+        for status in (None, True, 0, 'false'):
+            with self.assertRaisesRegex(ValueError, 'stale Manager3 publisher'):
+                pair._verified_resume_intent(cache, lambda token: dict(confirm(token), revoked=status))
+        for operation in ('retain_manager3_pair', 'rebind_manager3_pair', None):
+            cache['intent'] = dict(intent, operation=operation)
+            with self.assertRaisesRegex(ValueError, 'stale Manager3 publisher'):
+                pair._verified_resume_intent(cache, confirm)
+
     def test_resume_without_original_interpreter(self):
         from manager3_pair_restart import restart_receipt
         proof = restart_receipt()
@@ -1349,7 +1370,10 @@ class Restart(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--restart-receipt']:
+    if sys.argv[1:] == ['--recovery-receipt']:
+        from manager3_pair_restart import restart_receipt
+        print(json.dumps(restart_receipt(with_recovery=True), sort_keys=True))
+    elif sys.argv[1:] == ['--restart-receipt']:
         from manager3_pair_restart import restart_receipt
         print(json.dumps(restart_receipt(), sort_keys=True))
     elif sys.argv[1:] in (['--receipt'], ['--before-write-receipt'], ['--switch-receipt'], ['--core-receipt'],

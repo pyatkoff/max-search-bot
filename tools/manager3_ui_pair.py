@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import subprocess
 import tempfile
@@ -263,6 +264,12 @@ def _check_window(pair, app, fd, monitor, app_fd, active_version, intent, read_i
         if verify is not None:
             verify(continuity)
         pair.recheck(app, fd, state, active_version=active_version)
+        if idle() != journal:
+            raise ValueError('changed Manager3 operation history')
+    # A revocation can arrive during the last installation read. Do not
+    # return a resumed pair based on a decision preceding that read.
+    if intent['operation'] == 'resume_manager3_pair':
+        _check_intent(intent, read_intent)
         if idle() != journal:
             raise ValueError('changed Manager3 operation history')
     # The APP receipt changes across checkout, both UI directories,
@@ -573,6 +580,24 @@ def _read_checkpoint(app, registry, app_fd, fd, publisher, checkout, read_seal, 
     _exclusive(monitor, app_fd, 'APP')
     _locked(registry, fd)
     return digest
+
+
+def _verified_resume_intent(cached, read_owner):
+    """Only an independent, live owner can confirm a cached recovery decision.
+
+    The caller supplies the trusted channel. The challenge only correlates a
+    response to this read. It cannot authenticate the owner or grant a write.
+    """
+    challenge = secrets.token_hex(32)
+    reply = read_owner(challenge)
+    expected = dict(challenge=challenge, decision_sha256=_digest(cached), revoked=False)
+    if (not isinstance(reply, dict) or reply.get('revoked') is not False or reply != expected
+            or not isinstance(cached, dict) or set(cached) != {'nonce', 'installation', 'intent'}
+            or not isinstance(cached['intent'], dict)
+            or cached['intent'].get('operation') != 'resume_manager3_pair'
+            or cached['intent'].get('revoked') is not False):
+        raise ValueError('stale Manager3 publisher recovery decision')
+    return cached['intent']
 
 
 def _resume_checkpoint(app, registry, prepared, app_fd, fd, *, active_version, publisher_sha256,

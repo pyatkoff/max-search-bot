@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import select
 import stat
 import subprocess
 import sys
@@ -53,25 +54,70 @@ def install(phase):
     owner.mkdir(mode=0o700)
     case = fixture.Pair()
     case.setUp()
-    case.core_receipt(resume=True, stop_phase=phase,
-                      handoff=lambda data: write_once(owner / 'installation', data))
+
+    def handoff(data):
+        write_once(owner / 'installation', data)
+        # Private one-way handoff to the fixture owner, before publisher exit.
+        # Keep its expected result independent of all files on this volume.
+        print(wire(data).decode('ascii'), flush=True)
+
+    case.core_receipt(resume=True, stop_phase=phase, handoff=handoff)
     raise AssertionError('original shell survived installation')
 
 
-def grant(nonce):
-    # Stand-in for a trusted, independent decision after the old shell exited.
-    # Only this test issuer asserts permission. Never use the public UI receipt,
-    # the installed HEAD or a checkpoint to obtain authority.
-    owner = Path.cwd() / 'owner'
-    outcome = read_private(owner / 'installation')
+def decision_for(outcome, nonce):
     prior = outcome['intent']
     intent = dict(prior, installed=prior['candidate'], operation='resume_manager3_pair',
                   record_sha256=pair._digest(outcome['record']), checkout_sha256=pair._digest(prior))
     del intent['candidate']
-    write_once(owner / 'decision', dict(nonce=nonce, installation=pair._digest(outcome), intent=intent))
+    return dict(nonce=nonce, installation=pair._digest(outcome), intent=intent)
+
+
+def grant(nonce):
+    # This on-disk copy is a cache, never an authority.
+    owner = Path.cwd() / 'owner'
+    write_once(owner / 'decision', decision_for(read_private(owner / 'installation'), nonce))
+
+
+def read_owner(challenge):
+    # Only the isolated reader and its parent have these anonymous pipes.
+    print(json.dumps(dict(challenge=challenge)), flush=True)
+    if not select.select([sys.stdin], [], [], 5)[0]:
+        raise ValueError('unavailable fixture owner')
+    # One reply fits in an atomic pipe write. A partial reply is a refusal.
+    line = os.read(sys.stdin.fileno(), 512)
+    if not line or not line.endswith(b'\n'):
+        raise ValueError('unavailable fixture owner')
+    reply = json.loads(line)
+    if wire(reply) + b'\n' != line:
+        raise ValueError('invalid fixture owner reply')
+    return reply
 
 
 def recover(nonce, *, probe=False):
+    # Complete tempfile's write probe outside the guarded recovery. Only
+    # throwaway PHP builds may use this workspace, never another temp root.
+    check.assertEqual(Path(tempfile.gettempdir()), Path.cwd())
+    git = pair.ui.git
+
+    def read_only(repo, command, *args, **kwargs):
+        check.assertIn(command, {'ls-tree', 'cat-file', 'merge-base', 'diff', 'rev-list', 'rev-parse', 'show'})
+        return git(repo, command, *args, **kwargs)
+
+    write = os.write
+
+    def write_pipe(fd, data):
+        # git cat-file --batch consumes its blob queries on stdin.
+        check.assertTrue(stat.S_ISFIFO(os.fstat(fd).st_mode), 'checkpoint replay')
+        return write(fd, data)
+
+    with (patch.object(pair.ui, 'git', read_only),
+          patch.object(os, 'write', write_pipe),
+          patch.object(os, 'symlink', side_effect=AssertionError('pointer replay'))):
+        return read_pair(nonce, probe=probe)
+
+
+def read_pair(nonce, *, probe):
     root = Path.cwd()
     owner = root / 'owner'
     pair._private_directory(root)
@@ -89,7 +135,7 @@ def recover(nonce, *, probe=False):
         if (set(result) != {'nonce', 'installation', 'intent'} or result['nonce'] != nonce
                 or result['installation'] != expected):
             raise ValueError('stale fixture decision')
-        return result['intent']
+        return pair._verified_resume_intent(result, read_owner)
 
     def child(name):
         path = root / name
@@ -163,8 +209,23 @@ def recover(nonce, *, probe=False):
                 return trusted()['record']
 
             observe(outer, inner, read_record=count_reads)
-            # Even loss in the very last receipt callback must be detected.
+            # The final approval must follow the last receipt, and neither
+            # callback may release one of the required locks unnoticed.
+            issued = len(reads)
+            reads.clear()
+            with check.assertRaisesRegex(ValueError, 'stale Manager3 publisher'):
+                observe(outer, inner, read_record=count_reads,
+                        read_intent=lambda: dict(intent, revoked=len(reads) == issued))
+            check.assertEqual(len(reads), issued)
             for lost in (inner, outer):
+                def unlock():
+                    fcntl.flock(lost, fcntl.LOCK_UN)
+                    return decision()
+
+                remaining_decisions = iter((True, True, False))
+                with check.assertRaisesRegex(ValueError, 'exclusive'):
+                    observe(outer, inner, read_intent=lambda: intent if next(remaining_decisions) else unlock())
+                fcntl.flock(lost, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 remaining = len(reads)
 
                 def lose_lock():
@@ -227,10 +288,53 @@ def refusals(nonce):
     install.rename(owner / 'unfinished')
     with check.assertRaises(FileNotFoundError):
         recover(nonce)
+    # Restore both original cache entries. The parent still holds its own
+    # evidence and controls revocation independently of this disk snapshot.
+    write_once(owner / 'snapshot', outcome)
+    (owner / 'snapshot').replace(install)
+    write_once(owner / 'old', grant)
+    (owner / 'old').replace(decision)
 
 
-def restart_receipt():
-    results = []
+def denied(nonce):
+    with check.assertRaisesRegex(ValueError, 'stale Manager3 publisher|unavailable fixture owner'):
+        recover(nonce)
+
+
+def reader(command, root, env, respond):
+    # A bounded, local anonymous channel. Never pass a file descriptor from
+    # the publisher, a network endpoint or an alternate on-disk decision.
+    with subprocess.Popen(command, cwd=root, env=env, close_fds=True, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, bufsize=0) as proc:
+        result = None
+        try:
+            while True:
+                if not select.select([proc.stdout], [], [], 90)[0]:
+                    raise TimeoutError('fixture reader')
+                line = proc.stdout.readline(4096)
+                if not line:
+                    break
+                message = json.loads(line)
+                if set(message) != {'challenge'}:
+                    check.assertIsNone(result)
+                    result = message
+                    continue
+                reply = respond(message['challenge'])
+                if reply is None:
+                    proc.stdin.close()
+                else:
+                    data = wire(reply) + b'\n'
+                    check.assertLess(len(data), 512)
+                    check.assertEqual(proc.stdin.write(data), len(data))
+            check.assertEqual(proc.wait(timeout=5), 0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    return result
+
+
+def restart_receipt(*, with_recovery=False):
+    results, evidence = [], []
     for phase in ('before', 'switched'):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -239,30 +343,90 @@ def restart_receipt():
             # Identical synthetic commit times for two independently built histories.
             env['GIT_AUTHOR_DATE'] = env['GIT_COMMITTER_DATE'] = '2026-12-15T00:00:00Z'
 
-            def run(action, arg, status=0):
+            def run(action, arg, status=0, respond=None):
                 script = ('import sys; sys.path.insert(0, sys.argv[1]); '
                           f'import manager3_pair_restart as test; test.{action}(sys.argv[2])')
                 command = [sys.executable, '-IB', '-c', script, str(Path(__file__).resolve().parent), arg]
                 if action == 'install':
                     command = ['/bin/sh', '-c', '"$@"; status=$?; exit "$status"', 'publisher', *command]
+                if respond is not None:
+                    return reader(command, root, env, respond)
                 process = subprocess.run(command, cwd=root, env=env, close_fds=True, stdin=subprocess.DEVNULL,
                                          stdout=subprocess.PIPE, timeout=90)
                 check.assertEqual(process.returncode, status)
                 return process.stdout
 
-            check.assertEqual(run('install', phase, 75), b'')
+            outcome = json.loads(run('install', phase, 75))
+            check.assertEqual(outcome['record'], fixture.fixture_record(outcome['intent']['candidate'], '12'))
+            check.assertEqual(outcome['intent']['operation'], 'retain_manager3_pair')
+            check.assertIs(outcome['intent']['revoked'], False)
             nonce = secrets.token_hex(32)
+            expected = pair._digest(decision_for(outcome, nonce))
             check.assertEqual(run('grant', nonce), b'')
-            def inventory():
-                return {f: pair._identity(f) for f in root.rglob('*')
-                        if f.relative_to(root).parts[0] != 'owner'}
 
-            before = inventory()
-            results.append(json.loads(run('recover', nonce)))
-            check.assertEqual(inventory(), before)
-            check.assertEqual(run('refusals', nonce), b'')
-            check.assertEqual(inventory(), before)
+            def inventory(include_cache):
+                return {f: pair._identity(f) for f in root.rglob('*')
+                        if include_cache or f.relative_to(root).parts[0] != 'owner'}
+
+            challenges = set()
+
+            def answer(token):
+                check.assertNotIn(token, challenges)
+                challenges.add(token)
+                return dict(challenge=token, decision_sha256=expected, revoked=False)
+
+            def observe(action, respond):
+                include_cache = action != 'refusals'
+                before = inventory(include_cache)
+                result = run(action, nonce, respond=respond)
+                check.assertEqual(inventory(include_cache), before)
+                if action != 'recover':
+                    check.assertIsNone(result)
+                return result
+
+            results.append(observe('recover', answer))
+            reads = len(challenges)
+            # One cache check, one intent, then two observations, each ending
+            # in an independent owner read after the final installation read.
+            check.assertEqual(reads, 8)
+            observe('refusals', answer)
+            other = dict(outcome, record=fixture.fixture_record(outcome['record']['sha'], '13'))
+            changed = pair._digest(decision_for(other, nonce))
+            check.assertNotEqual(changed, expected)
+            observe('denied', lambda token: dict(answer(token), decision_sha256=changed))
+            observe('denied', lambda token: None)
+            before = len(challenges)
+
+            def revoke(token):
+                result = answer(token)
+                return dict(result, revoked=len(challenges) - before >= reads)
+
+            # Revoke at the final observation after PHP. Persist the local
+            # revocation, then roll back both entries to the earlier, valid
+            # snapshot. The next clean reader must still stop before Git.
+            observe('denied', revoke)
+            check.assertEqual(len(challenges) - before, reads)
+            cache = root / 'owner'
+            prior = decision_for(outcome, nonce)
+            write_once(cache / 'revoked', dict(prior, intent=dict(prior['intent'], revoked=True)))
+            (cache / 'revoked').replace(cache / 'decision')
+            write_once(cache / 'superseded', other)
+            (cache / 'superseded').replace(cache / 'installation')
+            pair._sync_dir(cache)
+            for name, data in (('installation', outcome), ('decision', prior)):
+                write_once(cache / 'snapshot', data)
+                (cache / 'snapshot').replace(cache / name)
+                check.assertEqual(read_private(cache / name), data)
+            pair._sync_dir(cache)
+            observe('denied', revoke)
+            check.assertEqual(len(challenges) - before, reads + 1)
+            evidence.append(dict(fresh_reads=reads, installation_mismatch_refused=True,
+                                 unavailable_refused=True, final_revocation_refused=True,
+                                 restored_cache_refused=True, installation_unchanged=True, writes_replayed=0))
     check.assertEqual(results[0]['active'], results[1]['retained'])
     check.assertEqual(results[0]['retained'], results[1]['active'])
-    return dict(synthetic=True, host_reboot=False, publisher_shell_exit=75, checkouts=results,
-                manager3_admitted=False, perform_actions=False)
+    receipt = dict(synthetic=True, host_reboot=False, publisher_shell_exit=75, checkouts=results,
+                   manager3_admitted=False, perform_actions=False)
+    if with_recovery:
+        receipt.update(authority='anonymous_pipes', recovery=evidence)
+    return receipt
