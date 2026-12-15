@@ -16,7 +16,7 @@ import manager3_ui_preflight as page
 from manager3_build_source import (READ_API, ReceivedSwitch, _changed, _digest, observe_source,
                                    prepare_received_switch)
 from manager3_restore_history import MAX_COMMITS
-from manager3_ui_snapshot import ExpectedStyles, _identity, _same
+from manager3_ui_snapshot import ExpectedStyles, _identity, _locked, _same
 
 
 def _pair_state(app, fd, registry, active, retained):
@@ -172,23 +172,30 @@ def _disposable_registry():
         registry = top / 'max-search-bot-private-logs' / 'manager3-ui-releases'
         registry.mkdir(parents=True)
 
-        def switch(version, check, verify):
+        @contextmanager
+        def switch(fd, version, check, verify):
+            """Keep both directions fenced until the caller accepts the readback."""
             if not re.fullmatch('[0-9a-f]{64}-[0-9a-f]{64}', version):
                 raise ValueError('invalid fixture target')
+            prior = _locked(registry, fd)
             confirmed = top / ('confirmed-' + version)
             if confirmed.exists():
                 raise FileExistsError('already confirmed')
             attempt = top / 'unconfirmed'
-            attempt.mkdir()  # Lost acknowledgement fences both directions for this fixture.
-            staged = attempt / 'next'
+            attempt.mkdir()  # Never remove or infer success from the pointer on restart.
+            target = attempt / version
+            target.mkdir()  # Keep the direction even after the staged link has moved.
+            staged = target / 'next'
             staged.symlink_to(registry / version)
             observation = check(version)
-            if staged.readlink() != registry / version:
+            if staged.readlink() != registry / version or _locked(registry, fd) != prior:
                 raise ValueError('changed fixture target')
             staged.replace(registry / 'current')
             result = verify()
+            yield observation, result
+            if _locked(registry, fd) != str(registry / version):
+                raise ValueError('changed fixture readback')
             attempt.rename(confirmed)
-            return observation, result
 
         yield top / 'app', registry, switch
 
@@ -263,10 +270,10 @@ def rehearse(repo, base, current, successor, *, current_reviewed, next_reviewed)
             pointer.symlink_to(registry / current[1])
             readings.append(_read_versions(app, fd, registry, first, second))
             for active, retained in ((first, second), (second, first)):
-                _, result = switch(retained.receipt[2],
-                                   lambda _: _pair_state(app, fd, registry, active, retained),
-                                   lambda: _read_versions(app, fd, registry, retained, active))
-                readings.append(result)
+                with switch(fd, retained.receipt[2],
+                            lambda _: _pair_state(app, fd, registry, active, retained),
+                            lambda: _read_versions(app, fd, registry, retained, active)) as (_, result):
+                    readings.append(result)
 
         before, switched, restored = readings
         if (before != restored or before['assets'] != switched['retained_assets']
