@@ -173,7 +173,9 @@ module.exports=async function cases({setup,result}) {
   const waiting=step(preparedStep.name,'pending');
   const checkedOut={steps:[checkout,waiting,pending]};
   const checkingOut={steps:[step(checkout.name,'in_progress'),waiting,pending]};
-  const started={steps:[checkout,preparing,pending]};
+  const setupStep=step('Set up job');
+  const later=[step(R.TERMINAL_BINDING_STEP,'pending'),pending,step('Post '+checkout.name,'pending')];
+  const started={steps:[setupStep,checkout,preparing,...later]};
   snapshots=[checkingOut,checkedOut,started];
   assert.deepEqual(await lagged(true),prepared);
   assert.deepEqual(delays,[2000,4000]);
@@ -184,6 +186,8 @@ module.exports=async function cases({setup,result}) {
     [[checkedOut,checkedOut,checkedOut,checkedOut],'manager3_closer_timeout',[2000,4000,8000]],
     [[checkedOut,checkingOut],'manager3_closer_changed',[2000]],
     [[checkedOut,{...started,id:own.id+1}],'manager3_closer_changed',[2000]],
+    [[{steps:[step(terminal.name),checkout,preparing]}],'manager3_closer_step',[]],
+    [[{steps:[upload,checkout,preparing]}],'manager3_closer_step',[]],
     [[{steps:[checkout]}],'manager3_closer_step',[]],
     [[{steps:[waiting]}],'manager3_closer_step',[]],
     [[checkedOut,{steps:[preparing]}],'manager3_closer_step',[2000]],
@@ -209,6 +213,8 @@ module.exports=async function cases({setup,result}) {
     [[stale,stale,stale,stale],'manager3_closer_timeout',[2000,4000,8000]],
     [[stale,{id:own.id+1}],'manager3_closer_changed',[2000]],
     [[queued,stale],'manager3_closer_changed',[2000]],
+    [[{steps:[preparedStep,terminal,upload]}],'manager3_closer_step',[]],
+    [[{steps:[upload,preparedStep,terminal]}],'manager3_closer_step',[]],
     [[{steps:[preparedStep,uploading]}],'manager3_closer_step',[]],
     [[{steps:[preparedStep,uploading,pending,pending]}],'manager3_closer_step',[]],
     [[{steps:[preparedStep,uploading,terminal]}],'manager3_closer_step',[]],

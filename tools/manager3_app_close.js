@@ -25,7 +25,8 @@ function preparationState({steps}) {
   const [prepare]=preparations, [checkout]=checkouts;
   const index=steps.indexOf(checkout);
   check(preparations.length===1 && checkouts.length===1 && steps[index+1]===prepare &&
-    steps.slice(0,index).every(s=>s.status==='completed' && ['success','skipped'].includes(s.conclusion)) &&
+    steps.slice(0,index).every(s=>s.name!==R.TERMINAL_STEP && !s.name.startsWith(R.TERMINAL_BINDING_STEP) &&
+      s.status==='completed' && ['success','skipped'].includes(s.conclusion)) &&
     steps.slice(index+2).every(pending),'manager3_closer_step');
   const done=checkout.status==='completed' && checkout.conclusion==='success';
   if(done && active(prepare)) return 'ready';
@@ -41,7 +42,9 @@ function terminalState(job,digest) {
   const [upload]=bindings, [terminal]=terminals;
   check(/^[0-9a-f]{64}$/.test(digest) && bindings.length===1 &&
     upload.name===R.TERMINAL_BINDING_STEP+digest,'manager3_closer_upload');
-  check(terminals.length===1 && C.stepResult(job,prepareStep)==='success','manager3_closer_step');
+  const position=job.steps.indexOf(upload);
+  check(terminals.length===1 && C.stepResult(job,prepareStep)==='success' &&
+    job.steps[position-1]?.name===prepareStep && job.steps[position+1]===terminal,'manager3_closer_step');
   check(job.steps.every(s=>s===upload || s===terminal || pending(s) ||
     (s.status==='completed' && ['success','skipped'].includes(s.conclusion))),'manager3_closer_step');
   if (active(upload)) {
