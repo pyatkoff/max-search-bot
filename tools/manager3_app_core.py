@@ -6,13 +6,14 @@ lock throughout. No acquisition, checkout, receipt publication or UI switch.
 The writer state precedes smoke and diagnostics. It is never installation
 evidence for a rebind or permission to resume after a process interruption.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 import json
 import os
 import re
 from pathlib import Path
 import stat
+from threading import Lock
 from typing import Callable
 
 import deploy_app_writer_state as writer
@@ -35,8 +36,12 @@ def prepare(pair, installed_repo, candidate_repo, candidate):
     core = pair.prepare_next_core(candidate_repo, candidate)
     installed = pair.current.expected.installed
     if ui.git(candidate_repo, 'diff', '--no-ext-diff', '--no-textconv', '--no-renames',
-              '--name-only', '-z', installed, candidate, '--', 'tools/manager3_app_core.py',
-              'tools/deploy_app_writer_state.py', 'tools/deploy_locked_migrations.sh',
+              '--ignore-submodules=none', '--name-only', '-z', installed, candidate, '--', 'tools/manager3_app_core.py',
+              'tools/manager3_app_switch.py', 'tools/manager3_app_admission.js',
+              'tools/manager3_app_publish.js', 'tools/manager3_app_delivery.py',
+              'tools/manager3_app_transport.sh', '.github/workflows/manager3-ui-route.yml',
+              '.github/workflows/deploy.yml', 'tools/deploy_app_writer_state.py',
+              'tools/deploy_locked_migrations.sh',
               'tools/deploy_monitor_lock.sh', 'tools/deploy_hotel_catalogue_guard.sh'):
         raise ValueError('review changed APP publisher contracts')
     return _Plan(core, _expected(installed_repo, installed), _expected(candidate_repo, candidate))
@@ -229,6 +234,8 @@ class _FirstWindow:
     target: str
     publisher: str
     read_intent: Callable[[], dict]
+    # Even an error from the very first rename consumes this captured window.
+    _attempt: object = field(default_factory=Lock, init=False, repr=False, compare=False)
 
     def _recheck(self, observed):
         locks = self.locks
