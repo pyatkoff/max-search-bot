@@ -170,7 +170,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   let composer=null;
   // A working quote is separate from the editable answer. Never use a price
-  // parsed from chat, Ghost or the other offer. Both fees cover ONE shared bag.
+  // parsed from chat, Ghost or the other offer. Fees are the group totals for each leg.
   const hasDraft=row=>journeys.get(draftKey(row))?.items.some(item=>item.draft || item.plan) || false;
   function kopecks(raw) {
     const match=/^([0-9]{1,9}|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3}){1,2})(?:[.,]([0-9]{1,2}))?$/.exec(raw?.trim());
@@ -185,31 +185,49 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (people && ages.length>Number(people)) return null;
     return ages.every(age=>/^(?:[0-9]|1[0-7])$/.test(age)) ? ages.join(', ') : null;
   }
+  const withoutBags=plan=>plan.outBags==='0' && plan.inBags==='0';
+  const validBags=plan=>[plan.outBags,plan.inBags].every(n=>/^(?:0|[1-9]\d?)$/.test(n));
+  function checkedBaggage(plan,offer) {
+    const outBags=Number(plan.outBags), inBags=Number(plan.inBags);
+    const none=withoutBags(plan), bag=none?'':offer.bag;
+    if (!none && !['included','extra'].includes(bag)) return null;
+    // The operator quotes the group. Never assume identical per-piece rates,
+    // or count an empty direction as an unknown charge.
+    const outFee=outBags && bag==='extra'?kopecks(offer.outFee):0;
+    const inFee=inBags && bag==='extra'?kopecks(offer.inFee):0;
+    if (outFee===null || inFee===null) return null;
+    let baggage='Без сдаваемого багажа';
+    if (bag) {
+      baggage='Сдаваемый багаж (мест) — туда '+outBags+', обратно '+inBags+'. ';
+      if (bag==='included') baggage+='Включён в стоимость';
+      else {
+        const charges=[];
+        if (outBags) charges.push('туда '+rubles(outFee));
+        if (inBags) charges.push('обратно '+rubles(inFee));
+        baggage+='В итог входит доплата за группу '+charges.join(' и ');
+      }
+    }
+    return {baggage,bag,outBags,inBags,outFee,inFee};
+  }
   function tripSummary(plan,ages=childAges(plan.ages,plan.people)) {
-    if (ages===null) return null;
+    if (ages===null || !validBags(plan)) return null;
     if (!/^[1-9]\d?$/.test(plan.people)) return null;
     const lines=[], facts=[];
     for (const offer of plan.offers) {
-      const {hotel,depart,back,outbound,inbound,bag}=offer;
+      const {hotel,depart,back,outbound,inbound}=offer;
       if (!hotel?.trim() || !outbound?.trim() || !inbound?.trim() ||
           !/^\d{4}-\d\d-\d\d$/.test(depart) || !/^\d{4}-\d\d-\d\d$/.test(back) ||
           back<depart || new Date(depart+'T23:59:59').getTime()<=Date.now()) return null;
-      const base=kopecks(offer.base);
-      if (!base || !['included','extra'].includes(bag)) return null;
-      let outFee=0, inFee=0, total=base, baggage='один чемодан включён в обе стороны';
-      if (bag==='extra') {
-        outFee=kopecks(offer.outFee);
-        inFee=kopecks(offer.inFee);
-        if (outFee===null || inFee===null) return null;
-        total+=outFee+inFee;
-        baggage='один чемодан, в итог входит доплата туда '+rubles(outFee)+' и обратно '+rubles(inFee);
-      }
-      facts.push({hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),base,baggage,total,outFee,inFee});
+      const base=kopecks(offer.base), checked=checkedBaggage(plan,offer);
+      if (!base || !checked) return null;
+      const total=base+checked.outFee+checked.inFee;
+      facts.push({hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),
+        base,total,people:Number(plan.people),...checked});
       lines.push(hotel.trim()+' · '+rubles(total)+' за всех\n'+dateLabel(depart)+' — '+outbound.trim()+
-        '\n'+dateLabel(back)+' — '+inbound.trim()+'\nБагаж — '+baggage+'.');
+        '\n'+dateLabel(back)+' — '+inbound.trim()+'\n'+checked.baggage+'.');
     }
     const party='Туристов — '+plan.people+'.'+(ages?' Возраст детей — '+ages+'.':'');
-    return {text:party+'\n'+lines.join('\n\n'),people:plan.people,ages,facts};
+    return {text:party+'\n'+lines.join('\n\n'),people:plan.people,ages,outBags:plan.outBags,inBags:plan.inBags,facts};
   }
 
   // Compare only confirmed values from this trip. Never infer conditions from a message.
@@ -227,6 +245,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     else {
       if (old.people!==next.people) lines.push('Туристов — '+old.people+' → '+next.people);
       if (old.ages!==next.ages) lines.push('Возраст детей — '+(old.ages||'не указан')+' → '+(next.ages||'не указан'));
+      const counts=[];
+      if (old.outBags!==next.outBags) counts.push('туда '+old.outBags+' → '+next.outBags);
+      if (old.inBags!==next.inBags) counts.push('обратно '+old.inBags+' → '+next.inBags);
+      if (counts.length) lines.push('Мест багажа — '+counts.join(', '));
       for (let i=0;i<Math.max(old.facts.length,offers.length);i++) {
         const a=old.facts[i], b=offers[i], changes=[];
         if (!a || !b) changes.push(b?'добавлен':'убран');
@@ -235,7 +257,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           if (a.hotel!==b.hotel) changes.push('отель или номер');
           if (a.depart!==b.depart || a.back!==b.back) changes.push('даты');
           if (a.outbound!==b.outbound || a.inbound!==b.inbound) changes.push('рейс или маршрут');
-          if (a.baggage!==b.baggage) changes.push('багаж');
+          if (a.bag!==b.bag || a.outFee!==b.outFee || a.inFee!==b.inFee) changes.push('багаж');
         }
         if (changes.length) lines.push('Вариант '+(i+1)+' · '+changes.join(', '));
       }
@@ -246,7 +268,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
 
   // A fee for one leg must never validate the other leg, even if the total is unchanged.
   function baggageFee(part) {
-    const direction=/^(туда и обратно|туда|обратно) | (туда и обратно|туда|обратно)$/u.exec(part);
+    const direction=/^(туда и обратно|в обе стороны|туда|обратно) | (туда и обратно|в обе стороны|туда|обратно)$/u.exec(part);
     const leg=direction?.[1] || direction?.[2];
     const price=direction ? part.replace(direction[0],'') : part;
     const money=/^([\d ]+(?:[.,]\d{1,2})?) *(?:₽|руб(?:лей|ля|ль)?)$/u.exec(price);
@@ -256,18 +278,44 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
 
   function baggageClaim(phrase) {
-    if (/^(?:багаж|(?:один )?чемодан) (?:без доплаты|бесплатно|бесплатный|включ[её]н без доплаты)$/u.test(phrase))
-      return offer=>offer.outFee+offer.inFee===0;
-    if (/^(?:багаж|(?:один )?чемодан) (?:за доплату|платный|оплачивается отдельно)$/u.test(phrase))
-      return offer=>offer.outFee+offer.inFee>0;
     const fee=/^доплата за (?:багаж|чемодан) *[:—–-]? *(.+)$/u.exec(phrase);
-    if (!fee) return null;
-    const single=baggageFee(fee[1]);
-    const amounts=single?[single]:fee[1].split(/ и |, /u).map(baggageFee);
-    if (!single && (amounts.length!==2 || !amounts.some(a=>a?.leg==='туда') ||
-        !amounts.some(a=>a?.leg==='обратно'))) return null;
-    return ({outFee,inFee})=>amounts.every(({leg,amount})=>
-      amount===(leg==='туда'?outFee:leg==='обратно'?inFee:outFee+inFee));
+    if (fee) {
+      const single=baggageFee(fee[1]);
+      const amounts=single?[single]:fee[1].split(/ и |, /u).map(baggageFee);
+      if (!single && (amounts.length!==2 || !amounts.some(a=>a?.leg==='туда') ||
+          !amounts.some(a=>a?.leg==='обратно'))) return null;
+      return ({outFee,inFee})=>amounts.every(({leg,amount})=>
+        amount===(leg==='туда'?outFee:leg==='обратно'?inFee:outFee+inFee));
+    }
+
+    // A missing bag also costs zero. Check the allowance before the charge.
+    const pair=/^(?:сдаваемый )?багаж(?: \(мест\))? *[:—–-]? *туда (\d{1,2}), обратно (\d{1,2})$/u.exec(phrase);
+    if (pair) return o=>o.outBags===Number(pair[1]) && o.inBags===Number(pair[2]);
+    const text=phrase.replace(/ ?[:—–-] ?/gu,' ');
+    const direction=/(?:^| )(туда и обратно|в обе стороны|туда|обратно)(?= |$)/u.exec(text);
+    const leg=direction?.[1];
+    const body=direction?text.replace(direction[0],'').trim():text;
+    if (/^(?:без (?:сдаваемого )?багажа|(?:сдаваемого )?багажа нет)$/u.test(body))
+      return o=>(leg==='обратно' || !o.outBags) && (leg==='туда' || !o.inBags);
+
+    const status=/ ((?:не )?включ[её]н[ыа]?(?: без доплаты| в (?:цену|стоимость|тариф))?|без доплаты|бесплатно|бесплатны[йе]|за доплату|платны[йе]|оплачива(?:ется|ются) отдельно)$/u.exec(body);
+    const subject=status?body.slice(0,status.index):body;
+    const shared=subject.endsWith(' на двоих');
+    const noun=subject.replace(/ на двоих$/u,'');
+    const each=noun==='по одному чемодану на каждого';
+    const bag=/^(?:сдаваемый )?багаж$/u.test(noun);
+    const count=/^(?:(?:сдаваемый )?багаж )?(?:(\d{1,2}|один|одно|два|три|четыре|пять) )?(чемодан(?:а|ов)?|мест[ао]?)(?: багажа)?$/u.exec(noun);
+    if (bag ? !status : !count && !each) return null;
+    if (count?.[2].startsWith('мест') && !noun.includes('багаж')) return null;
+    const words={один:1,одно:1,два:2,три:3,четыре:4,пять:5};
+    const number=bag || each?null:words[count[1]] ?? Number(count[1] || 1);
+    const paid=status && /^(?:не включ|за доплату|платны|оплачива)/u.test(status[1]);
+    function matches(bags,fee,people) {
+      const expected=each?people:number;
+      return (expected===null?bags>0:bags===expected) && (!status || (bags>0 && (fee>0)===paid));
+    }
+    return o=>(!shared || o.people>=2) && (leg==='обратно' || matches(o.outBags,o.outFee,o.people)) &&
+      (leg==='туда' || matches(o.inBags,o.inFee,o.people));
   }
 
   // Test date and flight together on a single leg. A different offer or the
@@ -430,7 +478,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       let phrase=canonical(fare?fare.terms:body).toLowerCase();
       const inline=/^(?:доплата за )?(?:багаж|чемодан)( во? (?:первом|втором) варианте)/u.exec(phrase);
       if (inline) phrase=phrase.replace(inline[1],'');
-      const parts=phrase.split(/(?:, | и )(?=(?:багаж|чемодан|один чемодан|доплата за|рейс|вылет|обратный рейс) )/u);
+      // Keep the two directions of a single allowance together.
+      const terms=phrase.replace(/туда и обратно /gu,'в обе стороны ');
+      const parts=terms.split(/(?:, | и )(?=(?:(?:туда|обратно)(?: ?[:—–-] ?| ))?(?:багаж|сдаваемый багаж|без (?:сдаваемого )?багажа|(?:(?:\d{1,2}|один|два|три|четыре|пять) )?чемодан|доплата за|рейс|вылет|обратный рейс))/u);
       const baggage=parts.map(baggageClaim);
       const flight=flightClaim(parts.filter((_,i)=>!baggage[i]).join(', '),!!label);
       if (!flight && !baggage.some(Boolean) && !(fare && (label || fare.group))) continue;
@@ -575,8 +625,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     function build() {
       close();
       panel.hidden=false;
-      const plan=item.plan || {people:'',ages:'',offers:[{}]};
-      const clearFares=[];
+      const plan=item.plan || {people:'',ages:'',outBags:'1',inBags:'1',offers:[{}]};
+      const syncOffers=[];
       const notice=el('small','');
       notice.setAttribute('role','status');
       const result=el('p','m3in-trip-result');
@@ -587,9 +637,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       function refresh() {
         const ages=childAges(plan.ages,plan.people);
         const summary=tripSummary(plan,ages);
-        notice.hidden=ages!==null && !plan.partyChanged;
         notice.textContent=ages===null?'Укажите возраст каждого ребёнка от 0 до 17 лет через запятую. Проверьте число туристов.':
-          plan.partyChanged?'Состав группы изменился. Сверьте размещение, заново укажите цены и багаж.':'';
+          !validBags(plan)?'Укажите от 0 до 99 мест на каждом рейсе.':
+          plan.partyChanged?'Состав группы изменился. Сверьте размещение, заново укажите цены и багаж.':
+          plan.bagsChanged?'Число мест изменилось. Сверьте стоимость и багаж по каждому варианту.':'';
+        notice.hidden=!notice.textContent;
         result.textContent=summary?.text || 'Заполните условия обоих перелётов и все доплаты. Неизвестную сумму оставьте пустой.';
         confirm.disabled=changed() || !summary || !deadline();
       }
@@ -597,7 +649,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         const wrap=el('label','',label);
         const control=el(type==='select'?'select':'input','');
         if (type==='select') {
-          for (const [v,title] of [['','Уточнить'],['included','Включён туда и обратно'],['extra','Доплата по направлениям']]) {
+          for (const [v,title] of [['','Уточнить'],['included','Все указанные места включены'],['extra','Доплата по направлениям']]) {
             const option=el('option','',title);
             option.value=v;
             control.append(option);
@@ -614,31 +666,32 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         parent.append(wrap);
         control.addEventListener('input',()=>{
           if (!active() || !panel.contains(control)) return;
-          // The prices and bag allowances were checked for the original party.
-          // Keep routes, dates and the manager's independent text on a reprice.
-          if ((name==='people' && model.people!==control.value) ||
-              (name==='ages' && childAges(model.ages)!==childAges(control.value))) {
-            for (const clear of clearFares) clear();
-          }
+          const counts=(name==='outBags' || name==='inBags') && model[name]!==control.value;
+          const party=(name==='people' && model.people!==control.value) ||
+            (name==='ages' && childAges(model.ages)!==childAges(control.value));
+          const wasEmpty=withoutBags(plan);
           model[name]=control.value;
           item.plan=plan;
           if (name!=='until') until.value='';
-          if (name==='bag') {
-            model.outFee=model.inFee='';
-            const fees=parent.querySelector('.m3in-fees');
-            fees.hidden=control.value!=='extra';
-            for (const fee of fees.querySelectorAll('input')) fee.value='';
+          // Recheck both options for this family. With no checked bags the
+          // selector is hidden, so require a fresh base fare on that transition.
+          if (party || counts || name==='bag') {
+            for (const sync of syncOffers) sync({model,party,counts,resetBase:party || wasEmpty!==withoutBags(plan)});
           }
           refresh();
           onChange();
         });
         return control;
       }
-      panel.append(el('small','','Суммы в рублях за всю группу. Один общий чемодан на оба перелёта. Сверьте данные с оператором.'));
+      panel.append(el('small','','Сверьте с оператором цены и сдаваемый багаж за всю группу. Без багажа укажите 0.'));
       const party=el('div','m3in-pair');
       panel.append(party,notice);
       input(party,plan,'people','Всего туристов').inputMode='numeric';
       input(party,plan,'ages','Возраст детей, если едут').placeholder='Например, 5, 9';
+      const luggage=el('div','m3in-pair');
+      panel.append(luggage);
+      input(luggage,plan,'outBags','Мест багажа туда').inputMode='numeric';
+      input(luggage,plan,'inBags','Мест багажа обратно').inputMode='numeric';
       plan.offers.forEach((offer,i)=>{
         const group=el('fieldset','');
         group.append(el('legend','','Вариант '+(i+1)));
@@ -652,14 +705,28 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         const base=input(group,offer,'base','Тур со всеми сборами, без доплаты за багаж','money');
         const bag=input(group,offer,'bag','Багаж','select');
         const fees=el('div','m3in-pair m3in-fees');
-        fees.hidden=offer.bag!=='extra';
-        const outFee=input(fees,offer,'outFee','Туда, ₽','money');
-        const inFee=input(fees,offer,'inFee','Обратно, ₽','money');
-        clearFares.push(()=>{
-          if (offer.base || offer.bag) plan.partyChanged=true;
-          for (const control of [base,bag,outFee,inFee]) offer[control.dataset.trip]=control.value='';
-          fees.hidden=true;
-        });
+        const outFee=input(fees,offer,'outFee','Туда за всех, ₽','money');
+        const inFee=input(fees,offer,'inFee','Обратно за всех, ₽','money');
+        function sync(change) {
+          if (change?.counts || change?.party) {
+            if (offer.base || offer.bag) {
+              if (change.party) plan.partyChanged=true;
+              else plan.bagsChanged=true;
+            }
+            if (change.resetBase) offer.base=base.value='';
+            offer.bag=bag.value='';
+          }
+          if (change && (change.counts || change.party || change.model===offer)) {
+            offer.outFee=outFee.value='';
+            offer.inFee=inFee.value='';
+          }
+          bag.parentElement.hidden=withoutBags(plan);
+          fees.hidden=withoutBags(plan) || offer.bag!=='extra';
+          outFee.parentElement.hidden=plan.outBags==='0';
+          inFee.parentElement.hidden=plan.inBags==='0';
+        }
+        syncOffers.push(sync);
+        sync();
         group.append(fees);
         panel.append(group);
       });
@@ -680,6 +747,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         const quote=tripSummary(plan), limit=deadline();
         if (!quote || !limit) return refresh();
         delete plan.partyChanged;
+        delete plan.bagsChanged;
         reviseQuote(item,quote);
         close();
         accepted={text:quote.text,deadline:limit};
