@@ -493,7 +493,7 @@ for (const width of [320,1160]) {
     expect(errors).toEqual([]);
   });
 
-  base('Manager3 CORE catches a manual room without quotes after two changes at the same price at '+width,async({page})=>{
+  base('Manager3 CORE catches a manual room without quotes after successive changes at the same price at '+width,async({page})=>{
     const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
     await page.setViewportSize({width,height:780});
     await page.locator('.m3in-row').click();
@@ -511,6 +511,8 @@ for (const width of [320,1160]) {
     const note='🏖 Пляж рядом. ', name='Стандарт\u202fплюс', text=note+'Вариант 1:\nномер '+name+', цена 214 000 ₽.';
     await setRoom('Стандарт плюс');
     await field.fill(text);
+    const longName='Я'.repeat(120);
+    await setRoom(longName);
     await setRoom('Люкс');
     await setRoom('Стандарт плюс — вид на море');
     await expect(field).toHaveValue(text);
@@ -521,7 +523,7 @@ for (const width of [320,1160]) {
     await expect(dialog.locator('.m3in-kept')).toHaveText(note.trim());
     await dialog.locator('.m3in-back-draft').click();
     await expect(field).toHaveValue(text);
-    for (const stale of ['Стандарт плюс — 214 000 ₽.', 'Люкс стоит 214 тыс. ₽.', 'Номер Стандарт плюс.',
+    for (const stale of [longName+' — 214 000 ₽.', 'Стандарт плюс — 214 000 ₽.', 'Люкс стоит 214 тыс. ₽.', 'Номер Стандарт плюс.',
       'Стандарт плюс — вид на море — 215 000 ₽.', 'Отель Сад, номер Люкс, цена 214 000 ₽.']) {
       await field.fill(stale);
       await expect(review,stale).toBeDisabled();
@@ -615,13 +617,15 @@ for (const width of [320,1160]) {
     await check.click();
     for (const text of ['Номер «Семейный» — 215 000 ₽.', 'Вариант 1: номер «Люкс».',
       'Номер Люкс, багаж без доплаты.', 'Вариант 1: Люкс — 215 000 ₽.', 'Люкс — 214 000 ₽.',
+      'Люкс, багаж без доплаты, цена 215 000 ₽.', 'Люкс, багаж за доплату, цена 214 000 ₽.',
       'Номер «Люкс», багаж без доплаты.', 'Вариант 2: номер «Люкс», цена 214 000 ₽.',
       'Отель «Сад», номер «Стандарт», цена 214 000 ₽.']) {
       await field.fill(text);
       await expect(review,text).toBeDisabled();
     }
     for (const text of ['Номер «Семейный» — 214 000 ₽.', 'Вариант 2: номер «Люкс».',
-      'Номер «Стандарт»?', 'Номер на двоих.', 'Уточню номер рейса.', 'Номер «Люкс», багаж за доплату.']) {
+      'Номер «Стандарт»?', 'Номер на двоих.', 'Уточню номер рейса.', 'Номер «Люкс», багаж за доплату.',
+      'Люкс, багаж за доплату, цена 215 000 ₽.']) {
       await field.fill(text);
       await expect(review,text).toBeEnabled();
     }
