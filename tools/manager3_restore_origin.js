@@ -61,12 +61,24 @@ async function sourceProof(get,source,created) {
   }
 }
 
-async function current(get,source) {
+// The two native continuation jobs themselves can be pending on the reviewed
+// commit. Require the exact green PR runs above and reject any unrelated
+// pending or failed Actions producer, including on an otherwise clean PR.
+async function current(get,source,runId) {
   const pr=await get('/pulls/2056');
   check(pr.number===2056&&pr.state==='open'&&pr.merged===false&&pr.draft===false
-    &&pr.mergeable===true&&pr.mergeable_state==='clean'
+    &&pr.mergeable===true&&['clean','unstable'].includes(pr.mergeable_state)
     &&pr.head?.ref===review&&pr.head.sha===source&&A.repository(pr.head.repo)
     &&pr.base?.ref==='main'&&pr.base.sha===base&&A.repository(pr.base.repo),'restore_origin_pr');
+  const runs=R.boundedList(await get('/actions/runs?head_sha='+source+'&per_page=100'),
+    'workflow_runs','restore_all_runs');
+  const native=runs.filter(r=>r.status!=='completed');
+  check(native.some(r=>r.id===runId)&&new Set(native.map(r=>r.path)).size===native.length&&
+    native.every(r=>Object.hasOwn(routes,r.path)&&r.workflow_id===routes[r.path].id&&r.run_attempt===1&&
+      r.head_sha===source&&r.head_branch===branch&&r.event==='push'&&repositories(r)&&
+      ['queued','in_progress','waiting','requested','pending'].includes(r.status)&&r.conclusion===null&&
+      r.actor?.id===A.OWNER&&r.triggering_actor?.id===A.OWNER)&&
+    runs.every(r=>r.status!=='completed'||['success','skipped'].includes(r.conclusion)), 'restore_foreign_run');
   for(const [name,sha] of [[review,source],[branch,source],['main',base]]) {
     const head=await get('/git/ref/heads/'+name);
     check(head.ref==='refs/heads/'+name&&head.object?.type==='commit'&&head.object.sha===sha,
@@ -136,7 +148,7 @@ async function origin({api,env,event,workflow,job,sleep=require('node:timers/pro
     if(delay)await sleep(delay);
     if(await snapshot(poll,workflow,source,run,seen)) {
       await sourceProof(get,source,seen.created);
-      await current(get,source);
+      await current(get,source,run);
       return {source,run,job:seen.jobs.get(job).id};
     }
   }

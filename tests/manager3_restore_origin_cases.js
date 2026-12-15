@@ -39,6 +39,8 @@ function fixture(closer=false) {
     assert.ok(url.startsWith(R.API_ROOT+'/'));
     const p=url.slice(R.API_ROOT.length);
     if(p==='/pulls/2056')return pr;
+    if(p==='/actions/runs?head_sha='+source+'&per_page=100')
+      return list('workflow_runs',[...ci.map(c=>c.run),run,...(state.more||[])]);
     if(p==='/actions/runs/750')return run;
     if(p==='/actions/runs/750/attempts/1/jobs?per_page=100')return list('jobs',jobs);
     if(p==='/actions/workflows/'+workflow.slice(R.PREFIX.length)+'/runs?branch='+branch+'&event=push&per_page=100')
@@ -57,7 +59,12 @@ function fixture(closer=false) {
 module.exports=async function cases() {
   const expected={source,run:750,job:910};
   for(const closer of [true,false])assert.deepEqual(await origin(fixture(closer)),expected);
+  const pending=fixture();pending.pr.mergeable_state='unstable';
+  assert.deepEqual(await origin(pending),expected);
   for(const change of [
+    s=>s.more=[{...s.run,id:888,conclusion:'failure',status:'completed'}],
+    s=>s.more=[{...s.run,id:888,path:'foreign'}],
+    s=>s.more=[{...s.run,id:888}],
     s=>s.env.GITHUB_EVENT_NAME='create',s=>s.event.before=main,s=>s.event.created=false,s=>s.event.forced=true,
     s=>s.event.deleted=true,s=>s.event.sender={id:3},s=>s.env.GITHUB_ACTOR_ID='42',s=>s.env.GITHUB_RUN_ATTEMPT='2',
     s=>s.event.repository={...repo,id:9},s=>s.env.GITHUB_SHA=main,s=>s.env.GITHUB_WORKFLOW_SHA=main,
@@ -78,7 +85,10 @@ module.exports=async function cases() {
     await assert.rejects(origin(s),R.Refusal,String(change));
     assert.deepEqual(s.waits,[]);
   }
-  for(const change of [s=>s.jobs[0].id++,s=>s.run.created_at='2026-12-15T13:00:01Z',
+  for(const change of [
+    s=>s.more=[{...s.run,id:888,conclusion:'failure',status:'completed'}],
+    s=>s.more=[{...s.run,id:888,path:'foreign'}],
+    s=>s.more=[{...s.run,id:888}],s=>s.jobs[0].id++,s=>s.run.created_at='2026-12-15T13:00:01Z',
     s=>s.refs[branch]=main,s=>s.inventory.push({...s.run,id:751})]) {
     const s=fixture();
     Object.assign(s.jobs[0],{status:'queued',runner_id:0});
