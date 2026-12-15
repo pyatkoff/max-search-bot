@@ -139,3 +139,9 @@ class FirstSwitch:
     receipt: tuple[str, str, str]
     state: str
     identity: tuple
+
+    def retained_identity(self):
+        # _observe_staged puts the optional pointer immediately after the
+        # version directory. Only that entry and root ctime may change.
+        root, lock, version, *files = self.identity
+        return self.receipt, root[:2], lock, version, tuple(files if self.state == 'bundled' else files[1:])

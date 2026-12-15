@@ -10,13 +10,14 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 import os
+import re
 from pathlib import Path
 import stat
 from typing import Callable
 
 import deploy_app_writer_state as writer
-from manager3_build_source import _checkout, _digest
-from manager3_ui_pair import CheckedPairCore, PreparedPairCore, _check_intent, _check_window, _pair_state
+from manager3_build_source import ReceivedObservation, ReceivedSwitch, _checkout, _digest
+from manager3_ui_pair import CheckedPairCore, PreparedPairCore, _check_intent, _check_window, _operation, _pair_state
 import manager3_ui_package as ui
 from manager3_ui_snapshot import _exclusive, _identity, _same
 
@@ -158,3 +159,135 @@ class _Window:
     def recheck(self, app, fd, observed, *, active_version):
         if self.observe(app, fd, active_version=active_version) != observed:
             raise ValueError('changed APP migration observation')
+
+
+def prepare_first_switch(received, installed_repo):
+    """Prepare outside the APP window, from a receiver-verified v3 transfer."""
+    if not isinstance(received, ReceivedSwitch):
+        raise ValueError('missing received Manager3 switch')
+    snapshot = received.expected
+    if (not snapshot.receipt or snapshot.receipt[0] != snapshot.installed
+            or 'reader.js' not in dict(snapshot.files)):
+        raise ValueError('expected first Manager3 interface on this CORE')
+    return _FirstPlan(received, _expected(installed_repo, snapshot.installed))
+
+
+@dataclass(frozen=True)
+class _FirstPlan:
+    received: ReceivedSwitch
+    writer_state: bytes
+
+    def intent(self, *, active, target, publisher_sha256):
+        """Expected facts only. Never use as a substitute for the publisher's decision."""
+        base, source, version = self.received.expected.receipt
+        if ((active, target) not in (('bundled', version), (version, 'bundled'))
+                or not isinstance(publisher_sha256, str) or not re.fullmatch('[a-f0-9]{64}', publisher_sha256)):
+            raise ValueError('invalid first Manager3 direction or publisher')
+        return dict(operation='first_manager3_interface', active=active, target=target,
+                    installed=base, source=source, merge=self.received.merge,
+                    publisher_sha256=publisher_sha256, review_sha256=self.received.review_digest,
+                    record_sha256=self.received.record_digest, revoked=False)
+
+    def capture(self, app, *, app_fd, hotel_fd, style_fd, fd, active, target, publisher_sha256, read_intent):
+        """Bind the unspent slot before the sole publisher reserves it. No acquisition or write."""
+        locks = _Locks(app, app_fd, hotel_fd, style_fd, fd)
+        intent = self.intent(active=active, target=target, publisher_sha256=publisher_sha256)
+        if not callable(read_intent):
+            raise ValueError('missing Manager3 publisher')
+        _check_intent(intent, read_intent)
+        held = locks.check()
+        state = locks.receipt(self.writer_state)
+        history = locks.private / 'manager3-ui-operations'
+        slot = history / 'available'
+        if history.resolve(strict=True) != history:
+            raise ValueError('invalid Manager3 history')
+        entries = os.listdir(history)
+        if ('pending' in entries or 'confirmed-' + target in entries or 'available' not in entries
+                or slot.resolve(strict=True) != slot or os.listdir(slot)):
+            raise ValueError('unavailable Manager3 attempt')
+        journal = _identity(history), _identity(slot)
+        observed = self.received.first_switch(app, fd)
+        if observed.state != ('bundled' if active == 'bundled' else 'v3'):
+            raise ValueError('different active Manager3 interface')
+        window = _FirstWindow(self, locks, held, state, observed, journal, active, target,
+                              publisher_sha256, read_intent)
+        window._recheck(observed)
+        if journal != (_identity(history), _identity(slot)):
+            raise ValueError('changed Manager3 attempt')
+        return window
+
+
+@dataclass(frozen=True)
+class _FirstWindow:
+    plan: _FirstPlan
+    locks: _Locks
+    held: tuple
+    state: tuple
+    observed: ReceivedObservation
+    journal: tuple
+    active: str
+    target: str
+    publisher: str
+    read_intent: Callable[[], dict]
+
+    def _recheck(self, observed):
+        locks = self.locks
+        intent = self.plan.intent(active=self.active, target=self.target, publisher_sha256=self.publisher)
+        # Re-read both independent authorities. The last callback must not
+        # mask replacement of a staged asset, pointer, APP receipt or lock.
+        for _ in range(2):
+            _check_intent(intent, self.read_intent)
+            self.plan.received.recheck_first_switch(locks.app, locks.fd, observed)
+        _check_intent(intent, self.read_intent)
+        self.plan.received.expected.recheck_first_switch(locks.app, locks.fd, observed.files)
+        _checkout(locks.app, intent['installed'])
+        if locks.check() != self.held or locks.receipt(self.plan.writer_state) != self.state:
+            raise ValueError('changed APP window for Manager3')
+        return intent
+
+    def _reservation(self):
+        history = self.locks.private / 'manager3-ui-operations'
+        slot = history / 'pending'
+        names = os.listdir(history)
+        if (_identity(history)[:2] != self.journal[0][:2] or _identity(slot)[:2] != self.journal[1][:2]
+                or 'available' in names or 'confirmed-' + self.target in names
+                or os.listdir(slot) != ['operation.json']):
+            raise ValueError('foreign Manager3 reservation')
+        return _identity(history), _identity(slot), _identity(slot / 'operation.json')
+
+    def _verify_attempt(self, observed, reservation):
+        digest = _digest(self._recheck(observed))
+        record = self.locks.private / 'manager3-ui-operations/pending/operation.json'
+        _same(record, _operation(self.active, self.target, digest))
+        if self._reservation() != reservation:
+            raise ValueError('changed Manager3 reservation')
+        return digest
+
+    def check_reserved(self):
+        """Observe only this in-process reservation. Never adopt a pre-existing pending attempt."""
+        reservation = self._reservation()
+        digest = self._verify_attempt(self.observed, reservation)
+        return _ReservedFirst(self, reservation, digest)
+
+
+@dataclass(frozen=True)
+class _ReservedFirst:
+    window: _FirstWindow
+    reservation: tuple
+    intent_sha256: str
+
+    def observe_result(self):
+        """After a single publisher action, before unlock. Never write, retry or confirm."""
+        window = self.window
+        locks = window.locks
+        after = window.plan.received.first_switch(locks.app, locks.fd)
+        if after.state != ('bundled' if window.target == 'bundled' else 'v3'):
+            raise ValueError('unexpected Manager3 target')
+        if after.files.retained_identity() != window.observed.files.retained_identity():
+            raise ValueError('changed retained Manager3 files')
+        if window._verify_attempt(after, self.reservation) != self.intent_sha256:
+            raise ValueError('changed Manager3 publisher intent')
+        return dict(phase='first_switch_observation_only', active=window.active, target=window.target,
+                    installed=window.plan.received.expected.installed,
+                    writer_sha256=sha256(window.plan.writer_state).hexdigest(),
+                    intent_sha256=self.intent_sha256, manager3_admitted=False, perform_actions=False)

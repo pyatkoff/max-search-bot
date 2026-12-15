@@ -76,6 +76,132 @@ class AppCore(unittest.TestCase):
         self.state.unlink(missing_ok=True)
         writer.publish(self.app, sha, 'PENDING: 0\nCHECKSUM_MISMATCH: 0\n')
 
+    def first(self, reverse=False):
+        from manager3_app_core import prepare_first_switch
+        switch = self.ready.current
+        plan = prepare_first_switch(switch, self.app)
+        version = switch.expected.receipt[2]
+        if reverse:
+            (self.registry / 'current').symlink_to(self.registry / version)
+        args = dict(active=version if reverse else 'bundled', target='bundled' if reverse else version,
+                    publisher_sha256='e' * 64)
+        return plan, args, plan.intent(**args)
+
+    def reserve(self, intent):
+        slot = (self.history / 'available').rename(self.history / 'pending')
+        record = slot / 'operation.json'
+        record.write_bytes(pair._operation(intent['active'], intent['target'], pair._digest(intent)))
+        return record
+
+    def test_first_activation_and_return_require_independent_fresh_intent(self):
+        for reverse in (False, True):
+            with self.subTest(rollback=reverse):
+                plan, args, intent = self.first(reverse)
+                self.acquire()
+                with patch('subprocess.Popen', side_effect=AssertionError('process under lock')):
+                    def capture():
+                        return plan.capture(self.app, **self.fds, **args, read_intent=lambda: intent)
+
+                    window = capture()
+                    with self.assertRaises((ValueError, FileNotFoundError)):
+                        window.check_reserved()
+                    record = self.reserve(intent)
+                    before = record.stat()
+                    reserved = window.check_reserved()
+                    self.assertEqual(reserved.intent_sha256, pair._digest(intent))
+                    self.assertEqual(record.stat().st_ctime_ns, before.st_ctime_ns)
+                    with self.assertRaises(ValueError):
+                        capture()
+                    for name, value in (('publisher_sha256', 'd'*64), ('target', args['active']),
+                                        ('installed', self.candidate), ('revoked', True)):
+                        original = intent[name]
+                        intent[name] = value
+                        with self.assertRaises(ValueError):
+                            window.check_reserved()
+                        intent[name] = original
+                    original = record.read_bytes()
+                    record.write_bytes(original + b' ')
+                    with self.assertRaises(ValueError):
+                        window.check_reserved()
+                    record.write_bytes(original)
+                    (self.history / 'pending').rename(self.history / ('confirmed-' + args['target']))
+                    (self.history / 'available').mkdir()
+                    with self.assertRaises(ValueError):
+                        capture()
+                    self.assertEqual((self.registry / 'current').is_symlink(), reverse)
+                for desc in self.fds.values():
+                    fcntl.flock(desc, fcntl.LOCK_UN)
+
+    def test_reserved_slot_must_be_the_one_observed_before_the_attempt(self):
+        plan, args, intent = self.first()
+        self.acquire()
+        window = plan.capture(self.app, **self.fds, **args, read_intent=lambda: intent)
+        (self.history / 'available').rename(self.history / 'old')
+        (self.history / 'available').mkdir()
+        self.reserve(intent)
+        with self.assertRaisesRegex(ValueError, 'foreign'):
+            window.check_reserved()
+
+    def test_last_read_may_revoke_or_change_staged_files(self):
+        plan, args, intent = self.first()
+        self.acquire()
+        def decide():
+            if interrupt and next(interrupt):
+                return change()
+            return intent
+        interrupt = None
+        window = plan.capture(self.app, **self.fds, **args, read_intent=decide)
+        self.reserve(intent)
+        def change():
+            return dict(intent, revoked=True)
+        interrupt = iter((False, False, True))
+        with self.assertRaisesRegex(ValueError, 'intent'):
+            window.check_reserved()
+        def change():
+            (self.registry / args['target'] / 'reader.js').write_bytes(b'changed')
+            return intent
+        interrupt = iter((False, False, True))
+        with self.assertRaisesRegex(ValueError, 'different'):
+            window.check_reserved()
+
+    def test_result_binds_the_original_pending_record_and_retained_files(self):
+        for reverse in (False, True):
+            with self.subTest(rollback=reverse):
+                plan, args, intent = self.first(reverse)
+                self.acquire()
+                window = plan.capture(self.app, **self.fds, **args, read_intent=lambda: intent)
+                record = self.reserve(intent)
+                reserved = window.check_reserved()
+                pointer = self.registry / 'current'
+                with self.assertRaisesRegex(ValueError, 'target'):
+                    reserved.observe_result()
+                if reverse:
+                    pointer.unlink()
+                else:
+                    pointer.symlink_to(self.registry / args['target'])
+                with patch('subprocess.Popen', side_effect=AssertionError('process under lock')):
+                    receipt = reserved.observe_result()
+                    self.assertFalse(receipt['manager3_admitted'] or receipt['perform_actions'])
+                    self.assertEqual(receipt['target'], args['target'])
+                    self.assertEqual(receipt['intent_sha256'], pair._digest(intent))
+                    intent['revoked'] = True
+                    with self.assertRaisesRegex(ValueError, 'intent'):
+                        reserved.observe_result()
+                    intent['revoked'] = False
+                    changed = record if not reverse else self.registry / args['active'] / 'reader.js'
+                    original = changed.rename(self.app.parent / 'old-file')
+                    changed.write_bytes(original.read_bytes())
+                    original.unlink()
+                    with self.assertRaises(ValueError):
+                        reserved.observe_result()
+                    self.assertEqual(pointer.is_symlink(), not reverse)
+                    self.assertTrue(record.is_file())
+                (self.history / 'pending').rename(self.history / ('confirmed-' + args['target']))
+                (self.history / 'available').mkdir()
+                pointer.unlink(missing_ok=True)
+                for desc in self.fds.values():
+                    fcntl.flock(desc, fcntl.LOCK_UN)
+
     def test_change_to_issuer_requires_review(self):
         from manager3_app_core import prepare
         local = fixture.fixtures.Source()

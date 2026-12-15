@@ -129,6 +129,19 @@ operations under the installation protocol, recheck the currently authorized
 version and any revocation, reconcile interrupted operations, and verify
 the actual page and rollback before declaring independent delivery.
 
+The read-only adapter in `tools/manager3_app_core.py` prepares the APP
+inventory and the verified received switch before the installation window.
+For the first bundled-to-v3 switch or its return, call `prepare_first_switch`
+with the installed checkout. The sole publisher supplies independent fresh
+installation and decision readers, including revocation, and holds the APP,
+hotel catalogue, Manager2 and Manager3 locks. Use `capture` before reserving
+the available slot and `check_reserved` on that same observation immediately
+before changing the pointer. On its return value call `observe_result` after
+the single change under the same locks. Its receipt covers local state only.
+Verify the served page separately. Reject errors and reconcile an existing pending
+operation separately. The adapter never reserves a slot, grants admission,
+or changes a pointer. Exercise it with `python3 -B tests/run_manager3_app_core.py`.
+
 ## Verification
 
 Run the PHP preview and prepared-reply regressions, node --test tests/manager3-*.test.mjs and the Manager3 shell Playwright suite on synthetic data. Check anonymous redirection, session changes, a revoked role, a delayed reply, no stale Ghost on conversation switch, and current asset hashes. Keep independent publication of Manager2 resources separate.
