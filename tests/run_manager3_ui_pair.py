@@ -81,7 +81,14 @@ class Pair(unittest.TestCase):
         self.assertFalse(self.local.git('status', '--porcelain'))
 
     def test_received_pair_before_any_pointer_change(self):
+        forward, rollback = self.received_receipts()
+        self.assertEqual(forward['intent']['active'], rollback['intent']['target'])
+        self.assertEqual(forward['intent']['target'], rollback['intent']['active'])
+        self.assertNotEqual(forward['intent_sha256'], rollback['intent_sha256'])
+
+    def received_receipts(self):
         proof = self.run_pair()
+        receipts = []
 
         def pin(review):
             source = review['source']
@@ -122,6 +129,11 @@ class Pair(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'different received'):
             prepare(dict(prepared, pin=pin(other)))
         ready = prepare(prepared)
+        # A second valid merge of A has the same tree and a different identity.
+        another = self.local.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                                 'commit-tree', a['source'] + '^{tree}', '-p', self.base, '-p', a['source'],
+                                 '-m', 'another retained merge')
+        replacement = prepare(prepared, pair.prepare_received_switch(self.repo, dict(a, merge=another), **evidence))
         for active, other in ((a, b), (b, a)):
             app = self.repo / active['version'][:16] / 'app'
             (app / '.git').mkdir(parents=True)
@@ -146,6 +158,8 @@ class Pair(unittest.TestCase):
                 pointer.symlink_to(registry / version)
                 state = ready.observe(app, fd, active_version=version)
                 ready.recheck(app, fd, state, active_version=version)
+                with self.assertRaisesRegex(ValueError, 'stale received'):
+                    replacement.recheck(app, fd, state, active_version=version)
                 with self.assertRaisesRegex(ValueError, 'pointer'):
                     ready.observe(app, fd, active_version=other['version'])
                 standby = registry / other['version'] / 'reader.js'
@@ -160,7 +174,59 @@ class Pair(unittest.TestCase):
                 fresh = ready.observe(app, fd, active_version=version)
                 with patch.dict(record, smoke='failure'), self.assertRaisesRegex(ValueError, 'receipt'):
                     ready.recheck(app, fd, fresh, active_version=version)
+                receipts.append(self.check_publisher(ready, app, fd, fresh, active, other, record, digest, registry))
                 self.assertEqual(pointer.readlink(), registry / version)
+        return receipts
+
+    def check_publisher(self, ready, app, fd, fresh, active, target, record, digest, registry):
+        def side(pin):
+            return {key: pin[key] for key in ('source', 'version', 'merge', 'review_sha256')}
+
+        publisher = sha256(('local publisher fixture ' + active['version']).encode()).hexdigest()
+        intent = dict(publisher_sha256=publisher, fixture_sha256=digest, installed=self.base,
+                      record_sha256=pair._digest(record), active=side(active), target=side(target), revoked=False)
+
+        def check(read, **change):
+            args = dict(active_version=active['version'], target_version=target['version'],
+                        publisher_sha256=publisher, read_intent=read)
+            return ready.check_before_write(app, fd, fresh, **{**args, **change})
+
+        with self.assertRaisesRegex(ValueError, 'invalid Manager3 publisher'):
+            check(None)
+        with self.assertRaisesRegex(ValueError, 'invalid Manager3 transition'):
+            check(lambda: intent, target_version=active['version'])
+        with self.assertRaisesRegex(ValueError, 'stale Manager3 publisher'):
+            check(lambda: intent, publisher_sha256='0' * 64)
+        changes = dict(missing=None, revoked=dict(intent, revoked=True), malformed=dict(intent, revoked=0),
+                       owner=dict(intent, publisher_sha256='0' * 64), install=dict(intent, record_sha256='0' * 64),
+                       reversed=dict(intent, active=side(target), target=side(active)),
+                       review=dict(intent, target=dict(side(target), review_sha256='0' * 64)),
+                       unknown=dict(intent, extra=True))
+        for reason, changed in changes.items():
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, 'stale Manager3 publisher'):
+                check(iter((intent, changed)).__next__)
+        decisions = iter((intent, intent))
+        receipt = check(decisions.__next__)
+        self.assertIsNone(next(decisions, None))
+        self.assertEqual(receipt, dict(phase='before_write_observation_only', intent=intent,
+                                       intent_sha256=pair._digest(intent), manager3_admitted=False,
+                                       perform_actions=False))
+        # A last-minute pending operation must stop the check even if the
+        # same publisher still returns its original decision.
+        pending = registry / 'pending.json'
+        calls = []
+
+        def interrupted():
+            calls.append(1)
+            if len(calls) == 2:
+                pending.write_text('{}')
+            return intent
+
+        self.assertFalse(pending.exists())
+        with self.assertRaisesRegex(ValueError, 'pending'):
+            check(interrupted)
+        self.assertEqual(pending.read_text(), '{}')
+        return receipt
 
     def test_other_diff_refused_before_staging(self):
         with patch.object(pair.page, '_observe', side_effect=AssertionError('unexpected rehearsal')):
@@ -305,11 +371,16 @@ class Pair(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--receipt']:
+    if sys.argv[1:] in (['--receipt'], ['--before-write-receipt']):
         fixture = Pair()
         try:
             fixture.setUp()
-            print(json.dumps(fixture.run_pair(), sort_keys=True))
+            if sys.argv[1] == '--receipt':
+                result = fixture.run_pair()
+            else:
+                forward, rollback = fixture.received_receipts()
+                result = dict(synthetic=True, forward=forward, rollback=rollback)
+            print(json.dumps(result, sort_keys=True))
         finally:
             fixture.doCleanups()
     else:

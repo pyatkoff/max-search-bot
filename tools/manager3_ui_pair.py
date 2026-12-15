@@ -56,11 +56,46 @@ class ReceivedPair:
         self.successor._current(app)
         state = _pair_state(app, fd, registry, active, retained)
         self.successor._current(app)
-        return self.fixture_digest, self.successor.record_digest, self.successor.merge, state
+        # A fresh merge of the same retained bytes must invalidate rollback evidence too.
+        return self.fixture_digest, self.successor.record_digest, self.current.merge, self.successor.merge, state
 
     def recheck(self, app, fd, observed, *, active_version):
         if self.observe(app, fd, active_version=active_version) != observed:
             raise ValueError('stale received Manager3 pair')
+
+    def check_before_write(self, app, fd, observed, *, active_version, target_version,
+                           publisher_sha256, read_intent):
+        """Read-only check under the sole publisher's existing lock.
+
+        The publisher pins its own operation digest independently of the transfer.
+        read_intent must reread its authenticated local decision without network
+        access, returning no intent on expiry or uncertainty. No write or grant.
+        """
+        if (not isinstance(publisher_sha256, str) or not re.fullmatch('[0-9a-f]{64}', publisher_sha256)
+                or not callable(read_intent)):
+            raise ValueError('invalid Manager3 publisher')
+        active, target = self.current, self.successor
+        if active_version == target.expected.receipt[2]:
+            active, target = target, active
+        if (active_version, target_version) != (active.expected.receipt[2], target.expected.receipt[2]):
+            raise ValueError('invalid Manager3 transition')
+
+        def side(item):
+            _, source, version = item.expected.receipt
+            return dict(source=source, version=version, merge=item.merge, review_sha256=item.review_digest)
+
+        intent = dict(publisher_sha256=publisher_sha256, fixture_sha256=self.fixture_digest,
+                      installed=active.expected.installed, record_sha256=active.record_digest,
+                      active=side(active), target=side(target), revoked=False)
+        self.recheck(app, fd, observed, active_version=active_version)
+        for _ in range(2):
+            decision = read_intent()
+            if (not isinstance(decision, dict) or decision.get('revoked') is not False
+                    or decision != intent):
+                raise ValueError('stale Manager3 publisher intent')
+            self.recheck(app, fd, observed, active_version=active_version)
+        return dict(phase='before_write_observation_only', intent=intent, intent_sha256=_digest(intent),
+                    manager3_admitted=False, perform_actions=False)
 
 
 def prepare_received_pair(repo, preparation, *, current, fixture_sha256, installed_repo,
