@@ -143,6 +143,74 @@ module.exports=async function cases({setup,result}) {
   save(tail,prepared.publication_artifact,'deployment-release-publication.json',prepared.proof);
   own.steps=[step(own.steps[0].name),step(R.TERMINAL_BINDING_STEP+prepared.record_digest),step(R.TERMINAL_STEP,'in_progress')];
 
+  // The terminal command has started, but Jobs may still show the upload.
+  const originalHook=state.hook;
+  const jobPath='/actions/runs/'+tail.id+'/attempts/1/jobs?per_page=100';
+  const [preparedStep,upload,terminal]=own.steps;
+  const uploading=step(upload.name,'in_progress'), pending=step(terminal.name,'pending');
+  const delays=[];
+  let snapshots=[], jobReads=0;
+  state.hook=path=>{
+    if(path===jobPath) {
+      jobReads++;
+      if(snapshots.length) {
+        const snapshot=R.clone(jobs[tail.id]);
+        Object.assign(snapshot.jobs[1],snapshots.shift());
+        return snapshot;
+      }
+    }
+    return originalHook(path);
+  };
+  const lagged=()=>close({api,env,event,fetchImpl:state.fetchImpl,web,sleep:async ms=>{
+    assert.equal(patches,0);
+    assert.equal(reads,0);
+    delays.push(ms);
+  }});
+  const stale={steps:[preparedStep,uploading,pending]};
+  const acquired=R.clone(state.comment);
+  const queued={steps:[preparedStep,upload,step(terminal.name,'queued')]};
+  for (const [sequence,code,expected] of [
+    [[stale,stale,stale,stale],'manager3_closer_timeout',[2000,4000,8000]],
+    [[stale,{id:own.id+1}],'manager3_closer_changed',[2000]],
+    [[queued,stale],'manager3_closer_changed',[2000]],
+    [[{steps:[preparedStep,uploading]}],'manager3_closer_step',[]],
+    [[{steps:[preparedStep,uploading,pending,pending]}],'manager3_closer_step',[]],
+    [[{steps:[preparedStep,uploading,terminal]}],'manager3_closer_step',[]],
+    [[{steps:[preparedStep,uploading,{...pending,conclusion:'failure'}]}],'manager3_closer_step',[]],
+    [[{steps:[preparedStep,{...uploading,name:upload.name+'x'},pending]}],'manager3_closer_upload',[]],
+    [[{steps:[preparedStep,{...upload,conclusion:'skipped'},pending]}],'manager3_closer_upload',[]],
+    [[stale,{steps:[preparedStep,{...upload,conclusion:'failure'},terminal]}],'manager3_closer_upload',[2000]],
+  ]) {
+    snapshots=sequence.slice();
+    delays.length=jobReads=0;
+    await assert.rejects(lagged(),{code});
+    assert.deepEqual(delays,expected);
+    assert.equal(jobReads,sequence.length);
+    assert.equal(reads,0);
+    assert.equal(patches,0);
+  }
+  snapshots=[stale];
+  let clock=0;
+  await assert.rejects(close({api,env,event,fetchImpl:state.fetchImpl,web,
+    now:()=>clock,sleep:async()=>{clock=30000;}}),{code:'manager3_closer_timeout'});
+  assert.equal(patches,0);
+  snapshots=[{},stale];
+  delays.length=jobReads=0;
+  await assert.rejects(lagged(),{code:'manager3_closer_changed'});
+  assert.equal(patches,0);
+  assert.equal(reads,8);
+  assert.deepEqual(delays,[]);
+  reads=jobReads=0;
+  snapshots=[stale,queued];
+  assert.equal(await lagged(),'released');
+  assert.deepEqual(delays,[2000,4000]);
+  assert.equal(jobReads,4); // Two pending snapshots, ready, final independent verification.
+  assert.equal(reads,8);
+  assert.equal(patches,1);
+  Object.assign(state.comment,acquired);
+  patches=reads=0;
+  state.hook=originalHook;
+
   async function reject(obj,key,value,code) {
     const old=obj[key];
     obj[key]=value;
