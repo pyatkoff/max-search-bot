@@ -183,6 +183,7 @@ async function main() {
     await assert.rejects(s.authorize(),{code},String(change));
   }
   await require('./manager3_rotation_cases')({setup,result});
+  await require('./manager3_ui_verify_cases')({f,result});
   await require('./manager3_skipped_tail')();
   await require('./manager3_app_close_cases')({setup,result});
   console.log('Manager3 APP admission passed, including '+negatives.length+' refusals');
