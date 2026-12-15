@@ -465,6 +465,14 @@ recovery attempts receive no such wait. This is read-only metadata convergence
 within the original run, not permission to rerun a consumer or replace a failed
 original gate.
 
+After a successful diagnostics ref update naming the exact written commit,
+the publisher checks that commit's canonical record. If the branch still
+returns the precise prior commit, blob and digest, it may wait 2, 4 and 8
+seconds for visibility within one 30-second budget. Only the reads of that
+ref and its record are repeated. The final blob, digest and ancestry checks
+still apply. No write can be repeated. A rejected request or uncertain response
+does not qualify for the wait.
+
 Before the one terminal update, the same closer prepares `pending_terminal` in
 the existing `deploy_status.json` using a non-force diagnostics ref update. The
 next job step binds the exact record digest into its original GitHub
