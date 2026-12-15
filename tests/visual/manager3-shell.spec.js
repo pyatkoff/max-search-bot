@@ -493,6 +493,55 @@ for (const width of [320,1160]) {
     expect(errors).toEqual([]);
   });
 
+  base('Manager3 CORE catches a manual room without quotes after two changes at the same price at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:780});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), group=dialog.locator('fieldset'), field=dialog.locator('textarea');
+    const review=dialog.getByRole('checkbox'), check=dialog.locator('.m3in-check'), preview=dialog.locator('.m3in-answer');
+    const setRoom=async name=>{
+      await dialog.locator('.m3in-trip-toggle').click();
+      await dialog.locator('[data-trip=people]').fill('2');
+      await group.locator('[data-trip=room]').fill(name);
+      await fillTrip(group,'Сад','214000');
+      await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+      await dialog.locator('.m3in-trip-apply').click();
+    };
+    const note='🏖 Пляж рядом. ', name='Стандарт\u202fплюс', text=note+'Вариант 1:\nномер '+name+', цена 214 000 ₽.';
+    await setRoom('Стандарт плюс');
+    await field.fill(text);
+    await setRoom('Люкс');
+    await setRoom('Стандарт плюс — вид на море');
+    await expect(field).toHaveValue(text);
+    await expect(review).toBeDisabled({timeout:1200});
+    await dialog.locator('.m3in-locate').click();
+    expect(await field.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd))).toBe(name);
+    await dialog.locator('.m3in-omit').click();
+    await expect(dialog.locator('.m3in-kept')).toHaveText(note.trim());
+    await dialog.locator('.m3in-back-draft').click();
+    await expect(field).toHaveValue(text);
+    for (const stale of ['Стандарт плюс — 214 000 ₽.', 'Люкс стоит 214 тыс. ₽.', 'Номер Стандарт плюс.',
+      'Стандарт плюс — вид на море — 215 000 ₽.', 'Отель Сад, номер Люкс, цена 214 000 ₽.']) {
+      await field.fill(stale);
+      await expect(review,stale).toBeDisabled();
+    }
+    for (const other of ['Номер Стандарт плюс?', 'Люкс — 214 000 ₽?', 'Номер рейса SU 101.',
+      'Номер на двоих.', 'Люкс рядом с пляжем.', 'Люкс — 2 комнаты.', 'Люкс, если доступен, цена 214 000 ₽.', 'Стандарт плюс — вид на море — 214 000 ₽.']) {
+      await field.fill(other);
+      await expect(review,other).toBeEnabled();
+    }
+    await field.fill(text);
+    await dialog.locator('.m3in-locate').click();
+    await page.keyboard.insertText('Стандарт плюс — вид на море');
+    await review.check();
+    await check.click();
+    await expect(preview).toContainText(note+'Вариант 1: номер Стандарт плюс — вид на море, цена 214 000 ₽.');
+    await expect(preview).not.toContainText('номер Стандарт плюс, цена');
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation']);
+    expect(errors).toEqual([]);
+  });
+
   base('Manager3 CORE checks room terms and prices across two offers in the same hotel at '+width,async({page})=>{
     const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
     await page.setViewportSize({width,height:780});
@@ -565,6 +614,7 @@ for (const width of [320,1160]) {
     await expect(preview).not.toContainText('Стандарт');
     await check.click();
     for (const text of ['Номер «Семейный» — 215 000 ₽.', 'Вариант 1: номер «Люкс».',
+      'Номер Люкс, багаж без доплаты.', 'Вариант 1: Люкс — 215 000 ₽.', 'Люкс — 214 000 ₽.',
       'Номер «Люкс», багаж без доплаты.', 'Вариант 2: номер «Люкс», цена 214 000 ₽.',
       'Отель «Сад», номер «Стандарт», цена 214 000 ₽.']) {
       await field.fill(text);
