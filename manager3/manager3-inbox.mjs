@@ -1131,6 +1131,18 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       dialog.replaceChildren();
     }};
   }
+  // Compare whole words and gaps so a time, flight code or emoji stays
+  // intact. Offsets are UTF-16 indices, as in textarea.setSelectionRange.
+  function firstDifference(answer,hint) {
+    const words=/\s+|\S+/gu;
+    const left=answer.matchAll(words), right=hint.matchAll(words);
+    let start=0;
+    while (true) {
+      const current=left.next().value?.[0] || '', proposed=right.next().value?.[0] || '';
+      if (!current || current!==proposed) return {start,end:start+current.length,proposed};
+      start+=current.length;
+    }
+  }
   // Recreate all editing controls on an explicit trip change. Native undo
   // history, pending events and an untouched Ghost must not cross trips.
   function composeJourney(item,row,body,multiple,finish,isCurrent) {
@@ -1223,6 +1235,28 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (!active() || compare.hidden || event.detail>1) return;
       if (canCompare()) comparing=!comparing;
       update();
+      if (comparing) idea.querySelector('mark').scrollIntoView({block:'nearest'});
+    });
+    const difference=button('m3in-difference','К первому отличию',event=>{
+      if (!active() || !comparing || event.detail>1) return;
+      if (!canCompare()) return update();
+      const {start,end}=firstDifference(field.value,suggestion.text);
+      field.focus();
+      if (!active()) return;
+      field.setSelectionRange(start,end);
+      // setSelectionRange alone may leave the selection outside the visible
+      // lines. Measure the wrapped prefix without touching native undo.
+      if (field.scrollHeight>field.clientHeight) {
+        const measure=el('textarea','m3in-measure');
+        measure.autocomplete='off';
+        measure.spellcheck=false;
+        measure.value=field.value.slice(0,end);
+        body.append(measure);
+        field.scrollTop=measure.scrollHeight-field.clientHeight/2;
+        measure.value='';
+        measure.remove();
+      }
+      remember();
     });
     const draftReview=quote=>reviewDraft(field.value,item.revision,quote?trip.confirmed():null);
     function remainder(quote) {
@@ -1266,7 +1300,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (compare.textContent!==label) compare.textContent=label;
       idea.hidden=!available && !comparing;
       const hint=idea.hidden?'':suggestion.text;
-      if (idea.textContent!==hint) idea.textContent=hint;
+      difference.hidden=!comparing;
+      if (comparing) {
+        const {start,proposed}=firstDifference(field.value,hint);
+        idea.replaceChildren(hint.slice(0,start),el('mark','',proposed),hint.slice(start+proposed.length));
+      } else if (idea.textContent!==hint || idea.childElementCount) idea.textContent=hint;
       const ready=preview.hidden && !changed && quote!==null && trip.panel.hidden;
       const revised=ready && item.revision;
       const {required,conflict,action,validity}=partial?{required:true}:ready?draftReview(quote):{};
@@ -1360,7 +1398,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       edit();
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(compare,idea,insert,trip.toggle,trip.panel,receipt,note,locate,field,omit,kept,backToDraft,confirmText,only,preview,check,advance);
+    body.append(compare,difference,idea,insert,trip.toggle,trip.panel,receipt,note,locate,field,omit,kept,backToDraft,confirmText,only,preview,check,advance);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       verified.checked=false;
@@ -1385,7 +1423,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     function sync(next,stale=false) {
       if (suggestion!==next || stale) comparing=false;
-      suggestion=next;
+      // Textareas normalize CRLF on insertion. Compare against the same
+      // representation so an earlier line break cannot hide a real change.
+      suggestion=next?.text.includes('\r')?{...next,text:next.text.replace(/\r\n?/g,'\n')}:next;
       changed=stale;
       if (stale) trip.close();
       if (stale || (inserted && !valid())) {

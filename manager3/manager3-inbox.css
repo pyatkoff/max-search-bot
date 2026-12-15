@@ -135,7 +135,7 @@
 .m3in-find small{width:100%;padding-left:8px}
 .m3in-find button{font-size:20px}
 .m3in-find button:disabled{opacity:.45;cursor:default}
-.m3in-bubble mark,.m3in-sheet mark{background:var(--sand);color:var(--highlight);outline:1px solid var(--highlight);border-radius:2px}
+.m3in-bubble mark,.m3in-sheet mark,.m3in-idea mark{background:var(--sand);color:var(--highlight);outline:1px solid var(--highlight);border-radius:2px}
 .m3in-bubble p::highlight(m3in-current){background-color:#ffe286;color:#382907}
 .m3in .m3in-jump{flex:none;min-height:44px;padding:0 6px;font-weight:600;color:var(--green)}
 .m3in .m3in-recheck{flex:none}
@@ -179,6 +179,8 @@
 .m3in-compose .m3in-warning{color:var(--highlight);background:var(--sand);margin:8px 0}
 .m3in-compose textarea{width:100%;resize:vertical;border:1px solid var(--rule);border-radius:12px;
   background:var(--paper);color:inherit;font:inherit;font-size:16px;padding:12px;margin-top:8px}
+.m3in-compose>section{position:relative}
+.m3in-compose .m3in-measure{position:absolute;top:0;left:0;visibility:hidden;height:1px;overflow-y:scroll}
 .m3in-compose .m3in-check{background:var(--green);color:var(--paper);width:100%;text-align:center;border-radius:12px;margin:8px 0}
 .m3in-compose .m3in-check:disabled{opacity:.5;cursor:default}
 .m3in-compose small{display:block;text-align:center;color:var(--gray)}
