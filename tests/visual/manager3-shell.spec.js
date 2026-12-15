@@ -1054,6 +1054,65 @@ base('Manager3 CORE keeps age corrections private and rejects a partial family q
   expect(await page.evaluate(()=>departedAge.value)).toBe('');
 });
 
+for (const [width,sameHotel] of [[390,false],[430,true],[768,false],[1440,true]]) {
+  base('Manager3 CORE checks a copied hotel summary when another offer keeps the old total at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:780});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), toggle=dialog.locator('.m3in-trip-toggle');
+    const check=dialog.locator('.m3in-check'), review=dialog.getByRole('checkbox'), groups=dialog.locator('fieldset');
+    const second=groups.last(), locate=dialog.locator('.m3in-locate');
+    const apply=async()=>{
+      await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
+      await dialog.locator('.m3in-trip-apply').click();
+    };
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    if(sameHotel) await groups.first().locator('[data-trip=room]').fill('Стандарт');
+    await fillTrip(groups.first(),sameHotel?'Море':'Сад','214000');
+    await dialog.getByText('Добавить второй вариант').click();
+    if(sameHotel) await second.locator('[data-trip=room]').fill('Семейный');
+    await fillTrip(second,'Море','209000','extra');
+    await second.locator('[data-trip=outFee]').fill('3000');
+    await second.locator('[data-trip=inFee]').fill('2000');
+    await apply();
+    const summary=await dialog.locator('.m3in-trip-receipt').textContent();
+    const [unchanged,copied]=summary.split('\n').filter(line=>line.includes('·'));
+    expect(copied).toContain(sameHotel?'Море, номер «Семейный»':'Море ·');
+    const intro='🌴 До пляжа пять минут.\n', tail='\nУточню трансфер.';
+    const draft=intro+copied+tail;
+    await field.fill(draft);
+    await expect(locate).toBeHidden();
+    await toggle.click();
+    await second.locator('[data-trip=inFee]').fill('3000');
+    await apply();
+    await expect(field).toHaveValue(draft);
+    await expect(review).toBeDisabled({timeout:1200});
+    await expect(check).toBeDisabled();
+    await expect(locate).toHaveText('Выделить сумму');
+    await dialog.locator('.m3in-omit').click();
+    await expect(dialog.locator('.m3in-kept')).toHaveText(intro.trim()+' '+tail.trim());
+    await dialog.locator('.m3in-back-draft').click();
+    await expect(field).toHaveValue(draft);
+    await locate.click();
+    const amount=await field.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd));
+    expect(amount).toMatch(/^214\s000 ₽$/);
+    await page.keyboard.insertText('215 000 ₽');
+    await review.check();
+    await check.click();
+    expect(await dialog.locator('.m3in-answer').textContent()).toContain(draft.replace(amount,'215 000 ₽'));
+    await check.click();
+    for (const other of [copied+'?', unchanged+'.', 'Море · 107 500 ₽ за человека.', 'Аванс · 15 000 ₽ за всех.']) {
+      await field.fill(other);
+      await expect(review,other).toBeEnabled();
+      await expect(locate,other).toBeHidden();
+    }
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation']);
+    expect(errors).toEqual([]);
+  });
+}
+
 for (const width of [320,1160]) {
   base('Manager3 CORE keeps a manual total with the same flight and bag after repricing at '+width,async({page})=>{
     const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
