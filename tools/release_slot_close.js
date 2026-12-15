@@ -1123,6 +1123,8 @@ async function resumeTerminal({env,event,api,prepare=false,proofFile=null,readOp
     return resumePublisherBodyTerminal({env,event,api,prepare,proofFile},release.OBSERVER_TERMINAL_RECOVERY);
   if(env.GITHUB_REF==='refs/heads/'+release.PRIOR_WAVE_RECOVERY.branch)
     return resumePriorWaveTerminal({env,event,api,prepare,proofFile});
+  if(env.GITHUB_REF==='refs/heads/ops/recover-pr2054-terminal-20261215')
+    return require('./release_slot_2054_recovery').resume({env,event,api,prepare,proofFile});
   if(release.unpublishedTerminalProfileForRef(env.GITHUB_REF))
     return resumeUnpublishedTerminal({env,event,api,prepare,proofFile});
   if(event?.before===release.GATE_RECOVERY.before)

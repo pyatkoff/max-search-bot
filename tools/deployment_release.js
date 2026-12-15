@@ -447,12 +447,33 @@ const UNPUBLISHED_TERMINAL_RECOVERY_1926=Object.freeze({
   owner_id:226193297,updated_at:'2026-12-08T23:24:30Z',
   original_code:'91236be1546757e97717974dd5791d8466c6f67c'
 });
+// Read-only evidence of #2054. Never authorize a second diagnostics publication.
+const TERMINAL_2054=Object.freeze({
+  "branch": "ops/recover-pr2054-terminal-20261215",
+  "sha": "67bbd0ccbc34f24c2c3a11bd4f2c0924bb8da640",
+  "deploy": "49551737930",
+  "run_id": "49553589808",
+  "job_id": 152574099999,
+  "commit": "9f8be18050c053bc9e2a7995c057690413210741",
+  "blob": "8e5965bb27d80a3415a118bb0c5bdaf586ec8623",
+  "record_digest": "1fd8a8a5cc1f89e64138c8bc4aabf3cbebe58824ca63cfa894983a3194a3e563",
+  "pending_commit": "f2a9f31bcc2a639c2575822fb53745f85356c7df",
+  "pending_blob": "a49188b5c98ea26b7bf376bda8ca70dcfcf4135b",
+  "pending_digest": "271cdba9a3dbaacf099244660d96a52a86dcab21babdb057e6a27c67d860f847",
+  "pr": 2054,
+  "head_sha": "2ec8b8711cfdd7fab0aed845226e5245a451464c",
+  "comment_id": 6930365076,
+  "owner_id": 226193297,
+  "updated_at": "2026-12-15T13:30:49Z",
+  "original_code": "262b6142ff6725815b981dc40e76f22ce5b1ffee"
+});
 const UNPUBLISHED_TERMINAL_PROFILES=Object.freeze([
+  TERMINAL_2054,
   UNPUBLISHED_TERMINAL_RECOVERY,UNPUBLISHED_TERMINAL_RECOVERY_1720,UNPUBLISHED_TERMINAL_RECOVERY_1926
 ]);
 function unpublishedTerminalProfile(r){
   const run=r?.closure?.recovery?.original_run_id;
-  const p=UNPUBLISHED_TERMINAL_PROFILES.find(p=>p.run_id===run);
+  const p=UNPUBLISHED_TERMINAL_PROFILES.find(p=>p!==TERMINAL_2054&&p.run_id===run);
   requireValue(!!p,'invalid_unpublished_terminal_recovery');return p;
 }
 function unpublishedTerminalProfileForPr(pr){
@@ -461,7 +482,7 @@ function unpublishedTerminalProfileForPr(pr){
 }
 function unpublishedTerminalProfileForRef(ref){
   return UNPUBLISHED_TERMINAL_PROFILES
-    .find(p=>ref==='refs/heads/'+p.branch)||null;
+    .find(p=>p!==TERMINAL_2054&&ref==='refs/heads/'+p.branch)||null;
 }
 // Owner-transferred one-time metadata reconciliation of the 1596/1597 overlap.
 // Installation and failed original executions remain immutable.
