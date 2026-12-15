@@ -408,7 +408,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       panel.append(confirm,remove);
       refresh();
     }
-    return {toggle,panel,value,close,update(previewing) {
+    return {toggle,panel,value,close,build,update(previewing) {
       toggle.hidden=previewing;
       toggle.setAttribute('aria-expanded',String(!panel.hidden));
       toggle.textContent=!panel.hidden?'Свернуть подборку':!item.plan?'Подборка':
@@ -495,12 +495,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         rename.click();
       }
     });
-    function load() {
+    function load(reviewPlan=false) {
       const item=current();
       editor=composeJourney(item,row,body,set.items.length>1,finish,()=>active() && item===current());
       showLink();
       editor.sync(scopedGhost(),changed);
-      editor.restore();
+      editor.restore(reviewPlan);
     }
     pick.addEventListener('change',()=>{
       if (!active() || pick.hidden) return;
@@ -530,19 +530,26 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (question?.files) media.add(dialog,question,false);
     dialog.append(bar,bind,body,el('small','','Без отправки. При уходе из окна черновики удалятся.'));
     dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
-    const open=button('m3in-write','Черновик',()=>{
+    function show(planIndex) {
       if (closed || root.hidden || doc.hidden || rendered!==messages || row!==selected || dialog.open) return;
+      // A shortcut is valid only on the newly admitted conversation. Never
+      // substitute the last selected trip for the one the manager requested.
+      if (planIndex!==undefined) {
+        if (editor || changed || journeys.get(key)!==set || !set.items[planIndex]?.plan) return;
+        set.index=planIndex;
+      }
       journeys.set(key,set);
       choices();
       chat.append(dialog);
       dialog.showModal();
       layout?.pause();
       if (editor) editor.restore();
-      else load();
-    });
+      else load(planIndex!==undefined);
+    }
+    const open=button('m3in-write','Черновик',()=>show());
     open.setAttribute('aria-haspopup','dialog');
     footer.append(open);
-    return {sync(next,stale=false) {
+    return {reviewPlan:show,sync(next,stale=false) {
       ghost=next;
       changed=changed || stale;
       showLink();
@@ -607,9 +614,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         draft.direction=field.selectionDirection;
       }
     }
-    function resume() {
+    function resume(reviewPlan=false) {
       const draft=item.draft;
-      field.focus();
+      if (reviewPlan) trip.toggle.focus({preventScroll:true});
+      else field.focus();
       if (draft) field.setSelectionRange(draft.start,draft.end,draft.direction);
     }
     function edit() {
@@ -741,10 +749,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       }
       update();
     });
-    function restore() {
+    function restore(reviewPlan=false) {
       field.value=item.draft?.text ?? (inserted && valid()?suggestion.text:'');
+      if (reviewPlan) trip.build();
       update();
-      resume();
+      resume(reviewPlan);
     }
     function sync(next,stale=false) {
       if (suggestion!==next || stale) comparing=false;
@@ -1072,6 +1081,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (selected===row) chat.focus({preventScroll:true});
     }));
     dialog.append(actions);
+    if (ideas) addPlanShortcuts(dialog,row,item);
     ideaActions(dialog,row,item);
     dialog.addEventListener('cancel',event=>{
       event.preventDefault();
@@ -1182,7 +1192,31 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     pendingQuery=query && !composingList() && normalize(query)===lastFilter.query
       && !searchText.get(row).name.includes(lastFilter.query) ? query : '';
     item.setAttribute('aria-pressed','true');
-    reader.open(row);
+    return reader.open(row);
+  }
+  // Keep names, amounts and draft text out of the list projection. A tap
+  // rereads even an already open chat before restoring the selected plan.
+  function addPlanShortcuts(dialog,row,item) {
+    const trips=journeys.get(draftKey(row))?.items;
+    if (!trips?.some(trip=>trip.plan)) return;
+    const controls=el('div','m3in-decide');
+    for (let index=0;index<trips.length;index++) {
+      if (!trips[index].plan) continue;
+      const label='Сверить подборку'+(trips.length>1?' · поездка '+(index+1):'');
+      const review=button('m3in-resume-plan',label,async event=>{
+        if (event.detail>1 || sheet?.dialog!==dialog || !ideas || closed || busy ||
+            visible.get(row)!==item || !list.contains(item) || root.hidden || doc.hidden ||
+            (connect && !doc.hasFocus())) return;
+        dismissPreview();
+        if (!await openRow(row,item) || row!==selected || closed || !ideas || !root.isConnected ||
+            visible.get(row)!==item || doc.querySelector('dialog[open],.m3-menu[open]') ||
+            (connect && !doc.hasFocus())) return;
+        composer?.reviewPlan(index);
+      });
+      review.setAttribute('aria-haspopup','dialog');
+      controls.append(review);
+    }
+    dialog.append(controls);
   }
   // The admitted inbox supplies order and direction. Never predict a reply
   // from an outgoing message, a task title or a callback label.
