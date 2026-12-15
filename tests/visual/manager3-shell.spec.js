@@ -483,6 +483,7 @@ for (const width of [320,1160]) {
         'Второй вариант:\nВылет 11.05.2097 — SU 101.', 'Вариант 2:вылет 11.05.2097 — SU 101.',
         'Вариант 2: вылет 11.05.2097, рейс SU 101 Москва — Анталья.',
         'Вариант 2: вылет 14.05, рейс SU 333, обратно 18.05 — SU 101.',
+        'Вариант 2: вылет 11.05.2097, рейс SU 101, цена 214 000 ₽.',
         'Рейс SU 101, вылет 14.05.2097.']) {
       await field.fill(wrong);
       await expect(locate,wrong).toBeVisible();
@@ -492,7 +493,7 @@ for (const width of [320,1160]) {
         'Вариант 2: вылет 14.05, рейс SU‑333.', 'Второй вариант — обратно 18.05.2097, рейс SU 102.',
         'Вариант 1: туда 11.05 — su101.', 'Вариант 2: вылет 14.05, рейс SU 333, обратно 18.05 — SU 102.',
         'Первый вариант:\nВылет 11.05.2097 — SU 101.', 'Вариант 2: вылет 14.05, рейс SU 333 Москва — Анталья.',
-        'Рейс SU 333, вылет 14.05.2097.', 'Возвращение 18.05.2097.', 'Рейс SU 333.']) {
+        'Рейс SU 333, вылет 14.05.2097.', 'Вариант 2: вылет 14.05, рейс SU 333, цена 214 000 ₽.', 'Возвращение 18.05.2097.', 'Рейс SU 333.']) {
       await field.fill(ok);
       await expect(locate,ok).toBeHidden();
       await expect(review).toBeEnabled();
@@ -513,7 +514,7 @@ base('Manager3 CORE keeps a flight number distinct from the same retired fare',a
   await page.locator('.m3in-write').click();
   const dialog=page.getByRole('dialog'), field=dialog.locator('textarea'), review=dialog.getByRole('checkbox');
   const group=dialog.locator('fieldset');
-  for (const price of ['7123','215000']) {
+  for (const price of ['7123','1234','215000']) {
     await dialog.locator('.m3in-trip-toggle').click();
     await dialog.locator('[data-trip=people]').fill('2');
     await fillTrip(group,'Море',price);
@@ -521,7 +522,7 @@ base('Manager3 CORE keeps a flight number distinct from the same retired fare',a
     await dialog.locator('[data-trip=until]').fill('2097-04-01T10:00');
     await dialog.locator('.m3in-trip-apply').click();
   }
-  for (const text of ['Рейс S7 123?', 'Рейс S7123.', 'Туда 11.05 — S7 123.']) {
+  for (const text of ['Рейс S7 123?', 'Рейс S7 1234?', 'Рейс S7-1234?', 'Рейс SU 1234?', 'Рейс S7123.', 'Туда 11.05 — S7 123.']) {
     await field.fill(text);
     await expect(review,text).toBeEnabled({timeout:1200});
   }
