@@ -1,6 +1,8 @@
 """Use the production sync shell against a private, disposable APP layout."""
 from pathlib import Path
 import fcntl
+from hashlib import sha256
+import json
 import shlex
 import subprocess
 import sys
@@ -13,6 +15,7 @@ import run_deploy_monitor_lock_regression as monitor
 ROOT = monitor.ROOT
 sys.path.insert(0, str(ROOT / 'tools'))
 from manager3_ui_pair import _operation
+import manager3_ui_package as ui
 
 VERSION = '1' * 64 + '-' + '2' * 64
 CANDIDATE = 'a' * 40
@@ -110,6 +113,8 @@ class DeployManager3Guard(unittest.TestCase):
         self.provision()
         self.execute(reject=True, prior='flock -u 8')
         self.execute(reject=True, between='flock -u 6')
+        self.execute(reject=True, between='flock -x 6')
+        self.execute(reject=True, between='flock -s 7')
         self.execute(reject=True, between='mkdir ../max-search-bot-private-logs/manager3-ui-operations/pending')
         (self.history / 'pending').rmdir()
         self.execute(reject=True, between='mv ../max-search-bot-private-logs/manager3-ui-releases/operation.lock old; '
@@ -121,8 +126,8 @@ class DeployManager3Guard(unittest.TestCase):
     def test_replaced_manager3_lock_during_wait(self):
         self.provision()
         script = self.prefix + self.guard + 'deploy_invalidate_writer_state'
-        with self.lock.open('rb') as reader:
-            fcntl.flock(reader, fcntl.LOCK_SH)
+        with self.lock.open('rb') as writer:
+            fcntl.flock(writer, fcntl.LOCK_EX)
             with subprocess.Popen(['bash', '-c', script], cwd=self.app, text=True,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
                 try:
@@ -134,18 +139,38 @@ class DeployManager3Guard(unittest.TestCase):
                         time.sleep(0.01)
                     self.lock.rename(self.top / 'old-lock')
                     self.lock.touch()
-                    fcntl.flock(reader, fcntl.LOCK_UN)
+                    fcntl.flock(writer, fcntl.LOCK_UN)
                     output, _ = proc.communicate(timeout=3)
                     self.assertNotEqual(proc.returncode, 0)
                     self.assertIn('lock_replaced', output)
                     self.assertEqual(self.receipt.read_text(), 'original')
                 finally:
-                    fcntl.flock(reader, fcntl.LOCK_UN)
+                    fcntl.flock(writer, fcntl.LOCK_UN)
                     if proc.poll() is None:
                         proc.kill()
 
     def test_shell_retains_all_locks_while_waiting_for_the_migration_fence(self):
         self.provision()
+        # After rollback, both the bundled page and in-flight links to the
+        # retained package must keep working during a long APP migration.
+        core = {}
+        for path in ui.INTERFACE_CORE:
+            data = (ROOT / path).read_bytes()
+            target = self.app / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            core[path] = sha256(data).hexdigest()
+        assets = {name: sha256(name.encode()).hexdigest() for name in ui.INTERFACE}
+        manifest = dict(schema='anytour.manager3-ui.v3', base=CANDIDATE, core=core, assets=assets)
+        wire = json.dumps(manifest, separators=(',', ':')).encode()
+        version = sha256(wire).hexdigest() + '-' + sha256(CANDIDATE.encode()).hexdigest()
+        retained = self.registry / version
+        retained.mkdir()
+        (retained / 'manifest.json').write_bytes(wire)
+        for name in assets:
+            (retained / name).write_text(name)
+        self.confirm('bundled', version)
+        self.confirm(version, 'bundled')
         script = self.prefix + self.guard + f'deploy_invalidate_writer_state\ndeploy_locked_migrations {CANDIDATE}'
         with subprocess.Popen(['bash', '-c', script], cwd=self.app, text=True, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
@@ -156,9 +181,27 @@ class DeployManager3Guard(unittest.TestCase):
                 else:
                     self.fail('migration fence not reached')
                 for lock in (self.top / 'monitor', self.private / 'hotel-catalogue-releases/operation.lock',
-                             self.private / 'manager2-style-releases/operation.lock', self.lock):
+                             self.private / 'manager2-style-releases/operation.lock'):
                     with lock.open('rb') as another, self.assertRaises(BlockingIOError):
                         fcntl.flock(another, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                # An independent PHP process opens the registry alone.
+                # Any attempt to take the monitor or catalogue locks would block.
+                php = r'''
+                    require 'services/Manager3WorkspaceAssets.php';
+                    $urls = Manager3WorkspaceAssets::previewUrls(getcwd());
+                    if (count($urls) !== 4) exit(1);
+                    foreach ($urls as $name => $url) {
+                        parse_str(parse_url($url, PHP_URL_QUERY), $q);
+                        if ($q['release'] !== 'bundled' ||
+                            !Manager3WorkspaceAssets::asset(getcwd(), 'bundled', $name, $q['sha']) ||
+                            Manager3WorkspaceAssets::asset(getcwd(), $argv[1], $name) !== $name) exit(2);
+                    }
+                '''
+                result = subprocess.run(['php', '-n', '-d', 'allow_url_fopen=0', '-r', php, version],
+                                        cwd=self.app, text=True, capture_output=True, timeout=3)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                with self.lock.open('rb') as another, self.assertRaises(BlockingIOError):
+                    fcntl.flock(another, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 (self.history / 'pending').mkdir()
                 output, _ = proc.communicate('public_log_fence_ok=' + CANDIDATE + '\n', timeout=5)
                 self.assertIn('manager3_core_guard=unconfirmed', output)
