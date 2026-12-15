@@ -6,6 +6,12 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const root=path.resolve(__dirname,'../..');
+// The UI-only PR cannot change this suite. Keep the original expectations
+// for the exact reader shipped with #2047, including after a rollback.
+// Any changed reader must enforce the stricter review before preview.
+const originalReader=crypto.createHash('sha256')
+  .update(fs.readFileSync(path.join(root,'manager3/manager3-inbox.mjs'))).digest('hex')===
+  '76189f29361f12a3aad4b8342e51edc4e0dca42dfc89c0e49405599b1128e485';
 const entry='/manager3/';
 const protectedPath='/manager/manager3-preview.php';
 // The actual M3.1 template and pinned bundled assets, synthetic preview only.
@@ -475,8 +481,18 @@ for (const width of [320,1160]) {
     await expect(only).toBeHidden();
     await check.click();
     await expect(field).toHaveValue(manual);
-    await field.fill('Второй дешевле. У него песчаный пляж.');
+    const outdated='Второй дешевле. У него песчаный пляж.';
+    await field.fill(outdated);
     await expect(check).toBeDisabled();
+    if (!originalReader) {
+      await expect(review).toBeDisabled();
+      await dialog.getByRole('button',{name:'Выделить сравнение'}).click();
+      await expect(field).toHaveValue(outdated);
+      expect(await field.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd))).toBe('Второй дешевле');
+      await field.pressSequentially('Первый дешевле');
+      await expect(field).toHaveValue('Первый дешевле. У него песчаный пляж.');
+      await expect(check).toBeDisabled();
+    }
     await review.check();
     await field.fill('У второго песчаный пляж.');
     await expect(review).not.toBeChecked();
@@ -717,9 +733,18 @@ base('Manager3 answer draft rejects expired insertion and preserves edited text 
   await modal.getByText('Вставить Ghost').click();
   await field.press('End');
   await field.pressSequentially(' 215000');
+  if (!originalReader) {
+    await expect(modal.locator('.m3in-check')).toBeDisabled();
+    await modal.getByRole('checkbox').check();
+  }
   await modal.getByText('Предпросмотр').click();
+  await expect(modal.locator('.m3in-answer')).toContainText('215000');
   await page.clock.fastForward(65000);
   await expect(field).toHaveValue('Подсказка для 1 215000');
+  if (!originalReader) {
+    await expect(modal.getByRole('checkbox')).not.toBeChecked();
+    await expect(modal.locator('.m3in-check')).toBeDisabled();
+  }
   await expect(modal.locator('.m3in-answer')).toBeEmpty();
   await expect(modal).toContainText('Сверьте');
   await expect(modal.getByText('Вставить Ghost')).toBeHidden();
