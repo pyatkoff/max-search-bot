@@ -4703,6 +4703,121 @@ for (const width of [320,390,430,700]) {
   });
 }
 
+for(const width of [320,1080]) {
+  base('Manager3 Ideas reopens the chosen trip for review with the current question at '+width,async({page})=>{
+    const {calls,errors,rows,change}=await switchInbox(page,width,true,true);
+    const write=page.locator('.m3in-write'), dialog=page.locator('.m3in-compose');
+    const field=dialog.locator('textarea'),pick=dialog.getByLabel('Поездка',{exact:true});
+    const finish=dialog.getByText('К диалогу',{exact:true});
+    const toggle=dialog.locator('.m3in-trip-toggle'), check=dialog.locator('.m3in-check');
+    const until=dialog.locator('[data-trip=until]'), apply=dialog.locator('.m3in-trip-apply');
+    const more=page.locator('.m3in-more'),sheet=page.locator('.m3in-sheet');
+    const choose=async()=>{if(width<701) await change.click()};
+    await write.click();
+    await field.fill('Поездка родителей');
+    await pick.selectOption('new');
+    await field.fill('Пляж песчаный.');
+    await field.evaluate(e=>e.setSelectionRange(5,13));
+    await toggle.click();
+    await dialog.locator('[data-trip=people]').fill('2');
+    await fillTrip(dialog.locator('fieldset'),'Север','214000');
+    await dialog.getByText('Добавить второй вариант').click();
+    const second=dialog.locator('fieldset').last();
+    await fillTrip(second,'Юг','209000','extra');
+    await second.locator('[data-trip=outFee]').fill('3000');
+    await second.locator('[data-trip=inFee]').fill('3000');
+    await until.fill('2097-04-01T10:00');
+    await apply.click();
+    await pick.selectOption('0');
+    await finish.click();
+    await choose();
+    await rows.nth(1).click();
+    await write.click();
+    await field.fill('Ответ другому человеку');
+    await finish.click();
+    await choose();
+    await more.nth(1).click();
+    await expect(sheet.getByText(/Сверить подборку/)).toHaveCount(0);
+    await sheet.locator('.m3in-close').click();
+    await more.first().click();
+    const resume=sheet.getByRole('button',{name:'Сверить подборку · поездка 2'});
+    await expect(resume).toBeVisible({timeout:1300});
+    await expect(sheet).not.toContainText(/Север|Юг|песчаный|214|215/);
+    expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,8]);
+    const stale=await resume.elementHandle();
+    await resume.click();
+    await stale.evaluate(e=>e.click());
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('№7');
+    await expect(dialog.locator('.m3in-question')).toHaveText('Версия 3');
+    await expect(pick).toHaveValue('1');
+    await expect(dialog.locator('.m3in-trips')).toBeVisible();
+    await expect(dialog.locator('[data-trip=hotel]').first()).toHaveValue('Север');
+    await expect(second.locator('[data-trip=hotel]')).toHaveValue('Юг');
+    await expect(dialog.locator('.m3in-trip-result')).toContainText('215 000');
+    await expect(until).toHaveValue('');
+    await expect(apply).toBeDisabled();
+    await expect(check).toBeDisabled();
+    await expect(field).toHaveValue('Пляж песчаный.');
+    expect(await field.evaluate(e=>[e.selectionStart,e.selectionEnd])).toEqual([5,13]);
+    await until.fill('2097-04-01T10:00');
+    await apply.click();
+    await check.click();
+    await expect(dialog.locator('.m3in-answer')).toContainText('Пляж песчаный.');
+    await expect(dialog.locator('.m3in-answer')).toContainText('215 000');
+    await expect(dialog.locator('.m3in-answer')).not.toContainText(/родителей|другому/);
+    expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,8,7]);
+    expect(errors).toEqual([]);
+  });
+}
+
+for(const outcome of ['denied','blur','another guest']) {
+  base('Manager3 Ideas cancels delayed trip review on '+outcome,async({page})=>{
+    const {calls,errors,rows,bubble}=await switchInbox(page,1080,true,true);
+    const editor=page.locator('.m3in-compose');
+    await page.locator('.m3in-write').click();
+    await editor.locator('.m3in-trip-toggle').click();
+    await editor.locator('[data-trip=hotel]').fill('Сохранённый отель');
+    await editor.getByText('К диалогу').click();
+    await page.locator('.m3in-more').first().click();
+    const resume=page.getByRole('button',{name:'Сверить подборку',exact:true});
+    const stale=await resume.elementHandle();
+    let release,started,finished;
+    const gate=new Promise(done=>release=done);
+    const requested=new Promise(done=>started=done);
+    const replied=new Promise(done=>finished=done);
+    await page.route('**/manager/manager3-read.php',async route=>{
+      const {action,conversation_id:id}=route.request().postDataJSON();
+      calls.push([action,id]);
+      started();
+      await gate;
+      try {
+        await route.fulfill({status:outcome==='denied'?403:200,headers:{'Cache-Control':'no-store'},
+          json:{ok:true,viewer_id:2,conversation:{id,channel:'telegram',project_key:'anytour',display_name:'Мария'},
+            history:{mode:'latest',has_more:false},messages:[{id:10,conversation_id:id,sender_type:'customer',
+              text:'Поздний ответ',created_at:'2025-01-01T10:00:00Z'}]}});
+      } finally {finished()}
+    },{times:1});
+    try {
+      await resume.click();
+      await requested;
+      await expect(editor).toHaveCount(0);
+      if(outcome==='another guest') {
+        await rows.nth(1).click();
+        await expect(bubble).toHaveText('Версия 2');
+      } else if(outcome==='blur') await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    } finally {release()}
+    await replied;
+    await stale.evaluate(e=>e.click());
+    if(outcome==='denied') await expect(page.locator('.m3in-notice')).toContainText('Не удалось открыть диалоги');
+    if(outcome==='another guest') await expect(bubble).toHaveText('Версия 2');
+    else await expect(rows).toHaveCount(0);
+    await expect(page.locator('dialog,[data-trip]')).toHaveCount(0);
+    expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,7,...(outcome==='another guest'?[8]:[])]);
+    expect(errors).toEqual([]);
+  });
+}
+
 base('Manager3 CORE mobile switch preserves manual edits and rejects inactive controls',async({page})=>{
   const {calls,errors,rows,change,bubble}=await switchInbox(page,390);
   const write=page.locator('.m3in-write'), field=page.locator('.m3in-compose textarea');
