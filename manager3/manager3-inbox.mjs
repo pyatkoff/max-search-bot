@@ -170,7 +170,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   let composer=null;
   // A working quote is separate from the editable answer. Never use a price
-  // parsed from chat, Ghost or the other offer. Both fees cover ONE shared bag.
+  // parsed from chat, Ghost or the other offer. Fees are the group totals for each leg.
   const hasDraft=row=>journeys.get(draftKey(row))?.items.some(item=>item.draft || item.plan) || false;
   function kopecks(raw) {
     const match=/^([0-9]{1,9}|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3}){1,2})(?:[.,]([0-9]{1,2}))?$/.exec(raw?.trim());
@@ -178,28 +178,58 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   const rubles=n=>Math.floor(n/100).toLocaleString('ru-RU')+(n%100?','+String(n%100).padStart(2,'0'):'')+' ₽';
   const dateLabel=date=>date.split('-').reverse().join('.');
-  function tripSummary(plan) {
+  function childAges(raw,people) {
+    if (raw.length>395) return null;
+    if (!raw.trim()) return '';
+    const ages=raw.split(',').map(age=>age.trim());
+    if (people && ages.length>Number(people)) return null;
+    return ages.every(age=>/^(?:[0-9]|1[0-7])$/.test(age)) ? ages.join(', ') : null;
+  }
+  const withoutBags=plan=>plan.outBags==='0' && plan.inBags==='0';
+  const validBags=plan=>[plan.outBags,plan.inBags].every(n=>/^(?:0|[1-9]\d?)$/.test(n));
+  function checkedBaggage(plan,offer) {
+    const outBags=Number(plan.outBags), inBags=Number(plan.inBags);
+    const none=withoutBags(plan), bag=none?'':offer.bag;
+    if (!none && !['included','extra'].includes(bag)) return null;
+    // The operator quotes the group. Never assume identical per-piece rates,
+    // or count an empty direction as an unknown charge.
+    const outFee=outBags && bag==='extra'?kopecks(offer.outFee):0;
+    const inFee=inBags && bag==='extra'?kopecks(offer.inFee):0;
+    if (outFee===null || inFee===null) return null;
+    let baggage='Без сдаваемого багажа';
+    if (bag) {
+      baggage='Сдаваемый багаж (мест) — туда '+outBags+', обратно '+inBags+'. ';
+      if (bag==='included') baggage+='Включён в стоимость';
+      else {
+        const charges=[];
+        if (outBags) charges.push('туда '+rubles(outFee));
+        if (inBags) charges.push('обратно '+rubles(inFee));
+        baggage+='В итог входит доплата за группу '+charges.join(' и ');
+      }
+    }
+    return {baggage,bag,outBags,inBags,outFee,inFee};
+  }
+  function tripSummary(plan,ages=childAges(plan.ages,plan.people)) {
+    if (ages===null || !validBags(plan)) return null;
     if (!/^[1-9]\d?$/.test(plan.people)) return null;
     const lines=[], facts=[];
     for (const offer of plan.offers) {
-      const {hotel,depart,back,outbound,inbound,bag}=offer;
+      const {hotel,depart,back,outbound,inbound}=offer;
       if (!hotel?.trim() || !outbound?.trim() || !inbound?.trim() ||
           !/^\d{4}-\d\d-\d\d$/.test(depart) || !/^\d{4}-\d\d-\d\d$/.test(back) ||
           back<depart || new Date(depart+'T23:59:59').getTime()<=Date.now()) return null;
-      const base=kopecks(offer.base);
-      if (!base || !['included','extra'].includes(bag)) return null;
-      let total=base, baggage='один чемодан включён в обе стороны';
-      if (bag==='extra') {
-        const outward=kopecks(offer.outFee), home=kopecks(offer.inFee);
-        if (outward===null || home===null) return null;
-        total+=outward+home;
-        baggage='один чемодан, в итог входит доплата туда '+rubles(outward)+' и обратно '+rubles(home);
-      }
-      facts.push({hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),base,baggage,total});
-      lines.push(hotel.trim()+' · '+rubles(total)+' за всех\n'+dateLabel(depart)+' — '+outbound.trim()+
-        '\n'+dateLabel(back)+' — '+inbound.trim()+'\nБагаж — '+baggage+'.');
+      const base=kopecks(offer.base), checked=checkedBaggage(plan,offer);
+      if (!base || !checked) return null;
+      const total=base+checked.outFee+checked.inFee;
+      const room=offer.room?.trim() || '';
+      facts.push({hotel:hotel.trim(),room,depart,back,outbound:outbound.trim(),inbound:inbound.trim(),
+        base,total,people:Number(plan.people),...checked});
+      const stay=room?hotel.trim()+', номер «'+room+'»':hotel.trim();
+      lines.push(stay+' · '+rubles(total)+' за всех\n'+dateLabel(depart)+' — '+outbound.trim()+
+        '\n'+dateLabel(back)+' — '+inbound.trim()+'\n'+checked.baggage+'.');
     }
-    return {text:'Туристов — '+plan.people+'.\n'+lines.join('\n\n'),people:plan.people,facts};
+    const party='Туристов — '+plan.people+'.'+(ages?' Возраст детей — '+ages+'.':'');
+    return {text:party+'\n'+lines.join('\n\n'),people:plan.people,ages,outBags:plan.outBags,inBags:plan.inBags,facts};
   }
 
   // Compare only confirmed values from this trip. Never infer conditions from a message.
@@ -216,38 +246,534 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     else if (!next) lines.push('Подборка убрана. Проверьте текст без расчёта.');
     else {
       if (old.people!==next.people) lines.push('Туристов — '+old.people+' → '+next.people);
+      if (old.ages!==next.ages) lines.push('Возраст детей — '+(old.ages||'не указан')+' → '+(next.ages||'не указан'));
+      const counts=[];
+      if (old.outBags!==next.outBags) counts.push('туда '+old.outBags+' → '+next.outBags);
+      if (old.inBags!==next.inBags) counts.push('обратно '+old.inBags+' → '+next.inBags);
+      if (counts.length) lines.push('Мест багажа — '+counts.join(', '));
       for (let i=0;i<Math.max(old.facts.length,offers.length);i++) {
         const a=old.facts[i], b=offers[i], changes=[];
         if (!a || !b) changes.push(b?'добавлен':'убран');
         else {
           if (a.total!==b.total) changes.push(rubles(a.total)+' → '+rubles(b.total));
-          if (a.hotel!==b.hotel) changes.push('отель или номер');
+          if (a.hotel!==b.hotel) changes.push('отель '+a.hotel+' → '+b.hotel);
+          if (a.room!==b.room) changes.push('номер '+(a.room||'не указан')+' → '+(b.room||'не указан'));
           if (a.depart!==b.depart || a.back!==b.back) changes.push('даты');
           if (a.outbound!==b.outbound || a.inbound!==b.inbound) changes.push('рейс или маршрут');
-          if (a.baggage!==b.baggage) changes.push('багаж');
+          if (a.bag!==b.bag || a.outFee!==b.outFee || a.inFee!==b.inFee) changes.push('багаж');
         }
         if (changes.length) lines.push('Вариант '+(i+1)+' · '+changes.join(', '));
       }
-      if (offers.length===2) {
-        const delta=offers[0].total-offers[1].total;
-        lines.push(delta?'Вариант '+(delta<0?1:2)+' дешевле на '+rubles(Math.abs(delta))+' за всех.':'Итоги за всех равны.');
-      }
+      if (offers.length===2) lines.push(compareTotals(offers));
     }
-    item.revision={message:lines.join('\n'),retired};
+    // Remember names, not previous offers. A second change must not make
+    // the original category look current again merely because the totals agree.
+    const names=item.revision?.names || {hotel:new Set(),room:new Set()};
+    for (const offer of old?.facts || []) {
+      for (const field of ['hotel','room']) if (offer[field]) names[field].add(stayKey(offer[field]));
+    }
+    item.revision={message:lines.join('\n'),retired,names};
   }
 
-  // This catches explicit previous totals, not all ways of quoting a price.
-  // A separate review covers conclusions without numbers and other wording.
-  function oldTotal(text,retired) {
-    if (!retired?.size) return false;
-    const amounts=canonical(text).matchAll(/(?:^|[^0-9.,])(\d{1,3}(?: \d{3}){1,3}|\d{1,10})(?:[.,](\d{1,2}))?(?!\d|[.,]\d)(?:\s*(тыс(?:яч[аиу]?)?|₽|руб(?:лей|ля|ль)?|р)(?![а-яё]))?/giu);
-    for (const [,whole,fraction,unit] of amounts) {
-      const cents=Number(whole.replaceAll(' ',''))*100+Number((fraction||'').padEnd(2,'0'));
-      // A small bare number can be a room, date or flight number.
-      if (!unit && cents<100000) continue;
-      if (retired.has(cents*(/^т/i.test(unit)?1000:1))) return true;
+  // A fee for one leg must never validate the other leg, even if the total is unchanged.
+  function baggageFee(part) {
+    const direction=/^(туда и обратно|в обе стороны|туда|обратно) | (туда и обратно|в обе стороны|туда|обратно)$/u.exec(part);
+    const leg=direction?.[1] || direction?.[2];
+    const price=direction ? part.replace(direction[0],'') : part;
+    const money=/^([\d ]+(?:[.,]\d{1,2})?) *(?:₽|руб(?:лей|ля|ль)?)$/u.exec(price);
+    const amount=money && kopecks(money[1]);
+    if (amount===null) return null;
+    return {leg,amount};
+  }
+
+  function baggageClaim(phrase) {
+    const fee=/^доплата за (?:багаж|чемодан) *[:—–-]? *(.+)$/u.exec(phrase);
+    if (fee) {
+      const single=baggageFee(fee[1]);
+      const amounts=single?[single]:fee[1].split(/ и |, /u).map(baggageFee);
+      if (!single && (amounts.length!==2 || !amounts.some(a=>a?.leg==='туда') ||
+          !amounts.some(a=>a?.leg==='обратно'))) return null;
+      return ({outFee,inFee})=>amounts.every(({leg,amount})=>
+        amount===(leg==='туда'?outFee:leg==='обратно'?inFee:outFee+inFee));
     }
+
+    // A missing bag also costs zero. Check the allowance before the charge.
+    const pair=/^(?:сдаваемый )?багаж(?: \(мест\))? *[:—–-]? *туда (\d{1,2}), обратно (\d{1,2})$/u.exec(phrase);
+    if (pair) return o=>o.outBags===Number(pair[1]) && o.inBags===Number(pair[2]);
+    const text=phrase.replace(/ ?[:—–-] ?/gu,' ');
+    const direction=/(?:^| )(туда и обратно|в обе стороны|туда|обратно)(?= |$)/u.exec(text);
+    const leg=direction?.[1];
+    const body=direction?text.replace(direction[0],'').trim():text;
+    if (/^(?:без (?:сдаваемого )?багажа|(?:сдаваемого )?багажа нет)$/u.test(body))
+      return o=>(leg==='обратно' || !o.outBags) && (leg==='туда' || !o.inBags);
+
+    const status=/ ((?:не )?включ[её]н[ыа]?(?: без доплаты| в (?:цену|стоимость|тариф))?|без доплаты|бесплатно|бесплатны[йе]|за доплату|платны[йе]|оплачива(?:ется|ются) отдельно)$/u.exec(body);
+    const subject=status?body.slice(0,status.index):body;
+    const shared=subject.endsWith(' на двоих');
+    const noun=subject.replace(/ на двоих$/u,'');
+    const each=noun==='по одному чемодану на каждого';
+    const bag=/^(?:сдаваемый )?багаж$/u.test(noun);
+    const count=/^(?:(?:сдаваемый )?багаж )?(?:(\d{1,2}|один|одно|два|три|четыре|пять) )?(чемодан(?:а|ов)?|мест[ао]?)(?: багажа)?$/u.exec(noun);
+    if (bag ? !status : !count && !each) return null;
+    if (count?.[2].startsWith('мест') && !noun.includes('багаж')) return null;
+    const words={один:1,одно:1,два:2,три:3,четыре:4,пять:5};
+    const number=bag || each?null:words[count[1]] ?? Number(count[1] || 1);
+    const paid=status && /^(?:не включ|за доплату|платны|оплачива)/u.test(status[1]);
+    function matches(bags,fee,people) {
+      const expected=each?people:number;
+      return (expected===null?bags>0:bags===expected) && (!status || (bags>0 && (fee>0)===paid));
+    }
+    return o=>(!shared || o.people>=2) && (leg==='обратно' || matches(o.outBags,o.outFee,o.people)) &&
+      (leg==='туда' || matches(o.inBags,o.inFee,o.people));
+  }
+
+  // Use the same grammar both to identify a shortened quote and to check
+  // its conditions. Free text between a bare name and a fare isn't a quote.
+  function offerConditions(phrase,numbered,strict=false) {
+    // Keep the two directions of a single allowance together.
+    const terms=phrase.replace(/туда и обратно /gu,'в обе стороны ');
+    const parts=terms.split(/(?:, | и )(?=(?:(?:туда|обратно)(?: ?[:—–-] ?| ))?(?:багаж|сдаваемый багаж|без (?:сдаваемого )?багажа|(?:(?:\d{1,2}|один|два|три|четыре|пять) )?чемодан|доплата за|рейс|вылет|возвращение|обратный рейс|(?:туда|обратно) (?=рейс |\d{1,2}\.\d)))/u);
+    const baggage=parts.map(baggageClaim);
+    const rest=parts.filter((_,i)=>!baggage[i]).join(', ');
+    const flight=rest && flightClaim(rest,numbered,strict);
+    return {flight,baggage,recognized:!!flight || baggage.every(Boolean)};
+  }
+
+  // Test date and flight together on a single leg. A different offer or the
+  // return leg must not substantiate a stale outbound flight.
+  function flightClaim(text,numbered,strict) {
+    // Keep the original amount in reviewDraft. A trailing fare must not hide a flight.
+    if (!strict) text=text.split(/, (?=(?:цена|стоимость|итого|всего|доплата)(?: |:))/u,1)[0];
+    // When the flight comes first, pair it with its own date before
+    // splitting the outbound and return legs (in either order).
+    if (text.startsWith('рейс ')) {
+      text=text.replace(/(рейс [a-zа-яё0-9]{2}[ -]?\d{1,4}[a-zа-яё]?), ((?:вылет(?: туда| обратно)?|возвращение|обратно|туда) \d{1,2}\.\d{1,2}(?:\.\d{4})?)(?=$|, | и )/gu,'$2, $1');
+    }
+    const legs=text.split(/(?:, | и )(?=(?:обратно|возвращение|обратный рейс|рейс обратно|вылет|туда|рейс туда) )/u);
+    if (legs.length===1) return legClaim(text,numbered);
+    const claims=legs.map(leg=>legClaim(leg,numbered)).filter(Boolean);
+    if (strict && claims.length!==legs.length) return null;
+    return claims.length ? offer=>claims.every(matches=>matches(offer)) : null;
+  }
+
+  function legClaim(text,numbered) {
+    text=text.replace(/^(рейс [a-zа-яё0-9]{2}[ -]?\d{1,4}[a-zа-яё]?), ((?:вылет|возвращение|обратно) .+)$/u,'$2, $1');
+    const direction=/^(вылет обратно|вылет туда|вылет|обратный рейс|возвращение|рейс обратно|рейс туда|туда|обратно)(?: ?[:—–-] ?| )/.exec(text);
+    if (direction) text=text.slice(direction[0].length);
+    let date=/^(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?(?=$| |,|[—–-])/.exec(text);
+    // A time is not a verified date. Still check any flight following it.
+    if (date && !date[3] && (!Number(date[1]) || !Number(date[2]) || Number(date[2])>12)) date=null;
+    if (date) text=text.slice(date[0].length).trimStart();
+    text=text.replace(/^(?:в )?\d{1,2}[:.]\d{2}(?=$| |,|[—–-])/,'').replace(/^ ?[,—–-]? ?/,'');
+    // Limit free text to an explicit flight designator. Do not treat
+    // "на 14" or "до 20" as an airline followed by a flight number.
+    const flight=/^(?:рейс )?([a-z][a-z0-9]|\d[a-z]|[а-яё]{2})[ -]?(\d{1,4}[a-zа-яё]?)(?: [\p{L} -]+ [—–-] [\p{L} -]+)?$/u.exec(text);
+    if (text && (!flight || /^(?:до|по|за|из|на|от|со|во|об|ок|не|мы|их|вы)$/u.test(flight[1]))) return null;
+    if (!direction && !numbered && !(date && flight) && !text.startsWith('рейс ')) return null;
+    if (!flight && !date) return null;
+    // The form also accepts a city pair alongside the flight number.
+    const code=flight && new RegExp('(?:^|[^a-zа-яё0-9])'+flight[1]+'[ -]?'+flight[2]+'(?![a-zа-яё0-9])','u');
+    function matches(day,flight) {
+      if (date) {
+        const [year,month,dayOfMonth]=day.split('-');
+        if (Number(date[1])!==Number(dayOfMonth) || Number(date[2])!==Number(month) ||
+            (date[3] && date[3]!==year)) return false;
+      }
+      return !code || code.test(canonical(flight).toLowerCase());
+    }
+    const back=direction && /обрат|возвращение/.test(direction[1]);
+    return offer=>(!back && matches(offer.depart,offer.outbound)) ||
+      ((!direction || back) && matches(offer.back,offer.inbound));
+  }
+
+  const horizontalSpace=/[ \t\u00a0\u2009\u202f]/gu;
+  function fareParty(text) {
+    // A room or a suitcase for two in a neighbouring clause is not a fare for two.
+    for (const group of text.matchAll(/ (на|за) +(двоих|троих|четверых|пятерых|[1-9]\d? +(?:человека?|турист(?:а|ов)?))(?= |[,:—–-]|$)/giu)) {
+      const before=canonical(text.slice(0,group.index).trimEnd());
+      if (/(?:^|, *)(?:тур(?: +стоит)?|(?:полная +)?цена(?: +тура)?|стоимость(?: +тура)?|итого|всего)(?: *(?:[:—–-] *)?\d{1,9}(?: \d{3}){0,2}(?:[.,]\d{1,2})? *(?:тыс(?:яч[аиу]?)? *)?(?:₽|руб(?:лей|ля|ль)?|р)?)?$/iu.test(before)) return group;
+    }
+    return null;
+  }
+  const tripFieldLimit=120;
+  const stayKey=name=>canonical((name||'').trim()).toLowerCase();
+  // Without quotes, only recognize a whole name confirmed on this trip.
+  // A bare category also needs an explicit price, never a mention in prose.
+  function plainStay(text,offers,revision) {
+    // A copied tripSummary line starts with the hotel, without an "Отель"
+    // label. Keep the optional room and fare bound to that same offer.
+    if (text.includes('·') && / за всех *$/iu.test(text)) {
+      const hotel=stayAt(text,0,'hotel',offers,revision);
+      if (hotel && /^(?:, *номер +«[^»]+»)? *· *\d/iu.test(text.slice(hotel.end))) return hotel;
+    }
+    const label=/^(отель|номер|категория номера)(?: *[:—–-] *| +)/iu.exec(text);
+    const field=label?.[1].toLowerCase()==='отель'?'hotel':'room';
+    const marked=label && stayAt(text,label[0].length,field,offers,revision);
+    if (label && !/^(?:отель|номер) +[^ :—–-]/iu.test(text)) return marked;
+    // "Номер Люкс" may be the full supplier name or a label plus "Люкс".
+    // Quotes or a colon specify the label unambiguously. Otherwise keep both
+    // current interpretations until the offer, flight, bags and fare agree.
+    const literal=stayAt(text,0,field,offers,revision,!label);
+    if (!marked || !literal) return marked || literal;
+    if (literal.end!==marked.end) return literal.end>marked.end?literal:marked;
+    const current=claim=>offers.some(offer=>stayKey(offer[field])===claim.key);
+    if (!current(literal)) return marked;
+    if (!current(marked)) return literal;
+    return {...literal,alternative:marked.key};
+  }
+
+  function stayAt(text,start,field,offers,revision,requireFare=false) {
+    const part=text.slice(start);
+    // A separator can belong to the name itself ("Стандарт — вид на море").
+    // Check the longest complete name first, within the editor's field limit.
+    const ends=[];
+    for (const match of part.matchAll(/[,·:—–]| - | стоит |$/giu)) {
+      const stop=part.slice(0,match.index).trimEnd().length;
+      if (stop>tripFieldLimit) break;
+      ends.push(stop);
+    }
+    for (const stop of ends.reverse()) {
+      const name=part.slice(0,stop);
+      if (!/\p{L}/u.test(name)) continue;
+      const key=stayKey(name);
+      if (!offers.some(offer=>stayKey(offer[field])===key) && !revision?.names?.[field].has(key)) continue;
+      const end=start+name.length;
+      if (requireFare) {
+        const tail=text.slice(end).trimStart();
+        const fare=linkedFare(tail,null,true);
+        if (!fare) return null;
+        // Only bind a price across a recognized condition, not a side note.
+        if (fare.labelIndex) {
+          const terms=canonical(tail.slice(0,fare.labelIndex).replace(/^, */u,'')).toLowerCase();
+          if (!offerConditions(terms,false,true).recognized) return null;
+        }
+      }
+      return {field,key,start,end};
+    }
+    return null;
+  }
+
+  function namedStay(text,offers,revision) {
+    const claims=[];
+    let length=0;
+    while (claims.length<2) {
+      const part=text.slice(length);
+      const match=/^(отель|номер|категория номера) *[:—–-]? *[«"“]([^»"”]+)[»"”](?= *[,·:—–-]| +стоит | *$)/iu.exec(part);
+      if (match) {
+        const field=match[1].toLowerCase()==='отель'?'hotel':'room';
+        const name=match[2], end=length+match[0].length-1;
+        claims.push({field,key:stayKey(name),start:end-name.length,end});
+        length=end+1;
+      } else {
+        const claim=plainStay(part,offers,revision);
+        if (!claim) break;
+        claims.push({...claim,start:length+claim.start,end:length+claim.end});
+        length+=claim.end;
+      }
+      length+=/^ *(?:, *)?/u.exec(text.slice(length))[0].length;
+    }
+    return {claims,length};
+  }
+
+  // Extract only an explicit whole-party price. Preserve the original spelling
+  // and offsets so editing the amount cannot change the itinerary or the notes.
+  function linkedFare(raw,group,named,{timed=false,numbered=false}={}) {
+    const spaced=raw.replace(horizontalSpace,' ');
+    // Preserve selection offsets when the group is part of the price label.
+    const source=group?spaced.slice(0,group.index)+' '.repeat(group[0].length)+
+      spaced.slice(group.index+group[0].length):spaced;
+    const direct=named && /^(?:стоит +|[·:—–-] *)/iu.exec(source);
+    const bare=(timed || numbered) && /^(?=\d)/u.exec(source);
+    const label=direct || /(?:^|, *)(?:(?:полная )?цена(?: тура)?|стоимость(?: тура)?|итого|всего|тур +стоит)(?: за всех)?(?: *[:—–-] *| +)/iu.exec(source) || bare;
+    if (!label) return null;
+    const start=label.index+label[0].length;
+    const price=/^((\d{1,3}(?: \d{3}){1,2}|\d{1,9})([.,]\d{1,2})?(?: *(тыс(?:яч[аиу]?)?))?(?: *(?:₽|руб(?:лей|ля|ль)?|р))?)(?: +за всех)?(?:,? +(?:действует +)?до +(?:[01]?\d|2[0-3]):[0-5]\d)? *(?=$|, *[а-яё])/iu.exec(source.slice(start));
+    if (!price) return null;
+    const [clause,amount,whole,fraction,thousands]=price;
+    const value=kopecks(whole+(fraction||''))*(thousands?1000:1);
+    // “Вариант 2 — 214 000 ₽” states a fare without a price label.
+    // A number alone here can also be a year or a reference.
+    if (!thousands && !/[₽р]/iu.test(amount) &&
+        (value<100000 || (label===bare && !timed && !/ за всех/iu.test(clause)))) return null;
+    const remaining=raw.slice(start+clause.length).replace(/^,\s*/u,'');
+    return {value,start,end:start+amount.length,group,labelIndex:label.index,
+      terms:[raw.slice(0,label.index),remaining].filter(Boolean).join(', ')};
+  }
+
+  function fareConflict(fare,candidates,start) {
+    const totals=new Set(candidates.map(offer=>offer.total));
+    const conflict=totals.size===1?'Итог по этим условиям — '+rubles(candidates[0].total)+' за всех. Исправьте сумму в тексте.':
+      'Сумма не совпадает с условиями. Сверьте вариант и полную цену.';
+    return {required:true,conflict,range:[start+fare.start,start+fare.end],action:'Выделить сумму'};
+  }
+
+  function compareTotals(offers) {
+    const delta=offers[0].total-offers[1].total;
+    return delta?'Вариант '+(delta<0?1:2)+' дешевле на '+rubles(Math.abs(delta))+' за всех.':'Итоги за всех равны.';
+  }
+
+  // Compare complete group totals only. A question, an individual service
+  // or a conditional saving is not a claim about the order of the offers.
+  function comparisonConflict(raw,offers,start,revision) {
+    const conflict=(end=raw.length)=>{
+      const message=offers.length===2 ? compareTotals(offers) : 'В подборке остался один вариант.';
+      const shown=revision?.message?.endsWith(message);
+      return {required:true,conflict:(shown?'':message+' ')+'Сверьте вывод с итогами. Исправьте фразу или уберите её.',
+        range:[start,start+end],action:'Выделить сравнение'};
+    };
+    const baggageSuffix=/ с +(?:багажом|уч[её]том +багажа)$/iu;
+    const source=raw.trimEnd().replace(horizontalSpace,' ').replace(baggageSuffix,'').trimEnd();
+    const text=canonical(source).toLowerCase();
+    if (/^(?:оба варианта стоят одинаково|итоги(?: за всех)? равны|цены одинаковые)$/u.test(text)) {
+      return (offers.length!==2 || offers[0].total!==offers[1].total) && conflict();
+    }
+    const relative=/^у (первого|второго)(?: варианта)? (?:цена (ниже|выше)|(ниже|выше) цена)$/u.exec(text);
+    if (relative) {
+      if (offers.length!==2) return conflict();
+      const [own,other]=relative[1]==='первого'?offers:[offers[1],offers[0]];
+      const wrong=(relative[2]||relative[3])==='ниже'?own.total>=other.total:own.total<=other.total;
+      return wrong && conflict();
+    }
+    const label=/^(?:(первый|второй)(?: вариант)?|вариант №? ?([12])) (дешевле|дороже|выгоднее)(?:(?: (первого|второго)(?: варианта)?)|(?:, чем (первый|второй)(?: вариант)?))?(?: с багажом)?/u.exec(text);
+    if (!label) return false;
+    const first=label[1]==='первый' || label[2]==='1';
+    if (label[4]===(first?'первого':'второго') || label[5]===(first?'первый':'второй')) return false;
+    // A difference followed by a full fare refers to the same option.
+    // Split at the price label in the source, never at a decimal comma.
+    // The fare can name the party before or after the amount. Its offsets
+    // here include the option label, unlike the body used by reviewTerms.
+    const fare=linkedFare(source,fareParty(source),false);
+    const comparison=fare ? canonical(fare.terms.trimEnd()).toLowerCase().replace(baggageSuffix,'') : text;
+    const tail=comparison.slice(label[0].length);
+    const price=/^( на |, всего )(\d{1,3}(?: \d{3}){1,2}|\d{1,9})([.,]\d{1,2})? *(тыс(?:яч[аиу]?)?)? *(₽|руб(?:лей|ля|ль)?|р)?(?: за всех)?$/u.exec(tail);
+    if (tail && tail!==' за всех' && !price) return false;
+    // 'Выгоднее' alone may describe the location or another amenity.
+    if (label[3]==='выгоднее' && !(price && price[1]===' на ' && (price[4] || price[5]))) return false;
+    if (offers.length!==2) return conflict();
+    const [own,other]=first?offers:[offers[1],offers[0]];
+    const delta=own.total-other.total;
+    const wrong=label[3]==='дороже'?delta<=0:delta>=0;
+    const value=price && kopecks(price[2]+(price[3]||''))*(price[4]?1000:1);
+    if (wrong || (price && value!==(price[1]===' на '?Math.abs(delta):own.total))) {
+      return conflict(fare && price ? raw.slice(0,fare.labelIndex).trimEnd().length : raw.length);
+    }
+    // Keep a simple comparison together. If both amounts are present,
+    // allow correcting the full fare without selecting the checked difference.
+    if (fare && fare.value!==own.total) return price ? fareConflict(fare,[own],start) : conflict();
     return false;
+  }
+
+  // Keep offsets in the original draft. A line break after an option label and
+  // abbreviations within an amount are not statement boundaries.
+  function statementSource(text) {
+    return text.replace(/(?:(?:первый|второй) вариант|вариант №? ?[12]):[ \t]*\n/giu,s=>s.slice(0,-1)+' ')
+      .replace(/тыс\.(?=р\.)/giu,s=>s.slice(0,-1)+' ')
+      .replace(/(?:тыс|руб|[\d \u00a0\u2009\u202f]р)\.(?=[ \t\u00a0\u2009\u202f]*(?:туда|обратно|и |,|\?|₽|руб|р\.|за |без |на |с |при |по |если |до +\d|действует +до |актуальна +до ))/giu,
+        (s,offset,input)=>/^[ \t\u00a0\u2009\u202f]+[А-ЯЁ](?:[а-яё]|\s)/u.test(input.slice(offset+s.length))?s:s.slice(0,-1)+' ');
+  }
+
+  // Check only explicit group statements. A room type, baggage allowance
+  // or question does not identify the party that a total was quoted for.
+  function partyConflict(raw,quote,group) {
+    const text=raw.replace(horizontalSpace,' ').toLowerCase();
+    const count=/^туристов *[—:–-]? *(\d{1,2})$/u.exec(text);
+    const people=count?.[1] || (group && ({двоих:2,троих:3,четверых:4,пятерых:5}[group[2]] || parseInt(group[2],10)));
+    if (people && Number(people)!==Number(quote.people)) {
+      const offset=group?group.index+1:0;
+      return {offset,end:group?group.index+group[0].length:raw.length,
+        conflict:'В подборке туристов — '+quote.people+'. Проверьте, на кого рассчитан тур.'};
+    }
+    const children=/^возраст детей *[—:–-]? *(\d{1,2}(?: *, *\d{1,2})*)$/u.exec(text);
+    const child=/^реб[её]нку +(\d{1,2}) +(?:год|года|лет)$/u.exec(text);
+    const ages=quote.ages?quote.ages.split(', '):[];
+    if ((children && children[1].split(/ *, */u).sort().join()!==ages.sort().join()) ||
+        (child && !ages.includes(child[1]))) {
+      return {offset:0,end:raw.length,conflict:'Сверьте возраст детей в тексте и в подборке.'};
+    }
+    return null;
+  }
+
+  // Only compare an explicit fare deadline with the manager's local input.
+  // Do not infer a date from a clock or interpret a callback time as a fare.
+  function reviewDeadline(raw,quote,revision,start) {
+    if (!/до +\d/iu.test(raw)) return null;
+    const [day,time]=quote.validUntil.split('T');
+    const date=dateLabel(day);
+    const deadlines=/(?:, *| +)(?:(?:действует|актуальн[ао]?|зафиксирована) +)?до +((?:(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))? +)?(\d{1,2}):(\d{2}))(?![\d:])/giu;
+    const label=/(?:^|[^\p{L}])(?:(?:цена|стоимость)(?: +тура)?|тур +стоит|тариф|итого|всего)(?: +за всех)? *[:—–-]? *$/iu;
+    const amount=/(?:\d{1,3}(?: \d{3}){1,2}|\d{1,9})(?:[.,]\d{1,2})? *(?:тыс(?:яч[аиу]?)? *)?(?:₽|руб(?:лей|ля|ль)?|р)?$/iu;
+    let terms=raw, matched=false;
+    for (const match of raw.matchAll(deadlines)) {
+      const prefix=raw.slice(0,match.index).trimEnd().replace(/ +за всех$/iu,'');
+      const sum=amount.exec(prefix);
+      const lead=sum?prefix.slice(0,sum.index).trimEnd():prefix;
+      // Payment and service deadlines (e.g. a deposit) are independent.
+      // Only a standalone sum, a price label or a named offer binds the time.
+      if (!label.test(lead)) {
+        if (!sum || !/[₽рт]/iu.test(sum[0])) continue;
+        const offer=prefix.replace(/^(?:(?:первый|второй) +вариант|вариант *№? *[12]) *[:—–-]? */iu,'');
+        if (offer!==sum[0]) {
+          const stay=namedStay(offer,quote.facts,revision);
+          if (!stay.length || offer.slice(stay.length).replace(/^(?:стоит +|[·:—–-] *)/iu,'')!==sum[0]) continue;
+        }
+      }
+      const [tail,written,d,m,y,h,min]=match;
+      const clock=h.padStart(2,'0')+':'+min;
+      const when=d && d.padStart(2,'0')+'.'+m.padStart(2,'0')+'.'+(y||day.slice(0,4));
+      const end=match.index+tail.length;
+      if (clock!==time || (when && when!==date)) {
+        return {required:true,conflict:'В подборке цена до '+date+' '+time+' (местное время). Исправьте срок в тексте или уберите его.',
+          action:'Выделить срок цены',range:[start+end-written.length,start+end]};
+      }
+      // Mask, never splice. Preserve offsets for subsequent fare/flight checks.
+      terms=terms.slice(0,end-tail.length)+' '.repeat(tail.length)+terms.slice(end);
+      matched=true;
+    }
+    return matched?{terms,validity:date+' '+time}:null;
+  }
+
+  function reviewTerms(text,quote,revision) {
+    const offers=quote?.facts;
+    if (!offers?.length || !text) return null;
+    const statements=statementSource(text);
+    let required=false, validity='';
+    for (const match of statements.matchAll(/[^.!?;\n]+(?:\.(?=\d)[^.!?;\n]+)*/gu)) {
+      let raw=match[0].trim();
+      if (!raw || statements[match.index+match[0].length]==='?') continue;
+      const start=match.index+match[0].indexOf(raw);
+      const deadline=quote.validUntil && reviewDeadline(raw.replace(horizontalSpace,' '),quote,revision,start);
+      if (deadline?.conflict) return deadline;
+      if (deadline) {
+        required=true;
+        validity=deadline.validity;
+        raw=deadline.terms;
+      }
+      const label=/^(во? +(?:первом|втором) +варианте|(?:первый|второй) +вариант|вариант *№? *[12])(?: *[:—–-] *| +)/iu.exec(raw.replace(horizontalSpace,' '));
+      const labelLength=label?.[0].length || 0;
+      const stay=namedStay(raw.slice(labelLength).replace(horizontalSpace,' '),offers,revision);
+      const offset=labelLength+stay.length;
+      const body=raw.slice(offset);
+      const group=fareParty(body.replace(horizontalSpace,' '));
+      const party=partyConflict(body,quote,group);
+      if (party) return {required:true,conflict:party.conflict,action:'Выделить состав группы',
+        range:[start+offset+party.offset,start+offset+party.end]};
+      const comparison=comparisonConflict(raw,offers,start,revision);
+      if (comparison) return comparison;
+      const fare=linkedFare(body,group,stay.length,{timed:!!deadline,numbered:!!label});
+      // A stated price with a validity window is a quote, even without a room.
+      const timedTotal=deadline && fare?.labelIndex===0;
+      let phrase=canonical(fare?fare.terms:body).toLowerCase();
+      const inline=/^(?:доплата за )?(?:багаж|чемодан)( во? (?:первом|втором) варианте)/u.exec(phrase);
+      if (inline) phrase=phrase.replace(inline[1],'');
+      const {flight,baggage}=offerConditions(phrase,!!label);
+      if (!stay.length && !flight && !baggage.some(Boolean) && !timedTotal && !(fare && (label || fare.group))) continue;
+      if (stay.length || baggage.some(Boolean)) required=true;
+      if (label && inline) continue;
+      const target=label?.[1] || inline?.[1];
+      // Intersect the candidates. A fare from a different offer can still be
+      // valid in isolation after the selected flight has been repriced.
+      const index=target && (/первом|первый|1/iu.test(target)?0:1);
+      let candidates=target ? offers.slice(index,index+1) : offers;
+      for (const claim of stay.claims) {
+        candidates=candidates.filter(offer=>{
+          const key=stayKey(offer[claim.field]);
+          return key && (key===claim.key || key===claim.alternative);
+        });
+        if (!candidates.length) {
+          const room=claim.field==='room';
+          return {required:true,conflict:room?'Проверьте категорию номера. В этом варианте она не подтверждена.':
+            'Сверьте название отеля с подборкой.',action:room?'Выделить категорию номера':'Выделить отель',
+            range:[start+labelLength+claim.start,start+labelLength+claim.end]};
+        }
+      }
+      for (const matches of [flight,...baggage]) {
+        if (!matches) continue;
+        candidates=candidates.filter(matches);
+        if (candidates.length) continue;
+        const conflict=matches!==flight?'Условия багажа в тексте расходятся с подборкой. Исправьте фразу или уберите её.':
+          'Проверьте дату, направление и рейс. В подборке нет такого перелёта для этого варианта.';
+        return {required:true,conflict,range:[start,start+raw.length],
+          action:matches!==flight?'Выделить фразу о багаже':'Выделить фразу о перелёте'};
+      }
+      if (fare && !candidates.some(offer=>offer.total===fare.value)) {
+        return fareConflict(fare,candidates,start+offset);
+      }
+    }
+    return required ? {required:true,validity} : null;
+  }
+
+  // Explicit prices in a draft are review cues only. Never build an offer
+  // or infer a verified price from a message.
+  function reviewDraft(text,revision,quote) {
+    const offers=quote?.facts;
+    const source=canonical(text);
+    const amounts=source.matchAll(/(?:^|[^0-9.,])(\d{1,3}(?: \d{3}){1,3}|\d{1,10})(?:[.,](\d{1,2}))?(?!\d|[.,]\d)(?:\s*(тыс(?:яч[аиу]?)?|т\. *р\.?|₽|руб(?:лей|ля|ль)?|р)(?![а-яё]))?/giu);
+    const terms=reviewTerms(text,quote,revision);
+    if (terms?.conflict) return terms;
+    let required=!!terms?.required || (!!revision && !!text.trim());
+    for (const match of amounts) {
+      const [,whole,fraction,unit]=match;
+      const start=match.index+match[0].search(/\d/);
+      const prefix=source.slice(Math.max(0,start-80),start);
+      // In S7 123 the carrier digit is not part of a retired fare of 7 123 ₽.
+      // A separate price, even on this same line, must still be reviewed.
+      if (!unit && !fraction) {
+        if (/(?:^|[^\p{L}\d])[a-z]$/iu.test(prefix) && /^\d ?\d{1,4}$/.test(whole)) continue;
+        if (/(?:^|[^\p{L}\d])(?:[a-z][a-z0-9]|\d[a-z])[ -]?$/iu.test(prefix) && /^\d{1,4}$/.test(whole)) continue;
+      }
+      const cents=Number(whole.replaceAll(' ',''))*100+Number((fraction||'').padEnd(2,'0'));
+      const value=cents*(/^т/i.test(unit)?1000:1);
+      // A question or a per-person amount still needs a manual check, but
+      // it is not an assertion about the confirmed total for the group.
+      const end=match.index+match[0].length;
+      let suffix=source.slice(end,end+64);
+      if (/^т/iu.test(unit)) suffix=suffix.replace(/^\.? *(?:₽|руб(?:лей|ля|ль)?|р)(?![а-яё])/iu,'');
+      if (/^(?:тыс|руб|р)$/iu.test(unit)) suffix=suffix.replace(/^\./,'');
+      if ((unit || value>=1000*100) && /^ *(?:(?:за всех *)?\?|(?:за|на) (?:человека|одного|туриста)(?![а-яё]))/iu.test(suffix)) {
+        required=true;
+        continue;
+      }
+      if ((unit || value>=1000*100) && revision?.retired.has(value)) {
+        return {required:true,conflict:'В тексте прежняя сумма. Исправьте её или уберите.'};
+      }
+      if (offers?.some(offer=>offer.total===value)) continue;
+      // A deposit or surcharge can differ from the trip total. Only a clear
+      // claim about the whole trip conflicts with all confirmed offers.
+      const total=(!!unit || value>=1000*100) &&
+        /(?:(?:^|[.!?;\n]) *(?:итого(?: за всех)?|за всех)|(?:^|[^\p{L}])(?:полная цена тура|стоимость тура|тур(?: на двоих)? стоит))\s*[:—–-]?\s*$/iu.test(prefix);
+      if (total && offers?.length) {
+        return {required:true,conflict:'Итог в тексте не совпадает с подборкой. Исправьте сумму или уберите её.'};
+      }
+      // Ordinary dates and short flight numbers alone do not need a price check.
+      if (total || unit || whole.includes(' ') || value>=10000*100 ||
+          /(?:^|[^\p{L}])(?:доплата|аванс|цена|стоимость)\s*[:—–-]?\s*$/iu.test(prefix)) required=true;
+    }
+    return {required,validity:terms?.validity};
+  }
+
+  // Leave the draft and its selection untouched. Only offer whole sentences,
+  // never splice a price out of a claim or promote a partial line to a quote.
+  function remainingAnswer(text,revision,quote) {
+    // Do not guess where a wrapped amount ends. Keep decimal points, dates
+    // and the abbreviation "т. р." inside the same span.
+    if (/(?:\d|тыс\.?|т\.)[ \t]*\n[ \t]*(?:\d|₽|руб|р\.|тыс|т\.)/iu.test(text)) return '';
+    const source=statementSource(text).replace(/т\.(?= *р(?![а-яё]))/giu,s=>s[0]+' ');
+    let start=0, removed=false, gap=false, result='';
+    function consider(end) {
+      const part=text.slice(start,end);
+      start=end;
+      if (reviewDraft(part.trim(),revision,quote).conflict) {
+        removed=gap=true;
+      } else if (!gap) result+=part;
+      else if (part.trim()) {
+        result=result.trimEnd()+'\n'+part.trimStart();
+        gap=false;
+      }
+    }
+    for (const match of source.matchAll(/[.!?]+(?=\s|$)|\n/gu)) consider(match.index+match[0].length);
+    consider(text.length);
+    result=result.trim();
+    return removed && result && !reviewDraft(result,revision,quote).conflict ? result : '';
   }
 
   function tripEditor(item,active,changed,onChange) {
@@ -291,14 +817,24 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     function build() {
       close();
       panel.hidden=false;
-      const plan=item.plan || {people:'',offers:[{}]};
+      const plan=item.plan || {people:'',ages:'',outBags:'1',inBags:'1',offers:[{}]};
+      const syncOffers=[];
+      const notice=el('small','');
+      notice.setAttribute('role','status');
       const result=el('p','m3in-trip-result');
       function deadline() {
         const time=new Date(until.value).getTime();
         return time>Date.now() && plan.offers.every(o=>time<=new Date(o.depart+'T23:59:59').getTime()) ? time : null;
       }
       function refresh() {
-        const summary=tripSummary(plan);
+        const ages=childAges(plan.ages,plan.people);
+        const summary=tripSummary(plan,ages);
+        if (another) another.hidden=!plan.offers[0].hotel?.trim();
+        notice.textContent=ages===null?'Укажите возраст каждого ребёнка от 0 до 17 лет через запятую. Проверьте число туристов.':
+          !validBags(plan)?'Укажите от 0 до 99 мест на каждом рейсе.':
+          plan.partyChanged?'Состав группы изменился. Сверьте размещение, заново укажите цены и багаж.':
+          plan.bagsChanged?'Число мест изменилось. Сверьте стоимость и багаж по каждому варианту.':'';
+        notice.hidden=!notice.textContent;
         result.textContent=summary?.text || 'Заполните условия обоих перелётов и все доплаты. Неизвестную сумму оставьте пустой.';
         confirm.disabled=changed() || !summary || !deadline();
       }
@@ -306,14 +842,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         const wrap=el('label','',label);
         const control=el(type==='select'?'select':'input','');
         if (type==='select') {
-          for (const [v,title] of [['','Уточнить'],['included','Включён туда и обратно'],['extra','Доплата по направлениям']]) {
+          for (const [v,title] of [['','Уточнить'],['included','Все указанные места включены'],['extra','Доплата по направлениям']]) {
             const option=el('option','',title);
             option.value=v;
             control.append(option);
           }
         } else {
           control.type=type==='money'?'text':type;
-          control.maxLength=type==='money'?18:120;
+          if (name!=='ages') control.maxLength=type==='money'?18:tripFieldLimit;
           if (type==='money') control.inputMode='decimal';
           control.autocomplete='off';
         }
@@ -323,60 +859,112 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         parent.append(wrap);
         control.addEventListener('input',()=>{
           if (!active() || !panel.contains(control)) return;
+          const counts=(name==='outBags' || name==='inBags') && model[name]!==control.value;
+          const party=(name==='people' && model.people!==control.value) ||
+            (name==='ages' && childAges(model.ages)!==childAges(control.value));
+          const stay=(name==='hotel' || name==='room') && stayKey(model[name])!==stayKey(control.value);
+          const wasEmpty=withoutBags(plan);
           model[name]=control.value;
           item.plan=plan;
           if (name!=='until') until.value='';
-          if (name==='bag') {
-            model.outFee=model.inFee='';
-            const fees=parent.querySelector('.m3in-fees');
-            fees.hidden=control.value!=='extra';
-            for (const fee of fees.querySelectorAll('input')) fee.value='';
+          // Recheck both options for this family. With no checked bags the
+          // selector is hidden, so require a fresh base fare on that transition.
+          if (party || counts || stay || name==='bag') {
+            for (const sync of syncOffers) sync({model,party,counts,stay,resetBase:party || wasEmpty!==withoutBags(plan)});
           }
           refresh();
           onChange();
         });
         return control;
       }
-      panel.append(el('small','','Суммы в рублях за всю группу. Один общий чемодан на оба перелёта. Сверьте данные с оператором.'));
-      input(panel,plan,'people','Туристов').inputMode='numeric';
+      panel.append(el('small','','Сверьте с оператором цены и сдаваемый багаж за всю группу. Без багажа укажите 0.'));
+      const party=el('div','m3in-pair');
+      panel.append(party,notice);
+      input(party,plan,'people','Всего туристов').inputMode='numeric';
+      input(party,plan,'ages','Возраст детей, если едут').placeholder='Например, 5, 9';
+      const luggage=el('div','m3in-pair');
+      panel.append(luggage);
+      input(luggage,plan,'outBags','Мест багажа туда').inputMode='numeric';
+      input(luggage,plan,'inBags','Мест багажа обратно').inputMode='numeric';
       plan.offers.forEach((offer,i)=>{
         const group=el('fieldset','');
         group.append(el('legend','','Вариант '+(i+1)));
-        input(group,offer,'hotel','Отель и размещение');
+        input(group,offer,'hotel','Отель');
+        input(group,offer,'room','Категория номера, если известна');
+        const stayNotice=el('small','');
+        stayNotice.setAttribute('role','status');
+        group.append(stayNotice);
         const dates=el('div','m3in-pair');
         group.append(dates);
         input(dates,offer,'depart','Туда','date');
         input(dates,offer,'back','Обратно','date');
         input(group,offer,'outbound','Рейс туда и маршрут');
         input(group,offer,'inbound','Обратный рейс и маршрут');
-        input(group,offer,'base','Тур со всеми сборами, без доплаты за багаж','money');
-        input(group,offer,'bag','Багаж','select');
+        const base=input(group,offer,'base','Тур со всеми сборами, без доплаты за багаж','money');
+        const bag=input(group,offer,'bag','Багаж','select');
         const fees=el('div','m3in-pair m3in-fees');
-        fees.hidden=offer.bag!=='extra';
-        input(fees,offer,'outFee','Туда, ₽','money');
-        input(fees,offer,'inFee','Обратно, ₽','money');
+        const outFee=input(fees,offer,'outFee','Туда за всех, ₽','money');
+        const inFee=input(fees,offer,'inFee','Обратно за всех, ₽','money');
+        function sync(change) {
+          // Each hotel and room has its own package fare and baggage terms.
+          const newStay=change?.stay && change.model===offer;
+          if (newStay || change?.counts || change?.party) {
+            if (offer.base || offer.bag) {
+              if (newStay) offer.stayChanged=true;
+              else if (change.party) plan.partyChanged=true;
+              else plan.bagsChanged=true;
+            }
+            if (newStay || change.resetBase) offer.base=base.value='';
+            offer.bag=bag.value='';
+          }
+          if (change && (change.counts || change.party || change.model===offer)) {
+            offer.outFee=outFee.value='';
+            offer.inFee=inFee.value='';
+          }
+          stayNotice.hidden=!offer.stayChanged;
+          stayNotice.textContent=offer.stayChanged?'Размещение изменилось. Сверьте номер, цену и багаж для этого варианта.':'';
+          bag.parentElement.hidden=withoutBags(plan);
+          fees.hidden=withoutBags(plan) || offer.bag!=='extra';
+          outFee.parentElement.hidden=plan.outBags==='0';
+          inFee.parentElement.hidden=plan.inBags==='0';
+        }
+        syncOffers.push(sync);
+        sync();
         group.append(fees);
         panel.append(group);
       });
       const second=plan.offers.length===2;
-      const resize=button('',second?'Убрать второй вариант':'Добавить второй вариант',event=>{
+      function resize(event,sameHotel=false) {
         if (!active() || !panel.contains(event.currentTarget) || event.detail>1) return;
         if (second) plan.offers.pop();
-        else plan.offers.push({});
+        else if (sameHotel) {
+          const {hotel,depart,back,outbound,inbound}=plan.offers[0];
+          if (!hotel?.trim()) return;
+          // A second room shares the itinerary, never its price or allowance.
+          plan.offers.push({hotel,depart,back,outbound,inbound});
+        } else plan.offers.push({});
         item.plan=plan;
         build();
         onChange();
-        panel.querySelector('fieldset:last-of-type').scrollIntoView({block:'start'});
-      });
-      panel.append(resize,result);
+        const group=panel.querySelector('fieldset:last-of-type');
+        group.scrollIntoView({block:'start'});
+        if (sameHotel) group.querySelector('[data-trip=room]').focus({preventScroll:true});
+      }
+      const another=second?null:button('','Другой номер в этом отеле',event=>resize(event,true));
+      if (another) panel.append(another);
+      panel.append(button('',second?'Убрать второй вариант':'Добавить второй вариант',resize),result);
       until=input(panel,{},'until','Цены действуют до (местное время)','datetime-local');
       confirm=button('m3in-trip-apply','Сверил условия · добавить к ответу',event=>{
         if (!active() || !panel.contains(event.currentTarget) || changed()) return;
         const quote=tripSummary(plan), limit=deadline();
         if (!quote || !limit) return refresh();
+        delete plan.partyChanged;
+        delete plan.bagsChanged;
+        for (const offer of plan.offers) delete offer.stayChanged;
+        const validUntil=until.value;
         reviseQuote(item,quote);
         close();
-        accepted={text:quote.text,deadline:limit};
+        accepted={text:quote.text,deadline:limit,quote:{...quote,validUntil}};
         expire();
         onChange();
         toggle.focus();
@@ -392,7 +980,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       panel.append(confirm,remove);
       refresh();
     }
-    return {toggle,panel,value,close,update(previewing) {
+    return {toggle,panel,value,confirmed:()=>accepted?.quote,close,build,update(previewing) {
       toggle.hidden=previewing;
       toggle.setAttribute('aria-expanded',String(!panel.hidden));
       toggle.textContent=!panel.hidden?'Свернуть подборку':!item.plan?'Подборка':
@@ -479,12 +1067,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         rename.click();
       }
     });
-    function load() {
+    function load(reviewPlan=false) {
       const item=current();
       editor=composeJourney(item,row,body,set.items.length>1,finish,()=>active() && item===current());
       showLink();
       editor.sync(scopedGhost(),changed);
-      editor.restore();
+      editor.restore(reviewPlan);
     }
     pick.addEventListener('change',()=>{
       if (!active() || pick.hidden) return;
@@ -514,19 +1102,26 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (question?.files) media.add(dialog,question,false);
     dialog.append(bar,bind,body,el('small','','Без отправки. При уходе из окна черновики удалятся.'));
     dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
-    const open=button('m3in-write','Черновик',()=>{
+    function show(index,action) {
       if (closed || root.hidden || doc.hidden || rendered!==messages || row!==selected || dialog.open) return;
+      // A shortcut is valid only on the newly admitted conversation. Never
+      // substitute the last selected trip for the one the manager requested.
+      if (index!==undefined) {
+        if (editor || changed || journeys.get(key)!==set || !action || resumeAction(set.items[index])!==action) return;
+        set.index=index;
+      }
       journeys.set(key,set);
       choices();
       chat.append(dialog);
       dialog.showModal();
       layout?.pause();
       if (editor) editor.restore();
-      else load();
-    });
+      else load(action==='plan');
+    }
+    const open=button('m3in-write','Черновик',()=>show());
     open.setAttribute('aria-haspopup','dialog');
     footer.append(open);
-    return {sync(next,stale=false) {
+    return {resumeTrip:show,sync(next,stale=false) {
       ghost=next;
       changed=changed || stale;
       showLink();
@@ -538,6 +1133,18 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       pick.replaceChildren();
       dialog.replaceChildren();
     }};
+  }
+  // Compare whole words and gaps so a time, flight code or emoji stays
+  // intact. Offsets are UTF-16 indices, as in textarea.setSelectionRange.
+  function firstDifference(answer,hint) {
+    const words=/\s+|\S+/gu;
+    const left=answer.matchAll(words), right=hint.matchAll(words);
+    let start=0;
+    while (true) {
+      const current=left.next().value?.[0] || '', proposed=right.next().value?.[0] || '';
+      if (!current || current!==proposed) return {start,end:start+current.length,proposed};
+      start+=current.length;
+    }
   }
   // Recreate all editing controls on an explicit trip change. Native undo
   // history, pending events and an untouched Ghost must not cross trips.
@@ -555,7 +1162,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const confirmText=el('label','m3in-verify-text'), verified=el('input','');
     verified.type='checkbox';
     verified.autocomplete='off';
-    confirmText.append(verified,'Сверил свой текст и вывод с новыми условиями');
+    const reviewLabel=el('span','');
+    confirmText.append(verified,reviewLabel);
     const preview=el('p','m3in-answer');
     preview.tabIndex=-1;
     preview.hidden=true;
@@ -584,18 +1192,30 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const valid=()=>!changed && suggestion && suggestion.expiresAt>Date.now();
     function remember() {
       const draft=item.draft;
-      if (draft) {
+      if (draft && !field.hidden) {
         draft.start=field.selectionStart;
         draft.end=field.selectionEnd;
         draft.direction=field.selectionDirection;
       }
     }
-    function resume() {
+    function resume(reviewPlan=false) {
       const draft=item.draft;
-      field.focus();
+      if (reviewPlan) trip.toggle.focus({preventScroll:true});
+      else field.focus();
       if (draft) field.setSelectionRange(draft.start,draft.end,draft.direction);
     }
+    const kept=el('p','m3in-kept');
+    kept.tabIndex=-1;
+    let partial=null;
+    function resetPartial() {
+      partial=null;
+      kept.hidden=true;
+      kept.textContent='';
+      backToDraft.hidden=true;
+      verified.checked=false;
+    }
     function edit() {
+      resetPartial();
       candidate=null;
       advance.hidden=true;
       advance.textContent='';
@@ -609,34 +1229,121 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       review=!!field.value;
       update();
     });
-    const needsReview=()=>!!item.revision && !!field.value.trim();
-    const previousTotal=()=>oldTotal(field.value,item.revision?.retired);
+    // Comparison is read-only. A late or replaced suggestion must never
+    // open itself or enter the manager's answer.
+    let comparing=false;
+    // Keep the admitted object for identity checks. Match only the line
+    // endings of its text to the textarea's normalized value.
+    const ghostText=()=>suggestion?.text.replace(/\r\n?/g,'\n');
+    const canCompare=()=>preview.hidden && !partial && trip.panel.hidden && valid() && !!item.draft &&
+      !!field.value && field.value!==ghostText();
+    const compare=button('m3in-compare','Сверить с Ghost',event=>{
+      if (!active() || compare.hidden || event.detail>1) return;
+      if (canCompare()) comparing=!comparing;
+      update();
+      if (comparing) idea.querySelector('mark').scrollIntoView({block:'nearest'});
+    });
+    const difference=button('m3in-difference','К первому отличию',event=>{
+      if (!active() || !comparing || event.detail>1) return;
+      if (!canCompare()) return update();
+      const {start,end}=firstDifference(field.value,ghostText());
+      field.focus();
+      if (!active()) return;
+      field.setSelectionRange(start,end);
+      // setSelectionRange alone may leave the selection outside the visible
+      // lines. Measure the wrapped prefix without touching native undo.
+      if (field.scrollHeight>field.clientHeight) {
+        const measure=el('textarea','m3in-measure');
+        measure.autocomplete='off';
+        measure.spellcheck=false;
+        measure.value=field.value.slice(0,end);
+        body.append(measure);
+        field.scrollTop=measure.scrollHeight-field.clientHeight/2;
+        measure.value='';
+        measure.remove();
+      }
+      remember();
+    });
+    const draftReview=quote=>reviewDraft(field.value,item.revision,quote?trip.confirmed():null);
+    function remainder(quote) {
+      if (!quote || !item.draft || item.draft.text!==field.value || (inserted && !valid())) return '';
+      return remainingAnswer(field.value,item.revision,trip.confirmed());
+    }
+    const omit=button('m3in-omit','Сверить без устаревших фраз',event=>{
+      if (!active() || omit.hidden || event.detail>1 || !preview.hidden || changed || !trip.panel.hidden) return;
+      const quote=trip.value(), text=remainder(quote);
+      if (!text || !draftReview(quote).conflict) return update();
+      remember();
+      partial={draft:item.draft,confirmed:item.confirmed,text};
+      verified.checked=false;
+      field.hidden=true;
+      update();
+      kept.focus();
+    });
+    const backToDraft=button('m3in-back-draft','Вернуться к черновику',event=>{
+      if (!active() || !partial || backToDraft.hidden || event.detail>1) return;
+      edit();
+      update();
+      resume();
+    });
+    function currentPartial(quote) {
+      return quote && item.draft===partial.draft && item.confirmed===partial.confirmed &&
+        field.value===item.draft.text && (!inserted || valid());
+    }
     function update() {
       const quote=trip.value();
+      if (partial && (!currentPartial(quote) || changed || !trip.panel.hidden)) edit();
       trip.update(!preview.hidden);
       receipt.hidden=!quote || !preview.hidden;
       const summary=receipt.hidden?'':quote;
       if (receipt.textContent!==summary) receipt.textContent=summary;
       const available=preview.hidden && valid() && !field.value;
       insert.hidden=!available;
-      idea.hidden=!available;
-      idea.textContent=available?suggestion.text:'';
-      const revised=preview.hidden && !changed && quote!==null && trip.panel.hidden && item.revision;
-      confirmText.hidden=!revised || !needsReview();
-      const obsolete=!!revised && previousTotal();
-      verified.disabled=confirmText.hidden || obsolete;
-      only.hidden=confirmText.hidden || !quote;
+      compare.hidden=!canCompare();
+      if (compare.hidden) comparing=false;
+      compare.setAttribute('aria-expanded',String(comparing));
+      const label=comparing?'Скрыть подсказку':'Сверить с Ghost';
+      if (compare.textContent!==label) compare.textContent=label;
+      idea.hidden=!available && !comparing;
+      const hint=idea.hidden?'':ghostText();
+      difference.hidden=!comparing;
+      if (comparing) {
+        const {start,proposed}=firstDifference(field.value,hint);
+        const change=el('mark','',proposed);
+        if (!proposed.trim()) {
+          change.className='m3in-gap';
+          change.title=proposed?'Пробел или перенос строки':'Конец подсказки';
+          change.setAttribute('role','img');
+          change.setAttribute('aria-label',change.title);
+        }
+        idea.replaceChildren(hint.slice(0,start),change,hint.slice(start+proposed.length));
+      } else if (idea.textContent!==hint || idea.childElementCount) idea.textContent=hint;
+      const ready=preview.hidden && !changed && quote!==null && trip.panel.hidden;
+      const revised=ready && item.revision;
+      const {required,conflict,action,validity}=partial?{required:true}:ready?draftReview(quote):{};
+      omit.hidden=!conflict || !remainder(quote);
+      kept.hidden=backToDraft.hidden=!partial;
+      if (partial && kept.textContent!==partial.text) kept.textContent=partial.text;
+      locate.hidden=!action;
+      if (action && locate.textContent!==action) locate.textContent=action;
+      confirmText.hidden=!required;
+      const prompt=partial?'Сверил оставшийся текст с подборкой':
+        validity?'Сверил условия и срок цены до '+validity+' (местное время)':revised?'Сверил свой текст и вывод с новыми условиями':'Сверил сумму и условия по текущему запросу';
+      if (required && reviewLabel.textContent!==prompt) reviewLabel.textContent=prompt;
+      verified.disabled=confirmText.hidden || !!conflict;
+      only.hidden=!!partial || confirmText.hidden || !quote;
       const warning=!preview.hidden?'':changed?'Диалог изменился. Обновите переписку перед сверкой.':
         quote===null?'Подборка требует сверки. Подтвердите условия и срок действия цен.':
-        revised?revised.message+(obsolete?'\nВ тексте прежняя сумма. Исправьте её или уберите.':
-          needsReview()?'\nСверьте суммы и выводы в своём тексте.':''):
+        partial?'Проверьте оставшийся текст. Полный черновик сохранён.':
+        revised?revised.message+(conflict?'\n'+conflict:required?'\nСверьте суммы и выводы в своём тексте.':''):
+        conflict || (required?'Сверьте сумму в тексте с актуальной ценой или уберите её.':
         quote && field.value?'Сверьте суммы и выводы в своём тексте с подборкой.':
-        review?'Сверьте ответ с последней репликой, условиями и полной ценой.':'';
+        review?'Сверьте ответ с последней репликой, условиями и полной ценой.':'');
       if (note.textContent!==warning) note.textContent=warning;
       note.hidden=!warning;
       check.disabled=changed || !trip.panel.hidden || quote===null || (!quote && !field.value.trim()) ||
-        (preview.hidden && needsReview() && (obsolete || !verified.checked));
-      check.textContent=!preview.hidden?'К правке':quote && field.value?'Сверил текст · посмотреть':review?'Сверил · посмотреть':'Предпросмотр';
+        !!conflict || (!!required && !verified.checked);
+      check.textContent=!preview.hidden?'К правке':required?'Предпросмотр':quote && field.value?'Сверил текст · посмотреть':review?'Сверил · посмотреть':'Предпросмотр';
       visible.get(row)?.classList.toggle('m3in-has-draft',hasDraft(row));
     }
     const insert=button('','Вставить Ghost',()=>{
@@ -651,6 +1358,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       field.setSelectionRange(field.value.length,field.value.length);
     });
     verified.addEventListener('change',()=>{if (active()) update()});
+    const locate=button('m3in-locate','',()=>{
+      if (!active() || locate.hidden || changed || !preview.hidden || !trip.panel.hidden) return;
+      const quote=trip.value();
+      const range=quote && draftReview(quote).range;
+      if (!range) return update();
+      field.focus();
+      field.setSelectionRange(...range);
+      remember();
+    });
     const only=button('m3in-only','Посмотреть только подборку',event=>{
       if (!active() || only.hidden || !preview.hidden || changed || !trip.panel.hidden || event.detail>1) return;
       const quote=trip.value();
@@ -668,9 +1384,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (quote===null || (!quote && !field.value.trim())) {edit();update();return}
       if (inserted && !valid()) return sync(null);
       if (preview.hidden) {
-        if (needsReview() && (!verified.checked || previousTotal())) return update();
-        remember();
-        preview.textContent=[field.value,quote].filter(Boolean).join('\n\n');
+        const answer=partial?partial.text:field.value;
+        if (partial) {
+          if (!verified.checked || !currentPartial(quote) || answer!==remainder(quote)) return update();
+          resetPartial();
+        } else {
+          const {required,conflict}=draftReview(quote);
+          if (conflict || (required && !verified.checked)) return update();
+          remember();
+        }
+        preview.textContent=[answer,quote].filter(Boolean).join('\n\n');
         preview.hidden=false;
         field.hidden=true;
         proposeNext();
@@ -681,17 +1404,18 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       update();
     });
     function leave() {
+      comparing=false;
       verified.checked=false;
       remember();
       trip.close();
       edit();
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(idea,insert,trip.toggle,trip.panel,receipt,note,field,confirmText,only,preview,check,advance);
+    body.append(compare,difference,idea,insert,trip.toggle,trip.panel,receipt,note,locate,field,omit,kept,backToDraft,confirmText,only,preview,check,advance);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       verified.checked=false;
-      if (inserted && field.value===suggestion?.text) {
+      if (inserted && field.value===ghostText()) {
         // Undo back to the exact proposal is not a personal edit.
         delete item.draft;
         if (!valid()) return sync(null);
@@ -704,16 +1428,19 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       }
       update();
     });
-    function restore() {
+    function restore(reviewPlan=false) {
       field.value=item.draft?.text ?? (inserted && valid()?suggestion.text:'');
+      if (reviewPlan) trip.build();
       update();
-      resume();
+      resume(reviewPlan);
     }
     function sync(next,stale=false) {
+      if (suggestion!==next || stale) comparing=false;
       suggestion=next;
       changed=stale;
-      if (stale) {verified.checked=false;trip.close()}
+      if (stale) trip.close();
       if (stale || (inserted && !valid())) {
+        verified.checked=false;
         if (!item.draft) field.value='';
         inserted=false;
         review=!!item.draft;
@@ -724,6 +1451,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return {sync,restore,leave,destroy() {
       if (active()) leave();
       else trip.close();
+      resetPartial();
       suggestion=null;
       note.textContent='';
       field.value=preview.textContent=receipt.textContent=idea.textContent='';
@@ -1032,6 +1760,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (selected===row) chat.focus({preventScroll:true});
     }));
     dialog.append(actions);
+    if (ideas) addTripShortcuts(dialog,row,item);
     ideaActions(dialog,row,item);
     dialog.addEventListener('cancel',event=>{
       event.preventDefault();
@@ -1100,6 +1829,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   side.addEventListener('scroll',cancelHold);
   function clearRows() {
     resetDecisionsView();
+    // CORE gives us at most 240 characters. On a new read an unchanged
+    // prefix cannot prove that the rest of a long message is still the same.
+    for (const decision of decisions.values()) {
+      if (Array.from(decision.preview).length>=240) decision.recheck=true;
+    }
     queuedOpen=null;
     dismissPreview();
     pendingQuery='';
@@ -1137,7 +1871,37 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     pendingQuery=query && !composingList() && normalize(query)===lastFilter.query
       && !searchText.get(row).name.includes(lastFilter.query) ? query : '';
     item.setAttribute('aria-pressed','true');
-    reader.open(row);
+    return reader.open(row);
+  }
+  // One action per trip. A quote always needs a new review, even with a
+  // manual answer. An untouched Ghost never becomes a resumable draft.
+  function resumeAction(trip) {
+    return trip?.plan?'plan':trip?.draft?.text.trim()?'answer':null;
+  }
+  // Keep names, amounts and draft text out of the list projection. A tap
+  // rereads even an already open chat before restoring the selected trip.
+  function addTripShortcuts(dialog,row,item) {
+    const trips=journeys.get(draftKey(row))?.items;
+    if (!trips) return;
+    const controls=el('div','m3in-decide');
+    for (let index=0;index<trips.length;index++) {
+      const action=resumeAction(trips[index]);
+      if (!action) continue;
+      const label=(action==='plan'?'Сверить подборку':'Продолжить ответ')+(trips.length>1?' · поездка '+(index+1):'');
+      const review=button('m3in-resume-'+action,label,async event=>{
+        if (event.detail>1 || sheet?.dialog!==dialog || !ideas || closed || busy ||
+            visible.get(row)!==item || !list.contains(item) || root.hidden || doc.hidden ||
+            (connect && !doc.hasFocus())) return;
+        dismissPreview();
+        if (!await openRow(row,item) || row!==selected || closed || !ideas || !root.isConnected ||
+            visible.get(row)!==item || doc.querySelector('dialog[open],.m3-menu[open]') ||
+            (connect && !doc.hasFocus())) return;
+        composer?.resumeTrip(index,action);
+      });
+      review.setAttribute('aria-haspopup','dialog');
+      controls.append(review);
+    }
+    if (controls.childElementCount) dialog.append(controls);
   }
   // The admitted inbox supplies order and direction. Never predict a reply
   // from an outgoing message, a task title or a callback label.
@@ -1165,7 +1929,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (row.freshDeadline) return 1;
     return row.action==='task'?2:row.action==='reply'?3:row.action==='assign'?4:5;
   }
+  const editedTurns=new WeakSet();
   function ideaFor(row) {
+    const [action,reason]=ideaAction(row);
+    return [action,editedTurns.has(row)?'Сообщение изменено':reason];
+  }
+  function ideaAction(row) {
     if (courtesy(row)) return ['Посмотреть переписку','Короткий ответ'];
     if (row.action==='task' && (!row.freshQuestion || thanksOnly(row))) return ['Вернуться к задаче',row.due?'Срок · '+briefTime(row.due)+' МСК':'Наступил срок'];
     if (row.action==='assign') return ['Найти ответственного','Диалог без менеджера'];
@@ -1183,7 +1952,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // Private to this admitted tab and this question. Never snooze a task,
   // an unassigned contact, or a later question from the same person.
   const decisions=new Map();
-  let wake;
+  let wake, inboxRequestedAt=0, inboxCheckedAt=0;
   const optional=row=>row.action==='reply' && row.priority==='recent' && !!row.latest;
   function ideaActions(parent,row,item) {
     if (!ideas || !optional(row)) return;
@@ -1192,7 +1961,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (event.detail>1 || !ideas || closed || busy || root.hidden || doc.hidden ||
           !controls.isConnected || visible.get(row)!==item || !list.contains(item) ||
           (connect && !doc.hasFocus())) return;
-      decisions.set(draftKey(row),{latest:row.latest,until:minutes ? Date.now()+minutes*60000 : Infinity});
+      // An edit can reuse the message ID. Keep only the admitted excerpt
+      // alongside it in this session, never the full row or transcript.
+      decisions.set(draftKey(row),{latest:row.latest,preview:row.preview,until:minutes ? Date.now()+minutes*60000 : Infinity});
       postponed.open=true;
       renderRows(undefined,true);
     }
@@ -1215,19 +1986,30 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const entries=el('div','m3in-held');
     for (const [key,decision] of decisions) {
       const row=current.get(key);
-      if (!row || !optional(row) || decision.latest!==row.latest || decision.until<=now) {
+      // Only a changed excerpt of the same turn proves an edit. A new ID,
+      // an elapsed delay or a clipped prefix alone must not claim one.
+      const sameTurn=row && optional(row) && decision.latest===row.latest;
+      const edited=sameTurn && decision.preview!==row.preview;
+      if (edited) editedTurns.add(row);
+      if (!sameTurn || edited || decision.recheck || decision.until<=inboxCheckedAt) {
         decisions.delete(key);
         continue;
       }
       if (!ideas) continue;
-      first=Math.min(first,decision.until);
+      const due=decision.until<=now;
+      if (!due || !selected) first=Math.min(first,decision.until);
       const entry=el('div','m3in-person');
-      const when=decision.until===Infinity?'Убрано':'До '+new Date(decision.until)
+      const when=due?'Пора вернуться':decision.until===Infinity?'Убрано':'До '+new Date(decision.until)
         .toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
       entry.append(el('span','',when+' · '+(row.name || 'Без имени')+' · '+channelLabel(row)),
-        button('m3in-undo','Вернуть',event=>{
+        button('m3in-undo',due?'Обновить список':'Вернуть',event=>{
           if (!ideas || closed || busy || root.hidden || doc.hidden || event.detail>1 ||
-              !postponed.contains(entry) || decisions.get(key)!==decision || (connect && !doc.hasFocus())) return;
+              !canUseList() || !postponed.contains(entry) || decisions.get(key)!==decision || (connect && !doc.hasFocus())) return;
+          if (decision.until<=Date.now()) {
+            if (!due && selected) return renderDecisions();
+            if (!sheet && !hold && !chat.querySelector('dialog[open]')) loadList(selected || undefined);
+            return;
+          }
           decisions.delete(key);
           renderRows(undefined,true);
           visible.get(row)?.focus({preventScroll:true});
@@ -1240,11 +2022,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     postponed.hidden=false;
     if (Number.isFinite(first)) wake=page.setTimeout(function returnDue(){
       if (closed || !ideas || root.hidden || doc.hidden || !rows.length) return;
-      if (sheet || hold || busy || chat.querySelector('dialog[open]')) {
+      // A timer cannot vouch for the last turn. A colleague may have
+      // replied. Never leave another conversation or replace its editor.
+      if (busy) return;
+      if (selected) return renderDecisions();
+      if (sheet || hold || composingList() || doc.activeElement===search || doc.querySelector('dialog[open],.m3-menu[open]')) {
         wake=page.setTimeout(returnDue,1000);
         return;
       }
-      renderRows(undefined,true);
+      loadList();
     },Math.max(0,first-Date.now()));
   }
   function showFirstIdea() {
@@ -2003,6 +2789,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function present(view,returningFrom) {
     if (closed) return;
     busy=view.state==='loading-inbox';
+    // Only a successful inbox read started at or after expiry releases
+    // a deferred turn. A local filter or an older in-flight read cannot.
+    if (busy) inboxRequestedAt=Date.now();
+    if (view.state==='inbox') inboxCheckedAt=inboxRequestedAt;
     // Native disabled drops keyboard focus on the next frame. loadList
     // already refuses every activation while busy, including synthetic clicks.
     if (busy && doc.activeElement===reload) {
