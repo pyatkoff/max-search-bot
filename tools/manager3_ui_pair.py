@@ -582,14 +582,21 @@ def _read_checkpoint(app, registry, app_fd, fd, publisher, checkout, read_seal, 
     return digest
 
 
-def _verified_resume_intent(cached, read_owner):
+def _verified_resume_intent(cached, read_owner, *, root, identity):
     """Only an independent, live owner can confirm a cached recovery decision.
 
     The caller supplies the trusted channel. The challenge only correlates a
     response to this read. It cannot authenticate the owner or grant a write.
     """
+    # Keep the same root throughout this observation. A rename away
+    # and back can preserve every child, including both locked files.
+    # Filesystem identity is only an interruption check, never authority.
+    if _private_directory(root) != identity:
+        raise ValueError('changed Manager3 recovery root')
     challenge = secrets.token_hex(32)
     reply = read_owner(challenge)
+    if _private_directory(root) != identity:
+        raise ValueError('changed Manager3 recovery root')
     expected = dict(challenge=challenge, decision_sha256=_digest(cached), revoked=False)
     if (not isinstance(reply, dict) or reply.get('revoked') is not False or reply != expected
             or not isinstance(cached, dict) or set(cached) != {'nonce', 'installation', 'intent'}

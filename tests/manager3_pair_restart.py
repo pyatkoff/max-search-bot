@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import secrets
 import select
+import shutil
 import stat
 import subprocess
 import sys
@@ -95,9 +96,10 @@ def read_owner(challenge):
 
 
 def recover(nonce, *, probe=False):
-    # Complete tempfile's write probe outside the guarded recovery. Only
-    # throwaway PHP builds may use this workspace, never another temp root.
-    check.assertEqual(Path(tempfile.gettempdir()), Path.cwd())
+    # Keep all disposable PHP builds separate from the restored volume.
+    scratch = Path.cwd().parent / 'scratch'
+    pair._private_directory(scratch)
+    check.assertEqual(Path(tempfile.gettempdir()), scratch)
     git = pair.ui.git
 
     def read_only(repo, command, *args, **kwargs):
@@ -120,7 +122,7 @@ def recover(nonce, *, probe=False):
 def read_pair(nonce, *, probe):
     root = Path.cwd()
     owner = root / 'owner'
-    pair._private_directory(root)
+    identity = pair._private_directory(root)
     outcome = read_private(owner / 'installation')
     expected = pair._digest(outcome)
 
@@ -135,7 +137,7 @@ def read_pair(nonce, *, probe):
         if (set(result) != {'nonce', 'installation', 'intent'} or result['nonce'] != nonce
                 or result['installation'] != expected):
             raise ValueError('stale fixture decision')
-        return pair._verified_resume_intent(result, read_owner)
+        return pair._verified_resume_intent(result, read_owner, root=root, identity=identity)
 
     def child(name):
         path = root / name
@@ -255,6 +257,8 @@ def read_pair(nonce, *, probe):
                   before_sha256=outcome['reading'], after_sha256=pair._digest(reading))
     for path in (tree / 'installation', tree / 'publisher/spent/checkpoint', tree / 'publisher-receipts/ack'):
         check.assertNotIn(path.read_bytes(), wire(result))
+    if pair._private_directory(root) != identity:
+        raise ValueError('changed Manager3 recovery root')
     print(json.dumps(result))
 
 
@@ -301,6 +305,18 @@ def denied(nonce):
         recover(nonce)
 
 
+def denied_before_git(nonce):
+    with (patch.object(pair.ui, 'git', side_effect=AssertionError('used stale repository')),
+          patch.object(pair, '_pair_locks', side_effect=AssertionError('entered stale lock window')),
+          check.assertRaisesRegex(ValueError, 'stale Manager3 publisher recovery decision')):
+        recover(nonce)
+
+
+def interrupted(nonce):
+    with check.assertRaisesRegex(ValueError, 'changed Manager3 recovery root'):
+        recover(nonce)
+
+
 def reader(command, root, env, respond):
     # A bounded, local anonymous channel. Never pass a file descriptor from
     # the publisher, a network endpoint or an alternate on-disk decision.
@@ -333,11 +349,67 @@ def reader(command, root, env, respond):
     return result
 
 
-def restart_receipt(*, with_recovery=False):
-    results, evidence = [], []
+def volume_case(root, outcome, other, nonce, *, answer, observe, challenges, baseline, reads):
+    # Park the entire original directory, not a reconstructed copy. Even
+    # inode and ctime of every protected descendant must survive rollback.
+    saved, newer = root.parent / 'saved', root.parent / 'newer'
+    tree = Path(outcome['tree'])
+    journal = tree / 'max-search-bot-private-logs/manager3-ui-operations'
+    confirmations = list((root / journal).glob('confirmed-*/operation.json'))
+    check.assertEqual(len(confirmations), 2)
+    shutil.copytree(root, newer, symlinks=True)
+    # Model a later local view, never execute a second installation.
+    for name, data in (('installation', other), ('decision', decision_for(other, nonce))):
+        write_once(newer / 'owner' / 'next', data)
+        (newer / 'owner' / 'next').replace(newer / 'owner' / name)
+    (newer / journal / 'available').rename(newer / journal / 'pending')
+
+    def restore():
+        old = pair._private_directory(root)
+        root.rename(saved)
+        newer.rename(root)
+        check.assertEqual(read_private(root / 'owner/installation'), other)
+        check.assertTrue((root / journal / 'pending').is_dir())
+        root.rename(newer)
+        saved.rename(root)
+        check.assertNotEqual(pair._private_directory(root), old)
+        check.assertEqual(read_private(root / 'owner/installation'), outcome)
+        check.assertTrue((root / journal / 'available').is_dir())
+
+    # A valid reply cannot bridge a directory swap during the last read.
+    start = len(challenges)
+
+    def overlap(token):
+        reply = answer(token)
+        if len(challenges) - start == reads:
+            restore()
+        return reply
+
+    observe('interrupted', overlap)
+    check.assertEqual(len(challenges) - start, reads)
+    # Independent histories on identical restored bytes. A clean reader
+    # still succeeds with an unchanged owner and both real journal entries.
+    start = len(challenges)
+    check.assertEqual(observe('recover', answer), baseline)
+    check.assertEqual(len(challenges) - start, reads)
+    changed = pair._digest(decision_for(other, nonce))
+    for response in (dict(decision_sha256=changed), dict(revoked=True)):
+        start = len(challenges)
+        restore()
+        observe('denied_before_git', lambda token: dict(answer(token), **response))
+        check.assertEqual(len(challenges) - start, 1)
+    return dict(restored_same_owner_reads=reads, confirmed_operations=len(confirmations), interrupted_refused=True,
+                newer_install_before_git_refused=True, revoked_before_git_refused=True, writes_replayed=0)
+
+
+def restart_receipt(*, with_recovery=False, with_volume=False):
+    results, evidence, volumes = [], [], []
     for phase in ('before', 'switched'):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
+            root = Path(tmp).resolve() / 'volume'
+            scratch = root.parent / 'scratch'
+            root.mkdir(mode=0o700)
+            scratch.mkdir(mode=0o700)
             env = dict(PATH=os.environ['PATH'], TMPDIR=str(root), GIT_ALLOW_PROTOCOL='',
                        GIT_NO_LAZY_FETCH='1', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
             # Identical synthetic commit times for two independently built histories.
@@ -350,7 +422,7 @@ def restart_receipt(*, with_recovery=False):
                 if action == 'install':
                     command = ['/bin/sh', '-c', '"$@"; status=$?; exit "$status"', 'publisher', *command]
                 if respond is not None:
-                    return reader(command, root, env, respond)
+                    return reader(command, root, dict(env, TMPDIR=str(scratch)), respond)
                 process = subprocess.run(command, cwd=root, env=env, close_fds=True, stdin=subprocess.DEVNULL,
                                          stdout=subprocess.PIPE, timeout=90)
                 check.assertEqual(process.returncode, status)
@@ -389,8 +461,11 @@ def restart_receipt(*, with_recovery=False):
             # One cache check, one intent, then two observations, each ending
             # in an independent owner read after the final installation read.
             check.assertEqual(reads, 8)
-            observe('refusals', answer)
             other = dict(outcome, record=fixture.fixture_record(outcome['record']['sha'], '13'))
+            if with_volume:
+                volumes.append(volume_case(root, outcome, other, nonce, answer=answer, observe=observe,
+                                           challenges=challenges, baseline=results[-1], reads=reads))
+            observe('refusals', answer)
             changed = pair._digest(decision_for(other, nonce))
             check.assertNotEqual(changed, expected)
             observe('denied', lambda token: dict(answer(token), decision_sha256=changed))
@@ -427,6 +502,8 @@ def restart_receipt(*, with_recovery=False):
     check.assertEqual(results[0]['retained'], results[1]['active'])
     receipt = dict(synthetic=True, host_reboot=False, publisher_shell_exit=75, checkouts=results,
                    manager3_admitted=False, perform_actions=False)
+    if with_volume:
+        receipt.update(volume=volumes)
     if with_recovery:
         receipt.update(authority='anonymous_pipes', recovery=evidence)
     return receipt

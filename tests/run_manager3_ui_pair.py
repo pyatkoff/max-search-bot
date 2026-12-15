@@ -1,5 +1,6 @@
 """Offline A -> B -> A regression and optional synthetic receipt. No live registry."""
 import fcntl
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 import json
@@ -1346,31 +1347,49 @@ class Restart(unittest.TestCase):
         intent = dict(operation='resume_manager3_pair', revoked=False)
         cache = dict(nonce='test', installation='fixture', intent=intent)
         replies = []
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name).resolve()
+        verify = partial(pair._verified_resume_intent, root=root, identity=pair._private_directory(root))
 
         def confirm(challenge):
             reply = dict(challenge=challenge, decision_sha256=pair._digest(cache), revoked=False)
             replies.append(reply)
             return reply
 
-        self.assertEqual(pair._verified_resume_intent(cache, confirm), intent)
+        self.assertEqual(verify(cache, confirm), intent)
         with self.assertRaisesRegex(ValueError, 'stale Manager3 publisher'):
-            pair._verified_resume_intent(cache, lambda _: replies[0])
+            verify(cache, lambda _: replies[0])
         for status in (None, True, 0, 'false'):
             with self.assertRaisesRegex(ValueError, 'stale Manager3 publisher'):
-                pair._verified_resume_intent(cache, lambda token: dict(confirm(token), revoked=status))
+                verify(cache, lambda token: dict(confirm(token), revoked=status))
         for operation in ('retain_manager3_pair', 'rebind_manager3_pair', None):
             cache['intent'] = dict(intent, operation=operation)
             with self.assertRaisesRegex(ValueError, 'stale Manager3 publisher'):
-                pair._verified_resume_intent(cache, confirm)
+                verify(cache, confirm)
+
+    def test_prior_reader_cannot_use_a_replaced_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / 'volume'
+            root.mkdir(mode=0o700)
+            old = pair._private_directory(root)
+            root.rename(root.parent / 'saved')
+            root.mkdir(mode=0o700)
+            with self.assertRaisesRegex(ValueError, 'changed Manager3 recovery root'):
+                pair._verified_resume_intent({}, self.fail, root=root, identity=old)
 
     def test_resume_without_original_interpreter(self):
         from manager3_pair_restart import restart_receipt
-        proof = restart_receipt()
+        proof = restart_receipt(with_volume=True)
         self.assertEqual(len(proof['checkouts']), 2)
+        self.assertEqual(len(proof['volume']), 2)
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--recovery-receipt']:
+    if sys.argv[1:] == ['--volume-receipt']:
+        from manager3_pair_restart import restart_receipt
+        print(json.dumps(restart_receipt(with_recovery=True, with_volume=True), sort_keys=True))
+    elif sys.argv[1:] == ['--recovery-receipt']:
         from manager3_pair_restart import restart_receipt
         print(json.dumps(restart_receipt(with_recovery=True), sort_keys=True))
     elif sys.argv[1:] == ['--restart-receipt']:
