@@ -263,32 +263,73 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       amount===(leg==='туда'?outFee:leg==='обратно'?inFee:outFee+inFee));
   }
 
+  // Test date and flight together on a single leg. A different offer or the
+  // return leg must not substantiate a stale outbound flight.
+  function flightClaim(text,numbered) {
+    const legs=text.split(/(?:, | и )(?=(?:обратно|возвращение|обратный рейс|рейс обратно) )/u);
+    const claims=legs.map(leg=>legClaim(leg,numbered)).filter(Boolean);
+    return claims.length ? offer=>claims.every(matches=>matches(offer)) : null;
+  }
+
+  function legClaim(text,numbered) {
+    text=text.replace(/^(рейс [a-zа-яё0-9]{2}[ -]?\d{1,4}[a-zа-яё]?), ((?:вылет|возвращение|обратно) .+)$/u,'$2, $1');
+    const direction=/^(вылет обратно|вылет туда|вылет|обратный рейс|возвращение|рейс обратно|рейс туда|туда|обратно)(?: ?[:—–-] ?| )/.exec(text);
+    if (direction) text=text.slice(direction[0].length);
+    let date=/^(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?(?=$| |,|[—–-])/.exec(text);
+    // A time is not a verified date. Still check any flight following it.
+    if (date && !date[3] && (!Number(date[1]) || !Number(date[2]) || Number(date[2])>12)) date=null;
+    if (date) text=text.slice(date[0].length).trimStart();
+    text=text.replace(/^(?:в )?\d{1,2}[:.]\d{2}(?=$| |,|[—–-])/,'').replace(/^ ?[,—–-]? ?/,'');
+    // Limit free text to an explicit flight designator. Do not treat
+    // "на 14" or "до 20" as an airline followed by a flight number.
+    const flight=/^(?:рейс )?([a-z][a-z0-9]|\d[a-z]|[а-яё]{2})[ -]?(\d{1,4}[a-zа-яё]?)(?: [\p{L} -]+ [—–-] [\p{L} -]+)?$/u.exec(text);
+    if (text && (!flight || /^(?:до|по|за|из|на|от|со|во|об|ок|не|мы|их|вы)$/u.test(flight[1]))) return null;
+    if (!direction && !numbered && !(date && flight) && !text.startsWith('рейс ')) return null;
+    if (!flight && !date) return null;
+    // The form also accepts a city pair alongside the flight number.
+    const code=flight && new RegExp('(?:^|[^a-zа-яё0-9])'+flight[1]+'[ -]?'+flight[2]+'(?![a-zа-яё0-9])','u');
+    function matches(day,flight) {
+      if (date) {
+        const [year,month,dayOfMonth]=day.split('-');
+        if (Number(date[1])!==Number(dayOfMonth) || Number(date[2])!==Number(month) ||
+            (date[3] && date[3]!==year)) return false;
+      }
+      return !code || code.test(canonical(flight).toLowerCase());
+    }
+    const back=direction && /обрат|возвращение/.test(direction[1]);
+    return offer=>(!back && matches(offer.depart,offer.outbound)) ||
+      ((!direction || back) && matches(offer.back,offer.inbound));
+  }
+
   // Keep offsets in the original draft. A line break after an option label and
   // the abbreviation in "руб. туда" are not statement boundaries.
-  function reviewBaggage(text,offers) {
-    if (!offers?.length || !/багаж|чемодан/iu.test(text)) return null;
-    const statements=text.replace(/вариант №? ?[12]:[ \t]*\n/giu,s=>s.slice(0,-1)+' ')
+  function reviewTerms(text,offers) {
+    if (!offers?.length || !text) return null;
+    const statements=text.replace(/(?:(?:первый|второй) вариант|вариант №? ?[12]):[ \t]*\n/giu,s=>s.slice(0,-1)+' ')
       .replace(/руб\.(?=\s*(?:туда|обратно|и |,|\?))/giu,s=>s.slice(0,-1)+' ');
     let required=false;
     for (const match of statements.matchAll(/[^.!?;\n]+(?:\.(?=\d)[^.!?;\n]+)*/gu)) {
       const raw=match[0].trim();
       if (!raw || statements[match.index+match[0].length]==='?') continue;
       let phrase=canonical(raw).toLowerCase();
-      const label=/^(во? (?:первом|втором) варианте|вариант №? ?[12]) *[:—–-]? +/u.exec(phrase);
+      const label=/^(во? (?:первом|втором) варианте|(?:первый|второй) вариант|вариант №? ?[12])(?: *[:—–-] *| +)/u.exec(phrase);
       if (label) phrase=phrase.slice(label[0].length);
       const inline=/^(?:доплата за )?(?:багаж|чемодан)( во? (?:первом|втором) варианте)/u.exec(phrase);
       if (inline) phrase=phrase.replace(inline[1],'');
-      const matches=baggageClaim(phrase);
+      const baggage=baggageClaim(phrase);
+      const matches=baggage || flightClaim(phrase,!!label);
       if (!matches) continue;
-      required=true;
+      if (baggage) required=true;
       if (label && inline) continue;
       const target=label?.[1] || inline?.[1];
       // Unnumbered statements may refer to either offer. Do not guess which.
-      const offer=target && offers[/первом|1/u.test(target)?0:1];
+      const offer=target && offers[/первом|первый|1/u.test(target)?0:1];
       if (target ? offer && matches(offer) : offers.some(matches)) continue;
       const start=match.index+match[0].indexOf(raw);
-      return {required:true,conflict:'Условия багажа в тексте расходятся с подборкой. Исправьте фразу или уберите её.',
-        range:[start,start+raw.length]};
+      const conflict=baggage?'Условия багажа в тексте расходятся с подборкой. Исправьте фразу или уберите её.':
+        'Проверьте дату, направление и рейс. В подборке нет такого перелёта для этого варианта.';
+      return {required:true,conflict,range:[start,start+raw.length],
+        action:baggage?'Выделить фразу о багаже':'Выделить фразу о перелёте'};
     }
     return required ? {required:true} : null;
   }
@@ -298,11 +339,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function reviewDraft(text,revision,offers) {
     const source=canonical(text);
     const amounts=source.matchAll(/(?:^|[^0-9.,])(\d{1,3}(?: \d{3}){1,3}|\d{1,10})(?:[.,](\d{1,2}))?(?!\d|[.,]\d)(?:\s*(тыс(?:яч[аиу]?)?|т\. *р\.?|₽|руб(?:лей|ля|ль)?|р)(?![а-яё]))?/giu);
-    const baggage=reviewBaggage(text,offers);
-    if (baggage?.conflict) return baggage;
-    let required=!!baggage || (!!revision && !!text.trim());
+    const terms=reviewTerms(text,offers);
+    if (terms?.conflict) return terms;
+    let required=!!terms?.required || (!!revision && !!text.trim());
     for (const match of amounts) {
       const [,whole,fraction,unit]=match;
+      const start=match.index+match[0].search(/\d/);
+      const prefix=source.slice(Math.max(0,start-80),start);
+      // In S7 123 the carrier digit is not part of a retired fare of 7 123 ₽.
+      // A separate price, even on this same line, must still be reviewed.
+      if (!unit && !fraction && /(?:^|[^\p{L}\d])[a-z]$/iu.test(prefix) && /^\d ?\d{1,4}$/.test(whole)) continue;
       const cents=Number(whole.replaceAll(' ',''))*100+Number((fraction||'').padEnd(2,'0'));
       const value=cents*(/^т/i.test(unit)?1000:1);
       if ((unit || value>=1000*100) && revision?.retired.has(value)) {
@@ -311,8 +357,6 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (offers?.some(offer=>offer.total===value)) continue;
       // A deposit or surcharge can differ from the trip total. Only a clear
       // claim about the whole trip conflicts with all confirmed offers.
-      const start=match.index+match[0].search(/\d/);
-      const prefix=source.slice(Math.max(0,start-80),start);
       const total=(!!unit || value>=1000*100) &&
         /(?:(?:^|[.!?;\n]) *(?:итого(?: за всех)?|за всех)|(?:^|[^\p{L}])(?:полная цена тура|стоимость тура|тур(?: на двоих)? стоит))\s*[:—–-]?\s*$/iu.test(prefix);
       if (total && offers?.length) {
@@ -722,8 +766,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (idea.textContent!==hint) idea.textContent=hint;
       const ready=preview.hidden && !changed && quote!==null && trip.panel.hidden;
       const revised=ready && item.revision;
-      const {required,conflict,range}=ready?draftReview(quote):{};
-      locate.hidden=!range;
+      const {required,conflict,action}=ready?draftReview(quote):{};
+      locate.hidden=!action;
+      if (action && locate.textContent!==action) locate.textContent=action;
       confirmText.hidden=!required;
       const prompt=revised?'Сверил свой текст и вывод с новыми условиями':'Сверил сумму и условия по текущему запросу';
       if (required && reviewLabel.textContent!==prompt) reviewLabel.textContent=prompt;
@@ -754,7 +799,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       field.setSelectionRange(field.value.length,field.value.length);
     });
     verified.addEventListener('change',()=>{if (active()) update()});
-    const locate=button('m3in-locate','Выделить фразу о багаже',()=>{
+    const locate=button('m3in-locate','',()=>{
       if (!active() || locate.hidden || changed || !preview.hidden || !trip.panel.hidden) return;
       const quote=trip.value();
       const range=quote && draftReview(quote).range;
