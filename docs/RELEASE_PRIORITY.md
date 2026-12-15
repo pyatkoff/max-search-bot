@@ -498,6 +498,26 @@ the existing CI-scope regression. Its existing workflow-wiring test also checks
 permissions, exact checkout, dependency, timeout, and the allowed triggers.
 
 
+### Independent Manager3 operations
+
+The existing caller, production mutex and #1122 record serialize both APP
+and Manager3. Each publish, restore or retire uses a fresh admission and its
+own original command. Verify a ready UI-only PR, current head, tested merge,
+all three CI aggregates, exact installed application, prior version, publisher
+binding and PRICE window. Follow the [transition table](../manager3/README.md#independent-releases-after-the-initial-trial).
+Changes to server or shared runtime contracts still require APP review.
+
+The original successful dispatch must have exactly the prepare and interface
+jobs and a digest-verified `manager3-confirmed-<run>` archive. The existing
+release-slot job checks the direction, pin and evidence. It uploads
+`manager3-rotation-<closer>-<proof digest>` and reads it back, checks all four
+current and four retained HTTPS resources, refreshes the admission and restores
+the exact installed APP terminal. This leaves an independently published UI
+active when appropriate. No APP deployment receipt changes. Check the original
+terminal job and read back the same comment before using the next acquisition.
+Expired commands, pending state, incomplete inventories or uncertain writes
+halt the affected operation. Do not retry or release the slot manually.
+
 ### First Manager3 interface return on an installed APP
 
 The existing serialized `release-slot` job also accepts the original successful
