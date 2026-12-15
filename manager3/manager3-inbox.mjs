@@ -188,14 +188,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
           back<depart || new Date(depart+'T23:59:59').getTime()<=Date.now()) return null;
       const base=kopecks(offer.base);
       if (!base || !['included','extra'].includes(bag)) return null;
-      let total=base, baggage='один чемодан включён в обе стороны';
+      let outFee=0, inFee=0, total=base, baggage='один чемодан включён в обе стороны';
       if (bag==='extra') {
-        const outward=kopecks(offer.outFee), home=kopecks(offer.inFee);
-        if (outward===null || home===null) return null;
-        total+=outward+home;
-        baggage='один чемодан, в итог входит доплата туда '+rubles(outward)+' и обратно '+rubles(home);
+        outFee=kopecks(offer.outFee);
+        inFee=kopecks(offer.inFee);
+        if (outFee===null || inFee===null) return null;
+        total+=outFee+inFee;
+        baggage='один чемодан, в итог входит доплата туда '+rubles(outFee)+' и обратно '+rubles(inFee);
       }
-      facts.push({hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),base,baggage,total});
+      facts.push({hotel:hotel.trim(),depart,back,outbound:outbound.trim(),inbound:inbound.trim(),base,baggage,total,outFee,inFee});
       lines.push(hotel.trim()+' · '+rubles(total)+' за всех\n'+dateLabel(depart)+' — '+outbound.trim()+
         '\n'+dateLabel(back)+' — '+inbound.trim()+'\nБагаж — '+baggage+'.');
     }
@@ -236,12 +237,70 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     item.revision={message:lines.join('\n'),retired};
   }
 
+  // A fee for one leg must never validate the other leg, even if the total is unchanged.
+  function baggageFee(part) {
+    const direction=/^(туда и обратно|туда|обратно) | (туда и обратно|туда|обратно)$/u.exec(part);
+    const leg=direction?.[1] || direction?.[2];
+    const price=direction ? part.replace(direction[0],'') : part;
+    const money=/^([\d ]+(?:[.,]\d{1,2})?) *(?:₽|руб(?:лей|ля|ль)?)$/u.exec(price);
+    const amount=money && kopecks(money[1]);
+    if (amount===null) return null;
+    return {leg,amount};
+  }
+
+  function baggageClaim(phrase) {
+    if (/^(?:багаж|(?:один )?чемодан) (?:без доплаты|бесплатно|бесплатный|включ[её]н без доплаты)$/u.test(phrase))
+      return offer=>offer.outFee+offer.inFee===0;
+    if (/^(?:багаж|(?:один )?чемодан) (?:за доплату|платный|оплачивается отдельно)$/u.test(phrase))
+      return offer=>offer.outFee+offer.inFee>0;
+    const fee=/^доплата за (?:багаж|чемодан) *[:—–-]? *(.+)$/u.exec(phrase);
+    if (!fee) return null;
+    const single=baggageFee(fee[1]);
+    const amounts=single?[single]:fee[1].split(/ и |, /u).map(baggageFee);
+    if (!single && (amounts.length!==2 || !amounts.some(a=>a?.leg==='туда') ||
+        !amounts.some(a=>a?.leg==='обратно'))) return null;
+    return ({outFee,inFee})=>amounts.every(({leg,amount})=>
+      amount===(leg==='туда'?outFee:leg==='обратно'?inFee:outFee+inFee));
+  }
+
+  // Keep offsets in the original draft. A line break after an option label and
+  // the abbreviation in "руб. туда" are not statement boundaries.
+  function reviewBaggage(text,offers) {
+    if (!offers?.length || !/багаж|чемодан/iu.test(text)) return null;
+    const statements=text.replace(/вариант №? ?[12]:[ \t]*\n/giu,s=>s.slice(0,-1)+' ')
+      .replace(/руб\.(?=\s*(?:туда|обратно|и |,|\?))/giu,s=>s.slice(0,-1)+' ');
+    let required=false;
+    for (const match of statements.matchAll(/[^.!?;\n]+(?:\.(?=\d)[^.!?;\n]+)*/gu)) {
+      const raw=match[0].trim();
+      if (!raw || statements[match.index+match[0].length]==='?') continue;
+      let phrase=canonical(raw).toLowerCase();
+      const label=/^(во? (?:первом|втором) варианте|вариант №? ?[12]) *[:—–-]? +/u.exec(phrase);
+      if (label) phrase=phrase.slice(label[0].length);
+      const inline=/^(?:доплата за )?(?:багаж|чемодан)( во? (?:первом|втором) варианте)/u.exec(phrase);
+      if (inline) phrase=phrase.replace(inline[1],'');
+      const matches=baggageClaim(phrase);
+      if (!matches) continue;
+      required=true;
+      if (label && inline) continue;
+      const target=label?.[1] || inline?.[1];
+      // Unnumbered statements may refer to either offer. Do not guess which.
+      const offer=target && offers[/первом|1/u.test(target)?0:1];
+      if (target ? offer && matches(offer) : offers.some(matches)) continue;
+      const start=match.index+match[0].indexOf(raw);
+      return {required:true,conflict:'Условия багажа в тексте расходятся с подборкой. Исправьте фразу или уберите её.',
+        range:[start,start+raw.length]};
+    }
+    return required ? {required:true} : null;
+  }
+
   // Explicit prices in a draft are review cues only. Never build an offer
   // or infer a verified price from a message.
   function reviewDraft(text,revision,offers) {
     const source=canonical(text);
     const amounts=source.matchAll(/(?:^|[^0-9.,])(\d{1,3}(?: \d{3}){1,3}|\d{1,10})(?:[.,](\d{1,2}))?(?!\d|[.,]\d)(?:\s*(тыс(?:яч[аиу]?)?|т\. *р\.?|₽|руб(?:лей|ля|ль)?|р)(?![а-яё]))?/giu);
-    let required=!!revision && !!text.trim();
+    const baggage=reviewBaggage(text,offers);
+    if (baggage?.conflict) return baggage;
+    let required=!!baggage || (!!revision && !!text.trim());
     for (const match of amounts) {
       const [,whole,fraction,unit]=match;
       const cents=Number(whole.replaceAll(' ',''))*100+Number((fraction||'').padEnd(2,'0'));
@@ -663,7 +722,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (idea.textContent!==hint) idea.textContent=hint;
       const ready=preview.hidden && !changed && quote!==null && trip.panel.hidden;
       const revised=ready && item.revision;
-      const {required,conflict}=ready?draftReview(quote):{};
+      const {required,conflict,range}=ready?draftReview(quote):{};
+      locate.hidden=!range;
       confirmText.hidden=!required;
       const prompt=revised?'Сверил свой текст и вывод с новыми условиями':'Сверил сумму и условия по текущему запросу';
       if (required && reviewLabel.textContent!==prompt) reviewLabel.textContent=prompt;
@@ -694,6 +754,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       field.setSelectionRange(field.value.length,field.value.length);
     });
     verified.addEventListener('change',()=>{if (active()) update()});
+    const locate=button('m3in-locate','Выделить фразу о багаже',()=>{
+      if (!active() || locate.hidden || changed || !preview.hidden || !trip.panel.hidden) return;
+      const quote=trip.value();
+      const range=quote && draftReview(quote).range;
+      if (!range) return update();
+      field.focus();
+      field.setSelectionRange(...range);
+      remember();
+    });
     const only=button('m3in-only','Посмотреть только подборку',event=>{
       if (!active() || only.hidden || !preview.hidden || changed || !trip.panel.hidden || event.detail>1) return;
       const quote=trip.value();
@@ -732,7 +801,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       edit();
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(compare,idea,insert,trip.toggle,trip.panel,receipt,note,field,confirmText,only,preview,check,advance);
+    body.append(compare,idea,insert,trip.toggle,trip.panel,receipt,note,locate,field,confirmText,only,preview,check,advance);
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       verified.checked=false;
