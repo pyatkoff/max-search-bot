@@ -22,7 +22,7 @@ from manager3_build_source import _digest, observe_source, prepare_received_swit
 from manager3_restore_history import LIMIT, send, receive
 from manager3_ui_pair import _lineage, _sync_dir, _hashes, _operation
 from manager3_ui_snapshot import _exclusive, _same
-from manager3_app_core import prepare_first_switch
+from manager3_app_core import _Locks, prepare_first_switch
 
 HEADER = 256 * 1024
 WINDOW = 5
@@ -36,8 +36,13 @@ def require(ok):
 def pins(publisher):
     base, source, merge = [publisher[k] for k in ('base', 'source', 'merge')]
     require(all(re.fullmatch('[a-f0-9]{40}', s) for s in (base, source, merge)))
-    require(publisher['action'] in ('activate', 'rollback')
-            and re.fullmatch('[a-f0-9]{64}-[a-f0-9]{64}', publisher['version']))
+    version = r'[a-f0-9]{64}-[a-f0-9]{64}'
+    require(re.fullmatch(version, publisher['version']))
+    if publisher['action'] in ('publish', 'restore'):
+        previous = publisher['previous']
+        require(previous != publisher['version'] and (previous == 'bundled' or re.fullmatch(version, previous)))
+    else:
+        require(publisher['action'] in ('activate', 'rollback'))
     return base, source, merge
 
 
@@ -81,11 +86,11 @@ def lock(stack, path):
     return fd
 
 
-def provision(stack, private, temp, action):
+def provision(stack, private, temp, action, previous=None):
     root, history = private / 'manager3-ui-releases', private / 'manager3-ui-operations'
     names = os.listdir(private)
     if root.name not in names and history.name not in names:
-        require(action == 'activate')
+        require(action == 'activate' or (action == 'publish' and previous == 'bundled'))
         # Publish only complete directories, with the lock already held.
         spool, fresh = temp / root.name, temp / history.name
         spool.mkdir(mode=0o700)
@@ -125,7 +130,6 @@ def verify_page(app, pin, version):
 
 
 def install(app, temp, meta, stream, refresh):
-    from manager3_app_switch import execute
     decision, pin = meta['decision'], meta['pin']
     publisher, record = decision['publisher'], decision['record']
     base, source, merge = pins(publisher)
@@ -146,7 +150,6 @@ def install(app, temp, meta, stream, refresh):
                                      record_digest=publisher['record_sha256'], read_record=lambda: record)
     plan = prepare_first_switch(switch, app)
     version = pin['version']
-    active, target = ('bundled', version) if publisher['action'] == 'activate' else (version, 'bundled')
     staged = temp / 'package' / version
     for name in staged.iterdir():
         with name.open('rb') as file:
@@ -164,12 +167,35 @@ def install(app, temp, meta, stream, refresh):
         require(time.monotonic() < deadline and datetime.now(timezone.utc) < expires)
         return True
 
+    private = app.parent / 'max-search-bot-private-logs'
+    monitor = app.parent.parent / 'channel-post-operations/monitor-price-after-collection-v1.jsonl'
+    with ExitStack() as stack:
+        app_fd = lock(stack, monitor)
+        hotel_fd = lock(stack, private / 'hotel-catalogue-releases/operation.lock')
+        style_fd = lock(stack, private / 'manager2-style-releases/operation.lock')
+        live()
+        _, _, fd = provision(stack, private, temp, publisher['action'], publisher.get('previous'))
+        locks = _Locks(app, app_fd, hotel_fd, style_fd, fd)
+        if publisher['action'] in ('publish', 'restore'):
+            from manager3_app_rotation import rotate
+            result = rotate(plan, locks, pin, publisher, staged, live)
+        else:
+            result = first_switch(plan, locks, pin, publisher, staged, live)
+    return dict(result, command_sha256=_digest(publisher), source=source, run_id=publisher['run_id'],
+                pr=publisher['pr'], version=version, review_sha256=pin['review_sha256'])
+
+
+def first_switch(plan, locks, pin, publisher, staged, live):
+    from manager3_app_switch import execute
+    app, private = locks.app, locks.private
+    root, history = private / 'manager3-ui-releases', private / 'manager3-ui-operations'
+    version = pin['version']
+    active, target = ('bundled', version) if publisher['action'] == 'activate' else (version, 'bundled')
     # The two commands have distinct run IDs. Only the same acquisition of
     # the same PR can reverse the original operation, even for equal bytes.
     owner = {key: publisher[key] for key in ('slot', 'pr', 'base', 'source', 'version')}
     args = dict(active=active, target=target, publisher_sha256=_digest(owner))
     intent = plan.intent(**args)
-    private = app.parent / 'max-search-bot-private-logs'
 
     def read_intent():
         live()
@@ -179,28 +205,19 @@ def install(app, temp, meta, stream, refresh):
             _same(prior, _operation('bundled', version, _digest(forward)))
         return intent
 
-    monitor = app.parent.parent / 'channel-post-operations/monitor-price-after-collection-v1.jsonl'
-    with ExitStack() as stack:
-        app_fd = lock(stack, monitor)
-        hotel_fd = lock(stack, private / 'hotel-catalogue-releases/operation.lock')
-        style_fd = lock(stack, private / 'manager2-style-releases/operation.lock')
-        live()
-        root, history, fd = provision(stack, private, temp, publisher['action'])
-        expected = {'available'} if active == 'bundled' else {'available', 'confirmed-' + version}
-        require(set(os.listdir(history)) == expected and 'pending.json' not in os.listdir(root))
-        if active == 'bundled':
-            require('current' not in os.listdir(root))
-            if version not in os.listdir(root):
-                staged.rename(root / version)
-                _sync_dir(root)
-                _sync_dir(staged.parent)
-        window = plan.capture(app, app_fd=app_fd, hotel_fd=hotel_fd, style_fd=style_fd, fd=fd,
-                              **args, read_intent=read_intent)
-        result = execute(window, before_write=live)
-        confirmed = result.confirm(lambda: verify_page(app, pin, target))
-    return dict(confirmed, command_sha256=_digest(publisher), source=source, run_id=publisher['run_id'], pr=publisher['pr'],
-                version=version, review_sha256=pin['review_sha256'],
-                served=pin['bundled'] if target == 'bundled' else pin['assets'])
+    expected = {'available'} if active == 'bundled' else {'available', 'confirmed-' + version}
+    require(set(os.listdir(history)) == expected and 'pending.json' not in os.listdir(root))
+    if active == 'bundled':
+        require('current' not in os.listdir(root))
+        if version not in os.listdir(root):
+            staged.rename(root / version)
+            _sync_dir(root)
+            _sync_dir(staged.parent)
+    window = plan.capture(app, app_fd=locks.app_fd, hotel_fd=locks.hotel_fd, style_fd=locks.style_fd, fd=locks.fd,
+                          **args, read_intent=read_intent)
+    result = execute(window, before_write=live)
+    confirmed = result.confirm(lambda: verify_page(app, pin, target))
+    return dict(confirmed, served=pin['bundled'] if target == 'bundled' else pin['assets'])
 
 
 def receive_command(app, stream):
