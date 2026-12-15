@@ -72,6 +72,15 @@ class ReceivedPair:
         read_intent must reread its authenticated local decision without network
         access, returning no intent on expiry or uncertainty. No write or grant.
         """
+        intent = self._intent(active_version, target_version, publisher_sha256, read_intent)
+        self.recheck(app, fd, observed, active_version=active_version)
+        for _ in range(2):
+            _check_intent(intent, read_intent)
+            self.recheck(app, fd, observed, active_version=active_version)
+        return dict(phase='before_write_observation_only', intent=intent, intent_sha256=_digest(intent),
+                    manager3_admitted=False, perform_actions=False)
+
+    def _intent(self, active_version, target_version, publisher_sha256, read_intent):
         if (not isinstance(publisher_sha256, str) or not re.fullmatch('[0-9a-f]{64}', publisher_sha256)
                 or not callable(read_intent)):
             raise ValueError('invalid Manager3 publisher')
@@ -85,18 +94,15 @@ class ReceivedPair:
             _, source, version = item.expected.receipt
             return dict(source=source, version=version, merge=item.merge, review_sha256=item.review_digest)
 
-        intent = dict(publisher_sha256=publisher_sha256, fixture_sha256=self.fixture_digest,
-                      installed=active.expected.installed, record_sha256=active.record_digest,
-                      active=side(active), target=side(target), revoked=False)
-        self.recheck(app, fd, observed, active_version=active_version)
-        for _ in range(2):
-            decision = read_intent()
-            if (not isinstance(decision, dict) or decision.get('revoked') is not False
-                    or decision != intent):
-                raise ValueError('stale Manager3 publisher intent')
-            self.recheck(app, fd, observed, active_version=active_version)
-        return dict(phase='before_write_observation_only', intent=intent, intent_sha256=_digest(intent),
-                    manager3_admitted=False, perform_actions=False)
+        return dict(publisher_sha256=publisher_sha256, fixture_sha256=self.fixture_digest,
+                    installed=active.expected.installed, record_sha256=active.record_digest,
+                    active=side(active), target=side(target), revoked=False)
+
+
+def _check_intent(intent, read_intent):
+    decision = read_intent()
+    if not isinstance(decision, dict) or decision.get('revoked') is not False or decision != intent:
+        raise ValueError('stale Manager3 publisher intent')
 
 
 def prepare_received_pair(repo, preparation, *, current, fixture_sha256, installed_repo,
@@ -164,40 +170,118 @@ def _review(repo, base, reviewed, snapshot, *, previous=None):
                                         'review_sha256', 'transfer_sha256')}
 
 
+def _operation(active, target, intent_sha256):
+    # The publisher can reconstruct this exact record without trusting any
+    # journal fields as authority, paths or instructions to repeat the write.
+    record = dict(schema='anytour.manager3-ui-attempt.v1', active=active, target=target,
+                  intent_sha256=intent_sha256)
+    return (json.dumps(record, sort_keys=True, separators=(',', ':')) + '\n').encode()
+
+
+def _sync_dir(directory):
+    fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 @contextmanager
 def _disposable_registry():
-    """Only expose a switch bound to this temporary tree, never a caller-supplied path."""
+    """Only expose operations bound to this temporary tree, never a caller-supplied path."""
     with tempfile.TemporaryDirectory() as tmp:
         top = Path(tmp).resolve()
+        app = top / 'app'
         registry = top / 'max-search-bot-private-logs' / 'manager3-ui-releases'
         registry.mkdir(parents=True)
+        # Provision once, outside the writer's disposable staging area. Never
+        # bootstrap a missing journal on restart, even if current looks right.
+        history = registry.parent / 'manager3-ui-operations'
+        available = history / 'available'
+        available.mkdir(parents=True)
+        pending = history / 'pending'
+        journal = pending / 'operation.json'
+        _sync_dir(registry.parent)
 
         @contextmanager
-        def switch(fd, version, check, verify):
+        def switch(fd, version, check, verify, *, intent_sha256=None):
             """Keep both directions fenced until the caller accepts the readback."""
             if not re.fullmatch('[0-9a-f]{64}-[0-9a-f]{64}', version):
                 raise ValueError('invalid fixture target')
             prior = _locked(registry, fd)
-            confirmed = top / ('confirmed-' + version)
-            if confirmed.exists():
-                raise FileExistsError('already confirmed')
+            confirmed = history / ('confirmed-' + version)
+            if (confirmed.exists() or pending.exists() or not available.is_dir()
+                    or available.resolve(strict=True) != available):
+                raise FileExistsError('already attempted')
+            source = Path(prior).name if prior else ''
+            if (not re.fullmatch('[0-9a-f]{64}-[0-9a-f]{64}', source) or source == version
+                    or prior != str(registry / source)):
+                raise ValueError('invalid fixture source')
+            wire = _operation(source, version, intent_sha256)
+            available.rename(pending)
+            with journal.open('xb') as stream:
+                stream.write(wire)
+                stream.flush()
+                os.fsync(stream.fileno())
+            _sync_dir(pending)
+            _sync_dir(history)
             attempt = top / 'unconfirmed'
-            attempt.mkdir()  # Never remove or infer success from the pointer on restart.
-            target = attempt / version
-            target.mkdir()  # Keep the direction even after the staged link has moved.
-            staged = target / 'next'
+            attempt.mkdir()
+            staged = attempt / 'next'
             staged.symlink_to(registry / version)
             observation = check(version)
+            # The bare package rehearsal has no publisher. A received switch
+            # must bind its fresh decision to the durable attempt before writing.
+            if isinstance(observation, dict) or intent_sha256 is not None:
+                if (not isinstance(observation, dict) or not intent_sha256
+                        or observation.get('intent_sha256') != intent_sha256
+                        or _digest(observation.get('intent')) != intent_sha256):
+                    raise ValueError('different Manager3 journal intent')
+            _same(journal, wire)
             if staged.readlink() != registry / version or _locked(registry, fd) != prior:
                 raise ValueError('changed fixture target')
             staged.replace(registry / 'current')
+            _sync_dir(registry)
             result = verify()
             yield observation, result
+            _same(journal, wire)
             if _locked(registry, fd) != str(registry / version):
                 raise ValueError('changed fixture readback')
-            attempt.rename(confirmed)
+            attempt.rmdir()
+            pending.rename(confirmed)
+            _sync_dir(history)
+            available.mkdir()
+            _sync_dir(history)
 
-        yield top / 'app', registry, switch
+        def reconcile(fd, received, *, active_version, target_version, publisher_sha256, read_intent):
+            """Read both installed versions only. A matching page cannot acknowledge a write."""
+            intent = received._intent(active_version, target_version, publisher_sha256, read_intent)
+            digest = _digest(intent)
+            wire = _operation(active_version, target_version, digest)
+            versions = {item.expected.receipt[2]: item.expected for item in (received.current, received.successor)}
+            pointer = _locked(registry, fd)
+            current = next((v for v in versions if pointer == str(registry / v)), None)
+            if current is None:
+                raise ValueError('unexpected Manager3 pointer')
+            other = target_version if current == active_version else active_version
+            state = received.observe(app, fd, active_version=current)
+            identity = _identity(journal)
+
+            def recheck():
+                _check_intent(intent, read_intent)
+                _same(journal, wire)
+                if available.exists() or _identity(journal) != identity:
+                    raise ValueError('changed Manager3 journal')
+                received.recheck(app, fd, state, active_version=current)
+
+            recheck()
+            reading = _read_versions(app, fd, registry, versions[current], versions[other])
+            recheck()
+            return dict(phase='unconfirmed_observation_only', observed=current, readings_sha256=_digest(reading),
+                        intent_sha256=digest, journal_sha256=sha256(wire).hexdigest(),
+                        manager3_admitted=False, perform_actions=False)
+
+        yield app, registry, switch, reconcile
 
 
 def _read_versions(app, fd, registry, active, retained):
@@ -220,7 +304,7 @@ def _read_versions(app, fd, registry, active, retained):
 
 def rehearse(repo, base, current, successor, *, current_reviewed, next_reviewed):
     """The reviewer supplies both reviewed IDs separately from each (source, version)."""
-    with _disposable_registry() as (app, registry, switch):
+    with _disposable_registry() as (app, registry, switch, _):
         top = app.parent
         pointer = registry / 'current'
         snapshots = [ExpectedStyles.prepare(repo, base, active=(base, source, version), interface=True)
