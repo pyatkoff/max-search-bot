@@ -30,6 +30,7 @@ function checkPair(pin, fixture, observed) {
   const receipt = match(fixture);
   assert.equal(receipt.rollback_version, observed.current_version);
   assert.equal(receipt.next_version, pin.version);
+  assert.equal(receipt.next_review_sha256, pin.review_sha256);
   assert.throws(()=>match({...fixture,manager3_admitted:true}), /build_pair_fixture/);
   assert.throws(()=>match({...fixture,perform_actions:true}), /build_pair_fixture/);
   assert.throws(()=>match(fixture,{...observed,fixture_sha256:hash('other')}), /build_pair_fixture/);
@@ -58,6 +59,20 @@ function checkPair(pin, fixture, observed) {
   changed(p=>{
     p.switched.assets['reader.js']=p.before.retained_assets['reader.js']=p.restored.retained_assets['reader.js']=hash('other');
   }, /build_pair_assets/);
+  if (pin.kind === 'css') {
+    // A changed the reader. B silently returns it to the bundled bytes.
+    const {fixture_sha256,manager3_admitted,perform_actions,...proof} = R.clone(fixture);
+    const {base,before,switched,restored,reviews} = proof;
+    before.assets['reader.js'] = switched.retained_assets['reader.js'] =
+      restored.assets['reader.js'] = hash('prior reader');
+    const {reviewed,source,version,transfer_sha256} = reviews[0];
+    reviews[0].review_sha256 = R.digest({schema:'anytour.manager3-reviewed-ui.v1',reviewed,base,
+      source,version,transfer_sha256,assets:before.assets,bundled:observed.bundled});
+    const sha = R.digest(proof);
+    assert.throws(()=>match({...proof,fixture_sha256:sha,manager3_admitted,perform_actions},
+      {...observed,fixture_sha256:sha,current_review_sha256:reviews[0].review_sha256}),
+      /build_pair_implicit_rollback/);
+  }
   return receipt;
 }
 
@@ -91,6 +106,12 @@ print(json.dumps(READ_API))
   fs.appendFileSync(path.join(producer,kind==='js'?'manager3/assets/manager3.js':'manager3/manager3-inbox.css'),
     '\n/* retained interface */\n');
   const current = commit('retained interface');
+  // Capture the installed APP and previously received A before B exists.
+  const installed = path.join(dir,'installed');
+  const retainedMerge = git('commit-tree',current+'^{tree}','-p',base,'-p',current,'-m','retained merge');
+  git('update-ref','refs/heads/retained',retainedMerge);
+  execute('git',['clone','-q','--no-local','--single-branch','--no-tags','--branch','retained',producer,installed]);
+  execute('git',['-C',installed,'checkout','-q','--detach',base]);
   for(const file of files) {
     const isStyle = file.endsWith('.css') && kind.includes('css');
     const isScript = kind.includes('js') && ['manager3/assets/manager3.js',
@@ -99,7 +120,7 @@ print(json.dumps(READ_API))
     fs.appendFileSync(path.join(producer,file),'\n/* local fixture: '+file+' */\n');
   }
   const source = commit('interface');
-  const {review,fixture,observed} = R.parseJson(execute('python3',['-B','-c',`
+  const {prior,review,fixture,observed} = R.parseJson(execute('python3',['-B','-c',`
 import json, sys
 from pathlib import Path
 sys.path.insert(0,sys.argv[1])
@@ -107,17 +128,18 @@ from manager3_build_source import observe_source, READ_API, _digest
 from manager3_ui_pair import rehearse
 import manager3_ui_package as ui
 from hashlib import sha256
-repo, base, current, source = Path(sys.argv[2]), *sys.argv[3:]
-prior = observe_source(repo, base, current, current)
+repo, installed = map(Path, sys.argv[2:4])
+base, current, source = sys.argv[4:]
+prior = observe_source(installed, base, current, current)
 review = observe_source(repo, base, source, source)
 fixture = rehearse(repo, base, (current, prior['version']), (source, review['version']),
                    current_reviewed=current, next_reviewed=source)
-files = ui.read_blobs(repo, base, (*ui.INTERFACE_CORE, *READ_API))
+files = ui.read_blobs(installed, base, (*ui.INTERFACE_CORE, *READ_API))
 observed = dict(fixture_sha256=fixture['fixture_sha256'], bundled=prior['bundled'],
                 core_sha256=_digest({k: sha256(v).hexdigest() for k,v in files.items()}),
                 current_review_sha256=prior['review_sha256'], current_version=prior['version'])
-print(json.dumps(dict(review=review, fixture=fixture, observed=observed)))
-`,path.join(root,'tools'),producer,base,current,source]));
+print(json.dumps(dict(prior=prior, review=review, fixture=fixture, observed=observed)))
+`,path.join(root,'tools'),producer,installed,base,current,source]));
   assert.throws(()=>B.prepareBuildArtifact(producer,{base,source,certificate_sha256:'0'.repeat(64)},cert,output),/build_recipient/);
   const authority = crypto.generateKeyPairSync('ed25519');
   function destination(change={}, expires_at=R.iso(()=>Date.now()+60000)) {
@@ -234,20 +256,50 @@ print(json.dumps(dict(review=review, fixture=fixture, observed=observed)))
     const trustedKey=(scenario==='foreign'?foreign:authority).publicKey;
     const runner = scenario==='wrong checkout'?{...env,GITHUB_WORKSPACE:producer}:env;
     const context={api,checkout,expected,cert,key,env:runner,event,trustedKey,observe};
-    const inspect=(repo,output)=>{
+    const inspect=(repo,output,preparation)=>{
       inspections++;
       temporary=repo;
+      if (success) {
+        const {base,source,version,reviewed,review_sha256,transfer_sha256,merge} = pin;
+        assert.deepEqual(preparation, {pin:{base,source,version,reviewed,review_sha256,transfer_sha256,merge},
+          pair:B.matchPairedBuild(pin,fixture,observed),manager3_admitted:false,perform_actions:false});
+        // Neither checkout has the other's UI tree. Exercise the real
+        // Python receiver before the temporary B repository disappears.
+        assert.throws(()=>execute('git',['-C',installed,'cat-file','-e',source+'^{tree}']));
+        assert.throws(()=>execute('git',['-C',repo,'cat-file','-e',current+'^{tree}']));
+        execute('python3',['-B','-c',`
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from run_manager3_ui_pair import fixture_record, pair
+installed, repo = map(Path, sys.argv[2:])
+prior, plan, digest = json.load(sys.stdin)
+record = fixture_record(prior['base'])
+evidence = dict(installed_repo=installed, installed=prior['base'],
+                record_digest=pair._digest(record), read_record=lambda: record)
+current = pair.prepare_received_switch(installed, prior, **evidence)
+ready = pair.prepare_received_pair(repo, plan, current=current, fixture_sha256=digest, **evidence)
+assert ready.current.expected.receipt[1] == prior['source']
+assert ready.successor.expected.receipt[1] == plan['pin']['source']
+`,path.join(root,'tests'),installed,repo],R.wire([{...prior,merge:retainedMerge},preparation,observed.fixture_sha256]));
+        // The inspector cannot change the final transport receipt.
+        preparation.pair.rollback_version = 'changed';
+        preparation.pin.review_sha256 = 'changed';
+      }
       const verified = R.parseJson(execute('python3',['-B',path.join(root,'tools/manager3_ui_package.py'),
         'verify','--repository',repo,'--base',base,'--source',source,'--output',output,'--interface']));
       assert.ok(R.same(verified,{base,source,version:pin.version}));
     };
     if (success) {
+      await assert.rejects(B.inspectPairedBuild(context,fixture,observed,null), /build_pin/);
       await assert.rejects(B.inspectPairedBuild(context,fixture,
         {...observed,current_version:expected.version},inspect), /build_pair_rollback/);
       assert.deepEqual([gets,downloads,inspections,observations],[0,0,0,0]);
     }
-    const read = success ? B.inspectPairedBuild(context,fixture,observed,inspect)
+    const paired = success ? {...context,expected:R.clone(expected)} : null;
+    const read = success ? B.inspectPairedBuild(paired,fixture,observed,inspect)
       : B.inspectBuildArtifact(context,inspect);
+    if (success) paired.expected.review_sha256 = 'changed';
     if(!success) {
       await assert.rejects(read,error=>error instanceof R.Refusal &&
         (reason?error.code===reason:/^(build_|restore_|untrusted_artifact)/.test(error.code)));

@@ -82,7 +82,7 @@ function storedZip(name,value){
   end.writeUInt32LE(central.length+file.length,12);end.writeUInt32LE(local.length+file.length+text.length,16);
   return Buffer.concat([local,file,text,central,file,end]);
 }
-function fixture(source,record=installed(source)){
+function fixture(source,record=installed(source),publisherOwner=800){
   const runs=new Map(),jobs=new Map(),records=new Map(),commits=new Map(),trees=new Map(),artifacts=new Map(),archives=new Map();
   const calls=[],privateRoot=[{path:'production-diagnostics',type:'tree',mode:'040000',sha:H('private-tree')},
     {path:'migration.log',type:'blob',mode:'100644',sha:H('migration')},
@@ -108,11 +108,11 @@ function fixture(source,record=installed(source)){
     const own={...copy(wave[0]),id:closerId,path:R.CLOSER,event:'workflow_run',name:'Configure AnyTour modeled value goal',
       display_title:'deploy-proof:v1:'+deployId+':1',status:'in_progress',conclusion:null};
     for(const r of [...wave,own])runs.set(r.id,r);
-    const marker={comment_id:900,head_sha:H('pr'+prNumber),owner_id:800,updated_at:T};
+    const marker={comment_id:900,head_sha:H('pr'+prNumber),owner_id:publisherOwner,updated_at:T};
     currentPr={number:prNumber,state:'closed',merged:true,merge_commit_sha:sha,
       head:{sha:marker.head_sha,repo:{full_name:R.REPOSITORY}},base:{ref:'main',repo:{full_name:R.REPOSITORY}},
       body:'<!-- release-slot-close:v1 '+JSON.stringify(marker)+' -->'};
-    comment={id:900,body:'PR'+prNumber+': выпуск занят',user:{id:800},updated_at:T,author_association:'OWNER',
+    comment={id:900,body:'PR'+prNumber+': выпуск занят',user:{id:publisherOwner},updated_at:T,author_association:'OWNER',
       issue_url:'https://api.github.com'+R.API_ROOT+'/issues/1122'};
     const activation=wave.find(r=>r.path.endsWith(C.ACTIVATION.file));
     jobs.set(activation.id,[job('activate',activation,[],'skipped')]);
@@ -3857,7 +3857,7 @@ async function pr1921ContinuationCases(){
     'pr1921_publication_step_unconfirmed');
 }
 
-async function main(){await cancelledObserverRecoveryCases();style1938Cases();await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await withHistoricalPriority(R.OBSERVER_TERMINAL_RECOVERY,'pr1973',observerTerminalRecoveryCases);await unstartedForwardCases();
+async function main(){await withHistoricalPriority(R.CANCELLED_OBSERVER_RECOVERY,'pr2027',cancelledObserverRecoveryCases);style1938Cases();await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await withHistoricalPriority(R.OBSERVER_TERMINAL_RECOVERY,'pr1973',observerTerminalRecoveryCases);await unstartedForwardCases();
   execFileSync(process.execPath,[path.join(__dirname,'run_ranked_telegram_cli_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1702_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1721_forward_regression.js')],{stdio:'inherit'});

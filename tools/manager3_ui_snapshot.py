@@ -8,17 +8,21 @@ import stat
 import manager3_ui_package as ui
 
 
-def _locked(root, fd):
+def _exclusive(path, fd, owner):
     # Never reopen, convert or acquire the publisher's lock. The same inode
     # opened twice is insufficient: the inherited description must own it.
-    named = (root / 'operation.lock').lstat()
-    if (root.resolve(strict=True) != root or not stat.S_ISREG(named.st_mode)
+    named = path.lstat()
+    if (path.resolve(strict=True) != path or not stat.S_ISREG(named.st_mode)
             or named.st_nlink != 1 or not os.path.samestat(named, os.fstat(fd))):
-        raise ValueError('invalid Manager3 lock')
+        raise ValueError(f'invalid {owner} lock')
     info = Path(f'/proc/self/fdinfo/{fd}').read_text()
     if not any(parts[:1] == ['lock:'] and parts[2:5] == ['FLOCK', 'ADVISORY', 'WRITE']
                and parts[7:] == ['0', 'EOF'] for parts in map(str.split, info.splitlines())):
-        raise ValueError('exclusive Manager3 lock required')
+        raise ValueError(f'exclusive {owner} lock required')
+
+
+def _locked(root, fd):
+    _exclusive(root / 'operation.lock', fd, 'Manager3')
     names = os.listdir(root)
     if 'pending.json' in names:
         raise ValueError('pending Manager3 operation')
@@ -79,6 +83,18 @@ class ExpectedStyles:
         """Inspect an already staged first v2/v3 under the writer lock. Never retry a write."""
         if self.receipt is None or self.receipt[0] != self.installed:
             raise ValueError('first switch requires the installed base')
+        return self._observe_staged(app, fd)
+
+    def active_v3(self, app, fd):
+        """An installed pair retains its original receipt across compatible APP updates."""
+        if self.receipt is None:
+            raise ValueError('expected active Manager3 v3')
+        state = self._observe_staged(app, fd)
+        if state.state != 'v3':
+            raise ValueError('expected active Manager3 v3')
+        return state
+
+    def _observe_staged(self, app, fd):
         root = app.parent / 'max-search-bot-private-logs' / 'manager3-ui-releases'
         version = root / self.receipt[2]
 
@@ -123,3 +139,9 @@ class FirstSwitch:
     receipt: tuple[str, str, str]
     state: str
     identity: tuple
+
+    def retained_identity(self):
+        # _observe_staged puts the optional pointer immediately after the
+        # version directory. Only that entry and root ctime may change.
+        root, lock, version, *files = self.identity
+        return self.receipt, root[:2], lock, version, tuple(files if self.state == 'bundled' else files[1:])

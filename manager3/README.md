@@ -123,11 +123,47 @@ It reads both sets of versioned URLs before and after restoring the first
 version. This temporary test does not authorize an installation or adoption
 by a different CORE.
 
-The production workflow has no Manager3 switch or CORE compatibility hook.
-Leave the registry inactive. The sole publisher must first coordinate both
-operations under the installation protocol, recheck the currently authorized
-version and any revocation, reconcile interrupted operations, and verify
-the actual page and rollback before declaring independent delivery.
+### First interface installation and return
+
+Install the publisher tools once through a fully approved APP release.
+The manual `manager3-ui-route.yml` entry accepts one initial v3 activation
+and its return to bundled. Normal Deploy retains its existing job inventory
+and downstream gates. PHP, session, startup, transport and mixed changes
+still require APP. A successful rehearsal grants no installation authority.
+
+1. Prepare an open, ready, same-repository PR against the installed main.
+   Its entire history must contain only permitted interface changes. Use
+   the exact head as the source, without test, workflow or server edits.
+   Check the complete v3 version from `manager3_ui_package.py prepare --interface`.
+   Confirm guard, regression and screenshots on that head and base.
+2. Keep the existing publisher and its original occupied #1122 binding for
+   both directions. The publisher supplies the action, PR number, source
+   and installed CORE SHAs, full version, slot comment ID and exact slot
+   timestamp. A new dispatch is required for the authorized return. Keep
+   the PR open, the same base and the same lease throughout this first trial.
+   Use the same comment and owner as the installed APP closure. An expired
+   command does not release the slot. Wait for a successful original
+   activation and its verified artifact before requesting rollback.
+3. Preparation checks the tested merge, rebuilds from allowlisted files and
+   rehearses PHP readback before entering the shared production-deploy group.
+   The receiver reconstructs the package privately. The publisher repeats
+   the installation, ownership and CI checks on a fresh challenge. No network
+   call runs under the filesystem locks. The local decision expires within
+   five seconds of issuance, including transit. The lock order is APP monitor,
+   hotel catalogue, Manager2 style, then Manager3. Contention stops the switch.
+4. Check the original run's manager3-result.json and all four HTTPS hashes.
+   For rollback also check that the previous four immutable URLs still work.
+   Confirm the actual authorized page separately. An isolated PHP reader does
+   not establish availability to an authenticated manager.
+5. For a verified rollback, check the existing release-slot job and its
+   `manager3-return-` proof. It must restore the exact previous APP terminal
+   and confirm readback before another release. See the [return contract](../docs/RELEASE_PRIORITY.md#first-manager3-interface-return-on-an-installed-app).
+6. On rejection, missing evidence, pending journal, lost connection or
+   uncertain result, keep #1122 and reconcile the same attempt. Do not retry,
+   reverse automatically, recreate the journal or clear a lock. A completed
+   return keeps both confirmations and the version directory. This first
+   procedure cannot rotate further packages or rebind an active UI to another
+   CORE. The normal APP checkout refuses an active or unconfirmed switch.
 
 ## Verification
 

@@ -349,11 +349,17 @@ PHP, $currentClass);
         [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR],$packagePipes,$root);
     m3check(is_resource($package)&&proc_close($package)===0,'Manager3 package switch and rollback');
     // Exercise separate build and receipt processes with disposable repositories only.
-    foreach (['build_source', 'ui_pair'] as $suite) {
+    foreach (['build_source', 'ui_pair', 'app_core', 'app_switch', 'app_delivery'] as $suite) {
         $test = proc_open(['python3', '-B', 'tests/run_manager3_'.$suite.'.py'],
             [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $testPipes, $root);
         m3check(is_resource($test) && proc_close($test) === 0, 'Manager3 '.$suite);
     }
+    $admission = proc_open(['node', 'tests/run_manager3_app_admission.js'],
+        [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $admissionPipes, $root);
+    m3check(is_resource($admission) && proc_close($admission) === 0, 'Manager3 APP admission');
+    $guard = proc_open(['python3', '-B', 'tests/run_deploy_manager3_guard.py'],
+        [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $guardPipes, $root);
+    m3check(is_resource($guard) && proc_close($guard) === 0, 'APP retains the Manager3 registry');
     $receiver = proc_open(['node', 'tests/run_manager3_build_artifact.js'],
         [0=>['file','/dev/null','r'],1=>['pipe','w'],2=>STDERR], $receiverPipes, $root);
     m3check(is_resource($receiver), 'Manager3 receiver started');

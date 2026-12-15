@@ -209,6 +209,45 @@ async function verifyObserver(run,c,get) {
   ])&&job.steps.every(step=>step.status==='completed'&&step.conclusion==='success'),'unclassified_gate');
   return true;
 }
+// A refused interface dispatch also wakes this workflow on main. Exclude only
+// its zero-step child, after proving that the server job never ran either.
+async function skippedManager3Tail(run,runs,c,get,origins) {
+  const match=/^m3-return:v1:([1-9][0-9]*):1$/.exec(run.display_title);
+  const parentId=Number(match?.[1]);
+  requireValue(id(parentId)&&run.id!==c.run&&!origins.has(parentId),'manager3_tail_origin');
+  origins.add(parentId);
+  const parent=runs.find(r=>r.id===parentId);
+  validRun(parent,c,PREFIX+'manager3-ui-route.yml','workflow_dispatch','Manager3 interface request');
+  validRun(run,c,CLOSER,'workflow_run','Configure AnyTour modeled value goal',match[0]);
+  const title=typeof parent.display_title==='string'
+    &&/^m3-ui:v1:(?:activate|rollback):([1-9][0-9]*):(.+)$/.exec(parent.display_title);
+  requireValue([parent,run].every(r=>r.head_commit?.id===c.sha&&r.repository?.full_name===REPOSITORY
+    &&r.repository.id===1342493152&&r.head_repository.id===r.repository.id)
+    &&parent.actor?.id===226193297&&parent.triggering_actor?.id===226193297
+    &&title&&id(Number(title[1]))&&stamp(title[2])&&title[2]<=parent.created_at
+    &&parent.status==='completed'&&['failure','skipped'].includes(parent.conclusion)
+    &&stamp(parent.updated_at)&&parent.created_at<=parent.updated_at&&parent.updated_at<=run.created_at,
+    'manager3_tail_parent');
+  const jobsFor=async (owner,names)=>{
+    const data=await get('/actions/runs/'+owner.id+'/attempts/1/jobs?per_page=100');
+    const jobs=release.boundedList(data,'jobs','manager3_tail_jobs');
+    requireValue(jobs.length===names.length&&names.every(name=>jobs.some(j=>j.name===name))
+      &&jobs.every(j=>id(j.id)&&j.run_id===owner.id&&j.run_attempt===1&&j.head_sha===c.sha
+        &&j.status==='completed'&&Array.isArray(j.steps)&&(j.name==='prepare'
+          ? j.conclusion===owner.conclusion&&(j.conclusion==='failure'||j.steps.length===0)
+          : j.conclusion==='skipped'&&j.steps.length===0)),'manager3_tail_executed');
+  };
+  await jobsFor(parent,['prepare','manager3-interface']);
+  if(run.status!=='completed'){
+    requireValue(['queued','in_progress','waiting','pending','requested'].includes(run.status)
+      &&run.conclusion===null,'manager3_tail_state');
+    return false;
+  }
+  requireValue(['skipped','success'].includes(run.conclusion),'manager3_tail_state');
+  await jobsFor(run,['configure','release-slot-recovery','release-slot']);
+  return true;
+}
+
 // A scheduled monitor can create a separate, deliberately skipped activation.
 // GitHub attaches the child to current main, including across a main update.
 async function selectReleaseRuns(snapshot,c,get) {
@@ -227,6 +266,14 @@ async function selectReleaseRuns(snapshot,c,get) {
   if(observers.length)await verifyObserverSource(c,get);
   let waiting=false;
   for(const run of runs) {
+    if(run.path===CLOSER&&run.event==='workflow_run'&&typeof run.display_title==='string'
+        &&run.display_title.startsWith('m3-return:')){
+      if(!await skippedManager3Tail(run,runs,c,get,origins)){
+        pending.push({workflow:run.path.slice(PREFIX.length),status:run.status,run_id:String(run.id)});
+        waiting=true;
+      }
+      continue;
+    }
     if(observers.includes(run)){
       if(!await verifyObserver(run,c,get)){
         pending.push({workflow:run.path.slice(PREFIX.length),status:run.status,run_id:String(run.id)});
@@ -579,16 +626,27 @@ async function closeRelease({ env, event, api, sleep, now = Date.now, prepare = 
     await main();
     requireValue(recordState(await get(recordPath),b)==='active','prepared_terminal_already_released');
   }
+  return writeTerminal(api,b);
+}
+
+async function writeTerminal(api,b,{strict=false}={}) {
+  const path = release.API_ROOT + '/issues/comments/' + b.comment_id;
   // GitHub comments have no atomic compare-and-swap. This relies on the existing
   // single-publisher contract and this workflow's existing serialized execution.
   // One PATCH only. A transport/write/readback failure is UNKNOWN, never retried.
   let written;
-  try { written = await api('PATCH', endpoint(recordPath), { body: b.released }); }
+  try { written = await api('PATCH', path, { body: b.released }); }
   catch { throw new Refusal('write_unknown'); }
   requireValue(written?.id === b.comment_id && written.body === b.released, 'write_unknown');
   let readback;
-  try { readback = await get(recordPath); } catch { throw new Refusal('write_unknown'); }
+  try { readback = await api('GET',path); } catch { throw new Refusal('write_unknown'); }
   requireValue(readback?.id === b.comment_id && readback.body === b.released, 'write_unknown');
+  if (strict) {
+    try {
+      requireValue(recordState(written,b)==='released' && recordState(readback,b)==='released'
+        && written.updated_at === readback.updated_at && written.updated_at > b.updated_at,'write_unknown');
+    } catch { throw new Refusal('write_unknown'); }
+  }
   return 'released';
 }
 
@@ -1449,7 +1507,7 @@ async function resumeUnpublishedTerminal({env,event,api,prepare=false,proofFile=
   let back;try{back=await get('/issues/comments/'+p.comment_id);}catch{throw new Refusal('write_unknown');}
   requireValue(back?.id===p.comment_id&&back.body===b.released,'write_unknown');return 'released';
 }
-module.exports = { REQUIRED, CLOSER, ACTIVATION, context, binding, gateState, selectPreviousFailedWave, recordState, verifyTelemetry,
+module.exports = { writeTerminal, REQUIRED, CLOSER, ACTIVATION, context, binding, gateState, selectPreviousFailedWave, recordState, verifyTelemetry,
   publisherBodyRecord,resumePublisherBodyTerminal,
   resumeUnpublishedTerminal,resumePriorWaveTerminal,
   recoveryLog,resumeTerminal,resumeGateTerminal,terminalReads,

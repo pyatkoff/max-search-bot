@@ -193,14 +193,23 @@ function matchPairedBuild(pin, fixture, observed) {
     check(R.digest({schema:'anytour.manager3-reviewed-ui.v1',reviewed,base,source,version,transfer_sha256,
       assets:visible.assets,bundled:observed.bundled})===review.review_sha256, 'build_pair_assets');
   }
+  check(assets.every(name => before.assets[name] === observed.bundled[name]
+    || switched.assets[name] !== observed.bundled[name]), 'build_pair_implicit_rollback');
   return {fixture_sha256,core_sha256,rollback_version:before.version,
-    rollback_review_sha256:reviews[0].review_sha256,next_version:switched.version};
+    rollback_review_sha256:reviews[0].review_sha256,next_version:switched.version,
+    next_review_sha256:reviews[1].review_sha256};
 }
 
 async function inspectPairedBuild(context, fixture, observed, inspect) {
+  check(typeof inspect === 'function', 'build_pin');
   const expected = R.clone(context.expected);
   const pair = matchPairedBuild(expected, fixture, observed);
-  const receipt = await inspectBuildArtifact({...context,expected}, inspect);
+  // The recovered checkout exists only during inspect. Pass a private copy
+  // of the verified pins for read-only preparation, never the transport context.
+  const {base,source,version,reviewed,review_sha256,transfer_sha256,merge} = expected;
+  const pin = {base,source,version,reviewed,review_sha256,transfer_sha256,merge};
+  const receipt = await inspectBuildArtifact({...context,expected}, (repo, output) =>
+    inspect(repo, output, R.clone({pin,pair,manager3_admitted:false,perform_actions:false})));
   return {...receipt,pair};
 }
 
