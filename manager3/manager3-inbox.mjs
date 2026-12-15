@@ -1229,8 +1229,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // Comparison is read-only. A late or replaced suggestion must never
     // open itself or enter the manager's answer.
     let comparing=false;
+    // Keep the admitted object for identity checks. Match only the line
+    // endings of its text to the textarea's normalized value.
+    const ghostText=()=>suggestion?.text.replace(/\r\n?/g,'\n');
     const canCompare=()=>preview.hidden && !partial && trip.panel.hidden && valid() && !!item.draft &&
-      !!field.value && field.value!==suggestion.text;
+      !!field.value && field.value!==ghostText();
     const compare=button('m3in-compare','Сверить с Ghost',event=>{
       if (!active() || compare.hidden || event.detail>1) return;
       if (canCompare()) comparing=!comparing;
@@ -1240,7 +1243,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const difference=button('m3in-difference','К первому отличию',event=>{
       if (!active() || !comparing || event.detail>1) return;
       if (!canCompare()) return update();
-      const {start,end}=firstDifference(field.value,suggestion.text);
+      const {start,end}=firstDifference(field.value,ghostText());
       field.focus();
       if (!active()) return;
       field.setSelectionRange(start,end);
@@ -1299,11 +1302,18 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const label=comparing?'Скрыть подсказку':'Сверить с Ghost';
       if (compare.textContent!==label) compare.textContent=label;
       idea.hidden=!available && !comparing;
-      const hint=idea.hidden?'':suggestion.text;
+      const hint=idea.hidden?'':ghostText();
       difference.hidden=!comparing;
       if (comparing) {
         const {start,proposed}=firstDifference(field.value,hint);
-        idea.replaceChildren(hint.slice(0,start),el('mark','',proposed),hint.slice(start+proposed.length));
+        const change=el('mark','',proposed);
+        if (!proposed.trim()) {
+          change.className='m3in-gap';
+          change.title=proposed?'Пробел или перенос строки':'Конец подсказки';
+          change.setAttribute('role','img');
+          change.setAttribute('aria-label',change.title);
+        }
+        idea.replaceChildren(hint.slice(0,start),change,hint.slice(start+proposed.length));
       } else if (idea.textContent!==hint || idea.childElementCount) idea.textContent=hint;
       const ready=preview.hidden && !changed && quote!==null && trip.panel.hidden;
       const revised=ready && item.revision;
@@ -1402,7 +1412,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     field.addEventListener('input',()=>{
       if (!active() || field.hidden) return;
       verified.checked=false;
-      if (inserted && field.value===suggestion?.text) {
+      if (inserted && field.value===ghostText()) {
         // Undo back to the exact proposal is not a personal edit.
         delete item.draft;
         if (!valid()) return sync(null);
@@ -1423,9 +1433,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     function sync(next,stale=false) {
       if (suggestion!==next || stale) comparing=false;
-      // Textareas normalize CRLF on insertion. Compare against the same
-      // representation so an earlier line break cannot hide a real change.
-      suggestion=next?.text.includes('\r')?{...next,text:next.text.replace(/\r\n?/g,'\n')}:next;
+      suggestion=next;
       changed=stale;
       if (stale) trip.close();
       if (stale || (inserted && !valid())) {
