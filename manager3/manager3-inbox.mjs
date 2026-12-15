@@ -303,35 +303,68 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       ((!direction || back) && matches(offer.back,offer.inbound));
   }
 
+  const horizontalSpace=/[ \t\u00a0\u2009\u202f]/gu;
+  // Extract only an explicit whole-party price. Preserve the original spelling
+  // and offsets so editing the amount cannot change the itinerary or the notes.
+  function linkedFare(raw) {
+    const source=raw.replace(horizontalSpace,' ');
+    const label=/(?:^|, *)(?:(?:полная )?цена(?: тура)?|стоимость(?: тура)?|итого|всего)(?: за всех)?(?: *[:—–-] *| +)/iu.exec(source);
+    if (!label) return null;
+    const start=label.index+label[0].length;
+    const price=/^((\d{1,3}(?: \d{3}){1,2}|\d{1,9})([.,]\d{1,2})?(?: *(тыс(?:яч[аиу]?)?))?(?: *(?:₽|руб(?:лей|ля|ль)?|р))?)(?: +за всех)? *(?=$|, *[а-яё])/iu.exec(source.slice(start));
+    if (!price) return null;
+    const [clause,amount,whole,fraction,thousands]=price;
+    const value=kopecks(whole+(fraction||''))*(thousands?1000:1);
+    if (!thousands && !/[₽р]/iu.test(amount) && value<100000) return null;
+    const remaining=raw.slice(start+clause.length).replace(/^,\s*/u,'');
+    return {value,start,end:start+amount.length,
+      terms:[raw.slice(0,label.index),remaining].filter(Boolean).join(', ')};
+  }
+
   // Keep offsets in the original draft. A line break after an option label and
-  // the abbreviation in "руб. туда" are not statement boundaries.
+  // abbreviations within an amount are not statement boundaries.
   function reviewTerms(text,offers) {
     if (!offers?.length || !text) return null;
     const statements=text.replace(/(?:(?:первый|второй) вариант|вариант №? ?[12]):[ \t]*\n/giu,s=>s.slice(0,-1)+' ')
-      .replace(/руб\.(?=\s*(?:туда|обратно|и |,|\?))/giu,s=>s.slice(0,-1)+' ');
+      .replace(/(?:тыс|руб|[\d \u00a0\u2009\u202f]р)\.(?=[ \t\u00a0\u2009\u202f]*(?:туда|обратно|и |,|\?|₽|руб|за |без |на ))/giu,s=>s.slice(0,-1)+' ');
     let required=false;
     for (const match of statements.matchAll(/[^.!?;\n]+(?:\.(?=\d)[^.!?;\n]+)*/gu)) {
       const raw=match[0].trim();
       if (!raw || statements[match.index+match[0].length]==='?') continue;
-      let phrase=canonical(raw).toLowerCase();
-      const label=/^(во? (?:первом|втором) варианте|(?:первый|второй) вариант|вариант №? ?[12])(?: *[:—–-] *| +)/u.exec(phrase);
-      if (label) phrase=phrase.slice(label[0].length);
+      const start=match.index+match[0].indexOf(raw);
+      const label=/^(во? +(?:первом|втором) +варианте|(?:первый|второй) +вариант|вариант *№? *[12])(?: *[:—–-] *| +)/iu.exec(raw.replace(horizontalSpace,' '));
+      const offset=label?.[0].length || 0;
+      const body=raw.slice(offset);
+      const fare=linkedFare(body);
+      let phrase=canonical(fare?fare.terms:body).toLowerCase();
       const inline=/^(?:доплата за )?(?:багаж|чемодан)( во? (?:первом|втором) варианте)/u.exec(phrase);
       if (inline) phrase=phrase.replace(inline[1],'');
-      const baggage=baggageClaim(phrase);
-      const matches=baggage || flightClaim(phrase,!!label);
-      if (!matches) continue;
-      if (baggage) required=true;
+      const parts=phrase.split(/(?:, | и )(?=(?:багаж|чемодан|один чемодан|доплата за|рейс|вылет|обратный рейс) )/u);
+      const baggage=parts.map(baggageClaim);
+      const flight=flightClaim(parts.filter((_,i)=>!baggage[i]).join(', '),!!label);
+      if (!flight && !baggage.some(Boolean) && !(label && fare)) continue;
+      if (baggage.some(Boolean)) required=true;
       if (label && inline) continue;
       const target=label?.[1] || inline?.[1];
-      // Unnumbered statements may refer to either offer. Do not guess which.
-      const offer=target && offers[/первом|первый|1/u.test(target)?0:1];
-      if (target ? offer && matches(offer) : offers.some(matches)) continue;
-      const start=match.index+match[0].indexOf(raw);
-      const conflict=baggage?'Условия багажа в тексте расходятся с подборкой. Исправьте фразу или уберите её.':
-        'Проверьте дату, направление и рейс. В подборке нет такого перелёта для этого варианта.';
-      return {required:true,conflict,range:[start,start+raw.length],
-        action:baggage?'Выделить фразу о багаже':'Выделить фразу о перелёте'};
+      // Intersect the candidates. A fare from a different offer can still be
+      // valid in isolation after the selected flight has been repriced.
+      const index=target && (/первом|первый|1/iu.test(target)?0:1);
+      let candidates=target ? offers.slice(index,index+1) : offers;
+      for (const matches of [flight,...baggage]) {
+        if (!matches) continue;
+        candidates=candidates.filter(matches);
+        if (candidates.length) continue;
+        const conflict=matches!==flight?'Условия багажа в тексте расходятся с подборкой. Исправьте фразу или уберите её.':
+          'Проверьте дату, направление и рейс. В подборке нет такого перелёта для этого варианта.';
+        return {required:true,conflict,range:[start,start+raw.length],
+          action:matches!==flight?'Выделить фразу о багаже':'Выделить фразу о перелёте'};
+      }
+      if (fare && !candidates.some(offer=>offer.total===fare.value)) {
+        const totals=new Set(candidates.map(offer=>offer.total));
+        const conflict=totals.size===1?'Итог по этим условиям — '+rubles(candidates[0].total)+' за всех. Исправьте сумму в тексте.':
+          'Сумма не совпадает с условиями. Сверьте вариант и полную цену.';
+        return {required:true,conflict,range:[start+offset+fare.start,start+offset+fare.end],action:'Выделить сумму'};
+      }
     }
     return required ? {required:true} : null;
   }
@@ -356,6 +389,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       }
       const cents=Number(whole.replaceAll(' ',''))*100+Number((fraction||'').padEnd(2,'0'));
       const value=cents*(/^т/i.test(unit)?1000:1);
+      // A question or a per-person amount still needs a manual check, but
+      // it is not an assertion about the confirmed total for the group.
+      const suffix=source.slice(match.index+match[0].length,match.index+match[0].length+50);
+      if ((unit || value>=1000*100) && /^\.? *(?:\?|(?:за|на) (?:человека|одного|туриста)(?![а-яё]))/iu.test(suffix)) {
+        required=true;
+        continue;
+      }
       if ((unit || value>=1000*100) && revision?.retired.has(value)) {
         return {required:true,conflict:'В тексте прежняя сумма. Исправьте её или уберите.'};
       }
