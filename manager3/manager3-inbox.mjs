@@ -1093,13 +1093,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (question?.files) media.add(dialog,question,false);
     dialog.append(bar,bind,body,el('small','','Без отправки. При уходе из окна черновики удалятся.'));
     dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
-    function show(planIndex) {
+    function show(index,action) {
       if (closed || root.hidden || doc.hidden || rendered!==messages || row!==selected || dialog.open) return;
       // A shortcut is valid only on the newly admitted conversation. Never
       // substitute the last selected trip for the one the manager requested.
-      if (planIndex!==undefined) {
-        if (editor || changed || journeys.get(key)!==set || !set.items[planIndex]?.plan) return;
-        set.index=planIndex;
+      if (index!==undefined) {
+        if (editor || changed || journeys.get(key)!==set || !action || resumeAction(set.items[index])!==action) return;
+        set.index=index;
       }
       journeys.set(key,set);
       choices();
@@ -1107,12 +1107,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       dialog.showModal();
       layout?.pause();
       if (editor) editor.restore();
-      else load(planIndex!==undefined);
+      else load(action==='plan');
     }
     const open=button('m3in-write','Черновик',()=>show());
     open.setAttribute('aria-haspopup','dialog');
     footer.append(open);
-    return {reviewPlan:show,sync(next,stale=false) {
+    return {resumeTrip:show,sync(next,stale=false) {
       ghost=next;
       changed=changed || stale;
       showLink();
@@ -1703,7 +1703,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (selected===row) chat.focus({preventScroll:true});
     }));
     dialog.append(actions);
-    if (ideas) addPlanShortcuts(dialog,row,item);
+    if (ideas) addTripShortcuts(dialog,row,item);
     ideaActions(dialog,row,item);
     dialog.addEventListener('cancel',event=>{
       event.preventDefault();
@@ -1816,16 +1816,22 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     item.setAttribute('aria-pressed','true');
     return reader.open(row);
   }
+  // One action per trip. A quote always needs a new review, even with a
+  // manual answer. An untouched Ghost never becomes a resumable draft.
+  function resumeAction(trip) {
+    return trip?.plan?'plan':trip?.draft?.text.trim()?'answer':null;
+  }
   // Keep names, amounts and draft text out of the list projection. A tap
-  // rereads even an already open chat before restoring the selected plan.
-  function addPlanShortcuts(dialog,row,item) {
+  // rereads even an already open chat before restoring the selected trip.
+  function addTripShortcuts(dialog,row,item) {
     const trips=journeys.get(draftKey(row))?.items;
-    if (!trips?.some(trip=>trip.plan)) return;
+    if (!trips) return;
     const controls=el('div','m3in-decide');
     for (let index=0;index<trips.length;index++) {
-      if (!trips[index].plan) continue;
-      const label='Сверить подборку'+(trips.length>1?' · поездка '+(index+1):'');
-      const review=button('m3in-resume-plan',label,async event=>{
+      const action=resumeAction(trips[index]);
+      if (!action) continue;
+      const label=(action==='plan'?'Сверить подборку':'Продолжить ответ')+(trips.length>1?' · поездка '+(index+1):'');
+      const review=button('m3in-resume-'+action,label,async event=>{
         if (event.detail>1 || sheet?.dialog!==dialog || !ideas || closed || busy ||
             visible.get(row)!==item || !list.contains(item) || root.hidden || doc.hidden ||
             (connect && !doc.hasFocus())) return;
@@ -1833,12 +1839,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (!await openRow(row,item) || row!==selected || closed || !ideas || !root.isConnected ||
             visible.get(row)!==item || doc.querySelector('dialog[open],.m3-menu[open]') ||
             (connect && !doc.hasFocus())) return;
-        composer?.reviewPlan(index);
+        composer?.resumeTrip(index,action);
       });
       review.setAttribute('aria-haspopup','dialog');
       controls.append(review);
     }
-    dialog.append(controls);
+    if (controls.childElementCount) dialog.append(controls);
   }
   // The admitted inbox supplies order and direction. Never predict a reply
   // from an outgoing message, a task title or a callback label.
