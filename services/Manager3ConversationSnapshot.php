@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/Manager3ReadAccess.php';
-require_once __DIR__.'/ManagerAutomaticDraftService.php';
+require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/ManagerCallbackPresentationService.php';
 
 /** Passive projection only. No route, queue mutation, read receipt or provider call. */
@@ -36,9 +36,19 @@ final class Manager3ConversationSnapshot
             // Do not hold the session lock while reading the transcript and cache.
             $owner = $header['owner'];
             try {
-                $source = ManagerPreparationEligibility::source($pdo, $cid);
-                $before = $source && self::ready($pdo, $cid, $source['id'], $owner)
-                    ? self::context($cid, $actor, $owner) : null;
+                // The existing reply provider is optional. A read never creates a job.
+                $before = null;
+                $provider = __DIR__.'/ManagerAutomaticDraftService.php';
+                if (($owner === $actor || $header['role'] === 'admin') && is_file($provider)) {
+                    require_once __DIR__.'/ManagerPreparationEligibility.php';
+                    $source = ManagerPreparationEligibility::source($pdo, $cid);
+                    if ($source) {
+                        require_once $provider;
+                        if (self::ready($pdo, $cid, $source['id'], $owner)) {
+                            $before = self::context($cid, $actor, $owner);
+                        }
+                    }
+                }
             } catch (Throwable $ignored) {
                 $before = null;
             }
@@ -60,7 +70,7 @@ final class Manager3ConversationSnapshot
             if ($sessionActor() !== $actor || $pdo->inTransaction()) return null;
             $ghost = null;
             if ($candidate) {
-                if (!Manager3ReadAccess::admitted($actor)) return null;
+                if (Manager3ReadAccess::role($actor) !== $header['role']) return null;
                 try {
                     $after = self::context($cid, $actor, $owner);
                 } catch (Throwable $ignored) {
@@ -88,7 +98,7 @@ final class Manager3ConversationSnapshot
                     $ghost = null;
                 }
             }
-            if ($pdo->inTransaction() || self::visible($pdo, $cid, $actor) !== $header || !Manager3ReadAccess::admitted($actor)) return null;
+            if ($pdo->inTransaction() || self::visible($pdo, $cid, $actor) !== $header || Manager3ReadAccess::role($actor) !== $header['role']) return null;
             if ($ghost && $ghost['expires_at'] <= gmdate('Y-m-d H:i:s')) $ghost = null;
             return ['ok'=>true, 'viewer_id'=>$actor, 'conversation'=>$header['conversation'],
                 'current_source_id'=>$ghost['last_tourist_message_id'] ?? null, 'ghost_audit'=>$ghost] + $history;
@@ -127,15 +137,25 @@ final class Manager3ConversationSnapshot
         return (bool)$q->fetchColumn();
     }
 
-    private static function visible(PDO $pdo, int $cid, int $actor): ?array
+    private static function visible(PDO $pdo, int $cid, int $actor, bool $media = false): ?array
     {
-        if (!Manager3ReadAccess::admitted($actor)) return null;
-        $c = ManagerConversationService::visibleConversation($cid, $actor, true);
-        if (!$c || $c['project_key'] !== 'anytour' || !in_array($c['channel'], ['telegram','max','website'], true)) return null;
-        $q = $pdo->prepare('SELECT 1 FROM conversations c WHERE c.id=? AND '.Manager3ReadAccess::openPredicate($pdo));
+        $role = Manager3ReadAccess::role($actor);
+        if ($role === null) return null;
+        // Project only the routing inputs and display fields of an open Manager3 row.
+        // Keep the shared policy, including stricter direct visibility for files.
+        $q = $pdo->prepare('SELECT c.id,c.project_key,c.source_id,c.channel,c.status,c.manager_id,
+                c.customer_id,c.started_at,c.last_message_at,COALESCE(cn.working_name,cu.display_name) AS display_name
+            FROM conversations c JOIN customers cu ON cu.id=c.customer_id
+            LEFT JOIN manager_customer_names cn ON cn.customer_id=c.customer_id
+            WHERE c.id=? AND '.Manager3ReadAccess::openPredicate($pdo));
         $q->execute([$cid]);
-        if (!$q->fetchColumn()) return null;
-        return ['owner'=>(int)$c['manager_id'], 'source'=>$c['source_id'], 'status'=>$c['status'],
+        $c = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$c || $c['project_key'] !== 'anytour' || !in_array($c['channel'], ['telegram','max','website'], true)
+            || ($role === 'manager' && $c['manager_id'] !== null && (int)$c['manager_id'] !== $actor)) return null;
+        if ($media || $role === 'manager') {
+            if (!ManagerConversationAccessPolicy::canView($actor, $c)) return null;
+        } elseif (!ManagerConversationAccessPolicy::canRead($actor, $c)) return null;
+        return ['role'=>$role, 'owner'=>(int)$c['manager_id'], 'source'=>$c['source_id'], 'status'=>$c['status'],
             'customer'=>$c['customer_id'], 'conversation'=>['id'=>$cid, 'project_key'=>'anytour',
                 'channel'=>$c['channel'], 'display_name'=>$c['display_name']]];
     }
@@ -197,8 +217,7 @@ final class Manager3ConversationSnapshot
         ProjectAccessService::initializeReadOnly();
         $pdo = ConversationDb::connection();
         $read = static function() use ($pdo,$cid,$mid,$actor): ?array {
-            if ($pdo->inTransaction() || !($header = self::visible($pdo,$cid,$actor))
-                || !ManagerConversationService::visibleConversation($cid,$actor,false)) return null;
+            if ($pdo->inTransaction() || !($header = self::visible($pdo,$cid,$actor,true))) return null;
             $q = $pdo->prepare('SELECT id,conversation_id,channel,direction,sender_type,metadata_json
                 FROM messages WHERE id=? AND conversation_id=?');
             $q->execute([$mid,$cid]);
@@ -233,7 +252,7 @@ final class Manager3ConversationSnapshot
         }
         $keep = false;
         try {
-            if ($current() !== $actor || !($after = $read()) || !Manager3ReadAccess::admitted($actor)) return null;
+            if ($current() !== $actor || !($after = $read()) || Manager3ReadAccess::role($actor) !== $header['role']) return null;
             // The conversation is still authorized. A removed or replaced
             // attachment must not log the manager out or discard their draft.
             if ($after !== $before) return [];

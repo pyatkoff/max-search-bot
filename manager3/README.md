@@ -11,9 +11,10 @@ A manager can keep up to three separate trips for the same conversation. The cur
 ## Server admission
 
 - `/manager3/` issues an identity-free redirect to `/manager/manager3-preview.php`. Only the latter receives the existing Secure/HttpOnly cookie scoped to `/manager/`. Never widen the cookie or start another session in /manager3/.
-- The protected presentation checks the active account, the exact session ID, the admin role and current AnyTour membership on every request. The login spelling and historical private list do not grant access.
+- The protected presentation checks the active account, the exact session ID, an explicit manager or admin role and current AnyTour membership on every request. The login spelling and historical private list do not grant access.
+- Managers see only their own and eligible unassigned conversations, subject to current group and regional visibility. Task deadlines are scoped to their assignee. Admins retain the project overview. Session proofs include the role, and role changes require fresh admission.
 - The HTML contains no account ID, CSRF, live transcript or private data. A direct template request is refused; the only protected presentation route rechecks the canonical session on each navigation/reload. Shared API permissions and CSRF remain unchanged. The static preview assets contain no privileged data.
-- The admitted shell replaces its history URL with /manager3/; reload follows the server admission again. BFCache restoration triggers fresh admission. This is not a new identity or API boundary for future live data. The same-origin POST to /manager/manager3-read.php with action session returns only the current admin identity, existing CSRF and a session binding. Each inbox and conversation POST validates both values and checks the current project, role, visibility and session again after reads. A tab never silently adopts another login. Losing focus clears visible data and the next refresh uses the original binding. Without a local event, a server-side revocation is detected on the next request.
+- The admitted shell replaces its history URL with /manager3/; reload follows the server admission again. BFCache restoration triggers fresh admission. This is not a new identity or API boundary for future live data. The same-origin POST to /manager/manager3-read.php with action session returns only the current admitted identity, existing CSRF and a session binding. Each inbox and conversation POST validates both values and checks the current project, role, visibility and session again after reads. A tab never silently adopts another login. Losing focus clears visible data and the next refresh uses the original binding. Without a local event, a server-side revocation is detected on the next request.
 - In bundled, v1 and v2 mode CORE owns reader.js and provides the default reader.css. The five passive modules ship as one SHA-256 addressed ES module. No customer data or credentials are embedded in the bundle. The CLI-only demo is a separate synthetic test fixture.
 
 ## Independent static resources
@@ -105,19 +106,22 @@ python3 -B tests/run_manager3_interface_regression.py
 ```
 
 The source must descend from the installed base and change only existing
-regular files among the two stylesheets, shell JS and manager3-inbox.mjs.
-The trusted PHP bundler combines the inbox with the four fixed modules from
-the base. One manifest binds both scripts and both stylesheets to the same
-version and all twelve base files. This is a byte comparison. Every JS change
-still requires review of data handling, requests and session behavior and the
-applicable CI. Changes to the template, service or session modules require CORE.
+regular files among the two stylesheets, shell JS, manager3-inbox.mjs and
+manager3-reader.mjs. The trusted PHP bundler takes all five reader modules
+from that revision. The diff guard pins session, startup and transport to
+the installed CORE. Template and service changes still require CORE.
+One manifest binds both scripts and both stylesheets to the same version
+and all twelve base files. Each JS change still requires review of data
+handling, requests and session behavior and the applicable CI.
 
 Preflight switches a disposable registry from bundled to v3 and back. It
 compares all four restored responses and reopens the versioned links from
 the previous page. Keep those immutable files for in-flight requests.
 The active snapshot check rejects even a one-file change to the bound CORE.
-Only the initial switch and rollback are rehearsed. Successive v3 updates
-and adoption by a different CORE need a separate transition review.
+The interface regression also loads two v3 packages on the same CORE.
+It reads both sets of versioned URLs before and after restoring the first
+version. This temporary test does not authorize an installation or adoption
+by a different CORE.
 
 The production workflow has no Manager3 switch or CORE compatibility hook.
 Leave the registry inactive. The sole publisher must first coordinate both

@@ -38,6 +38,9 @@ function inbox(result) {
     const item = conversation(row);
     requireValid(!seen.has(item.id));
     seen.add(item.id);
+    if (parseMessageTime(row.recorded_at)!==null) item.recorded=row.recorded_at;
+    if (typeof row.message_day==='string' && /^\d{4}-\d\d-\d\d$/.test(row.message_day)
+        && parseMessageTime(row.message_day+'T00:00:00Z')!==null) item.day=row.message_day;
     if (row.priority_reason !== undefined) {
       requireValid(reasons.has(row.priority_reason));
       item.priority = row.priority_reason;
@@ -46,6 +49,11 @@ function inbox(result) {
     if (row.next_action !== undefined) {
       requireValid(['task','reply','assign','review'].includes(row.next_action));
       item.action = row.next_action;
+      if (item.action==='task' && parseMessageTime(row.task_due_at)!==null) {
+        item.due=row.task_due_at;
+        if (row.fresh_deadline===true) item.freshDeadline=true;
+      }
+      if (row.fresh_question===true && ['task','reply'].includes(item.action)) item.freshQuestion=true;
       if (row.latest_message_id !== undefined) {
         requireValid(item.action === 'reply' || item.action === 'task');
         item.latest = positiveId(row.latest_message_id);
@@ -363,17 +371,17 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
   return Object.freeze({
     list: (queue, returningFrom) => load(true, queue, returningFrom),
     open: row => load(false, row),
-    // In-process selection only. Do not encode as a URL, persist or auto-open.
-    // A future destination must verify the originating session and ACL itself.
-    manager2Intent(row) {
-      if (!opened || row !== opened) return null;
+    // Never hand the id to a second application. Local media belongs to the
+    // exact selected row and admission, even across a login by the same actor.
+    isCurrent(row) {
+      if (!opened || row !== opened) return false;
       try {
-        if (matches(inboxScope, scope())) return Object.freeze({conversation_id: row.id});
+        if (matches(inboxScope, scope())) return true;
       } catch {
         // Fail closed if local admission cannot be observed.
       }
       clear('unavailable');
-      return null;
+      return false;
     },
     clear: () => clear()
   });

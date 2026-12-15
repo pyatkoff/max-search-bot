@@ -115,7 +115,7 @@ PHP);
     $enter=static fn():array=>$request('/manager/manager3-preview.php');
     $admitted=static fn(array $r):bool=>$r['status']===200&&str_contains($r['body'],'class="manager3"')&&str_contains($r['body'],'id="m3-inbox"')
         &&str_contains($r['body'],'asset=reader.js')&&str_contains($r['body'],'asset=reader.css')
-        &&!str_contains($r['body'],'data-demo-thread')&&!str_contains($r['body'],'демоданные');
+        &&!str_contains($r['body'],'/manager2/')&&!str_contains($r['body'],'data-demo-thread')&&!str_contains($r['body'],'демоданные');
     $noStore=static fn(array $r):bool=>array_values(array_filter($r['headers'],
         static fn(string $line):bool=>stripos($line,'Cache-Control:')===0))===['Cache-Control: no-store'];
     $refused=static fn(array $r):bool=>$r['status']===302&&$r['location']==='/manager/'&&$noStore($r)
@@ -147,7 +147,7 @@ PHP);
     m3check($request('/manager/fixture.php','POST',['csrf'=>$csrf])['json']['id']===7,'canonical protected session survives preview');
     m3check($request('/manager/fixture.php','POST',['csrf'=>'wrong'])['status']===403,'canonical CSRF still rejects');
     foreach([
-        'role revoked'=>['role'=>'manager'],
+        'unsupported role'=>['role'=>'other'],
         'missing role'=>['role'=>null],
         'AnyTour membership revoked'=>['projects'=>[['project_key'=>'other']]],
         'no project membership'=>['projects'=>[]],
@@ -166,8 +166,9 @@ PHP);
     $legacy=json_encode(['schema'=>'anytour.manager3-preview.v1','manager_ids'=>[9]],JSON_THROW_ON_ERROR);
     file_put_contents($legacyList,$legacy);
     $login(9);
-    m3check($refused($enter()),'Manager login and a legacy grant cannot admit a non-admin');
-    m3check($refused($request('/manager/manager3-preview.php','HEAD')),'HEAD also denies a non-admin with no-store');
+    m3check($admitted($enter()),'an active AnyTour manager enters without a role change');
+    $managerHead=$request('/manager/manager3-preview.php','HEAD');
+    m3check($managerHead['status']===200 && $managerHead['body']==='' && $noStore($managerHead),'manager HEAD remains private');
     $login(8);
     m3check($admitted($enter())&&file_get_contents($legacyList)===$legacy,
         'a different admin enters regardless of login or legacy list without modifying it');
@@ -204,6 +205,7 @@ PHP, $currentClass);
     try{
         $failed=$enter();
         m3check($failed['status']===503&&$released($failed)&&$noStore($failed)
+            &&str_contains($failed['body'],'href="/manager3/"')&&!str_contains($failed['body'],'/manager2/')
             &&!str_contains($failed['body'],'asset=reader.js'),'resolver refusal never retries the prior API');
     }finally{file_put_contents($assetClass,$currentClass);}
     $css=Manager3WorkspaceAssets::href($app,'manager3.css',null);
@@ -337,6 +339,37 @@ PHP, $currentClass);
     if(!$lock||!flock($lock,LOCK_EX|LOCK_NB))throw new RuntimeException('fixture_lock_failed');
     try{m3check($enter()['status']===503,'busy independent release lock refuses');}finally{fclose($lock);}
     m3check(!file_exists($private.'/manager2-ui-releases'),'no Manager2 release path was created');
+    // The required PHP group exercises the shell. Run the synthetic HTTP
+    // boundary here too, including the installation with no legacy workspace.
+    $http=proc_open(['node','--test','tests/manager3-http.test.mjs'],
+        [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR],$httpPipes,$root);
+    m3check(is_resource($http)&&proc_close($http)===0,'Manager3 session, feed and transcript over HTTP');
+    // Exercise the trusted PHP loader and real, versioned asset URLs only in a temporary checkout.
+    $package=proc_open(['python3','-B','tests/run_manager3_interface_regression.py'],
+        [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR],$packagePipes,$root);
+    m3check(is_resource($package)&&proc_close($package)===0,'Manager3 package switch and rollback');
+    // Exercise separate build and receipt processes with disposable repositories only.
+    foreach (['build_source', 'ui_pair'] as $suite) {
+        $test = proc_open(['python3', '-B', 'tests/run_manager3_'.$suite.'.py'],
+            [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $testPipes, $root);
+        m3check(is_resource($test) && proc_close($test) === 0, 'Manager3 '.$suite);
+    }
+    $receiver = proc_open(['node', 'tests/run_manager3_build_artifact.js'],
+        [0=>['file','/dev/null','r'],1=>['pipe','w'],2=>STDERR], $receiverPipes, $root);
+    m3check(is_resource($receiver), 'Manager3 receiver started');
+    $output = stream_get_contents($receiverPipes[1]);
+    fclose($receiverPipes[1]);
+    m3check(proc_close($receiver) === 0, 'Manager3 receipt regression');
+    $receipts = json_decode($output, true, 64, JSON_THROW_ON_ERROR);
+    $kinds = ['css', 'js', 'css+js'];
+    m3check(is_array($receipts) && array_keys($receipts) === array_keys($kinds), 'Manager3 receipt coverage');
+    foreach ($kinds as $index => $kind) {
+        $receipt = $receipts[$index]['result'] ?? [];
+        m3check(($receipt['kind'] ?? null) === $kind && ($receipt['phase'] ?? null) === 'transport_only'
+            && ($receipt['manager3_admitted'] ?? null) === false && ($receipt['perform_actions'] ?? null) === false,
+            'Manager3 isolated receipt '.$kind);
+    }
+    echo "MANAGER3 RECEIVER: css, js, css+js verified with rollback in temporary repositories only\n";
     echo "MANAGER3 PREVIEW: $passed passed\n";
 }finally{
     if(is_resource($server)){proc_terminate($server);foreach($pipes as $pipe)if(is_resource($pipe))fclose($pipe);proc_close($server);}

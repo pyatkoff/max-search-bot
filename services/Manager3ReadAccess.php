@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../manager/lib/ManagerHttp.php';
 require_once __DIR__.'/Manager3PreviewAccess.php';
-require_once __DIR__.'/ManagerConversationService.php';
+require_once __DIR__.'/ConversationDb.php';
+require_once __DIR__.'/ProjectAccessService.php';
+require_once __DIR__.'/ManagerConversationAccessPolicy.php';
 
 final class Manager3ReadAccess
 {
@@ -27,7 +29,13 @@ final class Manager3ReadAccess
 
     public static function admitted(int $actor): bool
     {
-        if ($actor < 1) return false;
+        return self::role($actor) !== null;
+    }
+
+    /** Read the exact current role, never infer it from a login or a previous request. */
+    public static function role(int $actor): ?string
+    {
+        if ($actor < 1) return null;
         // Role and membership must come from the same committed state.
         $q = ConversationDb::connection()->prepare("SELECT m.id,m.role,m.is_active,p.project_key
             FROM managers m JOIN manager_projects mp ON mp.manager_id=m.id
@@ -35,7 +43,8 @@ final class Manager3ReadAccess
             WHERE m.id=? AND p.project_key='anytour'");
         $q->execute([$actor]);
         $manager = $q->fetch(PDO::FETCH_ASSOC);
-        return $manager && Manager3PreviewAccess::allowed($manager + ['projects'=>[$manager]], $actor);
+        return $manager && Manager3PreviewAccess::allowed($manager + ['projects'=>[$manager]], $actor)
+            ? $manager['role'] : null;
     }
 
     /** Both projections use alias c. Keep the indexable filter and reject loose MySQL matches. */

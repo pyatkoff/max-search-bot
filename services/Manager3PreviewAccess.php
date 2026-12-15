@@ -9,7 +9,7 @@ final class Manager3PreviewAccess
         return $actor > 0 && $manager !== null
             && (string)($manager['id'] ?? '') === (string)$actor
             && (int)($manager['is_active'] ?? 0) === 1
-            && ManagerHttp::isAdmin($manager)
+            && (ManagerHttp::isAdmin($manager) || ($manager['role'] ?? null) === 'manager')
             && is_array($manager['projects'] ?? null)
             && in_array('anytour', array_column($manager['projects'], 'project_key'), true);
     }
@@ -49,7 +49,7 @@ final class Manager3PreviewAccess
             if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
             http_response_code(503);
             header('Content-Type: text/html; charset=utf-8');
-            echo '<!doctype html><meta charset="utf-8"><title>Manager3</title><p>Предпросмотр недоступен.</p><a href="/manager2/">Открыть рабочий кабинет</a>';
+            echo '<!doctype html><meta charset="utf-8"><title>Manager3</title><p>Не удалось открыть Manager3.</p><a href="/manager3/">Попробовать снова</a>';
         }
     }
 

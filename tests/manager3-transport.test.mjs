@@ -300,7 +300,7 @@ test('a read completed just before its deadline leaves the selection usable',asy
   t.mock.timers.tick(21000);
   assert.equal(f.requests.at(-1)[1].signal.aborted,false);
   assert.equal(view.state,'conversation');
-  assert.equal(reader.manager2Intent(selected).conversation_id,101);
+  assert.equal(reader.isCurrent(selected),true);
 });
 
 for (const elapsed of [19999,20000,20001]) {
