@@ -115,5 +115,38 @@ module.exports=async()=>{
     await assert.rejects(C.resumeTerminal(args),{code:'write_unknown'});
     assert.equal(writes,2);
     await assert.rejects(M.verifyClosed(api,{baseSha:P.sha,headSha:sha}),{code:'untrusted_2054_successor'});
+    // A real subsequent terminal is required before the one reviewed APP.
+    const next={...pr,number:2111,head:{ref:M.NEXT,sha:M.HEAD,repo},mergeable_state:'clean',merge_commit_sha:'c'.repeat(40)};
+    const target={prNumber:next.number,headSha:M.HEAD,baseSha:P.sha};
+    const tree='84389b7ea5d830b9caba682958fd99377eb61003';
+    const candidate={sha:next.merge_commit_sha,tree:{sha:tree},parents:[{sha:P.sha},{sha:M.HEAD}]};
+    const nextRuns=ci.slice(0,2).map(r=>({...r,id:r.id+20,head_branch:M.NEXT,head_sha:M.HEAD,pull_requests:[next]}));
+    const read=async(method,path)=>{
+      assert.equal(method,'GET');
+      const p=path.slice(R.API_ROOT.length);
+      if(p==='/pulls/2111')return next;
+      if(p==='/git/ref/heads/'+M.NEXT)return {ref:'refs/heads/'+M.NEXT,object:{type:'commit',sha:M.HEAD}};
+      if(p==='/git/commits/'+candidate.sha)return candidate;
+      if(p.startsWith('/actions/runs?head_sha='+M.HEAD))return list('workflow_runs',nextRuns);
+      const r=nextRuns.find(r=>p.includes('/runs/'+r.id+'/attempts/1/jobs?'));
+      if(r)return list('jobs',[{id:r.id+400,run_id:r.id,head_sha:M.HEAD,run_attempt:1,status:'completed',conclusion:'success',name:r.job}]);
+      return api(method,path);
+    };
+    read.artifact=api.artifact;
+    await assert.rejects(M.verifyClosed(read,target),{code:'producer_not_successful'});
+    run.status='completed';run.conclusion='success';
+    jobs[0].status='completed';jobs[0].conclusion='success';
+    jobs[0].steps[2].status='completed';jobs[0].steps[2].conclusion='success';
+    assert.deepEqual(C.bindingSnapshot(await M.verifyClosed(read,target)),b);
+    jobs[0].steps[2].conclusion='skipped';
+    await assert.rejects(M.verifyClosed(read,target),{code:'unconfirmed_2054_steps'});
+    jobs[0].steps[2].conclusion='success';
+    candidate.tree.sha=sha;
+    await assert.rejects(M.verifyClosed(read,target),{code:'untrusted_2054_tree'});
+    candidate.tree.sha=tree;
+    bytes[0]^=1;
+    await assert.rejects(M.verifyClosed(read,target),{code:'artifact_digest_mismatch'});
+    assert.equal(writes,2);
+
   }finally{Object.assign(R,originals);fs.rmSync(dir,{recursive:true,force:true});}
 };
