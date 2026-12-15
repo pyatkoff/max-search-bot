@@ -327,13 +327,32 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       (leg==='туда' || matches(o.inBags,o.inFee,o.people));
   }
 
+  // Use the same grammar both to identify a shortened quote and to check
+  // its conditions. Free text between a bare name and a fare isn't a quote.
+  function offerConditions(phrase,numbered,strict=false) {
+    // Keep the two directions of a single allowance together.
+    const terms=phrase.replace(/туда и обратно /gu,'в обе стороны ');
+    const parts=terms.split(/(?:, | и )(?=(?:(?:туда|обратно)(?: ?[:—–-] ?| ))?(?:багаж|сдаваемый багаж|без (?:сдаваемого )?багажа|(?:(?:\d{1,2}|один|два|три|четыре|пять) )?чемодан|доплата за|рейс|вылет|возвращение|обратный рейс|(?:туда|обратно) (?=рейс |\d{1,2}\.\d)))/u);
+    const baggage=parts.map(baggageClaim);
+    const rest=parts.filter((_,i)=>!baggage[i]).join(', ');
+    const flight=rest && flightClaim(rest,numbered,strict);
+    return {flight,baggage,recognized:!!flight || baggage.every(Boolean)};
+  }
+
   // Test date and flight together on a single leg. A different offer or the
   // return leg must not substantiate a stale outbound flight.
-  function flightClaim(text,numbered) {
+  function flightClaim(text,numbered,strict) {
     // Keep the original amount in reviewDraft. A trailing fare must not hide a flight.
-    text=text.split(/, (?=(?:цена|стоимость|итого|всего|доплата)(?: |:))/u,1)[0];
-    const legs=text.split(/(?:, | и )(?=(?:обратно|возвращение|обратный рейс|рейс обратно) )/u);
+    if (!strict) text=text.split(/, (?=(?:цена|стоимость|итого|всего|доплата)(?: |:))/u,1)[0];
+    // When the flight comes first, pair it with its own date before
+    // splitting the outbound and return legs (in either order).
+    if (text.startsWith('рейс ')) {
+      text=text.replace(/(рейс [a-zа-яё0-9]{2}[ -]?\d{1,4}[a-zа-яё]?), ((?:вылет(?: туда| обратно)?|возвращение|обратно|туда) \d{1,2}\.\d{1,2}(?:\.\d{4})?)(?=$|, | и )/gu,'$2, $1');
+    }
+    const legs=text.split(/(?:, | и )(?=(?:обратно|возвращение|обратный рейс|рейс обратно|вылет|туда|рейс туда) )/u);
+    if (legs.length===1) return legClaim(text,numbered);
     const claims=legs.map(leg=>legClaim(leg,numbered)).filter(Boolean);
+    if (strict && claims.length!==legs.length) return null;
     return claims.length ? offer=>claims.every(matches=>matches(offer)) : null;
   }
 
@@ -383,7 +402,21 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function plainStay(text,offers,revision) {
     const label=/^(отель|номер|категория номера)(?: *[:—–-] *| +)/iu.exec(text);
     const field=label?.[1].toLowerCase()==='отель'?'hotel':'room';
-    const start=label?.[0].length || 0;
+    const marked=label && stayAt(text,label[0].length,field,offers,revision);
+    if (label && !/^(?:отель|номер) +[^ :—–-]/iu.test(text)) return marked;
+    // "Номер Люкс" may be the full supplier name or a label plus "Люкс".
+    // Quotes or a colon specify the label unambiguously. Otherwise keep both
+    // current interpretations until the offer, flight, bags and fare agree.
+    const literal=stayAt(text,0,field,offers,revision,!label);
+    if (!marked || !literal) return marked || literal;
+    if (literal.end!==marked.end) return literal.end>marked.end?literal:marked;
+    const current=claim=>offers.some(offer=>stayKey(offer[field])===claim.key);
+    if (!current(literal)) return marked;
+    if (!current(marked)) return literal;
+    return {...literal,alternative:marked.key};
+  }
+
+  function stayAt(text,start,field,offers,revision,requireFare=false) {
     const part=text.slice(start);
     // A separator can belong to the name itself ("Стандарт — вид на море").
     // Check the longest complete name first, within the editor's field limit.
@@ -399,14 +432,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const key=stayKey(name);
       if (!offers.some(offer=>stayKey(offer[field])===key) && !revision?.names?.[field].has(key)) continue;
       const end=start+name.length;
-      if (!label) {
+      if (requireFare) {
         const tail=text.slice(end).trimStart();
         const fare=linkedFare(tail,null,true);
         if (!fare) return null;
         // Only bind a price across a recognized condition, not a side note.
         if (fare.labelIndex) {
           const terms=canonical(tail.slice(0,fare.labelIndex).replace(/^, */u,'')).toLowerCase();
-          if (!baggageClaim(terms) && !flightClaim(terms,false)) return null;
+          if (!offerConditions(terms,false,true).recognized) return null;
         }
       }
       return {field,key,start,end};
@@ -447,7 +480,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const label=direct || /(?:^|, *)(?:(?:полная )?цена(?: тура)?|стоимость(?: тура)?|итого|всего|тур +стоит)(?: за всех)?(?: *[:—–-] *| +)/iu.exec(source);
     if (!label) return null;
     const start=label.index+label[0].length;
-    const price=/^((\d{1,3}(?: \d{3}){1,2}|\d{1,9})([.,]\d{1,2})?(?: *(тыс(?:яч[аиу]?)?))?(?: *(?:₽|руб(?:лей|ля|ль)?|р))?)(?: +за всех)? *(?=$|, *[а-яё])/iu.exec(source.slice(start));
+    const price=/^((\d{1,3}(?: \d{3}){1,2}|\d{1,9})([.,]\d{1,2})?(?: *(тыс(?:яч[аиу]?)?))?(?: *(?:₽|руб(?:лей|ля|ль)?|р))?)(?: +за всех)?(?:,? +(?:действует +)?до +(?:[01]?\d|2[0-3]):[0-5]\d)? *(?=$|, *[а-яё])/iu.exec(source.slice(start));
     if (!price) return null;
     const [clause,amount,whole,fraction,thousands]=price;
     const value=kopecks(whole+(fraction||''))*(thousands?1000:1);
@@ -550,11 +583,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       let phrase=canonical(fare?fare.terms:body).toLowerCase();
       const inline=/^(?:доплата за )?(?:багаж|чемодан)( во? (?:первом|втором) варианте)/u.exec(phrase);
       if (inline) phrase=phrase.replace(inline[1],'');
-      // Keep the two directions of a single allowance together.
-      const terms=phrase.replace(/туда и обратно /gu,'в обе стороны ');
-      const parts=terms.split(/(?:, | и )(?=(?:(?:туда|обратно)(?: ?[:—–-] ?| ))?(?:багаж|сдаваемый багаж|без (?:сдаваемого )?багажа|(?:(?:\d{1,2}|один|два|три|четыре|пять) )?чемодан|доплата за|рейс|вылет|обратный рейс))/u);
-      const baggage=parts.map(baggageClaim);
-      const flight=flightClaim(parts.filter((_,i)=>!baggage[i]).join(', '),!!label);
+      const {flight,baggage}=offerConditions(phrase,!!label);
       if (!stay.length && !flight && !baggage.some(Boolean) && !(fare && (label || fare.group))) continue;
       if (stay.length || baggage.some(Boolean)) required=true;
       if (label && inline) continue;
@@ -564,7 +593,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const index=target && (/первом|первый|1/iu.test(target)?0:1);
       let candidates=target ? offers.slice(index,index+1) : offers;
       for (const claim of stay.claims) {
-        candidates=candidates.filter(offer=>claim.key && stayKey(offer[claim.field])===claim.key);
+        candidates=candidates.filter(offer=>{
+          const key=stayKey(offer[claim.field]);
+          return key && (key===claim.key || key===claim.alternative);
+        });
         if (!candidates.length) {
           const room=claim.field==='room';
           return {required:true,conflict:room?'Проверьте категорию номера. В этом варианте она не подтверждена.':
