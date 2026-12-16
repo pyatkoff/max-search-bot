@@ -12,17 +12,19 @@ function fixture(mode) {
   const {recordState} = require('../tools/release_slot_close');
   const admission = require('../tools/manager3_app_admission');
   const slot = {comment_id:1,owner_id:2,updated_at:'2025-01-01T00:00:00Z'};
-  const decision = {publisher:{action:'restore',slot}}, pin = {};
+  const decision = {publisher:{action:'restore',slot,run_id:'101',base:'b'.repeat(40)}}, pin = {};
   const frame = Buffer.from(R.wire({pin}));
   const counts = {admit:0,frame:0,reply:0,read:0};
   process.on('exit', () => process.stdout.write(R.wire(counts)));
   process.env.PREPARED_BINDING = R.digest({decision,pin});
   process.env.GITHUB_JOB = 'manager3-interface';
   global.fetch = () => { throw Error('unexpected network access'); };
-  R.readJson = () => ({inputs:{action:'restore'}});
+  const load = R.readJson;
+  R.readJson = path => path==='fixture' ? {inputs:{action:'restore'}} : load(path);
   R.makeReadApi = () => global.fetch;
   admission.authorize = async () => {
-    if (++counts.admit === 1 && mode !== 'initial') return decision;
+    counts.admit++;
+    if (process.argv[2] === 'admit' && mode !== 'initial') return decision;
     if (mode === 'guard' || mode === 'http') {
       return runGuard({env:{GITHUB_TOKEN:'fixture'},admission:{repository:R.REPOSITORY,prNumber:3,
         headSha:'a'.repeat(40),baseSha:'b'.repeat(40),publisher:slot},fetchImpl:async () => {
@@ -74,12 +76,26 @@ if (require.main === module) {
     ['end','unconfirmed'], ['after','manager3_pr'], ['lost','manager3_unknown']
   ];
   for (const [mode,reason] of cases) {
-    const result = cp.spawnSync(process.execPath,['--require',__filename,
-      require.resolve('../tools/manager3_app_publish'),'publish'],
-      {env:{MANAGER3_PREWRITE_CASE:mode},encoding:'utf8',timeout:5000});
+    const fs = require('node:fs');
+    const dir = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'m3-channel-'));
+    const env = {MANAGER3_PREWRITE_CASE:mode,RUNNER_TEMP:dir,GITHUB_OUTPUT:dir+'/step',
+      GITHUB_SHA:'b'.repeat(40),GITHUB_RUN_ID:'101',GITHUB_EVENT_PATH:'fixture'};
+    const invoke = stage => cp.spawnSync(process.execPath,['--require',__filename,
+      require.resolve('../tools/manager3_app_publish'),stage],{env,encoding:'utf8',timeout:5000});
+    let result;
+    try {
+      result = invoke('admit');
+      if (mode!=='initial') {
+        assert.equal(result.status,0,mode);
+        assert.equal(result.stderr,'',mode);
+        assert.deepEqual(JSON.parse(result.stdout),{admit:1,frame:0,reply:0,read:0},mode);
+        env.ADMISSION_SHA256 = /^decision_sha256=([a-f0-9]{64})\n$/.exec(fs.readFileSync(env.GITHUB_OUTPUT,'utf8'))[1];
+        result = invoke('publish');
+      }
+    } finally { fs.rmSync(dir,{recursive:true,force:true}); }
     assert.equal(result.status,1,mode);
     assert.deepEqual(JSON.parse(result.stdout),{
-      admit:['initial','bad'].includes(mode)?1:2, frame:mode==='initial'?0:1,
+      admit:mode==='bad'?0:1, frame:mode==='initial'?0:1,
       read:['guard','http'].includes(mode)?1:0, reply:['end','after','lost'].includes(mode)?1:0
     },mode);
     assert.equal(result.stderr,
