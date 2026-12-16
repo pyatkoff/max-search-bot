@@ -153,6 +153,30 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function channelLabel(row) {
     return channel[row.channel]+(duplicates.has(row.id)?' · №'+row.id:'');
   }
+  function previewLabel(row) {
+    return 'Быстрый просмотр — '+(row.name||'Без имени')+(duplicates.has(row.id)?' · '+channelLabel(row):'');
+  }
+  // A newer transcript may introduce a namesake outside the search results.
+  // Keep only IDs until the next inbox, without replacing buttons or changing order.
+  function distinguishContact(header) {
+    if (!selected || header.id!==selected.id || header.name===selected.name) return;
+    const key=labelKey(header);
+    function number(row) {
+      if (duplicates.has(row.id)) return;
+      duplicates.add(row.id);
+      const item=visible.get(row);
+      if (item) {
+        item.querySelector('.m3in-person small').textContent=channelLabel(row);
+        item.nextElementSibling.setAttribute('aria-label',previewLabel(row));
+      }
+      if (sheet?.row===row) sheet.provider.textContent=channelLabel(row);
+    }
+    for (const row of rows) {
+      if (row.id===header.id || labelKey(row)!==key) continue;
+      number(selected);
+      number(row);
+    }
+  }
   function portrait(row) {
     const node=el('span','m3in-portrait');
     node.setAttribute('aria-hidden','true');
@@ -1748,7 +1772,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     header.append(el('strong','',row.name||'Без имени'),close);
     const body=el('p','',row.preview||'Нет текста');
     const mark=previewMatch(row,body);
-    dialog.append(header,el('small','',channelLabel(row)),body);
+    const provider=el('small','',channelLabel(row));
+    dialog.append(header,provider,body);
     const actions=el('footer','m3in-person');
     if (ideas && row.action) {
       const [action,why]=ideaFor(row);
@@ -1794,7 +1819,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       placed=body.scrollTop;
     }
     const observer=new page.ResizeObserver(layout);
-    sheet={dialog,opener,observer};
+    sheet={dialog,opener,observer,row,provider};
     shell.append(dialog);
     dialog.showModal();
     layout();
@@ -1803,7 +1828,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function bindPreview(row,item) {
     const entry=el('div','m3in-entry');
     const more=button('m3in-more','···',()=>previewRow(row,item,more));
-    more.setAttribute('aria-label','Быстрый просмотр — '+(row.name||'Без имени'));
+    more.setAttribute('aria-label',previewLabel(row));
     more.setAttribute('aria-haspopup','dialog');
     entry.append(item,more);
     // Escape can close the dialog before pointerup. Discard the click from
@@ -2753,6 +2778,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     rendered=view.messages;
     media=conversationMedia(view);
     // The current contact name can be newer than the list projection.
+    distinguishContact(view.header);
     if (pendingQuery && normalize(view.header.name).includes(normalize(pendingQuery))) pendingQuery='';
     const head=el('header','m3in-head');
     head.id='m3in-contact';
