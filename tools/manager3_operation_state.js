@@ -50,6 +50,10 @@ async function inspect(api, runs, context, binding, location) {
   let own = false;
   for (const run of runs) {
     if (run.path !== A.ROUTE) continue;
+    // Only a new UI grant must postdate all prior UI runs. A proven
+    // no-write still leaves ordinary APP admission independent.
+    if (context.manager3 && context.manager3.run_id !== String(run.id))
+      check(H.endedBeforeGrant(run,context.manager3.slot.grant_at),'manager3_operation_overlap');
     const title = command.exec(run.display_title);
     if (!title) {
       const legacy = /^m3-ui:v1:(activate|rollback|publish|restore|retire):/.exec(run.display_title);

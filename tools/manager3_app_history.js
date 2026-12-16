@@ -97,6 +97,13 @@ async function readRuns(get,query,code) {
   return runs;
 }
 
+// V2 observes the same free APP terminal across rotations. A grant needs
+// a strictly later second than the preceding native run's completion.
+function endedBeforeGrant(run, grant) {
+  return run.status==='completed' && R.stamp(run.created_at) && R.stamp(run.updated_at) &&
+    run.created_at<=run.updated_at && R.stamp(grant) && run.updated_at<grant;
+}
+
 async function inventory(api,input,completed) {
   const {base,action,slot} = input;
   const runs=await readRuns(path=>api('GET',R.API_ROOT+path),
@@ -106,7 +113,8 @@ async function inventory(api,input,completed) {
   check(runs.every(r=>R.stamp(r.created_at)),'manager3_route_inventory');
   const since=slot.grant_at || slot.updated_at;
   const retained = completed ? await require('./manager3_operation_state').withoutCleanRefusals(api,runs,slot.comment_id) : runs;
-  const current=retained.filter(r=>r.created_at>=since || r.status!=='completed' ||
+  const current=retained.filter(r=>slot.grant_at ? !endedBeforeGrant(r,since) :
+    r.created_at>=since || r.status!=='completed' ||
     (rotation(action) && (!R.stamp(r.updated_at) || r.updated_at>since)));
   check(rotation(action) || ['activate','rollback'].includes(action),'manager3_route_origin');
   const actions=action==='rollback'?['activate','rollback']:[action];
@@ -216,4 +224,4 @@ async function checkRequest(api,decision) {
   if (p.action==='rollback') confirm(await evidence(api,runs[0],'activate'),runs[0],decision,'activate');
 }
 
-module.exports={readRuns,inventory,origin,ownerRun,evidence,receiptProfile,verifyReceipt,confirm,checkRequest};
+module.exports={readRuns,endedBeforeGrant,inventory,origin,ownerRun,evidence,receiptProfile,verifyReceipt,confirm,checkRequest};
