@@ -1,6 +1,9 @@
 name: Release CI completion observer
 
 on:
+  push:
+    branches: ['prep/m3-boundary-grants108']
+    paths: ['.github/workflows/release-ci-observer.yml']
   workflow_run:
     workflows:
       - Regression tests
@@ -28,10 +31,40 @@ permissions:
   issues: read
 
 concurrency:
-  group: release-ci-observe-${{ github.event.workflow_run.head_sha }}
+  group: release-ci-observe-${{ github.event.workflow_run.head_sha || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  verify-grants108:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/prep/m3-boundary-grants108' &&
+      github.event.before == 'b1b1eed7fb9ffebeb578b4f928a0b8d781a79efd' &&
+      github.event.sender.id == 226193297 && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b1b1eed7fb9ffebeb578b4f928a0b8d781a79efd
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check immutable inputs
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = b1b1eed7fb9ffebeb578b4f928a0b8d781a79efd
+          git cat-file -e '2e6063b427d2fec0fa90b35bd3206aebd05f7748^{commit}'
+      - name: Check the pinned grants108 snapshot read-only
+        run: |
+          set -eu
+          git diff --check 9121bda1d162d6fe8507ef082071dc4c6b7ed581 HEAD
+          python3 tests/run_manager3_grant_journal.py
+          node tests/run_manager3_app_admission.js
+          python3 tests/run_manager3_app_delivery.py
+          python3 tests/run_manager3_app_core.py
+          python3 tests/run_deploy_manager3_guard.py
+
   observe:
     if: github.repository == 'pyatkoff/max-search-bot' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
