@@ -220,7 +220,7 @@ $intent['posts'][$key]=['state'=>'edit_started','plan'=>$plans['max'],'edit_requ
 $returned=$intent;
 $returned['posts'][$key]['state']='text_edit_returned';
 $returned['posts'][$key]+=['max_edit_ack'=>'rejected','provider_edit_returned'=>true];
-$wire=implode('',array_map(static fn($v)=>json_encode($v,JSON_THROW_ON_ERROR)."\n",[$base,$intent,$returned]));
+$rejectedMaxWire=implode('',array_map(static fn($v)=>json_encode($v,JSON_THROW_ON_ERROR)."\n",[$base,$intent,$returned]));
 $preflight=monitor_price_channel_preflight('telegram',['state'=>'ready','reason'=>'capability_verified','request_count'=>3,
     'write_attempts'=>0,'http_results'=>array_map(static fn($op)=>['operation'=>$op,'http'=>200,'transport_error'=>false],
         ['bot_identity','channel_rights','channel_type'])]);
@@ -238,24 +238,24 @@ $continue=static function($stream,$until,$nativeInput,$tg)use($state,$manifest,$
         $registry,null,static fn()=>[['max'=>'old','telegram'=>'old'],
             array_fill_keys(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'],'old')],static fn()=>$until);
 };
-$lock=$journal($wire);
+$lock=$journal($rejectedMaxWire);
 $good=$plans['telegram'];$until=$now+500;
 rejected(fn()=>$continue($lock,$now,$nativeRaw,$good),'hook_candidate_window_closed');
 rejected(fn()=>$continue($lock,$until,'',$good),'hook_native_receipt_invalid');
 rejected(fn()=>$continue($lock,$until,$nativeRaw,array_replace($good,['message_id'=>'148'])),'telegram_original_plan_changed');
-check($tgCalls===0 && $rawJournal($lock)===$wire);
+check($tgCalls===0 && $rawJournal($lock)===$rejectedMaxWire);
 $tgFails=true;
 rejected(fn()=>$continue($lock,$until,$nativeRaw,$good),'telegram_edit_not_confirmed_no_retry');
 rejected(fn()=>$continue($lock,$until,$nativeRaw,$good),'telegram_original_progress_changed');
 check($tgCalls===1 && !$registry->writes && substr_count($rawJournal($lock),"\n")===5);
 fclose($lock);
-$tgFails=false;$lock=$journal($wire);$tgCalls=0;
+$tgFails=false;$lock=$journal($rejectedMaxWire);$tgCalls=0;
 $partial= $continue($lock,$until,$nativeRaw,$good);
 check(!isset($partial['complete']) && $partial['posts'][$key]===$returned['posts'][$key]
     && $partial['posts']['telegram:voyage-belek']['state']==='confirmed');
 rejected(fn()=>$continue($lock,$until,$nativeRaw,$good),'telegram_original_progress_changed');
 check(ChannelPostApiTransport::$calls===$maxCalls && $tgCalls===1 && count($registry->writes)===1
-    && str_starts_with($rawJournal($lock),$wire) && substr_count($rawJournal($lock),"\n")===6);
+    && str_starts_with($rawJournal($lock),$rejectedMaxWire) && substr_count($rawJournal($lock),"\n")===6);
 fclose($lock);
 echo "TELEGRAM_ISOLATED_EDITOR_OK\n";
 
