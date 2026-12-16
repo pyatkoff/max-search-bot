@@ -167,11 +167,16 @@ module.exports=async function cases({setup,result,f}) {
         await assert.rejects(verify({api:mixed,pins}),{code:'manager3_operation_origin'},
           'duplicate grant hidden by skipped writer');
         assert.equal(reads,0);
+        refused.display_title='m3-ui:v2:restore:'+(slot.comment_id+1)+':'+later;
+        await assert.rejects(admission(),{code:'manager3_operation_origin'});
+        await assert.rejects(verify({api:mixed,pins}),{code:'manager3_operation_origin'},
+          'foreign slot hidden by skipped writer');
+        assert.equal(reads,0);
         refused.display_title=original;
       }
       rows.splice(0,rows.length,run);
       assert.deepEqual(state.comment,unchanged);
-      console.log('PASS distinct skipped writer allowed, duplicate grant refused in both orders');
+      console.log('PASS distinct skipped writer allowed, duplicate grant and foreign slot refused in both orders');
     }
     if(action==='retire'){
       // A second UI command on this APP leaves the APP issue and old URLs intact.
@@ -239,9 +244,10 @@ module.exports=async function cases({setup,result,f}) {
     assert.equal((await read([failed]))[0].state,'no_write');
     const concurrent={baseSha:base,publisher:{...slot,updated_at:slot.updated_at}};
     assert.equal((await ops.inspect(api,[failed],concurrent,app.binding,{}))[0].state,'no_write');
-    assert.deepEqual(await ops.withoutCleanRefusals(api,[failed]),[]);
+    await assert.rejects(ops.withoutCleanRefusals(api,[failed]),{code:'manager3_operation_origin'});
+    assert.deepEqual(await ops.withoutCleanRefusals(api,[failed],slot.comment_id),[]);
     jobs.jobs[1].conclusion='failure';
-    await assert.rejects(ops.withoutCleanRefusals(api,[failed]));
+    await assert.rejects(ops.withoutCleanRefusals(api,[failed],slot.comment_id));
     await assert.rejects(ops.inspect(api,[failed],concurrent,app.binding,{}));
     assert.deepEqual(state.comment,unchanged);
   }
