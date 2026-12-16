@@ -162,6 +162,38 @@ foreach ([0=>'max',1=>'telegram'] as $index=>$held) {
     $channels=$readChannels($partial);
     hook_test_check($channels[$held]==='held' && $channels[$other]==='not_attempted','missing_sibling_is_not_held');
 }
+// A refusal can isolate MAX only while the original post operation is still open.
+$one=$channelJournal;
+unset($one['complete'],$one['posts'][1],$one['posts'][0]['receipt']);
+$one['configs']=[];
+$one['posts'][0]=array_replace($one['posts'][0],['state'=>'text_edit_returned','provider_edit_returned'=>true,
+    'max_edit_ack'=>'rejected','edit_request_start_ms'=>$export*1000]);
+$tg=$targetsByChannel['telegram']+['old'=>hash('sha256','old'),'version_id'=>9];
+$rawCandidate=json_encode(['operation'=>$expiryOp,'feed_binding'=>$one['feed_binding'],'monitor_snapshot'=>$expirySource,
+    'price_basis'=>'scheduled_monitor_result','rows'=>[['tourvisor_hotel_id'=>$expiryHotel,'channel_texts'=>['telegram'=>[
+        'new_text'=>$channelJournal['posts'][1]['plan']['text'],'new_text_sha256'=>$tg['target'],
+        'expected_version_id'=>9,'expected_post_url'=>$tg['url'],'old_text'=>'old','old_text_sha256'=>$tg['old']]]]]],JSON_THROW_ON_ERROR);
+$one['manifest_hash']=hash('sha256',$rawCandidate);
+$active=['pending'=>['phase'=>'post_started','operation'=>$expiryOp,'tourvisor_hotel_id'=>$expiryHotel,
+    'attempt_readback'=>['manifest_hash'=>$one['manifest_hash'],'binding'=>$one['feed_binding'],
+        'posts'=>['telegram'=>$tg]+$targetsByChannel]]];
+$oldPosts=['max'=>'old','telegram'=>'old'];
+$oldFeeds=array_fill_keys(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'],'old');
+$trial=[$active,$one,$rawCandidate,$oldPosts,$oldFeeds,$export];
+$candidate=monitor_hook_telegram_candidate(...$trial);
+hook_test_check($candidate===['platform'=>'telegram','operation'=>$expiryOp,'manifest_hash'=>$one['manifest_hash'],'address'=>$tg],
+    'only_untouched_telegram');
+foreach ([
+    [0=>['pending'=>null]], [0=>['holds'=>[$expiryHotel=>true]]], [0=>['completed'=>[$expiryHotel=>['operation'=>$expiryOp]]]],
+    [0=>['pending'=>['attempt_readback'=>['posts'=>['telegram'=>['version_id'=>10]]]]]],
+    [1=>['posts'=>[0=>['max_edit_ack'=>null]]]], [1=>['posts'=>[0=>['max_edit_ack'=>'accepted']]]],
+    [1=>['posts'=>[0=>['provider_edit_returned'=>false]]]], [1=>['posts'=>[0=>['provider_write_attempts'=>2]]]],
+    [1=>['posts'=>[1=>$channelJournal['posts'][1]+['edit_request_start_ms'=>$export*1000]]]],
+    [2=>$rawCandidate.' '],[3=>['max'=>'unavailable']],[3=>['telegram'=>'target']],[3=>['telegram'=>'both']],
+    [4=>['hotel-posts-all.xml'=>'other']],[5=>$export+1],
+] as $n=>$mutation) {
+    hook_test_reject(static fn()=>monitor_hook_telegram_candidate(...array_replace_recursive($trial,$mutation)),'unsafe_candidate_'.$n);
+}
 hook_test_check(monitor_price_confirmed_journal($expiryJournal,$expiryBinding,$export+2)['price']===$publishedPrice,
     'confirmed_price_blocked_by_expired_alternative');
 hook_test_reject(static fn()=>monitor_price_confirmed_journal($expiryJournal,$expiryBinding,$export+36*3600-10),
