@@ -27,6 +27,7 @@ CONTRACT_PATHS = (
     *INTERFACE_PATHS, 'tools/manager3_app_core.py', 'tools/manager3_app_switch.py',
     'tools/manager3_app_admission.js', 'tools/manager3_app_publish.js', 'tools/manager3_app_delivery.py',
     'tools/manager3_app_close.js', 'tools/release_slot_close.js', 'tools/manager3_app_history.js',
+    'tools/manager3_operation_state.js',
     'tools/release_priority.js', 'tools/deployment_release.js', '.github/workflows/modeled-conversion-value-export.yml',
     'tools/manager3_app_transport.sh', '.github/workflows/manager3-ui-route.yml', '.github/workflows/deploy.yml',
     'tools/deploy_app_writer_state.py', 'tools/deploy_locked_migrations.sh', 'tools/deploy_monitor_lock.sh',
@@ -228,20 +229,33 @@ class Snapshot:
 
 def _transition(data, sequence, tip, stack, slot, runs, retirements):
     record = _mapping(data)
+    independent = record.get('schema') == 'anytour.manager3-ui-rotation.v2'
     _check(set(record) == {'schema', 'sequence', 'parent', 'owner', 'intent', 'intent_sha256'}
-           and record['schema'] == 'anytour.manager3-ui-rotation.v1'
+           and (independent or record['schema'] == 'anytour.manager3-ui-rotation.v1')
            and type(record['sequence']) is int and record['sequence'] == sequence + 1
            and record['parent'] == tip and _wire(record) == data)
     owner, intent = record['owner'], record['intent']
     _check(type(owner) is dict and owner.keys() == set(OWNER) and type(intent) is dict
            and record['intent_sha256'] == _hash(_wire(intent)))
     current = owner['slot']
-    _check(type(current) is dict and set(current) == {'comment_id', 'owner_id', 'updated_at'})
+    keys = {'comment_id', 'owner_id', 'updated_at'}
+    if independent:
+        keys.add('grant_at')
+    _check(type(current) is dict and set(current) == keys)
     stamp = current['updated_at']
     _check(_matches(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', stamp))
     datetime.strptime(stamp, '%Y-%m-%dT%H:%M:%SZ')
     _check(all(type(value) is int and value > 0 for value in (owner['pr'], current['owner_id'], current['comment_id'])))
-    if slot:
+    if independent:
+        # The APP terminal can be unchanged across several UI operations.
+        grant = current['grant_at']
+        _check(_matches(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', grant) and grant > stamp)
+        datetime.strptime(grant, '%Y-%m-%dT%H:%M:%SZ')
+        if slot:
+            _check(grant > slot.get('grant_at', slot['updated_at'])
+                   and (stamp >= slot['updated_at'] if 'grant_at' in slot else stamp > slot['updated_at'])
+                   and all(slot[key] == current[key] for key in ('comment_id', 'owner_id')))
+    elif slot:
         _check(stamp > slot['updated_at'] and {**slot, 'updated_at': stamp} == current)
     version, previous = owner['version'], owner['previous']
     action, run = intent.get('action'), intent.get('run_id')
@@ -284,7 +298,8 @@ def next_operation(snapshot, intent, publisher):
     _check(snapshot.ready and snapshot.sequence < 99999999
            and snapshot.installed == publisher['base'] and snapshot.active == intent['active']
            and all(intent[k] == publisher[k] for k in ('run_id', 'action', 'merge', 'record_sha256')))
-    data = _wire(dict(schema='anytour.manager3-ui-rotation.v1', sequence=snapshot.sequence + 1,
+    schema = 'anytour.manager3-ui-rotation.v2' if 'grant_at' in publisher['slot'] else 'anytour.manager3-ui-rotation.v1'
+    data = _wire(dict(schema=schema, sequence=snapshot.sequence + 1,
                       parent=snapshot.tip, owner={k: publisher[k] for k in OWNER},
                       intent=intent, intent_sha256=_hash(_wire(intent))))
     _transition(data, snapshot.sequence, snapshot.tip, list(snapshot.stack), snapshot.slot, set(snapshot.runs), [])

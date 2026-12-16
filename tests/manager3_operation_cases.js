@@ -1,0 +1,96 @@
+'use strict';
+
+// No shared comment writes. Every run proves its own unique grant and receipt.
+const assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
+const R=require('../tools/deployment_release');
+const H=require('../tools/manager3_app_history');
+const {readback}=require('../tools/manager3_app_publish');
+const {storedZip}=require('./run_deployment_release_regression');
+const hash=data=>createHash('sha256').update(data).digest('hex');
+const assets=['manager3.css','reader.css','manager3.js','reader.js'];
+const digests=prefix=>Object.fromEntries(assets.map(k=>[k,hash(prefix+k)]));
+const list=(key,rows)=>({total_count:rows.length,[key]:rows});
+const step=name=>({name,status:'completed',conclusion:'success'});
+
+const ops = require('../tools/manager3_operation_state');
+
+module.exports=async function cases({setup,result}) {
+  const {pr,base,source,merge,version}=result.publisher;
+  const app=result.record.repository_release.closure;
+  const candidate={schema:'anytour.manager3-reviewed-ui.v1',reviewed:source,source,base,version,
+    assets:digests(version),bundled:digests('bundled'),transfer_sha256:hash('packet')};
+  const pin={...candidate,merge,review_sha256:R.digest(candidate)};
+  for (const [action,previous] of [['publish','bundled'],['restore','bundled'],['retire',hash('old')+'-'+hash('other')]]) {
+    const state=setup();
+    const grant_at=R.iso(()=>Date.parse(state.dispatch.created_at)-1000);
+    const slot={...result.publisher.slot,grant_at};
+    const title='m3-ui:v2:'+action+':'+slot.comment_id+':'+grant_at;
+    state.comment.body=app.expected_terminal;
+    const unchanged=R.clone(state.comment);
+    Object.assign(state.dispatch,{name:title,display_title:title});
+    Object.assign(state.event.inputs,{action,previous,grant_at});
+    const grant={action,pr,base,source,version,previous,slot};
+    state.pr.body='<!-- manager3-operation:v2 '+R.wire(grant).trim()+' -->';
+    state.hook=path=>path.startsWith('/actions/workflows/manager3-ui-route.yml/') ||
+      path.startsWith('/actions/runs?head_sha='+base+'&event=workflow_dispatch&') ?
+      list('workflow_runs',[state.dispatch]):undefined;
+    const decision=await state.authorize(),p=decision.publisher;
+    assert.deepEqual(p.slot,slot);
+    assert.deepEqual(state.comment,unchanged);
+    state.comment.body='PR999: выпуск занят';
+    await assert.rejects(state.authorize());
+    Object.assign(state.comment,unchanged);
+    state.pr.body+='\n'+state.pr.body;
+    await assert.rejects(state.authorize(),{code:'manager3_operation_binding'});
+    const [active,target]=action==='retire'?[previous,'bundled']:action==='publish'?[previous,version]:[version,previous];
+    const intent={operation:'manager3_interface_rotation',action,run_id:p.run_id,active,target,installed:base,
+      source,merge,publisher_sha256:R.digest({slot,pr,base,source,version,previous}),
+      review_sha256:pin.review_sha256,record_sha256:p.record_sha256,revoked:false};
+    const receipt={phase:'rotation_confirmed',active,target,installed:base,source,pr,run_id:p.run_id,version,
+      command_sha256:R.digest(p),review_sha256:pin.review_sha256,writer_sha256:hash('writer'),
+      intent_sha256:R.digest(intent),manager3_admitted:false,perform_actions:false,
+      previous,served:digests(target),retained:action==='retire'?pin.assets:digests(active)};
+    assert.equal(H.verifyReceipt(receipt,decision,pin),receipt);
+    const run={...state.dispatch,status:'completed',conclusion:'success',updated_at:R.iso(Date.now)};
+    const job=(name,id,steps)=>({name,id,run_id:run.id,run_attempt:1,head_sha:base,
+      status:'completed',conclusion:'success',steps:steps.map(step)});
+    const jobs=list('jobs',[job('prepare',12,['Check APP authority and rehearse both directions before the shared window']),
+      job('manager3-interface',13,['Revalidate and switch the installed Manager3 interface','Preserve the Manager3 result',ops.terminal])]);
+    const proof={publisher:p,receipt,pin,slot,binding:R.digest({decision,pin}),https:'verified',resources:8,verified_at:run.updated_at};
+    const zip=storedZip('manager3-result.json',proof);
+    const meta={id:88,name:'manager3-confirmed-'+run.id,expired:false,size_in_bytes:zip.length,
+      digest:'sha256:'+hash(zip),workflow_run:{id:run.id,head_branch:'main',head_sha:base},created_at:run.updated_at};
+    const api=async(method,path)=>{
+      assert.equal(method,'GET');
+      const prefix=R.API_ROOT+'/actions/runs/'+run.id;
+      if(path===prefix+'/attempts/1/jobs?per_page=100')return jobs;
+      assert.equal(path,prefix+'/artifacts?per_page=100');
+      return list('artifacts',[meta]);
+    };
+    api.artifact=async()=>zip;
+
+    const read=rows=>ops.inspect(api,rows,{baseSha:base},app.binding,{record:result.record,record_digest:p.record_sha256});
+    const report={path:R.PREFIX+'modeled-conversion-value-export.yml',status:'completed',conclusion:'failure'};
+    assert.equal((await read([run,report]))[0].state,'confirmed');
+    for (const diff of [{run_attempt:2},{head_sha:source},{actor:{id:99}},{conclusion:'cancelled'},
+      {status:'in_progress',conclusion:null},{display_title:'m3-ui:v3:'+action}]) {
+      await assert.rejects(read([{...run,...diff}]));
+    }
+    await assert.rejects(read([run,{...run,id:5501}]));
+    const last=jobs.jobs[1].steps.pop();
+    await assert.rejects(read([run]));
+    jobs.jobs[1].steps.push(last);
+    meta.digest='sha256:'+hash('different');
+    await assert.rejects(read([run]),{code:'artifact_digest_mismatch'});
+    const failed={...run,conclusion:'failure'};
+    await assert.rejects(read([failed]));
+    jobs.jobs[0].conclusion='failure';
+    jobs.jobs[1].conclusion='skipped';
+    await assert.rejects(read([failed]));
+    jobs.jobs[1].steps=[];
+    assert.equal((await read([failed]))[0].state,'no_write');
+    assert.deepEqual(state.comment,unchanged);
+  }
+  console.log('PASS independent Manager3 grants, APP terminal unchanged, report failure, no-write and uncertain operations');
+};

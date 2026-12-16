@@ -129,6 +129,18 @@ async function command(mode, env) {
   const api = R.makeReadApi(env.GITHUB_TOKEN);
   // A standalone operation rechecks its single dispatch on both sides of
   // the guard. Legacy rollback also verifies the earlier activation archive.
+  if (mode === 'verify-archive') {
+    const {run} = await R.sourceContext(env,event,api,require('./manager3_app_admission').ROUTE);
+    const name = 'manager3-confirmed-'+run.id;
+    const meta = await R.findArtifact(api,run,name);
+    check(String(meta.id) === env.MANAGER3_ARCHIVE_ID && meta.digest === 'sha256:'+env.MANAGER3_ARCHIVE_SHA,
+      'manager3_archive_identity');
+    const proof = await R.artifactJson(api,meta,'manager3-result.json',run,name);
+    check(R.same(proof,R.readJson(env.RUNNER_TEMP+'/manager3-result.json')) &&
+      proof.binding === env.PREPARED_BINDING && proof.publisher?.run_id === String(run.id) &&
+      proof.https === 'verified' && proof.resources === 8,'manager3_archive_mismatch');
+    return;
+  }
   const beforeGuard = rotation(event.inputs?.action) ? undefined : checkRequest;
   const refresh = () => authorize({api,env,event,beforeGuard});
   const decision = await refresh();
@@ -151,6 +163,7 @@ async function command(mode, env) {
 async function saveReceipt(env,decision,pin,receipt,request=fetch) {
   const proof = {receipt,https:'unconfirmed',pin,slot:decision.publisher.slot,
     binding:env.PREPARED_BINDING};
+  if (proof.slot.grant_at) proof.publisher = decision.publisher;
   try {
     proof.resources = await readback(receipt,pin,request);
     proof.https = 'verified';
