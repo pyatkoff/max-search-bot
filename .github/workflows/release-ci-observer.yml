@@ -1,6 +1,9 @@
 name: Release CI completion observer
 
 on:
+  push:
+    branches: ['prep/m3-app-2070-child119']
+    paths: ['.github/workflows/release-ci-observer.yml']
   workflow_run:
     workflows:
       - Regression tests
@@ -28,10 +31,52 @@ permissions:
   issues: read
 
 concurrency:
-  group: release-ci-observe-${{ github.event.workflow_run.head_sha }}
+  group: release-ci-observe-${{ github.event.workflow_run.head_sha || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  verify-child119:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/prep/m3-app-2070-child119' &&
+      github.event.before == '0a23257e6c9f5f12de0a8526402376c4d66b7704' &&
+      github.event.sender.id == 226193297 && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0a23257e6c9f5f12de0a8526402376c4d66b7704
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check immutable inputs
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = 0a23257e6c9f5f12de0a8526402376c4d66b7704
+          git cat-file -e '2e6063b427d2fec0fa90b35bd3206aebd05f7748^{commit}'
+      - name: Check the pinned child119 snapshot read-only
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          unset GITHUB_TOKEN
+          test "$(git rev-parse HEAD^{tree})" = 77d76f352e1d8ac72ba543a5841ce900b5744d48
+          git grep -l -F 'Manager3 interface request' -- .github/workflows tools tests | sed 's/^/result104 /'
+          node <<'NODE'
+          const fs=require('node:fs'), assert=require('node:assert/strict');
+          const route=fs.readFileSync('.github/workflows/manager3-ui-route.yml','utf8');
+          const closer=fs.readFileSync('.github/workflows/modeled-conversion-value-export.yml','utf8');
+          const name=/^name: (.*)$/m.exec(route)[1];
+          assert(route.includes('m3-ui:v2:')&&closer.includes('workflows: [Deploy production, '+name+']'));
+          const old='1'.repeat(40),next='2'.repeat(40);
+          const report={id:345,path:'.github/workflows/modeled-conversion-value-export.yml',event:'workflow_run',display_title:'m3-return:v1:123:1',head_sha:next,status:'completed',conclusion:'skipped'};
+          (async()=>{
+            await assert.rejects(require('./tools/release_slot_close').selectReleaseRuns({total_count:1,workflow_runs:[report]},{sha:next,run:234},async()=>{throw Error('unexpected_read')}),{code:'manager3_tail_parent'});
+            console.log('result104 delayed_child_subscription_reproduced manager3_tail_parent');
+          })()
+          NODE
+
   observe:
     if: github.repository == 'pyatkoff/max-search-bot' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
