@@ -50,6 +50,16 @@ async function main() {
   const env={RUNNER_TEMP:fs.mkdtempSync('receipt-'), PREPARED_BINDING:R.digest({decision,pin})};
   if(pin.read_manifest) {
     assert.throws(()=>verifyReceipt(receipt,decision,{...pin,read_manifest:pin.read_manifest+' '}));
+    if (receipt.previous!=='bundled' && receipt.target!=='bundled') {
+      await assert.rejects(readback(receipt,pin,async (url,opts)=>{
+        const response=await responder(url,opts);
+        if (url.searchParams.get('release')===receipt.previous) {
+          const actual=response.headers.get('x-manager3-profile');
+          response.headers.set('x-manager3-profile',actual==='full'?'conditional':'full');
+        }
+        return response;
+      }),{code:'manager3_web_profile'});
+    }
     await assert.rejects(readback(receipt,pin,async (url,opts)=>{
       const response=await responder(url,opts);
       response.headers.delete('x-manager3-profile');

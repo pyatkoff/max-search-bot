@@ -151,7 +151,7 @@ function verifyReceipt(receipt, decision, pin) {
   validatePin(pin,p);
   check(R.object(receipt) && typeof receipt.writer_sha256==='string' && /^[a-f0-9]{64}$/.test(receipt.writer_sha256) &&
     (independent || ['activate','rollback'].includes(action)),'manager3_unconfirmed');
-  // The installed receiver checks a retained v3 manifest under the lock.
+  // The installed receiver checks the retained manifest under the lock.
   // Its archived hashes are checked again against the four immutable URLs.
   let prior=pin.bundled;
   if (independent) {
@@ -165,13 +165,20 @@ function verifyReceipt(receipt, decision, pin) {
       check(previous!==version && isVersion(previous) && hashes(prior),'manager3_unconfirmed');
     }
   }
+  const profile = {};
+  if (Object.hasOwn(pin,'read_manifest')) {
+    const value = receipt.previous_profile;
+    check(previous==='bundled' ? value==='conditional' : retiring ? value==='full'
+      : value==='full' || (value==='conditional' && R.same(prior,pin.assets)), 'manager3_previous_profile');
+    profile.previous_profile=value;
+  }
   const intent = {...operation,active,target,installed:base,source,merge:p.merge,
     publisher_sha256:R.digest(owner),review_sha256:pin.review_sha256,record_sha256:p.record_sha256,revoked:false};
   check(R.same(receipt,{phase:independent?'rotation_confirmed':'first_switch_confirmed',
     active,target,installed:base,source,pr,run_id,version,command_sha256:R.digest(p),review_sha256:pin.review_sha256,
     writer_sha256:receipt.writer_sha256,intent_sha256:R.digest(intent),
     manager3_admitted:false,perform_actions:false,served:forward?pin.assets:prior,
-    ...(independent?{previous,retained:forward?prior:pin.assets}:{})}),'manager3_unconfirmed');
+    ...profile,...(independent?{previous,retained:forward?prior:pin.assets}:{})}),'manager3_unconfirmed');
   return receipt;
 }
 

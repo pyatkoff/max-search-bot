@@ -108,8 +108,8 @@ async function readback(receipt, pin, request = fetch) {
         const profile = r.headers.get('x-manager3-profile');
         profiles.add(profile);
         check(profiles.size===1 && (release==='bundled' ? profile==='conditional'
-          : release===pin.version || receipt.target==='bundled' ? profile==='full'
-          : ['conditional','full'].includes(profile)), 'manager3_web_profile');
+          : release===pin.version ? profile==='full'
+          : release===receipt.previous && profile===receipt.previous_profile), 'manager3_web_profile');
       }
       const hash = require('node:crypto').createHash('sha256');
       let length = 0;
