@@ -16,6 +16,18 @@ $pin68661=hash('sha256',str_repeat('7',64).'|'.$fixture68661);
 $driverSource=str_replace('5a103f186a8dc05bc8bf80bfc8cfefa0a3017132f98cc039a80119e203bc0354',$pin68661,$driverSource);
 eval(substr($driverSource,$incidentStart,$incidentEnd-$incidentStart));
 $checks=0;
+$attempt=['plan'=>['platform'=>'max'],'provider_edit_returned'=>false,'provider_write_attempts'=>1,'state'=>'text_edit_returned'];
+$summary=static fn(array $post)=>monitor_price_max_attempt_summary(['posts'=>[$post]]);
+foreach ([0,403,429,503] as $status) {
+    $safe=['http_code'=>$status,'category'=>'temporary'];
+    reliability_check($summary($attempt+['max_edit_failure'=>$safe+['message'=>'private']])===$safe,'bounded_transport_status');
+}
+$unknown=['http_code'=>null,'category'=>'unknown'];
+reliability_check($summary($attempt)===$unknown && $summary($attempt+['max_edit_failure'=>['http_code'=>200,'category'=>'private']])===$unknown,'legacy_or_unknown_transport');
+foreach ([['provider_edit_returned'=>true],['state'=>'edit_started'],['plan'=>['platform'=>'telegram']],['provider_write_attempts'=>2]] as $override) {
+    reliability_check($summary($override+$attempt)===null,'unrelated_transport');
+}
+
 function reliability_check(bool $ok,string $name):void {
     global $checks;if(!$ok)throw new RuntimeException($name);$checks++;
 }
