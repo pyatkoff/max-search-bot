@@ -149,7 +149,9 @@ async function evidence(api,run,action) {
   const name='manager3-confirmed-'+run.id;
   let meta,proof;
   if (independent) {
-    ({meta,proof}=await require('./manager3_operation_state').original(api,run,publish,name));
+    const ops=require('./manager3_operation_state');
+    check(stepResult(publish,ops.gate)==='success','manager3_route_steps');
+    ({meta,proof}=await ops.original(api,run,publish,name));
   } else {
     meta=await R.findArtifact(api,run,name);
     proof=await R.artifactJson(api,meta,'manager3-result.json',run,name);

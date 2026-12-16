@@ -143,13 +143,29 @@ async function command(mode, env) {
   }
   const beforeGuard = rotation(event.inputs?.action) ? undefined : checkRequest;
   const refresh = () => authorize({api,env,event,beforeGuard});
-  const decision = await refresh();
   if (mode === 'prepare') {
+    const decision = await refresh();
     const pin = R.parseJson(project('prepare',decision.publisher));
     fs.appendFileSync(env.GITHUB_OUTPUT,'binding=' + R.digest({decision,pin}) + '\n');
     return;
   }
-  check(mode === 'publish' && env.GITHUB_JOB === 'manager3-interface','manager3_job');
+  check(env.GITHUB_JOB === 'manager3-interface' && /^[a-f0-9]{64}$/.test(env.PREPARED_BINDING),
+    'manager3_job');
+  const path = env.RUNNER_TEMP + '/manager3-admission.json';
+  if (mode === 'admit') {
+    const current = await refresh();
+    fs.writeFileSync(path,R.wire(current),{flag:'wx',mode:0o600});
+    fs.appendFileSync(env.GITHUB_OUTPUT,'decision_sha256='+R.digest(current)+'\n');
+    return;
+  }
+  check(mode === 'publish','manager3_job');
+  // Same runner under the same mutex. Verify the step output before building,
+  // then the original preparation binding before transport. The locked
+  // challenge still requires a fully fresh and identical authorization.
+  const decision = R.readJson(path);
+  check(R.digest(decision)===env.ADMISSION_SHA256 &&
+    decision.publisher?.run_id===env.GITHUB_RUN_ID && decision.publisher?.base===env.GITHUB_SHA,
+    'manager3_admission_changed');
   const frame = project('build',decision);
   const end = frame.indexOf(10);
   check(end > 0 && end < 256*1024,'manager3_frame');

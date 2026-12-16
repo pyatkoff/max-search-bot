@@ -22,17 +22,38 @@ function validateGrant(pr, input, row, closure) {
     row.updated_at === slot.updated_at && slot.updated_at < slot.grant_at, 'manager3_app_busy');
 }
 
+// In the original layout a failed switch step may already have written.
+// Never infer a clean refusal from its text log or missing archive. A later
+// runner layout must be reviewed before it can establish no-write evidence.
+const gate='Recheck Manager3 admission before server access';
+function skippedChannel(steps) {
+  const checkout='Run actions/checkout@v4';
+  const expected=['Set up job',checkout,checkout,gate,
+    'Revalidate and switch the installed Manager3 interface','Preserve the Manager3 result',
+    terminal,'Post '+checkout,'Post '+checkout,'Complete job'];
+  return Array.isArray(steps) && steps.length===expected.length && steps.every((s,i)=>
+    positive(s.number) && (!i || s.number>steps[i-1].number) &&
+    (i===6 ? typeof s.name==='string' && (s.name===terminal || s.name.startsWith(terminal+' — ')) :
+      s.name===expected[i]) && s.status==='completed' &&
+    s.conclusion===(i===3?'failure':i>=4 && i<=6?'skipped':'success'));
+}
+
 async function noWrite(api, run) {
-  // Failure is not in itself proof of a clean server. Require the original
-  // failed preparation AND a native skipped, step-free production job.
   const jobs = R.boundedList(await api('GET',R.API_ROOT+'/actions/runs/'+run.id+
     '/attempts/1/jobs?per_page=100'),'jobs','manager3_operation_jobs');
   const prepare = jobs.find(j => j.name === 'prepare');
   const writer = jobs.find(j => j.name === 'manager3-interface');
   check(jobs.length === 2 && jobs.every(j => positive(j.id) && j.run_id === run.id &&
     j.head_sha === run.head_sha && j.run_attempt === 1 && j.status === 'completed') &&
-    prepare?.conclusion === 'failure' && writer?.conclusion === 'skipped' &&
-    Array.isArray(writer.steps) && writer.steps.length === 0, 'manager3_write_unknown');
+    prepare && writer && prepare.id!==writer.id, 'manager3_write_unknown');
+  if (prepare.conclusion==='failure' && writer.conclusion==='skipped' &&
+      Array.isArray(writer.steps) && writer.steps.length===0) return;
+  check(prepare.conclusion==='success' && writer.conclusion==='failure' &&
+    C.stepResult(prepare,'Check APP authority and rehearse both directions before the shared window')==='success' &&
+    skippedChannel(writer.steps),'manager3_write_unknown');
+  const artifacts=R.boundedList(await api('GET',R.API_ROOT+'/actions/runs/'+run.id+
+    '/artifacts?per_page=100'),'artifacts','manager3_operation_artifacts');
+  check(artifacts.length===0,'manager3_write_unknown');
 }
 
 // Grant times identify commands across actions, including skipped writers.
@@ -189,4 +210,4 @@ async function readCopy(api, ref, expected) {
   return zip;
 }
 
-module.exports = {validateGrant,inspect,terminal,withoutCleanRefusals,original,copyPath,readCopy};
+module.exports = {gate,validateGrant,inspect,terminal,withoutCleanRefusals,original,copyPath,readCopy};

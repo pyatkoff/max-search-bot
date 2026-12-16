@@ -43,8 +43,13 @@ exact source, CI, tested merge and original dispatch. No repeat attempts.
 The original run seals the uploaded archive ID and SHA-256 in a successful
 readback step after the locked switch and both HTTPS checks. Admission reads
 the native jobs, exact archive bytes, publisher, installation and receipt.
-A failed informational child has no terminal write. Only a failed preparation
-with a step-free skipped writer proves no write. A missing receipt, changed owner, ambiguous history, pending writer or lost
+A failed informational child has no terminal write. Two native histories can prove absence of a write. One is failed preparation
+with a step-free skipped writer. The other requires successful preparation,
+failure of the separate admission step without server credentials, the exact
+reviewed job layout, explicitly skipped switch and archive steps and no artifact.
+The intermediate decision stays in the runner's private temporary directory.
+Its digest, the original preparation binding and locked reauthorization are
+mandatory. Never apply this proof to the older combined step in #2075. A missing receipt, changed owner, ambiguous history, pending writer or lost
 result stops release.
 
 Before enabling the route verify the sole publisher's archival handoff.
