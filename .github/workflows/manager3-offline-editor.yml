@@ -1,0 +1,91 @@
+name: Manager3 isolated workspace compatibility (offline only)
+on:
+  push:
+    branches: ['prep/m3-offline-editor-20261216']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == '9e15de9490614188f57fe7112b5c35c2d1be4c4f' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9e15de9490614188f57fe7112b5c35c2d1be4c4f
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare guards and rehearse the verified delta on a disposable APP
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+          test "$(git rev-parse HEAD^{tree})" = 9038164b9f2ef43afa12e719b744b54d0433a8b9
+          test "$(git rev-parse HEAD^)" = 629bfb601fc4bb21aad8ffc5e29c7b7eb318cef2
+          test "$(git rev-parse HEAD^^)" = afdf3e193ac061082fa9e6d57b6b3add2317c36e
+          git diff --check HEAD^^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/old" HEAD^
+          git worktree add --detach "$RUNNER_TEMP/new" HEAD
+          if (cd "$RUNNER_TEMP/old" && python3 -B tests/run_manager3_ui_pair.py Pair.test_reviewed_workspace_delta_and_return) > "$RUNNER_TEMP/red" 2>&1; then exit 1; fi
+          grep -F 'ValueError: unconfirmed Manager3 history or incompatible CORE' "$RUNNER_TEMP/red" || { tail -25 "$RUNNER_TEMP/red"; exit 1; }
+          cd "$RUNNER_TEMP/new"
+          python3 -B tests/run_manager3_ui_pair.py -v Pair.test_reviewed_workspace_delta_and_return Pair.test_core_preserves_pair_only_for_unrelated_composer_edits
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import sys, subprocess, json
+          sys.path[:0]=['tests','tools']
+          from run_deploy_manager3_guard import DeployManager3Guard, CONVERSATION
+          import manager3_ui_journal as journal
+          root=Path.cwd()
+          def git(path,*args):
+              return subprocess.check_output(['git','-C',str(path),*args])
+          base='5cd428cfde8d9043acccd66a598f066d41b535e6'
+          head='59fff613eb023fc5f41ff5b92518e411fe21b1aa'
+          paths=['manager/assets/workspace-v2-'+n+'.js' for n in ('ai-draft','personal-workspace')]
+          # Inspect the original objects as data. Do not run code from either PR.
+          raw=git(root,'diff',*journal.CONTRACT_DIFF,base,head,'--',*journal.CONTRACT_PATHS)
+          assert set(raw.split(b'\0')[1::2])=={n.encode() for n in paths+[CONVERSATION]}
+          journal.check_contract_diff(raw)
+          journal.check_contract_diff(git(root,'diff',*journal.CONTRACT_DIFF,head,base,'--',*journal.CONTRACT_PATHS))
+          print('PASS both directions of actual #2029 restricted diff')
+          case=DeployManager3Guard()
+          case.setUp()
+          try:
+              for name in paths:
+                  dst=case.app/name
+                  dst.parent.mkdir(exist_ok=True,parents=True)
+                  assert git(root,'show',base+':'+name)==(root/name).read_bytes()
+                  dst.write_bytes((root/name).read_bytes())
+              composer,package=case.rotated_registry(change=CONVERSATION,full_v2=True)
+              original=(case.history/'confirmed-rotation-00000001/operation.json').read_bytes()
+              before=git(case.app,'rev-parse','HEAD').decode().strip()
+              git(case.app,'checkout','-q','--detach',composer)
+              for name in paths:
+                  (case.app/name).write_bytes(git(root,'show',head+':'+name))
+              git(case.app,'add','--',*paths)
+              git(case.app,'commit','-qm','synthetic two reviewed edits plus fixture composer')
+              candidate=git(case.app,'rev-parse','HEAD').decode().strip()
+              git(case.app,'checkout','-q','--detach',before)
+              revert=git(case.app,'commit-tree','HEAD^{tree}','-p',candidate,'-m','revert workspace').decode().strip()
+              journal.require_compatible(case.app,before,candidate)
+              journal.require_compatible(case.app,candidate,revert)
+              case.guard=case.guard.replace(composer,candidate)
+              case.prefix=case.prefix.replace(composer,candidate)
+              case.assert_active_profile(package,original)
+              case.execute(reject=True,between='echo dirty >> '+paths[0])
+              git(case.app,'restore','--',paths[0])
+              case.assert_active_profile(package,original)
+              case.assert_compatible_checkout(candidate,package)
+              case.assert_active_profile(package,original)
+              case.guard=case.guard.replace(candidate,revert)
+              case.prefix=case.prefix.replace(candidate,revert)
+              case.assert_compatible_checkout(revert,package)
+              case.assert_active_profile(package,original)
+              print('PASS dirty checkout refused, full profile and both four-file sets survive APP update and revert')
+          finally:
+              case.doCleanups()
+          PY
+          python3 -B tests/run_deploy_manager3_guard.py -v DeployManager3Guard.test_active_rejects_other_workspace_composer_with_api_change DeployManager3Guard.test_active_rejects_other_workspace_composer_replaced_by_symlink DeployManager3Guard.test_profile_rejects_app_contract_drift_before_invalidation
