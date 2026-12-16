@@ -485,6 +485,96 @@ function monitor_hook_attempt_outcome(array $posts, array $feeds, bool $complete
         ? 'unconfirmed_provider_attempt_unchanged' : 'partial_write_or_readback_unavailable';
 }
 
+/** Read-only plan within the original operation. No new grant, replay or hold release. */
+function monitor_hook_telegram_candidate(array $state,array $child,string $raw,array $posts,array $feeds,int $now,
+    string $nativeRaw,int $admitUntil):array {
+    monitor_hook_attempt_evidence_hash($child);
+    // Reuse the standing writer's original clock. Never start a new pass from this plan.
+    $cycle=$state['nightly_cycle']??[];
+    $identity=monitor_hook_preflight_cycle_identity($cycle);
+    $failure=$state['pending']['child_failure']??[];
+    $preflight=$failure['channel_preflight']??[];
+    monitor_price_require(($cycle['state']??null)==='started' && monitor_hook_preflight_cycle_identity_valid($identity)
+        && ($state['pending']['collector_cycle']??null)===$identity && !isset($cycle['finished_at'])
+        && ($cycle['budget_seconds']??null)===1800 && ($cycle['finish_reserve_seconds']??null)===300
+        && ($failure['exit_code']??null)===2 && ($failure['error']??null)==='max_content_edit_readback_mismatch'
+        && is_array($preflight) && $preflight===monitor_price_channel_preflight('telegram',$preflight)
+        && $preflight['error']===null && $preflight['request_count']>0
+        && ($state['pending']['local_attempt_failure']??null)==='max_content_edit_readback_mismatch','hook_candidate_cycle_changed');
+    $writerStart=monitor_price_time($identity['started_at']);
+    $receipt=monitor_hook_standalone_receipt($nativeRaw,$cycle['native_receipt_sha256']??'',$writerStart);
+    $intent=monitor_hook_preflight_utc_time($state['pending']['at']??null);
+    monitor_price_require($receipt['collector_run_id']===$identity['collector_run_id']
+        && $receipt['collection_started_at']===$identity['collection_started_at']
+        && $intent!==null && $writerStart<=$intent && $intent<=$now
+        && $now<min($admitUntil,$receipt['deadline']-$cycle['finish_reserve_seconds']),
+        'hook_candidate_window_closed');
+    $pending=$state['pending']??[];
+    $artifact=$pending['attempt_readback']??[];
+    $tv=$child['feed_binding']['tourvisor_hotel_id'];
+    $op=$child['operation'];
+    $manifest=hash('sha256',$raw);
+    monitor_price_require(($pending['phase']??null)==='post_started' && ($pending['operation']??null)===$op
+        && ($pending['tourvisor_hotel_id']??null)===$tv && !isset($pending['feed_operation'])
+        && $manifest===$child['manifest_hash'] && ($artifact['manifest_hash']??null)===$manifest
+        && ($artifact['binding']??null)===$child['feed_binding'] && !isset($state['holds'][$tv])
+        && ($state['completed'][$tv]['operation']??null)!==$op,'hook_candidate_scope_changed');
+    $input=json_decode($raw,true);
+    monitor_price_require(($input['operation']??null)===$op && ($input['feed_binding']??null)===$child['feed_binding']
+        && ($input['monitor_snapshot']??null)===($child['monitor_snapshot']??null)
+        && is_array($child['monitor_snapshot']??null) && ($input['price_basis']??null)==='scheduled_monitor_result'
+        && is_array($input['rows']??null) && count($input['rows'])===1 && ($input['rows'][0]['tourvisor_hotel_id']??null)===$tv,
+        'hook_candidate_input_changed');
+    $price=monitor_price_observation($child['monitor_snapshot'],$tv,$now);
+    $targets=$artifact['posts']??[];
+    $binding=$child['feed_binding']+['operation'=>$op,'manifest_hash'=>$manifest];
+    $channels=monitor_price_channel_status($child,$binding,$targets,$now);
+    $max=array_values($child['posts'])[0];
+    monitor_price_require($channels===['max'=>'held','telegram'=>'not_attempted']
+        && $max['edit_request_start_ms']>=$intent*1000 && $max['edit_request_start_ms']<($now+1)*1000
+        && $max['state']==='text_edit_returned' && ($max['provider_edit_returned']??null)===true
+        && ($max['max_edit_ack']??null)==='rejected' && !isset($max['max_edit_failure'])
+        && monitor_hook_attempt_outcome($posts,$feeds,false)==='unconfirmed_provider_attempt_unchanged'
+        && array_unique(array_merge(array_values($posts),array_values($feeds)))===['old'],
+        'hook_candidate_outcome_uncertain');
+    $target=$targets['telegram']??[];
+    $text=$input['rows'][0]['channel_texts']['telegram']??[];
+    monitor_price_require(is_int($target['publication_id']??null) && $target['publication_id']>0
+        && is_string($target['mid']??null) && $target['mid']!==''
+        && is_int($target['version_id']??null) && $target['version_id']>0 && $target['version_id']===($text['expected_version_id']??null)
+        && is_string($target['url']??null) && $target['url']===($binding['posts']['telegram']??null)
+        && $target['url']===($text['expected_post_url']??null),'hook_candidate_address_changed');
+    foreach (['old'=>'old_text','target'=>'new_text'] as $key=>$field) {
+        monitor_price_require(is_string($text[$field]??null) && hash('sha256',$text[$field])===($target[$key]??null)
+            && $target[$key]===($text[$field.'_sha256']??null),'hook_candidate_caption_changed');
+    }
+    monitor_price_require($target['old']!==$target['target'],'hook_candidate_unchanged');
+    monitor_price_validate_text($text['new_text'],$price);
+    return ['platform'=>'telegram','operation'=>$op,'manifest_hash'=>$manifest,'address'=>$target];
+}
+
+/** Prepare the existing three-file transaction only after independent exact post reads. */
+function monitor_hook_telegram_feed(array $journal,array $artifact,array $posts,array $feeds,array $originals,int $at):array {
+    $names=['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'];
+    monitor_price_require($posts===['max'=>'old','telegram'=>'target'] && $feeds===array_fill_keys($names,'old')
+        && ($journal['feed_binding']??null)===$artifact['binding']
+        && $journal['manifest_hash']===$artifact['manifest_hash']
+        && $journal['channel_delivery']['targets']===$artifact['posts'],'hook_telegram_readback_changed');
+    $binding=$artifact['binding']+['operation'=>$journal['operation'],'manifest_hash'=>$journal['manifest_hash']];
+    $update=monitor_price_telegram_update($journal,$binding,$at);
+    $files=[];
+    foreach ($names as $name) {
+        $before=$originals[$name]??null;
+        monitor_price_require(is_string($before) && hook_attempt_verified_feed_hashes($before,$name,$binding)
+            ===($artifact['before_feeds'][$name]??null),'hook_telegram_previous_offer_changed');
+        $after=monitor_price_render_telegram($before,$update,$name,$at);
+        $files[]=['name'=>$name,'sha256'=>hash('sha256',$after),'bytes'=>strlen($after),'rows'=>substr_count($after,'<offer id="'),
+            'expected_previous_sha256'=>hash('sha256',$before),'content_base64'=>base64_encode($after)];
+    }
+    return ['schema_version'=>3,'operation'=>monitor_hook_feed_operation($journal['operation'].':telegram',gmdate('Ymd',$at)),
+        'files'=>$files,'generated_at'=>gmdate('c',$at),'price_updates'=>[$binding]];
+}
+
 function monitor_hook_apply_attempt_readback(array $state, array $child, array $posts, array $feeds, int $now): array {
     $pending=$state['pending']??[];
     $tv=$pending['tourvisor_hotel_id']??null;

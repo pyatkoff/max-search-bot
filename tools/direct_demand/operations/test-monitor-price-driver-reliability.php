@@ -415,7 +415,7 @@ $child=['operation'=>$operation,'manifest_hash'=>str_repeat('9',64),'configs'=>[
     'posts'=>['max:hotel'=>['state'=>'text_edit_returned','provider_write_attempts'=>1,'edit_request_start_ms'=>900,
         'plan'=>['platform'=>'max','post_url'=>'original-max','monitor_price'=>['tourvisor_hotel_id'=>$hotel,'record_id'=>$record]]]]];
 $original=['pending'=>['tourvisor_hotel_id'=>$hotel,'operation'=>$operation,'phase'=>'post_started',
-    'attempt_readback'=>['manifest_hash'=>$child['manifest_hash'],'binding'=>$binding]],'holds'=>[],'completed'=>[]];
+    'attempt_readback'=>['manifest_hash'=>$child['manifest_hash'],'binding'=>$binding,'posts'=>[]]],'holds'=>[],'completed'=>[]];
 $feeds=array_fill_keys(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'],'old');
 $continue=source_between($driver,"        if (\$localOutcome!==null && \$localOutcome!=='complete')", "        \$out['updated_pairs']++;");
 $held=source_between($driver,"        if(isset(\$state['holds'][\$tv])){", "        try{\n            if (\$native && \$snapshots[\$tv]===null)");
@@ -429,8 +429,9 @@ foreach (['old'=>'unconfirmed_provider_attempt_unchanged','target'=>'partial_wri
     $out=['held_pairs'=>0,'held_ids'=>[],'deferred'=>[]];
     $writes=[];
     eval('namespace '.__NAMESPACE__.'; foreach ([$hotel,902] as $tv) {
-        $localOutcome=$tv===$hotel?hook_resolve_local_attempt($state,$lock,$head,null,null):null;'
+        $localOutcome=$tv===$hotel?hook_resolve_local_attempt($state,$lock,$head,null,null,false,$maxAttempt,$channelStatus):null;'
         .$continue.'$writes[]=$tv;}');
+    check($channelStatus===["max"=>"unverified","telegram"=>"unverified"],"missing_targets_never_confirm_channels");
     check($writes===[902] && $state['pending']===null && $state['holds'][$hotel]['reason']===$reason,
         'address_failure_does_not_stop_next_pair');
     check($fixture['attempt_journals'][$operation]===$child && $out['held_ids']===[$hotel],

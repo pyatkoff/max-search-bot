@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/monitor-price-hook-contract.php';
+require_once __DIR__.'/monitor-price-native-policy.php';
 require_once __DIR__.'/monitor-price-telegram-ads19.php';
 $roster=json_decode(file_get_contents(__DIR__.'/monitor-price-hook-roster.json'),true,64,JSON_THROW_ON_ERROR);
 $handoff=json_decode(file_get_contents(__DIR__.'/monitor-price-six-20261111-handoff.json'),true,64,JSON_THROW_ON_ERROR);
@@ -100,6 +101,125 @@ foreach(['max','telegram'] as $channel){
         'text'=>$caption,'text_sha256'=>hash('sha256',$caption),'post_url'=>$expiryRow['posts'][$channel]]];
 }
 $expiryBinding+=['operation'=>$expiryOp,'manifest_hash'=>$expiryManifest];
+// Split the receipt, never infer a delivery or a retry from the sibling channel.
+$channelJournal=$expiryJournal;
+$targetsByChannel=[];
+foreach ($channelJournal['posts'] as $index=>&$entry) {
+    $entry['provider_write_attempts']=1;
+    $entry['receipt']+=['message_id'=>(string)($index+10),'publication_id'=>$index+1,'price_link_verified'=>true];
+    $targetsByChannel[$entry['receipt']['platform']]=['publication_id'=>$index+1,'mid'=>(string)($index+10),
+        'url'=>$entry['receipt']['post_url'],'target'=>$entry['receipt']['text_sha256']];
+    $entry['plan']=array_intersect_key($entry['receipt'],array_flip(['message_id','publication_id','monitor_price','platform','post_url','text']));
+}
+unset($entry);
+$readChannels=static fn(array $j)=>monitor_price_channel_status($j,$expiryBinding,$targetsByChannel,$export+2);
+hook_test_check($readChannels($channelJournal)===['max'=>'confirmed','telegram'=>'confirmed'],'both_channels');
+foreach ([0=>'max',1=>'telegram'] as $index=>$held) {
+    $other=$index===0?'telegram':'max';
+    $partial=$channelJournal;
+    unset($partial['complete'],$partial['posts'][$index]['receipt']);
+    $partial['posts'][$index]['state']=$index===0?'text_edit_returned':'provider_response_recorded';
+    $channels=$readChannels($partial);
+    hook_test_check($channels[$held]==='held' && $channels[$other]==='confirmed','sibling_not_lost');
+    hook_test_reject(static fn()=>monitor_price_confirmed_journal($partial,$expiryBinding,$export+2),'no_partial_feed');
+    hook_test_reject(static fn()=>$readChannels($partial+['complete'=>true]),'no_false_completion');
+    $bad=$partial;
+    $bad['posts'][1-$index]['receipt']['message_id']='different';
+    hook_test_reject(static fn()=>$readChannels($bad),'changed_target');
+    $bad=$partial;
+    $bad['posts'][$index]['provider_write_attempts']=2;
+    hook_test_reject(static fn()=>$readChannels($bad),'repeated_attempt');
+    $bad=$partial;
+    $bad['posts'][1-$index]=$bad['posts'][$index];
+    hook_test_reject(static fn()=>$readChannels($bad),'duplicate_channel');
+    hook_test_reject(static fn()=>monitor_price_channel_status($partial,$expiryBinding,$targetsByChannel,$export+36*3600),'expired_selection');
+    $otherTargets=$targetsByChannel;
+    $otherTargets[$held]['mid']='wrong';
+    hook_test_reject(static fn()=>monitor_price_channel_status($partial,$expiryBinding,$otherTargets,$export+2),'crossed_id');
+    $preview=$partial;
+    $previewBinding=$expiryBinding;
+    $offers=[];
+    $xml=static fn($body)=>'<yml_catalog date="old"><offers>'.$body.'</offers></yml_catalog>';
+    foreach (['telegram'=>'tg','max'=>'max'] as $ch=>$prefix) {
+        $id=$prefix.'_'.$expiryHotel;
+        $url=$expiryRow['posts'][$ch];
+        $previewBinding['offer_ids'][$ch]=$preview['feed_binding']['offer_ids'][$ch]=$id;
+        $previewBinding['destinations'][$ch]=$preview['feed_binding']['destinations'][$ch]=$url;
+        $offers[$ch]='<offer id="'.$id.'"><url>'.$url.'</url><description>old</description></offer>';
+    }
+    $own='hotel-posts-'.$other.'.xml';
+    $all='hotel-posts-all.xml';
+    $files=[$own=>$xml($offers[$other]),$all=>$xml(implode('',$offers))];
+    $project=static fn($ch,$inputs)=>monitor_price_preview_channel($inputs,$preview,$previewBinding,$targetsByChannel,$ch,$export+2);
+    $views=$project($other,$files);
+    hook_test_check(array_keys($views)===[$own,$all] && str_contains($views[$all],$offers[$held])
+        && !str_contains($views[$all],$offers[$other]) && !str_contains($views[$own],$offers[$other])
+        && substr_count($views[$all],'<price>')===1 && substr_count($views[$own],'<price>')===1,'only_confirmed_offer_changes');
+    hook_test_check($project($other,$views)===$views,'repeat_projection_changed_xml');
+    hook_test_reject(static fn()=>$project($held,$files+['hotel-posts-'.$held.'.xml'=>$xml($offers[$held])]),'unconfirmed_projection');
+    hook_test_reject(static fn()=>$project($other,[$all=>$xml($offers[$held])]+$files),'missing_aggregate_offer');
+    hook_test_reject(static fn()=>$project($other,[$own=>str_replace('<url>','<url>other',$files[$own])]+$files),'changed_channel_url');
+    unset($partial['posts'][1-$index]);
+    $channels=$readChannels($partial);
+    hook_test_check($channels[$held]==='held' && $channels[$other]==='not_attempted','missing_sibling_is_not_held');
+}
+// A refusal can isolate MAX only while the original post operation is still open.
+$one=$channelJournal;
+unset($one['complete'],$one['posts'][1],$one['posts'][0]['receipt']);
+$one['configs']=[];
+$one['posts'][0]=array_replace($one['posts'][0],['state'=>'text_edit_returned','provider_edit_returned'=>true,
+    'max_edit_ack'=>'rejected','edit_request_start_ms'=>$export*1000]);
+$tg=$targetsByChannel['telegram']+['old'=>hash('sha256','old'),'version_id'=>9];
+$rawCandidate=json_encode(['operation'=>$expiryOp,'feed_binding'=>$one['feed_binding'],'monitor_snapshot'=>$expirySource,
+    'price_basis'=>'scheduled_monitor_result','rows'=>[['tourvisor_hotel_id'=>$expiryHotel,'channel_texts'=>['telegram'=>[
+        'new_text'=>$channelJournal['posts'][1]['plan']['text'],'new_text_sha256'=>$tg['target'],
+        'expected_version_id'=>9,'expected_post_url'=>$tg['url'],'old_text'=>'old','old_text_sha256'=>$tg['old']]]]]],JSON_THROW_ON_ERROR);
+$one['manifest_hash']=hash('sha256',$rawCandidate);
+$active=['pending'=>['phase'=>'post_started','operation'=>$expiryOp,'tourvisor_hotel_id'=>$expiryHotel,
+    'attempt_readback'=>['manifest_hash'=>$one['manifest_hash'],'binding'=>$one['feed_binding'],
+        'posts'=>['telegram'=>$tg]+$targetsByChannel]]];
+$oldPosts=['max'=>'old','telegram'=>'old'];
+$oldFeeds=array_fill_keys(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'],'old');
+$sourceForCandidate=static fn(int $finish)=>json_encode(['started_at'=>gmdate('c',$finish-900),'finished_at'=>gmdate('c',$finish),
+    'state'=>'collected','result'=>['processed'=>100,'logical_processed'=>164,'failed'=>0,'partial'=>2,'observations_written'=>62900],
+    'price_gaps'=>null,'exit'=>0],JSON_THROW_ON_ERROR)."\n";
+$originalRaw=$sourceForCandidate($export-60);
+$originalReceipt=monitor_hook_standalone_receipt($originalRaw,hash('sha256',$originalRaw),$export);
+$active['nightly_cycle']=monitor_hook_nightly_gate([],$export,$originalReceipt['collection_started_at'],
+    $originalReceipt['collector_run_id'],[],$originalReceipt)['cycle'];
+$active['pending']['collector_cycle']=monitor_hook_preflight_cycle_identity($active['nightly_cycle']);
+$active['pending']['at']=gmdate('c',$export);
+$readyTelegram=monitor_price_channel_preflight('telegram',['state'=>'ready','reason'=>'capability_verified',
+    'receipt'=>['request_count'=>3,'write_attempts'=>0,'http_results'=>array_map(
+        static fn($op)=>['operation'=>$op,'http'=>200,'transport_error'=>false],['bot_identity','channel_rights','channel_type'])]]);
+$active['pending']['child_failure']=monitor_hook_child_failure(2,['error'=>'max_content_edit_readback_mismatch',
+    'channel_preflight'=>$readyTelegram]);
+$active['pending']['local_attempt_failure']='max_content_edit_readback_mismatch';
+$trial=[$active,$one,$rawCandidate,$oldPosts,$oldFeeds,$export,$originalRaw,$export+1500];
+$candidate=monitor_hook_telegram_candidate(...$trial);
+hook_test_check($candidate===['platform'=>'telegram','operation'=>$expiryOp,'manifest_hash'=>$one['manifest_hash'],'address'=>$tg],
+    'only_untouched_telegram');
+foreach ([
+    [0=>['pending'=>null]], [0=>['holds'=>[$expiryHotel=>true]]], [0=>['completed'=>[$expiryHotel=>['operation'=>$expiryOp]]]],
+    [0=>['pending'=>['attempt_readback'=>['posts'=>['telegram'=>['version_id'=>10]]]]]],
+    [1=>['posts'=>[0=>['max_edit_ack'=>null]]]], [1=>['posts'=>[0=>['max_edit_ack'=>'accepted']]]],
+    [1=>['posts'=>[0=>['provider_edit_returned'=>false]]]], [1=>['posts'=>[0=>['provider_write_attempts'=>2]]]],
+    [1=>['posts'=>[1=>$channelJournal['posts'][1]+['edit_request_start_ms'=>$export*1000]]]],
+    [2=>$rawCandidate.' '],[3=>['max'=>'unavailable']],[3=>['telegram'=>'target']],[3=>['telegram'=>'both']],
+    [4=>['hotel-posts-all.xml'=>'other']],[5=>$export+1],
+    [6=>''],[6=>$originalRaw."\n"],[7=>$export],
+    [0=>['nightly_cycle'=>['state'=>'completed']]], [0=>['nightly_cycle'=>['native_receipt_sha256'=>null]]],
+    [0=>['pending'=>['collector_cycle'=>null]]],[0=>['pending'=>['at'=>gmdate('c',$export-1)]]],
+    [0=>['pending'=>['child_failure'=>null]]],[0=>['pending'=>['child_failure'=>['exit_code'=>1]]]],
+    [0=>['pending'=>['local_attempt_failure'=>'max_read_failed']]],
+    [0=>['pending'=>['child_failure'=>['channel_preflight'=>null]]]],
+    [0=>['pending'=>['child_failure'=>['channel_preflight'=>['platform'=>'max']]]]],
+    [0=>['pending'=>['child_failure'=>['channel_preflight'=>['receipt_valid'=>false]]]]],
+    [0=>['nightly_cycle'=>['native_receipt_sha256'=>hash('sha256',$sourceForCandidate($export-61))]],6=>$sourceForCandidate($export-61)],
+    [0=>['nightly_cycle'=>['native_receipt_sha256'=>hash('sha256',$sourceForCandidate($export-600))]],6=>$sourceForCandidate($export-600)],
+] as $n=>$mutation) {
+    hook_test_reject(static fn()=>monitor_hook_telegram_candidate(...array_replace_recursive($trial,$mutation)),'unsafe_candidate_'.$n);
+}
 hook_test_check(monitor_price_confirmed_journal($expiryJournal,$expiryBinding,$export+2)['price']===$publishedPrice,
     'confirmed_price_blocked_by_expired_alternative');
 hook_test_reject(static fn()=>monitor_price_confirmed_journal($expiryJournal,$expiryBinding,$export+36*3600-10),
@@ -389,6 +509,45 @@ function hook_prepare_feed(array $journal,string $installed):array { global $tes
 function hook_read(string $path,int $max=10000000):string { global $testDriverCalls;$testDriverCalls['read']++;throw new RuntimeException('test_unexpected_read'); }
 function hook_get(string $url,int $max=4000000):string { global $testDriverCalls;$testDriverCalls['read']++;throw new RuntimeException('test_unexpected_read'); }
 $driver=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
+// Exercise the production resolver at fixture time. Only the original hold may be appended.
+function hook_test_candidate_readback(array $artifact,string $operation,?int $deadline):array {
+    global $trial;return [$trial[3],$trial[4]];
+}
+function hook_test_candidate_runtime():string {return 'installed';}
+$resolveStart=strpos($driver,'function hook_resolve_local_attempt(');
+$resolveEnd=strpos($driver,'function hook_has_local_attempt(',$resolveStart);
+eval(strtr(substr($driver,$resolveStart,$resolveEnd-$resolveStart),[
+    'time()'=>(string)$trial[5],'hook_runtime()'=> 'hook_test_candidate_runtime()','hook_runtime('=>'hook_test_candidate_runtime(',
+    'hook_attempt_readback('=>'hook_test_candidate_readback(','hook_resolve_local_attempt('=>'hook_test_candidate_resolve(']));
+$testReadJournal=$trial[1];
+$review=['manifest'=>$trial[2],'native'=>$trial[6],'until'=>$trial[7]];
+foreach ([[$review,$trial[7],true],[$review,$trial[5],false],[null,$trial[7],null],
+    [array_replace($review,['native'=>'']),$trial[7],false]] as [$contextForReview,$expires,$expectedPlan]) {
+    $copy=$trial[0];$maxAttempt=$statuses=null;$flag=true;
+    $reason=hook_test_candidate_resolve($copy,null,'installed',static fn()=>$expires,$trial[7]+300,false,
+        $maxAttempt,$statuses,$contextForReview,$flag);
+    hook_test_check($flag===$expectedPlan && $reason==='unconfirmed_provider_attempt_unchanged'
+        && $copy===monitor_hook_apply_attempt_readback($trial[0],$trial[1],$trial[3],$trial[4],$trial[5])
+        && $testAppendedStates===[$copy] && $testDriverCalls===['append'=>1,'child'=>0,'feed'=>0,'read'=>0],
+        'candidate_changed_original_hold');
+    $testAppendedStates=[];$testDriverCalls['append']=0;
+    $continued=0;$copy=$trial[0];
+    $continueOnce=static function()use(&$continued,$trial,$channelJournal){
+        $continued++;
+        $result=$trial[1];
+        $result['posts'][]=$channelJournal['posts'][1]+['edit_request_start_ms'=>$trial[5]*1000];
+        return [$result,['max'=>'old','telegram'=>'target'],
+            ['hotel-posts-telegram.xml'=>'target','hotel-posts-max.xml'=>'both','hotel-posts-all.xml'=>'target']];
+    };
+    $reason=hook_test_candidate_resolve($copy,null,'installed',static fn()=>$expires,$trial[7]+300,false,
+        $maxAttempt,$statuses,$contextForReview,$flag,$continueOnce);
+    hook_test_check($continued===(int)$expectedPlan && $copy['pending']===null && empty($copy['completed'])
+        && $testAppendedStates===[$copy] && isset($copy['holds'][$expiryHotel])
+        && (!$expectedPlan || ($statuses===['max'=>'held','telegram'=>'confirmed']
+            && $reason==='partial_write_or_readback_unavailable')),'telegram_partial_counted_as_pair');
+    $testAppendedStates=[];$testDriverCalls['append']=0;
+}
+$testReadJournal=$terminalParsed;
 $measureStart=strpos($driver,'function hook_measure(');$measureEnd=strpos($driver,'function hook_read(',$measureStart===false?0:$measureStart);
 hook_test_check($measureStart!==false&&$measureEnd!==false,'driver_measure_fixture_missing');
 eval(substr($driver,$measureStart,$measureEnd-$measureStart));
