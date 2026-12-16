@@ -1,6 +1,9 @@
 name: Release CI completion observer
 
 on:
+  push:
+    branches: ['prep/m3-app-2070-across120']
+    paths: ['.github/workflows/release-ci-observer.yml']
   workflow_run:
     workflows:
       - Regression tests
@@ -28,10 +31,105 @@ permissions:
   issues: read
 
 concurrency:
-  group: release-ci-observe-${{ github.event.workflow_run.head_sha }}
+  group: release-ci-observe-${{ github.event.workflow_run.head_sha || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  verify-across120:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/prep/m3-app-2070-across120' &&
+      github.event.before == '3515645ff95acf7cea648d3cb3bfd95be51cb2da' &&
+      github.event.sender.id == 226193297 && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3515645ff95acf7cea648d3cb3bfd95be51cb2da
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check immutable inputs
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = 3515645ff95acf7cea648d3cb3bfd95be51cb2da
+          git cat-file -e '2e6063b427d2fec0fa90b35bd3206aebd05f7748^{commit}'
+      - name: Check the pinned across120 snapshot read-only
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          unset GITHUB_TOKEN
+          test "$(git rev-parse HEAD^{tree})" = 687414551cc652da9afe6af9ee6d21c4d2209656
+          test "$(git rev-parse b3124b7ca36a9ec19e0b16970bf626eb170337ea^{tree})" = 46663a09f0d7a5ad19eb1e70f1eb3a48d33cd874
+          test "$(git merge-base HEAD b3124b7ca36a9ec19e0b16970bf626eb170337ea)" = 272a4ed033e79052022a4048a0afe9d1902a36d9
+          tree=$(git merge-tree --write-tree b3124b7ca36a9ec19e0b16970bf626eb170337ea HEAD)
+          combined=$(git -c user.name=Fixture -c user.email=fixture@example.invalid commit-tree "$tree" -p b3124b7ca36a9ec19e0b16970bf626eb170337ea -p HEAD -m 'Staged APP and UI verification')
+          git worktree add --detach "$RUNNER_TEMP/combined" "$combined"
+          cd "$RUNNER_TEMP/combined"
+          echo "result104 combined_tree=$tree"
+          test "$(git rev-parse HEAD:tests/required_checks_manifest.php)" = 7081f1b564b9b1ea9435db464b37007525548178
+          python3 -B - <<'PY'
+          from pathlib import Path
+          p=Path("tests/manager3_operation_cases.js")
+          src=p.read_text()
+          anchor="    const accepted=await verify({api:live,pins});"
+          assert src.count(anchor)==1
+          p.write_text(src.replace(anchor,r"""    if(action==='publish'){
+                const {fixture}=require('./run_deployment_release_regression');
+                const C=require('../tools/release_slot_close');
+                const updated='e'.repeat(40),prior='3'.repeat(40);
+                const next=fixture(updated,undefined,slot.owner_id);
+                const time=offset=>R.iso(()=>Date.parse(run.updated_at)+offset*1000);
+                next.pr.number=56;
+                next.pr.body=next.pr.body.replace(next.comment.updated_at,time(10));
+                Object.assign(next.comment,{body:'PR56: выпуск занят',updated_at:time(10)});
+                const prepared=await C.closeRelease({...next.options(),prepare:true});
+                next.bindTerminal(prepared.record_digest);
+                await C.closeRelease(next.options());
+                next.complete();
+                const terminal={...next.comment,updated_at:time(30)};
+                const interval='/actions/workflows/manager3-ui-route.yml/runs?created='+
+                  encodeURIComponent('>='+slot.grant_at)+'&per_page=100';
+                let windows=0,extra=false;
+                const across=async(method,url,...args)=>{
+                  assert.equal(method,'GET');
+                  const endpoint=url.slice(R.API_ROOT.length);
+                  if(endpoint==='/issues/comments/'+slot.comment_id)return terminal;
+                  if(endpoint===interval){
+                    windows++;
+                    return list('workflow_runs',extra?[run,{...run,id:run.id+1,head_sha:updated}]:[run]);
+                  }
+                  if(endpoint.startsWith('/actions/runs/'+run.id)||endpoint.startsWith('/actions/workflows/manager3-ui-route.yml/'))
+                    return live(method,url,...args);
+                  if(endpoint.startsWith('/commits?sha='+next.head+'&path=deploy_status.json&until='))return [{sha:prior}];
+                  if(endpoint==='/compare/'+prior+'...'+next.head+'?per_page=1')return {status:'ahead',merge_base_commit:{sha:prior}};
+                  if(endpoint==='/contents/deploy_status.json?ref='+prior)return f.api('GET',R.API_ROOT+'/contents/deploy_status.json?ref='+f.head);
+                  return next.api(method,url,...args);
+                };
+                across.artifact=api.artifact;
+                const newer={...pins,installed:updated};
+                reads=0;
+                const verified=await verify({api:across,pins:newer});
+                assert.equal(verified.installed,updated);
+                assert.equal(verified.target_at_switch,version);
+                assert.equal(windows,2);
+                assert.equal(reads,8);
+                reads=0;
+                intervene=()=>{extra=true};
+                await assert.rejects(verify({api:across,pins:newer}),{code:'manager3_intervening_request'});
+                assert.equal(windows,4);
+                assert.equal(reads,8);
+                intervene=undefined;
+                console.log('result104 verified_v2_across_APP_and_rejected_intervening_command');
+              }
+              reads=0;
+          """+anchor))
+          PY
+          node tests/run_manager3_app_admission.js
+          echo 'result104 full_verification_on_combined_tree'
+
   observe:
     if: github.repository == 'pyatkoff/max-search-bot' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
