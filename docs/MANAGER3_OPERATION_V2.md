@@ -39,7 +39,14 @@ The original run seals the uploaded archive ID and SHA-256 in a successful
 readback step after the locked switch and both HTTPS checks. Admission reads
 the native jobs, exact archive bytes, publisher, installation and receipt.
 A failed informational child has no terminal write. Only a failed preparation
-with a step-free skipped writer proves no write. A missing or expired receipt,
-changed owner, ambiguous history, pending writer or lost result stops release.
-Keep original evidence before the seven-day artifact expiry. Durable evidence
-beyond GitHub retention must be resolved before enabling this route.
+with a step-free skipped writer proves no write. A missing receipt, changed owner, ambiguous history, pending writer or lost
+result stops release.
+
+Before enabling the route verify the sole publisher's archival handoff.
+Preserve the byte-exact original verified ZIP in this repository on the
+manager3-receipts branch as manager3-receipts/RUN_ID/ARTIFACT_ID.zip
+before seven days elapse. Do not unpack or re-encode it. The workflow
+does not have repository write access. A transport error, early deletion,
+different native digest or failed terminal cannot use this path. After
+expiry the original successful job still has to authenticate the ID and
+SHA-256 of the entire ZIP. An absent copy stops the transition.

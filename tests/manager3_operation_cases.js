@@ -79,6 +79,22 @@ module.exports=async function cases({setup,result}) {
       await assert.rejects(read([{...run,...diff}]));
     }
     await assert.rejects(read([run,{...run,id:5501}]));
+    const archive='manager3-receipts/'+run.id+'/'+meta.id+'.zip';
+    const copy={type:'file',path:archive,encoding:'base64',content:zip.toString('base64'),size:zip.length};
+    const expired=async(method,path)=>{
+      assert.equal(method,'GET');
+      if (path.endsWith('/artifacts?per_page=100')) return list('artifacts',[]);
+      assert.equal(path,R.API_ROOT+'/contents/'+archive+'?ref=manager3-receipts');
+      return copy;
+    };
+    const old=Date.parse(run.updated_at)+8*86400000;
+    const loadOriginal=clock=>ops.original(expired,run,jobs.jobs[1],meta.name,clock);
+    await assert.rejects(loadOriginal(Date.now()),{code:'manager3_archive_missing'});
+    assert.deepEqual((await loadOriginal(old)).proof,proof);
+    const altered=Buffer.from(zip);
+    altered[10]^=1;
+    copy.content=altered.toString('base64');
+    await assert.rejects(loadOriginal(old),{code:'artifact_digest_mismatch'});
     const last=jobs.jobs[1].steps.pop();
     await assert.rejects(read([run]));
     jobs.jobs[1].steps.push(last);

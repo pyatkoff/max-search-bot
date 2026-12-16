@@ -132,14 +132,13 @@ async function evidence(api,run,action) {
     && stepResult(publish,'Preserve the Manager3 result')==='success','manager3_route_steps');
   const independent = run.display_title?.startsWith('m3-ui:v2:');
   const name='manager3-confirmed-'+run.id;
-  const meta=await R.findArtifact(api,run,name);
+  let meta,proof;
   if (independent) {
-    const label = require('./manager3_operation_state').terminal;
-    const matches = publish.steps.filter(step => step.name.startsWith(label));
-    check(matches.length===1 && /^sha256:[a-f0-9]{64}$/.test(meta.digest) &&
-      stepResult(publish,label+' — '+meta.id+' — '+meta.digest.slice(7))==='success','manager3_operation_terminal');
+    ({meta,proof}=await require('./manager3_operation_state').original(api,run,publish,name));
+  } else {
+    meta=await R.findArtifact(api,run,name);
+    proof=await R.artifactJson(api,meta,'manager3-result.json',run,name);
   }
-  const proof=await R.artifactJson(api,meta,'manager3-result.json',run,name);
   check(R.keys(proof,['pin','receipt','slot','binding','https','resources','verified_at',...(independent?['publisher']:[])]) && proof.https==='verified'
     && proof.resources===(action==='activate'?4:8) && R.stamp(proof.verified_at)
     && run.created_at<=proof.verified_at && proof.verified_at<=run.updated_at

@@ -120,4 +120,35 @@ async function withoutCleanRefusals(api, runs) {
   return kept;
 }
 
-module.exports = {validateGrant,inspect,terminal,withoutCleanRefusals};
+// The original, successful workflow has already read the ZIP back. Only its
+// native step can pin the archive ID and digest. Storage has no authority.
+async function original(api, run, job, name, now=Date.now()) {
+  const rows=job.steps.filter(step=>step.name.startsWith(terminal));
+  const match=rows.length===1 && /^Read back the original Manager3 archive — ([1-9][0-9]*) — ([a-f0-9]{64})$/.exec(rows[0].name);
+  check(match && positive(Number(match[1])) && C.stepResult(job,rows[0].name)==='success',
+    'manager3_operation_terminal');
+  const id=Number(match[1]), digest='sha256:'+match[2];
+  const inventory=R.boundedList(await api('GET',R.API_ROOT+'/actions/runs/'+run.id+'/artifacts?per_page=100'),
+    'artifacts','incomplete_artifacts');
+  const candidates=inventory.filter(item=>item.name===name || item.id===id);
+  const [meta]=candidates;
+  check(candidates.length<=1 && (!meta || (meta.id===id && meta.digest===digest && meta.name===name &&
+    meta.workflow_run?.id===run.id && meta.workflow_run.head_sha===run.head_sha &&
+    meta.workflow_run.head_branch==='main' && typeof meta.expired==='boolean')), 'manager3_operation_terminal');
+  if (meta && !meta.expired) {
+    return {meta,proof:await R.artifactJson(api,meta,'manager3-result.json',run,name)};
+  }
+  // Do not mask a transport error, an early disappearance or a replaced ZIP.
+  check(R.stamp(run.updated_at) && now>=Date.parse(run.updated_at)+7*86400000,'manager3_archive_missing');
+  const path='manager3-receipts/'+run.id+'/'+id+'.zip';
+  const copy=await api('GET',R.API_ROOT+'/contents/'+path+'?ref=manager3-receipts');
+  check(copy?.type==='file' && copy.path===path && copy.encoding==='base64' && typeof copy.content==='string' &&
+    positive(copy.size) && copy.size<=R.MAX_ARCHIVE && copy.content.length<2*R.MAX_ARCHIVE,'manager3_archive_missing');
+  const encoded=copy.content.replace(/\n/g,'');
+  const zip=Buffer.from(encoded,'base64');
+  check(zip.length===copy.size && encoded===zip.toString('base64') &&
+    require('node:crypto').createHash('sha256').update(zip).digest('hex')===match[2],'artifact_digest_mismatch');
+  return {meta:{id,digest},proof:R.archiveJson(zip,'manager3-result.json')};
+}
+
+module.exports = {validateGrant,inspect,terminal,withoutCleanRefusals,original};
