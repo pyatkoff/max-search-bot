@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {createInterface} from 'node:readline';
 import {mkdtemp,writeFile,rm,mkdir,copyFile,readFile,symlink,unlink} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
@@ -429,9 +430,7 @@ $pdo->exec('PRAGMA query_only=ON');
 require __DIR__.'/manager/manager3-read.php';
 `;
 
-test('Manager3 admits, lists and reads with no second workspace, delivery queue or draft provider installed', async t=>{
-  const top=await mkdtemp(join(tmpdir(),'m3-only-')), dir=join(top,'app');
-  t.after(()=>rm(top,{recursive:true,force:true}));
+async function isolatedReader(t,dir) {
   const copy=path=>copyFile(new URL('../'+path,import.meta.url),join(dir,path));
   for (const folder of ['services','integrations','manager/lib']) await mkdir(join(dir,folder),{recursive:true});
   await writeFile(join(dir,'project.php'),"<?php return ['id'=>'anytour'];");
@@ -464,12 +463,37 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
     assert.equal(response.status,status);
     assert.equal(response.headers.get('cache-control'),'no-store');
     assert.equal(response.headers.get('set-cookie'),null);
+    if(status===403 || status===503){
+      assert.equal(response.headers.get('x-manager3-profile'),null);
+      assert.equal(response.headers.get('x-manager3-transcript'),null);
+    }
     reply=response.headers;
     return response.json();
   };
   const {actorId,csrf,binding}=await read({action:'session'});
   assert.equal(actorId,7);
   headers['X-Manager3-Binding']=binding;
+  return {base,headers,read,csrf,copy,reply:()=>reply};
+}
+
+const hash=data=>createHash('sha256').update(data).digest('hex');
+async function copyCore(dir,copy) {
+  await mkdir(join(dir,'manager3/assets'),{recursive:true});
+  const core={};
+  for(const path of ['manager3/workspace.php','manager3/assets/manager3.js',
+    ...['reader','session','transport','inbox','start'].map(k=>'manager3/manager3-'+k+'.mjs'),
+    'services/Manager3WorkspaceAssets.php','services/Manager3PreviewAccess.php',
+    'manager3/assets/release.php','manager3/assets/manager3.css','manager3/manager3-inbox.css']){
+    if(path.startsWith('manager3/')) await copy(path);
+    core[path]=hash(await readFile(join(dir,path)));
+  }
+  return core;
+}
+
+test('Manager3 admits, lists and reads with no second workspace, delivery queue or draft provider installed', async t=>{
+  const top=await mkdtemp(join(tmpdir(),'m3-only-')), dir=join(top,'app');
+  t.after(()=>rm(top,{recursive:true,force:true}));
+  const {base,headers,read,csrf,copy,reply}=await isolatedReader(t,dir);
   await copy('services/Manager3InboxSnapshot.php');
   const list=await read({action:'inbox',csrf});
   assert.deepEqual(list.conversations.map(row=>[row.id,row.last_preview_text]),[[9,'Есть багаж?']]);
@@ -478,25 +502,16 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
   const detail=await read(request);
   assert.equal(detail.messages[0].text,'Есть багаж?');
   assert.equal(detail.ghost_audit,null);
-  const digest=reply.get('x-manager3-transcript'), prior={'X-Manager3-Transcript':digest};
+  const digest=reply().get('x-manager3-transcript'), prior={'X-Manager3-Transcript':digest};
   assert.match(digest,/^[0-9a-f]{64}$/);
   assert.equal((await read(request,200,prior)).same_transcript,true);
-  assert.equal(reply.get('x-manager3-profile'),'conditional');
+  assert.equal(reply().get('x-manager3-profile'),'conditional');
 
   // One admitted session survives an independent response change and return.
   const registry=join(top,'max-search-bot-private-logs','manager3-ui-releases');
   await mkdir(registry,{recursive:true});
   await writeFile(join(registry,'operation.lock'),'');
-  await mkdir(join(dir,'manager3/assets'),{recursive:true});
-  const hash=data=>createHash('sha256').update(data).digest('hex');
-  const core={}, assets={};
-  for(const path of ['manager3/workspace.php','manager3/assets/manager3.js',
-    ...['reader','session','transport','inbox','start'].map(k=>'manager3/manager3-'+k+'.mjs'),
-    'services/Manager3WorkspaceAssets.php','services/Manager3PreviewAccess.php',
-    'manager3/assets/release.php','manager3/assets/manager3.css','manager3/manager3-inbox.css']){
-    if(path.startsWith('manager3/')) await copy(path);
-    core[path]=hash(await readFile(join(dir,path)));
-  }
+  const core=await copyCore(dir,copy), assets={};
   for(const file of ['manager3.css','reader.css','manager3.js','reader.js']) assets[file]=hash(file);
   const pointer=join(registry,'current');
   for(const transcript of ['full','unknown']){
@@ -509,15 +524,15 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
     await symlink(pack,pointer);
     if(transcript==='full'){
       assert.deepEqual(await read(request,200,prior),detail);
-      assert.equal(reply.get('x-manager3-profile'),'full');
-      assert.equal(reply.get('x-manager3-transcript'),digest);
-      await read(request,403,{...prior,'X-Test-Revoked':'1'});
+      assert.equal(reply().get('x-manager3-profile'),'full');
+      assert.equal(reply().get('x-manager3-transcript'),digest);
+      assert.deepEqual(await read(request,403,{...prior,'X-Test-Revoked':'1'}),{ok:false,error:'unavailable'});
     }else{
       assert.deepEqual(await read(request,503,prior),{ok:false,error:'unavailable'});
     }
     await unlink(pointer);
     assert.equal((await read(request,200,prior)).same_transcript,true);
-    assert.equal(reply.get('x-manager3-profile'),'conditional');
+    assert.equal(reply().get('x-manager3-profile'),'conditional');
   }
   for (const path of [
     'integrations/MaxCredentialProvider.php',
@@ -558,5 +573,51 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
   }
   for (const fields of [request,{action:'inbox',csrf}]) {
     assert.deepEqual(await read(fields,403,{'X-Test-Revoked':'1'}),{ok:false,error:'unavailable'});
+  }
+});
+
+test('Manager3 HTTP retains one session across v2 publish and restore', {timeout:150000}, async t=>{
+  // The PHP fixture and the disposable writer share only the release registry.
+  const driver=spawn('python3',['-B',fileURLToPath(new URL('./manager3_http_rotation.py',import.meta.url))],
+    {stdio:['pipe','pipe','inherit']});
+  const ended=once(driver,'close');
+  const lines=createInterface({input:driver.stdout})[Symbol.asyncIterator]();
+  const next=async()=>{
+    const {done,value}=await lines.next();
+    assert.equal(done,false,'rotation fixture stopped before the next checkpoint');
+    return value;
+  };
+  try {
+    const dir=await next();
+    const {read,csrf,copy,reply}=await isolatedReader(t,dir);
+    await copy('services/Manager3ConversationSnapshot.php');
+    await copy('services/Manager3InboxSnapshot.php');
+    await copyCore(dir,copy);
+    const request={action:'conversation',conversation_id:9,csrf};
+    const original=await read(request);
+    assert.equal(original.messages[0].text,'Есть багаж?');
+    const digest=reply().get('x-manager3-transcript');
+    assert.match(digest,/^[0-9a-f]{64}$/);
+    const prior={'X-Manager3-Transcript':digest};
+    for(const [step,profile] of [['initial','conditional'],['publish','full'],['restore','conditional']]){
+      if(step!=='initial'){
+        driver.stdin.write(step+'\n');
+        assert.equal(await next(),step);
+      }
+      const body=await read(request,200,prior);
+      assert.equal(reply().get('x-manager3-profile'),profile);
+      assert.equal(reply().get('x-manager3-transcript'),digest);
+      if(profile==='full') assert.deepEqual(body,original);
+      else {
+        assert.equal(body.same_transcript,true);
+        assert.equal(Object.hasOwn(body,'messages'),false);
+      }
+      assert.deepEqual(await read(request,403,{...prior,'X-Test-Revoked':'1'}),
+        {ok:false,error:'unavailable'});
+    }
+  } finally {
+    driver.stdin.end();
+    const [code]=await ended;
+    assert.equal(code,0);
   }
 });
