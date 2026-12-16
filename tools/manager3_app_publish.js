@@ -124,24 +124,26 @@ async function readback(receipt, pin, request = fetch) {
   return versions.length * 4;
 }
 
-async function command(mode, env) {
-  const event = R.readJson(env.GITHUB_EVENT_PATH);
-  const api = R.makeReadApi(env.GITHUB_TOKEN);
-  // A standalone operation rechecks its single dispatch on both sides of
-  // the guard. Legacy rollback also verifies the earlier activation archive.
-  if (mode === 'verify-archive') {
+// Keep transport errors typed and never print URLs, headers, paths or private bytes.
+async function verifyArchive(env,event,api) {
+  let stage;
+  try {
     // The upload has already completed. Only its pinned ZIP may take
     // time to become readable. Never replay a publisher or retry a failed
     // context, inventory, identity or integrity check.
     const delays = [250, 750];
     let pinned;
     for (let attempt = 0; ; attempt++) {
+      stage = 'context';
       const {run} = await R.sourceContext(env,event,api,require('./manager3_app_admission').ROUTE);
       const name = 'manager3-confirmed-'+run.id;
+      stage = 'inventory';
       const meta = await R.findArtifact(api,run,name);
+      stage = 'identity';
       check(String(meta.id) === env.MANAGER3_ARCHIVE_ID && meta.digest === 'sha256:'+env.MANAGER3_ARCHIVE_SHA
         && (!pinned || R.same(pinned,meta)), 'manager3_archive_identity');
       pinned = meta;
+      stage = 'zip';
       let proof;
       try {
         proof = await R.artifactJson(api,meta,'manager3-result.json',run,name);
@@ -152,12 +154,24 @@ async function command(mode, env) {
         await require('node:timers/promises').setTimeout(delays[attempt]);
         continue;
       }
+      stage = 'receipt';
       check(R.same(proof,R.readJson(env.RUNNER_TEMP+'/manager3-result.json')) &&
         proof.binding === env.PREPARED_BINDING && proof.publisher?.run_id === String(run.id) &&
         proof.https === 'verified' && proof.resources === 8,'manager3_archive_mismatch');
       return;
     }
+  } catch (error) {
+    console.error('Manager3 archive stopped stage='+stage);
+    throw error;
   }
+}
+
+async function command(mode, env) {
+  const event = R.readJson(env.GITHUB_EVENT_PATH);
+  const api = R.makeReadApi(env.GITHUB_TOKEN);
+  // A standalone operation rechecks its single dispatch on both sides of
+  // the guard. Legacy rollback also verifies the earlier activation archive.
+  if (mode === 'verify-archive') return verifyArchive(env,event,api);
   const beforeGuard = rotation(event.inputs?.action) ? undefined : checkRequest;
   const refresh = () => authorize({api,env,event,beforeGuard});
   if (mode === 'prepare') {
