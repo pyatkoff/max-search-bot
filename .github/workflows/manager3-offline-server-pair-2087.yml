@@ -1,0 +1,54 @@
+name: Manager3 exact server profile pair (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-server-pair-2087']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 82bb9dc8180e7bd37165cf808455e0867854d683
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: fd6f2c23af802bee41bf74140090f9e09ba48466
+          path: pair-source
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Compare original and candidate bytes, test conditional to full and back
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          test "$(git rev-parse HEAD^)" = 5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4
+          test "$(git diff --name-only HEAD^ HEAD)" = tests/manager3-http.test.mjs
+          git diff --check HEAD^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/fixture" HEAD
+          cd "$RUNNER_TEMP/fixture"
+          export M3_TEST_PROFILE_PAIR="$RUNNER_TEMP/profile-pair"
+          python3 -I -B - <<'PY'
+          import sys, os, json
+          from pathlib import Path
+          sys.path.insert(0,str(Path.cwd()/'tools'))
+          import manager3_ui_package as ui
+          repo=Path(os.environ['GITHUB_WORKSPACE'])/'pair-source'
+          root=Path(os.environ['M3_TEST_PROFILE_PAIR'])
+          root.mkdir()
+          base,prior,source='5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4','6a66a4c2cb1b54d37cb259e719966fbc2c296d63','fd6f2c23af802bee41bf74140090f9e09ba48466'
+          for rev,expected in [('HEAD',source),('HEAD^',prior),('HEAD^^',base)]:
+              assert ui.git(repo,'rev-parse',rev).decode().strip()==expected
+          assert ui.git(repo,'diff','--name-only',prior,source)==b'manager3/read-profile.json\n'
+          for mode,head in [('conditional',prior),('full',source)]:
+              receipt=ui.prepare(repo,base,head,root/mode,interface=True)
+              assert receipt==ui.verify(repo,base,head,root/mode,interface=True)
+              if mode=='conditional': assert receipt['version']=='5f20b349f968e2ae6ea153c30fced8ccf44a39b58f61837666c7c014daa8f7ca-80f5d95d242bb317b210b698391b8d6e950b75b0e047456f0e78548a1473da5b'
+              print(mode,receipt['version'])
+          PY
+          node --test --test-name-pattern='Manager3 admits, lists and reads' tests/manager3-http.test.mjs
