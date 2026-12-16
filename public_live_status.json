@@ -1,47 +1,47 @@
 {
     "ok": true,
-    "generated_at": "2026-12-16T20:45:04+00:00",
+    "generated_at": "2026-12-16T21:51:10+00:00",
     "window_type": "rolling_hours",
     "window_hours": 1,
     "timezone": "UTC",
     "channel": "max",
     "summary": {
-        "sessions": 11,
-        "raw_sessions": 11,
+        "sessions": 12,
+        "raw_sessions": 12,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 11,
+            "resolved": 12,
             "unresolved": 0
         },
-        "started": 7,
+        "started": 8,
         "needs_collected": 0,
         "tours_opened": 0,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 0,
-        "manager_requested": 5,
+        "manager_requested": 6,
         "manager_replied": 1,
         "customer_replied_after_manager": 1,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
             "answered_after_90s": 1,
-            "still_unanswered": 4,
+            "still_unanswered": 5,
             "measured_responses": 1,
             "avg_seconds": 3622,
             "max_seconds": 3622
         },
         "drop_points": {
+            "manager_requested": 5,
             "started_only": 4,
-            "manager_requested": 4,
             "collecting_needs": 2,
             "customer_replied_after_manager": 1
         },
         "flags": {
-            "manager_requested_no_reply": 4
+            "manager_requested_no_reply": 5
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-16T20:45:04Z",
+        "sampled_at": "2026-12-16T21:51:10Z",
         "available": true,
         "error": null,
         "mode": "send",
@@ -50,8 +50,8 @@
             "pending": 68,
             "ready": 5,
             "uploading": 0,
-            "accepted": 2,
-            "processed": 25,
+            "accepted": 1,
+            "processed": 26,
             "unknown": 0,
             "unmatched": 0,
             "failed": 0,
@@ -60,6 +60,6 @@
         },
         "queue_total": 193
     },
-    "since_utc": "2026-12-16 19:45:04",
+    "since_utc": "2026-12-16 20:51:10",
     "public_redacted": true
 }
