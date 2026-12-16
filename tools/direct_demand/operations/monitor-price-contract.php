@@ -7,6 +7,26 @@ declare(strict_types=1);
 function monitor_price_require(bool $ok,string $reason):void {
     if(!$ok)throw new RuntimeException($reason);
 }
+/** Preserve only bounded transport diagnostics. A failed PUT never authorizes replay. */
+function monitor_price_max_failure(?array $failure): array {
+    $status=$failure['http_code']??null;
+    $category=$failure['category']??null;
+    return [
+        'http_code'=>is_int($status) && ($status===0 || ($status>=300 && $status<=599)) ? $status : null,
+        'category'=>in_array($category,['temporary','blocked','suspended','unavailable'],true) ? $category : 'unknown',
+    ];
+}
+
+function monitor_price_max_attempt_summary(array $child): ?array {
+    foreach ($child['posts']??[] as $entry) {
+        if (($entry['plan']['platform']??null)!=='max' || ($entry['state']??null)!=='text_edit_returned'
+            || ($entry['provider_edit_returned']??null)!==false || ($entry['provider_write_attempts']??null)!==1) continue;
+        $failure=$entry['max_edit_failure']??null;
+        return monitor_price_max_failure(is_array($failure)?$failure:null);
+    }
+    return null;
+}
+
 /** Bounded verifyChannel evidence only; never retain provider payloads, paths or identities. */
 function monitor_price_channel_preflight(string $platform,array $verification):array {
     $states=['ready','unknown','requires_attention'];

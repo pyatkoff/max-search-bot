@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, review/price-max-68661-original-20261215]
+    branches: [main, review/price-max-68661-original-20261215, review/price-max-attempt-status-20261216]
 
 permissions:
   contents: read
@@ -24,3 +24,24 @@ jobs:
             exit 1
           fi
           echo 'RETIRED_DOMAIN_REFERENCES=0'
+
+  price-receipts:
+    if: github.ref == 'refs/heads/review/price-max-attempt-status-20261216'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring
+          coverage: none
+      - name: Check PRICE receipts without providers
+        working-directory: tools/direct_demand/operations
+        run: |
+          set -euo pipefail
+          python3 build-monitor-price-hook.py "$RUNNER_TEMP/price.php"
+          php -l "$RUNNER_TEMP/price.php"
+          php test-monitor-price-hook.php
+          php test-monitor-price-reliability.php
+          php test-monitor-price-link.php
+          php test-monitor-price-tv1582-editor.php
