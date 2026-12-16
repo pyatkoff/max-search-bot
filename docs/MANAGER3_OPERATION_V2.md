@@ -50,3 +50,28 @@ does not have repository write access. A transport error, early deletion,
 different native digest or failed terminal cannot use this path. After
 expiry the original successful job still has to authenticate the ID and
 SHA-256 of the entire ZIP. An absent copy stops the transition.
+
+## Retain the native ZIP
+
+Use the trusted issuer checkout immediately after verifying the original
+UI run on its installed APP. Use the same pins file as manager3_ui_verify.
+Keep the existing publisher as the only writer.
+
+1. Run `node tools/manager3_receipt_archive.js export pins.json /absolute/new-directory`.
+   The parent directory must already exist. This rechecks the original
+   command, current installation, both HTTPS sets and the live artifact.
+   Only a new local file is created. The reported state is local_only.
+2. Through the authorized publisher preserve exactly the reported path on
+   the dedicated manager3-receipts branch. Use create-only semantics. Never
+   replace a previous file, force-update a ref, or resend a write if its
+   outcome is unknown. If the branch or authorization is missing, stop the
+   archive transition before enabling v2. The verifier cannot create it.
+3. Run `node tools/manager3_receipt_archive.js confirm pins.json COMMIT`
+   with the full archive commit SHA. This independently reads both sources
+   and checks that the tip stayed fixed. Only copy_confirmed proves storage.
+   Record run, artifact, commit and digest in the handoff. The limit for
+   this Contents API path is 1 MiB. No workflow permissions change.
+
+After restoring to bundled, the rollback APP can read the v2 chain. Once
+the journal contains a v2 entry, do not dispatch a v1 UI write on that APP.
+Restore the v2 issuer through the normal APP path before the next UI grant.

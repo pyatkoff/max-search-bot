@@ -140,15 +140,38 @@ async function original(api, run, job, name, now=Date.now()) {
   }
   // Do not mask a transport error, an early disappearance or a replaced ZIP.
   check(R.stamp(run.updated_at) && now>=Date.parse(run.updated_at)+7*86400000,'manager3_archive_missing');
-  const path='manager3-receipts/'+run.id+'/'+id+'.zip';
-  const copy=await api('GET',R.API_ROOT+'/contents/'+path+'?ref=manager3-receipts');
-  check(copy?.type==='file' && copy.path===path && copy.encoding==='base64' && typeof copy.content==='string' &&
-    positive(copy.size) && copy.size<=R.MAX_ARCHIVE && copy.content.length<2*R.MAX_ARCHIVE,'manager3_archive_missing');
-  const encoded=copy.content.replace(/\n/g,'');
-  const zip=Buffer.from(encoded,'base64');
-  check(zip.length===copy.size && encoded===zip.toString('base64') &&
-    require('node:crypto').createHash('sha256').update(zip).digest('hex')===match[2],'artifact_digest_mismatch');
+  const zip=await readCopy(api,{run:run.id,artifact:id,digest});
   return {meta:{id,digest},proof:R.archiveJson(zip,'manager3-result.json')};
 }
 
-module.exports = {validateGrant,inspect,terminal,withoutCleanRefusals,original};
+function copyPath({run,artifact,digest}) {
+  check(positive(run) && positive(artifact) && /^sha256:[a-f0-9]{64}$/.test(digest),'manager3_archive_identity');
+  return 'manager3-receipts/'+run+'/'+artifact+'.zip';
+}
+
+// The archive branch stores bytes, never the authority to accept a receipt.
+// Resolve a commit, check its blob and the original native SHA-256, then
+// confirm the branch did not change during the read.
+async function readCopy(api, ref, expected) {
+  const path=copyPath(ref);
+  const head=async()=>{
+    const row=await api('GET',R.API_ROOT+'/git/ref/heads/manager3-receipts');
+    check(row.ref==='refs/heads/manager3-receipts' && row.object?.type==='commit' &&
+      R.sha(row.object.sha),'manager3_archive_ref');
+    return row.object.sha;
+  };
+  const commit=await head();
+  check(expected===undefined || expected===commit,'manager3_archive_changed');
+  const copy=await api('GET',R.API_ROOT+'/contents/'+path+'?ref='+commit);
+  check(copy?.type==='file' && copy.path===path && copy.encoding==='base64' && typeof copy.content==='string' &&
+    positive(copy.size) && copy.size<=1048576 && copy.content.length<2*1048576,'manager3_archive_missing');
+  const encoded=copy.content.replace(/\n/g,'');
+  const zip=Buffer.from(encoded,'base64');
+  check(zip.length===copy.size && encoded===zip.toString('base64') &&
+    'sha256:'+require('node:crypto').createHash('sha256').update(zip).digest('hex')===ref.digest,
+    'artifact_digest_mismatch');
+  check(R.gitBlob(zip)===copy.sha && await head()===commit,'manager3_archive_changed');
+  return zip;
+}
+
+module.exports = {validateGrant,inspect,terminal,withoutCleanRefusals,original,copyPath,readCopy};

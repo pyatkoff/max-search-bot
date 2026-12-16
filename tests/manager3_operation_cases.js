@@ -80,17 +80,61 @@ module.exports=async function cases({setup,result}) {
     }
     await assert.rejects(read([run,{...run,id:5501}]));
     const archive='manager3-receipts/'+run.id+'/'+meta.id+'.zip';
-    const copy={type:'file',path:archive,encoding:'base64',content:zip.toString('base64'),size:zip.length};
+    const commit='c'.repeat(40);
+    const copy={type:'file',sha:R.gitBlob(zip),path:archive,encoding:'base64',content:zip.toString('base64'),size:zip.length};
     const expired=async(method,path)=>{
       assert.equal(method,'GET');
       if (path.endsWith('/artifacts?per_page=100')) return list('artifacts',[]);
-      assert.equal(path,R.API_ROOT+'/contents/'+archive+'?ref=manager3-receipts');
+      if (path===R.API_ROOT+'/git/ref/heads/manager3-receipts') {
+        return {ref:'refs/heads/manager3-receipts',object:{type:'commit',sha:commit}};
+      }
+      assert.equal(path,R.API_ROOT+'/contents/'+archive+'?ref='+commit);
       return copy;
     };
     const old=Date.parse(run.updated_at)+8*86400000;
     const loadOriginal=clock=>ops.original(expired,run,jobs.jobs[1],meta.name,clock);
     await assert.rejects(loadOriginal(Date.now()),{code:'manager3_archive_missing'});
     assert.equal(R.wire((await loadOriginal(old)).proof),R.wire(proof));
+    const {retain}=require('../tools/manager3_receipt_archive');
+    const fs=require('node:fs'),path=require('node:path');
+    const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'m3-receipt-'));
+    const staging=path.join(dir,'new');
+    const pins={...grant,run:run.id,installed:base};
+    const live=async(method,url)=>url.includes('/actions/') ? api(method,url) : expired(method,url);
+    live.artifact=api.artifact;
+    const verify=async({api:reader})=>{
+      const [state]=await ops.inspect(reader,[run],{baseSha:base},app.binding,
+        {record:result.record,record_digest:p.record_sha256});
+      return {operation:state.ref,compatible:true,https_resources:8,app_slot_untouched:true,perform_actions:false};
+    };
+    try {
+      const exported=await retain(live,pins,'export',staging,verify);
+      assert.equal(exported.state,'local_only');
+      assert.equal(exported.file,archive);
+      assert.deepEqual(fs.readFileSync(path.join(staging,archive)),zip);
+      await assert.rejects(retain(live,pins,'export',staging,verify),{code:'EEXIST'});
+      await assert.rejects(retain(live,pins,'confirm','d'.repeat(40),verify),{code:'manager3_archive_changed'});
+      const confirmed=await retain(live,pins,'confirm',commit,verify);
+      assert.equal(confirmed.state,'copy_confirmed');
+      assert.equal(confirmed.blob,R.gitBlob(zip));
+      assert.equal(confirmed.digest,meta.digest);
+      copy.sha='0'.repeat(40);
+      await assert.rejects(retain(live,pins,'confirm',commit,verify),{code:'manager3_archive_changed'});
+      copy.sha=confirmed.blob;
+      let reads=0;
+      const moving=async(method,url)=>{
+        const response=await expired(method,url);
+        if (response.ref && ++reads===2) response.object.sha='e'.repeat(40);
+        return response;
+      };
+      await assert.rejects(ops.readCopy(moving,confirmed,commit),{code:'manager3_archive_changed'});
+      const alteredPins={...pins,run:pins.run+1};
+      await assert.rejects(retain(live,alteredPins,'export',path.join(dir,'bad'),verify),
+        {code:'manager3_original_required'});
+      assert.equal(fs.existsSync(path.join(dir,'bad')),false);
+    } finally {
+      fs.rmSync(dir,{recursive:true,force:true});
+    }
     const altered=Buffer.from(zip);
     altered[10]^=1;
     copy.content=altered.toString('base64');
