@@ -1,0 +1,30 @@
+name: Manager3 native receipt and APP admission after report failure (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-app-report-v2-2086']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == 'cc7923a4e31029bab3957a0fecffedd335251bb7' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cc7923a4e31029bab3957a0fecffedd335251bb7
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify only synthetic APP admission after UI rotation in a disposable worktree
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          test "$(git rev-parse HEAD^{tree})" = 9da6027407c7ce05a3c5404c85274130abb3f3cd
+          test "$(git rev-parse HEAD^)" = e9ded9821b6a06f6633a42bd507dbece80ff57ee
+          git diff --check HEAD^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/generation" HEAD
+          cd "$RUNNER_TEMP/generation"
+          node tests/manager3_app_after_ui.js
