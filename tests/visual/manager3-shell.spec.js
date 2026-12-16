@@ -468,6 +468,33 @@ for (const width of [320,1160]) {
 }
 
 for (const width of [320,1160]) {
+  base('Manager3 CORE counts copied thin-space fares and group fees exactly once at '+width,async({page})=>{
+    const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
+    await page.setViewportSize({width,height:780});
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.getByRole('dialog'), group=dialog.locator('fieldset');
+    const input=name=>dialog.locator('[data-trip='+name+']');
+    const apply=dialog.locator('.m3in-trip-apply'), result=dialog.locator('.m3in-trip-result');
+    await dialog.locator('.m3in-trip-toggle').click();
+    await input('people').fill('3');
+    await input('ages').fill('7');
+    await input('outBags').fill('2');
+    await fillTrip(group,'Синтетика','125\u2009000,50','extra');
+    await input('inFee').fill('2\u2009030.40');
+    for (const fee of ['1\u200902','1\u2009\u2009020','']) {
+      await input('outFee').fill(fee);
+      await expect(apply).toBeDisabled();
+      await expect(result).not.toContainText('₽');
+    }
+    await input('outFee').fill('1\u2009020,10');
+    await expect(result).toContainText('128 051 ₽ за всех');
+    await apply.click();
+    await expect(dialog.locator('.m3in-trip-receipt')).toContainText('128 051 ₽ за всех');
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation']);
+    expect(errors).toEqual([]);
+  });
+
   base('Manager3 CORE resets only the changed hotel fare and keeps both itineraries at '+width,async({page})=>{
     const {calls,errors}=await openCoreInbox(page,null,{size:3,messageAge:86400000});
     await page.setViewportSize({width,height:780});
