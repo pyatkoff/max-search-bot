@@ -175,6 +175,7 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
     R.same(r,{phase:'rotation_confirmed',active,target,installed:base,source,pr,run_id:String(run),version,
       command_sha256:r.command_sha256,review_sha256:pin.review_sha256,writer_sha256:r.writer_sha256,
       intent_sha256:R.digest(intent),manager3_admitted:false,perform_actions:false,previous,
+      ...H.receiptProfile(pin,r,previous,action==='retire',prior),
       served:action==='publish'?pin.assets:prior,retained:action==='publish'?prior:pin.assets}),'manager3_unconfirmed');
   check(await readback(r,pin,web)===8,'manager3_terminal_web');
   await R.requireOps(read,installed);

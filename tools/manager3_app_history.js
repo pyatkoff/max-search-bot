@@ -137,6 +137,17 @@ async function evidence(api,run,action) {
   return {proof,ref:{run:run.id,prepare:prepare.id,publish:publish.id,artifact:meta.id,digest:meta.digest}};
 }
 
+function receiptProfile(pin,receipt,previous,retiring,prior) {
+  const profile = {};
+  if (Object.hasOwn(pin,'read_manifest')) {
+    const value = receipt.previous_profile;
+    check(previous==='bundled' ? value==='conditional' : retiring ? value==='full'
+      : value==='full' || (value==='conditional' && R.same(prior,pin.assets)), 'manager3_previous_profile');
+    profile.previous_profile=value;
+  }
+  return profile;
+}
+
 function verifyReceipt(receipt, decision, pin) {
   const p = decision.publisher;
   const {action,run_id,slot,pr,base,source,version} = p;
@@ -165,13 +176,7 @@ function verifyReceipt(receipt, decision, pin) {
       check(previous!==version && isVersion(previous) && hashes(prior),'manager3_unconfirmed');
     }
   }
-  const profile = {};
-  if (Object.hasOwn(pin,'read_manifest')) {
-    const value = receipt.previous_profile;
-    check(previous==='bundled' ? value==='conditional' : retiring ? value==='full'
-      : value==='full' || (value==='conditional' && R.same(prior,pin.assets)), 'manager3_previous_profile');
-    profile.previous_profile=value;
-  }
+  const profile=receiptProfile(pin,receipt,previous,retiring,prior);
   const intent = {...operation,active,target,installed:base,source,merge:p.merge,
     publisher_sha256:R.digest(owner),review_sha256:pin.review_sha256,record_sha256:p.record_sha256,revoked:false};
   check(R.same(receipt,{phase:independent?'rotation_confirmed':'first_switch_confirmed',
@@ -201,4 +206,4 @@ async function checkRequest(api,decision) {
   if (p.action==='rollback') confirm(await evidence(api,runs[0],'activate'),runs[0],decision,'activate');
 }
 
-module.exports={readRuns,inventory,origin,ownerRun,evidence,verifyReceipt,confirm,checkRequest};
+module.exports={readRuns,inventory,origin,ownerRun,evidence,receiptProfile,verifyReceipt,confirm,checkRequest};
