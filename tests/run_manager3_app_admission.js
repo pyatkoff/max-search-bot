@@ -15,7 +15,7 @@ const path = R.PREFIX + 'manager3-ui-route.yml', branch = 'manager3/example';
 const created = R.iso(() => Date.now() - 60000), acquired = R.iso(() => Date.now() - 3600000);
 const slot = {comment_id:900,owner_id:owner,updated_at:acquired};
 
-async function main() {
+async function admissionFixture() {
   const f = fixture(base,undefined,owner);
   const proof = await C.closeRelease({...f.options(),prepare:true});
   f.bindTerminal(proof.record_digest);
@@ -83,6 +83,12 @@ async function main() {
     return state;
   }
 
+  return {setup,f};
+}
+
+async function main() {
+  const {setup,f}=await admissionFixture();
+  await require('./manager3_app_generation')({setup,f});
   const activation = setup();
   const result = await activation.authorize();
   assert.deepEqual(result.record,f.record);
@@ -194,4 +200,5 @@ async function main() {
   console.log('Manager3 APP admission passed, including '+negatives.length+' refusals');
 }
 
-main().catch(error=>{console.error(error);process.exitCode=1;});
+module.exports={admissionFixture};
+if(require.main===module) main().catch(error=>{console.error(error);process.exitCode=1;});
