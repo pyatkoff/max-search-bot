@@ -15,7 +15,7 @@ const step=name=>({name,status:'completed',conclusion:'success'});
 
 const ops = require('../tools/manager3_operation_state');
 
-module.exports=async function cases({setup,result}) {
+module.exports=async function cases({setup,result,f}) {
   const {pr,base,source,merge,version}=result.publisher;
   const app=result.record.repository_release.closure;
   const candidate={schema:'anytour.manager3-reviewed-ui.v1',reviewed:source,source,base,version,
@@ -109,13 +109,54 @@ module.exports=async function cases({setup,result}) {
     const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'m3-receipt-'));
     const staging=path.join(dir,'new');
     const pins={...grant,run:run.id,installed:base};
-    const live=async(method,url)=>url.includes('/actions/') ? api(method,url) : expired(method,url);
-    live.artifact=api.artifact;
-    const verify=async({api:reader})=>{
-      const [state]=await ops.inspect(reader,[run],{baseSha:base},app.binding,
-        {record:result.record,record_digest:p.record_sha256});
-      return {operation:state.ref,compatible:true,https_resources:8,app_slot_untouched:true,perform_actions:false};
+    // Keep the real verifier between the publisher's ZIP reader and storage.
+    // Only the repository, the package projection and the web replies are fixtures.
+    const rows=[run];
+    const live=async(method,url,...args)=>{
+      assert.equal(method,'GET');
+      const endpoint=url.slice(R.API_ROOT.length);
+      if(endpoint==='/actions/runs/'+run.id)return run;
+      if(endpoint==='/actions/workflows/manager3-ui-route.yml/runs?head_sha='+base+
+        '&event=workflow_dispatch&per_page=40')return list('workflow_runs',rows);
+      if(endpoint==='/issues/comments/'+slot.comment_id)return state.comment;
+      if(endpoint.startsWith('/actions/runs/'+run.id+'/'))return api(method,url);
+      if(endpoint==='/git/ref/heads/manager3-receipts'||endpoint.startsWith('/contents/'+archive))
+        return expired(method,url);
+      return f.api(method,url,...args);
     };
+    live.artifact=api.artifact;
+    let reads=0,intervene;
+    const web=async url=>{
+      if(++reads===8 && intervene)intervene();
+      const asset=url.searchParams.get('asset'), release=url.searchParams.get('release');
+      const prefix=action==='retire' && release===previous ? version : release;
+      return new Response(prefix+asset,{headers:{
+        'content-type':asset.endsWith('.css')?'text/css':'application/javascript'}});
+    };
+    const verify=options=>require('../tools/manager3_ui_verify').verify({...options,web,observe:()=>pin});
+    const accepted=await verify({api:live,pins});
+    assert.equal(accepted.app_slot_untouched,true);
+    assert.equal(accepted.current_pointer,'unverified');
+    assert.equal(accepted.target_at_switch,target);
+    assert.equal(reads,8);
+    if(action==='retire'){
+      // A second UI command on this APP leaves the APP issue and old URLs intact.
+      const later=R.iso(()=>Date.parse(run.updated_at)+1000);
+      const extra={...run,id:run.id+1,created_at:later,updated_at:later,
+        name:'Manager3 independent interface v2',display_title:'m3-ui:v2:publish:'+slot.comment_id+':'+later};
+      reads=0;
+      intervene=()=>rows.push(extra);
+      await assert.rejects(verify({api:live,pins}),{code:'manager3_route_count'});
+      assert.equal(reads,8);
+      assert.deepEqual(state.comment,unchanged);
+      rows.pop();
+      reads=0;
+      intervene=()=>{rows[0]={...run,updated_at:later}};
+      await assert.rejects(verify({api:live,pins}),{code:'manager3_request_changed'});
+      assert.equal(reads,8);
+      rows[0]=run;
+      intervene=undefined;
+    }
     try {
       const exported=await retain(live,pins,'export',staging,verify);
       assert.equal(exported.state,'local_only');
@@ -138,8 +179,8 @@ module.exports=async function cases({setup,result}) {
       };
       await assert.rejects(ops.readCopy(moving,confirmed,commit),{code:'manager3_archive_changed'});
       const alteredPins={...pins,run:pins.run+1};
-      await assert.rejects(retain(live,alteredPins,'export',path.join(dir,'bad'),verify),
-        {code:'manager3_original_required'});
+      await assert.rejects(retain(live,alteredPins,'export',path.join(dir,'bad'),
+        options=>verify({...options,pins})),{code:'manager3_original_required'});
       assert.equal(fs.existsSync(path.join(dir,'bad')),false);
     } finally {
       fs.rmSync(dir,{recursive:true,force:true});

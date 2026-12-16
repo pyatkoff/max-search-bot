@@ -142,9 +142,12 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
   const parent=await get('/actions/runs/'+run);
   H.ownerRun(parent,base,action,slot,true);
   check(parent.id===run,'manager3_request_changed');
-  const [listed]=await H.inventory(read,input,true);
-  check(listed.id===run && listed.created_at===parent.created_at && listed.updated_at===parent.updated_at,
-    'manager3_request_changed');
+  const checkInventory=async()=>{
+    const [listed]=await H.inventory(read,input,true);
+    check(listed.id===run && listed.created_at===parent.created_at && listed.updated_at===parent.updated_at,
+      'manager3_request_changed');
+  };
+  await checkInventory();
   // Immutable asset URLs keep working after a different release. Across
   // APP installs inspect the entire interval, including intermediate heads
   // and failed or unrecognized requests. Require the original as an anchor.
@@ -203,6 +206,9 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
   check(latest.blob===current.blob && latest.record_digest===current.record_digest &&
     await released()===stamp,'manager3_verify_changed');
   await main();
+  // A v2 rotation does not update the APP terminal. Recheck its native
+  // inventory after the web reads even when there was no intervening APP.
+  if (slot.grant_at && base===installed) await checkInventory();
   return {operation:ref,closer,action,pr,base,source,version,previous,active_before:active,target_at_switch:target,installed,
     deploy:current.record.run_id,...(slot.grant_at?{app_slot_untouched:true}:{slot_restored:true}),terminal_updated_at:stamp,compatible:true,https_resources:8,
     current_pointer:'unverified',deploy_guard_log:'unverified',perform_actions:false};
