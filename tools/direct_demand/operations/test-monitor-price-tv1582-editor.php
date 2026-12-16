@@ -232,7 +232,7 @@ $registry->rows[378]=$tgBefore+['external_message_id'=>'147','project_key'=>'any
 $tgMessage['caption']=$tgMessage['snapshot']['text']=$caption;
 $tgMessage['caption_entities']=$plans['telegram']['price_link']['telegram_entities'];
 $tgCalls=0;$registry->writes=[];$maxCalls=ChannelPostApiTransport::$calls;
-$continue=static function($stream,$until,$nativeInput,$tg)use($state,$manifest,$registry){
+$continue=static function($stream,$until,$nativeInput,$tg)use(&$state,$manifest,$registry){
     return monitorEditorContinueTelegram($stream,$state,$manifest,$nativeInput,$tg,
         ['bot'=>'anyru_bot','source'=>'tg_anytour_msk','channel'=>'-1002262666616'],['bot_url'=>'https://t.me/anyru_bot'],
         $registry,null,static fn()=>[['max'=>'old','telegram'=>'old'],
@@ -282,3 +282,36 @@ rejected(fn()=>$prepare($partial,$reads,$originals,$until),'monitor_telegram_sco
 $stale=$originals;$stale['hotel-posts-all.xml']=str_replace('old</description>','changed</description>',$stale['hotel-posts-all.xml']);
 rejected(fn()=>$prepare($partial,$reads,$stale,time()),'hook_telegram_previous_offer_changed');
 echo "TELEGRAM_ISOLATED_FEED_OK\n";
+
+// The original MAX timestamp, never a recent edit, determines the seven-day limit.
+$ms=$now*1000;$week=604800000;
+check(monitor_price_max_window($ms-$week+1,$ms)==='open');
+check(monitor_price_max_window((string)($ms-$week),$ms)==='max_edit_window_closed');
+foreach([null,0,$now,$ms+1,'malformed'] as $bad)check(monitor_price_max_window($bad,$ms)==='max_creation_unknown');
+$guard=$body("if(\$platform==='max' && \$monitorMode && !\$adoptMax){","        if(!\$adoptMax){");
+$lock=$journal(json_encode($base,JSON_THROW_ON_ERROR)."\n");
+$guarded=static function($created)use($base,$lock,$plans,$key,$guard){
+    $state=$base;$platform='max';$monitorMode=true;$adoptMax=false;$plan=$plans['max'];
+    $maxCreated=[$key=>$created];eval($guard);
+};
+rejected(fn()=>$guarded(null),'max_creation_unknown');
+check(substr_count($rawJournal($lock),"\n")===1);
+rejected(fn()=>$guarded($ms-$week),'max_edit_window_closed');
+$closed=json_decode(explode("\n",$rawJournal($lock))[1],true,64,JSON_THROW_ON_ERROR);
+check(monitor_price_max_closed($closed['posts'][$key]) && monitor_price_max_attempt_summary($closed)===null);
+check(!monitor_price_max_closed($closed['posts'][$key]+['edit_request_start_ms'=>$ms]));
+$state['pending']['child_failure']['error']=$state['pending']['local_attempt_failure']='max_edit_window_closed';
+check(monitor_hook_local_attempt_failure('post_started','hook_child_failed_read_original_journal',$state['pending']['child_failure']));
+$registry->rows[378]=$tgBefore+['external_message_id'=>'147','project_key'=>'anytour','bot_key'=>'anyru_bot'];
+$registry->writes=[];$tgCalls=0;
+rejected(fn()=>$continue($lock,$now,$nativeRaw,$good),'hook_candidate_window_closed');
+check($tgCalls===0);
+$separate=$continue($lock,$until,$nativeRaw,$good);
+check(!isset($separate['complete']) && $separate['posts'][$key]===$closed['posts'][$key]);
+rejected(fn()=>$continue($lock,$until,$nativeRaw,$good),'telegram_original_progress_changed');
+check(ChannelPostApiTransport::$calls===$maxCalls && $tgCalls===1 && count($registry->writes)===1);
+$files=$prepare($separate,$reads,$originals,time())['files'];
+check(base64_decode($files[1]['content_base64'])===$originals['hotel-posts-max.xml']);
+check(str_contains(base64_decode($files[2]['content_base64']),$mxOffer));
+fclose($lock);
+echo "MAX_SEVEN_DAYS_TELEGRAM_ONLY_OK\n";

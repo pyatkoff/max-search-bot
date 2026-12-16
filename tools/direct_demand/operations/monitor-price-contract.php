@@ -17,6 +17,20 @@ function monitor_price_max_failure(?array $failure): array {
     ];
 }
 
+/** MAX Message.timestamp is creation time in ms. An edit event cannot extend it. */
+function monitor_price_max_window(mixed $created,int $now):string {
+    if(is_string($created) && preg_match('/^[1-9][0-9]{12}$/D',$created))$created=(int)$created;
+    if(!is_int($created) || $created<1000000000000 || $created>$now)return 'max_creation_unknown';
+    return $now-$created>=7*86400000?'max_edit_window_closed':'open';
+}
+
+function monitor_price_max_closed(array $entry):bool {
+    return array_keys($entry)===['state','plan','provider_write_attempts','created_ms','checked_ms']
+        && $entry['state']==='max_edit_window_closed' && ($entry['plan']['platform']??null)==='max'
+        && $entry['provider_write_attempts']===0 && is_int($entry['checked_ms']) && is_int($entry['created_ms'])
+        && monitor_price_max_window($entry['created_ms'],$entry['checked_ms'])==='max_edit_window_closed';
+}
+
 // A 2xx status alone does not establish that MAX accepted the edit.
 function monitor_price_max_ack(mixed $response): string {
     $success=is_array($response)?($response['success']??null):null;
@@ -509,9 +523,10 @@ function monitor_price_channel_status(array $journal,array $binding,array $targe
         $channel=$plan['platform']??null;
         $state=$entry['state']??null;
         monitor_price_require(in_array($channel,['max','telegram'],true) && !isset($channels[$channel])
-            && ($entry['provider_write_attempts']??null)===1 && ($plan['monitor_price']??null)===$price
+            && ($plan['monitor_price']??null)===$price
             && is_string($plan['post_url']??null) && $plan['post_url']===($binding['posts'][$channel]??null)
-            && in_array($state,['edit_started','confirmed',$channel==='max'?'text_edit_returned':'provider_response_recorded'],true),
+            && (monitor_price_max_closed($entry) || (($entry['provider_write_attempts']??null)===1
+            && in_array($state,['edit_started','confirmed',$channel==='max'?'text_edit_returned':'provider_response_recorded'],true))),
             'monitor_channel_journal_invalid');
         $target=$targets[$channel]??[];
         monitor_price_require(is_string($plan['text']??null) && is_string($plan['message_id']??null)
@@ -561,8 +576,8 @@ function monitor_price_telegram_update(array $journal,array $binding,int $now):a
     [$max,$telegram]=array_values($journal['posts']);
     $receipt=$telegram['receipt'];$target=$proof['targets']['telegram'];
     $price=monitor_price_observation($journal['monitor_snapshot'],$binding['tourvisor_hotel_id'],$now);
-    monitor_price_require($max['state']==='text_edit_returned' && ($max['max_edit_ack']??null)==='rejected'
-        && ($max['provider_edit_returned']??null)===true && !isset($max['max_edit_failure'])
+    monitor_price_require((monitor_price_max_closed($max) || ($max['state']==='text_edit_returned' && ($max['max_edit_ack']??null)==='rejected'
+        && ($max['provider_edit_returned']??null)===true && !isset($max['max_edit_failure'])))
         && ($receipt['previous_version_id']??null)===$target['version_id'] && is_int($receipt['version_id']??null)
         && $receipt['version_id']>0 && $receipt['version_id']!==$target['version_id']
         && ($receipt['price_link_url']??null)===$target['button'] && ($receipt['button_url']??null)===$target['button']

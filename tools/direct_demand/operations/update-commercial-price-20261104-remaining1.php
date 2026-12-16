@@ -142,12 +142,9 @@ function monitorEditorContinueTelegram($lock,array $pendingState,string $manifes
     array $plan,array $target,array $channel,$registry,$automation,callable $readback,callable $window):array {
     need(is_resource($lock) && flock($lock,LOCK_EX|LOCK_NB) && rewind($lock),'operation_busy');
     $raw=stream_get_contents($lock);
-    need(is_string($raw) && str_ends_with($raw,"
-") && substr_count($raw,"
-")===3,'telegram_original_progress_changed');
-    [$initial,$started,$state]=array_map(static fn($line)=>json_decode($line,true,64,JSON_THROW_ON_ERROR),
-        explode("
-",substr($raw,0,-1)));
+    need(is_string($raw) && str_ends_with($raw,"\n") && in_array(substr_count($raw,"\n"),[2,3],true),'telegram_original_progress_changed');
+    $records=array_map(static fn($line)=>json_decode($line,true,64,JSON_THROW_ON_ERROR),explode("\n",substr($raw,0,-1)));
+    $initial=$records[0];$state=end($records);
     $payload=json_decode($manifest,true,64,JSON_THROW_ON_ERROR);
     $row=$payload['rows'][0]??[];
     $key='telegram:'.$row['key'];
@@ -157,7 +154,8 @@ function monitorEditorContinueTelegram($lock,array $pendingState,string $manifes
     unset($prior['provider_edit_returned'],$prior['max_edit_ack']);
     $prior['state']='edit_started';
     need($initial===array_replace($state,['posts'=>[]])
-        && $started===array_replace($state,['posts'=>[$maxKey=>$prior]])
+        && (monitor_price_max_closed($entry) ? count($records)===2
+            : count($records)===3 && $records[1]===array_replace($state,['posts'=>[$maxKey=>$prior]]))
         && array_keys($state['posts'])===[$maxKey] && !array_key_exists('complete',$state),
         'telegram_original_progress_changed');
     $artifact=$pendingState['pending']['attempt_readback'];
@@ -386,7 +384,9 @@ try {
                 need(is_array($resolved) && (int)$resolved['publication_id']===$id && (int)$resolved['version_id']===(int)$p['version_id']
                     && $resolved['source_key']===$t['source'] && $resolved['snapshot']['text']===$snap['text'],'tv1582_token_resolution_changed');
             }
-            if($platform==='max'){$actual=ChannelPostIncomingAdapter::maxSnapshot(readMax($mid));need(is_array($actual)&&($actual['text']??'')===$snap['text']&&photoSignature($actual)===photoSignature($snap)&&($actual['post_url']??'')===($snap['post_url']??''),'existing_max_readback_changed');}
+            if($platform==='max'){$originalMax=readMax($mid);
+                $maxCreated[$key]=($originalMax['body']['mid']??null)===$mid?($originalMax['timestamp']??null):null;
+                $actual=ChannelPostIncomingAdapter::maxSnapshot($originalMax);need(is_array($actual)&&($actual['text']??'')===$snap['text']&&photoSignature($actual)===photoSignature($snap)&&($actual['post_url']??'')===($snap['post_url']??''),'existing_max_readback_changed');}
             $plans[$key]=['platform'=>$platform,'key'=>$r['key'],'logical_id'=>$r['logical_id'],'message_id'=>$mid,'publication_id'=>$id,'old_version_id'=>(int)$p['version_id'],'token'=>$p['start_payload'],'post_url'=>$snap['post_url'],'photo_signature'=>photoSignature($snap),'text'=>$r['new_text'],'update_text'=>$r['update_text']];
             if($monitorMode){
                 $plans[$key]['monitor_price']=$monitorPrice;
@@ -415,6 +415,17 @@ try {
             else monitor_price_observation($payload['monitor_snapshot'],APPROVED_UPDATE_TOURVISOR_ID,time());
             need(($plan['price_link']['url']??null)===ChannelPostButtonTransport::buttonUrl($p),'monitor_price_link_target_changed');
         }
+        if($platform==='max' && $monitorMode && !$adoptMax){
+            $checked=(int)floor(microtime(true)*1000);
+            $created=$maxCreated[$key]??null;
+            $window=monitor_price_max_window($created,$checked);
+            if($window==='max_edit_window_closed'){
+                $state['posts'][$key]=['state'=>$window,'plan'=>$plan,'provider_write_attempts'=>0,
+                    'created_ms'=>(int)$created,'checked_ms'=>$checked];
+                durable($lock,$state);
+            }
+            need($window==='open',$window);
+        }
         if(!$adoptMax){
             $state['posts'][$key]=['state'=>'edit_started','plan'=>$plan,'edit_request_start_ms'=>(int)floor(microtime(true)*1000)];
             if ($monitorMode && !$tv1582Recovery) $state['posts'][$key]['provider_write_attempts']=1;
@@ -428,6 +439,7 @@ try {
                     $parts=explode("\n",$plan['text'],2);$html='<b>'.htmlspecialchars($parts[0],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</b>'.(isset($parts[1])?"\n".htmlspecialchars($parts[1],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'):'');$out['content_edit_attempts']++;$out['post_write_attempts']++;
                     if($monitorMode)$html=$plan['price_link']['max_html'];
                     // No attachments field: exact provider photo and existing keyboard are retained.
+                    if($monitorMode)need(monitor_price_max_window($created,(int)floor(microtime(true)*1000))==='open','max_window_changed_before_transport');
                     $response=MaxTransport::request('https://platform-api2.max.ru',MAX_SEARCH_TOKEN,'PUT','/messages',['message_id'=>$plan['message_id']],['text'=>$html,'format'=>'html'],null);
                     if ($monitorMode && $response===false) {
                         // Capture transport state immediately, before any follow-up requests.

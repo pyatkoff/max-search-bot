@@ -330,7 +330,7 @@ function monitor_hook_local_preflight_failure(array $failure):bool {
     return ($failure['exit_code']??null)===2&&in_array($failure['error']??null,[
         'monitor_price_expired','canonical_original_receipt_missing','canonical_original_receipt_mismatch',
         'existing_publication_identity_changed','monitor_publication_version_changed','existing_caption_changed',
-        'existing_max_readback_changed','max_read_failed','message_id_invalid','expected_one_photo',
+        'max_creation_unknown','existing_max_readback_changed','max_read_failed','message_id_invalid','expected_one_photo',
         'photo_stable_id_missing','target_changed_before_edit',
     ],true);
 }
@@ -436,7 +436,7 @@ function monitor_hook_local_attempt_failure(string $phase, string $error, ?array
     if ($phase==='post_started') {
         return $error==='hook_child_failed_read_original_journal' && ($child['exit_code']??null)===2
             && in_array($child['error']??null,[
-                'max_content_edit_readback_mismatch','max_read_failed','max_final_photo_body_button_mismatch',
+                'max_edit_window_closed','max_content_edit_readback_mismatch','max_read_failed','max_final_photo_body_button_mismatch',
                 'max_price_link_not_verified_no_retry','max_final_price_link_not_verified_no_retry',
                 'telegram_edit_readback_mismatch','telegram_edit_not_confirmed_no_retry','telegram_body_photo_button_mismatch',
                 'telegram_price_link_not_verified_no_retry',
@@ -464,8 +464,9 @@ function monitor_hook_attempt_evidence_hash(array $journal): string {
         $plan=$entry['plan']??[];
         $platform=$plan['platform']??null;
         monitor_price_require(in_array($platform,['max','telegram'],true) && !isset($attempts[$platform])
-            && ($entry['provider_write_attempts']??null)===1 && is_int($entry['edit_request_start_ms']??null)
-            && $entry['edit_request_start_ms']>0 && ($plan['post_url']??null)===($journal['feed_binding']['posts'][$platform]??null)
+            && (monitor_price_max_closed($entry) || (($entry['provider_write_attempts']??null)===1
+                && is_int($entry['edit_request_start_ms']??null) && $entry['edit_request_start_ms']>0))
+            && ($plan['post_url']??null)===($journal['feed_binding']['posts'][$platform]??null)
             && ($plan['monitor_price']['tourvisor_hotel_id']??null)===$tv
             && ($plan['monitor_price']['record_id']??null)===substr($operation,-64),'hook_attempt_evidence_invalid_stop');
         $attempts[$platform]=true;
@@ -497,10 +498,10 @@ function monitor_hook_telegram_candidate(array $state,array $child,string $raw,a
     monitor_price_require(($cycle['state']??null)==='started' && monitor_hook_preflight_cycle_identity_valid($identity)
         && ($state['pending']['collector_cycle']??null)===$identity && !isset($cycle['finished_at'])
         && ($cycle['budget_seconds']??null)===1800 && ($cycle['finish_reserve_seconds']??null)===300
-        && ($failure['exit_code']??null)===2 && ($failure['error']??null)==='max_content_edit_readback_mismatch'
+        && ($failure['exit_code']??null)===2 && in_array($failure['error']??null,['max_content_edit_readback_mismatch','max_edit_window_closed'],true)
         && is_array($preflight) && $preflight===monitor_price_channel_preflight('telegram',$preflight)
         && $preflight['error']===null && $preflight['request_count']>0
-        && ($state['pending']['local_attempt_failure']??null)==='max_content_edit_readback_mismatch','hook_candidate_cycle_changed');
+        && ($state['pending']['local_attempt_failure']??null)===$failure['error'],'hook_candidate_cycle_changed');
     $writerStart=monitor_price_time($identity['started_at']);
     $receipt=monitor_hook_standalone_receipt($nativeRaw,$cycle['native_receipt_sha256']??'',$writerStart);
     $intent=monitor_hook_preflight_utc_time($state['pending']['at']??null);
@@ -531,9 +532,11 @@ function monitor_hook_telegram_candidate(array $state,array $child,string $raw,a
     $channels=monitor_price_channel_status($child,$binding,$targets,$now);
     $max=array_values($child['posts'])[0];
     monitor_price_require($channels===['max'=>'held','telegram'=>'not_attempted']
-        && $max['edit_request_start_ms']>=$intent*1000 && $max['edit_request_start_ms']<($now+1)*1000
+        && ($failure['error']==='max_edit_window_closed'
+            ? (monitor_price_max_closed($max) && $max['checked_ms']>=$intent*1000 && $max['checked_ms']<($now+1)*1000)
+            : (!monitor_price_max_closed($max) && $max['edit_request_start_ms']>=$intent*1000 && $max['edit_request_start_ms']<($now+1)*1000
         && $max['state']==='text_edit_returned' && ($max['provider_edit_returned']??null)===true
-        && ($max['max_edit_ack']??null)==='rejected' && !isset($max['max_edit_failure'])
+        && ($max['max_edit_ack']??null)==='rejected' && !isset($max['max_edit_failure'])))
         && monitor_hook_attempt_outcome($posts,$feeds,false)==='unconfirmed_provider_attempt_unchanged'
         && array_unique(array_merge(array_values($posts),array_values($feeds)))===['old'],
         'hook_candidate_outcome_uncertain');
