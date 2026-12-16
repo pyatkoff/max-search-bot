@@ -1,0 +1,42 @@
+name: Manager3 APP continuity for both PR2087 response profiles
+on:
+  push:
+    branches: ['prep/m3-offline-continuity-2091']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7e5eb573dd9f15812679e2331b0b9e0fbacc121c
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: a983f1f258e0cd5aee1b875efa0ef24da7abcb82
+          fetch-depth: 2
+          path: candidate-data
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: fd6f2c23af802bee41bf74140090f9e09ba48466
+          fetch-depth: 3
+          path: pair-data
+          persist-credentials: false
+      - name: Confirm both package generations, update, reverse commit and retained URLs
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=''
+          export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+          test "$(git rev-parse HEAD^)" = 5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4
+          git diff --check HEAD^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/fixture" HEAD
+          git -C candidate-data worktree add --detach "$RUNNER_TEMP/app" HEAD
+          cd "$RUNNER_TEMP/fixture"
+          python3 -I -B tests/run_manager3_pair_continuity.py "$RUNNER_TEMP/app" "$GITHUB_WORKSPACE/pair-data"
