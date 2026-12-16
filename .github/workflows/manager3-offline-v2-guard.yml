@@ -1,0 +1,30 @@
+name: Manager3 v2 active profile under APP migration guard (synthetic only)
+on:
+  push:
+    branches: ['prep/m3-offline-v2-guard-20261216']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == 'afdf3e193ac061082fa9e6d57b6b3add2317c36e' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: afdf3e193ac061082fa9e6d57b6b3add2317c36e
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Exercise the guard with an active full profile in a disposable worktree
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          test "$(git rev-parse HEAD^{tree})" = c01468f5a67fcbc18aab4f47258f97c144f5bba3
+          test "$(git rev-parse HEAD^)" = 856745c560d12aebb4b66afd0798ac166724bddf
+          git diff --check HEAD^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/profile-guard" HEAD
+          cd "$RUNNER_TEMP/profile-guard"
+          python3 -B tests/run_deploy_manager3_guard.py -v DeployManager3Guard.test_active_profile_through_app_update_and_revert DeployManager3Guard.test_profile_rejects_app_contract_drift_before_invalidation
