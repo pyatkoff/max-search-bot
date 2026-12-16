@@ -53,7 +53,22 @@ function fixture() {
     artifacts:paths.get(R.API_ROOT+'/actions/runs/'+failed.id+'/artifacts?per_page=100')};
 }
 
+async function logReader() {
+  const calls = [];
+  const read = R.makeReadApi('fixture',async (url,options)=>{
+    calls.push([options.method,url,options.redirect]);
+    return {ok:false,status:404};
+  });
+  const denied = error=>error instanceof R.Refusal && error.code==='untrusted_terminal_log';
+  for (const id of [153083282265,153083282267,153083336459,153083362475,'153083282266'])
+    await assert.rejects(read.jobLog(id),denied);
+  assert.equal(calls.length,0);
+  await assert.rejects(read.jobLog(153083282266),error=>error instanceof R.Refusal && error.code==='api_http_404');
+  assert.deepEqual(calls,[['GET','https://api.github.com'+R.API_ROOT+'/actions/jobs/153083282266/logs','manual']]);
+}
+
 async function cases() {
+  await logReader();
   const {api,zip} = fixture();
   assert.deepEqual(await originalFailure(api),{phase:'preparation_failed',closer:49696595073,
     job:153083282266,terminal:'skipped',parent:49696262569,artifact:zip.id,digest:zip.digest});
