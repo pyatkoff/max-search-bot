@@ -1349,6 +1349,7 @@ function makeReadApi(token,fetchImpl=globalThis.fetch,{sleep=waitForRetry}={}) {
       || ([147602751874,147602752842,147602750054,147602752420,147602753262].includes(job)
         &&require('./release_slot_1921_recovery').allowedLog(job))
       || [148280082813,148284036209].includes(job)
+      || job===153083282266 // #2067, original release-slot preparation only
       || job === require('./unstarted_1704_forward').JOB
       || [138826764785,138849924897].includes(job),'untrusted_terminal_log');
     const response=await request('https://api.github.com'+API_ROOT+'/actions/jobs/'+job+'/logs',headers(false),'manual',2*1024*1024);
