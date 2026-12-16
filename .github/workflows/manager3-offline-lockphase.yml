@@ -1,0 +1,39 @@
+name: Manager3 v2 initial lock diagnostics (synthetic only)
+on:
+  push:
+    branches: ['prep/m3-offline-lockphase-20261216']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == 'c9226413804f121c15ddd2d3c60e968f82f6c789' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c9226413804f121c15ddd2d3c60e968f82f6c789
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify v2 lock phases in disposable worktrees
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = 386f7fac2d8ee64be1febf406d2101fbba614e7d
+          test "$(git rev-parse HEAD^)" = f8b18c8148025750e6972400dcc8bd0a370894c1
+          test "$(git rev-parse HEAD^^)" = e61003f122740cf748f3de064f15a00a763c8f7d
+          export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          git worktree add --detach "$RUNNER_TEMP/before" HEAD^
+          git worktree add --detach "$RUNNER_TEMP/after" HEAD
+          if (cd "$RUNNER_TEMP/before" && python3 -B tests/run_manager3_app_delivery.py Delivery.test_independent_busy_channel_stays_unknown) > "$RUNNER_TEMP/prior.log" 2>&1; then exit 1; fi
+          grep -F 'Manager3 delivery stopped: BlockingIOError' "$RUNNER_TEMP/prior.log" || { tail -30 "$RUNNER_TEMP/prior.log"; exit 1; }
+          grep -F 'FAILED (failures=4)' "$RUNNER_TEMP/prior.log"
+          cd "$RUNNER_TEMP/after"
+          git diff --check HEAD^^ HEAD
+          python3 -B tests/run_manager3_app_delivery.py -v
+          python3 -B tests/run_manager3_grant_journal.py
+          node tests/run_manager3_app_admission.js
+          python3 -B tests/check_ci_workflow_scopes.py
