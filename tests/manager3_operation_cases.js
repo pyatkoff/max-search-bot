@@ -74,6 +74,38 @@ module.exports=async function cases({setup,result,f}) {
     const read=rows=>ops.inspect(api,rows,{baseSha:base},app.binding,{record:result.record,record_digest:p.record_sha256});
     const report={path:R.PREFIX+'modeled-conversion-value-export.yml',status:'completed',conclusion:'failure'};
     assert.equal((await read([run,report]))[0].state,'confirmed');
+    if (action==='publish') {
+      // GitHub reports whole seconds. Equal timestamps cannot establish which came first.
+      const stamp=seconds=>R.iso(()=>Date.parse(run.updated_at)+seconds*1000);
+      for (const delta of [0,-1,1]) {
+        const nextSlot={...slot,grant_at:stamp(delta)};
+        const next={...state.dispatch,id:run.id+1,created_at:stamp(2),
+          name:'Manager3 independent interface v2',
+          display_title:'m3-ui:v2:restore:'+slot.comment_id+':'+nextSlot.grant_at};
+        const publisher={...grant,slot:nextSlot,action:'restore',...H.origin(next)};
+        const context={baseSha:base,headSha:source,prNumber:pr,manager3:publisher};
+        for (const history of [[run,next],[next,run]]) {
+          const inventory=async(method,url)=>{
+            assert.equal(method,'GET');
+            assert.equal(url,R.API_ROOT+'/actions/workflows/manager3-ui-route.yml/runs?head_sha='+base+
+              '&event=workflow_dispatch&per_page=40');
+            return list('workflow_runs',history);
+          };
+          const prepare=()=>H.checkRequest(inventory,{publisher});
+          const guard=()=>ops.inspect(api,history,context,app.binding,
+            {record:result.record,record_digest:p.record_sha256});
+          if (delta<=0) {
+            await assert.rejects(prepare(),{code:'manager3_route_count'},'ambiguous grant at UI completion');
+            await assert.rejects(guard(),{code:'manager3_operation_overlap'});
+          } else {
+            await prepare();
+            assert.deepEqual((await guard()).map(row=>row.state),['confirmed']);
+          }
+        }
+      }
+      assert.deepEqual(state.comment,unchanged);
+      console.log('PASS v2 grant before and at completion refused, later accepted, both orders');
+    }
     const named={...run,name:'Manager3 independent interface v2'};
     assert.equal((await read([named]))[0].state,'confirmed');
     await assert.rejects(read([{...named,name:'Manager3 interface request'}]),{code:'manager3_route_origin'});
