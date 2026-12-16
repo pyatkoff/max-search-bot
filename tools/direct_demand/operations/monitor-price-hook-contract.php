@@ -486,8 +486,24 @@ function monitor_hook_attempt_outcome(array $posts, array $feeds, bool $complete
 }
 
 /** Read-only plan within the original operation. No new grant, replay or hold release. */
-function monitor_hook_telegram_candidate(array $state,array $child,string $raw,array $posts,array $feeds,int $now):array {
+function monitor_hook_telegram_candidate(array $state,array $child,string $raw,array $posts,array $feeds,int $now,
+    string $nativeRaw,int $admitUntil):array {
     monitor_hook_attempt_evidence_hash($child);
+    // Reuse the standing writer's original clock. Never start a new pass from this plan.
+    $cycle=$state['nightly_cycle']??[];
+    $identity=monitor_hook_preflight_cycle_identity($cycle);
+    monitor_price_require(($cycle['state']??null)==='started' && monitor_hook_preflight_cycle_identity_valid($identity)
+        && ($state['pending']['collector_cycle']??null)===$identity && !isset($cycle['finished_at'])
+        && ($cycle['budget_seconds']??null)===1800 && ($cycle['finish_reserve_seconds']??null)===300
+        && !isset($state['pending']['child_failure']),'hook_candidate_cycle_changed');
+    $writerStart=monitor_price_time($identity['started_at']);
+    $receipt=monitor_hook_standalone_receipt($nativeRaw,$cycle['native_receipt_sha256']??'',$writerStart);
+    $intent=monitor_hook_preflight_utc_time($state['pending']['at']??null);
+    monitor_price_require($receipt['collector_run_id']===$identity['collector_run_id']
+        && $receipt['collection_started_at']===$identity['collection_started_at']
+        && $intent!==null && $writerStart<=$intent && $intent<=$now
+        && $now<min($admitUntil,$receipt['deadline']-$cycle['finish_reserve_seconds']),
+        'hook_candidate_window_closed');
     $pending=$state['pending']??[];
     $artifact=$pending['attempt_readback']??[];
     $tv=$child['feed_binding']['tourvisor_hotel_id'];
@@ -510,6 +526,7 @@ function monitor_hook_telegram_candidate(array $state,array $child,string $raw,a
     $channels=monitor_price_channel_status($child,$binding,$targets,$now);
     $max=array_values($child['posts'])[0];
     monitor_price_require($channels===['max'=>'held','telegram'=>'not_attempted']
+        && $max['edit_request_start_ms']>=$intent*1000 && $max['edit_request_start_ms']<($now+1)*1000
         && $max['state']==='text_edit_returned' && ($max['provider_edit_returned']??null)===true
         && ($max['max_edit_ack']??null)==='rejected' && !isset($max['max_edit_failure'])
         && monitor_hook_attempt_outcome($posts,$feeds,false)==='unconfirmed_provider_attempt_unchanged'

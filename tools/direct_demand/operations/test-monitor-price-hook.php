@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/monitor-price-hook-contract.php';
+require_once __DIR__.'/monitor-price-native-policy.php';
 require_once __DIR__.'/monitor-price-telegram-ads19.php';
 $roster=json_decode(file_get_contents(__DIR__.'/monitor-price-hook-roster.json'),true,64,JSON_THROW_ON_ERROR);
 $handoff=json_decode(file_get_contents(__DIR__.'/monitor-price-six-20261111-handoff.json'),true,64,JSON_THROW_ON_ERROR);
@@ -179,7 +180,16 @@ $active=['pending'=>['phase'=>'post_started','operation'=>$expiryOp,'tourvisor_h
         'posts'=>['telegram'=>$tg]+$targetsByChannel]]];
 $oldPosts=['max'=>'old','telegram'=>'old'];
 $oldFeeds=array_fill_keys(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'],'old');
-$trial=[$active,$one,$rawCandidate,$oldPosts,$oldFeeds,$export];
+$sourceForCandidate=static fn(int $finish)=>json_encode(['started_at'=>gmdate('c',$finish-900),'finished_at'=>gmdate('c',$finish),
+    'state'=>'collected','result'=>['processed'=>100,'logical_processed'=>164,'failed'=>0,'partial'=>2,'observations_written'=>62900],
+    'price_gaps'=>null,'exit'=>0],JSON_THROW_ON_ERROR)."\n";
+$originalRaw=$sourceForCandidate($export-60);
+$originalReceipt=monitor_hook_standalone_receipt($originalRaw,hash('sha256',$originalRaw),$export);
+$active['nightly_cycle']=monitor_hook_nightly_gate([],$export,$originalReceipt['collection_started_at'],
+    $originalReceipt['collector_run_id'],[],$originalReceipt)['cycle'];
+$active['pending']['collector_cycle']=monitor_hook_preflight_cycle_identity($active['nightly_cycle']);
+$active['pending']['at']=gmdate('c',$export);
+$trial=[$active,$one,$rawCandidate,$oldPosts,$oldFeeds,$export,$originalRaw,$export+1500];
 $candidate=monitor_hook_telegram_candidate(...$trial);
 hook_test_check($candidate===['platform'=>'telegram','operation'=>$expiryOp,'manifest_hash'=>$one['manifest_hash'],'address'=>$tg],
     'only_untouched_telegram');
@@ -191,6 +201,12 @@ foreach ([
     [1=>['posts'=>[1=>$channelJournal['posts'][1]+['edit_request_start_ms'=>$export*1000]]]],
     [2=>$rawCandidate.' '],[3=>['max'=>'unavailable']],[3=>['telegram'=>'target']],[3=>['telegram'=>'both']],
     [4=>['hotel-posts-all.xml'=>'other']],[5=>$export+1],
+    [6=>''],[6=>$originalRaw."\n"],[7=>$export],
+    [0=>['nightly_cycle'=>['state'=>'completed']]], [0=>['nightly_cycle'=>['native_receipt_sha256'=>null]]],
+    [0=>['pending'=>['collector_cycle'=>null]]],[0=>['pending'=>['at'=>gmdate('c',$export-1)]]],
+    [0=>['pending'=>['child_failure'=>['exit_code'=>2]]]],
+    [0=>['nightly_cycle'=>['native_receipt_sha256'=>hash('sha256',$sourceForCandidate($export-61))]],6=>$sourceForCandidate($export-61)],
+    [0=>['nightly_cycle'=>['native_receipt_sha256'=>hash('sha256',$sourceForCandidate($export-600))]],6=>$sourceForCandidate($export-600)],
 ] as $n=>$mutation) {
     hook_test_reject(static fn()=>monitor_hook_telegram_candidate(...array_replace_recursive($trial,$mutation)),'unsafe_candidate_'.$n);
 }
