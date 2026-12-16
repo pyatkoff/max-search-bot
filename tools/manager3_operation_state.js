@@ -108,6 +108,35 @@ async function inspect(api, runs, context, binding, location) {
     }
     if (run.status === 'completed' && run.conclusion === 'failure') {
       R.runIdentity(run,{...origin,conclusion:'failure'});
+      // Temporary read-only admission for one compatible APP transition.
+      // Keep this branch out of main and out of every UI command.
+      if(run.id===49909874713) {
+        check(!context.manager3 && context.baseSha==='5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4' &&
+          context.prNumber===2091 && context.headSha==='a983f1f258e0cd5aee1b875efa0ef24da7abcb82' &&
+          runs.filter(r=>r.path===A.ROUTE).length===1 &&
+          (!context.publisher || (R.stamp(context.publisher.updated_at) &&
+            context.publisher.updated_at>'2026-12-16T22:55:09Z')),'manager3_2087_target');
+        const M=require('./manager3_reconciled_2087');
+        await M.inventory(api,run);
+        const result=await M.evidence(api,run);
+        const p=result.proof.publisher;
+        check(p.slot.comment_id===binding.comment_id && p.slot.owner_id===binding.owner_id &&
+          p.slot.grant_at===grant && p.action===action && location.record.sha===context.baseSha &&
+          location.record.repository_release.closure.expected_terminal==='PR2086: установлено, выпуск свободен',
+          'manager3_operation_changed');
+        const input={slot:p.slot,pr:p.pr,base:p.base,source:p.source,version:p.version,
+          previous:p.previous,action:p.action};
+        const observed=M.confirm(result,run,input,location);
+        // Both ZIPs have to exist on the archival branch as well as being
+        // authenticated by the original evidence. Bind one unchanged tip.
+        const tip=await api('GET',R.API_ROOT+'/git/ref/heads/manager3-receipts');
+        check(R.sha(tip.object?.sha),'manager3_archive_changed');
+        await readCopy(api,result.ref,tip.object.sha);
+        await readCopy(api,observed,tip.object.sha);
+        await M.inventory(api,run);
+        results.push({run:run.id,state:'confirmed',ref:result.ref,observation:observed});
+        continue;
+      }
       await noWrite(api,run);
       results.push({run:run.id,state:'no_write'});
       continue;

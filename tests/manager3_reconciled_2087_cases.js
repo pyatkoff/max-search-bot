@@ -140,6 +140,15 @@ module.exports=async function cases() {
     return M.evidence(api,f.runs[0]);
   };
   const originalId=17048254715;
+  const ops=require('../tools/manager3_operation_state');
+  const target={prNumber:2091,baseSha:runs[0].head_sha,headSha:'a983f1f258e0cd5aee1b875efa0ef24da7abcb82'};
+  const binding={comment_id:6930365076,owner_id:226193297};
+  const unexpected=()=>assert.fail('wrong candidate must stop before archive access');
+  for(const other of [{prNumber:2087},{headSha:'1'.repeat(40)},{publisher:{updated_at:'2026-12-16T22:55:09Z'}}])
+    await assert.rejects(ops.inspect(unexpected,[runs[0]],{...target,...other},binding,{}),
+      {code:'manager3_2087_target'});
+  await assert.rejects(ops.inspect(unexpected,[runs[0],runs[0]],target,binding,{}),
+    {code:'manager3_2087_target'});
   const result=await test();
   assert.equal(result.ref.artifact,originalId);
   assert.equal(result.proof.receipt.run_id,'49909874713');
