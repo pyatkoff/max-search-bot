@@ -157,3 +157,112 @@ for(const width of [390,1160]) for(const forward of [true,false]) {
     expect({unexpected,errors}).toEqual({unexpected:[],errors:[]});
   });
 }
+
+async function fillTrip(group,hotel,base,bag='included') {
+  for (const [name,value] of Object.entries({hotel,base,depart:'2097-05-11',back:'2097-05-18',outbound:'SU 101',inbound:'SU 102'}))
+    await group.locator('[data-trip='+name+']').fill(value);
+  await group.locator('select').selectOption(bag);
+}
+
+// A compatible projection change may omit the transcript. Only an actual change
+// to the conversation should revoke the current review in this open editor.
+for(const width of [390,1160]) for(const forward of [true,false]) {
+  test('Manager3 quote continuity '+width+' '+(forward?'2070 to 2071':'2071 to 2070'),async({page})=>{
+    test.setTimeout(35000);
+    page.setDefaultTimeout(8000);
+    const {html,assets}=corePage();
+    const files=new Map();
+    for(const [name,hash] of Object.entries(hashes)){
+      const [href,body]=assets[name];
+      expect(crypto.createHash('sha256').update(body).digest('hex')).toBe(hash);
+      files.set(new URL(href,origin).href,{body,contentType:name.endsWith('.js')?'application/javascript':'text/css'});
+    }
+    const errors=[],calls=[],unexpected=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    const binding='b'.repeat(64),csrf='a'.repeat(48);
+    const conversation={id:7,channel:'telegram',project_key:'anytour',display_name:'Мария'};
+    const rows=[{...conversation,last_preview_text:'Май'}];
+    const message=(id,conversation_id,text)=>({id,conversation_id,text,sender_type:'customer',
+      created_at:new Date(Date.now()-4000).toISOString().replace(/\.\d{3}Z$/,'Z')});
+    const question=message(41,7,'Можно в мае?');
+    const button={...message(42,7,''),service_action:{type:'callback',label:'Выбрана дата'}};
+    const next=message(43,7,'А на неделю позже?');
+    const initial={ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},
+      messages:[question,button],current_source_id:null,ghost_audit:null};
+    const changed={...initial,messages:[question,button,next]};
+    const [first,digest]=project(!forward,initial);
+    const [same,continued]=project(forward,initial,digest);
+    expect(same.same_transcript).toBe(true);
+    expect(continued).toBe(digest);
+    const [fresh,updated]=project(forward,changed,digest);
+    expect(updated).not.toBe(digest);
+    expect(fresh.messages.at(-1).id).toBe(43);
+    const replies=[[first,digest],[same,continued],[fresh,updated],project(forward,changed)];
+    let releaseCompact,releaseChanged;
+    const approved=new Promise(resolve=>{releaseCompact=resolve});
+    const observed=new Promise(resolve=>{releaseChanged=resolve});
+    await page.route('**/*',async route=>{
+      const req=route.request(),url=req.url();
+      if(url===origin+'/manager3/')return route.fulfill({contentType:'text/html',body:html});
+      if(files.has(url))return route.fulfill(files.get(url));
+      const reject=()=>{unexpected.push(new URL(url).pathname);return route.abort()};
+      if(url!==origin+'/manager/manager3-read.php'||req.method()!=='POST')return reject();
+      const data=req.postDataJSON(),headers={'Cache-Control':'no-store','X-Manager3-Read':'1'};
+      if(data.action==='session')return route.fulfill({headers,json:{ok:true,actorId:2,csrf,binding}});
+      if(req.headers()['x-manager3-binding']!==binding||data.csrf!==csrf)return reject();
+      if(data.action==='inbox')return route.fulfill({headers,json:{ok:true,viewer_id:2,conversations:rows}});
+      const n=calls.length;
+      if(data.action!=='conversation'||data.conversation_id!==7||n>=replies.length)return reject();
+      calls.push(req.headers()['x-manager3-transcript']);
+      if(n===1)await approved;
+      if(n===2)await observed;
+      const [json,hash]=replies[n];
+      return route.fulfill({headers:{...headers,'X-Manager3-Transcript':hash},json});
+    });
+    await page.setViewportSize({width,height:800});
+    await page.goto(origin+'/manager3/');
+    const dialog=page.locator('.m3in-compose'),field=dialog.locator('textarea');
+    const check=dialog.locator('.m3in-check'),answer=dialog.locator('.m3in-answer');
+    const toggle=dialog.locator('.m3in-trip-toggle'),group=dialog.locator('fieldset');
+    const mine='У отеля песчаный пляж.';
+    const input=key=>dialog.locator('[data-trip='+key+']');
+    await page.locator('.m3in-row').click();
+    await page.locator('.m3in-write').click();
+    try {
+      await field.fill(mine);
+      await toggle.click();
+      await input('people').fill('2');
+      await fillTrip(group,'У моря','209000','extra');
+      await input('outFee').fill('3000');
+      await input('inFee').fill('2000');
+      await dialog.locator('.m3in-trip-apply').click();
+      await check.click();
+      await expect(answer).toContainText('214 000');
+      const accepted=await answer.textContent();
+      releaseCompact();
+      // A third detail request proves the compact response was consumed.
+      await expect.poll(()=>calls.length,{timeout:9000}).toBe(3);
+      await expect(answer).toBeVisible();
+      expect(await answer.textContent()).toBe(accepted);
+      await expect(check).toBeEnabled();
+    } finally {releaseCompact();releaseChanged();}
+    await expect(dialog.locator('.m3in-warning')).toContainText('Диалог изменился');
+    await expect(answer).toBeEmpty();
+    await expect(dialog.locator('.m3in-trip-receipt')).toBeEmpty();
+    await expect(check).toBeDisabled();
+    await expect(field).toHaveValue(mine);
+    await dialog.getByText('К диалогу',{exact:true}).click();
+    await page.locator('.m3in-recheck').click();
+    await page.locator('.m3in-write').click();
+    await expect(dialog.locator('.m3in-question')).toHaveText(next.text);
+    await expect(field).toHaveValue(mine);
+    await expect(check).toBeDisabled();
+    await expect(toggle).toHaveText('Проверить подборку');
+    await toggle.click();
+    for(const [key,value] of Object.entries({people:'2',hotel:'У моря',base:'209000',outFee:'3000',inFee:'2000'}))
+      await expect(input(key)).toHaveValue(value);
+    await expect(dialog.locator('.m3in-trip-result')).toContainText('214 000');
+    expect(calls).toEqual([undefined,digest,digest,undefined]);
+    expect({unexpected,errors}).toEqual({unexpected:[],errors:[]});
+  });
+}
