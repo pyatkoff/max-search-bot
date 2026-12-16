@@ -61,19 +61,20 @@ async function command(api, env, event, input) {
   const {run,id:run_id} = await R.sourceContext(env,event,api,ROUTE);
   check(repository(run.repository) && repository(run.head_repository)
     && run.actor?.id === OWNER && run.triggering_actor?.id === OWNER, 'manager3_operator');
+  const history = require('./manager3_app_history');
+  const authority = history.origin(run,input.slot);
   if (rotation(input.action)) {
-    const history = require('./manager3_app_history');
     history.ownerRun(run,input.base,input.action,input.slot,false);
-    await history.checkRequest(api,{publisher:{...input,...history.origin(run)}});
+    await history.checkRequest(api,{publisher:{...input,...authority}});
   }
   // Expire each command, never the publisher. A later rollback must arrive
   // on a new dispatch and independently prove the same active acquisition.
   const start = Date.parse(run.created_at), now = Date.now();
   if (input.slot.grant_at) check(input.slot.grant_at <= run.created_at &&
-    now < Date.parse(input.slot.grant_at) + COMMAND_TTL_MS,'manager3_grant_expired');
+    now < Date.parse(authority.expires_at),'manager3_grant_expired');
   check(input.slot.updated_at <= run.created_at && start <= now && now < start + COMMAND_TTL_MS,
     'manager3_command_expired');
-  return {run_id, expires_at:R.iso(() => start + COMMAND_TTL_MS)};
+  return {run_id, expires_at:authority.expires_at};
 }
 
 async function current(get, input, closure) {

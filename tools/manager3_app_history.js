@@ -37,8 +37,14 @@ function title(action,slot) {
   return 'm3-ui:v1:'+action+':'+slot.comment_id+':'+slot.updated_at;
 }
 
-function origin(run) {
-  return {run_id:String(run.id),expires_at:R.iso(()=>Date.parse(run.created_at)+COMMAND_TTL_MS)};
+// A v2 write is authorized from the grant, never extended by queue time.
+// The dispatch clock alone still bounds the subsequent HTTPS observation.
+function origin(run,slot) {
+  const grant=slot?.grant_at;
+  if (grant!==undefined) check(R.stamp(grant) && grant<=run.created_at,'manager3_grant_expired');
+  const expires_at=R.iso(()=>Date.parse(grant ?? run.created_at)+COMMAND_TTL_MS);
+  check(run.created_at<expires_at,'manager3_grant_expired');
+  return {run_id:String(run.id),expires_at};
 }
 
 function ownerRun(run,base,action,slot,completed) {
@@ -206,7 +212,7 @@ function verifyReceipt(receipt, decision, pin) {
 }
 
 function confirm({proof},run,decision,action) {
-  const publisher={...decision.publisher,action,...origin(run)};
+  const publisher={...decision.publisher,action,...origin(run,decision.publisher.slot)};
   // Only a legacy rollback may reconstruct another command's publisher.
   if (rotation(action) || rotation(decision.publisher.action))
     check(R.same(publisher,decision.publisher),'manager3_request_changed');
@@ -219,7 +225,7 @@ function confirm({proof},run,decision,action) {
 async function checkRequest(api,decision) {
   const p=decision.publisher;
   const runs=await inventory(api,p,false);
-  check(String(runs.at(-1).id)===p.run_id && (!rotation(p.action) || origin(runs[0]).expires_at===p.expires_at),
+  check(String(runs.at(-1).id)===p.run_id && (!rotation(p.action) || origin(runs[0],p.slot).expires_at===p.expires_at),
     'manager3_request_changed');
   if (p.action==='rollback') confirm(await evidence(api,runs[0],'activate'),runs[0],decision,'activate');
 }
