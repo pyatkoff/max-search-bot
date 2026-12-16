@@ -100,3 +100,14 @@ async function originalFailure(api) {
 }
 
 module.exports = {originalFailure};
+
+if (require.main===module) (async()=>{
+  check(process.argv.length===2,'invalid_arguments');
+  const read = R.makeReadApi(process.env.GITHUB_TOKEN);
+  read.transientReads = false;
+  const evidence = await originalFailure(read);
+  process.stdout.write(R.wire({...evidence,perform_actions:false,current_slot:'unverified'}));
+})().catch(()=>{
+  console.error('Manager3 #2067 historical failure unconfirmed. Stop and retain the publisher.');
+  process.exitCode = 1;
+});
