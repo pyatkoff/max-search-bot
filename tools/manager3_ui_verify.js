@@ -155,7 +155,7 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
     if(base===installed)return;
     let runs=R.boundedList(await get('/actions/workflows/manager3-ui-route.yml/runs?created='+
       encodeURIComponent('>='+(slot.grant_at||slot.updated_at))+'&per_page=100'),'workflow_runs','manager3_route_inventory');
-    runs=await require('./manager3_operation_state').withoutCleanRefusals(read,runs);
+    runs=await require('./manager3_operation_state').withoutCleanRefusals(read,runs,slot.comment_id);
     if(run===49696262569) runs=await require('./manager3_2067_receipt').interval(read,runs);
     check(runs.length===1 && runs[0].id===run && runs[0].created_at===parent.created_at &&
       runs[0].updated_at===parent.updated_at,'manager3_intervening_request');

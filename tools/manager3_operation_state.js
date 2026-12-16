@@ -107,12 +107,16 @@ async function inspect(api, runs, context, binding, location) {
 
 // Verification of an already installed UI may span more than one APP base.
 // A failed preparation is ignorable only with the exact original native jobs.
-async function withoutCleanRefusals(api, runs) {
+async function withoutCleanRefusals(api, runs, commentId) {
+  check(positive(commentId),'manager3_operation_origin');
   const A = require('./manager3_app_admission');
   const kept = [], seen = new Set();
   for (const run of runs) {
     const title = command.exec(run.display_title);
-    if (title) rememberGrant(seen,title[3]);
+    if (title) {
+      check(title[2] === String(commentId),'manager3_operation_origin');
+      rememberGrant(seen,title[3]);
+    }
     if (!title || run.status !== 'completed' || run.conclusion !== 'failure') {
       kept.push(run);
       continue;

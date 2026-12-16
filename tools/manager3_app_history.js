@@ -105,7 +105,7 @@ async function inventory(api,input,completed) {
   // Never infer that a failed or still pending request left the server unchanged.
   check(runs.every(r=>R.stamp(r.created_at)),'manager3_route_inventory');
   const since=slot.grant_at || slot.updated_at;
-  const retained = completed ? await require('./manager3_operation_state').withoutCleanRefusals(api,runs) : runs;
+  const retained = completed ? await require('./manager3_operation_state').withoutCleanRefusals(api,runs,slot.comment_id) : runs;
   const current=retained.filter(r=>r.created_at>=since || r.status!=='completed' ||
     (rotation(action) && (!R.stamp(r.updated_at) || r.updated_at>since)));
   check(rotation(action) || ['activate','rollback'].includes(action),'manager3_route_origin');
