@@ -15,7 +15,7 @@ const step=name=>({name,status:'completed',conclusion:'success'});
 
 const ops = require('../tools/manager3_operation_state');
 
-module.exports=async function cases({setup,result,f}) {
+module.exports=async function cases({setup,result,f,archiveTest}) {
   const {pr,base,source,merge,version}=result.publisher;
   const app=result.record.repository_release.closure;
   const candidate={schema:'anytour.manager3-reviewed-ui.v1',reviewed:source,source,base,version,
@@ -72,6 +72,10 @@ module.exports=async function cases({setup,result,f}) {
     const meta={id:88,name:'manager3-confirmed-'+run.id,expired:false,size_in_bytes:zip.length,
       digest:'sha256:'+hash(zip),workflow_run:{id:run.id,head_branch:'main',head_sha:base},created_at:run.updated_at};
     jobs.jobs[1].steps.at(-1).name=ops.terminal+' — '+meta.id+' — '+meta.digest.slice(7);
+    if (archiveTest) {
+      await archiveTest({setup,state,decision,run,jobs,proof,meta,zip});
+      continue;
+    }
     const api=async(method,path)=>{
       assert.equal(method,'GET');
       const prefix=R.API_ROOT+'/actions/runs/'+run.id;
@@ -341,5 +345,5 @@ module.exports=async function cases({setup,result,f}) {
     console.log('PASS isolated pre-channel refusal and 17 ambiguous histories, both readers',action);
     assert.deepEqual(state.comment,unchanged);
   }
-  console.log('PASS independent Manager3 grants, APP terminal unchanged, report failure, no-write and uncertain operations');
+  if (!archiveTest) console.log('PASS independent Manager3 grants, APP terminal unchanged, report failure, no-write and uncertain operations');
 };
