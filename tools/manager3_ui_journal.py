@@ -166,8 +166,14 @@ def _manifest(read, root, version):
     _check(read.names(path) == {'manifest.json', *ASSETS})
     wire = read.read(path / 'manifest.json', 8192)
     manifest = _mapping(wire)
-    _check(tuple(manifest) == ('schema', 'base', 'core', 'assets')
-           and manifest['schema'] == 'anytour.manager3-ui.v3'
+    keys = ('schema', 'base', 'core', 'assets')
+    if manifest.get('schema') == 'anytour.manager3-ui.v4':
+        keys += ('read',)
+        _check(manifest.get('read') == {'schema':'anytour.manager3-read.v1', 'transcript':'full'}
+               and tuple(manifest['read']) == ('schema', 'transcript'))
+    else:
+        _check(manifest.get('schema') == 'anytour.manager3-ui.v3')
+    _check(tuple(manifest) == keys
            and _matches('[0-9a-f]{40}', manifest['base'])
            and version == _hash(wire) + '-' + _hash(manifest['base'].encode())
            and wire == json.dumps(manifest, separators=(',', ':')).encode())
@@ -213,6 +219,7 @@ class Snapshot:
     active: str
     identities: dict
     assets: dict
+    profiles: dict
     stack: tuple
     slot: dict | None
     runs: frozenset
@@ -337,7 +344,7 @@ def observe(app, fd, *, installed, candidate=None, pending=None, switched=False,
     for previous, version in retirements:
         original, rebuilt = manifests[previous], manifests[version]
         _check(original['base'] != rebuilt['base'] and original['core'] == rebuilt['core']
-               and original['assets'] == rebuilt['assets'])
+               and original['assets'] == rebuilt['assets'] and original.get('read') == rebuilt.get('read'))
     needed.discard(BUNDLED)
     if needed:
         files = {path: read.read(app / path, 1 << 20) for path in INTERFACE_CORE}
@@ -353,4 +360,5 @@ def observe(app, fd, *, installed, candidate=None, pending=None, switched=False,
     identities = read.finish(private)
     read.check_lock(root, fd, mode)
     return Snapshot(installed, len(rotations), tip, active, identities,
-                    {v: m['assets'] for v, m in manifests.items()}, tuple(stack), slot, frozenset(runs), ready)
+                    {v: m['assets'] for v, m in manifests.items()},
+                    {v: m.get('read') for v, m in manifests.items()}, tuple(stack), slot, frozenset(runs), ready)

@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 from manager3_ui_package import (
-    INTERFACE, INTERFACE_CORE, INTERFACE_INPUTS, _reader, git, prepare, read_blobs,
+    INTERFACE, INTERFACE_CORE, INTERFACE_INPUTS, READ_PROFILE, _reader, git, prepare, read_blobs,
 )
 
 LIMIT = 16 << 20
@@ -56,6 +56,9 @@ def collect(repo, base, source):
     require(not commits & ancestors and len(commits) + len(ancestors) <= MAX_COMMITS + 1)
     ids = commits | ancestors
     for ref, paths in ((base, INTERFACE_CORE), (source, INTERFACE_INPUTS)):
+        # Include both blobs when present. The receiver replays the exact
+        # conditional -> full transition from Git, never a supplied flag.
+        paths = (*paths, READ_PROFILE)
         ids.add(git(repo, 'rev-parse', ref + '^{tree}').decode().strip())
         # Include ancestor trees, but no blobs outside the package verifier's
         # allowlist. A changed unrelated subtree will fail the full Git diff.

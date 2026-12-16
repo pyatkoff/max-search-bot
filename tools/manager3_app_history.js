@@ -12,9 +12,22 @@ const hashes = v => R.object(v) && Object.keys(v).length===assets.length
 
 function validatePin(pin,p) {
   const {schema,base,source,version,reviewed,assets,bundled,transfer_sha256} = pin;
+  const profile = Object.hasOwn(pin,'read_manifest');
+  if (profile) {
+    const hash = text => require('node:crypto').createHash('sha256').update(text).digest('hex');
+    const wire = pin.read_manifest;
+    check(rotation(p.action) && typeof wire==='string' && wire.length<=8192
+      && version===hash(wire)+'-'+hash(base),'manager3_read_version');
+    const manifest = JSON.parse(wire);
+    check(R.keys(manifest,['schema','base','core','assets','read']) && JSON.stringify(manifest)===wire
+      && manifest.schema==='anytour.manager3-ui.v4' && manifest.base===base && R.same(manifest.assets,assets)
+      && R.same(manifest.read,{schema:'anytour.manager3-read.v1',transcript:'full'})
+      && Array.isArray(pin.changed) && pin.changed.includes('manager3/read-profile.json'),
+      'manager3_read_manifest');
+  }
   check(schema === 'anytour.manager3-reviewed-ui.v1' && base===p.base && source===p.source
     && reviewed===source && pin.merge===p.merge && version===p.version && hashes(assets) && hashes(bundled)
-    && !R.same(assets,bundled) && /^[0-9a-f]{64}$/.test(transfer_sha256)
+    && (profile || !R.same(assets,bundled)) && /^[0-9a-f]{64}$/.test(transfer_sha256)
     && pin.review_sha256===R.digest({schema,base,source,version,reviewed,assets,bundled,transfer_sha256}),
   'manager3_receipt_source');
 }

@@ -96,7 +96,7 @@ class ReceivedPair:
             raise ValueError('expected a new full CORE commit ID')
         ui.git(repo, 'merge-base', '--is-ancestor', installed, candidate)
         paths = (*ui.INTERFACE_CORE, *READ_API)
-        core = tuple(ui.read_blobs(repo, candidate, paths).items())
+        core = (*ui.read_blobs(repo, candidate, paths).items(), *ui.read_profile_base(repo, candidate).items())
         if any(version.expected.core != core for version in (self.current, self.successor)):
             raise ValueError('incompatible Manager3 CORE')
         # Apply the same rule as deploy to the interface paths. APP publisher
@@ -335,6 +335,10 @@ def _review(repo, base, reviewed, snapshot, *, previous=None):
     # Imports disappear from the bundle. Check the delivered bytes as well as the raw inputs.
     if previous is not None:
         prior = dict(previous.files)
+        old_read = json.loads(prior['manifest.json']).get('read')
+        new_read = json.loads(files['manifest.json']).get('read')
+        if old_read != new_read and (old_read or any(prior[k] != files[k] for k in ui.INTERFACE)):
+            raise ValueError('mixed or implicit Manager3 read rollback')
         if any(assets[name] == proof['bundled'][name] and prior[name] != files[name]
                for name in ui.INTERFACE):
             raise ValueError('implicit Manager3 asset rollback')
@@ -711,6 +715,7 @@ def rehearse(repo, base, current, successor, *, current_reviewed, next_reviewed)
         snapshots = [ExpectedStyles.prepare(repo, base, active=(base, source, version), interface=True)
                      for source, version in (current, successor)]
         api = ui.read_blobs(repo, base, READ_API)
+        api.update(ui.read_profile_base(repo, base))
         first, second = (replace(s, core=(*s.core, *api.items())) for s in snapshots)
         if current[1] == successor[1]:
             raise ValueError('unchanged Manager3 interface')

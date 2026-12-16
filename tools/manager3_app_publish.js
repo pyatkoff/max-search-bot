@@ -94,6 +94,7 @@ async function readback(receipt, pin, request = fetch) {
   if (receipt.phase === 'rotation_confirmed') versions.push([receipt.active,receipt.retained]);
   else if (receipt.target === 'bundled') versions.push([pin.version,pin.assets]);
   for (const [release,assets] of versions) {
+    const profiles = new Set();
     await Promise.all(['manager3.css','reader.css','manager3.js','reader.js'].map(async asset => {
       const url = new URL('https://app.anytoour.ru/manager3/assets/release.php');
       url.searchParams.set('asset',asset);
@@ -103,6 +104,13 @@ async function readback(receipt, pin, request = fetch) {
       const type = asset.endsWith('.css') ? 'text/css' : 'application/javascript';
       check(r.status === 200 && r.headers.get('content-type')?.split(';')[0] === type,
         'manager3_web_response');
+      if (Object.hasOwn(pin,'read_manifest')) {
+        const profile = r.headers.get('x-manager3-profile');
+        profiles.add(profile);
+        check(profiles.size===1 && (release==='bundled' ? profile==='conditional'
+          : release===pin.version || receipt.target==='bundled' ? profile==='full'
+          : ['conditional','full'].includes(profile)), 'manager3_web_profile');
+      }
       const hash = require('node:crypto').createHash('sha256');
       let length = 0;
       for await (const chunk of r.body) {

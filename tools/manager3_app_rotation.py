@@ -5,6 +5,7 @@ Only PHP's isolated readback temporarily releases the innermost lock.
 """
 from dataclasses import dataclass
 import fcntl
+import json
 from hashlib import sha256
 import os
 
@@ -131,7 +132,15 @@ def rotate(plan, locks, pin, publisher, staged, live):
     intent = _intent(plan, publisher)
     active, target = intent['active'], intent['target']
     before = window.snapshot()
+    read = json.loads(dict(plan.received.expected.files)['manifest.json']).get('read')
+    prior = before.profiles.get(active)
+    # A change of server profile may never replace a single client byte.
+    # Returning to the default profile requires the exact stack restore.
+    if intent['action'] == 'publish' and prior != read:
+        _require(prior is None and read is not None and
+                 pin['assets'] == (pin['bundled'] if active == 'bundled' else before.assets[active]))
     if intent['action'] == 'retire':
+        _require(prior == read)
         # The PR on the installed APP proves the exact current UI again.
         # Its version is recorded but never assigned to the pointer. Reject
         # drift before reserving, while the old page is still available.

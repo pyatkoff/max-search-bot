@@ -62,6 +62,10 @@ def prepare(repo, publisher, rehearse):
     # a fabricated commit, installation SHA, mixed review or production reset.
     proof = observe_source(repo, base, source, source)
     require(proof['version'] == publisher['version'])
+    require(publisher['action'] in ROTATIONS or 'read_manifest' not in proof)
+    require(proof['assets'] != proof['bundled'] or 'read_manifest' in proof)
+    if 'read_manifest' in proof and publisher.get('previous') == 'bundled':
+        require(proof['assets'] == proof['bundled'])
     _lineage(repo, base, source, proof['changed'])
     if rehearse:
         check = page.preflight(repo, base, source, interface=True)
@@ -219,6 +223,13 @@ def install(app, temp, meta, stream, refresh):
     switch = prepare_received_switch(repo, pin, installed=base, installed_repo=app,
                                      record_digest=publisher['record_sha256'], read_record=lambda: record)
     plan = prepare_first_switch(switch, app)
+    manifest = dict(switch.expected.files)['manifest.json'].decode()
+    if 'read' in json.loads(manifest):
+        require(publisher['action'] in ROTATIONS and pin.get('read_manifest') == manifest)
+        if publisher['previous'] == 'bundled':
+            require(pin['assets'] == pin['bundled'])
+    else:
+        require('read_manifest' not in pin and pin['assets'] != pin['bundled'])
     version = pin['version']
     staged = temp / 'package' / version
     for name in staged.iterdir():

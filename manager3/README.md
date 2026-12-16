@@ -215,6 +215,25 @@ Rebuild the same UI for retire or publish a new package. Preserve the old
 version URLs. Read the original [release proof](../docs/RELEASE_PRIORITY.md#independent-manager3-operations)
 and confirm the active page separately in an authorized manager session.
 
+### Versioned conversation responses
+
+The APP owns session and role validation, CSRF, access revocation, storage and
+no-store responses. Both profiles serve the same Manager3 read API v1. The
+bundled and v3 profile is `conditional`. A matching digest can omit an unchanged
+transcript. The v4 profile `full` returns the authorized transcript even on a
+digest match. Each conversation request takes one verified snapshot before
+opening its session. Existing tabs can consume either representation.
+
+To change only that behavior, retain the exact four active assets and change
+only the transcript value in `manager3/read-profile.json` to `full` on the
+reviewed source. Keep the canonical file format and final newline. The profile
+is bound to the version by the manifest digest. No PHP, paths or new
+permissions are accepted from the package. Check `X-Manager3-Profile` on both
+sets of assets and in a synthetic authorized conversation. A later UI publish
+must preserve the profile. Use the matching restore to return to the previous
+version on the same APP. After a compatible APP update, retirement requires
+a matching rebuild including the profile before switching to bundled.
+
 ## Verification
 
 Run the PHP preview and prepared-reply regressions, node --test tests/manager3-*.test.mjs and the Manager3 shell Playwright suite on synthetic data. Check anonymous redirection, session changes, a revoked role, a delayed reply, no stale Ghost on conversation switch, and current asset hashes. Keep independent publication of Manager2 resources separate.

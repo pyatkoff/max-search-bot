@@ -81,6 +81,66 @@ class Source(unittest.TestCase):
         self.git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','fixture')
         return self.git('rev-parse', 'HEAD')
 
+    def test_read_profile_with_and_without_interface_changes(self):
+        profile = self.repo / 'manager3/read-profile.json'
+        default = (ROOT / 'manager3/read-profile.json').read_bytes()
+        self.assertEqual(default, b'{"schema":"anytour.manager3-read.v1","transcript":"conditional"}\n')
+        profile.write_bytes(default)
+        base = self.commit()
+        css, js = ui.INTERFACE['reader.css'], ui.INTERFACE['reader.js']
+        ordinary = self.commit(css, js)
+        before, assets = ui.package(self.repo, base, ordinary, interface=True)
+        self.assertEqual(json.loads(assets['manifest.json'])['schema'], 'anytour.manager3-ui.v3')
+        check_received(self.repo, observe_source(self.repo, base, ordinary, ordinary))
+        for parent, kind in ((ordinary, 'css+js+read'), (base, 'read')):
+            with self.subTest(kind=kind):
+                self.git('checkout', '-q', '--detach', parent)
+                profile.write_bytes(default.replace(b'conditional', b'full'))
+                source = self.commit()
+                proof = observe_source(self.repo, base, source, source)
+                self.assertEqual(proof['kind'], kind)
+                check_received(self.repo, proof)
+                _, files = ui.package(self.repo, base, source, interface=True)
+                self.assertEqual(set(files), {'manifest.json', *ui.INTERFACE})
+                manifest = json.loads(files['manifest.json'])
+                self.assertEqual(list(manifest), ['schema', 'base', 'core', 'assets', 'read'])
+                self.assertEqual(manifest['schema'], 'anytour.manager3-ui.v4')
+                self.assertEqual(manifest['read'], {'schema':'anytour.manager3-read.v1', 'transcript':'full'})
+                if parent == ordinary:
+                    self.assertNotEqual(proof['version'], before['version'])
+                    for name in ui.INTERFACE:
+                        self.assertEqual(files[name], assets[name])
+                else:
+                    self.assertEqual(proof['assets'], proof['bundled'])
+
+    def test_reject_unknown_or_noncanonical_profile_before_transfer(self):
+        profile = self.repo / 'manager3/read-profile.json'
+        default = (ROOT / 'manager3/read-profile.json').read_bytes()
+        full = default.replace(b'conditional', b'full')
+        profile.write_bytes(default)
+        base = self.commit()
+        with self.assertRaises(ValueError):
+            ui.package(self.repo, self.base, base, interface=True)
+        for data in (full.rstrip(), full + b'\n', full.replace(b'"full"', b'"unknown"'),
+                     full.replace(b'.v1', b'.v2'), full.replace(b'}', b',"transcript":"full"}'),
+                     full.replace(b'}', b',"extra":true}')):
+            profile.write_bytes(data)
+            bad = self.commit()
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                ui.package(self.repo, base, bad, interface=True)
+            with self.subTest(base=data), self.assertRaises(ValueError):
+                ui.package(self.repo, bad, self.commit(ui.INTERFACE['reader.css']), interface=True)
+        self.git('checkout', '-q', '--detach', base)
+        profile.write_bytes(full)
+        profile.chmod(0o755)
+        self.git('update-index', '--chmod=+x', 'manager3/read-profile.json')
+        with self.assertRaisesRegex(ValueError, 'invalid Manager3 asset mode'):
+            ui.package(self.repo, base, self.commit(), interface=True)
+        self.git('checkout', '-q', '--detach', base)
+        profile.unlink()
+        with self.assertRaises(ValueError):
+            ui.package(self.repo, base, self.commit(), interface=True)
+
     def test_exact_projection(self):
         css, js = ui.INTERFACE['reader.css'], ui.INTERFACE['reader.js']
         source = self.commit(css, js)
@@ -109,6 +169,16 @@ class Source(unittest.TestCase):
                     observe_source(self.repo, self.base, self.commit(name), source)
 
     def test_received_switch(self):
+        self.check_received_switch(READ_API)
+
+    def test_received_switch_rechecks_installed_profile(self):
+        profile = self.repo / ui.READ_PROFILE
+        profile.write_bytes(ui.DEFAULT_READ)
+        self.base = self.commit()
+        profile.write_bytes(ui.FULL_READ)
+        self.check_received_switch((*READ_API, ui.READ_PROFILE))
+
+    def check_received_switch(self, api):
         source = self.commit(*ui.INTERFACE_CHANGES)
         reviewed = self.commit(*REVIEW_ONLY)
         pin = observe_source(self.repo, self.base, reviewed, source)
@@ -146,7 +216,7 @@ class Source(unittest.TestCase):
         replacement = prepare_received_switch(repo, pin, installed=self.base,
                                               installed_repo=self.repo, record_digest=digest(later), read_record=lambda: later)
         app = root / 'app'
-        for name, data in ui.read_blobs(self.repo, self.base, (*ui.INTERFACE_CORE, *READ_API)).items():
+        for name, data in ui.read_blobs(self.repo, self.base, (*ui.INTERFACE_CORE, *api)).items():
             (app / name).parent.mkdir(parents=True, exist_ok=True)
             (app / name).write_bytes(data)
         (app / '.git').mkdir()
@@ -184,7 +254,7 @@ class Source(unittest.TestCase):
                     snapshot.first_switch(app, fd)
                 ref.write_text(self.base + '\n')
                 for path in (staged / 'reader.css', staged / 'reader.js', app / 'manager3/workspace.php',
-                             *(app / name for name in READ_API)):
+                             *(app / name for name in api)):
                     data = path.read_bytes()
                     path.write_bytes(data + b' ')
                     with self.assertRaisesRegex(ValueError, 'different'):
@@ -200,7 +270,7 @@ class Source(unittest.TestCase):
                 self.assertEqual(active.state, 'v3')
                 snapshot.recheck_first_switch(app, fd, active)
                 # A matching HEAD and receipt alone cannot prove rollback compatibility.
-                for name in READ_API:
+                for name in api:
                     with self.subTest(rollback_dependency=name):
                         endpoint = app / name
                         original = endpoint.read_bytes()

@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp,writeFile,rm,mkdir,copyFile} from 'node:fs/promises';
+import {mkdtemp,writeFile,rm,mkdir,copyFile,readFile,symlink,unlink} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -410,7 +411,7 @@ $pdo->exec("CREATE TABLE projects(id INTEGER PRIMARY KEY,project_key TEXT,displa
     CREATE TABLE lead_tasks(conversation_id INTEGER,status TEXT,due_at_utc TEXT);
     CREATE TABLE messages(id INTEGER PRIMARY KEY,conversation_id INTEGER,direction TEXT,sender_type TEXT,text TEXT,
         created_at TEXT,channel TEXT,metadata_json TEXT);
-    INSERT INTO messages VALUES(10,9,'inbound','customer','Есть багаж?',datetime('now'),'telegram','{}');");
+    INSERT INTO messages VALUES(10,9,'inbound','customer','Есть багаж?','2026-01-01 12:00:00','telegram','{}');");
 if (isset($_SERVER['HTTP_X_TEST_MEDIA'])) {
     putenv('MAX_SEARCH_INCOMING_MEDIA_DIR='.__DIR__.'/archive');
     $channel=$_SERVER['HTTP_X_TEST_MEDIA']==='max'?'max':'telegram';
@@ -429,8 +430,8 @@ Manager3ReadHttp::serve(ManagerHttp::startJson(...));
 `;
 
 test('Manager3 admits, lists and reads with no second workspace, delivery queue or draft provider installed', async t=>{
-  const dir=await mkdtemp(join(tmpdir(),'m3-only-'));
-  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const top=await mkdtemp(join(tmpdir(),'m3-only-')), dir=join(top,'app');
+  t.after(()=>rm(top,{recursive:true,force:true}));
   const copy=path=>copyFile(new URL('../'+path,import.meta.url),join(dir,path));
   for (const folder of ['services','integrations','manager/lib']) await mkdir(join(dir,folder),{recursive:true});
   await writeFile(join(dir,'project.php'),"<?php return ['id'=>'anytour'];");
@@ -440,7 +441,7 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
     AuditLogService CallbackGeneration ChildAgeValueContract ConversationDb
     ConversationEntryRegionService ConversationRecordClock CountryValueContract
     DateValueContract DepartureCityValueContract Manager3PreviewAccess Manager3ReadAccess
-    Manager3ReadHttp Manager3ReadV1 ManagerAuthService ManagerAvailabilityService
+    Manager3ReadHttp Manager3ReadV1 Manager3WorkspaceAssets ManagerAuthService ManagerAvailabilityService
     ManagerCallbackPresentationService ManagerConversationAccessPolicy
     ManagerCustomerAvatarService ManagerRequestContext ManagerSupervisorAccessService
     MaxTlsConfig ProjectAccessService ProjectConfig ProjectConfiguration
@@ -454,12 +455,14 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
   assert.equal(login.status,200);
   const cookie=login.headers.get('set-cookie').split(';')[0];
   const headers={Cookie:cookie,'Content-Type':'application/json','X-Manager3-Read':'1','Sec-Fetch-Site':'same-origin'};
+  let reply;
   const read=async (fields,status=200,extra={})=>{
     const response=await fetch(base+'/manager/manager3-read.php',{method:'POST',
       headers:{...headers,...extra},body:JSON.stringify(fields)});
     assert.equal(response.status,status);
     assert.equal(response.headers.get('cache-control'),'no-store');
     assert.equal(response.headers.get('set-cookie'),null);
+    reply=response.headers;
     return response.json();
   };
   const {actorId,csrf,binding}=await read({action:'session'});
@@ -473,6 +476,47 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
   const detail=await read(request);
   assert.equal(detail.messages[0].text,'Есть багаж?');
   assert.equal(detail.ghost_audit,null);
+  const digest=reply.get('x-manager3-transcript'), prior={'X-Manager3-Transcript':digest};
+  assert.match(digest,/^[0-9a-f]{64}$/);
+  assert.equal((await read(request,200,prior)).same_transcript,true);
+  assert.equal(reply.get('x-manager3-profile'),'conditional');
+
+  // One admitted session survives an independent response change and return.
+  const registry=join(top,'max-search-bot-private-logs','manager3-ui-releases');
+  await mkdir(registry,{recursive:true});
+  await writeFile(join(registry,'operation.lock'),'');
+  await mkdir(join(dir,'manager3/assets'),{recursive:true});
+  const hash=data=>createHash('sha256').update(data).digest('hex');
+  const core={}, assets={};
+  for(const path of ['manager3/workspace.php','manager3/assets/manager3.js',
+    ...['reader','session','transport','inbox','start'].map(k=>'manager3/manager3-'+k+'.mjs'),
+    'services/Manager3WorkspaceAssets.php','services/Manager3PreviewAccess.php',
+    'manager3/assets/release.php','manager3/assets/manager3.css','manager3/manager3-inbox.css']){
+    if(path.startsWith('manager3/')) await copy(path);
+    core[path]=hash(await readFile(join(dir,path)));
+  }
+  for(const file of ['manager3.css','reader.css','manager3.js','reader.js']) assets[file]=hash(file);
+  const pointer=join(registry,'current');
+  for(const transcript of ['full','unknown']){
+    const wire=JSON.stringify({schema:'anytour.manager3-ui.v4',base:'a'.repeat(40),core,assets,
+      read:{schema:'anytour.manager3-read.v1',transcript}});
+    const pack=join(registry,hash(wire)+'-'+hash('a'.repeat(40)));
+    await mkdir(pack);
+    await writeFile(join(pack,'manifest.json'),wire);
+    for(const file of Object.keys(assets)) await writeFile(join(pack,file),file);
+    await symlink(pack,pointer);
+    if(transcript==='full'){
+      assert.deepEqual(await read(request,200,prior),detail);
+      assert.equal(reply.get('x-manager3-profile'),'full');
+      assert.equal(reply.get('x-manager3-transcript'),digest);
+      await read(request,403,{...prior,'X-Test-Revoked':'1'});
+    }else{
+      assert.deepEqual(await read(request,503,prior),{ok:false,error:'unavailable'});
+    }
+    await unlink(pointer);
+    assert.equal((await read(request,200,prior)).same_transcript,true);
+    assert.equal(reply.get('x-manager3-profile'),'conditional');
+  }
   for (const path of [
     'integrations/MaxCredentialProvider.php',
     'integrations/MaxInboundMediaDownloadAdapter.php',

@@ -42,9 +42,20 @@ async function main() {
       '$_SERVER["REQUEST_METHOD"]="GET"; parse_str($argv[1],$_GET); require "manager3/assets/release.php";',
       url.search.slice(1)],{cwd:'www/app'});
     const type = url.searchParams.get('asset').endsWith('.css')?'text/css':'application/javascript';
-    return new Response(data,{headers:{'content-type':type+'; charset=utf-8'}});
+    const version=url.searchParams.get('release');
+    const profile=version==='bundled'?'conditional':R.readJson(
+      path.join('www/max-search-bot-private-logs/manager3-ui-releases',version,'manifest.json')).read?.transcript??'conditional';
+    return new Response(data,{headers:{'content-type':type+'; charset=utf-8','x-manager3-profile':profile}});
   };
   const env={RUNNER_TEMP:fs.mkdtempSync('receipt-'), PREPARED_BINDING:R.digest({decision,pin})};
+  if(pin.read_manifest) {
+    assert.throws(()=>verifyReceipt(receipt,decision,{...pin,read_manifest:pin.read_manifest+' '}));
+    await assert.rejects(readback(receipt,pin,async (url,opts)=>{
+      const response=await responder(url,opts);
+      response.headers.delete('x-manager3-profile');
+      return response;
+    }),{code:'manager3_web_profile'});
+  }
   const proof=await saveReceipt(env,decision,pin,receipt,responder);
   assert.ok(R.same(proof,R.readJson(env.RUNNER_TEMP+'/manager3-result.json')));
   assert.ok(R.stamp(proof.verified_at));
