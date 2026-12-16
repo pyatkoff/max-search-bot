@@ -488,7 +488,7 @@ function monitor_hook_attempt_outcome(array $posts, array $feeds, bool $complete
 
 /** Read-only plan within the original operation. No new grant, replay or hold release. */
 function monitor_hook_telegram_candidate(array $state,array $child,string $raw,array $posts,array $feeds,int $now,
-    string $nativeRaw,int $admitUntil):array {
+    string $nativeRaw,int $admitUntil,?int $writerDeadline=null):array {
     monitor_hook_attempt_evidence_hash($child);
     // Reuse the standing writer's original clock. Never start a new pass from this plan.
     $cycle=$state['nightly_cycle']??[];
@@ -502,12 +502,15 @@ function monitor_hook_telegram_candidate(array $state,array $child,string $raw,a
         && is_array($preflight) && $preflight===monitor_price_channel_preflight('telegram',$preflight)
         && $preflight['error']===null && $preflight['request_count']>0
         && ($state['pending']['local_attempt_failure']??null)===$failure['error'],'hook_candidate_cycle_changed');
-    $writerStart=monitor_price_time($identity['started_at']);
+    // The journal can take minutes. The locked cycle starts after the admitted writer.
+    $lockedAt=monitor_price_time($identity['started_at']);
+    $writerStart=$writerDeadline===null?$lockedAt:$writerDeadline-$cycle['budget_seconds'];
+    monitor_price_require($writerStart<=$lockedAt,'hook_candidate_window_closed');
     $receipt=monitor_hook_standalone_receipt($nativeRaw,$cycle['native_receipt_sha256']??'',$writerStart);
     $intent=monitor_hook_preflight_utc_time($state['pending']['at']??null);
     monitor_price_require($receipt['collector_run_id']===$identity['collector_run_id']
         && $receipt['collection_started_at']===$identity['collection_started_at']
-        && $intent!==null && $writerStart<=$intent && $intent<=$now
+        && $intent!==null && $lockedAt<=$intent && $intent<=$now
         && $now<min($admitUntil,$receipt['deadline']-$cycle['finish_reserve_seconds']),
         'hook_candidate_window_closed');
     $pending=$state['pending']??[];

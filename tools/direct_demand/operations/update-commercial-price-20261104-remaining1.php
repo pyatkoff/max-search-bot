@@ -139,7 +139,7 @@ function monitorEditorPriceLinkVerified(string $platform,array $message,string $
  * A partial receipt never sets complete and cannot be consumed by the paired XML writer.
  */
 function monitorEditorContinueTelegram($lock,array $pendingState,string $manifest,string $nativeRaw,
-    array $plan,array $target,array $channel,$registry,$automation,callable $readback,callable $window):array {
+    array $plan,array $target,array $channel,$registry,$automation,callable $readback,callable $window,?int $writerDeadline=null):array {
     need(is_resource($lock) && flock($lock,LOCK_EX|LOCK_NB) && rewind($lock),'operation_busy');
     $raw=stream_get_contents($lock);
     need(is_string($raw) && str_ends_with($raw,"\n") && in_array(substr_count($raw,"\n"),[2,3],true),'telegram_original_progress_changed');
@@ -183,11 +183,12 @@ function monitorEditorContinueTelegram($lock,array $pendingState,string $manifes
     need($registry->publication($plan['publication_id'])===$p,'telegram_original_target_changed');
     need(is_int($until) && rewind($lock) && stream_get_contents($lock)===$raw,'telegram_original_progress_changed');
     $now=time();
-    monitor_hook_telegram_candidate($pendingState,$state,$manifest,$posts,$feeds,$now,$nativeRaw,$until);
+    monitor_hook_telegram_candidate($pendingState,$state,$manifest,$posts,$feeds,$now,$nativeRaw,$until,$writerDeadline);
+    $admitUntil=min($until,($writerDeadline??(monitor_price_time($pendingState['nightly_cycle']['started_at'])+1800))-300);
     $state['posts'][$key]=['state'=>'edit_started','plan'=>$plan,'edit_request_start_ms'=>(int)floor(microtime(true)*1000),
         'provider_write_attempts'=>1];
     durable($lock,$state);
-    need(time()<min($until,monitor_price_time($pendingState['nightly_cycle']['started_at'])+1500),'hook_candidate_window_closed');
+    need(time()<$admitUntil,'hook_candidate_window_closed');
     monitor_price_observation($payload['monitor_snapshot'],$row['tourvisor_hotel_id'],time());
     $out=['content_edit_attempts'=>0,'post_write_attempts'=>0];
     $p=monitorEditorTelegram($lock,$state,$key,$plan,$p,$target,$channel,$payload,$price,true,$registry,$automation??null,$out);
@@ -202,7 +203,7 @@ function monitorEditorContinueTelegram($lock,array $pendingState,string $manifes
     need(monitor_price_channel_status($state,$binding,$artifact['posts'],time())===['max'=>'held','telegram'=>'confirmed'],
         'telegram_receipt_changed');
     $state['channel_delivery']=['platform'=>'telegram','targets'=>$artifact['posts'],
-        'native_sha256'=>hash('sha256',$nativeRaw),'admit_until'=>min($until,monitor_price_time($pendingState['nightly_cycle']['started_at'])+1500)];
+        'native_sha256'=>hash('sha256',$nativeRaw),'admit_until'=>$admitUntil];
     durable($lock,$state);
     return $state;
 }
