@@ -1,0 +1,38 @@
+name: Manager3 offline switch history 2079
+on:
+  push:
+    branches: ['prep/m3-offline-history2079-20261216']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == '8d2db048ef044d02b15f6f0412e896fa7918bc70' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8d2db048ef044d02b15f6f0412e896fa7918bc70
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Only the new offline regression on the installed base and the diagnostics candidate
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          test "$(git rev-parse HEAD^{tree})" = f382f2d274bcc5b53081aaf6254b9d116798da19
+          test "$(git rev-parse HEAD^)" = 4df6d8ea29c1add489bbc93f269cb813bee2886a
+          test "$(git rev-parse HEAD~4)" = e61003f122740cf748f3de064f15a00a763c8f7d
+          git diff --check HEAD^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD~4
+          git worktree add --detach "$RUNNER_TEMP/candidate" HEAD
+          git -C "$RUNNER_TEMP/base" restore --source=8d2db048ef044d02b15f6f0412e896fa7918bc70 -- tests/manager3_switch_failure.js
+          cmp "$RUNNER_TEMP/base/tests/manager3_switch_failure.js" "$RUNNER_TEMP/candidate/tests/manager3_switch_failure.js"
+          for target in base candidate; do
+            cd "$RUNNER_TEMP/$target"
+            git rev-parse HEAD
+            node --check tests/run_manager3_app_admission.js
+            node tests/manager3_switch_failure.js
+          done
