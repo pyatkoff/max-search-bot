@@ -499,6 +499,49 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
   }
   for(const file of ['manager3.css','reader.css','manager3.js','reader.js']) assets[file]=hash(file);
   const pointer=join(registry,'current');
+  // Optional, disposable pair built from two pinned commits by the offline runner.
+  // Never run source code from the candidate. Exercise only the installed PHP.
+  if(process.env.M3_TEST_PROFILE_PAIR){
+    const from=process.env.M3_TEST_PROFILE_PAIR;
+    const packs=[];
+    for(const name of ['conditional','full']){
+      const root=join(from,name);
+      const {version}=JSON.parse(await readFile(join(root,'receipt.json'),'utf8'));
+      assert.match(version,/^[0-9a-f]{64}-[0-9a-f]{64}$/);
+      const manifest=JSON.parse(await readFile(join(root,version,'manifest.json'),'utf8'));
+      assert.deepEqual(manifest.core,core);
+      const pack=join(registry,version);
+      await mkdir(pack);
+      for(const file of ['manifest.json',...Object.keys(assets)]){
+        const body=await readFile(join(root,version,file));
+        if(file!=='manifest.json')assert.equal(hash(body),manifest.assets[file]);
+        await writeFile(join(pack,file),body);
+      }
+      packs.push({pack,manifest});
+    }
+    assert.deepEqual(packs[0].manifest.assets,packs[1].manifest.assets);
+    assert.equal(packs[0].manifest.schema,'anytour.manager3-ui.v3');
+    assert.equal(packs[1].manifest.schema,'anytour.manager3-ui.v4');
+    assert.equal(packs[0].manifest.base,'5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4');
+    assert.equal(packs[1].manifest.base,'b251c4a6b4d823c81d7acb38398f7f64ea794d22');
+    assert.deepEqual(packs[1].manifest.read,{schema:'anytour.manager3-read.v1',transcript:'full'});
+    for(const index of [0,1,0]){
+      const {pack}=packs[index];
+      await symlink(pack,pointer);
+      const response=await read(request,200,prior);
+      if(index===1)assert.deepEqual(response,detail);
+      else assert.equal(response.same_transcript,true);
+      assert.equal(reply.get('x-manager3-profile'),index===1?'full':'conditional');
+      assert.equal(reply.get('x-manager3-transcript'),digest);
+      assert.equal(reply.get('x-manager3-read'),'1');
+      assert.deepEqual(await read(request,403,{...prior,'X-Test-Revoked':'1'}),{ok:false,error:'unavailable'});
+      for(const key of ['profile','transcript','read'])assert.equal(reply.get('x-manager3-'+key),null);
+      assert.deepEqual(await read(request,200,{'X-Manager3-Transcript':'0'.repeat(64)}),detail);
+      assert.deepEqual(await read({action:'inbox',csrf}),list);
+      await unlink(pointer);
+    }
+    console.log('Verified exact read profile pair in one synthetic session, including revocation and return');
+  }
   for(const transcript of ['full','unknown']){
     const wire=JSON.stringify({schema:'anytour.manager3-ui.v4',base:'a'.repeat(40),core,assets,
       read:{schema:'anytour.manager3-read.v1',transcript}});
