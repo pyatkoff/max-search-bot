@@ -1,8 +1,9 @@
 <?php declare(strict_types=1);
-require __DIR__.'/fixtures/channel_post_entry_fixture.php';
-require dirname(__DIR__).'/services/MaxHotelChoice.php';
-require_once dirname(__DIR__).'/services/SourceQualificationPrompt.php';
-require_once dirname(__DIR__).'/services/ManagerClientEventService.php';
+if(PHP_SAPI!=='cli')exit(1);
+require __DIR__.'/channel_post_entry_fixture.php';
+require dirname(__DIR__,2).'/services/MaxHotelChoice.php';
+require_once dirname(__DIR__,2).'/services/SourceQualificationPrompt.php';
+require_once dirname(__DIR__,2).'/services/ManagerClientEventService.php';
 function verifyChoice($ok,$message){if(!$ok)throw new RuntimeException($message);}
 [$pdo,$registry,$pub]=createChannelPostEntryFixture();
 $url='https://max.ru/channel_anytour/AaHqDrjpc_c';
