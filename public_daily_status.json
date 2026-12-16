@@ -1,16 +1,16 @@
 {
     "ok": true,
-    "generated_at": "2026-12-16T12:36:38+00:00",
+    "generated_at": "2026-12-16T13:08:35+00:00",
     "window_type": "calendar_day",
     "window_hours": null,
     "timezone": "Europe/Kaliningrad",
     "channel": "max",
     "summary": {
-        "sessions": 36,
-        "raw_sessions": 36,
+        "sessions": 38,
+        "raw_sessions": 38,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 36,
+            "resolved": 38,
             "unresolved": 0
         },
         "started": 25,
@@ -31,7 +31,7 @@
             "max_seconds": 67360
         },
         "drop_points": {
-            "started_only": 11,
+            "started_only": 13,
             "manager_replied": 9,
             "collecting_needs": 7,
             "customer_replied_after_manager": 5,
@@ -44,7 +44,7 @@
             "excessive_turns": 1
         },
         "calendar_day": {
-            "conversations_started": 25,
+            "conversations_started": 27,
             "needs_collected_from_started": 2,
             "tours_opened_from_started": 2,
             "site_opened": 0,
@@ -55,7 +55,7 @@
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-16T12:36:38Z",
+        "sampled_at": "2026-12-16T13:08:35Z",
         "available": true,
         "error": null,
         "mode": "send",
