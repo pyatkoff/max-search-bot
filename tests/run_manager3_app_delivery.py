@@ -110,9 +110,12 @@ class Delivery(DeliveryLockCases, unittest.TestCase):
     def rotate(self, owner, action, previous, attempt, *, channel=False, independent=False):
         self.source.git('checkout', '-q', '--detach', owner['merge'])
         slot = dict(owner['slot'], updated_at=f'2026-01-01T10:{attempt:02d}:00Z')
-        if independent:
-            slot = dict(owner['slot'], grant_at=slot['updated_at'])
         publisher = dict(owner, slot=slot, run_id=str(100+attempt), action=action, previous=previous)
+        if independent:
+            expires = datetime.fromisoformat(owner['expires_at'].replace('Z', '+00:00')) + timedelta(seconds=attempt)
+            grant = expires - timedelta(minutes=30)
+            publisher['slot'] = dict(owner['slot'], grant_at=grant.strftime('%Y-%m-%dT%H:%M:%SZ'))
+            publisher['expires_at'] = expires.strftime('%Y-%m-%dT%H:%M:%SZ')
         decision = dict(self.decision, publisher=publisher)
         if channel:
             result = json.loads(self.channel(action, decision))
@@ -128,6 +131,24 @@ class Delivery(DeliveryLockCases, unittest.TestCase):
         self.assertEqual(result['source'], owner['source'])
         self.assertEqual(result['version'], owner['version'])
         return result
+
+    def test_delayed_dispatch_cannot_extend_grant(self):
+        # Approval at 10:01, dispatch at 10:03. Refresh was still valid at
+        # 10:30:59. The command arrives two seconds later within WINDOW.
+        owner = self.decision['publisher']
+        publisher = dict(owner, slot=dict(owner['slot'], grant_at='2026-01-01T10:01:00Z'),
+                         action='publish', previous='bundled', run_id='101',
+                         expires_at='2026-01-01T10:33:00Z')
+        decision = dict(self.decision, publisher=publisher)
+        frame = BytesIO(delivery.build(self.source.repo, decision))
+        meta = json.loads(frame.readline())
+        arrival = datetime(2026, 1, 1, 10, 31, 1, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory(dir=self.registry.parent) as temp, \
+             patch.object(delivery, 'datetime', wraps=datetime) as wall:
+            wall.now.return_value = arrival
+            with self.assertRaises(ValueError, msg='late UI write accepted'):
+                delivery.install(self.app, Path(temp), meta, frame, lambda d: (d, int(time.time()*1000)-2000))
+        self.assertFalse(self.registry.exists() or self.history.exists())
 
     def test_separate_grants_keep_one_app_snapshot(self):
         owner = self.decision['publisher']

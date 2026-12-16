@@ -37,6 +37,16 @@ module.exports=async function cases({setup,result,f}) {
       list('workflow_runs',[state.dispatch]):undefined;
     const decision=await state.authorize(),p=decision.publisher;
     assert.deepEqual(p.slot,slot);
+    const grantEnd=R.iso(()=>Date.parse(grant_at)+30*60*1000);
+    assert.equal(p.expires_at,grantEnd,'dispatch extended the UI grant');
+    assert.equal(H.origin(state.dispatch).expires_at,R.iso(()=>Date.parse(grantEnd)+1000));
+    if (action==='publish') {
+      const clock=Date.now;
+      try {
+        Date.now=()=>Date.parse(grantEnd);
+        await assert.rejects(state.authorize(),{code:'manager3_grant_expired'});
+      } finally { Date.now=clock; }
+    }
     assert.deepEqual(state.comment,unchanged);
     state.comment.body='PR999: выпуск занят';
     await assert.rejects(state.authorize());
@@ -72,6 +82,8 @@ module.exports=async function cases({setup,result,f}) {
     api.artifact=async()=>zip;
 
     const read=rows=>ops.inspect(api,rows,{baseSha:base},app.binding,{record:result.record,record_digest:p.record_sha256});
+    assert.throws(()=>H.confirm({proof},run,{...decision,publisher:{
+      ...p,expires_at:H.origin(run).expires_at}},action),{code:'manager3_request_changed'});
     const report={path:R.PREFIX+'modeled-conversion-value-export.yml',status:'completed',conclusion:'failure'};
     assert.equal((await read([run,report]))[0].state,'confirmed');
     if (action==='publish') {
@@ -82,7 +94,7 @@ module.exports=async function cases({setup,result,f}) {
         const next={...state.dispatch,id:run.id+1,created_at:stamp(2),
           name:'Manager3 independent interface v2',
           display_title:'m3-ui:v2:restore:'+slot.comment_id+':'+nextSlot.grant_at};
-        const publisher={...grant,slot:nextSlot,action:'restore',...H.origin(next)};
+        const publisher={...grant,slot:nextSlot,action:'restore',...H.origin(next,nextSlot)};
         const context={baseSha:base,headSha:source,prNumber:pr,manager3:publisher};
         for (const history of [[run,next],[next,run]]) {
           const inventory=async(method,url)=>{
