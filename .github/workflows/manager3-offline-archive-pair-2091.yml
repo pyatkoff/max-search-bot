@@ -1,0 +1,35 @@
+name: Manager3 staggered retention of paired receipts (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-archive-pair-2091']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 95b874c2a9b1905d2af6137205e40946e512def3
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Require refusal on archive movement between reads
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=''
+          test "$(git rev-parse HEAD^)" = dfa47a9b83ca25094a40b3bf487c4dbecaf3bc71
+          test "$(git rev-parse HEAD^^)" = a983f1f258e0cd5aee1b875efa0ef24da7abcb82
+          git diff --check HEAD^^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/old" HEAD^
+          git worktree add --detach "$RUNNER_TEMP/new" HEAD
+          cd "$RUNNER_TEMP/old"
+          test_command='require("./tests/manager3_reconciled_2087_cases")().catch(e=>{console.error(e);process.exitCode=1;})'
+          if node -e "$test_command" >"$RUNNER_TEMP/old.log" 2>&1; then exit 1; fi
+          grep -F 'Missing expected rejection' "$RUNNER_TEMP/old.log"
+          grep -F 'split receipt history' "$RUNNER_TEMP/old.log"
+          cd "$RUNNER_TEMP/new"
+          node -e "$test_command"
