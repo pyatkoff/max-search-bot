@@ -1,6 +1,9 @@
 name: Release CI completion observer
 
 on:
+  push:
+    branches: ['prep/m3-boundary-api107']
+    paths: ['.github/workflows/release-ci-observer.yml']
   workflow_run:
     workflows:
       - Regression tests
@@ -28,10 +31,43 @@ permissions:
   issues: read
 
 concurrency:
-  group: release-ci-observe-${{ github.event.workflow_run.head_sha }}
+  group: release-ci-observe-${{ github.event.workflow_run.head_sha || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  verify-api107:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/prep/m3-boundary-api107' &&
+      github.event.before == 'fb103c68fe9e26dce87e0b58ffe61e2c8c2e3793' &&
+      github.event.sender.id == 226193297 && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fb103c68fe9e26dce87e0b58ffe61e2c8c2e3793
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check immutable inputs
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = fb103c68fe9e26dce87e0b58ffe61e2c8c2e3793
+          git cat-file -e '2e6063b427d2fec0fa90b35bd3206aebd05f7748^{commit}'
+      - name: Check the pinned api107 snapshot read-only
+        run: |
+          set -eu
+          git diff --check 1ac8d1e730470dd1454a61ae138677706f82e75d HEAD
+          for path in services/Manager3Read*.php tests/run_manager3_read_port.php; do php -l "$path"; done
+          php tests/run_manager3_read_port.php
+          php tests/run_manager3_preview_regression.php
+          node --test tests/manager3-http.test.mjs
+          php tests/run_manager_http_boundary_regression.php
+          python3 tests/run_manager3_build_source.py
+          python3 tests/run_manager3_ui_pair.py
+          python3 tests/run_deploy_manager3_guard.py
+
   observe:
     if: github.repository == 'pyatkoff/max-search-bot' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
