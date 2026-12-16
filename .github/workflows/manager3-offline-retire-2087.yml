@@ -1,0 +1,37 @@
+name: Manager3 v2 retirement after APP update and revert (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-retire-2087']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == 'a3dc58b497aff665d6bd2322edfae94bc36ee044' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a3dc58b497aff665d6bd2322edfae94bc36ee044
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 6a66a4c2cb1b54d37cb259e719966fbc2c296d63
+          path: reviewed-input
+          persist-credentials: false
+      - name: Verify old and rebuilt packages after forward and reverse APP checkouts
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+          test "$(git rev-parse HEAD^{tree})" = 27262dd897a52e002bc8b243c1553716735112ba
+          test "$(git rev-parse HEAD^)" = 5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4
+          test "$(git -C reviewed-input rev-parse HEAD)" = 6a66a4c2cb1b54d37cb259e719966fbc2c296d63
+          git diff --check HEAD^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/rebuild" HEAD
+          cd "$RUNNER_TEMP/rebuild"
+          python3 -B tests/run_manager3_retire_after_app.py "$GITHUB_WORKSPACE/reviewed-input"
