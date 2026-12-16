@@ -47,18 +47,29 @@ async function inventory(api,parent) {
 
 // Before expiry the exact native ZIP is mandatory. Early disappearance,
 // a changed row or a failed download never selects a repository copy.
-async function archive(api,run,rows,ref,name,member) {
+async function archive(api,run,rows,ref,name,member,copy) {
   const [meta]=rows;
   check(rows.length<=1 && (!meta || (meta.id===ref.artifact && meta.digest===ref.digest &&
     meta.name===name && meta.workflow_run?.id===run.id && meta.workflow_run.head_sha===run.head_sha &&
     meta.workflow_run.head_branch===run.head_branch && typeof meta.expired==='boolean')));
   if(meta && !meta.expired) return R.artifactJson(api,meta,member,run,name,{branch:run.head_branch});
   check(Date.now()>=Date.parse(run.updated_at)+7*86400000);
-  return R.archiveJson(await O.readCopy(api,ref),member);
+  return R.archiveJson(await copy(ref),member);
 }
 async function evidence(api,parent) {
   native(parent,expected[0]);
   const get=path=>api('GET',R.API_ROOT+path);
+  // Bind both expired receipts to one immutable archive snapshot. A native
+  // result never needs this branch. readCopy rechecks the head on both sides.
+  let tip;
+  const copy=async ref=>{
+    if(tip===undefined){
+      const head=await get('/git/ref/heads/manager3-receipts');
+      check(head.ref==='refs/heads/manager3-receipts' && head.object?.type==='commit' && R.sha(head.object.sha));
+      tip=head.object.sha;
+    }
+    return O.readCopy(api,ref,tip);
+  };
   let proof,reading;
   for(const spec of expected) {
     const path='/actions/runs/'+spec.id;
@@ -73,9 +84,9 @@ async function evidence(api,parent) {
     const files=R.boundedList(await get(path+'/artifacts?per_page=100'),'artifacts','manager3_2087_files');
     if(spec.id===stopped) check(files.length===0);
     if(spec.id===publication) proof=await archive(api,run,files,original,
-      'manager3-confirmed-'+publication,'manager3-result.json');
+      'manager3-confirmed-'+publication,'manager3-result.json',copy);
     if(spec.id===observer) reading=await archive(api,run,files,observation,
-      'manager3-observation-'+publication+'-'+observer,'manager3-read.json');
+      'manager3-observation-'+publication+'-'+observer,'manager3-read.json',copy);
   }
   check(R.digest(proof)==='1b3f5e0c4140c565acaa6abc9a2f4b885f55c9a4d22582ee5b8088004abaef4a' &&
     R.digest(reading)==='8026a981d6345e06646062a755b6a9470c02fae6329718b932a85b8f683ca380');
