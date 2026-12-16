@@ -383,6 +383,10 @@ PHP, $currentClass);
     try { Manager3ReadV1::project('conversation',$inbox,$binding,$prior); }
     catch (UnexpectedValueException) { $missing = true; }
     m3check($missing,'v1 refuses incomplete snapshots');
+    // The port test requires a fresh process without APP classes loaded.
+    $port = proc_open([PHP_BINARY, 'tests/support/manager3-read-port-regression.php'],
+        [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $portPipes, $root);
+    m3check(is_resource($port) && proc_close($port) === 0, 'Manager3 read port and revocation');
     $http=proc_open(['node','--test','tests/manager3-http.test.mjs'],
         [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR],$httpPipes,$root);
     m3check(is_resource($http)&&proc_close($http)===0,'Manager3 session, feed and transcript over HTTP');
@@ -391,7 +395,7 @@ PHP, $currentClass);
         [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR],$packagePipes,$root);
     m3check(is_resource($package)&&proc_close($package)===0,'Manager3 package switch and rollback');
     // Exercise separate build and receipt processes with disposable repositories only.
-    foreach (['build_source', 'ui_pair', 'app_core', 'app_switch', 'app_delivery'] as $suite) {
+    foreach (['build_source', 'ui_pair', 'app_core', 'app_switch', 'app_delivery', 'grant_journal'] as $suite) {
         $test = proc_open(['python3', '-B', 'tests/run_manager3_'.$suite.'.py'],
             [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $testPipes, $root);
         m3check(is_resource($test) && proc_close($test) === 0, 'Manager3 '.$suite);

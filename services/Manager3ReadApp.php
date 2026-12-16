@@ -1,0 +1,113 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/Manager3ReadPortV1.php';
+require_once __DIR__.'/Manager3ReadAccess.php';
+
+/** Installed APP adapter. Never load code or access rules from a release package. */
+final class Manager3ReadApp implements Manager3ReadPortV1
+{
+    private bool $started = false;
+
+    public function __construct(private readonly Closure $start, private readonly string $cookie) {}
+
+    /**
+     * Hand the opaque value only to the already admitted page, never in a URL.
+     * A login can replace the session cookie while retaining its CSRF value.
+     * This is a precondition for a read, never a source of identity or access.
+     */
+    public static function binding(): ?string
+    {
+        $actor = ManagerHttp::managerId();
+        $csrf = ManagerHttp::csrf();
+        if (session_status() !== PHP_SESSION_ACTIVE || session_id() === '' || $actor < 1 || $csrf === '') return null;
+        $role = Manager3ReadAccess::role($actor);
+        return $role === null ? null : self::sessionBinding($actor, $csrf, $role);
+    }
+
+    private static function sessionBinding(int $actor, string $csrf, string $role): string
+    {
+        return hash_hmac('sha256', 'manager3-read-v2|'.$role.'|'.$actor.'|'.$csrf, session_id());
+    }
+
+    private function begin(): int
+    {
+        if ($this->started || session_status() !== PHP_SESSION_NONE) self::deny(503);
+        $this->started = true;
+        ($this->start)();
+        $actor = ManagerHttp::managerId();
+        if ($actor < 1 || $this->cookie === '' || !hash_equals($this->cookie, session_id())) self::deny(401);
+        return $actor;
+    }
+
+    public function session(): array
+    {
+        $actor = $this->begin();
+        $csrf = ManagerHttp::csrf();
+        $role = Manager3ReadAccess::role($actor);
+        if ($role === null || $csrf === '' || session_id() === '' || $actor > 9007199254740991) self::deny(403);
+        $binding = self::sessionBinding($actor, $csrf, $role);
+        $current = Manager3ReadAccess::sessionActor($csrf);
+        if (!$current || $current() !== $actor) self::deny(403);
+        ProjectAccessService::initializeReadOnly();
+        $pdo = ConversationDb::connection();
+        if ($pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role
+            || $current() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) {
+            self::deny(403);
+        }
+        return ['ok'=>true, 'actorId'=>$actor, 'csrf'=>$csrf, 'binding'=>$binding];
+    }
+
+    private function admit(string $csrf, string $binding): array
+    {
+        $actor = $this->begin();
+        if (!ManagerHttp::validCsrf($csrf)) self::deny(403);
+        $role = Manager3ReadAccess::role($actor);
+        if ($role === null || !hash_equals(self::sessionBinding($actor, $csrf, $role), $binding)) self::deny(403);
+        return [$actor, $role];
+    }
+
+    private static function checked(?array $data, int $actor, string $role): array
+    {
+        if (!$data || $data['viewer_id'] !== $actor || Manager3ReadAccess::role($actor) !== $role) self::deny(403);
+        // Each snapshot validates access *after* its last session wait.
+        // Starting another session here could make that authorization stale.
+        return $data;
+    }
+
+    public function inbox(string $csrf, string $binding): array
+    {
+        [$actor, $role] = $this->admit($csrf, $binding);
+        require_once __DIR__.'/Manager3InboxSnapshot.php';
+        return self::checked(Manager3InboxSnapshot::fromSession($csrf), $actor, $role);
+    }
+
+    public function conversation(string $csrf, string $binding, int $id): array
+    {
+        [$actor, $role] = $this->admit($csrf, $binding);
+        require_once __DIR__.'/Manager3ConversationSnapshot.php';
+        return self::checked(Manager3ConversationSnapshot::fromSession($id, $csrf), $actor, $role);
+    }
+
+    public function attachment(string $csrf, string $binding, int $id, int $message, int $index, string $revision): array
+    {
+        [$actor, $role] = $this->admit($csrf, $binding);
+        require_once __DIR__.'/Manager3ConversationSnapshot.php';
+        $file = Manager3ConversationSnapshot::openAttachment($id,$message,$index,$revision,$csrf);
+        if ($file === null) self::deny(403);
+        try {
+            $sameRole = Manager3ReadAccess::role($actor) === $role;
+        } finally {
+            if (empty($sameRole) && is_resource($file['stream'] ?? null)) fclose($file['stream']);
+        }
+        if (!$sameRole) self::deny(403);
+        if (!$file) self::deny(404);
+        if (!empty($file['too_large'])) self::deny(413);
+        return $file;
+    }
+
+    private static function deny(int $status): never
+    {
+        throw new Manager3ReadDenied('unavailable', $status);
+    }
+}

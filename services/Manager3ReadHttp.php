@@ -1,29 +1,15 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/Manager3ReadAccess.php';
+require_once __DIR__.'/Manager3ReadApp.php';
 require_once __DIR__.'/Manager3ReadV1.php';
 
 /** Passive Manager3 reads. The endpoint supplies the canonical session starter. */
 final class Manager3ReadHttp
 {
-    /**
-     * Hand the opaque value only to the already admitted page, never in a URL.
-     * A login can replace the session cookie while retaining its CSRF value.
-     * This is a precondition for a read, never a source of identity or access.
-     */
     public static function binding(): ?string
     {
-        $actor = ManagerHttp::managerId();
-        $csrf = ManagerHttp::csrf();
-        if (session_status() !== PHP_SESSION_ACTIVE || session_id() === '' || $actor < 1 || $csrf === '') return null;
-        $role = Manager3ReadAccess::role($actor);
-        return $role === null ? null : self::sessionBinding($actor, $csrf, $role);
-    }
-
-    private static function sessionBinding(int $actor, string $csrf, string $role): string
-    {
-        return hash_hmac('sha256', 'manager3-read-v2|'.$role.'|'.$actor.'|'.$csrf, session_id());
+        return Manager3ReadApp::binding();
     }
 
     /** Invoke with the canonical Manager configuration loaded, before session start. */
@@ -87,31 +73,14 @@ final class Manager3ReadHttp
                 require_once __DIR__.'/Manager3WorkspaceAssets.php';
                 $profile = Manager3WorkspaceAssets::transcriptProfile(dirname(__DIR__));
             }
-            $start();
-            $actor = ManagerHttp::managerId();
-            if ($actor < 1 || !hash_equals($cookie, session_id())) self::deny(401);
-            if ($action === 'session') self::session($actor);
-            if (!ManagerHttp::validCsrf($csrf)) self::deny(403);
-            $role = Manager3ReadAccess::role($actor);
-            if ($role === null || !hash_equals(self::sessionBinding($actor, $csrf, $role), $binding)) self::deny(403);
-            // A session requires neither projection. The list must also load without
-            // the transcript, media and prepared reply integrations.
-            if ($action === 'inbox') {
-                require_once __DIR__.'/Manager3InboxSnapshot.php';
-            } else {
-                require_once __DIR__.'/Manager3ConversationSnapshot.php';
+            $app = new Manager3ReadApp($start, $cookie);
+            if ($action === 'session') {
+                $session = $app->session();
+                header('X-Manager3-Read: '.Manager3ReadV1::VERSION);
+                ManagerHttp::respond($session);
             }
             if ($action === 'attachment') {
-                $file = Manager3ConversationSnapshot::openAttachment($cid,$mid,$index,$revision,$csrf);
-                if ($file === null) self::deny(403);
-                try {
-                    $sameRole = Manager3ReadAccess::role($actor) === $role;
-                } finally {
-                    if (empty($sameRole) && is_resource($file['stream'] ?? null)) fclose($file['stream']);
-                }
-                if (!$sameRole) self::deny(403);
-                if (!$file) self::deny(404);
-                if (!empty($file['too_large'])) self::deny(413);
+                $file = $app->attachment($csrf, $binding, $cid, $mid, $index, $revision);
                 // Telegram wraps some audio and documents as octet-stream.
                 // Only types on the byte-verified allowlist below are rendered.
                 if ($file['mime'] === 'application/octet-stream') {
@@ -130,39 +99,18 @@ final class Manager3ReadHttp
                 try { fpassthru($file['stream']); } finally { fclose($file['stream']); }
                 exit;
             }
-            $data = $action === 'inbox'
-                ? Manager3InboxSnapshot::fromSession($csrf)
-                : Manager3ConversationSnapshot::fromSession($cid, $csrf);
-            if (!$data || $data['viewer_id'] !== $actor || Manager3ReadAccess::role($actor) !== $role) self::deny(403);
-            // Each snapshot validates access *after* its last session wait.
-            // Starting another session here could make that authorization stale.
-            [$data, $digest] = Manager3ReadV1::project($action, $data, $binding,
-                ($profile ?? null) === 'conditional' ? ($_SERVER['HTTP_X_MANAGER3_TRANSCRIPT'] ?? '') : '');
+            [$data, $digest] = Manager3ReadV1::read($app, $csrf, $binding,
+                $action === 'conversation' ? $cid : null, $profile ?? null,
+                $_SERVER['HTTP_X_MANAGER3_TRANSCRIPT'] ?? '');
             if (isset($profile)) header('X-Manager3-Profile: '.$profile);
             if ($digest !== null) header('X-Manager3-Transcript: '.$digest);
             header('X-Manager3-Read: '.Manager3ReadV1::VERSION);
             ManagerHttp::respond($data);
+        } catch (Manager3ReadDenied $denied) {
+            self::deny($denied->getCode());
         } catch (Throwable $ignored) {
             self::deny(503);
         }
-    }
-
-    private static function session(int $actor): never
-    {
-        $csrf = ManagerHttp::csrf();
-        $role = Manager3ReadAccess::role($actor);
-        if ($role === null || $csrf === '' || session_id() === '' || $actor > 9007199254740991) self::deny(403);
-        $binding = self::sessionBinding($actor, $csrf, $role);
-        $current = Manager3ReadAccess::sessionActor($csrf);
-        if (!$current || $current() !== $actor) self::deny(403);
-        ProjectAccessService::initializeReadOnly();
-        $pdo = ConversationDb::connection();
-        if ($pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role
-            || $current() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) {
-            self::deny(403);
-        }
-        header('X-Manager3-Read: '.Manager3ReadV1::VERSION);
-        ManagerHttp::respond(['ok'=>true, 'actorId'=>$actor, 'csrf'=>$csrf, 'binding'=>$binding]);
     }
 
     private static function deny(int $status): never

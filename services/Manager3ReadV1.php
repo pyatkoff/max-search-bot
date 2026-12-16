@@ -6,6 +6,24 @@ final class Manager3ReadV1
 {
     public const VERSION = '1';
 
+    /** A profile changes only representation, never authorization or the transcript identity. */
+    public static function read(Manager3ReadPortV1 $app, string $csrf, string $binding,
+        ?int $conversation, ?string $profile, string $previous): array
+    {
+        if (self::VERSION !== Manager3ReadPortV1::VERSION) throw new LogicException('manager3_contract');
+        if ($conversation === null && $profile === null) {
+            return self::project('inbox', $app->inbox($csrf, $binding), $binding, '');
+        }
+        if ($conversation === null || $conversation < 1 || !in_array($profile, ['full','conditional'], true)) {
+            throw new UnexpectedValueException('manager3_profile');
+        }
+        $data = $app->conversation($csrf, $binding, $conversation);
+        if (($data['conversation']['id'] ?? null) !== $conversation) {
+            throw new UnexpectedValueException('manager3_conversation');
+        }
+        return self::project('conversation', $data, $binding, $profile === 'conditional' ? $previous : '');
+    }
+
     /** Keep source order for existing hashes. An object in a scalar slot is not a v1 value. */
     private static function fields(array $row, array $required, array $optional = []): array
     {
@@ -36,6 +54,28 @@ final class Manager3ReadV1
         return array_map($project, $rows);
     }
 
+    /** The APP owns suggestion selection. Check only the returned snapshot's internal links. */
+    private static function checkConversation(array $data): void
+    {
+        $id = $data['conversation']['id'];
+        $latest = null;
+        foreach ($data['messages'] as $message) {
+            if ($message['conversation_id'] !== $id) {
+                throw new UnexpectedValueException('inconsistent_manager3_snapshot');
+            }
+            $latest = $message['id'];
+        }
+        $source = $data['current_source_id'];
+        $ghost = $data['ghost_audit'];
+        if ($ghost === null && $source === null) return;
+        if ($ghost === null || $ghost['state'] !== 'ready'
+            || $ghost['viewer_id'] !== $data['viewer_id'] || $ghost['conversation_id'] !== $id
+            || $source === null || $source < 1 || $ghost['last_tourist_message_id'] !== $source
+            || !is_int($latest) || $latest < 1 || $ghost['latest_message_id'] !== $latest) {
+            throw new UnexpectedValueException('inconsistent_manager3_snapshot');
+        }
+    }
+
     /** @return array{array, ?string} JSON body and optional transcript digest */
     public static function project(string $action, array $snapshot, string $binding, string $previous): array
     {
@@ -48,6 +88,9 @@ final class Manager3ReadV1
         $data = array_intersect_key($snapshot, array_flip($fields));
         if (count($data) !== count($fields) || $data['ok'] !== true) {
             throw new UnexpectedValueException('incomplete_manager3_snapshot');
+        }
+        if (!is_int($data['viewer_id']) || $data['viewer_id'] < 1) {
+            throw new UnexpectedValueException('inconsistent_manager3_snapshot');
         }
         if ($action === 'inbox') {
             if (!is_bool($data['has_more'])) throw new UnexpectedValueException('invalid_manager3_page');
@@ -67,6 +110,8 @@ final class Manager3ReadV1
             $data['ghost_audit'] = self::fields($data['ghost_audit'], ['viewer_id','conversation_id','state',
                 'draft','expires_at','latest_message_id','last_tourist_message_id']);
         }
+
+        self::checkConversation($data);
 
         // Preserve the digest of already open v1 tabs. Ghost may change independently.
         $transcript = $data;
