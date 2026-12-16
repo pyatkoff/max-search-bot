@@ -1,6 +1,9 @@
 name: Release CI completion observer
 
 on:
+  push:
+    branches: ['prep/m3-boundary-archive114']
+    paths: ['.github/workflows/release-ci-observer.yml']
   workflow_run:
     workflows:
       - Regression tests
@@ -28,10 +31,88 @@ permissions:
   issues: read
 
 concurrency:
-  group: release-ci-observe-${{ github.event.workflow_run.head_sha }}
+  group: release-ci-observe-${{ github.event.workflow_run.head_sha || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  verify-archive114:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/prep/m3-boundary-archive114' &&
+      github.event.before == '0a23257e6c9f5f12de0a8526402376c4d66b7704' &&
+      github.event.sender.id == 226193297 && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0a23257e6c9f5f12de0a8526402376c4d66b7704
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check immutable inputs
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = 0a23257e6c9f5f12de0a8526402376c4d66b7704
+          git cat-file -e '2e6063b427d2fec0fa90b35bd3206aebd05f7748^{commit}'
+      - name: Check the pinned archive114 snapshot read-only
+        run: |
+          set -eu
+          git diff --check 39f54cde830a059b80aec2c9764073a2070c7c01 HEAD
+          php tools/required_checks_inventory.php --compact >/dev/null
+          python3 -B tests/run_manager3_grant_journal.py
+          python3 -I -S -B - <<'PY'
+          import sys, subprocess, types
+          from types import SimpleNamespace as NS
+          from pathlib import Path
+          def module(name,data):
+              m=types.ModuleType(name)
+              sys.modules[name]=m
+              exec(compile(data,name,'exec'),m.__dict__)
+              return m
+          old=module('bridge',subprocess.check_output(['git','show','272a4ed033e79052022a4048a0afe9d1902a36d9:tools/manager3_ui_journal.py']))
+          new=module('issuer',Path('tools/manager3_ui_journal.py').read_bytes())
+          base='a'*40
+          version='b'*64+'-'+new._hash(base.encode())
+          s=NS(installed=base,sequence=0,ready=True,tip='0'*64,active='bundled',stack=[],runs=set(),slot=None)
+          records=[]
+          def propose(mod,idx,action,grant=True):
+              slot=dict(comment_id=123,owner_id=1,updated_at='2026-12-16T10:00:00Z' if idx<3 else '2026-12-16T10:05:00Z')
+              if grant: slot['grant_at']='2026-12-16T10:%02d:00Z'%(idx*2)
+              owner=dict(pr=10,slot=slot,base=base,source='c'*40,version=version,previous='bundled')
+              args=dict(action=action,merge='d'*40,run_id=str(idx),record_sha256='f'*64)
+              intent=dict(operation='manager3_interface_rotation',**args,active=s.active,
+                  target=version if action=='publish' else 'bundled',installed=base,source=owner['source'],
+                  publisher_sha256=new._hash(new._wire(owner)),review_sha256='e'*64,revoked=False)
+              return mod.next_operation(s,intent,dict(owner,**args))
+          def observe(mod,data):
+              s.slot,_=mod._transition(data,s.sequence,s.tip,s.stack,s.slot,s.runs,[])
+              s.active=s.stack[-1]['version'] if s.stack else 'bundled'
+              s.tip=mod._hash(data)
+              s.sequence+=1
+          for i,a in [(1,'publish'),(2,'restore')]:
+              data=propose(new,i,a)
+              records.append(data)
+              observe(new,data)
+          assert s.active=='bundled'
+          before=repr(s)
+          s=NS(installed=base,sequence=0,ready=True,tip='0'*64,active='bundled',stack=[],runs=set(),slot=None)
+          for data in records: observe(old,data)
+          assert repr(s)==before
+          try: propose(old,3,'publish',False)
+          except ValueError: pass
+          else: raise AssertionError('downgrade accepted')
+          assert repr(s)==before
+          for i,a in [(4,'publish'),(5,'restore')]:
+              observe(new,propose(new,i,a))
+          assert s.active=='bundled' and s.sequence==4 and s.runs=={'1','2','4','5'}
+          print('PASS actual 272a4ed0 replay, v1 downgrade stopped before write, v2 resumed and restored')
+          PY
+          node tests/run_manager3_app_admission.js
+          node tests/release_priority_admission_regression.js
+          python3 -B tests/run_manager3_app_delivery.py
+          python3 -B tests/run_deploy_manager3_guard.py
+
   observe:
     if: github.repository == 'pyatkoff/max-search-bot' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
