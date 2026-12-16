@@ -19,6 +19,7 @@ final class ManagerClientEventService
         'manager_message'=>'Ответ менеджера записан в переписку',
         'manager_message_failed'=>'Зафиксирована ошибка отправки ответа',
         'manager_message_edited'=>'Ответ менеджера изменён',
+        'max2_tour_choice'=>'Клиент выбрал тур в MAX',
         'channel_post_entry'=>'Переход из публикации',
     ];
 
@@ -109,6 +110,11 @@ final class ManagerClientEventService
         $view=['key'=>$kind.':'.(int)$row['id'],'kind'=>$kind,'created_at'=>(string)$row['created_at'],'actor'=>$who,'title'=>'','details'=>[]];
         if ($kind==='event') {
             $view['title']=self::EVENTS[$row['event_type']];
+            if($row['event_type']==='max2_tour_choice'){
+                require_once __DIR__.'/MaxHotelChoice.php';
+                $choice=json_decode((string)$row['payload_json'],true)['choice']??null;
+                if(is_array($choice))$view['details']=MaxHotelChoice::details($choice);
+            }
             // Display only: the raw database time already owns ordering and cursor.
             $recordedAt=ConversationRecordClock::read($row['payload_json']??null);
             if ($recordedAt!==null) $view['created_at']=gmdate('Y-m-d\TH:i:s\Z',$recordedAt);
