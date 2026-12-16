@@ -1,6 +1,9 @@
 name: Manager3 interface request
 run-name: "m3-ui:v1:${{ inputs.action }}:${{ inputs.slot_id }}:${{ inputs.slot_updated_at }}"
 on:
+  push:
+    branches: [prep/m3-reconcile-2067-1ac8d1e7]
+    paths: ['.github/workflows/manager3-ui-route.yml']
   workflow_dispatch:
     inputs:
       action:
@@ -45,6 +48,33 @@ permissions:
   pull-requests: read
 
 jobs:
+  compare-originals:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/prep/m3-reconcile-2067-1ac8d1e7' &&
+      github.event.before == '26af5c2cfbb6244b4093929b51150d689e0c5e37' &&
+      github.event.sender.id == 226193297 && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 26af5c2cfbb6244b4093929b51150d689e0c5e37
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check immutable inputs and local fixtures only
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = 26af5c2cfbb6244b4093929b51150d689e0c5e37
+          git cat-file -e '2e6063b427d2fec0fa90b35bd3206aebd05f7748^{commit}'
+          node tests/manager3_2067_history_cases.js
+          node tests/manager3_2067_evidence_cases.js
+      - name: Read original receipts and compare both public asset sets
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/manager3_2067_evidence.js --expected
+
   prepare:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' && github.ref == 'refs/heads/main' &&
