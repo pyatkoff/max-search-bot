@@ -1,6 +1,9 @@
 name: Release CI completion observer
 
 on:
+  push:
+    branches: ['prep/m3-app-2070-pair119']
+    paths: ['.github/workflows/release-ci-observer.yml']
   workflow_run:
     workflows:
       - Regression tests
@@ -28,10 +31,55 @@ permissions:
   issues: read
 
 concurrency:
-  group: release-ci-observe-${{ github.event.workflow_run.head_sha }}
+  group: release-ci-observe-${{ github.event.workflow_run.head_sha || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  verify-pair119:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/prep/m3-app-2070-pair119' &&
+      github.event.before == 'f77f0f0c54d8ecab72bcb41989eb9bb4deadd7b5' &&
+      github.event.sender.id == 226193297 && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f77f0f0c54d8ecab72bcb41989eb9bb4deadd7b5
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check immutable inputs
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = f77f0f0c54d8ecab72bcb41989eb9bb4deadd7b5
+          git cat-file -e '2e6063b427d2fec0fa90b35bd3206aebd05f7748^{commit}'
+      - name: Check the pinned pair119 snapshot read-only
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          unset GITHUB_TOKEN
+          test "$(git rev-parse HEAD^{tree})" = 8680f8b85e93b1dd2030e96ecd67d1bba8f8c26e
+          test "$(git rev-parse b3124b7ca36a9ec19e0b16970bf626eb170337ea^{tree})" = 46663a09f0d7a5ad19eb1e70f1eb3a48d33cd874
+          test "$(git merge-base HEAD b3124b7ca36a9ec19e0b16970bf626eb170337ea)" = 272a4ed033e79052022a4048a0afe9d1902a36d9
+          tree=$(git merge-tree --write-tree b3124b7ca36a9ec19e0b16970bf626eb170337ea HEAD)
+          combined=$(git -c user.name=Fixture -c user.email=fixture@example.invalid commit-tree "$tree" -p b3124b7ca36a9ec19e0b16970bf626eb170337ea -p HEAD -m 'Synthetic test of the two staged components')
+          git worktree add --detach "$RUNNER_TEMP/combined" "$combined"
+          cd "$RUNNER_TEMP/combined"
+          test "$(git rev-parse HEAD:tests/required_checks_manifest.php)" = 7081f1b564b9b1ea9435db464b37007525548178
+          echo "result104 combined_tree=$tree"
+          failed=0
+          check_component() {
+            if "$@"; then echo "result104 passed $*"; else echo "result104 failed $*"; failed=1; fi
+          }
+          check_component python3 -B tests/check_ci_workflow_scopes.py
+          check_component php tests/run_required_checks_inventory_regression.php
+          check_component php tests/run_max2_common_value_v2_regression.php
+          check_component php tests/run_manager3_preview_regression.php
+          test "$failed" = 0
+
   observe:
     if: github.repository == 'pyatkoff/max-search-bot' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
