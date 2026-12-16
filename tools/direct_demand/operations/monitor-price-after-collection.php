@@ -2007,6 +2007,7 @@ try{
             $out['held_ids'][]=$tv;
             $detail=['tourvisor_hotel_id'=>$tv,'reason'=>$localOutcome];
             if ($channelStatus!==null) $detail['channel_status']=$channelStatus;
+            if (($failure['error']??null)==='max_edit_window_closed' && $maxAttempt===null) $detail['max_skip']='max_edit_window_closed';
             if (isset($telegramCandidate)) $detail['telegram_candidate']=$telegramCandidate;
             if (!empty($telegramCandidate) && ($channelStatus['telegram']??null)==='confirmed') {
                 $detail['telegram_delivery_verified_at']=gmdate('c');

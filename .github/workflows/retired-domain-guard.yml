@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, review/price-max-68661-original-20261215, review/price-max-attempt-status-20261216, review/price-max-ack-20261216, review/price-channel-receipts-20261216]
+    branches: [main, review/price-max-68661-original-20261215, review/price-max-attempt-status-20261216, review/price-max-ack-20261216, review/price-channel-receipts-20261216, review/price-max-seven-days-20261216]
 
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
           echo 'RETIRED_DOMAIN_REFERENCES=0'
 
   price-receipts:
-    if: github.ref == 'refs/heads/review/price-max-attempt-status-20261216' || github.ref == 'refs/heads/review/price-max-ack-20261216' || github.ref == 'refs/heads/review/price-channel-receipts-20261216'
+    if: github.ref == 'refs/heads/review/price-max-attempt-status-20261216' || github.ref == 'refs/heads/review/price-max-ack-20261216' || github.ref == 'refs/heads/review/price-channel-receipts-20261216' || github.ref == 'refs/heads/review/price-max-seven-days-20261216'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
