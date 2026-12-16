@@ -474,6 +474,26 @@ check(set(route_inputs) == {'action', 'previous', 'pr_number', 'source_sha', 'co
 check(set(route['jobs']) == {'prepare', 'manager3-interface'} and
       route['jobs']['manager3-interface']['concurrency'] == {'group':'production-deploy', 'cancel-in-progress':False},
       'Manager3 retains the original deployment mutex')
+ui_steps = route['jobs']['manager3-interface']['steps']
+check(len(ui_steps) == 6 and
+      [step.get('uses') for step in ui_steps[:2]] == ['actions/checkout@v4'] * 2 and
+      all(step['with']['persist-credentials'] is False for step in ui_steps[:2]),
+      'Reviewed Manager3 checkout layout')
+admit_ui, switch_ui, save_ui, verify_ui = ui_steps[2:]
+check(admit_ui == {
+    'name': 'Recheck Manager3 admission before server access',
+    'id': 'admission',
+    'env': {'GITHUB_TOKEN': '${{ github.token }}', 'PREPARED_BINDING': '${{ needs.prepare.outputs.binding }}'},
+    'run': 'node tools/manager3_app_publish.js admit'},
+    'Admission stays read-only before the server channel')
+check(switch_ui['name'] == 'Revalidate and switch the installed Manager3 interface' and
+      switch_ui['run'] == 'node tools/manager3_app_publish.js publish' and
+      switch_ui['env']['ADMISSION_SHA256'] == '${{ steps.admission.outputs.decision_sha256 }}' and
+      switch_ui['env']['PREPARED_BINDING'] == '${{ needs.prepare.outputs.binding }}' and
+      'if' not in switch_ui and 'continue-on-error' not in switch_ui and
+      save_ui['if'] == "always() && steps.admission.outcome == 'success'" and
+      verify_ui['run'] == 'node tools/manager3_app_publish.js verify-archive' and
+      'if' not in verify_ui, 'Refused admission must skip switch, archive and readback')
 close = tail_workflow['jobs']['release-slot']
 check(close['needs'] == 'configure', 'value operation must finish or be declared skipped before closing')
 expected_close_if = (

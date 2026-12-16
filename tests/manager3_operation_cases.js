@@ -66,7 +66,7 @@ module.exports=async function cases({setup,result,f}) {
     const job=(name,id,steps)=>({name,id,run_id:run.id,run_attempt:1,head_sha:base,
       status:'completed',conclusion:'success',steps:steps.map(step)});
     const jobs=list('jobs',[job('prepare',12,['Check APP authority and rehearse both directions before the shared window']),
-      job('manager3-interface',13,['Revalidate and switch the installed Manager3 interface','Preserve the Manager3 result',ops.terminal])]);
+      job('manager3-interface',13,['Recheck Manager3 admission before server access','Revalidate and switch the installed Manager3 interface','Preserve the Manager3 result',ops.terminal])]);
     const proof={publisher:p,receipt,pin,slot,binding:R.digest({decision,pin}),https:'verified',resources:8,verified_at:run.updated_at};
     const zip=storedZip('manager3-result.json',proof);
     const meta={id:88,name:'manager3-confirmed-'+run.id,expired:false,size_in_bytes:zip.length,
@@ -293,6 +293,50 @@ module.exports=async function cases({setup,result,f}) {
     jobs.jobs[1].conclusion='failure';
     await assert.rejects(ops.withoutCleanRefusals(api,[failed],slot.comment_id));
     await assert.rejects(ops.inspect(api,[failed],concurrent,app.binding,{}));
+    // #2075 failed its first authorization inside the writer job. The old
+    // combined step, lost replies and every attempted switch stay unknown.
+    // Only the new read-only gate and an explicitly skipped switch qualify.
+    const rejected=async()=>{
+      await assert.rejects(ops.inspect(probe,[failed],concurrent,app.binding,{}));
+      await assert.rejects(ops.withoutCleanRefusals(probe,[failed],slot.comment_id));
+    };
+    let archives=[];
+    const probe=async(method,path)=>{
+      assert.equal(method,'GET');
+      if(path===R.API_ROOT+'/actions/runs/'+run.id+'/artifacts?per_page=100')return list('artifacts',archives);
+      return api(method,path);
+    };
+    const [prep,writer]=jobs.jobs;
+    prep.conclusion='success';
+    const checkout='Run actions/checkout@v4';
+    const snapshot=['Set up job',checkout,checkout,'Recheck Manager3 admission before server access',
+      'Revalidate and switch the installed Manager3 interface','Preserve the Manager3 result',
+      ops.terminal+' —  — ','Post '+checkout,'Post '+checkout,'Complete job']
+      .map((name,i)=>({...step(name),number:i+1,conclusion:i===3?'failure':i>=4&&i<=6?'skipped':'success'}));
+    writer.steps=snapshot;
+    assert.equal((await ops.inspect(probe,[failed],concurrent,app.binding,{}))[0].state,'no_write');
+    assert.deepEqual(await ops.withoutCleanRefusals(probe,[failed],slot.comment_id),[]);
+    for (const mutate of [
+      a=>a.splice(3,1), a=>a.splice(4,1), a=>a.push({...a[4],number:12}),
+      a=>a[3].conclusion='success', a=>a[3].name='other', a=>a[4].status='in_progress',
+      a=>a[4].conclusion='failure', a=>a[4].conclusion='success',
+      a=>a[4].number=3, a=>a[5].conclusion='success', a=>a[6].conclusion='failure',
+      a=>a[2].name='extra operation', a=>a[9].conclusion='cancelled'
+    ]) {
+      writer.steps=structuredClone(snapshot);
+      mutate(writer.steps);
+      await rejected();
+    }
+    writer.steps=snapshot;
+    archives=[meta];
+    await rejected();
+    archives=[];
+    prep.conclusion='failure';
+    await rejected();
+    prep.conclusion='success';
+    writer.id=prep.id;
+    await rejected();
+    console.log('PASS isolated pre-channel refusal and 16 ambiguous histories, both readers',action);
     assert.deepEqual(state.comment,unchanged);
   }
   console.log('PASS independent Manager3 grants, APP terminal unchanged, report failure, no-write and uncertain operations');
