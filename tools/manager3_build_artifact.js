@@ -38,8 +38,10 @@ function scope(repository, base, source) {
   const css = ['manager3/assets/manager3.css','manager3/manager3-inbox.css'];
   const js = ['manager3/assets/manager3.js',
     'manager3/manager3-reader.mjs','manager3/manager3-inbox.mjs'];
-  check(names.every(n=>css.includes(n) || js.includes(n)), 'build_requires_app');
-  return names.some(n=>js.includes(n)) ? (names.some(n=>css.includes(n))?'css+js':'js') : 'css';
+  const read = 'manager3/read-profile.json';
+  check(names.every(n=>css.includes(n) || js.includes(n) || n===read), 'build_requires_app');
+  return [names.some(n=>css.includes(n)) && 'css', names.some(n=>js.includes(n)) && 'js',
+    names.includes(read) && 'read'].filter(Boolean).join('+');
 }
 
 function recipient(cert, fingerprint) {
@@ -120,7 +122,7 @@ async function inspectBuildArtifact(context, inspect) {
   const pin = R.clone(expected);
   check(R.keys(pin,['base','source','reviewed','review_sha256','merge','kind','version','certificate_sha256','sealed_sha256',
     'transfer_sha256','zip_sha256','run_id','repository_id','job_id','artifact_id','upload_number',
-    'receiver_run_id','receiver_job_id']) && ['css','js','css+js'].includes(pin.kind)
+    'receiver_run_id','receiver_job_id']) && ['css','js','css+js','read','css+read','js+read','css+js+read'].includes(pin.kind)
     && [pin.run_id,pin.repository_id,pin.job_id,pin.artifact_id,pin.upload_number,
       pin.receiver_run_id,pin.receiver_job_id].every(id)
     && [pin.base,pin.source,pin.merge,pin.reviewed].every(R.sha)

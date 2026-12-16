@@ -81,6 +81,12 @@ final class Manager3ReadHttp
             $cookie = $_COOKIE['anytour_manager_panel'] ?? null;
             if (!is_string($cookie) || $cookie === '') self::deny(401);
             if (session_status() !== PHP_SESSION_NONE) self::deny(503);
+            // Take the release snapshot before starting the session. No registry
+            // wait may intervene between the final ACL check and the response.
+            if ($action === 'conversation') {
+                require_once __DIR__.'/Manager3WorkspaceAssets.php';
+                $profile = Manager3WorkspaceAssets::transcriptProfile(dirname(__DIR__));
+            }
             $start();
             $actor = ManagerHttp::managerId();
             if ($actor < 1 || !hash_equals($cookie, session_id())) self::deny(401);
@@ -131,7 +137,8 @@ final class Manager3ReadHttp
             // Each snapshot validates access *after* its last session wait.
             // Starting another session here could make that authorization stale.
             [$data, $digest] = Manager3ReadV1::project($action, $data, $binding,
-                $_SERVER['HTTP_X_MANAGER3_TRANSCRIPT'] ?? '');
+                ($profile ?? null) === 'conditional' ? ($_SERVER['HTTP_X_MANAGER3_TRANSCRIPT'] ?? '') : '');
+            if (isset($profile)) header('X-Manager3-Profile: '.$profile);
             if ($digest !== null) header('X-Manager3-Transcript: '.$digest);
             header('X-Manager3-Read: '.Manager3ReadV1::VERSION);
             ManagerHttp::respond($data);

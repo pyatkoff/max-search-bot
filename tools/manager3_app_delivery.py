@@ -62,6 +62,10 @@ def prepare(repo, publisher, rehearse):
     # a fabricated commit, installation SHA, mixed review or production reset.
     proof = observe_source(repo, base, source, source)
     require(proof['version'] == publisher['version'])
+    require(publisher['action'] in ROTATIONS or 'read_manifest' not in proof)
+    require(proof['assets'] != proof['bundled'] or 'read_manifest' in proof)
+    if 'read_manifest' in proof and publisher.get('previous') == 'bundled':
+        require(proof['assets'] == proof['bundled'])
     _lineage(repo, base, source, proof['changed'])
     if rehearse:
         check = page.preflight(repo, base, source, interface=True)
@@ -121,7 +125,7 @@ def _lock_set(stack, paths, live, cutoff):
     return fds
 
 
-def _acquire(stack, app, temp, publisher, live, deadline, expires):
+def _acquire(stack, app, temp, publisher, live, deadline, expires, plan, staged):
     private = app.parent / 'max-search-bot-private-logs'
     root, history = private / 'manager3-ui-releases', private / 'manager3-ui-operations'
     names = os.listdir(private)
@@ -157,6 +161,21 @@ def _acquire(stack, app, temp, publisher, live, deadline, expires):
         fds.append(fd)
         for path in (fresh / 'available', fresh, spool):
             _sync_dir(path)
+        # The first rename creates durable publisher state. Check the APP
+        # again after any lock wait, before either directory becomes visible.
+        locks = _Locks(app, *fds)
+        held = locks.outer()
+        writer = locks.receipt(plan.writer_state)
+        plan.received._current(app)
+        for name, data in plan.received.expected.core:
+            _same(app / name, data)
+        for name, data in plan.received.expected.files:
+            _same(staged / name, data)
+        plan.received._current(app)
+        _exclusive(spool / 'operation.lock', fd, 'APP')
+        require(locks.receipt(plan.writer_state) == writer and locks.outer() == held)
+        require(not {root.name, history.name}.intersection(os.listdir(private)))
+        live()
         for directory in (fresh, spool):
             directory.rename(private / directory.name)
             _sync_dir(private)
@@ -204,6 +223,13 @@ def install(app, temp, meta, stream, refresh):
     switch = prepare_received_switch(repo, pin, installed=base, installed_repo=app,
                                      record_digest=publisher['record_sha256'], read_record=lambda: record)
     plan = prepare_first_switch(switch, app)
+    manifest = dict(switch.expected.files)['manifest.json'].decode()
+    if 'read' in json.loads(manifest):
+        require(publisher['action'] in ROTATIONS and pin.get('read_manifest') == manifest)
+        if publisher['previous'] == 'bundled':
+            require(pin['assets'] == pin['bundled'])
+    else:
+        require('read_manifest' not in pin and pin['assets'] != pin['bundled'])
     version = pin['version']
     staged = temp / 'package' / version
     for name in staged.iterdir():
@@ -223,7 +249,7 @@ def install(app, temp, meta, stream, refresh):
         return True
 
     with ExitStack() as stack:
-        locks = _acquire(stack, app, temp, publisher, live, deadline, expires)
+        locks = _acquire(stack, app, temp, publisher, live, deadline, expires, plan, staged)
         if publisher['action'] in ROTATIONS:
             from manager3_app_rotation import rotate
             result = rotate(plan, locks, pin, publisher, staged, live)

@@ -32,6 +32,7 @@ class Delivery(DeliveryLockCases, unittest.TestCase):
         source.setUp()
         for name in writer.DEPENDENCY_ROOTS:
             (source.repo / name).mkdir(exist_ok=True)
+        (source.repo / ui.READ_PROFILE).write_bytes(ui.DEFAULT_READ)
         base = source.commit('tools/fixture.py', 'config/fixture.php', 'migrations/fixture.php')
         head = source.commit(ui.INTERFACE['reader.css'], ui.INTERFACE['reader.js'])
         merge = source.git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
@@ -148,6 +149,77 @@ class Delivery(DeliveryLockCases, unittest.TestCase):
         self.assertFalse((self.registry/'current').is_symlink())
         self.assertEqual(len(list(self.history.glob('confirmed-rotation-*'))),4)
         self.assertEqual(ui.git(self.app,'status','--porcelain'),b'')
+
+    def full_profile(self, start, pr, *, change_ui=False):
+        src = self.source
+        src.git('checkout', '-q', '--detach', start)
+        (src.repo / ui.READ_PROFILE).write_bytes(ui.FULL_READ)
+        if change_ui:
+            with (src.repo / ui.INTERFACE['reader.js']).open('ab') as stream:
+                stream.write(b'\n/* next */\n')
+        head = src.commit()
+        owner = self.decision['publisher']
+        base = owner['base']
+        merge = src.git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
+                        'commit-tree', head+'^{tree}', '-p',base, '-p',head,'-m','read profile')
+        return dict(owner, pr=pr, source=head, merge=merge,
+                    version=ui.package(src.repo,base,head,interface=True)[0]['version'])
+
+    def test_mixed_read_profile_never_provisions_the_first_registry(self):
+        mixed = self.full_profile(self.decision['publisher']['source'],17)
+        with self.assertRaises(ValueError):
+            self.rotate(mixed,'publish','bundled',1)
+        self.assertFalse(self.registry.exists() or self.history.exists())
+
+    def test_compatible_app_retains_profile_and_requires_exact_retirement(self):
+        first = self.decision['publisher']
+        self.rotate(first,'publish','bundled',1)
+        full = self.full_profile(first['source'],16)
+        active = self.rotate(full,'publish',first['version'],2)
+        base = self.advance_app(first, 'README.md')
+        same_ui = self.successor(body=b'\n/* fixture */\n')
+        with self.assertRaises(ValueError):
+            self.rotate(same_ui,'retire',full['version'],3)
+        self.assertEqual((self.registry/'current').readlink(), self.registry/full['version'])
+        self.assertFalse((self.history/'pending').exists())
+        same = self.full_profile(same_ui['source'],17)
+        retired = self.rotate(same,'retire',full['version'],3,channel=True)
+        self.assertEqual(retired['installed'],base)
+        self.assertEqual(retired['retained'],active['served'])
+        self.assertEqual(retired['target'],'bundled')
+
+    def test_read_profile_on_bundled_changes_no_assets_and_restores(self):
+        full = self.full_profile(self.decision['publisher']['base'], 16)
+        result = self.rotate(full, 'publish', 'bundled', 1, channel=True)
+        self.assertEqual(result['served'], result['retained'])
+        self.assertEqual(self.rotate(full,'restore','bundled',2,channel=True)['target'], 'bundled')
+        self.assertFalse((self.registry/'current').is_symlink())
+
+    def test_read_profile_preserves_active_ui_and_switches_back_in_order(self):
+        first = self.decision['publisher']
+        initial = self.rotate(first,'publish','bundled',1)
+        full = self.full_profile(first['source'],16)
+        mixed = self.full_profile(first['source'],17,change_ui=True)
+        for wrong in [mixed, self.full_profile(first['base'],18)]:
+            with self.assertRaises(ValueError):
+                self.rotate(wrong,'publish',first['version'],2)
+            self.assertFalse((self.history/'pending').exists())
+            self.assertFalse((self.registry/wrong['version']).exists())
+        changed = self.rotate(full,'publish',first['version'],2,channel=True)
+        self.assertEqual(changed['served'],initial['served'])
+        self.assertEqual(changed['retained'],initial['served'])
+        self.assertNotEqual(changed['target'],initial['target'])
+        with self.assertRaises(ValueError):
+            self.rotate(self.successor(),'publish',full['version'],3)
+        self.assertFalse((self.history/'pending').exists())
+        newer = self.rotate(mixed,'publish',full['version'],3,channel=True)
+        self.assertNotEqual(newer['served'],initial['served'])
+        for previous, owner, index in [(full,mixed,4),(first,full,5)]:
+            restored = self.rotate(owner,'restore',previous['version'],index,channel=True)
+            self.assertEqual(restored['served'],initial['served'])
+            self.assertEqual(restored['target'],previous['version'])
+        self.assertEqual(ui.git(self.app,'status','--porcelain'),b'')
+        self.assertEqual(len(list(self.history.glob('confirmed-rotation-*'))),5)
 
     def advance_app(self, first, path):
         # Simulate the separately approved APP checkout and its writer receipt.

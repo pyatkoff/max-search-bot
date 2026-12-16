@@ -66,8 +66,8 @@ def observe_source(repo: Path, base: str, reviewed: str, source: str):
         if not re.fullmatch('[a-f0-9]{40}', ref) or ui.git(repo, 'cat-file', '-t', ref) != b'commit\n':
             raise ValueError('invalid revision')
     ui.git(repo, 'merge-base', '--is-ancestor', base, reviewed)
-    reviewed_files = _changed(repo, base, reviewed, (*ui.INTERFACE_CHANGES, *REVIEW_ONLY))
-    changed = _changed(repo, base, source, ui.INTERFACE_CHANGES)
+    reviewed_files = _changed(repo, base, reviewed, (*ui.RELEASE_CHANGES, *REVIEW_ONLY))
+    changed = _changed(repo, base, source, ui.RELEASE_CHANGES)
     if changed != reviewed_files.difference(REVIEW_ONLY):
         raise ValueError('incomplete Manager3 source')
     # Identical labels or a matching manifest cannot stand in for Git blob equality.
@@ -79,14 +79,17 @@ def observe_source(repo: Path, base: str, reviewed: str, source: str):
         receipt = ui.verify(repo, base, source, output, interface=True)
         manifest = json.loads((output / receipt['version'] / 'manifest.json').read_bytes())
     css = bool(changed.intersection(ui.STYLES.values()))
-    js = bool(changed.difference(ui.STYLES.values()))
+    js = bool(changed.difference(ui.STYLES.values(), (ui.READ_PROFILE,)))
+    kind = '+'.join(name for name, present in (
+        ('css', css), ('js', js), ('read', ui.READ_PROFILE in changed)) if present)
     # The receiver independently recomputes this exact wire format using
     # deployment_release.digest and the bytes it actually recovered.
     binding = dict(schema='anytour.manager3-reviewed-ui.v1', reviewed=reviewed, **receipt,
                    assets=manifest['assets'], bundled=bundled_digests(repo, base),
                    transfer_sha256=sha256(packet).hexdigest())
     return dict(phase='source_observation_only', **binding,
-                kind='css+js' if css and js else 'css' if css else 'js',
+                kind=kind,
+                **({'read_manifest': json.dumps(manifest, separators=(',', ':'))} if 'read' in manifest else {}),
                 changed=sorted(changed), review_only=sorted(reviewed_files - changed),
                 review_sha256=_digest(binding),
                 manager3_admitted=False, perform_actions=False)
@@ -192,7 +195,8 @@ def prepare_received_switch(repo, pin, *, installed_repo, installed, record_dige
     # Prepare exact API bytes once, before entering the publisher's lock.
     # Both the bundled and active paths already recheck core bytes and identity.
     api = ui.read_blobs(installed_repo, installed, READ_API)
-    snapshot = replace(snapshot, core=(*snapshot.core, *api.items()))
+    profile = ui.read_profile_base(installed_repo, installed)
+    snapshot = replace(snapshot, core=(*snapshot.core, *api.items(), *profile.items()))
     files = dict(snapshot.files)
     binding = dict(schema='anytour.manager3-reviewed-ui.v1', reviewed=reviewed, base=base,
                    source=source, version=version, transfer_sha256=transfer,

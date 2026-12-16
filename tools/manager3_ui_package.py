@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare or recheck a local Manager3 v1, CSS-only v2 or interface v3 package. No activation or deployment."""
+"""Prepare or recheck a local Manager3 v1, CSS-only v2 or interface v3/v4 package. No activation or deployment."""
 import argparse
 from hashlib import sha256
 from io import BytesIO
@@ -32,6 +32,11 @@ INTERFACE_INPUTS = (*STYLES.values(), SHELL_FILES['manager3.js'], *READER_MODULE
 # Only the presentation and response parser may change with the inbox.
 # Session lifecycle, transport and startup remain pinned to the installed CORE.
 INTERFACE_CHANGES = (*INTERFACE.values(), 'manager3/manager3-reader.mjs')
+# A reviewed profile is data in the manifest, never a downloadable asset.
+READ_PROFILE = 'manager3/read-profile.json'
+RELEASE_CHANGES = (*INTERFACE_CHANGES, READ_PROFILE)
+DEFAULT_READ = b'{"schema":"anytour.manager3-read.v1","transcript":"conditional"}\n'
+FULL_READ = b'{"schema":"anytour.manager3-read.v1","transcript":"full"}\n'
 INTERFACE_CORE = (*CORE, *LOADER, *STYLES.values())
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 1 << 20
@@ -86,6 +91,16 @@ def read_blobs(repo, ref, paths, *, mode_only=()):
     return blobs
 
 
+def read_profile_base(repo, base):
+    # Older APP trees and their transfers contain no profile at all.
+    if not git(repo, 'ls-tree', '-z', base, '--', READ_PROFILE):
+        return {}
+    profile = read_blobs(repo, base, (READ_PROFILE,))
+    if profile[READ_PROFILE] != DEFAULT_READ:
+        raise ValueError('incompatible Manager3 base read profile')
+    return profile
+
+
 def style_pair(repo, ref):
     blobs = read_blobs(repo, ref, STYLES.values())
     return {name: blobs[path] for name, path in STYLES.items()}
@@ -127,12 +142,18 @@ def package(repo, base, source, *, styles=False, interface=False):
                '--name-status', '-z', base, source, '--')
     shell, inbox = (b'M\0' + path.encode() + b'\0' for path in STYLES.values())
     allowed = (shell, inbox, shell + inbox, inbox + shell) if styles else (shell,)
+    read = None
     if interface:
         changes = diff.removesuffix(b'\0').split(b'\0')
         paths = changes[1::2]
         if (not diff.endswith(b'\0') or changes[::2] != [b'M'] * len(paths)
-                or len(paths) != len(set(paths)) or not set(paths) <= {p.encode() for p in INTERFACE_CHANGES}):
+                or len(paths) != len(set(paths)) or not set(paths) <= {p.encode() for p in RELEASE_CHANGES}):
             raise ValueError('manager3_requires_core')
+        baseline = read_profile_base(repo, base)
+        if READ_PROFILE.encode() in paths:
+            if not baseline or read_blobs(repo, source, (READ_PROFILE,))[READ_PROFILE] != FULL_READ:
+                raise ValueError('invalid Manager3 read profile')
+            read = json.loads(FULL_READ)
     elif diff not in allowed:
         raise ValueError('manager3_requires_core')
 
@@ -144,12 +165,14 @@ def package(repo, base, source, *, styles=False, interface=False):
     # Both readers require exact key order. Keep source in the separate receipt.
     schema = 'anytour.manager3-ui.v2' if styles else 'anytour.manager3-ui.v1'
     if interface:
-        schema = 'anytour.manager3-ui.v3'
+        schema = 'anytour.manager3-ui.v4' if read else 'anytour.manager3-ui.v3'
         files['reader.js'] = _reader(core, payload)
     manifest = {'schema': schema, 'base': base}
     if bound:
         manifest['core'] = {path: sha256(core[path]).hexdigest() for path in bound}
     manifest['assets'] = {name: sha256(data).hexdigest() for name, data in files.items()}
+    if read:
+        manifest['read'] = read
     wire = json.dumps(manifest, separators=(',', ':')).encode()
     version = sha256(wire).hexdigest() + '-' + sha256(base.encode()).hexdigest()
     files['manifest.json'] = wire
@@ -249,7 +272,7 @@ def main():
     parser.add_argument('--source', required=True)
     parser.add_argument('--output', type=Path, required=True)
     fmt = parser.add_mutually_exclusive_group()
-    fmt.add_argument('--interface', action='store_true', help='use the four-asset v3 format')
+    fmt.add_argument('--interface', action='store_true', help='use the four-asset v3/v4 format')
     fmt.add_argument('--styles', action='store_true', help='use the CSS-only v2 format')
     parser.add_argument('--current-version', help='trusted active v2 version for a transition check')
     target = parser.add_mutually_exclusive_group()

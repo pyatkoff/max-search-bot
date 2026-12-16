@@ -17,7 +17,7 @@ const list=(key,rows)=>({total_count:rows.length,[key]:rows});
 const repo={id:1342493152,full_name:R.REPOSITORY};
 
 module.exports=async function cases({f,result}) {
-  const {slot,pr,base,source,merge,version}=result.publisher;
+  const {slot,pr,base,source,merge,version:originalVersion}=result.publisher;
   const time=offset=>R.iso(()=>Date.parse(slot.updated_at)+offset*1000);
   const updated='e'.repeat(40);
   const next=fixture(updated,undefined,slot.owner_id);
@@ -29,12 +29,15 @@ module.exports=async function cases({f,result}) {
   await C.closeRelease(next.options());
   next.complete();
 
-  const old=hash('previous')+version.slice(64);
-  const scenarios=[['publish','bundled',base],['publish',old,updated],['restore',old,updated],
+  const old=hash('previous')+originalVersion.slice(64);
+  const scenarios=[['publish','bundled',base,true],['restore','bundled',updated,true],['publish','bundled',base],['publish',old,updated],['restore',old,updated],
     ['retire',hash('retired')+'-'+hash('former core'),base]];
   // A verified terminal must survive replacement of APP's terminal by the
   // next installed release, without treating the old lease as still active.
-  for(const [action,previous,installed] of scenarios) {
+  for(const [action,previous,installed,profile] of scenarios) {
+    const manifest=JSON.stringify({schema:'anytour.manager3-ui.v4',base,core:{},assets:digests('bundled'),
+      read:{schema:'anytour.manager3-read.v1',transcript:'full'}});
+    const version=profile?hash(manifest)+'-'+hash(base):originalVersion;
     const current=installed===base?f:next;
     const comment={...current.comment,updated_at:time(150)};
     const request={id:5401,run_attempt:1,event:'workflow_dispatch',path:A.ROUTE,head_sha:base,head_branch:'main',
@@ -45,8 +48,9 @@ module.exports=async function cases({f,result}) {
       display_title:'m3-return:v1:'+request.id+':1',created_at:time(27),updated_at:time(50)};
     const pins={run:request.id,action,previous,slot,pr,base,source,version,installed};
     const pin={schema:'anytour.manager3-reviewed-ui.v1',reviewed:source,source,base,version,
-      assets:digests(version),bundled:digests('bundled'),transfer_sha256:hash('packet')};
+      assets:digests(profile?'bundled':version),bundled:digests('bundled'),transfer_sha256:hash('packet')};
     pin.review_sha256=R.digest(pin);
+    if(profile) Object.assign(pin,{read_manifest:manifest,changed:['manager3/read-profile.json']});
     const [active,target]=action==='retire'?[previous,'bundled']:action==='publish'?[previous,version]:[version,previous];
     const intent={operation:'manager3_interface_rotation',action,run_id:String(request.id),active,target,installed:base,
       source,merge,publisher_sha256:R.digest({slot,pr,base,source,version,previous}),
@@ -55,6 +59,7 @@ module.exports=async function cases({f,result}) {
       command_sha256:hash('command'),review_sha256:pin.review_sha256,writer_sha256:hash('writer'),
       intent_sha256:R.digest(intent),manager3_admitted:false,perform_actions:false,
       previous,served:digests(target),retained:action==='retire'?pin.assets:digests(active)};
+    if(profile) Object.assign(receipt,{previous_profile:'conditional',served:pin.assets,retained:pin.assets});
     const proof={receipt,pin:{...pin,merge},slot,binding:hash('decision'),https:'verified',resources:8,verified_at:time(15)};
     const bytes=new Map();
     function archive(run,id,name,file,data) {
@@ -106,8 +111,9 @@ module.exports=async function cases({f,result}) {
     const web=async url=>{
       reads++;
       const release=url.searchParams.get('release'), asset=url.searchParams.get('asset');
-      const prefix=action==='retire' && release===previous?version:release;
-      return new Response(prefix+asset,{headers:{'content-type':asset.endsWith('.css')?'text/css':'application/javascript'}});
+      const prefix=profile?'bundled':action==='retire' && release===previous?version:release;
+      return new Response(prefix+asset,{headers:{
+        ...(profile?{'x-manager3-profile':release==='bundled'?'conditional':'full'}:{}),'content-type':asset.endsWith('.css')?'text/css':'application/javascript'}});
     };
     const options={api,pins,web,observe:()=>pin};
     const accepted=await verify(options);
@@ -122,6 +128,13 @@ module.exports=async function cases({f,result}) {
     await assert.rejects(verify({...options,api:shifted,pins:{...pins,run:request.id+1}}),{code:'manager3_request_changed'});
     await assert.rejects(verify({...options,pins:{...pins,installed:source}}),{code:'main_changed'});
     await assert.rejects(verify({...options,observe:()=>({...pin,assets:digests('changed')})}),{code:'manager3_source_changed'});
+    if(profile) {
+      await assert.rejects(verify({...options,web:async url=>{
+        const response=await web(url);
+        response.headers.set('x-manager3-profile','full');
+        return response;
+      }}),{code:'manager3_web_profile'});
+    }
     const previousStamp=comment.updated_at;
     await assert.rejects(verify({...options,web:url=>{
       comment.updated_at=time(160);
