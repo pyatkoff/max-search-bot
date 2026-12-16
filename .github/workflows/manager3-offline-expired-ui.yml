@@ -1,0 +1,32 @@
+name: Manager3 v2 historical archive after compatible APP (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-expired-ui-across-app']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == '6f19ca9c6a1c48fbe4df143400182611798b711f' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6f19ca9c6a1c48fbe4df143400182611798b711f
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the previous APP receipt and retained URLs on local fixtures after expiry
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          test "$(git rev-parse HEAD^{tree})" = bad18bf5bb956bf1c2a1d607cff2acdda59a3436
+          test "$(git rev-parse HEAD^)" = 317df8f480be7578214df48f26e920bf32b82ab5
+          git diff --check HEAD^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/archive" HEAD
+          cd "$RUNNER_TEMP/archive"
+          node --check tests/run_manager3_app_admission.js
+          node --check tests/manager3_operation_cases.js
+          node tests/manager3_archive_across_app_cases.js
