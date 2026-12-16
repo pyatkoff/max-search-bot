@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import manager3_ui_package as ui
 import manager3_ui_preflight as check
 from manager3_ui_snapshot import ExpectedStyles
+from manager3_return_rehearsal import rehearse
 
 INBOX = 'manager3/manager3-inbox.mjs'
 SHELL = 'manager3/assets/manager3.js'
@@ -43,6 +44,49 @@ class Interface(unittest.TestCase):
             with (self.app / path).open('ab') as stream:
                 stream.write(b'\n/* local change */\n')
         return self.commit()
+
+    def pin(self, base, source):
+        receipt, _ = ui.package(self.app, base, source, interface=True)
+        return base, source, receipt['version']
+
+    def test_return_after_retirement(self):
+        old = self.pin(self.base, self.edit(INBOX))
+        self.git('switch', '--detach', self.base)
+        base = self.edit('unrelated.txt')
+        rebuilt = self.pin(base, self.edit(INBOX))
+        result = rehearse(self.app, original=old, rebuilt=rebuilt)
+        self.assertEqual(result['profile'], 'conditional')
+        self.assertFalse(result['manager3_admitted'] or result['perform_actions'])
+        self.assertEqual(len(result['assets']), 4)
+        self.assertNotEqual(old[2], rebuilt[2])
+        with self.assertRaisesRegex(ValueError, 'different APP'):
+            rehearse(self.app, original=old, rebuilt=old)
+        with self.assertRaisesRegex(ValueError, 'unexpected Manager3 receipt'):
+            rehearse(self.app, original=old, rebuilt=(*rebuilt[:2], old[2]))
+        with self.assertRaisesRegex(ValueError, 'changed Manager3 asset'):
+            rehearse(self.app, original=old, rebuilt=self.pin(base, self.edit(SHELL)))
+        self.git('switch', '--detach', base)
+        changed = self.edit('manager3/manager3-session.mjs')
+        with self.assertRaisesRegex(ValueError, 'incompatible Manager3 CORE'):
+            rehearse(self.app, original=old, rebuilt=self.pin(changed, self.edit(INBOX)))
+
+    def test_return_cannot_combine_profile_change_and_assets(self):
+        profile = self.app / ui.READ_PROFILE
+        profile.write_bytes(ui.DEFAULT_READ)
+        base = self.commit()
+        profile.write_bytes(ui.FULL_READ)
+        full = self.pin(base, self.commit())
+        combined = self.pin(base, self.edit(INBOX))
+        self.git('switch', '--detach', base)
+        newer = self.edit('unrelated.txt')
+        profile.write_bytes(ui.FULL_READ)
+        rebuilt = self.pin(newer, self.commit())
+        self.assertEqual(rehearse(self.app, original=full, rebuilt=rebuilt)['profile'], 'full')
+        with self.assertRaisesRegex(ValueError, 'separate profile publish required'):
+            rehearse(self.app, original=combined, rebuilt=self.pin(newer, self.edit(INBOX)))
+        self.git('switch', '--detach', newer)
+        with self.assertRaisesRegex(ValueError, 'changed Manager3 read profile'):
+            rehearse(self.app, original=combined, rebuilt=self.pin(newer, self.edit(INBOX)))
 
     def test_existing_styles_must_reject_script_changes(self):
         with self.assertRaisesRegex(ValueError, 'manager3_requires_core'):
