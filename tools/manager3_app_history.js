@@ -42,9 +42,10 @@ function origin(run) {
 }
 
 function ownerRun(run,base,action,slot,completed) {
+  const workflowName = slot.grant_at ? 'Manager3 independent interface v2' : 'Manager3 interface request';
   R.runIdentity(run,{id:run.id,attempt:1,head:base,workflow:ROUTE,event:'workflow_dispatch',completed});
   check(Number.isSafeInteger(run.id) && run.id>0 && repository(run.repository) && repository(run.head_repository)
-    && run.display_title===title(action,slot) && (run.name==='Manager3 interface request' || run.name===run.display_title)
+    && run.display_title===title(action,slot) && (run.name===workflowName || run.name===run.display_title)
     && run.actor?.id===OWNER && run.triggering_actor?.id===OWNER && run.created_at>=(slot.grant_at || slot.updated_at)
     && (completed ? R.stamp(run.updated_at) : run.status==='in_progress'),'manager3_route_origin');
 }

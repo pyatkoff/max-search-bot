@@ -1,4 +1,5 @@
-name: Manager3 interface request
+# Keep v2 out of the v1 APP closer's workflow_run subscription.
+name: Manager3 independent interface v2
 run-name: "m3-ui:v2:${{ inputs.action }}:${{ inputs.slot_id }}:${{ inputs.grant_at }}"
 on:
   workflow_dispatch:

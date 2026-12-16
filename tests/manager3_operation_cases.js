@@ -74,6 +74,15 @@ module.exports=async function cases({setup,result}) {
     const read=rows=>ops.inspect(api,rows,{baseSha:base},app.binding,{record:result.record,record_digest:p.record_sha256});
     const report={path:R.PREFIX+'modeled-conversion-value-export.yml',status:'completed',conclusion:'failure'};
     assert.equal((await read([run,report]))[0].state,'confirmed');
+    const named={...run,name:'Manager3 independent interface v2'};
+    assert.equal((await read([named]))[0].state,'confirmed');
+    await assert.rejects(read([{...named,name:'Manager3 interface request'}]),{code:'manager3_route_origin'});
+    // Unknown legacy reports still stop the next APP. V2 must never trigger one.
+    const orphan={...report,id:901,event:'workflow_run',head_sha:source,
+      display_title:'m3-return:v1:'+run.id+':1',conclusion:'skipped'};
+    await assert.rejects(require('../tools/release_slot_close').selectReleaseRuns(
+      list('workflow_runs',[orphan]),{sha:source,run:902},async()=>assert.fail('unexpected read')),
+      {code:'manager3_tail_parent'});
     for (const diff of [{run_attempt:2},{head_sha:source},{actor:{id:99}},{conclusion:'cancelled'},
       {status:'in_progress',conclusion:null},{display_title:'m3-ui:v3:'+action}]) {
       await assert.rejects(read([{...run,...diff}]));

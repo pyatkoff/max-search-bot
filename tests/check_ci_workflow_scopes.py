@@ -457,10 +457,17 @@ check(tail_workflow['permissions'] == {'contents':'read', 'actions':'read'}, 'bu
 route = load('manager3-ui-route.yml')
 route_events = route.get('on', route.get(True))
 check(set(route_events) == {'workflow_dispatch'}, 'Manager3 only by explicit dispatch')
+# A delayed workflow_run is attributed to the next main. Do not emit a v1
+# closer for a v2 receipt, even when every job in that closer would be skipped.
+check(route['name'] == 'Manager3 independent interface v2' and
+      route['name'] not in tail_events['workflow_run']['workflows'] and
+      route['run-name'] == 'm3-ui:v2:${{ inputs.action }}:${{ inputs.slot_id }}:${{ inputs.grant_at }}',
+      'Manager3 v2 is independent of the legacy APP workflow_run subscription')
 route_inputs = route_events['workflow_dispatch']['inputs']
 check(set(route_inputs) == {'action', 'previous', 'pr_number', 'source_sha', 'core_sha', 'version',
-                            'slot_id', 'slot_updated_at'} and
-      route_inputs['action']['options'] == ['publish', 'restore', 'retire', 'activate', 'rollback'] and
+                            'slot_id', 'slot_updated_at', 'grant_at'} and
+      route_inputs['action']['options'] == ['publish', 'restore', 'retire'] and
+      route_inputs['grant_at']['type'] == 'string' and
       route_inputs['previous']['default'] == '' and
       all(v.get('required') is (k != 'previous') for k, v in route_inputs.items()),
       'Manager3 exact actions and explicit rotation predecessor')

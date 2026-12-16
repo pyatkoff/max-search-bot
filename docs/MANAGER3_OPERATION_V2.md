@@ -25,6 +25,11 @@ and all four server locks. Never merge the UI PR.
 
 ## Independent UI command
 
+The workflow file remains `manager3-ui-route.yml`. Its v2 name is
+`Manager3 independent interface v2`. The legacy APP closer listens to the
+v1 name only. This prevents a delayed empty child from being attributed
+to a later APP commit. Unknown legacy children still stop that transition.
+
 Read the exact free APP terminal in #1122. The UI command never takes or
 rewrites that comment. Its own PR contains one single-line HTML comment.
 The format is `<!-- manager3-operation:v2 CANONICAL_JSON -->`. Use the
