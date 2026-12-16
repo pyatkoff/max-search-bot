@@ -1,0 +1,47 @@
+name: Manager3 v2 isolated admission (synthetic only)
+on:
+  push:
+    branches: ['prep/m3-offline-channel142']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == 'c34742bca97b50eee546c925b0ed6d22bb435eb9' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c34742bca97b50eee546c925b0ed6d22bb435eb9
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare old and new admission on synthetic histories in disposable worktrees
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = 5d4268d6265843888ea67afc78c091ae0fde9d6b
+          test "$(git rev-parse HEAD^)" = f01c46ad6ac5992ef934dd69b6cd7478ce07991c
+          test "$(git rev-parse HEAD^^)" = 581e076a6ba172d2ea5cc1f0d8ce3cc757bc6a24
+          export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          reader=3fbedeb87b90fc137f9cd1ed3edbc1f9e0e44c57
+          old=$(git merge-tree --write-tree "$reader" HEAD^^)
+          test "$old" = fd2cfdaa3bc402b2242e94645240ca3e1ce64854
+          for ref in HEAD^ HEAD; do
+            tree=$(git merge-tree --write-tree "$reader" "$ref")
+            git diff --no-renames --raw --no-abbrev -z "$old" "$tree" > "$RUNNER_TEMP/actual"
+            git diff --no-renames --raw --no-abbrev -z HEAD^^ "$ref" > "$RUNNER_TEMP/expected"
+            cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+            sha=$(git commit-tree "$tree" -p "$reader" -m 'Disposable combined test fixture')
+            target="$RUNNER_TEMP/$sha"
+            git worktree add --detach "$target" "$sha"
+            if [ "$ref" = 'HEAD^' ]; then
+              if (cd "$target" && node tests/run_manager3_app_admission.js) > "$RUNNER_TEMP/prior.log" 2>&1; then exit 1; fi
+              grep -F 'Missing expected rejection' "$RUNNER_TEMP/prior.log" || { tail -25 "$RUNNER_TEMP/prior.log"; exit 1; }
+            else
+              echo "COMBINED_TREE=$tree"
+              (cd "$target" && node tests/manager3_admission_step.js && node tests/run_manager3_app_admission.js && python3 -B tests/check_ci_workflow_scopes.py && python3 -B tests/run_manager3_grant_journal.py && python3 -B tests/run_manager3_app_delivery.py)
+            fi
+          done
