@@ -15,7 +15,7 @@ const step=name=>({name,status:'completed',conclusion:'success'});
 
 const ops = require('../tools/manager3_operation_state');
 
-module.exports=async function cases({setup,result,f}) {
+module.exports=async function cases({setup,result,f,onlyApp=false}) {
   const {pr,base,source,merge,version}=result.publisher;
   const app=result.record.repository_release.closure;
   const candidate={schema:'anytour.manager3-reviewed-ui.v1',reviewed:source,source,base,version,
@@ -36,23 +36,6 @@ module.exports=async function cases({setup,result,f}) {
       path.startsWith('/actions/runs?head_sha='+base+'&event=workflow_dispatch&') ?
       list('workflow_runs',[state.dispatch]):undefined;
     const decision=await state.authorize(),p=decision.publisher;
-    assert.deepEqual(p.slot,slot);
-    const grantEnd=R.iso(()=>Date.parse(grant_at)+30*60*1000);
-    assert.equal(p.expires_at,grantEnd,'dispatch extended the UI grant');
-    assert.equal(H.origin(state.dispatch).expires_at,R.iso(()=>Date.parse(grantEnd)+1000));
-    if (action==='publish') {
-      const clock=Date.now;
-      try {
-        Date.now=()=>Date.parse(grantEnd);
-        await assert.rejects(state.authorize(),{code:'manager3_grant_expired'});
-      } finally { Date.now=clock; }
-    }
-    assert.deepEqual(state.comment,unchanged);
-    state.comment.body='PR999: выпуск занят';
-    await assert.rejects(state.authorize());
-    Object.assign(state.comment,unchanged);
-    state.pr.body+='\n'+state.pr.body;
-    await assert.rejects(state.authorize(),{code:'manager3_operation_binding'});
     const [active,target]=action==='retire'?[previous,'bundled']:action==='publish'?[previous,version]:[version,previous];
     const intent={operation:'manager3_interface_rotation',action,run_id:p.run_id,active,target,installed:base,
       source,merge,publisher_sha256:R.digest({slot,pr,base,source,version,previous}),
@@ -72,6 +55,27 @@ module.exports=async function cases({setup,result,f}) {
     const meta={id:88,name:'manager3-confirmed-'+run.id,expired:false,size_in_bytes:zip.length,
       digest:'sha256:'+hash(zip),workflow_run:{id:run.id,head_branch:'main',head_sha:base},created_at:run.updated_at};
     jobs.jobs[1].steps.at(-1).name=ops.terminal+' — '+meta.id+' — '+meta.digest.slice(7);
+    if(action==='publish'){
+      await require('./manager3_app_after_ui')({setup,run,jobs,meta,zip,terminal:app.expected_terminal});
+      if(onlyApp)return;
+    }
+    assert.deepEqual(p.slot,slot);
+    const grantEnd=R.iso(()=>Date.parse(grant_at)+30*60*1000);
+    assert.equal(p.expires_at,grantEnd,'dispatch extended the UI grant');
+    assert.equal(H.origin(state.dispatch).expires_at,R.iso(()=>Date.parse(grantEnd)+1000));
+    if (action==='publish') {
+      const clock=Date.now;
+      try {
+        Date.now=()=>Date.parse(grantEnd);
+        await assert.rejects(state.authorize(),{code:'manager3_grant_expired'});
+      } finally { Date.now=clock; }
+    }
+    assert.deepEqual(state.comment,unchanged);
+    state.comment.body='PR999: выпуск занят';
+    await assert.rejects(state.authorize());
+    Object.assign(state.comment,unchanged);
+    state.pr.body+='\n'+state.pr.body;
+    await assert.rejects(state.authorize(),{code:'manager3_operation_binding'});
     const api=async(method,path)=>{
       assert.equal(method,'GET');
       const prefix=R.API_ROOT+'/actions/runs/'+run.id;
