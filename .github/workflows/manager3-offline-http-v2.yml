@@ -1,0 +1,31 @@
+name: Manager3 v2 HTTP session across profile rotation (synthetic only)
+on:
+  push:
+    branches: ['prep/m3-offline-http-v2-20261216']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == '7df0cf03bf86e14501cd45509ac1137628318f6d' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7df0cf03bf86e14501cd45509ac1137628318f6d
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check HTTP transitions in a disposable local worktree
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+          test "$(git rev-parse HEAD^{tree})" = 9b78f93eafd3d96baf7790114608959863eab319
+          test "$(git rev-parse HEAD^)" = 9e15de9490614188f57fe7112b5c35c2d1be4c4f
+          git diff --check HEAD^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/http-profile" HEAD
+          cd "$RUNNER_TEMP/http-profile"
+          node --test --test-name-pattern="Manager3 HTTP retains one session|Manager3 admits, lists and reads" tests/manager3-http.test.mjs
