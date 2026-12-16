@@ -1,0 +1,49 @@
+name: Manager3 v2 grant consistency
+on:
+  push:
+    branches: ['prep/m3-offline-grant126']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == '3c002eb5a3385fa927c2a3257c2e87e7d46b98b0' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3c002eb5a3385fa927c2a3257c2e87e7d46b98b0
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test original and corrected verifiers in separate, disposable worktrees
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = d0b862dabb94de91df310ba9d4dc2a8001eca566
+          test "$(git rev-parse HEAD^)" = b60f0301e09a374fc3c1f8bf3c4cac61b9b7fdd8
+          test "$(git rev-parse HEAD^^)" = 3515645ff95acf7cea648d3cb3bfd95be51cb2da
+          test "$(git diff --name-only HEAD^^ HEAD^)" = tests/manager3_operation_cases.js
+          test "$(git diff --name-only HEAD^ HEAD)" = tools/manager3_operation_state.js
+          export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=''
+          reader=3fbedeb87b90fc137f9cd1ed3edbc1f9e0e44c57
+          old=$(git merge-tree --write-tree "$reader" HEAD^^)
+          test "$old" = a24e93b9514ff770b045183bb031ba1ccc8f9a42
+          for ref in HEAD^ HEAD; do
+            tree=$(git merge-tree --write-tree "$reader" "$ref")
+            git diff --no-renames --raw --no-abbrev -z "$old" "$tree" > "$RUNNER_TEMP/actual"
+            git diff --no-renames --raw --no-abbrev -z HEAD^^ "$ref" > "$RUNNER_TEMP/expected"
+            cmp "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+            sha=$(git commit-tree "$tree" -p "$reader" -m 'Disposable combined test fixture')
+            target="$RUNNER_TEMP/$sha"
+            git worktree add --detach "$target" "$sha"
+            if [ "$ref" = 'HEAD^' ]; then
+              if (cd "$target" && node tests/run_manager3_app_admission.js) > "$RUNNER_TEMP/prior.log" 2>&1; then exit 1; fi
+              grep -F 'Missing expected rejection: duplicate grant hidden by skipped writer' "$RUNNER_TEMP/prior.log" || { tail -25 "$RUNNER_TEMP/prior.log"; exit 1; }
+            else
+              echo "COMBINED_TREE=$tree"
+              (cd "$target" && node tests/run_manager3_app_admission.js && python3 -B tests/run_manager3_grant_journal.py)
+            fi
+          done
