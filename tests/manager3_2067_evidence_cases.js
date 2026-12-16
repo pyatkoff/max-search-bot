@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const R = require('../tools/deployment_release');
-const {compareObservation} = require('../tools/manager3_2067_evidence');
+const {compareObservation,expectedDigest} = require('../tools/manager3_2067_evidence');
 
 function cases() {
   const installed = '1ac8d1e730470dd1454a61ae138677706f82e75d';
@@ -34,6 +34,35 @@ function cases() {
     previous:'bundled',sequence:10,prefix,intents,writer_sha256,served,retained,
     pending:false,php_assets:8,perform_actions:false};
   compareObservation(reading,proofs);
+  const records = [
+    [152870845415,'75ca7a9c1eb26082699c4320541b7e2f2052d17137f7568c36603759133c3cb7',
+      16923714053,'sha256:ba357cc5b38319d0e25ce085d85fc74dccc25a5c84e4534d80b7772fdb5d3859'],
+    [152949996261,'2dc4e65411b6951eded47f03eaa73990281292bd881e99124786414503fa3557',
+      16937050244,'sha256:dd28510e5ef0b33c2e8c5fa53345f8901540d313665f681f61b93635ce46e28b'],
+    [152953592013,'aabe3a31b2cf60a5c55eecb49577029298b398e955b3fd74234bf6278fad361f',
+      16934933781,'sha256:6979a746bf995d820790819976ca89774f869efdb48c07a9d84acdcc4aadb60b'],
+    [152958153194,'1351c7153b61973bcd39603f29c1483c19fb1fb047d82d1c16976ed15edf086d',
+      16937037551,'sha256:3ecc0bf275ce07d0135be5420b663715e77e859beb86e19b8a8e93313f468ff5'],
+    [152987917768,'d7040e9af6b02c5227885663320e7a6595205de8d32fad2fee3a40afe2f3e023',
+      16939692948,'sha256:c643f3ca7aa7fecf9cf16cd86338a8339bbc7cc48c26d09c9f42cb02f6062b0d'],
+    [153016382800,'2b3d9226877b14935a6b12627ee9791cd069becc2ac85ca797a500e29e56a749',
+      16944031836,'sha256:1f9f263776e04bd5302e530b96065866937b2cad4c8aaef72c2f079380788f67'],
+    [153058505049,'aeb6e31afa7512220b057fe39cb8f8a08a6ff06ac5070ec27b5b1bdb84f4dbae',
+      16949333556,'sha256:a9ed02153a5af686c18c06fbcfbfcb52232b4977de93197fcfd6124b40515fed'],
+    [153082680955,'f5b3392da3893b9798ca726baa5266879aa00fa3766ccbd095a20e10fa432245',
+      16952872964,'sha256:b37abb6fe3d8d549506bb4d87b9d30859d1c7c4e210a33ddf90a8d460c908848']
+  ].map(([publish,binding,artifact,digest],i)=>({proof:{...proofs[i],binding},
+    ref:{run:Number(originals[i][0]),publish,artifact,digest}}));
+  assert.equal(expectedDigest(records),R.digest(reading));
+  for (const index of records.keys()) {
+    for (const field of ['run','publish','artifact','digest','binding']) {
+      const altered = R.clone(records);
+      const entry = altered[index];
+      (field==='binding'?entry.proof:entry.ref)[field] = records[(index+1)%records.length][field==='binding'?'proof':'ref'][field];
+      assert.throws(()=>expectedDigest(altered),
+        e=>e instanceof R.Refusal && e.code==='manager3_2067_archive');
+    }
+  }
   const changes = [
     r=>r.prefix=R.digest('different'),r=>r.sequence--,r=>r.active='bundled',r=>r.previous=active,
     r=>r.installed=source,r=>r.writer_sha256=R.digest('other'),r=>r.php_assets=4,
@@ -53,7 +82,7 @@ function cases() {
     assert.throws(()=>compareObservation(r,p),error=>error instanceof R.Refusal &&
       /^manager3_2067_(count|intent|observation)$/.test(error.code),String(change));
   }
-  console.log('Manager3 #2067 archive comparison checked, including '+changes.length+' refusals');
+  console.log('Manager3 #2067 archive comparison checked, including '+(changes.length+records.length*5)+' refusals');
 }
 
 module.exports = cases;
