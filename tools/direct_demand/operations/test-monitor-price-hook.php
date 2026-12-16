@@ -135,6 +135,29 @@ foreach ([0=>'max',1=>'telegram'] as $index=>$held) {
     $otherTargets=$targetsByChannel;
     $otherTargets[$held]['mid']='wrong';
     hook_test_reject(static fn()=>monitor_price_channel_status($partial,$expiryBinding,$otherTargets,$export+2),'crossed_id');
+    $preview=$partial;
+    $previewBinding=$expiryBinding;
+    $offers=[];
+    $xml=static fn($body)=>'<yml_catalog date="old"><offers>'.$body.'</offers></yml_catalog>';
+    foreach (['telegram'=>'tg','max'=>'max'] as $ch=>$prefix) {
+        $id=$prefix.'_'.$expiryHotel;
+        $url=$expiryRow['posts'][$ch];
+        $previewBinding['offer_ids'][$ch]=$preview['feed_binding']['offer_ids'][$ch]=$id;
+        $previewBinding['destinations'][$ch]=$preview['feed_binding']['destinations'][$ch]=$url;
+        $offers[$ch]='<offer id="'.$id.'"><url>'.$url.'</url><description>old</description></offer>';
+    }
+    $own='hotel-posts-'.$other.'.xml';
+    $all='hotel-posts-all.xml';
+    $files=[$own=>$xml($offers[$other]),$all=>$xml(implode('',$offers))];
+    $project=static fn($ch,$inputs)=>monitor_price_preview_channel($inputs,$preview,$previewBinding,$targetsByChannel,$ch,$export+2);
+    $views=$project($other,$files);
+    hook_test_check(array_keys($views)===[$own,$all] && str_contains($views[$all],$offers[$held])
+        && !str_contains($views[$all],$offers[$other]) && !str_contains($views[$own],$offers[$other])
+        && substr_count($views[$all],'<price>')===1 && substr_count($views[$own],'<price>')===1,'only_confirmed_offer_changes');
+    hook_test_check($project($other,$views)===$views,'repeat_projection_changed_xml');
+    hook_test_reject(static fn()=>$project($held,$files+['hotel-posts-'.$held.'.xml'=>$xml($offers[$held])]),'unconfirmed_projection');
+    hook_test_reject(static fn()=>$project($other,[$all=>$xml($offers[$held])]+$files),'missing_aggregate_offer');
+    hook_test_reject(static fn()=>$project($other,[$own=>str_replace('<url>','<url>other',$files[$own])]+$files),'changed_channel_url');
     unset($partial['posts'][1-$index]);
     $channels=$readChannels($partial);
     hook_test_check($channels[$held]==='held' && $channels[$other]==='not_attempted','missing_sibling_is_not_held');

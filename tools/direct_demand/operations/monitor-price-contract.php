@@ -548,8 +548,36 @@ function monitor_price_confirmed_journal(array $journal,array $binding,int $now)
     monitor_price_require(count($receipts)===2,'monitor_posts_not_confirmed');
     return ['price'=>$price,'binding'=>$binding,'receipts'=>$receipts];
 }
+/** Offline only. Build the two matching XML views of one verified address.
+ * No filesystem, provider or admission access. The production writer still requires both receipts. */
+function monitor_price_preview_channel(array $files,array $journal,array $binding,array $targets,string $channel,int $at):array {
+    $status=monitor_price_channel_status($journal,$binding,$targets,$at);
+    monitor_price_require(($status[$channel]??null)==='confirmed','monitor_channel_not_confirmed');
+    $tv=$binding['tourvisor_hotel_id']??null;
+    $offer=($channel==='max'?'max_':'tg_').$tv;
+    monitor_price_require(is_int($tv) && $tv>0 && ($binding['offer_ids'][$channel]??null)===$offer,
+        'monitor_feed_target_invalid');
+    $selected=null;
+    foreach ($journal['posts'] as $entry) {
+        if ($entry['plan']['platform']===$channel) $selected=$entry['receipt'];
+    }
+    monitor_price_require(is_array($selected),'monitor_channel_not_confirmed');
+    $update=['price'=>$selected['monitor_price'],'binding'=>$binding,'receipts'=>[$channel=>$selected]];
+    $result=[];
+    foreach (['hotel-posts-'.$channel.'.xml','hotel-posts-all.xml'] as $file) {
+        monitor_price_require(is_string($files[$file]??null),'monitor_feed_invalid');
+        $result[$file]=monitor_price_render_offers($files[$file],[$update],$file,$at,[$channel]);
+    }
+    return $result;
+}
+
 /** Exact patch of target offer blocks. Other URLs, IDs, photos and blocks stay byte-identical. */
 function monitor_price_render_feed(string $xml,array $updates,string $name,int $at):string {
+    return monitor_price_render_offers($xml,$updates,$name,$at,['max','telegram']);
+}
+
+function monitor_price_render_offers(string $xml,array $updates,string $name,int $at,array $channels):string {
+    monitor_price_require(in_array($channels,[['max','telegram'],['max'],['telegram']],true),'monitor_feed_target_invalid');
     monitor_price_require(in_array($name,['hotel-posts-max.xml','hotel-posts-telegram.xml','hotel-posts-all.xml'],true)
         &&stripos($xml,'<!DOCTYPE')===false&&stripos($xml,'<!ENTITY')===false&&stripos($xml,'available=')===false,'monitor_feed_invalid');
     $dom=new DOMDocument();$prior=libxml_use_internal_errors(true);
@@ -557,7 +585,7 @@ function monitor_price_render_feed(string $xml,array $updates,string $name,int $
     monitor_price_require($loaded&&$dom->documentElement?->tagName==='yml_catalog','monitor_feed_invalid');
     $elements=[];foreach($dom->getElementsByTagName('offer') as $e){$id=$e->getAttribute('id');monitor_price_require($id!==''&&!isset($elements[$id]),'monitor_feed_duplicate');$elements[$id]=$e;}
     $targets=[];
-    foreach($updates as $update)foreach(['max','telegram'] as $channel){
+    foreach($updates as $update)foreach($channels as $channel){
         if(($name==='hotel-posts-max.xml'&&$channel!=='max')||($name==='hotel-posts-telegram.xml'&&$channel!=='telegram'))continue;
         $b=$update['binding'];$id=$b['offer_ids'][$channel]??'';$url=$b['destinations'][$channel]??'';
         monitor_price_require(is_string($id)&&preg_match('/\A'.($channel==='max'?'max':'tg').'_[A-Za-z0-9_-]+\z/D',$id)===1&&!isset($targets[$id])&&isset($elements[$id]),'monitor_feed_target_invalid');
