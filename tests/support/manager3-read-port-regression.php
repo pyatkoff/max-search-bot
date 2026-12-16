@@ -3,8 +3,8 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 // Exercise the server-side component without loading APP, sessions, DB or providers.
-require __DIR__.'/../services/Manager3ReadPortV1.php';
-require __DIR__.'/../services/Manager3ReadV1.php';
+require __DIR__.'/../../services/Manager3ReadPortV1.php';
+require __DIR__.'/../../services/Manager3ReadV1.php';
 function expectPort(bool $ok): void {
     if (!$ok) throw new RuntimeException('manager3_port_regression');
 }

@@ -384,7 +384,7 @@ PHP, $currentClass);
     catch (UnexpectedValueException) { $missing = true; }
     m3check($missing,'v1 refuses incomplete snapshots');
     // The port test requires a fresh process without APP classes loaded.
-    $port = proc_open([PHP_BINARY, 'tests/run_manager3_read_port.php'],
+    $port = proc_open([PHP_BINARY, 'tests/support/manager3-read-port-regression.php'],
         [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $portPipes, $root);
     m3check(is_resource($port) && proc_close($port) === 0, 'Manager3 read port and revocation');
     $http=proc_open(['node','--test','tests/manager3-http.test.mjs'],
