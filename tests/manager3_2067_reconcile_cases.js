@@ -174,7 +174,7 @@ module.exports=async function cases() {
     const prepared=await M.close({api,env:{},prepare:true,proofFile});
     const body=R.readJson(proofFile);
     assert.equal(body.publish_confirmed,true);
-    assert.deepEqual(body.plan,plan);
+    assert.equal(R.wire(body.plan),R.wire(plan));
     assert.equal(body.observation.reading.active,reading.active);
     const env={PREPARED_RECORD_DIGEST:prepared.record_digest};
     storeArtifact(300,R.PUBLICATION_FILE,prepared.publication_artifact,body);
