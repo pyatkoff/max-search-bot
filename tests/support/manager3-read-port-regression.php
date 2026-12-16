@@ -3,8 +3,8 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 // Exercise the server-side component without loading APP, sessions, DB or providers.
-require __DIR__.'/../services/Manager3ReadPortV1.php';
-require __DIR__.'/../services/Manager3ReadV1.php';
+require __DIR__.'/../../services/Manager3ReadPortV1.php';
+require __DIR__.'/../../services/Manager3ReadV1.php';
 function expectPort(bool $ok): void {
     if (!$ok) throw new RuntimeException('manager3_port_regression');
 }
@@ -60,5 +60,43 @@ foreach (['conditional','full'] as $profile) {
     try { $read(1,$profile,$digest); throw new LogicException(); }
     catch (Manager3ReadDenied $e) { expectPort($e->getCode() === 403); }
 }
+// APP decides which question is eligible. A later event can advance the
+// transcript without changing that question. Check identity on both wire forms.
+$detail = $full;
+$detail['messages'] = [
+    ['id'=>41, 'conversation_id'=>9, 'sender_type'=>'customer', 'created_at'=>null, 'text'=>'Synthetic'],
+    ['id'=>42, 'conversation_id'=>9, 'sender_type'=>'customer', 'created_at'=>null, 'text'=>'',
+        'service_action'=>['type'=>'callback', 'label'=>'Open']],
+];
+[, $prior] = Manager3ReadV1::project('conversation', $detail, $binding, '');
+$detail['current_source_id'] = 41;
+$detail['ghost_audit'] = ['viewer_id'=>7, 'conversation_id'=>9, 'state'=>'ready', 'draft'=>'Synthetic',
+    'expires_at'=>'2030-01-01 01:00:00', 'latest_message_id'=>42, 'last_tourist_message_id'=>41];
+foreach ([$prior, ''] as $previous) {
+    [$wire, $hash] = Manager3ReadV1::project('conversation', $detail, $binding, $previous);
+    expectPort($hash === $prior && $wire['ghost_audit'] === $detail['ghost_audit']
+        && isset($wire['same_transcript']) === ($previous !== ''));
+    foreach ([
+        'other conversation' => ['ghost_audit'=>['conversation_id'=>10]],
+        'other viewer' => ['ghost_audit'=>['viewer_id'=>8]],
+        'changed question' => ['current_source_id'=>42],
+        'old transcript' => ['ghost_audit'=>['latest_message_id'=>41]],
+        'no transcript' => ['messages'=>[]],
+        'missing suggestion' => ['ghost_audit'=>null],
+        'missing source' => ['current_source_id'=>null],
+        'unready suggestion' => ['ghost_audit'=>['state'=>'pending']],
+        'other message' => ['messages'=>[['conversation_id'=>10]]],
+        'invalid viewer' => ['viewer_id'=>0, 'ghost_audit'=>['viewer_id'=>0]],
+    ] as $case => $patch) {
+        $bad = ($patch['messages'] ?? null) === [] ? $patch + $detail : array_replace_recursive($detail, $patch);
+        try {
+            Manager3ReadV1::project('conversation', $bad, $binding, $previous);
+            throw new LogicException('accepted inconsistent snapshot: '.$case);
+        } catch (UnexpectedValueException $expected) {
+            expectPort($expected->getMessage() === 'inconsistent_manager3_snapshot');
+        }
+    }
+}
+echo "PASS 20 inconsistent snapshots refused before full and conditional replies\n";
 expectPort(!class_exists('ManagerHttp',false) && !class_exists('ConversationDb',false));
 echo "PASS two APP shapes, two profiles, both orders, rollback, revoked and mismatched reads\n";
