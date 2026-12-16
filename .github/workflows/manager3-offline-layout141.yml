@@ -1,0 +1,38 @@
+name: Manager3 skipped step names (offline fixture only)
+on:
+  push:
+    branches: ['prep/m3-offline-admission-layout141']
+permissions:
+  contents: read
+jobs:
+  layout-only:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == '581e076a6ba172d2ea5cc1f0d8ce3cc757bc6a24' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 581e076a6ba172d2ea5cc1f0d8ce3cc757bc6a24
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 581e076a6ba172d2ea5cc1f0d8ce3cc757bc6a24
+          path: candidate
+          persist-credentials: false
+      - name: Recheck Manager3 admission before server access
+        id: admission
+        run: |
+          echo 'Expected fixture failure to measure native skipped-step metadata. No deployment commands.'
+          exit 1
+      - name: Revalidate and switch the installed Manager3 interface
+        run: echo 'unexpected offline marker' && exit 2
+      - name: Preserve the Manager3 result
+        id: archive
+        if: always() && steps.admission.outcome == 'success'
+        run: echo 'unexpected offline marker' && exit 2
+      - name: Read back the original Manager3 archive — ${{ steps.archive.outputs.artifact-id }} — ${{ steps.archive.outputs.artifact-digest }}
+        run: echo 'unexpected offline marker' && exit 2
