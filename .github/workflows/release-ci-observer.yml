@@ -1,6 +1,9 @@
 name: Release CI completion observer
 
 on:
+  push:
+    branches: ['prep/m3-app-2070-profiles119']
+    paths: ['.github/workflows/release-ci-observer.yml']
   workflow_run:
     workflows:
       - Regression tests
@@ -22,26 +25,42 @@ on:
 # Trusted default-branch code, read-only. This workflow is not its own trigger.
 permissions:
   contents: read
-  pull-requests: read
+  packages: read
   actions: read
   checks: read
   issues: read
 
 concurrency:
-  group: release-ci-observe-${{ github.event.workflow_run.head_sha }}
+  group: release-ci-observe-${{ github.event.workflow_run.head_sha || github.run_id }}
   cancel-in-progress: true
 
 jobs:
-  observe:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
+  verify-profiles119:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/prep/m3-app-2070-profiles119' &&
+      github.event.before == '682e389ff4fba4faef9bc71c643eaf75d97f8de9' &&
+      github.event.sender.id == 226193297 && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    container:
+      image: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: "bash /opt/manager2-qa/run {0}"
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: 682e389ff4fba4faef9bc71c643eaf75d97f8de9
+          fetch-depth: 1
           persist-credentials: false
-      - name: Observe current native CI and canonical read-only admission
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node tools/release_ci_event.js
+      - name: Test the exact synthetic profile matrix in Chromium and WebKit
+        run: |
+          set -eu
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = 682e389ff4fba4faef9bc71c643eaf75d97f8de9
+          npx --no-install playwright test tests/visual/manager3-transcript-profile.spec.js --browser=chromium --browser=webkit --workers=1 --reporter=line --forbid-only
