@@ -1,0 +1,37 @@
+name: Manager3 pinned archive visibility (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-pinned-zip-binding-2087']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == '93932ff51ed09b1c9fb19719b546d8c54e4a9cf0' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 93932ff51ed09b1c9fb19719b546d8c54e4a9cf0
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Compare the two read paths with a synthetic archive and no network requests
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          test "$(git rev-parse HEAD^{tree})" = 65af1f2156a03e61e5c5c0e42b5bec1bfced06e7
+          test "$(git rev-parse HEAD^)" = e34684940eb4d2949508bf8ca78b30f3698684e0
+          test "$(git rev-parse HEAD^^)" = 5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4
+          git diff --check HEAD^^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/before" HEAD^^
+          git worktree add --detach "$RUNNER_TEMP/after" HEAD
+          cp tests/manager3_archive_read_cases.js "$RUNNER_TEMP/before/tests/"
+          if (cd "$RUNNER_TEMP/before" && node tests/manager3_archive_read_cases.js) > "$RUNNER_TEMP/old.log" 2>&1; then exit 1; fi
+          grep -F "api_http_404" "$RUNNER_TEMP/old.log" || { tail -25 "$RUNNER_TEMP/old.log"; exit 1; }
+          cd "$RUNNER_TEMP/after"
+          node --check tools/manager3_app_publish.js
+          node --check tests/run_manager3_app_admission.js
+          node tests/manager3_archive_read_cases.js
