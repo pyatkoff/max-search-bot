@@ -183,6 +183,7 @@ async function main() {
     await assert.rejects(s.authorize(),{code},String(change));
   }
   await require('./manager3_history_windows')({setup,result});
+  await require('./manager3_2067_history_cases')();
   await require('./manager3_rotation_cases')({setup,result});
   await require('./manager3_ui_verify_cases')({f,result});
   await require('./manager3_skipped_tail')();
