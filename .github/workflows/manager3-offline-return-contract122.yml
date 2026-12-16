@@ -1,0 +1,39 @@
+name: Manager3 v1 snapshot contract
+on:
+  push:
+    branches: ['prep/m3-offline-contract122']
+permissions:
+  contents: read
+jobs:
+  verify-contract122:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == '3fbedeb87b90fc137f9cd1ed3edbc1f9e0e44c57' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3fbedeb87b90fc137f9cd1ed3edbc1f9e0e44c57
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Confirm the prior projection accepted an inconsistent synthetic snapshot
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD^{tree})" = 7ff7b47f8e3198633606a31dea0243f2de80b449
+          test "$(git rev-parse HEAD^)" = 6bb4f11eebf2e938bc799de1a28130aa1759c393
+          test "$(git rev-parse HEAD^^)" = b3124b7ca36a9ec19e0b16970bf626eb170337ea
+          test "$(git diff --name-only HEAD^^ HEAD^)" = tests/support/manager3-read-port-regression.php
+          test "$(git diff --name-only HEAD^ HEAD)" = services/Manager3ReadV1.php
+          git worktree add --detach "$RUNNER_TEMP/before" HEAD^
+          cd "$RUNNER_TEMP/before"
+          if php tests/support/manager3-read-port-regression.php > "$RUNNER_TEMP/prior.log" 2>&1; then exit 1; fi
+          grep -F 'accepted inconsistent snapshot: other conversation' "$RUNNER_TEMP/prior.log"
+      - name: Check the v1 port and both wire forms
+        run: |
+          set -eu
+          php -l services/Manager3ReadV1.php
+          php tests/support/manager3-read-port-regression.php
+      - name: Synthetic HTTP sessions and access revocation
+        run: node --test tests/manager3-http.test.mjs
