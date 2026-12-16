@@ -107,9 +107,11 @@ class Delivery(DeliveryLockCases, unittest.TestCase):
         return dict(self.decision['publisher'], pr=15, source=source, merge=merge,
                     version=ui.package(src.repo,base,source,interface=True)[0]['version'])
 
-    def rotate(self, owner, action, previous, attempt, *, channel=False):
+    def rotate(self, owner, action, previous, attempt, *, channel=False, independent=False):
         self.source.git('checkout', '-q', '--detach', owner['merge'])
         slot = dict(owner['slot'], updated_at=f'2026-01-01T10:{attempt:02d}:00Z')
+        if independent:
+            slot = dict(owner['slot'], grant_at=slot['updated_at'])
         publisher = dict(owner, slot=slot, run_id=str(100+attempt), action=action, previous=previous)
         decision = dict(self.decision, publisher=publisher)
         if channel:
@@ -126,6 +128,21 @@ class Delivery(DeliveryLockCases, unittest.TestCase):
         self.assertEqual(result['source'], owner['source'])
         self.assertEqual(result['version'], owner['version'])
         return result
+
+    def test_separate_grants_keep_one_app_snapshot(self):
+        owner = self.decision['publisher']
+        free = dict(owner['slot'])
+        published = self.rotate(owner, 'publish', 'bundled', 1, channel=True, independent=True)
+        with self.assertRaises(ValueError):
+            self.rotate(owner, 'restore', 'bundled', 1, independent=True)
+        self.assertFalse((self.history/'pending').exists())
+        self.assertEqual((self.registry/'current').readlink(), self.registry/owner['version'])
+        restored = self.rotate(owner, 'restore', 'bundled', 2, channel=True, independent=True)
+        self.assertEqual(restored['served'], published['retained'])
+        self.assertEqual(owner['slot'], free)
+        self.assertFalse((self.registry/'current').is_symlink())
+        self.assertEqual(len(list(self.history.glob('confirmed-rotation-*'))), 2)
+        self.assertEqual(ui.git(self.app,'status','--porcelain'), b'')
 
     def test_rotate_two_releases_and_restore_both_with_different_acquisitions(self):
         first = self.decision['publisher']

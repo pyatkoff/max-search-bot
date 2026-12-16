@@ -90,7 +90,7 @@ module.exports=async function cases({setup,result}) {
     const old=Date.parse(run.updated_at)+8*86400000;
     const loadOriginal=clock=>ops.original(expired,run,jobs.jobs[1],meta.name,clock);
     await assert.rejects(loadOriginal(Date.now()),{code:'manager3_archive_missing'});
-    assert.deepEqual((await loadOriginal(old)).proof,proof);
+    assert.equal(R.wire((await loadOriginal(old)).proof),R.wire(proof));
     const altered=Buffer.from(zip);
     altered[10]^=1;
     copy.content=altered.toString('base64');
