@@ -66,19 +66,21 @@ class _Locks:
     def private(self):
         return self.app.parent / 'max-search-bot-private-logs'
 
-    def check(self):
+    def _component(self, name, fd):
+        directory = self.private / name
+        lock = directory / 'operation.lock'
+        _exclusive(lock, fd, name)
+        if 'pending.json' in os.listdir(directory):
+            raise ValueError('pending APP component')
+        return _identity(lock)
+
+    def outer(self):
         _exclusive(self.monitor, self.app_fd, 'APP')
-        identities = []
-        for name, fd in (('hotel-catalogue-releases', self.hotel_fd),
-                         ('manager2-style-releases', self.style_fd),
-                         ('manager3-ui-releases', self.fd)):
-            directory = self.private / name
-            lock = directory / 'operation.lock'
-            _exclusive(lock, fd, name)
-            if 'pending.json' in os.listdir(directory):
-                raise ValueError('pending APP component')
-            identities.append(_identity(lock))
-        return tuple(identities)
+        return (self._component('hotel-catalogue-releases', self.hotel_fd),
+                self._component('manager2-style-releases', self.style_fd))
+
+    def check(self):
+        return (*self.outer(), self._component('manager3-ui-releases', self.fd))
 
     def receipt(self, expected):
         path = self.private / 'app-writer-state.json'

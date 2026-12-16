@@ -152,3 +152,55 @@ class DeliveryLockCases:
         self.assertTrue((self.history / 'pending/operation.json').is_file())
         self.assertFalse((self.history / 'available').exists())
         self.assertEqual((self.registry / 'current').readlink(), self.registry / second['version'])
+
+    def test_first_publish_checks_pending_catalogue_before_creating_registry(self):
+        self.check_first_publish_conflict(1)
+
+    def test_first_publish_checks_pending_style_before_creating_registry(self):
+        self.check_first_publish_conflict(2)
+
+    def test_first_publish_checks_writer_receipt_before_creating_registry(self):
+        self.check_first_publish_conflict(0)
+
+    def check_first_publish_conflict(self, index):
+        # Another component may leave a pending operation or invalidate the
+        # APP receipt while the first UI publication waits for its lock.
+        blocked = self.lock_paths()[index]
+        with blocked.open('rb') as holder, patch.object(delivery, 'time', wraps=time) as clock:
+            fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            def finish(delay):
+                self.assertGreater(delay, 0)
+                self.assertFalse(self.registry.exists() or self.history.exists())
+                if index:
+                    (blocked.parent / 'pending.json').touch()
+                else:
+                    (self.registry.parent / 'app-writer-state.json').write_bytes(b'{}\n')
+                fcntl.flock(holder, fcntl.LOCK_UN)
+
+            clock.sleep.side_effect = finish
+            with self.assertRaises(ValueError):
+                self.rotate(self.decision['publisher'], 'publish', 'bundled', 1)
+            clock.sleep.assert_called_once()
+        self.assertFalse(self.registry.exists() or self.history.exists())
+
+    def test_busy_monitor_preserves_both_versions_and_history_on_restore(self):
+        a = self.rotate(self.decision['publisher'], 'publish', 'bundled', 1)
+        second = self.successor()
+        b = self.rotate(second, 'publish', a['target'], 2)
+        current = self.registry / 'current'
+        self.assertEqual(current.readlink(), self.registry / b['target'])
+        self.assertEqual(a['served'], b['retained'])
+
+        def snapshot():
+            return {path: (path.lstat().st_ino, path.lstat().st_ctime_ns,
+                           path.readlink() if path.is_symlink() else path.read_bytes() if path.is_file() else None)
+                    for root in (self.registry, self.history) for path in (root, *root.rglob('*'))}
+
+        before = snapshot()
+        with self.lock_paths()[0].open('rb') as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaises(BlockingIOError):
+                self.rotate(second, 'restore', a['target'], 3)
+        self.assert_released()
+        self.assertEqual(snapshot(), before)

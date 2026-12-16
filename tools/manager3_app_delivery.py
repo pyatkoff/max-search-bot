@@ -121,7 +121,7 @@ def _lock_set(stack, paths, live, cutoff):
     return fds
 
 
-def _acquire(stack, app, temp, publisher, live, deadline, expires):
+def _acquire(stack, app, temp, publisher, live, deadline, expires, plan, staged):
     private = app.parent / 'max-search-bot-private-logs'
     root, history = private / 'manager3-ui-releases', private / 'manager3-ui-operations'
     names = os.listdir(private)
@@ -157,6 +157,21 @@ def _acquire(stack, app, temp, publisher, live, deadline, expires):
         fds.append(fd)
         for path in (fresh / 'available', fresh, spool):
             _sync_dir(path)
+        # The first rename creates durable publisher state. Check the APP
+        # again after any lock wait, before either directory becomes visible.
+        locks = _Locks(app, *fds)
+        held = locks.outer()
+        writer = locks.receipt(plan.writer_state)
+        plan.received._current(app)
+        for name, data in plan.received.expected.core:
+            _same(app / name, data)
+        for name, data in plan.received.expected.files:
+            _same(staged / name, data)
+        plan.received._current(app)
+        _exclusive(spool / 'operation.lock', fd, 'APP')
+        require(locks.receipt(plan.writer_state) == writer and locks.outer() == held)
+        require(not {root.name, history.name}.intersection(os.listdir(private)))
+        live()
         for directory in (fresh, spool):
             directory.rename(private / directory.name)
             _sync_dir(private)
@@ -223,7 +238,7 @@ def install(app, temp, meta, stream, refresh):
         return True
 
     with ExitStack() as stack:
-        locks = _acquire(stack, app, temp, publisher, live, deadline, expires)
+        locks = _acquire(stack, app, temp, publisher, live, deadline, expires, plan, staged)
         if publisher['action'] in ROTATIONS:
             from manager3_app_rotation import rotate
             result = rotate(plan, locks, pin, publisher, staged, live)
