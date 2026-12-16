@@ -1,0 +1,28 @@
+name: Manager3 independent server profile delivery across APP (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-cross-channel-2091']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3ad50000b3637254a7c963565be7236847808ef6
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Rehearse profile publish and exact restore on a temporary local PHP and Git fixture
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          test "$(git rev-parse HEAD^)" = b251c4a6b4d823c81d7acb38398f7f64ea794d22
+          git diff --check HEAD^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/fixture" HEAD
+          cd "$RUNNER_TEMP/fixture"
+          python3 -B tests/run_manager3_app_delivery.py Delivery.test_independent_profile_after_app_update_restores_prior_app_ui -v
