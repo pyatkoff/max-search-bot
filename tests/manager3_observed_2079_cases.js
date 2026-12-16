@@ -54,11 +54,11 @@ const inspectionJobs=[
     ]},
   {"id": 153759192382, "run_id": 49893133267, "run_attempt": 1, "head_sha": "7d7f9273194a129f3f94df7e051b3ef2b1653f10", "name": "prepare", "status": "completed", "conclusion": "skipped",
     "steps":[
-      
+
     ]},
   {"id": 153759193706, "run_id": 49893133267, "run_attempt": 1, "head_sha": "7d7f9273194a129f3f94df7e051b3ef2b1653f10", "name": "manager3-interface", "status": "completed", "conclusion": "skipped",
     "steps":[
-      
+
     ]}
 ];
 const meta={id:17042892588,name:'manager3-observation-49875425629-'+observation,

@@ -85,3 +85,19 @@ Keep the existing publisher as the only writer.
 After restoring to bundled, the rollback APP can read the v2 chain. Once
 the journal contains a v2 entry, do not dispatch a v1 UI write on that APP.
 Restore the v2 issuer through the normal APP path before the next UI grant.
+
+## The first v2 attempt on APP e61003f1
+
+Run 49875425629 failed during the server step. Keep #2079 and its original
+grant unchanged. Neither the lock diagnostic nor expiry proves absence of
+a write. The independent, read-only job 153759189856 in 49893133267 inspected
+the exact installed APP after expiry under all four locks. It observed the
+eleven-entry chain ending at retirement 49850575632, bundled, no pending
+operation and no package or record from the failed run.
+
+Both readers require the original jobs and the exact native observation
+archive 17042892588 for this single failure. An altered history, missing
+or expired observation stops that transition. Use the reviewed correction
+for free and bound APP admission on this base. Preserve the journal and
+use a fresh UI review and grant on the next verified installation. Never
+replay the failed dispatch. Initial lock labels are diagnostics only.
