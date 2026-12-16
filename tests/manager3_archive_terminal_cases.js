@@ -88,14 +88,14 @@ async function verify(data) {
       return new Response(JSON.stringify(row));
     };
     const api = R.makeReadApi('offline',observer);
-    assert.deepEqual(await R.artifactJson(api,meta,'manager3-result.json',run,meta.name),proof);
+    assert.equal(R.wire(await R.artifactJson(api,meta,'manager3-result.json',run,meta.name)),R.wire(proof));
     downloads = 0;
     if (late) {
       await assert.rejects(H.inventory(api,proof.publisher,true),{code:'manager3_write_unknown'});
       assert.throws(()=>H.ownerRun(run,base,action,slot,true),{code:'producer_not_successful'});
       assert.equal(downloads,0);
     } else {
-      assert.deepEqual(await H.inventory(api,proof.publisher,true),[run]);
+      assert.equal(R.wire(await H.inventory(api,proof.publisher,true)),R.wire([run]));
       const evidence = await H.evidence(api,run,action);
       H.confirm(evidence,run,decision,action);
       assert.equal(downloads,1);
