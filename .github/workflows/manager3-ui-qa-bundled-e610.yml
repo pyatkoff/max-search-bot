@@ -1,0 +1,60 @@
+name: Manager3 synthetic bundled and refreshed recipient comparison
+on:
+  push:
+    branches: ['prep/m3-ui-qa-bundled-e61003f1']
+permissions:
+  contents: read
+  packages: read
+jobs:
+  test:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == 'a0b3cd2d2de1eb3d4a997b4485f348e9da7de07a' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: "bash /opt/manager2-qa/run {0}"
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a0b3cd2d2de1eb3d4a997b4485f348e9da7de07a
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: prior
+          ref: 214c33cb2d7fb2c60cad252760feaadf672fb0e1
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /services/Manager3ReadV1.php
+      - uses: actions/checkout@v4
+        with:
+          path: proposed
+          ref: c20d1c39756d64669c0d612401a57467b3e3cebc
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Compare only synthetic conversations with local PHP projections
+        run: |
+          set -eu
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = a0b3cd2d2de1eb3d4a997b4485f348e9da7de07a
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE/prior" -C prior rev-parse HEAD)" = 214c33cb2d7fb2c60cad252760feaadf672fb0e1
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE/proposed" -C proposed rev-parse HEAD)" = c20d1c39756d64669c0d612401a57467b3e3cebc
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE/proposed" -C proposed rev-parse HEAD:manager3)" = 4c2bf8847cfc4b9ebc44efc51eaa4332452512c9
+          status=0
+          for package in bundled 2079; do
+            for browser in chromium webkit; do
+              echo "Synthetic $package $browser"
+              M3_FIXTURE_PACKAGE="$package" npx --no-install playwright test tests/visual/manager3-bundled-transition.spec.js --browser="$browser" --workers=2 --reporter=line --forbid-only || status=1
+            done
+          done
+          exit "$status"
