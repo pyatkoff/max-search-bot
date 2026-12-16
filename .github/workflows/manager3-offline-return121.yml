@@ -1,0 +1,63 @@
+name: Manager3 offline return rehearsal
+on:
+  push:
+    branches: ['prep/m3-offline-return121']
+permissions:
+  contents: read
+jobs:
+  verify-return121:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == '61175a2e67303e4fbb83c2a727578152bdca148f' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 61175a2e67303e4fbb83c2a727578152bdca148f
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the original and rebuilt versions in isolated registries
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{tree})" = b40c24f22d434b75c7eb5a823f62842cf03a84ef
+          python3 tests/run_manager3_interface_regression.py -v -k test_return_
+          export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+          export GIT_AUTHOR_DATE='2026-12-16T14:00:00Z' GIT_COMMITTER_DATE='2026-12-16T14:00:00Z'
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=''
+          tree=$(git merge-tree --write-tree b3124b7ca36a9ec19e0b16970bf626eb170337ea 3515645ff95acf7cea648d3cb3bfd95be51cb2da)
+          test "$tree" = c47f4df02c1c79cd645e3fa1f9a1cecf243b0a3f
+          combined=$(git commit-tree "$tree" -p b3124b7ca36a9ec19e0b16970bf626eb170337ea -m 'Disposable APP fixture')
+          git worktree add --detach "$RUNNER_TEMP/fixture" "$combined"
+          cd "$RUNNER_TEMP/fixture"
+          PYTHONPATH="$GITHUB_WORKSPACE/tools" python3 - "$combined" <<'PY'
+          from pathlib import Path
+          import sys
+          import manager3_ui_package as ui
+          from manager3_return_rehearsal import rehearse
+          
+          repo = Path.cwd()
+          old = ('1ac8d1e730470dd1454a61ae138677706f82e75d', '2e6063b427d2fec0fa90b35bd3206aebd05f7748', 'fe839f3c5b5f4cb0bb2b9bb5d4a07f2b07a8e6f79ea50fdea1bb77aaf40620a1-49b07440edd8823953ab07a37f4186d4faeae9b7cdef51d708ce57cf8c010756')
+          retire = ('214c33cb2d7fb2c60cad252760feaadf672fb0e1', 'f03d95241ab426595400a837fa69d10c5c8e1544', '23e40b58d88e387c820e71a4000f6a23af46b95ac06273300a18eff4e8b7f0a7-edb3dea69542d5f20be15a68968e417d3c77c555cc16183e14ad0fa371f94249')
+          def git(*args):
+              return ui.git(repo, *args).decode().strip()
+          def candidate(base):
+              git('read-tree', base)
+              for path in ('manager3/manager3-inbox.css', 'manager3/manager3-inbox.mjs'):
+                  blob = git('rev-parse', old[1]+':'+path)
+                  assert blob == git('rev-parse', retire[1]+':'+path)
+                  git('update-index', '--add', '--cacheinfo', '100644', blob, path)
+              source = git('commit-tree', git('write-tree'), '-p', base, '-m', 'Disposable rebuild')
+              pin, _ = ui.package(repo, base, source, interface=True)
+              return (base,source,pin['version'])
+          reference = None
+          for name,pin in (('2075',retire),('2071',candidate('b3124b7ca36a9ec19e0b16970bf626eb170337ea')),('2072',candidate(sys.argv[1]))):
+              result = rehearse(repo, original=old, rebuilt=pin)
+              identity = [result[k] for k in ('assets','core','bundled','profile')]
+              assert len(identity[0]) == len(identity[2]) == 4 and len(identity[1]) == 12 and identity[3] == 'conditional'
+              if reference is not None:
+                  assert identity == reference
+              reference = identity
+              print('RETURN_OK',name,'tree='+git('rev-parse',pin[0]+'^{tree}'),'core=12 profile=conditional sets=3 states=4')
+          PY
