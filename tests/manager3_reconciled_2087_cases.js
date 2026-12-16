@@ -117,6 +117,7 @@ module.exports=async function cases() {
     f.same=[f.runs[0]];
     change(f);
     const list=(key,items)=>({total_count:items.length,[key]:items});
+    let tipReads=0;
     const api=async(method,path)=>{
       assert.equal(method,'GET');
       if(path===route+'head_sha='+runs[0].head_sha+'&event=workflow_dispatch&per_page=100')
@@ -129,6 +130,21 @@ module.exports=async function cases() {
         if(path===prefix+'/attempts/1/jobs?per_page=100')return list('jobs',f.jobs[i]);
         if(path===prefix+'/artifacts?per_page=100')return list('artifacts',f.files[i]);
       }
+      if(path===R.API_ROOT+'/git/ref/heads/manager3-receipts'){
+        const moved=++tipReads>f.moveAfter;
+        return {ref:'refs/heads/manager3-receipts',object:{type:'commit',sha:(moved?'b':'a').repeat(40)}};
+      }
+      for(const i of [0,2]){
+        const ref=files[i][0];
+        const file='manager3-receipts/'+runs[i].id+'/'+ref.id+'.zip';
+        if(!path.startsWith(R.API_ROOT+'/contents/'+file+'?ref='))continue;
+        const commit=path.slice(-40);
+        assert.ok(['a'.repeat(40),'b'.repeat(40)].includes(commit));
+        const buf=Buffer.from(i===0?original:observation);
+        if(f.changedCopy===i)buf[7]^=1;
+        return {type:'file',path:file,size:buf.length,encoding:'base64',sha:R.gitBlob(buf),
+          content:buf.toString('base64')};
+      }
       assert.fail('unexpected API read');
     };
     api.artifact=async meta=>{
@@ -137,9 +153,33 @@ module.exports=async function cases() {
       return buf;
     };
     await M.inventory(api,f.runs[0]);
-    return M.evidence(api,f.runs[0]);
+    const result=await M.evidence(api,f.runs[0]);
+    if(f.noCopies)assert.equal(tipReads,0);
+    return result;
   };
   const originalId=17048254715;
+  const originalNow=Date.now;
+  const expiry=i=>Date.parse(runs[i].updated_at)+7*86400000;
+  const expired=f=>{for(const i of [0,2])f.files[i][0].expired=true;};
+  try {
+    Date.now=()=>expiry(0)-1;
+    await test(f=>{f.noCopies=true;});
+    await assert.rejects(test(f=>{f.files[0]=[];}),R.Refusal);
+    Date.now=()=>expiry(0);
+    await test(f=>{f.files[0][0].expired=true;});
+    await assert.rejects(test(expired),R.Refusal);
+    Date.now=()=>expiry(2);
+    await test(expired);
+    await test(f=>{f.files[0]=[];f.files[2]=[];});
+    for(const i of [0,2]){
+      await assert.rejects(test(f=>{expired(f);f.changedCopy=i;}),R.Refusal);
+      await assert.rejects(test(f=>{f.corrupt=files[i][0].id;}),R.Refusal);
+    }
+    // Both previous lookups could be stable individually but refer to different commits.
+    await assert.rejects(test(f=>{expired(f);f.moveAfter=2;}),R.Refusal,'split receipt history');
+    for(const n of [1,3,4])await assert.rejects(test(f=>{expired(f);f.moveAfter=n;}),R.Refusal);
+    console.log('PASS staggered expiry and pair-wide archive consistency');
+  } finally { Date.now=originalNow; }
   const result=await test();
   assert.equal(result.ref.artifact,originalId);
   assert.equal(result.proof.receipt.run_id,'49909874713');
