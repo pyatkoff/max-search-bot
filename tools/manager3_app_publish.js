@@ -134,7 +134,7 @@ async function command(mode, env) {
     // time to become readable. Never replay a publisher or retry a failed
     // context, inventory, identity or integrity check.
     const delays = [250, 750];
-    let proof, pinned;
+    let pinned;
     for (let attempt = 0; ; attempt++) {
       const {run} = await R.sourceContext(env,event,api,require('./manager3_app_admission').ROUTE);
       const name = 'manager3-confirmed-'+run.id;
@@ -142,20 +142,21 @@ async function command(mode, env) {
       check(String(meta.id) === env.MANAGER3_ARCHIVE_ID && meta.digest === 'sha256:'+env.MANAGER3_ARCHIVE_SHA
         && (!pinned || R.same(pinned,meta)), 'manager3_archive_identity');
       pinned = meta;
+      let proof;
       try {
         proof = await R.artifactJson(api,meta,'manager3-result.json',run,name);
-        break;
       } catch (error) {
         if (!(error instanceof R.Refusal) || error.code !== 'api_http_404') throw error;
         console.error('Manager3 ZIP read returned 404 on attempt '+(attempt+1));
         if (attempt >= delays.length) throw error;
         await require('node:timers/promises').setTimeout(delays[attempt]);
+        continue;
       }
+      check(R.same(proof,R.readJson(env.RUNNER_TEMP+'/manager3-result.json')) &&
+        proof.binding === env.PREPARED_BINDING && proof.publisher?.run_id === String(run.id) &&
+        proof.https === 'verified' && proof.resources === 8,'manager3_archive_mismatch');
+      return;
     }
-    check(R.same(proof,R.readJson(env.RUNNER_TEMP+'/manager3-result.json')) &&
-      proof.binding === env.PREPARED_BINDING && proof.publisher?.run_id === String(run.id) &&
-      proof.https === 'verified' && proof.resources === 8,'manager3_archive_mismatch');
-    return;
   }
   const beforeGuard = rotation(event.inputs?.action) ? undefined : checkRequest;
   const refresh = () => authorize({api,env,event,beforeGuard});
