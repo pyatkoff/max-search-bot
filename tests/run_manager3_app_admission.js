@@ -196,6 +196,8 @@ async function main() {
   await require('./manager3_app_close_cases')({setup,result});
   require('node:child_process').execFileSync(process.execPath,[require.resolve('./manager3_archive_read_cases')],
     {stdio:'inherit',timeout:30000});
+  require('node:child_process').execFileSync(process.execPath,[require.resolve('./manager3_archive_across_app_cases')],
+    {stdio:'inherit',timeout:30000});
   require('node:child_process').execFileSync(process.execPath,[require.resolve('./manager3_archive_terminal_cases')],
     {stdio:'inherit',timeout:30000});
   require('node:child_process').execFileSync(process.execPath,[require.resolve('./manager3_prewrite_cases')],
