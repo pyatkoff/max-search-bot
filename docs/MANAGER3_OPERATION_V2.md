@@ -101,3 +101,32 @@ or expired observation stops that transition. Use the reviewed correction
 for free and bound APP admission on this base. Preserve the journal and
 use a fresh UI review and grant on the next verified installation. Never
 replay the failed dispatch. Initial lock labels are diagnostics only.
+
+## Committed publication #2087 on APP 5e17cd16
+
+Keep the original dispatch 49909874713 as a failure. Its switch and upload
+succeeded on the first attempt, but the terminal read returned HTTP 404.
+Do not replay it. The original, unchanged archive is 17048254715. The first
+read-only inspection 49921350445 stopped without producing evidence. The
+separate approved inspection 49925835284 checked both histories, the native
+receipt and both HTTPS sets. Under all four locks it confirmed the original
+intent at position 12, the active pointer, no pending operation, the unchanged
+writer and both PHP sets. Its archive 17057707074 matched the independent
+prediction recorded in #1122 before either inspection.
+
+Only this exact history has a separate proof. Both inspections must have
+skipped both publication jobs. The historical verifier authenticates both
+ZIPs, all three first attempts, the original installation, binding and source,
+and the entire intervening Manager3 inventory. Any other UI request in the
+interval stops this proof. After seven days the matching native bytes of
+each evidence file must be retained separately on manager3-receipts under
+its own run and artifact IDs. Never fall back on a failed download, an
+early disappearance or changed metadata.
+
+For the first compatible APP release use the separately reviewed read-only
+admission on 5e17cd16 recorded in #1122. Require confirmed copies, both free
+and bound admission, normal CI and the unchanged installed writer contract.
+Do not merge the temporary admission or inspection branches. The successor
+uses ordinary admission on its own SHA. Verify the original publication
+across this transition. The locked observation describes the pointer at the
+time of inspection. A signed-in manager session is a separate check.
