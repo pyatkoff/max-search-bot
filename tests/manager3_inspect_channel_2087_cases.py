@@ -15,7 +15,7 @@ CHANNEL = 'tools/manager3_inspect_channel_2087.sh'
 HELPER = 'tools/manager3_inspect_2087.py'
 PINS = runpy.run_path(str(ROOT / HELPER))
 RETAINED = PINS['RETAINED']
-REF = 'refs/heads/ops/inspect-pr2087-20261216'
+REF = 'refs/heads/ops/trace-pr2087-20261216'
 FINGERPRINT = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0'
 
 
@@ -106,14 +106,14 @@ class Channel2087(unittest.TestCase):
         self.git('-c', 'user.name=fixture', '-c', 'user.email=local@fixture.invalid', 'commit', '-qm', 'fixture')
         return self.git('rev-parse', 'HEAD').decode().strip()
 
-    def invoke(self, *, output=b'', status=1, attempts=0, reply=YES, remote=0, args=(), **changes):
+    def invoke(self, *, output=b'', status=1, attempts=0, reply=YES, remote=0, args=(), label=None, **changes):
         (self.root / 'reply').write_bytes(reply)
         (self.root / 'calls').write_text('')
         env = dict(self.env, FAKE_EXIT=str(remote), **changes)
         proc = subprocess.run(['/bin/bash', CHANNEL, *args], cwd=self.root, capture_output=True,
                               env=env, timeout=10)
         self.assertEqual(list(self.temp.iterdir()), [])
-        self.assertEqual(proc.stderr, b'')
+        self.assertEqual(proc.stderr, b'' if label is None else f'Manager3 inspection stopped at {label}\n'.encode())
         self.assertEqual(proc.stdout, output)
         self.assertEqual(proc.returncode, status)
         calls = (self.root / 'calls').read_text().splitlines()
@@ -153,10 +153,15 @@ class Channel2087(unittest.TestCase):
         self.assertEqual(self.invoke(KEY_VALUE='!!!'), [])
 
     def test_never_echo_diagnostics_or_retry(self):
-        self.invoke(reply=NO, remote=1, output=NO, attempts=1)
+        labels = ('checkout lock_file monitor_busy catalogue_busy style_busy manager3_busy installed_tree '
+                  'journal chain writer active_files active_php bundled_php relock final_state').split()
+        for code, label in enumerate(labels, 20):
+            self.invoke(reply=NO, remote=code, label=label, attempts=1)
+        self.invoke(reply=NO, remote=1, label='channel', attempts=1)
+        self.invoke(reply=b'private', remote=22, label='channel', attempts=1)
         for reply, remote in ((NO, 0), (YES, 1), (YES, 255), (YES[:-1], 0), (YES + b'private', 0),
                               (b'banner\n' + YES, 0), (b'', 124), (b'private', 1)):
-            self.invoke(reply=reply, remote=remote, attempts=1)
+            self.invoke(reply=reply, remote=remote, attempts=1, label='response_digest' if not remote else 'channel')
 
 
 if __name__ == '__main__':

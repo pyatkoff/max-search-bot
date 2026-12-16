@@ -457,16 +457,16 @@ check(tail_workflow['permissions'] == {'contents':'read', 'actions':'read'}, 'bu
 route = load('manager3-ui-route.yml')
 route_events = route.get('on', route.get(True))
 check(set(route_events) == {'workflow_dispatch', 'push'} and
-      route_events['push'] == {'branches':['ops/inspect-pr2087-20261216']},
+      route_events['push'] == {'branches':['ops/trace-pr2087-20261216']},
       'only the exact #2087 observation may run on push')
 for name in ('prepare', 'manager3-interface'):
     check("github.event_name == 'workflow_dispatch'" in route['jobs'][name]['if'] and
           "github.ref == 'refs/heads/main'" in route['jobs'][name]['if'], 'only dispatch on main can switch Manager3')
 inspection = route['jobs']['inspect-2087']
 check(inspection['if'] == "github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' && "
-      "github.ref == 'refs/heads/ops/inspect-pr2087-20261216' && github.event.created == true && "
+      "github.ref == 'refs/heads/ops/trace-pr2087-20261216' && github.event.created == true && "
       "github.event.deleted == false && github.event.forced == false && github.event.sender.id == 226193297 && "
-      "github.run_attempt == 1 && github.workflow_ref == 'pyatkoff/max-search-bot/.github/workflows/manager3-ui-route.yml@refs/heads/ops/inspect-pr2087-20261216'",
+      "github.run_attempt == 1 && github.workflow_ref == 'pyatkoff/max-search-bot/.github/workflows/manager3-ui-route.yml@refs/heads/ops/trace-pr2087-20261216'",
       'inspect a single original owner push, no retries or manual substitutions')
 check('permissions' not in inspection and set(route['permissions'].values()) == {'read'} and
       inspection['concurrency'] == {'group':'production-deploy','cancel-in-progress':False} and

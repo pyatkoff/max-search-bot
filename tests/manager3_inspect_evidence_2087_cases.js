@@ -231,3 +231,111 @@ for (const change of [{expired:true},{digest:'sha256:'+'0'.repeat(64)},{id:17048
   assert.throws(()=>M.shape(run,jobs,[{...artifacts[0],...change}]),R.Refusal);
 assert.throws(()=>M.shape(run,jobs,[]),R.Refusal);
 assert.throws(()=>M.shape(run,jobs,artifacts.concat(artifacts)),R.Refusal);
+
+const observer={...run,id:49921350445,event:'push',head_sha:'a0d75d7aee5b1d0fe6f5587732d2f57fb0f121fa',
+  head_branch:'ops/inspect-pr2087-20261216',created_at:'2026-12-16T22:30:14Z',updated_at:'2026-12-16T22:31:04Z'};
+const observed=[
+  {
+    "id": 153860551431,
+    "run_id": 49921350445,
+    "run_attempt": 1,
+    "head_sha": "a0d75d7aee5b1d0fe6f5587732d2f57fb0f121fa",
+    "name": "inspect-2087",
+    "status": "completed",
+    "conclusion": "failure",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-16T22:30:19Z",
+        "completed_at": "2026-12-16T22:30:20Z"
+      },
+      {
+        "name": "Run actions/checkout@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-16T22:30:20Z",
+        "completed_at": "2026-12-16T22:30:24Z"
+      },
+      {
+        "name": "Authenticate the original receipt and the exact reviewed inspection",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-16T22:30:24Z",
+        "completed_at": "2026-12-16T22:30:41Z"
+      },
+      {
+        "name": "Read the original locked journal and both retained interfaces",
+        "status": "completed",
+        "conclusion": "failure",
+        "number": 4,
+        "started_at": "2026-12-16T22:30:41Z",
+        "completed_at": "2026-12-16T22:31:01Z"
+      },
+      {
+        "name": "Check the exact committed v2 publish and active pointer",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 5,
+        "started_at": "2026-12-16T22:31:01Z",
+        "completed_at": "2026-12-16T22:31:01Z"
+      },
+      {
+        "name": "Preserve the read-only observation of the original publish",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 6,
+        "started_at": "2026-12-16T22:31:01Z",
+        "completed_at": "2026-12-16T22:31:01Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 12,
+        "started_at": "2026-12-16T22:31:01Z",
+        "completed_at": "2026-12-16T22:31:01Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-12-16T22:31:01Z",
+        "completed_at": "2026-12-16T22:31:01Z"
+      }
+    ]
+  },
+  {
+    "id": 153860554771,
+    "run_id": 49921350445,
+    "run_attempt": 1,
+    "head_sha": "a0d75d7aee5b1d0fe6f5587732d2f57fb0f121fa",
+    "name": "manager3-interface",
+    "status": "completed",
+    "conclusion": "skipped",
+    "steps": []
+  },
+  {
+    "id": 153860554948,
+    "run_id": 49921350445,
+    "run_attempt": 1,
+    "head_sha": "a0d75d7aee5b1d0fe6f5587732d2f57fb0f121fa",
+    "name": "prepare",
+    "status": "completed",
+    "conclusion": "skipped",
+    "steps": []
+  }
+];
+M.priorRead(observer,observed,[]);
+assert.throws(()=>M.priorRead(observer,observed,artifacts),R.Refusal);
+assert.throws(()=>M.priorRead({...observer,run_attempt:2},observed,[]),R.Refusal);
+for(const index of [0,1,2]) {
+  const copy=R.clone(observed);
+  copy[index].steps.push({name:'extra',conclusion:'success'});
+  assert.throws(()=>M.priorRead(observer,copy,[]),R.Refusal);
+}

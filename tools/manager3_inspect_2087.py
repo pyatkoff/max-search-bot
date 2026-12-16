@@ -20,6 +20,8 @@ import types
 SCHEMA = 'anytour.manager3-inspect-2087.v1'
 APP = '5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4'
 WAIT = 14.5
+# Fixed exit codes only. No path, exception or private byte crosses the channel.
+stage = 20
 # The last two records at #2060 already bound the original legacy pair.
 PREFIX_COUNT = 2
 PREFIX_TIP = '6de9c273a83f626fa8d9a24aa9247ec42160b457dfce8c324e005b3c12fa85af'
@@ -76,13 +78,18 @@ def acquire(stack, path):
 @contextmanager
 def locked(paths):
     """Retry only initial nonblocking flock contention, without holding PRICE while waiting."""
+    global stage
     deadline = time.monotonic() + WAIT
     while time.monotonic() < deadline:
         with ExitStack() as stack:
             try:
-                descriptors = tuple(acquire(stack, path) for path in paths)
+                opened = []
+                for index, path in enumerate(paths):
+                    stage = 21
+                    opened.append(acquire(stack, path))
+                descriptors = tuple(opened)
             except BlockingIOError:
-                pass
+                stage = 22 + index
             else:
                 require(time.monotonic() < deadline)
                 yield descriptors
@@ -94,6 +101,8 @@ def locked(paths):
 
 
 def inspect(app):
+    global stage
+    stage = 20
     sources = bind(app)
     from manager3_app_core import _Locks, _expected
     from manager3_build_source import _checkout, READ_API
@@ -123,11 +132,16 @@ def inspect(app):
     paths = (monitor, private / 'hotel-catalogue-releases/operation.lock',
              private / 'manager2-style-releases/operation.lock', root / 'operation.lock')
     with locked(paths) as descriptors:
+        stage = 26
         locks = _Locks(app, *descriptors)
 
         def observe():
+            global stage
+            stage = 26
             require(checkout() == original)
+            stage = 27
             state = journal.observe(app, locks.fd, installed=APP)
+            stage = 28
             require(state.ready and state.sequence == PREFIX_COUNT + len(RUNS)
                     and state.active == ACTIVE and len(state.stack) == 1 and state.stack[0]['previous'] == 'bundled'
                     and RETAINED in state.assets and REFUSED not in state.assets)
@@ -146,23 +160,30 @@ def inspect(app):
             require(record['schema'] == 'anytour.manager3-ui-rotation.v2'
                     and record['intent']['action'] == 'publish' and record['intent']['target'] == ACTIVE
                     and record['owner']['slot'] == state.slot)
+            stage = 29
             return state, intents, locks.check(), locks.receipt(expected), _identity(monitor)
 
         before = observe()
+        stage = 30
         state, intents = before[:2]
         reader = journal._Read()
         files = {name: reader.read(root / ACTIVE / name, 1 << 20) for name in ui.INTERFACE}
         # PHP acquires a shared flock. Retain all three outer locks throughout.
         fcntl.flock(locks.fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         journal._Read().check_lock(root, locks.fd, 'READ')
+        stage = 31
         loaded = page._observe(app, files, ACTIVE)
+        stage = 32
         for name in ui.INTERFACE:
             require(sha256(loaded[name]).hexdigest() == state.assets[ACTIVE][name])
             data = page._php(app, f'{page.ENDPOINT}?asset={name}&release=bundled&sha={bundled[name]}')
             require(sha256(data).hexdigest() == bundled[name])
         journal._Read().check_lock(root, locks.fd, 'READ')
+        stage = 33
         fcntl.flock(locks.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        require(observe() == before)
+        after = observe()
+        stage = 34
+        require(after == before)
 
     require(git('rev-parse', '--verify', 'HEAD^{commit}') == (APP + '\n').encode())
     require(_expected(app, APP) == expected and checkout() == original)
@@ -188,7 +209,7 @@ def main():
     except BaseException:
         result = dict(schema=SCHEMA, phase='unconfirmed', perform_actions=False)
     print(json.dumps(result, sort_keys=True, separators=(',', ':')))
-    return int(result['phase'] == 'unconfirmed')
+    return stage if result['phase'] == 'unconfirmed' else 0
 
 
 if __name__ == '__main__':

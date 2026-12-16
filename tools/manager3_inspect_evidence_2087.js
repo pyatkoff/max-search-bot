@@ -72,6 +72,22 @@ const ci=[
     "run": 49901008573
   }
 ];
+function projectJobs(jobs) {
+  const native=jobs.map(({id,run_id,run_attempt,head_sha,name,status,conclusion,steps})=>
+    ({id,run_id,run_attempt,head_sha,name,status,conclusion,steps})).sort((a,b)=>a.id-b.id);
+  return native;
+}
+// The previous observation returned no evidence. Both publishing jobs
+// must remain skipped and there cannot be a result from that attempt.
+function priorRead(run,jobs,files) {
+  R.runIdentity(run,{id:49921350445,attempt:1,head:'a0d75d7aee5b1d0fe6f5587732d2f57fb0f121fa',
+    workflow:A.ROUTE,branch:'ops/inspect-pr2087-20261216',event:'push',conclusion:'failure'});
+  check(run.id===49921350445&&run.workflow_id===454798596&&run.actor?.id===A.OWNER&&
+    run.triggering_actor?.id===A.OWNER&&A.repository(run.repository)&&A.repository(run.head_repository)&&
+    run.created_at==='2026-12-16T22:30:14Z'&&run.updated_at==='2026-12-16T22:31:04Z'&&files.length===0&&
+    R.digest(projectJobs(jobs))==='95205777f2947a3a9067926efe4bb0ca385c61d08c0ed64c155325ed505eede5',
+    'prior_read_changed');
+}
 function shape(run,jobs,artifacts) {
   R.runIdentity(run,{id,attempt:1,head:input.base,workflow:A.ROUTE,event:'workflow_dispatch',conclusion:'failure'});
   check(A.repository(run.repository)&&A.repository(run.head_repository)&&run.workflow_id===454798596&&
@@ -80,8 +96,7 @@ function shape(run,jobs,artifacts) {
     run.created_at==='2026-12-16T21:31:26Z'&&run.updated_at==='2026-12-16T21:34:41Z'&&
     artifacts.length===1&&artifacts[0].id===17048254715&&artifacts[0].expired===false&&
     artifacts[0].digest==='sha256:b12402226b87a4105e32494bc8774b6c97afee6a0b350e6f744cc042080ee4fe','changed_execution');
-  const native=jobs.map(({id,run_id,run_attempt,head_sha,name,status,conclusion,steps})=>
-    ({id,run_id,run_attempt,head_sha,name,status,conclusion,steps})).sort((a,b)=>a.id-b.id);
+  const native=projectJobs(jobs);
   // Pin both original jobs including every step number, name, timestamp and conclusion.
   check(R.digest(native)==='fa573adfb03662aac582c0af99581555f0906c4af7a879beef74df2f1fff36e0','changed_jobs');
 }
@@ -94,6 +109,9 @@ function reading(value) {
 async function evidence(api,web=fetch) {
   const get=path=>api('GET',R.API_ROOT+path);
   const list=async(path,key)=>R.boundedList(await get(path),key,'incomplete_list');
+  const previous='/actions/runs/49921350445';
+  priorRead(await get(previous),await list(previous+'/attempts/1/jobs?per_page=100','jobs'),
+    await list(previous+'/artifacts?per_page=100','artifacts'));
   const prefix='/actions/runs/'+id;
   const run=await get(prefix);
   const artifacts=await list(prefix+'/artifacts?per_page=100','artifacts');
@@ -131,7 +149,7 @@ async function evidence(api,web=fetch) {
   check((await R.readRecord(api)).record_digest===record&&(await get('/git/ref/heads/main')).object?.sha===input.base,
     'changed_app');
 }
-module.exports={shape,reading,evidence};
+module.exports={priorRead,shape,reading,evidence};
 if(require.main===module)(async()=>{
   const env=process.env;
   check(process.argv.length===3,'arguments');

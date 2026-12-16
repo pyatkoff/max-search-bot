@@ -105,7 +105,7 @@ class Inspect2087Cases(unittest.TestCase):
             return info.st_ino, info.st_ctime_ns, info.st_mode, data
         return {p.relative_to(self.top): entry(p) for p in self.top.rglob('*')}
 
-    def invoke(self, *, success=False, original=False, **pins):
+    def invoke(self, *, success=False, original=False, failure=None, **pins):
         source = HELPER
         if not original:
             # Inject synthetic constants solely in the disposable test interpreter.
@@ -121,7 +121,10 @@ class Inspect2087Cases(unittest.TestCase):
                                 timeout=12, capture_output=True)
         self.assertEqual(self.fingerprint(), before)
         self.assertEqual(output.stderr, b'')
-        self.assertEqual(output.returncode, 0 if success else 1)
+        if success or failure is not None:
+            self.assertEqual(output.returncode, 0 if success else failure)
+        else:
+            self.assertIn(output.returncode, range(20, 35))
         expected = dict(schema=probe.SCHEMA, phase='unconfirmed', perform_actions=False)
         if success:
             expected.update(phase='observed', installed=self.installed, active=self.published[0][-1],
@@ -132,8 +135,8 @@ class Inspect2087Cases(unittest.TestCase):
 
     def test_isolated_php_and_no_files_created(self):
         self.invoke(success=True)
-        self.invoke(original=True)
-        self.invoke(ACTIVE='bundled')
+        self.invoke(original=True, failure=20)
+        self.invoke(ACTIVE='bundled', failure=28)
         self.invoke(RETAINED='bundled')
         self.invoke(REFUSED=self.published[0][-1])
         self.invoke(RUNS=('2','1'))
@@ -143,12 +146,12 @@ class Inspect2087Cases(unittest.TestCase):
         self.invoke(RUNS=())
 
     def test_all_locks_busy_or_missing_without_creating_any(self):
-        for lock in self.locks:
+        for index, lock in enumerate(self.locks):
             with lock.open('rb') as other:
                 fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                self.invoke()
+                self.invoke(failure=22 + index)
             saved = lock.rename(self.top / 'moved')
-            self.invoke()
+            self.invoke(failure=21)
             saved.rename(lock)
         self.invoke(success=True)
 
@@ -190,7 +193,7 @@ class Inspect2087Cases(unittest.TestCase):
 
     def test_pending_or_switched_without_confirmation(self):
         (self.history / 'available').rename(self.history / 'pending')
-        self.invoke()
+        self.invoke(failure=27)
         (self.history / 'pending').rename(self.history / 'available')
         self.current.unlink()
         self.invoke()
