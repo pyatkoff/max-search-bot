@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 import run_manager3_build_source as fixture
 from manager3_journal_cases import JournalCases
+from manager3_inspect_2079_cases import Inspect2079Cases
+from manager3_inspect_channel_2079_cases import Channel2079
 from manager3_delivery_lock_cases import DeliveryLockCases
 from run_manager3_ui_pair import fixture_record
 from manager3_build_source import _digest
