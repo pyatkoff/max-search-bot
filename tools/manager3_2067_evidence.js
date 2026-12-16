@@ -36,7 +36,21 @@ const originals = [
     'sha256:b37abb6fe3d8d549506bb4d87b9d30859d1c7c4e210a33ddf90a8d460c908848']
 ];
 
-function compareObservation(reading, proofs) {
+// The one-shot channel must know the only acceptable stdout hash BEFORE
+// taking any server lock. Rebuild that value solely from the pinned archives.
+const jobs = [
+  [152870845415,'75ca7a9c1eb26082699c4320541b7e2f2052d17137f7568c36603759133c3cb7'],
+  [152949996261,'2dc4e65411b6951eded47f03eaa73990281292bd881e99124786414503fa3557'],
+  [152953592013,'aabe3a31b2cf60a5c55eecb49577029298b398e955b3fd74234bf6278fad361f'],
+  [152958153194,'1351c7153b61973bcd39603f29c1483c19fb1fb047d82d1c16976ed15edf086d'],
+  [152987917768,'d7040e9af6b02c5227885663320e7a6595205de8d32fad2fee3a40afe2f3e023'],
+  [153016382800,'2b3d9226877b14935a6b12627ee9791cd069becc2ac85ca797a500e29e56a749'],
+  [153058505049,'aeb6e31afa7512220b057fe39cb8f8a08a6ff06ac5070ec27b5b1bdb84f4dbae'],
+  [153082680955,'f5b3392da3893b9798ca726baa5266879aa00fa3766ccbd095a20e10fa432245']
+];
+const installation = 'ec9c6b4bad1d22cc2bc5a629c9720896cfd741109c190fee373e2f4426842b80';
+
+function expectedReading(proofs) {
   check(Array.isArray(proofs) && proofs.length===originals.length,'manager3_2067_count');
   const intents = proofs.map(({receipt},i)=>{
     check(receipt.phase==='rotation_confirmed' && receipt.run_id===String(originals[i][0])
@@ -48,14 +62,30 @@ function compareObservation(reading, proofs) {
   check(new Set(intents).size===intents.length && r.source===source && r.pr===2067
     && r.target===version && r.active==='bundled' && r.previous==='bundled'
     && R.same(r.served,pin.assets) && R.same(r.retained,pin.bundled)
-    && typeof r.writer_sha256==='string' && /^[a-f0-9]{64}$/.test(r.writer_sha256)
-    && R.same(reading,{schema:'anytour.manager3-inspect-2067.v1',phase:'observed',
+    && typeof r.writer_sha256==='string' && /^[a-f0-9]{64}$/.test(r.writer_sha256),'manager3_2067_observation');
+  return {schema:'anytour.manager3-inspect-2067.v1',phase:'observed',
       installed:base,active:version,previous:'bundled',sequence:2+originals.length,prefix,
       intents,writer_sha256:r.writer_sha256,served:r.served,retained:r.retained,
-      pending:false,php_assets:8,perform_actions:false}),'manager3_2067_observation');
+      pending:false,php_assets:8,perform_actions:false};
 }
 
-async function evidence({api,env,reading,fetchImpl=fetch,web=fetch,observe=inspect}) {
+function compareObservation(reading, proofs) {
+  check(R.same(reading,expectedReading(proofs)),'manager3_2067_observation');
+}
+
+function expectedDigest(archives) {
+  check(Array.isArray(archives) && archives.length===jobs.length,'manager3_2067_count');
+  const proofs = archives.map(({proof,ref},i)=>{
+    const [run,,,artifact,digest] = originals[i];
+    const [publish,binding] = jobs[i];
+    check(ref.run===run && ref.publish===publish && ref.artifact===artifact &&
+      ref.digest===digest && proof.binding===binding,'manager3_2067_archive');
+    return proof;
+  });
+  return R.digest(expectedReading(proofs));
+}
+
+async function prepare({api,env,fetchImpl=fetch,web=fetch,observe=inspect}) {
   const read = (method,...args)=>{
     check(method==='GET','manager3_2067_read_only');
     return api(method,...args);
@@ -86,20 +116,30 @@ async function evidence({api,env,reading,fetchImpl=fetch,web=fetch,observe=inspe
   const decision = await A.review({api:read,env,input,fetchImpl,dispatch:async()=>H.origin(last.run)});
   H.confirm(last,last.run,decision,'publish');
   check(R.same(failure,await originalFailure(read)),'manager3_2067_history_changed');
-  const proofs = archives.map(a=>a.proof);
-  compareObservation(reading,proofs);
-  return {phase:'matched_reading_only',failure,archives:archives.map(a=>a.ref),base,source,
-    binding:last.proof.binding,https_resources:8,observation_sha256:R.digest(reading),
+  check(decision.publisher.record_sha256===installation &&
+    R.digest(decision.record)===installation,'manager3_2067_installation');
+  return {phase:'expected_reading_only',failure,archives:archives.map(a=>a.ref),base,source,
+    binding:last.proof.binding,installation,https_resources:8,expected_sha256:expectedDigest(archives),
     slot_released:false,perform_actions:false};
 }
 
-module.exports = {evidence,compareObservation};
+async function evidence(args) {
+  const {reading} = args;
+  const {expected_sha256,...plan} = await prepare(args);
+  check(R.digest(reading)===expected_sha256,'manager3_2067_observation');
+  return {...plan,phase:'matched_reading_only',observation_sha256:expected_sha256};
+}
+
+module.exports = {prepare,evidence,expectedDigest,compareObservation};
 
 if (require.main===module) (async()=>{
   check(process.argv.length===3,'invalid_arguments');
   const api = R.makeReadApi(process.env.GITHUB_TOKEN);
   api.transientReads = false;
-  process.stdout.write(R.wire(await evidence({api,env:process.env,reading:R.readJson(process.argv[2])})));
+  const args = {api,env:process.env};
+  const result = process.argv[2]==='--expected' ? await prepare(args) :
+    await evidence({...args,reading:R.readJson(process.argv[2])});
+  process.stdout.write(R.wire(result));
 })().catch(error=>{
   console.error('manager3_2067=unconfirmed',error instanceof R.Refusal?error.code:'unknown');
   process.exitCode = 1;
