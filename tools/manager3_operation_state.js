@@ -35,6 +35,13 @@ async function noWrite(api, run) {
     Array.isArray(writer.steps) && writer.steps.length === 0, 'manager3_write_unknown');
 }
 
+// Grant times identify commands across actions, including skipped writers.
+// Check uniqueness before filtering the evidence used by the UI verifier.
+function rememberGrant(seen, grant) {
+  check(!seen.has(grant),'manager3_operation_origin');
+  seen.add(grant);
+}
+
 async function inspect(api, runs, context, binding, location) {
   const H = require('./manager3_app_history');
   const A = require('./manager3_app_admission');
@@ -60,9 +67,8 @@ async function inspect(api, runs, context, binding, location) {
     const [,action,comment,grant] = title;
     check(positive(run.id) && A.repository(run.repository) && A.repository(run.head_repository) &&
       run.actor?.id === A.OWNER && run.triggering_actor?.id === A.OWNER && binding.owner_id === A.OWNER &&
-      comment === String(binding.comment_id) && R.stamp(grant) && grant <= run.created_at &&
-      !seen.has(grant),'manager3_operation_origin');
-    seen.add(grant);
+      comment === String(binding.comment_id) && R.stamp(grant) && grant <= run.created_at,'manager3_operation_origin');
+    rememberGrant(seen,grant);
     const current = context.manager3;
     const origin = {id:run.id,attempt:1,head:context.baseSha,workflow:A.ROUTE,event:'workflow_dispatch'};
     if (current && current.run_id === String(run.id)) {
@@ -103,9 +109,10 @@ async function inspect(api, runs, context, binding, location) {
 // A failed preparation is ignorable only with the exact original native jobs.
 async function withoutCleanRefusals(api, runs) {
   const A = require('./manager3_app_admission');
-  const kept = [];
+  const kept = [], seen = new Set();
   for (const run of runs) {
     const title = command.exec(run.display_title);
+    if (title) rememberGrant(seen,title[3]);
     if (!title || run.status !== 'completed' || run.conclusion !== 'failure') {
       kept.push(run);
       continue;
