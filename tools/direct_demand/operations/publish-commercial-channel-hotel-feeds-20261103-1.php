@@ -128,6 +128,8 @@ try{
  $input=json_decode($raw,true,32,JSON_THROW_ON_ERROR);$monitorMode=($input['schema_version']??null)===3;$extensionMode=($input['schema_version']??null)===4;$captionMode=($input['schema_version']??null)===5;
  upload_insist(array_keys($input)===($monitorMode?['schema_version','operation','files','generated_at','price_updates']:($extensionMode?['schema_version','operation','files','generated_at','publication_updates','route_receipt_base64']:($captionMode?['schema_version','operation','files','generated_at','caption_operations','caption_updates']:['schema_version','operation','files'])))&&in_array($input['schema_version'],[2,3,4,5],true)&&$input['operation']===$out['operation'],'static_input_schema');
  $priceUpdates=[];$captionUpdates=[];$generatedAt=0;
+ $telegramOnly=defined('APPROVED_TELEGRAM_JOURNAL_SHA256');
+ if($telegramOnly)upload_insist($monitorMode && count($input['price_updates'])===1,'monitor_telegram_scope_invalid');
  if($captionMode){
   $generatedAt=monitor_price_time($input['generated_at']);
   upload_insist($generatedAt<=time()+60&&$generatedAt>=time()-900&&is_array($input['caption_operations'])&&is_array($input['caption_updates']),'caption_feed_input_invalid');
@@ -138,9 +140,14 @@ try{
    $op=$binding['operation']??'';upload_insist(is_string($op)&&preg_match('/\Acommercial-monitor-price-h[1-9][0-9]*-[a-f0-9]{64}\z/D',$op)===1&&!isset($seen[$op]),'monitor_feed_operation_invalid');$seen[$op]=true;
    $journalRoot='/var/www/anytoour/data/channel-post-operations';$journalDir=$journalRoot.'/'.$op;$path=$journalDir.'/receipt.jsonl';
    upload_insist(!is_link($journalRoot)&&!is_link($journalDir)&&!is_link($path)&&is_file($path)&&realpath($path)===$path&&filesize($path)<=10000000,'monitor_receipt_path_invalid');
-   $f=fopen($path,'rb');upload_insist($f!==false&&flock($f,LOCK_SH|LOCK_NB),'monitor_receipt_busy');$journal=stream_get_contents($f);flock($f,LOCK_UN);fclose($f);
+   $f=fopen($path,'rb');upload_insist($f!==false&&flock($f,LOCK_SH|LOCK_NB),'monitor_receipt_busy');$journal=stream_get_contents($f);
+   if($telegramOnly){
+    upload_insist(hash('sha256',$journal)===APPROVED_TELEGRAM_JOURNAL_SHA256,'monitor_telegram_journal_changed');
+    $captionLocks[]=$f;
+   }else{flock($f,LOCK_UN);fclose($f);}
    upload_insist(is_string($journal)&&$journal!==''&&str_ends_with($journal,"\n"),'monitor_receipt_incomplete');$lines=explode("\n",rtrim($journal,"\n"));
-   $priceUpdates[]=monitor_price_confirmed_journal(json_decode(end($lines),true,64,JSON_THROW_ON_ERROR),$binding,time());
+   $last=json_decode(end($lines),true,64,JSON_THROW_ON_ERROR);
+   $priceUpdates[]=$telegramOnly?monitor_price_telegram_update($last,$binding,time()):monitor_price_confirmed_journal($last,$binding,time());
   }
  }
 
@@ -174,7 +181,11 @@ try{
   upload_insist(!file_exists($dest)||is_file($dest),'static_destination_not_file');
   $current=file_exists($dest)?hash_file('sha256',$dest):null;upload_insist($current===null||is_string($current),'static_current_hash_unreadable');
   $action=static_feed_replacement_action($current,$r['expected_previous_sha256'],$r['sha256']);
-  if($monitorMode){upload_insist($current!==null,'monitor_feed_requires_existing');$original=file_get_contents($dest);upload_insist(is_string($original)&&monitor_price_render_feed($original,$priceUpdates,$r['name'],$generatedAt)===$bytes,'monitor_feed_receipt_content_mismatch');}
+  if($monitorMode){upload_insist($current!==null,'monitor_feed_requires_existing');$original=file_get_contents($dest);upload_insist(is_string($original),'monitor_feed_requires_existing');
+   $expected=$telegramOnly
+     ? monitor_price_render_telegram($original,$priceUpdates[0],$r['name'],$generatedAt)
+     : monitor_price_render_feed($original,$priceUpdates,$r['name'],$generatedAt);
+   upload_insist($expected===$bytes,'monitor_feed_receipt_content_mismatch');}
   if($extensionMode){
    $original=base64_decode($r['previous_content_base64'],true);upload_insist(is_string($original)&&is_string($r['expected_previous_sha256']),'extension_previous_bytes_changed');
    static_extension_assert_content($original,$r['expected_previous_sha256'],$bytes,$extensionRows,$r['name'],$generatedAt,PUBLIC_STATIC_FEED_PREVIOUS_COUNT);

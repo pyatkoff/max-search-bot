@@ -56,6 +56,17 @@ values = {'HOOK_ACCEPTED_BASE': '8164359eba9a633f3f25d743e534386ecffe622f',
 result = prefix + "if(PHP_SAPI!=='cli'){http_response_code(404);exit;}\n"
 result += ''.join('const '+key+'='+json.dumps(value)+';\n' for key, value in values.items())
 redirect_contract = source('monitor-price-telegram-ads19.php')
-result += '\n'.join([contract, hook_contract, redirect_contract, *recovery_sources, journal_preparation, native_policy, driver])
+# Share the editor transport and receipt code with the already locked parent.
+# Keep the CLI entry point, recovery constants and MAX transport out of the parent.
+def editor_section(start, end):
+    return editor[editor.index(start):editor.index(end, editor.index(start))]
+telegram_editor = '\n'.join([
+    editor_section('function need(', 'function readMax('),
+    editor_section('function photoSignature(', 'const TV1582_MAX_RECORD'),
+    editor_section('function priceObservationMetadata(', 'function captionSource('),
+])
+for symbol in ('need', 'durable', 'tg', 'photoSignature', 'snapshotMatches', 'safeResult', 'priceObservationMetadata'):
+    telegram_editor = re.sub(r'\b' + symbol + r'(?=\()', 'price_editor_' + symbol, telegram_editor)
+result += '\n'.join([contract, hook_contract, redirect_contract, *recovery_sources, journal_preparation, native_policy, telegram_editor, driver])
 dest = pathlib.Path(sys.argv[1]); dest.write_text(result)
 print(json.dumps({'bytes': len(result.encode()), 'sha256': hashlib.sha256(result.encode()).hexdigest(), 'pairs': len(rows), 'supplier_calls': 0}))

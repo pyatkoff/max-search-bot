@@ -517,7 +517,7 @@ function hook_test_candidate_runtime():string {return 'installed';}
 $resolveStart=strpos($driver,'function hook_resolve_local_attempt(');
 $resolveEnd=strpos($driver,'function hook_has_local_attempt(',$resolveStart);
 eval(strtr(substr($driver,$resolveStart,$resolveEnd-$resolveStart),[
-    '$now=time();'=>'$now='.$trial[5].';','hook_runtime('=>'hook_test_candidate_runtime(',
+    'time()'=>(string)$trial[5],'hook_runtime()'=> 'hook_test_candidate_runtime()','hook_runtime('=>'hook_test_candidate_runtime(',
     'hook_attempt_readback('=>'hook_test_candidate_readback(','hook_resolve_local_attempt('=>'hook_test_candidate_resolve(']));
 $testReadJournal=$trial[1];
 $review=['manifest'=>$trial[2],'native'=>$trial[6],'until'=>$trial[7]];
@@ -530,6 +530,21 @@ foreach ([[$review,$trial[7],true],[$review,$trial[5],false],[null,$trial[7],nul
         && $copy===monitor_hook_apply_attempt_readback($trial[0],$trial[1],$trial[3],$trial[4],$trial[5])
         && $testAppendedStates===[$copy] && $testDriverCalls===['append'=>1,'child'=>0,'feed'=>0,'read'=>0],
         'candidate_changed_original_hold');
+    $testAppendedStates=[];$testDriverCalls['append']=0;
+    $continued=0;$copy=$trial[0];
+    $continueOnce=static function()use(&$continued,$trial,$channelJournal){
+        $continued++;
+        $result=$trial[1];
+        $result['posts'][]=$channelJournal['posts'][1]+['edit_request_start_ms'=>$trial[5]*1000];
+        return [$result,['max'=>'old','telegram'=>'target'],
+            ['hotel-posts-telegram.xml'=>'target','hotel-posts-max.xml'=>'both','hotel-posts-all.xml'=>'target']];
+    };
+    $reason=hook_test_candidate_resolve($copy,null,'installed',static fn()=>$expires,$trial[7]+300,false,
+        $maxAttempt,$statuses,$contextForReview,$flag,$continueOnce);
+    hook_test_check($continued===(int)$expectedPlan && $copy['pending']===null && empty($copy['completed'])
+        && $testAppendedStates===[$copy] && isset($copy['holds'][$expiryHotel])
+        && (!$expectedPlan || ($statuses===['max'=>'held','telegram'=>'confirmed']
+            && $reason==='partial_write_or_readback_unavailable')),'telegram_partial_counted_as_pair');
     $testAppendedStates=[];$testDriverCalls['append']=0;
 }
 $testReadJournal=$terminalParsed;

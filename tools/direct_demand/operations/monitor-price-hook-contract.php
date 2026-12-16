@@ -553,6 +553,28 @@ function monitor_hook_telegram_candidate(array $state,array $child,string $raw,a
     return ['platform'=>'telegram','operation'=>$op,'manifest_hash'=>$manifest,'address'=>$target];
 }
 
+/** Prepare the existing three-file transaction only after independent exact post reads. */
+function monitor_hook_telegram_feed(array $journal,array $artifact,array $posts,array $feeds,array $originals,int $at):array {
+    $names=['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'];
+    monitor_price_require($posts===['max'=>'old','telegram'=>'target'] && $feeds===array_fill_keys($names,'old')
+        && ($journal['feed_binding']??null)===$artifact['binding']
+        && $journal['manifest_hash']===$artifact['manifest_hash']
+        && $journal['channel_delivery']['targets']===$artifact['posts'],'hook_telegram_readback_changed');
+    $binding=$artifact['binding']+['operation'=>$journal['operation'],'manifest_hash'=>$journal['manifest_hash']];
+    $update=monitor_price_telegram_update($journal,$binding,$at);
+    $files=[];
+    foreach ($names as $name) {
+        $before=$originals[$name]??null;
+        monitor_price_require(is_string($before) && hook_attempt_verified_feed_hashes($before,$name,$binding)
+            ===($artifact['before_feeds'][$name]??null),'hook_telegram_previous_offer_changed');
+        $after=monitor_price_render_telegram($before,$update,$name,$at);
+        $files[]=['name'=>$name,'sha256'=>hash('sha256',$after),'bytes'=>strlen($after),'rows'=>substr_count($after,'<offer id="'),
+            'expected_previous_sha256'=>hash('sha256',$before),'content_base64'=>base64_encode($after)];
+    }
+    return ['schema_version'=>3,'operation'=>monitor_hook_feed_operation($journal['operation'].':telegram',gmdate('Ymd',$at)),
+        'files'=>$files,'generated_at'=>gmdate('c',$at),'price_updates'=>[$binding]];
+}
+
 function monitor_hook_apply_attempt_readback(array $state, array $child, array $posts, array $feeds, int $now): array {
     $pending=$state['pending']??[];
     $tv=$pending['tourvisor_hotel_id']??null;

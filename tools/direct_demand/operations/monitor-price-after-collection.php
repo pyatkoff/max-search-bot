@@ -885,8 +885,68 @@ function hook_attempt_readback(array $artifact, string $operation, ?int $deadlin
     return [$posts,$feeds];
 }
 
+/** Called only by the active standing writer, never by reconciliation or a new collection. */
+function hook_continue_telegram(array $state,array $review,string $installed,callable $allow,int $deadline):array {
+    $pending=$state['pending'];
+    $operation=$pending['operation'];
+    $artifact=$pending['attempt_readback'];
+    $target=$artifact['posts']['telegram'];
+    $input=json_decode($review['manifest'],true,64,JSON_THROW_ON_ERROR);
+    $row=$input['rows'][0];
+    $registry=new ChannelPostRegistryService(ConversationDb::connection());
+    $config=['bot'=>'anyru_bot','channel'=>'-1002262666616','source'=>'tg_anytour_msk'];
+    $channel=$registry->channel('anytour','telegram',$config['bot'],$config['channel']);
+    hook_need(is_array($channel) && (int)$channel['id']===10 && (int)$channel['config_version']===2
+        && $channel['source_key']===$config['source'],'hook_telegram_config_changed');
+    $p=$registry->publication($target['publication_id']);
+    $text=$row['channel_texts']['telegram']['new_text'];
+    $price=monitor_price_observation($input['monitor_snapshot'],
+        $pending['tourvisor_hotel_id'],time());
+    $plan=['platform'=>'telegram','key'=>$row['key'],'logical_id'=>$row['logical_id'],'message_id'=>$target['mid'],
+        'publication_id'=>$target['publication_id'],'old_version_id'=>$target['version_id'],'token'=>$p['start_payload'],
+        'post_url'=>$target['url'],'photo_signature'=>implode(':',$target['photo']),'text'=>$text,'update_text'=>true,
+        'monitor_price'=>$price,'price_link'=>monitorEditorPriceLink($text,'telegram',$target['button'])];
+    $window=static function()use($installed,$allow,$review,$deadline):int{
+        $until=min($allow(),$review['until'],$deadline-300);
+        hook_need(hook_runtime()===$installed && time()<$until,'hook_candidate_window_closed');
+        return $until;
+    };
+    $root='/var/www/anytoour/data/channel-post-operations';
+    $path=$root.'/'.$operation.'/receipt.jsonl';
+    hook_need(realpath($path)===$path && is_file($path) && filesize($path)<=10000000,'hook_receipt_path_invalid');
+    $stream=fopen($path,'r+');
+    hook_need(is_resource($stream),'hook_receipt_path_invalid');
+    try {
+        $journal=monitorEditorContinueTelegram($stream,$state,$review['manifest'],$review['native'],$plan,$config,
+            $channel,$registry,new ChannelPostAutomationService($registry),
+            static fn($a,$op)=>hook_attempt_readback($a,$op,$deadline),$window);
+        hook_need(rewind($stream),'hook_incomplete_journal_stop');
+        $digest=hash('sha256',stream_get_contents($stream));
+    } finally {fclose($stream);}
+    usleep(3200000);
+    [$posts,$feeds]=hook_attempt_readback($artifact,$operation,$deadline);
+    $originals=[];
+    foreach (array_keys($feeds) as $name)$originals[$name]=hook_read(getcwd().'/feed/'.$name,4000000);
+    $input=monitor_hook_telegram_feed($journal,$artifact,$posts,$feeds,$originals,time());
+    $raw=json_encode($input,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+    $window();
+    hook_child(base64_decode(HOOK_WRITER_B64,true),['EXPECTED_INSTALLED_SHA'=>$installed,
+        'APPROVED_TELEGRAM_JOURNAL_SHA256'=>$digest,'PUBLIC_STATIC_FEED_OPERATION'=>$input['operation'],
+        'PUBLIC_STATIC_FEED_INPUT_SHA256'=>hash('sha256',$raw),'PUBLIC_STATIC_FEED_INPUT_B64'=>base64_encode($raw)]);
+    foreach($input['files'] as $file){
+        hook_verify_public_feed('https://app.anytoour.ru/feed/'.$file['name'],$file['sha256'],$deadline);
+        $artifact['target_feeds'][$file['name']]=hook_attempt_verified_feed_hashes(
+            base64_decode($file['content_base64'],true),$file['name'],$artifact['binding']);
+    }
+    [$posts,$feeds]=hook_attempt_readback($artifact,$operation,$deadline);
+    hook_need($posts===['max'=>'old','telegram'=>'target'] && $feeds===['hotel-posts-telegram.xml'=>'target',
+        'hotel-posts-max.xml'=>'both','hotel-posts-all.xml'=>'target'] && hook_journal($operation)===$journal,
+        'hook_telegram_delivery_unconfirmed');
+    return [$journal,$posts,$feeds];
+}
+
 function hook_resolve_local_attempt(array &$state, $lock, string $installed, ?callable $allow, ?int $deadline, bool $interrupted=false, ?array &$maxAttempt=null, ?array &$channels=null,
-    ?array $review=null, ?bool &$telegramCandidate=null): string {
+    ?array $review=null, ?bool &$telegramCandidate=null, ?callable $continueTelegram=null): string {
     $telegramCandidate=null;
     $pending=$state['pending'];
     $operation=$pending['operation'];
@@ -924,6 +984,14 @@ function hook_resolve_local_attempt(array &$state, $lock, string $installed, ?ca
         } catch (RuntimeException $error) {
             // A rejected plan must preserve the same durable hold as the paired writer.
         }
+    }
+    if ($telegramCandidate===true && $continueTelegram!==null) {
+        [$child,$posts,$feeds]=$continueTelegram($state,$review,$installed,$allow,$deadline);
+        $next=monitor_hook_apply_attempt_readback($state,$child,$posts,$feeds,time());
+        $channels=monitor_price_channel_status($child,$binding,$pending['attempt_readback']['posts'],time());
+        hook_need($channels===['max'=>'held','telegram'=>'confirmed'] && $posts===['max'=>'old','telegram'=>'target']
+            && $feeds===['hotel-posts-telegram.xml'=>'target','hotel-posts-max.xml'=>'both','hotel-posts-all.xml'=>'target'],
+            'hook_telegram_delivery_unconfirmed');
     }
     $result=$next['holds'][$pending['tourvisor_hotel_id']]['reason']??'complete';
     if ($interrupted) $next=monitor_hook_close_interrupted_attempt($next,$pending,$child,$result,$now);
@@ -1902,7 +1970,7 @@ try{
                     hook_append($lock,$state);
                     $localOutcome=hook_resolve_local_attempt($state,$lock,$installed,$native?$checkWindow:null,$nativeReceipt['deadline']??null,false,$maxAttempt,$channelStatus,
                         $native && $standing ? ['manifest'=>$raw,'native'=>$standingRaw,'until'=>$pairPolicy['admit_until']] : null,
-                        $telegramCandidate);
+                        $telegramCandidate,$native && $standing ? 'hook_continue_telegram' : null);
                 } elseif(monitor_hook_local_preflight_failure($failure)){
                     $terminal=hook_abandon_failed_preflight($op,$failure);$held=monitor_hook_apply_abandonment($state,$terminal);
                     hook_need($held!==null,'hook_no_write_terminal_missing_stop');$state=$held;hook_append($lock,$state);
@@ -1940,6 +2008,9 @@ try{
             $detail=['tourvisor_hotel_id'=>$tv,'reason'=>$localOutcome];
             if ($channelStatus!==null) $detail['channel_status']=$channelStatus;
             if (isset($telegramCandidate)) $detail['telegram_candidate']=$telegramCandidate;
+            if (!empty($telegramCandidate) && ($channelStatus['telegram']??null)==='confirmed') {
+                $detail['telegram_delivery_verified_at']=gmdate('c');
+            }
             if ($maxAttempt!==null) {
                 $detail['max_edit_attempt']=$maxAttempt;
                 $error=$failure['error']??null;

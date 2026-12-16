@@ -44,7 +44,7 @@ $body=static function(string $from,string $to)use($file):string{
     $start=strpos($file,$from);$end=strpos($file,$to,$start);check(is_int($start)&&is_int($end));return substr($file,$start,$end-$start);
 };
 eval($body('function need(', 'function tg('));
-eval($body('function readMax(', 'const TV1582_MAX_RECORD'));
+eval($body('function monitorEditorTelegram(', 'const TV1582_MAX_RECORD'));
 eval($body('function priceObservationMetadata(', '// BEGIN MONITOR_PRICE_LINK_V1'));
 eval($body('function monitorEditorPriceLink(', '// END MONITOR_PRICE_LINK_V1.'));
 $record='090be3192ced4be979d94452c63d3243001b8f871e49b24dc7704d79ccd6d943';
@@ -181,3 +181,104 @@ $wire=$rawJournal($lock);
 check(str_starts_with($wire,$prefix) && substr_count($wire,"\n")===9);
 rejected(fn()=>tv1582RecoveryPlan($completed,$wire,$row),'tv1582_original_child_changed');fclose($lock);
 echo "TV1582_EDITOR_OK\n";
+
+// Independent Telegram delivery under the original lock, never repeat a rejected MAX PUT.
+require_once __DIR__.'/monitor-price-hook-contract.php';
+require_once __DIR__.'/monitor-price-native-policy.php';
+eval($body('function monitorEditorContinueTelegram(', 'function captionSource('));
+$nativeRaw=json_encode(['started_at'=>gmdate('c',$now-950),'finished_at'=>gmdate('c',$now-50),'state'=>'collected',
+    'result'=>['processed'=>100,'logical_processed'=>140,'failed'=>0,'partial'=>2,'observations_written'=>1000],
+    'price_gaps'=>null,'exit'=>0],JSON_THROW_ON_ERROR)."\n";
+$native=monitor_hook_standalone_receipt($nativeRaw,hash('sha256',$nativeRaw),$now);
+$cycle=monitor_hook_nightly_gate([],$now,$native['collection_started_at'],$native['collector_run_id'],[],$native)['cycle'];
+$price=monitor_price_observation($fresh,1582,$now);
+$caption=monitor_hook_draft("✈️ Туры в Voyage Belek\n💰 [Минимальная актуальная цена тура — подтвердить перед выпуском]\n".
+    "[Город вылета · даты · ночи · состав туристов · номер · питание · время проверки]\n\n".
+    "✈️ Подберём подходящий номер и рассчитаем тур с перелётом на ваши даты.",$price);
+$plans=['max'=>$plan,'telegram'=>$tgPlan];$targets=[];$texts=[];
+foreach ($plans as $platform=>&$prepared) {
+    $prepared['text']=$caption;$prepared['monitor_price']=$price;
+    $prepared['price_link']=monitorEditorPriceLink($caption,$platform,$prepared['price_link']['url']);
+    $old=$platform==='telegram'?'old Telegram price':'old MAX price';
+    $targets[$platform]=['publication_id'=>$prepared['publication_id'],'version_id'=>$prepared['old_version_id'],
+        'mid'=>$prepared['message_id'],'url'=>$prepared['post_url'],'old'=>hash('sha256',$old),'target'=>hash('sha256',$caption),
+        'photo'=>explode(':',$prepared['photo_signature']),'button'=>$prepared['price_link']['url']];
+    $texts[$platform]=['old_text'=>$old,'new_text'=>$caption,'old_text_sha256'=>hash('sha256',$old),'new_text_sha256'=>hash('sha256',$caption),
+        'expected_post_url'=>$prepared['post_url'],'expected_version_id'=>$prepared['old_version_id']];
+}
+unset($prepared);
+$op=monitor_price_operation($price);
+$urls=['max'=>$plan['post_url'],'telegram'=>$tgPlan['post_url']];
+$binding=['tourvisor_hotel_id'=>1582,'posts'=>$urls,'destinations'=>$urls,'offer_ids'=>['max'=>'max_1582','telegram'=>'tg_1582']];
+$manifest=json_encode(['operation'=>$op,'price_basis'=>'scheduled_monitor_result','monitor_snapshot'=>$fresh,
+    'button_text'=>$captionButton,'feed_binding'=>$binding,'rows'=>[['key'=>$plan['key'],'logical_id'=>$plan['logical_id'],
+    'tourvisor_hotel_id'=>1582,'channel_texts'=>$texts]]],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+$hash=hash('sha256',$manifest);
+$base=['operation'=>$op,'manifest_hash'=>$hash,'configs'=>[],'posts'=>[],'monitor_snapshot'=>$fresh,'feed_binding'=>$binding];
+$intent=$base;
+$intent['posts'][$key]=['state'=>'edit_started','plan'=>$plans['max'],'edit_request_start_ms'=>$now*1000,'provider_write_attempts'=>1];
+$returned=$intent;
+$returned['posts'][$key]['state']='text_edit_returned';
+$returned['posts'][$key]+=['max_edit_ack'=>'rejected','provider_edit_returned'=>true];
+$wire=implode('',array_map(static fn($v)=>json_encode($v,JSON_THROW_ON_ERROR)."\n",[$base,$intent,$returned]));
+$preflight=monitor_price_channel_preflight('telegram',['state'=>'ready','reason'=>'capability_verified','request_count'=>3,
+    'write_attempts'=>0,'http_results'=>array_map(static fn($op)=>['operation'=>$op,'http'=>200,'transport_error'=>false],
+        ['bot_identity','channel_rights','channel_type'])]);
+$state=['nightly_cycle'=>$cycle,'pending'=>['collector_cycle'=>monitor_hook_preflight_cycle_identity($cycle),
+    'phase'=>'post_started','operation'=>$op,'tourvisor_hotel_id'=>1582,'at'=>gmdate('c',$now),
+    'child_failure'=>monitor_hook_child_failure(2,['error'=>'max_content_edit_readback_mismatch','channel_preflight'=>$preflight]),
+    'local_attempt_failure'=>'max_content_edit_readback_mismatch','attempt_readback'=>['binding'=>$binding,'manifest_hash'=>$hash,'posts'=>$targets]]];
+$registry->rows[378]=$tgBefore+['external_message_id'=>'147','project_key'=>'anytour','bot_key'=>'anyru_bot'];
+$tgMessage['caption']=$tgMessage['snapshot']['text']=$caption;
+$tgMessage['caption_entities']=$plans['telegram']['price_link']['telegram_entities'];
+$tgCalls=0;$registry->writes=[];$maxCalls=ChannelPostApiTransport::$calls;
+$continue=static function($stream,$until,$nativeInput,$tg)use($state,$manifest,$registry){
+    return monitorEditorContinueTelegram($stream,$state,$manifest,$nativeInput,$tg,
+        ['bot'=>'anyru_bot','source'=>'tg_anytour_msk','channel'=>'-1002262666616'],['bot_url'=>'https://t.me/anyru_bot'],
+        $registry,null,static fn()=>[['max'=>'old','telegram'=>'old'],
+            array_fill_keys(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'],'old')],static fn()=>$until);
+};
+$lock=$journal($wire);
+$good=$plans['telegram'];$until=$now+500;
+rejected(fn()=>$continue($lock,$now,$nativeRaw,$good),'hook_candidate_window_closed');
+rejected(fn()=>$continue($lock,$until,'',$good),'hook_native_receipt_invalid');
+rejected(fn()=>$continue($lock,$until,$nativeRaw,array_replace($good,['message_id'=>'148'])),'telegram_original_plan_changed');
+check($tgCalls===0 && $rawJournal($lock)===$wire);
+$tgFails=true;
+rejected(fn()=>$continue($lock,$until,$nativeRaw,$good),'telegram_edit_not_confirmed_no_retry');
+rejected(fn()=>$continue($lock,$until,$nativeRaw,$good),'telegram_original_progress_changed');
+check($tgCalls===1 && !$registry->writes && substr_count($rawJournal($lock),"\n")===5);
+fclose($lock);
+$tgFails=false;$lock=$journal($wire);$tgCalls=0;
+$partial= $continue($lock,$until,$nativeRaw,$good);
+check(!isset($partial['complete']) && $partial['posts'][$key]===$returned['posts'][$key]
+    && $partial['posts']['telegram:voyage-belek']['state']==='confirmed');
+rejected(fn()=>$continue($lock,$until,$nativeRaw,$good),'telegram_original_progress_changed');
+check(ChannelPostApiTransport::$calls===$maxCalls && $tgCalls===1 && count($registry->writes)===1
+    && str_starts_with($rawJournal($lock),$wire) && substr_count($rawJournal($lock),"\n")===6);
+fclose($lock);
+echo "TELEGRAM_ISOLATED_EDITOR_OK\n";
+
+function hook_need(bool $ok,string $why):void {need($ok,$why);}
+$driver=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
+$from=strpos($driver,'function hook_attempt_offer_hashes(');
+$to=strpos($driver,'/** Telegram GET',$from);
+eval(substr($driver,$from,$to-$from));
+$xml=static fn($offers)=>'<yml_catalog date="old"><offers>'.$offers.'</offers></yml_catalog>';
+$tgOffer='<offer id="tg_1582"><url>'.$urls['telegram'].'</url><description>old</description></offer>';
+$mxOffer='<offer id="max_1582"><url>'.$urls['max'].'</url><description>old</description></offer>';
+$originals=['hotel-posts-telegram.xml'=>$xml($tgOffer),'hotel-posts-max.xml'=>$xml($mxOffer),
+    'hotel-posts-all.xml'=>$xml($tgOffer.$mxOffer)];
+$artifact=$state['pending']['attempt_readback'];
+foreach($originals as $name=>$content)$artifact['before_feeds'][$name]=hook_attempt_verified_feed_hashes($content,$name,$binding);
+$reads=['max'=>'old','telegram'=>'target'];
+$prepare=static fn($j,$r,$o,$at)=>monitor_hook_telegram_feed($j,$artifact,$r,array_fill_keys(array_keys($originals),'old'),$o,$at);
+$input=$prepare($partial,$reads,$originals,time());
+[$own,$other,$all]=array_column($input['files'],'content_base64');
+check(base64_decode($other)===$originals['hotel-posts-max.xml'] && str_contains(base64_decode($all),$mxOffer)
+    && str_contains(base64_decode($own),'<price>132270</price>') && substr_count(base64_decode($all),'<price>132270</price>')===1);
+rejected(fn()=>$prepare($partial,['max'=>'old','telegram'=>'unavailable'],$originals,time()),'hook_telegram_readback_changed');
+rejected(fn()=>$prepare($partial,$reads,$originals,$until),'monitor_telegram_scope_invalid');
+$stale=$originals;$stale['hotel-posts-all.xml']=str_replace('old</description>','changed</description>',$stale['hotel-posts-all.xml']);
+rejected(fn()=>$prepare($partial,$reads,$stale,time()),'hook_telegram_previous_offer_changed');
+echo "TELEGRAM_ISOLATED_FEED_OK\n";

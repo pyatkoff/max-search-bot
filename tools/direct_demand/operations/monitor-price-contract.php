@@ -548,8 +548,36 @@ function monitor_price_confirmed_journal(array $journal,array $binding,int $now)
     monitor_price_require(count($receipts)===2,'monitor_posts_not_confirmed');
     return ['price'=>$price,'binding'=>$binding,'receipts'=>$receipts];
 }
-/** Offline only. Build the two matching XML views of one verified address.
- * No filesystem, provider or admission access. The production writer still requires both receipts. */
+/** Only a durable Telegram confirmation after a proved MAX refusal may use this narrower feed scope. */
+function monitor_price_telegram_update(array $journal,array $binding,int $now):array {
+    $proof=$journal['channel_delivery']??[];
+    monitor_price_require(($proof['platform']??null)==='telegram' && !array_key_exists('complete',$journal)
+        && is_int($proof['admit_until']??null) && $now<$proof['admit_until']
+        && preg_match('/\A[a-f0-9]{64}\z/D',$proof['native_sha256']??'')===1
+        && is_array($proof['targets']??null) && ($journal['configs']??null)===[],
+        'monitor_telegram_scope_invalid');
+    $status=monitor_price_channel_status($journal,$binding,$proof['targets'],$now);
+    monitor_price_require($status===['max'=>'held','telegram'=>'confirmed'],'monitor_telegram_scope_invalid');
+    [$max,$telegram]=array_values($journal['posts']);
+    $receipt=$telegram['receipt'];$target=$proof['targets']['telegram'];
+    $price=monitor_price_observation($journal['monitor_snapshot'],$binding['tourvisor_hotel_id'],$now);
+    monitor_price_require($max['state']==='text_edit_returned' && ($max['max_edit_ack']??null)==='rejected'
+        && ($max['provider_edit_returned']??null)===true && !isset($max['max_edit_failure'])
+        && ($receipt['previous_version_id']??null)===$target['version_id'] && is_int($receipt['version_id']??null)
+        && $receipt['version_id']>0 && $receipt['version_id']!==$target['version_id']
+        && ($receipt['price_link_url']??null)===$target['button'] && ($receipt['button_url']??null)===$target['button']
+        && $receipt['monitor_price']===$price && ($binding['offer_ids']['telegram']??null)==='tg_'.$binding['tourvisor_hotel_id'],
+        'monitor_telegram_confirmation_invalid');
+    return ['binding'=>$binding,'price'=>$price,'receipts'=>['telegram'=>$receipt]];
+}
+
+function monitor_price_render_telegram(string $original,array $update,string $name,int $at):string {
+    monitor_price_require(array_keys($update['receipts'])===['telegram'],'monitor_telegram_scope_invalid');
+    if($name==='hotel-posts-max.xml')return $original;
+    return monitor_price_render_offers($original,[$update],$name,$at,['telegram']);
+}
+
+/** Render both views of a single verified address without touching the other channel. */
 function monitor_price_preview_channel(array $files,array $journal,array $binding,array $targets,string $channel,int $at):array {
     $status=monitor_price_channel_status($journal,$binding,$targets,$at);
     monitor_price_require(($status[$channel]??null)==='confirmed','monitor_channel_not_confirmed');
