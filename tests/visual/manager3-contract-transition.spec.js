@@ -42,7 +42,12 @@ function project(next, snapshot, previous='') {
 }
 
 for(const width of [390,1160]) for(const forward of [true,false]) {
-  test('Manager3 callback, namesakes, edit and cleanup '+width+' '+(forward?'2070 to 2071':'2071 to 2070'),async({page})=>{
+  for (const caret of [false,true]) checkReturn(width,forward,caret);
+}
+
+function checkReturn(width,forward,caret) {
+  const scenario=caret?'caret across full projections':'callback, namesakes, edit and cleanup';
+  test('Manager3 '+scenario+' '+width+' '+(forward?'2070 to 2071':'2071 to 2070'),async({page})=>{
     test.setTimeout(35000);
     page.setDefaultTimeout(6000);
     const {html,assets}=corePage();
@@ -72,16 +77,18 @@ for(const width of [390,1160]) for(const forward of [true,false]) {
     }
     const initial=detail(0,[question,button]);
     const [body,hash]=project(!forward,initial);
-    const [compact,again]=project(forward,detail(0,[question,button],first,41),hash);
+    const [compact,again]=project(caret ? !forward : forward,detail(0,[question,button],first,41),hash);
     expect(compact.same_transcript).toBe(true);
     expect(again).toBe(hash);
     const otherChat=detail(1,[message(51,8,'Когда в июне?')],other,51);
     const returned=detail(0,[question,button,message(43,7,second)],fresh,43);
-    const mixed=detail(1,otherChat.messages,first,51);
-    mixed.ghost_audit.conversation_id=7;
-    expect(project(true,mixed)).toBe('inconsistent_manager3_snapshot');
+    if (!caret) {
+      const mixed=detail(1,otherChat.messages,first,51);
+      mixed.ghost_audit.conversation_id=7;
+      expect(project(true,mixed)).toBe('inconsistent_manager3_snapshot');
+    }
     const replies=[[7,body,hash],[7,compact,hash],[8,...project(forward,otherChat)],
-      [7,...project(!forward,returned)]];
+      [7,...project(caret ? forward : !forward,returned)]];
     let resume;
     const editing=new Promise(resolve=>{resume=resolve});
     await page.route('**/*',async route=>{
@@ -113,6 +120,10 @@ for(const width of [390,1160]) for(const forward of [true,false]) {
       await expect(editor.locator('.m3in-identity strong')).toHaveText('Мария · Telegram');
       await expect(trip).toHaveValue('1');
       await expect(field).toBeFocused();
+      if (caret) {
+        expect(await field.evaluate(e=>[e.value,e.selectionStart,e.selectionEnd])).toEqual([mine,9,9]);
+        return;
+      }
       expect(await field.evaluate(e=>[e.value,e.selectionStart,e.selectionEnd,e.selectionDirection]))
         .toEqual([mine,4,13,'backward']);
     };
@@ -131,7 +142,8 @@ for(const width of [390,1160]) for(const forward of [true,false]) {
       await field.fill('Первая поездка.');
       await trip.selectOption('new');
       await field.fill(mine);
-      await field.evaluate(e=>e.setSelectionRange(4,13,'backward'));
+      if (caret) await field.evaluate(e=>e.setSelectionRange(9,9));
+      else await field.evaluate(e=>e.setSelectionRange(4,13,'backward'));
     } finally { resume(); }
     await expect(ghost).toHaveText(first);
     await checkMine();
@@ -147,8 +159,18 @@ for(const width of [390,1160]) for(const forward of [true,false]) {
     await expect(page.locator('.m3in-history')).toContainText(second);
     await open.click();
     await checkMine();
+    if (caret) {
+      // Verify what the next keystroke actually edits, including after a trip switch.
+      await page.keyboard.insertText('ещё ');
+      await expect(field).toHaveValue('Проверяю ещё условия поездки.');
+    }
     await trip.selectOption('0');
     await expect(field).toHaveValue('Первая поездка.');
+    if (caret) {
+      await trip.selectOption('1');
+      await expect(field).toHaveValue('Проверяю ещё условия поездки.');
+      expect(await field.evaluate(e=>[e.selectionStart,e.selectionEnd])).toEqual([13,13]);
+    }
     await switchTo('MAX');
     await expect(page.locator('.m3in-notice')).toContainText('Не удалось открыть диалоги.');
     await expect(page.locator('dialog,.m3in-row,.m3in-bubble,.m3in-ghost')).toHaveCount(0);
