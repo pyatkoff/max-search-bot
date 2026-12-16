@@ -82,8 +82,21 @@ async function main() {
         return new Response(bytes);
       };
       const read = () => command('verify-archive',env);
-      if (code) await assert.rejects(read,{code},scenario);
-      else await read();
+      const stages = {main:'context',ended:'context',context:'context',inventory:'inventory',
+        absent:'inventory',duplicate:'inventory',replaced:'identity',digest:'identity',
+        expired:'identity',local:'receipt',permanent:'zip',corrupt:'zip',forbidden:'zip'};
+      const log = console.error, notes = [];
+      try {
+        console.error = (...args) => notes.push(args.join(' '));
+        if (code) await assert.rejects(read,{code},scenario);
+        else await read();
+      } finally {
+        console.error = log;
+      }
+      const prefix = 'Manager3 archive stopped stage=';
+      assert.deepEqual(notes.filter(t=>t.startsWith(prefix)),code?[prefix+stages[scenario]]:[],scenario);
+      assert.ok(notes.every(t=>t===prefix+stages[scenario] ||
+        /^Manager3 ZIP read returned 404 on attempt [123]$/.test(t)),scenario);
       assert.deepEqual(calls,expected,scenario);
       assert.equal(fs.readFileSync(local,'utf8'),raw);
       count++;
