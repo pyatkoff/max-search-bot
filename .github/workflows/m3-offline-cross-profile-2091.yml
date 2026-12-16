@@ -1,0 +1,44 @@
+name: Manager3 cross-base response profile and return (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-cross-profile-2091']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 69fd5c1ba40d18f79529a678a8e6ae34ff16812f
+          path: trusted
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 6a66a4c2cb1b54d37cb259e719966fbc2c296d63
+          path: old
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: c4e0b2e79211bd0b2876fa8b9c49dfe6487412bb
+          path: new
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check both packages, the journal, PHP session, no-store, revocation and return
+        working-directory: trusted
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          test "$(git rev-parse HEAD^)" = b251c4a6b4d823c81d7acb38398f7f64ea794d22
+          git diff --check HEAD^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/fixture" HEAD
+          cd "$RUNNER_TEMP/fixture"
+          export M3_TEST_PROFILE_PAIR="$RUNNER_TEMP/profile-pair"
+          python3 -I -B tests/run_manager3_cross_profile_2091.py
+          node --test --test-name-pattern='Manager3 admits, lists and reads' tests/manager3-http.test.mjs
