@@ -30,11 +30,10 @@ function skippedChannel(steps) {
   const checkout='Run actions/checkout@v4';
   const expected=['Set up job',checkout,checkout,gate,
     'Revalidate and switch the installed Manager3 interface','Preserve the Manager3 result',
-    terminal,'Post '+checkout,'Post '+checkout,'Complete job'];
+    terminal+' —  — ','Post '+checkout,'Post '+checkout,'Complete job'];
   return Array.isArray(steps) && steps.length===expected.length && steps.every((s,i)=>
     positive(s.number) && (!i || s.number>steps[i-1].number) &&
-    (i===6 ? typeof s.name==='string' && (s.name===terminal || s.name.startsWith(terminal+' — ')) :
-      s.name===expected[i]) && s.status==='completed' &&
+    s.name===expected[i] && s.status==='completed' &&
     s.conclusion===(i===3?'failure':i>=4 && i<=6?'skipped':'success'));
 }
 
