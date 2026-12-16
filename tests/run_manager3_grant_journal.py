@@ -53,6 +53,20 @@ class Grant(unittest.TestCase):
         self.assertEqual(self.stack, [])
         self.assertEqual(self.slot['updated_at'], self.stamp)
 
+    def test_rollback_does_not_reopen_legacy_writes(self):
+        self.transition('publish', 11, '2026-12-16T10:02:00Z')
+        self.transition('restore', 12, '2026-12-16T10:03:00Z')
+        saved = self.tip, self.slot.copy(), self.runs.copy()
+        self.stamp = '2026-12-16T10:05:00Z'
+        with self.assertRaises(ValueError):
+            self.transition('publish', 13)
+        self.assertEqual((self.tip, self.slot, self.runs), saved)
+        self.assertEqual(self.stack, [])
+        self.transition('publish', 14, '2026-12-16T10:06:00Z')
+        self.transition('restore', 15, '2026-12-16T10:07:00Z')
+        self.assertEqual(self.runs, {'11', '12', '14', '15'})
+        self.assertEqual(self.stack, [])
+
     def test_history(self):
         self.transition('publish', 4)
         self.stamp = '2026-12-16T10:05:00Z'

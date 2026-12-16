@@ -228,7 +228,7 @@ class AppSwitch(unittest.TestCase):
         for path in ('tools/manager3_app_switch.py', 'tools/manager3_app_admission.js',
                      'tools/manager3_app_publish.js', 'tools/manager3_app_delivery.py',
                      'tools/manager3_app_close.js', 'tools/release_slot_close.js',
-                     'tools/manager3_app_history.js', 'tools/release_priority.js',
+                     'tools/manager3_app_history.js', 'tools/manager3_operation_state.js', 'tools/release_priority.js',
                      'tools/deployment_release.js', '.github/workflows/modeled-conversion-value-export.yml',
                      'tools/manager3_app_transport.sh', '.github/workflows/manager3-ui-route.yml',
                      '.github/workflows/deploy.yml'):

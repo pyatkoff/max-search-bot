@@ -1,12 +1,13 @@
-name: Manager3 interface request
-run-name: "m3-ui:v1:${{ inputs.action }}:${{ inputs.slot_id }}:${{ inputs.slot_updated_at }}"
+# Keep v2 out of the v1 APP closer's workflow_run subscription.
+name: Manager3 independent interface v2
+run-name: "m3-ui:v2:${{ inputs.action }}:${{ inputs.slot_id }}:${{ inputs.grant_at }}"
 on:
   workflow_dispatch:
     inputs:
       action:
-        description: One operation under the current APP slot
+        description: One reviewed UI operation against a free APP terminal
         type: choice
-        options: [publish, restore, retire, activate, rollback]
+        options: [publish, restore, retire]
         required: true
       previous:
         description: Prior version for publish/restore or active version before retire
@@ -33,8 +34,12 @@ on:
         description: Existing APP publisher comment ID in issue 1122
         type: string
         required: true
+      grant_at:
+        description: Fresh unique UTC grant timestamp from the reviewed UI PR
+        type: string
+        required: true
       slot_updated_at:
-        description: Exact active slot timestamp in UTC
+        description: Observed free APP terminal timestamp in UTC
         type: string
         required: true
 
@@ -102,19 +107,34 @@ jobs:
           path: candidate
           fetch-depth: 0
           persist-credentials: false
+      - name: Recheck Manager3 admission before server access
+        id: admission
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PREPARED_BINDING: ${{ needs.prepare.outputs.binding }}
+        run: node tools/manager3_app_publish.js admit
       - name: Revalidate and switch the installed Manager3 interface
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PREPARED_BINDING: ${{ needs.prepare.outputs.binding }}
+          ADMISSION_SHA256: ${{ steps.admission.outputs.decision_sha256 }}
           DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
           KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
         run: node tools/manager3_app_publish.js publish
       - name: Preserve the Manager3 result
+        id: archive
         uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.admission.outcome == 'success'
         with:
           name: manager3-confirmed-${{ github.run_id }}
           path: ${{ runner.temp }}/manager3-result.json
           if-no-files-found: error
           retention-days: 7
+      - name: Read back the original Manager3 archive — ${{ steps.archive.outputs.artifact-id }} — ${{ steps.archive.outputs.artifact-digest }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PREPARED_BINDING: ${{ needs.prepare.outputs.binding }}
+          MANAGER3_ARCHIVE_ID: ${{ steps.archive.outputs.artifact-id }}
+          MANAGER3_ARCHIVE_SHA: ${{ steps.archive.outputs.artifact-digest }}
+        run: node tools/manager3_app_publish.js verify-archive

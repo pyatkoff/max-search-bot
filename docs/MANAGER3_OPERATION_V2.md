@@ -1,0 +1,87 @@
+# Manager3 operation grants
+
+This is a staged protocol. A prepared tree has no authority to publish.
+The repository's Ready, CI, priority and production checks still apply.
+Use the original APP publisher, installed main, shared production-deploy group
+and all four server locks. Never merge the UI PR.
+
+## Transition
+
+1. Verify the original APP and UI receipts, both HTTPS sets and the free
+   APP terminal. Check PRICE and operator holds. A changed journal validator
+   is incompatible with an active old package. Use the existing verified
+   retirement process for that migration. Never edit the pointer manually.
+2. Install the dual reader first through a normal APP release. It understands
+   v1 and v2 journal entries and issues only v1. Verify a free terminal and
+   keep this APP as the rollback baseline. Validate the unchanged session,
+   access revocation, cleanup and both response profiles on synthetic data.
+3. Enable the v2 issuer only on that baseline, through another APP release.
+   Rebuild the reviewed UI from its actual source against the new installed
+   tree and check all four assets, including changes absent from main.
+   Rehearse both orders in a disposable registry before production.
+4. After the first v2 entry, never roll back to a v1-only journal reader.
+   For an APP rollback to the dual reader, first prove the matching UI
+   restore or retire and the bundled pointer. Preserve the entire journal.
+
+## Independent UI command
+
+The workflow file remains `manager3-ui-route.yml`. Its v2 name is
+`Manager3 independent interface v2`. The legacy APP closer listens to the
+v1 name only. This prevents a delayed empty child from being attributed
+to a later APP commit. Unknown legacy children still stop that transition.
+
+Read the exact free APP terminal in #1122. The UI command never takes or
+rewrites that comment. Its own PR contains one single-line HTML comment.
+The format is `<!-- manager3-operation:v2 CANONICAL_JSON -->`. Use the
+deployment release canonical serializer without its trailing newline.
+Bind action, pr, base, source, version, previous and slot. The slot contains
+comment_id, owner_id, updated_at of the free APP terminal and a separate
+grant_at UTC second. Issue a unique grant after the free observation and
+any previous operation. Its lifetime is bounded by 30 minutes. Preserve the
+exact source, CI, tested merge and original dispatch. No repeat attempts.
+
+The original run seals the uploaded archive ID and SHA-256 in a successful
+readback step after the locked switch and both HTTPS checks. Admission reads
+the native jobs, exact archive bytes, publisher, installation and receipt.
+A failed informational child has no terminal write. Two native histories can prove absence of a write. One is failed preparation
+with a step-free skipped writer. The other requires successful preparation,
+failure of the separate admission step without server credentials, the exact
+reviewed job layout, explicitly skipped switch and archive steps and no artifact.
+The intermediate decision stays in the runner's private temporary directory.
+Its digest, the original preparation binding and locked reauthorization are
+mandatory. Never apply this proof to the older combined step in #2075. A missing receipt, changed owner, ambiguous history, pending writer or lost
+result stops release.
+
+Before enabling the route verify the sole publisher's archival handoff.
+Preserve the byte-exact original verified ZIP in this repository on the
+manager3-receipts branch as manager3-receipts/RUN_ID/ARTIFACT_ID.zip
+before seven days elapse. Do not unpack or re-encode it. The workflow
+does not have repository write access. A transport error, early deletion,
+different native digest or failed terminal cannot use this path. After
+expiry the original successful job still has to authenticate the ID and
+SHA-256 of the entire ZIP. An absent copy stops the transition.
+
+## Retain the native ZIP
+
+Use the trusted issuer checkout immediately after verifying the original
+UI run on its installed APP. Use the same pins file as manager3_ui_verify.
+Keep the existing publisher as the only writer.
+
+1. Run `node tools/manager3_receipt_archive.js export pins.json /absolute/new-directory`.
+   The parent directory must already exist. This rechecks the original
+   command, current installation, both HTTPS sets and the live artifact.
+   Only a new local file is created. The reported state is local_only.
+2. Through the authorized publisher preserve exactly the reported path on
+   the dedicated manager3-receipts branch. Use create-only semantics. Never
+   replace a previous file, force-update a ref, or resend a write if its
+   outcome is unknown. If the branch or authorization is missing, stop the
+   archive transition before enabling v2. The verifier cannot create it.
+3. Run `node tools/manager3_receipt_archive.js confirm pins.json COMMIT`
+   with the full archive commit SHA. This independently reads both sources
+   and checks that the tip stayed fixed. Only copy_confirmed proves storage.
+   Record run, artifact, commit and digest in the handoff. The limit for
+   this Contents API path is 1 MiB. No workflow permissions change.
+
+After restoring to bundled, the rollback APP can read the v2 chain. Once
+the journal contains a v2 entry, do not dispatch a v1 UI write on that APP.
+Restore the v2 issuer through the normal APP path before the next UI grant.

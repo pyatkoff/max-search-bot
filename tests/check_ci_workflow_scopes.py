@@ -457,16 +457,43 @@ check(tail_workflow['permissions'] == {'contents':'read', 'actions':'read'}, 'bu
 route = load('manager3-ui-route.yml')
 route_events = route.get('on', route.get(True))
 check(set(route_events) == {'workflow_dispatch'}, 'Manager3 only by explicit dispatch')
+# A delayed workflow_run is attributed to the next main. Do not emit a v1
+# closer for a v2 receipt, even when every job in that closer would be skipped.
+check(route['name'] == 'Manager3 independent interface v2' and
+      route['name'] not in tail_events['workflow_run']['workflows'] and
+      route['run-name'] == 'm3-ui:v2:${{ inputs.action }}:${{ inputs.slot_id }}:${{ inputs.grant_at }}',
+      'Manager3 v2 is independent of the legacy APP workflow_run subscription')
 route_inputs = route_events['workflow_dispatch']['inputs']
 check(set(route_inputs) == {'action', 'previous', 'pr_number', 'source_sha', 'core_sha', 'version',
-                            'slot_id', 'slot_updated_at'} and
-      route_inputs['action']['options'] == ['publish', 'restore', 'retire', 'activate', 'rollback'] and
+                            'slot_id', 'slot_updated_at', 'grant_at'} and
+      route_inputs['action']['options'] == ['publish', 'restore', 'retire'] and
+      route_inputs['grant_at']['type'] == 'string' and
       route_inputs['previous']['default'] == '' and
       all(v.get('required') is (k != 'previous') for k, v in route_inputs.items()),
       'Manager3 exact actions and explicit rotation predecessor')
 check(set(route['jobs']) == {'prepare', 'manager3-interface'} and
       route['jobs']['manager3-interface']['concurrency'] == {'group':'production-deploy', 'cancel-in-progress':False},
       'Manager3 retains the original deployment mutex')
+ui_steps = route['jobs']['manager3-interface']['steps']
+check(len(ui_steps) == 6 and
+      [step.get('uses') for step in ui_steps[:2]] == ['actions/checkout@v4'] * 2 and
+      all(step['with']['persist-credentials'] is False for step in ui_steps[:2]),
+      'Reviewed Manager3 checkout layout')
+admit_ui, switch_ui, save_ui, verify_ui = ui_steps[2:]
+check(admit_ui == {
+    'name': 'Recheck Manager3 admission before server access',
+    'id': 'admission',
+    'env': {'GITHUB_TOKEN': '${{ github.token }}', 'PREPARED_BINDING': '${{ needs.prepare.outputs.binding }}'},
+    'run': 'node tools/manager3_app_publish.js admit'},
+    'Admission stays read-only before the server channel')
+check(switch_ui['name'] == 'Revalidate and switch the installed Manager3 interface' and
+      switch_ui['run'] == 'node tools/manager3_app_publish.js publish' and
+      switch_ui['env']['ADMISSION_SHA256'] == '${{ steps.admission.outputs.decision_sha256 }}' and
+      switch_ui['env']['PREPARED_BINDING'] == '${{ needs.prepare.outputs.binding }}' and
+      'if' not in switch_ui and 'continue-on-error' not in switch_ui and
+      save_ui['if'] == "always() && steps.admission.outcome == 'success'" and
+      verify_ui['run'] == 'node tools/manager3_app_publish.js verify-archive' and
+      'if' not in verify_ui, 'Refused admission must skip switch, archive and readback')
 close = tail_workflow['jobs']['release-slot']
 check(close['needs'] == 'configure', 'value operation must finish or be declared skipped before closing')
 expected_close_if = (

@@ -298,8 +298,7 @@ def next_operation(snapshot, intent, publisher):
     _check(snapshot.ready and snapshot.sequence < 99999999
            and snapshot.installed == publisher['base'] and snapshot.active == intent['active']
            and all(intent[k] == publisher[k] for k in ('run_id', 'action', 'merge', 'record_sha256')))
-    # Read both journal versions. This rollback base still issues v1 operations only.
-    schema = 'anytour.manager3-ui-rotation.v1'
+    schema = 'anytour.manager3-ui-rotation.v2' if 'grant_at' in publisher['slot'] else 'anytour.manager3-ui-rotation.v1'
     data = _wire(dict(schema=schema, sequence=snapshot.sequence + 1,
                       parent=snapshot.tip, owner={k: publisher[k] for k in OWNER},
                       intent=intent, intent_sha256=_hash(_wire(intent))))

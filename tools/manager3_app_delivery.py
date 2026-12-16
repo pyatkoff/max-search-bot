@@ -4,7 +4,7 @@ The runner sends a bounded Git projection. The installed receiver rebuilds in
 private storage. All remote authority reads finish before taking any lock.
 """
 from contextlib import ExitStack
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import fcntl
 from hashlib import sha256
 import json
@@ -243,6 +243,9 @@ def install(app, temp, meta, stream, refresh):
     require(0 < left <= WINDOW)
     deadline = time.monotonic() + left
     expires = datetime.fromisoformat(publisher['expires_at'].replace('Z', '+00:00'))
+    if 'grant_at' in publisher['slot']:
+        grant = datetime.strptime(publisher['slot']['grant_at'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+        require(expires == grant + timedelta(minutes=30) and grant <= datetime.now(timezone.utc) < expires)
 
     def live():
         require(time.monotonic() < deadline and datetime.now(timezone.utc) < expires)

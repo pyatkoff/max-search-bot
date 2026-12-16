@@ -129,15 +129,43 @@ async function command(mode, env) {
   const api = R.makeReadApi(env.GITHUB_TOKEN);
   // A standalone operation rechecks its single dispatch on both sides of
   // the guard. Legacy rollback also verifies the earlier activation archive.
+  if (mode === 'verify-archive') {
+    const {run} = await R.sourceContext(env,event,api,require('./manager3_app_admission').ROUTE);
+    const name = 'manager3-confirmed-'+run.id;
+    const meta = await R.findArtifact(api,run,name);
+    check(String(meta.id) === env.MANAGER3_ARCHIVE_ID && meta.digest === 'sha256:'+env.MANAGER3_ARCHIVE_SHA,
+      'manager3_archive_identity');
+    const proof = await R.artifactJson(api,meta,'manager3-result.json',run,name);
+    check(R.same(proof,R.readJson(env.RUNNER_TEMP+'/manager3-result.json')) &&
+      proof.binding === env.PREPARED_BINDING && proof.publisher?.run_id === String(run.id) &&
+      proof.https === 'verified' && proof.resources === 8,'manager3_archive_mismatch');
+    return;
+  }
   const beforeGuard = rotation(event.inputs?.action) ? undefined : checkRequest;
   const refresh = () => authorize({api,env,event,beforeGuard});
-  const decision = await refresh();
   if (mode === 'prepare') {
+    const decision = await refresh();
     const pin = R.parseJson(project('prepare',decision.publisher));
     fs.appendFileSync(env.GITHUB_OUTPUT,'binding=' + R.digest({decision,pin}) + '\n');
     return;
   }
-  check(mode === 'publish' && env.GITHUB_JOB === 'manager3-interface','manager3_job');
+  check(env.GITHUB_JOB === 'manager3-interface' && /^[a-f0-9]{64}$/.test(env.PREPARED_BINDING),
+    'manager3_job');
+  const path = env.RUNNER_TEMP + '/manager3-admission.json';
+  if (mode === 'admit') {
+    const current = await refresh();
+    fs.writeFileSync(path,R.wire(current),{flag:'wx',mode:0o600});
+    fs.appendFileSync(env.GITHUB_OUTPUT,'decision_sha256='+R.digest(current)+'\n');
+    return;
+  }
+  check(mode === 'publish','manager3_job');
+  // Same runner under the same mutex. Verify the step output before building,
+  // then the original preparation binding before transport. The locked
+  // challenge still requires a fully fresh and identical authorization.
+  const decision = R.readJson(path);
+  check(R.digest(decision)===env.ADMISSION_SHA256 &&
+    decision.publisher?.run_id===env.GITHUB_RUN_ID && decision.publisher?.base===env.GITHUB_SHA,
+    'manager3_admission_changed');
   const frame = project('build',decision);
   const end = frame.indexOf(10);
   check(end > 0 && end < 256*1024,'manager3_frame');
@@ -151,6 +179,7 @@ async function command(mode, env) {
 async function saveReceipt(env,decision,pin,receipt,request=fetch) {
   const proof = {receipt,https:'unconfirmed',pin,slot:decision.publisher.slot,
     binding:env.PREPARED_BINDING};
+  if (proof.slot.grant_at) proof.publisher = decision.publisher;
   try {
     proof.resources = await readback(receipt,pin,request);
     proof.https = 'verified';

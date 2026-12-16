@@ -33,18 +33,26 @@ function validatePin(pin,p) {
 }
 
 function title(action,slot) {
+  if (slot.grant_at) return 'm3-ui:v2:'+action+':'+slot.comment_id+':'+slot.grant_at;
   return 'm3-ui:v1:'+action+':'+slot.comment_id+':'+slot.updated_at;
 }
 
-function origin(run) {
-  return {run_id:String(run.id),expires_at:R.iso(()=>Date.parse(run.created_at)+COMMAND_TTL_MS)};
+// A v2 write is authorized from the grant, never extended by queue time.
+// The dispatch clock alone still bounds the subsequent HTTPS observation.
+function origin(run,slot) {
+  const grant=slot?.grant_at;
+  if (grant!==undefined) check(R.stamp(grant) && grant<=run.created_at,'manager3_grant_expired');
+  const expires_at=R.iso(()=>Date.parse(grant ?? run.created_at)+COMMAND_TTL_MS);
+  check(run.created_at<expires_at,'manager3_grant_expired');
+  return {run_id:String(run.id),expires_at};
 }
 
 function ownerRun(run,base,action,slot,completed) {
+  const workflowName = slot.grant_at ? 'Manager3 independent interface v2' : 'Manager3 interface request';
   R.runIdentity(run,{id:run.id,attempt:1,head:base,workflow:ROUTE,event:'workflow_dispatch',completed});
   check(Number.isSafeInteger(run.id) && run.id>0 && repository(run.repository) && repository(run.head_repository)
-    && run.display_title===title(action,slot) && (run.name==='Manager3 interface request' || run.name===run.display_title)
-    && run.actor?.id===OWNER && run.triggering_actor?.id===OWNER && run.created_at>=slot.updated_at
+    && run.display_title===title(action,slot) && (run.name===workflowName || run.name===run.display_title)
+    && run.actor?.id===OWNER && run.triggering_actor?.id===OWNER && run.created_at>=(slot.grant_at || slot.updated_at)
     && (completed ? R.stamp(run.updated_at) : run.status==='in_progress'),'manager3_route_origin');
 }
 
@@ -95,6 +103,13 @@ async function readRuns(get,query,code) {
   return runs;
 }
 
+// V2 observes the same free APP terminal across rotations. A grant needs
+// a strictly later second than the preceding native run's completion.
+function endedBeforeGrant(run, grant) {
+  return run.status==='completed' && R.stamp(run.created_at) && R.stamp(run.updated_at) &&
+    run.created_at<=run.updated_at && R.stamp(grant) && run.updated_at<grant;
+}
+
 async function inventory(api,input,completed) {
   const {base,action,slot} = input;
   const runs=await readRuns(path=>api('GET',R.API_ROOT+path),
@@ -102,8 +117,11 @@ async function inventory(api,input,completed) {
     'manager3_route_inventory');
   // Never infer that a failed or still pending request left the server unchanged.
   check(runs.every(r=>R.stamp(r.created_at)),'manager3_route_inventory');
-  const current=runs.filter(r=>r.created_at>=slot.updated_at || r.status!=='completed' ||
-    (rotation(action) && (!R.stamp(r.updated_at) || r.updated_at>slot.updated_at)));
+  const since=slot.grant_at || slot.updated_at;
+  const retained = completed ? await require('./manager3_operation_state').withoutCleanRefusals(api,runs,slot.comment_id) : runs;
+  const current=retained.filter(r=>slot.grant_at ? !endedBeforeGrant(r,since) :
+    r.created_at>=since || r.status!=='completed' ||
+    (rotation(action) && (!R.stamp(r.updated_at) || r.updated_at>since)));
   check(rotation(action) || ['activate','rollback'].includes(action),'manager3_route_origin');
   const actions=action==='rollback'?['activate','rollback']:[action];
   check(current.length===actions.length,'manager3_route_count');
@@ -127,10 +145,18 @@ async function evidence(api,run,action) {
     && stepResult(prepare,'Check APP authority and rehearse both directions before the shared window')==='success'
     && stepResult(publish,'Revalidate and switch the installed Manager3 interface')==='success'
     && stepResult(publish,'Preserve the Manager3 result')==='success','manager3_route_steps');
+  const independent = run.display_title?.startsWith('m3-ui:v2:');
   const name='manager3-confirmed-'+run.id;
-  const meta=await R.findArtifact(api,run,name);
-  const proof=await R.artifactJson(api,meta,'manager3-result.json',run,name);
-  check(R.keys(proof,['pin','receipt','slot','binding','https','resources','verified_at']) && proof.https==='verified'
+  let meta,proof;
+  if (independent) {
+    const ops=require('./manager3_operation_state');
+    check(stepResult(publish,ops.gate)==='success','manager3_route_steps');
+    ({meta,proof}=await ops.original(api,run,publish,name));
+  } else {
+    meta=await R.findArtifact(api,run,name);
+    proof=await R.artifactJson(api,meta,'manager3-result.json',run,name);
+  }
+  check(R.keys(proof,['pin','receipt','slot','binding','https','resources','verified_at',...(independent?['publisher']:[])]) && proof.https==='verified'
     && proof.resources===(action==='activate'?4:8) && R.stamp(proof.verified_at)
     && run.created_at<=proof.verified_at && proof.verified_at<=run.updated_at
     && proof.verified_at<origin(run).expires_at,'manager3_web_unconfirmed');
@@ -188,7 +214,7 @@ function verifyReceipt(receipt, decision, pin) {
 }
 
 function confirm({proof},run,decision,action) {
-  const publisher={...decision.publisher,action,...origin(run)};
+  const publisher={...decision.publisher,action,...origin(run,decision.publisher.slot)};
   // Only a legacy rollback may reconstruct another command's publisher.
   if (rotation(action) || rotation(decision.publisher.action))
     check(R.same(publisher,decision.publisher),'manager3_request_changed');
@@ -201,9 +227,9 @@ function confirm({proof},run,decision,action) {
 async function checkRequest(api,decision) {
   const p=decision.publisher;
   const runs=await inventory(api,p,false);
-  check(String(runs.at(-1).id)===p.run_id && (!rotation(p.action) || origin(runs[0]).expires_at===p.expires_at),
+  check(String(runs.at(-1).id)===p.run_id && (!rotation(p.action) || origin(runs[0],p.slot).expires_at===p.expires_at),
     'manager3_request_changed');
   if (p.action==='rollback') confirm(await evidence(api,runs[0],'activate'),runs[0],decision,'activate');
 }
 
-module.exports={readRuns,inventory,origin,ownerRun,evidence,receiptProfile,verifyReceipt,confirm,checkRequest};
+module.exports={readRuns,endedBeforeGrant,inventory,origin,ownerRun,evidence,receiptProfile,verifyReceipt,confirm,checkRequest};
