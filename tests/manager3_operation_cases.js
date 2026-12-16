@@ -309,10 +309,11 @@ module.exports=async function cases({setup,result,f}) {
     const [prep,writer]=jobs.jobs;
     prep.conclusion='success';
     const checkout='Run actions/checkout@v4';
+    // Native skipped-step layout from the offline job 153601184215.
     const snapshot=['Set up job',checkout,checkout,'Recheck Manager3 admission before server access',
       'Revalidate and switch the installed Manager3 interface','Preserve the Manager3 result',
       ops.terminal+' —  — ','Post '+checkout,'Post '+checkout,'Complete job']
-      .map((name,i)=>({...step(name),number:i+1,conclusion:i===3?'failure':i>=4&&i<=6?'skipped':'success'}));
+      .map((name,i)=>({...step(name),number:i<7?i+1:i+6,conclusion:i===3?'failure':i>=4&&i<=6?'skipped':'success'}));
     writer.steps=snapshot;
     assert.equal((await ops.inspect(probe,[failed],concurrent,app.binding,{}))[0].state,'no_write');
     assert.deepEqual(await ops.withoutCleanRefusals(probe,[failed],slot.comment_id),[]);
@@ -321,6 +322,7 @@ module.exports=async function cases({setup,result,f}) {
       a=>a[3].conclusion='success', a=>a[3].name='other', a=>a[4].status='in_progress',
       a=>a[4].conclusion='failure', a=>a[4].conclusion='success',
       a=>a[4].number=3, a=>a[5].conclusion='success', a=>a[6].conclusion='failure',
+      a=>a[6].name=ops.terminal+' — 1 — '+hash('foreign'),
       a=>a[2].name='extra operation', a=>a[9].conclusion='cancelled'
     ]) {
       writer.steps=structuredClone(snapshot);
@@ -336,7 +338,7 @@ module.exports=async function cases({setup,result,f}) {
     prep.conclusion='success';
     writer.id=prep.id;
     await rejected();
-    console.log('PASS isolated pre-channel refusal and 16 ambiguous histories, both readers',action);
+    console.log('PASS isolated pre-channel refusal and 17 ambiguous histories, both readers',action);
     assert.deepEqual(state.comment,unchanged);
   }
   console.log('PASS independent Manager3 grants, APP terminal unchanged, report failure, no-write and uncertain operations');
