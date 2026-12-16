@@ -139,6 +139,40 @@ module.exports=async function cases({setup,result,f}) {
     assert.equal(accepted.current_pointer,'unverified');
     assert.equal(accepted.target_at_switch,target);
     assert.equal(reads,8);
+    if(action==='publish'){
+      // A skipped writer proves no change, but cannot make a duplicate grant unique.
+      const later=R.iso(()=>Date.parse(run.updated_at)+1000);
+      const refused={...run,id:run.id+1,created_at:later,updated_at:later,conclusion:'failure',
+        name:'Manager3 independent interface v2',display_title:'m3-ui:v2:restore:'+slot.comment_id+':'+later};
+      const skipped=list('jobs',[
+        {...job('prepare',14,[]),run_id:refused.id,conclusion:'failure'},
+        {...job('manager3-interface',15,[]),run_id:refused.id,conclusion:'skipped'}
+      ]);
+      const mixed=async(method,url,...args)=>{
+        assert.equal(method,'GET');
+        if(url===R.API_ROOT+'/actions/runs/'+refused.id+'/attempts/1/jobs?per_page=100')return skipped;
+        return live(method,url,...args);
+      };
+      mixed.artifact=live.artifact;
+      const admission=()=>ops.inspect(mixed,rows,{baseSha:base},app.binding,
+        {record:result.record,record_digest:p.record_sha256});
+      for(const reverse of [false,true]){
+        rows.splice(0,rows.length,...(reverse?[refused,run]:[run,refused]));
+        assert.deepEqual((await admission()).map(r=>r.state).sort(),['confirmed','no_write']);
+        assert.equal((await verify({api:mixed,pins})).app_slot_untouched,true);
+        const original=refused.display_title;
+        refused.display_title='m3-ui:v2:restore:'+slot.comment_id+':'+grant_at;
+        await assert.rejects(admission(),{code:'manager3_operation_origin'});
+        reads=0;
+        await assert.rejects(verify({api:mixed,pins}),{code:'manager3_operation_origin'},
+          'duplicate grant hidden by skipped writer');
+        assert.equal(reads,0);
+        refused.display_title=original;
+      }
+      rows.splice(0,rows.length,run);
+      assert.deepEqual(state.comment,unchanged);
+      console.log('PASS distinct skipped writer allowed, duplicate grant refused in both orders');
+    }
     if(action==='retire'){
       // A second UI command on this APP leaves the APP issue and old URLs intact.
       const later=R.iso(()=>Date.parse(run.updated_at)+1000);
