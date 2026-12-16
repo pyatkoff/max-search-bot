@@ -33,6 +33,7 @@ function validatePin(pin,p) {
 }
 
 function title(action,slot) {
+  if (slot.grant_at) return 'm3-ui:v2:'+action+':'+slot.comment_id+':'+slot.grant_at;
   return 'm3-ui:v1:'+action+':'+slot.comment_id+':'+slot.updated_at;
 }
 
@@ -44,7 +45,7 @@ function ownerRun(run,base,action,slot,completed) {
   R.runIdentity(run,{id:run.id,attempt:1,head:base,workflow:ROUTE,event:'workflow_dispatch',completed});
   check(Number.isSafeInteger(run.id) && run.id>0 && repository(run.repository) && repository(run.head_repository)
     && run.display_title===title(action,slot) && (run.name==='Manager3 interface request' || run.name===run.display_title)
-    && run.actor?.id===OWNER && run.triggering_actor?.id===OWNER && run.created_at>=slot.updated_at
+    && run.actor?.id===OWNER && run.triggering_actor?.id===OWNER && run.created_at>=(slot.grant_at || slot.updated_at)
     && (completed ? R.stamp(run.updated_at) : run.status==='in_progress'),'manager3_route_origin');
 }
 
@@ -102,8 +103,10 @@ async function inventory(api,input,completed) {
     'manager3_route_inventory');
   // Never infer that a failed or still pending request left the server unchanged.
   check(runs.every(r=>R.stamp(r.created_at)),'manager3_route_inventory');
-  const current=runs.filter(r=>r.created_at>=slot.updated_at || r.status!=='completed' ||
-    (rotation(action) && (!R.stamp(r.updated_at) || r.updated_at>slot.updated_at)));
+  const since=slot.grant_at || slot.updated_at;
+  const retained = completed ? await require('./manager3_operation_state').withoutCleanRefusals(api,runs) : runs;
+  const current=retained.filter(r=>r.created_at>=since || r.status!=='completed' ||
+    (rotation(action) && (!R.stamp(r.updated_at) || r.updated_at>since)));
   check(rotation(action) || ['activate','rollback'].includes(action),'manager3_route_origin');
   const actions=action==='rollback'?['activate','rollback']:[action];
   check(current.length===actions.length,'manager3_route_count');
@@ -127,10 +130,17 @@ async function evidence(api,run,action) {
     && stepResult(prepare,'Check APP authority and rehearse both directions before the shared window')==='success'
     && stepResult(publish,'Revalidate and switch the installed Manager3 interface')==='success'
     && stepResult(publish,'Preserve the Manager3 result')==='success','manager3_route_steps');
+  const independent = run.display_title?.startsWith('m3-ui:v2:');
   const name='manager3-confirmed-'+run.id;
   const meta=await R.findArtifact(api,run,name);
+  if (independent) {
+    const label = require('./manager3_operation_state').terminal;
+    const matches = publish.steps.filter(step => step.name.startsWith(label));
+    check(matches.length===1 && /^sha256:[a-f0-9]{64}$/.test(meta.digest) &&
+      stepResult(publish,label+' — '+meta.id+' — '+meta.digest.slice(7))==='success','manager3_operation_terminal');
+  }
   const proof=await R.artifactJson(api,meta,'manager3-result.json',run,name);
-  check(R.keys(proof,['pin','receipt','slot','binding','https','resources','verified_at']) && proof.https==='verified'
+  check(R.keys(proof,['pin','receipt','slot','binding','https','resources','verified_at',...(independent?['publisher']:[])]) && proof.https==='verified'
     && proof.resources===(action==='activate'?4:8) && R.stamp(proof.verified_at)
     && run.created_at<=proof.verified_at && proof.verified_at<=run.updated_at
     && proof.verified_at<origin(run).expires_at,'manager3_web_unconfirmed');

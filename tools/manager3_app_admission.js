@@ -25,7 +25,14 @@ function request(env, event) {
     && env.GITHUB_REPOSITORY_ID === String(REPO) && env.GITHUB_ACTOR_ID === String(OWNER)
     && repository(event?.repository) && event.sender?.id === OWNER
     && ['main','refs/heads/main'].includes(event.ref), 'manager3_dispatch');
-  return inputs(event.inputs,env.GITHUB_SHA,env.GITHUB_WORKFLOW_SHA);
+  check(R.object(event.inputs),'manager3_inputs');
+  const {grant_at,...fields} = event.inputs;
+  const input = inputs(fields,env.GITHUB_SHA,env.GITHUB_WORKFLOW_SHA);
+  if (grant_at !== undefined) {
+    check(rotation(input.action) && R.stamp(grant_at) && grant_at > input.slot.updated_at, 'manager3_operation_grant');
+    input.slot.grant_at = grant_at;
+  }
+  return input;
 }
 
 function inputs(i, base, workflow) {
@@ -62,12 +69,15 @@ async function command(api, env, event, input) {
   // Expire each command, never the publisher. A later rollback must arrive
   // on a new dispatch and independently prove the same active acquisition.
   const start = Date.parse(run.created_at), now = Date.now();
+  if (input.slot.grant_at) check(input.slot.grant_at <= run.created_at &&
+    now < Date.parse(input.slot.grant_at) + COMMAND_TTL_MS,'manager3_grant_expired');
   check(input.slot.updated_at <= run.created_at && start <= now && now < start + COMMAND_TTL_MS,
     'manager3_command_expired');
   return {run_id, expires_at:R.iso(() => start + COMMAND_TTL_MS)};
 }
 
-async function current(get, {pr,base,source,slot}) {
+async function current(get, input, closure) {
+  const {pr,base,source,slot} = input;
   const p = await get('/pulls/' + pr);
   check(p?.number === pr && p.state === 'open' && p.draft === false && p.merged === false
     && p.mergeable === true && p.mergeable_state === 'clean' && R.sha(p.merge_commit_sha)
@@ -76,8 +86,10 @@ async function current(get, {pr,base,source,slot}) {
     && ['OWNER','MEMBER','COLLABORATOR'].includes(p.author_association)
     && typeof p.body === 'string' && p.body.length <= 65536, 'manager3_pr');
   const binding = {...slot,active:'PR' + pr + ': выпуск занят',released:'PR' + pr + ': установлено, выпуск свободен'};
-  check(recordState(await get('/issues/comments/' + slot.comment_id),binding) === 'active','manager3_released');
-  // runGuard verifies the exact release-slot-close:v1 marker in this body.
+  const row = await get('/issues/comments/' + slot.comment_id);
+  if (slot.grant_at) require('./manager3_operation_state').validateGrant(p,input,row,closure);
+  else check(recordState(row,binding) === 'active','manager3_released');
+  // Legacy leases use release-slot-close:v1. Independent commands pin the whole PR body above.
   return {merge:p.merge_commit_sha,branch:p.head.ref,body_sha256:R.digest(p.body)};
 }
 
@@ -121,13 +133,15 @@ async function review({api,env,fetchImpl,input,beforeGuard,dispatch}) {
   const {base,source,pr,slot} = input;
   const get = path => api('GET',R.API_ROOT + path);
   const origin = await dispatch();
-  const pull = await current(get,input);
+  const initial = slot.grant_at ? await R.readRecord(api) : null;
+  const pull = await current(get,input,initial?.record.repository_release.closure);
   const merge = await get('/git/commits/' + pull.merge);
   const head = await get('/git/commits/' + source);
   check(merge?.sha === pull.merge && Array.isArray(merge.parents) && merge.parents.length === 2
     && merge.parents[0].sha === base && merge.parents[1].sha === source
     && head?.sha === source && R.sha(head.tree?.sha) && head.tree.sha === merge.tree?.sha,'manager3_merge');
   const location = await R.readRecord(api);
+  if (initial) check(initial.blob === location.blob && initial.record_digest === location.record_digest,'manager3_changed');
   const release = location.record.repository_release;
   check(release?.kind === 'installed' && release.phase === 'pending_terminal'
     && release.release?.event === 'push' && location.record.sha === base,'manager3_installation');
@@ -144,11 +158,11 @@ async function review({api,env,fetchImpl,input,beforeGuard,dispatch}) {
   // check owner, priority, authoritative main, PR, source and expiry again.
   if (beforeGuard) await beforeGuard(api,candidate);
   const decision = await runGuard({env,fetchImpl,admission:{repository:R.REPOSITORY,
-    prNumber:pr,headSha:source,baseSha:base,publisher:slot}});
-  check(decision.allowed === true && decision.reason === 'active_publisher', 'manager3_priority');
+    prNumber:pr,headSha:source,baseSha:base,...(slot.grant_at ? {manager3:{...input,...origin}} : {publisher:slot})}});
+  check(decision.allowed === true && (slot.grant_at || decision.reason === 'active_publisher'), 'manager3_priority');
   const latest = await R.readRecord(api);
   check(latest.blob === location.blob && latest.record_digest === location.record_digest
-    && R.same(pull,await current(get,input)) && R.same(origin,await dispatch()),
+    && R.same(pull,await current(get,input,release.closure)) && R.same(origin,await dispatch()),
   'manager3_changed');
   return candidate;
 }

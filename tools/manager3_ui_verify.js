@@ -113,6 +113,10 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
   const {run,installed,action,pr,slot,base,source,version,previous}=pins;
   const input=A.inputs({action,pr_number:String(pr),source_sha:source,core_sha:base,version,previous,
     slot_id:String(slot.comment_id),slot_updated_at:slot.updated_at},base,base);
+  if (Object.hasOwn(slot,'grant_at')) {
+    check(R.stamp(slot.grant_at) && slot.grant_at > slot.updated_at,'manager3_verify_slot');
+    input.slot.grant_at = slot.grant_at;
+  }
   check(R.same(pins,{run,installed,...input}),'manager3_verify_inputs');
   const read=(method,...args)=>{
     check(method==='GET','manager3_read_only');
@@ -130,7 +134,8 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
   const released=async()=>{
     const row=await get('/issues/comments/'+slot.comment_id);
     check(C.recordState(row,{...slot,released:closure.expected_terminal})==='released' &&
-      row.updated_at>slot.updated_at && row.updated_at>closure.binding.updated_at,'manager3_verify_slot');
+      (slot.grant_at && installed===base ? row.updated_at===slot.updated_at : row.updated_at>slot.updated_at)
+      && row.updated_at>closure.binding.updated_at,'manager3_verify_slot');
     return row.updated_at;
   };
   const stamp=await released();
@@ -146,7 +151,8 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
   const checkInterval=async()=>{
     if(base===installed)return;
     let runs=R.boundedList(await get('/actions/workflows/manager3-ui-route.yml/runs?created='+
-      encodeURIComponent('>='+slot.updated_at)+'&per_page=100'),'workflow_runs','manager3_route_inventory');
+      encodeURIComponent('>='+(slot.grant_at||slot.updated_at))+'&per_page=100'),'workflow_runs','manager3_route_inventory');
+    runs=await require('./manager3_operation_state').withoutCleanRefusals(read,runs);
     if(run===49696262569) runs=await require('./manager3_2067_receipt').interval(read,runs);
     check(runs.length===1 && runs[0].id===run && runs[0].created_at===parent.created_at &&
       runs[0].updated_at===parent.updated_at,'manager3_intervening_request');
@@ -165,7 +171,13 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
     original=await R.readRecord(read,history[0].sha);
     await R.requireAncestry(read,original.commit,current.commit);
   }
-  const closer=await terminal(read,get,parent,input,ref,original);
+  let closer;
+  if (slot.grant_at) {
+    const [state]=await require('./manager3_operation_state').inspect(read,[parent],
+      {baseSha:base},installedClosure(original,base,slot).binding,original);
+    check(state.state==='confirmed' && R.same(state.ref,ref),'manager3_operation_changed');
+    closer={run,artifact:ref.artifact,digest:ref.digest};
+  } else closer=await terminal(read,get,parent,input,ref,original);
   // The original successful terminal authenticated the exact publisher and
   // decision. Its transition pins the ZIP digest, even after PR metadata edits.
   const {receipt:r,pin}=proof;
@@ -192,7 +204,7 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
     await released()===stamp,'manager3_verify_changed');
   await main();
   return {operation:ref,closer,action,pr,base,source,version,previous,active_before:active,target_at_switch:target,installed,
-    deploy:current.record.run_id,slot_restored:true,terminal_updated_at:stamp,compatible:true,https_resources:8,
+    deploy:current.record.run_id,...(slot.grant_at?{app_slot_untouched:true}:{slot_restored:true}),terminal_updated_at:stamp,compatible:true,https_resources:8,
     current_pointer:'unverified',deploy_guard_log:'unverified',perform_actions:false};
 }
 

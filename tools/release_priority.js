@@ -265,7 +265,7 @@ async function verifyUnboundPredecessor(api, location, native, p) {
 // A lost PATCH response may leave the old APP text visible even though
 // the #1122 publisher never confirmed its readback. Account for each
 // completed handoff, including earlier independent operations on this APP.
-async function previousInterfaceReturn(api, context, binding) {
+async function previousInterfaceReturn(api, context, binding, location) {
   const R = require('./deployment_release');
   const C = require('./release_slot_close');
   const base = context.baseSha;
@@ -273,7 +273,9 @@ async function previousInterfaceReturn(api, context, binding) {
   const {readRuns} = require('./manager3_app_history');
   const runs = await readRuns(get, '/actions/runs?head_sha=' + base +
     '&event=workflow_dispatch', 'incomplete_interface_runs');
+  await require('./manager3_operation_state').inspect(api,runs,context,binding,location);
   const completed = runs.filter(r => r.path === R.PREFIX + 'manager3-ui-route.yml' &&
+    !r.display_title.startsWith('m3-ui:v2:') &&
     r.event === 'workflow_dispatch' && r.conclusion === 'success');
   const leases = new Map();
   let legacy = null;
@@ -331,6 +333,7 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
   const logReader = R.makeReadApi(token, fetchImpl);
   logReader.transientReads = false;
   api.jobLog = logReader.jobLog;
+  api.artifact = logReader.artifact;
   const telegramHealth = require('./telegram_health_1894_forward');
   if (context.baseSha === telegramHealth.BASE && context.prNumber === telegramHealth.PR) {
     const result = await telegramHealth.proveForward({api,head:context.headSha,
@@ -499,7 +502,8 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
       .map(key => [key, binding[key]]));
     if (!binding || !R.same(bound, r.closure.binding)) refusal('previous_binding_changed');
     terminal = r.closure.expected_terminal;
-    if (r.kind === 'installed' && !r.closure.recovery) await previousInterfaceReturn(api,context,binding);
+    if (context.manager3 && (r.kind !== 'installed' || r.closure.recovery)) refusal('manager3_operation_unavailable');
+    if (r.kind === 'installed' && !r.closure.recovery) await previousInterfaceReturn(api,context,binding,location);
   }
   const path = R.API_ROOT + '/issues/comments/' + binding.comment_id;
   // A completed shared publisher can already belong to this exact next PR.
