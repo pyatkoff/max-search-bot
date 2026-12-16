@@ -426,7 +426,7 @@ if (isset($_SERVER['HTTP_X_TEST_MEDIA'])) {
 }
 if (isset($_SERVER['HTTP_X_TEST_REVOKED'])) $pdo->exec('DELETE FROM manager_projects');
 $pdo->exec('PRAGMA query_only=ON');
-Manager3ReadHttp::serve(ManagerHttp::startJson(...));
+require __DIR__.'/manager/manager3-read.php';
 `;
 
 test('Manager3 admits, lists and reads with no second workspace, delivery queue or draft provider installed', async t=>{
@@ -436,12 +436,14 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
   for (const folder of ['services','integrations','manager/lib']) await mkdir(join(dir,folder),{recursive:true});
   await writeFile(join(dir,'project.php'),"<?php return ['id'=>'anytour'];");
   await copy('manager/lib/ManagerHttp.php');
+  await copy('manager/manager3-read.php');
+  await writeFile(join(dir,'config.php'),'<?php');
   await copy('integrations/MaxCustomerAvatarAdapter.php');
   const services=`
     AuditLogService CallbackGeneration ChildAgeValueContract ConversationDb
     ConversationEntryRegionService ConversationRecordClock CountryValueContract
     DateValueContract DepartureCityValueContract Manager3PreviewAccess Manager3ReadAccess
-    Manager3ReadHttp Manager3ReadV1 Manager3WorkspaceAssets ManagerAuthService ManagerAvailabilityService
+    Manager3ReadPortV1 Manager3ReadApp Manager3ReadHttp Manager3ReadV1 Manager3WorkspaceAssets ManagerAuthService ManagerAvailabilityService
     ManagerCallbackPresentationService ManagerConversationAccessPolicy
     ManagerCustomerAvatarService ManagerRequestContext ManagerSupervisorAccessService
     MaxTlsConfig ProjectAccessService ProjectConfig ProjectConfiguration

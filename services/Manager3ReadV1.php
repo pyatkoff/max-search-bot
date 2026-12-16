@@ -6,6 +6,24 @@ final class Manager3ReadV1
 {
     public const VERSION = '1';
 
+    /** A profile changes only representation, never authorization or the transcript identity. */
+    public static function read(Manager3ReadPortV1 $app, string $csrf, string $binding,
+        ?int $conversation, ?string $profile, string $previous): array
+    {
+        if (self::VERSION !== Manager3ReadPortV1::VERSION) throw new LogicException('manager3_contract');
+        if ($conversation === null && $profile === null) {
+            return self::project('inbox', $app->inbox($csrf, $binding), $binding, '');
+        }
+        if ($conversation === null || $conversation < 1 || !in_array($profile, ['full','conditional'], true)) {
+            throw new UnexpectedValueException('manager3_profile');
+        }
+        $data = $app->conversation($csrf, $binding, $conversation);
+        if (($data['conversation']['id'] ?? null) !== $conversation) {
+            throw new UnexpectedValueException('manager3_conversation');
+        }
+        return self::project('conversation', $data, $binding, $profile === 'conditional' ? $previous : '');
+    }
+
     /** Keep source order for existing hashes. An object in a scalar slot is not a v1 value. */
     private static function fields(array $row, array $required, array $optional = []): array
     {
