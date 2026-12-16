@@ -1,0 +1,39 @@
+name: Manager3 v2 profile and UI transitions (synthetic only)
+on:
+  push:
+    branches: ['prep/m3-offline-v2-profile-20261216']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == '856745c560d12aebb4b66afd0798ac166724bddf' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 856745c560d12aebb4b66afd0798ac166724bddf
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify independent profile changes, both orders and rollback in disposable APP trees
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+          test "$(git rev-parse HEAD^{tree})" = d994112c7d38c4676f7737a9def72961587a660b
+          test "$(git rev-parse HEAD^)" = 8d2db048ef044d02b15f6f0412e896fa7918bc70
+          git diff --check HEAD^ HEAD
+          php -n -l tests/support/manager3-active-profile.php
+          git worktree add --detach "$RUNNER_TEMP/profile" HEAD
+          git worktree add --detach "$RUNNER_TEMP/interface" HEAD
+          (cd "$RUNNER_TEMP/profile" && python3 -B tests/run_manager3_app_delivery.py -v Delivery.test_v2_profile_then_ui_and_reverse) &
+          first=$!
+          (cd "$RUNNER_TEMP/interface" && python3 -B tests/run_manager3_app_delivery.py -v Delivery.test_v2_ui_then_profile_and_reverse Delivery.test_v2_mixed_profile_and_ui_refused_before_reservation) &
+          second=$!
+          result=0
+          wait "$first" || result=1
+          wait "$second" || result=1
+          exit "$result"
