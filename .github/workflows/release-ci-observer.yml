@@ -1,6 +1,9 @@
 name: Release CI completion observer
 
 on:
+  push:
+    branches: ['prep/m3-app-2070-merged2070']
+    paths: ['.github/workflows/release-ci-observer.yml']
   workflow_run:
     workflows:
       - Regression tests
@@ -28,10 +31,70 @@ permissions:
   issues: read
 
 concurrency:
-  group: release-ci-observe-${{ github.event.workflow_run.head_sha }}
+  group: release-ci-observe-${{ github.event.workflow_run.head_sha || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  verify-merged2070:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/prep/m3-app-2070-merged2070' &&
+      github.event.before == '214c33cb2d7fb2c60cad252760feaadf672fb0e1' &&
+      github.event.sender.id == 226193297 && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 214c33cb2d7fb2c60cad252760feaadf672fb0e1
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check immutable inputs
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = 214c33cb2d7fb2c60cad252760feaadf672fb0e1
+          git cat-file -e '2e6063b427d2fec0fa90b35bd3206aebd05f7748^{commit}'
+      - name: Check the pinned merged2070 snapshot read-only
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD^{tree})" = ce1ba7a23c11720b1bcad4794eb8a4a92af3bdce
+          git merge-base --is-ancestor 1ac8d1e730470dd1454a61ae138677706f82e75d HEAD
+          python3 -I -S -B - <<'PY'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0,str(Path.cwd()/'tools'))
+          from manager3_ui_journal import require_compatible
+          require_compatible(Path.cwd(),'1ac8d1e730470dd1454a61ae138677706f82e75d','214c33cb2d7fb2c60cad252760feaadf672fb0e1')
+          PY
+          node <<'NODE'
+          const R=require('./tools/deployment_release'), H=require('./tools/manager3_app_history');
+          const {interval,receipt}=require('./tools/manager3_2067_receipt');
+          const {readback}=require('./tools/manager3_app_publish');
+          const pins={"run":49696262569,"action":"publish","pr":2067,"slot":{"comment_id":6930365076,"owner_id":226193297,"updated_at":"2026-12-16T01:49:52Z"},"base":"1ac8d1e730470dd1454a61ae138677706f82e75d","source":"2e6063b427d2fec0fa90b35bd3206aebd05f7748","version":"fe839f3c5b5f4cb0bb2b9bb5d4a07f2b07a8e6f79ea50fdea1bb77aaf40620a1-49b07440edd8823953ab07a37f4186d4faeae9b7cdef51d708ce57cf8c010756","previous":"bundled","installed":"1ac8d1e730470dd1454a61ae138677706f82e75d"};
+          (async()=>{
+            const api=R.makeReadApi(process.env.GITHUB_TOKEN);
+            api.transientReads=false;
+            const get=path=>api('GET',R.API_ROOT+path);
+            const runs=R.boundedList(await get('/actions/workflows/manager3-ui-route.yml/runs?created='+
+              encodeURIComponent('>='+pins.slot.updated_at)+'&per_page=100'),'workflow_runs','inventory');
+            R.requireValue((await get('/git/ref/heads/main')).object.sha==='214c33cb2d7fb2c60cad252760feaadf672fb0e1','main_changed');
+            const real=await interval(api,runs);
+            R.requireValue(real.length===1 && real[0].id===pins.run,'additional_ui_request');
+            const {proof,ref}=await H.evidence(api,real[0],'publish');
+            const original=await R.readRecord(api,'cb10822290a82489e3ed36f95b7411ca7889a5cd');
+            const confirmation=await receipt(api,real[0],await get('/actions/runs/49696595073'),original.record_digest,ref);
+            R.requireValue(proof.receipt.target===pins.version&&proof.receipt.active==='bundled'&&proof.pin.source===pins.source,'active_changed');
+            const n=await readback(proof.receipt,proof.pin);
+            R.requireValue(n===8,'https');
+            console.log('result104',R.wire({original:ref.run,closure:confirmation.run,https:n,inventory:runs.length,
+              main:(await get('/git/ref/heads/main')).object.sha,slot:(await get('/issues/comments/6930365076')).body}));
+          })().catch(err=>{console.error('unconfirmed',err.code||'unknown');process.exitCode=1;});
+          NODE
+          
+
   observe:
     if: github.repository == 'pyatkoff/max-search-bot' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
