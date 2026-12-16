@@ -463,9 +463,8 @@ function monitor_price_pending_transfer_recovery_binding(array $binding): ?array
     return $binding;
 }
 
-/** Feed accepts only a completed two-channel journal from the existing editor. */
-function monitor_price_confirmed_journal(array $journal,array $binding,int $now):array {
-    monitor_price_require(($journal['complete']??false)===true&&isset($journal['monitor_snapshot'])&&is_array($journal['monitor_snapshot']),'monitor_posts_not_confirmed');
+function monitor_price_journal_selection(array $journal,array $binding,int $now):array {
+    monitor_price_require(is_array($journal['monitor_snapshot']??null),'monitor_posts_not_confirmed');
     $snapshot=$journal['monitor_snapshot'];
     $generated=monitor_price_time($snapshot['generatedAt']??null);
     monitor_price_require($generated<=$now+60,'monitor_price_expired');
@@ -485,14 +484,66 @@ function monitor_price_confirmed_journal(array $journal,array $binding,int $now)
         ||monitor_price_tv2458_recovery_binding($originalWithIdentity)===$binding
         ||monitor_price_tv50261_recovery_binding($originalWithIdentity)===$binding
         ||monitor_price_pending_transfer_recovery_binding($originalWithIdentity)===$binding,'monitor_feed_binding_changed');
-    $receipts=[];
-    foreach($journal['posts']??[] as $post){
-        $r=$post['receipt']??[];$channel=$r['platform']??'';
-        monitor_price_require(($post['state']??'')==='confirmed'&&in_array($channel,['max','telegram'],true)&&!isset($receipts[$channel])
+    return $price;
+}
+
+function monitor_price_channel_receipt(array $post,array $binding,array $price):array {
+    $r=$post['receipt']??[];
+    $channel=$r['platform']??'';
+    monitor_price_require(($post['state']??'')==='confirmed'&&in_array($channel,['max','telegram'],true)
             &&($r['state']??'')==='sent'&&($r['existing_message_reused']??false)===true&&($r['body_photo_button_verified']??false)===true
             &&($r['monitor_price']??null)===$price&&is_string($r['text']??null)&&hash('sha256',$r['text'])===($r['text_sha256']??'')
             &&($r['post_url']??'')===($binding['posts'][$channel]??null),'monitor_receipt_mismatch');
-        monitor_price_validate_text($r['text'],$price);$receipts[$channel]=$r;
+    monitor_price_validate_text($r['text'],$price);
+    return $r;
+}
+
+/** Read-only projection. Neither a missing intent nor a hold grants a write. */
+function monitor_price_channel_status(array $journal,array $binding,array $targets,int $now):array {
+    $price=monitor_price_journal_selection($journal,$binding,$now);
+    monitor_price_require(is_array($journal['posts']??null) && count($journal['posts'])<=2
+        && (!array_key_exists('complete',$journal) || is_bool($journal['complete'])) && !isset($journal['terminal']),'monitor_channel_journal_invalid');
+    $channels=[];
+    foreach ($journal['posts'] as $entry) {
+        $plan=$entry['plan']??[];
+        $channel=$plan['platform']??null;
+        $state=$entry['state']??null;
+        monitor_price_require(in_array($channel,['max','telegram'],true) && !isset($channels[$channel])
+            && ($entry['provider_write_attempts']??null)===1 && ($plan['monitor_price']??null)===$price
+            && is_string($plan['post_url']??null) && $plan['post_url']===($binding['posts'][$channel]??null)
+            && in_array($state,['edit_started','confirmed',$channel==='max'?'text_edit_returned':'provider_response_recorded'],true),
+            'monitor_channel_journal_invalid');
+        $target=$targets[$channel]??[];
+        monitor_price_require(is_string($plan['text']??null) && is_string($plan['message_id']??null)
+            && ($target['mid']??null)===$plan['message_id'] && ($target['url']??null)===$plan['post_url']
+            && is_int($plan['publication_id']??null) && ($target['publication_id']??null)===$plan['publication_id']
+            && ($target['target']??null)===hash('sha256',$plan['text']),'monitor_channel_identity_changed');
+        if ($state!=='confirmed') {
+            monitor_price_require(!isset($entry['receipt']),'monitor_channel_journal_invalid');
+            $channels[$channel]='held';
+            continue;
+        }
+        $r=monitor_price_channel_receipt($entry,$binding,$price);
+        monitor_price_require($r['platform']===$channel && ($r['price_link_verified']??null)===true
+            && ($r['text']??null)===$plan['text']
+            && $plan['message_id']===($r['message_id']??null)
+            && $plan['publication_id']===($r['publication_id']??null),'monitor_channel_identity_changed');
+        $channels[$channel]='confirmed';
+    }
+    $channels+=['telegram'=>'not_attempted','max'=>'not_attempted'];
+    monitor_price_require(empty($journal['complete']) || ($channels['max']==='confirmed' && $channels['telegram']==='confirmed'),'monitor_posts_not_confirmed');
+    return $channels;
+}
+
+/** Feed accepts only a completed two-channel journal from the existing editor. */
+function monitor_price_confirmed_journal(array $journal,array $binding,int $now):array {
+    monitor_price_require(($journal['complete']??false)===true&&isset($journal['monitor_snapshot'])&&is_array($journal['monitor_snapshot']),'monitor_posts_not_confirmed');
+    $price=monitor_price_journal_selection($journal,$binding,$now);
+    $receipts=[];
+    foreach($journal['posts']??[] as $post){
+        $r=monitor_price_channel_receipt($post,$binding,$price);
+        monitor_price_require(!isset($receipts[$r['platform']]),'monitor_receipt_mismatch');
+        $receipts[$r['platform']]=$r;
     }
     monitor_price_require(count($receipts)===2,'monitor_posts_not_confirmed');
     return ['price'=>$price,'binding'=>$binding,'receipts'=>$receipts];

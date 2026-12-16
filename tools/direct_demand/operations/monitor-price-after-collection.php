@@ -885,7 +885,7 @@ function hook_attempt_readback(array $artifact, string $operation, ?int $deadlin
     return [$posts,$feeds];
 }
 
-function hook_resolve_local_attempt(array &$state, $lock, string $installed, ?callable $allow, ?int $deadline, bool $interrupted=false, ?array &$maxAttempt=null): string {
+function hook_resolve_local_attempt(array &$state, $lock, string $installed, ?callable $allow, ?int $deadline, bool $interrupted=false, ?array &$maxAttempt=null, ?array &$channels=null): string {
     $pending=$state['pending'];
     $operation=$pending['operation'];
     $child=hook_journal($operation);
@@ -902,6 +902,16 @@ function hook_resolve_local_attempt(array &$state, $lock, string $installed, ?ca
     $now=time();
     $next=monitor_hook_apply_attempt_readback($state,$child,$posts,$feeds,$now);
     $maxAttempt=monitor_price_max_attempt_summary($child);
+    // Supplementary evidence cannot change the original hold or authorize a write.
+    if (!$interrupted && $pending['phase']==='post_started') {
+        $binding=$pending['attempt_readback']['binding']+[
+            'operation'=>$operation,'manifest_hash'=>$pending['attempt_readback']['manifest_hash']];
+        try {
+            $channels=monitor_price_channel_status($child,$binding,$pending['attempt_readback']['posts'],$now);
+        } catch (RuntimeException $error) {
+            $channels=['max'=>'unverified','telegram'=>'unverified'];
+        }
+    }
     $result=$next['holds'][$pending['tourvisor_hotel_id']]['reason']??'complete';
     if ($interrupted) $next=monitor_hook_close_interrupted_attempt($next,$pending,$child,$result,$now);
     hook_append($lock,$next);
@@ -1861,6 +1871,7 @@ try{
         $failure=null;
         $localOutcome=null;
         $maxAttempt=null;
+        $channelStatus=null;
         try{hook_measure($out,'post_edit',function()use($installed,$op,$tv,$row,$raw,$native,$pairPolicy,&$failure){return hook_child(base64_decode(HOOK_EDITOR_B64,true),['EXPECTED_INSTALLED_SHA'=>$installed,'APPROVED_UPDATE_OPERATION'=>$op,'APPROVED_UPDATE_TOURVISOR_ID'=>$tv,'APPROVED_UPDATE_HOTEL_ID'=>$row['hotel_id'],'APPROVED_UPDATE_KEY_B64'=>base64_encode($row['key']),'APPROVED_UPDATE_LOGICAL_B64'=>base64_encode($row['logical_id']),'APPROVED_MANIFEST_SHA256'=>hash('sha256',$raw),'MANIFEST_BASE64'=>base64_encode($raw),'APPROVED_PRICE_PREFLIGHT_RETRY_UNTIL'=>$native ? $pairPolicy['admit_until'] : null],$failure);});}
         catch(Throwable $e){
             if($failure!==null){
@@ -1874,7 +1885,7 @@ try{
                     && hook_has_local_attempt($state['pending'])) {
                     $state['pending']['local_attempt_failure']=$failure['error'];
                     hook_append($lock,$state);
-                    $localOutcome=hook_resolve_local_attempt($state,$lock,$installed,$native?$checkWindow:null,$nativeReceipt['deadline']??null,false,$maxAttempt);
+                    $localOutcome=hook_resolve_local_attempt($state,$lock,$installed,$native?$checkWindow:null,$nativeReceipt['deadline']??null,false,$maxAttempt,$channelStatus);
                 } elseif(monitor_hook_local_preflight_failure($failure)){
                     $terminal=hook_abandon_failed_preflight($op,$failure);$held=monitor_hook_apply_abandonment($state,$terminal);
                     hook_need($held!==null,'hook_no_write_terminal_missing_stop');$state=$held;hook_append($lock,$state);
@@ -1910,6 +1921,7 @@ try{
             $out['held_pairs']++;
             $out['held_ids'][]=$tv;
             $detail=['tourvisor_hotel_id'=>$tv,'reason'=>$localOutcome];
+            if ($channelStatus!==null) $detail['channel_status']=$channelStatus;
             if ($maxAttempt!==null) {
                 $detail['max_edit_attempt']=$maxAttempt;
                 $error=$failure['error']??null;

@@ -100,6 +100,45 @@ foreach(['max','telegram'] as $channel){
         'text'=>$caption,'text_sha256'=>hash('sha256',$caption),'post_url'=>$expiryRow['posts'][$channel]]];
 }
 $expiryBinding+=['operation'=>$expiryOp,'manifest_hash'=>$expiryManifest];
+// Split the receipt, never infer a delivery or a retry from the sibling channel.
+$channelJournal=$expiryJournal;
+$targetsByChannel=[];
+foreach ($channelJournal['posts'] as $index=>&$entry) {
+    $entry['provider_write_attempts']=1;
+    $entry['receipt']+=['message_id'=>(string)($index+10),'publication_id'=>$index+1,'price_link_verified'=>true];
+    $targetsByChannel[$entry['receipt']['platform']]=['publication_id'=>$index+1,'mid'=>(string)($index+10),
+        'url'=>$entry['receipt']['post_url'],'target'=>$entry['receipt']['text_sha256']];
+    $entry['plan']=array_intersect_key($entry['receipt'],array_flip(['message_id','publication_id','monitor_price','platform','post_url','text']));
+}
+unset($entry);
+$readChannels=static fn(array $j)=>monitor_price_channel_status($j,$expiryBinding,$targetsByChannel,$export+2);
+hook_test_check($readChannels($channelJournal)===['max'=>'confirmed','telegram'=>'confirmed'],'both_channels');
+foreach ([0=>'max',1=>'telegram'] as $index=>$held) {
+    $other=$index===0?'telegram':'max';
+    $partial=$channelJournal;
+    unset($partial['complete'],$partial['posts'][$index]['receipt']);
+    $partial['posts'][$index]['state']=$index===0?'text_edit_returned':'provider_response_recorded';
+    $channels=$readChannels($partial);
+    hook_test_check($channels[$held]==='held' && $channels[$other]==='confirmed','sibling_not_lost');
+    hook_test_reject(static fn()=>monitor_price_confirmed_journal($partial,$expiryBinding,$export+2),'no_partial_feed');
+    hook_test_reject(static fn()=>$readChannels($partial+['complete'=>true]),'no_false_completion');
+    $bad=$partial;
+    $bad['posts'][1-$index]['receipt']['message_id']='different';
+    hook_test_reject(static fn()=>$readChannels($bad),'changed_target');
+    $bad=$partial;
+    $bad['posts'][$index]['provider_write_attempts']=2;
+    hook_test_reject(static fn()=>$readChannels($bad),'repeated_attempt');
+    $bad=$partial;
+    $bad['posts'][1-$index]=$bad['posts'][$index];
+    hook_test_reject(static fn()=>$readChannels($bad),'duplicate_channel');
+    hook_test_reject(static fn()=>monitor_price_channel_status($partial,$expiryBinding,$targetsByChannel,$export+36*3600),'expired_selection');
+    $otherTargets=$targetsByChannel;
+    $otherTargets[$held]['mid']='wrong';
+    hook_test_reject(static fn()=>monitor_price_channel_status($partial,$expiryBinding,$otherTargets,$export+2),'crossed_id');
+    unset($partial['posts'][1-$index]);
+    $channels=$readChannels($partial);
+    hook_test_check($channels[$held]==='held' && $channels[$other]==='not_attempted','missing_sibling_is_not_held');
+}
 hook_test_check(monitor_price_confirmed_journal($expiryJournal,$expiryBinding,$export+2)['price']===$publishedPrice,
     'confirmed_price_blocked_by_expired_alternative');
 hook_test_reject(static fn()=>monitor_price_confirmed_journal($expiryJournal,$expiryBinding,$export+36*3600-10),
