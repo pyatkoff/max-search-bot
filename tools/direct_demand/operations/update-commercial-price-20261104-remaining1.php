@@ -296,6 +296,9 @@ try {
 
 
     need(($payload['operation']??'')===APPROVED_UPDATE_OPERATION&&count($payload['rows']??[])===1,'manifest_scope_changed');$rows=$payload['rows'];
+    $telegramDelivery=defined('APPROVED_PRICE_TELEGRAM_MANIFEST');
+    if($telegramDelivery)need($monitorMode && !$tv1582Recovery && APPROVED_PRICE_TELEGRAM_MANIFEST===APPROVED_MANIFEST_SHA256
+        && array_keys($rows[0]['channel_texts']??[])===['telegram'],'telegram_delivery_scope');
     $monitorPrice=null;
     if($monitorMode){
         need(defined('APPROVED_UPDATE_TOURVISOR_ID')&&is_int(APPROVED_UPDATE_TOURVISOR_ID),'approved_monitor_identity_missing');
@@ -308,7 +311,7 @@ try {
             if($legacyMode)monitor_price_legacy_binding($r);
             if($captionMode)monitor_price_caption_binding($r);
             need(($r['tourvisor_hotel_id']??null)===APPROVED_UPDATE_TOURVISOR_ID&&$r['key']===base64_decode(APPROVED_UPDATE_KEY_B64,true)&&($retainedMode?$r['hotel_id']:(int)$r['hotel_id'])===APPROVED_UPDATE_HOTEL_ID&&$r['logical_id']===base64_decode(APPROVED_UPDATE_LOGICAL_B64,true),'monitor_native_binding_changed');
-            foreach(['max','telegram'] as $platform){
+            foreach($telegramDelivery?['telegram']:['max','telegram'] as $platform){
                 $v=$r['channel_texts'][$platform]??[];
                 need(is_string($v['old_text']??null)&&is_string($v['new_text']??null)&&hash('sha256',$v['old_text'])===($v['old_text_sha256']??'')&&hash('sha256',$v['new_text'])===($v['new_text_sha256']??'')&&($retainedMode?!array_key_exists('original_text_sha256',$v):preg_match('/\A[a-f0-9]{64}\z/D',$v['original_text_sha256']??'')===1)&&is_int($v['expected_version_id']??null)&&$v['expected_version_id']>0&&is_string($v['expected_post_url']??null),'monitor_channel_text_invalid');
                 monitor_price_validate_text($v['new_text'],$monitorPrice);
@@ -330,6 +333,7 @@ try {
     if(!$tv1582Recovery)foreach($state['posts'] as $r)need(($r['state']??'')==='confirmed','prior_edit_outcome_unresolved');
     $registry=new ChannelPostRegistryService($pdo);$automation=new ChannelPostAutomationService($registry);
     $targets=['max'=>['bot'=>'id9704048781_1_bot','channel'=>'-80492244209683','source'=>'max_anytour_msk1','id'=>9],'telegram'=>['bot'=>'anyru_bot','channel'=>'-1002262666616','source'=>'tg_anytour_msk','id'=>10]];$channels=[];$plans=[];
+    if($telegramDelivery)unset($targets['max']);
     $legacyProofs=null;$captionProofs=null;
     if($monitorMode&&array_key_exists('legacy_proof',$rows[0])){
         $legacy=monitor_price_legacy_binding($rows[0]);
@@ -404,6 +408,8 @@ try {
         }
     }
     $out['preflight_existing_messages']=count($plans);$out['configuration_write_attempts']=0;$out['content_edit_attempts']=0;$out['button_only_edit_attempts']=0;$out['posts']=[];
+    if($telegramDelivery)need(count($plans)===1 && !$state['posts'] && empty($state['complete'])
+        && time()<APPROVED_PRICE_PREFLIGHT_RETRY_UNTIL,'telegram_delivery_not_admitted');
     foreach($plans as $key=>$plan){
         $adoptMax=$tv1582Recovery && $plan['platform']==='max';
         $out['current']=['platform'=>$plan['platform'],'logical_id'=>$plan['logical_id']];

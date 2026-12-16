@@ -5,6 +5,7 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 ini_set('display_errors','0');ini_set('log_errors','0');
 require_once __DIR__.'/monitor-price-hook-contract.php';
+require_once __DIR__.'/monitor-price-delivery.php';
 require_once __DIR__.'/monitor-price-native-policy.php';
 require_once __DIR__.'/monitor-price-journal-preparation.php';
 require_once __DIR__.'/monitor-price-tv1582-manifest.php';
@@ -207,7 +208,7 @@ function hook_caption_source(array $row):array {
     hook_need($cache[$key]['source']===$source,'canonical_original_receipt_mismatch');
     return monitor_price_caption_receipts($row,$cache[$key]['journal']);
 }
-function hook_original_proofs(array $row):array {
+function hook_original_proofs(array $row,bool $telegram=false):array {
     static $manifests = [], $legacyJournals = [];
     $proofs=[];
     $legacyProofs=null;$captionProofs=null;
@@ -218,7 +219,7 @@ function hook_original_proofs(array $row):array {
         $legacyProofs=monitor_price_legacy_receipts($row,$legacyJournals[$dir]??=hook_read($dir.'/receipt.jsonl'));
     }
     if(array_key_exists('caption_proof',$row))$captionProofs=hook_caption_source($row);
-    foreach(['max','telegram'] as $platform){
+    foreach($telegram?['telegram']:['max','telegram'] as $platform){
         if($captionProofs!==null){$proof=$captionProofs[$platform];}elseif($legacyProofs!==null){$proof=$legacyProofs[$platform];}else{
         $dir='/var/www/anytoour/data/channel-post-operations/'.$row['original_publication_operation'];
         hook_need(!is_link($dir),'hook_original_directory_invalid');
@@ -275,11 +276,11 @@ function hook_preload_context(array $rows,PDO $db,ChannelPostRegistryService $re
     return ['proofs'=>$proofs,'publications'=>$publications,'errors'=>$errors];
 }
 
-function hook_context(array $row,ChannelPostRegistryService $registry,?array $preloaded=null):array {
+function hook_context(array $row,ChannelPostRegistryService $registry,?array $preloaded=null,bool $telegram=false):array {
     $tv=$row['tourvisor_hotel_id'];
     if(isset($preloaded['errors'][$tv]))throw $preloaded['errors'][$tv];
     $cached=isset($preloaded['proofs'][$tv]);
-    $proofs=$cached?$preloaded['proofs'][$tv]:hook_original_proofs($row);
+    $proofs=$cached?$preloaded['proofs'][$tv]:hook_original_proofs($row,$telegram);
     $result=[];$priorJournals=[];$legacy=array_key_exists('legacy_proof',$row);$caption=array_key_exists('caption_proof',$row);
     foreach($proofs as $platform=>$proof){
         $id=(int)$proof['publication_id'];
@@ -1791,7 +1792,9 @@ try{
     hook_need(!isset($state['feed_batch']),'hook_feed_batch_pending_stop');
     hook_need(!isset($state['holds'])||is_array($state['holds']),'hook_hold_state_invalid');
     ob_start();try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';}finally{ob_end_clean();}
-    $db=ConversationDb::connection();$registry=new ChannelPostRegistryService($db);$roster=json_decode(gzdecode(base64_decode(HOOK_ROSTER_GZIP_B64,true)),true,64,JSON_THROW_ON_ERROR)['rows'];
+    $split=$native && $standing && !$inspect;
+    if(!$split){$db=ConversationDb::connection();$registry=new ChannelPostRegistryService($db);}
+    $roster=json_decode(gzdecode(base64_decode(HOOK_ROSTER_GZIP_B64,true)),true,64,JSON_THROW_ON_ERROR)['rows'];
     $feed55Ids=[];
     hook_need(count($roster)===HOOK_ROSTER_COUNT&&count(array_unique(array_column($roster,'tourvisor_hotel_id')))===HOOK_ROSTER_COUNT,'hook_roster_scope_changed');
     if($feed55Approved===true){
@@ -1807,7 +1810,7 @@ try{
     }
     $today=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));
     $roster=monitor_hook_order($roster,$state['completed']);
-    $roster=hook_measure($out,'publication_order_read',static function () use ($roster,$today) {
+    if(!$split)$roster=hook_measure($out,'publication_order_read',static function () use ($roster,$today) {
         return hook_publication_order($roster,hook_read(getcwd().'/feed/hotel-posts-all.xml',4000000),$today,time());
     });
     $policy=monitor_hook_pass_policy($nightly,count($roster),$nightly?$startedAt:time());
@@ -1817,6 +1820,9 @@ try{
     }
     $out['budget_seconds']=$policy['budget_seconds'];$out['finish_reserve_seconds']=$policy['finish_reserve_seconds'];
     $out['roster_pairs']=count($roster);
+    if($split){
+        hook_deliver_channels($roster,$today,$policy,$state,$lock,$installed,$nativeReceipt,$checkWindow,$out);
+    }else{
     $preloaded=$native?hook_measure($out,'preflight_batch',fn()=>hook_preload_context($roster,$db,$registry)):null;
     // Keep at least 90 seconds for each stage when the native window allows it.
     // Primary work keeps its urgency order and resumes from confirmed pairs next cycle.
@@ -2045,6 +2051,7 @@ try{
     if($native&&isset($state['feed_batch'])){
         hook_flush_feed_batch($state,$lock,$installed,$out,$checkWindow,$nativeReceipt['deadline']);
     }
+    }
     if($nightly){
         $state['nightly_cycle']['state']=!empty($out['bounded_pass_stopped'])?'budget_exhausted':'completed';
         $state['nightly_cycle']['finished_at']=gmdate('c');$state['nightly_cycle']['duration_seconds']=time()-$startedAt;
@@ -2063,7 +2070,8 @@ try{
         $reservedTime = $promotedCutoff !== null && ($now >= $promotedCutoff || !empty($out['primary_stopped_for_feed_flush']))
             && $now+30 < $policy['admit_until']
             && empty($out['admission_stop_reason']);
-        if ($out['primary_cycle_completed'] || $reservedTime) {
+        if($split)$out['promoted_posts']=['status'=>'outside_independent_delivery'];
+        elseif ($out['primary_cycle_completed'] || $reservedTime) {
             hook_need($state['pending'] === null, 'hook_pending_operation_requires_reconciliation');
             $out['primary_yielded_for_promoted'] = !$out['primary_cycle_completed'];
             $promotedOut=[];
