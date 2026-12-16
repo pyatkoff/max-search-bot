@@ -93,6 +93,14 @@ def _open_lock(stack, path):
                                os.open(p, flags | os.O_NOFOLLOW | os.O_NONBLOCK))).fileno()
 
 
+class InitialLockBusy(BlockingIOError):
+    """Diagnostic only. Never a receipt or authority to retry a failed command."""
+    def __init__(self, index):
+        super().__init__()
+        # Same order as _acquire. The contended resource does not identify its holder.
+        self.lock = ('monitor', 'catalogue', 'style', 'manager3')[index]
+
+
 def _lock_set(stack, paths, live, cutoff):
     # Keep the original open descriptions across pauses so an unlinked inode
     # cannot be reused. Only actual flock contention may enter the wait path.
@@ -111,11 +119,11 @@ def _lock_set(stack, paths, live, cutoff):
                     fcntl.flock(held, fcntl.LOCK_UN)
                 left = cutoff - time.monotonic()
                 if left <= 0:
-                    raise
+                    raise InitialLockBusy(index)
                 time.sleep(min(LOCK_POLL, left))
                 live()
                 if time.monotonic() >= cutoff:
-                    raise
+                    raise InitialLockBusy(index)
                 break
         else:
             break
@@ -330,5 +338,8 @@ if __name__ == '__main__':
         else:
             raise ValueError('mode')
     except Exception as error:
-        print('Manager3 delivery stopped: ' + type(error).__name__, file=sys.stderr)
+        label = type(error).__name__
+        if type(error) is InitialLockBusy:
+            label += ' lock=' + error.lock
+        print('Manager3 delivery stopped: ' + label, file=sys.stderr)
         sys.exit(75 if mode == 'receive' else 1)

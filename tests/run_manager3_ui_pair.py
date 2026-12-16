@@ -209,6 +209,36 @@ class Pair(unittest.TestCase):
             for name, data in snap.files:
                 (dest / name).write_bytes(data)
 
+    def test_reviewed_workspace_delta_and_return(self):
+        # Restricted part of #2029, 5cd428cf -> 59fff613. No PR checkout required.
+        def edit(name, old, new):
+            return (':100644 100644 '+old+' '+new+' M\0manager/assets/workspace-v2-'+name+'.js\0').encode()
+
+        draft = ('6183d609501d27c6bd56b2df6ff702f7405d93ee', 'e81527d543af8ce2539ec79cee1efe8c400d1a2a')
+        personal = ('a73eaebaa8ee59bb8c6112b3c7e475a2070765f8', 'cec85d13325ad917811b94f8d867c1b0a4ed23e6')
+        composer = ('b540da8c9fd5d97d0a36327cb4f772f412da6d95', 'f90474587792af7e6664dfa9f58596f5b5126de0')
+        for direction in (1, -1):
+            a = edit('ai-draft', *draft[::direction])
+            b = edit('personal-workspace', *personal[::direction])
+            c = edit('conversation', *composer[::direction])
+            delta = a + c + b
+            pair.check_contract_diff(delta)
+            pair.check_contract_diff(a + b)
+            pair.check_contract_diff(c)
+            for bad in (a, b, a + c, b + c, delta + a, delta + c, delta[:-1],
+                        a + edit('personal-workspace', *personal[::-direction]),
+                        a.replace(draft[0].encode(), b'f'*40) + b,
+                        a + b.replace(personal[1].encode(), b'0'*40),
+                        a.replace(b'100644', b'120000', 1) + b,
+                        a + b.replace(b' M\0', b' A\0'),
+                        a + b.replace(b'personal-workspace', b'other'),
+                        delta + c.replace(b'-conversation.js', b'.js'),
+                        delta + c.split(b'\0')[0] + b'\0services/Manager3ConversationSnapshot.php\0',
+                        delta + c.split(b'\0')[0] + b'\0services/ManagerAuthService.php\0',
+                        delta + c.split(b'\0')[0] + b'\0manager/api.php\0'):
+                with self.subTest(change=bad), self.assertRaises(ValueError):
+                    pair.check_contract_diff(bad)
+
     def test_core_preserves_pair_only_for_unrelated_composer_edits(self):
         ready, _, _ = self.received_inputs()
         self.local.git('checkout', '-q', '--detach', self.base)

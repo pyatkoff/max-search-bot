@@ -11,6 +11,7 @@ import time
 import unittest
 
 import run_deploy_monitor_lock_regression as monitor
+from manager3_profile_guard_cases import ProfileGuardCases
 
 ROOT = monitor.ROOT
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -22,7 +23,7 @@ CANDIDATE = 'a' * 40
 CONVERSATION = 'manager/assets/workspace-v2-conversation.js'
 
 
-class DeployManager3Guard(unittest.TestCase):
+class DeployManager3Guard(ProfileGuardCases, unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -222,7 +223,7 @@ class DeployManager3Guard(unittest.TestCase):
                     proc.kill()
 
     def rotated_registry(self, *, change='new-endpoint.php', substitute=False, restore=False,
-                         with_api=False, symlink=False):
+                         with_api=False, symlink=False, full_v2=False):
         """Create a real checkout and a confirmed publish. Only SQL is stubbed."""
         from manager3_build_source import _digest, READ_API
         import manager3_ui_journal as journal
@@ -246,8 +247,13 @@ class DeployManager3Guard(unittest.TestCase):
         for directory in ('config', 'migrations'):
             (self.app / directory).mkdir()
             (self.app / directory / 'fixture').write_bytes(b'data')
+        if full_v2:
+            (self.app / ui.READ_PROFILE).write_bytes(ui.DEFAULT_READ)
         base = commit()
-        (self.app / 'manager3/manager3-inbox.css').write_text('.reviewed {color:green}')
+        if full_v2:
+            (self.app / ui.READ_PROFILE).write_bytes(ui.FULL_READ)
+        else:
+            (self.app / 'manager3/manager3-inbox.css').write_text('.reviewed {color:green}')
         source = commit()
         pin, files = ui.package(self.app, base, source, interface=True)
         version = pin['version']
@@ -271,6 +277,8 @@ class DeployManager3Guard(unittest.TestCase):
             p = dict(slot=dict(comment_id=123, owner_id=456, updated_at='2026-01-01T10:00:00Z'),
                      pr=11, base=base, source=source, version=version, previous='bundled',
                      action='publish', run_id='13', merge='c'*40, record_sha256='d'*64)
+            if full_v2:
+                p['slot']['grant_at'] = '2026-01-01T10:00:01Z'
             owner = {k: p[k] for k in ('slot', 'pr', 'base', 'source', 'version', 'previous')}
             intent = dict(operation='manager3_interface_rotation', action=p['action'], run_id=p['run_id'],
                           publisher_sha256=_digest(owner), active='bundled', target=version,
@@ -290,7 +298,7 @@ class DeployManager3Guard(unittest.TestCase):
             if restore:
                 state = journal.observe(self.app, fd.fileno(), installed=base)
                 p.update(action='restore', run_id='14')
-                p['slot']['updated_at'] = '2026-01-01T10:01:00Z'
+                p['slot']['grant_at' if full_v2 else 'updated_at'] = '2026-01-01T10:01:00Z'
                 intent.update(action=p['action'], active=version, target='bundled', run_id=p['run_id'],
                               publisher_sha256=_digest(owner))
                 second = self.history / 'confirmed-rotation-00000002'
