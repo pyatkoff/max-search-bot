@@ -189,6 +189,8 @@ async function main() {
   await require('./manager3_ui_verify_cases')({f,result});
   await require('./manager3_skipped_tail')();
   await require('./manager3_app_close_cases')({setup,result});
+  require('node:child_process').execFileSync(process.execPath,[require.resolve('./manager3_archive_read_cases')],
+    {stdio:'inherit',timeout:30000});
   require('node:child_process').execFileSync(process.execPath,[require.resolve('./manager3_prewrite_cases')],
     {stdio:'inherit',timeout:90000});
   console.log('Manager3 APP admission passed, including '+negatives.length+' refusals');

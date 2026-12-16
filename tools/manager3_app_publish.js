@@ -130,12 +130,28 @@ async function command(mode, env) {
   // A standalone operation rechecks its single dispatch on both sides of
   // the guard. Legacy rollback also verifies the earlier activation archive.
   if (mode === 'verify-archive') {
-    const {run} = await R.sourceContext(env,event,api,require('./manager3_app_admission').ROUTE);
-    const name = 'manager3-confirmed-'+run.id;
-    const meta = await R.findArtifact(api,run,name);
-    check(String(meta.id) === env.MANAGER3_ARCHIVE_ID && meta.digest === 'sha256:'+env.MANAGER3_ARCHIVE_SHA,
-      'manager3_archive_identity');
-    const proof = await R.artifactJson(api,meta,'manager3-result.json',run,name);
+    // The upload has already completed. Only its pinned ZIP may take
+    // time to become readable. Never replay a publisher or retry a failed
+    // context, inventory, identity or integrity check.
+    const delays = [250, 750];
+    let proof, pinned;
+    for (let attempt = 0; ; attempt++) {
+      const {run} = await R.sourceContext(env,event,api,require('./manager3_app_admission').ROUTE);
+      const name = 'manager3-confirmed-'+run.id;
+      const meta = await R.findArtifact(api,run,name);
+      check(String(meta.id) === env.MANAGER3_ARCHIVE_ID && meta.digest === 'sha256:'+env.MANAGER3_ARCHIVE_SHA
+        && (!pinned || R.same(pinned,meta)), 'manager3_archive_identity');
+      pinned = meta;
+      try {
+        proof = await R.artifactJson(api,meta,'manager3-result.json',run,name);
+        break;
+      } catch (error) {
+        if (!(error instanceof R.Refusal) || error.code !== 'api_http_404') throw error;
+        console.error('Manager3 ZIP read returned 404 on attempt '+(attempt+1));
+        if (attempt >= delays.length) throw error;
+        await require('node:timers/promises').setTimeout(delays[attempt]);
+      }
+    }
     check(R.same(proof,R.readJson(env.RUNNER_TEMP+'/manager3-result.json')) &&
       proof.binding === env.PREPARED_BINDING && proof.publisher?.run_id === String(run.id) &&
       proof.https === 'verified' && proof.resources === 8,'manager3_archive_mismatch');
