@@ -204,6 +204,46 @@ class Delivery(DeliveryLockCases, IndependentLockCases, unittest.TestCase):
         return dict(owner, pr=pr, source=head, merge=merge,
                     version=ui.package(src.repo,base,head,interface=True)[0]['version'])
 
+    def test_independent_profile_after_app_update_restores_prior_app_ui(self):
+        first = self.decision['publisher']
+        initial = self.rotate(first, 'publish', 'bundled', 1, channel=True, independent=True)
+        base = self.advance_app(first, 'README.md')
+        original = self.registry / first['version']
+        self.assertEqual((self.registry/'current').readlink(), original)
+        retained = {f.name: f.read_bytes() for f in original.iterdir()}
+        writer_path = self.registry.parent / 'app-writer-state.json'
+        writer_before = writer_path.read_bytes()
+        same_ui = self.successor(body=b'\n/* fixture */\n')
+        full = self.full_profile(same_ui['source'], 16)
+        full['slot'] = dict(full['slot'], updated_at='2026-01-02T10:00:00Z')
+        changed = self.rotate(full, 'publish', first['version'], 2, channel=True, independent=True)
+        self.assertEqual(changed['installed'], base)
+        self.assertEqual(changed['active'], first['version'])
+        self.assertEqual(changed['previous_profile'], 'conditional')
+        self.assertEqual(changed['served'], initial['served'])
+        self.assertEqual(changed['retained'], initial['served'])
+        self.assertEqual((self.registry/'current').readlink(), self.registry/full['version'])
+        # Reused grant, wrong predecessor and an invalid source from the former APP.
+        for owner, prior, attempt in [(full, first['version'], 2), (full, 'bundled', 3),
+                                      (first, 'bundled', 4)]:
+            with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                self.rotate(owner, 'restore', prior, attempt, independent=True)
+            self.assertFalse((self.history/'pending').exists())
+            self.assertEqual((self.registry/'current').readlink(), self.registry/full['version'])
+        restored = self.rotate(full, 'restore', first['version'], 5, channel=True, independent=True)
+        self.assertEqual(restored['target'], initial['target'])
+        self.assertEqual(restored['previous_profile'], 'conditional')
+        self.assertEqual(restored['served'], initial['served'])
+        self.assertEqual(restored['retained'], changed['served'])
+        self.assertEqual((self.registry/'current').readlink(), original)
+        self.assertEqual(retained, {f.name: f.read_bytes() for f in original.iterdir()})
+        self.assertEqual(writer_before, writer_path.read_bytes())
+        self.assertEqual(ui.git(self.app, 'rev-parse', 'HEAD').decode().strip(), base)
+        self.assertEqual(ui.git(self.app, 'status', '--porcelain'), b'')
+        self.assertEqual(len(list(self.history.glob('confirmed-rotation-*'))), 3)
+        self.assertFalse((self.history/'pending').exists())
+        self.assertTrue((self.history/'available').is_dir())
+
     def test_mixed_read_profile_never_provisions_the_first_registry(self):
         mixed = self.full_profile(self.decision['publisher']['source'],17)
         with self.assertRaises(ValueError):
