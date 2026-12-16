@@ -17,10 +17,23 @@ function monitor_price_max_failure(?array $failure): array {
     ];
 }
 
+// A 2xx status alone does not establish that MAX accepted the edit.
+function monitor_price_max_ack(mixed $response): string {
+    $success=is_array($response)?($response['success']??null):null;
+    return match ($success) {
+        true=>'accepted', false=>'rejected', default=>'unknown',
+    };
+}
+
 function monitor_price_max_attempt_summary(array $child): ?array {
     foreach ($child['posts']??[] as $entry) {
         if (($entry['plan']['platform']??null)!=='max' || ($entry['state']??null)!=='text_edit_returned'
-            || ($entry['provider_edit_returned']??null)!==false || ($entry['provider_write_attempts']??null)!==1) continue;
+            || ($entry['provider_write_attempts']??null)!==1) continue;
+        if (($entry['provider_edit_returned']??null)===true) {
+            $ack=$entry['max_edit_ack']??null;
+            return ['http_class'=>'2xx','ack'=>in_array($ack,['accepted','rejected'],true)?$ack:'unknown'];
+        }
+        if (($entry['provider_edit_returned']??null)!==false) continue;
         $failure=$entry['max_edit_failure']??null;
         return monitor_price_max_failure(is_array($failure)?$failure:null);
     }
