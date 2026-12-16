@@ -526,6 +526,27 @@ terminal job and read back the same comment before using the next acquisition.
 Expired commands, pending state, incomplete inventories or uncertain writes
 halt the affected operation. Do not retry or release the slot manually.
 
+### Reading the #2067 continuation across an APP update
+
+Publication 49696262569 succeeded on APP 1ac8d1e7. Its original closer
+49696595073 failed before terminal publication. The existing owner completed
+the operation in 49778694535 after observation 49778694550. Preserve the
+failed run and both archives. Never rerun or relabel the original.
+
+For the first compatible APP transition use the independently checked
+read-only admission source d1980975edfe2839934ccaebf0783b53d83d9aab on that
+exact base. Check both the free and bound publisher with the canonical
+`--admit` protocol. Keep the installed writer contract unchanged. Once the new
+APP is verified, ordinary admission checks the new deployment and operations
+on its own SHA. It needs no historical exception for later releases.
+
+`tools/manager3_ui_verify.js` authenticates the recovery for that publication
+only. Across APP updates it counts all intervening UI requests, excluding
+only two pinned observations whose publishing jobs demonstrably skipped.
+Any other operation invalidates the historical active-version claim.
+Missing or expired evidence stops verification. Recheck both HTTPS sets
+and distinguish technical verification from a signed-in manager session.
+
 ### First Manager3 interface return on an installed APP
 
 The existing serialized `release-slot` job also accepts the original successful
