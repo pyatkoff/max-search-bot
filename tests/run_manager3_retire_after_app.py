@@ -2,6 +2,7 @@
 from hashlib import sha256
 import json
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 
@@ -67,10 +68,16 @@ class Rebuild(fixture.Delivery):
             for version in retained:
                 self.read_urls(version, REVIEWED)
 
-        def switch(pack, action, previous, attempt):
+        def profile(expected):
+            php = "require 'services/Manager3WorkspaceAssets.php'; echo Manager3WorkspaceAssets::transcriptProfile(getcwd());"
+            actual = subprocess.check_output(['php', '-n', '-r', php], text=True, cwd=app, timeout=10)
+            self.assertEqual(actual, expected)
+
+        def switch(pack, action, previous, attempt, expected_profile):
             saved = writer.read_bytes()
             receipt = self.rotate(pack, action, previous, attempt, channel=True, independent=True)
-            target = pack['version'] if action == 'publish' else 'bundled'
+            target = {'publish': pack['version'], 'retire': 'bundled', 'restore': previous}[action]
+            profile(expected_profile)
             self.assertEqual(receipt['target'], target)
             self.assertEqual(receipt['served'], REVIEWED if target != 'bundled' else BUNDLED)
             self.assertEqual(receipt['retained'], BUNDLED if receipt['active'] == 'bundled' else REVIEWED)
@@ -98,9 +105,9 @@ class Rebuild(fixture.Delivery):
 
         # Original #2087 objects are used as data, never checked out into the test harness.
         first = self.reviewed(31)
-        switch(first, 'publish', 'bundled', 1)
+        switch(first, 'publish', 'bundled', 1, 'conditional')
         active = self.full_profile(first['source'], 32)
-        switch(active, 'publish', first['version'], 2)
+        switch(active, 'publish', first['version'], 2, 'full')
         old = active['version']
         link = pointer.lstat()
 
@@ -108,6 +115,7 @@ class Rebuild(fixture.Delivery):
             now = pointer.lstat()
             self.assertEqual((now.st_ino, now.st_ctime_ns), (link.st_ino, link.st_ctime_ns))
             self.assertEqual(pointer.readlink(), self.registry / old)
+            profile('full')
             history()
             resources()
 
@@ -152,12 +160,12 @@ class Rebuild(fixture.Delivery):
             self.assertEqual(writer.read_bytes(), saved)
             unchanged()
 
-        switch(exact, 'retire', old, 6)
+        switch(exact, 'retire', old, 6, 'conditional')
         # Retire clears the stack. Rebuild in two steps, then unwind only the new pairs.
-        switch(current, 'publish', 'bundled', 7)
-        switch(exact, 'publish', current['version'], 8)
-        switch(exact, 'restore', current['version'], 9)
-        switch(current, 'restore', 'bundled', 10)
+        switch(current, 'publish', 'bundled', 7, 'conditional')
+        switch(exact, 'publish', current['version'], 8, 'full')
+        switch(exact, 'restore', current['version'], 9, 'conditional')
+        switch(current, 'restore', 'bundled', 10, 'conditional')
         self.assertEqual(len(rows), 7)
         self.assertEqual(len(retained), 4)
 
