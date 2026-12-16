@@ -81,14 +81,33 @@ def require_compatible(app, installed, candidate):
     check_contract_diff(_git(app, 'diff', *CONTRACT_DIFF, installed, candidate, '--', *CONTRACT_PATHS))
 
 
+# The APP workspace owns these scripts. Manager3 does not load them. Pin the
+# reviewed pair from 5cd428cf to 59fff613 in both directions, independently
+# of the composer. Shared logout, APP authorization and API stay in scope.
+_WORKSPACE_PAIR = {
+    b'manager/assets/workspace-v2-ai-draft.js':
+        (b'6183d609501d27c6bd56b2df6ff702f7405d93ee', b'e81527d543af8ce2539ec79cee1efe8c400d1a2a'),
+    b'manager/assets/workspace-v2-personal-workspace.js':
+        (b'a73eaebaa8ee59bb8c6112b3c7e475a2070765f8', b'cec85d13325ad917811b94f8d867c1b0a4ed23e6'),
+}
+
+
 def check_contract_diff(changes):
-    # This composer is loaded only by /manager/ and /manager2/. The adjacent
-    # workspace-v2.js owns shared logout and must still block a transition.
-    # Limit the exception to an ordinary edit between committed trees. Keep
-    # the complete CONTRACT_PATHS for the lock holder's dirty checkout check.
-    if changes:
-        _check(re.fullmatch(rb':100644 100644 [a-f0-9]{40} [a-f0-9]{40} M\x00'
-                            rb'manager/assets/workspace-v2-conversation\.js\x00', changes))
+    # Only raw, NUL-delimited edits between committed trees. The dirty
+    # checkout check still covers every path, including all three scripts.
+    if not changes:
+        return
+    fields = changes.split(b'\0')
+    _check(len(fields) in (3, 5, 7) and fields[-1] == b'')
+    edits = {}
+    for header, path in zip(fields[::2], fields[1::2]):
+        match = re.fullmatch(rb':100644 100644 ([a-f0-9]{40}) ([a-f0-9]{40}) M', header)
+        _check(match is not None and path not in edits)
+        edits[path] = match.groups()
+    edits.pop(b'manager/assets/workspace-v2-conversation.js', None)
+    if edits:
+        _check(edits == _WORKSPACE_PAIR or
+               edits == {name: pair[::-1] for name, pair in _WORKSPACE_PAIR.items()})
 
 
 def _verify_tree(app, ref, files):
