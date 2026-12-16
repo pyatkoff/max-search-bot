@@ -1,0 +1,30 @@
+name: Manager3 isolated APP and UI histories after observation expiry
+on:
+  push:
+    branches: ['prep/m3-offline-generation-2086']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == 'e9ded9821b6a06f6633a42bd507dbece80ff57ee' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e9ded9821b6a06f6633a42bd507dbece80ff57ee
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify only synthetic next-installation history in a disposable worktree
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          test "$(git rev-parse HEAD^{tree})" = 3d336aa1318d88f51f434cad11063c733b9d2b71
+          test "$(git rev-parse HEAD^)" = d489b418816ef6480b990e44fc75a6fa87c65073
+          git diff --check HEAD^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/generation" HEAD
+          cd "$RUNNER_TEMP/generation"
+          node tests/manager3_app_generation.js
