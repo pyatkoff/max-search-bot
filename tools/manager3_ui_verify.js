@@ -74,6 +74,12 @@ async function terminal(api,get,parent,input,transition,original) {
   check(matches.length===1 && id(run.id) && A.repository(run.repository) && A.repository(run.head_repository) &&
     run.created_at>=parent.updated_at && R.stamp(run.updated_at) && run.updated_at>=run.created_at &&
     (run.name===title || run.name==='Configure AnyTour modeled value goal'),'manager3_closer_origin');
+  if(parent.id===49696262569 && run.id===49696595073) {
+    check(pr===2067 && action==='publish' && previous==='bundled' &&
+      installedClosure(original,base,slot).expected_terminal==='PR2066: установлено, выпуск свободен',
+    'manager3_recovery_installation');
+    return require('./manager3_2067_receipt').receipt(api,parent,run,original.record_digest,transition);
+  }
   R.runIdentity(run,{id:run.id,attempt:1,head:base,workflow:R.CLOSER,event:'workflow_run'});
   const data=await get('/actions/runs/'+run.id+'/attempts/1/jobs?per_page=100');
   const jobs=R.boundedList(data,'jobs','manager3_closer_jobs');
@@ -139,8 +145,9 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
   // and failed or unrecognized requests. Require the original as an anchor.
   const checkInterval=async()=>{
     if(base===installed)return;
-    const runs=R.boundedList(await get('/actions/workflows/manager3-ui-route.yml/runs?created='+
+    let runs=R.boundedList(await get('/actions/workflows/manager3-ui-route.yml/runs?created='+
       encodeURIComponent('>='+slot.updated_at)+'&per_page=100'),'workflow_runs','manager3_route_inventory');
+    if(run===49696262569) runs=await require('./manager3_2067_receipt').interval(read,runs);
     check(runs.length===1 && runs[0].id===run && runs[0].created_at===parent.created_at &&
       runs[0].updated_at===parent.updated_at,'manager3_intervening_request');
     H.ownerRun(runs[0],base,action,slot,true);

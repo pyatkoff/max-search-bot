@@ -16,7 +16,59 @@ const digests=prefix=>Object.fromEntries(assets.map(k=>[k,hash(prefix+k)]));
 const list=(key,rows)=>({total_count:rows.length,[key]:rows});
 const repo={id:1342493152,full_name:R.REPOSITORY};
 
+
+async function recovery2067() {
+  const {interval,receipt}=require('../tools/manager3_2067_receipt');
+  const actor={id:A.OWNER};
+  const base='1ac8d1e730470dd1454a61ae138677706f82e75d';
+  const common={repository:repo,head_repository:repo,actor,triggering_actor:actor,
+    event:'push',path:A.ROUTE,workflow_id:454798596,run_attempt:1,
+    created_at:'2026-12-16T10:47:37Z',status:'completed',conclusion:'success'};
+  const inspections=[
+    {...common,id:49771861706,head_sha:'dd6fd12f7c1fdbf6075382a80041e47972e57a16',
+      head_branch:'prep/m3-reconcile-2067-1ac8d1e7'},
+    {...common,id:49778694550,head_sha:'836805d3617391c47659e6acdb550624010a6050',
+      head_branch:'ops/recover-pr2067-terminal-20261216'}
+  ];
+  const publication={...common,id:49696262569,head_branch:'main',head_sha:base,event:'workflow_dispatch',
+    name:'Manager3 interface request',display_title:'m3-ui:v1:publish:6930365076:2026-12-16T01:49:52Z',
+    updated_at:'2026-12-16T01:55:00Z'};
+  const child={...publication,id:49696595073,path:R.CLOSER,event:'workflow_run',workflow_id:404979772,
+    display_title:'m3-return:v1:49696262569:1',conclusion:'failure'};
+  const rows=[publication,...inspections];
+  function api(change=()=>{}) {
+    return async(method,url)=>{
+      assert.equal(method,'GET');
+      const i=inspections.findIndex(r=>url===R.API_ROOT+'/actions/runs/'+r.id+'/attempts/1/jobs?per_page=100');
+      assert.ok(i>=0);
+      const run=inspections[i];
+      const data=list('jobs',[i?'inspect-2067':'compare-originals','prepare','manager3-interface'].map((name,k)=>({
+        id:k||(i?153355950358:153332394836),name,run_id:run.id,run_attempt:1,head_sha:run.head_sha,
+        status:'completed',conclusion:k?'skipped':'success',steps:[]})));
+      change(data);
+      return data;
+    };
+  }
+  assert.deepEqual(await interval(api(),rows),[publication]);
+  const extra={...publication,id:2,conclusion:'failure'};
+  assert.deepEqual(await interval(api(),[...rows,extra]),[publication,extra]);
+  await assert.rejects(interval(api(),rows.slice(0,2)),{code:'m3_read_count'});
+  await assert.rejects(interval(api(),[...rows,rows[2]]),{code:'m3_read_count'});
+  await assert.rejects(interval(api(),[publication,rows[1],{...rows[2],actor:{id:1}}]),{code:'m3_read_origin'});
+  for(const change of [
+    d=>d.jobs[0].id++, d=>d.jobs[1].conclusion='success',
+    d=>d.jobs[2].steps.push({name:'write'}),d=>d.jobs[0].run_attempt++
+  ]) await assert.rejects(interval(api(change),rows),{code:'m3_read_jobs'});
+  const digest='ec9c6b4bad1d22cc2bc5a629c9720896cfd741109c190fee373e2f4426842b80';
+  await assert.rejects(receipt(api(),publication,child,'0'.repeat(64)),{code:'m3_recovery_target'});
+  await assert.rejects(receipt(api(),publication,{...child,conclusion:'success'},digest),
+    {code:'producer_not_successful'});
+  await assert.rejects(receipt(async()=>list('jobs',[]),publication,child,digest),
+    {code:'m3_preparation_changed'});
+}
+
 module.exports=async function cases({f,result}) {
+  await recovery2067();
   const {slot,pr,base,source,merge,version:originalVersion}=result.publisher;
   const time=offset=>R.iso(()=>Date.parse(slot.updated_at)+offset*1000);
   const updated='e'.repeat(40);
