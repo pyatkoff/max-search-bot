@@ -197,6 +197,18 @@ $active['pending']['child_failure']=monitor_hook_child_failure(2,['error'=>'max_
 $active['pending']['local_attempt_failure']='max_content_edit_readback_mismatch';
 $trial=[$active,$one,$rawCandidate,$oldPosts,$oldFeeds,$export,$originalRaw,$export+1500];
 $candidate=monitor_hook_telegram_candidate(...$trial);
+// Actual 18 UTC timing: admitted 36 seconds after collection, then 635 seconds reading.
+$slow=$trial;
+$slow[6]=$sourceForCandidate($export-671);
+$slow[8]=$export-635+1800;
+$receiptSlow=monitor_hook_standalone_receipt($slow[6],hash('sha256',$slow[6]),$export-635);
+$slow[0]['nightly_cycle']=monitor_hook_nightly_gate([],$export,$receiptSlow['collection_started_at'],
+    $receiptSlow['collector_run_id'],[],$receiptSlow)['cycle'];
+$slow[0]['pending']['collector_cycle']=monitor_hook_preflight_cycle_identity($slow[0]['nightly_cycle']);
+hook_test_check(monitor_hook_telegram_candidate(...$slow)===$candidate,'slow_journal_changed_admission');
+foreach ([[8=>$export-71+1800],[5=>$slow[8]-300],[8=>$export+1801],[6=>'']] as $n=>$patch) {
+    hook_test_reject(static fn()=>monitor_hook_telegram_candidate(...array_replace($slow,$patch)),'invalid_writer_clock_'.$n);
+}
 hook_test_check($candidate===['platform'=>'telegram','operation'=>$expiryOp,'manifest_hash'=>$one['manifest_hash'],'address'=>$tg],
     'only_untouched_telegram');
 foreach ([

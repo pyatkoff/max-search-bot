@@ -919,7 +919,7 @@ function hook_continue_telegram(array $state,array $review,string $installed,cal
     try {
         $journal=monitorEditorContinueTelegram($stream,$state,$review['manifest'],$review['native'],$plan,$config,
             $channel,$registry,new ChannelPostAutomationService($registry),
-            static fn($a,$op)=>hook_attempt_readback($a,$op,$deadline),$window);
+            static fn($a,$op)=>hook_attempt_readback($a,$op,$deadline),$window,$deadline);
         hook_need(rewind($stream),'hook_incomplete_journal_stop');
         $digest=hash('sha256',stream_get_contents($stream));
     } finally {fclose($stream);}
@@ -979,7 +979,7 @@ function hook_resolve_local_attempt(array &$state, $lock, string $installed, ?ca
         $telegramCandidate=false;
         try {
             monitor_hook_telegram_candidate($state,$child,$review['manifest'],$posts,$feeds,$now,
-                $review['native'],min($expiry,$review['until']));
+                $review['native'],min($expiry,$review['until']),$deadline);
             $telegramCandidate=true;
         } catch (RuntimeException $error) {
             // A rejected plan must preserve the same durable hold as the paired writer.
