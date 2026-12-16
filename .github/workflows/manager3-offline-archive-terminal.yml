@@ -1,0 +1,33 @@
+name: Manager3 original and late ZIP through both consumers (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-archive-wire-2087']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == '317df8f480be7578214df48f26e920bf32b82ab5' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 317df8f480be7578214df48f26e920bf32b82ab5
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Simulate visibility of a complete receipt across both admission checks
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          test "$(git rev-parse HEAD^{tree})" = f516d07fa69823c0b57c497587f3dc7eab9eeebe
+          test "$(git rev-parse HEAD^)" = 9bb3f02a33918f91c40e443823d95ccbdf531e40
+          test "$(git rev-parse HEAD^^)" = 93932ff51ed09b1c9fb19719b546d8c54e4a9cf0
+          git diff --check HEAD^^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/archive" HEAD
+          cd "$RUNNER_TEMP/archive"
+          node --check tests/run_manager3_app_admission.js
+          node --check tests/manager3_operation_cases.js
+          node tests/manager3_archive_terminal_cases.js
