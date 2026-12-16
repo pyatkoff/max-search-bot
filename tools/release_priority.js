@@ -265,7 +265,7 @@ async function verifyUnboundPredecessor(api, location, native, p) {
 // A lost PATCH response may leave the old APP text visible even though
 // the #1122 publisher never confirmed its readback. Account for each
 // completed handoff, including earlier independent operations on this APP.
-async function previousInterfaceReturn(api, context, binding) {
+async function previousInterfaceReturn(api, context, binding, recordDigest) {
   const R = require('./deployment_release');
   const C = require('./release_slot_close');
   const base = context.baseSha;
@@ -304,6 +304,12 @@ async function previousInterfaceReturn(api, context, binding) {
     history ??= await readRuns(get, '/actions/workflows/modeled-conversion-value-export.yml/runs?head_sha='
       + base + '&event=workflow_run', 'incomplete_interface_closers');
     const closers = history.filter(r => r.display_title === 'm3-return:v1:' + parent.id + ':1');
+    if (parent.id === 49696262569 && closers.length === 1 && closers[0].id === 49696595073) {
+      const H = require('./manager3_app_history');
+      const transition = await H.evidence(api, parent, 'publish');
+      await require('./manager3_2067_receipt').receipt(api, parent, closers[0], recordDigest, transition.ref);
+      continue;
+    }
     if (closers.length !== 1 || closers[0].conclusion !== 'success') refusal('interface_return_unconfirmed');
     const [run] = closers;
     R.runIdentity(run, {id:run.id,attempt:1,head:base,workflow:R.CLOSER,event:'workflow_run'});
@@ -499,7 +505,10 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
       .map(key => [key, binding[key]]));
     if (!binding || !R.same(bound, r.closure.binding)) refusal('previous_binding_changed');
     terminal = r.closure.expected_terminal;
-    if (r.kind === 'installed' && !r.closure.recovery) await previousInterfaceReturn(api,context,binding);
+    if (r.kind === 'installed' && !r.closure.recovery) {
+      api.artifact = logReader.artifact;
+      await previousInterfaceReturn(api,context,binding,location.record_digest);
+    }
   }
   const path = R.API_ROOT + '/issues/comments/' + binding.comment_id;
   // A completed shared publisher can already belong to this exact next PR.
