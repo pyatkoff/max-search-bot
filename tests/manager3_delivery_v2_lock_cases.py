@@ -28,6 +28,7 @@ class IndependentLockCases:
 
     def test_independent_busy_channel_stays_unknown(self):
         owner = self.after_v1()
+        self.source.git('checkout', '-q', '--detach', owner['merge'])
         expires = datetime.fromisoformat(owner['expires_at'].replace('Z', '+00:00'))
         grant = (expires - timedelta(minutes=30)).strftime('%Y-%m-%dT%H:%M:%SZ')
         publisher = dict(owner, action='publish', previous='bundled', run_id='103',
@@ -41,7 +42,8 @@ class IndependentLockCases:
                 fcntl.flock(holder, fcntl.LOCK_SH)
                 result = subprocess.run(['node', str(channel), 'replay'], cwd=self.top,
                                         input=json.dumps(decision).encode(), capture_output=True,
-                                        timeout=60, check=True)
+                                        timeout=60, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr.decode())
                 self.assertEqual(result.stdout, b'')
                 self.assertEqual(self.registry_snapshot(), before)
                 self.assertEqual(result.stderr.decode().strip(),
