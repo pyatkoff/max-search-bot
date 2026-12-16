@@ -1,0 +1,50 @@
+name: Manager3 synthetic UI compatibility
+on:
+  push:
+    branches: ['prep/m3-ui-qa-quote124']
+permissions:
+  contents: read
+  packages: read
+jobs:
+  test:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.before == 'fea7bb9e739b895f87b2fcdbb70ba648a2a0b46a' && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: "bash /opt/manager2-qa/run {0}"
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fea7bb9e739b895f87b2fcdbb70ba648a2a0b46a
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          ref: 3fbedeb87b90fc137f9cd1ed3edbc1f9e0e44c57
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /services/Manager3ReadV1.php
+      - name: Synthetic browser checks on the pinned UI only
+        run: |
+          set -eu
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = fea7bb9e739b895f87b2fcdbb70ba648a2a0b46a
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE/candidate" -C candidate rev-parse HEAD)" = 3fbedeb87b90fc137f9cd1ed3edbc1f9e0e44c57
+          status=0
+          for browser in chromium webkit; do
+            echo "Engine $browser"
+            npx --no-install playwright test tests/visual/manager3-contract-transition.spec.js --browser="$browser" --workers=1 --reporter=line --forbid-only --grep 'quote continuity' || status=1
+          done
+          exit "$status"
