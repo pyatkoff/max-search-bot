@@ -576,6 +576,25 @@ hook_test_check($childStopped&&$failure===monitor_hook_child_failure(2,$result),
 $start=strpos($driver,'function hook_attempt_offer_hashes(');$end=strpos($driver,"\n\n".'$inspect=',$start);
 hook_test_check($start!==false&&$end!==false,'driver_reconciliation_fixture_missing');
 eval(substr($driver,$start,$end-$start));
+foreach ([
+    ['old','unavailable',$oldFeeds,100,100,2],
+    ['old','old',$oldFeeds,100,100,2],
+    ['old','target',$oldFeeds,100,100,1],
+    ['old','other',$oldFeeds,100,100,1],
+    ['unavailable','old',$oldFeeds,100,100,1],
+    ['old','old',['hotel-posts-max.xml'=>'other']+$oldFeeds,100,100,1],
+    ['old','old',$oldFeeds,45,100,1],
+    ['old','old',$oldFeeds,100,40,1],
+] as $i=>[$mxState,$tgState,$feedStates,$firstLease,$secondLease,$expectedReads]) {
+    $reads=0;$leases=[$firstLease,$secondLease];
+    $beforeRead=[['max'=>$mxState,'telegram'=>$tgState],$feedStates];
+    $targetRead=[['max'=>'old','telegram'=>'target'],$oldFeeds];
+    $actualRead=hook_telegram_after_edit(
+        static function()use(&$reads,$beforeRead,$targetRead){return ++$reads===1?$beforeRead:$targetRead;},
+        static function()use(&$leases){return array_shift($leases);},static fn()=>null,static fn()=>0);
+    hook_test_check($reads===$expectedReads && $actualRead===($reads===1?$beforeRead:$targetRead),'bounded_read_'.$i);
+}
+
 $testGlobal=$terminalGlobal;$testMetrics=[];
 hook_test_check(hook_finish_feed($testGlobal,null,str_repeat('e',40),$testMetrics)==='held_before_write'
     &&$testGlobal===$terminalNext&&$testDriverCalls===['append'=>1,'child'=>0,'feed'=>0,'read'=>0],'driver_replayed_terminal_before_feed');

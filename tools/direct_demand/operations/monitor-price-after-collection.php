@@ -885,6 +885,19 @@ function hook_attempt_readback(array $artifact, string $operation, ?int $deadlin
     return [$posts,$feeds];
 }
 
+// Only a read can be repeated. Never re-enter the editor or extend a writer lease.
+function hook_telegram_after_edit(callable $read,callable $window,callable $pause,callable $clock):array {
+    $unchanged=['hotel-posts-telegram.xml'=>'old','hotel-posts-max.xml'=>'old','hotel-posts-all.xml'=>'old'];
+    $result=$read();
+    [$posts,$feeds]=$result;
+    if ($feeds!==$unchanged || ($posts['max']??null)!=='old'
+        || !in_array($posts['telegram']??null,['old','unavailable'],true)) return $result;
+    if ($clock()+45>=$window()) return $result;
+    $pause();
+    if ($clock()+40>=$window()) return $result;
+    return $read();
+}
+
 /** Called only by the active standing writer, never by reconciliation or a new collection. */
 function hook_continue_telegram(array $state,array $review,string $installed,callable $allow,int $deadline):array {
     $pending=$state['pending'];
@@ -924,7 +937,10 @@ function hook_continue_telegram(array $state,array $review,string $installed,cal
         $digest=hash('sha256',stream_get_contents($stream));
     } finally {fclose($stream);}
     usleep(3200000);
-    [$posts,$feeds]=hook_attempt_readback($artifact,$operation,$deadline);
+    [$posts,$feeds]=hook_telegram_after_edit(
+        static fn()=>hook_attempt_readback($artifact,$operation,$deadline),$window,
+        static fn()=>usleep(4000000),'time');
+    hook_need(hook_journal($operation)===$journal,'hook_journal_changed_stop');
     $originals=[];
     foreach (array_keys($feeds) as $name)$originals[$name]=hook_read(getcwd().'/feed/'.$name,4000000);
     $input=monitor_hook_telegram_feed($journal,$artifact,$posts,$feeds,$originals,time());
