@@ -1,0 +1,36 @@
+name: Manager3 archive stage regression (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-archive-stage-2087']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9fff17be0e0072e120e9816a40c4a723d8e9e8e0
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Reproduce indistinguishable 404s and exercise all original read outcomes
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          test "$(git rev-parse HEAD^)" = c2b966ec3b3db7e7b74f16c76b29327828980c21
+          test "$(git rev-parse HEAD^^)" = 6f19ca9c6a1c48fbe4df143400182611798b711f
+          git diff --check HEAD^^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/old" HEAD^
+          git worktree add --detach "$RUNNER_TEMP/new" HEAD
+          cd "$RUNNER_TEMP/old"
+          if node tests/manager3_archive_read_cases.js >"$RUNNER_TEMP/old.log" 2>&1; then exit 1; fi
+          grep -F 'AssertionError' "$RUNNER_TEMP/old.log"
+          grep -F 'Manager3 archive stopped stage=zip' "$RUNNER_TEMP/old.log"
+          cd "$RUNNER_TEMP/new"
+          node --check tools/manager3_app_publish.js
+          node tests/manager3_archive_read_cases.js
+          node tests/manager3_archive_terminal_cases.js
