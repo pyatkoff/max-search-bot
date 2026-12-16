@@ -885,7 +885,9 @@ function hook_attempt_readback(array $artifact, string $operation, ?int $deadlin
     return [$posts,$feeds];
 }
 
-function hook_resolve_local_attempt(array &$state, $lock, string $installed, ?callable $allow, ?int $deadline, bool $interrupted=false, ?array &$maxAttempt=null, ?array &$channels=null): string {
+function hook_resolve_local_attempt(array &$state, $lock, string $installed, ?callable $allow, ?int $deadline, bool $interrupted=false, ?array &$maxAttempt=null, ?array &$channels=null,
+    ?array $review=null, ?bool &$telegramCandidate=null): string {
+    $telegramCandidate=null;
     $pending=$state['pending'];
     $operation=$pending['operation'];
     $child=hook_journal($operation);
@@ -893,7 +895,7 @@ function hook_resolve_local_attempt(array &$state, $lock, string $installed, ?ca
     monitor_hook_attempt_evidence_hash($child);
     hook_need(hook_runtime()===$installed,'hook_runtime_changed');
     [$posts,$feeds]=hook_attempt_readback($pending['attempt_readback'],$operation,$deadline);
-    if ($allow!==null) $allow();
+    $expiry=$allow!==null?$allow():null;
     hook_need(hook_runtime()===$installed && hook_journal($operation)===$child,'hook_journal_changed_stop');
     if (monitor_hook_attempt_outcome($posts,$feeds,($child['complete']??false)===true)==='complete') {
         $binding=$child['feed_binding']+['operation'=>$operation,'manifest_hash'=>$child['manifest_hash']];
@@ -910,6 +912,17 @@ function hook_resolve_local_attempt(array &$state, $lock, string $installed, ?ca
             $channels=monitor_price_channel_status($child,$binding,$pending['attempt_readback']['posts'],$now);
         } catch (RuntimeException $error) {
             $channels=['max'=>'unverified','telegram'=>'unverified'];
+        }
+    }
+    // Only the live standing writer has the original input. Recovery never reconstructs it.
+    if (!$interrupted && $review!==null && is_int($expiry) && $pending['phase']==='post_started') {
+        $telegramCandidate=false;
+        try {
+            monitor_hook_telegram_candidate($state,$child,$review['manifest'],$posts,$feeds,$now,
+                $review['native'],min($expiry,$review['until']));
+            $telegramCandidate=true;
+        } catch (RuntimeException $error) {
+            // A rejected plan must preserve the same durable hold as the paired writer.
         }
     }
     $result=$next['holds'][$pending['tourvisor_hotel_id']]['reason']??'complete';
@@ -1351,7 +1364,7 @@ function hook_reconcile_tv630_hold(array &$state,$lock,array $history,string $in
 
 
 /** Claim the collector's existing advisory lock and read its private original receipt. */
-function hook_native_receipt(string $expectedSha,int $now,bool $standing=false):array {
+function hook_native_receipt(string $expectedSha,int $now,bool $standing=false,?string &$standingRaw=null):array {
     $dir='/var/www/anytoour/data/hotel-price-monitor';
     $path=$dir.'/last-collection.json';
     hook_need(realpath($dir)===$dir&&(fileperms($dir)&077)===0,'hook_native_receipt_path_invalid');
@@ -1375,6 +1388,7 @@ function hook_native_receipt(string $expectedSha,int $now,bool $standing=false):
     hook_need((int)$pdo->query("SELECT GET_LOCK('anytour_top500_monthly_v1',0)")->fetchColumn()===1,'hook_native_collector_busy');
     // Keep this PDO session alive through the publisher. Process exit releases the lock.
     $raw=hook_read($path,262144);
+    $standingRaw=$standing?$raw:null;
     return $standing
         ? monitor_hook_standalone_receipt($raw,$expectedSha,$now)
         : monitor_hook_native_receipt($raw,$expectedSha,$now);
@@ -1535,7 +1549,7 @@ try{
         hook_need(preg_match('/\A[a-f0-9]{40}\z/D',$argv[3])===1 && ($standing
             || preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z/D',$argv[4])===1),
             'hook_native_permit_input_invalid');
-        $nativeReceipt=hook_native_receipt($argv[2],$startedAt,$standing);
+        $nativeReceipt=hook_native_receipt($argv[2],$startedAt,$standing,$standingRaw);
         $collectionStartedAt=$nativeReceipt['collection_started_at'];$collectorRunId=$nativeReceipt['collector_run_id'];
         $out['native_receipt']=$nativeReceipt;
     }
@@ -1872,6 +1886,7 @@ try{
         $localOutcome=null;
         $maxAttempt=null;
         $channelStatus=null;
+        $telegramCandidate=null;
         try{hook_measure($out,'post_edit',function()use($installed,$op,$tv,$row,$raw,$native,$pairPolicy,&$failure){return hook_child(base64_decode(HOOK_EDITOR_B64,true),['EXPECTED_INSTALLED_SHA'=>$installed,'APPROVED_UPDATE_OPERATION'=>$op,'APPROVED_UPDATE_TOURVISOR_ID'=>$tv,'APPROVED_UPDATE_HOTEL_ID'=>$row['hotel_id'],'APPROVED_UPDATE_KEY_B64'=>base64_encode($row['key']),'APPROVED_UPDATE_LOGICAL_B64'=>base64_encode($row['logical_id']),'APPROVED_MANIFEST_SHA256'=>hash('sha256',$raw),'MANIFEST_BASE64'=>base64_encode($raw),'APPROVED_PRICE_PREFLIGHT_RETRY_UNTIL'=>$native ? $pairPolicy['admit_until'] : null],$failure);});}
         catch(Throwable $e){
             if($failure!==null){
@@ -1885,7 +1900,9 @@ try{
                     && hook_has_local_attempt($state['pending'])) {
                     $state['pending']['local_attempt_failure']=$failure['error'];
                     hook_append($lock,$state);
-                    $localOutcome=hook_resolve_local_attempt($state,$lock,$installed,$native?$checkWindow:null,$nativeReceipt['deadline']??null,false,$maxAttempt,$channelStatus);
+                    $localOutcome=hook_resolve_local_attempt($state,$lock,$installed,$native?$checkWindow:null,$nativeReceipt['deadline']??null,false,$maxAttempt,$channelStatus,
+                        $native && $standing ? ['manifest'=>$raw,'native'=>$standingRaw,'until'=>$pairPolicy['admit_until']] : null,
+                        $telegramCandidate);
                 } elseif(monitor_hook_local_preflight_failure($failure)){
                     $terminal=hook_abandon_failed_preflight($op,$failure);$held=monitor_hook_apply_abandonment($state,$terminal);
                     hook_need($held!==null,'hook_no_write_terminal_missing_stop');$state=$held;hook_append($lock,$state);
@@ -1922,6 +1939,7 @@ try{
             $out['held_ids'][]=$tv;
             $detail=['tourvisor_hotel_id'=>$tv,'reason'=>$localOutcome];
             if ($channelStatus!==null) $detail['channel_status']=$channelStatus;
+            if (isset($telegramCandidate)) $detail['telegram_candidate']=$telegramCandidate;
             if ($maxAttempt!==null) {
                 $detail['max_edit_attempt']=$maxAttempt;
                 $error=$failure['error']??null;

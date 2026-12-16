@@ -189,6 +189,12 @@ $active['nightly_cycle']=monitor_hook_nightly_gate([],$export,$originalReceipt['
     $originalReceipt['collector_run_id'],[],$originalReceipt)['cycle'];
 $active['pending']['collector_cycle']=monitor_hook_preflight_cycle_identity($active['nightly_cycle']);
 $active['pending']['at']=gmdate('c',$export);
+$readyTelegram=monitor_price_channel_preflight('telegram',['state'=>'ready','reason'=>'capability_verified',
+    'receipt'=>['request_count'=>3,'write_attempts'=>0,'http_results'=>array_map(
+        static fn($op)=>['operation'=>$op,'http'=>200,'transport_error'=>false],['bot_identity','channel_rights','channel_type'])]]);
+$active['pending']['child_failure']=monitor_hook_child_failure(2,['error'=>'max_content_edit_readback_mismatch',
+    'channel_preflight'=>$readyTelegram]);
+$active['pending']['local_attempt_failure']='max_content_edit_readback_mismatch';
 $trial=[$active,$one,$rawCandidate,$oldPosts,$oldFeeds,$export,$originalRaw,$export+1500];
 $candidate=monitor_hook_telegram_candidate(...$trial);
 hook_test_check($candidate===['platform'=>'telegram','operation'=>$expiryOp,'manifest_hash'=>$one['manifest_hash'],'address'=>$tg],
@@ -204,7 +210,11 @@ foreach ([
     [6=>''],[6=>$originalRaw."\n"],[7=>$export],
     [0=>['nightly_cycle'=>['state'=>'completed']]], [0=>['nightly_cycle'=>['native_receipt_sha256'=>null]]],
     [0=>['pending'=>['collector_cycle'=>null]]],[0=>['pending'=>['at'=>gmdate('c',$export-1)]]],
-    [0=>['pending'=>['child_failure'=>['exit_code'=>2]]]],
+    [0=>['pending'=>['child_failure'=>null]]],[0=>['pending'=>['child_failure'=>['exit_code'=>1]]]],
+    [0=>['pending'=>['local_attempt_failure'=>'max_read_failed']]],
+    [0=>['pending'=>['child_failure'=>['channel_preflight'=>null]]]],
+    [0=>['pending'=>['child_failure'=>['channel_preflight'=>['platform'=>'max']]]]],
+    [0=>['pending'=>['child_failure'=>['channel_preflight'=>['receipt_valid'=>false]]]]],
     [0=>['nightly_cycle'=>['native_receipt_sha256'=>hash('sha256',$sourceForCandidate($export-61))]],6=>$sourceForCandidate($export-61)],
     [0=>['nightly_cycle'=>['native_receipt_sha256'=>hash('sha256',$sourceForCandidate($export-600))]],6=>$sourceForCandidate($export-600)],
 ] as $n=>$mutation) {
@@ -499,6 +509,30 @@ function hook_prepare_feed(array $journal,string $installed):array { global $tes
 function hook_read(string $path,int $max=10000000):string { global $testDriverCalls;$testDriverCalls['read']++;throw new RuntimeException('test_unexpected_read'); }
 function hook_get(string $url,int $max=4000000):string { global $testDriverCalls;$testDriverCalls['read']++;throw new RuntimeException('test_unexpected_read'); }
 $driver=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
+// Exercise the production resolver at fixture time. Only the original hold may be appended.
+function hook_test_candidate_readback(array $artifact,string $operation,?int $deadline):array {
+    global $trial;return [$trial[3],$trial[4]];
+}
+function hook_test_candidate_runtime():string {return 'installed';}
+$resolveStart=strpos($driver,'function hook_resolve_local_attempt(');
+$resolveEnd=strpos($driver,'function hook_has_local_attempt(',$resolveStart);
+eval(strtr(substr($driver,$resolveStart,$resolveEnd-$resolveStart),[
+    '$now=time();'=>'$now='.$trial[5].';','hook_runtime('=>'hook_test_candidate_runtime(',
+    'hook_attempt_readback('=>'hook_test_candidate_readback(','hook_resolve_local_attempt('=>'hook_test_candidate_resolve(']));
+$testReadJournal=$trial[1];
+$review=['manifest'=>$trial[2],'native'=>$trial[6],'until'=>$trial[7]];
+foreach ([[$review,$trial[7],true],[$review,$trial[5],false],[null,$trial[7],null],
+    [array_replace($review,['native'=>'']),$trial[7],false]] as [$contextForReview,$expires,$expectedPlan]) {
+    $copy=$trial[0];$maxAttempt=$statuses=null;$flag=true;
+    $reason=hook_test_candidate_resolve($copy,null,'installed',static fn()=>$expires,$trial[7]+300,false,
+        $maxAttempt,$statuses,$contextForReview,$flag);
+    hook_test_check($flag===$expectedPlan && $reason==='unconfirmed_provider_attempt_unchanged'
+        && $copy===monitor_hook_apply_attempt_readback($trial[0],$trial[1],$trial[3],$trial[4],$trial[5])
+        && $testAppendedStates===[$copy] && $testDriverCalls===['append'=>1,'child'=>0,'feed'=>0,'read'=>0],
+        'candidate_changed_original_hold');
+    $testAppendedStates=[];$testDriverCalls['append']=0;
+}
+$testReadJournal=$terminalParsed;
 $measureStart=strpos($driver,'function hook_measure(');$measureEnd=strpos($driver,'function hook_read(',$measureStart===false?0:$measureStart);
 hook_test_check($measureStart!==false&&$measureEnd!==false,'driver_measure_fixture_missing');
 eval(substr($driver,$measureStart,$measureEnd-$measureStart));

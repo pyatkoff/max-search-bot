@@ -492,10 +492,15 @@ function monitor_hook_telegram_candidate(array $state,array $child,string $raw,a
     // Reuse the standing writer's original clock. Never start a new pass from this plan.
     $cycle=$state['nightly_cycle']??[];
     $identity=monitor_hook_preflight_cycle_identity($cycle);
+    $failure=$state['pending']['child_failure']??[];
+    $preflight=$failure['channel_preflight']??[];
     monitor_price_require(($cycle['state']??null)==='started' && monitor_hook_preflight_cycle_identity_valid($identity)
         && ($state['pending']['collector_cycle']??null)===$identity && !isset($cycle['finished_at'])
         && ($cycle['budget_seconds']??null)===1800 && ($cycle['finish_reserve_seconds']??null)===300
-        && !isset($state['pending']['child_failure']),'hook_candidate_cycle_changed');
+        && ($failure['exit_code']??null)===2 && ($failure['error']??null)==='max_content_edit_readback_mismatch'
+        && is_array($preflight) && $preflight===monitor_price_channel_preflight('telegram',$preflight)
+        && $preflight['error']===null && $preflight['request_count']>0
+        && ($state['pending']['local_attempt_failure']??null)==='max_content_edit_readback_mismatch','hook_candidate_cycle_changed');
     $writerStart=monitor_price_time($identity['started_at']);
     $receipt=monitor_hook_standalone_receipt($nativeRaw,$cycle['native_receipt_sha256']??'',$writerStart);
     $intent=monitor_hook_preflight_utc_time($state['pending']['at']??null);
