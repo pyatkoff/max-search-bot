@@ -1547,7 +1547,8 @@ if (typeof require === 'function' && require.main === module) {
       if(['--prepare-terminal-continuation','--finish-terminal-continuation'].includes(mode[0])){
         const args=release.argumentsOf(mode,[mode[0]]),env=process.env;
         requireValue(release.keys(args,mode[0]==='--prepare-terminal-continuation'?['command','proof']:['command']),'invalid_arguments');
-        const run=env.GITHUB_REF==='refs/heads/ops/recover-pr1921-terminal-20261208'?require('./release_slot_1921_recovery').close:resumeTerminal;
+        const run=env.GITHUB_REF==='refs/heads/ops/recover-pr2075-terminal-20261216' ? require('./manager3_refused_retire_reconcile').close :
+          env.GITHUB_REF==='refs/heads/ops/recover-pr1921-terminal-20261208'?require('./release_slot_1921_recovery').close:resumeTerminal;
         const result=await run({env,event:release.readJson(env.GITHUB_EVENT_PATH),api:makeApi(env.GITHUB_TOKEN),
           prepare:mode[0]==='--prepare-terminal-continuation',proofFile:args.proof||null});
         release.outputs(typeof result==='string'?{release_slot:result}:result);return;
