@@ -177,7 +177,7 @@ async function saveReceipt(env,decision,pin,receipt,request=fetch) {
 module.exports = {command,saveReceipt,readback,exchange,verifyReceipt,project};
 if (require.main === module) command(process.argv[2],process.env).catch(e => {
   // A dropped channel can hide a completed switch. Never dispatch a retry.
-  console.error('Manager3 stopped. Reconcile the original run before any further operation.',
+  console.error('Manager3 stopped. Retain #1122 and reconcile before any further operation.',
     e instanceof PrewriteRefusal ? 'stage=prewrite_reauthorization reply=unsent code='+e.code :
     e instanceof R.Refusal ? e.code : 'unconfirmed');
   process.exitCode = 1;
