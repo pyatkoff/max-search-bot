@@ -140,6 +140,12 @@ PROMPT;
         return hash('sha256', "anytour-archive-replay-model-v1\n" . $stepKey . "\n" . $model);
     }
 
+    public static function localCaseKeys(string $stepKey): array
+    {
+        return array_combine(self::MODELS,
+            array_map(static fn(string $model): string => self::modelKey($stepKey, $model), self::MODELS));
+    }
+
     private static function matchesBaseline(ManagerQwenShadowLedger $ledger, string $key, int $id,
         string $revision, string $payload): bool
     {
@@ -225,10 +231,13 @@ PROMPT;
         }
 
         $proposal = null;
+        $inferenceMetrics = [];
         $state = 'source_changed';
         $started = hrtime(true);
         if (self::stillAllowed($snapshot, $allowsReplay, $id, $peer, $revision)) {
+            $startedRequest = hrtime(true);
             $raw = $request($payload);
+            $inferenceMetrics['request_ms'] = (int)((hrtime(true) - $startedRequest) / 1_000_000);
             if (self::stillAllowed($snapshot, $allowsReplay, $id, $peer, $revision)) {
                 $proposal = is_string($raw) ? ManagerQwenShadowService::proposal($raw, $model) : null;
                 if ($proposal !== null && (self::containsPrivateText($proposal['draft'] ?? '')
@@ -241,10 +250,25 @@ PROMPT;
         // For later review keep exactly the admitted input, even if the prompt changes.
         if ($proposal !== null) $proposal['archive_model_input'] = $payload;
         $elapsedMs = (int)((hrtime(true) - $started) / 1_000_000);
-        $ledger->finish($key, $state, time(), $elapsedMs, $proposal);
+        if ($proposal !== null) $inferenceMetrics += self::providerMetrics($raw);
+        $ledger->finish($key, $state, time(), $elapsedMs, $proposal, inferenceMetrics: $inferenceMetrics);
         $result = ['state'=>$state, 'scanned'=>$scanned];
         if ($compareLocal) $result['model'] = $model;
         return $result;
+    }
+
+    /** Read only numeric fields from a validated, non-streaming provider response. */
+    private static function providerMetrics(string $raw): array
+    {
+        $response = json_decode($raw, true, 12, JSON_THROW_ON_ERROR);
+        $metrics = [];
+        $completion = $response['usage']['completion_tokens'] ?? null;
+        if (is_int($completion) && $completion > 0) $metrics['completion_tokens'] = $completion;
+        $rate = $response['timings']['predicted_per_second'] ?? null;
+        if ((is_int($rate) || is_float($rate)) && is_finite($rate) && $rate > 0) {
+            $metrics['generation_tokens_per_second'] = round($rate, 3);
+        }
+        return $metrics;
     }
 
     private static function stillAllowed(callable $snapshot, callable $allowsReplay, int $id, string $peer, string $revision): bool
