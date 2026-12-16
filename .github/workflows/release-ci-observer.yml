@@ -1,6 +1,9 @@
 name: Release CI completion observer
 
 on:
+  push:
+    branches: ['prep/m3-app-2070-bound']
+    paths: ['.github/workflows/release-ci-observer.yml']
   workflow_run:
     workflows:
       - Regression tests
@@ -28,10 +31,106 @@ permissions:
   issues: read
 
 concurrency:
-  group: release-ci-observe-${{ github.event.workflow_run.head_sha }}
+  group: release-ci-observe-${{ github.event.workflow_run.head_sha || github.run_id }}
   cancel-in-progress: true
 
 jobs:
+  verify-bound:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/prep/m3-app-2070-bound' &&
+      github.event.before == 'd1980975edfe2839934ccaebf0783b53d83d9aab' &&
+      github.event.sender.id == 226193297 && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/2070/merge
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check immutable inputs
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = 002e62c6ef5b732dfb7531e27db9114a67c8d1e4
+          test "$(git rev-parse HEAD^{tree})" = ce1ba7a23c11720b1bcad4794eb8a4a92af3bdce
+          git worktree add --detach "$RUNNER_TEMP/checked" d1980975edfe2839934ccaebf0783b53d83d9aab
+          cd "$RUNNER_TEMP/checked"
+          test "$(git rev-parse HEAD)" = d1980975edfe2839934ccaebf0783b53d83d9aab
+          git cat-file -e '2e6063b427d2fec0fa90b35bd3206aebd05f7748^{commit}'
+      - name: Check the pinned bound snapshot read-only
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/checked"
+          node <<'NODE'
+          const R=require('./tools/deployment_release');
+          const check=R.requireValue;
+          (async()=>{
+            const api=R.makeReadApi(process.env.GITHUB_TOKEN);
+            api.transientReads=false;
+            const get=path=>api('GET',R.API_ROOT+path);
+            const head='9121bda1d162d6fe8507ef082071dc4c6b7ed581',base='1ac8d1e730470dd1454a61ae138677706f82e75d',merge='002e62c6ef5b732dfb7531e27db9114a67c8d1e4';
+            const pr=await get('/pulls/2070');
+            check(pr.head.sha===head&&pr.base.sha===base&&pr.merge_commit_sha===merge&&pr.mergeable===true&&
+              pr.mergeable_state==='clean'&&!pr.draft&&pr.state==='open','pr_changed');
+            const tree=await get('/git/commits/'+merge);
+            check(tree.tree.sha==='ce1ba7a23c11720b1bcad4794eb8a4a92af3bdce'&&R.same(tree.parents.map(p=>p.sha),[base,head]),'merge_tree_changed');
+            const rows=R.boundedList(await get('/commits/'+head+'/check-runs?filter=latest&per_page=100'),'check_runs','checks_missing');
+            check(rows.every(c=>c.head_sha===head&&c.status==='completed'&&['success','skipped'].includes(c.conclusion)),'ci_not_green');
+            const evidence=[];
+            for(const [name,id,path] of [['regression',49782982687,'regression-tests'],['guard',49782982762,'retired-domain-guard']]){
+              const r=await get('/actions/runs/'+id);
+              R.runIdentity(r,{id,attempt:1,head,workflow:R.PREFIX+path+'.yml',event:'pull_request',branch:pr.head.ref});
+              check(r.pull_requests.length===1&&r.pull_requests[0].number===2070&&r.pull_requests[0].base.sha===base&&
+                r.pull_requests[0].head.sha===head,'ci_binding');
+              const jobs=R.boundedList(await get('/actions/runs/'+id+'/attempts/1/jobs?per_page=100'),'jobs','ci_incomplete');
+              const found=rows.filter(c=>c.name===name);
+              check(found.length===1&&found[0].app.slug==='github-actions'&&found[0].conclusion==='success'&&
+                jobs.some(j=>j.id===found[0].id&&j.name===name&&j.run_id===id&&j.head_sha===head&&j.conclusion==='success'),'job');
+              evidence.push([name,id,found[0].id]);
+            }
+            console.log('result104',R.wire({head,base,merge,evidence}));
+          })().catch(err=>{console.error('unconfirmed',err.code||'unknown');process.exitCode=1;});
+          NODE
+          python3 -I -B -S - <<'PY'
+          import sys,pathlib
+          root=pathlib.Path.cwd()
+          sys.path.insert(0,str(root/'tools'))
+          from manager3_ui_journal import require_compatible
+          for candidate in ['9121bda1d162d6fe8507ef082071dc4c6b7ed581','002e62c6ef5b732dfb7531e27db9114a67c8d1e4']:
+              require_compatible(root,'1ac8d1e730470dd1454a61ae138677706f82e75d',candidate)
+              print('compatible_commit='+candidate)
+          PY
+          git diff --exit-code d1980975edfe2839934ccaebf0783b53d83d9aab 9121bda1d162d6fe8507ef082071dc4c6b7ed581 -- tools/manager3_ui_verify.js tools/manager3_2067_receipt.js
+          git diff --exit-code 1ac8d1e730470dd1454a61ae138677706f82e75d 9121bda1d162d6fe8507ef082071dc4c6b7ed581 -- tools/release_priority.js tools/manager3_ui_journal.py .github/workflows
+          node <<'NODE'
+          const R=require('./tools/deployment_release'), H=require('./tools/manager3_app_history');
+          const {interval,receipt}=require('./tools/manager3_2067_receipt');
+          const {readback}=require('./tools/manager3_app_publish');
+          const pins={"run":49696262569,"action":"publish","pr":2067,"slot":{"comment_id":6930365076,"owner_id":226193297,"updated_at":"2026-12-16T01:49:52Z"},"base":"1ac8d1e730470dd1454a61ae138677706f82e75d","source":"2e6063b427d2fec0fa90b35bd3206aebd05f7748","version":"fe839f3c5b5f4cb0bb2b9bb5d4a07f2b07a8e6f79ea50fdea1bb77aaf40620a1-49b07440edd8823953ab07a37f4186d4faeae9b7cdef51d708ce57cf8c010756","previous":"bundled","installed":"1ac8d1e730470dd1454a61ae138677706f82e75d"};
+          (async()=>{
+            const api=R.makeReadApi(process.env.GITHUB_TOKEN);
+            api.transientReads=false;
+            const get=path=>api('GET',R.API_ROOT+path);
+            const runs=R.boundedList(await get('/actions/workflows/manager3-ui-route.yml/runs?created='+
+              encodeURIComponent('>='+pins.slot.updated_at)+'&per_page=100'),'workflow_runs','inventory');
+            const real=await interval(api,runs);
+            R.requireValue(real.length===1 && real[0].id===pins.run,'additional_ui_request');
+            const {proof,ref}=await H.evidence(api,real[0],'publish');
+            const original=await R.readRecord(api,'cb10822290a82489e3ed36f95b7411ca7889a5cd');
+            const confirmation=await receipt(api,real[0],await get('/actions/runs/49696595073'),original.record_digest,ref);
+            R.requireValue(proof.receipt.target===pins.version&&proof.receipt.active==='bundled'&&proof.pin.source===pins.source,'active_changed');
+            const n=await readback(proof.receipt,proof.pin);
+            R.requireValue(n===8,'https');
+            console.log('result104',R.wire({original:ref.run,closure:confirmation.run,https:n,inventory:runs.length,
+              main:(await get('/git/ref/heads/main')).object.sha,slot:(await get('/issues/comments/6930365076')).body}));
+          })().catch(err=>{console.error('unconfirmed',err.code||'unknown');process.exitCode=1;});
+          NODE
+          node tools/release_priority.js --admit 2070 9121bda1d162d6fe8507ef082071dc4c6b7ed581 1ac8d1e730470dd1454a61ae138677706f82e75d --publisher 6930365076 226193297 2026-12-16T11:20:54Z
+
   observe:
     if: github.repository == 'pyatkoff/max-search-bot' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
