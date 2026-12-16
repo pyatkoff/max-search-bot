@@ -345,8 +345,10 @@ try {
                     // No attachments field: exact provider photo and existing keyboard are retained.
                     $response=MaxTransport::request('https://platform-api2.max.ru',MAX_SEARCH_TOKEN,'PUT','/messages',['message_id'=>$plan['message_id']],['text'=>$html,'format'=>'html'],null);
                     if ($monitorMode && $response===false) {
-                        // readMax below resets the transport's last error.
+                        // Capture transport state immediately, before any follow-up requests.
                         $state['posts'][$key]['max_edit_failure']=monitor_price_max_failure(MaxTransport::lastError());
+                    } elseif ($monitorMode) {
+                        $state['posts'][$key]['max_edit_ack']=monitor_price_max_ack($response);
                     }
                     $state['posts'][$key]['provider_edit_returned']=is_array($response)||$response===true;$state['posts'][$key]['state']='text_edit_returned';durable($lock,$state);
                     $message=readMax($plan['message_id']);$snap=ChannelPostIncomingAdapter::maxSnapshot($message);need(is_array($snap)&&($snap['text']??'')===$plan['text']&&photoSignature($snap)===$plan['photo_signature']&&($snap['post_url']??'')===$plan['post_url'],'max_content_edit_readback_mismatch');

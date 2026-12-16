@@ -24,7 +24,15 @@ foreach ([0,403,429,503] as $status) {
 }
 $unknown=['http_code'=>null,'category'=>'unknown'];
 reliability_check($summary($attempt)===$unknown && $summary($attempt+['max_edit_failure'=>['http_code'=>200,'category'=>'private']])===$unknown,'legacy_or_unknown_transport');
-foreach ([['provider_edit_returned'=>true],['state'=>'edit_started'],['plan'=>['platform'=>'telegram']],['provider_write_attempts'=>2]] as $override) {
+$returned=['provider_edit_returned'=>true]+$attempt;
+foreach ([[true,'accepted'],[false,'rejected'],['true','unknown'],[1,'unknown'],[null,'unknown']] as [$flag,$ack]) {
+    $observed=monitor_price_max_ack(['success'=>$flag,'message'=>'private']);
+    reliability_check($observed===$ack && $summary($returned+['max_edit_ack'=>$observed])===['http_class'=>'2xx','ack'=>$ack],'max_business_result');
+}
+reliability_check(monitor_price_max_ack(true)==='unknown' && monitor_price_max_ack([])==='unknown'
+    && $summary($returned)===['http_class'=>'2xx','ack'=>'unknown']
+    && $summary($returned+['max_edit_ack'=>'private'])===$summary($returned),'never_infer_ack_from_http');
+foreach ([['state'=>'confirmed'],['state'=>'edit_started'],['plan'=>['platform'=>'telegram']],['provider_write_attempts'=>2]] as $override) {
     reliability_check($summary($override+$attempt)===null,'unrelated_transport');
 }
 
