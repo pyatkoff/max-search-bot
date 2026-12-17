@@ -2,6 +2,8 @@
 name: Manager3 independent interface v2
 run-name: "m3-ui:v2:${{ inputs.action }}:${{ inputs.slot_id }}:${{ inputs.grant_at }}"
 on:
+  push:
+    branches: [ops/m3-fpm-trial-2122]
   workflow_dispatch:
     inputs:
       action:
@@ -138,3 +140,39 @@ jobs:
           MANAGER3_ARCHIVE_ID: ${{ steps.archive.outputs.artifact-id }}
           MANAGER3_ARCHIVE_SHA: ${{ steps.archive.outputs.artifact-digest }}
         run: node tools/manager3_app_publish.js verify-archive
+
+  inspect-pool:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/ops/m3-fpm-trial-2122' && github.event.created == true &&
+      github.event.deleted == false && github.event.forced == false && github.event.sender.id == 226193297 &&
+      github.run_attempt == 1 && github.workflow_ref == 'pyatkoff/max-search-bot/.github/workflows/manager3-ui-route.yml@refs/heads/ops/m3-fpm-trial-2122'
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Authenticate the original receipt and the exact reviewed inspection
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/manager3_inspect_evidence_pool.js authorize
+      - name: Run and stop a private PHP-FPM pool under all four original locks
+        env:
+          DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        run: bash tools/manager3_inspect_channel_pool.sh > "$RUNNER_TEMP/manager3-read.json"
+      - name: Validate the private trial report and both current releases
+        run: node tools/manager3_inspect_evidence_pool.js verify
+      - name: Preserve the bounded trial result
+        uses: actions/upload-artifact@v4
+        with:
+          name: manager3-fpm-trial-${{ github.run_id }}
+          path: ${{ runner.temp }}/manager3-read.json
+          if-no-files-found: error
+          retention-days: 7
