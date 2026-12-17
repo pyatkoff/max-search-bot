@@ -474,6 +474,14 @@ check(set(route_inputs) == {'action', 'previous', 'pr_number', 'source_sha', 'co
 check(set(route['jobs']) == {'prepare', 'manager3-interface'} and
       route['jobs']['manager3-interface']['concurrency'] == {'group':'production-deploy', 'cancel-in-progress':False},
       'Manager3 retains the original deployment mutex')
+for name in ('prepare', 'manager3-interface'):
+    guard = route['jobs'][name]['if']
+    check(all(value in guard for value in [
+        "github.event_name == 'workflow_dispatch'", "github.event.sender.id == 226193297",
+        "github.ref == 'refs/heads/prep/m3-return-2100-20261217'",
+        "github.event.inputs.action == 'restore'", "github.event.inputs.pr_number == '2100'",
+        "github.workflow_ref == 'pyatkoff/max-search-bot/.github/workflows/manager3-ui-route.yml@refs/heads/prep/m3-return-2100-20261217'",
+        "github.run_attempt == 1"]) and '||' not in guard, 'only a first reviewed #2100 restore')
 ui_steps = route['jobs']['manager3-interface']['steps']
 check(len(ui_steps) == 6 and
       [step.get('uses') for step in ui_steps[:2]] == ['actions/checkout@v4'] * 2 and
