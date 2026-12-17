@@ -143,8 +143,12 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
   const reconciled=run===49909874713 ? require('./manager3_reconciled_2087') : null;
   if (!reconciled) H.ownerRun(parent,base,action,slot,true);
   check(parent.id===run,'manager3_request_changed');
+  let observed;
+  const checkObservation=async()=>{
+    observed=await reconciled.inventory(read,parent,installed,observed);
+  };
   const checkInventory=async()=>{
-    if (reconciled) return reconciled.inventory(read,parent);
+    if (reconciled) return checkObservation();
     const [listed]=await H.inventory(read,input,true);
     check(listed.id===run && listed.created_at===parent.created_at && listed.updated_at===parent.updated_at,
       'manager3_request_changed');
@@ -155,7 +159,7 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
   // and failed or unrecognized requests. Require the original as an anchor.
   const checkInterval=async()=>{
     if(base===installed)return;
-    if(reconciled)return reconciled.inventory(read,parent);
+    if(reconciled)return checkObservation();
     let runs=R.boundedList(await get('/actions/workflows/manager3-ui-route.yml/runs?created='+
       encodeURIComponent('>='+(slot.grant_at||slot.updated_at))+'&per_page=100'),'workflow_runs','manager3_route_inventory');
     runs=await require('./manager3_operation_state').withoutCleanRefusals(read,runs,slot.comment_id);

@@ -33,7 +33,45 @@ function native(run,spec) {
     && run.created_at===spec.created && run.updated_at===spec.ended);
   if (spec.id===publication) check(run.display_title==='m3-ui:v2:publish:6930365076:'+grant);
 }
-async function inventory(api,parent) {
+// The three original runs up to the locked observation are immutable.
+// Only later, disjoint v2 commands on a successor APP can prove no write.
+// Use the same job checks as APP admission and pin the evidence across reads.
+async function laterRefusals(api,rows,current) {
+  let previous=expected[2].ended,head=base;
+  const proofs=[];
+  for(const row of rows) check(R.stamp(row.created_at) && R.stamp(row.updated_at));
+  for(const row of rows.sort((a,b)=>a.created_at.localeCompare(b.created_at))) {
+    const title=/^m3-ui:v2:(?:publish|restore|retire):6930365076:(.+)$/.exec(row.display_title);
+    check(title && R.stamp(title[1]) && title[1]>previous && title[1]<=row.created_at &&
+      row.created_at<=row.updated_at && row.head_sha!==base && row.workflow_id===454798596 &&
+      (row.name==='Manager3 independent interface v2' || row.name===row.display_title) &&
+      R.sha(current) && row.status==='completed' && row.conclusion==='failure');
+    H.origin(row,{grant_at:title[1]});
+    const root=R.API_ROOT+'/actions/runs/'+row.id;
+    const files=root+'/artifacts?per_page=100';
+    let jobs,empty=false;
+    const inspect=async(method,path)=>{
+      check(method==='GET' && (path===files || path===root+'/attempts/1/jobs?per_page=100'));
+      const data=await api(method,path);
+      if(path===files) {
+        check(R.boundedList(data,'artifacts','manager3_2087_inventory').length===0);
+        empty=true;
+      } else jobs=data.jobs;
+      return data;
+    };
+    check((await O.withoutCleanRefusals(inspect,[row],6930365076)).length===0);
+    if(!empty) await inspect('GET',files);
+    await R.requireAncestry(api,head,row.head_sha);
+    head=row.head_sha;
+    const history=jobs.map(({id,name,conclusion,steps})=>({id,name,conclusion,steps})).sort((a,b)=>a.id-b.id);
+    proofs.push([row.id,row.head_sha,row.display_title,row.created_at,row.updated_at,history]);
+    previous=row.updated_at;
+  }
+  if(rows.length) await R.requireAncestry(api,head,current);
+  return R.digest(proofs);
+}
+
+async function inventory(api,parent,current,prior) {
   native(parent,expected[0]);
   const list=async query=>R.boundedList(await api('GET',R.API_ROOT+
     '/actions/workflows/manager3-ui-route.yml/runs?'+query+'&per_page=100'),'workflow_runs','manager3_2087_inventory');
@@ -41,8 +79,11 @@ async function inventory(api,parent) {
   check(same.length===1);
   native(same[0],expected[0]);
   const interval=await list('created='+encodeURIComponent('>='+grant));
-  check(interval.length===expected.length);
   for(const spec of expected) native(interval.find(r=>r.id===spec.id),spec);
+  const later=interval.filter(row=>!expected.some(spec=>spec.id===row.id));
+  const digest=await laterRefusals(api,later,current);
+  check(prior===undefined || prior===digest);
+  return digest;
 }
 
 // Before expiry the exact native ZIP is mandatory. Early disappearance,

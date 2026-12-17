@@ -117,8 +117,13 @@ prediction recorded in #1122 before either inspection.
 Only this exact history has a separate proof. Both inspections must have
 skipped both publication jobs. The historical verifier authenticates both
 ZIPs, all three first attempts, the original installation, binding and source,
-and the entire intervening Manager3 inventory. Any other UI request in the
-interval stops this proof. After seven days the matching native bytes of
+and the entire intervening Manager3 inventory. Any other UI request through
+the locked observation stops this proof. After it, only a separate v2 grant
+on a different APP with verified first-attempt no-write jobs and zero artifacts
+can leave #2087 current. Every grant must follow the preceding completion.
+Require APP ancestry from the original base through those heads to installed main.
+Recheck the same runs and job evidence across verification. A change, unknown
+result or later switch stops this proof. After seven days the matching native bytes of
 each evidence file must be retained separately on manager3-receipts under
 its own run and artifact IDs. Never fall back on a failed download, an
 early disappearance or changed metadata.
