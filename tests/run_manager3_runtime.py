@@ -2,6 +2,8 @@
 from hashlib import sha256
 from http.client import HTTPConnection
 from pathlib import Path
+from io import BytesIO
+from zipfile import ZipFile
 import fcntl
 import json
 import os
@@ -14,7 +16,7 @@ import time
 import unittest
 
 import run_manager3_build_source as fixture
-from manager3_runtime import assemble, prepare
+from manager3_runtime import assemble, pack, prepare, unpack
 from manager3_server import project
 
 
@@ -29,6 +31,10 @@ class Runtime(unittest.TestCase):
         self.pins = (tree.repo, tree.base, view, fixture.ui.package(
             tree.repo, tree.base, view, interface=True)[0]['version'],
             server, project(tree.repo, tree.base, server)[0]['version'])
+        tree.git('switch','--detach',tree.base)
+        shutil.copytree(fixture.ROOT / 'modules/manager3', tree.repo / 'modules/manager3')
+        self.host = tree.commit()
+        self.tree = tree
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
@@ -49,16 +55,58 @@ class Runtime(unittest.TestCase):
             'Manager3ReadPortV1.php','Manager3ReadHttp.php','Manager3ReadV1.php',
             'workspace.php','runtime.json','manager3.css','reader.css','manager3.js','reader.js'})
 
+    def package(self):
+        return pack(self.pins[0],self.host,*self.pins[1:])
+
+    def test_move_without_app(self):
+        digest, wire = self.package()
+        self.tree.commit('services/Manager3ReadPortV1.php')
+        self.assertEqual(self.package(),(digest,wire))
+        with self.assertRaises(ValueError):
+            pack(self.pins[0],self.tree.git('rev-parse','HEAD'),*self.pins[1:])
+        release = self.root / 'release.zip'
+        release.write_bytes(wire)
+        shutil.copyfile(fixture.ROOT / 'tools/manager3_runtime.py',self.root / 'offline.py')
+        self.tree.doCleanups()
+        self.assertFalse(self.pins[0].exists())
+        subprocess.run(['python3','-I','-S','-B','offline.py','--unpack','release.zip',
+            '--sha256',digest,'--output','moved'],check=True,cwd=self.root,env={'PATH':os.environ['PATH']})
+        target = self.root / 'moved'
+        self.assertEqual({p.name for p in target.iterdir()},{'reader','writer'})
+        self.assertEqual({p.name for p in (target/'writer').iterdir()},
+                         {'Manager3ReadV1.php','ViewerFile.php','Sync.php'})
+        self.assertFalse((target/'reader/Sync.php').exists())
+        self.assertFalse((target/'reader/state').exists())
+        self.assertIn(self.digest.encode(),(target/'reader/index.php').read_bytes())
+        for member in self.bundle.iterdir():
+            self.assertEqual(member.read_bytes(), (target/'reader/bundle'/member.name).read_bytes())
+        with self.assertRaises(FileExistsError):
+            unpack(wire,digest,target)
+        output = self.root / 'invalid'
+        with self.assertRaises(ValueError):
+            unpack(wire+b'x',digest,output)
+        for name in ['../outside','reader/bundle/runtime.json','writer/ViewerFile.php','reader/index.php']:
+            other = BytesIO()
+            with ZipFile(BytesIO(wire)) as source, ZipFile(other,'w') as archive:
+                for info in source.infolist():
+                    payload = source.read(info)
+                    if info.filename == name:
+                        payload = b'{}' if name.endswith('.json') else payload+b' '
+                    archive.writestr(info,payload)
+                if name.startswith('..'):
+                    archive.writestr(name,b'x')
+            with self.assertRaises(ValueError):
+                unpack(other.getvalue(),sha256(other.getvalue()).hexdigest(),output)
+            self.assertFalse(output.exists())
+            self.assertFalse((self.root/'outside').exists())
+
     def start(self):
-        parent = self.root
-        self.root = parent / 'http'
-        self.root.mkdir(mode=0o700)
-        self.bundle = self.bundle.rename(self.root / 'bundle')
-        for name in ['Runtime.php','ReadStore.php','ViewerFile.php']:
-            shutil.copyfile(fixture.ROOT / 'modules/manager3' / name, self.root / name)
-        shutil.copyfile(fixture.ROOT / 'modules/manager3/Sync.php', parent / 'Sync.php')
+        digest,wire = self.package()
+        parent = self.root / 'standalone'
+        unpack(wire,digest,parent)
+        self.root = parent / 'reader'
+        self.bundle = self.root / 'bundle'
         shutil.copyfile(fixture.ROOT / 'tests/support/manager3-sync.php', parent / 'sync.php')
-        shutil.copyfile(fixture.ROOT / 'modules/manager3/ViewerFile.php', parent / 'ViewerFile.php')
         self.writer = subprocess.Popen(['php','-d','open_basedir='+str(parent),'-d','display_errors=0',
             '-d','log_errors=1','sync.php'], cwd=parent, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, env={'PATH':os.environ['PATH']})

@@ -2,9 +2,9 @@
 declare(strict_types=1);
 // Synthetic authority, confined to a temporary directory, with ephemeral keys.
 if (PHP_SAPI !== 'cli' || ini_get('open_basedir') !== __DIR__) exit(1);
-require __DIR__.'/Sync.php';
-require __DIR__.'/http/bundle/Manager3ReadV1.php';
-$path = __DIR__.'/http/state';
+require __DIR__.'/writer/Sync.php';
+require __DIR__.'/writer/Manager3ReadV1.php';
+$path = __DIR__.'/reader/state';
 umask(0077);
 mkdir($path,0700);
 $feed = sodium_crypto_sign_keypair();

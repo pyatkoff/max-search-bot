@@ -17,19 +17,48 @@ generation changes, role changes, revocation and expiry without refresh.
 The normal Manager3 regression runs this test too. The loopback test server
 is for CI only.
 
+## Offline build and transfer
+
+Use a clean source checkout containing the reviewed host commit and both
+direct child commits of the reviewed content base. This build can run
+before either candidate is published on APP. It has no network operations
+and cannot authorize a production action. Keep the existing publisher,
+fresh release admission, installation checks, original receipts for active
+components and four production locks for any server operation.
+
+```sh
+python3 -B tools/manager3_runtime.py --repository . --base "$CONTENT_BASE" \
+  --host-source "$HOST_SHA" --ui-source "$UI_SHA" --ui-version "$UI_VERSION" \
+  --server-source "$PHP_SHA" --server-version "$PHP_VERSION" --output private.zip
+```
+
+Record the printed SHA-256 with all six pins and the reviewed builder
+commit in the release evidence. Rebuilding with the same pins on a later
+APP checkout must yield identical bytes. To check a transfer, put the
+reviewed tool and ZIP in an empty private directory, use the expected hash
+from trusted build evidence and unpack to a new directory.
+
+```sh
+python3 -I -S -B manager3_runtime.py --unpack private.zip \
+  --sha256 "$EXPECTED_KIT_SHA256" --output candidate
+```
+
+Unpacking needs only Python's standard library. The test removes the
+source repository first. It checks every member, the pinned entry point,
+the runtime manifest, shared contract files and refusal to overwrite.
+Discard partial staging output on failure. Never serve a staging area.
+The package excludes credentials, fixtures, private state and APP config.
+
 ## Trust boundaries
 
-1. Obtain the exact installed base and the two independently reviewed source
-   commits and versions from the verified original publication receipts.
-   Run `tools/manager3_runtime.py` offline with `--repository`, `--output`,
-   `--base`, `--ui-source`, `--ui-version`, `--server-source` and
-   `--server-version`. Both parents must equal that base. Installation needs
-   the complete directory and an independently pinned SHA-256 of runtime.json.
-   Never derive that pin from the directory being served.
-2. Keep the approved Runtime.php, ViewerFile.php and ReadStore.php separate from the bundle.
-   An operator-owned private front controller calls
-   `Manager3Runtime::servePrivate($directory, $digest, $store)` with fixed
-   absolute paths. Mount all code and the store read-only for the reader.
+1. Review the content base, host, UI and server commits and the matching
+   versions independently. The UI and server must have the same direct
+   parent. The private host must use the exact same PHP port contract.
+   Without `--host-source` the build emits only the legacy content bundle.
+2. Install only the immutable `reader` tree in the HTTP pool. Route requests
+   to its fixed `index.php`, set open_basedir to that directory exactly,
+   disable allow_url_fopen and display_errors, and mount the viewer store
+   read-only at `reader/state`. Keep `writer` outside the pool.
    Retain the immutable version path through worker drain. Restrict its pool
    to these files, with no APP checkout, credentials, PHP session startup,
    outbound network or PHP error output. No user-controlled script paths.
