@@ -1,0 +1,72 @@
+name: Manager3 copied fare across read profiles on APP 2104 (synthetic)
+on:
+  push:
+    branches: ['prep/m3-ui-qa-fare-2104-0c11cc55']
+permissions:
+  contents: read
+  packages: read
+jobs:
+  test:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created == true && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: "bash /opt/manager2-qa/run {0}"
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 88545b3c9f749ab7e9e3796652d9ef8bac235e3a
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: active
+          ref: 6a66a4c2cb1b54d37cb259e719966fbc2c296d63
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: proposed
+          ref: b65eb1532320ac212a3611e62e5ece55100023c4
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          ref: 1d00b5cf79e57ef8f585536d25530ad328248e85
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Compare the original UI and the exact candidate with synthetic fares
+        run: |
+          set -euo pipefail
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD^)" = 0c11cc55a7d77d3b07a84b600ec95e8dfe8ecc24
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD:services/Manager3ReadV1.php)" = 2ae9ff4ce52db8a500d1f4c0091297af0afeb6c4
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE/active" -C active rev-parse HEAD)" = 6a66a4c2cb1b54d37cb259e719966fbc2c296d63
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE/proposed" -C proposed rev-parse HEAD)" = b65eb1532320ac212a3611e62e5ece55100023c4
+          test "$(cat active/manager3/read-profile.json)" = '{"schema":"anytour.manager3-read.v1","transcript":"conditional"}'
+          test "$(cat proposed/manager3/read-profile.json)" = '{"schema":"anytour.manager3-read.v1","transcript":"full"}'
+          for file in manager3/manager3-inbox.css manager3/manager3-inbox.mjs services/Manager3ReadV1.php; do
+            cmp "active/$file" "proposed/$file"
+          done
+          cmp services/Manager3ReadV1.php proposed/services/Manager3ReadV1.php
+          cmp candidate/manager3/manager3-inbox.css active/manager3/manager3-inbox.css
+          cmp candidate/manager3/read-profile.json active/manager3/read-profile.json
+          git -c safe.directory="$GITHUB_WORKSPACE/candidate" -C candidate diff --check HEAD^ HEAD
+          node --check candidate/manager3/manager3-inbox.mjs
+          node --check tests/visual/manager3-copied-fare.spec.js
+          status=0
+          for browser in chromium webkit; do
+            echo "Synthetic #2087 and #2100 in $browser"
+            npx --no-install playwright test tests/visual/manager3-copied-fare.spec.js --browser="$browser" --workers=2 --reporter=line --forbid-only || status=1
+          done
+          exit "$status"
