@@ -110,6 +110,7 @@ const observation=Buffer.from('UEsDBBQACAAIAOO2kF0AAAAAAAAAAAAAAAASAAAAbWFuYWdlc
   'blBLBQYAAAAAAQABAEAAAAAmBAAAAAA=','base64');
 
 module.exports=async function cases() {
+  await require('./manager3_after_observation')(runs);
   const snapshot={runs,files,jobs:[publish,stopped,verified]};
   const test=async(change=()=>{})=>{
     const f=R.clone(snapshot);
