@@ -1,21 +1,15 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/Manager3ReadApp.php';
+require_once __DIR__.'/Manager3ReadPortV1.php';
 require_once __DIR__.'/Manager3ReadV1.php';
 
-/** Passive Manager3 reads. The endpoint supplies the canonical session starter. */
+/** HTTP v1 depends only on the versioned port and wire projection. */
 final class Manager3ReadHttp
 {
-    public static function binding(): ?string
+    public static function serve(Manager3ReadHostV1 $host): never
     {
-        return Manager3ReadApp::binding();
-    }
-
-    /** Invoke with the canonical Manager configuration loaded, before session start. */
-    public static function serve(Closure $start): never
-    {
-        // ManagerHttp can exit during an unlocked session recheck. A stale read
+        // The host can exit during an unlocked session recheck. A stale read
         // must neither replace a newer login cookie nor inherit a public limiter.
         $type = 'application/json; charset=utf-8';
         header_register_callback(static function() use (&$type): void {
@@ -64,20 +58,13 @@ final class Manager3ReadHttp
             $binding = $_SERVER['HTTP_X_MANAGER3_BINDING'] ?? '';
             if ($action !== 'session' && (!is_string($csrf) || $csrf === ''
                 || !preg_match('/^[0-9a-f]{64}$/D', $binding))) self::deny(403);
-            $cookie = $_COOKIE['anytour_manager_panel'] ?? null;
-            if (!is_string($cookie) || $cookie === '') self::deny(401);
-            if (session_status() !== PHP_SESSION_NONE) self::deny(503);
-            // Take the release snapshot before starting the session. No registry
-            // wait may intervene between the final ACL check and the response.
-            if ($action === 'conversation') {
-                require_once __DIR__.'/Manager3WorkspaceAssets.php';
-                $profile = Manager3WorkspaceAssets::transcriptProfile(dirname(__DIR__));
-            }
-            $app = new Manager3ReadApp($start, $cookie);
+            $app = $host->connect();
+            // Resolve the release before the APP opens a session, never after its final ACL check.
+            $profile = $action === 'conversation' ? $host->transcriptProfile() : null;
             if ($action === 'session') {
                 $session = $app->session();
                 header('X-Manager3-Read: '.Manager3ReadV1::VERSION);
-                ManagerHttp::respond($session);
+                $host->respond($session, 200);
             }
             if ($action === 'attachment') {
                 $file = $app->attachment($csrf, $binding, $cid, $mid, $index, $revision);
@@ -100,22 +87,22 @@ final class Manager3ReadHttp
                 exit;
             }
             [$data, $digest] = Manager3ReadV1::read($app, $csrf, $binding,
-                $action === 'conversation' ? $cid : null, $profile ?? null,
+                $action === 'conversation' ? $cid : null, $profile,
                 $_SERVER['HTTP_X_MANAGER3_TRANSCRIPT'] ?? '');
             if (isset($profile)) header('X-Manager3-Profile: '.$profile);
             if ($digest !== null) header('X-Manager3-Transcript: '.$digest);
             header('X-Manager3-Read: '.Manager3ReadV1::VERSION);
-            ManagerHttp::respond($data);
+            $host->respond($data, 200);
         } catch (Manager3ReadDenied $denied) {
-            self::deny($denied->getCode());
+            $status = $denied->getCode();
         } catch (Throwable $ignored) {
-            self::deny(503);
+            $status = 503;
         }
+        $host->respond(['ok'=>false,'error'=>'unavailable'], $status);
     }
 
     private static function deny(int $status): never
     {
-        if (session_status() === PHP_SESSION_ACTIVE) session_abort();
-        ManagerHttp::respond(['ok'=>false,'error'=>'unavailable'], $status);
+        throw new Manager3ReadDenied('unavailable', $status);
     }
 }

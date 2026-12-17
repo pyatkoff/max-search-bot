@@ -19,3 +19,12 @@ interface Manager3ReadPortV1
 }
 
 final class Manager3ReadDenied extends RuntimeException {}
+
+/** One installed host per request. Connecting must not start a session. */
+interface Manager3ReadHostV1
+{
+    public function connect(): Manager3ReadPortV1;
+    /** Resolve once before a conversation read, never after its final access check. */
+    public function transcriptProfile(): string;
+    public function respond(array $body, int $status): never;
+}

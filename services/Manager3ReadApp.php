@@ -111,3 +111,29 @@ final class Manager3ReadApp implements Manager3ReadPortV1
         throw new Manager3ReadDenied('unavailable', $status);
     }
 }
+
+/** Trusted APP wiring. Only this side knows the session cookie and installed registry. */
+final class Manager3ReadHost implements Manager3ReadHostV1
+{
+    public function __construct(private readonly Closure $start) {}
+
+    public function connect(): Manager3ReadPortV1
+    {
+        $cookie = $_COOKIE['anytour_manager_panel'] ?? null;
+        if (!is_string($cookie) || $cookie === '') throw new Manager3ReadDenied('unavailable', 401);
+        if (session_status() !== PHP_SESSION_NONE) throw new Manager3ReadDenied('unavailable', 503);
+        return new Manager3ReadApp($this->start, $cookie);
+    }
+
+    public function transcriptProfile(): string
+    {
+        require_once __DIR__.'/Manager3WorkspaceAssets.php';
+        return Manager3WorkspaceAssets::transcriptProfile(dirname(__DIR__));
+    }
+
+    public function respond(array $body, int $status): never
+    {
+        if ($status !== 200 && session_status() === PHP_SESSION_ACTIVE) session_abort();
+        ManagerHttp::respond($body, $status);
+    }
+}
