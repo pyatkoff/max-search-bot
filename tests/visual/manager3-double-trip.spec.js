@@ -57,8 +57,8 @@ function project(full, snapshot, previous='') {
     {cwd:root,input:JSON.stringify(snapshot),encoding:'utf8'}));
 }
 
-for(const width of [390,1160]) for(const forward of [true,false]) for(const same of [true,false]){
-  test('Manager3 two independent second trips '+width+' '+(forward?'conditional-full':'full-conditional')+' '+(same?'Telegram pair':'Telegram and MAX'),async({page})=>{
+for(const width of [390,1160]) for(const forward of [true,false]) for(const same of [true,false]) for(const edit of [true,false]){
+  test('Manager3 two independent second trips '+width+' '+(forward?'conditional-full':'full-conditional')+' '+(same?'Telegram pair':'Telegram and MAX')+(edit?' manual edit':' untouched Ghost'),async({page})=>{
     test.setTimeout(35000);
     page.setDefaultTimeout(6000);
     const {html,assets}=corePage(forward?'active':'proposed');
@@ -146,6 +146,12 @@ for(const width of [390,1160]) for(const forward of [true,false]) for(const same
       if(firstText===other){
         await editor.getByText('Вставить Ghost',{exact:true}).click();
         await expect(field).toHaveValue(other);
+        if(edit){
+          await field.focus();
+          await field.evaluate(e=>e.setSelectionRange(e.value.length,e.value.length));
+          await page.keyboard.insertText(' Позвоню позже.');
+          await expect(field).toHaveValue(other+' Позвоню позже.');
+        }
       }else await field.fill(firstText);
       await trip.selectOption('new');
       await expect(field).toHaveValue('');
@@ -185,7 +191,8 @@ for(const width of [390,1160]) for(const forward of [true,false]) for(const same
     await page.keyboard.insertText('новые ');
     await expect(field).toHaveValue('Июнь\nУточняю новые даты.');
     await trip.selectOption('0');
-    await expect(field).toHaveValue(other);
+    // Only a human edit survives a fresh read. Never restore an untouched Ghost.
+    await expect(field).toHaveValue(edit?other+' Позвоню позже.':'');
     await choose(7,fresh,second);
     await assertDraft(edited,start+5,start+5);
     await choose(8);
