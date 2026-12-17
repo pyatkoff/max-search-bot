@@ -126,7 +126,13 @@ async function main() {
       return new Response(body,{headers:{'content-type':name.endsWith('.css')?'text/css':'application/javascript'}});
     };
     const result=verify({api,web,pins});
-    if(expected) await assert.rejects(result,expected,change);
+    if(expected) {
+      await assert.rejects(result,err=>{
+        if(err.code!==expected.code)console.log('Unexpected refusal',change,err.code);
+        return err.code===expected.code;
+      },change);
+      console.log('PASS',change,expected.code,reads);
+    }
     else {
       const out=await result;
       assert.equal(out.installed,installed);
@@ -150,11 +156,15 @@ async function main() {
     console.log('PASS full #2097 verifier reproduced refusal before reading assets');
     return;
   }
-  await exercise('stable',null,8);
-  console.log('PASS full #2087 verification through synthetic #2097 to #2098, three inventories, both receipts, 8/8 local responses, stable APP terminal');
-  for(const change of ['removed','jobs','artifact','busy'])await exercise(change,R.Refusal,8);
-  for(const change of ['fork','uncertain'])await exercise(change,R.Refusal,0);
-  await exercise('old-url',R.Refusal);
+  if(mode!=='errors') {
+    await exercise('stable',null,8);
+    console.log('PASS full #2087 verification through synthetic #2097 to #2098, three inventories, both receipts, 8/8 local responses, stable APP terminal');
+  }
+  for(const change of ['removed','jobs','artifact'])await exercise(change,{code:'manager3_2087_unconfirmed'},8);
+  await exercise('busy',{code:'record_changed'},8);
+  await exercise('fork',{code:'unpublished_diagnostics_proof'},0);
+  await exercise('uncertain',{code:'manager3_write_unknown'},0);
+  await exercise('old-url',{code:'manager3_web_mismatch'},8);
   console.log('PASS refused four changes after resource reads, divergent APP, uncertain writer and altered previous URL');
 }
 main().catch(err=>{console.error(err.code || err.name,err.stack.split('\n').filter(l=>l.includes(' at ')).slice(0,6));process.exitCode=1;});
