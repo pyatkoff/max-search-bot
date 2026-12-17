@@ -635,7 +635,7 @@ function monitor_price_render_offers(string $xml,array $updates,string $name,int
         $e=$elements[$id];$urls=$e->getElementsByTagName('url');
         monitor_price_require($urls->length===1&&$urls->item(0)->textContent===$url&&$e->getElementsByTagName('description')->length===1
             &&$e->getElementsByTagName('price')->length<=1&&$e->getElementsByTagName('currencyId')->length<=1,'monitor_feed_destination_changed');
-        $text=$update['receipts'][$channel]['text'];$targets[$id]=['price'=>$update['price']['price'],'text'=>$text];
+        $text=$update['descriptions'][$channel]??$update['receipts'][$channel]['text'];$targets[$id]=['price'=>$update['price']['price'],'text'=>$text];
     }
     monitor_price_require(count($targets)>0,'monitor_feed_targets_empty');$found=[];
     $next=preg_replace_callback('/<offer id="([A-Za-z0-9_-]+)">.*?<\/offer>/s',static function(array $m)use($targets,&$found):string{
@@ -651,3 +651,14 @@ function monitor_price_render_offers(string $xml,array $updates,string $name,int
     monitor_price_require(is_string($next)&&$changed===1,'monitor_feed_date_invalid');return $next;
 }
 
+
+function monitor_price_xml_calculation(array $proof,string $receipt,int $now):array {
+    $tv=$proof['binding']['tourvisor_hotel_id']??0;
+    monitor_price_require(preg_match('/^[a-f0-9]{64}$/D',$receipt)===1 && ($proof['receipt_sha256']??null)===$receipt
+        && ($proof['binding']['offer_ids']['max']??null)==='max_'.$tv
+        && ($proof['binding']['offer_ids']['telegram']??null)==='tg_'.$tv,'xml_source_binding_invalid');
+    $price=monitor_price_observation($proof['snapshot'],$tv,$now);
+    monitor_price_require($proof['operation']===monitor_price_operation($price),'xml_record_changed');
+    foreach(['telegram','max'] as $channel)monitor_price_validate_text($proof['descriptions'][$channel],$price);
+    return ['binding'=>$proof['binding'],'price'=>$price,'descriptions'=>$proof['descriptions']];
+}

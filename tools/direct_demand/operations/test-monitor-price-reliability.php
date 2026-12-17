@@ -745,7 +745,7 @@ function reliability_route_pass(array &$state,int $pass):array {
             'original_text_sha256'=>hash('sha256','before'),'expected_text_sha256'=>array_fill_keys(['max','telegram'],hash('sha256','before'))];
     }
     $out=['scanned_pairs'=>0,'eligible_pairs'=>0,'updated_pairs'=>0,'unchanged_pairs'=>0,'held_pairs'=>0,'updates'=>[],'deferred'=>[]];
-    eval(reliability_driver_block('    foreach($roster as $rosterIndex=>$row){',"    if(\$nightly){\n        \$state['nightly_cycle']['state']="));
+    eval(reliability_driver_block('    foreach($roster as $rosterIndex=>$row){',"    }\n    if(\$nightly){\n        \$state['nightly_cycle']['state']="));
     return $out;
 }
 function reliability_route_test(string $surface,string $platform):void {

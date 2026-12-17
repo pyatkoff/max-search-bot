@@ -265,7 +265,7 @@ function hook_native_promoted($lock,string $root,string $installed,\Closure $che
     $checkWindow();
     $fixture['events'][]='promoted';
 }
-define_source('function run_promoted_reserve_fixture(array $input):array {
+define_source('function run_promoted_reserve_fixture(array $input,bool $split=false):array {
     ["state"=>$state,"out"=>$out,"policy"=>$policy,"promotedCutoff"=>$promotedCutoff]=$input;
     $native=true;
     $lock=null;$root="fixture";$installed="fixture";
@@ -302,6 +302,10 @@ $result=run_native_batch_fixture(51,1300);
 check(array_keys($result['state']['completed'])===[1] && $result['out']['scanned_pairs']===1
     && $result['out']['promoted_reserved_seconds']===90 && $result['state']['nightly_cycle']['remaining_unscanned_pairs']===50,
     'primary_backlog_consumed_promoted_reserve_or_lost_confirmed_progress');
+$events=$fixture['events'];
+$splitDelivery=run_promoted_reserve_fixture($result,true);
+check($fixture['events']===$events && $splitDelivery['promoted_posts']['status']==='outside_independent_delivery',
+    'split_path_started_post_tail');
 $delivery=run_promoted_reserve_fixture($result);
 check(end($fixture['events'])==='promoted' && $delivery['primary_yielded_for_promoted']===true
     && $delivery['primary_cycle_completed']===false,'reserved_time_did_not_reach_promoted_writer');

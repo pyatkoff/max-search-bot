@@ -127,6 +127,9 @@ try{
  $raw=base64_decode(PUBLIC_STATIC_FEED_INPUT_B64,true);upload_insist(is_string($raw)&&hash('sha256',$raw)===PUBLIC_STATIC_FEED_INPUT_SHA256,'static_input_changed');
  $input=json_decode($raw,true,32,JSON_THROW_ON_ERROR);$monitorMode=($input['schema_version']??null)===3;$extensionMode=($input['schema_version']??null)===4;$captionMode=($input['schema_version']??null)===5;
  upload_insist(array_keys($input)===($monitorMode?['schema_version','operation','files','generated_at','price_updates']:($extensionMode?['schema_version','operation','files','generated_at','publication_updates','route_receipt_base64']:($captionMode?['schema_version','operation','files','generated_at','caption_operations','caption_updates']:['schema_version','operation','files'])))&&in_array($input['schema_version'],[2,3,4,5],true)&&$input['operation']===$out['operation'],'static_input_schema');
+ $calculated=defined('APPROVED_PRICE_XML_RECEIPT');
+ if($calculated)upload_insist($monitorMode && !defined('APPROVED_TELEGRAM_JOURNAL_SHA256')
+    && time()<APPROVED_PRICE_XML_UNTIL && count($input['price_updates'])<=25,'xml_scope_invalid');
  $priceUpdates=[];$captionUpdates=[];$generatedAt=0;
  $telegramOnly=defined('APPROVED_TELEGRAM_JOURNAL_SHA256');
  if($telegramOnly)upload_insist($monitorMode && count($input['price_updates'])===1,'monitor_telegram_scope_invalid');
@@ -138,6 +141,10 @@ try{
   $generatedAt=monitor_price_time($input['generated_at']);upload_insist($generatedAt<=time()+60&&$generatedAt>=time()-900&&is_array($input['price_updates'])&&count($input['price_updates'])>=1&&count($input['price_updates'])<=100,'monitor_feed_input_invalid');
   $seen=[];foreach($input['price_updates'] as $binding){
    $op=$binding['operation']??'';upload_insist(is_string($op)&&preg_match('/\Acommercial-monitor-price-h[1-9][0-9]*-[a-f0-9]{64}\z/D',$op)===1&&!isset($seen[$op]),'monitor_feed_operation_invalid');$seen[$op]=true;
+   if($calculated){
+    $priceUpdates[]=monitor_price_xml_calculation($binding,APPROVED_PRICE_XML_RECEIPT,time());
+    continue;
+   }
    $journalRoot='/var/www/anytoour/data/channel-post-operations';$journalDir=$journalRoot.'/'.$op;$path=$journalDir.'/receipt.jsonl';
    upload_insist(!is_link($journalRoot)&&!is_link($journalDir)&&!is_link($path)&&is_file($path)&&realpath($path)===$path&&filesize($path)<=10000000,'monitor_receipt_path_invalid');
    $f=fopen($path,'rb');upload_insist($f!==false&&flock($f,LOCK_SH|LOCK_NB),'monitor_receipt_busy');$journal=stream_get_contents($f);
@@ -202,6 +209,7 @@ try{
   upload_insist(!file_exists($tmp)&&!is_link($tmp),'prior_static_attempt_requires_reconciliation');
   $prepared[]=['r'=>$r,'dest'=>$dest,'tmp'=>$tmp,'bytes'=>$bytes,'current'=>$current,'action'=>$action];
  }
+ if($calculated)upload_insist(time()<APPROVED_PRICE_XML_UNTIL,'xml_permit_expired');
  foreach($prepared as $p){if($p['tmp']===null)continue;$f=fopen($p['tmp'],'xb');upload_insist($f!==false,'static_temp_create_failed');$written=0;$size=strlen($p['bytes']);while($written<$size){$n=fwrite($f,substr($p['bytes'],$written));upload_insist(is_int($n)&&$n>0,'static_write_failed');$written+=$n;}upload_insist(fflush($f),'static_flush_failed');if(function_exists('fsync'))upload_insist(fsync($f),'static_fsync_failed');fclose($f);upload_insist(chmod($p['tmp'],0644)&&hash_file('sha256',$p['tmp'])===$p['r']['sha256'],'static_temp_hash_changed');}
  foreach($prepared as $p){upload_insist(!is_link($p['dest']),'static_destination_symlink');$current=file_exists($p['dest'])?hash_file('sha256',$p['dest']):null;upload_insist($current===$p['current'],'static_destination_changed_before_commit');if($p['tmp']!==null)upload_insist(rename($p['tmp'],$p['dest']),'static_atomic_rename_failed');upload_insist(hash_file('sha256',$p['dest'])===$p['r']['sha256'],'static_final_hash_changed');$out['files'][]=['name'=>$p['r']['name'],'bytes'=>$p['r']['bytes'],'sha256'=>$p['r']['sha256'],'rows'=>$p['r']['rows'],'write_action'=>$p['action'],'public_url'=>'https://app.anytoour.ru/feed/'.$p['r']['name']];}
  $out['ok']=true;
