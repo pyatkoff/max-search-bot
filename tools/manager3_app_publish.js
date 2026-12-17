@@ -124,23 +124,56 @@ async function readback(receipt, pin, request = fetch) {
   return versions.length * 4;
 }
 
+// Only the read immediately following this job's upload may wait for
+// propagation. No issuer, writer or upload is reachable from this loop.
+async function verifyArchive(env,event,api) {
+  api.transientReads = false;
+  const delays = [250,750];
+  const id = env.MANAGER3_ARCHIVE_ID, digest = env.MANAGER3_ARCHIVE_SHA;
+  check(typeof id==='string' && R.positive(id) && typeof digest==='string' && /^[a-f0-9]{64}$/.test(digest),
+    'manager3_archive_identity');
+  const local = env.RUNNER_TEMP+'/manager3-result.json';
+  const original = R.readJson(local);
+  let pinned;
+  for (let attempt=0; ; attempt++) {
+    const {run} = await R.sourceContext(env,event,api,require('./manager3_app_admission').ROUTE);
+    const name = 'manager3-confirmed-'+run.id;
+    const rows = R.boundedList(await api('GET',R.API_ROOT+'/actions/runs/'+run.id+
+      '/artifacts?per_page=100'),'artifacts','incomplete_artifacts');
+    if (!pinned && !rows.length && attempt<delays.length) {
+      // Only a complete, initially empty inventory can be lagging. Missing
+      // data after a positive observation, duplicates and errors stop here.
+      console.error('Manager3 initial inventory empty on read '+(attempt+1));
+      await require('node:timers/promises').setTimeout(delays[attempt]);
+      continue;
+    }
+    check(rows.length===1 && rows[0].name===name,'publication_artifact_missing');
+    const [meta] = rows;
+    check(String(meta.id)===id && meta.digest==='sha256:'+digest &&
+      (!pinned || R.same(pinned,meta)),'manager3_archive_identity');
+    pinned = meta;
+    let proof;
+    try {
+      proof = await R.artifactJson(api,meta,'manager3-result.json',run,name);
+    } catch (error) {
+      if (!(error instanceof R.Refusal) || error.code!=='api_http_404' || attempt>=delays.length) throw error;
+      console.error('Manager3 pinned ZIP unavailable on read '+(attempt+1));
+      await require('node:timers/promises').setTimeout(delays[attempt]);
+      continue;
+    }
+    check(R.same(proof,original) && R.same(original,R.readJson(local)) &&
+      proof.binding===env.PREPARED_BINDING && proof.publisher?.run_id===String(run.id) &&
+      proof.https==='verified' && proof.resources===8,'manager3_archive_mismatch');
+    return;
+  }
+}
+
 async function command(mode, env) {
   const event = R.readJson(env.GITHUB_EVENT_PATH);
   const api = R.makeReadApi(env.GITHUB_TOKEN);
   // A standalone operation rechecks its single dispatch on both sides of
   // the guard. Legacy rollback also verifies the earlier activation archive.
-  if (mode === 'verify-archive') {
-    const {run} = await R.sourceContext(env,event,api,require('./manager3_app_admission').ROUTE);
-    const name = 'manager3-confirmed-'+run.id;
-    const meta = await R.findArtifact(api,run,name);
-    check(String(meta.id) === env.MANAGER3_ARCHIVE_ID && meta.digest === 'sha256:'+env.MANAGER3_ARCHIVE_SHA,
-      'manager3_archive_identity');
-    const proof = await R.artifactJson(api,meta,'manager3-result.json',run,name);
-    check(R.same(proof,R.readJson(env.RUNNER_TEMP+'/manager3-result.json')) &&
-      proof.binding === env.PREPARED_BINDING && proof.publisher?.run_id === String(run.id) &&
-      proof.https === 'verified' && proof.resources === 8,'manager3_archive_mismatch');
-    return;
-  }
+  if (mode === 'verify-archive') return verifyArchive(env,event,api);
   const beforeGuard = rotation(event.inputs?.action) ? undefined : checkRequest;
   const refresh = () => authorize({api,env,event,beforeGuard});
   if (mode === 'prepare') {
