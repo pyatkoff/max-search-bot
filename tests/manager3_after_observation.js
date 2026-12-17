@@ -25,6 +25,10 @@ module.exports=async function afterObservation(originals) {
         return list('workflow_runs',f.same);
       if(path===route+'created=%3E%3D2026-12-16T21%3A30%3A59Z&per_page=100')
         return list('workflow_runs',[...f.tail].reverse().concat(f.interval));
+      if(path===R.API_ROOT+'/compare/'+parent.head_sha+'...'+next.head_sha+'?per_page=1')
+        return {status:f.diverged?'diverged':'ahead',merge_base_commit:{sha:parent.head_sha}};
+      if(path===R.API_ROOT+'/compare/'+next.head_sha+'...'+f.current+'?per_page=1')
+        return {status:'behind',merge_base_commit:{sha:f.current}};
       for(const row of f.tail) {
         if(path===root+row.id+'/artifacts?per_page=100') return list('artifacts',f.artifacts);
         if(path!==root+row.id+'/attempts/1/jobs?per_page=100') continue;
@@ -47,7 +51,7 @@ module.exports=async function afterObservation(originals) {
       }
       assert.fail('unexpected API read');
     };
-    return M.inventory(api,parent,prior);
+    return M.inventory(api,parent,f.current || next.head_sha,prior);
   }
 
   const first=await verify();
@@ -60,6 +64,7 @@ module.exports=async function afterObservation(originals) {
   await assert.rejects(verify(f=>{f.tail=[];},first),R.Refusal);
   await assert.rejects(verify(f=>{f.gate=true;},first),R.Refusal);
   const changes=[
+    f=>{f.diverged=true;}, f=>{f.current='f'.repeat(40);},
     f=>f.interval.pop(), f=>f.same.push(next), f=>f.tail.push(next),
     f=>f.tail.push({...later,display_title:title}),
     f=>f.tail.push({...later,display_title:later.display_title.replace('22:00Z','21:00Z')}),
