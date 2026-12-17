@@ -685,6 +685,19 @@ function hook_route_telegram_url(string $html,string $channel,string $mid):strin
     return $links->item(0)->nodeValue;
 }
 
+// A pending Telegram receipt can be read before any new route is checked.
+function hook_load_telegram_reader():void {
+    static $loaded=false;
+    if(!$loaded){
+        $reader=getcwd().'/services/PromotedHotelPriceWriter.php';
+        hook_need(in_array(hook_git(['hash-object','--',$reader],'hook_runtime_changed_stop'),
+        ['3f0eab4a96af1396bf45b4df6174c9514f9d4537','a2459c55163e51d28e1a01ab2c83ce3f4a15c69f'],true),
+            'hook_runtime_changed_stop');
+        require_once $reader;
+        $loaded=true;
+    }
+}
+
 function hook_route_provider_url(string $platform,array $publication):string {
     $mid=(string)$publication['external_message_id'];
     if($platform==='max'){
@@ -702,15 +715,7 @@ function hook_route_provider_url(string $platform,array $publication):string {
     $url=$publication['snapshot']['post_url'];
     hook_need($platform==='telegram'&&preg_match('~\Ahttps://t\.me/(any_toour|anytour)/([1-9][0-9]{0,9})\z~D',$url,$match)===1
         &&$match[2]===$mid,'hook_route_telegram_identity');
-    static $loaded=false;
-    if(!$loaded){
-        $reader=getcwd().'/services/PromotedHotelPriceWriter.php';
-        hook_need(in_array(hook_git(['hash-object','--',$reader],'hook_runtime_changed_stop'),
-        ['3f0eab4a96af1396bf45b4df6174c9514f9d4537','a2459c55163e51d28e1a01ab2c83ce3f4a15c69f'],true),
-            'hook_runtime_changed_stop');
-        require_once $reader;
-        $loaded=true;
-    }
+    hook_load_telegram_reader();
     $html=PromotedHotelPriceWriter::publicBytes('https://t.me/s/'.$match[1].'/'.$mid);
     return hook_route_telegram_url($html,$match[1],$mid);
 }
@@ -838,6 +843,7 @@ function hook_attempt_post_readback(ChannelPostRegistryService $registry, string
     } else {
         hook_need(preg_match('~\Ahttps://t\.me/(any_toour|anytour)/([1-9][0-9]{0,9})\z~D',$plan['url'],$match)===1
             && $match[2]===(string)$plan['mid'],'hook_attempt_post_identity_changed');
+        hook_load_telegram_reader();
         $html=PromotedHotelPriceWriter::publicBytes('https://t.me/s/'.$match[1].'/'.$match[2]);
         $caption=hook_attempt_telegram_caption($html,$match[1],$match[2],$plan['button']);
     }
