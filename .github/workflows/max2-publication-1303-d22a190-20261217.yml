@@ -1,0 +1,292 @@
+name: Verify MAX2 route for publication 1303 without opening a chat
+
+on:
+  push:
+    branches: [ops/max2-publication-1303-d22a190-20261217]
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+
+concurrency:
+  group: anytour-issue-1566-registry-read
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' && github.event.created == true && github.event.before == '0000000000000000000000000000000000000000' && github.event.forced == false && github.event.deleted == false && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact one-time reader
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Pin current main and one-file launch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TARGET_SHA: d22a1902fcf3f9e7b86b7f43afa9a3b82307e878
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$TARGET_SHA"
+          test "$(git diff-tree --no-commit-id --name-status -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/max2-publication-1303-d22a190-20261217.yml')"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show --format=%P -s HEAD)" = "$TARGET_SHA"
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/max2-publication-1303-d22a190-20261217.yml@$GITHUB_REF"
+          node <<'NODE'
+          const R = require('./tools/deployment_release');
+          const env = process.env;
+          const api = R.makeReadApi(env.GITHUB_TOKEN);
+          const get = path => api('GET', R.API_ROOT + path);
+          (async () => {
+            R.requireValue(env.GITHUB_REPOSITORY === R.REPOSITORY &&
+              env.GITHUB_REF === 'refs/heads/ops/max2-publication-1303-d22a190-20261217' &&
+              env.GITHUB_RUN_ATTEMPT === '1' &&
+              env.GITHUB_ACTOR === 'pyatkoff' &&
+              env.GITHUB_TRIGGERING_ACTOR === 'pyatkoff',
+              'registry_readback_identity');
+            R.requireValue((await get('/git/ref/heads/main')).object.sha === env.TARGET_SHA &&
+              (await get('/git/ref/heads/ops/max2-publication-1303-d22a190-20261217')).object.sha === env.GITHUB_SHA,
+              'registry_readback_source_changed');
+            const run=await get('/actions/runs/'+env.GITHUB_RUN_ID);
+            R.requireValue(run.head_sha===env.GITHUB_SHA && run.status==='in_progress' &&
+              run.event==='push' && run.path==='.github/workflows/max2-publication-1303-d22a190-20261217.yml' && run.run_attempt===1 &&
+              run.actor?.id===226193297 && run.triggering_actor?.id===226193297 &&
+              run.head_branch==='ops/max2-publication-1303-d22a190-20261217', 'run_changed');
+            const history=await get('/actions/runs?event=push&branch='+encodeURIComponent(run.head_branch)+'&per_page=100');
+            R.requireValue(history.total_count===1 && history.workflow_runs.length===1 &&
+              history.workflow_runs[0].id===run.id,'duplicate_operation');
+            const deploy = await get('/actions/runs/50066233541');
+            R.requireValue(deploy.head_sha === env.TARGET_SHA && deploy.event === 'push' &&
+              deploy.run_attempt === 1 && deploy.conclusion === 'success', 'readback_deploy_changed');
+            const location = await R.readRecord(api);
+            const record = location.record;
+            R.requireValue(record.sha === env.TARGET_SHA && record.run_id === '50066233541' &&
+              record.install_attempt === 1 && record.smoke_attempt === 1 && record.diagnostics_attempt === 1 &&
+              record.repository_release?.kind === 'installed' &&
+              record.repository_release.application_sha === env.TARGET_SHA &&
+              record.sync === 'success' && record.migration === 'success' &&
+              record.install_checks === 'success' && record.smoke === 'success' && record.diagnostics === 'success',
+              'readback_install_receipt_changed');
+            const closure = record.repository_release.closure;
+            R.requireValue(closure?.binding?.pr === 2108 &&
+              closure.binding.comment_id === 6930365076 &&
+              closure.run_id === '50068575890' && closure.run_attempt === 1,
+              'readback_terminal_binding_missing');
+            const tail = await get('/actions/runs/' + closure.run_id);
+            const steps = await get('/actions/runs/' + closure.run_id + '/jobs');
+            const publisher = await get('/issues/comments/6930365076');
+            R.requireValue(tail.run_attempt === 1 && tail.head_sha === env.TARGET_SHA && tail.conclusion === 'success' &&
+              steps.jobs.some(job => job.id === 154357740835 && job.name === 'release-slot' && job.conclusion === 'success' &&
+                job.steps.some(step => step.name === closure.terminal_step && step.conclusion === 'success')) &&
+              publisher.body.trim() === 'PR2108: установлено, выпуск свободен',
+              'readback_terminal_changed');
+            const accepted=await R.resolveCurrent(api,{sha:env.TARGET_SHA},location);
+            R.requireValue(accepted.ready && accepted.perform_actions && accepted.application_sha===env.TARGET_SHA &&
+              accepted.repository_sha===env.TARGET_SHA,'release_changed');
+            const current=await R.readRecord(api);
+            R.requireValue(current.blob===location.blob && current.record_digest===location.record_digest &&
+              (await get('/git/ref/heads/main')).object.sha===env.TARGET_SHA &&
+              (await get('/git/ref/heads/'+run.head_branch)).object.sha===env.GITHUB_SHA,'final_source_changed');
+            console.log('INSTALLED_RELEASE_AND_READ_SCOPE_CONFIRMED');
+          })().catch(error => {
+            process.stderr.write('registry_readback_refused ' + (error.code || 'error') + '\n');
+            process.exitCode = 1;
+          });
+          NODE
+
+      - name: Check only the selected canonical route and encrypt the result
+        env:
+          TARGET_SHA: d22a1902fcf3f9e7b86b7f43afa9a3b82307e878
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/max2_registry_key"
+          pin="$RUNNER_TEMP/max2_registry_known_hosts"
+          summary="$RUNNER_TEMP/max2_registry_summary"
+          trap 'rm -f "$key" "$pin" "$summary"' EXIT
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$HOST_VALUE" =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]+$ ]]
+          [[ "$USER_VALUE" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$key"; fi
+          unset KEY_VALUE
+          chmod 600 "$key"
+          ssh-keygen -y -f "$key" >/dev/null
+          ssh-keyscan -T 10 -t ed25519,ecdsa,rsa "$HOST_VALUE" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [ "$fingerprint" = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]; then
+                printf '%s\n' "$line"
+              fi
+            done > "$pin"
+          test -s "$pin"
+          options=(-i "$key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$pin")
+          cat > "$summary" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEPTCCAqWgAwIBAgIUXgCV0p2ZRhS9W2vgf1MuP7HiRDYwDQYJKoZIhvcNAQEL
+          BQAwLjEsMCoGA1UEAwwjQW55VG91ciBNQVgyIDEwNDMgcmVnaXN0cnkgdHJhbnNm
+          ZXIwHhcNMjYxMjE3MTQyNTM4WhcNMjYxMjIwMTQyNTM4WjAuMSwwKgYDVQQDDCNB
+          bnlUb3VyIE1BWDIgMTA0MyByZWdpc3RyeSB0cmFuc2ZlcjCCAaIwDQYJKoZIhvcN
+          AQEBBQADggGPADCCAYoCggGBANuDe/fEKkMB23xWh0Cn6UZXgsvyw+7reanmRGs8
+          CUlC4LM6L8K+3fhWWLMR9GfBclPaDX2M8C6ZQbBNhk5jWunofS2HOfuS8BCClklk
+          TVydnjm2jRhp6txTRszIGov1A8Rv9r+yirYDT7Of+AZ67o9dfNgMQvednPpTTCrh
+          Y5BFvNfgPrRZEoJhzkJni4UKjtXqigNXwtZdCYDI4n6PpNRjMMGdRgnWxGqMQjeV
+          ULJNKABunJ1Cl8Yo9wR4A/ogh7llz63wWdZ7NBSSEDbsLxJzqdVuHDjlstRBKccA
+          TAmCkEG7g0FR5JRzlT8zeWeV1hDYVXdsWzwWGrXBkWfxHNKVtSo6U7PvvoC+995r
+          YcpSVUHJ3ZFv/Z6t87aSWPWfBflVFISVVCMMy8oAmZSlt7RMC6N3oxRJHThCy50C
+          9xepr9Xcg6E/ApHiNju3Fm59dW90rd3EVjcMP3ghWhDhBp8MdxGb5KdCOAnn4Bt3
+          CG3v4ZVqhkBWYJBU+obbwXY2WwIDAQABo1MwUTAdBgNVHQ4EFgQUOz3oZW09iaO8
+          la3pA77fmg/TnyIwHwYDVR0jBBgwFoAUOz3oZW09iaO8la3pA77fmg/TnyIwDwYD
+          VR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAFk6AogcOpDIwrb/v6gVJ
+          cvDdbOXiFwhGoP71FcserHUVN/fZrFkbP4zzw+HtFNpmwxPOOZZmTCKQeLJ8hOi5
+          pEHDgCzAjFElGqWMSEoOkCxhebYSLZ4RFzBQHooDvyWaVtXiIznMzj+oydP85HFk
+          YoqtxSr3Ghc3RHplGbtN5G82sFbJf//dq6UNwQ7R2evp+nj6XhC4EGZJJJfjfo4g
+          HlfGPIzOc04xY+Gu5SV/GTcIsNufEpKFsjexqWRa6casjPlNT+5V8cqAR8o4+y/p
+          Rmhq2FO40CMBe4wy0v/gc0xoO5prsy7xQ4ZUon1TrWLOf3u/aBYnAbsWhJE52ki8
+          gBvNusT0ykcULrmENjcjOmdCDtgzpYUY5lZ+TiYKPsnjHY30iftQQ+ZydX8obWEw
+          qvnlInmA+eXKMIUKWdmC/zD12nRT1MXRbd08sYrIObOWP6r6NkqIN1g8lpq6RO9D
+          gGU75RngucT04d+rlxwGUCZ1eA1dT7+5GsWGzk2eU3zB
+          -----END CERTIFICATE-----
+          CERT
+          # No unencrypted rows in files, telemetry or job logs. Only the recipient has the key.
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; timeout 35s php -d display_errors=0 -d log_errors=0 -d zend.exception_ignore_args=1' <<'REGISTRY' | openssl cms -encrypt -binary -outform DER -aes-256-gcm -recip "$summary" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256 -out "$RUNNER_TEMP/registry.cms"
+          <?php declare(strict_types=1);
+          // One scoped observation of AnyTour's public MAX campaign bindings. No customer data.
+          ini_set('display_errors','0');
+          ini_set('log_errors','0');
+          const APP='/var/www/anytoour/data/www/app.anytoour.ru';
+          const CURRENT='d22a1902fcf3f9e7b86b7f43afa9a3b82307e878';
+          const REVISION='2ed025bb3d77fbe6e19cda8ba2e2a12cc64a5e2d7af5286fc4dfb6c2b9865718';
+          const CHANNEL='-80492244209683';
+          const BOT='id9704048781_1_bot';
+          function must(bool $ok):void{if(!$ok)throw new RuntimeException('check');}
+          function wireData(array $r):string{return json_encode($r,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);}
+          function verifyRuntime():void {
+              must(PHP_SAPI==='cli' && getcwd()===APP && realpath(APP)===APP);
+              foreach(['rev-parse HEAD'=>CURRENT,'status --porcelain --untracked-files=no'=>''] as $cmd=>$expected){
+                  $lines=[];
+                  exec('GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false '.$cmd.' 2>/dev/null',$lines,$rc);
+                  must($rc===0 && implode("\n",$lines)===$expected);
+              }
+          }
+          function allowedPairs(string $map):array {
+              must(hash('sha256',$map)==='c5ee090912b5e20402a46b79294137ef3045a02b1dd37abf4a1f9cb5fae50172');
+              $data=json_decode($map,true,16,JSON_THROW_ON_ERROR);
+              must($data['project_key']==='anytour' && $data['platform']==='max' && $data['channel_id']===CHANNEL &&
+                  $data['post_bot_key']===BOT && count($data['bindings_by_post_id'])===1055);
+              $pairs=[];
+              foreach($data['bindings_by_post_id'] as $id=>$p){
+                  if(in_array($id,[2194,2196,2216,2259,2261,2277,2281,2283,2349,2381,2384,2387],true))continue;
+                  must($p['publication_id']===(string)$id && $p['post_id']===(string)$id &&
+                      $p['offer_id']==='max_'.$p['hotel_id'] && preg_match('~^https://max\.ru/channel_anytour/[a-zA-Z0-9_-]{11}$~D',$p['post_url'])===1);
+                  $pairs[$id]=[(int)$p['hotel_id'],$p['post_url']];
+              }
+              ksort($pairs,SORT_NUMERIC);
+              must(count($pairs)===1043 && hash('sha256',wireData($pairs))==='cc280750ab765c6045347c615f410baee4e2fb10d5bc4fa4e6b8e62a5989ce86');
+              return $pairs;
+          }
+          function examineOne(PDO $pdo,array $pairs):array {
+              must($pdo->inTransaction() && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql');
+              must($pairs[1303]===[68661,'https://max.ru/channel_anytour/AaHR2BwWCmU']);
+              $sql=<<<SQL
+          SELECT pp.id AS publication, v.state, pp.start_payload AS route,
+                 pc.source_id=pp.source_id AS matching_source, s.is_active AS source_enabled,
+                 p.is_active AS live_project, pc.is_enabled AS live_channel,
+                 BINARY pc.bot_url=? AS exact_bot, BINARY s.channel='max' AS exact_platform,
+                 BINARY s.source_key='max_anytour_msk1' AS primary_source,
+                 BINARY s.handling_mode IN ('manager','ask') AS routes_to_manager,
+                 v.claim_token IS NULL AND v.claimed_at IS NULL AS unclaimed,
+                 pp.external_message_id<>'' AS has_message, OCTET_LENGTH(v.snapshot_json)<=131072 AS bounded,
+                 JSON_UNQUOTE(JSON_EXTRACT(v.snapshot_json,'$.post_url'))=? AS same_url
+          FROM post_publications pp
+          JOIN post_channels pc ON pc.id=pp.post_channel_id
+          JOIN projects p ON p.id=pc.project_id
+          JOIN conversation_sources s ON s.id=pp.source_id AND s.project_id=p.id
+          JOIN post_versions v ON v.id=pp.current_version_id AND v.publication_id=pp.id
+          WHERE pp.id=1303 AND BINARY p.project_key='anytour' AND BINARY pc.platform='max'
+            AND BINARY pc.channel_id=? AND BINARY pc.bot_key=?
+          LIMIT 1
+          SQL;
+              $q=$pdo->prepare($sql);
+              must($q->execute(['https://max.ru/'.BOT,$pairs[1303][1],CHANNEL,BOT]));
+              $r=$q->fetch(PDO::FETCH_ASSOC);
+              $q->closeCursor();
+              if(!$r)return ['publication'=>'1303','found'=>false];
+              $payload=$r['route'];
+              unset($r['route']);
+              must(is_string($payload) && preg_match('/^p_[A-Za-z0-9_-]{24}$/D',$payload)===1);
+              must(preg_match('/^[a-z_]{1,24}$/D',$r['state'])===1);
+              $r['sha256']=hash('sha256',$payload);
+              require_once APP.'/services/ChannelPostEntryService.php';
+              // resolve() only. No entry, visit, message, or provider call is created.
+              $resolved=ChannelPostEntryService::resolve('max',$payload,new ChannelPostRegistryService($pdo));
+              $r['resolved']=is_array($resolved) && $resolved['publication_id']===1303
+                  && $resolved['project_key']==='anytour' && $resolved['channel_id']===CHANNEL
+                  && $resolved['platform']==='max' && $resolved['bot_key']===BOT
+                  && hash_equals($payload,$resolved['start_payload'])
+                  && ($resolved['snapshot']['post_url']??null)===$pairs[1303][1];
+              return $r;
+          }
+          $stage='source';
+          $pdo=null;
+          $lock=null;
+          ob_start();
+          try{
+              verifyRuntime();
+              $map=APP.'/resources/max2-common-v2/canonical-map-v1055.json';
+              must(!is_link($map) && realpath($map)===$map);
+              $pairs=allowedPairs(file_get_contents($map));
+              $stage='lease';
+              $path='/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+              must(realpath($path)===$path && is_file($path));
+              $lock=fopen($path,'rb');
+              must($lock!==false && flock($lock,LOCK_SH|LOCK_NB));
+              $stage='registry_identity';
+              require APP.'/config.php';
+              require_once APP.'/services/ChannelPostRuntime.php';
+              $identity=ChannelPostRuntime::identity('max');
+              must($identity && $identity['project_key']==='anytour' && $identity['bot_key']===BOT && $identity['bot_url']==='https://max.ru/'.BOT);
+              $stage='transaction';
+              $pdo=ConversationDb::connection();
+              must(!$pdo->inTransaction() && $pdo->exec('SET SESSION TRANSACTION READ ONLY')!==false && $pdo->beginTransaction());
+              $stage='publication_read';
+              $rows=examineOne($pdo,$pairs);
+              must($pdo->rollBack());
+              $stage='postcheck';
+              verifyRuntime();
+              $output=wireData(['project'=>'anytour','platform'=>'max','channel'=>CHANNEL,'bot'=>BOT,'revision'=>REVISION,'rows'=>$rows]);
+              must(strlen($output)<1048576);
+              ob_end_clean();
+              echo $output;
+          }catch(Throwable $e){
+              if($pdo instanceof PDO && $pdo->inTransaction())$pdo->rollBack();
+              ob_end_clean();
+              file_put_contents('php://stderr','REGISTRY_CHECK_REFUSED '.$stage."\n");
+              exit(1);
+          }finally{
+              if(is_resource($lock))fclose($lock);
+          }
+          REGISTRY
+          test "$(stat -c %s "$RUNNER_TEMP/registry.cms")" -gt 480
+          test "$(stat -c %s "$RUNNER_TEMP/registry.cms")" -lt 8192
+          echo 'SELECT_ONLY_PUBLICATION_OBSERVATION_COMPLETE'
+      - name: Retain the encrypted one-time transfer for one day
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: max2-publication-1303
+          path: ${{ runner.temp }}/registry.cms
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
