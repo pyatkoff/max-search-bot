@@ -1,39 +1,39 @@
 {
     "ok": true,
-    "generated_at": "2026-12-17T19:11:31+00:00",
+    "generated_at": "2026-12-17T21:22:11+00:00",
     "window_type": "calendar_day",
     "window_hours": null,
     "timezone": "Europe/Kaliningrad",
     "channel": "max",
     "summary": {
-        "sessions": 62,
-        "raw_sessions": 62,
+        "sessions": 63,
+        "raw_sessions": 63,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 62,
+            "resolved": 63,
             "unresolved": 0
         },
-        "started": 47,
+        "started": 48,
         "needs_collected": 7,
         "tours_opened": 7,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 0,
-        "manager_requested": 37,
-        "manager_replied": 23,
-        "customer_replied_after_manager": 13,
+        "manager_requested": 38,
+        "manager_replied": 24,
+        "customer_replied_after_manager": 14,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 1,
-            "answered_after_90s": 22,
+            "answered_after_90s": 23,
             "still_unanswered": 7,
-            "measured_responses": 23,
-            "avg_seconds": 17912,
+            "measured_responses": 24,
+            "avg_seconds": 18964,
             "max_seconds": 60632
         },
         "drop_points": {
             "started_only": 14,
             "manager_requested": 14,
-            "customer_replied_after_manager": 13,
+            "customer_replied_after_manager": 14,
             "collecting_needs": 11,
             "manager_replied": 10
         },
@@ -56,21 +56,21 @@
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-17T19:11:31Z",
+        "sampled_at": "2026-12-17T21:22:11Z",
         "available": true,
         "error": null,
         "mode": "send",
         "activated": true,
         "queue_counts": {
             "pending": 71,
-            "ready": 3,
+            "ready": 2,
             "uploading": 0,
             "accepted": 0,
             "processed": 27,
             "unknown": 0,
             "unmatched": 0,
             "failed": 0,
-            "expired": 95,
+            "expired": 96,
             "retired": 0
         },
         "queue_total": 196
