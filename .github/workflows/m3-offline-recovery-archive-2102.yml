@@ -1,0 +1,39 @@
+name: Manager3 recovery archive on 2102 (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-recovery-archive-2102']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f74c7d67a3400d1ab18a9046262d0cb73cc581b7
+          path: review
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/checkout@v4
+        with:
+          ref: 760bf5d4f6d4ac078598768d4f09d4cd3785d5aa
+          path: cases
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout: tests/run_manager3_recovery_archive_2102.js
+          sparse-checkout-cone-mode: false
+      - name: Exercise only verify-archive with fixture HTTP responses
+        run: |
+          set -euo pipefail
+          test "$(git -C review rev-parse HEAD^)" = e2abef8d9692bd67f67c1ed0ac14a97c239db931
+          test "$(git -C review rev-parse HEAD^{tree})" = 517024e4b22f958a89ff6fe97070c8dbde28a4a5
+          test "$(git -C cases rev-parse HEAD^)" = e2abef8d9692bd67f67c1ed0ac14a97c239db931
+          test "$(git -C cases diff --name-only HEAD^ HEAD)" = tests/run_manager3_recovery_archive_2102.js
+          git -C cases diff --check HEAD^ HEAD
+          cp cases/tests/run_manager3_recovery_archive_2102.js review/tests/
+          cd review
+          node tests/run_manager3_recovery_archive_2102.js
