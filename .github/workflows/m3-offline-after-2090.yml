@@ -1,0 +1,33 @@
+name: Manager3 evidence after the locked observation (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-after-2090']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 552bb37347a0aa5dcae8dc2cca746e831b9647ba
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Compare original and candidate on native job fixtures only
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          test "$(git rev-parse HEAD^^)" = 9e48bd98ab02d90254e7eda15c5d337016fc5052
+          git diff --check HEAD^^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/before" HEAD^^
+          cp tests/manager3_after_observation.js tests/manager3_reconciled_2087_cases.js "$RUNNER_TEMP/before/tests/"
+          (
+            cd "$RUNNER_TEMP/before"
+            node -e "require('node:assert/strict').rejects(require('./tests/manager3_reconciled_2087_cases')(),{code:'manager3_2087_unconfirmed'}).then(()=>console.log('PASS reproduced refusal on installed source before change'))"
+          )
+          python3 -B -c 'from pathlib import Path; import tools.manager3_ui_journal as journal; journal.require_compatible(Path.cwd(),"9e48bd98ab02d90254e7eda15c5d337016fc5052","552bb37347a0aa5dcae8dc2cca746e831b9647ba"); print("PASS committed APP contract unchanged")'
+          node tests/run_manager3_app_admission.js
