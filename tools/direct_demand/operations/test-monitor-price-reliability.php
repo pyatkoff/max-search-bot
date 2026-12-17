@@ -69,6 +69,15 @@ $read=reliability_read($raw);
 reliability_check($read['state']===$last&&$read['trailing_blank_lines']===0,'last_state_changed');
 reliability_check($read['pin']===monitor_hook_cycle_journal_pin($raw),'stream_changed_historical_pin');
 reliability_check($read['attempted_runs']===['run:900000101'=>true,'run:900000102'=>true],'old_attempted_collector_lost');
+$mixed=[$first,$first,$withoutCycle,$last,$withoutCycle];
+$mixedLines=array_map('reliability_line',$mixed);
+$mixedRead=reliability_read(implode('',$mixedLines)."\n");
+reliability_check($mixedRead['state']===$withoutCycle && $mixedRead['trailing_blank_lines']===1
+    && $mixedRead['attempted_runs']===$read['attempted_runs']
+    && $mixedRead['attempted_runs']===monitor_hook_attempted_collector_runs($mixedLines),'history_replay_changed');
+foreach(["{\n","null\n","false\n"] as $invalidLine){
+    reliability_reject(static fn()=>reliability_read($raw.$invalidLine.$raw),'hook_nightly_history_invalid');
+}
 $replay=monitor_hook_nightly_gate($read['state'],$now+120,gmdate('c',$now+120),'900000101',$read['attempted_runs']);
 reliability_check(!$replay['due']&&!$replay['blocked']&&$replay['reason']==='collector_cycle_already_attempted','old_collector_replayed_after_newer_cycle');
 reliability_check(monitor_hook_nightly_gate($read['state'],$now+120,gmdate('c',$now+120),'900000103',$read['attempted_runs'])['due'],'fresh_collector_incorrectly_blocked');
