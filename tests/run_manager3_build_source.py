@@ -4,6 +4,7 @@ from hashlib import sha256
 import fcntl
 from io import BytesIO
 import json
+import os
 from unittest.mock import patch
 import subprocess
 import sys
@@ -81,9 +82,35 @@ class Source(unittest.TestCase):
         self.git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','fixture')
         return self.git('rev-parse', 'HEAD')
 
+    def test_checkout_profile_has_one_canonical_role(self):
+        # The checked-out PR can supply the candidate, never the installed base.
+        default = b'{"schema":"anytour.manager3-read.v1","transcript":"conditional"}\n'
+        full = b'{"schema":"anytour.manager3-read.v1","transcript":"full"}\n'
+        self.assertEqual((ui.DEFAULT_READ, ui.FULL_READ), (default, full))
+        path = ROOT / ui.READ_PROFILE
+        self.assertTrue(path.is_file() and not path.is_symlink())
+        self.assertFalse(path.stat().st_mode & 0o111)
+        checkout = path.read_bytes()
+        # A PR can exercise either profile. The APP deployment checks the exact
+        # installed-source candidate, including when no independent UI is active.
+        if os.environ.get('GITHUB_REF') == 'refs/heads/main' or 'DEPLOY_CHECK_GROUPS' in os.environ:
+            self.assertEqual(checkout, default, 'APP requires the conditional read profile')
+        else:
+            self.assertIn(checkout, (default, full))
+        profile = self.repo / ui.READ_PROFILE
+        profile.write_bytes(default)
+        base = self.commit()
+        self.assertEqual(ui.read_profile_base(self.repo, base), {ui.READ_PROFILE: default})
+        profile.write_bytes(full)
+        candidate = self.commit()
+        with self.assertRaisesRegex(ValueError, 'incompatible Manager3 base read profile'):
+            ui.read_profile_base(self.repo, candidate)
+        with self.assertRaisesRegex(ValueError, 'incompatible Manager3 base read profile'):
+            ui.package(self.repo, candidate, self.commit(ui.INTERFACE['reader.css']), interface=True)
+
     def test_read_profile_with_and_without_interface_changes(self):
         profile = self.repo / 'manager3/read-profile.json'
-        default = (ROOT / 'manager3/read-profile.json').read_bytes()
+        default = ui.DEFAULT_READ
         self.assertEqual(default, b'{"schema":"anytour.manager3-read.v1","transcript":"conditional"}\n')
         profile.write_bytes(default)
         base = self.commit()
@@ -115,7 +142,7 @@ class Source(unittest.TestCase):
 
     def test_reject_unknown_or_noncanonical_profile_before_transfer(self):
         profile = self.repo / 'manager3/read-profile.json'
-        default = (ROOT / 'manager3/read-profile.json').read_bytes()
+        default = ui.DEFAULT_READ
         full = default.replace(b'conditional', b'full')
         profile.write_bytes(default)
         base = self.commit()
