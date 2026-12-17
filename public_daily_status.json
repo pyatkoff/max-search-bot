@@ -1,16 +1,16 @@
 {
     "ok": true,
-    "generated_at": "2026-12-17T00:09:09+00:00",
+    "generated_at": "2026-12-17T02:34:26+00:00",
     "window_type": "calendar_day",
     "window_hours": null,
     "timezone": "Europe/Kaliningrad",
     "channel": "max",
     "summary": {
-        "sessions": 9,
-        "raw_sessions": 9,
+        "sessions": 10,
+        "raw_sessions": 10,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 9,
+            "resolved": 10,
             "unresolved": 0
         },
         "started": 6,
@@ -18,40 +18,40 @@
         "tours_opened": 1,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 0,
-        "manager_requested": 5,
+        "manager_requested": 6,
         "manager_replied": 1,
         "customer_replied_after_manager": 1,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
             "answered_after_90s": 1,
-            "still_unanswered": 3,
+            "still_unanswered": 4,
             "measured_responses": 1,
             "avg_seconds": 3622,
             "max_seconds": 3622
         },
         "drop_points": {
-            "manager_requested": 4,
+            "manager_requested": 5,
             "started_only": 3,
             "customer_replied_after_manager": 1,
             "collecting_needs": 1
         },
         "flags": {
-            "manager_requested_no_reply": 3
+            "manager_requested_no_reply": 4
         },
         "calendar_day": {
-            "conversations_started": 7,
+            "conversations_started": 8,
             "needs_collected_from_started": 0,
             "tours_opened_from_started": 0,
             "site_opened": 0,
             "post_tour_manager_cta_shown": 0,
-            "manager_requested": 3,
+            "manager_requested": 4,
             "manager_replied": 0,
             "customer_replied_after_manager": 1
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-17T00:09:09Z",
+        "sampled_at": "2026-12-17T02:34:26Z",
         "available": true,
         "error": null,
         "mode": "send",
