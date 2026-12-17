@@ -1252,6 +1252,48 @@ if (PHP_OS_FAMILY === 'Linux') {
         file_put_contents($path,$original);
         monitor_price_require(monitor_hook_prepared_history($stream,$path,$bundle)===null,'prepare_missed_replacement');
         $cases+=11;
+        // Interrupted preparation is never a publication receipt. Resume only on the same generation.
+        fclose($stream);
+        $first=json_encode(['nightly_cycle'=>['collector_run_id'=>'731','state'=>'started']])."\n";
+        $second=json_encode(['pending'=>['operation'=>'held'],'price'=>1.0],JSON_PRESERVE_ZERO_FRACTION)."\n";
+        file_put_contents($path,$first.$second);
+        $stream=fopen($path,'r+b');
+        monitor_price_require(flock($stream,LOCK_EX|LOCK_NB),'cursor_lock');
+        monitor_price_require(monitor_hook_prepare_history($stream,$path,$bundle,0)==='partial','cursor_slice');
+        monitor_price_require(monitor_hook_prepared_history($stream,$path,$bundle,$cursor)===null
+            && $cursor['bytes']===strlen($first),'cursor_partial_not_publishable');
+        $out=[];
+        $resumed=MonitorJournalWriter::read($stream,$path,$bundle,$out);
+        monitor_price_require($resumed===monitor_hook_read_history($stream)
+            && $out['journal_resume_bytes']===strlen($first),'cursor_resume');
+        $third=json_encode(['nightly_cycle'=>['collector_run_id'=>'732','state'=>'completed']])."\n";
+        MonitorJournalWriter::beforeAppend($stream);
+        fseek($stream,0,SEEK_END);
+        fwrite($stream,$third);
+        fflush($stream);
+        MonitorJournalWriter::appended($stream,$third);
+        MonitorJournalWriter::finish($stream);
+        $out=[];
+        fseek($stream,0);
+        $hit=MonitorJournalWriter::read($stream,$path,$bundle,$out);
+        monitor_price_require(ftell($stream)===0 && $out['journal_preparation']==='hit'
+            && !isset($out['timings_ms']['journal_read']),'cursor_no_scan');
+        monitor_price_require($hit===monitor_hook_read_history($stream)
+            && $hit['attempted_runs']===['run:731'=>true,'run:732'=>true],'cursor_replay_protection');
+        usleep(2000);
+        file_put_contents($path,str_replace('731','733',$first).$second.$third);
+        $blocked=false;
+        try { MonitorJournalWriter::beforeAppend($stream); }
+        catch (RuntimeException $e) { $blocked=$e->getMessage()==='hook_journal_changed_stop'; }
+        MonitorJournalWriter::finish($stream);
+        monitor_price_require($blocked && monitor_hook_prepared_history($stream,$path,$bundle)===null,'cursor_external_change');
+        monitor_price_require(monitor_hook_prepare_history($stream,$path,$bundle,0)==='partial','cursor_restart');
+        monitor_price_require(monitor_hook_prepare_history($stream,$path,$bundle)==='prepared'
+            && monitor_hook_prepared_history($stream,$path,$bundle)===monitor_hook_read_history($stream),'cursor_warm_resume');
+        $corrupt=str_replace('run:733','run:734',file_get_contents($cache));
+        file_put_contents($cache,$corrupt);
+        monitor_price_require(monitor_hook_prepared_history($stream,$path,$bundle)===null,'cursor_changed_runs');
+        $cases+=10;
     } finally {
         if (is_resource($stream)) fclose($stream);
         foreach ([$path,$cache,$dir.'/old'] as $file) {
