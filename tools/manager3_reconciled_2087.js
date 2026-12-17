@@ -108,4 +108,13 @@ function confirm(result,parent,input,location) {
   H.confirm(result,parent,{record:location.record,publisher:p},'publish');
   return observation;
 }
-module.exports={inventory,evidence,confirm};
+// This specific v3 publication and its bundled predecessor both use the
+// conditional reader. Their byte hashes alone cannot attest the read profile.
+function conditionalResponses(web) {
+  return async (url,options)=>{
+    const response=await web(url,options);
+    R.requireValue(response.headers.get('x-manager3-profile')==='conditional','manager3_web_profile');
+    return response;
+  };
+}
+module.exports={inventory,evidence,confirm,conditionalResponses};

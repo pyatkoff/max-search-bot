@@ -207,7 +207,8 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
       intent_sha256:R.digest(intent),manager3_admitted:false,perform_actions:false,previous,
       ...H.receiptProfile(pin,r,previous,action==='retire',prior),
       served:action==='publish'?pin.assets:prior,retained:action==='publish'?prior:pin.assets}),'manager3_unconfirmed');
-  check(await readback(r,pin,web)===8,'manager3_terminal_web');
+  const request=reconciled ? reconciled.conditionalResponses(web) : web;
+  check(await readback(r,pin,request)===8,'manager3_terminal_web');
   await R.requireOps(read,installed);
   await checkInterval();
   const latest=await R.readRecord(read);

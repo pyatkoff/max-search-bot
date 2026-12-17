@@ -183,6 +183,20 @@ module.exports=async function cases() {
   const result=await test();
   assert.equal(result.ref.artifact,originalId);
   assert.equal(result.proof.receipt.run_id,'49909874713');
+  const url=new URL('https://example.invalid/manager3/assets/release.php');
+  const options={credentials:'omit',cache:'no-store',redirect:'error'};
+  for(const values of [['conditional'],[],['full'],['conditional','full'],['conditional','conditional']]) {
+    const response=new Response('unchanged');
+    for(const value of values)response.headers.append('X-Manager3-Profile',value);
+    const request=M.conditionalResponses(async (input,init)=>{
+      assert.equal(input,url);
+      assert.equal(init,options);
+      return response;
+    });
+    if(values.length===1 && values[0]==='conditional')assert.equal(await request(url,options),response);
+    else await assert.rejects(request(url,options),{code:'manager3_web_profile'});
+    assert.equal(response.bodyUsed,false);
+  }
   assert.equal(result.proof.resources,8);
   assert.throws(()=>M.confirm(result,runs[0],{},{record_digest:'0'.repeat(64)}),R.Refusal);
   const changes=[
