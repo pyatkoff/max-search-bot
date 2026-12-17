@@ -9,6 +9,7 @@ import selectors
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 import run_manager3_build_source as fixture
@@ -48,7 +49,24 @@ class Runtime(unittest.TestCase):
             'workspace.php','runtime.json','manager3.css','reader.css','manager3.js','reader.js'})
 
     def start(self):
-        shutil.copyfile(fixture.ROOT / 'modules/manager3/Runtime.php', self.root / 'Runtime.php')
+        parent = self.root
+        self.root = parent / 'http'
+        self.root.mkdir(mode=0o700)
+        self.bundle = self.bundle.rename(self.root / 'bundle')
+        for name in ['Runtime.php','ReadStore.php']:
+            shutil.copyfile(fixture.ROOT / 'modules/manager3' / name, self.root / name)
+        shutil.copyfile(fixture.ROOT / 'modules/manager3/Sync.php', parent / 'Sync.php')
+        shutil.copyfile(fixture.ROOT / 'tests/support/manager3-sync.php', parent / 'sync.php')
+        self.writer = subprocess.Popen(['php','-d','open_basedir='+str(parent),'-d','display_errors=0',
+            '-d','log_errors=1','sync.php'], cwd=parent, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, env={'PATH':os.environ['PATH']})
+        def finish_writer():
+            _, errors = self.writer.communicate(timeout=5)
+            self.assertEqual(self.writer.returncode,0,errors)
+            self.assertNotRegex(errors,r'PHP (Warning|Notice)')
+        self.addCleanup(finish_writer)
+        self.send('view')
+        self.token = self.send('login')
         shutil.copyfile(fixture.ROOT / 'tests/support/manager3-runtime.php', self.root / 'fixture.php')
         (self.root / 'empty').mkdir()
         server = subprocess.Popen(['php', '-d', 'open_basedir='+str(self.root),
@@ -65,12 +83,24 @@ class Runtime(unittest.TestCase):
             self.assertTrue(selector.select(5))
             self.port = int(re.search(rb'127.0.0.1:(\d+)', server.stderr.readline())[1])
 
+    def send(self,mode,denied=False,**params):
+        self.writer.stdin.write(json.dumps(dict(mode=mode,**params))+'\n')
+        self.writer.stdin.flush()
+        with selectors.DefaultSelector() as selector:
+            selector.register(self.writer.stdout, selectors.EVENT_READ)
+            self.assertTrue(selector.select(5))
+            result = self.writer.stdout.readline().strip()
+        if mode == 'login' and not denied:
+            self.assertTrue(re.fullmatch('[a-f0-9]{64}',result))
+            return result
+        self.assertTrue(result == ('denied' if denied else 'ok'),mode)
+
     def request(self, route, status, body=None, cookie=True, extra=None):
-        headers = {'Cookie':'synthetic=one'} if cookie else {}
+        headers = {'Cookie':'__Host-manager3='+self.token} if cookie else {}
         if body:
             headers.update({'Content-Type':'application/json','Sec-Fetch-Site':'same-origin','X-Manager3-Read':'1'})
             if body['action'] != 'session':
-                headers['X-Manager3-Binding'] = 'a'*64
+                headers['X-Manager3-Binding'] = self.binding
         client = HTTPConnection('127.0.0.1', self.port, timeout=5)
         try:
             client.request('POST' if body else 'GET', route, json.dumps(body) if body else None, headers | (extra or {}))
@@ -88,6 +118,51 @@ class Runtime(unittest.TestCase):
     def test_separate_http_process(self):
         self.start()
         self.check_routes()
+
+    def test_signed_changes(self):
+        self.start()
+        self.send('login',repeat=True,denied=True)
+        self.send('login',age=31,denied=True)
+        self.send('login',swap=True,denied=True)
+        self.send('login',actor=8,denied=True)
+        self.send('view',seq=2,swap=True,denied=True)
+        self.send('view',seq=2,role='admin',denied=True)
+        for ttl in [-1,61]:
+            self.send('view',seq=2,ttl=ttl,denied=True)
+        for mode in ['foreign','extra','tamper','wrong-viewer','missing-file','broken-link','duplicate']:
+            self.send(mode,seq=2,denied=True)
+        api = '/manager/manager3-read.php'
+        session = dict(action='session')
+        first = json.loads(self.request(api,200,session)[0])
+        self.binding = first['binding']
+        query = dict(action='conversation',csrf=first['csrf'],conversation_id=9)
+        media = dict(query,action='attachment',message_id=11,attachment=0,revision='b'*64)
+        self.request(api,200,media)
+        self.send('empty',actor=8)
+        original = self.token
+        self.token = self.send('login',actor=8)
+        self.request(api,403,query)
+        second = json.loads(self.request(api,200,session)[0])
+        self.binding = second['binding']
+        self.request(api,403,dict(media,csrf=second['csrf']))
+        self.send('logout',token=self.token)
+        self.request(api,403,session)
+        self.token, self.binding = original, first['binding']
+        self.request(api,200,query)
+        self.send('empty',seq=3)
+        self.send('view',seq=2,denied=True)
+        self.request(api,403,query)
+        self.request(api,403,media)
+        self.request(api,403,query,extra={'X-Manager3-Transcript':'c'*64})
+        self.send('view',seq=4,role='admin',generation=2)
+        self.request(api,403,session)
+        self.send('login',denied=True)
+        self.token = self.send('login',generation=2)
+        self.request(api,200,session)
+        self.send('view',seq=5,role='admin',generation=2,ttl=2)
+        time.sleep(2.1)
+        self.request(api,403,session)
+        self.send('view',seq=6,role='admin',generation=2,denied=True)
 
     def check_routes(self):
         page, api = '/manager/manager3-preview.php', '/manager/manager3-read.php'
@@ -107,7 +182,11 @@ class Runtime(unittest.TestCase):
         session, headers = self.request(api,200,{'action':'session'})
         self.assertEqual(headers['X-Manager3-Server'], self.pins[5])
         self.assertEqual(json.loads(session)['actorId'],7)
-        inbox = dict(action='inbox', csrf='synthetic-csrf')
+        self.binding = json.loads(session)['binding']
+        inbox = dict(action='inbox', csrf=json.loads(session)['csrf'])
+        self.assertNotIn(inbox['csrf'].encode(),html)
+        self.request(api,403,dict(inbox,csrf='invalid'))
+        self.request(api,401,{'action':'session'},extra={'Cookie':'anytour_manager_panel=synthetic'})
         self.request(api,403,inbox,extra={'X-Manager3-Binding':'b'*64})
         self.assertEqual(json.loads(self.request(api,200,inbox)[0])['conversations'][0]['id'],9)
         query = dict(inbox,action='conversation',conversation_id=9)
@@ -119,12 +198,18 @@ class Runtime(unittest.TestCase):
         media = dict(query,action='attachment',message_id=11,attachment=0,revision='b'*64)
         self.assertEqual(self.request(api,200,media)[0],b'Synthetic file')
         self.request(api,403,dict(query,conversation_id=10))
-        (self.root / 'revoked').touch()
+        self.send('revoke',seq=2)
+        self.send('view',repeat=True,denied=True)
+        self.send('view',seq=3,denied=True)
+        self.send('login',denied=True)
         self.request(page,302)
         for body in [dict(action='session'),inbox,query,media]:
             self.request(api,403,body)
         self.request(api,403,query,extra=follow)
-        (self.root / 'revoked').unlink()
+        self.send('view',seq=3,generation=2)
+        self.request(api,403,query)
+        self.token = self.send('login',generation=2)
+        self.request(api,403,query)
         for name in ['reader.js','Manager3ReadHttp.php','runtime.json']:
             path = self.bundle / name
             original = path.read_bytes()
