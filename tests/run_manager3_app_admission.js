@@ -184,6 +184,8 @@ async function main() {
   }
   await require('./manager3_operation_cases')({setup,result,f});
   await require('./manager3_observed_2079_cases')();
+  await require('./manager3_inspect_origin_2110_cases')();
+  require('./manager3_inspect_evidence_2110_cases');
   await require('./manager3_reconciled_2087_cases')();
   await require('./manager3_returned_2100_cases')();
   await require('./manager3_history_windows')({setup,result});
