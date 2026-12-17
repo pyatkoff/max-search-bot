@@ -54,8 +54,10 @@ function hook_journal(string $op):?array {
 }
 function hook_append($lock,array $state):void {
     $raw=json_encode($state,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+    MonitorJournalWriter::beforeAppend($lock);
     hook_need(fseek($lock,0,SEEK_END)===0&&fwrite($lock,$raw)===strlen($raw)&&fflush($lock),'hook_journal_write_failed');
     if(function_exists('fsync'))hook_need(fsync($lock),'hook_journal_sync_failed');
+    MonitorJournalWriter::appended($lock,$raw);
 }
 function hook_get(string $url,int $max=4000000,int $timeout=40):string {
     $u=parse_url($url);hook_need(($u['scheme']??'')==='https'&&in_array($u['host']??'',['anytoour.ru','app.anytoour.ru'],true),'hook_read_host_invalid');
@@ -584,7 +586,7 @@ function hook_output_and_exit(array $out,$lock=null):void {
     $out=array_replace($out,monitor_hook_result_summary($out));
     if (isset($out['promoted_posts']) && $out['promoted_posts']['status'] !== 'checked_eligible'
         && $out['result_status'] === 'completed') $out['result_status'] = 'partial';
-    if(is_resource($lock)){flock($lock,LOCK_UN);fclose($lock);}
+    if(is_resource($lock)){MonitorJournalWriter::finish($lock);flock($lock,LOCK_UN);fclose($lock);}
     echo 'MONITOR_POST_FEED_RESULT='.json_encode($out,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
     exit($out['ok']?0:2);
 }
@@ -1664,9 +1666,8 @@ try{
         hook_need(!is_link($path)&&is_array($opened)&&is_array($named)&&$opened['dev']===$named['dev']&&$opened['ino']===$named['ino'],'hook_journal_identity_changed_stop');
         // A deploy may have completed between the first check and our lock. No state is appended until this check passes.
         hook_need(hook_measure($out,'runtime_validation',fn()=>hook_runtime())===$installed,'hook_runtime_changed');
-        $prepared=$native?hook_measure($out,'journal_prepared_read',fn()=>monitor_hook_prepared_history($lock,$path,hash_file('sha256',__FILE__))):null;
-        if($native)$out['journal_preparation']=$prepared===null?'miss':'hit';
-        $history=$prepared??hook_measure($out,'journal_read',fn()=>monitor_hook_read_history($lock));
+        $history=$native ? MonitorJournalWriter::read($lock,$path,hash_file('sha256',__FILE__),$out)
+            : hook_measure($out,'journal_read',fn()=>monitor_hook_read_history($lock));
         clearstatcache(true,$path);$after=fstat($lock);$named=lstat($path);
         foreach(['dev','ino','size','mtime','ctime'] as $key)hook_need(($after[$key]??null)===$opened[$key]&&($named[$key]??null)===$opened[$key],'hook_journal_changed_stop');
         if($inspect){flock($lock,LOCK_UN);fclose($lock);$lock=null;}

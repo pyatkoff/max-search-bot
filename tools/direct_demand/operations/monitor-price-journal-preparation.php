@@ -38,7 +38,7 @@ function monitor_hook_journal_generation($stream, string $path): ?string
     return $generation;
 }
 
-function monitor_hook_prepared_history($stream, string $path, string $bundleSha): ?array
+function monitor_load_cursor($stream, string $path, string $bundleSha): ?array
 {
     $generation = monitor_hook_journal_generation($stream, $path);
     if ($generation === null) {
@@ -64,58 +64,152 @@ function monitor_hook_prepared_history($stream, string $path, string $bundleSha)
             return null;
         }
         try {
-            $value = json_decode(stream_get_contents($file, 16000000), true, 128, JSON_THROW_ON_ERROR);
+            $raw = stream_get_contents($file, 16000000);
+            if (strlen($raw) !== $opened['size'] || substr($raw,64,1) !== "\n"
+                || !hash_equals(hash('sha256',substr($raw,65)),substr($raw,0,64))) return null;
+            $value = json_decode(substr($raw,65), true, 128, JSON_THROW_ON_ERROR);
         } catch (JsonException|TypeError) {
             return null;
         }
-        if (!is_array($value) || ($value['schema'] ?? null) !== 1
+        $cursor = $value['cursor'] ?? null;
+        if (($value['schema'] ?? null) !== 2 || ($value['php'] ?? null) !== PHP_VERSION_ID
             || ($value['bundle_sha256'] ?? null) !== $bundleSha
             || ($value['generation'] ?? null) !== $generation
-            || ($value['history']['pin']['bytes'] ?? null) !== $journal['size']
-            || !is_string($value['history']['pin']['sha256'] ?? null)
-            || preg_match('/\A[a-f0-9]{64}\z/D', $value['history']['pin']['sha256']) !== 1
-            || !array_key_exists('state', $value['history'])
-            || !is_array($value['history']['attempted_runs'] ?? null)
-            || !is_int($value['history']['trailing_blank_lines'] ?? null)
-            || monitor_hook_journal_generation($stream, $path) !== $generation) {
+            || !is_array($cursor) || array_keys($cursor) !== array_keys(monitor_history_cursor())
+            || !is_int($cursor['bytes']) || $cursor['bytes'] < 0 || $cursor['bytes'] > $journal['size']
+            || !is_int($cursor['lines']) || !is_int($cursor['trailingBlankLines'])
+            || !is_array($cursor['attempted']) || !is_string($cursor['hash'])
+            || monitor_hook_journal_generation($stream,$path) !== $generation) return null;
+        // Only the engine's exact SHA-256 layout, no arbitrary objects or references.
+        $encoded = base64_decode($cursor['hash'],true);
+        if (!is_string($encoded) || strlen($encoded)>512 ||
+            !preg_match('/\AO:11:"HashContext":5:\{i:0;s:6:"sha256";i:1;i:0;i:2;a:11:\{(?:i:[0-9];i:-?[0-9]{1,10};){10}i:10;s:64:".{64}";\}i:3;i:2;i:4;a:0:\{\}\}\z/sD',$encoded)) return null;
+        try {
+            $ctx = unserialize($encoded,['allowed_classes'=>[HashContext::class],'max_depth'=>3]);
+            if (!$ctx instanceof HashContext || serialize($ctx)!==$encoded
+                || hash_final(hash_copy($ctx))!==($value['pin']??null)) return null;
+            $cursor['hash']=$ctx;
+            return $cursor;
+        } catch (Throwable) {
             return null;
         }
-        return $value['history'];
     } finally {
         fclose($file);
     }
 }
 
-function monitor_hook_prepare_history($stream, string $path, string $bundleSha): string
+function monitor_save_cursor($stream,string $path,string $bundleSha,string $generation,array $cursor):string
 {
-    if (monitor_hook_prepared_history($stream, $path, $bundleSha) !== null) {
-        return 'current';
-    }
-    $generation = monitor_hook_journal_generation($stream, $path);
-    if ($generation === null) {
-        return 'unavailable';
-    }
-    $history = monitor_hook_read_history($stream);
-    if (monitor_hook_journal_generation($stream, $path) !== $generation) {
-        return 'changed';
-    }
-    $json = json_encode(['schema'=>1,'bundle_sha256'=>$bundleSha,'generation'=>$generation,'history'=>$history],
+    $pin=hash_final(hash_copy($cursor['hash']));
+    $ctx=base64_encode(serialize($cursor['hash']));
+    // Do not mutate a referenced field in the live reader.
+    unset($cursor['hash']);
+    $cursor=['hash'=>$ctx]+$cursor;
+    $json=json_encode(['schema'=>2,'php'=>PHP_VERSION_ID,'bundle_sha256'=>$bundleSha,
+        'generation'=>$generation,'pin'=>$pin,'cursor'=>$cursor],
         JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION|JSON_THROW_ON_ERROR);
-    if (strlen($json) > 16000000) {
-        return 'unavailable';
-    }
-    $temp = tempnam(dirname($path), '.price-history-');
-    if ($temp === false || dirname($temp) !== dirname($path)) {
+    $json=hash('sha256',$json)."\n".$json;
+    if (strlen($json)>16000000) return 'unavailable';
+    $temp=tempnam(dirname($path),'.price-history-');
+    if ($temp===false || dirname($temp)!==dirname($path)) {
         if (is_string($temp)) unlink($temp);
         return 'unavailable';
     }
     try {
-        if (!chmod($temp, 0600) || file_put_contents($temp, $json) !== strlen($json)
-            || monitor_hook_journal_generation($stream, $path) !== $generation) {
-            return 'changed';
-        }
-        return rename($temp, $path.'.prepared-v1.json') ? 'prepared' : 'unavailable';
+        if (!chmod($temp,0600) || file_put_contents($temp,$json)!==strlen($json)
+            || monitor_hook_journal_generation($stream,$path)!==$generation) return 'changed';
+        return rename($temp,$path.'.prepared-v1.json')?'prepared':'unavailable';
     } finally {
         if (is_file($temp)) unlink($temp);
+    }
+}
+
+function monitor_hook_prepared_history($stream,string $path,string $bundleSha,?array &$cursor=null):?array
+{
+    $cursor=monitor_load_cursor($stream,$path,$bundleSha);
+    return $cursor!==null && $cursor['bytes']===fstat($stream)['size'] ? monitor_history_result($cursor) : null;
+}
+
+function monitor_hook_prepare_history($stream,string $path,string $bundleSha,?int $stop=null):string
+{
+    // Reserve 20 seconds for checkpoint serialization, fs operations and process shutdown.
+    $stop??=hrtime(true)+80000000000;
+    $generation=monitor_hook_journal_generation($stream,$path);
+    if ($generation===null) return 'unavailable';
+    if (monitor_hook_prepared_history($stream,$path,$bundleSha,$cursor)!==null) return 'current';
+    $cursor??=monitor_history_cursor();
+    monitor_history_scan($stream,$cursor,$stop);
+    $status=monitor_save_cursor($stream,$path,$bundleSha,$generation,$cursor);
+    return $status==='prepared' && $cursor['bytes']<fstat($stream)['size'] ? 'partial' : $status;
+}
+
+/** Lifetime is one native CLI invocation, strictly inside the journal's exclusive lock. */
+final class MonitorJournalWriter
+{
+    private static ?self $active=null;
+    private bool $dirty=false;
+
+    private function __construct(private $stream,private string $path,private string $bundle,
+        private string $generation,private array $cursor) {}
+
+    public static function read($stream,string $path,string $bundle,array &$out):array
+    {
+        self::$active=null;
+        $generation=monitor_hook_journal_generation($stream,$path);
+        $prepared=hook_measure($out,'journal_prepared_read',static function()use($stream,$path,$bundle,&$cursor){
+            return monitor_hook_prepared_history($stream,$path,$bundle,$cursor);
+        });
+        $out['journal_preparation']=$prepared===null?'miss':'hit';
+        $cursor??=monitor_history_cursor();
+        $out['journal_resume_bytes']=$cursor['bytes'];
+        $history=$prepared??hook_measure($out,'journal_read',static function()use($stream,&$cursor){
+            monitor_history_scan($stream,$cursor);
+            return monitor_history_result($cursor);
+        });
+        if ($generation!==null) {
+            monitor_price_require(monitor_hook_journal_generation($stream,$path)===$generation
+                && $cursor['bytes']===fstat($stream)['size'],'hook_journal_changed_stop');
+            self::$active=new self($stream,$path,$bundle,$generation,$cursor);
+            self::$active->dirty=$prepared===null;
+        }
+        return $history;
+    }
+
+    public static function beforeAppend($stream):void
+    {
+        $writer=self::$active;
+        if ($writer!==null && $writer->stream===$stream) {
+            monitor_price_require(monitor_hook_journal_generation($stream,$writer->path)===$writer->generation,
+                'hook_journal_changed_stop');
+        }
+    }
+
+    /** Called only after a successful durable append. A cache failure must never retry that write. */
+    public static function appended($stream,string $raw):void
+    {
+        $writer=self::$active;
+        if ($writer===null || $writer->stream!==$stream) return;
+        self::$active=null;
+        try {
+            if ($writer->cursor['bytes']+strlen($raw)!==fstat($stream)['size']) return;
+            monitor_history_accept($writer->cursor,$raw);
+            $writer->dirty=true;
+            $writer->generation=monitor_hook_journal_generation($stream,$writer->path)??'';
+            if ($writer->generation!=='') self::$active=$writer;
+        } catch (Throwable) {
+            // The authoritative journal remains readable by the cold path.
+        }
+    }
+
+    public static function finish($stream):void
+    {
+        $writer=self::$active;
+        self::$active=null;
+        if ($writer===null || !$writer->dirty || $writer->stream!==$stream) return;
+        try {
+            monitor_save_cursor($stream,$writer->path,$writer->bundle,$writer->generation,$writer->cursor);
+        } catch (Throwable) {
+            // A missing generation is always a cache miss.
+        }
     }
 }
