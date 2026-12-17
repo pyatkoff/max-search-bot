@@ -1,0 +1,73 @@
+name: Manager3 v3 profile strict (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-profile-headers-strict']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7ba46e7e365f645f7a801928307252b2a7372ce6
+          path: review
+          persist-credentials: false
+          fetch-depth: 24
+      - uses: actions/checkout@v4
+        with:
+          ref: 6a66a4c2cb1b54d37cb259e719966fbc2c296d63
+          path: active
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/checkout@v4
+        with:
+          ref: 98b06a06ce9f1d88752d4c791ef36a7d48704610
+          path: record
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /deploy_status.json
+      - uses: actions/checkout@v4
+        with:
+          ref: 6c1345a856f30c253bb5b695867426e7ec75d201
+          path: cases
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /tests/run_manager3_profile_headers.js
+      - name: Rebuild both immutable packages and check the profile on synthetic responses
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          test "$(git -C review rev-parse HEAD^{tree})" = dc763fe1644437ee107b34ed3e19428c7deb9d18
+          git -C review diff --check 355dc7a8fd632bd93449e596f91bce22a8c0a864 HEAD
+          git -C review fetch --no-tags --depth=2 "$PWD/active" HEAD
+          python3 -B - "$PWD" <<'PY'
+          from pathlib import Path
+          import sys
+          root=Path(sys.argv[1])
+          sys.path.insert(0,str(root/'review/tools'))
+          import manager3_ui_package as ui
+          base='5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4'
+          repo=root/'review'
+          _,active=ui.package(repo,base,'6a66a4c2cb1b54d37cb259e719966fbc2c296d63',interface=True)
+          core=ui.read_blobs(repo,base,ui.INTERFACE_CORE)
+          bundled={name:core[path] for name,path in ui.INTERFACE.items()}
+          bundled['reader.js']=ui._reader(core,core)
+          for label,files in [('active',active),('bundled',bundled)]:
+              out=root/'assets'/label
+              out.mkdir(parents=True)
+              for name in ui.INTERFACE:
+                  (out/name).write_bytes(files[name])
+          PY
+          cp cases/tests/run_manager3_profile_headers.js review/tests/
+          cd review
+          node -e "require('./tests/manager3_reconciled_2087_cases')().catch(e=>{console.error(e);process.exitCode=1;})"
+          sed '/^module.exports=/,$d' tests/manager3_reconciled_2087_cases.js > tests/snapshot2087.js
+          echo 'module.exports={runs,files,publish,stopped,verified,original,observation};' >> tests/snapshot2087.js
+          node tests/run_manager3_profile_headers.js strict ../record/deploy_status.json ../assets
