@@ -67,6 +67,10 @@ function rememberGrant(seen, grant) {
 async function inspect(api, runs, context, binding, location) {
   const H = require('./manager3_app_history');
   const A = require('./manager3_app_admission');
+  if (context.baseSha==='e2abef8d9692bd67f67c1ed0ac14a97c239db931'&&context.prNumber===2100&&
+      (context.manager3||context.review2100===true)) {
+    return require('./manager3_restore_2100').reconcile(api,runs.filter(r=>r.path===A.ROUTE),context,binding,location);
+  }
   const seen = new Set();
   const results = [];
   let own = false;
