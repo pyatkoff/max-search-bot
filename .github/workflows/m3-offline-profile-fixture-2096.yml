@@ -1,0 +1,41 @@
+name: Manager3 conditional APP and full candidate fixtures (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-profile-fixture-2096']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cf7496e44d084131a9afa01d2632876ef164c5c3
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 468e3dbf621a0b8af781c129f8432ff9ab9fda04
+          path: candidate
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Run source suite against APP and the complete Manager3 regression against the exact candidate
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          test "$(git rev-parse HEAD^)" = 9e48bd98ab02d90254e7eda15c5d337016fc5052
+          test "$(git -C candidate rev-parse HEAD^)" = 9e48bd98ab02d90254e7eda15c5d337016fc5052
+          test "$(git diff --name-only HEAD^ HEAD)" = tests/run_manager3_build_source.py
+          git diff --check HEAD^ HEAD
+          git worktree add --detach "$RUNNER_TEMP/fixture" HEAD
+          git -C candidate worktree add --detach "$RUNNER_TEMP/full" HEAD
+          cd "$RUNNER_TEMP/fixture"
+          python3 -B tests/run_manager3_build_source.py -v
+          cp tests/run_manager3_build_source.py "$RUNNER_TEMP/full/tests/"
+          cd "$RUNNER_TEMP/full"
+          test "$(git diff --name-only)" = tests/run_manager3_build_source.py
+          php tests/run_manager3_preview_regression.php
