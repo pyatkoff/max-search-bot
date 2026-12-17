@@ -249,3 +249,123 @@ for(const j of jobs)for(const step of j.steps) {
 assert.throws(()=>M.shape(run,jobs,[{}]),R.Refusal);
 assert.throws(()=>M.shape(run,jobs.slice(1),artifacts),R.Refusal);
 console.log('PASS incident 2110 origin, jobs and exact unpublished restore');
+const denied={...run,...{
+  "id": 50104764190,
+  "head_sha": "2e60e11988bae016b6a78b51fa1d8726b8835996",
+  "head_branch": "ops/trace-pr2110-20261217",
+  "workflow_id": 454798596,
+  "path": ".github/workflows/manager3-ui-route.yml",
+  "run_attempt": 1,
+  "status": "completed",
+  "conclusion": "failure",
+  "event": "push",
+  "display_title": "m3-ui:v2:::",
+  "created_at": "2026-12-17T16:44:32Z",
+  "updated_at": "2026-12-17T16:45:31Z"
+}};
+const refusedJobs=[
+  {
+    "id": 154485569893,
+    "run_id": 50104764190,
+    "run_attempt": 1,
+    "head_sha": "2e60e11988bae016b6a78b51fa1d8726b8835996",
+    "name": "inspect-2110",
+    "status": "completed",
+    "conclusion": "failure",
+    "steps": [
+      {
+        "name": "Set up job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 1,
+        "started_at": "2026-12-17T16:44:37Z",
+        "completed_at": "2026-12-17T16:44:40Z"
+      },
+      {
+        "name": "Run actions/checkout@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 2,
+        "started_at": "2026-12-17T16:44:40Z",
+        "completed_at": "2026-12-17T16:44:47Z"
+      },
+      {
+        "name": "Authenticate the original receipt and the exact reviewed inspection",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 3,
+        "started_at": "2026-12-17T16:44:47Z",
+        "completed_at": "2026-12-17T16:45:06Z"
+      },
+      {
+        "name": "Read the original locked journal and both retained interfaces",
+        "status": "completed",
+        "conclusion": "failure",
+        "number": 4,
+        "started_at": "2026-12-17T16:45:06Z",
+        "completed_at": "2026-12-17T16:45:28Z"
+      },
+      {
+        "name": "Check the exact committed v2 publish and active pointer",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 5,
+        "started_at": "2026-12-17T16:45:28Z",
+        "completed_at": "2026-12-17T16:45:28Z"
+      },
+      {
+        "name": "Preserve the read-only observation of the original publish",
+        "status": "completed",
+        "conclusion": "skipped",
+        "number": 6,
+        "started_at": "2026-12-17T16:45:28Z",
+        "completed_at": "2026-12-17T16:45:28Z"
+      },
+      {
+        "name": "Post Run actions/checkout@v4",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 12,
+        "started_at": "2026-12-17T16:45:28Z",
+        "completed_at": "2026-12-17T16:45:28Z"
+      },
+      {
+        "name": "Complete job",
+        "status": "completed",
+        "conclusion": "success",
+        "number": 13,
+        "started_at": "2026-12-17T16:45:28Z",
+        "completed_at": "2026-12-17T16:45:28Z"
+      }
+    ]
+  },
+  {
+    "id": 154485573103,
+    "run_id": 50104764190,
+    "run_attempt": 1,
+    "head_sha": "2e60e11988bae016b6a78b51fa1d8726b8835996",
+    "name": "prepare",
+    "status": "completed",
+    "conclusion": "skipped",
+    "steps": []
+  },
+  {
+    "id": 154485574274,
+    "run_id": 50104764190,
+    "run_attempt": 1,
+    "head_sha": "2e60e11988bae016b6a78b51fa1d8726b8835996",
+    "name": "manager3-interface",
+    "status": "completed",
+    "conclusion": "skipped",
+    "steps": []
+  }
+];
+M.deniedRead(denied,refusedJobs,[]);
+for(const key of Object.keys(denied))assert.throws(()=>M.deniedRead({...denied,[key]:null},refusedJobs,[]),R.Refusal);
+assert.throws(()=>M.deniedRead(denied,refusedJobs,[{}]),R.Refusal);
+for(const job of refusedJobs) {
+  const before=job.conclusion;
+  job.conclusion='success';
+  assert.throws(()=>M.deniedRead(denied,refusedJobs,[]),R.Refusal);
+  job.conclusion=before;
+}

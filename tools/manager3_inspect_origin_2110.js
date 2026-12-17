@@ -6,7 +6,7 @@ const R=require('./deployment_release');
 const A=require('./manager3_app_admission');
 const check=R.requireValue;
 const base='d22a1902fcf3f9e7b86b7f43afa9a3b82307e878';
-const review='prep/m3-trace-2110-20261217',branch='ops/trace-pr2110-20261217';
+const review='prep/m3-read-2110-20261217',branch='ops/read-pr2110-20261217';
 const ref='refs/heads/'+branch;
 const routes={
   [A.ROUTE]:{id:454798596,job:'inspect-2110',skipped:['prepare','manager3-interface']},

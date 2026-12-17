@@ -15,7 +15,7 @@ CHANNEL = 'tools/manager3_inspect_channel_2110.sh'
 HELPER = 'tools/manager3_inspect_2110.py'
 PINS = runpy.run_path(str(ROOT / HELPER))
 RETAINED = PINS['RETAINED']
-REF = 'refs/heads/ops/trace-pr2110-20261217'
+REF = 'refs/heads/ops/read-pr2110-20261217'
 FINGERPRINT = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0'
 
 

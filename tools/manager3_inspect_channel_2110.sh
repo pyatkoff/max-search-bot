@@ -4,7 +4,7 @@ set +x
 exec 3>&2 2>/dev/null
 set -euo pipefail
 umask 077
-[[ $# == 0 && "$GITHUB_REF" == refs/heads/ops/trace-pr2110-20261217 ]]
+[[ $# == 0 && "$GITHUB_REF" == refs/heads/ops/read-pr2110-20261217 ]]
 [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
 [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9._:-]*$ && "$DEPLOY_USER" =~ ^[a-zA-Z0-9_][a-zA-Z0-9._-]*$ ]]
 [[ -n "$KEY_VALUE" && "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" ]]
@@ -17,7 +17,7 @@ for path in tools/manager3_inspect_channel_2110.sh "$helper"; do
   git cat-file blob "$GITHUB_SHA:$path" | cmp -s - "$path"
 done
 program="$(cat "$helper")"
-[[ "$(printf '%s\n' "$program" | sha256sum)" == 'fed4f63d384a9131e2382aa185fabcbf0e685ef20f552488bbbf231e034e849d  -' ]]
+[[ "$(printf '%s\n' "$program" | sha256sum)" == 'fc5ee389f2300289dc3fe4fd8937973c6cc34c787f08fd60dff964ad2d4dbce4  -' ]]
 
 # Kept byte-identical to the installed transport's connection setup.
 work="$(mktemp -d "$RUNNER_TEMP/manager3-transport.XXXXXXXX")"

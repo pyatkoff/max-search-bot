@@ -19,7 +19,7 @@ import types
 
 SCHEMA = 'anytour.manager3-inspect-2110.v1'
 APP = 'd22a1902fcf3f9e7b86b7f43afa9a3b82307e878'
-WAIT = 14.5
+WAIT = 120.0
 # Fixed exit codes only. No path, exception or private byte crosses the channel.
 stage = 20
 # The last two records at #2060 already bound the original legacy pair.

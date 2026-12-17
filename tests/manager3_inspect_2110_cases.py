@@ -184,7 +184,7 @@ class Inspect2110Cases(unittest.TestCase):
             def advance(delay):
                 self.assertGreater(delay, 0)
                 clock.monotonic.return_value += delay
-                self.assertLessEqual(clock.monotonic.return_value, 15)
+                self.assertLessEqual(clock.monotonic.return_value, 120)
 
             clock.sleep.side_effect = advance
             with self.assertRaises(BlockingIOError):

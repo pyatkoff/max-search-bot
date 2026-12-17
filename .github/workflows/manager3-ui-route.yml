@@ -3,7 +3,7 @@ name: Manager3 independent interface v2
 run-name: "m3-ui:v2:${{ inputs.action }}:${{ inputs.slot_id }}:${{ inputs.grant_at }}"
 on:
   push:
-    branches: [ops/trace-pr2110-20261217]
+    branches: [ops/read-pr2110-20261217]
   workflow_dispatch:
     inputs:
       action:
@@ -144,9 +144,9 @@ jobs:
   inspect-2110:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' &&
-      github.ref == 'refs/heads/ops/trace-pr2110-20261217' && github.event.created == true &&
+      github.ref == 'refs/heads/ops/read-pr2110-20261217' && github.event.created == true &&
       github.event.deleted == false && github.event.forced == false && github.event.sender.id == 226193297 &&
-      github.run_attempt == 1 && github.workflow_ref == 'pyatkoff/max-search-bot/.github/workflows/manager3-ui-route.yml@refs/heads/ops/trace-pr2110-20261217'
+      github.run_attempt == 1 && github.workflow_ref == 'pyatkoff/max-search-bot/.github/workflows/manager3-ui-route.yml@refs/heads/ops/read-pr2110-20261217'
     concurrency:
       group: production-deploy
       cancel-in-progress: false

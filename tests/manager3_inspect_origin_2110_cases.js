@@ -3,7 +3,7 @@
 const assert=require('node:assert/strict');
 const {origin}=require('../tools/manager3_inspect_origin_2110');
 const R=require('../tools/deployment_release');
-const branch='ops/trace-pr2110-20261217',review='prep/m3-trace-2110-20261217';
+const branch='ops/read-pr2110-20261217',review='prep/m3-read-2110-20261217';
 const source='a'.repeat(40),main='d22a1902fcf3f9e7b86b7f43afa9a3b82307e878';
 const repo={id:1342493152,full_name:R.REPOSITORY},actor={id:226193297,login:'pyatkoff'};
 const list=(field,rows)=>({total_count:rows.length,[field]:rows});

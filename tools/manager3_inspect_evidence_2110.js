@@ -81,9 +81,24 @@ function reading(value) {
     value.confirmed_run===String(prior)&&value.failed_run_in_journal===false&&
     value.pending===false&&value.perform_actions===false&&value.php_assets===8,'unconfirmed_journal');
 }
+const refused=50104764190;
+function deniedRead(run,jobs,files) {
+  R.runIdentity(run,{id:refused,attempt:1,head:'2e60e11988bae016b6a78b51fa1d8726b8835996',workflow:A.ROUTE,
+    event:'push',branch:'ops/trace-pr2110-20261217',conclusion:'failure'});
+  check(A.repository(run.repository)&&A.repository(run.head_repository)&&run.workflow_id===454798596&&
+    run.actor?.id===A.OWNER&&run.triggering_actor?.id===A.OWNER&&run.display_title==='m3-ui:v2:::'&&
+    run.created_at==='2026-12-17T16:44:32Z'&&run.updated_at==='2026-12-17T16:45:31Z'&&files.length===0&&
+    R.digest(projectJobs(jobs))==='b66e81bbe850680e3781aa327008673e2fbcb53c8327571c578e6f9c46211e26','changed_inspection_refusal');
+}
+async function checkDenied(get,list) {
+  const request='/actions/runs/'+refused;
+  deniedRead(await get(request),await list(request+'/attempts/1/jobs?per_page=100','jobs'),
+    await list(request+'/artifacts?per_page=100','artifacts'));
+}
 async function evidence(api,own,web=fetch) {
   const get=path=>api('GET',R.API_ROOT+path);
   const list=async(path,key)=>R.boundedList(await get(path),key,'incomplete_list');
+  await checkDenied(get,list);
   const prefix='/actions/runs/'+id;
   const run=await get(prefix);
   const artifacts=await list(prefix+'/artifacts?per_page=100','artifacts');
@@ -115,13 +130,13 @@ async function evidence(api,own,web=fetch) {
   const inventory=await list('/actions/workflows/manager3-ui-route.yml/runs?created='+
     encodeURIComponent('>='+published.slot.grant_at)+'&per_page=100','workflow_runs');
   const past=inventory.filter(r=>r.id!==own);
-  check(inventory.length===3&&R.same(past.map(r=>r.id).sort(),[prior,id])&&
+  check(inventory.length===4&&R.same(past.map(r=>r.id).sort(),[prior,id,refused])&&
     past.every(r=>r.status==='completed'&&r.run_attempt===1&&r.conclusion===(r.id===prior?'success':'failure')),
     'changed_inventory');
   check((await R.readRecord(api)).record_digest===record&&(await get('/git/ref/heads/main')).object?.sha===input.base&&
     R.same(pull,await A.current(get,input,current.record.repository_release.closure)),'changed_app');
 }
-module.exports={shape,reading,evidence};
+module.exports={shape,reading,evidence,deniedRead};
 if(require.main===module)(async()=>{
   const env=process.env;
   check(process.argv.length===3,'arguments');
