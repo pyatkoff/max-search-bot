@@ -1,0 +1,94 @@
+name: Manager3 receipt verification across two projected APP updates (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-verify-2098']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1591109fe1cdca584d7495e82f4e6d6ba39c05c5
+          path: checks
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/checkout@v4
+        with:
+          ref: 9b597a6de96585edc18dba4c1315b0bb1563b2c3
+          path: review
+          persist-credentials: false
+          fetch-depth: 16
+      - uses: actions/checkout@v4
+        with:
+          ref: 552bb37347a0aa5dcae8dc2cca746e831b9647ba
+          path: delta
+          persist-credentials: false
+          fetch-depth: 4
+      - uses: actions/checkout@v4
+        with:
+          ref: 6a66a4c2cb1b54d37cb259e719966fbc2c296d63
+          path: active
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: actions/checkout@v4
+        with:
+          ref: 98b06a06ce9f1d88752d4c791ef36a7d48704610
+          path: record
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /deploy_status.json
+      - name: Verify the pinned sources and project only the five reviewed files
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          test "$(git -C checks rev-parse HEAD^)" = 9e48bd98ab02d90254e7eda15c5d337016fc5052
+          test "$(git -C delta rev-parse HEAD^^)" = 9e48bd98ab02d90254e7eda15c5d337016fc5052
+          test "$(git -C review rev-parse HEAD^1)" = 9e48bd98ab02d90254e7eda15c5d337016fc5052
+          test "$(git -C review rev-parse HEAD^2)" = e69314159966c211f36450fca97f5eff84dd4dc2
+          test "$(git -C review rev-parse HEAD^{tree})" = 790ff0109142fca35747f570afa16ff09d412fd1
+          test "$(git -C delta rev-parse HEAD^{tree})" = bb8c9f9bde811d7bf6f1aee6ecaf0205fc742676
+          git -C checks diff --check HEAD^ HEAD
+          git -C review fetch --no-tags --depth=2 "$PWD/active" HEAD
+          git -C review worktree add --detach "$PWD/projected" HEAD
+          git -C delta diff --binary HEAD^^ HEAD | git -C projected apply --index -
+          git -C projected diff --cached --check
+          test "$(git -C projected diff --cached --name-only | wc -l)" = 5
+          test "$(git -C projected diff HEAD^1 --name-only | wc -l)" = 6
+          git -C projected -c user.name='Synthetic APP fixture' -c user.email=fixture@example.invalid commit --quiet -m 'Ephemeral APP tree for verifier'
+          git -C projected rev-parse HEAD^{tree}
+          python3 -B - "$PWD" <<'PY'
+          from pathlib import Path
+          import sys
+          root=Path(sys.argv[1])
+          sys.path.insert(0,str(root/'projected/tools'))
+          import manager3_ui_package as ui
+          base='5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4'
+          repo=root/'projected'
+          _,active=ui.package(repo,base,'6a66a4c2cb1b54d37cb259e719966fbc2c296d63',interface=True)
+          core=ui.read_blobs(repo,base,ui.INTERFACE_CORE)
+          bundled={name:core[path] for name,path in ui.INTERFACE.items()}
+          bundled['reader.js']=ui._reader(core,core)
+          for label,files in [('active',active),('bundled',bundled)]:
+              out=root/'assets'/label
+              out.mkdir(parents=True)
+              for name in ui.INTERFACE:
+                  (out/name).write_bytes(files[name])
+          PY
+      - name: Compare complete verifiers with in-memory APP, HTTP and Actions responses
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          for dir in review projected; do
+            cp checks/tests/run_manager3_verify_2098.js "$dir/tests/"
+            sed '/^module.exports=/,$d' checks/tests/manager3_reconciled_2087_cases.js > "$dir/tests/snapshot2098.js"
+            echo 'module.exports={runs,files,publish,stopped,verified,original,observation};' >> "$dir/tests/snapshot2098.js"
+          done
+          (cd review && node tests/run_manager3_verify_2098.js before ../record/deploy_status.json ../assets)
+          (cd projected && node tests/run_manager3_verify_2098.js after ../record/deploy_status.json ../assets)
