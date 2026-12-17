@@ -196,6 +196,9 @@ for (const width of [390,1160]) for(const profile of ['conditional','full']){
       await check(0,'before');
       await check(1,'before');
       await page.locator('.m3in-search').fill('Мария');
+      // A review-only contact is searchable in Dialogues, outside the Ideas queue.
+      await page.locator('.m3in-show-matches').click();
+      await expect(page.locator('.m3in-search')).toHaveValue('Мария');
       await page.locator('.m3in-row').click();
       const digest=await check(2,'before');
       expect(digest).toMatch(/^[0-9a-f]{64}$/);
