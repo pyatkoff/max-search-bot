@@ -1610,7 +1610,8 @@ function hook_native_promoted($lock, string $root, string $installed, Closure $c
 
 $inspect=getenv('ANYTOUR_MONITOR_HOOK_INSPECT')==='1'||($argv[1]??'')==='--inspect';
 $prepareJournal=($argv[1]??'')==='--prepare-journal';
-$startedAt=time();$native=($argv[1]??'')==='--native-receipt';$nightly=($argv[1]??'')==='--nightly'||$native;
+$only1649=($argv[1]??'')==='--reconcile-tv1649';
+$startedAt=time();$native=$only1649||($argv[1]??'')==='--native-receipt';$nightly=($argv[1]??'')==='--nightly'||$native;
 $nativeReceipt=null;$collectionStartedAt=getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null;
 $collectorRunId=getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null;
 $out=['ok'=>false,'mode'=>$inspect?'read_only_hook_inspection':'existing_monitor_post_feed_hook','new_posts'=>0,'supplier_calls'=>0,'site_writes'=>0,'updated_pairs'=>0,'unchanged_pairs'=>0,'eligible_pairs'=>0,'held_pairs'=>0,'verified_ids'=>[],'eligible_ids'=>[],'unchanged_ids'=>[],'held_ids'=>[],'updates'=>[],'deferred'=>[],'scanned_pairs'=>0];
@@ -1652,8 +1653,9 @@ try{
     $private='/var/www/anytoour/data/channel-post-operations';hook_need(!is_link($private)&&realpath($private)===$private,'hook_private_root_changed');
     $path=$private.'/monitor-price-after-collection-v1.jsonl';hook_need(!is_link($path),'hook_journal_symlink');$existed=is_file($path);umask(0077);
     $history=['state'=>null,'attempted_runs'=>[],'pin'=>['sha256'=>hash('sha256',''),'bytes'=>0,'lines'=>0],'trailing_blank_lines'=>0];
+    if($only1649)hook_need($existed,'hook_tv1649_original_changed');
     if(!$inspect||$existed){
-        $lock=fopen($path,$inspect?'rb':'c+');hook_need(is_resource($lock)&&flock($lock,($inspect?LOCK_SH:LOCK_EX)|LOCK_NB),'hook_already_running');
+        $lock=fopen($path,$inspect?'rb':($only1649?'r+':'c+'));hook_need(is_resource($lock)&&flock($lock,($inspect?LOCK_SH:LOCK_EX)|LOCK_NB),'hook_already_running');
         clearstatcache(true,$path);$opened=fstat($lock);$named=lstat($path);
         hook_need(!is_link($path)&&is_array($opened)&&is_array($named)&&$opened['dev']===$named['dev']&&$opened['ino']===$named['ino'],'hook_journal_identity_changed_stop');
         // A deploy may have completed between the first check and our lock. No state is appended until this check passes.
@@ -1686,6 +1688,47 @@ try{
             return $expiry;
         };
         $permitExpiry=hook_measure($out,'writer_permit', $checkWindow);
+    }
+    // One terminal reconciliation under the normal native locks and grant. No roster or editor.
+    if($only1649){
+        $op='commercial-monitor-price-h1649-377f19c4fefa98241c52dc729e5cbf26e1a6798a6c9653f7f78355768b829467';
+        hook_need($standing && ($state['pending']['operation']??null)===$op
+            && !isset($history['attempted_runs']['run:'.$collectorRunId])
+            && hook_can_recover_interrupted_attempt($state['pending']),'hook_tv1649_original_changed');
+        $size=fstat($lock)['size'];
+        $start=max(0,$size-4194304);
+        hook_need(fseek($lock,$start)===0,'hook_tv1649_parent_changed');
+        $tail=stream_get_contents($lock,4194304);
+        hook_need(is_string($tail) && strlen($tail)===$size-$start && str_ends_with($tail,"\n"),'hook_tv1649_parent_changed');
+        $last=strrpos(substr($tail,0,-1),"\n");
+        hook_need($start===0 || $last!==false,'hook_tv1649_parent_changed');
+        $line=substr($tail,$last===false?0:$last+1);
+        $childPath=$private.'/'.$op.'/receipt.jsonl';
+        $childLock=fopen($childPath,'rb');
+        hook_need(is_resource($childLock) && flock($childLock,LOCK_SH|LOCK_NB),'hook_tv1649_child_busy');
+        $raw=hook_read($childPath);
+        hook_need(hash('sha256',$line)==='14250993bd990b48083a391950e205e5b45fcd3ad05e1e567744751f2ef55a9b'
+            && json_decode($line,true,64,JSON_THROW_ON_ERROR)===$state
+            && hash('sha256',$raw)==='b62ff7af83ca7b3cad66d143bddc7cdea299df8e01212d51bcb2ac6245a46c0c',
+            'hook_tv1649_original_changed');
+        $child=monitor_hook_parse_journal($raw,$op);
+        [$posts,$feeds]=hook_attempt_readback($state['pending']['attempt_readback'],$op,$nativeReceipt['deadline']);
+        $until=$checkWindow();
+        clearstatcache();
+        hook_need(hook_runtime()===$installed && hook_read($childPath)===$raw
+            && fstat($childLock)['ino']===lstat($childPath)['ino']
+            && fstat($lock)['ino']===lstat($path)['ino'] && filesize($path)===$size && time()<$until,
+            'hook_tv1649_runtime_changed');
+        $closed=monitor_hook_tv1649_hold($state,hash('sha256',$line),hash('sha256',$raw),$child,
+            $posts,$feeds,$nativeReceipt,$history['attempted_runs'],time());
+        hook_append($lock,$closed);
+        fclose($childLock);
+        $out['reconciled_prior_collector']=['collector_run_id'=>$closed['nightly_cycle']['collector_run_id']]
+            +$closed['nightly_cycle']['attempt_recovery'];
+        $out['ok']=true;
+        $out['skipped']='tv1649_reconciliation_only';
+        $out['nightly_cycle_completed']=false;
+        hook_output_and_exit($out,$lock);
     }
     if(!$nightly && !$inspect)hook_need(($state['nightly_cycle']['collector_run_id']??null)!==MONITOR_TV1582_RUN
         || ($state['nightly_cycle']['state']??null)!=='started','tv1582_regular_collector_required');
