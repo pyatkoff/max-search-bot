@@ -1,0 +1,55 @@
+name: Manager3 browser compatibility with PHP loader 2111 (synthetic)
+on:
+  push:
+    branches: ['prep/m3-ui-qa-port-check-2111-823f3eae']
+permissions:
+  contents: read
+  packages: read
+jobs:
+  test:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created == true && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: "bash /opt/manager2-qa/run {0}"
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3a4a4bd81fda7fdc595606fb23cc3dbd54225143
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: active
+          ref: 4a777ddeeda6189f8b630838a70cc80b2995a7d1
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          ref: 823f3eae6e8f6da4bd26ff3015a6d19819d5ce8a
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify UI and isolated PHP sources and test on loopback
+        run: |
+          set -euo pipefail
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD^)" = d22a1902fcf3f9e7b86b7f43afa9a3b82307e878
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE/active" -C active rev-parse HEAD)" = 4a777ddeeda6189f8b630838a70cc80b2995a7d1
+          cmp services/Manager3ReadHttp.php active/services/Manager3ReadHttp.php
+          node --check tests/visual/manager3-load-switch.spec.js
+          status=0
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE/candidate" -C candidate rev-parse HEAD)" = 823f3eae6e8f6da4bd26ff3015a6d19819d5ce8a
+          for browser in chromium webkit; do
+            npx --no-install playwright test tests/visual/manager3-load-switch.spec.js --browser="$browser" --workers=2 --reporter=line --forbid-only || status=1
+          done
+          exit "$status"
