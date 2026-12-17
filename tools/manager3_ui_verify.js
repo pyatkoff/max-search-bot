@@ -145,7 +145,7 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
   check(parent.id===run,'manager3_request_changed');
   let observed;
   const checkObservation=async()=>{
-    observed=await reconciled.inventory(read,parent,installed,observed);
+    observed=await reconciled.inventory(read,parent,installed,observed,true);
   };
   const checkInventory=async()=>{
     if (reconciled) return checkObservation();
@@ -187,6 +187,8 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
     check(installedClosure(original,base,slot).expected_terminal==='PR2086: установлено, выпуск свободен',
       'manager3_recovery_installation');
     closer=reconciled.confirm(result,parent,input,original);
+    const returned=await require('./manager3_returned_2100').evidence(read,proof,current);
+    check(await readback(returned.receipt,returned.pin,web)===8,'manager3_returned_web');
   } else if (slot.grant_at) {
     const [state]=await require('./manager3_operation_state').inspect(read,[parent],
       {baseSha:base},installedClosure(original,base,slot).binding,original);
@@ -211,7 +213,8 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
       intent_sha256:R.digest(intent),manager3_admitted:false,perform_actions:false,previous,
       ...H.receiptProfile(pin,r,previous,action==='retire',prior),
       served:action==='publish'?pin.assets:prior,retained:action==='publish'?prior:pin.assets}),'manager3_unconfirmed');
-  check(await readback(r,pin,web)===8,'manager3_terminal_web');
+  const request=reconciled ? reconciled.conditionalResponses(web) : web;
+  check(await readback(r,pin,request)===8,'manager3_terminal_web');
   await R.requireOps(read,installed);
   await checkInterval();
   const latest=await R.readRecord(read);
