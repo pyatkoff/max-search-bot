@@ -21,7 +21,8 @@ INTERFACE_PATHS = (
     'manager', 'manager3', 'services', 'integrations', 'migrations', 'ai', 'config.php',
     'tools/manager3_ui_package.py', 'tools/manager3_ui_snapshot.py', 'tools/manager3_build_source.py',
     'tools/manager3_ui_pair.py', 'tools/manager3_ui_journal.py', 'tools/manager3_app_rotation.py',
-    'tools/manager3_restore_history.py',
+    'tools/manager3_restore_history.py', 'tools/manager3_server.py', 'tools/manager3_ui_verify.js',
+    'tools/manager3_receipt_archive.js',
 )
 CONTRACT_PATHS = (
     *INTERFACE_PATHS, 'tools/manager3_app_core.py', 'tools/manager3_app_switch.py',
@@ -40,6 +41,10 @@ INTERFACE_CORE = (
     'manager3/assets/release.php', 'manager3/assets/manager3.css', 'manager3/manager3-inbox.css',
 )
 ASSETS = ('manager3.css', 'reader.css', 'manager3.js', 'reader.js')
+SERVER_FILES = ('Manager3ReadHttp.php', 'Manager3ReadV1.php')
+SERVER_CORE = ('manager/manager3-read.php', 'services/Manager3ReadServer.php',
+               'services/Manager3ReadPortV1.php', 'services/Manager3ReadApp.php',
+               'services/Manager3ReadHttp.php', 'services/Manager3ReadV1.php')
 OWNER = ('slot', 'pr', 'base', 'source', 'version', 'previous')
 VERSION = r'[0-9a-f]{64}-[0-9a-f]{64}'
 ROTATION = 'confirmed-rotation-'
@@ -92,7 +97,7 @@ def check_contract_diff(changes):
 
 
 def _verify_tree(app, ref, files):
-    entries = _git(app, 'ls-tree', '-z', '-l', ref, '--', *INTERFACE_CORE).split(b'\0')
+    entries = _git(app, 'ls-tree', '-z', '-l', ref, '--', *files).split(b'\0')
     _check(entries.pop() == b'' and len(entries) == len(files))
     blobs = {}
     for entry in entries:
@@ -161,14 +166,19 @@ def _mapping(data):
     return value
 
 
-def _manifest(read, root, version):
+def _manifest(read, root, version, server=False):
+    core, assets = (SERVER_CORE, SERVER_FILES) if server else (INTERFACE_CORE, ASSETS)
     _check(_matches(VERSION, version))
     path = root / version
-    _check(read.names(path) == {'manifest.json', *ASSETS})
+    _check(read.names(path) == {'manifest.json', *assets})
     wire = read.read(path / 'manifest.json', 8192)
     manifest = _mapping(wire)
     keys = ('schema', 'base', 'core', 'assets')
-    if manifest.get('schema') == 'anytour.manager3-ui.v4':
+    if server:
+        _check(manifest.get('schema') == 'anytour.manager3-server.v1')
+        for name in ('manifest.json', *assets):
+            _check(stat.S_IMODE(read.inspect(path / name, stat.S_ISREG).st_mode) == 0o400)
+    elif manifest.get('schema') == 'anytour.manager3-ui.v4':
         keys += ('read',)
         _check(manifest.get('read') == {'schema':'anytour.manager3-read.v1', 'transcript':'full'}
                and tuple(manifest['read']) == ('schema', 'transcript'))
@@ -178,11 +188,11 @@ def _manifest(read, root, version):
            and _matches('[0-9a-f]{40}', manifest['base'])
            and version == _hash(wire) + '-' + _hash(manifest['base'].encode())
            and wire == json.dumps(manifest, separators=(',', ':')).encode())
-    for key, names in (('core', INTERFACE_CORE), ('assets', ASSETS)):
+    for key, names in (('core', core), ('assets', assets)):
         values = manifest[key]
         _check(type(values) is dict and tuple(values) == names
                and all(_matches('[0-9a-f]{64}', digest) for digest in values.values()))
-    for name in ASSETS:
+    for name in assets:
         _check(_hash(read.read(path / name, 1 << 20)) == manifest['assets'][name])
     return manifest
 
@@ -227,9 +237,12 @@ class Snapshot:
     ready: bool
 
 
-def _transition(data, sequence, tip, stack, slot, runs, retirements):
+def _transition(data, sequence, tip, stack, slot, runs, retirements, server=False):
     record = _mapping(data)
     independent = record.get('schema') == 'anytour.manager3-ui-rotation.v2'
+    if server:
+        _check(record.get('schema') == 'anytour.manager3-server-rotation.v1')
+        independent = True
     _check(set(record) == {'schema', 'sequence', 'parent', 'owner', 'intent', 'intent_sha256'}
            and (independent or record['schema'] == 'anytour.manager3-ui-rotation.v1')
            and type(record['sequence']) is int and record['sequence'] == sequence + 1
@@ -270,7 +283,7 @@ def _transition(data, sequence, tip, stack, slot, runs, retirements):
     _check(active == (stack[-1]['version'] if stack else BUNDLED))
     _check(set(intent) == {'operation', 'action', 'run_id', 'publisher_sha256', 'active', 'target',
                            'installed', 'source', 'merge', 'review_sha256', 'record_sha256', 'revoked'}
-           and intent['operation'] == 'manager3_interface_rotation' and intent['revoked'] is False
+           and intent['operation'] == ('manager3_server_rotation' if server else 'manager3_interface_rotation') and intent['revoked'] is False
            and intent['publisher_sha256'] == _hash(_wire(owner))
            and intent['active'] == active and intent['target'] == target
            and intent['installed'] == owner['base'] and intent['source'] == owner['source']
@@ -299,14 +312,17 @@ def next_operation(snapshot, intent, publisher):
            and snapshot.installed == publisher['base'] and snapshot.active == intent['active']
            and all(intent[k] == publisher[k] for k in ('run_id', 'action', 'merge', 'record_sha256')))
     schema = 'anytour.manager3-ui-rotation.v2' if 'grant_at' in publisher['slot'] else 'anytour.manager3-ui-rotation.v1'
+    server = publisher.get('server') is True
+    if server:
+        schema = 'anytour.manager3-server-rotation.v1'
     data = _wire(dict(schema=schema, sequence=snapshot.sequence + 1,
                       parent=snapshot.tip, owner={k: publisher[k] for k in OWNER},
                       intent=intent, intent_sha256=_hash(_wire(intent))))
-    _transition(data, snapshot.sequence, snapshot.tip, list(snapshot.stack), snapshot.slot, set(snapshot.runs), [])
+    _transition(data, snapshot.sequence, snapshot.tip, list(snapshot.stack), snapshot.slot, set(snapshot.runs), [], server)
     return data
 
 
-def observe(app, fd, *, installed, candidate=None, pending=None, switched=False, confirmed=None):
+def observe(app, fd, *, installed, candidate=None, pending=None, switched=False, confirmed=None, server=False):
     """Read an idle chain, or one exact writer reservation during its transition."""
     _check(_matches('[0-9a-f]{40}', installed) and not (pending is not None and confirmed is not None)
            and (pending is not None or not switched))
@@ -316,7 +332,11 @@ def observe(app, fd, *, installed, candidate=None, pending=None, switched=False,
     root, history = private / 'manager3-ui-releases', private / 'manager3-ui-operations'
     read = _Read()
     mode = 'WRITE' if writer else 'READ'
-    read.check_lock(root, fd, mode)
+    read.check_lock(private / "manager3-ui-releases", fd, mode)
+    if server:
+        directory = private / 'manager3-server'
+        _check(read.names(directory) == {'releases', 'operations'})
+        root, history = directory / 'releases', directory / 'operations'
     entries, names = read.names(root), read.names(history)
     ready = pending is None and confirmed is None
     if ready:
@@ -326,13 +346,15 @@ def observe(app, fd, *, installed, candidate=None, pending=None, switched=False,
         _check('pending' in names and _record(read, history, 'pending') == pending)
         names.remove('pending')
     rotations = sorted(n for n in names if n.startswith(ROTATION))
+    if server:
+        _check(set(rotations) == names)
     versions, tip = _legacy(read, history, names - set(rotations))
     raw = None
     stack, slot, runs, retirements = [], None, set(), []
     for i, name in enumerate(rotations):
         _check(name == f'{ROTATION}{i + 1:08d}')
         raw = _record(read, history, name)
-        slot, owner = _transition(raw, i, tip, stack, slot, runs, retirements)
+        slot, owner = _transition(raw, i, tip, stack, slot, runs, retirements, server)
         versions.add(owner['version'])
         tip = _hash(raw)
     if confirmed is not None:
@@ -342,27 +364,27 @@ def observe(app, fd, *, installed, candidate=None, pending=None, switched=False,
     if stack:
         needed.add(stack[-1]['previous'])
     if pending is not None:
-        _, owner = _transition(pending, len(rotations), tip, list(stack), slot, runs.copy(), retirements)
+        _, owner = _transition(pending, len(rotations), tip, list(stack), slot, runs.copy(), retirements, server)
         _check(owner['base'] == installed)
         versions.add(owner['version'])
         needed.update((owner['version'], owner['previous']))
         if switched:
             active = _mapping(pending)['intent']['target']
-    expected = versions | {'operation.lock'}
+    expected = versions | (set() if server else {'operation.lock'})
     if active != BUNDLED:
         _check('current' in entries)
         read.inspect(root / 'current', stat.S_ISLNK)
         _check(os.readlink(root / 'current') == str(root / active))
         expected.add('current')
     _check(entries == expected)
-    manifests = {v: _manifest(read, root, v) for v in sorted(versions)}
+    manifests = {v: _manifest(read, root, v, server) for v in sorted(versions)}
     for previous, version in retirements:
         original, rebuilt = manifests[previous], manifests[version]
         _check(original['base'] != rebuilt['base'] and original['core'] == rebuilt['core']
                and original['assets'] == rebuilt['assets'] and original.get('read') == rebuilt.get('read'))
     needed.discard(BUNDLED)
     if needed:
-        files = {path: read.read(app / path, 1 << 20) for path in INTERFACE_CORE}
+        files = {path: read.read(app / path, 1 << 20) for path in (SERVER_CORE if server else INTERFACE_CORE)}
         core = {name: _hash(data) for name, data in files.items()}
         _check(all(manifests[v]['core'] == core for v in needed))
         if not writer:
@@ -373,7 +395,7 @@ def observe(app, fd, *, installed, candidate=None, pending=None, switched=False,
             _verify_tree(app, installed, files)
             _verify_tree(app, candidate, files)
     identities = read.finish(private)
-    read.check_lock(root, fd, mode)
+    read.check_lock(private / "manager3-ui-releases", fd, mode)
     return Snapshot(installed, len(rotations), tip, active, identities,
                     {v: m['assets'] for v, m in manifests.items()},
                     {v: m.get('read') for v, m in manifests.items()}, tuple(stack), slot, frozenset(runs), ready)

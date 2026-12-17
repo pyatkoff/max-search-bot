@@ -17,6 +17,17 @@ A manager can keep up to three separate trips for the same conversation. The cur
 - The admitted shell replaces its history URL with /manager3/; reload follows the server admission again. BFCache restoration triggers fresh admission. This is not a new identity or API boundary for future live data. The same-origin POST to /manager/manager3-read.php with action session returns only the current admitted identity, existing CSRF and a session binding. Each inbox and conversation POST validates both values and checks the current project, role, visibility and session again after reads. A tab never silently adopts another login. Losing focus clears visible data and the next refresh uses the original binding. Without a local event, a server-side revocation is detected on the next request.
 - In bundled, v1 and v2 mode CORE owns reader.js and provides the default reader.css. The five passive modules ship as one SHA-256 addressed ES module. No customer data or credentials are embedded in the bundle. The CLI-only demo is a separate synthetic test fixture.
 
+## Server releases
+
+The [server command](../docs/MANAGER3_OPERATION_V2.md#independent-server-command)
+switches the HTTP v1 handler and response projection independently of the
+static UI. The private manager3-server directory has separate releases,
+current pointer and operations journal. The APP loads the verified immutable
+pair under the shared Manager3 lock, then releases the lock before session
+access. The PHP worker and origin are shared. The existing cookie scope, APP
+access revocation and storage stay unchanged. A missing selection uses the
+built-in handler. An invalid selection fails closed.
+
 ## Independent static resources
 
 Bundled CSS/JS are pinned by SHA-256. The optional immutable registry uses private `max-search-bot-private-logs/manager3-ui-releases/` with its own `operation.lock` and `current` symlink. It never uses Manager2's path, pointer, manifest or lock. Runtime is read-only and never creates a directory, pointer or release. A missing pointer uses bundled assets; a present invalid/busy pointer refuses the preview. Versions use `<sha256(manifest.json)>-<sha256(base SHA)>`. The original `anytour.manager3-ui.v1` manifest has ordered keys schema, base and assets. It binds the 40-hex base and SHA-256 hashes of manager3.css and manager3.js in that order. Files and manifests are bounded and non-symlinked. Old valid immutable versions are readable by exact reference independently of current. A bundled request with a mismatching digest refuses rather than serving different bytes.

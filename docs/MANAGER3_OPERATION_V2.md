@@ -23,6 +23,37 @@ and all four server locks. Never merge the UI PR.
    For an APP rollback to the dual reader, first prove the matching UI
    restore or retire and the bundled pointer. Preserve the entire journal.
 
+## Independent server command
+
+First install the APP reader and publisher with the UI bundled. Verify the
+installed APP, the unchanged access checks and the original UI receipts.
+This route requires an existing confirmed UI rotation. Keep the two registries
+outside the checkout. Preserve both journals across migrations and rollback.
+Once the server registry exists, keep a reader for both registries in APP.
+
+Use one ready, owner-authored PR from `server/m3-*` with a single commit
+directly on installed main. Review the complete PHP diff as production code.
+Only edits to services/Manager3ReadHttp.php and services/Manager3ReadV1.php
+are eligible. The installed port, host, session, authorization and storage
+remain in APP. The process shares PHP privileges with APP. A server release
+is a trusted code deployment, never an upload from the interface.
+
+Require regression, guard and screenshots on that exact head and merge.
+Use the UI command format below with a new grant and a separate line
+`<!-- manager3-server:v1 FULL_SOURCE_SHA -->`. Use the version from
+`manager3_server.project` and the previous **server** version. Keep this PR
+open without merging. Use the same single publisher, mutex, priority and
+four locks. A UI grant cannot switch PHP. Verify the unchanged companion
+journal and the exact installed APP. The archive and retention rules below
+apply to both commands. For PHP verify both anonymous denials at the canonical
+read endpoint, the selected version, no-store and no cookie. UI publication
+continues to require all eight current and retained asset checks.
+
+Restore uses the top server publication on the same APP. After a compatible
+APP change, retire requires a fresh review with identical PHP files and host
+contract. Use a separate grant in either case. A pending attempt, mismatch
+or uncertain result blocks both writers. Never repair a pointer manually.
+
 ## Independent UI command
 
 The workflow file remains `manager3-ui-route.yml`. Its v2 name is

@@ -27,7 +27,7 @@ async function retain(api,pins,mode,target,verify=require('./manager3_ui_verify'
   };
   const result=await verify({api:read,pins});
   const ref=result.operation;
-  check(result.compatible===true && result.app_slot_untouched===true && result.https_resources===8 &&
+  check(result.compatible===true && result.app_slot_untouched===true && result.https_resources===(result.server===true?2:8) &&
     result.perform_actions===false && ref.run===pins.run && original && ref.artifact===original.id &&
     ref.digest==='sha256:'+require('node:crypto').createHash('sha256').update(original.zip).digest('hex'),
     'manager3_original_required');

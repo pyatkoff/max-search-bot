@@ -69,7 +69,8 @@ def git(*args):
         ['git', '--no-replace-objects', *args], timeout=15, stderr=subprocess.DEVNULL,
         env={**os.environ, 'GIT_ALLOW_PROTOCOL': '', 'GIT_NO_LAZY_FETCH': '1', 'GIT_OPTIONAL_LOCKS': '0'})
 
-def rotations(active):
+def rotations(ui_active, server):
+    active = ui_active or (server and 'current' in os.listdir(private / 'manager3-server/releases'))
     # The bundle was fetched before acquiring fd 6. Read only the pinned Git
     # blob, never a module imported from either mutable checkout. While active
     # even a proposed change to the validator must be rejected before it runs.
@@ -91,7 +92,11 @@ def rotations(active):
     sys.modules[module.__name__] = module
     exec(compile(source, path, 'exec'), vars(module))
     snapshot = module.observe(Path.cwd(), 6, installed=installed, candidate=candidate)
-    require(snapshot.sequence > 0 and (snapshot.active != 'bundled') == active, 'rotation_unconfirmed')
+    require(snapshot.sequence > 0 and (snapshot.active != 'bundled') == ui_active, 'rotation_unconfirmed')
+    if server:
+        service = module.observe(Path.cwd(), 6, installed=installed, candidate=candidate, server=True)
+        require(not snapshot.runs.intersection(service.runs), 'duplicated_command')
+        state.append((service.sequence, service.tip, service.active, service.identities))
     if active:
         git('diff', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none',
             installed, '--', *module.CONTRACT_PATHS)
@@ -104,15 +109,15 @@ def observe():
     held(private / 'manager2-style-releases/operation.lock', 7)
     names = os.listdir(private)
     if sys.argv[2] == '0':
-        require(root.name not in names and history.name not in names, 'unpaired_registry')
+        require(root.name not in names and history.name not in names and 'manager3-server' not in names, 'unpaired_registry')
         return
     held(root / 'operation.lock', 6, 'READ')
     identify(root)
     entries = set(os.listdir(root))
     identify(history)
     journal = set(os.listdir(history))
-    if 'current' in entries or any(name.startswith('confirmed-rotation-') for name in journal):
-        return rotations('current' in entries)
+    if 'manager3-server' in names or 'current' in entries or any(name.startswith('confirmed-rotation-') for name in journal):
+        return rotations('current' in entries, 'manager3-server' in names)
     require('pending.json' not in entries, 'pending')
     versions = entries - {'operation.lock'}
     for name in sorted(versions):
@@ -165,7 +170,7 @@ deploy_manager3_core_guard() {
     # while excluding every pointer change, which requires an exclusive flock.
     flock --shared --timeout 15 --conflict-exit-code 75 6 || return 1
     deploy_manager3_registered=1
-    if [[ -L "$root/current" ]]; then
+    if [[ -L "$root/current" || -L "${root%/*}/manager3-server/releases/current" ]]; then
       deploy_manager3_checkout="$(git --no-replace-objects rev-parse --verify 'HEAD^{commit}')" || return 1
     fi
   fi

@@ -33,7 +33,7 @@ function localZip(directory,meta) {
 
 // Reuse the installed publisher's exact contract inventory and the original
 // source projection. Ignore the user's working tree and prohibit lazy fetches.
-function inspect({base,source,installed}) {
+function inspect({base,source,installed},server=false) {
   const script=`
 import sys,json
 from pathlib import Path
@@ -42,14 +42,18 @@ from manager3_ui_journal import require_compatible
 from manager3_build_source import observe_source
 from manager3_ui_pair import _lineage
 repo=Path(sys.argv[1]).parent
-base,source,installed=sys.argv[2:]
+base,source,installed,server=sys.argv[2:]
 require_compatible(repo,base,installed)
-pin=observe_source(repo,base,source,source)
-_lineage(repo,base,source,pin['changed'])
+if server=='true':
+    from manager3_server import project
+    pin=project(repo,base,source)[0]
+else:
+    pin=observe_source(repo,base,source,source)
+    _lineage(repo,base,source,pin['changed'])
 print(json.dumps(pin))
 `;
   try {
-    return R.parseJson(execFileSync('python3',['-I','-B','-S','-c',script,__dirname,base,source,installed],{
+    return R.parseJson(execFileSync('python3',['-I','-B','-S','-c',script,__dirname,base,source,installed,String(server)],{
       env:{PATH:process.env.PATH,GIT_ALLOW_PROTOCOL:'',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1',
         GIT_OPTIONAL_LOCKS:'0',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null'},
       timeout:90000,maxBuffer:R.MAX_RECORD,stdio:['ignore','pipe','pipe']}));
@@ -198,15 +202,16 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
   // The original terminal or checked observation authenticated the exact publisher and
   // decision. Its transition pins the ZIP digest, even after PR metadata edits.
   const {receipt:r,pin}=proof;
+  const server=proof.publisher?.server===true;
   check(R.same(proof.slot,slot) && digest(proof.binding) && R.sha(pin.merge) &&
-    R.same(pin,{...observe(pins),merge:pin.merge}) && pin.version===version,'manager3_source_changed');
+    R.same(pin,{...observe(pins,server),merge:pin.merge}) && pin.version===version,'manager3_source_changed');
   const [active,target]=action==='retire'?[previous,'bundled']:
     action==='publish'?[previous,version]:[version,previous];
-  const intent={operation:'manager3_interface_rotation',action,run_id:String(run),active,target,installed:base,
+  const intent={operation:server?'manager3_server_rotation':'manager3_interface_rotation',action,run_id:String(run),active,target,installed:base,
     source,merge:pin.merge,publisher_sha256:R.digest({slot,pr,base,source,version,previous}),
     review_sha256:pin.review_sha256,record_sha256:original.record_digest,revoked:false};
   const prior=action==='retire'?pin.bundled:action==='publish'?r.retained:r.served;
-  check(R.object(prior) && Object.keys(prior).length===4 && Object.keys(pin.assets).every(k=>digest(prior[k])) &&
+  check(R.object(prior) && Object.keys(prior).length===(server?2:4) && Object.keys(pin.assets).every(k=>digest(prior[k])) &&
     (previous!=='bundled' || R.same(prior,pin.bundled)) && digest(r.writer_sha256) && digest(r.command_sha256) &&
     R.same(r,{phase:'rotation_confirmed',active,target,installed:base,source,pr,run_id:String(run),version,
       command_sha256:r.command_sha256,review_sha256:pin.review_sha256,writer_sha256:r.writer_sha256,
@@ -214,7 +219,8 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
       ...H.receiptProfile(pin,r,previous,action==='retire',prior),
       served:action==='publish'?pin.assets:prior,retained:action==='publish'?prior:pin.assets}),'manager3_unconfirmed');
   const request=reconciled ? reconciled.conditionalResponses(web) : web;
-  check(await readback(r,pin,request)===8,'manager3_terminal_web');
+  const resources=server?2:8;
+  check(await readback(r,pin,request)===resources,'manager3_terminal_web');
   await R.requireOps(read,installed);
   await checkInterval();
   const latest=await R.readRecord(read);
@@ -225,7 +231,7 @@ async function verify({api,pins,web=fetch,zipDir,observe=inspect}) {
   // inventory after the web reads even when there was no intervening APP.
   if (slot.grant_at && base===installed) await checkInventory();
   return {operation:ref,closer,action,pr,base,source,version,previous,active_before:active,target_at_switch:target,installed,
-    deploy:current.record.run_id,...(slot.grant_at?{app_slot_untouched:true}:{slot_restored:true}),terminal_updated_at:stamp,compatible:true,https_resources:8,
+    deploy:current.record.run_id,...(server?{server:true}:{}),...(slot.grant_at?{app_slot_untouched:true}:{slot_restored:true}),terminal_updated_at:stamp,compatible:true,https_resources:resources,
     current_pointer:'unverified',deploy_guard_log:'unverified',perform_actions:false};
 }
 
