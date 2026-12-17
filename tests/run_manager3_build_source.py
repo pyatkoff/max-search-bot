@@ -81,9 +81,27 @@ class Source(unittest.TestCase):
         self.git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','fixture')
         return self.git('rev-parse', 'HEAD')
 
+    def test_checkout_profile_has_one_canonical_role(self):
+        # The checked-out PR can supply the candidate, never the installed base.
+        default = b'{"schema":"anytour.manager3-read.v1","transcript":"conditional"}\n'
+        full = b'{"schema":"anytour.manager3-read.v1","transcript":"full"}\n'
+        self.assertEqual((ui.DEFAULT_READ, ui.FULL_READ), (default, full))
+        checkout = (ROOT / ui.READ_PROFILE).read_bytes()
+        self.assertIn(checkout, (default, full))
+        profile = self.repo / ui.READ_PROFILE
+        profile.write_bytes(default)
+        base = self.commit()
+        self.assertEqual(ui.read_profile_base(self.repo, base), {ui.READ_PROFILE: default})
+        profile.write_bytes(full)
+        candidate = self.commit()
+        with self.assertRaisesRegex(ValueError, 'incompatible Manager3 base read profile'):
+            ui.read_profile_base(self.repo, candidate)
+        with self.assertRaisesRegex(ValueError, 'incompatible Manager3 base read profile'):
+            ui.package(self.repo, candidate, self.commit(ui.INTERFACE['reader.css']), interface=True)
+
     def test_read_profile_with_and_without_interface_changes(self):
         profile = self.repo / 'manager3/read-profile.json'
-        default = (ROOT / 'manager3/read-profile.json').read_bytes()
+        default = ui.DEFAULT_READ
         self.assertEqual(default, b'{"schema":"anytour.manager3-read.v1","transcript":"conditional"}\n')
         profile.write_bytes(default)
         base = self.commit()
@@ -115,7 +133,7 @@ class Source(unittest.TestCase):
 
     def test_reject_unknown_or_noncanonical_profile_before_transfer(self):
         profile = self.repo / 'manager3/read-profile.json'
-        default = (ROOT / 'manager3/read-profile.json').read_bytes()
+        default = ui.DEFAULT_READ
         full = default.replace(b'conditional', b'full')
         profile.write_bytes(default)
         base = self.commit()
