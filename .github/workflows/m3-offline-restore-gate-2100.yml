@@ -1,0 +1,26 @@
+name: Manager3 restore admission after 2100 (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-restore-gate-2100']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: de4cdef4a2323a107829aa5726cf78204d9733d2
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check both inventory orders and the APP gate using synthetic transport
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = e2abef8d9692bd67f67c1ed0ac14a97c239db931
+          test "$(git diff --name-only HEAD^ HEAD)" = tests/run_manager3_restore_gate_2100.js
+          git diff --check HEAD^ HEAD
+          node tests/run_manager3_restore_gate_2100.js
