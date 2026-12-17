@@ -1,0 +1,48 @@
+name: Manager3 bundled browser HTTP v1 transition on loopback (synthetic)
+on:
+  push:
+    branches: ['prep/m3-ui-qa-http-tab-bundled-2104-812d1b56']
+permissions:
+  contents: read
+  packages: read
+jobs:
+  test:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created == true && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: "bash /opt/manager2-qa/run {0}"
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d87afbc1b85da536e15e7607820c187d320f4fcf
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: proposed
+          ref: 812d1b564675ebeee83d9dd9c769a5157f30781a
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify UI and isolated PHP sources and test on loopback
+        run: |
+          set -euo pipefail
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD^)" = 0c11cc55a7d77d3b07a84b600ec95e8dfe8ecc24
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE/proposed" -C proposed rev-parse HEAD)" = 812d1b564675ebeee83d9dd9c769a5157f30781a
+          cmp services/Manager3ReadV1.php proposed/services/Manager3ReadV1.php
+          node --check tests/visual/manager3-bundled-tab.spec.js
+          status=0
+          for browser in chromium webkit; do
+            npx --no-install playwright test tests/visual/manager3-bundled-tab.spec.js --browser="$browser" --workers=2 --reporter=line --forbid-only || status=1
+          done
+          exit "$status"
