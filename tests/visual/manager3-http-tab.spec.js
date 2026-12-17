@@ -28,7 +28,7 @@ function corePage(folder,origin) {
   `,origin],{cwd:root+'/'+folder,encoding:'utf8'}));
 }
 
-const {mkdtemp,mkdir,copyFile,writeFile,rm}=require('node:fs/promises');
+const {mkdtemp,mkdir,copyFile,writeFile,readFile,rm}=require('node:fs/promises');
 const {join}=require('node:path');
 const {tmpdir}=require('node:os');
 const {spawn}=require('node:child_process');
@@ -46,7 +46,10 @@ final class ManagerHttp {
         global $state;
         header('X-Fixture-Version: '.$state['version']);
         http_response_code($status);
-        echo json_encode($body, JSON_THROW_ON_ERROR);
+        $json=json_encode($body, JSON_THROW_ON_ERROR);
+        // Chromium can discard a rejected fetch body before the test reads it via CDP.
+        if ($status>=400) file_put_contents(__DIR__.'/denial.json',$json);
+        echo $json;
         exit;
     }
 }
@@ -113,7 +116,8 @@ async function withServer(run){
         if(m)resolve(m[0]);
       });
     });
-    await run(origin,state=>writeFile(join(dir,'state.json'),JSON.stringify(state)));
+    await run(origin,state=>writeFile(join(dir,'state.json'),JSON.stringify(state)),
+      async()=>JSON.parse(await readFile(join(dir,'denial.json'),'utf8')));
     expect(logs).not.toMatch(/PHP (Fatal|Warning|Parse)/);
   } finally {
     if(server?.pid && server.exitCode===null && !server.signalCode){
@@ -127,7 +131,7 @@ for (const width of [390,1160]) for(const profile of ['conditional','full']){
   test('HTTP 2104 → 2108 → 2104, late hint and draft '+width+' '+profile,async({page,context})=>{
     test.setTimeout(32000);
     page.setDefaultTimeout(6500);
-    await withServer(async(origin,setState)=>{
+    await withServer(async(origin,setState,denial)=>{
       const {assets,html}=corePage('active',origin);
       const files=new Map(),errors=[];
       for(const [name,hash] of Object.entries(hashes)){
@@ -229,7 +233,7 @@ for (const width of [390,1160]) for(const profile of ['conditional','full']){
       await setState({...state('after',[one,two],fresh),revoke:revoked,profile:revoked?profile:'unknown'});
       await refresh.click();
       await check(5,'after',revoked?403:503);
-      expect(await seen[5].json()).toEqual({ok:false,error:'unavailable'});
+      expect(await denial()).toEqual({ok:false,error:'unavailable'});
       await expect(page.getByText('Открыть кабинет заново',{exact:true})).toBeVisible();
       await expect(page.locator('dialog,.m3in-row,.m3in-bubble,.m3in-ghost')).toHaveCount(0);
       await expect(page.locator('.m3in-search')).toHaveValue('');
