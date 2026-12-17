@@ -90,6 +90,20 @@ async function readback(receipt, pin, request = fetch) {
   // The endpoint serves static bytes without a visitor session. Prove what
   // the web PHP worker returns, including links on pages opened before return.
   const signals = AbortSignal.timeout(15000);
+  if (Object.hasOwn(pin,'server_manifest')) {
+    // Both probes are denied before session or data access. The version is
+    // selected by the installed loader, never taken from a request header.
+    const url = new URL('https://app.anytoour.ru/manager/manager3-read.php');
+    for (const [method,status] of [['GET',405],['POST',403]]) {
+      const r = await request(url,{method,redirect:'error',credentials:'omit',cache:'no-store',signal:signals});
+      check(r.status===status && r.headers.get('x-manager3-server')===receipt.target &&
+        r.headers.get('cache-control')==='no-store' && !r.headers.has('set-cookie') &&
+        r.headers.get('content-type')?.split(';')[0]==='application/json' &&
+        (method!=='GET'||r.headers.get('allow')==='POST'),'manager3_server_response');
+      check(await r.text()==='{"ok":false,"error":"unavailable"}','manager3_web_mismatch');
+    }
+    return 2;
+  }
   const versions = [[receipt.target,receipt.served]];
   if (receipt.phase === 'rotation_confirmed') versions.push([receipt.active,receipt.retained]);
   else if (receipt.target === 'bundled') versions.push([pin.version,pin.assets]);
@@ -163,7 +177,7 @@ async function verifyArchive(env,event,api) {
     }
     check(R.same(proof,original) && R.same(original,R.readJson(local)) &&
       proof.binding===env.PREPARED_BINDING && proof.publisher?.run_id===String(run.id) &&
-      proof.https==='verified' && proof.resources===8,'manager3_archive_mismatch');
+      proof.https==='verified' && proof.resources===(proof.publisher?.server===true?2:8),'manager3_archive_mismatch');
     return;
   }
 }

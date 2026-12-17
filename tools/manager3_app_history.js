@@ -7,11 +7,27 @@ const {stepResult} = require('./release_slot_close');
 const {OWNER,ROUTE,repository,COMMAND_TTL_MS,rotation,version:isVersion} = require('./manager3_app_admission');
 const check = R.requireValue;
 const assets = ['manager3.css','reader.css','manager3.js','reader.js'];
-const hashes = v => R.object(v) && Object.keys(v).length===assets.length
-  && assets.every(k=>Object.hasOwn(v,k) && typeof v[k]==='string' && /^[0-9a-f]{64}$/.test(v[k]));
+const serverFiles = ['Manager3ReadHttp.php','Manager3ReadV1.php'];
+const hashes = (v,server=false) => R.object(v) && Object.keys(v).length===(server?serverFiles:assets).length
+  && (server?serverFiles:assets).every(k=>Object.hasOwn(v,k) && typeof v[k]==='string' && /^[0-9a-f]{64}$/.test(v[k]));
 
 function validatePin(pin,p) {
   const {schema,base,source,version,reviewed,assets,bundled,transfer_sha256} = pin;
+  const server = p.server===true;
+  check(server === Object.hasOwn(pin,'server_manifest') && (!server || !Object.hasOwn(pin,'read_manifest')),
+    'manager3_server_binding');
+  if (server) {
+    const hash = text => require('node:crypto').createHash('sha256').update(text).digest('hex');
+    const wire = pin.server_manifest;
+    check(p.slot.grant_at && rotation(p.action) && p.branch.startsWith('server/m3-') &&
+      typeof wire==='string' && wire.length<=8192 && version===hash(wire)+'-'+hash(base),'manager3_server_version');
+    const manifest = JSON.parse(wire);
+    const changed = serverFiles.filter(name=>assets[name]!==bundled[name]).map(name=>'services/'+name);
+    check(R.keys(manifest,['schema','base','core','assets']) && JSON.stringify(manifest)===wire &&
+      manifest.schema==='anytour.manager3-server.v1' && manifest.base===base && R.same(manifest.assets,assets) &&
+      R.same(pin.changed,changed) && serverFiles.every(name=>manifest.core['services/'+name]===bundled[name]),
+      'manager3_server_manifest');
+  }
   const profile = Object.hasOwn(pin,'read_manifest');
   if (profile) {
     const hash = text => require('node:crypto').createHash('sha256').update(text).digest('hex');
@@ -25,8 +41,8 @@ function validatePin(pin,p) {
       && Array.isArray(pin.changed) && pin.changed.includes('manager3/read-profile.json'),
       'manager3_read_manifest');
   }
-  check(schema === 'anytour.manager3-reviewed-ui.v1' && base===p.base && source===p.source
-    && reviewed===source && pin.merge===p.merge && version===p.version && hashes(assets) && hashes(bundled)
+  check(schema === (server?'anytour.manager3-reviewed-server.v1':'anytour.manager3-reviewed-ui.v1') && base===p.base && source===p.source
+    && reviewed===source && pin.merge===p.merge && version===p.version && hashes(assets,server) && hashes(bundled,server)
     && (profile || !R.same(assets,bundled)) && /^[0-9a-f]{64}$/.test(transfer_sha256)
     && pin.review_sha256===R.digest({schema,base,source,version,reviewed,assets,bundled,transfer_sha256}),
   'manager3_receipt_source');
@@ -157,7 +173,7 @@ async function evidence(api,run,action) {
     proof=await R.artifactJson(api,meta,'manager3-result.json',run,name);
   }
   check(R.keys(proof,['pin','receipt','slot','binding','https','resources','verified_at',...(independent?['publisher']:[])]) && proof.https==='verified'
-    && proof.resources===(action==='activate'?4:8) && R.stamp(proof.verified_at)
+    && proof.resources===(proof.publisher?.server===true?2:action==='activate'?4:8) && R.stamp(proof.verified_at)
     && run.created_at<=proof.verified_at && proof.verified_at<=run.updated_at
     && proof.verified_at<origin(run).expires_at,'manager3_web_unconfirmed');
   return {proof,ref:{run:run.id,prepare:prepare.id,publish:publish.id,artifact:meta.id,digest:meta.digest}};
@@ -183,7 +199,7 @@ function verifyReceipt(receipt, decision, pin) {
   const retiring = action==='retire';
   const [active,target] = retiring ? [previous,'bundled'] : forward ? [previous,version] : [version,previous];
   const owner = {slot,pr,base,source,version};
-  const operation = independent ? {operation:'manager3_interface_rotation',action,run_id}
+  const operation = independent ? {operation:p.server===true?'manager3_server_rotation':'manager3_interface_rotation',action,run_id}
     : {operation:'first_manager3_interface'};
   validatePin(pin,p);
   check(R.object(receipt) && typeof receipt.writer_sha256==='string' && /^[a-f0-9]{64}$/.test(receipt.writer_sha256) &&
@@ -199,7 +215,7 @@ function verifyReceipt(receipt, decision, pin) {
       check(isVersion(previous) && previous.slice(65)!==version.slice(65),'manager3_unconfirmed');
     } else if (previous!=='bundled') {
       prior=forward?receipt.retained:receipt.served;
-      check(previous!==version && isVersion(previous) && hashes(prior),'manager3_unconfirmed');
+      check(previous!==version && isVersion(previous) && hashes(prior,p.server===true),'manager3_unconfirmed');
     }
   }
   const profile=receiptProfile(pin,receipt,previous,retiring,prior);

@@ -65,6 +65,62 @@ class Delivery(DeliveryLockCases, IndependentLockCases, unittest.TestCase):
         return subprocess.run(command,cwd=self.top,input=json.dumps(decision or self.decision).encode(),
                               stdout=subprocess.PIPE,timeout=60,check=True).stdout
 
+    def server_owner(self):
+        import manager3_server
+        owner = self.decision['publisher']
+        source, base = self.source, owner['base']
+        source.git('checkout', '-q', '--detach', base)
+        head = source.commit('services/Manager3ReadHttp.php', body=b'\n// independent PHP release\n')
+        merge = source.git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid',
+                           'commit-tree',head+'^{tree}','-p',base,'-p',head,'-m','synthetic server PR')
+        pin, _, _ = manager3_server.project(source.repo, base, head)
+        return dict(owner, server=True, branch='server/m3-synthetic', source=head, merge=merge,
+                    version=pin['version'], pr=201)
+
+    def test_server_independent_rotations_and_rejection(self):
+        import manager3_server
+        ui_owner = self.decision['publisher']
+        first = self.rotate(ui_owner, 'publish', 'bundled', 1, independent=True)
+        service = self.server_owner()
+        with self.assertRaises(ValueError):
+            self.rotate(dict(service, server=False), 'publish', 'bundled', 2, independent=True)
+        with self.assertRaises(ValueError):
+            self.rotate(service, 'publish', 'bundled', 2)
+        with self.assertRaises(ValueError):
+            manager3_server.project(self.source.repo, ui_owner['base'], ui_owner['source'])
+        self.source.git('checkout','-q','--detach',ui_owner['base'])
+        mixed = self.source.commit('services/Manager3ReadV1.php', 'services/Manager3ReadApp.php')
+        with self.assertRaises(ValueError):
+            manager3_server.project(self.source.repo, ui_owner['base'], mixed)
+        second = self.rotate(service, 'publish', 'bundled', 2, independent=True, channel=True)
+        self.assertEqual((self.registry / 'current').readlink().name, first['target'])
+        root = self.registry.parent / 'manager3-server/releases'
+        self.assertEqual((root / 'current').readlink().name, second['target'])
+        self.rotate(ui_owner, 'restore', 'bundled', 3, independent=True, channel=True)
+        self.assertEqual((root / 'current').readlink().name, second['target'])
+        restored = self.rotate(service, 'restore', 'bundled', 4, independent=True, channel=True)
+        self.assertEqual(restored['retained'],second['served'])
+        self.assertFalse((root / 'current').is_symlink())
+        self.assertFalse((self.registry / 'current').is_symlink())
+
+    def test_invalid_server_blocks_ui_and_never_loads(self):
+        self.rotate(self.decision['publisher'], 'publish', 'bundled', 1, independent=True)
+        service = self.server_owner()
+        second = self.rotate(service, 'publish', 'bundled', 2, independent=True)
+        root = self.registry.parent / 'manager3-server/releases'
+        code = root / second['target'] / 'Manager3ReadV1.php'
+        code.chmod(0o600)
+        code.write_bytes(b'<?php echo "unexpected";')
+        code.chmod(0o400)
+        probe = subprocess.run(['php','-n','-r',
+            'require "services/Manager3ReadPortV1.php"; require "services/Manager3ReadServer.php"; '
+            'try { Manager3ReadServer::load(); } catch (RuntimeException $e) { exit(42); }'],
+            cwd=self.app,stdout=subprocess.PIPE)
+        self.assertEqual((probe.returncode,probe.stdout),(42,b''))
+        with self.assertRaises(ValueError):
+            self.rotate(self.decision['publisher'], 'restore', 'bundled', 3, independent=True)
+        self.assertTrue((self.registry / 'current').is_symlink())
+
     def test_roundtrip(self):
         self.channel('withdraw')
         self.assertFalse(self.history.exists() or self.registry.exists())

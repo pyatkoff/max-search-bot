@@ -35,6 +35,16 @@ async function main() {
   assert.equal(calls,1);
   const responder = async (url, opts) => {
     assert.equal(url.origin,'https://app.anytoour.ru');
+    if (p.server) {
+      assert.equal(url.pathname,'/manager/manager3-read.php');
+      assert.equal(opts.credentials,'omit');
+      const code = 'require "services/Manager3ReadPortV1.php"; require "services/Manager3ReadServer.php"; '+
+        'echo Manager3ReadServer::load();';
+      const version = require('node:child_process').execFileSync('php',['-n','-r',code],{cwd:'www/app'}).toString();
+      assert.equal(version,receipt.target);
+      return new Response('{"ok":false,"error":"unavailable"}',{status:opts.method==='GET'?405:403,
+        headers:{'content-type':'application/json','x-manager3-server':version,'cache-control':'no-store','allow':'POST'}});
+    }
     assert.equal(url.pathname,'/manager3/assets/release.php');
     assert.equal(opts.redirect,'error');
     assert.equal(opts.credentials,'omit');
@@ -69,12 +79,22 @@ async function main() {
   const proof=await saveReceipt(env,decision,pin,receipt,responder);
   assert.ok(R.same(proof,R.readJson(env.RUNNER_TEMP+'/manager3-result.json')));
   assert.ok(R.stamp(proof.verified_at));
-  assert.equal(proof.resources,action==='activate'?4:8);
+  assert.equal(proof.resources,p.server?2:action==='activate'?4:8);
+  if(p.server) {
+    for(const key of ['x-manager3-server','cache-control','set-cookie']) {
+      await assert.rejects(readback(receipt,pin,async (url,opts)=>{
+        const r=await responder(url,opts);
+        r.headers.set(key,'changed');
+        return r;
+      }),{code:'manager3_server_response'});
+    }
+    assert.throws(()=>verifyReceipt(receipt,decision,{...pin,server_manifest:pin.server_manifest+' '}));
+  }
   const run={id:Number(p.run_id),created_at:R.iso(()=>Date.parse(p.expires_at)-1800000)};
   require('../tools/manager3_app_history').confirm({proof},run,decision,action);
   await assert.rejects(readback(receipt,pin,async (url,opts) => {
     const response = await responder(url,opts);
-    return new Response('changed',{headers:response.headers});
+    return new Response('changed',{status:response.status,headers:response.headers});
   }),{code:'manager3_web_mismatch'});
   process.stdout.write(R.wire(receipt));
 }

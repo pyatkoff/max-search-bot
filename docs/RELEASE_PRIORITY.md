@@ -513,7 +513,10 @@ and Manager3. Each publish, restore or retire uses a fresh admission and its
 own original command. Verify a ready UI-only PR, current head, tested merge,
 all three CI aggregates, exact installed application, prior version, publisher
 binding and PRICE window. Follow the [transition table](../manager3/README.md#independent-releases-after-the-initial-trial).
-Changes to server or shared runtime contracts still require APP review.
+Shared runtime, authorization, port and publisher changes require APP review.
+The [Manager3 PHP release](MANAGER3_OPERATION_V2.md#independent-server-command)
+uses a separate server-only PR and manifest under the same gates. Never put PHP
+in a UI package. Each command changes a single registry.
 
 The original successful dispatch must have exactly the prepare and interface
 jobs and a digest-verified `manager3-confirmed-<run>` archive. The existing

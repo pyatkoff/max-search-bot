@@ -41,7 +41,7 @@ def base_layers(repo, base, *, targets=None, present=None):
     return seen, layer
 
 
-def collect(repo, base, source):
+def collect(repo, base, source, *, server=False):
     # Keep the whole source graph down to the pinned base. Never infer
     # ancestry from depth, merge parents alone or the sender's object count.
     git(repo, 'merge-base', '--is-ancestor', base, source)
@@ -55,10 +55,16 @@ def collect(repo, base, source):
     ancestors, _ = base_layers(repo, base, targets=boundaries)
     require(not commits & ancestors and len(commits) + len(ancestors) <= MAX_COMMITS + 1)
     ids = commits | ancestors
-    for ref, paths in ((base, INTERFACE_CORE), (source, INTERFACE_INPUTS)):
+    if server:
+        from manager3_ui_journal import SERVER_CORE
+        inputs = ((base, SERVER_CORE), (source, SERVER_CORE))
+    else:
+        inputs = ((base, INTERFACE_CORE), (source, INTERFACE_INPUTS))
+    for ref, paths in inputs:
         # Include both blobs when present. The receiver replays the exact
         # conditional -> full transition from Git, never a supplied flag.
-        paths = (*paths, READ_PROFILE)
+        if not server:
+            paths = (*paths, READ_PROFILE)
         ids.add(git(repo, 'rev-parse', ref + '^{tree}').decode().strip())
         # Include ancestor trees, but no blobs outside the package verifier's
         # allowlist. A changed unrelated subtree will fail the full Git diff.
@@ -109,7 +115,7 @@ def bundled_digests(repo, base):
     return {name: sha256(data).hexdigest() for name, data in bundled.items()}
 
 
-def receive(repo, base, source, merge, checkout, *, packet=None):
+def receive(repo, base, source, merge, checkout, *, packet=None, server=False):
     if packet is None:
         packet = sys.stdin.buffer.read(LIMIT + 1)
     end = 4 + int.from_bytes(packet[:4], 'big')
@@ -137,7 +143,7 @@ def receive(repo, base, source, merge, checkout, *, packet=None):
     _, frontier = base_layers(repo, base, present=present)
     if frontier:
         (repo / 'shallow').write_text(''.join(oid + '\n' for oid in sorted(frontier)))
-    rebuilt, commits, objects, boundaries, ancestors = collect(repo, base, source)
+    rebuilt, commits, objects, boundaries, ancestors = collect(repo, base, source, server=server)
     require(rebuilt == wire)
 
     # The merge does not exist when the UI is built. Take only that object
@@ -151,6 +157,18 @@ def receive(repo, base, source, merge, checkout, *, packet=None):
     tree = git(repo, 'rev-parse', source + '^{tree}').decode().strip()
     require(git(repo, 'show', '-s', '--no-notes', '--format=%P %T', merge).decode().strip()
             == ' '.join((base, source, tree)))
+    if server:
+        from manager3_server import project
+        pin, expected, files = project(repo, base, source, wire)
+        require(packet == expected)
+        directory = repo.parent / 'package' / pin['version']
+        directory.mkdir(mode=0o700, parents=True)
+        for name, data in files.items():
+            dest = directory / name
+            with dest.open('xb') as stream:
+                stream.write(data)
+                os.fchmod(stream.fileno(), 0o400)
+        return dict(pin, merge=merge)
     expected, receipt = build(repo, base, source, repo.parent / 'package')
     require(package == expected)
     directory = repo.parent / 'package' / receipt['version']

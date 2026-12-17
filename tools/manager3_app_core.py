@@ -172,13 +172,13 @@ class _Window:
             raise ValueError('changed APP migration observation')
 
 
-def prepare_first_switch(received, installed_repo):
+def prepare_first_switch(received, installed_repo, *, server=False):
     """Prepare outside the APP window, from a receiver-verified v3 transfer."""
     if not isinstance(received, ReceivedSwitch):
         raise ValueError('missing received Manager3 switch')
     snapshot = received.expected
     if (not snapshot.receipt or snapshot.receipt[0] != snapshot.installed
-            or 'reader.js' not in dict(snapshot.files)):
+            or ('Manager3ReadHttp.php' if server else 'reader.js') not in dict(snapshot.files)):
         raise ValueError('expected first Manager3 interface on this CORE')
     return _FirstPlan(received, _expected(installed_repo, snapshot.installed))
 

@@ -38,7 +38,7 @@ final class Manager3WorkspaceAssets
     }
 
     /** Reader must never create a lock, directory, pointer or package. */
-    private static function locked(string $root, callable $read)
+    public static function locked(string $root, callable $read)
     {
         $path = $root.'/operation.lock';
         clearstatcache(true, $path);
