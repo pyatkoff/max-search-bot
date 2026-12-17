@@ -36,8 +36,7 @@ function native(run,spec) {
 // The three original runs up to the locked observation are immutable.
 // Only later, disjoint v2 commands on a successor APP can prove no write.
 // Use the same job checks as APP admission and pin the evidence across reads.
-async function laterRefusals(api,rows,current) {
-  let previous=expected[2].ended,head=base;
+async function laterRefusals(api,rows,current,previous=expected[2].ended,head=base) {
   const proofs=[];
   for(const row of rows) check(R.stamp(row.created_at) && R.stamp(row.updated_at));
   for(const row of rows.sort((a,b)=>a.created_at.localeCompare(b.created_at))) {
@@ -71,7 +70,7 @@ async function laterRefusals(api,rows,current) {
   return R.digest(proofs);
 }
 
-async function inventory(api,parent,current,prior) {
+async function inventory(api,parent,current,prior,afterReturn=false) {
   native(parent,expected[0]);
   const list=async query=>R.boundedList(await api('GET',R.API_ROOT+
     '/actions/workflows/manager3-ui-route.yml/runs?'+query+'&per_page=100'),'workflow_runs','manager3_2087_inventory');
@@ -81,7 +80,10 @@ async function inventory(api,parent,current,prior) {
   const interval=await list('created='+encodeURIComponent('>='+grant));
   for(const spec of expected) native(interval.find(r=>r.id===spec.id),spec);
   const later=interval.filter(row=>!expected.some(spec=>spec.id===row.id));
-  const digest=await laterRefusals(api,later,current);
+  // A verified round trip has its own time and ancestry boundary. All
+  // other UI runs must still prove a disjoint refusal without a write.
+  const tail=afterReturn ? await require('./manager3_returned_2100').boundary(api,later,current) : {later};
+  const digest=await laterRefusals(api,tail.later,current,tail.previous,tail.head);
   check(prior===undefined || prior===digest);
   return digest;
 }
@@ -149,4 +151,13 @@ function confirm(result,parent,input,location) {
   H.confirm(result,parent,{record:location.record,publisher:p},'publish');
   return observation;
 }
-module.exports={inventory,evidence,confirm};
+// This specific v3 publication and its bundled predecessor both use the
+// conditional reader. Their byte hashes alone cannot attest the read profile.
+function conditionalResponses(web) {
+  return async (url,options)=>{
+    const response=await web(url,options);
+    R.requireValue(response.headers.get('x-manager3-profile')==='conditional','manager3_web_profile');
+    return response;
+  };
+}
+module.exports={inventory,evidence,confirm,conditionalResponses};

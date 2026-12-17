@@ -118,9 +118,9 @@ Only this exact history has a separate proof. Both inspections must have
 skipped both publication jobs. The historical verifier authenticates both
 ZIPs, all three first attempts, the original installation, binding and source,
 and the entire intervening Manager3 inventory. Any other UI request through
-the locked observation stops this proof. After it, only a separate v2 grant
-on a different APP with verified first-attempt no-write jobs and zero artifacts
-can leave #2087 current. Every grant must follow the preceding completion.
+the locked observation stops this proof. After it, verify the exact profile round trip below before accepting
+#2087 as restored. Later refusals require a separate v2 grant, verified
+first-attempt no-write jobs and zero artifacts. Every grant must follow the preceding completion.
 Require APP ancestry from the original base through those heads to installed main.
 Recheck the same runs and job evidence across verification. A change, unknown
 result or later switch stops this proof. After seven days the matching native bytes of
@@ -135,3 +135,35 @@ Do not merge the temporary admission or inspection branches. The successor
 uses ordinary admission on its own SHA. Verify the original publication
 across this transition. The locked observation describes the pointer at the
 time of inspection. A signed-in manager session is a separate check.
+
+## Profile round trip on APP e2abef8d
+
+The #2100 v4 review preserved the four #2087 resources and selected full.
+The original dispatch 50025828278 switched and uploaded ZIP 17101298503.
+Its final inventory check failed with publication_artifact_missing. Keep the
+native failure. The later appearance of the ZIP alone proves no transition.
+
+The #2101 observation 50032495237 on b6ae50a0 skipped both publishing jobs.
+Its ZIP 17104797736 matched the prediction recorded in #1122 comment
+7802453044 before reading. Under the four locks the installed reader
+confirmed position 13, full over conditional, both PHP resource sets,
+unchanged writer and no pending command.
+
+The #2102 caller on 25e607a0 accepted one new grant on #2100, on the same
+installed APP and original merge. Restore 50041968530 returned to #2087.
+Its successful native readback and ZIP 17108369238 bind the inverse pair.
+All three original archives were confirmed together on manager3-receipts
+commit 0924a98703cc542dc36e358441b3724a7a3c858f. Do not merge any of
+these three reviews or repeat any command.
+
+When verifying #2087, read the complete interval across branches. Authenticate
+all three native job histories, the installed APP record, preserved ZIPs,
+the full and conditional profiles and the bundled links. Require native
+artifacts until expiry. Verify later no-write attempts against the restore
+completion time and APP ancestry. The locked observation describes the
+instant before return. A signed-in session remains a separate check.
+
+For the first compatible APP use the separately reviewed read-only admission
+recorded in #1122 for the exact target. Require both the free and bound
+checks, immutable copies, the ordinary production gates and automatic slot
+closure. Subsequent APP admissions use the installed issuer on their own SHA.
