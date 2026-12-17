@@ -1,0 +1,766 @@
+{
+  "inventory": [
+    {
+      "id": 50041968530,
+      "head_sha": "25e607a027b91da05bafae496c3a7bfe9c74f448",
+      "head_branch": "prep/m3-return-2100-20261217",
+      "event": "workflow_dispatch",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-17T11:26:23Z",
+      "updated_at": "2026-12-17T11:29:35Z",
+      "path": ".github/workflows/manager3-ui-route.yml",
+      "display_title": "m3-ui:v2:restore:6930365076:2026-12-17T11:25:55Z",
+      "name": "m3-ui:v2:restore:6930365076:2026-12-17T11:25:55Z",
+      "run_attempt": 1,
+      "workflow_id": 454798596,
+      "actor": {
+        "id": 226193297
+      },
+      "triggering_actor": {
+        "id": 226193297
+      },
+      "repository": {
+        "id": 1342493152,
+        "full_name": "pyatkoff/max-search-bot"
+      },
+      "head_repository": {
+        "id": 1342493152,
+        "full_name": "pyatkoff/max-search-bot"
+      }
+    },
+    {
+      "id": 50032495237,
+      "head_sha": "b6ae50a044eb098c171b41eee5506e242f9a4f32",
+      "head_branch": "ops/trace-pr2100-20261217",
+      "event": "push",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-17T10:33:01Z",
+      "updated_at": "2026-12-17T10:33:30Z",
+      "path": ".github/workflows/manager3-ui-route.yml",
+      "display_title": "m3-ui:v2:::",
+      "name": "m3-ui:v2:::",
+      "run_attempt": 1,
+      "workflow_id": 454798596,
+      "actor": {
+        "id": 226193297
+      },
+      "triggering_actor": {
+        "id": 226193297
+      },
+      "repository": {
+        "id": 1342493152,
+        "full_name": "pyatkoff/max-search-bot"
+      },
+      "head_repository": {
+        "id": 1342493152,
+        "full_name": "pyatkoff/max-search-bot"
+      }
+    },
+    {
+      "id": 50025828278,
+      "head_sha": "e2abef8d9692bd67f67c1ed0ac14a97c239db931",
+      "head_branch": "main",
+      "event": "workflow_dispatch",
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2026-12-17T09:56:19Z",
+      "updated_at": "2026-12-17T09:58:57Z",
+      "path": ".github/workflows/manager3-ui-route.yml",
+      "display_title": "m3-ui:v2:publish:6930365076:2026-12-17T09:55:52Z",
+      "name": "m3-ui:v2:publish:6930365076:2026-12-17T09:55:52Z",
+      "run_attempt": 1,
+      "workflow_id": 454798596,
+      "actor": {
+        "id": 226193297
+      },
+      "triggering_actor": {
+        "id": 226193297
+      },
+      "repository": {
+        "id": 1342493152,
+        "full_name": "pyatkoff/max-search-bot"
+      },
+      "head_repository": {
+        "id": 1342493152,
+        "full_name": "pyatkoff/max-search-bot"
+      }
+    },
+    {
+      "id": 49925835284,
+      "head_sha": "c54e4745824c8aff29ed286528836d83afedca58",
+      "head_branch": "ops/trace-pr2087-20261216",
+      "event": "push",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-12-16T22:54:38Z",
+      "updated_at": "2026-12-16T22:55:09Z",
+      "path": ".github/workflows/manager3-ui-route.yml",
+      "display_title": "m3-ui:v2:::",
+      "name": "m3-ui:v2:::",
+      "run_attempt": 1,
+      "workflow_id": 454798596,
+      "actor": {
+        "id": 226193297
+      },
+      "triggering_actor": {
+        "id": 226193297
+      },
+      "repository": {
+        "id": 1342493152,
+        "full_name": "pyatkoff/max-search-bot"
+      },
+      "head_repository": {
+        "id": 1342493152,
+        "full_name": "pyatkoff/max-search-bot"
+      }
+    },
+    {
+      "id": 49921350445,
+      "head_sha": "a0d75d7aee5b1d0fe6f5587732d2f57fb0f121fa",
+      "head_branch": "ops/inspect-pr2087-20261216",
+      "event": "push",
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2026-12-16T22:30:14Z",
+      "updated_at": "2026-12-16T22:31:04Z",
+      "path": ".github/workflows/manager3-ui-route.yml",
+      "display_title": "m3-ui:v2:::",
+      "name": "m3-ui:v2:::",
+      "run_attempt": 1,
+      "workflow_id": 454798596,
+      "actor": {
+        "id": 226193297
+      },
+      "triggering_actor": {
+        "id": 226193297
+      },
+      "repository": {
+        "id": 1342493152,
+        "full_name": "pyatkoff/max-search-bot"
+      },
+      "head_repository": {
+        "id": 1342493152,
+        "full_name": "pyatkoff/max-search-bot"
+      }
+    },
+    {
+      "id": 49909874713,
+      "head_sha": "5e17cd16b5164a0f0263ee6a1a8f16f7aac27fb4",
+      "head_branch": "main",
+      "event": "workflow_dispatch",
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2026-12-16T21:31:26Z",
+      "updated_at": "2026-12-16T21:34:41Z",
+      "path": ".github/workflows/manager3-ui-route.yml",
+      "display_title": "m3-ui:v2:publish:6930365076:2026-12-16T21:30:59Z",
+      "name": "m3-ui:v2:publish:6930365076:2026-12-16T21:30:59Z",
+      "run_attempt": 1,
+      "workflow_id": 454798596,
+      "actor": {
+        "id": 226193297
+      },
+      "triggering_actor": {
+        "id": 226193297
+      },
+      "repository": {
+        "id": 1342493152,
+        "full_name": "pyatkoff/max-search-bot"
+      },
+      "head_repository": {
+        "id": 1342493152,
+        "full_name": "pyatkoff/max-search-bot"
+      }
+    }
+  ],
+  "onApp": [
+    {
+      "id": 50025828278,
+      "head_sha": "e2abef8d9692bd67f67c1ed0ac14a97c239db931",
+      "head_branch": "main",
+      "event": "workflow_dispatch",
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2026-12-17T09:56:19Z",
+      "updated_at": "2026-12-17T09:58:57Z",
+      "path": ".github/workflows/manager3-ui-route.yml",
+      "display_title": "m3-ui:v2:publish:6930365076:2026-12-17T09:55:52Z",
+      "name": "m3-ui:v2:publish:6930365076:2026-12-17T09:55:52Z",
+      "run_attempt": 1,
+      "workflow_id": 454798596,
+      "actor": {
+        "id": 226193297
+      },
+      "triggering_actor": {
+        "id": 226193297
+      },
+      "repository": {
+        "id": 1342493152,
+        "full_name": "pyatkoff/max-search-bot"
+      },
+      "head_repository": {
+        "id": 1342493152,
+        "full_name": "pyatkoff/max-search-bot"
+      }
+    }
+  ],
+  "rows": [
+    {
+      "run": {
+        "id": 50025828278,
+        "head_sha": "e2abef8d9692bd67f67c1ed0ac14a97c239db931",
+        "head_branch": "main",
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "conclusion": "failure",
+        "created_at": "2026-12-17T09:56:19Z",
+        "updated_at": "2026-12-17T09:58:57Z",
+        "path": ".github/workflows/manager3-ui-route.yml",
+        "display_title": "m3-ui:v2:publish:6930365076:2026-12-17T09:55:52Z",
+        "name": "m3-ui:v2:publish:6930365076:2026-12-17T09:55:52Z",
+        "run_attempt": 1,
+        "workflow_id": 454798596,
+        "actor": {
+          "id": 226193297
+        },
+        "triggering_actor": {
+          "id": 226193297
+        },
+        "repository": {
+          "id": 1342493152,
+          "full_name": "pyatkoff/max-search-bot"
+        },
+        "head_repository": {
+          "id": 1342493152,
+          "full_name": "pyatkoff/max-search-bot"
+        }
+      },
+      "jobs": [
+        {
+          "id": 154210657012,
+          "run_id": 50025828278,
+          "run_attempt": 1,
+          "head_sha": "e2abef8d9692bd67f67c1ed0ac14a97c239db931",
+          "name": "prepare",
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 1,
+              "started_at": "2026-12-17T09:56:25Z",
+              "completed_at": "2026-12-17T09:56:26Z"
+            },
+            {
+              "name": "Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 2,
+              "started_at": "2026-12-17T09:56:26Z",
+              "completed_at": "2026-12-17T09:56:29Z"
+            },
+            {
+              "name": "Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 3,
+              "started_at": "2026-12-17T09:56:29Z",
+              "completed_at": "2026-12-17T09:57:05Z"
+            },
+            {
+              "name": "Check APP authority and rehearse both directions before the shared window",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 4,
+              "started_at": "2026-12-17T09:57:05Z",
+              "completed_at": "2026-12-17T09:57:20Z"
+            },
+            {
+              "name": "Post Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 7,
+              "started_at": "2026-12-17T09:57:20Z",
+              "completed_at": "2026-12-17T09:57:20Z"
+            },
+            {
+              "name": "Post Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 8,
+              "started_at": "2026-12-17T09:57:20Z",
+              "completed_at": "2026-12-17T09:57:20Z"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 9,
+              "started_at": "2026-12-17T09:57:20Z",
+              "completed_at": "2026-12-17T09:57:20Z"
+            }
+          ]
+        },
+        {
+          "id": 154211294373,
+          "run_id": 50025828278,
+          "run_attempt": 1,
+          "head_sha": "e2abef8d9692bd67f67c1ed0ac14a97c239db931",
+          "name": "manager3-interface",
+          "status": "completed",
+          "conclusion": "failure",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 1,
+              "started_at": "2026-12-17T09:57:27Z",
+              "completed_at": "2026-12-17T09:57:30Z"
+            },
+            {
+              "name": "Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 2,
+              "started_at": "2026-12-17T09:57:30Z",
+              "completed_at": "2026-12-17T09:57:37Z"
+            },
+            {
+              "name": "Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 3,
+              "started_at": "2026-12-17T09:57:37Z",
+              "completed_at": "2026-12-17T09:58:08Z"
+            },
+            {
+              "name": "Recheck Manager3 admission before server access",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 4,
+              "started_at": "2026-12-17T09:58:08Z",
+              "completed_at": "2026-12-17T09:58:25Z"
+            },
+            {
+              "name": "Revalidate and switch the installed Manager3 interface",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 5,
+              "started_at": "2026-12-17T09:58:25Z",
+              "completed_at": "2026-12-17T09:58:50Z"
+            },
+            {
+              "name": "Preserve the Manager3 result",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 6,
+              "started_at": "2026-12-17T09:58:50Z",
+              "completed_at": "2026-12-17T09:58:52Z"
+            },
+            {
+              "name": "Read back the original Manager3 archive — 17101298503 — 8607781c889a164c0dffd32271fa9fb83c9821d4b12c64fa91d77b4440ab7457",
+              "status": "completed",
+              "conclusion": "failure",
+              "number": 7,
+              "started_at": "2026-12-17T09:58:52Z",
+              "completed_at": "2026-12-17T09:58:52Z"
+            },
+            {
+              "name": "Post Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 13,
+              "started_at": "2026-12-17T09:58:52Z",
+              "completed_at": "2026-12-17T09:58:53Z"
+            },
+            {
+              "name": "Post Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 14,
+              "started_at": "2026-12-17T09:58:53Z",
+              "completed_at": "2026-12-17T09:58:53Z"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 15,
+              "started_at": "2026-12-17T09:58:53Z",
+              "completed_at": "2026-12-17T09:58:53Z"
+            }
+          ]
+        }
+      ],
+      "meta": {
+        "id": 17101298503,
+        "name": "manager3-confirmed-50025828278",
+        "size_in_bytes": 2194,
+        "expired": false,
+        "created_at": "2026-12-17T09:58:51Z",
+        "digest": "sha256:8607781c889a164c0dffd32271fa9fb83c9821d4b12c64fa91d77b4440ab7457",
+        "workflow_run": {
+          "id": 50025828278,
+          "repository_id": 1342493152,
+          "head_repository_id": 1342493152,
+          "head_branch": "main",
+          "head_sha": "e2abef8d9692bd67f67c1ed0ac14a97c239db931"
+        }
+      }
+    },
+    {
+      "run": {
+        "id": 50032495237,
+        "head_sha": "b6ae50a044eb098c171b41eee5506e242f9a4f32",
+        "head_branch": "ops/trace-pr2100-20261217",
+        "event": "push",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-17T10:33:01Z",
+        "updated_at": "2026-12-17T10:33:30Z",
+        "path": ".github/workflows/manager3-ui-route.yml",
+        "display_title": "m3-ui:v2:::",
+        "name": "m3-ui:v2:::",
+        "run_attempt": 1,
+        "workflow_id": 454798596,
+        "actor": {
+          "id": 226193297
+        },
+        "triggering_actor": {
+          "id": 226193297
+        },
+        "repository": {
+          "id": 1342493152,
+          "full_name": "pyatkoff/max-search-bot"
+        },
+        "head_repository": {
+          "id": 1342493152,
+          "full_name": "pyatkoff/max-search-bot"
+        }
+      },
+      "jobs": [
+        {
+          "id": 154233594351,
+          "run_id": 50032495237,
+          "run_attempt": 1,
+          "head_sha": "b6ae50a044eb098c171b41eee5506e242f9a4f32",
+          "name": "inspect-2100",
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 1,
+              "started_at": "2026-12-17T10:33:04Z",
+              "completed_at": "2026-12-17T10:33:05Z"
+            },
+            {
+              "name": "Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 2,
+              "started_at": "2026-12-17T10:33:05Z",
+              "completed_at": "2026-12-17T10:33:08Z"
+            },
+            {
+              "name": "Authenticate the original receipt and the exact reviewed inspection",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 3,
+              "started_at": "2026-12-17T10:33:08Z",
+              "completed_at": "2026-12-17T10:33:23Z"
+            },
+            {
+              "name": "Read the original locked journal and both retained interfaces",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 4,
+              "started_at": "2026-12-17T10:33:23Z",
+              "completed_at": "2026-12-17T10:33:27Z"
+            },
+            {
+              "name": "Check the exact committed v2 publish and active pointer",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 5,
+              "started_at": "2026-12-17T10:33:27Z",
+              "completed_at": "2026-12-17T10:33:27Z"
+            },
+            {
+              "name": "Preserve the read-only observation of the original publish",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 6,
+              "started_at": "2026-12-17T10:33:27Z",
+              "completed_at": "2026-12-17T10:33:28Z"
+            },
+            {
+              "name": "Post Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 12,
+              "started_at": "2026-12-17T10:33:28Z",
+              "completed_at": "2026-12-17T10:33:28Z"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 13,
+              "started_at": "2026-12-17T10:33:28Z",
+              "completed_at": "2026-12-17T10:33:29Z"
+            }
+          ]
+        },
+        {
+          "id": 154233596005,
+          "run_id": 50032495237,
+          "run_attempt": 1,
+          "head_sha": "b6ae50a044eb098c171b41eee5506e242f9a4f32",
+          "name": "manager3-interface",
+          "status": "completed",
+          "conclusion": "skipped",
+          "steps": []
+        },
+        {
+          "id": 154233663920,
+          "run_id": 50032495237,
+          "run_attempt": 1,
+          "head_sha": "b6ae50a044eb098c171b41eee5506e242f9a4f32",
+          "name": "prepare",
+          "status": "completed",
+          "conclusion": "skipped",
+          "steps": []
+        }
+      ],
+      "meta": {
+        "id": 17104797736,
+        "name": "manager3-observation-50025828278-50032495237",
+        "size_in_bytes": 1206,
+        "expired": false,
+        "created_at": "2026-12-17T10:33:28Z",
+        "digest": "sha256:60208b1c7c48a1f85fa6e1b23d7b58ea2b8a5b4ef4577092c55ba785dc42d00f",
+        "workflow_run": {
+          "id": 50032495237,
+          "repository_id": 1342493152,
+          "head_repository_id": 1342493152,
+          "head_branch": "ops/trace-pr2100-20261217",
+          "head_sha": "b6ae50a044eb098c171b41eee5506e242f9a4f32"
+        }
+      }
+    },
+    {
+      "run": {
+        "id": 50041968530,
+        "head_sha": "25e607a027b91da05bafae496c3a7bfe9c74f448",
+        "head_branch": "prep/m3-return-2100-20261217",
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-17T11:26:23Z",
+        "updated_at": "2026-12-17T11:29:35Z",
+        "path": ".github/workflows/manager3-ui-route.yml",
+        "display_title": "m3-ui:v2:restore:6930365076:2026-12-17T11:25:55Z",
+        "name": "m3-ui:v2:restore:6930365076:2026-12-17T11:25:55Z",
+        "run_attempt": 1,
+        "workflow_id": 454798596,
+        "actor": {
+          "id": 226193297
+        },
+        "triggering_actor": {
+          "id": 226193297
+        },
+        "repository": {
+          "id": 1342493152,
+          "full_name": "pyatkoff/max-search-bot"
+        },
+        "head_repository": {
+          "id": 1342493152,
+          "full_name": "pyatkoff/max-search-bot"
+        }
+      },
+      "jobs": [
+        {
+          "id": 154266183812,
+          "run_id": 50041968530,
+          "run_attempt": 1,
+          "head_sha": "25e607a027b91da05bafae496c3a7bfe9c74f448",
+          "name": "prepare",
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 1,
+              "started_at": "2026-12-17T11:26:28Z",
+              "completed_at": "2026-12-17T11:26:29Z"
+            },
+            {
+              "name": "Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 2,
+              "started_at": "2026-12-17T11:26:29Z",
+              "completed_at": "2026-12-17T11:26:32Z"
+            },
+            {
+              "name": "Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 3,
+              "started_at": "2026-12-17T11:26:32Z",
+              "completed_at": "2026-12-17T11:27:05Z"
+            },
+            {
+              "name": "Check APP authority and rehearse both directions before the shared window",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 4,
+              "started_at": "2026-12-17T11:27:05Z",
+              "completed_at": "2026-12-17T11:27:40Z"
+            },
+            {
+              "name": "Post Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 7,
+              "started_at": "2026-12-17T11:27:40Z",
+              "completed_at": "2026-12-17T11:27:40Z"
+            },
+            {
+              "name": "Post Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 8,
+              "started_at": "2026-12-17T11:27:40Z",
+              "completed_at": "2026-12-17T11:27:40Z"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 9,
+              "started_at": "2026-12-17T11:27:40Z",
+              "completed_at": "2026-12-17T11:27:40Z"
+            }
+          ]
+        },
+        {
+          "id": 154266951171,
+          "run_id": 50041968530,
+          "run_attempt": 1,
+          "head_sha": "25e607a027b91da05bafae496c3a7bfe9c74f448",
+          "name": "manager3-interface",
+          "status": "completed",
+          "conclusion": "success",
+          "steps": [
+            {
+              "name": "Set up job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 1,
+              "started_at": "2026-12-17T11:27:45Z",
+              "completed_at": "2026-12-17T11:27:47Z"
+            },
+            {
+              "name": "Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 2,
+              "started_at": "2026-12-17T11:27:47Z",
+              "completed_at": "2026-12-17T11:27:50Z"
+            },
+            {
+              "name": "Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 3,
+              "started_at": "2026-12-17T11:27:50Z",
+              "completed_at": "2026-12-17T11:28:16Z"
+            },
+            {
+              "name": "Recheck Manager3 admission before server access",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 4,
+              "started_at": "2026-12-17T11:28:16Z",
+              "completed_at": "2026-12-17T11:28:49Z"
+            },
+            {
+              "name": "Revalidate and switch the installed Manager3 interface",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 5,
+              "started_at": "2026-12-17T11:28:49Z",
+              "completed_at": "2026-12-17T11:29:26Z"
+            },
+            {
+              "name": "Preserve the Manager3 result",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 6,
+              "started_at": "2026-12-17T11:29:26Z",
+              "completed_at": "2026-12-17T11:29:27Z"
+            },
+            {
+              "name": "Read back the original Manager3 archive — 17108369238 — 038611ea1cd6e4f1690b139f79153addd94460883eb123f67e5c5dd849ff2f96",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 7,
+              "started_at": "2026-12-17T11:29:27Z",
+              "completed_at": "2026-12-17T11:29:32Z"
+            },
+            {
+              "name": "Post Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 13,
+              "started_at": "2026-12-17T11:29:32Z",
+              "completed_at": "2026-12-17T11:29:32Z"
+            },
+            {
+              "name": "Post Run actions/checkout@v4",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 14,
+              "started_at": "2026-12-17T11:29:32Z",
+              "completed_at": "2026-12-17T11:29:32Z"
+            },
+            {
+              "name": "Complete job",
+              "status": "completed",
+              "conclusion": "success",
+              "number": 15,
+              "started_at": "2026-12-17T11:29:32Z",
+              "completed_at": "2026-12-17T11:29:33Z"
+            }
+          ]
+        }
+      ],
+      "meta": {
+        "id": 17108369238,
+        "name": "manager3-confirmed-50041968530",
+        "size_in_bytes": 2202,
+        "expired": false,
+        "created_at": "2026-12-17T11:29:27Z",
+        "digest": "sha256:038611ea1cd6e4f1690b139f79153addd94460883eb123f67e5c5dd849ff2f96",
+        "workflow_run": {
+          "id": 50041968530,
+          "repository_id": 1342493152,
+          "head_repository_id": 1342493152,
+          "head_branch": "prep/m3-return-2100-20261217",
+          "head_sha": "25e607a027b91da05bafae496c3a7bfe9c74f448"
+        }
+      }
+    }
+  ]
+}
