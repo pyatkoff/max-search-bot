@@ -15,7 +15,7 @@ const path = R.PREFIX + 'manager3-ui-route.yml', branch = 'manager3/example';
 const created = R.iso(() => Date.now() - 60000), acquired = R.iso(() => Date.now() - 3600000);
 const slot = {comment_id:900,owner_id:owner,updated_at:acquired};
 
-async function main() {
+async function admissionFixture() {
   const f = fixture(base,undefined,owner);
   const proof = await C.closeRelease({...f.options(),prepare:true});
   f.bindTerminal(proof.record_digest);
@@ -83,6 +83,11 @@ async function main() {
     return state;
   }
 
+  return {setup,f};
+}
+
+async function main() {
+  const {setup,f} = await admissionFixture();
   const activation = setup();
   const result = await activation.authorize();
   assert.deepEqual(result.record,f.record);
@@ -191,9 +196,16 @@ async function main() {
   await require('./manager3_ui_verify_cases')({f,result});
   await require('./manager3_skipped_tail')();
   await require('./manager3_app_close_cases')({setup,result});
+  require('node:child_process').execFileSync(process.execPath,[require.resolve('./manager3_archive_read_cases')],
+    {stdio:'inherit',timeout:30000});
+  require('node:child_process').execFileSync(process.execPath,[require.resolve('./manager3_archive_across_app_cases')],
+    {stdio:'inherit',timeout:30000});
+  require('node:child_process').execFileSync(process.execPath,[require.resolve('./manager3_archive_terminal_cases')],
+    {stdio:'inherit',timeout:30000});
   require('node:child_process').execFileSync(process.execPath,[require.resolve('./manager3_prewrite_cases')],
     {stdio:'inherit',timeout:90000});
   console.log('Manager3 APP admission passed, including '+negatives.length+' refusals');
 }
 
-main().catch(error=>{console.error(error);process.exitCode=1;});
+module.exports = {admissionFixture};
+if (require.main===module) main().catch(error=>{console.error(error);process.exitCode=1;});

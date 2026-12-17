@@ -52,6 +52,23 @@ Its digest, the original preparation binding and locked reauthorization are
 mandatory. Never apply this proof to the older combined step in #2075. A missing receipt, changed owner, ambiguous history, pending writer or lost
 result stops release.
 
+### Reading a newly uploaded ZIP
+
+Only the original `verify-archive` step may recheck an HTTP 404 while
+downloading its own ZIP. After 250 ms and then 750 ms it revalidates the
+active original run, main and the unique artifact, including the complete
+metadata from the first read. A changed identity or digest, a missing
+inventory, a failed context check or an invalid receipt stops verification.
+Each download uses the authenticated artifact endpoint again. The local
+receipt and the prepared binding must still match the verified bytes.
+
+Diagnostics are limited to the ZIP attempt number, stage and refusal code.
+The read cannot repeat admission, switch or upload. It cannot update the
+APP slot or use the receipt branch.
+An exhausted read leaves the outcome unconfirmed. Follow the normal hold
+and reconciliation process. A ZIP becoming available later does not turn a
+failed writer into a successful one.
+
 Before enabling the route verify the sole publisher's archival handoff.
 Preserve the byte-exact original verified ZIP in this repository on the
 manager3-receipts branch as manager3-receipts/RUN_ID/ARTIFACT_ID.zip
