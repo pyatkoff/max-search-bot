@@ -15,6 +15,7 @@ const router = String.raw`<?php
 if (PHP_SAPI !== 'cli-server' || $_SERVER['REMOTE_ADDR'] !== '127.0.0.1') exit;
 define('MANAGER_PREPARED_FIXTURE_ONLY', true);
 require getenv('TEST_ROOT').'/tests/run_manager_prepared_reply_regression.php';
+require getenv('TEST_ROOT').'/services/Manager3ReadApp.php';
 require getenv('TEST_ROOT').'/services/Manager3ReadHttp.php';
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 $_SERVER['SCRIPT_NAME']=$path;
@@ -28,7 +29,7 @@ if ($path==='/manager/test-login') {
     session_regenerate_id(true);
     $_SESSION['manager_id']=(int)ManagerHttp::body()['id'];
     ManagerHttp::respond(['actorId'=>ManagerHttp::managerId(),'csrf'=>ManagerHttp::csrf(true),
-        'binding'=>Manager3ReadHttp::binding()]);
+        'binding'=>Manager3ReadApp::binding()]);
 }
 if (isset($_SERVER['HTTP_X_TEST_BOT'])) {
     $stamp=$pdo->quote(gmdate('Y-m-d H:i:s',time()-30));
@@ -90,7 +91,7 @@ if (isset($_SERVER['HTTP_X_TEST_RACE'])) {
         }
     },true);
 }
-Manager3ReadHttp::serve(ManagerHttp::startJson(...));
+Manager3ReadHttp::serve(new Manager3ReadHost(ManagerHttp::startJson(...)));
 `;
 
 export async function fixture(t,{dir:existing,script=router}={}) {
@@ -384,6 +385,7 @@ function curl_exec($ch) {
     return $ch->options[CURLOPT_WRITEFUNCTION]($ch,$data)===strlen($data);
 }
 if (PHP_SAPI !== 'cli-server' || $_SERVER['REMOTE_ADDR'] !== '127.0.0.1') exit;
+require __DIR__.'/services/Manager3ReadApp.php';
 require __DIR__.'/services/Manager3ReadHttp.php';
 $_SERVER['SCRIPT_NAME'] = $_SERVER['REQUEST_URI'];
 if ($_SERVER['SCRIPT_NAME'] === '/manager/test-login') {
@@ -559,4 +561,92 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
   for (const fields of [request,{action:'inbox',csrf}]) {
     assert.deepEqual(await read(fields,403,{'X-Test-Revoked':'1'}),{ok:false,error:'unavailable'});
   }
+});
+
+test('Manager3 HTTP v1 runs with only the versioned port, projection and HTTP files', async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'m3-port-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  for (const name of ['Manager3ReadHttp','Manager3ReadPortV1','Manager3ReadV1']) {
+    await copyFile(fileURLToPath(new URL('../services/'+name+'.php',import.meta.url)),join(dir,name+'.php'));
+  }
+  const base=await fixture(t,{dir,script:String.raw`<?php
+if (PHP_SAPI !== 'cli-server' || $_SERVER['REMOTE_ADDR'] !== '127.0.0.1') exit;
+require __DIR__.'/Manager3ReadHttp.php';
+$_SERVER['SCRIPT_NAME']=$_SERVER['REQUEST_URI'];
+final class TestHost implements Manager3ReadHostV1, Manager3ReadPortV1 {
+    private string $stage='new';
+    public function connect(): Manager3ReadPortV1 {
+        if ($this->stage!=='new') throw new LogicException();
+        $this->stage='connected';
+        return $this;
+    }
+    public function transcriptProfile(): string {
+        if ($this->stage!=='connected') throw new LogicException();
+        $this->stage='profile';
+        return $_SERVER['HTTP_X_TEST_PROFILE'] ?? 'conditional';
+    }
+    public function respond(array $body, int $status): never {
+        header('X-Test-Stage: '.$this->stage);
+        http_response_code($status);
+        echo json_encode($body);
+        exit;
+    }
+    public function session(): array {
+        return ['ok'=>true,'actorId'=>7,'csrf'=>'synthetic','binding'=>str_repeat('a',64)];
+    }
+    private function admit(string $csrf,string $binding,string $expected): void {
+        if ($this->stage!==$expected) throw new LogicException();
+        $this->stage='read';
+        if ($csrf!=='synthetic' || $binding!==str_repeat('a',64) || isset($_SERVER['HTTP_X_TEST_REVOKED']))
+            throw new Manager3ReadDenied('private',403);
+    }
+    public function inbox(string $csrf,string $binding): array {
+        $this->admit($csrf,$binding,'connected');
+        return ['ok'=>true,'viewer_id'=>7,'has_more'=>false,'conversations'=>[],'private'=>1];
+    }
+    public function conversation(string $csrf,string $binding,int $id): array {
+        $this->admit($csrf,$binding,'profile');
+        return ['ok'=>true,'viewer_id'=>7,'conversation'=>['id'=>$id,'project_key'=>'anytour',
+          'channel'=>'max','display_name'=>'Synthetic'],'current_source_id'=>null,'ghost_audit'=>null,
+          'history'=>['mode'=>'tail','has_more'=>false],'messages'=>[]];
+    }
+    public function attachment(string $csrf,string $binding,int $id,int $message,int $index,string $revision): array {
+        $this->admit($csrf,$binding,'connected');
+        if ([$id,$message,$index,$revision]!==[9,17,0,str_repeat('b',64)]) throw new LogicException();
+        $stream=fopen('php://memory','w+');
+        fwrite($stream,'test');
+        rewind($stream);
+        return ['mime'=>'application/octet-stream','stream'=>$stream,'size'=>4];
+    }
+}
+Manager3ReadHttp::serve(new TestHost());
+`});
+  const request=async (body,status,stage,extra={})=>{
+    const response=await fetch(base+'/manager/manager3-read.php',{method:'POST',
+      headers:{'Content-Type':'application/json','X-Manager3-Read':'1','Sec-Fetch-Site':'same-origin',
+        ...(body.action==='session'?{}:{'X-Manager3-Binding':'a'.repeat(64)}),...extra},body:JSON.stringify(body)});
+    assert.equal(response.status,status);
+    assert.equal(response.headers.get('x-test-stage'),stage);
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    assert.equal(response.headers.get('set-cookie'),null);
+    if(status!==200) assert.deepEqual(await response.json(),{ok:false,error:'unavailable'});
+    return response;
+  };
+  await request({action:'session',actor:7},400,'new');
+  const session=await (await request({action:'session'},200,'connected')).json();
+  assert.equal(session.actorId,7);
+  const inbox={action:'inbox',csrf:session.csrf};
+  assert.deepEqual(await (await request(inbox,200,'read')).json(),{ok:true,viewer_id:7,has_more:false,conversations:[]});
+  const conversation={...inbox,action:'conversation',conversation_id:9};
+  const first=await request(conversation,200,'read');
+  const prior={'X-Manager3-Transcript':first.headers.get('x-manager3-transcript')};
+  assert.equal((await (await request(conversation,200,'read',prior)).json()).same_transcript,true);
+  const full=await request(conversation,200,'read',{...prior,'X-Test-Profile':'full'});
+  assert.deepEqual(await full.json(),await first.json());
+  await request(conversation,503,'profile',{'X-Test-Profile':'unknown'});
+  const file={...conversation,action:'attachment',message_id:17,attachment:0,revision:'b'.repeat(64)};
+  const stream=await request(file,200,null);
+  assert.equal(stream.headers.get('content-disposition'),'attachment');
+  assert.equal(await stream.text(),'test');
+  for(const body of [inbox,conversation,file]) await request(body,403,'read',{'X-Test-Revoked':'1'});
 });
