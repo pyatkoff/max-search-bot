@@ -117,6 +117,11 @@ class MaxUpdateHandler
                 'user'=>['chat_id'=>$internalId,'external_user_id'=>$userId,'first_name'=>(string)($user['first_name']??$user['name']??''),'last_name'=>(string)($user['last_name']??''),'username'=>(string)($user['username']??'')]]);
             return;
         }
+        $encodedChoice=null;
+        if(preg_match('/\A(p_[\w-]{24})_q([\w-]{36})\z/D',$payload,$parts)&&ProjectConfig::projectId()==='anytour'){
+            $payload=$parts[1];
+            $encodedChoice=$parts[2];
+        }
         $meta=TrafficAttributionService::parseStartPayload($payload);
         $postPayload=class_exists('ChannelPostEntryService')&&ChannelPostEntryService::isPayload($payload);
         $post=$postPayload?ChannelPostEntryService::resolve('max',$payload):null;
@@ -159,12 +164,19 @@ class MaxUpdateHandler
         ];
         if ($post) {
             require_once __DIR__.'/../services/SourceQualificationPrompt.php';
+            if($encodedChoice!==null){
+                require_once __DIR__.'/../services/MaxHotelChoice.php';
+                $incoming['max2_tour_choice']=MaxHotelChoice::decode($payload,$encodedChoice,$post,time());
+            }
             $incoming['entry_kind']='channel_post';
             $incoming['source_post_context']=SourceQualificationPrompt::publicationContext($post);
         }
         ConversationRecorder::captureEntryRegion($incoming);
         if (MaxStartSourcePolicy::apply($incoming,$entry)) {
-            if ($post) ChannelPostEntryService::record('max',$internalId,$post,ChannelPostEntryService::eventKey('max',$update),MaxStartSourcePolicy::preservedEntryReceipt());
+            if ($post) {
+                $record=ChannelPostEntryService::record('max',$internalId,$post,ChannelPostEntryService::eventKey('max',$update),MaxStartSourcePolicy::preservedEntryReceipt());
+                if(isset($incoming['max2_tour_choice']))MaxHotelChoice::record($record,$incoming['max2_tour_choice'],(int)$post['publication_id']);
+            }
             return;
         }
 

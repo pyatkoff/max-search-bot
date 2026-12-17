@@ -55,6 +55,15 @@ class SourceHandlingService
             // Keep Back above this check so its saved self-service choice is restored.
             if(in_array($platform,['max','telegram'],true)&&!$explicitStart&&in_array((string)$row['status'],['manager','waiting_manager'],true))return false;
 
+            // The miniapp CTA explicitly requests a manager. Ordinary post opens still qualify.
+            if($maxStart && isset($incoming['max2_tour_choice']) && ($incoming['entry_kind']??'')==='channel_post'
+                && ProjectConfig::projectId()==='anytour' && self::qualificationSource($row,$platform)){
+                if(empty($row['manager_id']) && $row['status']==='ai'
+                    && self::handoff($incoming,$platform,$chatId,'customer_choice',false)){
+                    self::recordChoice($platform,$chatId,self::MANAGER,'customer_choice');
+                }
+                return true;
+            }
             $savedChoice=self::latestChoiceData((int)$row['id']);
             $choice=$savedChoice['choice']??null;
 

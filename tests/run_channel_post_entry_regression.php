@@ -961,5 +961,8 @@ try {
         @rmdir($serverRoot);
     }
 }
+// Keep the immutable MAX2 release manifest intact. Use a separate fixture database.
+passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/fixtures/max2_tour_choice.php'),$choiceResult);
+cpeCheck('MAX2 selected tour manager handoff', $choiceResult, 0);
 echo 'Channel post entry: ' . $passed . ' passed, ' . $failed . ' failed' . PHP_EOL;
 exit($failed === 0 ? 0 : 1);
