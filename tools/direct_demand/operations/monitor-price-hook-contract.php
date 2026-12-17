@@ -1419,6 +1419,12 @@ function monitor_hook_attempted_collector_runs(array $journalLines,?array $tv158
                 ||monitor_hook_attempt_recovery_cycle_valid($cycle)
                 ||($tv1582ClosedCycle!==null && $cycle===$tv1582ClosedCycle && (monitor_tv1582_cycle_valid($cycle)||($cycle['state']??null)==='interrupted_superseded'))),'hook_nightly_history_invalid');
         $runs['run:'.$cycle['collector_run_id']]=true;
+        if(isset($cycle['attempt_recovery']['recovery_run_id'])){
+            $recovery=$cycle['attempt_recovery']['recovery_run_id'];
+            monitor_price_require(monitor_hook_attempt_recovery_cycle_valid($cycle)
+                && preg_match('/\Anative-top500:[a-f0-9]{64}\z/D',$recovery)===1,'hook_nightly_history_invalid');
+            $runs['run:'.$recovery]=true;
+        }
     }
     return $runs;
 }
@@ -1528,3 +1534,42 @@ function monitor_hook_snapshot_refresh_due(int $fetchedAt,int $now):bool {
 
 
 
+
+/** Only the interrupted operation in independent read 50024242684. No delivery credit. */
+function monitor_hook_tv1649_hold(array $state, string $tailHash, string $childHash, array $child,
+    array $posts, array $feeds, array $receipt, array $attempted, int $now): array {
+    $pending=$state['pending']??[];
+    $cycle=$state['nightly_cycle']??[];
+    $run=$receipt['collector_run_id']??'';
+    $start=monitor_hook_preflight_utc_time($receipt['collection_started_at']??null);
+    $finish=monitor_hook_preflight_utc_time($receipt['finished_at']??null);
+    monitor_price_require($tailHash==='14250993bd990b48083a391950e205e5b45fcd3ad05e1e567744751f2ef55a9b'
+        && $childHash==='b62ff7af83ca7b3cad66d143bddc7cdea299df8e01212d51bcb2ac6245a46c0c'
+        && ($cycle['native_receipt_sha256']??null)==='1a79408d737cfb9a773c38fc424c5268dfe892a3fe2571127080d080cafe5bab'
+        && ($cycle['collector_run_id']??null)===monitor_hook_native_cycle_id('2026-12-17T09:00:01+00:00')
+        && ($pending['tourvisor_hotel_id']??null)===1649 && ($pending['phase']??null)==='post_started'
+        && ($pending['operation']??null)==='commercial-monitor-price-h1649-377f19c4fefa98241c52dc729e5cbf26e1a6798a6c9653f7f78355768b829467'
+        && ($pending['child_failure']['error']??null)==='max_edit_window_closed'
+        && ($child['complete']??false)===false && isset($state['holds'][66860],$state['holds'][68661])
+        && !isset($state['feed_batch']) && !isset($state['xml_pending']) && ($state['telegram_pending']??[])===[],
+        'hook_tv1649_original_changed');
+    monitor_price_require($start!==null && $finish!==null && $start>strtotime('2026-12-17T09:29:52Z')
+        && $start<=$finish && $finish<=$now && $now<min($finish+600,$start+1500)
+        && $run===monitor_hook_native_cycle_id($receipt['collection_started_at']) && !isset($attempted['run:'.$run])
+        && is_int($receipt['deadline']??null) && $now+300<$receipt['deadline']
+        && preg_match('/\A[a-f0-9]{64}\z/D',$receipt['receipt_sha256']??'')===1
+        && $receipt['receipt_sha256']!==$cycle['native_receipt_sha256'],'hook_tv1649_receipt_stop');
+    $phases=[];
+    foreach($child['posts']??[] as $entry)$phases[$entry['plan']['platform']]=$entry['state'];
+    monitor_price_require(($phases['telegram']??null)==='confirmed' && ($phases['max']??null)==='max_edit_window_closed'
+        && ($posts['telegram']??null)==='target' && ($posts['max']??null)==='old'
+        && $feeds===array_fill_keys(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'],'old'),
+        'hook_tv1649_readback_stop');
+    $next=monitor_hook_apply_attempt_readback($state,$child,$posts,$feeds,$now);
+    $reason=$next['holds'][1649]['reason']??null;
+    monitor_price_require($reason==='partial_write_or_readback_unavailable','hook_tv1649_hold_stop');
+    $next=monitor_hook_close_interrupted_attempt($next,$pending,$child,$reason,$now);
+    $next['nightly_cycle']['attempt_recovery']['recovery_run_id']=$run;
+    $next['nightly_cycle']['attempt_recovery']['recovery_receipt_sha256']=$receipt['receipt_sha256'];
+    return $next;
+}

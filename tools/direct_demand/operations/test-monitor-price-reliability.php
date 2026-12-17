@@ -858,6 +858,48 @@ foreach([2458,50261] as $tv){
     $changed=$index;$changed['hotel-posts-all.xml']['tg_'.$tv]=$old;
     reliability_reject(static fn()=>hook_route_row($row,['local'=>$index,'public'=>$changed],$registry),'route_mismatch_hold');
 }
+// Original identifiers, synthetic evidence only. No channel or database connections.
+(static function():void {
+    $old='2026-12-17T09:00:01+00:00';
+    $cycle=['night_date'=>'2026-12-17','collector_run_id'=>monitor_hook_native_cycle_id($old),
+        'collection_started_at'=>$old,'started_at'=>'2026-12-17T09:29:01+00:00','state'=>'started',
+        'native_receipt_sha256'=>'1a79408d737cfb9a773c38fc424c5268dfe892a3fe2571127080d080cafe5bab'];
+    $operation='commercial-monitor-price-h1649-377f19c4fefa98241c52dc729e5cbf26e1a6798a6c9653f7f78355768b829467';
+    $binding=['tourvisor_hotel_id'=>1649,'posts'=>['max'=>'max-test','telegram'=>'telegram-test']];
+    $child=['operation'=>$operation,'feed_binding'=>$binding,'manifest_hash'=>str_repeat('a',64),'configs'=>[],'posts'=>[]];
+    $start=strtotime('2026-12-17T11:00:01Z');
+    $now=$start+1300;
+    foreach($binding['posts'] as $platform=>$url){
+        $plan=['platform'=>$platform,'post_url'=>$url,'monitor_price'=>['tourvisor_hotel_id'=>1649,'record_id'=>substr($operation,-64)]];
+        $child['posts'][]=$platform==='max'
+            ? ['state'=>'max_edit_window_closed','plan'=>$plan,'provider_write_attempts'=>0,'created_ms'=>($now-8*86400)*1000,'checked_ms'=>$now*1000]
+            : ['state'=>'confirmed','plan'=>$plan,'provider_write_attempts'=>1,'edit_request_start_ms'=>$now*1000];
+    }
+    $state=['schema'=>1,'holds'=>[66860=>['old'],68661=>['old']],'completed'=>[],'nightly_cycle'=>$cycle,
+        'pending'=>['tourvisor_hotel_id'=>1649,'phase'=>'post_started','operation'=>$operation,
+        'collector_cycle'=>monitor_hook_preflight_cycle_identity($cycle),'child_failure'=>['error'=>'max_edit_window_closed'],
+        'attempt_readback'=>['manifest_hash'=>$child['manifest_hash'],'binding'=>$binding]]];
+    $run=monitor_hook_native_cycle_id(gmdate('c',$start));
+    $receipt=['collector_run_id'=>$run,'receipt_sha256'=>str_repeat('b',64),'collection_started_at'=>gmdate('c',$start),
+        'finished_at'=>gmdate('c',$now-10),'deadline'=>$now+1800];
+    $args=[$state,'14250993bd990b48083a391950e205e5b45fcd3ad05e1e567744751f2ef55a9b',
+        'b62ff7af83ca7b3cad66d143bddc7cdea299df8e01212d51bcb2ac6245a46c0c',$child,['max'=>'old','telegram'=>'target'],
+        array_fill_keys(['hotel-posts-telegram.xml','hotel-posts-max.xml','hotel-posts-all.xml'],'old'),$receipt,[],$now];
+    $closed=monitor_hook_tv1649_hold(...$args);
+    $history=monitor_hook_attempted_collector_runs([json_encode($closed,JSON_THROW_ON_ERROR)]);
+    $proof=$closed['nightly_cycle']['attempt_recovery'];
+    reliability_check($closed['pending']===null && $closed['completed']===[]
+        && $closed['holds']===$state['holds']+[1649=>$closed['holds'][1649]]
+        && $proof['result']==='partial_write_or_readback_unavailable' && $proof['post_writes']===$proof['feed_writes']
+        && $proof['post_writes']===0 && isset($history['run:'.$run],$history['run:'.$cycle['collector_run_id']]),'tv1649_hold_only');
+    foreach([[0,$closed,'original_changed'],[1,'other','original_changed'],[2,'other','original_changed'],
+            [4,['max'=>'old','telegram'=>'other'],'readback_stop'],[5,[],'readback_stop'],[6,[],'receipt_stop'],
+            [7,$history,'receipt_stop'],[8,$start+1500,'receipt_stop']] as [$k,$value,$why]){
+        $bad=$args;$bad[$k]=$value;
+        reliability_reject(fn()=>monitor_hook_tv1649_hold(...$bad),'hook_tv1649_'.$why);
+    }
+})();
+
 echo 'MONITOR_PRICE_ROUTE_OK surfaces=all,public_max,registry,provider_tg,provider_max first=9 catchup=1 replay=0' . PHP_EOL;
 
 echo 'MONITOR_PRICE_FEED_BATCH_FIXTURE '.json_encode($comparison,JSON_THROW_ON_ERROR)."\n";

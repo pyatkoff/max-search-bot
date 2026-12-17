@@ -165,7 +165,7 @@ foreach(['empty_failure','dirty','ancestor','hash_failure','hash_missing','hash_
 // records. In particular, a post-lock source change must precede every append.
 $initial=source_between($driver,'    $installed=hook_measure(',"\n    \$private=");
 $history=source_between($driver,"    \$history=['state'=>null",'    if(!$inspect)hook_reconcile_channel_preflight');
-define_source('function run_history_fixture(bool $inspect=false,bool $existed=true,bool $nightly=false):array { $out=[];$path="fixture://journal";$lock=null;$native=false;try {'
+define_source('function run_history_fixture(bool $inspect=false,bool $existed=true,bool $nightly=false):array { $out=[];$path="fixture://journal";$lock=null;$native=false;$only1649=false;try {'
     .$initial.$history.'return ["state"=>$state,"history"=>$history,"out"=>$out];}finally{if(is_resource($lock))\\fclose($lock);}}');
 reset_fixture(array_merge(runtime_replies($head),runtime_replies($head)));
 $saved=$fixture['history'];$result=run_history_fixture();
@@ -409,6 +409,18 @@ try {
     chdir($cwd);unlink($dbRoot.'/data.php');unlink($dbRoot.'/app/config.php');unlink($dbRoot.'/app/services/ChannelPostRuntime.php');
     rmdir($dbRoot.'/app/services');rmdir($dbRoot.'/app');rmdir($dbRoot.'/private');rmdir($dbRoot);
 }
+$bounded=source_between($driver,'    if($only1649){','    if(!$nightly && !$inspect)hook_need(');
+check(substr_count($bounded,'hook_append(')===1 && substr_count($bounded,'hook_output_and_exit(')===1
+    && str_ends_with(trim($bounded),'hook_output_and_exit($out,$lock);'."\n".'    }'),'tv1649_terminal');
+$sequence=['hook_attempt_readback(', '$until=$checkWindow()', 'hook_runtime()', 'monitor_hook_tv1649_hold(', 'hook_append('];
+$offset=0;
+foreach($sequence as $needle){
+    $index=strpos($bounded,$needle,$offset);
+    check($index!==false,'tv1649_missing_'.$needle);
+    $offset=$index+strlen($needle);
+}
+foreach(['hook_run_child(', 'hook_finish_feed(', 'hook_reconcile_channel_preflight(', 'hook_native_promoted('] as $action)
+    check(!str_contains($bounded,$action),'tv1649_no_delivery');
 $attemptDriver=source_function($driver,'hook_resolve_local_attempt');
 define_source($attemptDriver);
 $hotel=901;
