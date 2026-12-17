@@ -1,0 +1,40 @@
+name: Manager3 archive inventory and ZIP visibility (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-zip-inventory-2100']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3b177879feb0bfdca5561118f91636ca281872d8
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Confirm the active contract still forbids deploying this publisher
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = e2abef8d9692bd67f67c1ed0ac14a97c239db931
+          git diff --check HEAD^ HEAD
+          test "$(git diff --name-only HEAD^ HEAD | wc -l)" = 3
+          python3 -B - <<'PY'
+          import sys, pathlib, subprocess
+          sys.path.insert(0,'tools')
+          import manager3_ui_journal as j
+          head=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
+          try:
+              j.require_compatible(pathlib.Path.cwd(),'e2abef8d9692bd67f67c1ed0ac14a97c239db931',head)
+          except ValueError as exc:
+              assert 'incompatible CORE' in str(exc)
+              print('PASS active contract still refuses publisher change')
+          else:
+              raise RuntimeError('publisher contract not guarded')
+          PY
+      - name: Check synthetic archive delays and all admission readers without external services
+        run: node tests/run_manager3_app_admission.js
