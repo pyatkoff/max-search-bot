@@ -1,0 +1,38 @@
+name: Read only two Metrika goals by visit date
+on:
+  push:
+    branches: [audit/two-goals-20261217]
+    paths:
+      - .github/workflows/two-goals-20261217-readonly.yml
+      - audit/two-goals-20261217-readonly.py
+      - audit/two-goals-20261217-runner.py
+permissions:
+  contents: read
+concurrency:
+  group: metrika-goals-two-goals-20261217
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.created && github.ref == 'refs/heads/audit/two-goals-20261217'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read fixed counter with existing server credentials
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: cdde946115bd029d89e70aa91a1201c5a161d9a4ff256fdf379ca00e47294dca
+          REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUFwOEp6Y2RrdEh0UGF1czROQVNCUApJbXVROWFTMkxlZUM1ZEY0Tll4QVlaMjRlV29QdnFnTytBSUZCblhtbWFBRVJHd2cwMWRkQVptTzBQVTBmSE95CmszMklVNWpuK0RYMERjaDdaSnh0QWRFMnd5NUZZdXptYlN5Z1haS0J1MUlxcnlOTWFtbDF0UUpsQU5MbHhRc2wKa3h1S0o0Y0Ixb0Z2SCtuNWFzMFFJZkFGT21YclF3Y09KYmNaOGp3T2VLa2Q5WTEvckx5a2t6d2M4dVladUdaQgpFZWpQelVKbVYyZzZpU01sLzVyTytHOWR6dDQzTmQzLy9hWDhVQTB3ZDlRUUVIV0huSnEyd3NITmdRTGhPREV4Cks5ZHJxYzZpbFd6Y1FmL1pweHdIMkg1TDVhSlRXUkY5NWVHSURUN1ZISVQ1dEs2Tm1aWWhxcmlIS1Y4elEyczkKdzZkdDhmdkFPTFZJUVRRaDQ2aUNzbTA3V1lTaHZYVFVNaHBxVVNXNVcra2VnTnlvVU1vS1ZFQVVJZE5ZdDlYcQpZMStIM24xKzFLckxWQTFmZkRTVGpJYjVFVkFDL3BoQVpaeG03Uy82bUZHbzlnSGZxMi82bXJnMEZhSjZZMUEzCk4vVmdQVFhuRXk2NW9OSFVTeXoyTnBzd2hjamdyc2JkTm52UUV6TmdSQ24xQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
+        run: python3 audit/two-goals-20261217-runner.py
+      - name: Retain ciphertext only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: metrika-goals-98615635-two-goals-20261217
+          path: encrypted-goals/*.enc.json
+          retention-days: 1
+          if-no-files-found: error
