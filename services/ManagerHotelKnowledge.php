@@ -8,9 +8,10 @@ final class ManagerHotelKnowledge
     public const MAX_REFERENCE_BYTES = 16384;
     private const MAX_MANIFEST_BYTES = 65536;
     private const MAX_CATALOGUE_BYTES = 16384;
-    private const MAX_MANIFEST_SHARDS = 32;
+    private const MAX_MANIFEST_SHARDS = 56;
     private const SOURCE_COUNTRIES = ['1'=>'Egypt', '4'=>'Turkey', '2'=>'Thailand', '8'=>'Maldives',
-        '9'=>'United Arab Emirates', '12'=>'Sri Lanka', '16'=>'Vietnam', '64'=>'Oman'];
+        '9'=>'United Arab Emirates', '12'=>'Sri Lanka', '16'=>'Vietnam', '64'=>'Oman',
+        '7'=>'Indonesia', '27'=>'Mauritius', '28'=>'Seychelles', '47'=>'Russia'];
     private const RETAINED_KIND = 'retained_search3_candidate';
 
     /** Shared by generation and the captured per-hotel policy revision. */
@@ -581,7 +582,9 @@ HOTEL;
             'UNITED ARAB EMIRATES'=>'United Arab Emirates','UAE'=>'United Arab Emirates','ОАЭ'=>'United Arab Emirates',
             'ОБЪЕДИНЕННЫЕ АРАБСКИЕ ЭМИРАТЫ'=>'United Arab Emirates','ОБЪЕДИНЁННЫЕ АРАБСКИЕ ЭМИРАТЫ'=>'United Arab Emirates',
             'SRI LANKA'=>'Sri Lanka','ШРИ-ЛАНКА'=>'Sri Lanka','ШРИ ЛАНКА'=>'Sri Lanka',
-            'VIETNAM'=>'Vietnam','ВЬЕТНАМ'=>'Vietnam','OMAN'=>'Oman','ОМАН'=>'Oman'][self::foldName($name)] ?? null;
+            'VIETNAM'=>'Vietnam','ВЬЕТНАМ'=>'Vietnam','OMAN'=>'Oman','ОМАН'=>'Oman',
+            'INDONESIA'=>'Indonesia','ИНДОНЕЗИЯ'=>'Indonesia','MAURITIUS'=>'Mauritius','МАВРИКИЙ'=>'Mauritius',
+            'SEYCHELLES'=>'Seychelles','СЕЙШЕЛЫ'=>'Seychelles','RUSSIA'=>'Russia','РОССИЯ'=>'Russia'][self::foldName($name)] ?? null;
     }
 
     private static function validSelector(array $selector): bool

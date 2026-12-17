@@ -26,16 +26,23 @@ returning a match, including shards after the selected hotel. A missing,
 corrupt, incorrectly pinned or invalid later shard never produces partial facts.
 There is no fallback to the first shard when the index is unavailable.
 
-The index itself is limited to 16,384 bytes and 32 shards. Thus the theoretical
-count ceiling is 1,024 bindings, subject to every shard's unchanged byte ceiling.
-At most 32 bounded manifest files are read, never unbounded directory discovery.
+The index itself is limited to 16,384 bytes and 56 shards. Thus the theoretical
+count ceiling is 1,792 bindings, subject to every shard's unchanged byte ceiling.
+At most 56 bounded manifest files are read, never unbounded directory discovery.
 Only one decoded shard, the uniqueness sets and a selected entry need to be
 retained. The selected hotel bundle and final reference remain limited to
 16,384 bytes. Supported country consistency covers Egypt, Turkey, Thailand, Maldives,
-United Arab Emirates, Sri Lanka, Vietnam and Oman. This is a finite comparison
+United Arab Emirates, Sri Lanka, Vietnam, Oman, Indonesia, Mauritius,
+Seychelles and Russia. This is a finite comparison
 allowlist, not permission to import facts. Source/record caveats, selector
 authorization, applicability and encoded model-request limits remain unchanged.
 Indexing and country support do not admit any new hotel data.
+
+The 56 descriptors leave room for 50 additional shards alongside the first
+six. Even at 18 bindings per new shard, the count allows 900 additions without
+repacking approved manifests. The physical limit depends on real entry sizes.
+Build and verification both cap the whole encoded package at 26 MiB. Build
+discards an oversized temporary file before linking the requested output.
 
 ## Native Library admission references
 
@@ -89,7 +96,8 @@ an AI assistant.
 ## Country compatibility is not hotel admission
 
 Tourvisor snapshot country keys are explicit: Egypt 1, Turkey 4, Thailand 2,
-Maldives 8, United Arab Emirates 9, Sri Lanka 12, Vietnam 16 and Oman 64.
+Maldives 8, United Arab Emirates 9, Sri Lanka 12, Vietnam 16, Oman 64,
+Indonesia 7, Mauritius 27, Seychelles 28 and Russia 47.
 Retained candidates use explicit English/Russian country names, never numeric
 country IDs, regions or arbitrary country codes. Candidate and request countries
 must agree with the independently admitted identity anchor.
@@ -248,7 +256,7 @@ reader or an invalid active version stops the core switch.
 
 `tests/hotel_catalogue_checks.php` is included by the existing hotel knowledge
 read regression, not a new workflow or scheduler. Its synthetic capacity and
-rejection cases cover 1,024 entries, cross-shard uniqueness, missing/corrupt/pinned
+rejection cases cover 1,792 entries, cross-shard uniqueness, missing/corrupt/pinned
 files, count and byte limits, namespaces, names, country and admission checks.
 The existing source manifest's first exact reference and fingerprint are compared
 through the production capture path; the prior data and native-context suites
