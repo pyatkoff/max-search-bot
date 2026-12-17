@@ -58,6 +58,9 @@ def prepare(repo, publisher, rehearse):
     tree = ui.git(repo, 'rev-parse', source + '^{tree}').decode().strip()
     require(ui.git(repo, 'show', '-s', '--no-notes', '--format=%P %T', merge).decode().strip()
             == ' '.join((base, source, tree)))
+    if publisher.get('server') is True:
+        import manager3_server
+        return manager3_server.prepare(repo, publisher, rehearse)
     # An open, asset-only PR. The merge is GitHub's tested merge ref, never
     # a fabricated commit, installation SHA, mixed review or production reset.
     proof = observe_source(repo, base, source, source)
@@ -77,8 +80,12 @@ def prepare(repo, publisher, rehearse):
 def build(repo, decision):
     publisher = decision['publisher']
     pin = prepare(repo, publisher, False)
-    with tempfile.TemporaryDirectory() as work:
-        packet = send(repo, pin['base'], pin['source'], Path(work) / 'package')
+    if publisher.get('server') is True:
+        import manager3_server
+        packet = manager3_server.project(repo, pin['base'], pin['source'])[1]
+    else:
+        with tempfile.TemporaryDirectory() as work:
+            packet = send(repo, pin['base'], pin['source'], Path(work) / 'package')
     require(sha256(packet).hexdigest() == pin['transfer_sha256'])
     merge = ui.git(repo, 'cat-file', 'commit', pin['merge'])
     require(0 < len(merge) <= LIMIT - len(packet))
@@ -138,6 +145,8 @@ def _acquire(stack, app, temp, publisher, live, deadline, expires, plan, staged)
     root, history = private / 'manager3-ui-releases', private / 'manager3-ui-operations'
     names = os.listdir(private)
     fresh_registry = root.name not in names and history.name not in names
+    if fresh_registry:
+        require('manager3-server' not in names and not publisher.get('server'))
     paths = [app.parent.parent / 'channel-post-operations/monitor-price-after-collection-v1.jsonl',
              private / 'hotel-catalogue-releases/operation.lock',
              private / 'manager2-style-releases/operation.lock']
@@ -226,13 +235,21 @@ def install(app, temp, meta, stream, refresh):
                    input=stream.read(m)).decode().strip() == merge)
     packet = stream.read(n)
     require(len(packet) == n and sha256(packet).hexdigest() == pin['transfer_sha256'])
-    receipt = receive(repo, base, source, merge, checkout, packet=packet)
+    server = publisher.get('server') is True
+    receipt = receive(repo, base, source, merge, checkout, packet=packet, server=server)
     require(all(receipt[k] == pin[k] for k in ('version', 'assets', 'bundled', 'transfer_sha256')))
-    switch = prepare_received_switch(repo, pin, installed=base, installed_repo=app,
-                                     record_digest=publisher['record_sha256'], read_record=lambda: record)
-    plan = prepare_first_switch(switch, app)
+    if server:
+        import manager3_server
+        require(receipt == pin)
+        switch = manager3_server.switch(app, repo, pin, publisher, record)
+    else:
+        switch = prepare_received_switch(repo, pin, installed=base, installed_repo=app,
+                                         record_digest=publisher['record_sha256'], read_record=lambda: record)
+    plan = prepare_first_switch(switch, app, server=server)
     manifest = dict(switch.expected.files)['manifest.json'].decode()
-    if 'read' in json.loads(manifest):
+    if server:
+        require(pin.get('server_manifest') == manifest)
+    elif 'read' in json.loads(manifest):
         require(publisher['action'] in ROTATIONS and pin.get('read_manifest') == manifest)
         if publisher['previous'] == 'bundled':
             require(pin['assets'] == pin['bundled'])

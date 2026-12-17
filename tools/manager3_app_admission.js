@@ -91,7 +91,13 @@ async function current(get, input, closure) {
   if (slot.grant_at) require('./manager3_operation_state').validateGrant(p,input,row,closure);
   else check(recordState(row,binding) === 'active','manager3_released');
   // Legacy leases use release-slot-close:v1. Independent commands pin the whole PR body above.
-  return {merge:p.merge_commit_sha,branch:p.head.ref,body_sha256:R.digest(p.body)};
+  const server = p.head.ref.startsWith('server/m3-');
+  const grants = p.body.split(/\r?\n/).filter(line=>line.includes('manager3-server:'));
+  if (server) {
+    check(slot.grant_at && rotation(input.action) && p.user?.id===OWNER && grants.length===1 &&
+      grants[0]==='<!-- manager3-server:v1 '+source+' -->','manager3_server_binding');
+  } else check(grants.length===0,'manager3_server_binding');
+  return {merge:p.merge_commit_sha,branch:p.head.ref,body_sha256:R.digest(p.body),...(server?{server:true}:{})};
 }
 
 async function checks(get, {base,source,pr}, {branch}) {

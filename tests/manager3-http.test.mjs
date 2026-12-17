@@ -445,7 +445,7 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
     AuditLogService CallbackGeneration ChildAgeValueContract ConversationDb
     ConversationEntryRegionService ConversationRecordClock CountryValueContract
     DateValueContract DepartureCityValueContract Manager3PreviewAccess Manager3ReadAccess
-    Manager3ReadPortV1 Manager3ReadApp Manager3ReadHttp Manager3ReadV1 Manager3WorkspaceAssets ManagerAuthService ManagerAvailabilityService
+    Manager3ReadPortV1 Manager3ReadApp Manager3ReadServer Manager3ReadHttp Manager3ReadV1 Manager3WorkspaceAssets ManagerAuthService ManagerAvailabilityService
     ManagerCallbackPresentationService ManagerConversationAccessPolicy
     ManagerCustomerAvatarService ManagerRequestContext ManagerSupervisorAccessService
     MaxTlsConfig ProjectAccessService ProjectConfig ProjectConfiguration

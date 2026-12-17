@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/Manager3ReadPortV1.php';
+if (!interface_exists('Manager3ReadPortV1', false)) require_once __DIR__.'/Manager3ReadPortV1.php';
 require_once __DIR__.'/Manager3ReadV1.php';
 
 /** HTTP v1 depends only on the versioned port and wire projection. */

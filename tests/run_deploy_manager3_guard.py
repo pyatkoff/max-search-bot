@@ -301,6 +301,58 @@ class DeployManager3Guard(unittest.TestCase):
                 pointer.unlink()
         return candidate, package
 
+    def add_server(self):
+        import manager3_server
+        import manager3_ui_journal as journal
+        from manager3_build_source import _digest
+        base = ui.git(self.app, 'rev-parse', 'HEAD').decode().strip()
+        name = 'services/Manager3ReadHttp.php'
+        with (self.app / name).open('ab') as stream:
+            stream.write(b'\n// independent release\n')
+        ui.git(self.app, '-c', 'user.name=Guard', '-c', 'user.email=test@example.invalid',
+               'commit', '-qm', 'server fixture', '--', name)
+        source = ui.git(self.app, 'rev-parse', 'HEAD').decode().strip()
+        ui.git(self.app, 'checkout', '-q', '--detach', base)
+        pin, _, files = manager3_server.project(self.app, base, source)
+        root = self.private / 'manager3-server'
+        (root / 'operations/available').mkdir(parents=True)
+        (root / 'releases').mkdir()
+        with self.lock.open('rb') as fd:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            state = journal.observe(self.app, fd.fileno(), installed=base, server=True)
+            owner = dict(slot=dict(comment_id=123, owner_id=456, updated_at='2026-01-01T10:00:00Z',
+                                   grant_at='2026-01-01T11:00:00Z'), pr=21, base=base, source=source,
+                         version=pin['version'], previous='bundled')
+            p = dict(owner, server=True, action='publish', run_id='33', merge='c'*40, record_sha256='d'*64)
+            intent = dict(operation='manager3_server_rotation', action=p['action'], run_id=p['run_id'],
+                          publisher_sha256=_digest(owner), active='bundled', target=pin['version'],
+                          installed=base, source=source, merge=p['merge'], review_sha256=pin['review_sha256'],
+                          record_sha256=p['record_sha256'], revoked=False)
+            saved = root / 'operations/confirmed-rotation-00000001'
+            saved.mkdir()
+            operation = saved / 'operation.json'
+            operation.write_bytes(journal.next_operation(state, intent, p))
+            operation.chmod(0o600)
+            package = root / 'releases' / pin['version']
+            package.mkdir()
+            for name, raw in files.items():
+                (package / name).write_bytes(raw)
+                (package / name).chmod(0o400)
+            (root / 'releases/current').symlink_to(package)
+            return package
+
+    def test_active_server_with_bundled_ui_blocks_incompatible_app(self):
+        self.rotated_registry(change='services/Manager3ReadApp.php', restore=True)
+        self.add_server()
+        self.execute(reject=True)
+
+    def test_active_server_and_ui_survive_compatible_app(self):
+        candidate, package = self.rotated_registry()
+        server = self.add_server()
+        self.execute(reject=True, between='touch ' + shlex.quote(str(server / 'Manager3ReadV1.php')))
+        self.assert_compatible_checkout(candidate, package)
+        self.assertEqual((server.parent / 'current').readlink(), server)
+
     def test_active_survives_compatible_checkout_and_writer_reseal(self):
         self.assert_compatible_checkout(*self.rotated_registry())
 

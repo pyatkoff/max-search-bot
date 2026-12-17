@@ -35,7 +35,8 @@ def _intent(plan, publisher):
         active, target = previous, 'bundled'
     else:
         active, target = (previous, version) if action == 'publish' else (version, previous)
-    return dict(operation='manager3_interface_rotation', action=action, run_id=publisher['run_id'],
+    operation = 'manager3_server_rotation' if publisher.get('server') is True else 'manager3_interface_rotation'
+    return dict(operation=operation, action=action, run_id=publisher['run_id'],
                 active=active, target=target, installed=base, source=source, merge=received.merge,
                 publisher_sha256=_digest(owner), review_sha256=received.review_digest,
                 record_sha256=received.record_digest, revoked=False)
@@ -49,6 +50,8 @@ class _Window:
     monitor: tuple
     writer: tuple
     core: tuple
+    server: bool = False
+    companion: object = None
 
     def snapshot(self, **phase):
         # The twelve CORE inputs and read API files came from Git before
@@ -56,7 +59,12 @@ class _Window:
         received = self.plan.received
         app = self.locks.app
         received._current(app)
-        state = observe(app, self.locks.fd, installed=received.expected.installed, **phase)
+        if self.server or 'manager3-server' in os.listdir(self.locks.private):
+            peer = observe(app, self.locks.fd, installed=received.expected.installed, server=not self.server)
+            _require(peer == self.companion)
+        else:
+            _require(self.companion is None)
+        state = observe(app, self.locks.fd, installed=received.expected.installed, server=self.server, **phase)
         for path, data in received.expected.core:
             _same(app / path, data)
         received._current(app)
@@ -69,13 +77,14 @@ class _Window:
 def _preserved(before, after):
     # Existing confirmation and release files cannot be replaced even
     # with identical bytes. Only the pointer and slot may move.
+    prefix = 'manager3-server/' if 'manager3-server' in before.identities else 'manager3-ui-'
+    root, history = prefix + 'releases', prefix + 'operations'
     for path, identity in before.identities.items():
-        if path in ('manager3-ui-releases', 'manager3-ui-operations'):
+        if path in (root, history):
             _require(after.identities[path][:2] == identity[:2])
-        elif path == 'manager3-ui-releases/current' and before.active != after.active:
+        elif path == root + '/current' and before.active != after.active:
             continue
-        elif path.startswith(('manager3-ui-operations/available', 'manager3-ui-operations/pending')) and (
-                path not in after.identities):
+        elif path.startswith((history + '/available', history + '/pending')) and path not in after.identities:
             continue
         else:
             _require(after.identities.get(path) == identity)
@@ -124,9 +133,38 @@ def _verify_page(window, root, active, target, served, retained):
 def rotate(plan, locks, pin, publisher, staged, live):
     """Called once after the challenge, while the publisher holds all four locks."""
     core = tuple(_identity(locks.app / path) for path, _ in plan.received.expected.core)
-    window = _Window(locks, plan, locks.check(), _identity(locks.monitor), locks.receipt(plan.writer_state), core)
-    root = locks.private / 'manager3-ui-releases'
-    history = locks.private / 'manager3-ui-operations'
+    server = publisher.get('server') is True
+    container = locks.private / 'manager3-server'
+    exists = container.name in os.listdir(locks.private)
+    peer = None
+    if server or exists:
+        peer = observe(locks.app, locks.fd, installed=publisher['base'], server=not server)
+        _require(publisher['run_id'] not in peer.runs and 'grant_at' in publisher['slot'])
+        if peer.slot:
+            _require(publisher['slot']['grant_at'] > peer.slot.get('grant_at', peer.slot['updated_at']))
+    window = _Window(locks, plan, locks.check(), _identity(locks.monitor), locks.receipt(plan.writer_state),
+                     core, server, peer)
+    if server:
+        root, history = container / 'releases', container / 'operations'
+        if not exists:
+            # Bootstrap an empty pair together under the same four locks, before reservation.
+            _require(peer.sequence and publisher['action'] == 'publish' and publisher['previous'] == 'bundled')
+            new = staged.parent / 'empty-server'
+            new.mkdir(mode=0o700)
+            for path in (new / 'releases', new / 'operations', new / 'operations/available'):
+                path.mkdir(mode=0o700)
+            for path in (new / 'operations/available', new / 'operations', new / 'releases', new):
+                _sync_dir(path)
+            plan.received._current(locks.app)
+            for path, data in plan.received.expected.core:
+                _same(locks.app / path, data)
+            _require(locks.check() == window.held and live() is True)
+            new.rename(container)
+            _sync_dir(locks.private)
+            _sync_dir(new.parent)
+    else:
+        root = locks.private / 'manager3-ui-releases'
+        history = locks.private / 'manager3-ui-operations'
     available, pending = history / 'available', history / 'pending'
     current, version = root / 'current', pin['version']
     intent = _intent(plan, publisher)
@@ -182,7 +220,10 @@ def rotate(plan, locks, pin, publisher, staged, live):
         switched = window.snapshot(pending=wire, switched=True)
         _preserved(ready, switched)
         _require(switched.active == target and _identity(pending / 'operation.json') == operation)
-        _verify_page(window, root, active, target, served, retained)
+        # Server snapshots verify every byte under the lock. Only the web worker
+        # may run the approved PHP, never the privileged deployment process.
+        if not server:
+            _verify_page(window, root, active, target, served, retained)
         _require(switched == window.snapshot(pending=wire, switched=True) and live() is True)
 
         pending.rename(confirmed)
