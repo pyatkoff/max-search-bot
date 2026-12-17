@@ -1,0 +1,62 @@
+name: Manager3 media error and close 2087 and 2100 (synthetic)
+on:
+  push:
+    branches: ['prep/m3-offline-media-2102']
+permissions:
+  contents: read
+  packages: read
+jobs:
+  test:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created == true && github.run_attempt == 1 &&
+      github.event.forced == false && github.event.deleted == false
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/pyatkoff/max-search-bot-browser-qa@sha256:7b95d1abd4105d9fa3d2af76a7e3c832e5bfe6afe43d091bbe8cdc18814a9c5a
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        shell: "bash /opt/manager2-qa/run {0}"
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 27ba35c1d20bc89d27e7ae95d55e819578e9b184
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: active
+          ref: 6a66a4c2cb1b54d37cb259e719966fbc2c296d63
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: proposed
+          ref: b65eb1532320ac212a3611e62e5ece55100023c4
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify pinned synthetic sources and check media close and fallback without external services
+        run: |
+          set -euo pipefail
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD^)" = e2abef8d9692bd67f67c1ed0ac14a97c239db931
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD:services/Manager3ReadV1.php)" = 2ae9ff4ce52db8a500d1f4c0091297af0afeb6c4
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE/active" -C active rev-parse HEAD)" = 6a66a4c2cb1b54d37cb259e719966fbc2c296d63
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE/proposed" -C proposed rev-parse HEAD)" = b65eb1532320ac212a3611e62e5ece55100023c4
+          test "$(cat active/manager3/read-profile.json)" = '{"schema":"anytour.manager3-read.v1","transcript":"conditional"}'
+          test "$(cat proposed/manager3/read-profile.json)" = '{"schema":"anytour.manager3-read.v1","transcript":"full"}'
+          for file in manager3/manager3-inbox.css manager3/manager3-inbox.mjs services/Manager3ReadV1.php; do
+            cmp "active/$file" "proposed/$file"
+          done
+          cmp services/Manager3ReadV1.php proposed/services/Manager3ReadV1.php
+          node --check tests/visual/manager3-media-2102.spec.js
+          status=0
+          for browser in chromium webkit; do
+            echo "Synthetic #2087 and #2100 in $browser"
+            npx --no-install playwright test tests/visual/manager3-media-2102.spec.js --browser="$browser" --workers=2 --reporter=line --forbid-only || status=1
+          done
+          exit "$status"
