@@ -1,0 +1,46 @@
+name: Manager3 UI source history and PR2097 continuity (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-lineage-2097']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7d38eca110edd3c4d63406e4945f13edb1b50c35
+          path: checks
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 9b597a6de96585edc18dba4c1315b0bb1563b2c3
+          path: review
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 468e3dbf621a0b8af781c129f8432ff9ab9fda04
+          path: prior
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 6a66a4c2cb1b54d37cb259e719966fbc2c296d63
+          path: active
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check asset integrity and both parent orders in an isolated repository
+        run: |
+          set -euo pipefail
+          export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
+          test "$(git -C checks rev-parse HEAD^)" = 9e48bd98ab02d90254e7eda15c5d337016fc5052
+          git -C checks diff --check HEAD^ HEAD
+          git -C review worktree add --detach "$RUNNER_TEMP/fixture" HEAD
+          python3 -I -B checks/tests/run_manager3_profile_lineage_2097.py "$RUNNER_TEMP/fixture" prior active
