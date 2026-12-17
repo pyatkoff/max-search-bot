@@ -31,6 +31,7 @@ load_fixture_code(section($recovery,'function monitor_tv1582_saved_snapshot','fu
 load_fixture_code(section($recovery,'function monitor_tv1582_finish_pending',''));
 load_fixture_code(section($driver,'function hook_finish_feed', '$inspect=getenv('));
 load_fixture_code(section($driver,'function hook_verify_public_feed','/** Read the same retained minima'));
+load_fixture_code(section(file_get_contents(__DIR__.'/monitor-price-journal-preparation.php'),'final class MonitorJournalWriter',''));
 load_fixture_code(section($driver,'function hook_append(', 'function hook_get('));
 load_fixture_code(section($driver,'function hook_measure(', 'function hook_read('));
 $gate=section($driver,'$attemptedRuns=$history[',"}\n    if(\$state['pending']!==null)");
