@@ -2,6 +2,7 @@
 from hashlib import sha256
 from http.client import HTTPConnection
 from pathlib import Path
+import fcntl
 import json
 import os
 import re
@@ -53,10 +54,11 @@ class Runtime(unittest.TestCase):
         self.root = parent / 'http'
         self.root.mkdir(mode=0o700)
         self.bundle = self.bundle.rename(self.root / 'bundle')
-        for name in ['Runtime.php','ReadStore.php']:
+        for name in ['Runtime.php','ReadStore.php','ViewerFile.php']:
             shutil.copyfile(fixture.ROOT / 'modules/manager3' / name, self.root / name)
         shutil.copyfile(fixture.ROOT / 'modules/manager3/Sync.php', parent / 'Sync.php')
         shutil.copyfile(fixture.ROOT / 'tests/support/manager3-sync.php', parent / 'sync.php')
+        shutil.copyfile(fixture.ROOT / 'modules/manager3/ViewerFile.php', parent / 'ViewerFile.php')
         self.writer = subprocess.Popen(['php','-d','open_basedir='+str(parent),'-d','display_errors=0',
             '-d','log_errors=1','sync.php'], cwd=parent, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, env={'PATH':os.environ['PATH']})
@@ -91,7 +93,7 @@ class Runtime(unittest.TestCase):
             self.assertTrue(selector.select(5))
             result = self.writer.stdout.readline().strip()
         if mode == 'login' and not denied:
-            self.assertTrue(re.fullmatch('[a-f0-9]{64}',result))
+            self.assertTrue(re.fullmatch('[a-f0-9]{128}',result))
             return result
         self.assertTrue(result == ('denied' if denied else 'ok'),mode)
 
@@ -118,6 +120,53 @@ class Runtime(unittest.TestCase):
     def test_separate_http_process(self):
         self.start()
         self.check_routes()
+
+    def test_private_store(self):
+        self.start()
+        state = self.root / 'state'
+        actor = state / (self.token[:64]+'.view')
+        self.assertEqual(actor.stat().st_mode & 0o777,0o600)
+        original = actor.read_bytes()
+        self.assertNotIn(self.token.encode(),original)
+        api = '/manager/manager3-read.php'
+        session = dict(action='session')
+        proof = json.loads(self.request(api,200,session)[0])
+        self.binding = proof['binding']
+        inbox = dict(action='inbox',csrf=proof['csrf'])
+        with open(str(actor)+'.lock','rb') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.send('empty',seq=2,denied=True)
+            self.assertEqual(actor.read_bytes(),original)
+        pending = Path(str(actor)+'.new')
+        pending.touch(mode=0o600)
+        self.request(api,503,session)
+        pending.unlink()
+        actor.chmod(0o640)
+        self.request(api,503,session)
+        actor.chmod(0o600)
+        alias = state / 'alias'
+        os.link(actor,alias)
+        self.request(api,503,session)
+        alias.unlink()
+        actor.rename(alias)
+        self.request(api,503,session)
+        actor.symlink_to(alias)
+        self.request(api,503,session)
+        actor.unlink()
+        alias.rename(actor)
+        actor.write_bytes(original[:-1])
+        self.request(api,503,inbox)
+        actor.write_bytes(b'x'+original[1:])
+        self.request(api,503,session)
+        actor.write_bytes(original)
+        self.request(api,200,inbox)
+        with open(actor,'rb') as previous:
+            self.send('revoke',seq=2)
+            self.assertNotEqual(os.fstat(previous.fileno()).st_ino,actor.stat().st_ino)
+            self.assertEqual(previous.read(),original)
+            self.request(api,403,inbox)
+        self.assertNotIn(b'Synthetic',actor.read_bytes())
+        self.assertNotIn(sha256(self.token.encode()).hexdigest().encode(),actor.read_bytes())
 
     def test_signed_changes(self):
         self.start()

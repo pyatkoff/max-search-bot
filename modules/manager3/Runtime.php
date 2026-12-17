@@ -36,12 +36,12 @@ final class Manager3Runtime
 
     /** Installed by a private front controller outside both sites. The ingress
      * only passes the dedicated host-only Secure/HttpOnly/SameSite cookie. */
-    public static function servePrivate(string $directory, string $digest, string $database): never
+    public static function servePrivate(string $directory, string $digest, string $store): never
     {
-        self::serve($directory,$digest,static function() use ($database): Manager3ReadPortV1 {
+        self::serve($directory,$digest,static function() use ($store): Manager3ReadPortV1 {
             require_once __DIR__.'/ReadStore.php';
             $token = $_COOKIE['__Host-manager3'] ?? '';
-            return new Manager3ReadStore($database, is_string($token) ? $token : '');
+            return new Manager3ReadStore($store, is_string($token) ? $token : '');
         });
     }
 

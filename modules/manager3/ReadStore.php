@@ -1,22 +1,17 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/ViewerFile.php';
 
 /** Private per-viewer projections. One connection and one operation per HTTP request. */
 final class Manager3ReadStore implements Manager3ReadPortV1
 {
     private bool $used = false;
-    private readonly PDO $db;
+    private array $bodies = [];
+    private array $files = [];
 
-    public function __construct(string $path, private readonly string $token)
+    public function __construct(private readonly string $root, private readonly string $token)
     {
-        if (!preg_match('/^[a-f0-9]{64}$/D', $token)) self::deny(401);
-        if (!is_file($path) || realpath($path) !== $path || stat($path)['nlink'] !== 1
-            || (fileperms($path) & 0077) || (fileperms(dirname($path)) & 0077)) self::deny(503);
-        $this->db = new PDO('sqlite:'.$path, null, null, [
-            PDO::SQLITE_ATTR_OPEN_FLAGS => PDO::SQLITE_OPEN_READONLY,
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 1,
-        ]);
-        $this->db->exec('PRAGMA trusted_schema = OFF; PRAGMA query_only = ON');
+        if (!preg_match('/^[a-f0-9]{128}$/D', $token)) self::deny(401);
     }
 
     private static function deny(int $status = 403): never
@@ -24,24 +19,15 @@ final class Manager3ReadStore implements Manager3ReadPortV1
         throw new Manager3ReadDenied('unavailable', $status);
     }
 
-    private function one(string $sql, array $params): array
+    private function current(bool $withBody = false): array
     {
-        $statement = $this->db->prepare($sql);
-        $statement->execute($params);
-        $row = $statement->fetch(PDO::FETCH_ASSOC);
-        $statement->closeCursor();
-        if (!$row) self::deny();
-        return $row;
-    }
-
-    private function current(): array
-    {
-        if ($this->db->inTransaction()) self::deny(503);
-        $user = $this->one("SELECT v.actor, v.generation, v.sequence, v.role, v.deadline, s.expires
-            FROM sessions s JOIN viewers v ON s.actor=v.actor AND s.generation=v.generation
-            WHERE s.handle=? AND v.role IN ('manager','admin')", [hash('sha256', $this->token)]);
-        if (min($user['deadline'], $user['expires']) <= time()) self::deny();
-        return $user;
+        [$state,$body] = Manager3ViewerFile::read($this->root,substr($this->token,0,64),$withBody);
+        $expires = $state['sessions'][hash('sha256',$this->token)] ?? null;
+        if (!is_int($expires) || !in_array($state['role'],['manager','admin'],true)
+            || min($state['deadline'],$expires) <= time()) self::deny();
+        if ($withBody) [$this->bodies,$this->files] = json_decode($body,true,8,JSON_THROW_ON_ERROR);
+        unset($state['sessions'],$state['consumed']);
+        return $state + ['expires'=>$expires];
     }
 
     private function proof(array $user): array
@@ -56,7 +42,7 @@ final class Manager3ReadStore implements Manager3ReadPortV1
     {
         if ($this->used) self::deny(503);
         $this->used = true;
-        $user = $this->current();
+        $user = $this->current($csrf !== null);
         $proof = $this->proof($user);
         if ($csrf !== null && (!hash_equals($proof['csrf'], $csrf)
             || !hash_equals($proof['binding'], $binding))) self::deny();
@@ -65,7 +51,7 @@ final class Manager3ReadStore implements Manager3ReadPortV1
 
     private function finish(array $user): void
     {
-        // Fresh, autocommitted query after the last potentially blocking read.
+        // Reopen the current access header after the last potentially blocking read.
         // Replacement, expiry, logout and revocation also invalidate in-flight results.
         if ($user !== $this->current()) self::deny();
     }
@@ -80,9 +66,8 @@ final class Manager3ReadStore implements Manager3ReadPortV1
 
     private function snapshot(array $user, int $id): array
     {
-        $row = $this->one('SELECT body FROM snapshots WHERE actor=? AND sequence=? AND conversation=?',
-            [$user['actor'], $user['sequence'], $id]);
-        $data = json_decode($row['body'], true, 32, JSON_THROW_ON_ERROR);
+        if (!isset($this->bodies[$id])) self::deny();
+        $data = json_decode($this->bodies[$id], true, 32, JSON_THROW_ON_ERROR);
         if ($data['viewer_id'] !== $user['actor'] || ($id && $data['conversation']['id'] !== $id)) self::deny();
         if (isset($data['ghost_audit']) && $data['ghost_audit']['expires_at'] <= gmdate('Y-m-d H:i:s')) {
             $data['ghost_audit'] = $data['current_source_id'] = null;
@@ -105,13 +90,15 @@ final class Manager3ReadStore implements Manager3ReadPortV1
     public function attachment(string $csrf,string $binding,int $id,int $message,int $index,string $revision): array
     {
         $user = $this->begin($csrf,$binding);
-        $row = $this->one('SELECT bytes FROM media WHERE actor=? AND sequence=? AND conversation=?
-            AND message=? AND position=? AND revision=?', [$user['actor'],$user['sequence'],$id,$message,$index,$revision]);
-        $size = strlen($row['bytes']);
+        $file = $this->files["$id/$message/$index"] ?? null;
+        if (!$file || !hash_equals($file[0],$revision)) self::deny();
+        $bytes = base64_decode($file[1],true);
+        if ($bytes === false) self::deny(503);
+        $size = strlen($bytes);
         if (!$size || $size > 50*1024*1024) self::deny(413);
         $stream = fopen('php://memory','w+b');
         try {
-            if (fwrite($stream,$row['bytes']) !== $size || !rewind($stream)) self::deny(503);
+            if (fwrite($stream,$bytes) !== $size || !rewind($stream)) self::deny(503);
             $this->finish($user);
             return ['mime'=>'application/octet-stream','size'=>$size,'stream'=>$stream];
         } catch (Throwable $e) {

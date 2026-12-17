@@ -6,4 +6,4 @@ if (PHP_SAPI !== 'cli-server' || $_SERVER['REMOTE_ADDR'] !== '127.0.0.1'
 require __DIR__.'/Runtime.php';
 if (class_exists('ManagerHttp', false) || class_exists('ConversationDb', false)
     || class_exists('Manager3ReadApp', false) || is_file(__DIR__.'/Sync.php')) exit;
-Manager3Runtime::servePrivate(__DIR__.'/bundle', getenv('PIN'), __DIR__.'/private.sqlite');
+Manager3Runtime::servePrivate(__DIR__.'/bundle', getenv('PIN'), __DIR__.'/state');

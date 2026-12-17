@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/ViewerFile.php';
 
 /**
  * Private CLI consumer. Two independent issuers sign complete per-viewer
@@ -8,63 +9,79 @@ declare(strict_types=1);
  */
 final class Manager3Sync
 {
-    private readonly PDO $db;
-
     private static function check(bool $valid): void
     {
         if (!$valid) throw new UnexpectedValueException('manager3_sync_denied');
     }
 
-    public function __construct(string $path, private readonly string $feedKey, private readonly string $loginKey)
+    public function __construct(private readonly string $root, private readonly string $feedKey,
+        private readonly string $loginKey)
     {
-        self::check(PHP_SAPI === 'cli' && $feedKey !== $loginKey
+        self::check(PHP_SAPI === 'cli' && (umask() & 0077) === 0077 && $feedKey !== $loginKey
             && strlen($feedKey) === SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES
             && strlen($loginKey) === SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES);
-        // Provision an empty private file explicitly. Never silently recreate
-        // a missing database and lose its revocation watermarks.
-        self::check(is_file($path) && realpath($path) === $path && stat($path)['nlink'] === 1
-            && (fileperms($path) & 0077) === 0 && (fileperms(dirname($path)) & 0077) === 0);
-        $this->db = new PDO('sqlite:'.$path, null, null, [
-            PDO::SQLITE_ATTR_OPEN_FLAGS => PDO::SQLITE_OPEN_READWRITE,
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 2,
-        ]);
-        $this->db->exec('PRAGMA trusted_schema = OFF; PRAGMA secure_delete = ON; PRAGMA synchronous = FULL');
     }
 
-    public function initialize(): void
+    /** Provision explicitly once. Never auto-create a missing watermark on receipt of a message. */
+    public function enroll(int $actor): void
     {
-        $this->atomic(function() {
-            $this->db->exec('CREATE TABLE viewers(actor INTEGER PRIMARY KEY,sequence INTEGER NOT NULL,
-                generation INTEGER NOT NULL,role TEXT NOT NULL,deadline INTEGER NOT NULL);
-                CREATE TABLE sessions(handle TEXT PRIMARY KEY,actor INTEGER NOT NULL,
-                    generation INTEGER NOT NULL,expires INTEGER NOT NULL);
-                CREATE TABLE consumed(nonce TEXT PRIMARY KEY,expires INTEGER NOT NULL);
-                CREATE TABLE snapshots(actor INTEGER,sequence INTEGER,conversation INTEGER,body TEXT NOT NULL,
-                    PRIMARY KEY(actor,conversation));
-                CREATE TABLE media(actor INTEGER,sequence INTEGER,conversation INTEGER,message INTEGER,
-                    position INTEGER,revision TEXT NOT NULL,bytes BLOB NOT NULL,
-                    PRIMARY KEY(actor,conversation,message,position));');
-        });
-    }
-
-    private function atomic(Closure $work): mixed
-    {
-        $this->db->exec('BEGIN IMMEDIATE');
+        self::check(self::id($actor));
+        $scope = Manager3ViewerFile::scope($actor);
+        $path = Manager3ViewerFile::path($this->root,$scope);
+        $lock = @fopen($path.'.lock','xb');
+        self::check(is_resource($lock));
         try {
-            $result = $work();
-            $this->db->exec('COMMIT');
-            return $result;
-        } catch (Throwable $e) {
-            $this->db->exec('ROLLBACK');
-            throw $e;
+            self::check(flock($lock,LOCK_EX) && @lstat($path) === false);
+            $this->write($path,['schema'=>'anytour.manager3.viewer.v1','actor'=>$actor,'generation'=>0,
+                'sequence'=>0,'role'=>'revoked','deadline'=>0,'sessions'=>[],'consumed'=>[]],'[]');
+        } finally {
+            fclose($lock);
         }
     }
 
-    private function run(string $sql, array $params): PDOStatement
+    private function write(string $path, array $state, string $body): void
     {
-        $statement = $this->db->prepare($sql);
-        $statement->execute($params);
-        return $statement;
+        $state['digest'] = hash('sha256',$body);
+        $header = json_encode($state,JSON_THROW_ON_ERROR);
+        $line = hash('sha256',$header).' '.$header."\n";
+        self::check(strlen($line) <= Manager3ViewerFile::MAX_HEADER && strlen($body) <= Manager3ViewerFile::MAX_BODY);
+        $temporary = $path.'.new';
+        $stream = @fopen($temporary,'xb');
+        self::check(is_resource($stream));
+        $moved = false;
+        try {
+            self::check(fwrite($stream,$line) === strlen($line) && fwrite($stream,$body) === strlen($body)
+                && fsync($stream) && rename($temporary,$path));
+            $moved = true;
+            $directory = fopen($this->root,'rb');
+            try {
+                self::check(fsync($directory));
+            } finally {
+                fclose($directory);
+            }
+        } finally {
+            fclose($stream);
+            if (!$moved) unlink($temporary);
+        }
+    }
+
+    private function atomic(string $scope, Closure $work): mixed
+    {
+        $path = Manager3ViewerFile::path($this->root,$scope);
+        $lock = Manager3ViewerFile::open($path.'.lock');
+        try {
+            self::check(flock($lock,LOCK_EX | LOCK_NB));
+            [$state,$body] = Manager3ViewerFile::read($this->root,$scope,true);
+            $now = time();
+            foreach (['sessions','consumed'] as $key) {
+                $state[$key] = array_filter($state[$key],static fn($until)=>is_int($until) && $until > $now);
+            }
+            $result = $work($state,$body);
+            $this->write($path,$state,$body);
+            return $result;
+        } finally {
+            fclose($lock);
+        }
     }
 
     private static function id(mixed $id): bool
@@ -93,7 +110,7 @@ final class Manager3Sync
         return json_encode($safe, JSON_THROW_ON_ERROR);
     }
 
-    /** Validate all cross-links before locking the private database. */
+    /** Validate all cross-links before locking the private file. */
     private static function projection(array $data): array
     {
         $actor = $data['actor'];
@@ -128,7 +145,9 @@ final class Manager3Sync
                     $encoded = $data['files'][count($files)] ?? null;
                     $bytes = is_string($encoded) ? base64_decode($encoded,true) : false;
                     self::check(is_string($bytes) && $bytes !== '' && base64_encode($bytes) === $encoded);
-                    $files[] = [$id,$mid,$index,$revision,$bytes];
+                    $key = "$id/$mid/$index";
+                    self::check(!isset($files[$key]));
+                    $files[$key] = [$revision,$encoded];
                 }
             }
         }
@@ -150,29 +169,17 @@ final class Manager3Sync
                 && $data['deadline'] <= $data['issued'] + 60 && $data['deadline'] > time());
             [$bodies,$files] = self::projection($data);
         }
-        $this->atomic(function() use ($data,$bodies,$files,$revoke) {
-            ['actor'=>$id,'generation'=>$generation,'sequence'=>$seq,'role'=>$role,'deadline'=>$deadline] = $data;
-            $old = $this->run('SELECT * FROM viewers WHERE actor=?',[$id])->fetch(PDO::FETCH_ASSOC);
-            if ($old) {
-                self::check($old['sequence'] < $seq && $old['generation'] <= $generation);
-                if ($old['role'] !== $role || $old['deadline'] <= time()) {
-                    self::check($revoke || $old['generation'] < $generation);
+        $this->atomic(Manager3ViewerFile::scope($data['actor']),
+            function(array &$state, string &$body) use ($data,$bodies,$files,$revoke) {
+                self::check($state['sequence'] < $data['sequence'] && $state['generation'] <= $data['generation']);
+                if ($state['role'] !== $data['role'] || $state['deadline'] <= time()) {
+                    self::check($revoke || $state['generation'] < $data['generation']);
                 }
-            }
-            if ($revoke || !$old || $old['generation'] !== $generation) {
-                $this->run('DELETE FROM sessions WHERE actor=?',[$id]);
-            }
-            $this->run('DELETE FROM snapshots WHERE actor=?',[$id]);
-            $this->run('DELETE FROM media WHERE actor=?',[$id]);
-            foreach ($bodies as $cid => $body) {
-                $this->run('INSERT INTO snapshots VALUES (?,?,?,?)',[$id,$seq,$cid,$body]);
-            }
-            foreach ($files as $file) {
-                $this->run('INSERT INTO media VALUES (?,?,?,?,?,?,CAST(? AS BLOB))',[$id,$seq,...$file]);
-            }
-            self::check($revoke || $deadline > time());
-            $this->run('INSERT OR REPLACE INTO viewers VALUES (?,?,?,?,?)',[$id,$seq,$generation,$role,$deadline]);
-        });
+                if ($revoke || $state['generation'] !== $data['generation']) $state['sessions'] = [];
+                foreach (['sequence','generation','role','deadline'] as $key) $state[$key] = $data[$key];
+                $body = json_encode([$bodies,$files],JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+                self::check($revoke || $state['deadline'] > time());
+            });
     }
 
     public function login(string $raw, string $signature): string
@@ -181,23 +188,26 @@ final class Manager3Sync
         self::check(array_keys($data) === ['schema','actor','generation','issued','nonce','expires']
             && is_string($data['nonce']) && preg_match('/^[a-f0-9]{64}$/D',$data['nonce']) === 1
             && self::id($data['expires']) && $data['expires'] <= $data['issued'] + 3600);
-        return $this->atomic(function() use ($data) {
+        $scope = Manager3ViewerFile::scope($data['actor']);
+        return $this->atomic($scope,function(array &$state) use ($data,$scope) {
             $now = time();
-            $user = $this->run('SELECT * FROM viewers WHERE actor=?',[$data['actor']])->fetch(PDO::FETCH_ASSOC);
-            self::check($data['issued'] + 30 > $now && $data['expires'] > $now && $user
-                && $user['generation'] === $data['generation'] && $user['deadline'] > $now);
-            $this->run('DELETE FROM consumed WHERE expires<=?',[$now]);
-            $this->run('DELETE FROM sessions WHERE expires<=?',[$now]);
-            $this->run('INSERT INTO consumed VALUES (?,?)',[$data['nonce'],$data['issued']+30]);
-            $token = bin2hex(random_bytes(32));
-            $this->run('INSERT INTO sessions VALUES (?,?,?,?)',
-                [hash('sha256',$token),$user['actor'],$user['generation'],$data['expires']]);
+            self::check($data['issued'] + 30 > $now && $data['expires'] > $now
+                && $state['generation'] === $data['generation'] && $state['deadline'] > $now
+                && in_array($state['role'],['manager','admin'],true)
+                && !isset($state['consumed'][$data['nonce']])
+                && count($state['consumed']) < 128 && count($state['sessions']) < 64);
+            $state['consumed'][$data['nonce']] = $data['issued']+30;
+            $token = $scope.bin2hex(random_bytes(32));
+            $state['sessions'][hash('sha256',$token)] = $data['expires'];
             return $token;
         });
     }
 
     public function logout(string $token): void
     {
-        $this->run('DELETE FROM sessions WHERE handle=?',[hash('sha256',$token)]);
+        self::check(preg_match('/^[a-f0-9]{128}$/D',$token) === 1);
+        $this->atomic(substr($token,0,64),function(array &$state) use ($token) {
+            unset($state['sessions'][hash('sha256',$token)]);
+        });
     }
 }

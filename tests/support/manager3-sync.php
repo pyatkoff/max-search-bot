@@ -4,14 +4,14 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli' || ini_get('open_basedir') !== __DIR__) exit(1);
 require __DIR__.'/Sync.php';
 require __DIR__.'/http/bundle/Manager3ReadV1.php';
-$path = __DIR__.'/http/private.sqlite';
+$path = __DIR__.'/http/state';
 umask(0077);
-$fd = fopen($path,'x');
-fclose($fd);
+mkdir($path,0700);
 $feed = sodium_crypto_sign_keypair();
 $login = sodium_crypto_sign_keypair();
 $sync = new Manager3Sync($path,sodium_crypto_sign_publickey($feed),sodium_crypto_sign_publickey($login));
-$sync->initialize();
+$sync->enroll(7);
+$sync->enroll(8);
 $previous = [];
 while (($command = fgets(STDIN)) !== false) {
     $request = json_decode($command, true, 10, JSON_THROW_ON_ERROR);
@@ -70,9 +70,6 @@ while (($command = fgets(STDIN)) !== false) {
             echo "ok\n";
         }
     } catch (UnexpectedValueException $e) {
-        echo "denied\n";
-    } catch (PDOException $e) {
-        if ($e->getCode() !== '23000') throw $e;
         echo "denied\n";
     }
 }
