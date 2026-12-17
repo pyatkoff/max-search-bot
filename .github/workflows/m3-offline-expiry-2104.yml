@@ -1,0 +1,54 @@
+name: Manager3 archive retention 2104 (offline)
+on:
+  push:
+    branches: ['prep/m3-offline-expiry-2104']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f057acbca3e08b32e1bcf9a3dd95395064cb9e4d
+          persist-credentials: false
+          path: installed
+      - uses: actions/checkout@v4
+        with:
+          ref: 0326e8c1fcd182fd0f9daeb4ae16d22ddcde140c
+          persist-credentials: false
+          path: cases
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            tests/run_manager3_expiry_2104.js
+            tests/manager3_2102_snapshot.json
+      - uses: actions/checkout@v4
+        with:
+          ref: c484649c696ce833b0be6309d373bfd6592ce2d6
+          persist-credentials: false
+          path: installation
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            deploy_status.json
+      - uses: actions/checkout@v4
+        with:
+          ref: 0924a98703cc542dc36e358441b3724a7a3c858f
+          persist-credentials: false
+          path: archive
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            manager3-receipts/49909874713/17048254715.zip
+            manager3-receipts/50025828278/17101298503.zip
+            manager3-receipts/50032495237/17104797736.zip
+            manager3-receipts/50041968530/17108369238.zip
+      - name: Test original and retained receipts under simulated expiry and loss
+        run: |
+          set -euo pipefail
+          test "$(git -C installed rev-parse HEAD^{tree})" = b7d56e99fbf421a277def3ecc15589dc06cac09f
+          cp cases/tests/run_manager3_expiry_2104.js cases/tests/manager3_2102_snapshot.json installed/tests/
+          cd installed
+          node tests/run_manager3_expiry_2104.js
