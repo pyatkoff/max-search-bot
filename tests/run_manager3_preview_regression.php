@@ -395,7 +395,7 @@ PHP, $currentClass);
         [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR],$packagePipes,$root);
     m3check(is_resource($package)&&proc_close($package)===0,'Manager3 package switch and rollback');
     // Exercise separate build and receipt processes with disposable repositories only.
-    foreach (['build_source', 'ui_pair', 'app_core', 'app_switch', 'app_delivery', 'grant_journal'] as $suite) {
+    foreach (['runtime', 'build_source', 'ui_pair', 'app_core', 'app_switch', 'app_delivery', 'grant_journal'] as $suite) {
         $test = proc_open(['python3', '-B', 'tests/run_manager3_'.$suite.'.py'],
             [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $testPipes, $root);
         m3check(is_resource($test) && proc_close($test) === 0, 'Manager3 '.$suite);
