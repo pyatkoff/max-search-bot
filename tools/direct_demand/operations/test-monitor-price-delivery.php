@@ -87,3 +87,51 @@ $out=$run([129,66860,68661],3);
 hook_need($reads===[] && $out['snapshot_reads']===0 && $out['held_pairs']===3,'empty_read');
 unset($state['delivery_scanned']);
 hook_need($state===$before,'hold_changed');
+
+// A new observation is unnecessary to read an existing Telegram receipt.
+class ConversationDb { public static function connection(){return null;} }
+class ChannelPostRegistryService { public function __construct($connection){} }
+function hook_journal(string $operation):?array{
+    global $original,$lookups;
+    $lookups[]=$operation;
+    return $original;
+}
+function hook_attempt_post_readback($registry,$channel,$plan,$record):string{
+    global $status,$calls;
+    $calls[]=[$channel,$plan['url'],$record];
+    return $status;
+}
+function hook_append($lock,array $state):void{global $appends;$appends[]=$state;}
+$url='https://t.me/any_toour/528';
+$record=str_repeat('a',64);
+$operation='commercial-monitor-price-h1031-'.$record;
+$target=str_repeat('d',64);
+$pending=['plan'=>['url'=>$url,'target'=>$target],'manifest_hash'=>$hash,'operation'=>$operation,
+    'mark'=>['record_id'=>$record],'receipt_sha256'=>str_repeat('e',64)];
+$original=['complete'=>true,'manifest_hash'=>$hash,'posts'=>[['state'=>'confirmed','receipt'=>[
+    'platform'=>'telegram','text_sha256'=>$target,'body_photo_button_verified'=>true,'existing_message_reused'=>true]]]];
+foreach(['other','wrong_url','wrong_hash','same_source','wrong_tv','same_operation','expired','target'] as $case){
+    $state=$before;
+    $state['holds'][1031]=['reason'=>'pending','operation'=>$case==='same_operation'?$operation:'old'];
+    $state['telegram_pending'][1031]=$pending;
+    $original['manifest_hash']=$case==='wrong_hash'?str_repeat('c',64):$hash;
+    if($case==='same_source')$state['telegram_pending'][1031]['receipt_sha256']=$hash;
+    if($case==='wrong_tv')$state['telegram_pending'][1031]['operation']='commercial-monitor-price-h1-'.$record;
+    $initial=$state;
+    $status=$case==='other'?'other':'target';
+    $lookups=$calls=$appends=$reads=[];
+    $out=['scanned_pairs'=>0,'held_pairs'=>0,'held_ids'=>[]];
+    hook_deliver_channels([['tourvisor_hotel_id'=>1031,'posts'=>['telegram'=>$case==='wrong_url'?'other':$url]]],
+        new DateTimeImmutable(),['pair_limit'=>1,'admit_until'=>time()+($case==='expired'?-1:300)],
+        $state,null,'',$receipt,fn()=>throw new LogicException('unexpected grant'),$out);
+    hook_need($reads===[] && $initial['holds']===$state['holds'] && $out['channel_delivery']['telegram']===[]
+        && $out['channel_delivery']['max']['post_writes']===0,'replayed');
+    if($case==='target'){
+        hook_need($calls===[['telegram',$url,$record]] && $lookups===[$operation] && count($appends)===1
+            && $out['channel_delivery']['prior_telegram']['confirmed']===[1031]
+            && !isset($state['telegram_pending'][1031]) && $state['telegram_confirmed'][1031]['record_id']===$record,'missing_original');
+    }else{
+        hook_need($appends===[] && $state['telegram_pending']===$initial['telegram_pending']
+            && count($calls)===($case==='other'?1:0),'unexpected_confirmation');
+    }
+}

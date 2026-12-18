@@ -83,7 +83,7 @@ function delivery_xml(array $batch,array &$state,$lock,string $installed,array $
     delivery_confirm_xml($state,$lock,$out,$receipt['deadline']);
 }
 
-function delivery_confirm_telegram(int $tv,$registry,array &$state,$lock,array &$out):void {
+function delivery_confirm_telegram(int $tv,$registry,array &$state,$lock,array &$out,bool $prior=false):void {
     $pending=$state['telegram_pending'][$tv];
     $child=hook_journal($pending['operation']);
     hook_need(($child['complete']??false)===true && $child['manifest_hash']===$pending['manifest_hash']
@@ -100,7 +100,8 @@ function delivery_confirm_telegram(int $tv,$registry,array &$state,$lock,array &
     }
     hook_need($status==='target','telegram_readback_changed');
     $state['telegram_confirmed'][$tv]=array_replace($pending['mark'],['at'=>gmdate('c')]);
-    $out['channel_delivery']['telegram']['confirmed'][]=$tv;
+    if($prior)$out['channel_delivery']['prior_telegram']['confirmed'][]=$tv;
+    else $out['channel_delivery']['telegram']['confirmed'][]=$tv;
     unset($state['telegram_pending'][$tv]);
     hook_append($lock,$state);
 }
@@ -231,7 +232,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             delivery_confirm_xml($state,$lock,$out,$receipt['deadline']);
         },$out,'xml',0);
     }
-    $queue=[];
+    $queue=[];$originals=[];
     $roster=monitor_hook_order($roster,$state['delivery_scanned']??[]);
     // Reserve half the remaining window for Telegram. Neither provider is contacted by the XML writer.
     $cutoff=time()+intdiv(max(0,$until-time()),2);
@@ -260,6 +261,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
         $batch=[];
         foreach($rows as $row){
             $tv=$row['tourvisor_hotel_id'];
+            if(!in_array($tv,[630,1582,66860,68661],true) && isset($state['telegram_pending'][$tv]))$originals[$tv]=$row['posts']['telegram']??null;
             $out['scanned_pairs']++;
             $state['delivery_scanned'][$tv]=['at'=>gmdate('c')];
             if(delivery_held($state,$tv) && !isset($scoped[$tv])){
@@ -290,6 +292,26 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                 delivery_xml($batch,$state,$lock,$installed,$receipt,$permit,$out,$cutoff);
             },$out,'xml',array_key_first($batch));
         }
+    }
+    // A held or unchanged record can disappear from the new-offer queue.
+    // Reconcile only the prior child. Never give this path a writer or a new price.
+    foreach($originals as $tv=>$url){
+        if(time()+15>=$until)break;
+        if(isset($queue[$tv]))continue;
+        delivery_guard(function()use($tv,$url,&$state,$lock,&$out,$receipt){
+            $pending=$state['telegram_pending'][$tv];
+            $record=$pending['mark']['record_id']??'';
+            $source=$pending['receipt_sha256']??'';
+            hook_need(is_string($source) && preg_match('/^[a-f0-9]{64}$/D',$source)===1
+                && $source!==$receipt['receipt_sha256'] && is_string($url) && $url!==''
+                && ($pending['plan']['url']??null)===$url
+                && is_string($record) && preg_match('/^[a-f0-9]{64}$/D',$record)===1
+                && ($pending['operation']??null)==='commercial-monitor-price-h'.$tv.'-'.$record
+                && ($state['holds'][$tv]['operation']??null)!==$pending['operation'],
+                'telegram_prior_binding_changed');
+            $registry=new ChannelPostRegistryService(ConversationDb::connection());
+            delivery_confirm_telegram($tv,$registry,$state,$lock,$out,true);
+        },$out,'prior_telegram',$tv);
     }
     $rank=$state['telegram_checked']??[];
     uksort($queue,static fn($a,$b)=>($rank[$a]??0)<=>($rank[$b]??0));
