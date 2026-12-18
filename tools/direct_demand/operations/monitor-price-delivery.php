@@ -167,6 +167,11 @@ function delivery_guard(callable $work,array &$out,string $channel,int $tv):bool
     }
 }
 
+function delivery_held(array $state,int $tv):bool {
+    return isset($state['holds'][$tv]) || ($tv===630 && isset($state['tv630_hold']))
+        || ($tv===1582 && isset($state['tv1582_hold']));
+}
+
 function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $policy,array &$state,$lock,
     string $installed,array $receipt,Closure $permit,array &$out):void {
     hook_need(preg_match('/^[a-f0-9]{64}$/D',$receipt['receipt_sha256']??'')===1
@@ -193,14 +198,19 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     };
     foreach(array_chunk(array_slice($roster,0,$policy['pair_limit']),25) as $rows){
         if(time()>=$cutoff){$out['bounded_pass_stopped']=true;break;}
-        $out['snapshot_reads']++;
-        $snapshots=hook_measure($out,'monitor_read',fn()=>hook_snapshots($rows,$today,$read,true));
+        // Keep the original scan boundaries and rotation, even for an entirely held group.
+        $wanted=array_values(array_filter($rows,static fn($row)=>!delivery_held($state,$row['tourvisor_hotel_id'])));
+        $snapshots=[];
+        if($wanted){
+            $out['snapshot_reads']++;
+            $snapshots=hook_measure($out,'monitor_read',fn()=>hook_snapshots($wanted,$today,$read,true));
+        }
         $batch=[];
         foreach($rows as $row){
             $tv=$row['tourvisor_hotel_id'];
             $out['scanned_pairs']++;
             $state['delivery_scanned'][$tv]=['at'=>gmdate('c')];
-            if(isset($state['holds'][$tv]) || ($tv===630 && isset($state['tv630_hold'])) || ($tv===1582 && isset($state['tv1582_hold']))){
+            if(delivery_held($state,$tv)){
                 $out['held_pairs']++;$out['held_ids'][]=$tv;continue;
             }
             $snapshot=$snapshots[$tv]??null;
