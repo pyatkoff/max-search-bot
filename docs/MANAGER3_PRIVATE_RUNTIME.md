@@ -185,6 +185,60 @@ integer UTC seconds. Synchronize clocks and halt issuance on clock rollback.
   feed running. If the authority is also unavailable, access stops at expiry.
   A disconnected reader cannot learn a new revocation instantaneously.
 
+## Private system services
+
+The offline renderer is for a dedicated Linux system account. It does not
+change login persistence, install a service, start a process, publish a kit
+or configure a web server. Generate a candidate in a fresh private directory
+from the same reviewed checkout as `tools/manager3_receive.py`.
+
+```sh
+python3 -I -S -B tools/manager3_service.py --kit private.zip \
+  --sha256 "$EXPECTED_KIT_SHA256" --php "$PHP_CLI" --fpm "$PHP_FPM" \
+  --app "$APP_ROOT" --private "$APP_PRIVATE" --output candidate
+systemd-analyze verify candidate/*.service candidate/*.socket
+```
+
+Record the configuration hashes with the kit and tool commits. Use absolute
+verified paths on the host. Require an administrator to confirm systemd
+mount, process and network isolation, Python 3, PHP CLI with sodium and
+FPM with fileinfo. Verify the unpacked content independently as described
+above. Keep all files outside both web roots. The release root is
+`/srv/anytour-manager3/releases/<kit sha256>`. It contains the private kit,
+`manager3_receive.py` and `pool.conf`. Use the unprivileged user and group
+`anytour-m3`, immutable code and a read-only release mount. Provide empty
+mount points for the state directory and the two writer configuration files.
+Keep state, pilot.json and authorities.pub under `/var/lib/anytour-manager3`
+with the ownership and modes required by the receiver. Enroll the approved
+viewer only once. Never install test fixtures, signing keys or a default user.
+
+Use distinct groups for the ingress, feed and authenticated broker. The web
+server needs only `anytour-m3-ingress` for `/run/anytour-manager3/reader.sock`.
+Each private socket below is root-owned, mode 0660. Its group determines
+the allowed sender. The operation comes exclusively from the service unit.
+
+| Unix socket | Group | Frame |
+| --- | --- | --- |
+| /run/anytour-m3-view.sock | anytour-m3-feed | Signed view or withdrawal |
+| /run/anytour-m3-login.sock | anytour-m3-identity | Signed one-time assertion |
+| /run/anytour-m3-logout.sock | anytour-m3-identity | Session token |
+
+Send one frame, shut down the write side and require the exact reply and EOF.
+Each connection runs a bounded process with private pipes. Never repeat an
+unconfirmed operation. No network listener, enrollment or signing operation
+is available on this channel. Keep the sender and broker outside the reader.
+Only a trusted authority may supply a signed projection or login assertion.
+
+Test privately first. Confirm the reader cannot write state or read APP or
+writer files, and that only the correct groups can connect. Check service
+survival after logout, interruption of the retention service, access expiry,
+revocation and restart. The reader and sockets are bound to retention.
+After a failure, reconcile before reopening admission. Roll back by closing
+pilot ingress and issuance, restoring the verified APP routes and login,
+withdrawing the projection and draining active reads. Keep cleanup running
+until the private content and sessions are gone. Preserve sequence and
+generation. Verify the original routes, release evidence and journals again.
+
 ## Production acceptance still required
 
 Confirm a supervised private pool and ingress, a separate trusted identity

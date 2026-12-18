@@ -33,6 +33,8 @@ on:
       - 'services/Manager3ReadServer.php'
       - 'modules/manager3/**'
       - 'tools/manager3_runtime.py'
+      - 'tools/manager3_service.py'
+      - 'tools/manager3_receive.py'
       - 'tests/run_manager3_runtime.py'
       - 'tests/support/manager3-*.php'
       - 'selection/**'

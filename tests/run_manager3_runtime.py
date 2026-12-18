@@ -10,6 +10,7 @@ import json
 import os
 import re
 import selectors
+import socket
 import shutil
 import subprocess
 import tempfile
@@ -189,6 +190,100 @@ class Runtime(unittest.TestCase):
         self.issuer.stdin.flush()
         self.frame = self.signed()
         return self.receive('login' if mode=='login' else 'view',self.frame,denied)
+
+    def test_service_files(self):
+        digest, wire = self.package()
+        archive = self.root / 'm3.zip'
+        archive.write_bytes(wire)
+        target = self.root / 'units'
+        def generate(expected=digest, php='/usr/bin/php', app='/srv/app'):
+            command = ['python3','-I','-S','-B',fixture.ROOT/'tools/manager3_service.py',
+                '--kit',archive,'--sha256',expected,'--output',target,'--php',php,
+                '--fpm','/usr/sbin/php-fpm','--app',app,'--private','/srv/private']
+            return subprocess.run(command, capture_output=True, timeout=5)
+        for args in [dict(expected='0'*64),dict(php='/usr/bin/php\nOther=yes'),dict(app='/srv/..'),
+                     dict(app='/srv'),dict(app='/run/anytour-m3-view.sock'),dict(php='php')]:
+            self.assertNotEqual(generate(**args).returncode,0)
+            self.assertFalse(target.exists())
+        result = generate()
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(json.loads(result.stdout),{
+            f.name:sha256(f.read_bytes()).hexdigest() for f in target.iterdir()})
+        self.assertNotEqual(generate().returncode,0)
+        prefix = '/srv/anytour-manager3/releases/'+digest
+        reader = (target/'anytour-m3-reader.service').read_text()
+        self.assertIn('InaccessiblePaths='+prefix+'/writer /var/lib/anytour-manager3',reader)
+        self.assertIn('BindReadOnlyPaths=/var/lib/anytour-manager3/state:'+prefix+'/reader/state',reader)
+        self.assertNotIn('authorities.pub', reader)
+        self.assertNotIn('authorities.pub', (target/'anytour-m3-retention.service').read_text())
+        self.assertIn('php_admin_value[open_basedir] = '+prefix+'/reader', (target/'pool.conf').read_text())
+        self.assertEqual((target/'manager3_receive.py').read_bytes(),
+                         (fixture.ROOT/'tools/manager3_receive.py').read_bytes())
+        self.assertEqual(len(list(target.iterdir())),10)
+        for op in ('view','login','logout'):
+            name = 'anytour-m3-'+op
+            sock = (target/(name+'.socket')).read_text()
+            service = (target/(name+'@.service')).read_text()
+            self.assertIn('SocketGroup=anytour-m3-'+('feed' if op=='view' else 'identity')+'\n',sock)
+            self.assertIn('SocketMode=0660\n',sock)
+            self.assertIn('StandardInput=socket\n',service)
+            self.assertIn('Restart=no\n',service)
+            self.assertIn('manager3_receive.py /usr/bin/php '+op+'\n',service)
+            for unit in (service,sock,reader):
+                self.assertIn('BindsTo=anytour-m3-retention.service\n',unit)
+
+    def test_socket_activation(self):
+        self.start()
+        self.assertTrue((fixture.ROOT/'tools/manager3_receive.py').is_file())
+        api, session = '/manager/manager3-read.php', dict(action='session')
+
+        def exchange(op, data, denied=False):
+            client, peer = socket.socketpair()
+            command = ['python3','-I','-S','-B',fixture.ROOT/'tools/manager3_receive.py',shutil.which('php'),op]
+            with client, peer, subprocess.Popen(command, stdin=peer, stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE, cwd=self.writer, env={'PATH':os.environ['PATH']}) as child:
+                peer.close()
+                client.settimeout(8)
+                client.sendall(data)
+                client.shutdown(socket.SHUT_WR)
+                self.assertEqual(child.communicate(timeout=9),(b'',b''))
+                answer = client.recv(256,socket.MSG_WAITALL)
+                self.assertEqual(child.returncode,1 if denied else 0)
+                if denied:
+                    self.assertEqual(answer,b'')
+                elif op=='login':
+                    self.assertRegex(answer,rb'^[a-f0-9]{128}\n\Z')
+                    return answer.strip().decode()
+                else:
+                    self.assertEqual(answer,b'ok\n')
+
+        def signed(mode, **kwargs):
+            self.issuer.stdin.write(json.dumps(dict(mode=mode,**kwargs))+'\n')
+            self.issuer.stdin.flush()
+            return self.signed()
+
+        exchange('logout',self.token.encode())
+        self.request(api,403,session)
+        exchange('view',signed('view',seq=2,actor=8),True)
+        exchange('view',signed('view',seq=2,swap=True),True)
+        exchange('login',signed('login',swap=True),True)
+        exchange('login',b'x'*2113,True)
+        exchange('enroll',b'',True)
+        snapshot = signed('view',seq=2)
+        exchange('view',snapshot)
+        exchange('view',snapshot,True)
+        assertion = signed('login')
+        self.token = exchange('login',assertion)
+        exchange('login',assertion,True)
+        proof = json.loads(self.request(api,200,session)[0])
+        self.binding = proof['binding']
+        media = dict(action='attachment',csrf=proof['csrf'],conversation_id=9,
+                     message_id=11,attachment=0,revision='b'*64)
+        self.request(api,200,media)
+        exchange('view',signed('revoke',seq=3))
+        self.request(api,403,media)
+        self.request(api,403,session)
+        exchange('login',signed('login'),True)
 
     def test_private_receiver(self):
         self.start()
