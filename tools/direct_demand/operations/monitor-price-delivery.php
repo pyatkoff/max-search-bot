@@ -172,6 +172,26 @@ function delivery_held(array $state,int $tv):bool {
         || ($tv===1582 && isset($state['tv1582_hold']));
 }
 
+/** Classify the original operation only. No replay, hold removal or publication grant. */
+function monitor_hook_max_only_refusal(int $tv,array $hold,array $child,array $binding):int {
+    $artifact=$hold['readback']??[];
+    monitor_price_require(monitor_hook_hold_reason($tv,$hold,$child)==='unconfirmed_provider_attempt_unchanged'
+        && ($binding['tourvisor_hotel_id']??null)===$tv && ($child['feed_binding']??null)===$binding
+        && ($artifact['binding']??null)===$binding && ($artifact['manifest_hash']??null)===$child['manifest_hash']
+        && count($child['posts'])===1 && empty($child['complete']) && !isset($child['feed_operation']),
+        'legacy_binding_unverified');
+    $at=monitor_price_time($hold['created_at']);
+    // Historical selection is evaluated at the original hold. Never return the old price.
+    $channels=monitor_price_channel_status($child,$binding+['operation'=>$child['operation'],
+        'manifest_hash'=>$child['manifest_hash']],$artifact['posts'],$at);
+    $max=array_values($child['posts'])[0];
+    monitor_price_require($channels===['max'=>'held','telegram'=>'not_attempted']
+        && $max['state']==='text_edit_returned' && ($max['provider_edit_returned']??null)===true
+        && ($max['max_edit_ack']??null)==='rejected' && !isset($max['max_edit_failure'])
+        && $max['edit_request_start_ms']<($at+1)*1000,'legacy_max_outcome_uncertain');
+    return $at;
+}
+
 /** Resolve scope under the existing exclusive lock. The old operation stays held forever.
  * Neither a missing receipt nor the absence of a Telegram intent alone is enough. */
 function delivery_legacy_scope(array $state,array $row,array $receipt):?int {

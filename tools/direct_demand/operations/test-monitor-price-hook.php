@@ -197,6 +197,7 @@ $active['pending']['child_failure']=monitor_hook_child_failure(2,['error'=>'max_
 $active['pending']['local_attempt_failure']='max_content_edit_readback_mismatch';
 $trial=[$active,$one,$rawCandidate,$oldPosts,$oldFeeds,$export,$originalRaw,$export+1500];
 $candidate=monitor_hook_telegram_candidate(...$trial);
+require_once __DIR__.'/monitor-price-delivery.php';
 $oldHold=['reason'=>'unconfirmed_provider_attempt_unchanged','operation'=>$expiryOp,'created_at'=>gmdate('c',$export+1),
     'readback'=>$active['pending']['attempt_readback'],'evidence_sha256'=>monitor_hook_attempt_evidence_hash($one)];
 $prove=static fn($hold,$child)=>monitor_hook_max_only_refusal($expiryHotel,$hold,$child,$one['feed_binding']);
@@ -210,7 +211,6 @@ foreach (['accepted','unknown',null] as $ack) {
 foreach (['reason'=>'partial_write_or_readback_unavailable','evidence_sha256'=>str_repeat('f',64),'readback'=>[]] as $k=>$v)
     hook_test_reject(static fn()=>$prove(array_replace($oldHold,[$k=>$v]),$one),'legacy_proof_changed');
 
-require_once __DIR__.'/monitor-price-delivery.php';
 $testReadJournal=$one;
 $legacyState=['holds'=>[$expiryHotel=>$oldHold]];
 $legacyRow=['tourvisor_hotel_id'=>$expiryHotel,'feed_binding'=>$one['feed_binding']];
