@@ -56,3 +56,34 @@ foreach([[],['collector_run_id'=>'B','receipt_sha256'=>$hash]] as $receipt){
     reject_delivery(fn()=>hook_deliver_channels([],new DateTimeImmutable(),[],$state,null,'',$receipt,fn()=>throw new LogicException(),$out));
 }
 echo "Independent XML, channel isolation and receipt checks passed\n";
+
+// Exercise the real scan loop without storage, provider calls or a write permit.
+function hook_measure(array &$out,string $name,Closure $fn):mixed{return $fn();}
+function hook_snapshots(array $rows,DateTimeImmutable $today,Closure $read,bool $defer):array{
+    global $reads;
+    $ids=array_column($rows,'tourvisor_hotel_id');
+    $reads[]=$ids;
+    return array_fill_keys($ids,['item'=>['state'=>'no_fresh_observation']]);
+}
+$receipt=['collector_run_id'=>'A','receipt_sha256'=>$hash,'deadline'=>time()+900];
+$state+=['holds'=>[129=>['reason'=>'pending'],66860=>[],68661=>[]],'tv630_hold'=>[],'tv1582_hold'=>[]];
+$before=$state;
+$run=static function(array $ids,int $limit)use(&$state,$receipt):array{
+    global $reads;
+    $reads=[];
+    $out=['scanned_pairs'=>0,'held_pairs'=>0,'held_ids'=>[]];
+    $policy=['pair_limit'=>$limit,'admit_until'=>time()+300];
+    hook_deliver_channels(array_map(fn($id)=>['tourvisor_hotel_id'=>$id],$ids),
+        new DateTimeImmutable(),$policy,$state,null,'',$receipt,fn()=>throw new LogicException(),$out);
+    return $out;
+};
+$out=$run([129,132,630,1582,66860,68661,99999],6);
+hook_need($reads===[[132]] && $out['snapshot_reads']===1,'held_hotel_read');
+hook_need($out['held_ids']===[129,630,1582,66860,68661] && $out['scanned_pairs']===6
+    && $out['bounded_pass_stopped'] && count($state['delivery_scanned'])===6,'scan_changed');
+hook_need($out['deferred']===[['tourvisor_hotel_id'=>132,'reason'=>'no_fresh_observation']]
+    && $out['channel_delivery']['max']['post_writes']===0,'wrong_result');
+$out=$run([129,66860,68661],3);
+hook_need($reads===[] && $out['snapshot_reads']===0 && $out['held_pairs']===3,'empty_read');
+unset($state['delivery_scanned']);
+hook_need($state===$before,'hold_changed');
