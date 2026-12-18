@@ -14,6 +14,7 @@ final class Manager3ReadHttp
         $type = 'application/json; charset=utf-8';
         header_register_callback(static function() use (&$type): void {
             header_remove('Set-Cookie');
+            header('X-Manager3-Contract: '.Manager3ReadV1::VERSION);
             header('Cache-Control: no-store');
             header('Vary: Cookie');
             header('Content-Type: '.$type);
