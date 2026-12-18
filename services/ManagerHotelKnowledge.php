@@ -9,6 +9,9 @@ final class ManagerHotelKnowledge
     private const MAX_MANIFEST_BYTES = 65536;
     private const MAX_CATALOGUE_BYTES = 16384;
     private const MAX_MANIFEST_SHARDS = 32;
+    // Independent HOTEL review of the complete LOCAL46 receipt shard (18 Dec 2026).
+    // This commitment comes from the private review, never from catalogue.json.
+    private const LOCAL46_PAGE_SHA256 = '39ff1037d28a28be4d57a3acd06c29287e00a77432c6f8c7bbf9f771932cb1cb';
     private const SOURCE_COUNTRIES = ['1'=>'Egypt', '4'=>'Turkey', '2'=>'Thailand', '8'=>'Maldives',
         '9'=>'United Arab Emirates', '12'=>'Sri Lanka', '16'=>'Vietnam', '64'=>'Oman'];
     private const RETAINED_KIND = 'retained_search3_candidate';
@@ -315,6 +318,8 @@ HOTEL;
             || !self::text($manifest['version'] ?? null, 80)
             || !is_array($manifest['bindings'] ?? null) || !array_is_list($manifest['bindings'])
             || count($manifest['bindings']) > 32) return [null, 'manifest_invalid'];
+        $page = ($manifest['bindings'][0]['approval']['kind'] ?? null) === 'hotel_page_receipt_v1';
+        if ($page && !self::validPageManifest($manifest, self::LOCAL46_PAGE_SHA256)) return [null, 'manifest_invalid'];
         $found = null; $identities = []; $hotels = [];
         $retained = self::validRetainedSelector($selector);
         $selectorKey = null;
@@ -325,7 +330,7 @@ HOTEL;
                 || !self::hex($entry['binding_revision'] ?? null) || !self::hex($entry['bundle_sha256'] ?? null)
                 || !is_string($entry['bundle_file'] ?? null)
                 || !preg_match('/\Aanytour-[1-9][0-9]{0,8}-[a-z0-9]+(?:-[a-z0-9]+)*\.json\z/D', $entry['bundle_file'])
-                || !self::validApproval($entry['approval'] ?? null) || !self::validCore($entry['accepted_binding'] ?? null)) {
+                || (!$page && !self::validApproval($entry['approval'] ?? null)) || !self::validCore($entry['accepted_binding'] ?? null)) {
                 return [null, 'manifest_invalid'];
             }
             $core = $entry['accepted_binding'];
@@ -421,6 +426,29 @@ HOTEL;
             $key = self::foldName($label);
             if ($key === '' || isset($unique[$key])) return false;
             $unique[$key] = true;
+        }
+        return true;
+    }
+
+    /** A saved Page revision commits to its private upload receipt and ZIP, without a Library version alias. */
+    private static function validPageManifest(array $manifest, string $pin): bool
+    {
+        try { $digest = hash('sha256', self::canonical($manifest)); }
+        catch (JsonException $ignored) { return false; }
+        if (!$manifest['bindings'] || !hash_equals($pin, $digest)) return false;
+        $receipt = null;
+        foreach ($manifest['bindings'] as $entry) {
+            $a = $entry['approval'] ?? null;
+            $id = $entry['accepted_binding']['hotel_ref']['id'] ?? null;
+            if (!self::id($id) || !is_array($a)
+                || !self::keys($a, ['kind','page_revision','receipt_sha256','archive_sha256','member','scope'])
+                || $a['kind'] !== 'hotel_page_receipt_v1' || !self::id($a['page_revision'])
+                || !self::hex($a['receipt_sha256']) || !self::hex($a['archive_sha256'])
+                || $a['member'] !== 'admission/anytour-'.$id.'/accepted-binding.json'
+                || !self::text($a['scope'], 1000)) return false;
+            $current = [$a['page_revision'],$a['receipt_sha256'],$a['archive_sha256']];
+            $receipt ??= $current;
+            if ($current !== $receipt) return false;
         }
         return true;
     }
