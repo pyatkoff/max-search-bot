@@ -87,6 +87,9 @@ const TOUR_CI_PROOF_PATHS = new Set([
   '.github/workflows/ci-change-scope.yml', '.github/workflows/workspace-v2-visual-qa.yml',
 ]);
 const HOTEL_DATA_DIR = 'knowledge/hotels/';
+// Keep in sync with ManagerHotelKnowledge::MAX_MANIFEST_SHARDS. Each
+// manifest still has a separate 32-binding and 64 KiB limit.
+const MAX_HOTEL_SHARDS = 56;
 const HOTEL_INDEX = 'catalogue.json';
 const HOTEL_SHARD = /^(?:manifest|manifest-[0-9]{4})\.json$/;
 const HOTEL_BUNDLE = /^anytour-[1-9][0-9]{0,8}-[a-z0-9]+(?:-[a-z0-9]+)*\.json$/;
@@ -146,7 +149,7 @@ function hotelCatalogueAddition(changes, read) {
     const indexFiles = index => {
       if (!index || !isDeepStrictEqual(Object.keys(index).sort(), ['project_key','schema_version','shards']) ||
           index.project_key !== 'anytour' || index.schema_version !== 'hotel_catalogue_v1' ||
-          !Array.isArray(index.shards) || index.shards.length < 1 || index.shards.length > 32) {
+          !Array.isArray(index.shards) || index.shards.length < 1 || index.shards.length > MAX_HOTEL_SHARDS) {
         throw new Error('invalid_catalogue_index');
       }
       const pins = new Map();
@@ -443,4 +446,4 @@ if (require.main === module) {
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 
-module.exports = { TOUR_SELECTION_PATHS, classifyChanges, parseRawDiff, oauthSpecOnlyChange, editorManifestVersionOnlyChange, publicManifestVersionOnlyChange, classifySelectionCompanionChanges, selectionStyleOnlyChanges, workspaceStyleOnlyChanges, hotelCatalogueAddition, telegramPublicObserverOnly, selectScope };
+module.exports = { MAX_HOTEL_SHARDS, TOUR_SELECTION_PATHS, classifyChanges, parseRawDiff, oauthSpecOnlyChange, editorManifestVersionOnlyChange, publicManifestVersionOnlyChange, classifySelectionCompanionChanges, selectionStyleOnlyChanges, workspaceStyleOnlyChanges, hotelCatalogueAddition, telegramPublicObserverOnly, selectScope };

@@ -5,14 +5,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {readFile} = require('./catalogue_release_transaction');
-const {hotelCatalogueAddition} = require('./ci_change_scope');
+const {hotelCatalogueAddition, MAX_HOTEL_SHARDS} = require('./ci_change_scope');
 
 const INDEX = 'catalogue.json';
 const DATA_ROOT = 'knowledge/hotels/';
 const CONTRACT = 'anytour-hotel-catalogue-package-v1';
 const SHARD = /^(?:manifest|manifest-[0-9]{4})\.json$/;
 const BUNDLE = /^anytour-[1-9][0-9]{0,8}-[a-z0-9]+(?:-[a-z0-9]+)*\.json$/;
-const MAX_FILES = 1 + 32 + 32 * 32;
+const MAX_FILES = 1 + MAX_HOTEL_SHARDS * (1 + 32);
 const MAX_PACKAGE = 26 * 1024 * 1024;
 const SHA256 = /^[a-f0-9]{64}$/;
 const utf8 = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true});
@@ -50,7 +50,7 @@ function readSnapshot(directory) {
 function snapshotSeal(files) {
   const index = json(files.get(INDEX));
   if (index?.schema_version !== 'hotel_catalogue_v1' || index.project_key !== 'anytour' ||
-      !Array.isArray(index.shards) || index.shards.length < 1 || index.shards.length > 32) {
+      !Array.isArray(index.shards) || index.shards.length < 1 || index.shards.length > MAX_HOTEL_SHARDS) {
     throw new Error('invalid_catalogue_index');
   }
   const referenced = new Set([INDEX]);
@@ -103,6 +103,8 @@ function packageReceipt(seal, staged, output = null) {
     const data = Buffer.from(chunk);
     hash.update(data);
     bytes += data.length;
+    // A larger index must not produce an archive the existing publisher cannot read.
+    if (bytes > MAX_PACKAGE) throw new Error('catalogue_package_too_large');
     if (output !== null) fs.writeFileSync(output, data);
   };
   emit(JSON.stringify(seal).slice(0, -1) + ',"files":[');
@@ -116,6 +118,7 @@ function packageReceipt(seal, staged, output = null) {
 }
 
 function verifyPackage(current, reader, bytes, expectedSha) {
+  if (bytes.length > MAX_PACKAGE) throw new Error('catalogue_package_too_large');
   if (!SHA256.test(expectedSha) || digest(bytes) !== expectedSha) throw new Error('package_digest_mismatch');
   const payload = json(bytes);
   if (payload?.contract !== CONTRACT || !Array.isArray(payload.files) || payload.files.length > MAX_FILES) {

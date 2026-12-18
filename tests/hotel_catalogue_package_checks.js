@@ -30,22 +30,47 @@ function assertCommand(args, expectedError, program = runner, env = process.env)
   } else return JSON.parse(result.stdout);
 }
 
-function snapshot(directory, ids, changedId = null) {
+function snapshot(directory, ids, changedId = null, perShard = 32, pad = 0) {
   const target = path.join(root, directory);
   fs.mkdirSync(target);
-  const bindings = [];
-  for (const id of ids) {
-    const bytes = buffer({id, approved_fixture:id !== changedId});
-    const bundle_file = 'anytour-' + id + '-fixture.json';
-    fs.writeFileSync(path.join(target, bundle_file), bytes);
-    bindings.push({bundle_file, bundle_sha256:digest(bytes)});
+  const shards = [];
+  for (let offset = 0; offset < Math.max(ids.length, 1); offset += perShard) {
+    const bindings = [];
+    for (const id of ids.slice(offset, offset + perShard)) {
+      let bytes = buffer({id, approved_fixture:id !== changedId});
+      if (pad && id !== ids[0]) bytes = Buffer.concat([bytes, Buffer.alloc(pad - bytes.length, 32)]);
+      const bundle_file = 'anytour-' + id + '-fixture.json';
+      fs.writeFileSync(path.join(target, bundle_file), bytes);
+      bindings.push({bundle_file, bundle_sha256:digest(bytes)});
+    }
+    const shard = buffer({schema_version:1, project_key:'anytour', version:'fixture', bindings});
+    const file = shards.length ? 'manifest-' + String(shards.length).padStart(4,'0') + '.json' : 'manifest.json';
+    fs.writeFileSync(path.join(target, file), shard);
+    shards.push({file, git_blob_sha:digest(Buffer.concat([Buffer.from('blob ' + shard.length + '\0'), shard]), 'sha1')});
   }
-  const shard = buffer({schema_version:1, project_key:'anytour', version:'fixture', bindings});
-  fs.writeFileSync(path.join(target, 'manifest.json'), shard);
   fs.writeFileSync(path.join(target, 'catalogue.json'), buffer({schema_version:'hotel_catalogue_v1',
-    project_key:'anytour', shards:[{file:'manifest.json',
-      git_blob_sha:digest(Buffer.concat([Buffer.from('blob ' + shard.length + '\0'), shard]), 'sha1')}]}));
+    project_key:'anytour', shards}));
   return target;
+}
+
+// Synthetic transport only. No country, identity or admission fixture is installed.
+function checkCapacity(base) {
+  const ids = Array.from({length:56 * 32}, (_, i) => i + 10);
+  const out = path.join(root, 'capacity.json');
+  const staged = snapshot('capacity', ids);
+  const receipt = assertCommand(['build', base, reader, staged, out]);
+  assert.equal(receipt.file_count, 1 + 56 + ids.length);
+  assert.deepEqual(assertCommand(['verify', base, reader, out, receipt.package_sha256]), receipt);
+
+  const blocked = path.join(root, 'blocked.json');
+  const reject = (candidate, error) => {
+    assertCommand(['build', base, reader, candidate, blocked], error);
+    assert.ok(!fs.existsSync(blocked));
+  };
+  reject(snapshot('excess-shards', ids.slice(0, 57), null, 1), /invalid_catalogue_index/);
+  reject(snapshot('excess-bindings', ids.slice(0, 33), null, 33), /invalid_catalogue_manifest/);
+  // Individually legal files can collectively exceed the 26 MiB wire limit.
+  reject(snapshot('oversized-package', ids.slice(0, 1280), null, 32, 16384), /catalogue_package_too_large/);
 }
 
 function checkCheckoutGuard() {
@@ -181,6 +206,7 @@ try {
   fs.writeFileSync(reader, '<?php // fixture reader v1');
   fs.writeFileSync(otherReader, '<?php // fixture reader v2');
   const base = snapshot('active', [10]);
+  checkCapacity(base);
   const candidate = snapshot('candidate', [10, 20]);
   const replaced = snapshot('replacement', [20, 30]);
   const receipt = assertCommand(['build', base, reader, candidate, packageFile]);

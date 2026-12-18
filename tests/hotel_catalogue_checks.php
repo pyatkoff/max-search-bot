@@ -136,15 +136,16 @@ function hotelCatalogueChecks(): void
     }
 
     $entries = [];
-    for ($id=1;$id<=1024;++$id) $entries[] = $makeEntry($id);
-    $first = $selectorFor($entries[0]); $last = $selectorFor($entries[1023]);
+    $maxShards = 56;
+    for ($id=1;$id<=$maxShards*32;++$id) $entries[] = $makeEntry($id);
+    $first = $selectorFor($entries[0]); $last = $selectorFor($entries[count($entries)-1]);
     [$catalogue,$files] = $build(array_chunk($entries,32));
-    draftContextCheck('1024 synthetic bindings fit 32 independently bounded unchanged-size shards',
-        count($files) === 32 && max(array_map('strlen',$files)) <= 65536
+    draftContextCheck('1792 synthetic bindings fit 56 independently bounded unchanged-size shards',
+        count($files) === $maxShards && max(array_map('strlen',$files)) <= 65536
         && strlen($canonical($catalogue)) <= 16384);
     [$found,$reason] = $run($catalogue,$files,$last);
-    draftContextCheck('catalogue resolves the last of 1024 synthetic entries without a larger fact budget',
-        $reason === 'available' && $canonical($found) === $canonical($entries[1023])
+    draftContextCheck('catalogue resolves the last of 1792 synthetic entries without a larger fact budget',
+        $reason === 'available' && $canonical($found) === $canonical($entries[count($entries)-1])
         && ManagerHotelKnowledge::MAX_REFERENCE_BYTES === 16384);
     draftContextCheck('catalogue also resolves the first entry only after checking every shard',
         $canonical($run($catalogue,$files,$first)) === $canonical([$entries[0],'available']));
@@ -221,7 +222,7 @@ function hotelCatalogueChecks(): void
     $bad = $small; $bad['shards'][] = $bad['shards'][1]; $badIndexes[] = $bad;
     $bad = $small; $bad['project_key'] = 'other'; $badIndexes[] = $bad;
     $bad = $small; $bad['extra'] = true; $badIndexes[] = $bad;
-    $bad = $catalogue; $bad['shards'][] = ['file'=>'manifest-0032.json','git_blob_sha'=>str_repeat('0',40)]; $badIndexes[] = $bad;
+    $bad = $catalogue; $bad['shards'][] = ['file'=>sprintf('manifest-%04d.json',$maxShards),'git_blob_sha'=>str_repeat('0',40)]; $badIndexes[] = $bad;
     foreach ($badIndexes as $i=>$bad) {
         $reads = 0;
         $result = $lookup->invoke(null,$bad,$first,static function(string $file) use(&$reads): ?string { ++$reads; return null; });
@@ -247,6 +248,10 @@ function hotelCatalogueChecks(): void
         '12'=>['Sri Lanka',['SRI LANKA','ШРИ-ЛАНКА','ШРИ ЛАНКА']],
         '16'=>['Vietnam',['VIETNAM','ВЬЕТНАМ']],
         '64'=>['Oman',['OMAN','ОМАН']],
+        '7'=>['Indonesia',['INDONESIA','ИНДОНЕЗИЯ']],
+        '27'=>['Mauritius',['MAURITIUS','МАВРИКИЙ']],
+        '28'=>['Seychelles',['SEYCHELLES','СЕЙШЕЛЫ']],
+        '47'=>['Russia',['RUSSIA','РОССИЯ']],
     ];
     foreach ($supported as $countryId=>[$country,$aliases]) {
         $fixture = $makeEntry(8000+(int)$countryId);
@@ -319,7 +324,7 @@ function hotelCatalogueChecks(): void
         draftContextCheck('expanded country '.$countryId.' retains explicit validity',
             $select->invoke(null,$manifestFor([$expiredEntry]),$expiredBytes,$native,$now)['reason']==='outside_explicit_validity');
     }
-    foreach (['2','8','9','12','16','64','EG','TR','TH','MV','AE','LK','VN','OM','Atlantis','France','Dubai','Turkey or Oman'] as $unknown) {
+    foreach (['2','8','9','12','16','64','7','27','28','47','ID','MU','SC','RU','Bali','Сочи','EG','TR','TH','MV','AE','LK','VN','OM','Atlantis','France','Dubai','Turkey or Oman'] as $unknown) {
         draftContextCheck('country names do not infer numeric IDs, codes or regions '.$unknown,
             $countryName->invoke(null,$unknown)===null);
     }
