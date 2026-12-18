@@ -27,6 +27,7 @@
 .m3in-channel:not([hidden]) + .m3in-refresh{padding-inline:3px}
 .m3in .m3in-search{background:var(--pane);margin:0 16px 12px;padding:10px 13px;border-radius:12px;border:1px solid var(--rule);font-size:16px}
 .m3in .m3in-search::placeholder{color:var(--gray);font-size:14px}
+.m3in .m3in-show-matches{display:block;min-height:44px;padding:0;color:var(--green);font-weight:600}
 .m3in-notice:not(:empty){padding:4px 20px 13px;color:var(--gray);font-size:14px}
 @media(max-height:420px) {
   /* Scroll the whole column when the controls and notice can crowd out a row. */
