@@ -844,7 +844,8 @@ try{
     reliability_check($conflict->evidence['actual_url']==='sha256:'.hash('sha256',$secret),'raw_query_in_receipt');
 }
 // Recreate the distinct ad and edit destinations involved in the two original incidents.
-foreach([2458,50261] as $tv){
+require_once __DIR__.'/monitor-price-delivery.php';
+foreach([2458,50261,106] as $tv){
     [$old,$new]=monitor_hook_telegram_redirect($tv);
     $posts=['max'=>'https://max.ru/example/1','telegram'=>$old];
     $maxAd='https://max.ru/example_bot?startapp=ad';
@@ -857,6 +858,19 @@ foreach([2458,50261] as $tv){
         'channel_id'=>'-1001845835645','publication_id'=>$id,'external_message_id'=>basename($new),
         'snapshot'=>['post_url'=>$new,'metadata'=>['hotel_catalog_id'=>$tv]]];
     $routed=hook_route_row($row,['local'=>$index,'public'=>$index],$registry);
+    $readRoute=static fn($r)=>hook_route_row($r,['local'=>$index,'public'=>$index],$registry);
+    $history=['feed_binding'=>$routed['feed_binding']];
+    if($tv===2458)reliability_reject(static fn()=>delivery_original_binding($row,$history,$readRoute),'legacy_binding_unverified');
+    else reliability_check(delivery_original_binding($row,$history,$readRoute)===$history['feed_binding'],'exact_transfer_missing');
+    reliability_reject(static fn()=>delivery_original_binding($row,$history,null),'legacy_binding_unverified');
+    reliability_reject(static fn()=>delivery_original_binding($row,$history,static fn($r)=>$r),'legacy_binding_unverified');
+    $wrong=$history;
+    $wrong['feed_binding']['posts']['telegram']=$new;
+    reliability_reject(static fn()=>delivery_original_binding($row,$wrong,$readRoute),'legacy_binding_unverified');
+    $wrong=$history;
+    $wrong['feed_binding']['destinations']['max'].='x';
+    reliability_reject(static fn()=>delivery_original_binding($row,$wrong,$readRoute),'legacy_binding_unverified');
+
     reliability_check($routed['posts']===$posts&&$routed['feed_binding']['destinations']===['max'=>$maxAd,'telegram'=>$new],
         'transferred_destination_replaced_edit_target');
     $context=['max'=>['publication_id'=>101,'snapshot'=>['post_url'=>$posts['max']]],

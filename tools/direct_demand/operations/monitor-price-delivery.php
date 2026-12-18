@@ -218,9 +218,23 @@ function delivery_rechecked_max_scope(int $tv,array $hold,array $child,array $bi
     return $last;
 }
 
+/** A registered XML redirect never becomes the Telegram edit target. */
+function delivery_original_binding(array $row,array $child,?Closure $route):array {
+    $base=$row['feed_binding'];
+    $original=$child['feed_binding']??null;
+    if($original===$base)return $base;
+    $tv=$row['tourvisor_hotel_id'];
+    monitor_price_require($route!==null && monitor_hook_transferred_telegram_target($tv)!==null
+        && monitor_hook_apply_telegram_redirect($row)['feed_binding']===$original,'legacy_binding_unverified');
+    $current=$route($row);
+    monitor_price_require($current['posts']===$row['posts'] && $current['feed_binding']===$original,
+        'legacy_binding_unverified');
+    return $original;
+}
+
 /** Resolve scope under the existing exclusive lock. The old operation stays held forever.
  * Neither a missing receipt nor the absence of a Telegram intent alone is enough. */
-function delivery_legacy_scope(array $state,array $row,array $receipt):?int {
+function delivery_legacy_scope(array $state,array $row,array $receipt,?Closure $route=null):?int {
     $tv=$row['tourvisor_hotel_id'];
     $h=$state['holds'][$tv]??null;
     if(in_array($tv,[630,1582,66860,68661],true) || !is_array($h)
@@ -232,9 +246,10 @@ function delivery_legacy_scope(array $state,array $row,array $receipt):?int {
     if($child===null)return null;
     try{
         $entry=array_values($child['posts']??[])[0]??[];
+        $binding=delivery_original_binding($row,$child,$route);
         $at=array_key_exists('max_edit_ack',$entry)
-            ? monitor_hook_max_only_refusal($tv,$h,$child,$row['feed_binding'])
-            : delivery_rechecked_max_scope($tv,$h,$child,$row['feed_binding']);
+            ? monitor_hook_max_only_refusal($tv,$h,$child,$binding)
+            : delivery_rechecked_max_scope($tv,$h,$child,$binding);
         $start=monitor_hook_preflight_utc_time($receipt['collection_started_at']??null);
         return $start!==null && $at<$start ? $at : null;
     }catch(RuntimeException|TypeError $e){return null;}
@@ -268,6 +283,20 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
         hook_need(time()<$until,'hook_native_deadline_elapsed');
         return hook_retained_source($url);
     };
+    $routeFeeds=[];
+    $route=static function(array $row)use(&$routeFeeds,$cutoff):array{
+        monitor_price_require($routeFeeds!==null && time()<$cutoff,'hook_route_deadline');
+        try{
+            hook_route_feeds($routeFeeds,$cutoff);
+        }catch(RuntimeException $e){
+            // Do not refetch a failed shared snapshot for each held hotel.
+            $routeFeeds=null;
+            throw $e;
+        }
+        return hook_route_row($row,$routeFeeds,static function(int $id){
+            return (new ChannelPostRegistryService(ConversationDb::connection()))->publication($id);
+        });
+    };
     foreach(array_chunk(array_slice($roster,0,$policy['pair_limit']),25) as $rows){
         if(time()>=$cutoff){$out['bounded_pass_stopped']=true;break;}
         // Keep the original scan boundaries and rotation, even for an entirely held group.
@@ -275,7 +304,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
         foreach($rows as $row){
             $tv=$row['tourvisor_hotel_id'];
             if(delivery_held($state,$tv)){
-                $at=delivery_legacy_scope($state,$row,$receipt);
+                $at=delivery_legacy_scope($state,$row,$receipt,$route);
                 if($at===null)continue;
                 $scoped[$tv]=$at;
             }
