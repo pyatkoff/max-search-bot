@@ -1,5 +1,5 @@
 """Synthetic v1 → bundled → independent v2, with real competing flock holders."""
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import fcntl
 import json
@@ -36,11 +36,12 @@ class IndependentLockCases:
         decision = dict(self.decision, publisher=publisher)
         before = self.registry_snapshot()
         channel = Path(__file__).with_name('manager3_delivery_channel.js').resolve()
-        # The channel's rejection fixture checks manager3_unknown and exactly one challenge.
+        # The channel's rejection fixture checks manager3_unknown even before the challenge.
         for blocked, label in zip(self.lock_paths(), ('monitor', 'catalogue', 'style', 'manager3')):
             with self.subTest(lock=label), blocked.open('rb') as holder:
                 fcntl.flock(holder, fcntl.LOCK_SH)
-                result = subprocess.run(['node', str(channel), 'replay'], cwd=self.top,
+                mode = 'busy-monitor' if label == 'monitor' else 'replay'
+                result = subprocess.run(['node', str(channel), mode], cwd=self.top,
                                         input=json.dumps(decision).encode(), capture_output=True,
                                         timeout=60, check=False)
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
@@ -48,6 +49,54 @@ class IndependentLockCases:
                 self.assertEqual(self.registry_snapshot(), before)
                 self.assertEqual(result.stderr.decode().strip(),
                                  'Manager3 delivery stopped: InitialLockBusy lock=' + label)
+        self.assert_released()
+
+    def test_monitor_contention_before_challenge_does_not_consume_write_lease(self):
+        owner = self.after_v1()
+        before = self.registry_snapshot()
+        monitor = self.lock_paths()[0]
+        elapsed = 0
+        with monitor.open('rb') as holder, patch.object(delivery, 'time', wraps=time) as clock, \
+             patch.object(rotation, '_reserve', wraps=rotation._reserve) as reserve:
+            fcntl.flock(holder, fcntl.LOCK_SH)
+            clock.monotonic.side_effect = lambda: elapsed
+
+            def advance(delay):
+                nonlocal elapsed
+                self.assert_released(monitor)
+                self.assertEqual(self.registry_snapshot(), before)
+                reserve.assert_not_called()
+                elapsed += delay
+                if elapsed >= 6:
+                    fcntl.flock(holder, fcntl.LOCK_UN)
+
+            clock.sleep.side_effect = advance
+            result = self.rotate(owner, 'publish', 'bundled', 3, independent=True)
+            self.assertEqual(result['target'], owner['version'])
+            self.assertGreaterEqual(elapsed, 6)
+            reserve.assert_called_once()
+        self.assert_released()
+
+    def test_expired_grant_during_monitor_probe_rejects_before_refresh(self):
+        owner = self.after_v1()
+        before = self.registry_snapshot()
+        monitor = self.lock_paths()[0]
+        with monitor.open('rb') as holder, patch.object(delivery, 'time', wraps=time) as clock, \
+             patch.object(delivery, 'datetime', wraps=datetime) as wall, \
+             patch.object(rotation, '_reserve') as reserve:
+            wall.now.return_value = datetime.now(timezone.utc)
+            fcntl.flock(holder, fcntl.LOCK_SH)
+
+            def expire(delay):
+                wall.now.return_value += timedelta(hours=1)
+                fcntl.flock(holder, fcntl.LOCK_UN)
+
+            clock.sleep.side_effect = expire
+            with self.assertRaises(ValueError):
+                self.rotate(owner, 'publish', 'bundled', 3, independent=True)
+            clock.sleep.assert_called_once()
+            reserve.assert_not_called()
+            self.assertEqual(self.registry_snapshot(), before)
         self.assert_released()
 
     def exercise_handoff(self, release):
@@ -58,7 +107,17 @@ class IndependentLockCases:
         with first.open('rb') as a, last.open('rb') as b, \
              patch.object(delivery, 'time', wraps=time) as clock, \
              patch.object(rotation, '_reserve', wraps=rotation._reserve) as reserve:
-            fcntl.flock(a, fcntl.LOCK_SH)
+            # Contention beginning after the probe still gets only one second.
+            acquire = delivery._acquire
+
+            def race(*args):
+                self.assert_released()
+                fcntl.flock(a, fcntl.LOCK_SH)
+                return acquire(*args)
+
+            gate = patch.object(delivery, '_acquire', side_effect=race)
+            gate.start()
+            self.addCleanup(gate.stop)
             clock.monotonic.side_effect = lambda: elapsed
 
             def advance(delay):

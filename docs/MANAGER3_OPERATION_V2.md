@@ -71,6 +71,16 @@ grant_at UTC second. Issue a unique grant after the free observation and
 any previous operation. Its lifetime is bounded by 30 minutes. Preserve the
 exact source, CI, tested merge and original dispatch. No repeat attempts.
 
+Before requesting its sole challenge, the v2 receiver probes the APP
+monitor locally. Only an initial flock conflict can wait, for at most 30
+seconds within the original grant. It releases the probe before asking
+GitHub to revalidate the command. No reservation or pointer change is
+possible during this wait. The probe gives no authority. The five-second
+decision still starts at issuance and the complete ordered set of four
+locks still shares at most one second within that decision. A new conflict
+can still stop the run. Even a failed probe is an unconfirmed delivery
+requiring reconciliation. Never repeat the dispatch.
+
 The original run seals the uploaded archive ID and SHA-256 in a successful
 readback step after the locked switch and both HTTPS checks. Admission reads
 the native jobs, exact archive bytes, publisher, installation and receipt.
