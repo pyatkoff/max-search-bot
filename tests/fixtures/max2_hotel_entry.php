@@ -27,38 +27,52 @@ $db->prepare("INSERT INTO customer_channels(id,customer_id,project_key,channel,e
 $db->prepare("INSERT INTO conversations(id,customer_id,customer_channel_id,project_key,source_id,channel,external_chat_id,status,manager_id)
     VALUES(1,1,1,'anytour',1,'max',?,'manager',3)")->execute([(string)-$actor]);
 
-if ($scenario !== 'absent') {
-    $ddl = file_get_contents($root.'/migrations/117_max2_hotel_entry_receipts.sql');
-    $ddl = str_replace([' CHARACTER SET ascii COLLATE ascii_bin', ' UNSIGNED', ') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;'], ['', '', ');'], $ddl);
-    $ddl = preg_replace('/^\s*KEY [a-z0-9_]+ \([^\n]+\),\n/m', '', $ddl);
-    $ddl = preg_replace('/UNIQUE KEY [a-z0-9_]+/', 'UNIQUE', $ddl);
-    $db->exec($ddl);
-}
-if ($scenario === 'already_used') {
-    $db->exec("INSERT INTO post_entries(id,conversation_id,entry_key) VALUES(91,1,'prior')");
-    $db->prepare('INSERT INTO max2_hotel_entry_receipts_v1 VALUES(91,1,?,1)')->execute([$digest]);
-}
+require_once $root.'/services/ConversationRecordClock.php';
 define('MAX_SEARCH_WEBHOOK_SECRET','fixture-max-secret');
 $update = json_decode(file_get_contents('php://input'),true);
+$eventType = 'max2_hotel_entry_observed';
+$prior = null;
+if ($scenario === 'write_error') {
+    $db->exec("CREATE TRIGGER reject_optional BEFORE INSERT ON conversation_events
+        WHEN NEW.event_type='max2_hotel_entry_observed' BEGIN SELECT RAISE(ABORT,'offline'); END");
+}
+if (in_array($scenario, ['already_used','other_conversation','actor_conflict'], true)) {
+    $other = $scenario === 'other_conversation' ? 2 : 1;
+    $entry = $scenario === 'actor_conflict' ? '1' : '91';
+    $used = $scenario === 'actor_conflict' ? str_repeat('0',64) : $digest;
+    $old = ConversationRecordClock::stamp(['version'=>1,'tag_sha256'=>$used], 1600000000);
+    $db->prepare('INSERT INTO conversation_events (conversation_id,event_type,actor_type,actor_id,payload_json)
+        VALUES (?,?,?,?,?)')->execute([$other,$eventType,'system','max2-entry:'.$entry,json_encode($old)]);
+    $prior = $db->query("SELECT * FROM conversation_events WHERE event_type='max2_hotel_entry_observed'")->fetch();
+}
+if ($scenario === 'duplicate') {
+    // Simulate an exact post entry whose webhook file deduplication has already expired.
+    $post = ChannelPostEntryService::resolve('max', $payload);
+    (new ChannelPostRegistryService($db))->recordEntry(1, $post, ChannelPostEntryService::eventKey('max',$update));
+}
+if ($scenario === 'test_actor') $db->exec('UPDATE conversations SET is_test=1');
 $before = time();
 ob_start();
 MaxUpdateHandler::handle();
 $reply = ob_get_clean();
-$row = $db->query("SELECT * FROM post_entries WHERE entry_key<>'prior'")->fetch(PDO::FETCH_ASSOC);
-$receipts = $scenario === 'absent' ? [] : $db->query('SELECT * FROM max2_hotel_entry_receipts_v1')->fetchAll(PDO::FETCH_ASSOC);
+$rows = $db->query('SELECT * FROM post_entries')->fetchAll(PDO::FETCH_ASSOC);
+$row = count($rows) === 1 ? $rows[0] : null;
+$receipts = $db->query("SELECT * FROM conversation_events WHERE event_type='max2_hotel_entry_observed'")->fetchAll(PDO::FETCH_ASSOC);
 $r = $receipts[0] ?? null;
+$at = ConversationRecordClock::read($r['payload_json'] ?? null);
 $meta = is_file($traffic) ? json_decode(file_get_contents($traffic),true) : [];
 $journal = $db->query('SELECT * FROM conversation_events')->fetchAll(PDO::FETCH_ASSOC);
 $messages = $db->query('SELECT * FROM messages')->fetchAll(PDO::FETCH_ASSOC);
 $tracked = ($meta['raw'] ?? '') === $payload && (MaxSearchApi::$funnel[0]['payload']['payload'] ?? '') === $payload;
-$private = !str_contains(json_encode([$receipts,$meta,$journal,$messages,MaxSearchApi::$funnel]),$tag);
+$private = !str_contains(json_encode([$rows,$meta,$journal,$messages,MaxSearchApi::$funnel]),substr($tag,0,24));
 $unchanged = $reply === 'ok' && $private && !$messages && !MaxSearchApi::$goals && !MaxSearchApi::$greetings
     && (int)$db->query("SELECT COUNT(*) FROM conversations WHERE id=1 AND status='manager' AND manager_id=3 AND source_id=1")->fetchColumn() === 1;
 $canonical = $tracked && $row && $row['entry_key'] === hash('sha256','max|'.$map['post_bot_key'].'|'.ChannelPostEntryService::eventKey('max',$update));
 echo json_encode([
     'safe'=>$unchanged, 'canonical'=>$canonical, 'rejected'=>!$row && !$meta && !$journal && !MaxSearchApi::$funnel,
-    'new'=>$r && count($receipts)===1 && $row && $r['entry_id']===$row['id'] && $r['conversation_id']===1
-        && $r['tag_sha256']===$digest && $r['observed_at_unix']>=$before && $r['observed_at_unix']<=time(),
+    'new'=>$r && count($receipts)===1 && $row && $r['actor_type']==='system' && $r['actor_id']==='max2-entry:'.$row['id']
+        && $r['conversation_id']===1 && $at>=$before && $at<=time()
+        && json_decode($r['payload_json'],true)===ConversationRecordClock::stamp(['version'=>1,'tag_sha256'=>$digest],$at),
     'none'=>!$receipts,
-    'unchanged'=>$r && count($receipts)===1 && $r['entry_id']===91 && $r['observed_at_unix']===1 && $r['tag_sha256']===$digest,
+    'unchanged'=>$prior && $receipts===[$prior],
 ]);

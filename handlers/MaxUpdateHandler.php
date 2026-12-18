@@ -102,6 +102,84 @@ class MaxUpdateHandler
         }
     }
 
+    /** Never pass the tagged form into the ordinary traffic, message or funnel stores. */
+    private static function decodeHotelEntry(array $update): ?array
+    {
+        if (ProjectConfig::projectId() !== 'anytour' || ($update['update_type'] ?? null) !== 'bot_started'
+            || isset($update['message']) || isset($update['callback'])) return null;
+        $payload = $update['payload'] ?? $update['start_payload'] ?? null;
+        foreach (['payload', 'start_payload'] as $name) {
+            if (array_key_exists($name, $update) && $update[$name] !== $payload) return null;
+        }
+        if (!is_string($payload) || !preg_match('/\Am2h_([A-Za-z0-9_-]{24})_([0-9a-f]{30})\z/D', $payload, $parts)) return null;
+        $user = $update['user'] ?? null;
+        if (!is_array($user) || !empty($user['is_bot'])) return null;
+        $actor = $user['user_id'] ?? $user['id'] ?? null;
+        foreach ([$actor, $user['id'] ?? $actor, $update['user_id'] ?? $actor] as $id) {
+            if (!(is_int($id) || is_string($id)) || (string)$id !== (string)$actor
+                || !preg_match('/\A[1-9][0-9]{0,18}\z/D', (string)$id) || (string)(int)$id !== (string)$id) return null;
+        }
+        $stamp = $update['timestamp'] ?? null;
+        if (!(is_int($stamp) || is_string($stamp)) || !preg_match('/\A[1-9][0-9]{0,19}\z/D', (string)$stamp)) return null;
+        return ['post'=>'p_'.$parts[1], 'actor'=>(string)$actor, 'digest'=>hash('sha256','anytour/max2/bind/v1|'.$parts[2])];
+    }
+
+    /** Called only after recordEntry has committed and the existing V2 hook has returned. */
+    private static function observeHotelEntry(array $record, array $post, string $eventKey): void
+    {
+        if (($record['duplicate'] ?? null) !== false || ($post['project_key'] ?? null) !== 'anytour'
+            || ($post['platform'] ?? null) !== 'max' || !ConversationDb::isConfigured()) return;
+        require_once __DIR__.'/../services/Max2CommonFrameV2.php';
+        require_once __DIR__.'/../services/Max2CommonEntryEvidenceV2.php';
+        $request = Max2CommonFrameV2::currentRequest('bot_started');
+        if (!$request || !Max2CommonFrameV2::sha($eventKey)
+            || ChannelPostEntryService::eventKey('max', $request) !== $eventKey) return;
+        $tag = self::decodeHotelEntry($request);
+        if (!$tag || $tag['post'] !== ($post['start_payload'] ?? null)) return;
+        $id = (string)($record['entry_id'] ?? '');
+        $pdo = ConversationDb::connection();
+        if (!Max2CommonFrameV2::id($id) || $pdo->inTransaction()) return;
+        $q = $pdo->prepare('SELECT /*+ MAX_EXECUTION_TIME(250) */ conversation_id FROM post_entries WHERE id=? LIMIT 1');
+        $q->execute([$id]);
+        $conversation = (string)$q->fetchColumn();
+        $q->closeCursor();
+        $map = dirname(__DIR__).'/resources/max2-common-v2/canonical-map-v1055.json';
+        $e = (new Max2CommonEntryEvidenceV2($pdo, $map))->read($id, $conversation, $tag['actor'], $eventKey);
+        if (!$e || $e['publication_id'] !== (string)($post['publication_id'] ?? '')
+            || $e['version_id'] !== (string)($record['version_id'] ?? '')
+            || $e['version_id'] !== (string)($post['version_id'] ?? '')) return;
+        require_once __DIR__.'/../services/ConversationRecordClock.php';
+        // post_entries de-duplicates the native start. A fresh start may still replay
+        // a tag, even in a different dialogue. Serialize only claims for this digest.
+        $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+        $lock = 'max2h:'.substr($tag['digest'], 0, 56);
+        if ($mysql) {
+            $q = $pdo->prepare('SELECT GET_LOCK(?,0)');
+            $q->execute([$lock]);
+            if ((string)$q->fetchColumn() !== '1') return;
+        }
+        try {
+            // The journal has an event_type index, but no unique digest column.
+            // A timed-out read or ambiguous insert must never be retried here.
+            $actor = 'max2-entry:'.$id;
+            $type = 'max2_hotel_entry_observed';
+            $q = $pdo->prepare('SELECT /*+ MAX_EXECUTION_TIME(250) */ id FROM conversation_events
+                WHERE event_type=? AND (actor_id=? OR INSTR(payload_json,?)>0) LIMIT 1');
+            $q->execute([$type,$actor,$tag['digest']]);
+            if ($q->fetchColumn() !== false) return;
+            $q->closeCursor();
+            $payload = ConversationRecordClock::stamp(['version'=>1,'tag_sha256'=>$tag['digest']], time());
+            $q = $pdo->prepare('INSERT INTO conversation_events (conversation_id,event_type,actor_type,actor_id,payload_json)
+                VALUES (?,?,?,?,?)');
+            $q->execute([$conversation,$type,'system',$actor,json_encode($payload, JSON_THROW_ON_ERROR)]);
+        } finally {
+            if ($mysql) {
+                $q = $pdo->prepare('SELECT RELEASE_LOCK(?)');
+                $q->execute([$lock]);
+            }
+        }
+    }
+
     /** Called only after the webhook's secret, shadow and update-deduplication checks. */
     public static function handleStarted(array $update): void
     {
@@ -113,9 +191,7 @@ class MaxUpdateHandler
         $tagged = str_starts_with($payload, 'm2h_')
             || (is_string($update['start_payload'] ?? null) && str_starts_with(trim($update['start_payload']), 'm2h_'));
         if ($tagged) {
-            if (!is_file(__DIR__.'/../services/Max2HotelEntryReceipt.php')) return;
-            require_once __DIR__.'/../services/Max2HotelEntryReceipt.php';
-            $hotel = Max2HotelEntryReceipt::decode($update);
+            $hotel = self::decodeHotelEntry($update);
             if (!$hotel) return;
             $payload = $hotel['post'];
         }
@@ -179,7 +255,7 @@ class MaxUpdateHandler
                 $record = ChannelPostEntryService::record('max',$internalId,$post,$eventKey,MaxStartSourcePolicy::preservedEntryReceipt());
                 if ($tagged && is_array($record)) {
                     try {
-                        Max2HotelEntryReceipt::observe($record, $post, $eventKey);
+                        self::observeHotelEntry($record, $post, $eventKey);
                     } catch (Throwable $ignored) { /* Optional receipt cannot change the completed handoff. */ }
                 }
             }
