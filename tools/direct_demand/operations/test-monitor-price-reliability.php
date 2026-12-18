@@ -69,6 +69,15 @@ $read=reliability_read($raw);
 reliability_check($read['state']===$last&&$read['trailing_blank_lines']===0,'last_state_changed');
 reliability_check($read['pin']===monitor_hook_cycle_journal_pin($raw),'stream_changed_historical_pin');
 reliability_check($read['attempted_runs']===['run:900000101'=>true,'run:900000102'=>true],'old_attempted_collector_lost');
+$mixed=[$first,$first,$withoutCycle,$last,$withoutCycle];
+$mixedLines=array_map('reliability_line',$mixed);
+$mixedRead=reliability_read(implode('',$mixedLines)."\n");
+reliability_check($mixedRead['state']===$withoutCycle && $mixedRead['trailing_blank_lines']===1
+    && $mixedRead['attempted_runs']===$read['attempted_runs']
+    && $mixedRead['attempted_runs']===monitor_hook_attempted_collector_runs($mixedLines),'history_replay_changed');
+foreach(["{\n","null\n","false\n"] as $invalidLine){
+    reliability_reject(static fn()=>reliability_read($raw.$invalidLine.$raw),'hook_nightly_history_invalid');
+}
 $replay=monitor_hook_nightly_gate($read['state'],$now+120,gmdate('c',$now+120),'900000101',$read['attempted_runs']);
 reliability_check(!$replay['due']&&!$replay['blocked']&&$replay['reason']==='collector_cycle_already_attempted','old_collector_replayed_after_newer_cycle');
 reliability_check(monitor_hook_nightly_gate($read['state'],$now+120,gmdate('c',$now+120),'900000103',$read['attempted_runs'])['due'],'fresh_collector_incorrectly_blocked');
@@ -745,7 +754,7 @@ function reliability_route_pass(array &$state,int $pass):array {
             'original_text_sha256'=>hash('sha256','before'),'expected_text_sha256'=>array_fill_keys(['max','telegram'],hash('sha256','before'))];
     }
     $out=['scanned_pairs'=>0,'eligible_pairs'=>0,'updated_pairs'=>0,'unchanged_pairs'=>0,'held_pairs'=>0,'updates'=>[],'deferred'=>[]];
-    eval(reliability_driver_block('    foreach($roster as $rosterIndex=>$row){',"    if(\$nightly){\n        \$state['nightly_cycle']['state']="));
+    eval(reliability_driver_block('    foreach($roster as $rosterIndex=>$row){',"    }\n    if(\$nightly){\n        \$state['nightly_cycle']['state']="));
     return $out;
 }
 function reliability_route_test(string $surface,string $platform):void {
@@ -835,7 +844,8 @@ try{
     reliability_check($conflict->evidence['actual_url']==='sha256:'.hash('sha256',$secret),'raw_query_in_receipt');
 }
 // Recreate the distinct ad and edit destinations involved in the two original incidents.
-foreach([2458,50261] as $tv){
+require_once __DIR__.'/monitor-price-delivery.php';
+foreach([2458,50261,106] as $tv){
     [$old,$new]=monitor_hook_telegram_redirect($tv);
     $posts=['max'=>'https://max.ru/example/1','telegram'=>$old];
     $maxAd='https://max.ru/example_bot?startapp=ad';
@@ -848,6 +858,19 @@ foreach([2458,50261] as $tv){
         'channel_id'=>'-1001845835645','publication_id'=>$id,'external_message_id'=>basename($new),
         'snapshot'=>['post_url'=>$new,'metadata'=>['hotel_catalog_id'=>$tv]]];
     $routed=hook_route_row($row,['local'=>$index,'public'=>$index],$registry);
+    $readRoute=static fn($r)=>hook_route_row($r,['local'=>$index,'public'=>$index],$registry);
+    $history=['feed_binding'=>$routed['feed_binding']];
+    if($tv===2458)reliability_reject(static fn()=>delivery_original_binding($row,$history,$readRoute),'legacy_binding_unverified');
+    else reliability_check(delivery_original_binding($row,$history,$readRoute)===$history['feed_binding'],'exact_transfer_missing');
+    reliability_reject(static fn()=>delivery_original_binding($row,$history,null),'legacy_binding_unverified');
+    reliability_reject(static fn()=>delivery_original_binding($row,$history,static fn($r)=>$r),'legacy_binding_unverified');
+    $wrong=$history;
+    $wrong['feed_binding']['posts']['telegram']=$new;
+    reliability_reject(static fn()=>delivery_original_binding($row,$wrong,$readRoute),'legacy_binding_unverified');
+    $wrong=$history;
+    $wrong['feed_binding']['destinations']['max'].='x';
+    reliability_reject(static fn()=>delivery_original_binding($row,$wrong,$readRoute),'legacy_binding_unverified');
+
     reliability_check($routed['posts']===$posts&&$routed['feed_binding']['destinations']===['max'=>$maxAd,'telegram'=>$new],
         'transferred_destination_replaced_edit_target');
     $context=['max'=>['publication_id'=>101,'snapshot'=>['post_url'=>$posts['max']]],

@@ -1404,58 +1404,98 @@ function monitor_hook_close_tv630_with_hold(array $state,string $tailHash,array 
 }
 
 
+function monitor_hook_decode_history_line(mixed $line):array {
+    try{$entry=json_decode($line,true,64,JSON_THROW_ON_ERROR);}catch(Throwable $e){throw new RuntimeException('hook_nightly_history_invalid');}
+    monitor_price_require(is_array($entry),'hook_nightly_history_invalid');
+    return $entry;
+}
+function monitor_hook_record_attempt(array &$runs,array $entry,?array $tv1582ClosedCycle):void {
+    $cycle=$entry['nightly_cycle']??null;if($cycle===null)return;
+    monitor_price_require(is_array($cycle)&&monitor_hook_cycle_id_valid($cycle['collector_run_id']??null,$cycle['collection_started_at']??null)
+        &&(in_array($cycle['state']??null,['started','completed','budget_exhausted'],true)
+            ||monitor_hook_reconciled_cycle_valid($cycle)||monitor_hook_expired_reconciled_cycle_valid($cycle)
+            ||monitor_hook_preflight_cycle_valid($cycle)||monitor_hook_price27316_cycle_valid($cycle)||monitor_hook_price81173_cycle_valid($cycle)
+            ||monitor_hook_saved_read_failure_cycle_valid($cycle)||monitor_hook_tv109_recovered_cycle_valid($cycle)||monitor_hook_tv95159_recovered_cycle_valid($cycle)||monitor_hook_tv630_held_cycle_valid($cycle)
+            ||monitor_hook_attempt_recovery_cycle_valid($cycle)
+            ||($tv1582ClosedCycle!==null && $cycle===$tv1582ClosedCycle && (monitor_tv1582_cycle_valid($cycle)||($cycle['state']??null)==='interrupted_superseded'))),'hook_nightly_history_invalid');
+    $runs['run:'.$cycle['collector_run_id']]=true;
+}
 /** Reuse the original append-only journal; a later collector never erases replay history. */
 function monitor_hook_attempted_collector_runs(array $journalLines,?array $tv1582ClosedCycle=null):array {
     $runs=[];
     foreach($journalLines as $line){
-        try{$entry=json_decode($line,true,64,JSON_THROW_ON_ERROR);}catch(Throwable $e){throw new RuntimeException('hook_nightly_history_invalid');}
-        monitor_price_require(is_array($entry),'hook_nightly_history_invalid');
-        $cycle=$entry['nightly_cycle']??null;if($cycle===null)continue;
-        monitor_price_require(is_array($cycle)&&monitor_hook_cycle_id_valid($cycle['collector_run_id']??null,$cycle['collection_started_at']??null)
-            &&(in_array($cycle['state']??null,['started','completed','budget_exhausted'],true)
-                ||monitor_hook_reconciled_cycle_valid($cycle)||monitor_hook_expired_reconciled_cycle_valid($cycle)
-                ||monitor_hook_preflight_cycle_valid($cycle)||monitor_hook_price27316_cycle_valid($cycle)||monitor_hook_price81173_cycle_valid($cycle)
-                ||monitor_hook_saved_read_failure_cycle_valid($cycle)||monitor_hook_tv109_recovered_cycle_valid($cycle)||monitor_hook_tv95159_recovered_cycle_valid($cycle)||monitor_hook_tv630_held_cycle_valid($cycle)
-                ||monitor_hook_attempt_recovery_cycle_valid($cycle)
-                ||($tv1582ClosedCycle!==null && $cycle===$tv1582ClosedCycle && (monitor_tv1582_cycle_valid($cycle)||($cycle['state']??null)==='interrupted_superseded'))),'hook_nightly_history_invalid');
-        $runs['run:'.$cycle['collector_run_id']]=true;
+        monitor_hook_record_attempt($runs,monitor_hook_decode_history_line($line),$tv1582ClosedCycle);
     }
     return $runs;
 }
-/** Read the original prefix once. The caller owns its lock and closes the stream. */
-function monitor_hook_read_history($stream):array {
-    monitor_price_require(is_resource($stream)&&get_resource_type($stream)==='stream'&&rewind($stream),'hook_journal_read_failed');
+function monitor_history_cursor():array {
     $hash=hash_init('sha256');$bytes=0;$lines=0;$last=null;$trailingBlankLines=0;$attempted=[];
     $tv1582=null;$tv1582ClosedCycle=null;$tv1582Hold=null;
-    while(($line=fgets($stream))!==false){
-        monitor_price_require(str_ends_with($line,"\n"),'hook_journal_incomplete_stop');
-        hash_update($hash,$line);$bytes+=strlen($line);$lines++;
-        if($line==="\n"){
-            monitor_price_require($last!==null,'hook_nightly_history_invalid');$trailingBlankLines++;continue;
-        }
-        monitor_price_require($trailingBlankLines===0,'hook_nightly_history_invalid');
-        if($lines===MONITOR_TV1582_GLOBAL_LINES && $bytes===MONITOR_TV1582_GLOBAL_BYTES
-            && hash('sha256',$line)===MONITOR_TV1582_GLOBAL_TAIL && hash_final(hash_copy($hash))===MONITOR_TV1582_GLOBAL_SHA){
-            $tv1582=monitor_tv1582_start_history(json_decode($line,true,64,JSON_THROW_ON_ERROR));
-        }elseif($tv1582!==null && $tv1582ClosedCycle===null){
-            $tv1582=monitor_tv1582_advance_history($tv1582,json_decode($line,true,64,JSON_THROW_ON_ERROR));
-            $tv1582['offset']=$bytes;
-            if($tv1582['stage']==='closed'){
-                $tv1582ClosedCycle=$tv1582['previous']['nightly_cycle'];
-                $tv1582Hold=$tv1582['previous']['tv1582_hold']??null;
-            }
-        }elseif($tv1582Hold!==null){
-            $entry=json_decode($line,true,64,JSON_THROW_ON_ERROR);
-            monitor_price_require(($entry['tv1582_hold']??null)===$tv1582Hold,'hook_tv1582_superseded_hold_changed');
-        }
-        $attempted+=monitor_hook_attempted_collector_runs([$line],$tv1582ClosedCycle);$last=$line;
+    return compact('hash', 'bytes', 'lines', 'last', 'trailingBlankLines', 'attempted', 'tv1582', 'tv1582ClosedCycle', 'tv1582Hold');
+}
+
+/** Same validation for a cold scan and the exact bytes appended by the locked writer. */
+function monitor_history_accept(array &$cursor,string $line):void {
+    $hash=&$cursor['hash'];
+    $bytes=&$cursor['bytes'];
+    $lines=&$cursor['lines'];
+    $last=&$cursor['last'];
+    $trailingBlankLines=&$cursor['trailingBlankLines'];
+    $attempted=&$cursor['attempted'];
+    $tv1582=&$cursor['tv1582'];
+    $tv1582ClosedCycle=&$cursor['tv1582ClosedCycle'];
+    $tv1582Hold=&$cursor['tv1582Hold'];
+    monitor_price_require(str_ends_with($line,"\n"),'hook_journal_incomplete_stop');
+    hash_update($hash,$line);$bytes+=strlen($line);$lines++;
+    if($line==="\n"){
+        monitor_price_require($last!==null,'hook_nightly_history_invalid');$trailingBlankLines++;return;
     }
-    monitor_price_require(feof($stream),'hook_journal_read_failed');
-    $result=['state'=>$last===null?null:json_decode($last,true,64,JSON_THROW_ON_ERROR),'attempted_runs'=>$attempted,
-        'pin'=>['sha256'=>hash_final($hash),'bytes'=>$bytes,'lines'=>$lines],'trailing_blank_lines'=>$trailingBlankLines];
-    if($tv1582!==null && $tv1582ClosedCycle===null)$result['tv1582']=$tv1582;
+    monitor_price_require($trailingBlankLines===0,'hook_nightly_history_invalid');
+    // Hash original bytes above. Hold checks and replay protection share the decoded row.
+    $entry=monitor_hook_decode_history_line($line);
+    if($lines===MONITOR_TV1582_GLOBAL_LINES && $bytes===MONITOR_TV1582_GLOBAL_BYTES
+        && hash('sha256',$line)===MONITOR_TV1582_GLOBAL_TAIL && hash_final(hash_copy($hash))===MONITOR_TV1582_GLOBAL_SHA){
+        $tv1582=monitor_tv1582_start_history($entry);
+    }elseif($tv1582!==null && $tv1582ClosedCycle===null){
+        $tv1582=monitor_tv1582_advance_history($tv1582,$entry);
+        $tv1582['offset']=$bytes;
+        if($tv1582['stage']==='closed'){
+            $tv1582ClosedCycle=$tv1582['previous']['nightly_cycle'];
+            $tv1582Hold=$tv1582['previous']['tv1582_hold']??null;
+            $tv1582=null;
+        }
+    }elseif($tv1582Hold!==null){
+        monitor_price_require(($entry['tv1582_hold']??null)===$tv1582Hold,'hook_tv1582_superseded_hold_changed');
+    }
+    monitor_hook_record_attempt($attempted,$entry,$tv1582ClosedCycle);
+    $last=$entry;
+}
+
+function monitor_history_result(array $cursor):array {
+    $result=['state'=>$cursor['last'],'attempted_runs'=>$cursor['attempted'],
+        'pin'=>['sha256'=>hash_final(hash_copy($cursor['hash'])),'bytes'=>$cursor['bytes'],'lines'=>$cursor['lines']],
+        'trailing_blank_lines'=>$cursor['trailingBlankLines']];
+    if($cursor['tv1582']!==null)$result['tv1582']=$cursor['tv1582'];
     return $result;
 }
+
+function monitor_history_scan($stream,array &$cursor,?int $stop=null):bool {
+    monitor_price_require(is_resource($stream)&&get_resource_type($stream)==='stream'
+        &&fseek($stream,$cursor['bytes'])===0,'hook_journal_read_failed');
+    while(($line=fgets($stream))!==false){
+        monitor_history_accept($cursor,$line);
+        if($stop!==null && hrtime(true)>=$stop)return false;
+    }
+    monitor_price_require(feof($stream),'hook_journal_read_failed');
+    return true;
+}
+
+function monitor_hook_read_history($stream):array {
+    $cursor=monitor_history_cursor();
+    monitor_history_scan($stream,$cursor);
+    return monitor_history_result($cursor);
+}
+
 /** Describe this pass without relabelling the legacy process/cycle outcome or public price freshness. */
 function monitor_hook_result_summary(array $out):array {
     $inspect=($out['mode']??null)==='read_only_hook_inspection';$skipped=isset($out['skipped']);

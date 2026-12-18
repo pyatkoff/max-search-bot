@@ -197,6 +197,55 @@ $active['pending']['child_failure']=monitor_hook_child_failure(2,['error'=>'max_
 $active['pending']['local_attempt_failure']='max_content_edit_readback_mismatch';
 $trial=[$active,$one,$rawCandidate,$oldPosts,$oldFeeds,$export,$originalRaw,$export+1500];
 $candidate=monitor_hook_telegram_candidate(...$trial);
+require_once __DIR__.'/monitor-price-delivery.php';
+$oldHold=['reason'=>'unconfirmed_provider_attempt_unchanged','operation'=>$expiryOp,'created_at'=>gmdate('c',$export+1),
+    'readback'=>$active['pending']['attempt_readback'],'evidence_sha256'=>monitor_hook_attempt_evidence_hash($one)];
+$prove=static fn($hold,$child)=>monitor_hook_max_only_refusal($expiryHotel,$hold,$child,$one['feed_binding']);
+hook_test_check($prove($oldHold,$one)===$export+1,'legacy_max_only');
+foreach (['accepted','unknown',null] as $ack) {
+    $otherChild=$one;
+    $otherChild['posts'][0]['max_edit_ack']=$ack;
+    $otherHold=array_replace($oldHold,['evidence_sha256'=>monitor_hook_attempt_evidence_hash($otherChild)]);
+    hook_test_reject(static fn()=>$prove($otherHold,$otherChild),'legacy_uncertain');
+}
+foreach (['reason'=>'partial_write_or_readback_unavailable','evidence_sha256'=>str_repeat('f',64),'readback'=>[]] as $k=>$v)
+    hook_test_reject(static fn()=>$prove(array_replace($oldHold,[$k=>$v]),$one),'legacy_proof_changed');
+
+$testReadJournal=$one;
+$legacyState=['holds'=>[$expiryHotel=>$oldHold]];
+$legacyRow=['tourvisor_hotel_id'=>$expiryHotel,'feed_binding'=>$one['feed_binding']];
+$freshCycle=['collection_started_at'=>gmdate('c',$export+3600)];
+hook_test_check(delivery_legacy_scope($legacyState,$legacyRow,$freshCycle)===$export+1,'legacy_scoped');
+hook_test_check(delivery_legacy_scope($legacyState,$legacyRow,$originalReceipt)===null,'legacy_old_cycle');
+hook_test_check(delivery_legacy_scope($legacyState+['pending'=>[]],$legacyRow,$freshCycle)===null,'legacy_pending');
+$noAck=$one;
+unset($noAck['posts'][0]['max_edit_ack']);
+$cycles=[123=>true,'native-top500:'.str_repeat('a',64)=>true];
+$verified=array_replace($oldHold,['evidence_sha256'=>monitor_hook_attempt_evidence_hash($noAck),
+    'recheck_after_cycles'=>2,'recheck_cycles'=>$cycles,'rechecked_at'=>gmdate('c',$export+300)]);
+$testReadJournal=$noAck;
+$scope=static fn($h)=>delivery_legacy_scope(['holds'=>[$expiryHotel=>$h]],$legacyRow,$freshCycle);
+hook_test_check($scope($verified)===$export+300,'verified_scope_after_recheck');
+hook_test_reject(static fn()=>$prove($verified,$noAck),'not_a_refusal');
+foreach([['recheck_cycles'=>[123=>true]],['recheck_cycles'=>[123=>true,124=>false]],['recheck_cycles'=>['bad'=>true,124=>true]],
+    ['rechecked_at'=>null],['rechecked_at'=>gmdate('c',$export)],['rechecked_at'=>$freshCycle['collection_started_at']],
+    ['reason'=>'partial_write_or_readback_unavailable'],['evidence_sha256'=>''],['readback'=>[]],['recheck_after_cycles'=>1]] as $delta)
+    hook_test_check($scope(array_replace($verified,$delta))===null,'unverified_scope');
+foreach([['max_edit_ack'=>null],['max_edit_ack'=>'accepted'],['max_edit_failure'=>[]],['provider_edit_returned'=>false],['receipt'=>null]] as $delta){
+    $testReadJournal=$noAck;
+    $testReadJournal['posts'][0]=array_replace($testReadJournal['posts'][0],$delta);
+    hook_test_check($scope(array_replace($verified,['evidence_sha256'=>monitor_hook_attempt_evidence_hash($testReadJournal)]))===null,'uncertain_scope');
+}
+$testReadJournal=$noAck;
+$testReadJournal['posts'][]=array_replace($channelJournal['posts'][1],['edit_request_start_ms'=>$export*1000]);
+hook_test_check($scope(array_replace($verified,['evidence_sha256'=>monitor_hook_attempt_evidence_hash($testReadJournal)]))===null,'telegram_attempt_blocks_scope');
+$testReadJournal=null;
+hook_test_check(delivery_legacy_scope($legacyState,$legacyRow,$freshCycle)===null,'legacy_missing_child');
+$newPrice=['record_id'=>str_repeat('c',64),'tourvisor_hotel_id'=>$expiryHotel,'observed_at'=>gmdate('c',$export+2)];
+hook_test_check(delivery_distinct_observation($oldHold,$export+1,$newPrice),'legacy_distinct');
+hook_test_check(!delivery_distinct_observation($oldHold,$export+2,$newPrice),'legacy_old_observation');
+$newPrice['record_id']=substr($expiryOp,-64);
+hook_test_check(!delivery_distinct_observation($oldHold,$export+1,$newPrice),'legacy_duplicate');
 // Actual 18 UTC timing: admitted 36 seconds after collection, then 635 seconds reading.
 $slow=$trial;
 $slow[6]=$sourceForCandidate($export-671);
@@ -576,6 +625,25 @@ hook_test_check($childStopped&&$failure===monitor_hook_child_failure(2,$result),
 $start=strpos($driver,'function hook_attempt_offer_hashes(');$end=strpos($driver,"\n\n".'$inspect=',$start);
 hook_test_check($start!==false&&$end!==false,'driver_reconciliation_fixture_missing');
 eval(substr($driver,$start,$end-$start));
+foreach ([
+    ['old','unavailable',$oldFeeds,100,100,2],
+    ['old','old',$oldFeeds,100,100,2],
+    ['old','target',$oldFeeds,100,100,1],
+    ['old','other',$oldFeeds,100,100,1],
+    ['unavailable','old',$oldFeeds,100,100,1],
+    ['old','old',['hotel-posts-max.xml'=>'other']+$oldFeeds,100,100,1],
+    ['old','old',$oldFeeds,45,100,1],
+    ['old','old',$oldFeeds,100,40,1],
+] as $i=>[$mxState,$tgState,$feedStates,$firstLease,$secondLease,$expectedReads]) {
+    $reads=0;$leases=[$firstLease,$secondLease];
+    $beforeRead=[['max'=>$mxState,'telegram'=>$tgState],$feedStates];
+    $targetRead=[['max'=>'old','telegram'=>'target'],$oldFeeds];
+    $actualRead=hook_telegram_after_edit(
+        static function()use(&$reads,$beforeRead,$targetRead){return ++$reads===1?$beforeRead:$targetRead;},
+        static function()use(&$leases){return array_shift($leases);},static fn()=>null,static fn()=>0);
+    hook_test_check($reads===$expectedReads && $actualRead===($reads===1?$beforeRead:$targetRead),'bounded_read_'.$i);
+}
+
 $testGlobal=$terminalGlobal;$testMetrics=[];
 hook_test_check(hook_finish_feed($testGlobal,null,str_repeat('e',40),$testMetrics)==='held_before_write'
     &&$testGlobal===$terminalNext&&$testDriverCalls===['append'=>1,'child'=>0,'feed'=>0,'read'=>0],'driver_replayed_terminal_before_feed');
@@ -1233,6 +1301,48 @@ if (PHP_OS_FAMILY === 'Linux') {
         file_put_contents($path,$original);
         monitor_price_require(monitor_hook_prepared_history($stream,$path,$bundle)===null,'prepare_missed_replacement');
         $cases+=11;
+        // Interrupted preparation is never a publication receipt. Resume only on the same generation.
+        fclose($stream);
+        $first=json_encode(['nightly_cycle'=>['collector_run_id'=>'731','state'=>'started']])."\n";
+        $second=json_encode(['pending'=>['operation'=>'held'],'price'=>1.0],JSON_PRESERVE_ZERO_FRACTION)."\n";
+        file_put_contents($path,$first.$second);
+        $stream=fopen($path,'r+b');
+        monitor_price_require(flock($stream,LOCK_EX|LOCK_NB),'cursor_lock');
+        monitor_price_require(monitor_hook_prepare_history($stream,$path,$bundle,0)==='partial','cursor_slice');
+        monitor_price_require(monitor_hook_prepared_history($stream,$path,$bundle,$cursor)===null
+            && $cursor['bytes']===strlen($first),'cursor_partial_not_publishable');
+        $out=[];
+        $resumed=MonitorJournalWriter::read($stream,$path,$bundle,$out);
+        monitor_price_require($resumed===monitor_hook_read_history($stream)
+            && $out['journal_resume_bytes']===strlen($first),'cursor_resume');
+        $third=json_encode(['nightly_cycle'=>['collector_run_id'=>'732','state'=>'completed']])."\n";
+        MonitorJournalWriter::beforeAppend($stream);
+        fseek($stream,0,SEEK_END);
+        fwrite($stream,$third);
+        fflush($stream);
+        MonitorJournalWriter::appended($stream,$third);
+        MonitorJournalWriter::finish($stream);
+        $out=[];
+        fseek($stream,0);
+        $hit=MonitorJournalWriter::read($stream,$path,$bundle,$out);
+        monitor_price_require(ftell($stream)===0 && $out['journal_preparation']==='hit'
+            && !isset($out['timings_ms']['journal_read']),'cursor_no_scan');
+        monitor_price_require($hit===monitor_hook_read_history($stream)
+            && $hit['attempted_runs']===['run:731'=>true,'run:732'=>true],'cursor_replay_protection');
+        usleep(2000);
+        file_put_contents($path,str_replace('731','733',$first).$second.$third);
+        $blocked=false;
+        try { MonitorJournalWriter::beforeAppend($stream); }
+        catch (RuntimeException $e) { $blocked=$e->getMessage()==='hook_journal_changed_stop'; }
+        MonitorJournalWriter::finish($stream);
+        monitor_price_require($blocked && monitor_hook_prepared_history($stream,$path,$bundle)===null,'cursor_external_change');
+        monitor_price_require(monitor_hook_prepare_history($stream,$path,$bundle,0)==='partial','cursor_restart');
+        monitor_price_require(monitor_hook_prepare_history($stream,$path,$bundle)==='prepared'
+            && monitor_hook_prepared_history($stream,$path,$bundle)===monitor_hook_read_history($stream),'cursor_warm_resume');
+        $corrupt=str_replace('run:733','run:734',file_get_contents($cache));
+        file_put_contents($cache,$corrupt);
+        monitor_price_require(monitor_hook_prepared_history($stream,$path,$bundle)===null,'cursor_changed_runs');
+        $cases+=10;
     } finally {
         if (is_resource($stream)) fclose($stream);
         foreach ([$path,$cache,$dir.'/old'] as $file) {

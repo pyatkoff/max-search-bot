@@ -38,7 +38,7 @@ def verify(root=ROOT):
  # unchanged expansion assertions consume the byte-exact historical source.
  rows=json.loads(accepted1000(packed,root))['rows'];validate_rows(rows,p)
  need(json.loads(gzip.decompress(old))['rows']==rows[:877],'exact_prefix')
- need(sha((root/'monitor-price-hook-contract.php').read_bytes())=='2cbe36db3b33f9bbf51fade966d5beb1c4c404ffeb2449805a560b6dc4a1c4d7','tv1582_recovery_contract_changed')
+ need(sha((root/'monitor-price-hook-contract.php').read_bytes())=='fe4dff659157b40ad5b04f050822c6f36ccadeace374960a2129dadcff3761de','tv1582_recovery_contract_changed')
  need(p['state']=='SOURCE_EXPANSION_PROOF_NOT_RUNTIME_PRICE_ADMISSION','no_runtime_admission')
  for mutation in ['remove','extra','duplicate','swap','old','text','post','operation','context']:
   bad=copy.deepcopy(rows)
