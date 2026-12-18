@@ -456,7 +456,34 @@ check(tail_workflow['concurrency'] == {'group':'anytour-modeled-value-configurat
 check(tail_workflow['permissions'] == {'contents':'read', 'actions':'read'}, 'business job permissions unchanged')
 route = load('manager3-ui-route.yml')
 route_events = route.get('on', route.get(True))
-check(set(route_events) == {'workflow_dispatch'}, 'Manager3 only by explicit dispatch')
+check(set(route_events) == {'workflow_dispatch', 'push'} and
+      route_events['push'] == {'branches':['ops/m3-fpm-trial-2135']},
+      'only the exact #2135 runtime check may run on push')
+for name in ('prepare', 'manager3-interface'):
+    check("github.event_name == 'workflow_dispatch'" in route['jobs'][name]['if'] and
+          "github.ref == 'refs/heads/main'" in route['jobs'][name]['if'], 'only dispatch on main can switch Manager3')
+inspection = route['jobs']['inspect-pool']
+check(inspection['if'] == "github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' && "
+      "github.ref == 'refs/heads/ops/m3-fpm-trial-2135' && github.event.created == true && "
+      "github.event.deleted == false && github.event.forced == false && github.event.sender.id == 226193297 && "
+      "github.run_attempt == 1 && github.workflow_ref == 'pyatkoff/max-search-bot/.github/workflows/manager3-ui-route.yml@refs/heads/ops/m3-fpm-trial-2135'",
+      'inspect a single original owner push, no retries or manual substitutions')
+check('permissions' not in inspection and set(route['permissions'].values()) == {'read'} and
+      inspection['concurrency'] == {'group':'production-deploy','cancel-in-progress':False} and
+      inspection['timeout-minutes'] == 5, 'isolated fixture keeps the production lock')
+read_steps = inspection['steps']
+check(len(read_steps) == 6 and read_steps[0]['uses'] == 'actions/checkout@v4' and
+      read_steps[0]['with'] == {'ref':'${{ github.sha }}','persist-credentials':False,'fetch-depth':0} and
+      read_steps[1] == {'name':'Assemble the private kit without credentials',
+                        'run':'bash tools/manager3_inspect_build_pool.sh'} and
+      read_steps[2]['run'] == 'node tools/manager3_inspect_evidence_pool.js authorize' and
+      read_steps[3]['run'] == 'bash tools/manager3_inspect_channel_pool.sh > "$RUNNER_TEMP/manager3-read.json"' and
+      set(read_steps[3]['env']) == {'DEPLOY_HOST','DEPLOY_USER','KEY_VALUE'} and
+      read_steps[4]['run'] == 'node tools/manager3_inspect_evidence_pool.js verify' and
+      read_steps[5]['uses'] == 'actions/upload-artifact@v4' and
+      read_steps[5]['with']['if-no-files-found'] == 'error' and
+      all('if' not in s and 'continue-on-error' not in s for s in read_steps) and
+      all('secrets.' not in str(s) for i,s in enumerate(read_steps) if i != 3), 'observation order and isolated channel')
 # A delayed workflow_run is attributed to the next main. Do not emit a v1
 # closer for a v2 receipt, even when every job in that closer would be skipped.
 check(route['name'] == 'Manager3 independent interface v2' and
@@ -471,7 +498,7 @@ check(set(route_inputs) == {'action', 'previous', 'pr_number', 'source_sha', 'co
       route_inputs['previous']['default'] == '' and
       all(v.get('required') is (k != 'previous') for k, v in route_inputs.items()),
       'Manager3 exact actions and explicit rotation predecessor')
-check(set(route['jobs']) == {'prepare', 'manager3-interface'} and
+check(set(route['jobs']) == {'prepare', 'manager3-interface', 'inspect-pool'} and
       route['jobs']['manager3-interface']['concurrency'] == {'group':'production-deploy', 'cancel-in-progress':False},
       'Manager3 retains the original deployment mutex')
 ui_steps = route['jobs']['manager3-interface']['steps']
