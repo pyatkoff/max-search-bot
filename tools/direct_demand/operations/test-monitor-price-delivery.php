@@ -135,3 +135,86 @@ foreach(['other','wrong_url','wrong_hash','same_source','wrong_tv','same_operati
             && count($calls)===($case==='other'?1:0),'unexpected_confirmation');
     }
 }
+
+// The queued export can expire while other posts are being read. No provider
+// context or fresh permit is needed to reject it. Prior receipts still win.
+function hook_context(...$args):array {throw new LogicException('unexpected_provider_context');}
+$original=null;
+$state=$out=$appends=$lookups=$calls=[];
+$noPermit=fn()=>throw new LogicException('unexpected_permit');
+$expired=$proof['snapshot'];
+$expired['generatedAt']=gmdate('Y-m-d\TH:i:s\Z',time()-1000);
+foreach($expired['item']['offers'] as &$item)$item['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',time()-100);
+unset($item);
+$expiredPrice=monitor_price_observation($expired,$tv,time(),false);
+try{
+    delivery_telegram($row,$expired,$expiredPrice,$state,null,'',$receipt,$noPermit,$out,time()+300);
+    throw new LogicException('expired_accepted');
+}catch(RuntimeException $error){
+    hook_need($error->getMessage()==='monitor_price_expired','wrong_expiry_error');
+}
+hook_need(!$calls && !$appends && !$state && count($lookups)===1,'stale_write');
+$original=['complete'=>true];
+delivery_telegram($row,$expired,$expiredPrice,$state,null,'',$receipt,$noPermit,$out,time()+300);
+hook_need($out['channel_delivery']['telegram']['existing']===[$tv] && !$calls && !$appends,'prior_replayed');
+$original=null;
+$fresh=$expired;
+$fresh['generatedAt']=gmdate('Y-m-d\TH:i:s\Z');
+foreach($fresh['item']['offers'] as &$item)$item['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',time()+60);
+unset($item);
+$freshPrice=monitor_price_observation($fresh,$tv,time());
+try{
+    delivery_telegram($row,$fresh,$freshPrice,$state,null,'',$receipt,$noPermit,$out,time()+300);
+    throw new LogicException('fresh_context_skipped');
+}catch(LogicException $error){
+    hook_need($error->getMessage()==='unexpected_provider_context','fresh_export_not_checked');
+}
+hook_need(!$calls && !$appends && !$state,'unexpected_write');
+
+// Expiry must never hide an unresolved edit or cause a second edit.
+$original=['complete'=>true,'manifest_hash'=>$hash,'posts'=>[['state'=>'confirmed','receipt'=>[
+    'platform'=>'telegram','text_sha256'=>$target,'body_photo_button_verified'=>true,'existing_message_reused'=>true]]]];
+$url=$row['posts']['telegram'];
+$pending['plan']['url']=$url;
+$operation=$pending['operation']='commercial-monitor-price-h'.$tv.'-'.$record;
+foreach(['other','target'] as $status){
+    $state=$initial=['telegram_pending'=>[$tv=>$pending]];
+    $out=$calls=$lookups=$appends=[];
+    try{
+        delivery_telegram($row,$expired,$expiredPrice,$state,null,'',$receipt,$noPermit,$out,time()+300);
+        hook_need($status==='target' && count($appends)===1 && $appends[0]===$state
+            && !isset($state['telegram_pending'][$tv])
+            && $state['telegram_confirmed'][$tv]['record_id']===$record,'unexpected_settlement');
+    }catch(RuntimeException $error){
+        hook_need($status==='other' && $error->getMessage()==='telegram_readback_changed'
+            && $state===$initial && !$appends,'pending_lost');
+    }
+    hook_need($lookups===[$operation] && $calls===[['telegram',$url,$record]],'duplicate_readback');
+}
+
+// A local re-export may change its export time, never its observation.
+$again=$expired;
+$exported=time();
+$elapsed=$exported-monitor_price_time($expired['generatedAt']);
+$again['generatedAt']=gmdate('Y-m-d\TH:i:s\Z',$exported);
+foreach($again['item']['offers'] as &$item){
+    $item['ageSecondsAtExport']+=$elapsed;
+    $item['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',$exported+300);
+}
+unset($item);
+$againPrice=monitor_price_observation($again,$tv,time());
+$reloads=[];
+$reload=static function(int $id)use(&$reloads,$again){$reloads[]=$id;return $again;};
+hook_need(delivery_queue_snapshot($again,$againPrice,$tv,$reload)===[$again,$againPrice] && !$reloads,'fresh_reloaded');
+hook_need(delivery_queue_snapshot($expired,$expiredPrice,$tv,$reload)===[$again,$againPrice] && $reloads===[$tv],'lost_original');
+foreach(['ageSecondsAtExport','roomType','price','recordId'] as $field){
+    $different=$again;
+    $value=&$different['item']['offers'][0][$field];
+    $value=match($field){
+        'ageSecondsAtExport'=>$value+1,'roomType'=>$value.' different','price'=>$value-1,'recordId'=>str_repeat('f',64)
+    };
+    unset($value);
+    reject_delivery(fn()=>delivery_queue_snapshot($expired,$expiredPrice,$tv,fn()=>$different));
+}
+reject_delivery(fn()=>delivery_queue_snapshot($expired,$expiredPrice,$tv,fn()=>$expired));
+reject_delivery(fn()=>delivery_queue_snapshot($expired,$expiredPrice,$tv,fn()=>[]));

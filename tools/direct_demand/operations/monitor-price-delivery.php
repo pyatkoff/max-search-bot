@@ -106,8 +106,26 @@ function delivery_confirm_telegram(int $tv,$registry,array &$state,$lock,array &
     hook_append($lock,$state);
 }
 
+// A retained export may expire while earlier Telegram operations are checked.
+// A new local export must describe the very same observation, including its time.
+function delivery_queue_snapshot(array $snapshot,array $price,int $tv,?Closure $reload):array {
+    try{
+        $candidate=monitor_price_observation($snapshot,$tv,time());
+    }catch(RuntimeException $error){
+        if($reload===null || $error->getMessage()!=='monitor_price_expired')throw $error;
+        $snapshot=$reload($tv);
+        $candidate=monitor_price_observation($snapshot,$tv,time());
+    }
+    $identity=static function(array $value):array {
+        unset($value['offer']['expiresAt'],$value['offer']['ageSecondsAtExport']);
+        return $value;
+    };
+    hook_need($identity($candidate)===$identity($price),'monitor_price_expired');
+    return [$snapshot,$candidate];
+}
+
 function delivery_telegram(array $row,array $snapshot,array $price,array &$state,$lock,string $installed,
-    array $receipt,Closure $permit,array &$out,int $until):void {
+    array $receipt,Closure $permit,array &$out,int $until,?Closure $reload=null):void {
     $tv=$row['tourvisor_hotel_id'];
     $registry=new ChannelPostRegistryService(ConversationDb::connection());
     if(isset($state['telegram_pending'][$tv])){
@@ -122,6 +140,10 @@ function delivery_telegram(array $row,array $snapshot,array $price,array &$state
         return;
     }
     if(!delivery_newer($state['telegram_confirmed'][$tv]??null,$price))return;
+    // Reject expired queued exports before the provider lookup. Keep the
+    // final check after the permit because the read itself can take time.
+    [$snapshot,$price]=delivery_queue_snapshot($snapshot,$price,$tv,$reload);
+    hook_need(time()+15<$until,'hook_route_deadline');
     $context=hook_context($row,$registry,null,true);
     $p=$context['telegram'];
     hook_need(time()+15<$until,'hook_route_deadline');
@@ -372,11 +394,28 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     }
     $rank=$state['telegram_checked']??[];
     uksort($queue,static fn($a,$b)=>($rank[$a]??0)<=>($rank[$b]??0));
+    $groups=array_chunk($queue,25,true);
+    $index=[];
+    foreach($groups as $i=>$group)foreach($group as $id=>$item)$index[$id]=$i;
+    $exports=[];
+    $reload=static function(int $tv)use($index,$groups,&$exports,$today,$read,$until,&$out):array {
+        hook_need(time()+15<$until,'hook_route_deadline');
+        $i=$index[$tv];
+        if(!isset($exports[$i])){
+            // At most one local read per group, even after an error. No supplier call.
+            $exports[$i]=[];
+            $out['snapshot_reads']++;
+            $rows=array_column($groups[$i],0);
+            $exports[$i]=hook_measure($out,'monitor_read',fn()=>hook_snapshots($rows,$today,$read,true));
+        }
+        hook_need(isset($exports[$i][$tv]),'monitor_price_expired');
+        return $exports[$i][$tv];
+    };
     foreach($queue as $tv=>[$row,$snapshot,$price]){
         if(time()+15>=$until){$out['bounded_pass_stopped']=true;break;}
         $state['telegram_checked'][$tv]=time();
-        delivery_guard(function()use($row,$snapshot,$price,&$state,$lock,$installed,$receipt,$permit,&$out,$until){
-            delivery_telegram($row,$snapshot,$price,$state,$lock,$installed,$receipt,$permit,$out,$until);
+        delivery_guard(function()use($row,$snapshot,$price,&$state,$lock,$installed,$receipt,$permit,&$out,$until,$reload){
+            delivery_telegram($row,$snapshot,$price,$state,$lock,$installed,$receipt,$permit,$out,$until,$reload);
         },$out,'telegram',$tv);
     }
     $out['channel_delivery']['source_records']=count($queue);
