@@ -76,9 +76,10 @@ class Runtime(unittest.TestCase):
         self.assertEqual({p.name for p in target.iterdir()},{'reader','writer'})
         self.assertEqual({p.name for p in (target/'writer').iterdir()},
                          {'Manager3ReadV1.php','ViewerFile.php','Sync.php','Receiver.php'})
-        for name in ['Sync.php','Receiver.php','authorities.pub']:
+        for name in ['Sync.php','Receiver.php','authorities.pub','pilot.json']:
             self.assertFalse((target/'reader'/name).exists())
         self.assertFalse((target/'writer/authorities.pub').exists())
+        self.assertFalse((target/'writer/pilot.json').exists())
         self.assertFalse((target/'reader/state').exists())
         self.assertIn(self.digest.encode(),(target/'reader/index.php').read_bytes())
         for member in self.bundle.iterdir():
@@ -123,6 +124,7 @@ class Runtime(unittest.TestCase):
         self.writer = parent / 'writer'
         state = self.root / 'state'
         state.mkdir(mode=0o700)
+        self.set_pilot()
         self.keys = self.writer / 'authorities.pub'
         self.keys.write_bytes(self.signed())
         self.keys.chmod(0o400)
@@ -154,6 +156,12 @@ class Runtime(unittest.TestCase):
             selector.register(server.stderr, selectors.EVENT_READ)
             self.assertTrue(selector.select(5))
             self.port = int(re.search(rb'127.0.0.1:(\d+)', server.stderr.readline())[1])
+
+    def set_pilot(self,actor=7,role='manager',ttl=600):
+        config = self.writer / 'pilot.json'
+        config.unlink(missing_ok=True)
+        config.write_text(json.dumps(dict(actor=actor,role=role,until=int(time.time())+ttl),separators=(',',':')))
+        config.chmod(0o400)
 
     def signed(self):
         with selectors.DefaultSelector() as selector:
@@ -272,6 +280,50 @@ class Runtime(unittest.TestCase):
         self.assertNotIn(b'Synthetic',actor.read_bytes())
         self.assertNotIn(sha256(self.token.encode()).hexdigest().encode(),actor.read_bytes())
 
+    def test_pilot_expiry(self):
+        self.start()
+        path = self.root / 'state' / (self.token[:64]+'.view')
+        before = path.read_bytes()
+        position = path.stat().st_ino
+        self.receive('expire',b'7',True)
+        self.receive('expire',b'',False)
+        self.assertEqual(path.stat().st_ino,position)
+        self.assertEqual(path.read_bytes(),before)
+        self.set_pilot(ttl=4)
+        self.send('view',seq=2,ttl=60,denied=True)
+        self.send('view',seq=2,ttl=2)
+        self.keys.rename(self.writer/'offline')
+        with subprocess.Popen(self.receiver+['Receiver.php','retention'],cwd=self.writer,
+                stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                env={'PATH':os.environ['PATH']}) as timer:
+            try:
+                time.sleep(2.1)
+                self.request('/manager/manager3-read.php',403,dict(action='session'))
+                self.assertEqual(timer.communicate(timeout=6),(b'',b''))
+                self.assertEqual(timer.returncode,0)
+            finally:
+                if timer.poll() is None:
+                    timer.terminate()
+                    timer.wait(timeout=5)
+        after = path.read_bytes()
+        header,body = after.split(b'\n')
+        record = json.loads(header[65:])
+        self.assertEqual((record['sequence'],record['generation'],record['role']),(2,1,'revoked'))
+        self.assertEqual((record['sessions'],record['consumed'],body),([],[],b'[[],[]]'))
+        self.assertNotIn(b'Synthetic',after)
+        self.assertNotIn(base64.b64encode(b'Synthetic file'),after)
+        self.assertNotIn(sha256(self.token.encode()).hexdigest().encode(),after)
+        self.receive('expire',b'',False)
+        self.assertEqual(path.read_bytes(),after)
+        (self.writer/'offline').rename(self.keys)
+        self.set_pilot()
+        self.send('view',seq=3,denied=True)
+        self.send('view',seq=2,generation=2,denied=True)
+        self.send('view',seq=3,generation=2)
+        self.request('/manager/manager3-read.php',403,dict(action='session'))
+        (self.writer/'pilot.json').unlink()
+        self.send('login',generation=2,denied=True)
+
     def test_signed_changes(self):
         self.start()
         self.send('login',repeat=True,denied=True)
@@ -291,6 +343,8 @@ class Runtime(unittest.TestCase):
         query = dict(action='conversation',csrf=first['csrf'],conversation_id=9)
         media = dict(query,action='attachment',message_id=11,attachment=0,revision='b'*64)
         self.request(api,200,media)
+        self.send('empty',actor=8,denied=True)
+        self.set_pilot(actor=8)
         self.send('empty',actor=8)
         original = self.token
         self.token = self.send('login',actor=8)
@@ -300,6 +354,7 @@ class Runtime(unittest.TestCase):
         self.request(api,403,dict(media,csrf=second['csrf']))
         self.send('logout',token=self.token)
         self.request(api,403,session)
+        self.set_pilot()
         self.token, self.binding = original, first['binding']
         self.request(api,200,query)
         self.send('empty',seq=3)
@@ -307,6 +362,8 @@ class Runtime(unittest.TestCase):
         self.request(api,403,query)
         self.request(api,403,media)
         self.request(api,403,query,extra={'X-Manager3-Transcript':'c'*64})
+        self.send('view',seq=4,role='admin',generation=2,denied=True)
+        self.set_pilot(role='admin')
         self.send('view',seq=4,role='admin',generation=2)
         self.request(api,403,session)
         self.send('login',denied=True)

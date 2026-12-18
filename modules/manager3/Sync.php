@@ -15,7 +15,7 @@ final class Manager3Sync
     }
 
     public function __construct(private readonly string $root, private readonly string $feedKey,
-        private readonly string $loginKey)
+        private readonly string $loginKey, private readonly ?array $pilot = null)
     {
         self::check(PHP_SAPI === 'cli' && (umask() & 0077) === 0077 && $feedKey !== $loginKey
             && strlen($feedKey) === SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES
@@ -32,14 +32,14 @@ final class Manager3Sync
         self::check(is_resource($lock));
         try {
             self::check(flock($lock,LOCK_EX) && @lstat($path) === false);
-            $this->write($path,['schema'=>'anytour.manager3.viewer.v1','actor'=>$actor,'generation'=>0,
+            self::write($path,['schema'=>'anytour.manager3.viewer.v1','actor'=>$actor,'generation'=>0,
                 'sequence'=>0,'role'=>'revoked','deadline'=>0,'sessions'=>[],'consumed'=>[]],'[]');
         } finally {
             fclose($lock);
         }
     }
 
-    private function write(string $path, array $state, string $body): void
+    private static function write(string $path, array $state, string $body): void
     {
         $state['digest'] = hash('sha256',$body);
         $header = json_encode($state,JSON_THROW_ON_ERROR);
@@ -53,7 +53,7 @@ final class Manager3Sync
             self::check(fwrite($stream,$line) === strlen($line) && fwrite($stream,$body) === strlen($body)
                 && fsync($stream) && rename($temporary,$path));
             $moved = true;
-            $directory = fopen($this->root,'rb');
+            $directory = fopen(dirname($path),'rb');
             try {
                 self::check(fsync($directory));
             } finally {
@@ -62,6 +62,27 @@ final class Manager3Sync
         } finally {
             fclose($stream);
             if (!$moved) unlink($temporary);
+        }
+    }
+
+    /** Local retention timer, independent of both issuers and APP. */
+    public static function expire(string $root, int $actor, int $until): void
+    {
+        self::check(PHP_SAPI === 'cli' && (umask() & 0077) === 0077 && self::id($actor) && self::id($until));
+        $scope = Manager3ViewerFile::scope($actor);
+        $path = Manager3ViewerFile::path($root,$scope);
+        $lock = Manager3ViewerFile::open($path.'.lock');
+        try {
+            self::check(flock($lock,LOCK_EX | LOCK_NB));
+            [$state] = Manager3ViewerFile::read($root,$scope,false);
+            if ($state['role'] === 'revoked' || min($until,$state['deadline']) > time()) return;
+            // Keep the sequence and generation so stale updates cannot restore access.
+            $state['role'] = 'revoked';
+            $state['deadline'] = 0;
+            $state['sessions'] = $state['consumed'] = [];
+            self::write($path,$state,'[[],[]]');
+        } finally {
+            fclose($lock);
         }
     }
 
@@ -77,7 +98,7 @@ final class Manager3Sync
                 $state[$key] = array_filter($state[$key],static fn($until)=>is_int($until) && $until > $now);
             }
             $result = $work($state,$body);
-            $this->write($path,$state,$body);
+            self::write($path,$state,$body);
             return $result;
         } finally {
             fclose($lock);
@@ -161,6 +182,10 @@ final class Manager3Sync
         self::check(array_keys($data) === ['schema','actor','generation','issued','sequence','role','deadline',
             'inbox','details','files'] && self::id($data['sequence']));
         $revoke = $data['role'] === 'revoked';
+        if ($this->pilot !== null) {
+            self::check($data['actor'] === $this->pilot['actor']
+                && ($revoke || ($data['role'] === $this->pilot['role'] && $data['deadline'] <= $this->pilot['until'])));
+        }
         if ($revoke) {
             self::check([$data['deadline'],$data['inbox'],$data['details'],$data['files']] === [0,null,[],[]]);
             $bodies = $files = [];
@@ -176,6 +201,7 @@ final class Manager3Sync
                     self::check($revoke || $state['generation'] < $data['generation']);
                 }
                 if ($revoke || $state['generation'] !== $data['generation']) $state['sessions'] = [];
+                if ($revoke) $state['consumed'] = [];
                 foreach (['sequence','generation','role','deadline'] as $key) $state[$key] = $data[$key];
                 $body = json_encode([$bodies,$files],JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
                 self::check($revoke || $state['deadline'] > time());
@@ -188,9 +214,14 @@ final class Manager3Sync
         self::check(array_keys($data) === ['schema','actor','generation','issued','nonce','expires']
             && is_string($data['nonce']) && preg_match('/^[a-f0-9]{64}$/D',$data['nonce']) === 1
             && self::id($data['expires']) && $data['expires'] <= $data['issued'] + 3600);
+        self::check($this->pilot === null || $data['actor'] === $this->pilot['actor']);
         $scope = Manager3ViewerFile::scope($data['actor']);
         return $this->atomic($scope,function(array &$state) use ($data,$scope) {
             $now = time();
+            if ($this->pilot !== null) {
+                self::check($state['actor'] === $this->pilot['actor'] && $state['role'] === $this->pilot['role']
+                    && $state['deadline'] <= $this->pilot['until'] && $now < $this->pilot['until']);
+            }
             self::check($data['issued'] + 30 > $now && $data['expires'] > $now
                 && $state['generation'] === $data['generation'] && $state['deadline'] > $now
                 && in_array($state['role'],['manager','admin'],true)
@@ -206,6 +237,7 @@ final class Manager3Sync
     public function logout(string $token): void
     {
         self::check(preg_match('/^[a-f0-9]{128}$/D',$token) === 1);
+        self::check($this->pilot === null || substr($token,0,64) === Manager3ViewerFile::scope($this->pilot['actor']));
         $this->atomic(substr($token,0,64),function(array &$state) use ($token) {
             unset($state['sessions'][hash('sha256',$token)]);
         });

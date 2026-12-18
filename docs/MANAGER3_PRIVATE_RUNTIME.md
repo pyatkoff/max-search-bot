@@ -120,6 +120,38 @@ Require exit status zero and exactly one LF-terminated reply. For
 Do not retry automatically or accept an unconfirmed session. Reconcile
 against the trusted authority before continuing.
 
+## Time-limited pilot for one viewer
+
+Provision a separate empty state mount for the approved viewer only.
+The writer requires an immutable `pilot.json` with the same ownership
+and permissions as `authorities.pub`. Neither file is included in the kit.
+Use canonical compact JSON with keys `actor`, `role`, `until` in this
+order. Use the approved numeric manager ID, the role `manager` and an
+absolute UTC cutoff in integer seconds. No default ID, automatic extension
+or administrator access is authorized for a manager pilot. Approve a
+fixed end before any synchronization. Do not edit the file in place.
+Stop issuance, revoke and verify cleanup before changing a pilot.
+The signed feed must not extend a lease beyond this cutoff.
+
+Under a separate local supervisor, start `Receiver.php retention` with
+the same CLI restrictions and no standard input before enabling the
+feed. It checks the fixed viewer at startup and every five seconds,
+exits successfully after its last cleanup at the cutoff and requires no
+issuing keys. Restart on failure with an alert, including on lock conflict.
+Stop synchronization and admission if the supervisor loses the timer.
+Never run it as a web request. To verify a single cleanup cycle over
+private pipes, run `Receiver.php expire` with an empty frame.
+
+A signed withdrawal immediately replaces the projection. On expiry
+the reader denies access without waiting for cleanup. The timer drops
+sessions, nonces, messages and attachments from the active file under
+the same writer lock. It preserves the identity and sequence and generation
+watermarks to block stale replacements. Verification must include old
+sessions, stale projections, absence of the payload and attachment bytes,
+and the end of in-flight reads. Atomic replacement does not erase
+open descriptors or backups. Exclude the transient store from backups,
+logs and public paths. Original APP data stays at its source.
+
 ## Signed input contract
 
 Sign exactly the UTF-8 bytes emitted by PHP `json_encode($data, JSON_THROW_ON_ERROR)`
