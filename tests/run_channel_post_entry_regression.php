@@ -940,6 +940,27 @@ try {
     cpeCheck('MAX retry remains retryable instead of being swallowed as duplicate', strpos($http_response_header[0] ?? '', '503') !== false && $maxBody === 'retry');
     cpeCheck('MAX repeated failed channel delivery never consumes personal claim', is_file($serverRoot . '/private-tmp/max-search-bot-update-dedupe.json'), false);
 
+    // Execute the authenticated MAX entry against real handlers and a disposable SQLite database.
+    file_put_contents($serverRoot.'/max2-hotel.php', '<?php define("CPE_MAX2_TEST",true); require '
+        .var_export(__DIR__.'/fixtures/max2_hotel_entry.php',true).';');
+    $token = str_repeat('aB-_', 6);
+    $tagged = 'm2h_'.$token.'_'.str_repeat('ac01b9', 5);
+    $hotelCases = ['valid','alternate','ordinary','wrong_actor','wrong_post','absent','already_used','conflict','truncated','whitespace'];
+    foreach ($hotelCases as $idx=>$scenario) {
+        $u = ['update_type'=>'bot_started','timestamp'=>1791962001000+$idx,'user'=>['user_id'=>98779589]];
+        $u[$scenario==='alternate'?'start_payload':'payload'] = $scenario==='ordinary'?'p_'.$token:$tagged;
+        if ($scenario==='conflict') $u['start_payload']='p_'.$token;
+        if ($scenario==='truncated') $u['payload']=substr($tagged,0,-1);
+        if ($scenario==='whitespace') $u['payload'].="\n";
+        $context = stream_context_create(['http'=>['method'=>'POST', 'header'=>"Content-Type: application/json\r\nX-Max-Bot-Api-Secret: fixture-max-secret\r\n",
+            'content'=>json_encode($u),'ignore_errors'=>true,'timeout'=>3]]);
+        $result = json_decode((string)file_get_contents('http://'.$address.'/max2-hotel.php?case='.$scenario,false,$context),true);
+        $rejected = in_array($scenario,['conflict','truncated','whitespace'],true);
+        $expect = in_array($scenario,['valid','alternate'],true)?'new':($scenario==='already_used'?'unchanged':'none');
+        cpeCheck('MAX2 hotel entry '.$scenario, ($result['safe']??false) && ($result[$expect]??false)
+            && ($result[$rejected?'rejected':'canonical']??false));
+    }
+
     mkdir($serverRoot . '/services', 0700); mkdir($serverRoot . '/handlers', 0700);
     file_put_contents($serverRoot . '/config.php', $bootstrap . ' define("TELEGRAM_WEBHOOK_SECRET","fixture-tg-secret");');
     file_put_contents($serverRoot . '/services/RuntimeBootstrap.php', '<?php class RuntimeBootstrap { public static function boot($root):void {} }');

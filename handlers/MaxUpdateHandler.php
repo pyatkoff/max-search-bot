@@ -110,6 +110,15 @@ class MaxUpdateHandler
         if (!$userId) return;
         $internalId = $userId > 0 ? -$userId : $userId;
         $payload = trim((string)($update['payload'] ?? $update['start_payload'] ?? ''));
+        $tagged = str_starts_with($payload, 'm2h_')
+            || (is_string($update['start_payload'] ?? null) && str_starts_with(trim($update['start_payload']), 'm2h_'));
+        if ($tagged) {
+            if (!is_file(__DIR__.'/../services/Max2HotelEntryReceipt.php')) return;
+            require_once __DIR__.'/../services/Max2HotelEntryReceipt.php';
+            $hotel = Max2HotelEntryReceipt::decode($update);
+            if (!$hotel) return;
+            $payload = $hotel['post'];
+        }
         // This explicit inquiry is not an advertising entry or a trip reset.
         if (str_starts_with($payload,'ts_')||str_starts_with($payload,'s3_')) {
             require_once __DIR__.'/../services/TourSelectionBotEntryService.php';
@@ -164,7 +173,16 @@ class MaxUpdateHandler
         }
         ConversationRecorder::captureEntryRegion($incoming);
         if (MaxStartSourcePolicy::apply($incoming,$entry)) {
-            if ($post) ChannelPostEntryService::record('max',$internalId,$post,ChannelPostEntryService::eventKey('max',$update),MaxStartSourcePolicy::preservedEntryReceipt());
+            if ($post) {
+                // Both existing entry observers must see the original native event identity.
+                $eventKey = ChannelPostEntryService::eventKey('max', $update);
+                $record = ChannelPostEntryService::record('max',$internalId,$post,$eventKey,MaxStartSourcePolicy::preservedEntryReceipt());
+                if ($tagged && is_array($record)) {
+                    try {
+                        Max2HotelEntryReceipt::observe($record, $post, $eventKey);
+                    } catch (Throwable $ignored) { /* Optional receipt cannot change the completed handoff. */ }
+                }
+            }
             return;
         }
 
