@@ -1,0 +1,38 @@
+name: Read only two Metrika goals by visit date
+on:
+  push:
+    branches: [audit/max2-receipts-20261218]
+    paths:
+      - .github/workflows/max2-receipts-20261218-readonly.yml
+      - audit/max2-receipts-20261218-readonly.py
+      - audit/max2-receipts-20261218-runner.py
+permissions:
+  contents: read
+concurrency:
+  group: metrika-goals-max2-receipts-20261218
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.created && github.ref == 'refs/heads/audit/max2-receipts-20261218'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read fixed counter with existing server credentials
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: a33a0568cdfc8784991dd836a3e0a4aeb3c4bd3f15548cf6c7e2c61d3549d1d9
+          REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUFxZ0FqUTJ2cmFKUzBNSENsTlpWUAp6Tmo2Vm16WjhmQVVXcW1sMjY3eERiVlhPZm9vR21uZ2FKS0h5SG92OEZhakR1cWFsMWpYS09RWDJaRFNsZjlnClR5THFUMW9PNU44YVhFUVJIRkpUYmM1OUZQSk8xaExHNDgwVTBYdUpJMUp6YytOdHpqSXBBRC9PMzlRZlJUczUKZ2dNbHFxd3dTRDl4MW9UMXRBRTNaWkJNVi9wYlJITmxWSm9MeTd5OFJ6WFVzY3ZWTTYwL2J6dWo3Nm80MncyLwo5R1ZiSXhYMnBOT0ZTcjM3WFU1UlN2Yk5BR3RVcmZra0tER1hzR3lFOTUvNXNwdCsyRDNxYUFJQWI2TUNuWTRrCmhuemJTNExVMW1JMnRKTVdlK1J4cjdMSFRxeEtuNHhVSjhkMjY3Y0xja3JjMWh4LzlraVE5YmN2SVc3RXhNcTYKNlB4bmhENGMvNXJibTQ1ckEvQlV5REk0aWYvSjUzMi9MZnhJZVVEMW1PQTVwa3VVWDFTT3Z3QzVqeWJvRWd1QwpNQlppYXM1dU5IM1Q3b080bmQwUDNHR1huWS9kQTY2ckladzJXQU80NU13V002ZDdIR0JWaFBPK01UY21zVXRhCkN2a1RpMXhPQlBTT05lcFhyNDdwYkNvVitYYURpUGxDMU5lOFRsajZIeXFkQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
+        run: python3 audit/max2-receipts-20261218-runner.py
+      - name: Retain ciphertext only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: metrika-goals-98615635-max2-receipts-20261218
+          path: encrypted-goals/*.enc.json
+          retention-days: 1
+          if-no-files-found: error
