@@ -174,7 +174,7 @@ function delivery_held(array $state,int $tv):bool {
 }
 
 /** Classify the original operation only. No replay, hold removal or publication grant. */
-function monitor_hook_max_only_refusal(int $tv,array $hold,array $child,array $binding):int {
+function delivery_original_max_attempt(int $tv,array $hold,array $child,array $binding):array {
     $artifact=$hold['readback']??[];
     monitor_price_require(monitor_hook_hold_reason($tv,$hold,$child)==='unconfirmed_provider_attempt_unchanged'
         && ($binding['tourvisor_hotel_id']??null)===$tv && ($child['feed_binding']??null)===$binding
@@ -188,9 +188,34 @@ function monitor_hook_max_only_refusal(int $tv,array $hold,array $child,array $b
     $max=array_values($child['posts'])[0];
     monitor_price_require($channels===['max'=>'held','telegram'=>'not_attempted']
         && $max['state']==='text_edit_returned' && ($max['provider_edit_returned']??null)===true
-        && ($max['max_edit_ack']??null)==='rejected' && !isset($max['max_edit_failure'])
+        && !isset($max['max_edit_failure'])
         && $max['edit_request_start_ms']<($at+1)*1000,'legacy_max_outcome_uncertain');
+    return [$at,$max];
+}
+
+function monitor_hook_max_only_refusal(int $tv,array $hold,array $child,array $binding):int {
+    [$at,$max]=delivery_original_max_attempt($tv,$hold,$child,$binding);
+    monitor_price_require(($max['max_edit_ack']??null)==='rejected','legacy_max_outcome_uncertain');
     return $at;
+}
+
+/** No ACK is never a refusal. Only the original recovery path can record a second
+ * unchanged read of both posts and all three feeds. The MAX operation stays held.
+ * Require a new collection and a distinct observation after that last read. */
+function delivery_rechecked_max_scope(int $tv,array $hold,array $child,array $binding):int {
+    [$at,$max]=delivery_original_max_attempt($tv,$hold,$child,$binding);
+    $last=monitor_hook_preflight_utc_time($hold['rechecked_at']??null);
+    $cycles=$hold['recheck_cycles']??null;
+    monitor_price_require(!array_key_exists('max_edit_ack',$max)
+        && !array_key_exists('max_edit_failure',$max) && !array_key_exists('feed_operation',$child)
+        && !array_key_exists('receipt',$max) && ($hold['recheck_after_cycles']??null)===2
+        && is_array($cycles) && count($cycles)===2 && $last!==null && $last>$at,
+        'legacy_readback_unverified');
+    foreach($cycles as $id=>$checked){
+        monitor_price_require($checked===true && preg_match('/\A(?:[1-9][0-9]{0,19}|native-top500:[a-f0-9]{64})\z/D',(string)$id)===1,
+            'legacy_cycle_unverified');
+    }
+    return $last;
 }
 
 /** Resolve scope under the existing exclusive lock. The old operation stays held forever.
@@ -206,7 +231,10 @@ function delivery_legacy_scope(array $state,array $row,array $receipt):?int {
     $child=hook_journal($h['operation']);
     if($child===null)return null;
     try{
-        $at=monitor_hook_max_only_refusal($tv,$h,$child,$row['feed_binding']);
+        $entry=array_values($child['posts']??[])[0]??[];
+        $at=array_key_exists('max_edit_ack',$entry)
+            ? monitor_hook_max_only_refusal($tv,$h,$child,$row['feed_binding'])
+            : delivery_rechecked_max_scope($tv,$h,$child,$row['feed_binding']);
         $start=monitor_hook_preflight_utc_time($receipt['collection_started_at']??null);
         return $start!==null && $at<$start ? $at : null;
     }catch(RuntimeException|TypeError $e){return null;}

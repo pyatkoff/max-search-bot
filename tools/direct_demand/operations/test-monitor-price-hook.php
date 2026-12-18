@@ -218,6 +218,27 @@ $freshCycle=['collection_started_at'=>gmdate('c',$export+3600)];
 hook_test_check(delivery_legacy_scope($legacyState,$legacyRow,$freshCycle)===$export+1,'legacy_scoped');
 hook_test_check(delivery_legacy_scope($legacyState,$legacyRow,$originalReceipt)===null,'legacy_old_cycle');
 hook_test_check(delivery_legacy_scope($legacyState+['pending'=>[]],$legacyRow,$freshCycle)===null,'legacy_pending');
+$noAck=$one;
+unset($noAck['posts'][0]['max_edit_ack']);
+$cycles=[123=>true,'native-top500:'.str_repeat('a',64)=>true];
+$verified=array_replace($oldHold,['evidence_sha256'=>monitor_hook_attempt_evidence_hash($noAck),
+    'recheck_after_cycles'=>2,'recheck_cycles'=>$cycles,'rechecked_at'=>gmdate('c',$export+300)]);
+$testReadJournal=$noAck;
+$scope=static fn($h)=>delivery_legacy_scope(['holds'=>[$expiryHotel=>$h]],$legacyRow,$freshCycle);
+hook_test_check($scope($verified)===$export+300,'verified_scope_after_recheck');
+hook_test_reject(static fn()=>$prove($verified,$noAck),'not_a_refusal');
+foreach([['recheck_cycles'=>[123=>true]],['recheck_cycles'=>[123=>true,124=>false]],['recheck_cycles'=>['bad'=>true,124=>true]],
+    ['rechecked_at'=>null],['rechecked_at'=>gmdate('c',$export)],['rechecked_at'=>$freshCycle['collection_started_at']],
+    ['reason'=>'partial_write_or_readback_unavailable'],['evidence_sha256'=>''],['readback'=>[]],['recheck_after_cycles'=>1]] as $delta)
+    hook_test_check($scope(array_replace($verified,$delta))===null,'unverified_scope');
+foreach([['max_edit_ack'=>null],['max_edit_ack'=>'accepted'],['max_edit_failure'=>[]],['provider_edit_returned'=>false],['receipt'=>null]] as $delta){
+    $testReadJournal=$noAck;
+    $testReadJournal['posts'][0]=array_replace($testReadJournal['posts'][0],$delta);
+    hook_test_check($scope(array_replace($verified,['evidence_sha256'=>monitor_hook_attempt_evidence_hash($testReadJournal)]))===null,'uncertain_scope');
+}
+$testReadJournal=$noAck;
+$testReadJournal['posts'][]=array_replace($channelJournal['posts'][1],['edit_request_start_ms'=>$export*1000]);
+hook_test_check($scope(array_replace($verified,['evidence_sha256'=>monitor_hook_attempt_evidence_hash($testReadJournal)]))===null,'telegram_attempt_blocks_scope');
 $testReadJournal=null;
 hook_test_check(delivery_legacy_scope($legacyState,$legacyRow,$freshCycle)===null,'legacy_missing_child');
 $newPrice=['record_id'=>str_repeat('c',64),'tourvisor_hotel_id'=>$expiryHotel,'observed_at'=>gmdate('c',$export+2)];
