@@ -135,6 +135,52 @@ function hotelCatalogueChecks(): void
             $binding->invoke(null,$manifestFor([$badEntry]),$selector) === [null,'manifest_invalid']);
     }
 
+    // A private, versioned review receipt is separate from a Library file version.
+    // No synthetic receipt hash is admitted by the production binding path.
+    $pageCheck = new ReflectionMethod(ManagerHotelKnowledge::class, 'validPageManifest');
+    $pageManifest = $manifestFor([$makeEntry(1),$makeEntry(2)]);
+    foreach ([1,2] as $id) {
+        $pageManifest['bindings'][$id-1]['approval'] = [
+            'kind'=>'hotel_page_receipt_v1','page_revision'=>1,
+            'receipt_sha256'=>str_repeat('c',64),'archive_sha256'=>str_repeat('d',64),
+            'member'=>"admission/anytour-$id/accepted-binding.json",'scope'=>'Test only.',
+        ];
+    }
+    $pin = static fn(array $m): string => hash('sha256',$canonical($m));
+    $testPin = $pin($pageManifest);
+    draftContextCheck('review needs the exact separately pinned receipt shard',
+        $pageCheck->invoke(null,$pageManifest,$testPin)
+        && $binding->invoke(null,$pageManifest,$selector) === [null,'manifest_invalid']);
+    $bad = $pageManifest;
+    $bad['bindings'][1]['approval']['page_revision'] = INF;
+    draftContextCheck('unencodable receipt fields are held without a partial response',
+        $binding->invoke(null,$bad,$selector) === [null,'manifest_invalid']);
+    foreach (['page_revision'=>0,'receipt_sha256'=>'invalid','archive_sha256'=>str_repeat('d',63),
+              'member'=>'admission/anytour-2/accepted-binding.json','scope'=>' ','common_version'=>1,
+              'kind'=>'library'] as $field=>$invalid) {
+        $bad = $pageManifest;
+        $bad['bindings'][0]['approval'][$field] = $invalid;
+        draftContextCheck('receipt structure rejects '.$field.' even with a matching test pin',
+            !$pageCheck->invoke(null,$bad,$pin($bad)));
+    }
+    foreach (['page_revision'=>2,'receipt_sha256'=>str_repeat('e',64),'archive_sha256'=>str_repeat('f',64)] as $field=>$value) {
+        $bad = $pageManifest;
+        $bad['bindings'][1]['approval'][$field] = $value;
+        draftContextCheck('a receipt shard cannot mix '.$field,
+            !$pageCheck->invoke(null,$bad,$pin($bad)));
+    }
+    foreach (['accepted_source_names'=>['Another hotel'],'bundle_sha256'=>str_repeat('9',64),
+              'binding_revision'=>str_repeat('8',64)] as $field=>$value) {
+        $bad = $pageManifest;
+        $bad['bindings'][1][$field] = $value;
+        draftContextCheck('review pin covers '.$field.' of later hotels',
+            !$pageCheck->invoke(null,$bad,$testPin));
+    }
+    $mixed = $pageManifest;
+    $mixed['bindings'][1]['approval'] = $nativeEntry['approval'];
+    draftContextCheck('page receipts and Library approvals must use separate shards',
+        !$pageCheck->invoke(null,$mixed,$pin($mixed)));
+
     $entries = [];
     for ($id=1;$id<=1024;++$id) $entries[] = $makeEntry($id);
     $first = $selectorFor($entries[0]); $last = $selectorFor($entries[1023]);
