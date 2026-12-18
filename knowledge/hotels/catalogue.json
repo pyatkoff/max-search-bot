@@ -25,6 +25,10 @@
     {
       "file": "manifest-0005.json",
       "git_blob_sha": "2bcb2e47ab5d2099e9706cebcf874b1b9de2a205"
+    },
+    {
+      "file": "manifest-0006.json",
+      "git_blob_sha": "f02796c283a0330cc080f8ffcbaa9939872734a1"
     }
   ]
 }
