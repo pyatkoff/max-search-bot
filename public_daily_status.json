@@ -1,38 +1,38 @@
 {
     "ok": true,
-    "generated_at": "2026-12-18T15:12:52+00:00",
+    "generated_at": "2026-12-18T16:16:18+00:00",
     "window_type": "calendar_day",
     "window_hours": null,
     "timezone": "Europe/Kaliningrad",
     "channel": "max",
     "summary": {
-        "sessions": 42,
-        "raw_sessions": 42,
+        "sessions": 43,
+        "raw_sessions": 43,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 42,
+            "resolved": 43,
             "unresolved": 0
         },
-        "started": 33,
+        "started": 34,
         "needs_collected": 4,
         "tours_opened": 4,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 0,
-        "manager_requested": 26,
-        "manager_replied": 22,
-        "customer_replied_after_manager": 10,
+        "manager_requested": 27,
+        "manager_replied": 23,
+        "customer_replied_after_manager": 11,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
-            "answered_after_90s": 22,
+            "answered_after_90s": 23,
             "still_unanswered": 2,
-            "measured_responses": 22,
-            "avg_seconds": 21326,
+            "measured_responses": 23,
+            "avg_seconds": 20418,
             "max_seconds": 60872
         },
         "drop_points": {
             "manager_replied": 12,
-            "customer_replied_after_manager": 10,
+            "customer_replied_after_manager": 11,
             "started_only": 9,
             "collecting_needs": 7,
             "manager_requested": 4
@@ -44,18 +44,18 @@
             "repeated_same_input": 1
         },
         "calendar_day": {
-            "conversations_started": 29,
+            "conversations_started": 30,
             "needs_collected_from_started": 2,
             "tours_opened_from_started": 2,
             "site_opened": 0,
             "post_tour_manager_cta_shown": 0,
-            "manager_requested": 17,
-            "manager_replied": 18,
-            "customer_replied_after_manager": 7
+            "manager_requested": 18,
+            "manager_replied": 19,
+            "customer_replied_after_manager": 8
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-18T15:12:52Z",
+        "sampled_at": "2026-12-18T16:16:18Z",
         "available": true,
         "error": null,
         "mode": "send",

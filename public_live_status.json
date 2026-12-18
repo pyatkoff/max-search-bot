@@ -1,6 +1,6 @@
 {
     "ok": true,
-    "generated_at": "2026-12-18T15:12:49+00:00",
+    "generated_at": "2026-12-18T16:16:16+00:00",
     "window_type": "rolling_hours",
     "window_hours": 1,
     "timezone": "UTC",
@@ -27,8 +27,8 @@
             "answered_after_90s": 8,
             "still_unanswered": 1,
             "measured_responses": 8,
-            "avg_seconds": 1191,
-            "max_seconds": 5263
+            "avg_seconds": 589,
+            "max_seconds": 986
         },
         "drop_points": {
             "customer_replied_after_manager": 5,
@@ -43,7 +43,7 @@
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-18T15:12:49Z",
+        "sampled_at": "2026-12-18T16:16:16Z",
         "available": true,
         "error": null,
         "mode": "send",
@@ -62,6 +62,6 @@
         },
         "queue_total": 198
     },
-    "since_utc": "2026-12-18 14:12:49",
+    "since_utc": "2026-12-18 15:16:16",
     "public_redacted": true
 }
