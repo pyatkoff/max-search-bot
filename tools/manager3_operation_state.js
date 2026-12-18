@@ -48,6 +48,7 @@ async function noWrite(api, run) {
   // Each special case requires its own authenticated locked observation.
   if (run.id===49875425629) return require('./manager3_observed_2079').confirm(api,run,jobs);
   if (run.id===50182456144) return require('./manager3_observed_2124').confirm(api,run,jobs);
+  if (run.id===50195204461) return require('./manager3_observed_2131').confirm(api,run,jobs);
   if (prepare.conclusion==='failure' && writer.conclusion==='skipped' &&
       Array.isArray(writer.steps) && writer.steps.length===0) return;
   check(prepare.conclusion==='success' && writer.conclusion==='failure' &&

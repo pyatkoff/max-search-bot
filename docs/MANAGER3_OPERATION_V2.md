@@ -71,6 +71,16 @@ grant_at UTC second. Issue a unique grant after the free observation and
 any previous operation. Its lifetime is bounded by 30 minutes. Preserve the
 exact source, CI, tested merge and original dispatch. No repeat attempts.
 
+Before requesting its sole challenge, the v2 receiver probes the APP
+monitor locally. Only an initial flock conflict can wait, for at most 30
+seconds within the original grant. It releases the probe before asking
+GitHub to revalidate the command. No reservation or pointer change is
+possible during this wait. The probe gives no authority. The five-second
+decision still starts at issuance and the complete ordered set of four
+locks still shares at most one second within that decision. A new conflict
+can still stop the run. Even a failed probe is an unconfirmed delivery
+requiring reconciliation. Never repeat the dispatch.
+
 The original run seals the uploaded archive ID and SHA-256 in a successful
 readback step after the locked switch and both HTTPS checks. Admission reads
 the native jobs, exact archive bytes, publisher, installation and receipt.
@@ -218,3 +228,20 @@ A changed history or missing proof stops release. Never repeat the original
 dispatch. Rebuild independent releases on the newly verified APP and obtain
 fresh grants. Check both PRICE collection and subsequent publication before
 selecting the window.
+
+## Failed publication #2131 on APP d725f692
+
+Run 50195204461 stopped on the monitor lock. Preserve this run and its
+original grant. After expiry, #2133 read both journals under all four
+locks in run 50199932392, job 154818434721. Both writer jobs were skipped.
+The observation matched the SHA-256 recorded in #1122 before the read
+(3b4426b7cd72cb7576b69e2c2ad23927191fa1ebbae3a4668e82c78426d615f5).
+It recorded both bundled versions, 19 UI and two PHP entries, no pending
+operation, no staged release and no entry for either failed attempt.
+
+Both readers require the corresponding job histories and original ZIP
+17183582613 under the same retention rules as #2124. The verified copy at
+manager3-receipts commit d16d5e1b2e2d3d3b46720f16be617551b19c6032 has
+SHA-256 0d982788aa8738cbe2aea9f296f1944749f262024b14897e432ee524d0c899af.
+The independent proof for #2124 remains mandatory. Any mismatch stops
+publication. Never repeat the failed dispatch or reuse its grant.
