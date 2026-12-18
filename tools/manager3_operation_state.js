@@ -45,8 +45,9 @@ async function noWrite(api, run) {
   check(jobs.length === 2 && jobs.every(j => positive(j.id) && j.run_id === run.id &&
     j.head_sha === run.head_sha && j.run_attempt === 1 && j.status === 'completed') &&
     prepare && writer && prepare.id!==writer.id, 'manager3_write_unknown');
-  // One reviewed incident has a separate authenticated locked observation.
+  // Each special case requires its own authenticated locked observation.
   if (run.id===49875425629) return require('./manager3_observed_2079').confirm(api,run,jobs);
+  if (run.id===50182456144) return require('./manager3_observed_2124').confirm(api,run,jobs);
   if (prepare.conclusion==='failure' && writer.conclusion==='skipped' &&
       Array.isArray(writer.steps) && writer.steps.length===0) return;
   check(prepare.conclusion==='success' && writer.conclusion==='failure' &&

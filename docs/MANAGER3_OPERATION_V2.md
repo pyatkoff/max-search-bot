@@ -198,3 +198,23 @@ For the first compatible APP use the separately reviewed read-only admission
 recorded in #1122 for the exact target. Require both the free and bound
 checks, immutable copies, the ordinary production gates and automatic slot
 closure. Subsequent APP admissions use the installed issuer on their own SHA.
+
+## Failed publication #2124 on APP dbbf09fc
+
+Keep failed run 50182456144 and its grant unchanged. The monitor lock
+diagnostic alone cannot establish the result. After the grant expired,
+the independent read in #2127 (run 50188095982, job 154778031324) acquired
+all four locks. Both writers were skipped. The read confirmed bundled UI
+and PHP, 19 UI entries and two server entries, no pending operation and
+no failed-run entry or staged release. The report matched the digest
+recorded before the inspection in #1122, comment 7822114760.
+
+For this attempt only, both readers authenticate the original job histories
+and observation ZIP 17177938815. Its unmodified copy was confirmed on
+manager3-receipts at 2a765bab98b6a5597fc214fb3a6daa5d385fd6d7. Only the
+original is eligible during the first seven days. Later, if the original
+has expired or is absent, the retained ZIP must match its exact digest.
+A changed history or missing proof stops release. Never repeat the original
+dispatch. Rebuild independent releases on the newly verified APP and obtain
+fresh grants. Check both PRICE collection and subsequent publication before
+selecting the window.

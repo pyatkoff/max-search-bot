@@ -29,6 +29,7 @@ CONTRACT_PATHS = (
     'tools/manager3_app_admission.js', 'tools/manager3_app_publish.js', 'tools/manager3_app_delivery.py',
     'tools/manager3_app_close.js', 'tools/release_slot_close.js', 'tools/manager3_app_history.js',
     'tools/manager3_operation_state.js', 'tools/manager3_observed_2079.js',
+    'tools/manager3_observed_2124.js',
     'tools/release_priority.js', 'tools/deployment_release.js', '.github/workflows/modeled-conversion-value-export.yml',
     'tools/manager3_app_transport.sh', '.github/workflows/manager3-ui-route.yml', '.github/workflows/deploy.yml',
     'tools/deploy_app_writer_state.py', 'tools/deploy_locked_migrations.sh', 'tools/deploy_monitor_lock.sh',
