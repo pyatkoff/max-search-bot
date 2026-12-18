@@ -197,6 +197,34 @@ $active['pending']['child_failure']=monitor_hook_child_failure(2,['error'=>'max_
 $active['pending']['local_attempt_failure']='max_content_edit_readback_mismatch';
 $trial=[$active,$one,$rawCandidate,$oldPosts,$oldFeeds,$export,$originalRaw,$export+1500];
 $candidate=monitor_hook_telegram_candidate(...$trial);
+require_once __DIR__.'/monitor-price-delivery.php';
+$oldHold=['reason'=>'unconfirmed_provider_attempt_unchanged','operation'=>$expiryOp,'created_at'=>gmdate('c',$export+1),
+    'readback'=>$active['pending']['attempt_readback'],'evidence_sha256'=>monitor_hook_attempt_evidence_hash($one)];
+$prove=static fn($hold,$child)=>monitor_hook_max_only_refusal($expiryHotel,$hold,$child,$one['feed_binding']);
+hook_test_check($prove($oldHold,$one)===$export+1,'legacy_max_only');
+foreach (['accepted','unknown',null] as $ack) {
+    $otherChild=$one;
+    $otherChild['posts'][0]['max_edit_ack']=$ack;
+    $otherHold=array_replace($oldHold,['evidence_sha256'=>monitor_hook_attempt_evidence_hash($otherChild)]);
+    hook_test_reject(static fn()=>$prove($otherHold,$otherChild),'legacy_uncertain');
+}
+foreach (['reason'=>'partial_write_or_readback_unavailable','evidence_sha256'=>str_repeat('f',64),'readback'=>[]] as $k=>$v)
+    hook_test_reject(static fn()=>$prove(array_replace($oldHold,[$k=>$v]),$one),'legacy_proof_changed');
+
+$testReadJournal=$one;
+$legacyState=['holds'=>[$expiryHotel=>$oldHold]];
+$legacyRow=['tourvisor_hotel_id'=>$expiryHotel,'feed_binding'=>$one['feed_binding']];
+$freshCycle=['collection_started_at'=>gmdate('c',$export+3600)];
+hook_test_check(delivery_legacy_scope($legacyState,$legacyRow,$freshCycle)===$export+1,'legacy_scoped');
+hook_test_check(delivery_legacy_scope($legacyState,$legacyRow,$originalReceipt)===null,'legacy_old_cycle');
+hook_test_check(delivery_legacy_scope($legacyState+['pending'=>[]],$legacyRow,$freshCycle)===null,'legacy_pending');
+$testReadJournal=null;
+hook_test_check(delivery_legacy_scope($legacyState,$legacyRow,$freshCycle)===null,'legacy_missing_child');
+$newPrice=['record_id'=>str_repeat('c',64),'tourvisor_hotel_id'=>$expiryHotel,'observed_at'=>gmdate('c',$export+2)];
+hook_test_check(delivery_distinct_observation($oldHold,$export+1,$newPrice),'legacy_distinct');
+hook_test_check(!delivery_distinct_observation($oldHold,$export+2,$newPrice),'legacy_old_observation');
+$newPrice['record_id']=substr($expiryOp,-64);
+hook_test_check(!delivery_distinct_observation($oldHold,$export+1,$newPrice),'legacy_duplicate');
 // Actual 18 UTC timing: admitted 36 seconds after collection, then 635 seconds reading.
 $slow=$trial;
 $slow[6]=$sourceForCandidate($export-671);

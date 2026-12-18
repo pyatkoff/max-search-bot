@@ -172,6 +172,49 @@ function delivery_held(array $state,int $tv):bool {
         || ($tv===1582 && isset($state['tv1582_hold']));
 }
 
+/** Classify the original operation only. No replay, hold removal or publication grant. */
+function monitor_hook_max_only_refusal(int $tv,array $hold,array $child,array $binding):int {
+    $artifact=$hold['readback']??[];
+    monitor_price_require(monitor_hook_hold_reason($tv,$hold,$child)==='unconfirmed_provider_attempt_unchanged'
+        && ($binding['tourvisor_hotel_id']??null)===$tv && ($child['feed_binding']??null)===$binding
+        && ($artifact['binding']??null)===$binding && ($artifact['manifest_hash']??null)===$child['manifest_hash']
+        && count($child['posts'])===1 && empty($child['complete']) && !isset($child['feed_operation']),
+        'legacy_binding_unverified');
+    $at=monitor_price_time($hold['created_at']);
+    // Historical selection is evaluated at the original hold. Never return the old price.
+    $channels=monitor_price_channel_status($child,$binding+['operation'=>$child['operation'],
+        'manifest_hash'=>$child['manifest_hash']],$artifact['posts'],$at);
+    $max=array_values($child['posts'])[0];
+    monitor_price_require($channels===['max'=>'held','telegram'=>'not_attempted']
+        && $max['state']==='text_edit_returned' && ($max['provider_edit_returned']??null)===true
+        && ($max['max_edit_ack']??null)==='rejected' && !isset($max['max_edit_failure'])
+        && $max['edit_request_start_ms']<($at+1)*1000,'legacy_max_outcome_uncertain');
+    return $at;
+}
+
+/** Resolve scope under the existing exclusive lock. The old operation stays held forever.
+ * Neither a missing receipt nor the absence of a Telegram intent alone is enough. */
+function delivery_legacy_scope(array $state,array $row,array $receipt):?int {
+    $tv=$row['tourvisor_hotel_id'];
+    $h=$state['holds'][$tv]??null;
+    if(in_array($tv,[630,1582,66860,68661],true) || !is_array($h)
+        || ($h['reason']??null)!=='unconfirmed_provider_attempt_unchanged'
+        || isset($state['pending']) || isset($state['feed_batch'])
+        || ($state['completed'][$tv]['operation']??null)===($h['operation']??null)
+        || !is_string($h['operation']??null) || !is_array($row['feed_binding']??null))return null;
+    $child=hook_journal($h['operation']);
+    if($child===null)return null;
+    try{
+        $at=monitor_hook_max_only_refusal($tv,$h,$child,$row['feed_binding']);
+        $start=monitor_hook_preflight_utc_time($receipt['collection_started_at']??null);
+        return $start!==null && $at<$start ? $at : null;
+    }catch(RuntimeException|TypeError $e){return null;}
+}
+
+function delivery_distinct_observation(array $hold,int $at,array $price):bool {
+    return monitor_price_time($price['observed_at'])>$at && monitor_price_operation($price)!==$hold['operation'];
+}
+
 function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $policy,array &$state,$lock,
     string $installed,array $receipt,Closure $permit,array &$out):void {
     hook_need(preg_match('/^[a-f0-9]{64}$/D',$receipt['receipt_sha256']??'')===1
@@ -199,7 +242,16 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     foreach(array_chunk(array_slice($roster,0,$policy['pair_limit']),25) as $rows){
         if(time()>=$cutoff){$out['bounded_pass_stopped']=true;break;}
         // Keep the original scan boundaries and rotation, even for an entirely held group.
-        $wanted=array_values(array_filter($rows,static fn($row)=>!delivery_held($state,$row['tourvisor_hotel_id'])));
+        $wanted=[];$scoped=[];
+        foreach($rows as $row){
+            $tv=$row['tourvisor_hotel_id'];
+            if(delivery_held($state,$tv)){
+                $at=delivery_legacy_scope($state,$row,$receipt);
+                if($at===null)continue;
+                $scoped[$tv]=$at;
+            }
+            $wanted[]=$row;
+        }
         $snapshots=[];
         if($wanted){
             $out['snapshot_reads']++;
@@ -210,7 +262,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             $tv=$row['tourvisor_hotel_id'];
             $out['scanned_pairs']++;
             $state['delivery_scanned'][$tv]=['at'=>gmdate('c')];
-            if(delivery_held($state,$tv)){
+            if(delivery_held($state,$tv) && !isset($scoped[$tv])){
                 $out['held_pairs']++;$out['held_ids'][]=$tv;continue;
             }
             $snapshot=$snapshots[$tv]??null;
@@ -222,6 +274,13 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                 $price=monitor_price_observation($snapshot,$tv,time());
                 $reason=monitor_hook_known_failure($row,$price);
                 hook_need($reason===null,$reason??'hook_known_failure');
+                if(isset($scoped[$tv])){
+                    if(!delivery_distinct_observation($state['holds'][$tv],$scoped[$tv],$price)
+                        || hook_journal(monitor_price_operation($price))!==null){
+                        $out['held_pairs']++;$out['held_ids'][]=$tv;continue;
+                    }
+                    $out['channel_delivery']['legacy_max_only'][]=$tv;
+                }
                 $batch[$tv]=[$row,$snapshot,$price];
             }catch(Throwable $error){$out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>delivery_reason($error)];}
         }
