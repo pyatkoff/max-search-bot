@@ -51,12 +51,12 @@ def prepare(output, *pins):
 
 # The host and the content are pinned independently. There are no configuration
 # files, session state, test accounts, signatures or APP credentials in a kit.
-HOST = ('Runtime.php', 'ReadStore.php', 'ViewerFile.php', 'Sync.php')
+HOST = ('Runtime.php', 'ReadStore.php', 'ViewerFile.php', 'Sync.php', 'Receiver.php')
 CONTENT = ('manager3.css', 'manager3.js', 'reader.js', 'reader.css', 'workspace.php',
            'Manager3ReadHttp.php', 'Manager3ReadV1.php', 'Manager3ReadPortV1.php', 'runtime.json')
-INVENTORY = {'reader/' + n for n in HOST if n != 'Sync.php'} | {
+INVENTORY = {'reader/' + n for n in HOST if n not in ('Sync.php', 'Receiver.php')} | {
     'reader/bundle/' + n for n in CONTENT} | {
-    'reader/index.php', 'writer/Sync.php', 'writer/ViewerFile.php', 'writer/Manager3ReadV1.php'}
+    'reader/index.php', 'writer/Sync.php', 'writer/Receiver.php', 'writer/ViewerFile.php', 'writer/Manager3ReadV1.php'}
 
 
 def entry(digest):
@@ -87,9 +87,9 @@ def pack(repo, host, *pins):
     files['writer/Manager3ReadV1.php'] = content['Manager3ReadV1.php']
     for name in HOST:
         data = sources['modules/manager3/' + name]
-        if name != 'Sync.php':
+        if name not in ('Sync.php', 'Receiver.php'):
             files['reader/' + name] = data
-        if name in ('Sync.php', 'ViewerFile.php'):
+        if name in ('Sync.php', 'Receiver.php', 'ViewerFile.php'):
             files['writer/' + name] = data
     if set(files) != INVENTORY:
         raise ValueError('incomplete private host')

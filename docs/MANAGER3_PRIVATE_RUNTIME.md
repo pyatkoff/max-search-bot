@@ -9,8 +9,8 @@ APP code, no APP session, no application database and no network providers.
 ## Reproduce the isolation test
 
 Run `python3 -B tests/run_manager3_runtime.py` with PHP 8.2+, fileinfo,
-sodium and a local filesystem with flock, atomic rename and fsync. The test starts independent PHP reader and issuer
-processes. It uses synthetic users and ephemeral signing keys. It exercises
+sodium and a local filesystem with flock, atomic rename and fsync. The test starts separate PHP processes for the reader, synthetic signer
+and private receiver. Each update starts a new receiver. It uses synthetic users and ephemeral signing keys. It exercises
 the page, digest URLs, transcript cache, attachment and logout. It also checks
 replacement during a session, two viewers, rejected sync rollback, replay,
 generation changes, role changes, revocation and expiry without refresh.
@@ -85,6 +85,40 @@ The package excludes credentials, fixtures, private state and APP config.
    Never log cookies, assertions, keys, projections or attachment bytes.
    Use `logout` to revoke a single session. Changes of access require immediate
    delivery of a tombstone or a new access generation, independently of APP.
+
+## Private receiver
+
+A trusted supervisor starts one CLI process per request. Give the worker
+only the immutable writer directory and the writable state mount. In its
+mount namespace the paths are sibling directories `writer` and
+`reader/state`. The HTTP process has its own read-only view of that state.
+Never mount the writer, signer or key directory in the HTTP process.
+Keep the input and output on private pipes with a bounded lifetime.
+Disable URL streams, error display and error logging, use a clean CLI
+environment and set open_basedir to the absolute writer path followed by
+a colon and the absolute state path. The supervisor must never forward a
+request to a shell or put a token, signature or payload into argv or logs.
+
+Provision `writer/authorities.pub` separately. It must be an immutable,
+single-link regular file, mode 0400, owned by the directory owner. Its
+64 bytes are the raw feed verification key followed by the raw identity
+verification key. Neither signing key belongs on this worker. Changing
+trust anchors requires its own approved operation. The package omits
+the keys and all user state.
+
+Run `Receiver.php` with exactly one operation argument. Close stdin
+after the last byte. For `view` or `login` send the raw 64-byte detached
+signature followed by the exact JSON bytes below. A revocation uses
+`view`. For `logout` send the 128 ASCII bytes of the session token with
+no trailing newline. Only the authenticated broker handles session
+operations. Never expose the CLI as a public endpoint. There is no
+enrollment operation on this channel.
+
+Require exit status zero and exactly one LF-terminated reply. For
+`login` the broker receives the private token. Other successes return
+`ok`. Treat a failure, timeout or lost acknowledgement as unknown.
+Do not retry automatically or accept an unconfirmed session. Reconcile
+against the trusted authority before continuing.
 
 ## Signed input contract
 

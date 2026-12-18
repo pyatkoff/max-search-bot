@@ -2,16 +2,9 @@
 declare(strict_types=1);
 // Synthetic authority, confined to a temporary directory, with ephemeral keys.
 if (PHP_SAPI !== 'cli' || ini_get('open_basedir') !== __DIR__) exit(1);
-require __DIR__.'/writer/Sync.php';
-require __DIR__.'/writer/Manager3ReadV1.php';
-$path = __DIR__.'/reader/state';
-umask(0077);
-mkdir($path,0700);
 $feed = sodium_crypto_sign_keypair();
 $login = sodium_crypto_sign_keypair();
-$sync = new Manager3Sync($path,sodium_crypto_sign_publickey($feed),sodium_crypto_sign_publickey($login));
-$sync->enroll(7);
-$sync->enroll(8);
+echo base64_encode(sodium_crypto_sign_publickey($feed).sodium_crypto_sign_publickey($login))."\n";
 $previous = [];
 while (($command = fgets(STDIN)) !== false) {
     $request = json_decode($command, true, 10, JSON_THROW_ON_ERROR);
@@ -47,10 +40,6 @@ while (($command = fgets(STDIN)) !== false) {
             $inbox = null;
             $details = $files = [];
             break;
-        case 'logout':
-            $sync->logout($request['token']);
-            echo "ok\n";
-            continue 2;
     }
     $data = ['schema'=>'anytour.manager3.'.($isLogin?'login':'view').'.v1',
         'actor'=>$actor,'generation'=>$request['generation'] ?? 1,'issued'=>$now-($request['age'] ?? 0)];
@@ -63,13 +52,5 @@ while (($command = fgets(STDIN)) !== false) {
     if ($mode === 'tamper') $raw .= ' ';
     if ($request['repeat'] ?? false) [$raw,$signature] = $previous[$mode];
     else $previous[$mode] = [$raw,$signature];
-    try {
-        if ($isLogin) echo $sync->login($raw,$signature)."\n";
-        else {
-            $sync->apply($raw,$signature);
-            echo "ok\n";
-        }
-    } catch (UnexpectedValueException $e) {
-        echo "denied\n";
-    }
+    echo base64_encode($signature.$raw)."\n";
 }

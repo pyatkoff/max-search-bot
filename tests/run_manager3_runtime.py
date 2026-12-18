@@ -4,6 +4,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from io import BytesIO
 from zipfile import ZipFile
+import base64
 import fcntl
 import json
 import os
@@ -74,8 +75,10 @@ class Runtime(unittest.TestCase):
         target = self.root / 'moved'
         self.assertEqual({p.name for p in target.iterdir()},{'reader','writer'})
         self.assertEqual({p.name for p in (target/'writer').iterdir()},
-                         {'Manager3ReadV1.php','ViewerFile.php','Sync.php'})
-        self.assertFalse((target/'reader/Sync.php').exists())
+                         {'Manager3ReadV1.php','ViewerFile.php','Sync.php','Receiver.php'})
+        for name in ['Sync.php','Receiver.php','authorities.pub']:
+            self.assertFalse((target/'reader'/name).exists())
+        self.assertFalse((target/'writer/authorities.pub').exists())
         self.assertFalse((target/'reader/state').exists())
         self.assertIn(self.digest.encode(),(target/'reader/index.php').read_bytes())
         for member in self.bundle.iterdir():
@@ -106,15 +109,34 @@ class Runtime(unittest.TestCase):
         unpack(wire,digest,parent)
         self.root = parent / 'reader'
         self.bundle = self.root / 'bundle'
-        shutil.copyfile(fixture.ROOT / 'tests/support/manager3-sync.php', parent / 'sync.php')
-        self.writer = subprocess.Popen(['php','-d','open_basedir='+str(parent),'-d','display_errors=0',
-            '-d','log_errors=1','sync.php'], cwd=parent, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        issuer = parent / 'issuer'
+        issuer.mkdir(mode=0o700)
+        shutil.copyfile(fixture.ROOT / 'tests/support/manager3-sync.php', issuer / 'sync.php')
+        self.issuer = subprocess.Popen(['php','-d','open_basedir='+str(issuer),'-d','display_errors=0',
+            '-d','log_errors=1','sync.php'], cwd=issuer, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, env={'PATH':os.environ['PATH']})
-        def finish_writer():
-            _, errors = self.writer.communicate(timeout=5)
-            self.assertEqual(self.writer.returncode,0,errors)
+        def finish_issuer():
+            _, errors = self.issuer.communicate(timeout=5)
+            self.assertEqual(self.issuer.returncode,0,errors)
             self.assertNotRegex(errors,r'PHP (Warning|Notice)')
-        self.addCleanup(finish_writer)
+        self.addCleanup(finish_issuer)
+        self.writer = parent / 'writer'
+        state = self.root / 'state'
+        state.mkdir(mode=0o700)
+        self.keys = self.writer / 'authorities.pub'
+        self.keys.write_bytes(self.signed())
+        self.keys.chmod(0o400)
+        self.receiver = ['php','-d','open_basedir='+str(self.writer)+os.pathsep+str(state),
+                         '-d','allow_url_fopen=0','-d','display_errors=0','-d','log_errors=0']
+        # Synthetic provisioning is deliberately outside the command receiver.
+        subprocess.run(self.receiver + ['-r', """
+            umask(0077);
+            require 'Sync.php';
+            $keys = file_get_contents('authorities.pub');
+            $sync = new Manager3Sync(dirname(getcwd()).'/reader/state',substr($keys,0,32),substr($keys,32));
+            $sync->enroll(7);
+            $sync->enroll(8);
+        """],cwd=self.writer,check=True,env={'PATH':os.environ['PATH']})
         self.send('view')
         self.token = self.send('login')
         shutil.copyfile(fixture.ROOT / 'tests/support/manager3-runtime.php', self.root / 'fixture.php')
@@ -133,17 +155,51 @@ class Runtime(unittest.TestCase):
             self.assertTrue(selector.select(5))
             self.port = int(re.search(rb'127.0.0.1:(\d+)', server.stderr.readline())[1])
 
-    def send(self,mode,denied=False,**params):
-        self.writer.stdin.write(json.dumps(dict(mode=mode,**params))+'\n')
-        self.writer.stdin.flush()
+    def signed(self):
         with selectors.DefaultSelector() as selector:
-            selector.register(self.writer.stdout, selectors.EVENT_READ)
+            selector.register(self.issuer.stdout, selectors.EVENT_READ)
             self.assertTrue(selector.select(5))
-            result = self.writer.stdout.readline().strip()
-        if mode == 'login' and not denied:
-            self.assertTrue(re.fullmatch('[a-f0-9]{128}',result))
-            return result
-        self.assertTrue(result == ('denied' if denied else 'ok'),mode)
+            return base64.b64decode(self.issuer.stdout.readline().strip(),validate=True)
+
+    def receive(self,command,frame,denied):
+        result = subprocess.run(self.receiver + ['Receiver.php',command],input=frame,
+            capture_output=True,timeout=5,cwd=self.writer,env={'PATH':os.environ['PATH']})
+        self.assertEqual(result.stderr,b'')
+        self.assertEqual(result.returncode,1 if denied else 0,command)
+        if denied:
+            self.assertEqual(result.stdout,b'')
+        elif command == 'login':
+            self.assertTrue(re.fullmatch(rb'[a-f0-9]{128}\n',result.stdout))
+            return result.stdout.strip().decode()
+        else:
+            self.assertEqual(result.stdout,b'ok\n')
+
+    def send(self,mode,denied=False,**params):
+        if mode == 'logout':
+            return self.receive(mode,params['token'].encode(),denied)
+        self.issuer.stdin.write(json.dumps(dict(mode=mode,**params))+'\n')
+        self.issuer.stdin.flush()
+        self.frame = self.signed()
+        return self.receive('login' if mode=='login' else 'view',self.frame,denied)
+
+    def test_private_receiver(self):
+        self.start()
+        login = self.frame
+        self.receive('login',login,True)
+        self.receive('view',login,True)
+        self.receive('enroll',b'7',True)
+        self.receive('login',login+b' ' * 2048,True)
+        self.receive('logout',self.token.encode()+b'\n',True)
+        self.keys.chmod(0o600)
+        self.send('login',denied=True)
+        self.keys.chmod(0o400)
+        self.send('login',repeat=True)
+        self.keys.rename(self.writer/'alias')
+        self.keys.symlink_to('alias')
+        self.send('view',seq=2,denied=True)
+        self.keys.unlink()
+        (self.writer/'alias').rename(self.keys)
+        self.send('view',seq=2,repeat=True)
 
     def request(self, route, status, body=None, cookie=True, extra=None):
         headers = {'Cookie':'__Host-manager3='+self.token} if cookie else {}

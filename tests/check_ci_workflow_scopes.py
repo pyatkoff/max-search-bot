@@ -240,7 +240,7 @@ for component_path in component_paths:
     if not component_path.endswith('.md'):
         check(visual_triggered(component_path),'component path would skip its native gate: '+component_path)
 editor_manifest='modules/tour-selections/editor.json'
-for isolated in ['modules/manager3/Runtime.php','modules/manager3/ReadStore.php','modules/manager3/Sync.php','modules/manager3/ViewerFile.php',
+for isolated in ['modules/manager3/Receiver.php','modules/manager3/Runtime.php','modules/manager3/ReadStore.php','modules/manager3/Sync.php','modules/manager3/ViewerFile.php',
                  'tools/manager3_runtime.py','tests/run_manager3_runtime.py','tests/support/manager3-runtime.php',
                  'tests/support/manager3-sync.php']:
     check(visual_triggered(isolated), 'isolated Manager3 needs native visual QA: '+isolated)
