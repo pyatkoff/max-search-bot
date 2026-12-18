@@ -1,7 +1,7 @@
 """One authenticated APP connection, one reviewed interface, no checkout or migration.
 
 The runner sends a bounded Git projection. The installed receiver rebuilds in
-private storage. All remote authority reads finish before taking any lock.
+private storage. No remote authority reads run while holding any lock.
 """
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
@@ -27,6 +27,7 @@ from manager3_app_core import _Locks, prepare_first_switch
 
 HEADER = 256 * 1024
 WINDOW = 5
+MONITOR_PREFLIGHT = 30
 LOCK_WAIT = 1
 LOCK_POLL = 0.025
 ROTATIONS = ('publish', 'restore', 'retire')
@@ -108,7 +109,7 @@ class InitialLockBusy(BlockingIOError):
         self.lock = ('monitor', 'catalogue', 'style', 'manager3')[index]
 
 
-def _lock_set(stack, paths, live, cutoff):
+def _lock_set(stack, paths, live, cutoff, poll=LOCK_POLL):
     # Keep the original open descriptions across pauses so an unlinked inode
     # cannot be reused. Only actual flock contention may enter the wait path.
     fds = [_open_lock(stack, path) for path in paths]
@@ -127,7 +128,7 @@ def _lock_set(stack, paths, live, cutoff):
                 left = cutoff - time.monotonic()
                 if left <= 0:
                     raise InitialLockBusy(index)
-                time.sleep(min(LOCK_POLL, left))
+                time.sleep(min(poll, left))
                 live()
                 if time.monotonic() >= cutoff:
                     raise InitialLockBusy(index)
@@ -140,6 +141,20 @@ def _lock_set(stack, paths, live, cutoff):
     return fds
 
 
+def _monitor(app):
+    return app.parent.parent / 'channel-post-operations/monitor-price-after-collection-v1.jsonl'
+
+
+def _wait_before_challenge(app, grant, expires):
+    # No challenge, reservation or write lease exists here. Release this
+    # probe before network I/O. Only the later full lock set can admit work.
+    def valid():
+        require(grant <= datetime.now(timezone.utc) < expires)
+
+    with ExitStack() as probe:
+        _lock_set(probe, [_monitor(app)], valid, time.monotonic() + MONITOR_PREFLIGHT, poll=0.25)
+
+
 def _acquire(stack, app, temp, publisher, live, deadline, expires, plan, staged):
     private = app.parent / 'max-search-bot-private-logs'
     root, history = private / 'manager3-ui-releases', private / 'manager3-ui-operations'
@@ -147,7 +162,7 @@ def _acquire(stack, app, temp, publisher, live, deadline, expires, plan, staged)
     fresh_registry = root.name not in names and history.name not in names
     if fresh_registry:
         require('manager3-server' not in names and not publisher.get('server'))
-    paths = [app.parent.parent / 'channel-post-operations/monitor-price-after-collection-v1.jsonl',
+    paths = [_monitor(app),
              private / 'hotel-catalogue-releases/operation.lock',
              private / 'manager2-style-releases/operation.lock']
     if not fresh_registry:
@@ -261,21 +276,26 @@ def install(app, temp, meta, stream, refresh):
         with name.open('rb') as file:
             os.fsync(file.fileno())
     _sync_dir(staged)
+    expires = datetime.fromisoformat(publisher['expires_at'].replace('Z', '+00:00'))
+    grant = None
+    if 'grant_at' in publisher['slot']:
+        grant = datetime.strptime(publisher['slot']['grant_at'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+        require(expires == grant + timedelta(minutes=30) and grant <= datetime.now(timezone.utc) < expires)
+        if publisher['action'] in ROTATIONS:
+            _wait_before_challenge(app, grant, expires)
     authority, issued_ms = refresh(decision)
     require(authority == decision and type(issued_ms) is int)
     # Account for transport latency. Do not start a new lease on receipt.
     left = WINDOW - (time.time() - issued_ms / 1000)
     require(0 < left <= WINDOW)
     deadline = time.monotonic() + left
-    expires = datetime.fromisoformat(publisher['expires_at'].replace('Z', '+00:00'))
-    if 'grant_at' in publisher['slot']:
-        grant = datetime.strptime(publisher['slot']['grant_at'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
-        require(expires == grant + timedelta(minutes=30) and grant <= datetime.now(timezone.utc) < expires)
 
     def live():
-        require(time.monotonic() < deadline and datetime.now(timezone.utc) < expires)
+        now = datetime.now(timezone.utc)
+        require(time.monotonic() < deadline and now < expires and (grant is None or grant <= now))
         return True
 
+    live()
     with ExitStack() as stack:
         locks = _acquire(stack, app, temp, publisher, live, deadline, expires, plan, staged)
         if publisher['action'] in ROTATIONS:

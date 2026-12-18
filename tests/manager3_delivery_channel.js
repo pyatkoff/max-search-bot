@@ -24,9 +24,9 @@ async function main() {
     assert.equal(++calls,1);
     return action === 'withdraw' ? {...decision,revoked:true} : decision;
   });
-  if (['withdraw','damaged','replay','foreign','late'].includes(action)) {
+  if (['withdraw','damaged','busy-monitor','replay','foreign','late'].includes(action)) {
     await assert.rejects(receive, {code:action === 'withdraw'?'manager3_revoked':'manager3_unknown'});
-    assert.equal(calls,action === 'damaged'?0:1);
+    assert.equal(calls,['damaged','busy-monitor'].includes(action)?0:1);
     return;
   }
   const receipt = verifyReceipt(await receive,decision,pin);
