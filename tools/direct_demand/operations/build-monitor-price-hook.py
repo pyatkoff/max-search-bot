@@ -68,6 +68,6 @@ telegram_editor = '\n'.join([
 ])
 for symbol in ('need', 'durable', 'tg', 'photoSignature', 'snapshotMatches', 'safeResult', 'priceObservationMetadata'):
     telegram_editor = re.sub(r'\b' + symbol + r'(?=\()', 'price_editor_' + symbol, telegram_editor)
-result += '\n'.join([contract, hook_contract, redirect_contract, *recovery_sources, journal_preparation, native_policy, telegram_editor, driver])
+result += '\n'.join([contract, hook_contract, redirect_contract, *recovery_sources, journal_preparation, native_policy, telegram_editor, source('monitor-price-original-plan.php'), source('monitor-price-original-recovery.php'), source('monitor-price-original-native.php'), driver])
 dest = pathlib.Path(sys.argv[1]); dest.write_text(result)
 print(json.dumps({'bytes': len(result.encode()), 'sha256': hashlib.sha256(result.encode()).hexdigest(), 'pairs': len(rows), 'supplier_calls': 0}))

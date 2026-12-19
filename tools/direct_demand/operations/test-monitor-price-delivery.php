@@ -192,6 +192,28 @@ foreach(['other','target'] as $status){
     hook_need($lookups===[$operation] && $calls===[['telegram',$url,$record]],'duplicate_readback');
 }
 
+hook_need($out['channel_delivery']['prior_telegram']['confirmed']===[$tv]
+    && $out['channel_delivery']['telegram']['held'][$tv]==='telegram_prior_only'
+    && !isset($out['channel_delivery']['telegram']['confirmed']),'prior_counted_as_new');
+foreach(['operation','receipt_sha256','plan'] as $field){
+    $state=$initial;
+    unset($state['telegram_pending'][$tv][$field]);
+    $saved=$state;
+    $calls=$appends=$out=$lookups=[];
+    try{
+        delivery_telegram($row,$fresh,$freshPrice,$state,null,'',$receipt,$noPermit,$out,time()+300);
+        throw new LogicException('bad_prior_accepted');
+    }catch(RuntimeException $e){
+        hook_need($e->getMessage()==='telegram_prior_binding_changed' && $state===$saved
+            && !$appends && !$calls && !$lookups,'bad_prior_effect');
+    }
+}
+$state=$initial;
+delivery_telegram($row,$fresh,$freshPrice,$state,null,'',$receipt,$noPermit,$out,time()+300);
+hook_need($out['channel_delivery']['prior_telegram']['confirmed']===[$tv]
+    && !isset($out['channel_delivery']['telegram']['confirmed']) && count($appends)===1
+    && $lookups===[$operation] && $calls===[['telegram',$url,$record]],'fresh_prior_replayed');
+
 // A local re-export may change its export time, never its observation.
 $again=$expired;
 $exported=time();

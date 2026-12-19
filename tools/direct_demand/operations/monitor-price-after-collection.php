@@ -1783,7 +1783,26 @@ try{
             if($nightGate['blocked'])$out['error']=$nightGate['reason'];
             hook_output_and_exit($out,$lock);
         }
-        $state['nightly_cycle']=$nightGate['cycle'];hook_append($lock,$state);
+        $recover=false;
+        if($native && $standing && !$inspect){
+            $proof=priceOriginalBatchProof();
+            $marker=$state['price_original_settlement']??null;
+            $matches=0;
+            foreach($proof['prior_telegram_children'] as $tv=>$child){
+                $prior=$state['telegram_pending'][$tv]??null;
+                if($prior!==null && hash('sha256',json_encode($prior,JSON_THROW_ON_ERROR))===$child['plan']['pending_sha256'])$matches++;
+            }
+            if($matches>0){
+                hook_need($matches===3 && $marker===null && $history['state']===$state,'inspect_original_batch');
+                $state=priceRecoverNativeBatch($lock,$private,$history,$standingRaw,$nativeReceipt,
+                    $startedAt,$checkWindow,$nightGate['cycle']);
+                $recover=true;
+                $out['original_recovery']=['registry_verified'=>[949,64914],'expired_without_write'=>[1255],'provider_writes'=>0];
+            }
+        }
+        if(!$recover){
+            $state['nightly_cycle']=$nightGate['cycle'];hook_append($lock,$state);
+        }
     }
     if($state['pending']!==null){
         hook_need(!$inspect,'hook_pending_operation_inspect_journal');

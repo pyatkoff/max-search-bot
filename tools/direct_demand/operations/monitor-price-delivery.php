@@ -129,7 +129,19 @@ function delivery_telegram(array $row,array $snapshot,array $price,array &$state
     $tv=$row['tourvisor_hotel_id'];
     $registry=new ChannelPostRegistryService(ConversationDb::connection());
     if(isset($state['telegram_pending'][$tv])){
-        delivery_confirm_telegram($tv,$registry,$state,$lock,$out);
+        // This read settles a previously started edit, never the queued offer.
+        $pending=$state['telegram_pending'][$tv];
+        $record=$pending['mark']['record_id']??null;
+        $source=$pending['receipt_sha256']??null;
+        $url=$row['posts']['telegram']??null;
+        hook_need(is_string($source) && preg_match('/^[a-f0-9]{64}$/D',$source)===1
+            && is_string($url) && $url!=='' && ($pending['plan']['url']??null)===$url
+            && is_string($record) && preg_match('/^[a-f0-9]{64}$/D',$record)===1
+            && ($pending['operation']??null)==='commercial-monitor-price-h'.$tv.'-'.$record
+            && ($state['holds'][$tv]['operation']??null)!==$pending['operation'],
+            'telegram_prior_binding_changed');
+        delivery_confirm_telegram($tv,$registry,$state,$lock,$out,true);
+        $out['channel_delivery']['telegram']['held'][$tv]='telegram_prior_only';
         return;
     }
     $op=monitor_price_operation($price);

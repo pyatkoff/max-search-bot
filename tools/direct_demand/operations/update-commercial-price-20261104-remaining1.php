@@ -283,7 +283,7 @@ try {
         'services/ConversationRecordClock.php'=>'8f1d5b9a4888174a0867408594a164fc776ddbe4',
         'services/ChannelPostButtonTransport.php'=>'96732057da765a833df339e41a2c470eaedcec0a',
         'services/ChannelPostMediaService.php'=>'c9e63c252ae819121def5fada285a14283144de7',
-        'services/ChannelPostRegistryService.php'=>'50ee427b7fb22b49b6277681a6d7edba427cde72',
+        'services/ChannelPostRegistryService.php'=>'7a157f6226baa43d030d6bda65dd2c83bcab24a3',
         'services/ChannelPostReconciliationService.php'=>'9ab5eb8af649a7dd1079071bd086f515f1ffb775',
         'services/MaxTransport.php'=>'9401ae0787779997fe2fa399837e18789d17ca0e',
         'services/ProjectConfig.php'=>'63c17c8103412f8cff8cdcc4bbb062e744106af9',

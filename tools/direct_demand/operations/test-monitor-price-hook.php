@@ -1154,7 +1154,7 @@ hook_test_check(count($monitorPins)===23
     &&$monitorPins['services/ChannelPostAutomationService.php']==='9f131fb514cc0261a1e85febba0a516be3eafb91'
     &&$monitorPins['services/ChannelPostButtonTransport.php']==='96732057da765a833df339e41a2c470eaedcec0a'
     &&$monitorPins['services/ChannelPostMediaService.php']==='c9e63c252ae819121def5fada285a14283144de7'
-    &&$monitorPins['services/ChannelPostRegistryService.php']==='50ee427b7fb22b49b6277681a6d7edba427cde72'
+    &&$monitorPins['services/ChannelPostRegistryService.php']==='7a157f6226baa43d030d6bda65dd2c83bcab24a3'
     &&$monitorPins['services/ChannelPostReconciliationService.php']==='9ab5eb8af649a7dd1079071bd086f515f1ffb775'
     &&$monitorPins['services/MaxTransport.php']==='9401ae0787779997fe2fa399837e18789d17ca0e','reviewed_monitor_pins_missing');
 $bundlePath=tempnam(sys_get_temp_dir(),'monitor-pin-test-');
@@ -1225,6 +1225,11 @@ foreach([
     $runtimeFixturePins=$monitorPins;$runtimeFixturePins[$path]=$previousPin;
     hook_test_reject(static fn()=>hook_test_runtime(),'pre_pr1745_surface_accepted_'.$path);
 }
+
+// The scheduled package must reject the registry from before APP #2168.
+$runtimeFixturePins=$monitorPins;
+$runtimeFixturePins['services/ChannelPostRegistryService.php']='50ee427b7fb22b49b6277681a6d7edba427cde72';
+hook_test_reject(static fn()=>hook_test_runtime(),'pre_pr2168_registry_accepted');
 
 // Preserve the older pre-PR1612 Registry rejection as a separate historical case.
 $runtimeFixturePins=$monitorPins;$runtimeFixturePins['services/ChannelPostRegistryService.php']='7304af19cc19666f00ca4ead1b04c2bdce719646';
