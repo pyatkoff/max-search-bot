@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import hashlib, subprocess, sys
 bundle = Path(sys.argv[1]).read_bytes()
-if hashlib.sha256(bundle).hexdigest() != 'be3b7d3fe91a231c03915d4d2b49aa71792dbd6addd4b2bc86dffc58b92e429e':
+if hashlib.sha256(bundle).hexdigest() != 'd5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564':
     raise SystemExit('Recheck the journal helpers against the new bundle')
 lines = bundle.decode().splitlines(True)
 # Import the journal writer, child append, parent assertion and parent append only.

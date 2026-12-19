@@ -397,7 +397,7 @@ function monitor_price_observation(array $snapshot,int $tourvisorId,int $now,boo
             &&isset(monitor_price_meals()[$offer['mealId']??0]),'monitor_terms_invalid');
         $day=$offer['departureDate']??'';
         monitor_price_require(is_string($day)&&preg_match('/\A\d{4}-\d{2}-\d{2}\z/D',$day)===1
-            &&gmdate('Y-m-d',strtotime($day)?:0)===$day&&$day>=($scope['dateFrom']??'9999')&&$day<=($scope['dateTo']??''),'monitor_departure_invalid');
+            &&checkdate((int)substr($day,5,2),(int)substr($day,8,2),(int)substr($day,0,4))&&$day>=($scope['dateFrom']??'9999')&&$day<=($scope['dateTo']??''),'monitor_departure_invalid');
         foreach(['currentPriceVerified','fullPackagePriceVerified','availabilityVerified'] as $flag)monitor_price_require(($offer[$flag]??null)===false,'monitor_verification_claim_invalid');
         monitor_price_require(array_key_exists('fuelIncluded',$offer)&&$offer['fuelIncluded']===null
             &&($offer['source']??null)==='scheduled_monitor'&&($offer['priceKind']??null)==='listing_observation','monitor_price_basis_invalid');

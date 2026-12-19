@@ -13,6 +13,28 @@ $tv=(int)$hotel['tourvisorHotelId'];
 $row=array_column($rows,null,'tourvisor_hotel_id')[$tv];
 $snapshot=$hotel['source'];$now=strtotime($snapshot['generatedAt']);
 $price=monitor_price_observation($snapshot,$tv,$now);
+// MAX2 and the publisher must agree on calendar days in every runtime zone.
+$zone=date_default_timezone_get();
+try {
+    foreach(['UTC','Europe/Moscow','Europe/Kaliningrad','America/New_York'] as $tz){
+        date_default_timezone_set($tz);
+        hook_need(monitor_price_observation($snapshot,$tv,$now)===$price,'calendar_drift');
+        foreach(['2027-02-29','2026-12-00','2026-12-29Z'] as $invalid){
+            $bad=$snapshot;
+            $bad['item']['offers'][0]['departureDate']=$invalid;
+            reject_delivery(fn()=>monitor_price_observation($bad,$tv,$now));
+        }
+    }
+}finally{date_default_timezone_set($zone);}
+$edge=$snapshot;
+$edge['observationWindowHours']=36;
+foreach($edge['item']['offers'] as &$offer){
+    $offer['ageSecondsAtExport']=36*3600-1;
+    $offer['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',$now+1);
+}
+unset($offer);
+hook_need(monitor_price_observation($edge,$tv,$now)['record_id']===$price['record_id'],'early_expiry');
+reject_delivery(fn()=>monitor_price_observation($edge,$tv,$now+1,false));
 $hash=str_repeat('b',64);
 $binding=$row['feed_binding'];$blocks=[];
 foreach(['max','telegram'] as $channel){
