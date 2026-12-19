@@ -2082,7 +2082,7 @@ final class ChannelPostRegistryService
             $priorSnapshot = json_decode((string)($prior['snapshot_json'] ?? ''), true) ?: [];
             if (!$prior || $prior['state'] !== 'sent' || $prior['claim_token'] !== null || $prior['claimed_at'] !== null
                 || (int)$prior['version_number'] + 1 !== $current['version_number']
-                || ($priorSnapshot['attachments'] ?? null) !== $current['snapshot']['attachments']
+                || !self::sameOriginalTelegramPhoto($priorSnapshot, $current, $evidence)
                 || ($priorSnapshot['post_url'] ?? null) !== $current['snapshot']['post_url']) throw new RuntimeException('original_edit_observation_changed');
             $event = $current['snapshot']['metadata']['source_event_id'];
             $observation = $this->fetch('SELECT version_id FROM post_observations WHERE publication_id=? AND source_event_key=?' . ($apply ? $this->lock() : ''), [$id, hash('sha256', $event)]);
@@ -2106,6 +2106,37 @@ final class ChannelPostRegistryService
             return $this->publication($id) ?? throw new RuntimeException('target_publication_changed');
         };
         return $apply ? $this->transaction($check) : $check();
+    }
+
+    // Called after the provider result, plan and current snapshot have been
+    // validated. A caption edit may refresh the file reference of the same photo.
+    private static function sameOriginalTelegramPhoto(array $prior, array $current, array $evidence): bool
+    {
+        $media = $current['snapshot']['attachments'];
+        $previous = $prior['attachments'] ?? null;
+        if ($previous === $media) return true;
+        if ($current['project_key'] !== 'anytour' || !isset($evidence['plan']['monitor_price'])
+            || !is_array($previous) || !array_is_list($previous) || count($previous) !== 1
+            || !is_array($previous[0]) || !isset($media[0])) return false;
+
+        $raw = $prior['raw_body'] ?? null;
+        if (!is_array($raw) || ($raw['chat']['type'] ?? '') !== 'channel'
+            || (string)($raw['chat']['id'] ?? '') !== $current['channel_id']
+            || (string)($raw['message_id'] ?? '') !== (string)$current['external_message_id']) return false;
+        $parsed = ChannelPostIncomingAdapter::telegramSnapshot($raw);
+        if (!$parsed || ($parsed['metadata']['capability'] ?? '') !== 'supported'
+            || $parsed['attachments'] !== $previous || $parsed['post_url'] !== $current['snapshot']['post_url']) return false;
+
+        $old = $previous[0];
+        $new = $media[0];
+        foreach ([$old, $new] as $image) {
+            if (!is_string($image['telegram_file_id'] ?? null) || trim($image['telegram_file_id']) === ''
+                || ($image['provider'] ?? '') !== 'telegram' || ($image['type'] ?? '') !== 'image'
+                || !is_string($image['file_unique_id'] ?? null) || trim($image['file_unique_id']) === ''
+                || 'telegram:'.$image['file_unique_id'] !== $evidence['plan']['photo_signature']) return false;
+        }
+        unset($old['telegram_file_id'], $new['telegram_file_id']);
+        return $old === $new;
     }
 
     private static function validateTelegramEditConfirmation(array $p, array $e): void
