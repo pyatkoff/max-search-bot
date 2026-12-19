@@ -65,12 +65,19 @@ $j['settlement_binding']=['key'=>hash('sha256',json_encode($identity)),'pending_
 [$permit,$finish]=priceSettlementMarker($j,fn()=>time()+60,fn()=>$mode!=='revoked',priceFinishOriginals($confirm,$read,fn()=>true));
 $prepare=pricePrepareOriginals($j,fn($tv)=>$inputs[$tv],$finish);
 $once=static function()use(&$grant){return ++$grant===1;};
+$path=$root.'/monitor-price-after-collection-v1.jsonl';
+$writer=fopen($path,'r+b');
+$competitor=fopen($path,'r+b');
+monitor_price_require(flock($writer,LOCK_EX|LOCK_NB),'fixture_busy');
 try{
- $final=priceLockSettlement($root,$j,$permit,$once,$prepare);
+ $final=priceLockSettlement($root,$j,$permit,$once,$prepare,$writer);
  monitor_price_require($mode==='ok'&&$final['telegram_pending']===$other,'unexpected_completion');
 }catch(RuntimeException $ex){
  if($ex->getMessage()!==(['revoked'=>'original_batch_expired','drift'=>'settlement_read_original','wrong'=>'settlement_receipt_changed','unknown'=>'inspect_original_do_not_repeat'][$mode]??''))throw $ex;
 }
+monitor_price_require(is_resource($writer)&&!flock($competitor,LOCK_EX|LOCK_NB),'writer_lock_lost');
+fclose($competitor);
+fclose($writer);
 if($mode==='revoked'){
  monitor_price_require($grant===1&&$calls===[]&&file_get_contents($root.'/monitor-price-after-collection-v1.jsonl')===$line,'changed parent');
  foreach($cases as [$p,$raw])monitor_price_require(file_get_contents($root.'/'.$p['operation'].'/receipt.jsonl')===$raw,'changed child');

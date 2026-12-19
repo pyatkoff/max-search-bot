@@ -5,16 +5,21 @@ declare(strict_types=1);
 /** Enter only from the native recovery carrier after its timer, preparer and collector locks.
  * Holds the parent and all original children through the final readback.
  * The upstream one-use permit must be consumed durably by the carrier. */
-function priceLockSettlement(string $root,array $expected,Closure $permit,Closure $consume,Closure $prepare):mixed {
+function priceLockSettlement(string $root,array $expected,Closure $permit,Closure $consume,Closure $prepare,$parentLock=null):mixed {
     $locks=[];$bound=[];
     try {
-        $open=static function(string $path,int $bytes,string $sha,bool $parent=false)use(&$locks,&$bound){
+        $open=static function(string $path,int $bytes,string $sha,bool $parent=false)use(&$locks,&$bound,$parentLock){
             clearstatcache(true,$path);
             monitor_price_require(realpath($path)===$path&&!is_link($path)&&is_file($path),'original_path');
-            $f=fopen($path,'r+b');
-            monitor_price_require(is_resource($f),'original_open');
-            $locks[]=$f;
-            monitor_price_require(flock($f,LOCK_EX|LOCK_NB),'original_busy');
+            if($parent && $parentLock!==null){
+                $f=$parentLock;
+                monitor_price_require(is_resource($f),'original_parent_missing');
+            }else{
+                $f=fopen($path,'r+b');
+                monitor_price_require(is_resource($f),'original_open');
+                $locks[]=$f;
+                monitor_price_require(flock($f,LOCK_EX|LOCK_NB),'original_busy');
+            }
             $a=fstat($f);$b=lstat($path);
             monitor_price_require($a['nlink']===1 && $a['size']===$bytes && $bytes>0 && $a['dev']===$b['dev'] && $a['ino']===$b['ino'],'original_identity');
             $offset=$parent?max(0,$bytes-4194304):0;
