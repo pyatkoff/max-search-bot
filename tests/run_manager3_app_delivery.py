@@ -13,6 +13,7 @@ import run_manager3_build_source as fixture
 from manager3_journal_cases import JournalCases
 from manager3_delivery_lock_cases import DeliveryLockCases
 from manager3_delivery_v2_lock_cases import IndependentLockCases
+from manager3_inspect_supervisor_cases import SupervisorCases
 from run_manager3_ui_pair import fixture_record
 from manager3_build_source import _digest
 import deploy_app_writer_state as writer
