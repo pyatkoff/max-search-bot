@@ -75,6 +75,21 @@ class PromotedPricesTest(unittest.TestCase):
                     incomplete = prepare(snapshot(("max", BLOCK, "102233")), NOW, target_file=file)
                     self.assertEqual(self.seagull_hold(incomplete), "missing_or_duplicate_feed_offer")
 
+    def test_transferred_telegram_target_requires_exact_combined_feed_address(self):
+        target = read_targets(TARGET_FILE.read_bytes())[415]["telegram"]
+        pair = ET.fromstring(snapshot(("max", BLOCK, "102233"), ("tg", BLOCK, "102233")))
+        telegram = pair.find(".//offer[@id='tg_415']/url")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "scope.json"
+            path.write_text(json.dumps([target]), encoding="utf-8")
+            wrong = prepare(ET.tostring(pair, encoding="utf-8"), NOW, target_file=path, exact_telegram_url=True)
+            self.assertEqual(self.seagull_hold(wrong), "telegram_destination_changed")
+            telegram.text = target["url"]
+            exact = prepare(ET.tostring(pair, encoding="utf-8"), NOW, target_file=path, exact_telegram_url=True)
+            self.assertEqual(exact["eligible_hotels"], 1)
+            self.assertEqual(exact["plans"][0]["telegram_publication_id"], target["publication_id"])
+            self.assertNotIn("max_publication_id", exact["plans"][0])
+
     def test_publication_hold_is_independent_of_its_sibling_and_of_price_availability(self):
         targets = read_targets(TARGET_FILE.read_bytes())[415]
         max_held = dict(targets["max"], hold="protected_post", button_url_sha256="a" * 64)

@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 MOSCOW = ZoneInfo("Europe/Moscow")
 MAX_XML_BYTES = 4_000_000
 TARGET_FILE = Path(__file__).resolve().parents[1] / "config" / "promoted_hotel_price_targets.json"
+TRANSFER_TARGET_FILE = TARGET_FILE.with_name("promoted_hotel_price_transfers_204.json")
 HOLD_REASONS = ("protected_post", "pending_content_verification")
 POST_URLS = {
     "max": re.compile(r"https://max[.]ru/anytour/[A-Za-z0-9_-]{1,100}"),
@@ -110,7 +111,7 @@ def read_targets(raw: bytes) -> dict:
     return hotels
 
 
-def prepare(xml: bytes, now: datetime, *, target_file: Path = TARGET_FILE) -> dict:
+def prepare(xml: bytes, now: datetime, *, target_file: Path = TARGET_FILE, exact_telegram_url: bool = False) -> dict:
     if now.tzinfo is None:
         raise ValueError("timezone_required")
     now = now.astimezone(MOSCOW)
@@ -148,6 +149,11 @@ def prepare(xml: bytes, now: datetime, *, target_file: Path = TARGET_FILE) -> di
             if len(max_items) != 1 or len(tg_items) != 1:
                 raise ValueError("missing_or_duplicate_feed_offer")
             maximum = parse_offer(max_items[0], now)
+            if exact_telegram_url and (
+                set(writable) != {"telegram"}
+                or tg_items[0].findtext("url") != writable["telegram"]["url"]
+            ):
+                raise ValueError("telegram_destination_changed")
             telegram = parse_offer(tg_items[0], now)
             if maximum != telegram:
                 raise ValueError("platform_offer_mismatch")
@@ -194,13 +200,16 @@ def revise_caption(caption: str, block: str, *, telegram: bool) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("xml", help="Combined feed snapshot, or - for stdin")
+    parser.add_argument("--transferred-204", action="store_true", help="use the pinned existing Telegram transfer targets")
     args = parser.parse_args()
     if args.xml == "-":
         xml = sys.stdin.buffer.read(MAX_XML_BYTES + 1)
     else:
         with Path(args.xml).open("rb") as stream:
             xml = stream.read(MAX_XML_BYTES + 1)
-    print(json.dumps(prepare(xml, datetime.now(MOSCOW)), ensure_ascii=False))
+    target = TRANSFER_TARGET_FILE if args.transferred_204 else TARGET_FILE
+    print(json.dumps(prepare(xml, datetime.now(MOSCOW), target_file=target, exact_telegram_url=args.transferred_204),
+                     ensure_ascii=False))
 
 
 if __name__ == "__main__":
