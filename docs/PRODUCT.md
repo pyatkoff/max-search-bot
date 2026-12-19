@@ -94,6 +94,73 @@ arrivals appear after an explicit refresh. The overview does not fetch provider
 media, mark messages read or create a new offer. Its modal and original-message
 navigation retain the current reply, selected files and transcript position.
 
+## Manager3 prototype review
+
+Apply the relevant methods below to the [Manager3 read-only workspace](../manager3/README.md).
+Record the exact UI source and the behavior under review. The bundled interface,
+an independent UI package and the installed version can differ. Use synthetic
+conversations, local fixtures and the existing [shell tests](../tests/visual/manager3-shell.spec.js).
+Keep Manager2 responsibilities unchanged. No real messages, assignments, read
+receipts, provider requests or server edits are part of a prototype review.
+
+1. **[UI Research](https://aiforui.dev/skills/ui-research).** For an open decision,
+   ask a specific question, such as how to reveal a match outside a channel
+   without losing a draft. Compare 4–6 sources including inbox products, another
+   field, an open implementation and a platform or accessibility guideline.
+   Compare initial, empty, loading, error and return states, keyboard, touch,
+   motion and labels. Cite each observation as measured, read in code, documented
+   or seen in a screenshot. Give one recommendation, its rationale and any gaps.
+   Use public examples only. Keep customer data and internal screenshots private.
+2. **[Prototype](https://aiforui.dev/skills/prototype).** When there is a real
+   choice, compare distinct interactions, usually three, in one local switcher.
+   Hold the fixture and starting position constant. For example, count actions
+   to resume the right reply and record any wrong-recipient selection. Explain
+   tradeoffs and keep the approved baseline until the owner chooses. Exclude the
+   switcher and discarded variants from delivery.
+3. **[Break UI](https://aiforui.dev/skills/break-ui).** Pair an ordinary fixture
+   with namesakes across MAX and Telegram, long names, missing avatars, repeated
+   dates, multiple trips, empty filters and delayed reads. Check the recipient,
+   channel, trip, cursor and manual text on return. A late reply or a stale Ghost
+   must never appear in another conversation. Save the smallest failing case
+   and a nearby valid control.
+4. **[Mobile Native](https://aiforui.dev/skills/mobile-native).** Check the list,
+   search and editor at the [project widths](../AGENTS.md#evidence-and-verification)
+   and the relevant short viewport. Check tap targets, scroll restoration,
+   keyboard occlusion, focus return, safe areas and zoom. Distinguish moving
+   focus within the app from losing window focus. Record physical device results
+   separately from emulation and name any untested behavior.
+5. **[Fix Layout Shift](https://aiforui.dev/skills/fix-layout-shift).** With a cold
+   cache on phone and desktop, delay local avatars, fonts, list refreshes and
+   the suggestion panel. Record row position, reading anchor and editor controls
+   before and after each arrival. Check that the row under a pending tap still
+   belongs to the intended conversation. Separate intended scrolling from late
+   movement. Fix the source of a confirmed shift and compare recordings and
+   displacement under identical conditions.
+6. **[Learn Taste](https://aiforui.dev/skills/learn-taste).** Reuse approved
+   decisions before starting. After feedback, propose a rule with its scope,
+   source, stated reason and a check. Keep inferred reasons open for confirmation.
+   Record only confirmed preferences in the existing design record or relevant
+   product section. Identify superseded decisions and use a regression for
+   objective constraints. A local preference cannot change handoff policy.
+
+**Combined check for interfaces with channel search and drafts.** Load two
+conversations with the same display name. Only Telegram B has “Тур 19” in its
+preview. Edit the reply for the second trip in MAX A and return to the list.
+Filter to MAX and search for “Тур 19”. Choose “Показать во всех каналах”.
+The query stays and focus moves to B without opening it. Open B explicitly.
+Check that B has no draft or suggestion from A. Clear the query and return
+to A in the same active workspace. Verify its selected trip and manual draft.
+Changing trips invalidates the previous confirmation and preview.
+
+Run independent controls with a fresh fixture each time. A query with no
+matches anywhere offers no broader search. Delay a suggestion for A until B
+is open and check that B stays unchanged. Window blur, hiding the workspace,
+loss of admission or a failed read must each clear drafts.
+
+Report the evidence, untested states and the [recurrence check](AUTOPILOT.md#manager3-recurring-defects)
+in the existing review. Apply focused checks to small changes. Preserve all
+required verification and independent release rules.
+
 ## Media
 
 Customer ↔ manager communication should support photo, video, audio/voice and common files through the same protected conversation model. Text-only behavior must remain intact when media is unavailable.

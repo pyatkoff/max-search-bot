@@ -9,6 +9,8 @@ This is the default execution order for autonomous work.
 3. Read the newest production snapshot/diagnostics artifact.
 4. Inspect fresh live conversations first, including exact customer input and bot/manager replies.
 5. Classify evidence using the repository priority order.
+   For Manager3, use the [prototype review](PRODUCT.md#manager3-prototype-review)
+   for UX decisions and [check recurring defects](#manager3-recurring-defects) for fixes.
 6. If a production/user defect is confirmed, fix only that defect plus the smallest required regression.
 7. If no higher-priority defect exists, take the smallest useful roadmap slice.
 8. Verify the changed behavior with the focused regression and relevant actual-source UI first; then run the required CI selected for the complete final diff.
@@ -47,6 +49,39 @@ A defect is actionable when there is enough evidence to describe:
 - a regression that would fail before the fix and pass after it.
 
 Avoid speculative behavior changes when only old/historical diagnostic noise exists.
+
+### Manager3 recurring defects
+
+For each Manager3 fix, review the affected transition. At the existing periodic
+audit, [review recent fixes](https://aiforui.dev/prompts#last-week-of-bugfixes)
+from the past seven days of active work, or the completed milestone. Use existing
+PRs, diffs, regression results and approved redacted evidence. Keep this review
+in the current task. It creates no scheduler, release, queue or customer action.
+
+1. Group distinct failures by the first wrong transition and violated rule.
+   Count a source fix, its repackaging, retries and acceptance once. Separate
+   feature additions and release operations from user-visible regressions.
+2. [Map the states](https://aiforui.dev/prompts#implicit-state-machines) for the
+   affected path. Record the initial channel, conversation, trip and read version,
+   the event, expected state, actual state and which owner applied the change.
+   Check what must survive, what must clear and when to ignore a late response.
+3. For two or more independent failures of the same rule, link the cases,
+   explain which test missed the second path and check for a shared cause.
+   If uncertain, name a hypothesis and one observation that would disprove it.
+   Similar labels alone cannot establish the same root cause.
+4. Within the approved fix, extend the closest existing test using synthetic
+   data. Show the failure before the change, then verify the fix and a nearby
+   valid case. Record evidence and remaining limits in the PR or checkpoint.
+   Otherwise record the proposed prevention only. If no repeat is established,
+   state the reviewed scope and that result in one line.
+
+**Example.** [#2063](https://github.com/pyatkoff/max-search-bot/pull/2063)
+covers a match outside Ideas and [#2143](https://github.com/pyatkoff/max-search-bot/pull/2143)
+covers a match outside the selected channel. These are related empty states.
+The changes alone do not prove a recurring bug. For the
+[Manager3 prototype review](PRODUCT.md#manager3-prototype-review), compare a
+hidden match with a genuine miss. Offer a wider scope only when a loaded match
+exists there. Preserve the query and keep the draft bound to its recipient.
 
 ## PR size
 
@@ -151,5 +186,8 @@ Never substitute one for another.
 Issue #55 stores current checkpoints and next priorities. Durable rules belong in repository docs so a new session does not need to reconstruct them from hundreds of comments.
 
 ## Periodic full audit
+
+Include the [Manager3 recurrence check](#manager3-recurring-defects) when the
+review covers Manager3.
 
 Do not only reread recently changed files. Periodically re-audit the repository architecture, hot paths, production diagnostics and live UX. For user-facing surfaces, include responsive visual QA when screenshot tooling/artifacts are available.
