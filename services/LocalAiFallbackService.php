@@ -188,6 +188,24 @@ class LocalAiFallbackService
             : null;
     }
 
+    // Apply before both source qualification and ordinary model writes.
+    public static function guardMonthAges(string $text, array $current, array $params): array
+    {
+        if (!isset($params['child_ages']) || !preg_match('/\d\s*(?:месяц|мес(?!\p{L}))|\bдо\s+года\b/ui', $text)) return $params;
+        $children = (int)($current['children'] ?? 0);
+        if (preg_match('/реб[её]н|дет[иея]|взросл/ui', $text)) {
+            $children = (int)($params['children'] ?? $children);
+            $ages = self::explicitChildAges($text, $children);
+        } else {
+            // An age-only correction cannot change the party size.
+            unset($params['children']);
+            $ages = NeedValueResolver::resolve('child_ages', $text, ['children'=>$children])['value'] ?? null;
+        }
+        if (is_array($ages)) $params['child_ages'] = $ages;
+        else unset($params['child_ages']);
+        return $params;
+    }
+
     private static function explicitChildAges(string $text, int $children): ?array
     {
         if ($children < 1 || $children > 3) return null;
@@ -199,7 +217,7 @@ class LocalAiFallbackService
         $month = '(?:месяц(?:а|ев)?|мес\.?)(?!\p{L})';
         $separator = '(?:\s*[,;]\s*|\s+и\s+|\s+)';
         $yearAge = '[0-9]{1,2}\s*'.$year.'(?!\p{L})(?:\s*(?:и\s+)?[0-9]{1,3}\s*'.$month.')?';
-        $explicitAge = '(?:'.$yearAge.'|[0-9]{1,3}\s*'.$month.')';
+        $explicitAge = '(?:'.$yearAge.'|[0-9]{1,3}\s*'.$month.'|до\s+года)';
         $ages = '(?:(?:'.$explicitAge.'|[0-9]{1,2})'.$separator.')*'.$explicitAge;
         $plain = '(?:реб[её]н(?:ок|ка|ку|ков)|дет(?:и|ей|ям))(?!\p{L})'
             .'\s*(?:[,:(]\s*)?(?:(?:в\s+возрасте|возраст(?:ом)?)\s*[:—-]?\s*)?'.$ages;

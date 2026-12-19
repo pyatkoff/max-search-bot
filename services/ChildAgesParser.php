@@ -13,7 +13,9 @@ class ChildAgesParser
 
         // Explicit months are not completed years. Keep the existing integer-year
         // storage contract, without guessing a birth date or age at a future trip.
-        if (preg_match('/месяц|(?<![а-яё])мес/ui', $lower)) {
+        if (preg_match('/месяц|(?<![а-яё])мес|\bдо\s+года\b/ui', $lower)) {
+            $list = self::parseInfantList($lower, $childrenCount);
+            if ($list !== null || preg_match('/\bдо\s+года\b/ui', $lower)) return $list;
             return self::parseExplicitMonthAges($lower, $childrenCount);
         }
 
@@ -56,7 +58,31 @@ class ChildAgesParser
         return array_fill(0, $childrenCount, $age);
     }
 
-    /** Month-bearing replies require explicit units for every child. */
+    // Only split a complete list with an explicit separator per sibling.
+    // Otherwise leave compound ages such as "1 год и 6 месяцев" intact.
+    private static function parseInfantList(string $text, int $childrenCount): ?array
+    {
+        $text = preg_replace('/^(?:детям|дети|детей|реб[её]н(?:ка|ку|ок|ков)|малышу)\s*[,:(]?\s*/ui', '', $text);
+        $parts = preg_split('/\s*[,;]\s*|\s+и\s+/ui', $text);
+        if (count($parts) !== $childrenCount) return null;
+        $ages = [];
+        foreach ($parts as $part) {
+            if (preg_match('/^до\s+года$/ui', $part)) {
+                $age = 0;
+            } elseif (preg_match('/^(\d{1,3})\s*(?:месяц(?:а|ев)?|мес\.?)$/ui', $part, $m)) {
+                $age = intdiv((int)$m[1], 12);
+            } elseif (preg_match('/^(\d{1,2})(?:\s*(?:лет|года?|г\.?))?$/ui', $part, $m)) {
+                $age = (int)$m[1];
+            } else {
+                return null;
+            }
+            if ($age > 17) return null;
+            $ages[] = $age;
+        }
+        return $ages;
+    }
+
+    /** Other month-bearing replies require explicit units for every child. */
     private static function parseExplicitMonthAges(string $text, int $childrenCount): ?array
     {
         // Ranges, approximate ages and additional numeric details need clarification.

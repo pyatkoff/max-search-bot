@@ -71,6 +71,13 @@ $sharedAgeCases = [
     ['shared zero age is preserved', 'Детям по 0 лет', 2, [0, 0]],
     ['compound infant age stays one child', '1 год 11 месяцев', 1, [1]],
     ['mixed explicit units stay distinct', '5 лет, 7 месяцев', 2, [5, 0]],
+    ['years and months for one', '8 лет и 5 месяцев', 1, [8]],
+    ['years and months for siblings', '8 лет и 5 месяцев', 2, [8, 0]],
+    ['short sibling ages', '8 и 5 мес.', 2, [8, 0]],
+    ['infant last', '12, 8, 5 месяцев', 3, [12, 8, 0]],
+    ['infant first', 'до года и 6 лет', 2, [0, 6]],
+    ['under one', 'до года', 1, [0]],
+    ['months above year', '8, 19 месяцев', 2, [8, 1]],
     ['ordinary two-age list remains a list', '1 12 лет', 2, [1, 12]],
 ];
 foreach ($sharedAgeCases as [$label, $text, $count, $expected]) {
@@ -81,6 +88,12 @@ foreach ($sharedAgeCases as [$label, $text, $count, $expected]) {
 }
 
 foreach ([
+    ['no implicit years for a single child', '8 и 5 месяцев', 1],
+    ['no extra child', '8, 5 месяцев', 3],
+    ['negation cannot become zero', 'не до года', 1],
+    ['ambiguous range', '8-10, 5 месяцев', 2],
+    ['invalid older sibling', '18, до года', 2],
+    ['no implicit age from a date', 'вылет 8, 5 месяцев', 2],
     ['a single number never fills two ages', '7', 2],
     ['no child count is invented', 'Обоим по 7', 0],
     ['both contradicts one saved child', 'Обоим по 7', 1],
