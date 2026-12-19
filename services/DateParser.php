@@ -169,6 +169,14 @@ class DateParser
         return self::buildDate((int)$m[1], $month, self::normalizeYear($year, $month));
     }
 
+    private static function firstAfter(int $day, int $month, int $year): array
+    {
+        $boundary = self::buildDate($day, $month, $year);
+        if ($boundary === '') return [];
+        $first = DateTimeImmutable::createFromFormat('!d.m.Y', $boundary)->modify('+1 day');
+        return ['date'=>$first->format('d.m.Y'), 'month'=>(int)$first->format('n'), 'year'=>(int)$first->format('Y')];
+    }
+
     public static function resolveDate(string $text): array
     {
         // A whole-message correction names the replacement after "а". Never
@@ -232,6 +240,9 @@ class DateParser
             $day = (int)$m[1];
             $month = (int)$m[2];
             $year = self::normalizeYear(isset($m[3]) ? (string)$m[3] : '', $month);
+            if (preg_match('/(?<!\p{L})посл(?:е|\.)?\s+'.preg_quote($m[0], '/').'(?!\d)/iu', $text)) {
+                return self::firstAfter($day, $month, $year);
+            }
             if (checkdate($month, $day, $year)) {
                 return ['date'=>sprintf('%02d.%02d.%04d',$day,$month,$year), 'month'=>$month, 'year'=>$year];
             }
@@ -277,7 +288,9 @@ class DateParser
         elseif (preg_match('/(?:в\s+)?кон(?:ец|це|ца)\s+[а-яё]+/ui', $text)) $day = self::endOfMonthAnchorDay($month, $year);
         elseif (preg_match('/(?:в\s+)?10(?:-?х|-?е|ые)?\s+числ(?:ах|а)?\s+[а-яё]+/ui', $text)) $day = 15;
         elseif (preg_match('/(?:в\s+)?20(?:-?х|-?е|ые)?\s+числ(?:ах|а)?\s+[а-яё]+/ui', $text)) $day = 25;
-        elseif (preg_match('/после\s+(\d{1,2})\s+[а-яё]*'.preg_quote($stem,'/').'[а-яё]*/ui', $text, $m)) $day = min(28, ((int)$m[1])+1);
+        elseif (preg_match('/(?<!\p{L})посл(?:е|\.)?\s+(\d{1,2})\s+'.preg_quote($stem,'/').'[а-яё]*/ui', $text, $m)) {
+            return self::firstAfter((int)$m[1], $month, $year);
+        }
         elseif (preg_match('/\b(\d{1,2})\s+[а-яё]*'.preg_quote($stem,'/').'[а-яё]*/ui', $text, $m)) $day = (int)$m[1];
 
         if ($day > 0 && checkdate($month, $day, $year)) {

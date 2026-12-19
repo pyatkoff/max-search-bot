@@ -25,8 +25,22 @@ class LocalAiFallbackService
         ];
     }
 
+    /** A complete party answer, optionally following a city sentence. No guessed ages. */
+    public static function familyAnswer(string $text): ?array
+    {
+        if (!preg_match('/\A\s*(?:([\p{L} -]+)[.,]\s+)?([1-6]|\p{L}+)\s+взросл(?:ых|ый|ая)\s*[,;]?\s+'
+            .'(дети\s+\d{1,2}(?:(?:\s+и\s+|,\s*)\d{1,2}){1,2}\s+(?:лет|года?))[.!]?\s*\z/ui', $text, $m)) return null;
+        $adults = AdultsParser::parse($m[2].' взрослых');
+        $children = preg_match_all('/\d+/u', $m[3]);
+        $ages = self::explicitChildAges($m[3], $children);
+        if ($adults === null || $ages === null) return null;
+        return ['prefix'=>trim($m[1]), 'party'=>['adults'=>$adults,'children'=>$children,'child_ages'=>$ages]];
+    }
+
     public static function parameters(string $userText, array $current): array
     {
+        $family = self::familyAnswer($userText);
+        if ($family) return $family['party'];
         $params = [];
         $localText = self::lower($userText);
 

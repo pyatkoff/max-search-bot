@@ -15,6 +15,14 @@ function dcrCheck(string $name, bool $ok): void {
 
 $chatId = -926082702;
 DateContextResolver::clear($chatId);
+foreach (['после 18 февраля 2032'=>'19.02.2032','Посл 18.02.32'=>'19.02.2032',
+    'вылет после 18.02.2032'=>'19.02.2032','после 28 февраля 2032'=>'29.02.2032',
+    'после 29 февраля 2032'=>'01.03.2032','после 31.12.2032'=>'01.01.2033',
+    'с 18 февраля 2032'=>'18.02.2032','после 31.02.2032'=>''] as $phrase=>$expected) {
+    dcrCheck('departure boundary '.$phrase, AiDateContextService::resolveLocal($chatId,$phrase)['date']===$expected);
+}
+DateContextResolver::clear($chatId);
+
 
 // The AI conversation owns the meaning of two endpoints. The legacy scalar
 // parser below still serves wizard and compatibility callers.
