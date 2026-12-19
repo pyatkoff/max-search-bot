@@ -112,8 +112,9 @@ final class Manager3ConversationSnapshot
     private static function ready(PDO $pdo, int $cid, int $source, int $owner): bool
     {
         $where = "FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
-            AND status='ready' AND expires_at>?";
-        $args = [ManagerPreparedReplyService::automaticJobId($cid, $source), $owner, gmdate('Y-m-d H:i:s')];
+            AND status='ready' AND prepared_at>?";
+        $args = [ManagerPreparedReplyService::automaticJobId($cid, $source), $owner,
+            gmdate('Y-m-d H:i:s',time()-ManagerPreparationEligibility::WINDOW_SECONDS)];
         // A completed decision may intentionally have no draft. Only an explicit
         // JSON boolean false rules one out. Never fetch the proposal here.
         try {

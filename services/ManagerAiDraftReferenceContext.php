@@ -106,9 +106,18 @@ final class ManagerAiDraftReferenceContext
             return $result;
         }
         if (!$raw) { $result['reason']='catalog_empty'; return $result; }
+        // One in-process entry, only for the public route projection. Always
+        // read SQL first: names/flags can change without a new sync timestamp.
+        // Retain neither chat text nor authorization, and re-evaluate time below.
+        static $last = null;
+        $textKey = hash('sha256',serialize($texts));
+        if ($last !== null && $last['textKey'] === $textKey && $last['raw'] === $raw) {
+            return self::catalogAt($last['projection'],$last['oldest'],$last['newest'],$now);
+        }
+        $last = null;
         $truncated = count($raw)>8192;
         $counts = ['all'=>0,'direct'=>0,'charter'=>0,'direct_charter'=>0];
-        $rows = []; $forms = []; $flags = []; $oldest = $now; $stale = false;
+        $rows = []; $forms = []; $flags = []; $oldest = PHP_INT_MAX; $newest = 0;
         foreach (array_slice($raw,0,8192) as $row) {
             $kind = (string)($row['kind'] ?? '');
             $did = self::id($row['departure_id'] ?? null); $cid = self::id($row['country_id'] ?? null);
@@ -118,7 +127,7 @@ final class ManagerAiDraftReferenceContext
             }
             ++$counts[$kind];
             $synced = (int)($row['synced_at_unix'] ?? 0);
-            $stale = $stale || $synced<=0 || $synced>$now+300 || $now-$synced>86400;
+            $newest = max($newest,$synced);
             $oldest = min($oldest,$synced);
             if ($kind==='all') {
                 if (!isset($rows[$did])) $rows[$did]=['id'=>$did,'name'=>$departure,'countries'=>[]];
@@ -140,12 +149,21 @@ final class ManagerAiDraftReferenceContext
         }
         unset($departure);
         $projected=self::projectRoutes(array_values($rows),$texts,$forms);
-        return array_replace($result, ['status'=>'available','reason'=>'catalog_readable',
-            'catalog_synced_at'=>$oldest>0 ? gmdate('Y-m-d\TH:i:s\Z',$oldest) : null,
-            'catalog_stale'=>$stale, 'catalog_rows_truncated'=>$truncated,
+        $projection=array_replace($result, ['status'=>'available','reason'=>'catalog_readable',
+            'catalog_rows_truncated'=>$truncated,
             'matrix_coverage_complete'=>!$truncated && !in_array(0,$counts,true),
             'matrix_pair_counts'=>$counts, 'departure_count'=>count($rows),
             'departures'=>$projected['departures'], 'departures_truncated'=>$projected['truncated']]);
+        $last = compact('raw','textKey','projection','oldest','newest');
+        return self::catalogAt($projection,$oldest,$newest,$now);
+    }
+
+    private static function catalogAt(array $projection,int $oldest,int $newest,int $now): array
+    {
+        $asOf=min($now,$oldest);
+        $projection['catalog_synced_at']=$asOf>0 ? gmdate('Y-m-d\TH:i:s\Z',$asOf) : null;
+        $projection['catalog_stale']=$oldest<=0 || $newest>$now+300 || $now-$oldest>86400;
+        return $projection;
     }
 
     private static function binding(array $context): string
