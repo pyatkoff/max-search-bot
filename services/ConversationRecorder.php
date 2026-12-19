@@ -121,7 +121,7 @@ class ConversationRecorder
                 ||($native['from']['is_bot']??false)===true||($native['sender']['is_bot']??false)===true);
             if($bot)$metadata['is_bot']=true;
             $automatic = $projectKey==='anytour' && in_array($platform,['max','telegram'],true)
-                && !$bot && $type==='message' && trim($text)!=='' && !$pdo->inTransaction();
+                && !$bot && in_array($type,['message','contact'],true) && trim($text)!=='' && !$pdo->inTransaction();
             if($automatic){
                 try {
                     require_once __DIR__.'/ManagerAutomaticDraftDispatch.php';

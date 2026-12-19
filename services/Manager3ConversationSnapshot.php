@@ -41,7 +41,7 @@ final class Manager3ConversationSnapshot
                 $provider = __DIR__.'/ManagerAutomaticDraftService.php';
                 if (($owner === $actor || $header['role'] === 'admin') && is_file($provider)) {
                     require_once __DIR__.'/ManagerPreparationEligibility.php';
-                    $source = ManagerPreparationEligibility::source($pdo, $cid);
+                    $source = ManagerPreparationEligibility::ghostSource($pdo, $cid);
                     if ($source) {
                         require_once $provider;
                         if (self::ready($pdo, $cid, $source['id'], $owner)) {
@@ -85,7 +85,7 @@ final class Manager3ConversationSnapshot
                         && ($before['viewer_access_revision'] ?? null) === ($after['viewer_access_revision'] ?? null)
                         && $candidate['state'] === 'ready' && $candidate['latest_message_id'] === $latest
                         && $candidate['last_tourist_message_id'] === $source['id']
-                        && $source === ManagerPreparationEligibility::source($pdo, $cid)
+                        && $source === ManagerPreparationEligibility::ghostSource($pdo, $cid)
                         // The question can stay unchanged across a new button or an
                         // edit to an earlier message during the final session wait.
                         && $window === self::draftWindow(self::latestRows(
@@ -108,12 +108,12 @@ final class Manager3ConversationSnapshot
     }
 
     // Cheap negative filter only. A hit still requires the full authorization,
-    // input revision, policy, expiry and assignment checks of the canonical reader.
+    // input revision, policy, receipt and assignment checks of the canonical reader.
     private static function ready(PDO $pdo, int $cid, int $source, int $owner): bool
     {
         $where = "FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
-            AND status='ready' AND expires_at>?";
-        $args = [ManagerPreparedReplyService::automaticJobId($cid, $source), $owner, gmdate('Y-m-d H:i:s')];
+            AND status='ready'";
+        $args = [ManagerPreparedReplyService::automaticJobId($cid, $source), $owner];
         // A completed decision may intentionally have no draft. Only an explicit
         // JSON boolean false rules one out. Never fetch the proposal here.
         try {

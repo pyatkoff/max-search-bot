@@ -41,7 +41,12 @@ final class ManagerPreparationEligibility
             ? "DATE_ADD(CAST('1970-01-01 00:00:00' AS DATETIME), INTERVAL ($clock) SECOND)"
             : "datetime($clock,'unixepoch')";
         // New rows carry an explicit clock. Keep the existing predicate for legacy rows.
-        return "COALESCE($utc,{$message}.created_at) BETWEEN ? AND ? AND {$message}.id>COALESCE((SELECT MAX(human_reply.id) FROM messages human_reply WHERE human_reply.conversation_id={$conversation} AND human_reply.direction='outbound' AND human_reply.sender_type='manager'),0)";
+        return "COALESCE($utc,{$message}.created_at) BETWEEN ? AND ? AND ".self::unansweredSql($message,$conversation);
+    }
+
+    private static function unansweredSql(string $message,string $conversation): string
+    {
+        return "{$message}.id>COALESCE((SELECT MAX(human_reply.id) FROM messages human_reply WHERE human_reply.conversation_id={$conversation} AND human_reply.direction='outbound' AND human_reply.sender_type='manager'),0)";
     }
 
     public static function window(?string $now=null): array
@@ -61,10 +66,24 @@ final class ManagerPreparationEligibility
     /** Source identity is distinct from the last transcript event. */
     public static function source(PDO $pdo,int $cid,?string $now=null): ?array
     {
+        return self::latestInput($pdo,$cid,self::window($now));
+    }
+
+    /** A saved Ghost is bound to the unanswered input. The collection window only limits new work. */
+    public static function ghostSource(PDO $pdo,int $cid): ?array
+    {
+        return self::latestInput($pdo,$cid,null);
+    }
+
+    private static function latestInput(PDO $pdo,int $cid,?array $window): ?array
+    {
         $driver=(string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $condition=$window===null
+            ? self::unansweredSql('mi','mi.conversation_id')
+            : self::currentSql('mi','mi.conversation_id',$driver);
         $q=$pdo->prepare('SELECT mi.id,mi.text,mi.created_at,mi.channel,mi.metadata_json FROM messages mi WHERE mi.conversation_id=? AND mi.id='
-            .self::latestSql('mi.conversation_id',$driver).' AND '.self::currentSql('mi','mi.conversation_id',$driver));
-        $q->execute(array_merge([$cid],self::window($now)));
+            .self::latestSql('mi.conversation_id',$driver).' AND '.$condition);
+        $q->execute(array_merge([$cid],$window??[]));
         $row=$q->fetch(PDO::FETCH_ASSOC);
         if(!$row)return null;
         $row['id']=(int)$row['id'];

@@ -634,6 +634,8 @@ function preparedReplyRun(): void
     preparedReplyManager3Read();
     preparedReplyManager3Inbox();
     preparedReplyManager3Scope();
+    preparedReplyGhostLifetime();
+    preparedReplyGhostCatalogClock();
     preparedReplySolAutomatic();
     preparedReplyGhostAudit();
     require_once __DIR__.'/support/manager-supervision-regression.php';
@@ -1305,6 +1307,100 @@ function preparedReplyManager3Read(): void
     }
 }
 
+/** Synthetic timestamps exercise a real old cache entry without waiting or rewriting it on read. */
+function preparedReplyGhostLifetime(): void
+{
+    foreach ([3600, 15*3600, 4*86400] as $age) {
+        $pdo=preparedReplyFixture();
+        $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
+            ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32)");
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $text='Для поездки впятером лучше рассмотреть один номер или два?';
+        $run=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>$text]);
+        $saved=time()-$age;
+        $when=static fn(int $at):string=>gmdate('Y-m-d H:i:s',$at);
+        $pdo->mutate("UPDATE messages SET created_at='".$when($saved-5)."' WHERE id=2");
+        $source=ManagerPreparationEligibility::source($pdo,101,$when($saved));
+        $snapshot=preparedReplySnapshot();
+        $pdo->prepare("UPDATE manager_prepared_replies SET created_at=?,prepared_at=?,expires_at=?,
+            customer_input_revision=?,context_revision=? WHERE job_id=?")->execute([
+                $when($saved-3),$when($saved),$when($saved+3600),$source['revision'],$snapshot['revision'],$job]);
+        $before=$pdo->query('SELECT * FROM manager_prepared_replies')->fetchAll();
+        $writes=$pdo->cacheWrites;
+        $m2=ManagerAutomaticDraftService::suggestion(101,1,2);
+        $m3=Manager3ConversationSnapshot::read(101,static fn():int=>1);
+        preparedReplyCheck("current Ghost after $age seconds in both cabinets without extending the stored receipt",
+            $run['state']==='ready'&&($m2['draft']??null)===$text&&($m3['ghost_audit']['draft']??null)===$text
+            &&$m2['expires_at']===$m3['ghost_audit']['expires_at']&&$m2['expires_at']>$when(time()+86400)
+            &&$pdo->cacheWrites===$writes&&$pdo->query('SELECT * FROM manager_prepared_replies')->fetchAll()===$before);
+        preparedReplyCheck('normal preview keeps its own expiry and another viewer cannot use the saved reply',
+            !ManagerPreparedReplyService::prepared(101,1,$snapshot)['prepared']
+            &&ManagerAutomaticDraftService::suggestion(101,3,2)===null);
+        $pdo->mutate("UPDATE manager_prepared_replies SET expires_at=prepared_at");
+        preparedReplyCheck('invalid stored clock is not revived as a persistent Ghost',
+            ManagerAutomaticDraftService::suggestion(101,1,2)===null);
+        $pdo->mutate("UPDATE manager_prepared_replies SET expires_at='".$when($saved+3600)."'");
+        $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','Два номера','".$when(time()-4)."','telegram',NULL,'synthetic','follow-up')");
+        preparedReplyCheck('next customer input immediately hides the old text before the new job runs',
+            ManagerAutomaticDraftService::suggestion(101,1,2)===null
+            &&ManagerAutomaticDraftService::suggestion(101,1,3)===null
+            &&Manager3ConversationSnapshot::read(101,static fn():int=>1)['ghost_audit']===null);
+    }
+}
+
+function preparedReplyGhostCatalogClock(): void
+{
+    $catalog=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+    $catalog->sqliteCreateFunction('UNIX_TIMESTAMP',static fn(string $value):int=>(int)strtotime($value.' UTC'),1);
+    $catalog->exec("CREATE TABLE catalog_departures(id INTEGER PRIMARY KEY,name TEXT,name_genitive TEXT,is_active INTEGER);
+        CREATE TABLE catalog_countries(id INTEGER PRIMARY KEY,name TEXT,is_active INTEGER);
+        INSERT INTO catalog_departures VALUES(1,'Москва','Москвы',1);
+        INSERT INTO catalog_countries VALUES(4,'Турция',1),(5,'Египет',1)");
+    $tables=['catalog_departure_countries','catalog_departure_countries_direct','catalog_departure_countries_charter','catalog_departure_countries_direct_charter'];
+    $now=time();
+    foreach($tables as $table){
+        $catalog->exec("CREATE TABLE {$table}(departure_id INTEGER,country_id INTEGER,is_active INTEGER,synced_at TEXT)");
+        $catalog->exec("INSERT INTO {$table} VALUES(1,4,1,'".gmdate('Y-m-d H:i:s',$now-120)."'),(1,5,1,'".gmdate('Y-m-d H:i:s',$now-120)."')");
+    }
+    (new ReflectionProperty(HotelDatabase::class,'pdo'))->setValue(null,$catalog);
+    try {
+        $pdo=preparedReplyFixture();
+        $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
+            ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32);
+            UPDATE messages SET text='Нужен прямой рейс из Москвы в Турцию на двоих' WHERE id=2");
+        $reference=static function():array{
+            $s=preparedReplySnapshot();
+            return $s['reference_context']->forContext($s['context'])['travel_reference'];
+        };
+        $read=static function():array{
+            $m2=ManagerAutomaticDraftService::suggestion(101,1,2);
+            $m3=Manager3ConversationSnapshot::read(101,static fn():int=>1);
+            return [$m2['draft']??null,$m3['ghost_audit']['draft']??null,$m3['ok']??false];
+        };
+        $before=$reference();
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $text='На какие даты рассмотреть прямой перелёт?';
+        $run=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>$text]);
+        preparedReplyCheck('both cabinets display the same Ghost on a fresh route matrix',
+            $before['source']==='anytour_catalog_db'&&!$before['catalog_stale']
+            &&$before['departures'][0]['countries'][0]['direct']===true
+            &&$run['state']==='ready'&&$read()===[$text,$text,true]);
+        $writes=$pdo->cacheWrites;
+        foreach($tables as $table)$catalog->exec("UPDATE {$table} SET synced_at='".gmdate('Y-m-d H:i:s',$now-60)."'");
+        $after=$reference();
+        preparedReplyCheck('only the catalogue sync instant changed',
+            $before['catalog_synced_at']!==$after['catalog_synced_at']
+            &&array_replace($before,['catalog_synced_at'=>$after['catalog_synced_at']])===$after);
+        preparedReplyCheck('a clock-only catalogue sync preserves the existing Ghost in both cabinets',
+            $read()===[$text,$text,true]&&$pdo->cacheWrites===$writes);
+        $catalog->exec("UPDATE catalog_departure_countries_direct SET is_active=0 WHERE country_id=4;
+            UPDATE catalog_departure_countries_direct_charter SET is_active=0 WHERE country_id=4");
+        preparedReplyCheck('a real direct route change hides the stale Ghost in both cabinets',
+            $reference()['departures'][0]['countries'][0]['direct']===false
+            &&$read()===[null,null,true]&&$pdo->cacheWrites===$writes);
+    } finally {HotelDatabase::resetForTests();}
+}
+
 function preparedReplySolAutomatic(): void
 {
     $auditFixture=static function(string $channel='telegram'): PreparedReplyPdo {
@@ -1462,13 +1558,16 @@ function preparedReplySolAutomatic(): void
         ManagerAutomaticDraftService::request(101,3)===null
         &&is_string($waiting=ManagerAutomaticDraftService::request(101,4))
         &&(ManagerPreparedReplyService::automaticQuietRemaining($waiting)['series_end_ms']??null)===$nowMs+300);
-    $post(5,$nowMs-5000);
+    $post(5,$nowMs-16*3600*1000);
     $waiting=ManagerAutomaticDraftService::request(101,5);
     $draft=static fn(): array=>['next_action'=>'clarify','draft'=>'Откуда вылет?'];
     preparedReplyCheck('unassigned text can create and finish the same deterministic job',
         $waiting===ManagerPreparedReplyService::automaticJobId(101,5)
         &&ManagerAutomaticDraftService::run($waiting,true,$draft)['state']==='ready'
         &&ManagerAutomaticDraftService::suggestion(101,1,5)===null);
+    $overnight=time()-15*3600;
+    $pdo->prepare('UPDATE manager_prepared_replies SET created_at=?,prepared_at=?,expires_at=? WHERE job_id=?')
+        ->execute([gmdate('Y-m-d H:i:s',$overnight-1),gmdate('Y-m-d H:i:s',$overnight),gmdate('Y-m-d H:i:s',$overnight+3600),$waiting]);
     $auditor=ManagerAiDraftContextService::viewerSnapshot(101,2);
     $before=preparedReplySourceState($pdo);$writes=$pdo->cacheWrites;
     preparedReplyCheck('waiting Ghost audit never takes the conversation, regenerates or acknowledges it',
@@ -1858,8 +1957,22 @@ function preparedReplyGhostAudit(): void
         &&($waiting['clock']['received_ms']??null)===$now-20);
     $clocked(300);
     $fast=ManagerPreparedReplyService::inboundQuietGate(101,2);
-    preparedReplyCheck('new inputs keep the 300 ms window at the worker gate',
+    preparedReplyCheck('existing inputs keep the recorded 300 ms window at the worker gate',
         ($fast['series_end_ms']??null)===$now+300&&($fast['remaining_ms']??301)<=300);
+    $clocked(0);
+    $immediate=ManagerPreparedReplyService::inboundQuietGate(101,2);
+    preparedReplyCheck('a new customer message needs no quiet period',
+        $immediate['series_end_ms']===$now&&$immediate['remaining_ms']===0);
+    $job=ManagerAutomaticDraftService::request(101,2);
+    $prompt='';
+    $run=ManagerAutomaticDraftService::run($job,true,static function(string $instructions)use(&$prompt):array{
+        $prompt=$instructions;
+        return ['next_action'=>'prepare_selection','draft'=>'На сколько ночей планируете поездку?'];
+    });
+    preparedReplyCheck('an immediate input asks for a useful reply even during selection and keeps one job',
+        $run['state']==='ready'&&$run['calls']===1&&str_contains($prompt,'check_offer и prepare_selection')
+        &&ManagerAutomaticDraftService::suggestion(101,1,2)['next_action']==='prepare_selection'
+        &&ManagerAutomaticDraftService::request(101,2)===$job);
 }
 
 function preparedReplyAutomaticFreshness(): void

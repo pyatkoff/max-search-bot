@@ -62,9 +62,9 @@ final class ManagerAiDraftContextService
     }
 
     /** Worker-only read scope. Zero means no assigned owner, never a synthetic take. */
-    public static function preparationSnapshot(int $conversationId, int $owner): array
+    public static function preparationSnapshot(int $conversationId, int $owner, ?array $ghostTravel=null): array
     {
-        if ($owner > 0) return self::snapshot($conversationId, $owner);
+        if ($owner > 0) return self::capture($conversationId,$owner,false,false,$ghostTravel);
         if ($owner !== 0) return self::failure('unauthorized');
         try {
             $pdo = ConversationDb::connection();
@@ -72,11 +72,11 @@ final class ManagerAiDraftContextService
             $q = $pdo->prepare("SELECT m.id FROM managers m JOIN manager_projects mp ON mp.manager_id=m.id JOIN projects p ON p.id=mp.project_id WHERE m.is_active=1 AND m.role='admin' AND p.is_active=1 AND p.project_key=? ORDER BY m.id LIMIT 1");
             $q->execute([ProjectConfig::projectId()]);
             $admin = (int)$q->fetchColumn();
-            return $admin > 0 ? self::capture($conversationId, $admin, true) : self::failure('unauthorized');
+            return $admin > 0 ? self::capture($conversationId,$admin,true,false,$ghostTravel) : self::failure('unauthorized');
         } catch (Throwable $ignored) { return self::failure('context_unavailable'); }
     }
 
-    private static function capture(int $conversationId, int $actor, bool $waiting, bool $ownerRead=false): array
+    private static function capture(int $conversationId, int $actor, bool $waiting, bool $ownerRead=false, ?array $ghostTravel=null): array
     {
         if ($conversationId <= 0) return self::failure('invalid_conversation_id');
         if ($actor <= 0) return self::failure('unauthorized');
@@ -210,18 +210,19 @@ final class ManagerAiDraftContextService
                 (string)$conversation['channel'],$metadata,$references->forContext($context)['origin_posts']['current']??null);
             // Evidence continuity permits a ready pre-take draft to be reviewed
             // by its real new owner. Access/state remain freshly checked above.
+            $referenceRevision=$references->revision($ghostTravel);
             $preparationRevision = hash('sha256', json_encode([
                 'schema'=>'manager_waiting_preparation_v1',
                 'conversation'=>array_intersect_key($conversation,array_flip(['id','project_key','source_id','channel'])),
                 'source'=>$source, 'context'=>$context, 'company_knowledge'=>$knowledge->revision(),
-                'selection_context_schema'=>1, 'reference_context'=>$references->revision(),
+                'selection_context_schema'=>1, 'reference_context'=>$referenceRevision,
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
             $revision = hash('sha256', json_encode([
                 'schema'=>'manager_ai_draft_context_v2', 'actor'=>$actor,
                 'role'=>(string)($manager['role'] ?? ''),
                 'conversation'=>array_intersect_key($conversation, array_flip(['id','project_key','source_id','channel','status','manager_id'])),
                 'source'=>$source, 'context'=>$context, 'company_knowledge'=>$knowledge->revision(), 'selection_context_schema'=>1,
-                'reference_context'=>$references->revision(),
+                'reference_context'=>$referenceRevision,
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
             if ($waiting) $revision = $preparationRevision;
             $pdo->commit();
