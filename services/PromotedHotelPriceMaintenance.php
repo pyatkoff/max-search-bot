@@ -79,15 +79,9 @@ function anytourApplyPromotedPricesUnderPriceLock($journalLock, Closure $require
     return anytourMaintainPromotedHotelPrices($journalLock, true, null, $requireWindow, $authorizedTargetBlob);
 }
 
-/** Run only the installed, digest-authorized Telegram transfer scope. */
-function anytourApplyTransferredHotelPricesUnderPriceLock($journalLock, Closure $requireWindow, string $targetBlob): array
-{
-    return anytourMaintainPromotedHotelPrices($journalLock, true, null, $requireWindow, $targetBlob, true);
-}
-
 /** The original CLI and the native publisher share the same preparation and writer. */
 function anytourMaintainPromotedHotelPrices($journalLock, bool $apply, ?int $maxPublicationId,
-    ?Closure $requireWindow, ?string $authorizedTargetBlob = null, bool $transferred = false): array
+    ?Closure $requireWindow, ?string $authorizedTargetBlob = null): array
 {
     if (PHP_SAPI !== 'cli' || realpath(__DIR__.'/..') !== PROMOTED_APP || !is_resource($journalLock)) {
         throw new RuntimeException('invalid_invocation');
@@ -106,11 +100,7 @@ function anytourMaintainPromotedHotelPrices($journalLock, bool $apply, ?int $max
         throw new RuntimeException('promoted_target_window_required');
     }
     $allowedPublicationIds = null;
-    if ($transferred && ($authorizedTargetBlob === null || $maxPublicationId !== null)) {
-        throw new RuntimeException('promoted_target_window_required');
-    }
-    $targetBytes = file_get_contents(__DIR__.'/../config/'.($transferred
-        ? 'promoted_hotel_price_transfers_204.json' : 'promoted_hotel_price_targets.json'));
+    $targetBytes = file_get_contents(__DIR__.'/../config/promoted_hotel_price_targets.json');
     if (!is_string($targetBytes)) throw new RuntimeException('promoted_targets_unavailable');
     if ($apply) {
         $allowedPublicationIds = anytourPromotedPricePublicationScope($targetBytes, $authorizedTargetBlob);
@@ -127,9 +117,7 @@ function anytourMaintainPromotedHotelPrices($journalLock, bool $apply, ?int $max
     }
 
     $feed = PromotedHotelPriceWriter::publicBytes('https://app.anytoour.ru/feed/hotel-posts-all.xml');
-    $command = ['/usr/bin/python3',__DIR__.'/../tools/prepare_promoted_hotel_prices.py','-'];
-    if ($transferred) $command[] = '--transferred-204';
-    $process = proc_open($command,
+    $process = proc_open(['/usr/bin/python3',__DIR__.'/../tools/prepare_promoted_hotel_prices.py','-'],
         [['pipe','r'],['pipe','w'],['file','/dev/null','w']], $pipes);
     if (!is_resource($process)) throw new RuntimeException('price_planner_unavailable');
     $sent = fwrite($pipes[0],$feed);
@@ -159,8 +147,7 @@ function anytourMaintainPromotedHotelPrices($journalLock, bool $apply, ?int $max
     $registry = new ChannelPostRegistryService($pdo);
     $writer = new PromotedHotelPriceWriter($pdo,$registry,$journal, null, $requireWindow);
     $holds = anytourPromotedPriceHolds($targetBytes, $plan['held'], $allowedPublicationIds, $maxPublicationId);
-    $rows = $writer->run($plan,$feedHash,$apply,$maxPublicationId,$allowedPublicationIds,
-        $transferred ? $authorizedTargetBlob : null);
+    $rows = $writer->run($plan,$feedHash,$apply,$maxPublicationId,$allowedPublicationIds);
     $last = $rows === [] ? [] : $rows[array_key_last($rows)];
     return $holds + ['feed_sha256'=>$feedHash, 'rows'=>$rows,
         'window_stop'=>($last['result'] ?? null) === 'window_closed_before_write' ? $last['reason'] : null];

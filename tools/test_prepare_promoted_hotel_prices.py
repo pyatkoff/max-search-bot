@@ -39,6 +39,28 @@ class PromotedPricesTest(unittest.TestCase):
     def seagull_hold(self, result):
         return next(row["reason"] for row in result["held"] if row["hotel_id"] == 415)
 
+    def test_transferred_telegram_target_requires_exact_combined_feed_address(self):
+        from check_transferred_prices import registry, inspect, index
+        self.assertEqual(len(registry()), 205)
+        target = read_targets(TARGET_FILE.read_bytes())[415]["telegram"]
+        rows = (("max", BLOCK, "102233"), ("tg", BLOCK, "102233"))
+        feeds = {name: index(snapshot(*rows)) for name in ("telegram", "max", "all")}
+
+        def status():
+            return inspect(feeds, {415: {"telegram": target}}, NOW)[415]
+
+        for name in ("telegram", "all"):
+            self.assertEqual(status(), "telegram_destination_changed")
+            feeds[name]["tg_415"][0].find("url").text = target["url"]
+        self.assertEqual(status(), "feed_terms_match")
+        feeds["max"]["max_415"].append(feeds["max"]["max_415"][0])
+        self.assertEqual(status(), "missing_or_duplicate_feed_offer")
+        feeds["max"]["max_415"].pop()
+        feeds["max"]["max_415"][0].find("price").text = "102234"
+        self.assertEqual(status(), "amount_mismatch")
+        with self.assertRaises(ValueError):
+            index(b"<!DOCTYPE x><x/>")
+
     def test_exact_destination_and_price_fields(self):
         result = self.pair(f"MAX description\n\n{BLOCK}", f"Telegram description\n\n{BLOCK}")
         self.assertEqual(result["target_hotels"], len(read_targets(TARGET_FILE.read_bytes())))
@@ -74,21 +96,6 @@ class PromotedPricesTest(unittest.TestCase):
                     self.assertEqual(row[platform + "_publication_id"], only["publication_id"])
                     incomplete = prepare(snapshot(("max", BLOCK, "102233")), NOW, target_file=file)
                     self.assertEqual(self.seagull_hold(incomplete), "missing_or_duplicate_feed_offer")
-
-    def test_transferred_telegram_target_requires_exact_combined_feed_address(self):
-        target = read_targets(TARGET_FILE.read_bytes())[415]["telegram"]
-        pair = ET.fromstring(snapshot(("max", BLOCK, "102233"), ("tg", BLOCK, "102233")))
-        telegram = pair.find(".//offer[@id='tg_415']/url")
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "scope.json"
-            path.write_text(json.dumps([target]), encoding="utf-8")
-            wrong = prepare(ET.tostring(pair, encoding="utf-8"), NOW, target_file=path, exact_telegram_url=True)
-            self.assertEqual(self.seagull_hold(wrong), "telegram_destination_changed")
-            telegram.text = target["url"]
-            exact = prepare(ET.tostring(pair, encoding="utf-8"), NOW, target_file=path, exact_telegram_url=True)
-            self.assertEqual(exact["eligible_hotels"], 1)
-            self.assertEqual(exact["plans"][0]["telegram_publication_id"], target["publication_id"])
-            self.assertNotIn("max_publication_id", exact["plans"][0])
 
     def test_publication_hold_is_independent_of_its_sibling_and_of_price_availability(self):
         targets = read_targets(TARGET_FILE.read_bytes())[415]
