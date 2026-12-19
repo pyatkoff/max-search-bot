@@ -62,5 +62,17 @@ module.exports=async()=>{
       await assert.rejects(M.boundary(api,changed,installed),R.Refusal,key);
     }
   }
+  const O=require('../tools/manager3_operation_state');
+  const binding={comment_id:6930365076,owner_id:actor.id};
+  const context={prNumber:2104,baseSha:base,headSha:'f057acbca3e08b32e1bcf9a3dd95395064cb9e4d',repository:R.REPOSITORY};
+  const location={record:{sha:base},record_digest:'37dea97ad3cf350573e0bf8da235570e09434211011585cf48fe25db52b6b374'};
+  const inspect=(patch={},runs=[rows[0]],record=location)=>O.inspect(async()=>assert.fail('unexpected read'),
+    runs,{...context,...patch},binding,record);
+  for(const patch of [{prNumber:2100},{headSha:'0'.repeat(40)},{publisher:{updated_at:rows[2].updated_at}},
+    {publisher:{updated_at:rows[0].updated_at}},{repository:'another/repository'}])
+    await assert.rejects(inspect(patch),{code:'manager3_return_target'});
+  await assert.rejects(inspect({},[rows[0],rows[2]]),{code:'manager3_return_target'});
+  await assert.rejects(inspect({},[rows[0]],{...location,record_digest:'0'.repeat(64)}),
+    {code:'manager3_return_target'});
   console.log('PASS original #2100, locked read and first return before later refusals');
 };
