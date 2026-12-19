@@ -44,7 +44,7 @@ jobs:
           php test-monitor-price-contract.php
           php test-monitor-price-hook.php
           php test-monitor-price-delivery.php
-          php test-monitor-price-original-plan.php
+          python3 test-monitor-price-original-recovery.py "$RUNNER_TEMP/price.php"
           php test-monitor-price-reliability.php
           php test-monitor-price-link.php
           php test-monitor-price-tv1582-editor.php

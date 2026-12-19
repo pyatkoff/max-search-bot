@@ -24,6 +24,7 @@ $p=['operation'=>$op,'manifest_hash'=>$child['manifest_hash'],'receipt_sha256'=>
 'mark'=>['price'=>$w['price'],'record_id'=>$v['record_id'],'observed_at'=>$w['observed'],'at'=>$w['pending_at']],
 'plan'=>['mid'=>'578','url'=>$pub['url'],'old'=>$pub['hash'],'target'=>$w['target'],'button'=>'demo']];
 unset($w);
+$cases[1255]=[$p,$raw,$proof,$pub];
 $state=['telegram_pending'=>[1255=>$p,949=>['unchanged']],'holds'=>[66860=>[],68661=>[]]];
 $at=gmdate('c',$t+1);
 [$line,$next]=monitor_price_expired_telegram($state,$raw,$proof,$pub,$at);
@@ -90,6 +91,7 @@ foreach([949=>'438',64914=>'426'] as $tv=>$mid){
         }
         $raw=implode("\n",array_map('json_encode',$x))."\n";
         $a['child_sha256']=hash('sha256',$raw);$a['plan']['bytes']=strlen($raw);
+        if($case==='ok')$cases[$tv]=[$p,$raw,$a,$b];
         try{$result=monitor_price_original_evidence($tv,$s,$raw,$a,$b,$at);}
         catch(RuntimeException $e){if($case==='ok')throw $e;continue;}
         monitor_price_require($case==='ok' && $result['delivery_confirmed']===false && $result['evidence']['plan']===$editor
