@@ -66,9 +66,20 @@ final class ManagerAiDraftReferenceContext
         return hash_equals($this->binding,self::binding($context)) ? $this->data : null;
     }
 
-    public function revision(): string
+    public function revision(?array $ghostTravel=null): string
     {
-        return hash('sha256',json_encode($this->data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+        $data=$this->data;
+        // Only a saved Ghost may compare with the original catalogue clock and global counts.
+        // The current projected routes, coverage, prices and every other fact must still match.
+        if(($ghostTravel['source']??null)==='anytour_catalog_db'
+            &&($data['travel_reference']['source']??null)==='anytour_catalog_db'
+            &&($data['travel_reference']['status']??null)==='available'){
+            foreach(['catalog_synced_at','catalog_stale','matrix_pair_counts','departure_count'] as $key){
+                if(array_key_exists($key,$ghostTravel)&&array_key_exists($key,$data['travel_reference']))
+                    $data['travel_reference'][$key]=$ghostTravel[$key];
+            }
+        }
+        return hash('sha256',json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
     }
 
     /** Legacy-file validation for operations; drafts primarily read the catalogue DB. */

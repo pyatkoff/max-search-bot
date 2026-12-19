@@ -4,7 +4,9 @@ declare(strict_types=1);
 // Actual parser, recorder, SQL and catalogue; all identities and storage are synthetic.
 foreach (['HOST','NAME','USER','PASS'] as $part) define('CONVERSATION_DB_'.$part,'entry-region-fixture');
 require_once __DIR__.'/../services/ConversationRecorder.php';
+require_once __DIR__.'/../services/ManagerAutomaticDraftDispatch.php';
 require_once __DIR__.'/../services/ConversationAttributionService.php';
+require_once __DIR__.'/../integrations/MaxIncomingAdapter.php';
 require_once __DIR__.'/../integrations/TelegramIncomingAdapter.php';
 require_once __DIR__.'/../integrations/WebsiteIncomingAdapter.php';
 
@@ -111,6 +113,12 @@ erCheck('failed scope checks leave the existing region byte-identical',erRow($pd
 $telegram=TelegramIncomingAdapter::fromUpdate(['update_id'=>7001,'message'=>['message_id'=>91,'from'=>['id'=>9001002,'first_name'=>'Synthetic'],'text'=>'/start@Fixture_bot 123456789_region_0002_campaign_42']]);
 $telegram['source_key']='tg:fixture';
 erCheck('Telegram first input uses the same canonical recorder',ConversationRecorder::inbound($telegram));
+// CLI never launches an external worker. Inspect what each webhook would hand off.
+$dispatch=new ReflectionProperty(ManagerAutomaticDraftDispatch::class,'inbound');
+$startMeta=$pdo->query("SELECT metadata_json FROM messages WHERE channel='telegram' AND external_message_id='91'")->fetchColumn();
+erCheck('Telegram entry with a payload preserves the original message and handoff opportunity',
+    json_decode($startMeta,true,32,JSON_THROW_ON_ERROR)['type']==='message'&&$dispatch->getValue()!==null);
+$dispatch->setValue(null,null);
 $tgId=erId($pdo,'telegram','9001002');
 $tg=ConversationEntryRegionService::forChat(9001002,'telegram',null,$pdo);
 erCheck('Telegram stores region and provenance despite the project MAX provider',$tg['yandex_region_id']==='2'&&$tg['source']==='telegram_start_payload'&&erRow($pdo,$tgId)['attribution_region']==='2');
@@ -132,8 +140,44 @@ foreach ([['waiting_manager',null,'93'],['manager',7,'94']] as [$lane,$manager,$
     $receipt=$pdo->prepare("SELECT metadata_json FROM messages WHERE channel='telegram' AND external_message_id=?");
     $receipt->execute([$message]);
     $metadata=json_decode((string)$receipt->fetchColumn(),true,32,JSON_THROW_ON_ERROR);
-    erCheck('new Ghost Text input stores a 300 ms quiet window in '.$lane,$stored&&($metadata['_ghost_quiet_ms']??null)===300);
+    $pending=$dispatch->getValue();
+    erCheck('each new Telegram input is scheduled immediately in '.$lane,$stored&&($metadata['_ghost_quiet_ms']??null)===0
+        &&$pending!==null&&$pending[0]===$tgId&&$pending[1]===ConversationRecorder::currentInputId($tgId)
+        &&$pending[3]===($manager===null?'waiting':'mine'));
+    $dispatch->setValue(null,null);
 }
+$photo=MaxIncomingAdapter::fromUpdate(['update_type'=>'message_created','message'=>['sender'=>['user_id'=>9001001],
+    'body'=>['mid'=>'photo-only','attachments'=>[['type'=>'image','payload'=>['token'=>'fixture']]]]]]);
+$photo['source_key']='max:fixture';
+foreach ([$photo,array_replace($photo,['message_id'=>'follow-up','text'=>'На двоих','attachments'=>[]])] as $item) {
+    $stored=ConversationRecorder::inbound($item);
+    $inputId=ConversationRecorder::currentInputId($maxId);
+    $row=$pdo->query("SELECT id,metadata_json FROM messages WHERE channel='max' ORDER BY id DESC LIMIT 1")->fetch();
+    $metadata=json_decode($row['metadata_json'],true,32,JSON_THROW_ON_ERROR);
+    $pending=$dispatch->getValue();
+    erCheck('consecutive MAX input triggers its own immediate Ghost attempt for '.$item['message_id'],
+        $stored&&($metadata['_ghost_quiet_ms']??null)===0&&$inputId===(int)$row['id']
+        &&$pending!==null&&$pending[0]===$maxId&&$pending[1]===$inputId&&$pending[3]==='mine');
+    $dispatch->setValue(null,null);
+    erCheck('duplicate delivery does not trigger Ghost again',ConversationRecorder::inbound($item)&&$dispatch->getValue()===null);
+}
+erCheck('an explicitly shared contact also triggers preparation for the existing dialogue',
+    ConversationRecorder::inbound(array_replace($ordinary,['message_id'=>'shared','type'=>'contact','contact_phone'=>'+70000000000']))
+    &&$dispatch->getValue()!==null);
+$dispatch->setValue(null,null);
+foreach (['start'=>['type'=>'start'],'blank'=>['text'=>'  '],'bot'=>['raw'=>['message'=>['from'=>['is_bot'=>true]]]],
+    'callback'=>['type'=>'callback','callback_data'=>'test'],'system'=>['type'=>'system']] as $case=>$changes) {
+    $item=array_replace($ordinary,$changes,['message_id'=>'excluded-'.$case]);
+    erCheck('no Ghost event for '.$case,ConversationRecorder::inbound($item)&&$dispatch->getValue()===null);
+}
+$pdo->beginTransaction();
+erCheck('an uncommitted input cannot launch Ghost',
+    ConversationRecorder::inbound(array_replace($ordinary,['message_id'=>'uncommitted']))&&$dispatch->getValue()===null);
+$pdo->rollBack();
+$pdo->exec('UPDATE conversations SET is_test=1 WHERE id='.$tgId);
+erCheck('a test chat cannot launch Ghost',
+    ConversationRecorder::inbound(array_replace($ordinary,['message_id'=>'test-chat']))&&$dispatch->getValue()===null);
+$pdo->exec('UPDATE conversations SET is_test=0 WHERE id='.$tgId);
 
 $web=WebsiteIncomingAdapter::fromPayload(['action'=>'start','message_id'=>'web-entry-1','attribution'=>['region_id'=>'00054']],'synthetic-web-session',9001003);
 $web['source_key']='web:fixture';ConversationRecorder::inbound($web);

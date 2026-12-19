@@ -10,6 +10,8 @@ require_once __DIR__.'/ManagerQwenSshTransport.php';
 /** AnyTour draft worker. No customer delivery, request text in process arguments, or logging. */
 final class ManagerAutomaticDraftService
 {
+    // Both deployed readers require a UTC DATETIME. Its upper bound means no time-based expiry.
+    public const UNTIL_NEXT_INPUT = '9999-12-31 23:59:59';
     /** Use the owner and canonical preparation snapshot, never a webhook or browser supplied role. */
     public static function request(int $conversationId, int $expectedTouristId = 0): ?string
     {
@@ -84,6 +86,10 @@ final class ManagerAutomaticDraftService
                     $result=['next_action'=>'no_contact','draft'=>null];
                     $proposal=self::projectCompact($result,$context,false);
                 }else{
+                    // This instruction follows the new input stamp only. Do not replay older decisions.
+                    if($fast && $gate['immediate']){
+                        $packet['instructions'].="\n\nНа новую реплику подготовь короткий ответ по сути. При check_offer и prepare_selection дай подтверждённую часть ответа или задай один необходимый вопрос, если данных для этого хватает. Не повторяй известное и не обещай проверку. Сохрани запреты на контакт и неподтверждённые сведения.";
+                    }
                     ++$calls;
                     $requestAt=(int)(microtime(true)*1000);
                     $result=self::invoke($sol,[$packet['instructions'],$context,$images,$fast]);
@@ -267,7 +273,7 @@ final class ManagerAutomaticDraftService
     public static function auditSuggestion(int $conversationId, array $snapshot): ?array
     {
         if(empty($snapshot['ok'])||empty($snapshot['owner_read'])||($snapshot['project_key']??null)!=='anytour')return null;
-        $source=ManagerPreparationEligibility::source(ConversationDb::connection(),$conversationId);
+        $source=ManagerPreparationEligibility::ghostSource(ConversationDb::connection(),$conversationId);
         if($source===null)return null;
         // An unassigned waiting job has owner zero. Keep the authorized viewer
         // snapshot so prepared() can recheck that binding without a take.
@@ -280,7 +286,7 @@ final class ManagerAutomaticDraftService
     {
         $pdo=ConversationDb::connection();
         $status=['draft_suggestion'=>null,'ghost_pending'=>false];
-        $source=ManagerPreparationEligibility::source($pdo,$conversationId);
+        $source=ManagerPreparationEligibility::ghostSource($pdo,$conversationId);
         if($source===null)return $status;
         $id=ManagerPreparedReplyService::automaticJobId($conversationId,$source['id']);
         $q=$pdo->prepare("SELECT status,expires_at FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
@@ -289,8 +295,8 @@ final class ManagerAutomaticDraftService
         $job=$q->fetch(PDO::FETCH_ASSOC);
         $q->closeCursor();
         // A retired automatic job keeps its key and cannot be re-enqueued.
-        if($job!==false&&$job['expires_at']<=gmdate('Y-m-d H:i:s'))return $status;
         if(($job['status']??null)!=='ready'){
+            if($job!==false&&$job['expires_at']<=gmdate('Y-m-d H:i:s'))return $status;
             // Only a recent server-stamped input may start a bounded browser probe.
             if(!$checkPending||$source['id']!==$displayedLatest||$source['recorded_at']===null)return $status;
             if($job!==false&&$job['status']!=='pending')return $status;
@@ -313,8 +319,8 @@ final class ManagerAutomaticDraftService
         $proposal=$ready['proposal']??null;
         if(($ready['job_id']??null)!==$id||($ready['latest_message_id']??null)!==$displayedLatest
             ||($proposal['next_action']??null)==='no_contact'||empty($proposal['should_draft']))return null;
-        if(ManagerPreparationEligibility::source(ConversationDb::connection(),$conversationId)!==$source)return null;
+        if(ManagerPreparationEligibility::ghostSource(ConversationDb::connection(),$conversationId)!==$source)return null;
         return ['state'=>'ready','last_tourist_message_id'=>$source['id'],'latest_message_id'=>$displayedLatest,'draft'=>$proposal['draft'],
-            'next_action'=>$proposal['next_action'],'prepared_at'=>$ready['prepared_at'],'expires_at'=>$ready['expires_at']];
+            'next_action'=>$proposal['next_action'],'prepared_at'=>$ready['prepared_at'],'expires_at'=>self::UNTIL_NEXT_INPUT];
     }
 }
