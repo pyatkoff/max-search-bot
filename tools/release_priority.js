@@ -334,6 +334,17 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
   logReader.transientReads = false;
   api.jobLog = logReader.jobLog;
   api.artifact = logReader.artifact;
+  // Independently reviewed admission source only. The installed writer is unchanged.
+  const price1979 = require('./price_1979_forward');
+  if (context.baseSha === price1979.BASE && context.prNumber === 2165) {
+    await price1979.prove(api, context, async (sha, location) => {
+      const prior = await R.currentBinding(api, sha);
+      if (!prior || !R.same(C.bindingSnapshot(prior), location.record.repository_release.closure.binding))
+        refusal('previous_binding_changed');
+      await previousInterfaceReturn(api, {...context, baseSha:sha}, prior, location);
+    });
+    return;
+  }
   const telegramHealth = require('./telegram_health_1894_forward');
   if (context.baseSha === telegramHealth.BASE && context.prNumber === telegramHealth.PR) {
     const result = await telegramHealth.proveForward({api,head:context.headSha,

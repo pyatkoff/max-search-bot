@@ -626,3 +626,28 @@ Recovery is effective only for releases containing this package. Do not repeat
 an accepted older installation to obtain the new workflow layout.
 
 
+
+### Proposed read-only evidence for #1979 and #2165
+
+This review source is separate from APP. Keep it out of the installation tree.
+Its only target is #2165 at f6072365 on 31f34c0a. The proposed change needs
+independent acceptance before use for a publisher handoff. Preserve the active
+Manager3 installations. The original failed Deploy 50434122377 stays failed.
+
+The observation from #2166 (50477759308, attempt 1) found the clean installed
+#2161 checkout, unchanged writer state and two stable Manager3 histories.
+Both publication jobs skipped. The scope of this evidence ends when either
+operation history advances, the artifact expires, or any of the pinned inputs
+changes. Supply the original 836-byte ZIP 17305807584 as
+`APP_2166_OBSERVATION_ZIP`. The reader authenticates its bytes against the
+live artifact metadata. The ZIP alone cannot authorize any operation.
+
+Use the existing installation verifier, previous interface verification,
+priority rules, exact binding, before/after checks and protected merge process.
+Check the installed-to-trial Manager3 contract in the trusted full checkout
+again immediately before any handoff. A failed or ambiguous result retains
+the original lease. No retries of #1979, edits to Manager3, alternate
+publishers, or changes to the deployment workflow. The new deployment must
+obtain its own complete original evidence and terminal receipt. Stop on any
+unconfirmed outcome. Discarding this review source leaves the current
+admission and both applications untouched.
