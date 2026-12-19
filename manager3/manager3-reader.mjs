@@ -231,6 +231,8 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
   }
   function scheduleExpiry(view, ticket, session) {
     const {ghost, ...withoutGhost} = view;
+    // The server's maximum UTC DATETIME binds this reply to its input, with no expiry timer.
+    if (ghost.expiresAt === Date.UTC(9999,11,31,23,59,59)) return;
     const wait = ghost.expiresAt - Date.now();
     expiry = setTimeout(() => {
       if (ticket !== intent) return;

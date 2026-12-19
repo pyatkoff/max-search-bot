@@ -327,6 +327,26 @@ test('audit distinguishes the triggering customer input from the latest transcri
   }
 });
 
+test('a Ghost bound to the current input survives the browser timer ceiling', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout'], now:Date.UTC(2026,11,12,12)});
+  const data = detail(11);
+  data.messages.length = 1;
+  data.current_source_id = 44;
+  data.ghost_audit = {viewer_id:7,conversation_id:11,latest_message_id:44,
+    state:'ready',draft:'Даты?',last_tourist_message_id:44,expires_at:'9999-12-31 23:59:59'};
+  const f = fixture({conversation:() => data});
+  await f.reader.list('all');
+  assert.equal(await f.reader.open(f.rows[0]), true);
+  assert.equal(f.views.at(-1).ghost?.text, 'Даты?');
+  t.mock.timers.tick(2147483647);
+  assert.equal(f.views.at(-1).ghost?.text, 'Даты?');
+  assert.equal(f.calls.length, 2);
+  data.messages.push({id:45,conversation_id:11,sender_type:'customer',text:'15 января'});
+  data.current_source_id = 45;
+  assert.equal(await f.reader.open(f.rows[0]), true);
+  assert.equal(f.views.at(-1).ghost, undefined);
+});
+
 test('an already visible suggestion expires without hiding history or replacing a newer screen', async t => {
   t.mock.timers.enable({apis:['Date','setTimeout'], now: Date.UTC(2026,11,12,12,0,0)});
   const data = detail(11);
