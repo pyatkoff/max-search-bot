@@ -365,4 +365,47 @@ if(isset($argv[1])){
         foreach($before as $i=>$row){check($row[1]===$after[$i][1],'real_feed_order_ids');if($row[0]!==$after[$i][0])$changed++;}check($changed===count($realUpdates)*2,'only_selected_real_offers_changed');
     }
 }
+// Replay only a failed read, never the edit or a negative provider response.
+(function(){
+    $timeout=['http'=>0,'transport_error'=>true,'data'=>null];
+    $ok=['http'=>200,'transport_error'=>false,'data'=>['ok'=>true]];
+    $member=['chat_id'=>'-1002262666616','user_id'=>123];
+    foreach([[$timeout,114,2],[$timeout,113,1],[array_replace($timeout,['http'=>429]),200,1],
+        [array_replace($timeout,['data'=>['ok'=>false]]),200,1],[$ok,200,1]] as [$first,$end,$count]){
+        $audit=[];$calls=0;
+        $send=static function()use(&$calls,$first,$ok){return ++$calls===1?$first:$ok;};
+        $read=monitor_price_confirmation_reads($send,fn()=>100,$end,$audit);
+        $r=$read('telegram','POST','getMe',[],[]);
+        check($calls===$count && count($audit)===$count && $r===($count===2?$ok:$first),'confirmation_budget');
+    }
+    $audit=[];
+    $read=monitor_price_confirmation_reads(fn()=>$timeout,fn()=>100,200,$audit);
+    foreach([['max','getMe',[]],['telegram','editMessageCaption',[]],['telegram','editMessageReplyMarkup',[]],
+        ['telegram','getChatMember',$member]] as [$platform,$path,$body]){
+        rejects(fn()=>$read($platform,'POST',$path,[],$body),'unexpected_confirmation_request');
+    }
+    check(!$audit,'writes_blocked');
+    check($read('telegram','POST','getMe',[],[])===$timeout && count($audit)===2,'bounded_timeout');
+    $read('telegram','POST','getChatMember',[],$member);
+    check(count($audit)===3,'one_retry_total');
+    require_once __DIR__.'/../../../services/ChannelPostButtonTransport.php';
+    $op=['platform'=>'telegram','external_message_id'=>'438','start_payload'=>'p_test1234',
+        'channel'=>['is_enabled'=>true,'channel_id'=>'-1002262666616','bot_key'=>'test_bot',
+            'bot_url'=>'https://t.me/test_bot','button_text'=>'Test'],
+        'snapshot'=>['metadata'=>['capability'=>'supported']]];
+    $op['snapshot']['keyboard']=[[['text'=>'Test','url'=>ChannelPostButtonTransport::buttonUrl($op)]]];
+    $me=['username'=>'test_bot','is_bot'=>true,'id'=>123];
+    $success=fn($r)=>['http'=>200,'data'=>['ok'=>true,'result'=>$r],'transport_error'=>false];
+    foreach([true,false] as $canEdit){
+        $trace=[];$responses=[$success($me),$timeout,$success(['user'=>$me,'status'=>'administrator','can_edit_messages'=>$canEdit])];
+        $fake=static function()use(&$responses){return array_shift($responses);};
+        $transport=new ChannelPostButtonTransport(monitor_price_confirmation_reads($fake,fn()=>100,200,$trace));
+        $result=$transport->attempt($op,fn()=>false);
+        check(array_column($trace,'path')===['getMe','getChatMember','getChatMember'] && !$responses,'rights_read');
+        check($result['reason']===($canEdit?'observed_in_channel_update':'channel_edit_permission_required')
+            && $result['receipt']['write_attempts']===0,'rights_still_required');
+    }
+
+    rejects(fn()=>$read('telegram','POST','getChatMember',[],$member),'unexpected_confirmation_request');
+})();
 echo json_encode(['ok'=>true,'cases'=>$cases,'supplier_calls'=>0,'post_writes'=>0,'feed_writes'=>0],JSON_THROW_ON_ERROR),"\n";
