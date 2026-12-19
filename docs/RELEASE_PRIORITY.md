@@ -380,7 +380,7 @@ original author ID, exact source head and comment timestamp:
 <!-- release-slot-close:v1 {"comment_id":123456789,"head_sha":"FULL_40_CHARACTER_SOURCE_HEAD","owner_id":123456,"updated_at":"2026-11-03T19:00:00Z"} -->
 ```
 
-The IDs and timestamp are the real API readback, never guessed. Only a merged
+The IDs and timestamp are the real API readback, never guessed. For a Deploy terminal, only a merged
 same-repository PR with that exact merge SHA and source head is eligible.
 No marker means no automatic write; old releases are not replayed or relabeled.
 This opt-in concerns the technical shared slot. A separate browser/user or
@@ -465,6 +465,14 @@ recovery attempts receive no such wait. This is read-only metadata convergence
 within the original run, not permission to rerun a consumer or replace a failed
 original gate.
 
+After a successful diagnostics ref update naming the exact written commit,
+the publisher checks that commit's canonical record. If the branch still
+returns the precise prior commit, blob and digest, it may wait 2, 4 and 8
+seconds for visibility within one 30-second budget. Only the reads of that
+ref and its record are repeated. The final blob, digest and ancestry checks
+still apply. No write can be repeated. A rejected request or uncertain response
+does not qualify for the wait.
+
 Before the one terminal update, the same closer prepares `pending_terminal` in
 the existing `deploy_status.json` using a non-force diagnostics ref update. The
 next job step binds the exact record digest into its original GitHub
@@ -495,8 +503,80 @@ concurrently. Stop on a conflict instead of taking over another owner's work.
 
 Behavioral failure, provenance, waiting, mutation and idempotency cases run inside
 the existing CI-scope regression. Its existing workflow-wiring test also checks
-permissions, exact checkout, dependency, timeout, and unchanged triggers.
+permissions, exact checkout, dependency, timeout, and the allowed triggers.
 
+
+### Independent Manager3 operations
+
+The existing caller, production mutex and #1122 record serialize both APP
+and Manager3. Each publish, restore or retire uses a fresh admission and its
+own original command. Verify a ready UI-only PR, current head, tested merge,
+all three CI aggregates, exact installed application, prior version, publisher
+binding and PRICE window. Follow the [transition table](../manager3/README.md#independent-releases-after-the-initial-trial).
+Shared runtime, authorization, port and publisher changes require APP review.
+The [Manager3 PHP release](MANAGER3_OPERATION_V2.md#independent-server-command)
+uses a separate server-only PR and manifest under the same gates. Never put PHP
+in a UI package. Each command changes a single registry.
+
+The original successful dispatch must have exactly the prepare and interface
+jobs and a digest-verified `manager3-confirmed-<run>` archive. The existing
+release-slot job checks the direction, pin and evidence. It uploads
+`manager3-rotation-<closer>-<proof digest>` and reads it back, checks all four
+current and four retained HTTPS resources, refreshes the admission and restores
+the exact installed APP terminal. This leaves an independently published UI
+active when appropriate. No APP deployment receipt changes. Check the original
+terminal job and read back the same comment before using the next acquisition.
+Expired commands, pending state, incomplete inventories or uncertain writes
+halt the affected operation. Do not retry or release the slot manually.
+
+### Reading the #2067 continuation across an APP update
+
+Publication 49696262569 succeeded on APP 1ac8d1e7. Its original closer
+49696595073 failed before terminal publication. The existing owner completed
+the operation in 49778694535 after observation 49778694550. Preserve the
+failed run and both archives. Never rerun or relabel the original.
+
+For the first compatible APP transition use the independently checked
+read-only admission source d1980975edfe2839934ccaebf0783b53d83d9aab on that
+exact base. Check both the free and bound publisher with the canonical
+`--admit` protocol. Keep the installed writer contract unchanged. Once the new
+APP is verified, ordinary admission checks the new deployment and operations
+on its own SHA. It needs no historical exception for later releases.
+
+`tools/manager3_ui_verify.js` authenticates the recovery for that publication
+only. Across APP updates it counts all intervening UI requests, excluding
+only two pinned observations whose publishing jobs demonstrably skipped.
+Any other operation invalidates the historical active-version claim.
+Missing or expired evidence stops verification. Recheck both HTTPS sets
+and distinguish technical verification from a signed-in manager session.
+
+### First Manager3 interface return on an installed APP
+
+The existing serialized `release-slot` job also accepts the original successful
+`Manager3 interface request` **rollback** on installed main. It runs no value
+operation and uses the same comment writer. This path does not install APP,
+change diagnostics, mark an open PR as merged, or release a still-active UI.
+The initial **activate** keeps the APP slot occupied. Both commands require
+the same authorized publisher, the same occupied version of the installed
+APP comment, the same ready interface-only PR and the same reviewed CORE.
+
+Before the terminal write, the job verifies both original dispatches, their
+jobs and digest-checked artifacts. It checks all four restored HTTPS objects
+and all four retained URLs. Preparation records the pair under
+`manager3-return-<closer run>-<proof digest>`. The final step reads that
+publication back and repeats admission, including the original APP proof,
+current PR checks, priority, owner, comment timestamp and command expiry.
+Only then may one edit restore the original installed APP's exact terminal.
+No other release can use this proof in place of its own Deploy gates.
+
+Confirm the original terminal step, successful closer run and comment readback
+before the next acquisition. A free-looking comment alone is insufficient.
+On missing evidence, drift, timeout, or unknown write, keep the acquisition
+reserved and reconcile the original IDs. Never retry a terminal write or
+dispatch a substitute. GitHub provides no atomic comment CAS. Single ownership
+must continue through readback. A refused dispatch can be excluded from a
+concurrent Deploy only with authenticated evidence that the publisher never
+ran and every job of its separate child skipped without steps.
 
 ## Recover unfinished verification without another installation
 

@@ -147,7 +147,7 @@ PHP);
     m3check($request('/manager/fixture.php','POST',['csrf'=>$csrf])['json']['id']===7,'canonical protected session survives preview');
     m3check($request('/manager/fixture.php','POST',['csrf'=>'wrong'])['status']===403,'canonical CSRF still rejects');
     foreach([
-        'role revoked'=>['role'=>'manager'],
+        'unsupported role'=>['role'=>'other'],
         'missing role'=>['role'=>null],
         'AnyTour membership revoked'=>['projects'=>[['project_key'=>'other']]],
         'no project membership'=>['projects'=>[]],
@@ -166,8 +166,9 @@ PHP);
     $legacy=json_encode(['schema'=>'anytour.manager3-preview.v1','manager_ids'=>[9]],JSON_THROW_ON_ERROR);
     file_put_contents($legacyList,$legacy);
     $login(9);
-    m3check($refused($enter()),'Manager login and a legacy grant cannot admit a non-admin');
-    m3check($refused($request('/manager/manager3-preview.php','HEAD')),'HEAD also denies a non-admin with no-store');
+    m3check($admitted($enter()),'an active AnyTour manager enters without a role change');
+    $managerHead=$request('/manager/manager3-preview.php','HEAD');
+    m3check($managerHead['status']===200 && $managerHead['body']==='' && $noStore($managerHead),'manager HEAD remains private');
     $login(8);
     m3check($admitted($enter())&&file_get_contents($legacyList)===$legacy,
         'a different admin enters regardless of login or legacy list without modifying it');
@@ -340,9 +341,87 @@ PHP, $currentClass);
     m3check(!file_exists($private.'/manager2-ui-releases'),'no Manager2 release path was created');
     // The required PHP group exercises the shell. Run the synthetic HTTP
     // boundary here too, including the installation with no legacy workspace.
+    require_once $root.'/services/Manager3ReadV1.php';
+    $binding = str_repeat('a',64);
+    $snapshot = ['ok'=>true,'viewer_id'=>1,'conversation'=>['id'=>7,'project_key'=>'anytour',
+        'channel'=>'max','display_name'=>'Имя'],'current_source_id'=>null,
+        'ghost_audit'=>null,'history'=>['mode'=>'latest','has_more'=>false],'messages'=>[
+            ['id'=>5,'conversation_id'=>7,'sender_type'=>'customer','created_at'=>null,'text'=>'Тур / море',
+             'service_action'=>['type'=>'callback','label'=>'Показать'],
+             'attachments'=>[['type'=>'image','index'=>0,'revision'=>str_repeat('c',64)]]],
+            ['id'=>6,'conversation_id'=>7,'sender_type'=>'customer','created_at'=>null,'text'=>'','attachments'=>[true]],
+        ]];
+    $transcript = $snapshot;
+    unset($transcript['ghost_audit'], $transcript['current_source_id']);
+    $prior = hash('sha256',json_encode([$binding,$transcript],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+    $extended = $snapshot + ['future_field'=>'must stay in APP'];
+    $extended['conversation']['private'] = 'future';
+    $extended['history']['private'] = 'future';
+    $extended['messages'][0]['private'] = 'future';
+    $extended['messages'][0]['service_action']['private'] = 'future';
+    $extended['messages'][0]['attachments'][0]['private'] = 'future';
+    [$full,$digest] = Manager3ReadV1::project('conversation',$extended,$binding,'');
+    m3check($full === $snapshot && $digest === $prior,'v1 retains the previous tab digest and response fields');
+    [$short] = Manager3ReadV1::project('conversation',$extended,$binding,$prior);
+    m3check(($short['same_transcript'] ?? null) === true && !isset($short['future_field']),'v1 legacy follow-up');
+    [$fresh,$changed] = Manager3ReadV1::project('conversation',$extended,str_repeat('b',64),$prior);
+    m3check($fresh === $snapshot && $changed !== $prior,'v1 requires fresh history on session change');
+    $extended['ghost_audit'] = ['viewer_id'=>1,'conversation_id'=>7,'state'=>'ready','draft'=>'Ответ',
+        'expires_at'=>'2030-01-01 01:00:00','latest_message_id'=>6,'last_tourist_message_id'=>6,'private'=>'future'];
+    $extended['current_source_id'] = 6;
+    [$delta] = Manager3ReadV1::project('conversation',$extended,$binding,$prior);
+    m3check($delta['ghost_audit']['draft'] === 'Ответ' && !isset($delta['ghost_audit']['private']),
+        'v1 keeps only the public suggestion fields after a transcript match');
+    $inbox = ['ok'=>true,'viewer_id'=>1,'has_more'=>false,'conversations'=>[
+        ['id'=>7,'project_key'=>'anytour','channel'=>'max','display_name'=>'Имя','last_preview_text'=>'Тур',
+        'priority_reason'=>'recent','next_action'=>'reply','fresh_question'=>true]]];
+    $additional = $inbox + ['future_field'=>true];
+    $additional['conversations'][0]['private'] = 'future';
+    m3check(Manager3ReadV1::project('inbox',$additional,$binding,$prior) === [$inbox,null],
+        'v1 inbox excludes additional APP fields and transcript hints');
+    $missing = false;
+    try { Manager3ReadV1::project('conversation',$inbox,$binding,$prior); }
+    catch (UnexpectedValueException) { $missing = true; }
+    m3check($missing,'v1 refuses incomplete snapshots');
+    // The port test requires a fresh process without APP classes loaded.
+    $port = proc_open([PHP_BINARY, 'tests/support/manager3-read-port-regression.php'],
+        [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $portPipes, $root);
+    m3check(is_resource($port) && proc_close($port) === 0, 'Manager3 read port and revocation');
     $http=proc_open(['node','--test','tests/manager3-http.test.mjs'],
         [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR],$httpPipes,$root);
     m3check(is_resource($http)&&proc_close($http)===0,'Manager3 session, feed and transcript over HTTP');
+    // Exercise the trusted PHP loader and real, versioned asset URLs only in a temporary checkout.
+    $package=proc_open(['python3','-B','tests/run_manager3_interface_regression.py'],
+        [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR],$packagePipes,$root);
+    m3check(is_resource($package)&&proc_close($package)===0,'Manager3 package switch and rollback');
+    // Exercise separate build and receipt processes with disposable repositories only.
+    foreach (['build_source', 'ui_pair', 'app_core', 'app_switch', 'app_delivery', 'grant_journal'] as $suite) {
+        $test = proc_open(['python3', '-B', 'tests/run_manager3_'.$suite.'.py'],
+            [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $testPipes, $root);
+        m3check(is_resource($test) && proc_close($test) === 0, 'Manager3 '.$suite);
+    }
+    $admission = proc_open(['node', 'tests/run_manager3_app_admission.js'],
+        [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $admissionPipes, $root);
+    m3check(is_resource($admission) && proc_close($admission) === 0, 'Manager3 APP admission');
+    $guard = proc_open(['python3', '-B', 'tests/run_deploy_manager3_guard.py'],
+        [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $guardPipes, $root);
+    m3check(is_resource($guard) && proc_close($guard) === 0, 'APP retains the Manager3 registry');
+    $receiver = proc_open(['node', 'tests/run_manager3_build_artifact.js'],
+        [0=>['file','/dev/null','r'],1=>['pipe','w'],2=>STDERR], $receiverPipes, $root);
+    m3check(is_resource($receiver), 'Manager3 receiver started');
+    $output = stream_get_contents($receiverPipes[1]);
+    fclose($receiverPipes[1]);
+    m3check(proc_close($receiver) === 0, 'Manager3 receipt regression');
+    $receipts = json_decode($output, true, 64, JSON_THROW_ON_ERROR);
+    $kinds = ['css', 'js', 'css+js'];
+    m3check(is_array($receipts) && array_keys($receipts) === array_keys($kinds), 'Manager3 receipt coverage');
+    foreach ($kinds as $index => $kind) {
+        $receipt = $receipts[$index]['result'] ?? [];
+        m3check(($receipt['kind'] ?? null) === $kind && ($receipt['phase'] ?? null) === 'transport_only'
+            && ($receipt['manager3_admitted'] ?? null) === false && ($receipt['perform_actions'] ?? null) === false,
+            'Manager3 isolated receipt '.$kind);
+    }
+    echo "MANAGER3 RECEIVER: css, js, css+js verified with rollback in temporary repositories only\n";
     echo "MANAGER3 PREVIEW: $passed passed\n";
 }finally{
     if(is_resource($server)){proc_terminate($server);foreach($pipes as $pipe)if(is_resource($pipe))fclose($pipe);proc_close($server);}

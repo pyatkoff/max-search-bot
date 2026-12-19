@@ -162,6 +162,76 @@ function preparationCandidateSource(array $params,int $now): array
         'hotels'=>[$hotel(1001,[$offer(1,'100000'),$offer(2,'120000')]),$hotel(1002,[$offer(3,'110000')])]]];
 }
 
+/** Test the exact MCP wire, including a second stay in the same property. */
+function preparationHotelSupplementChecks(): void
+{
+    $now=strtotime('2026-11-16T04:04:30Z');
+    $pdo=preparationMcpFixture();$requests=[];$live=true;$scenario='family';
+    $reader=hotelCandidateReader($now,$requests,static function(array $source) use(&$scenario,&$live): array {
+        if ($scenario==='revoke') $live=false;
+        if ($scenario==='mismatch') $source['data']['hotels'][0]['hotel']['name']='Different property';
+        if ($scenario==='tight') {
+            $source=hotelCandidateBudgetSource($source);
+            for ($i=0;$i<3;++$i) $source['data']['hotels'][$i]['offers'][0]['listing']['operator']['raw']=str_repeat('"',400);
+            for ($i=0;$i<2;++$i) $source['data']['hotels'][$i]['hotel']['region']['name']=str_repeat('/',400);
+            $source['data']['hotels'][2]['hotel']['region']['name'].=str_repeat('z',320);
+        }
+        return $source;
+    });
+    $service=new ManagerPreparationMcpService($pdo,null,null,static fn()=>$now,
+        static function() use(&$live): bool {return $live;},null,$reader);
+    $rpc=preparationMcpRpc('tools/call',['name'=>ManagerSearch3CandidateReader::TOOL,'arguments'=>hotelCandidateArgs()+['limit'=>12]]);
+    $connection=str_repeat('a',32);
+    $before=$pdo->query('SELECT total_changes()')->fetchColumn();
+    $oversize=$rpc;$oversize['id']=str_repeat('x',4097);
+    preparationMcpCheck('excessive candidate RPC ID rejected before source read',
+        ($service->handle($oversize,1,$connection)['error']['code']??null)===-32600&&$requests===[]);
+    foreach (['family','tight','mismatch','family','revoke'] as $scenario) {
+        $count=count($requests);
+        $response=$service->handle($rpc,1,$connection);
+        $wire=json_encode($response,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+        preparationMcpCheck('one retained read without supplier fields or writes '.$scenario,
+            count($requests)===$count+1&&!str_contains($wire,'PRIVATE')&&!str_contains($wire,'private.invalid')
+            &&$pdo->query('SELECT total_changes()')->fetchColumn()===$before);
+        if ($scenario==='revoke') {
+            preparationMcpCheck('revocation suppresses the complete multipart response',
+                ($response['error']['code']??null)===-32001&&!isset($response['result'])&&!str_contains($wire,'hotel_reference'));
+            continue;
+        }
+        $blocks=$response['result']['content'];$data=$response['result']['structuredContent'];
+        $base=hotelCandidateWithoutReferences($data);
+        preparationMcpCheck('bounded primary search projection survives MCP packaging '.$scenario,
+            $data['ok']&&strlen($wire)<=524288&&strlen($blocks[0]['text'])<=32768
+            &&json_decode($blocks[0]['text'],true,48,JSON_THROW_ON_ERROR)===$data
+            &&count($data['candidates'])===($scenario==='tight'?6:3));
+        if ($scenario==='family') {
+            preparationMcpCheck('second room gets its own full reference after the main block fills',
+                count($blocks)===2&&$data['candidates'][2]['hotel_reference_admission']===['status'=>'separate','content_index'=>1]
+                &&$base['candidates']===hotelCandidateExpected($data['request']['scope_digest'],$now));
+        }
+        if ($scenario==='mismatch') preparationMcpCheck('held hotel never receives a supplement',count($blocks)===1);
+        if ($scenario==='tight') preparationMcpCheck('deliver both accepted references even without room for a pointer',
+            count($blocks)===3&&array_column($data['candidates'],'hotel_reference_admission')===[]);
+        $seen=[];
+        foreach (array_slice($blocks,1,null,true) as $position=>$block) {
+            $extra=json_decode($block['text'],true,48,JSON_THROW_ON_ERROR);$i=$extra['candidate_index'];
+            $candidate=$data['candidates'][$i];
+            preparationMcpCheck('unique additional text block for retained candidate '.$i,
+                $block['type']==='text'&&strlen($block['text'])<=32768&&is_int($i)
+                &&!isset($candidate['hotel_reference'])&&!isset($seen[$i])
+                &&(!isset($candidate['hotel_reference_admission'])||$candidate['hotel_reference_admission']===['status'=>'separate','content_index'=>$position]));
+            $seen[$i]=$extra['hotel_reference'];
+        }
+        foreach ($base['candidates'] as $i=>$stay) {
+            $expected=ManagerHotelKnowledge::captureRetainedCandidate($stay,$data['request']['scope_digest'],
+                $data['source_generated_at'],$data['request']['country'],$now);
+            $actual=$data['candidates'][$i]['hotel_reference']??$seen[$i]??null;
+            preparationMcpCheck('exact stay and whole accepted evidence '.$scenario.' '.$i,
+                $expected['status']==='available'?$actual===$expected:!isset($seen[$i]));
+        }
+    }
+}
+
 function preparationCandidateChecks(): void
 {
     $now=1792962000;$requests=[];$mode=null;
@@ -738,6 +808,7 @@ try {
     preparationCandidateChecks();
     hotelCandidateReferenceChecks();
     hotelCandidateReferenceMcpChecks();
+    preparationHotelSupplementChecks();
     preparationMealChecks();
     preparationMcpDiagnosticChecks();
     foreach (['admin','project','connection'] as $revocation) {

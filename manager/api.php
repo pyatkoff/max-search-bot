@@ -271,6 +271,8 @@ if($action==='message_materials'){
 if($action==='ack_read'){
     $ids=$data['message_ids']??null;$context=$data['read_context']??null;
     if(!is_array($ids)||!is_string($context))out(['ok'=>false,'error'=>'invalid_read_ack'],422);
+    // The actor and CSRF are verified. A row lock must not stall other chats.
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     try{$result=ManagerReadService::acknowledge((int)$m['id'],(int)($data['conversation_id']??0),$ids,$context);}
     catch(Throwable $e){out(['ok'=>false,'error'=>'read_ack_failed'],500);}
     out($result,!empty($result['ok'])?200:($result['error']==='invalid_read_ack'?422:409));
@@ -291,6 +293,8 @@ if(in_array($action,['reply_queue_resolve','reply_queue_undo','reply_queue_recei
     out($result,!empty($result['ok'])?200:($error==='forbidden'?403:(in_array($error,['invalid_request','operation_mismatch'],true)?422:409)));
 }
 if($action==='take'){
+    // The service rechecks visibility and serializes assignment in its transaction.
+    if(session_status()===PHP_SESSION_ACTIVE)session_write_close();
     out(ManagerConversationService::takeResult((int)($data['conversation_id']??0),(int)$m['id']));
 }
 if($action==='reassign_manager'){

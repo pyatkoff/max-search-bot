@@ -2,7 +2,7 @@
 
 The protected shell displays one ranked inbox. The first page contains at most 100 open AnyTour conversations, prioritizing overdue tasks and unassigned requests before recent activity. Search filters this page. Only the selected conversation can display its current, unexpired Ghost. A manager can explicitly insert a current Ghost into an empty local draft, edit and preview the reply. Manual edits, itinerary inputs, local trip names, the chosen trip and text selection are retained per conversation and channel in admitted memory across reads. Recheck restored text and prices against the latest question. Losing focus, hiding the workspace, losing admission or a failed read clears all drafts. No sending, generation, assignment, read receipts or server edits. Manager2 remains the working cabinet.
 
-The optional local comparison covers one or two offers for the whole party with one shared checked bag. The manager enters verified accommodation, dates, both flights and a total including all mandatory charges, then confirms that baggage is included or enters its supplement for each direction. An unknown charge is not zero. Amounts are calculated in integer kopecks. The manager checks the earliest price expiry in local time and reviews free text separately. Changing conditions, leaving the editor, a changed conversation or expiry invalidates the confirmed quote. No prices are extracted from chat or fetched from a provider.
+The optional local comparison covers one or two offers for the whole party. The manager enters verified accommodation, travel dates, flights and a total including all mandatory charges. For each direction, the manager checks the bag count and whether baggage is included or requires a supplement. An unknown charge is not zero. Amounts are calculated in integer kopecks. The manager confirms the offers and reviews free text separately. Changing conditions, leaving the editor or a changed conversation invalidates the confirmation. No prices are extracted from chat or fetched from a provider.
 
 After a confirmed quote changes, the editor compares both full totals and marks changes to accommodation, flights, dates and baggage within that trip. The manager can preview just the new offers while keeping the written reply intact. Including the reply requires a fresh review. Another edit clears that confirmation. Common numeric forms of a retired total block combined preview until corrected. The comparison cannot validate prose, amounts in words, or the attribution of a price that still appears in another offer. Managers must check those themselves.
 
@@ -11,10 +11,22 @@ A manager can keep up to three separate trips for the same conversation. The cur
 ## Server admission
 
 - `/manager3/` issues an identity-free redirect to `/manager/manager3-preview.php`. Only the latter receives the existing Secure/HttpOnly cookie scoped to `/manager/`. Never widen the cookie or start another session in /manager3/.
-- The protected presentation checks the active account, the exact session ID, the admin role and current AnyTour membership on every request. The login spelling and historical private list do not grant access.
+- The protected presentation checks the active account, the exact session ID, an explicit manager or admin role and current AnyTour membership on every request. The login spelling and historical private list do not grant access.
+- Managers see only their own and eligible unassigned conversations, subject to current group and regional visibility. Task deadlines are scoped to their assignee. Admins retain the project overview. Session proofs include the role, and role changes require fresh admission.
 - The HTML contains no account ID, CSRF, live transcript or private data. A direct template request is refused; the only protected presentation route rechecks the canonical session on each navigation/reload. Shared API permissions and CSRF remain unchanged. The static preview assets contain no privileged data.
-- The admitted shell replaces its history URL with /manager3/; reload follows the server admission again. BFCache restoration triggers fresh admission. This is not a new identity or API boundary for future live data. The same-origin POST to /manager/manager3-read.php with action session returns only the current admin identity, existing CSRF and a session binding. Each inbox and conversation POST validates both values and checks the current project, role, visibility and session again after reads. A tab never silently adopts another login. Losing focus clears visible data and the next refresh uses the original binding. Without a local event, a server-side revocation is detected on the next request.
+- The admitted shell replaces its history URL with /manager3/; reload follows the server admission again. BFCache restoration triggers fresh admission. This is not a new identity or API boundary for future live data. The same-origin POST to /manager/manager3-read.php with action session returns only the current admitted identity, existing CSRF and a session binding. Each inbox and conversation POST validates both values and checks the current project, role, visibility and session again after reads. A tab never silently adopts another login. Losing focus clears visible data and the next refresh uses the original binding. Without a local event, a server-side revocation is detected on the next request.
 - In bundled, v1 and v2 mode CORE owns reader.js and provides the default reader.css. The five passive modules ship as one SHA-256 addressed ES module. No customer data or credentials are embedded in the bundle. The CLI-only demo is a separate synthetic test fixture.
+
+## Server releases
+
+The [server command](../docs/MANAGER3_OPERATION_V2.md#independent-server-command)
+switches the HTTP v1 handler and response projection independently of the
+static UI. The private manager3-server directory has separate releases,
+current pointer and operations journal. The APP loads the verified immutable
+pair under the shared Manager3 lock, then releases the lock before session
+access. The PHP worker and origin are shared. The existing cookie scope, APP
+access revocation and storage stay unchanged. A missing selection uses the
+built-in handler. An invalid selection fails closed.
 
 ## Independent static resources
 
@@ -105,25 +117,133 @@ python3 -B tests/run_manager3_interface_regression.py
 ```
 
 The source must descend from the installed base and change only existing
-regular files among the two stylesheets, shell JS and manager3-inbox.mjs.
-The trusted PHP bundler combines the inbox with the four fixed modules from
-the base. One manifest binds both scripts and both stylesheets to the same
-version and all twelve base files. This is a byte comparison. Every JS change
-still requires review of data handling, requests and session behavior and the
-applicable CI. Changes to the template, service or session modules require CORE.
+regular files among the two stylesheets, shell JS, manager3-inbox.mjs and
+manager3-reader.mjs. The trusted PHP bundler takes all five reader modules
+from that revision. The diff guard pins session, startup and transport to
+the installed CORE. Template and service changes still require CORE.
+One manifest binds both scripts and both stylesheets to the same version
+and all twelve base files. Each JS change still requires review of data
+handling, requests and session behavior and the applicable CI.
 
 Preflight switches a disposable registry from bundled to v3 and back. It
 compares all four restored responses and reopens the versioned links from
 the previous page. Keep those immutable files for in-flight requests.
 The active snapshot check rejects even a one-file change to the bound CORE.
-Only the initial switch and rollback are rehearsed. Successive v3 updates
-and adoption by a different CORE need a separate transition review.
+The interface regression also loads two v3 packages on the same CORE.
+It reads both sets of versioned URLs before and after restoring the first
+version. This temporary test does not authorize an installation or adoption
+by a different CORE.
 
-The production workflow has no Manager3 switch or CORE compatibility hook.
-Leave the registry inactive. The sole publisher must first coordinate both
-operations under the installation protocol, recheck the currently authorized
-version and any revocation, reconcile interrupted operations, and verify
-the actual page and rollback before declaring independent delivery.
+### First interface installation and return
+
+Install the publisher tools once through a fully approved APP release.
+The legacy actions in `manager3-ui-route.yml` cover one initial v3 activation
+and its return to bundled. Normal Deploy retains its existing job inventory
+and downstream gates. PHP, session, startup, transport and mixed changes
+still require APP. A successful rehearsal grants no installation authority.
+
+1. Prepare an open, ready, same-repository PR against the installed main.
+   Its entire history must contain only permitted interface changes. Use
+   the exact head as the source, without test, workflow or server edits.
+   Check the complete v3 version from `manager3_ui_package.py prepare --interface`.
+   Confirm guard, regression and screenshots on that head and base.
+2. Keep the existing publisher and its original occupied #1122 binding for
+   both directions. The publisher supplies the action, PR number, source
+   and installed CORE SHAs, full version, slot comment ID and exact slot
+   timestamp. A new dispatch is required for the authorized return. Keep
+   the PR open, the same base and the same lease throughout this first trial.
+   Use the same comment and owner as the installed APP closure. An expired
+   command does not release the slot. Wait for a successful original
+   activation and its verified artifact before requesting rollback.
+3. Preparation checks the tested merge, rebuilds from allowlisted files and
+   rehearses PHP readback before entering the shared production-deploy group.
+   The receiver reconstructs the package privately. The publisher repeats
+   the installation, ownership and CI checks on a fresh challenge. No network
+   call runs under the filesystem locks. The local decision expires within
+   five seconds of issuance, including transit. The lock order is APP monitor,
+   hotel catalogue, Manager2 style, then Manager3. Contention stops the switch.
+4. Check the original run's manager3-result.json and all four HTTPS hashes.
+   For rollback also check that the previous four immutable URLs still work.
+   Confirm the actual authorized page separately. An isolated PHP reader does
+   not establish availability to an authenticated manager.
+5. For a verified rollback, check the existing release-slot job and its
+   `manager3-return-` proof. It must restore the exact previous APP terminal
+   and confirm readback before another release. See the [return contract](../docs/RELEASE_PRIORITY.md#first-manager3-interface-return-on-an-installed-app).
+6. On rejection, missing evidence, pending journal, lost connection or
+   uncertain result, keep #1122 and reconcile the same attempt. Do not retry,
+   reverse automatically, recreate the journal or clear a lock. A completed
+   return keeps both confirmations and the version directory. This first
+   procedure cannot rotate further packages or rebind an active UI to another
+   CORE. An unconfirmed switch blocks APP checkout.
+
+### Independent releases after the initial trial
+
+Keep the installed APP, its exact terminal and the original UI operation history.
+Use one fresh acquisition of the existing #1122 publisher per command. Use the
+current installed main and a ready, fully tested interface-only PR. Verify the
+complete package version and its tested merge. Keep the PR open. Preserve any
+priority marker, replace only an already completed slot binding when reusing the
+same PR and check the new binding before dispatch. Never renew a reservation.
+
+| Command | Reviewed version | previous | Result |
+| --- | --- | --- | --- |
+| publish | Candidate on current APP | Active version or bundled | Candidate becomes active |
+| restore | Same PR, version and APP as the top publication | Its original predecessor | Pop that publication and serve its predecessor |
+| retire | Rebuild of the active interface on a different, compatible APP | Active version from the older APP | Serve bundled after matching both manifests, all four assets and the CORE |
+
+For publish, restore and retire, a busy initial file lock can delay the
+operation by at most one second within the original five-second admission.
+The receiver releases every acquired lock before waiting and checks the
+same files and deadlines again. This applies only before any reservation
+or registry change. There is no new dispatch or repeat of a write. If the
+publisher reports an unsent challenge reply, retain the slot until the
+original run has been reconciled. A missing receipt is never a successful
+switch or a reason to clear the slot.
+
+Each command has its own original dispatch, receipt and terminal. Keep the
+acquisition through the final readback. A later publish may reuse reviewed
+bytes with a new acquisition. The immutable journal pins the order of writes,
+their parents, exact versions and original run IDs. Never clear pending state
+or retry a command with an unknown outcome. Reconcile the original run.
+
+On long histories the Manager3 readers request up to 40 runs at a time to
+stay within the existing JSON limits. They verify disjoint creation times
+against the complete count, keep tied seconds together, check the initial
+page again and retain the checks for every earlier operation. The UI route,
+its closer, verification and APP admission use the same history reader.
+An incomplete or changing inventory, a saturated GitHub search (1000 runs),
+an unsplittable second or exhaustion of the 32-window bound stops the check.
+These reads do not renew an admission or repeat a command.
+
+Before merging APP with an active interface, call
+`manager3_ui_journal.require_compatible` on the installed and proposed commits
+in the trusted full checkout. Review the complete contract list there. The
+lock-owning deploy checks it again against the actual installed tree, active
+manifest, retained releases, pointer, locks and history through checkout and
+migrations. A contract change needs a verified return to bundled first.
+Across an APP update, prepare future UI reviews on the new installed commit.
+Rebuild the same UI for retire or publish a new package. Preserve the old
+version URLs. Read the original [release proof](../docs/RELEASE_PRIORITY.md#independent-manager3-operations)
+and confirm the active page separately in an authorized manager session.
+
+### Versioned conversation responses
+
+The APP owns session and role validation, CSRF, access revocation, storage and
+no-store responses. Both profiles serve the same Manager3 read API v1. The
+bundled and v3 profile is `conditional`. A matching digest can omit an unchanged
+transcript. The v4 profile `full` returns the authorized transcript even on a
+digest match. Each conversation request takes one verified snapshot before
+opening its session. Existing tabs can consume either representation.
+
+To change only that behavior, retain the exact four active assets and change
+only the transcript value in `manager3/read-profile.json` to `full` on the
+reviewed source. Keep the canonical file format and final newline. The profile
+is bound to the version by the manifest digest. No PHP, paths or new
+permissions are accepted from the package. Check `X-Manager3-Profile` on both
+sets of assets and in a synthetic authorized conversation. A later UI publish
+must preserve the profile. Use the matching restore to return to the previous
+version on the same APP. After a compatible APP update, retirement requires
+a matching rebuild including the profile before switching to bundled.
 
 ## Verification
 

@@ -38,7 +38,7 @@ final class Manager3WorkspaceAssets
     }
 
     /** Reader must never create a lock, directory, pointer or package. */
-    private static function locked(string $root, callable $read)
+    public static function locked(string $root, callable $read)
     {
         $path = $root.'/operation.lock';
         clearstatcache(true, $path);
@@ -90,12 +90,17 @@ final class Manager3WorkspaceAssets
         $format = match ($manifest['schema'] ?? '') {
             'anytour.manager3-ui.v1' => [self::FILES, null],
             'anytour.manager3-ui.v2' => [self::STYLES, self::CORE],
-            'anytour.manager3-ui.v3' => [self::INTERFACE_FILES, self::INTERFACE_CORE],
+            'anytour.manager3-ui.v3', 'anytour.manager3-ui.v4' => [self::INTERFACE_FILES, self::INTERFACE_CORE],
             default => null,
         };
         if ($format === null) return null;
         [$files, $core] = $format;
         $keys = $core !== null ? ['schema','base','core','assets'] : ['schema','base','assets'];
+        if ($manifest['schema'] === 'anytour.manager3-ui.v4') {
+            $keys[] = 'read';
+            // This is a closed data contract, never a path or executable handler.
+            if (($manifest['read'] ?? null) !== ['schema'=>'anytour.manager3-read.v1','transcript'=>'full']) return null;
+        }
         if (array_keys($manifest) !== $keys ||
             !is_string($manifest['base']) || !preg_match('/\A[a-f0-9]{40}\z/D', $manifest['base']) ||
             !hash_equals($baseSha, hash('sha256', $manifest['base'])) ||
@@ -162,8 +167,15 @@ final class Manager3WorkspaceAssets
                     }
                 }
             }
-            return ['version'=>$version,'urls'=>$preview ? self::completePreview($app, $urls) : $urls];
+            return ['version'=>$version,'urls'=>$preview ? self::completePreview($app, $urls) : $urls,
+                'transcript'=>$manifest['read']['transcript'] ?? 'conditional'];
         });
+    }
+
+    /** Both profiles serve v1 clients. Only the unchanged-transcript shortcut varies. */
+    public static function transcriptProfile(string $app): string
+    {
+        return self::snapshot($app)['transcript'] ?? 'conditional';
     }
 
     public static function active(string $app): ?string
@@ -229,8 +241,9 @@ final class Manager3WorkspaceAssets
         return self::url($file).'bundled&sha='.hash('sha256',$bytes);
     }
 
-    public static function asset(string $app, string $version, string $file, string $sha = ''): ?string
+    public static function asset(string $app, string $version, string $file, string $sha = '', ?string &$profile = null): ?string
     {
+        $profile = 'conditional';
         if (!in_array($file,self::INTERFACE_FILES,true)) return null;
         if ($version === 'bundled') {
             if (!preg_match('/\A[a-f0-9]{64}\z/D',$sha)) return null;
@@ -240,8 +253,9 @@ final class Manager3WorkspaceAssets
         if (!self::validVersion($version) || $sha !== '') return null;
         $root = self::root($app);
         try {
-            return self::locked($root,static function()use($root,$version,$file):?string{
+            return self::locked($root,static function()use($root,$version,$file,&$profile):?string{
                 $manifest = self::manifest($root,$version);
+                $profile = $manifest['read']['transcript'] ?? 'conditional';
                 return $manifest === null ? null : self::verified($root,$version,$file,$manifest);
             });
         } catch (Throwable $ignored) { return null; }

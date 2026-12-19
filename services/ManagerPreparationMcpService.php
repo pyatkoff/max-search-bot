@@ -50,10 +50,9 @@ final class ManagerPreparationMcpService
             && in_array($rpc['params']['name']??null,['hotel_work_status','development_work_status'],true);
         if (($rpc['jsonrpc'] ?? '') !== '2.0' || !is_string($rpc['method'] ?? null)
             || (!is_int($id) && !is_string($id) && $id !== null)) return self::error(null,-32600,'Invalid Request');
-        // Bound this new tool's ID before authorization/argument errors too.
-        // Its success response has an additional complete-wire budget below.
-        if(($rpc['method']??null)==='tools/call'&&is_array($rpc['params']??null)
-            &&($rpc['params']['name']??null)===ManagerHotelKnowledgeMcpAdapter::NAME
+        // Bound the ID before authorization and complete-wire budget checks.
+        $candidateRead=$rpc['method']==='tools/call'&&($rpc['params']['name']??null)===ManagerSearch3CandidateReader::TOOL;
+        if(($candidateRead||($rpc['method']==='tools/call'&&($rpc['params']['name']??null)===ManagerHotelKnowledgeMcpAdapter::NAME))
             &&is_string($id)&&strlen($id)>4096)return self::error(null,-32600,'Invalid Request');
         try {
             // The HTTP owner supplies the exact fresh bearer grant. Existing
@@ -98,6 +97,10 @@ final class ManagerPreparationMcpService
                 $this->requireCurrentContext($authorizedAdminId,$connectionId,$scopes);
             }
             $response=!array_key_exists('id',$rpc) ? [] : ['jsonrpc'=>'2.0','id'=>$id,'result'=>$result];
+            // Primary 32 KiB twice, up to 12 whole 16 KiB references once,
+            // JSON string escaping, request ID and MCP framing included.
+            if($candidateRead&&strlen(json_encode($response,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))>524288)
+                return self::error($id,-32603,'Candidate response exceeds byte limit');
             if($developmentStatus&&strlen(json_encode($response,JSON_THROW_ON_ERROR))>262144)
                 return self::error($id,-32603,'Development status exceeds byte limit');
             // Archive data appears in both text content and structuredContent.
@@ -321,7 +324,8 @@ final class ManagerPreparationMcpService
         } elseif (in_array($name,[ManagerSearch3CandidateReader::TOOL,ManagerSearch3CandidateReader::MEAL_TOOL],true)) {
             if ($connection===null||!$this->activeConnection($connection,$admin)) throw new DomainException();
             $reader=$this->searchCandidates??new ManagerSearch3CandidateReader();
-            $data=$name===ManagerSearch3CandidateReader::MEAL_TOOL?$reader->readMealCatalog($args):$reader->read($args);
+            $supplements=[];
+            $data=$name===ManagerSearch3CandidateReader::MEAL_TOOL?$reader->readMealCatalog($args):$reader->read($args,$supplements);
         } elseif (in_array($name,VirtualReplyMcpAdapter::NAMES,true)) {
             if ($connection===null||!$this->activeConnection($connection,$admin)) throw new DomainException();
             $data=(new VirtualReplyMcpAdapter($this->pdo,$this->virtualStore,$this->clock))->call($name,$args,$admin);
@@ -352,6 +356,10 @@ final class ManagerPreparationMcpService
             return DevelopmentWorkServerContract::toolResult($data,
                 $name==='development_work_status'&&($args['view']??null)==='summary');
         $content=[['type'=>'text','text'=>json_encode($data,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]];
+        foreach ($supplements??[] as $supplement) {
+            $content[]=['type'=>'text','text'=>json_encode($supplement,
+                JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_LINE_TERMINATORS|JSON_THROW_ON_ERROR)];
+        }
         $imageBytes=0;
         foreach ($images as $image) {
             if (!is_array($image)||!is_string($image['image_url']??null)) throw new RuntimeException();

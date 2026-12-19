@@ -82,7 +82,7 @@ function storedZip(name,value){
   end.writeUInt32LE(central.length+file.length,12);end.writeUInt32LE(local.length+file.length+text.length,16);
   return Buffer.concat([local,file,text,central,file,end]);
 }
-function fixture(source,record=installed(source)){
+function fixture(source,record=installed(source),publisherOwner=800){
   const runs=new Map(),jobs=new Map(),records=new Map(),commits=new Map(),trees=new Map(),artifacts=new Map(),archives=new Map();
   const calls=[],privateRoot=[{path:'production-diagnostics',type:'tree',mode:'040000',sha:H('private-tree')},
     {path:'migration.log',type:'blob',mode:'100644',sha:H('migration')},
@@ -108,11 +108,11 @@ function fixture(source,record=installed(source)){
     const own={...copy(wave[0]),id:closerId,path:R.CLOSER,event:'workflow_run',name:'Configure AnyTour modeled value goal',
       display_title:'deploy-proof:v1:'+deployId+':1',status:'in_progress',conclusion:null};
     for(const r of [...wave,own])runs.set(r.id,r);
-    const marker={comment_id:900,head_sha:H('pr'+prNumber),owner_id:800,updated_at:T};
+    const marker={comment_id:900,head_sha:H('pr'+prNumber),owner_id:publisherOwner,updated_at:T};
     currentPr={number:prNumber,state:'closed',merged:true,merge_commit_sha:sha,
       head:{sha:marker.head_sha,repo:{full_name:R.REPOSITORY}},base:{ref:'main',repo:{full_name:R.REPOSITORY}},
       body:'<!-- release-slot-close:v1 '+JSON.stringify(marker)+' -->'};
-    comment={id:900,body:'PR'+prNumber+': выпуск занят',user:{id:800},updated_at:T,author_association:'OWNER',
+    comment={id:900,body:'PR'+prNumber+': выпуск занят',user:{id:publisherOwner},updated_at:T,author_association:'OWNER',
       issue_url:'https://api.github.com'+R.API_ROOT+'/issues/1122'};
     const activation=wave.find(r=>r.path.endsWith(C.ACTIVATION.file));
     jobs.set(activation.id,[job('activate',activation,[],'skipped')]);
@@ -1947,6 +1947,54 @@ async function scheduledActivationCases(){
 async function publishedStatusReadbackCases(){
   const a='a'.repeat(40),ref=R.API_ROOT+'/git/refs/heads/diagnostics';
   const recordFor=f=>({...copy(f.record),reported_at:'2026-11-06T06:00:01Z'});
+  // A single acknowledged PATCH can precede visibility at the read endpoint.
+  // This synthetic case does not infer a production failure's cause.
+  for(const [mode,delays,reason] of [
+    ['visible',[]],['one_old',[2000]],['three_old',[2000,4000,8000]],['descendant',[2000]],
+    ['stuck',[2000,4000,8000],'diagnostics_write_unknown'],
+    ['lost_ack',[],'diagnostics_write_unknown'],['bad_ack',[],'diagnostics_write_unknown'],
+    ['foreign',[],'diagnostics_write_unknown'],['old_blob_changed',[],'diagnostics_write_unknown'],
+    ['wrong_commit_bytes',[],'diagnostics_write_unknown'],
+    ['unavailable',[2000],'transport_failed'],['changed',[2000],'diagnostics_write_unknown'],
+    ['unrelated',[2000],'unpublished_diagnostics_proof'],['deadline',[2000],'diagnostics_write_unknown'],
+    ['late_get',[2000],'diagnostics_write_unknown']
+  ]){
+    const f=fixture(a),record=recordFor(f),prior=await R.readRecord(f.api),waits=[];
+    let written,reads=0,elapsed=0;
+    const sleep=async ms=>{waits.push(ms);elapsed+=mode==='deadline'?30000:ms;};
+    const api=async(method,p,...args)=>{
+      if(written&&p===R.API_ROOT+'/git/ref/heads/diagnostics'){
+        reads++;
+        if(mode==='foreign')f.putRecord(prior.record);
+        else if(reads===2&&mode==='unavailable')throw new R.Refusal('transport_failed');
+        else if(reads===2&&mode==='late_get')elapsed=30000;
+        else if(reads===2&&mode==='changed')f.putRecord(prior.record,written);
+        else if(reads===2&&mode==='unrelated')f.putRecord(record);
+        else if(reads===2&&mode==='descendant')f.putRecord(record,written);
+        else if(mode==='stuck'||reads<=(mode==='three_old'?3:mode==='visible'?0:1))
+          return {object:{sha:prior.commit}};
+      }
+      const result=await f.api(method,p,...args);
+      if(method==='PATCH'&&p===ref){
+        written=result.object.sha;
+        if(mode==='lost_ack')throw new R.Refusal('transport_failed');
+        if(mode==='bad_ack')throw new R.Refusal('invalid_response');
+        if(mode==='wrong_commit_bytes'||mode==='old_blob_changed'){
+          const row=f.records.get(mode==='wrong_commit_bytes'?written:prior.commit);
+          row.bytes=Buffer.concat([row.bytes,Buffer.from(' ')]);
+          row.blob=R.gitBlob(row.bytes);
+        }
+      }
+      return result;
+    };
+    const publish=()=>C.publishDiagnostics(api,record,prior,{sleep,now:()=>elapsed});
+    if(reason)await refuses(publish,reason,mode);
+    else equal(await publish(),await R.readRecord(f.api,written),'original immutable result: '+mode);
+    equal(waits,delays,'only wait on the exact previous publication: '+mode);
+    equal(reads,1+delays.length-Number(mode==='deadline'),'bounded ref reads: '+mode);
+    equal(f.calls.filter(c=>c.method!=='GET').map(c=>c.method),['POST','POST','PATCH'],'one publication: '+mode);
+    equal(f.comment.body,'PR55: выпуск занят','slot remains held: '+mode);
+  }
   for(const mode of ['transport','invalid_response','descendant']){
     const f=fixture(a),record=recordFor(f),original=copy(record),base=f.api;
     let patches=0;
@@ -3857,7 +3905,7 @@ async function pr1921ContinuationCases(){
     'pr1921_publication_step_unconfirmed');
 }
 
-async function main(){await cancelledObserverRecoveryCases();style1938Cases();await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await withHistoricalPriority(R.OBSERVER_TERMINAL_RECOVERY,'pr1973',observerTerminalRecoveryCases);await unstartedForwardCases();
+async function main(){await withHistoricalPriority(R.CANCELLED_OBSERVER_RECOVERY,'pr2027',cancelledObserverRecoveryCases);style1938Cases();await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await withHistoricalPriority(R.OBSERVER_TERMINAL_RECOVERY,'pr1973',observerTerminalRecoveryCases);await unstartedForwardCases();
   execFileSync(process.execPath,[path.join(__dirname,'run_ranked_telegram_cli_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1702_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1721_forward_regression.js')],{stdio:'inherit'});

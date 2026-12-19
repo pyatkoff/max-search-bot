@@ -588,6 +588,134 @@ for(const mode of ['detail-error','detail-throw','inbox-throw','render-throw'])t
   assert.doesNotMatch(h.ids.get('replyStatus').textContent,/не подтверждена|Не удалось отправить/);
   assert.equal(h.ids.get('replyText').value,'');assert.equal(h.calls.filter(r=>r.action==='send').length,1);
 });
+for(const stage of ['send','detail','send_receipt','cancel_send_attempt','file','take'])test('a slow '+stage+' blocks only the original dialogue',async()=>{
+  const h=createHarness({mobile:true,inbox:true}),entered=deferred(),held=deferred(),second=deferred();
+  h.document.body.classList.add('manager2');
+  if(stage==='take')Object.assign(h.conversation,{status:'waiting_manager',manager_id:null});
+  await h.start();
+  const take=()=>h.ids.get('conversationActions').children.find(b=>b.textContent==='Взять');
+  const hold=()=>{entered.resolve();return held.promise};
+  if(stage==='file'){h.setFile({name:'fixture.png'});h.window.WorkspaceV2Media.send=hold}
+  h.setHook((url,r)=>{
+    if(url!=='api.php')return null;
+    if(r.conversation_id===101){
+      if(r.action===stage)return hold();
+      if(r.action==='send')return response({ok:true,attempt:{state:stage==='detail'?'confirmed':'unknown'}});
+    }
+    if(r.action==='detail'&&r.conversation_id===102)return response({ok:true,conversation:{...h.conversation,id:102,status:'waiting_manager',manager_id:null},messages:[]});
+    if(r.action==='take'&&r.conversation_id===102)return second.promise;
+  });
+  if(stage!=='take')await h.draft('First');
+  if(stage==='send_receipt'||stage==='cancel_send_attempt')await h.C.sendReply();
+  const first=stage==='take'?take().onclick():h.C.sendReply(stage==='cancel_send_attempt'?stage:undefined);
+  await entered.promise;
+  assert.equal(h.ids.get('sendReply').disabled,true);
+  await h.history.back();
+  assert.equal(await h.C.open(102),true);
+  assert.equal(take().disabled,false);
+  const taking=take().onclick();
+  assert.equal(take().disabled,true);
+  held.resolve(response({ok:true,conversation:{...h.conversation},messages:[]}));
+  await first;
+  assert.equal(take().disabled,true,'a late completion cannot release the next Take');
+  await take().onclick();
+  assert.equal(h.calls.filter(r=>r.action==='take'&&r.conversation_id===102).length,1);
+  second.resolve(response({ok:false,error:'owned_elsewhere'},409));await taking;
+  assert.equal(h.W.S.current,102);
+  assert.match(h.ids.get('conversationLifecycleStatus').children[0].textContent,/другому менеджеру/);
+});
+
+for(const outcome of ['confirmed','partial','unconfirmed','edited','other chat'])test('late media caption after navigation: '+outcome,async()=>{
+  const h=createHarness(),held=deferred(),entered=deferred();
+  await h.start();await h.draft('Caption');h.setFile({name:'fixture.png'});
+  h.window.WorkspaceV2Media.send=()=>{entered.resolve();return held.promise};
+  const sending=h.C.sendReply();await entered.promise;
+  await h.C.open(102);
+  if(outcome==='other chat')await h.draft('Caption');
+  else await h.C.open(101);
+  if(outcome==='edited'){await h.draft('Changed');await h.draft('Caption')}
+  h.ids.get('replyStatus').textContent='New feedback';
+  held.resolve({ok:!['partial','unconfirmed'].includes(outcome),confirmed_count:1,caption_sent:outcome!=='unconfirmed'});
+  await sending;
+  const consumed=['confirmed','partial'].includes(outcome);
+  assert.equal(h.ids.get('replyText').value,consumed?'':'Caption');
+  assert.equal(h.ids.get('replyStatus').textContent,'New feedback');
+  if(consumed){await h.C.sendReply();assert.equal(h.calls.some(r=>r.action==='send'),false)}
+});
+
+for(const mobile of [false,true])test('pending replies keep independent ownership on return, mobile='+mobile,async()=>{
+  const h=createHarness({mobile}),first=deferred(),second=deferred();
+  await h.start();await h.draft('First');
+  h.setHook((url,r)=>r.action==='send'?(r.conversation_id===101?first:second).promise:null);
+  const old=h.C.sendReply();
+  await h.C.open(102);
+  assert.equal(h.ids.get('replyText').disabled,false);
+  assert.equal(h.ids.get('sendReply').disabled,false);
+  await h.draft('Second');const next=h.C.sendReply();
+  await h.C.open(101);
+  assert.equal(h.ids.get('replyText').disabled,true);
+  await h.C.sendReply();
+  await h.C.open(102);
+  first.resolve(response({ok:true}));await old;
+  assert.equal(h.ids.get('sendReply').disabled,true);
+  assert.equal(h.ids.get('replyText').value,'Second');
+  second.resolve(response({ok:true}));await next;
+  assert.equal(h.ids.get('sendReply').disabled,false);
+  assert.deepEqual(h.calls.filter(r=>r.action==='send').map(r=>[r.conversation_id,r.text]),[[101,'First'],[102,'Second']]);
+  assert.equal(h.calls.some(r=>r.action==='send_receipt'),false);
+});
+
+test('mobile Back during send leaves the inbox open and Forward reads the confirmed chat once',async()=>{
+  const h=createHarness({mobile:true,inbox:true}),held=deferred();
+  h.document.body.classList.add('manager2');
+  await h.start();await h.draft('First');
+  const offset=h.calls.length,reads=()=>h.calls.slice(offset).filter(r=>r.url==='api.php'&&r.action==='detail').length;
+  h.setHook((url,r)=>r.action==='send'?held.promise:null);
+  const pending=h.C.sendReply();await h.history.back();
+  held.resolve(response({ok:true}));await pending;
+  assert.equal(h.window.WorkspaceV2Mobile.getScreen(),'inbox');
+  assert.equal(h.history.state.screen,'inbox');assert.equal(h.C.getSavedSelection(),0);assert.equal(reads(),0);
+  await h.history.forward();await new Promise(setImmediate);
+  assert.equal(h.window.WorkspaceV2Mobile.getScreen(),'conversation');
+  assert.equal(reads(),1);assert.equal(h.ids.get('replyText').value,'');
+  assert.equal(h.calls.filter(r=>r.action==='send').length,1);
+});
+
+for(const status of [200,503])test('an earlier transcript cannot undo a Take settled during return '+status,async()=>{
+  const h=createHarness({mobile:true,inbox:true}),take=deferred(),read=deferred();
+  Object.assign(h.conversation,{status:'waiting_manager',manager_id:null});
+  await h.start();
+  h.setHook((url,r)=>{
+    if(r.action==='take')return take.promise;
+    if(url==='api.php'&&r.action==='detail'&&r.conversation_id===101)return read.promise;
+    if(r.action==='lifecycle_state')return response({ok:true,conversation_state:{id:101,status:'manager',manager_id:7}});
+  });
+  const button=()=>h.ids.get('conversationActions').children.find(b=>b.textContent==='Взять');
+  const pending=button().onclick();
+  await h.history.back();await h.C.open(102);await h.history.back();
+  const returning=h.C.open(101);
+  take.resolve(response({ok:status===200},status));await pending;
+  read.resolve(response({ok:true,conversation:{...h.conversation},messages:[]}));await returning;
+  assert.equal(button().disabled,true);
+  await button().onclick();
+  await h.ids.get('conversationLifecycleStatus').querySelector('button').onclick();
+  assert.equal(h.calls.filter(r=>r.action==='take').length,1);
+  assert.equal(h.W.S.detail.conversation.manager_id,7);
+  assert.equal(h.ids.get('sendReply').disabled,false);
+});
+
+test('a late send preflight cannot bypass a newer unconfirmed action',async()=>{
+  const h=createHarness(),allow=deferred();
+  await h.start();await h.draft('Retain');
+  h.window.WorkspaceV2PromiseCalculation={beforeSend:()=>allow.promise,syncContext(){},afterSend(){},nativeResult(){}};
+  h.setHook((url,r)=>r.action==='close'?response({ok:false},503):r.action==='send'?response({ok:true}):null);
+  const sending=h.C.sendReply();
+  await h.ids.get('conversationActions').children.find(b=>b.textContent==='Закрыть обращение').onclick();
+  allow.resolve({allow:true});await sending;
+  assert.equal(h.calls.filter(r=>r.action==='send').length,0);
+  assert.equal(h.ids.get('replyText').value,'Retain');
+});
+
 test('a delayed Inbox does not block the next reply or release a newer send',async()=>{
   const h=createHarness();await h.start();await h.draft('First reply');
   const started=deferred(),list=deferred(),sendingAgain=deferred(),secondResult=deferred();

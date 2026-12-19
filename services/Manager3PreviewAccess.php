@@ -9,7 +9,7 @@ final class Manager3PreviewAccess
         return $actor > 0 && $manager !== null
             && (string)($manager['id'] ?? '') === (string)$actor
             && (int)($manager['is_active'] ?? 0) === 1
-            && ManagerHttp::isAdmin($manager)
+            && (ManagerHttp::isAdmin($manager) || ($manager['role'] ?? null) === 'manager')
             && is_array($manager['projects'] ?? null)
             && in_array('anytour', array_column($manager['projects'], 'project_key'), true);
     }

@@ -436,27 +436,96 @@ check(recovery['steps'][0]['with'] == {'ref':'${{ github.sha }}','persist-creden
 check(len(recovery['steps']) == 4 and recovery['steps'][2]['uses'] == 'actions/upload-artifact@v4', 'continuation preserves one proof before terminal write')
 check(recovery['steps'][3]['name'] == 'Release only the admitted publisher after all original mandatory gates', 'continuation has an independently authenticated native terminal')
 check('secrets.' not in str(recovery) and 'ssh' not in str(recovery).lower(), 'terminal continuation has no deployment credential or server operation')
-check(tail_events['workflow_run'] == {'workflows':['Deploy production'], 'types':['completed']},
-      'release closure follows only existing production completion')
+check(tail_events['workflow_run'] == {'workflows':['Deploy production', 'Manager3 interface request'], 'types':['completed']},
+      'only the two existing APP workflows can trigger closure')
+check(set(tail_workflow['jobs']) == {'release-slot-recovery', 'configure', 'release-slot'},
+      'Manager3 return must reuse the existing publisher')
+check(tail_workflow['run-name'] == "${{ github.event_name == 'workflow_run' && "
+      "(github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.path == '.github/workflows/manager3-ui-route.yml' && format('m3-return:v1:{0}:{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) || "
+      "format('deploy-proof:v1:{0}:{1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt)) || 'Configure AnyTour modeled value goal' }}",
+      'Manager3 returns never impersonate Deploy proof')
+markers = ['[anytour-value-launch-1288]', '[anytour-value-history-1293]', '[anytour-value-history-fortnight-v1]']
+check(tail_workflow['jobs']['configure']['if'] ==
+      "github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && "
+      "github.event.workflow_run.name == 'Deploy production' && github.event.workflow_run.conclusion == 'success' && "
+      "github.event.workflow_run.head_branch == 'main' && (" +
+      " || ".join(f"contains(github.event.workflow_run.head_commit.message, '{marker}')" for marker in markers) + ")))",
+      'even historical value markers must never enable configure on Manager3')
 check(tail_workflow['concurrency'] == {'group':'anytour-modeled-value-configuration', 'cancel-in-progress':False},
       'existing post-deploy serialization retained')
 check(tail_workflow['permissions'] == {'contents':'read', 'actions':'read'}, 'business job permissions unchanged')
+route = load('manager3-ui-route.yml')
+route_events = route.get('on', route.get(True))
+check(set(route_events) == {'workflow_dispatch'}, 'Manager3 only by explicit dispatch')
+# A delayed workflow_run is attributed to the next main. Do not emit a v1
+# closer for a v2 receipt, even when every job in that closer would be skipped.
+check(route['name'] == 'Manager3 independent interface v2' and
+      route['name'] not in tail_events['workflow_run']['workflows'] and
+      route['run-name'] == 'm3-ui:v2:${{ inputs.action }}:${{ inputs.slot_id }}:${{ inputs.grant_at }}',
+      'Manager3 v2 is independent of the legacy APP workflow_run subscription')
+route_inputs = route_events['workflow_dispatch']['inputs']
+check(set(route_inputs) == {'action', 'previous', 'pr_number', 'source_sha', 'core_sha', 'version',
+                            'slot_id', 'slot_updated_at', 'grant_at'} and
+      route_inputs['action']['options'] == ['publish', 'restore', 'retire'] and
+      route_inputs['grant_at']['type'] == 'string' and
+      route_inputs['previous']['default'] == '' and
+      all(v.get('required') is (k != 'previous') for k, v in route_inputs.items()),
+      'Manager3 exact actions and explicit rotation predecessor')
+check(set(route['jobs']) == {'prepare', 'manager3-interface'} and
+      route['jobs']['manager3-interface']['concurrency'] == {'group':'production-deploy', 'cancel-in-progress':False},
+      'Manager3 retains the original deployment mutex')
+ui_steps = route['jobs']['manager3-interface']['steps']
+check(len(ui_steps) == 6 and
+      [step.get('uses') for step in ui_steps[:2]] == ['actions/checkout@v4'] * 2 and
+      all(step['with']['persist-credentials'] is False for step in ui_steps[:2]),
+      'Reviewed Manager3 checkout layout')
+admit_ui, switch_ui, save_ui, verify_ui = ui_steps[2:]
+check(admit_ui == {
+    'name': 'Recheck Manager3 admission before server access',
+    'id': 'admission',
+    'env': {'GITHUB_TOKEN': '${{ github.token }}', 'PREPARED_BINDING': '${{ needs.prepare.outputs.binding }}'},
+    'run': 'node tools/manager3_app_publish.js admit'},
+    'Admission stays read-only before the server channel')
+check(switch_ui['name'] == 'Revalidate and switch the installed Manager3 interface' and
+      switch_ui['run'] == 'node tools/manager3_app_publish.js publish' and
+      switch_ui['env']['ADMISSION_SHA256'] == '${{ steps.admission.outputs.decision_sha256 }}' and
+      switch_ui['env']['PREPARED_BINDING'] == '${{ needs.prepare.outputs.binding }}' and
+      'if' not in switch_ui and 'continue-on-error' not in switch_ui and
+      save_ui['if'] == "always() && steps.admission.outcome == 'success'" and
+      verify_ui['run'] == 'node tools/manager3_app_publish.js verify-archive' and
+      'if' not in verify_ui, 'Refused admission must skip switch, archive and readback')
 close = tail_workflow['jobs']['release-slot']
 check(close['needs'] == 'configure', 'value operation must finish or be declared skipped before closing')
-expected_close_if = "always() && github.event_name == 'workflow_run' && github.ref == 'refs/heads/main' && github.repository == 'pyatkoff/max-search-bot' && github.event.workflow_run.name == 'Deploy production' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success' && (github.event.workflow_run.run_attempt == 1 || github.event.workflow_run.run_attempt == 2) && (needs.configure.result == 'success' || needs.configure.result == 'skipped')"
-check(close['if'] == expected_close_if, 'only original or proven verification recovery may enter the fail-closed closer')
+expected_close_if = (
+    "always() && github.event_name == 'workflow_run' && github.ref == 'refs/heads/main' && "
+    "github.repository == 'pyatkoff/max-search-bot' && github.event.workflow_run.head_branch == 'main' && "
+    "github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success' && "
+    "((github.event.workflow_run.name == 'Deploy production' && github.event.workflow_run.event == 'push' && "
+    "(github.event.workflow_run.run_attempt == 1 || github.event.workflow_run.run_attempt == 2) && "
+    "(needs.configure.result == 'success' || needs.configure.result == 'skipped')) || "
+    "((github.event.workflow_run.name == 'Manager3 interface request' || github.event.workflow_run.name == github.event.workflow_run.display_title) && github.event.workflow_run.event == 'workflow_dispatch' && "
+    "github.event.workflow_run.path == '.github/workflows/manager3-ui-route.yml' && "
+    "github.event.workflow_run.repository.id == github.event.repository.id && github.event.workflow_run.head_repository.id == github.event.repository.id && "
+    "github.event.workflow_run.head_sha == github.sha && github.event.workflow_run.actor.id == 226193297 && "
+    "github.event.workflow_run.triggering_actor.id == 226193297 && github.event.workflow_run.run_attempt == 1 && github.run_attempt == 1 && "
+    "(startsWith(github.event.workflow_run.display_title, 'm3-ui:v1:rollback:') || "
+    "startsWith(github.event.workflow_run.display_title, 'm3-ui:v1:publish:') || "
+    "startsWith(github.event.workflow_run.display_title, 'm3-ui:v1:restore:') || "
+    "startsWith(github.event.workflow_run.display_title, 'm3-ui:v1:retire:')) && needs.configure.result == 'skipped'))")
+check(close['if'] == expected_close_if, 'preserve Deploy recovery and admit only original, successful owner returns on main')
 check(close['permissions'] == {'contents':'write', 'actions':'read', 'pull-requests':'read', 'issues':'write'},
       'only the metadata closer may publish the finite diagnostics record and terminal comment')
 check(close['runs-on'] == 'ubuntu-latest' and close['timeout-minutes'] == 20, 'bounded existing server runner')
 check(len(close['steps']) == 4, 'proof preparation and upload precede the only terminal mutation in the same job')
 checkout, prepared, publication, closing = close['steps']
-check(checkout['uses'] == 'actions/checkout@v4' and checkout['with'] == {
-    'ref':'${{ github.event.workflow_run.head_sha }}', 'persist-credentials':False},
-    'closer runs exact repository source without persisted token')
-check(prepared['id'] == 'prepared'
-      and prepared['run'] == 'node tools/release_slot_close.js --prepare-closure --proof "$RUNNER_TEMP/deployment-release-publication.json" >> "$GITHUB_OUTPUT"'
-      and prepared['env'] == {'GITHUB_TOKEN':'${{ github.token }}','CONFIGURE_RESULT':'${{ needs.configure.result }}'}
-      and not prepared.get('continue-on-error') and not prepared.get('if'),
+check(checkout['name'] == 'Checkout exact installed release tools without persisted credentials'
+      and checkout['uses'] == 'actions/checkout@v4' and checkout['with'] == {
+    'ref':"${{ github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.path == '.github/workflows/manager3-ui-route.yml' && github.sha || github.event.workflow_run.head_sha }}",
+    'persist-credentials':False}, 'trusted main for Manager3 and exact installed source for Deploy')
+close_env = {'GITHUB_TOKEN':'${{ github.token }}', 'CONFIGURE_RESULT':'${{ needs.configure.result }}',
+             "PARENT_WORKFLOW":"${{ github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.path == '.github/workflows/manager3-ui-route.yml' && 'Manager3 interface request' || github.event.workflow_run.name }}"}
+check(prepared['id'] == 'prepared' and prepared['name'] == 'Prepare the exact release proof before terminal publication'
+      and prepared['env'] == close_env and not prepared.get('continue-on-error') and not prepared.get('if'),
       'prepare waits for the original gates and saves the exact terminal candidate before closure')
 check(publication['name'] == 'Bind the terminal candidate to the original closer run — ${{ steps.prepared.outputs.record_digest }}'
       and publication['uses'] == 'actions/upload-artifact@v4'
@@ -468,12 +537,31 @@ check(publication['name'] == 'Bind the terminal candidate to the original closer
       and not publication.get('continue-on-error'),
       'original successful publication binds its exact digest and contains only the finite metadata proof')
 check(closing['name'] == 'Release only the admitted publisher after all original mandatory gates'
-      and closing['run'] == 'node tools/release_slot_close.js'
-      and closing['env'] == {'GITHUB_TOKEN':'${{ github.token }}','CONFIGURE_RESULT':'${{ needs.configure.result }}',
-                            'PREPARED_RECORD_DIGEST':'${{ steps.prepared.outputs.record_digest }}'}
+      and closing['env'] == {**close_env, 'PREPARED_RECORD_DIGEST':'${{ steps.prepared.outputs.record_digest }}'}
       and closing['if'] == "steps.prepared.outputs.record_digest != ''"
       and not closing.get('continue-on-error'),
       'only the exact prepared result may reach the final single terminal mutation')
+# Run the actual shell branches with a stand-in for node. A return must never
+# invoke ordinary APP publication, even in the final step after proof upload.
+with tempfile.TemporaryDirectory() as tmp:
+    output = Path(tmp) / 'outputs'
+    for parent, command, prepare_args in [
+            ('Deploy production', 'tools/release_slot_close.js', ' --prepare-closure --proof ' + tmp + '/deployment-release-publication.json'),
+            ('Manager3 interface request', 'tools/manager3_app_close.js', ' --prepare'),
+            ('unknown', None, '')]:
+        for step in (prepared, closing):
+            output.write_text('')
+            env = {'PARENT_WORKFLOW':parent, 'RUNNER_TEMP':tmp, 'GITHUB_OUTPUT':str(output)}
+            result = subprocess.run(['bash', '-e', '-c', 'node() { echo "$*"; }\n' + step['run']],
+                                    env=env, text=True, capture_output=True)
+            expected = (command + (prepare_args if step is prepared else '') + '\n') if command else ''
+            check((result.returncode == 0) == bool(command) and output.read_text() == (expected if step is prepared else '')
+                  and result.stdout == (expected if step is closing else ''),
+                  'isolated prepare and terminal commands: ' + parent)
+            if command:
+                failed = subprocess.run(['bash', '-e', '-c', 'node() { return 7; }\n' + step['run']],
+                                        env=env, text=True, capture_output=True)
+                check(failed.returncode == 7, 'failed closure commands must remain fatal: ' + parent)
 check('${{ secrets.' not in json.dumps(close), 'closer never receives production credentials')
 check('release-slot-close:v1' in (root/'docs/RELEASE_PRIORITY.md').read_text(),
       'single existing publisher opt-in is documented')
