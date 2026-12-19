@@ -107,6 +107,38 @@ function monitor_price_telegram_preflight_can_retry(array $preflight, ?int $dead
             ['operation'=>'channel_type','http'=>0,'transport_error'=>true],
         ];
 }
+// After editMessageCaption the returned keyboard has already been checked.
+// Only identity and rights reads may reach Telegram during this confirmation.
+// One transport timeout can consume one spare request. Never retry a response.
+function monitor_price_confirmation_reads(callable $send, callable $clock, int $until, array &$audit): Closure
+{
+    $audit=[];
+    $next='getMe';
+    $retried=false;
+    return static function(string $platform,string $method,string $path,array $query,?array $body)
+        use ($send,$clock,$until,&$audit,&$next,&$retried):array {
+        monitor_price_require($platform==='telegram' && $method==='POST' && $query===[] && $path===$next
+            && ($path==='getMe' ? $body===[] :
+                ($path==='getChatMember' && ($body['chat_id']??null)==='-1002262666616'
+                && is_int($body['user_id']??null) && $body['user_id']>0 && count($body)===2)),
+            'unexpected_confirmation_request');
+        $next=$path==='getMe'?'getChatMember':null;
+        $read=static function()use($send,$platform,$method,$path,$query,$body,&$audit):array {
+            $r=$send($platform,$method,$path,$query,$body);
+            $audit[]=['path'=>$path,'http'=>(int)($r['http']??0),'transport_error'=>($r['transport_error']??true)===true];
+            return $r;
+        };
+        $r=$read();
+        $reserve=$path==='getMe'?13:7;
+        if(!$retried && ($r['http']??null)===0 && ($r['transport_error']??null)===true
+            && array_key_exists('data',$r) && $r['data']===null && $clock()+$reserve<$until){
+            $retried=true;
+            return $read();
+        }
+        return $r;
+    };
+}
+
 /** Exact compatibility for five accepted pre-batch publications; publisher null is a real role. */
 function monitor_price_legacy_binding(array $row):array {
     $roles=[310=>null,469=>null,498=>228,1971=>null,1981=>877];

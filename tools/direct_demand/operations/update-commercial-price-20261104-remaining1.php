@@ -31,7 +31,13 @@ function monitorEditorTelegram($lock,array &$state,string $key,array $plan,array
     $snap['metadata']=priceObservationMetadata($snap['metadata'],$payload,$monitorPrice);
     $p=$registry->registerPublication('anytour','telegram',$t['bot'],$t['channel'],$plan['message_id'],$snap);
     need(is_array($p)&&(int)$p['publication_id']===$plan['publication_id'],'telegram_registry_receive_failed');
-    if($p['state']!=='sent'){$button=$automation->processPublication('anytour','telegram',$t['bot'],(int)$p['publication_id'],(int)$p['version_id']);$state['posts'][$key]['button_result']=$button;durable($lock,$state);need(($button['state']??'')==='sent','telegram_button_outcome_not_confirmed');}
+    $confirmationReads=[];
+    if($p['state']!=='sent' && $monitorMode && defined('APPROVED_PRICE_TELEGRAM_MANIFEST')){
+        $reads=monitor_price_confirmation_reads([ChannelPostButtonTransport::class,'networkRequest'],
+            'time',APPROVED_PRICE_PREFLIGHT_RETRY_UNTIL,$confirmationReads);
+        $automation=new ChannelPostAutomationService($registry,new ChannelPostButtonTransport($reads));
+    }
+    if($p['state']!=='sent'){$button=$automation->processPublication('anytour','telegram',$t['bot'],(int)$p['publication_id'],(int)$p['version_id']);if($confirmationReads)$button['confirmation_reads']=$confirmationReads;$state['posts'][$key]['button_result']=$button;durable($lock,$state);need(($button['state']??'')==='sent','telegram_button_outcome_not_confirmed');}
     $p=$registry->publication($plan['publication_id']);need(is_array($p)&&$p['state']==='sent','telegram_registry_not_confirmed');
     return $p;
 }
