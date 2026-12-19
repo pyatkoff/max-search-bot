@@ -44,6 +44,7 @@ jobs:
           php test-monitor-price-contract.php
           php test-monitor-price-hook.php
           php test-monitor-price-delivery.php
+          php test-monitor-price-original-plan.php
           php test-monitor-price-reliability.php
           php test-monitor-price-link.php
           php test-monitor-price-tv1582-editor.php
