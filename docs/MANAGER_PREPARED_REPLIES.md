@@ -829,8 +829,9 @@ a recorded acceptance). Comparisons precede redaction. These describe the
 manager's use of the draft, without assigning blame to the model.
 
 The server-side command `php tools/manager_ghost_audit.php sample 20` reads a
-bounded sample for private evaluation. It has no HTTP/API route, scheduler or
-model call. Review the redacted sample before sharing it with an evaluator.
+bounded sample for private evaluation. The CLI sample has no HTTP/API
+route, scheduler or model call. The [private quality reader](DIALOGUE_QUALITY_REVIEW.md#review-an-edited-ghost-send)
+supports a separate, narrower review of confirmed edited sends in the usage window. Review the redacted sample before sharing it with an evaluator.
 Judge changes against the supplied facts and customer request. Classify them
 as factual or grounding corrections, missing answers or next steps, stylistic
 preference, mixed, or insufficient evidence. Use the context to substantiate

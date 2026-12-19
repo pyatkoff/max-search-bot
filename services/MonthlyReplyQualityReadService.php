@@ -32,7 +32,7 @@ final class MonthlyReplyQualityReadService
         foreach(['native','archive','manual','prepared','virtual'] as $lane)
             $lanes[$lane]=['start_cursor'=>'qh.'.$lane.'.start','required_scopes'=>$lane==='archive'?['quality:read','archive:read']:['quality:read']];
         $lanes['prepared']['ghost_usage']=['start_cursor'=>self::GHOST_USAGE_CURSOR,
-            'operation'=>'quality_history_ghost_usage','window_seconds'=>self::GHOST_USAGE_SECONDS,
+            'operation'=>'quality_history_ghost_usage','edits_cursor_field'=>'edits_cursor','window_seconds'=>self::GHOST_USAGE_SECONDS,
             'text_materialized'=>false,'required_scopes'=>['quality:read']];
         $lanes['archive']['newest_retained']=['start_cursor'=>'qh.archive.recent.start','operation'=>'recent_business_message_inventory',
             'order'=>'archive_record_id_desc','clock_basis'=>'stored_record_order_not_receipt_time',
@@ -73,7 +73,7 @@ final class MonthlyReplyQualityReadService
             if(!is_string($cursor)||!is_int($limit)||$limit<1||$limit>50)self::fail('invalid_arguments');
             if($cursor===self::GHOST_USAGE_CURSOR){
                 if($this->forecastReview)self::fail('invalid_arguments');
-                return $this->readOnly(fn():array=>$this->ghostUsage($this->now()));
+                return $this->readOnly(fn():array=>$this->ghostUsage($this->now(),$key,$admin,$connection));
             }
             $directRecent=$cursor==='qh.archive.recent.start';
             if($directRecent||preg_match('/\Aqh\.(native|archive|manual|prepared|virtual)\.start\z/D',$cursor,$m)){
@@ -83,6 +83,8 @@ final class MonthlyReplyQualityReadService
                 $s=['k'=>'inventory','l'=>$directRecent?'archive':$m[1],'f'=>$from,'t'=>$until];
             }else{$s=$this->decode($cursor,$key,$admin,$connection);if($s['k']!=='inventory')self::fail('stale_cursor');}
             $lane=$s['l'];if($this->forecastReview&&$lane!=='native')self::fail('invalid_arguments');$limit=min($limit,25);
+            if($lane==='ghost_edits')
+                return $this->readOnly(fn():array=>$this->ghostEdits($s,$limit,$key,$admin,$connection));
             if(in_array($lane,['native','archive'],true)){
                 $delegate=$this->delegate($lane,$admin,$connection);
                 $a=['limit'=>$limit];if(isset($s['x']))$a['cursor']=$s['x'];
@@ -138,6 +140,15 @@ final class MonthlyReplyQualityReadService
                 if(is_string($r['next_cursor']??null))$r['next_cursor']=$this->encode(['k'=>'context','l'=>$lane,'f'=>$s['f'],'t'=>$s['t'],'reference'=>hash('sha256',$ref),'x'=>$r['next_cursor']],$key,$admin,$connection);
                 return$r;
             }
+            if($lane==='ghost_edits'){
+                $data=$this->readOnly(fn():array=>$this->ghostEditPair($s,$key));
+                $result=$this->base('context',$s)+['kind'=>'ghost_edit','section'=>'pair','dialogue_ref'=>$ref,
+                    'availability'=>$data['availability'],'has_more'=>false,'next_cursor'=>null];
+                $result=$this->project($result,$data,$s,$c,$key,$admin,$connection);
+                // Recheck the grant's source in a fresh snapshot after reading the private projection.
+                $this->readOnly(fn():array=>$this->verifiedEdit($s,$key));
+                return $result;
+            }
             $rows=$this->readOnly(fn():array=>$this->metadataRows($lane,$s,$s['id']??null,1));$row=$rows[0]??null;
             if($row===null)self::fail('dialogue_unavailable');
             if(!hash_equals($s['rev']??'',$this->revision($lane,$row)))self::fail('source_changed');
@@ -152,23 +163,29 @@ final class MonthlyReplyQualityReadService
                 'input_meaning'=>'retained normalized evidence; not proof of the complete external model input',
                 'availability'=>$data['availability'],'has_more'=>false,'next_cursor'=>null];
             if($section==='answer')$result['input_ref']=$this->encode(array_merge($s,['section'=>'input']),$key,$admin,$connection);
-            if($data['availability']!=='available')return$result;
-            $json=self::json($this->minimize($data['value']));$projection=hash('sha256',$json);$offset=$c['off']??0;
-            if(!is_int($offset)||$offset<0||$offset>strlen($json)||($c!==null&&($c['projection']??null)!==$projection))self::fail('source_changed');
-            $fragment=substr($json,$offset,self::FRAGMENT_BYTES);
-            while($fragment!==''&&preg_match('//u',$fragment)!==1)$fragment=substr($fragment,0,-1);
-            if($fragment===''&&$offset<strlen($json))self::fail('unavailable');
-            $next=$offset+strlen($fragment);$total=strlen($json);
-            $result['content']=['encoding'=>'json_utf8_fragment','fragment'=>$fragment,'offset_bytes'=>$offset,
-                'total_bytes'=>$total,'projection_sha256'=>$projection,'text_minimized'=>true];
-            $result['has_more']=$next<$total;
-            if($result['has_more'])$result['next_cursor']=$this->encode(['k'=>'context','l'=>$lane,'f'=>$s['f'],'t'=>$s['t'],'reference'=>hash('sha256',$ref),'off'=>$next,'projection'=>$projection],$key,$admin,$connection);
-            return$result;
+            return $this->project($result,$data,$s,$c,$key,$admin,$connection);
         });
     }
 
+    private function project(array $result,array $data,array $s,?array $c,string $key,int $admin,string $connection): array
+    {
+        $lane=$s['l'];$ref=$result['dialogue_ref'];
+        if($data['availability']!=='available')return$result;
+        $json=self::json($this->minimize($data['value']));$projection=hash('sha256',$json);$offset=$c['off']??0;
+        if(!is_int($offset)||$offset<0||$offset>strlen($json)||($c!==null&&($c['projection']??null)!==$projection))self::fail('source_changed');
+        $fragment=substr($json,$offset,self::FRAGMENT_BYTES);
+        while($fragment!==''&&preg_match('//u',$fragment)!==1)$fragment=substr($fragment,0,-1);
+        if($fragment===''&&$offset<strlen($json))self::fail('unavailable');
+        $next=$offset+strlen($fragment);$total=strlen($json);
+        $result['content']=['encoding'=>'json_utf8_fragment','fragment'=>$fragment,'offset_bytes'=>$offset,
+            'total_bytes'=>$total,'projection_sha256'=>$projection,'text_minimized'=>true];
+        $result['has_more']=$next<$total;
+        if($result['has_more'])$result['next_cursor']=$this->encode(['k'=>'context','l'=>$lane,'f'=>$s['f'],'t'=>$s['t'],'reference'=>hash('sha256',$ref),'off'=>$next,'projection'=>$projection],$key,$admin,$connection);
+        return$result;
+    }
+
     /** One observation per shown job and manager. Never read or compare the two private texts here. */
-    private function ghostUsage(int $until): array
+    private function ghostCohort(int $until): array
     {
         require_once __DIR__.'/ManagerPreparedReplyService.php';
         $from=$until-self::GHOST_USAGE_SECONDS;
@@ -180,7 +197,7 @@ final class MonthlyReplyQualityReadService
         // The audit owner writes saved_at with gmdate. Native event time comes
         // exclusively from the validated recording receipt, never created_at.
         $q=$this->q("SELECT s.conversation_id,s.actor_id,s.event_type,$job AS job_id,$clock AS recorded,
-                a.disposition,a.saved_at,m.sender_id
+                a.disposition,a.saved_at,m.sender_id,m.id AS sent_id
             FROM conversation_events s JOIN conversations c ON c.id=s.conversation_id
             JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                 AND cc.project_key=c.project_key AND cc.channel=c.channel
@@ -194,7 +211,7 @@ final class MonthlyReplyQualityReadService
                 AND $clock>=CAST(? AS $integer) AND $clock<CAST(? AS $integer)
             ORDER BY s.id LIMIT ".(self::GHOST_EVENT_LIMIT+1),
             [gmdate('Y-m-d H:i:s',$from),gmdate('Y-m-d H:i:s',$until),$from,$until]);
-        $shown=[];$accepted=[];$exact=0;$edited=0;$seen=0;
+        $shown=[];$accepted=[];$exact=0;$edits=[];$seen=0;
         while($row=$q->fetch(PDO::FETCH_ASSOC)){
             if(++$seen>self::GHOST_EVENT_LIMIT)self::fail('source_limit');
             $id=$row['job_id'];$actor=(string)$row['actor_id'];
@@ -211,16 +228,80 @@ final class MonthlyReplyQualityReadService
             $accepted[$key]=true;
             if((string)$row['sender_id']!==$actor||$row['saved_at']<gmdate('Y-m-d H:i:s',$at))continue;
             if($row['disposition']==='accepted_exact')++$exact;
-            if($row['disposition']==='accepted_edited')++$edited;
+            if($row['disposition']==='accepted_edited')$edits[]=[
+                'conversation'=>(string)$row['conversation_id'],'job'=>$id,'actor'=>$actor,
+                'sent'=>(string)$row['sent_id'],'at'=>$row['saved_at'],
+            ];
         }
         $q->closeCursor();
-        return $this->base('ghost_usage',['f'=>$from,'t'=>$until])+[
-            'from_utc'=>gmdate(DATE_ATOM,$from),'until_utc'=>gmdate(DATE_ATOM,$until),'bounds'=>'[from,until)',
-            'unit'=>'shown_job_per_manager','counts'=>['shown'=>count($shown),'accepted'=>count($accepted),
-                'sent_exact'=>$exact,'sent_edited'=>$edited],
-            'accepted_without_audited_send'=>count($accepted)-$exact-$edited,
+        return ['counts'=>['shown'=>count($shown),'accepted'=>count($accepted),'sent_exact'=>$exact,'sent_edited'=>count($edits)],
+            'edits'=>$edits];
+    }
+
+    private function ghostUsage(int $until,string $key,int $admin,string $connection): array
+    {
+        $cohort=$this->ghostCohort($until);
+        $counts=$cohort['counts'];
+        $s=['f'=>$until-self::GHOST_USAGE_SECONDS,'t'=>$until];
+        // Freeze membership, not just totals. Never put source IDs in a decodable cursor.
+        $cursor=$this->encode($s+['k'=>'inventory','l'=>'ghost_edits','off'=>0,
+            'set'=>hash_hmac('sha256',self::json($cohort['edits']),$key)],$key,$admin,$connection);
+        return $this->base('ghost_usage',$s)+[
+            'from_utc'=>gmdate(DATE_ATOM,$s['f']),'until_utc'=>gmdate(DATE_ATOM,$until),'bounds'=>'[from,until)',
+            'unit'=>'shown_job_per_manager','counts'=>$counts,'edits_cursor'=>$cursor,
+            'accepted_without_audited_send'=>$counts['accepted']-$counts['sent_exact']-$counts['sent_edited'],
             'send_coverage'=>'first recorded human send for auditable Sol pairs only; missing audit is inconclusive',
             'has_more'=>false,'next_cursor'=>null];
+    }
+
+    private function editedSends(array $s,string $key): array
+    {
+        $edits=$this->ghostCohort($s['t'])['edits'];
+        if(!hash_equals($s['set'],hash_hmac('sha256',self::json($edits),$key)))self::fail('source_changed');
+        return $edits;
+    }
+
+    private function ghostEdits(array $s,int $limit,string $key,int $admin,string $connection): array
+    {
+        $edits=$this->editedSends($s,$key);
+        $records=[];$offset=$s['off'];
+        foreach(array_slice($edits,$offset,$limit) as $edit){
+            $proof=$this->nativeProof($edit['conversation']);
+            if(!$proof)self::fail('source_changed');
+            $record=array_replace($s,['k'=>'record','off'=>$offset++,'proof'=>hash_hmac('sha256',self::json($proof),$key)]);
+            $records[]=['kind'=>'ghost_edit','record_ref'=>$this->encode($record,$key,$admin,$connection),
+                'edit_key'=>hash_hmac('sha256','ghost-edit:'.self::json($edit),$key),
+                'saved_at_utc'=>str_replace(' ','T',$edit['at']).'Z'];
+        }
+        $more=$offset<count($edits);
+        return $this->base('ghost_edits',$s)+['records'=>$records,'returned'=>count($records),'total'=>count($edits),
+            'has_more'=>$more,'next_cursor'=>$more?$this->encode(array_replace($s,['off'=>$offset]),$key,$admin,$connection):null];
+    }
+
+    private function verifiedEdit(array $s,string $key): array
+    {
+        $edit=$this->editedSends($s,$key)[$s['off']]??null;
+        $proof=$edit?$this->nativeProof($edit['conversation']):null;
+        if(!$proof||!hash_equals($s['proof'],hash_hmac('sha256',self::json($proof),$key)))self::fail('source_changed');
+        return $edit;
+    }
+
+    /** Only the first-send snapshots. Prepared rows and live message text can both change. */
+    private function ghostEditPair(array $s,string $key): array
+    {
+        $edit=$this->verifiedEdit($s,$key);
+        $where=" FROM manager_ghost_audit_pairs WHERE message_id=? AND job_id=? AND disposition='accepted_edited'";
+        $args=[$edit['sent'],$edit['job']];
+        $sizes=$this->q('SELECT '.$this->length('sol_draft').'+'.$this->length('manager_reply').' AS texts,'
+            .$this->length('context_json').' AS history'.$where,$args)->fetch(PDO::FETCH_ASSOC);
+        if(!$sizes)self::fail('source_changed');
+        if((int)$sizes['texts']>65536||(int)$sizes['texts']+(int)$sizes['history']>self::MAX_INPUT)return ['availability'=>'oversized_retained_pair'];
+        $row=$this->q('SELECT sol_draft,manager_reply,context_json'.$where,$args)->fetch(PDO::FETCH_ASSOC);
+        if(!$row)self::fail('source_changed');
+        require_once __DIR__.'/GhostEditReview.php';
+        $value=GhostEditReview::project($row);
+        if($value===null)return ['availability'=>'insufficient_evidence'];
+        return ['availability'=>'available','value'=>$value];
     }
 
     private function metadataRows(string $lane,array $s,?string $id,int $limit): array
@@ -398,7 +479,7 @@ final class MonthlyReplyQualityReadService
         try{$s=json_decode((string)base64_decode(strtr($m[1],'-_','+/').str_repeat('=',(4-strlen($m[1])%4)%4),true),true,16,JSON_THROW_ON_ERROR);}
         catch(Throwable $e){self::fail('stale_cursor');}
         if(!is_array($s)||($s['v']??null)!==1||!in_array($s['k']??null,['inventory','record','context'],true)
-            ||!in_array($s['l']??null,['native','archive','manual','prepared','virtual'],true)
+            ||!in_array($s['l']??null,['native','archive','manual','prepared','virtual','ghost_edits'],true)
             ||!is_int($s['f']??null)||!is_int($s['t']??null)||$s['f']<946684800||$s['f']>=$s['t']||$s['t']>$this->now()
             ||$s['t']-$s['f']>32*86400||!is_int($s['e']??null)||$s['e']<$this->now()||$s['e']>$this->now()+self::TTL)self::fail('stale_cursor');
         return$s;
