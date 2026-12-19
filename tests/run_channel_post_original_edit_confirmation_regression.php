@@ -24,7 +24,7 @@ function originalFixture():array {
  $calls=0;$service=new ChannelPostReconciliationService($db,static function()use(&$calls){$calls++;throw new RuntimeException('provider_forbidden');});
  return [$db,$r,$service,$p,$e];
 }
-function originalCall($service,$p,$e,$digest='',bool $apply=false):array{return $service->confirmTelegramOriginalEdit(['project_key'=>'anytour','platform'=>'telegram','bot_key'=>'fixture_bot'],$p['publication_id'],$p['version_id'],$p['channel']['config_version'],$e,$digest,$apply);}
+function originalCall($service,$p,$e,$digest='',bool $apply=false):array{return $service->confirmTelegramOriginalEdit(['project_key'=>$p['project_key'],'platform'=>'telegram','bot_key'=>'fixture_bot'],$p['publication_id'],$p['version_id'],$p['channel']['config_version'],$e,$digest,$apply);}
 function originalState($db):array{$v=[];foreach(['post_versions','post_publications','post_observations','post_channels'] as $t)$v[$t]=$db->query('SELECT * FROM '.$t)->fetchAll();return $v;}
 [$db,$r,$service,$p,$e]=originalFixture();$before=originalState($db);$preview=originalCall($service,$p,$e);checkOriginal('preview',$preview['ok']&&$preview['state']==='preview'&&originalState($db)===$before);
 checkOriginal('ordinary retry remains rejected',!ChannelPostRegistryService::telegramReadFailureRecoveryEligible($p));
@@ -101,4 +101,31 @@ $old=$before['post_versions'][1];$new=$after['post_versions'][1];foreach(['state
 checkOriginal('failure retained',$now['receipt']['previous_failure']['receipt_json']===$before['post_versions'][1]['receipt_json']&&$now['receipt']['previous_failure']['reason']==='provider_read_failed');
 checkOriginal('no replay',!originalCall($service,$p,$e,$preview['confirmation_digest'],true)['ok']&&originalState($db)===$after);
 [$d,$rr,$ss,$pp,$ee]=originalFixture();$pv=originalCall($ss,$pp,$ee);$state=originalState($d);$d->exec("CREATE TRIGGER fail_confirm BEFORE UPDATE OF state ON post_versions WHEN NEW.state='sent' BEGIN SELECT RAISE(ABORT,'injected'); END");$answer=originalCall($ss,$pp,$ee,$pv['confirmation_digest'],true);checkOriginal('failed transaction unknown no retry',$answer['state']==='unknown'&&originalState($d)===$state);
+// A Telegram file reference can rotate on a caption edit. The historical
+// snapshot must independently prove the same message, channel and stable image.
+foreach (['rotated','inconsistent','different_image','wrong_post','wrong_channel','missing_raw','extra','empty','wrong_project','not_price'] as $case) {
+    [$d,$rr,$ss,$pp,$ee]=originalFixture();
+    $oldId=$ee['plan']['old_version_id'];
+    $old=json_decode($d->query('SELECT snapshot_json FROM post_versions WHERE id='.$oldId)->fetchColumn(),true);
+    $old['attachments'][0]['telegram_file_id']=$old['raw_body']['photo'][0]['file_id']='previous_ref';
+    if($case==='inconsistent')$old['raw_body']['photo'][0]['file_id']='different';
+    if($case==='different_image')$old['attachments'][0]['file_unique_id']=$old['raw_body']['photo'][0]['file_unique_id']='foreign';
+    if($case==='wrong_post')$old['raw_body']['message_id']=832;
+    if($case==='wrong_channel')$old['raw_body']['chat']['id']='-100123';
+    if($case==='missing_raw')unset($old['raw_body']);
+    if($case==='extra')$old['attachments'][]=$old['attachments'][0];
+    if($case==='empty')$old['attachments'][0]['telegram_file_id']=$old['raw_body']['photo'][0]['file_id']='';
+    if($case==='wrong_project')$pp['project_key']='other';
+    if($case==='not_price')unset($ee['plan']['monitor_price']);
+    $d->prepare('UPDATE post_versions SET snapshot_json=? WHERE id=?')->execute([json_encode($old),$oldId]);
+    $before=originalState($d);
+    $pv=originalCall($ss,$pp,$ee);
+    checkOriginal('ref preview '.$case,$pv['ok']===($case==='rotated')&&originalState($d)===$before);
+    if($case==='rotated'){
+        $ok=originalCall($ss,$pp,$ee,$pv['confirmation_digest'],true);
+        checkOriginal('ref registry only',$ok['ok']&&$ok['database_writes']===1&&$ok['provider_calls']===0&&$ok['provider_writes']===0);
+        $after=originalState($d);
+        checkOriginal('ref no replay',!originalCall($ss,$pp,$ee,$pv['confirmation_digest'],true)['ok']&&originalState($d)===$after);
+    }
+}
 echo 'ORIGINAL_EDIT_CONFIRMATION_OK checks='.$checks.PHP_EOL;
