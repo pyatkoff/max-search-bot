@@ -162,6 +162,31 @@ in `blocker` and `next`. Bound the next check by a time or a change in evidence.
 Omit credentials and private URLs. Clear the blocker
 only on fresh proof. Local success does not prove a remote result.
 
+### Short reports
+
+When compressing evidence, saving a checkpoint or sending a brief result, keep
+the finding together with any material failure or unknown outcome. State the
+checked and expected scope where known, what remains unverified and what
+cannot be concluded. For example, "All 79 changed pairs matched. The other
+218 pairs were not checked." An attempted read does not prove coverage.
+Compare the summary with the original evidence before sending it.
+
+### Repeated tool failures
+
+Before retrying, consult the existing blocker and next step. For a recurring
+failure keep the tool, operation, safe target and version, access context,
+time, error class, cause if known and retry condition there. Omit secrets.
+Verify inputs and permissions against an authoritative source. Do not guess
+IDs or switch accounts. For a missing file, check the tree at the exact
+revision before using an approved fallback. An access error cannot prove
+absence.
+
+Skip a path with an unchanged refusal until the retry condition is met.
+Keep mandatory fresh checks. For a confirmed transient read error, bound
+retries by the task budget and respect Retry-After. If the cause is unknown,
+use another authorized read or stop the dependent step. Resolve an uncertain
+write by ID before repeating it. Never replay a confirmed write.
+
 ## Select evidence before displaying it
 
 Use reviewed, non-sensitive sources only. Capture authorized JSON, XML and job

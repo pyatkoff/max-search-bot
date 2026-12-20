@@ -92,6 +92,31 @@ contractCheck('task routing includes execution checks',
 foreach (['Required steps', 'Watching CI', 'Access blockers'] as $heading) {
     contractCheck("execution checks cover {$heading}", str_contains($checks, "### {$heading}\n"));
 }
+$sections = [];
+foreach (array_slice(preg_split('/^### /m', $checks), 1) as $block) {
+    [$heading, $body] = explode("\n", $block, 2);
+    $sections[trim($heading)] = preg_replace('/\s+/', ' ', $body);
+}
+foreach ([
+    'report limits' => ['Short reports', 'material failure', 'unknown outcome', 'cannot be concluded'],
+    'report coverage' => ['Short reports', 'checked and expected', 'unverified', 'original evidence'],
+    'failure context' => [
+        'Repeated tool failures', 'consult the existing blocker', 'target and version', 'access context', 'retry condition',
+    ],
+    'failure diagnosis' => [
+        'Repeated tool failures', 'authoritative source', 'Do not guess IDs or switch accounts',
+        'check the tree at the exact revision', 'An access error cannot prove absence',
+    ],
+    'safe retry' => [
+        'Repeated tool failures', 'unchanged refusal', 'mandatory fresh checks', 'transient', 'Retry-After',
+        'by ID before repeating', 'Never replay a confirmed write',
+    ],
+] as $topic => $terms) {
+    $heading = array_shift($terms);
+    $body = $sections[$heading] ?? '';
+    $missing = array_filter($terms, static fn(string $term): bool => !str_contains($body, $term));
+    contractCheck("execution policy covers {$topic}", $missing === []);
+}
 contractCheck('resume points to the current checkpoint journal',
     strpos($resume, '[#1122](https://github.com/pyatkoff/max-search-bot/issues/1122)') !== false);
 contractCheck('roadmap is not permanent knowledge store',

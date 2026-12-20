@@ -28,7 +28,8 @@ for the affected behavior. Historical PRs and old chats grant no authority.
 
 Read each applicable section before acting. Choose [verification depth](docs/CODEX_CONTEXT.md#verification-depth)
 by risk and evidence. Apply [execution checks](docs/CODEX_CONTEXT.md#execution-checks)
-to dependent commands, CI waits and remote access. Keep all mandatory checks.
+to dependent commands, CI waits, remote access, short reports and tool retries.
+Keep all mandatory checks.
 For material feedback, errors or follow-up work, check the applicable
 [corrections](docs/CODEX_CONTEXT.md#learning-from-corrections).
 
