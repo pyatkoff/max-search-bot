@@ -496,6 +496,17 @@ class SourceHandlingService
         return self::sourceContext($chatId,false);
     }
 
+    /** A mini-app selection identifies a hotel, never a post, an offer or its current terms. */
+    public static function confirmedCatalogHotel($chatId): ?string
+    {
+        if (!self::qualifyingTurn($chatId)) return null;
+        $intent = self::sourceContext($chatId, true)['hotel_request_intent'] ?? [];
+        if (($intent['entry_kind'] ?? '') !== 'hotel_catalog'
+            || ($intent['status'] ?? '') !== 'catalog_hotel') return null;
+        $name = trim((string)($intent['source_hotel_name'] ?? ''));
+        return $name !== '' && strlen($name) <= 480 ? $name : null;
+    }
+
     /** The resort answer belongs to the explicit alternative, not to the advert. */
     public static function wantsAnotherHotel($chatId): bool
     {

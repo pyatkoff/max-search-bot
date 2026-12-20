@@ -264,6 +264,54 @@ function monthlyReplyQualityReadRegression(PDO $pdo): int
         $calls=0;$lateDeny=new MonthlyReplyQualityReadService($pdo,$clock,static function()use(&$calls,$key):string{if(++$calls===2)throw new DomainException();return$key;});
         $reject(fn()=>$lateDeny->context(1,$connection,['dialogue_ref'=>$records[0]['record_ref']]),'forbidden');
         $check($fingerprint()===$before&&!$pdo->inTransaction(),'all_history_reads_preserve_sources_jobs_quotas_and_markers');
+        // A missing optional store leaves the retained dialogue and the existing diagnostics usable.
+        $args=['dialogue_ref'=>$record['record_ref']];
+        $msg=$pdo->prepare("INSERT INTO messages(id,conversation_id,direction,sender_type,channel,text,metadata_json,created_at)
+            VALUES(?,9002,?,?,'max','Synthetic',?,'2026-11-01 10:00:00')");
+        $sent=$now-100;$recorded=$sent+15;
+        try{
+            $cases=['zero'=>[],'bad_pct'=>['pct'=>101],'bad_priority'=>['priority'=>'urgent'],
+                'bad_reason'=>['reason'=>'SOL_CANARY'],'bad_version'=>['version'=>2],
+                'before'=>['time'=>$sent-1],'future'=>['time'=>$now+1],'foreign'=>['cid'=>9001],
+                'outbound'=>[],'callback'=>[],'unclocked'=>[],'hundred'=>['pct'=>100],'missing'=>[]];
+            $values=[];$ids=[];
+            foreach($cases as$kind=>$case){
+                $id=9300000+count($ids);$ids[$kind]=$id;
+                $meta=['type'=>$kind==='callback'?'callback':'message'];
+                $msg->execute([$id,$kind==='outbound'?'outbound':'inbound',$kind==='outbound'?'manager':'customer',
+                    $json($kind==='unclocked'?$meta:ConversationRecordClock::stamp($meta,$sent))]);
+                if($kind!=='missing')$values[]=[$id,$case['cid']??9002,$case['time']??$recorded,$case['version']??1,
+                    $case['pct']??0,$case['priority']??'high',$case['reason']??'support'];
+            }
+            $absent=$review->context(1,$connection,$args);
+            $check(array_column($absent['messages'],'sol_assessment')===[]&&count($absent['messages'])===count($cases)
+                &&$absent['source_event_diagnostics']===$events,'sol_store_optional_before_migration');
+            $pdo->exec('CREATE TEMPORARY TABLE sol_dialogue_assessments(input_message_id BIGINT PRIMARY KEY,
+                conversation_id BIGINT,recorded_at_unix BIGINT,version INTEGER,purchase_30d_pct INTEGER,priority VARCHAR(16),reason_code VARCHAR(16))');
+            $sol=$pdo->prepare('INSERT INTO sol_dialogue_assessments VALUES(?,?,?,?,?,?,?)');
+            foreach($values as$value)$sol->execute($value);
+            $beforeSol=$fingerprint();
+            $read=$review->context(1,$connection,$args);
+            $scores=array_column($read['messages'],'sol_assessment','message_id');
+            $expected=['version'=>1,'purchase_30d_pct'=>0,'priority'=>'high','reason_code'=>'support',
+                'recorded_at'=>gmdate('Y-m-d\TH:i:s\Z',$recorded)];
+            $check(($scores[$ids['zero']]??null)===$expected&&($scores[$ids['hundred']]['purchase_30d_pct']??null)===100
+                &&count($scores)===count($cases)&&count(array_filter($scores))===2,
+                'sol_shadow_exact_customer_receipt_only_zero_distinct_from_missing');
+            $limited=$review->context(1,$connection,$args+['limit'=>1]);
+            $ordinary=$service->context(1,$connection,$args);
+            $check(!str_contains($json($ordinary),'sol_assessment')&&!str_contains($json($read),'SOL_CANARY')
+                &&$limited['has_more']&&count($limited['messages'])===1&&$limited['messages'][0]['sol_assessment']===null
+                &&$read['source_event_diagnostics']===$events&&$beforeSol===$fingerprint(),
+                'sol_shadow_reads_are_scoped_bounded_and_read_only');
+            $pdo->exec('DELETE FROM sol_dialogue_assessments WHERE input_message_id=9300000');
+            $changed=$review->context(1,$connection,$args);
+            $check($changed['context_revision']!==$read['context_revision']
+                &&$changed['messages'][0]['sol_assessment']===null,'sol_shadow_revision_tracks_only_the_current_projection');
+        }finally{
+            $pdo->exec('DELETE FROM messages WHERE id BETWEEN 9300000 AND 9399999');
+            $pdo->exec($mysql?'DROP TEMPORARY TABLE IF EXISTS sol_dialogue_assessments':'DROP TABLE IF EXISTS temp.sol_dialogue_assessments');
+        }
         $firstPart=$service->context(1,$connection,['dialogue_ref'=>$inputRef]);
         $changed=$json(['text'=>str_repeat('🌵',6000),'access_token'=>'SYNTHETIC_CREDENTIAL_MUST_NOT_DISCLOSE']);
         $pdo->prepare('UPDATE manager_ai_draft_inputs SET input_json=?,input_sha256=? WHERE draft_id=?')->execute([$changed,hash('sha256',$changed),$a]);

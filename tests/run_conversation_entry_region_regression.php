@@ -121,6 +121,7 @@ erCheck('Telegram entry with a payload preserves the original message and handof
 $tgId=erId($pdo,'telegram','9001002');
 erCheck('Telegram /start payload does not trigger a private draft before handoff',
     !str_contains($startMeta,'_ghost_before_handoff')&&ManagerAutomaticDraftDispatch::botInput($tgId)===null);
+erCheck('Sol never rates a /start command', ConversationRecorder::solInputId(9001002)===null);
 $dispatch->setValue(null,null);
 $tg=ConversationEntryRegionService::forChat(9001002,'telegram',null,$pdo);
 erCheck('Telegram stores region and provenance despite the project MAX provider',$tg['yandex_region_id']==='2'&&$tg['source']==='telegram_start_payload'&&erRow($pdo,$tgId)['attribution_region']==='2');
@@ -147,6 +148,11 @@ foreach ([['ai',null,'93','ai'],['waiting_manager',null,'94','waiting'],['manage
         &&$pending!==null&&$pending[0]===$tgId&&$pending[1]===ConversationRecorder::currentInputId($tgId)
         &&$pending[3]===$expectedLane&&($metadata['_ghost_before_handoff']??false)===($lane==='ai')
         &&ManagerAutomaticDraftDispatch::botInput($tgId)===($lane==='ai'?$pending[1]:null));
+    erCheck('Sol keeps the Telegram ownership boundary for '.$lane,
+        (ConversationRecorder::solInputId(9001002)!==null)===($lane==='ai'));
+    if ($lane==='ai') erCheck('retry of the same Telegram turn cannot re-enter Sol',
+        ConversationRecorder::inbound($ordinary) && ConversationRecorder::solDuplicate(9001002,$message)
+        && ConversationRecorder::solInputId(9001002)===null);
     $dispatch->setValue(null,null);
 }
 $photo=MaxIncomingAdapter::fromUpdate(['update_type'=>'message_created','message'=>['sender'=>['user_id'=>9001001],
@@ -181,6 +187,78 @@ $pdo->exec('UPDATE conversations SET is_test=1 WHERE id='.$tgId);
 erCheck('a test chat cannot launch Ghost',
     ConversationRecorder::inbound(array_replace($ordinary,['message_id'=>'test-chat']))&&$dispatch->getValue()===null);
 $pdo->exec('UPDATE conversations SET is_test=0 WHERE id='.$tgId);
+
+// Real native ingress, then attribution, then the model. Only its response can
+// append a forecast. A later turn, entry or handoff must invalidate this one.
+$ddl=(string)file_get_contents(dirname(__DIR__).'/migrations/121_sol_dialogue_assessments.sql');
+// Keep the migration's columns and constraints. Only MySQL's inline index and
+// table options have no SQLite equivalent here.
+$ddl=preg_replace(['/^ +KEY idx_sol_dialogue_window .*$/m','/ ENGINE=InnoDB[^;]+;/'],['',';'],$ddl);
+$pdo->exec('PRAGMA foreign_keys=ON');
+$pdo->exec($ddl);
+$pdo->exec("UPDATE conversations SET status='ai',manager_id=NULL WHERE id=$maxId");
+$turn=array_replace($photo,['message_id'=>'sol-1','text'=>'sensitive input','attachments'=>[]]);
+erCheck('MAX pre-handoff input persists',ConversationRecorder::inbound($turn));
+$pdo->exec("UPDATE conversations SET source_id=12 WHERE id=$maxId");
+$input=ConversationRecorder::solInputId(-9001001);
+erCheck('Sol binds to the inserted message and the post-attribution source',
+    $input===(string)ConversationRecorder::currentInputId($maxId)
+    && ConversationRecorder::solTurnCurrent(-9001001,$input)
+    && !ConversationRecorder::solTurnCurrent(9001002,$input));
+$score=['purchase_30d_pct'=>0,'priority'=>'high','reason_code'=>'support'];
+foreach ([['purchase_30d_pct'=>-1],['purchase_30d_pct'=>101],['purchase_30d_pct'=>0.0],['purchase_30d_pct'=>'57'],
+    ['purchase_30d_pct'=>true],['priority'=>'urgent'],['reason_code'=>'private note']] as $invalid) {
+    erCheck('invalid Sol assessment is not coerced',!ConversationRecorder::solPrediction(-9001001,$invalid+$score,$input));
+}
+$previous=erRow($pdo,$maxId);
+$events=(int)$pdo->query("SELECT COUNT(*) FROM conversation_events")->fetchColumn();
+$earliest=time();
+erCheck('Sol shadow receipt is written only once for this exact input',
+    ConversationRecorder::solPrediction(-9001001,$score+['free_text'=>'secret','_recorded_clock'=>[]],$input)
+    && !ConversationRecorder::solPrediction(-9001001,$score,$input)
+    && ConversationRecorder::solTurnCurrent(-9001001,$input)
+    && erRow($pdo,$maxId)===$previous);
+$pdo->exec($ddl);
+$entries=$pdo->query("SELECT * FROM sol_dialogue_assessments")->fetchAll();
+$receipt=$entries[0];
+$recorded=$receipt['recorded_at_unix'];
+unset($receipt['recorded_at_unix']);
+erCheck('Sol receipt retains independent urgency and zero purchase estimate, no free text or routing changes',
+    count($entries)===1 && $recorded>=$earliest && $recorded<=time()
+    && $events===(int)$pdo->query("SELECT COUNT(*) FROM conversation_events")->fetchColumn()
+    && $receipt===['input_message_id'=>(int)$input,'conversation_id'=>$maxId,'version'=>1]+$score);
+erCheck('MAX retry clears the previous input and is scoped to the exact native delivery',
+    ConversationRecorder::inbound($turn) && ConversationRecorder::solDuplicate(-9001001,'sol-1')
+    && !ConversationRecorder::solDuplicate(-9001001,'other') && !ConversationRecorder::solDuplicate(9001002,'sol-1')
+    && ConversationRecorder::solInputId(-9001001)===null && !ConversationRecorder::solTurnCurrent(-9001001,$input));
+foreach (['source_id=11',"status='waiting_manager'",'manager_id=7','is_test=1','reentry','newer message','nested turn'] as $change) {
+    $pdo->exec("UPDATE conversations SET status='ai',manager_id=NULL,is_test=0,source_id=12 WHERE id=$maxId");
+    ConversationRecorder::inbound(['message_id'=>'sol-'.$change]+$turn);
+    $input=ConversationRecorder::solInputId(-9001001);
+    erCheck('Sol input ready before '.$change, $input!==null && ConversationRecorder::solTurnCurrent(-9001001,$input));
+    if ($change==='reentry') ConversationRecorder::eventForConversation($maxId,'channel_post_entry');
+    elseif ($change==='newer message') $pdo->exec("INSERT INTO messages(conversation_id,direction,sender_type) VALUES($maxId,'inbound','customer')");
+    elseif ($change==='nested turn') ConversationRecorder::inbound(['message_id'=>'nested']+$turn);
+    else $pdo->exec("UPDATE conversations SET $change WHERE id=$maxId");
+    erCheck('Sol rejects a stale result after '.$change,
+        !ConversationRecorder::solTurnCurrent(-9001001,$input) && !ConversationRecorder::solPrediction(-9001001,$score,$input));
+}
+$pdo->exec("DELETE FROM messages WHERE external_message_id='sol-1'");
+erCheck('Sol never retains a deleted input', (int)$pdo->query('SELECT COUNT(*) FROM sol_dialogue_assessments')->fetchColumn()===0);
+$pdo->exec('DROP TABLE sol_dialogue_assessments');
+$pdo->exec("UPDATE conversations SET source_id=NULL WHERE id=$maxId");
+$input=ConversationRecorder::solInputId(-9001001);
+erCheck('shadow write failure cannot prevent this reply',
+    !ConversationRecorder::solPrediction(-9001001,$score,$input)&&ConversationRecorder::solTurnCurrent(-9001001,$input));
+erCheck('invalid scoped ingress clears the last native input',
+    !ConversationRecorder::inboundForProject('!', $turn) && ConversationRecorder::solInputId(-9001001)===null);
+foreach (['forward'=>['linked_message'=>['type'=>'forward']], 'bot'=>['raw'=>['message'=>['sender'=>['is_bot'=>true]]]],
+    'preview'=>['text'=>'','attachments'=>[['type'=>'image']]], 'command'=>['text'=>'/start hotel']] as $reason=>$updates) {
+    erCheck('Sol ignores '.$reason, ConversationRecorder::inbound(['message_id'=>'skip-'.$reason]+$updates+$turn)
+        && ConversationRecorder::solInputId(-9001001)===null);
+}
+$pdo->exec("UPDATE conversations SET status='manager',manager_id=77,source_id=11 WHERE id=$maxId");
+$dispatch->setValue(null,null);
 
 $web=WebsiteIncomingAdapter::fromPayload(['action'=>'start','message_id'=>'web-entry-1','attribution'=>['region_id'=>'00054']],'synthetic-web-session',9001003);
 $web['source_key']='web:fixture';ConversationRecorder::inbound($web);

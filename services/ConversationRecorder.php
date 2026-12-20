@@ -14,9 +14,12 @@ class ConversationRecorder
     private static ?array $wizardInput = null;
     private static array $wizardReceipts = [];
     private static string $wizardReceiptReason = 'input_unavailable';
+    private static ?array $solInput = null;
+    private static ?array $solDuplicate = null;
 
     public static function inbound(array $incoming): bool
     {
+        self::$solInput = self::$solDuplicate = null;
         $conversationId = null;
         $duplicate = null;
         return self::recordInbound($incoming, ProjectConfig::projectId(), true, $conversationId, $duplicate);
@@ -25,6 +28,7 @@ class ConversationRecorder
     /** Explicit server-owned scope; callers must check persistence before acknowledging. */
     public static function inboundForProject(string $projectKey, array $incoming, ?int &$conversationId = null, ?bool &$duplicate = null): bool
     {
+        self::$solInput = self::$solDuplicate = null;
         $conversationId = null;
         $duplicate = false;
         if (!preg_match('/\A[a-z0-9][a-z0-9_-]{0,63}\z/D', $projectKey)) return false;
@@ -102,6 +106,9 @@ class ConversationRecorder
                 if ($check->fetchColumn()) {
                     $duplicate = true;
                     self::$wizardReceiptReason = 'duplicate_input';
+                    if ($legacy && $projectKey==='anytour' && in_array($platform,['max','telegram'],true) && $type==='message') {
+                        self::$solDuplicate = [$chatId,$messageId];
+                    }
                     return true;
                 }
             }
@@ -154,6 +161,13 @@ class ConversationRecorder
                 self::$wizardInput = ['conversation_id'=>$conversationId, 'chat_id'=>$chatId,
                     'input_message_id'=>$inputId, 'input_kind'=>$type, 'input_text_sha256'=>hash('sha256',$text)];
                 self::$wizardReceiptReason = 'ready';
+                // Reuse the server's pre-handoff routing check, never a draft,
+                // customer metadata, an attachment preview or a forwarded text.
+                if ($type==='message' && $messageId!=='' && !empty($metadata['_ghost_before_handoff'])
+                    && trim((string)($incoming['text']??''))!=='' && !str_starts_with(ltrim($text),'/')) {
+                    self::$solInput = ['conversation_id'=>$conversationId, 'chat_id'=>$chatId,
+                        'input_message_id'=>$inputId, 'channel'=>$platform];
+                }
             }
             if($automatic && ctype_digit($inputId) && (int)$inputId>0){
                 try {
@@ -177,6 +191,83 @@ class ConversationRecorder
     {
         return (self::$wizardInput['conversation_id'] ?? null) === $conversationId
             ? (int)self::$wizardInput['input_message_id'] : null;
+    }
+
+    public static function solDuplicate($chatId, string $externalId): bool
+    {
+        return self::$solDuplicate === [(string)$chatId,trim($externalId)];
+    }
+
+    /** Attribution can change after inbound. Freeze the source once before the model call. */
+    public static function solInputId($chatId): ?string
+    {
+        if ((self::$solInput['chat_id'] ?? null) !== (string)$chatId || ProjectConfig::projectId()!=='anytour') return null;
+        if (!array_key_exists('snapshot',self::$solInput)) {
+            self::$solInput['snapshot'] = null;
+            try {
+                $q = ConversationDb::connection()->prepare("SELECT c.source_id,
+                    COALESCE((SELECT MAX(e.id) FROM conversation_events e WHERE e.conversation_id=c.id),0) AS event_id
+                    FROM conversations c WHERE c.id=? AND c.status='ai' AND c.manager_id IS NULL AND c.is_test=0");
+                $q->execute([self::$solInput['conversation_id']]);
+                self::$solInput['snapshot'] = $q->fetch(PDO::FETCH_ASSOC) ?: null;
+            } catch (Throwable $ignored) {}
+        }
+        // Keep this turn marked even if its owner changed or the snapshot failed.
+        // The guard must discard that result instead of sending a legacy reply.
+        return self::$solInput['input_message_id'];
+    }
+
+    /** Shared live boundary for both the answer and the conditional shadow INSERT. */
+    private static function solBoundary($chatId, string $inputId): ?array
+    {
+        $input = self::$solInput;
+        if (!isset($input['snapshot']) || $input['input_message_id']!==$inputId
+            || $input['chat_id']!==(string)$chatId || ProjectConfig::projectId()!=='anytour') return null;
+        $snapshot = $input['snapshot'];
+        return [" FROM messages m JOIN conversations c ON c.id=m.conversation_id
+            WHERE m.id=? AND m.direction='inbound' AND m.sender_type='customer' AND m.channel=c.channel
+                AND c.id=? AND c.project_key='anytour' AND c.channel=? AND c.external_chat_id=?
+                AND c.status='ai' AND c.manager_id IS NULL AND c.is_test=0
+                AND (c.source_id=? OR (c.source_id IS NULL AND ? IS NULL))
+                AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.conversation_id=c.id AND n.id>m.id)
+                AND NOT EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id=c.id AND e.id>?
+                    AND e.event_type IN ('bot_started','channel_post_entry','max2_catalog_entry','waiting_manager'))",
+            [$inputId,$input['conversation_id'],$input['channel'],$input['chat_id'],
+                $snapshot['source_id'],$snapshot['source_id'],$snapshot['event_id']]];
+    }
+
+    public static function solTurnCurrent($chatId, string $inputId): bool
+    {
+        try {
+            $boundary = self::solBoundary($chatId,$inputId);
+            if (!$boundary) return false;
+            $q = ConversationDb::connection()->prepare('SELECT 1'.$boundary[0]);
+            $q->execute($boundary[1]);
+            return (bool)$q->fetchColumn();
+        } catch (Throwable $ignored) {
+            return false;
+        }
+    }
+
+    /** One immutable result per input. The private shadow never emits conversation events. */
+    public static function solPrediction($chatId, array $assessment, string $inputId): bool
+    {
+        try {
+            require_once __DIR__.'/SolAssessment.php';
+            $boundary = self::solBoundary($chatId,$inputId);
+            if (!$boundary || !SolAssessment::valid($assessment)) return false;
+            $pdo = ConversationDb::connection();
+            if ($pdo->inTransaction()) return false;
+            $q = $pdo->prepare("INSERT INTO sol_dialogue_assessments
+                (input_message_id,conversation_id,recorded_at_unix,version,purchase_30d_pct,priority,reason_code)
+                SELECT m.id,c.id,?,?,?,?,?".$boundary[0]);
+            $q->execute([time(),SolAssessment::VERSION,$assessment['purchase_30d_pct'],
+                $assessment['priority'],$assessment['reason_code'],...$boundary[1]]);
+            return $q->rowCount()===1;
+        } catch (Throwable $ignored) {
+            // Missing migration, duplicate or storage failure must never block a response.
+            return false;
+        }
     }
 
     /** Observe only a successful deterministic application of this request's input. */

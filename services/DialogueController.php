@@ -62,8 +62,14 @@ class DialogueController
         }
 
         $plainText = trim($text);
+        // A redelivery of an already recorded native message is not a new Sol turn.
+        if (in_array($platform, ['max','telegram'], true) && $message['message_id'] !== ''
+            && method_exists(ConversationRecorder::class, 'solDuplicate')
+            && ConversationRecorder::solDuplicate($chatId, $message['message_id'])) return true;
         $objection = self::objectionReply($plainText);
         if ($objection !== null) {
+            $handled = self::solAdvice($chatId, $plainText, false);
+            if ($handled !== null) return $handled;
             IntegrationRegistry::messenger()->send($chatId, $objection);
             return true;
         }
@@ -133,6 +139,10 @@ class DialogueController
         }
         // Acknowledge other text without silently dropping it or changing needs.
         if ($status == MaxSearchApi::$statusCheck && $plainText !== '') {
+            if (MaxSearchApi::getEditMode($chatId) === '') {
+                $handled = self::solAdvice($chatId, $plainText, true);
+                if ($handled !== null) return $handled;
+            }
             return DialogueView::checkTextGuidance($chatId);
         }
         if ($status == MaxSearchApi::$statusAi || !$status || $status == MaxSearchApi::$statusStart) {
@@ -183,6 +193,8 @@ class DialogueController
                 DestinationResolver::resolveAndStore($chatId, $destinationText);
             }
 
+            // Freeze the source before the independent extraction can wait on its provider.
+            if (is_callable([ConversationRecorder::class, 'solInputId'])) ConversationRecorder::solInputId($chatId);
             $shadowV2 = AiShadowObserver::observe($chatId, $text);
             if (V2EarlyActionHandler::handle($chatId, $message, $shadowV2)) return true;
             if (DepartureRouteAdviceHandler::handle($chatId, $text)) return true;
@@ -255,6 +267,30 @@ class DialogueController
             'data' => (string)($incoming['callback_data'] ?? ''),
             '_platform' => (string)($incoming['platform'] ?? ''),
         ];
+    }
+
+    /** A question about a result is not permission to change the search or repeat a handoff. */
+    private static function solAdvice($chatId, string $text, bool $check): ?bool
+    {
+        if (!is_callable([AiInvocationService::class, 'solDialogueEligible'])
+            || !AiInvocationService::solDialogueEligible($chatId)) return null;
+        $input = ConversationRecorder::solInputId($chatId);
+        if ($input === null) return null;
+        if (!ConversationRecorder::solTurnCurrent($chatId, $input)) return true;
+        $context = MaxSearchApi::getAiSearchContext($chatId);
+        $context['_advice_only'] = true;
+        $answer = AiInvocationService::invoke('SHORT_AI', $chatId, $text, $context);
+        if (!ConversationRecorder::solTurnCurrent($chatId, $input)) return true;
+        if (($answer['sol_dialogue'] ?? false) !== true || !empty($answer['_error'])
+            || !in_array($answer['intent'] ?? null, ['question','stop'], true)) return null;
+        require_once __DIR__.'/SolDialogueText.php';
+        $stop = $answer['intent'] === 'stop';
+        $reply = SolDialogueText::reply(is_string($answer['reply'] ?? null) ? $answer['reply'] : '',
+            $stop, $text, (string)(SourceHandlingService::sourcePostContext($chatId)['text'] ?? ''), false);
+        if (!ConversationRecorder::solTurnCurrent($chatId, $input)) return true;
+        if ($reply === '') return null;
+        if ($check && !$stop) return DialogueView::checkTextGuidance($chatId, $reply);
+        return (bool)IntegrationRegistry::messenger()->send($chatId, $reply);
     }
 
     public static function objectionReply(string $text): ?string
