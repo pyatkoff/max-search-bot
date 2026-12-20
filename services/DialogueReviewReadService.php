@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/InternalOwnerDialogueScope.php';
 require_once __DIR__.'/ConversationRecordClock.php';
+require_once __DIR__.'/SolAssessment.php';
 require_once __DIR__.'/ManagerAiTextRedactor.php';
 require_once __DIR__.'/ManagerSelectionLinks.php';
 require_once __DIR__.'/ManagerCallbackPresentationService.php';
@@ -147,6 +148,7 @@ final class DialogueReviewReadService
                 $messages[]=$this->projectMessage($meta,$raw,$selectionSources);
             }
             $this->sourceBytes+=$payloadBytes;
+            if($this->forecastReview)$messages=$this->withSolAssessments($messages,(string)$row['id'],$started);
             $eventDiagnostics=$this->forecastReview?$this->eventDiagnostics($row):null;
             $readCount=count($messages);$returned=$messages;
             $make=function(array $page,bool $hasMore,array $saved)use($now,$row,$ref,$identity,$fence,$before,$started,$profileId,$key,$admin,$connection,$readCount,$eventDiagnostics):array{
@@ -154,6 +156,7 @@ final class DialogueReviewReadService
                 $next=$hasMore&&$page?$this->encode(['v'=>1,'k'=>'context','d'=>$ref['d'],'r'=>$identity,'m'=>$fence,'b'=>$last,
                     'p'=>$profileId,'t'=>$started,'e'=>$now+self::CURSOR_TTL],$key,$admin,$connection):null;
                 $ordered=array_reverse($page);$revisions=array_map(static fn(array$m):array=>[$m['message_id'],$m['revision'],$m['read_status']],$ordered);
+                if($eventDiagnostics!==null)$revisions[]=array_column($ordered,'sol_assessment');
                 return $this->base('context',$now)+[
                     'dialogue_id'=>(string)$row['id'],'dialogue_ref'=>$this->dialogueRef($row,$key,$admin,$connection),
                     'platform'=>$row['channel'],'status'=>$row['status'],'assigned'=>$row['manager_id']!==null,
@@ -161,7 +164,7 @@ final class DialogueReviewReadService
                         'mutable_rows_may_change_between_pages'=>true,'clock_basis'=>'validated_recording_receipt_or_unknown'],
                     'messages'=>$ordered,'saved_profile'=>$saved,...($eventDiagnostics===null?[]:['source_event_diagnostics'=>$eventDiagnostics]),
                     'context_revision'=>hash('sha256',self::json([$identity,$row['status'],$row['manager_id'],$row['source_id'],$fence,$revisions,$saved,...($eventDiagnostics===null?[]:[$eventDiagnostics])])),
-                    'revision_scope'=>$eventDiagnostics===null?'returned_message_page_and_selected_saved_profile_not_whole_dialogue':'returned_message_page_saved_profile_and_current_event_metadata',
+                    'revision_scope'=>$eventDiagnostics===null?'returned_message_page_and_selected_saved_profile_not_whole_dialogue':'returned_message_page_sol_assessments_saved_profile_and_current_event_metadata',
                     'returned'=>count($page),'read_but_not_returned_records'=>$readCount-count($page),'page_source_bytes'=>$this->sourceBytes,
                     'has_more'=>$hasMore,'next_cursor'=>$next,
                     'coverage'=>['older_messages_remaining'=>$hasMore,'history_traversal_exhausted_within_id_fence'=>!$hasMore,
@@ -180,6 +183,7 @@ final class DialogueReviewReadService
             }
             if(strlen(self::json($result))>self::MAX_OUTPUT_BYTES&&$returned){
                 $returned[0]['text']=null;$returned[0]['read_status']='response_record_limit';
+                if(isset($returned[0]['sol_assessment']))$returned[0]['sol_assessment']=null;
                 if($selectionSources)$returned[0]['selection_sources']=self::unavailableSelectionSources('response_record_limit');
                 $result=$make($returned,$more,$profile);
             }
@@ -339,6 +343,44 @@ final class DialogueReviewReadService
             return['availability'=>'unavailable','reason'=>'profile_storage_unavailable','profile_id'=>null];
         }catch(DialogueReviewReadException $e){throw$e;}
         catch(Throwable $e){return['availability'=>'unavailable','reason'=>'saved_profile_unusable','profile_id'=>isset($id)?$id:null];}
+    }
+
+    /** Retained dual-grant reads only. Join this page's exact customer turns, never the latest score. */
+    private function withSolAssessments(array $messages,string $conversationId,int $cutoff): array
+    {
+        $positions=[];
+        foreach($messages as$i=>$m){
+            if($m['read_status']==='available'&&$m['role']==='customer'&&$m['event_type']==='message'
+                &&$m['clock']['basis']==='server_recording_unix')$positions[$m['message_id']]=$i;
+        }
+        $rows=[];
+        if($positions){
+            $slots=implode(',',array_fill(0,count($positions),'?'));
+            try{
+                // Primary key input_message_id bounds this to one fixed-size receipt per message.
+                $rows=$this->q('SELECT input_message_id,recorded_at_unix,version,purchase_30d_pct,priority,reason_code'
+                    ." FROM sol_dialogue_assessments WHERE conversation_id=? AND input_message_id IN ($slots)",
+                    [$conversationId,...array_keys($positions)])->fetchAll(PDO::FETCH_ASSOC);
+            }catch(PDOException $e){
+                // Optional shadow store, including installations that predate its migration.
+                return$messages;
+            }
+        }
+        foreach($messages as$i=>$m)$messages[$i]['sol_assessment']=null;
+        foreach($rows as$r){
+            $i=$positions[$r['input_message_id']]??null;
+            if($i===null||!in_array($r['version'],[SolAssessment::VERSION,(string)SolAssessment::VERSION],true))continue;
+            foreach(['purchase_30d_pct','recorded_at_unix']as$key){
+                if(!is_int($r[$key])&&(!is_string($r[$key])||!self::decimal($r[$key],true)))continue 2;
+                $r[$key]=(int)$r[$key];
+            }
+            if(!SolAssessment::valid($r)||$r['recorded_at_unix']>$cutoff)continue;
+            $recorded=$this->recordedClock($r['recorded_at_unix'],null)['at'];
+            if($recorded===null||$recorded<$messages[$i]['clock']['at'])continue;
+            $messages[$i]['sol_assessment']=['version'=>SolAssessment::VERSION,'purchase_30d_pct'=>$r['purchase_30d_pct'],
+                'priority'=>$r['priority'],'reason_code'=>$r['reason_code'],'recorded_at'=>$recorded];
+        }
+        return$messages;
     }
 
     /** Current native metadata only: never a reconstruction of the immutable prediction prefix. */

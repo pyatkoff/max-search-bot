@@ -19,6 +19,11 @@ class NeedProgressionService
             ? MaxSearchApi::getAiMissingFields($chatId)
             : [];
 
+        if (isset($questionOptions['sol_input'])
+            && !ConversationRecorder::solTurnCurrent($chatId,$questionOptions['sol_input'])) {
+            return ['complete'=>false,'missing'=>$missing,'next_field'=>null,'deferred_to_newer_input'=>true];
+        }
+
         if (SourceHandlingService::askHotelIntentIfPending($chatId,$questionOptions)) {
             return ['complete'=>false,'missing'=>$missing,'next_field'=>'hotel_intent'];
         }

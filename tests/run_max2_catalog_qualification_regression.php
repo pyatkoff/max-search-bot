@@ -75,6 +75,9 @@ $input=['platform'=>'max','type'=>'message','text'=>'На 10 января','mess
 catalogCheck(!SourceHandlingService::handle($input) && MaxSearchApi::getAiMissingFields($chat)===['date'],'confirmed hotel supplies intent for qualification only');
 catalogCheck(MaxSearchApi::getAiMissingFields($chat,true)===['country','date'] && MaxSearchApi::$needContexts[$chat]['city']==='Казань','original trip persists');
 catalogCheck(SourceHandlingService::sourcePostContext($chat)===[] && SourceHandlingService::recentDialogueContext($chat)===[],'catalog never borrows a post');
+catalogCheck(is_callable([SourceHandlingService::class,'confirmedCatalogHotel'])
+    && SourceHandlingService::confirmedCatalogHotel($chat)==='Carina Beach Resort',
+    'Sol gets just the explicitly selected hotel name');
 catalogCheck((int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE event_type='manager_request'")->fetchColumn()===0,'no automatic queue on open');
 MaxSearchApi::$missingNeeds[$chat]=['country'];
 catalogCheck(SourceHandlingService::completeQualification($chat,['source_need_applied'=>true])===true,'real needs handoff');
@@ -154,6 +157,8 @@ catalogChoose($post,$oldButton,'post.old');
 catalogCheck(SourceHotelIntentService::current($id)['choice']==='pending' && SourceHotelIntentService::projection($id)['offer_id']==='max_2077','old post button cannot win');
 SourceHandlingService::handle($input);
 catalogCheck(SourceHandlingService::sourcePostContext($chat)===[] && SourceHandlingService::recentDialogueContext($chat)===[],'same source still blocks historical post');
+catalogCheck(is_callable([SourceHandlingService::class,'confirmedCatalogHotel'])
+    && SourceHandlingService::confirmedCatalogHotel($chat)===null,'unconfirmed hotel does not enter Sol context');
 SourceHandlingService::handle($post);
 $newButton=end($sent)['buttons'][0][0]['callback_data'];
 catalogCheck((bool)$registry->recordEntry($id,$old,'new-entry'),'new post recorded after qualification');

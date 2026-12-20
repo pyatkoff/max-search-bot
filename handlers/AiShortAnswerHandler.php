@@ -64,6 +64,12 @@ class AiShortAnswerHandler
             }
         }
         elseif ($field === 'child_ages') {
+            // A number inside a question about a hotel is not a scalar reply.
+            if (is_callable([AiInvocationService::class,'solDialogueEligible'])
+                && AiInvocationService::solDialogueEligible($chat_id)) {
+                require_once __DIR__.'/../services/SolDialogueText.php';
+                if (SolDialogueText::needsAnswer($text)) return false;
+            }
             $current = MaxSearchApi::getAiSearchContext($chat_id);
             $result = NeedApplicationService::resolveAndApply($chat_id, 'child_ages', $lower, [
                 'children'=>(int)($current['children'] ?? 0),

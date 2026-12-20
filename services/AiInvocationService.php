@@ -5,6 +5,23 @@ require_once __DIR__ . '/SourceHandlingService.php';
 
 class AiInvocationService
 {
+    /** A recorded, native customer turn and the configured customer model are both required. */
+    public static function solDialogueEligible($chatId): bool
+    {
+        return self::solInput($chatId) !== null;
+    }
+
+    private static function solInput($chatId): ?string
+    {
+        try {
+            if (!class_exists(ConversationRecorder::class, false)
+                || (AiClient::requestBody('', [])['model'] ?? null) !== 'gpt-6.2-sol') return null;
+            return ConversationRecorder::solInputId($chatId);
+        } catch (\Throwable $ignored) {
+            return null;
+        }
+    }
+
     public static function invoke(string $route, $chatId, string $userText, array $current): array
     {
         // This identifies this invocation only, not the incoming turn or an
@@ -36,6 +53,16 @@ class AiInvocationService
         if($sourcePost)$aiCurrent['_source_post']=$sourcePost;
         $recentDialogue=SourceHandlingService::recentDialogueContext($chatId);
         if($recentDialogue)$aiCurrent['_recent_dialogue']=$recentDialogue;
+        $inputId = self::solInput($chatId);
+        if ($inputId !== null) {
+            if (!$sourcePost && ($hotel = SourceHandlingService::confirmedCatalogHotel($chatId)) !== null) {
+                $aiCurrent['_selected_catalog_hotel'] = $hotel;
+            }
+            try {
+                // This is the order before extraction. Progression rechecks the applied facts.
+                $aiCurrent['_missing_needs'] = array_values(MaxSearchApi::getAiMissingFields($chatId));
+            } catch (\Throwable $ignored) {}
+        }
 
         self::recordInvocation('debug', 'input', $invocationId,
             'AI CONTEXT READ: ' . json_encode(['schema'=>'anytour.ai_context_read.v1', 'website_page'=>$pageContextOutcome], JSON_UNESCAPED_SLASHES) . "\n" .
@@ -46,7 +73,29 @@ class AiInvocationService
         );
 
         try {
-            $ai = AiRouter::parseTourRequest($userText, $aiCurrent);
+            $ai = $inputId === null
+                ? AiRouter::parseTourRequest($userText, $aiCurrent)
+                : AiRouter::parseTourRequest($userText, $aiCurrent, true);
+            if (is_array($ai)) {
+                $assessment = $ai['sol_assessment'] ?? null;
+                // A model-controlled flag cannot grant ownership or escape into the customer flow.
+                unset($ai['sol_assessment'], $ai['sol_dialogue']);
+                if ($inputId !== null && empty($ai['_error'])) {
+                    if (!in_array($ai['intent'] ?? null, ['search','correction','question','stop'], true)
+                        || !is_array($ai['parameters'] ?? null)) {
+                        $ai = ['_error'=>'INVALID_DIALOGUE'];
+                    } else {
+                        $ai['sol_dialogue'] = true;
+                        if (is_array($assessment)) {
+                            try {
+                                ConversationRecorder::solPrediction($chatId, $assessment, $inputId);
+                            } catch (\Throwable $ignored) {
+                                // A shadow measurement must never change customer delivery.
+                            }
+                        }
+                    }
+                }
+            }
             self::recordInvocation('debug', 'result', $invocationId,
                 "AI RAW: " . json_encode($ai, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n"
             );
