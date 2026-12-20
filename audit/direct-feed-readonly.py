@@ -1,4 +1,4 @@
-"""Fixed-account, five-call, GET-method-only Direct feeds preflight.
+"""Fixed-account, GET-method-only Direct import / Metrika target verification.
 
 Stream over the established strict-pinned SSH path; stdout is private input to
 the encrypted report runner. No installed application imports or database use.
@@ -338,6 +338,8 @@ def collect(api, report):
                 goals=set(goal_ids(x))
                 stats[service][index]=dict(state=enum(row.get('State')),status=enum(row.get('Status')),type=typ,
                     counter=98615635 in ((x.get('CounterIds') or {}).get('Items') or []),
+                    bidding_goals=sorted(set(goal_ids(x.get('BiddingStrategy')))),
+                    priority_goals=sorted(set(goal_ids(x.get('PriorityGoals')))),
                     max2_goals=sorted({687931224,687941321}&goals),other_goals=len(goals-{687931224,687941321}))
             else:
                 if service=='ads':
@@ -353,6 +355,33 @@ def collect(api, report):
     aggregate('campaigns',api.post('campaigns',CAMP),'Campaigns')
     aggregate('ads',api.post('ads',ADS),'Ads')
     aggregate('groups',api.post('adgroups',GROUPS),'AdGroups')
+    wanted={g for x in stats['campaigns'].values() if x['counter'] for k in ('bidding_goals','priority_goals') for g in x[k] if g>0}
+    if not wanted or len(wanted)>20 or api.calls!=5:
+        return
+    target='https://api-metrika.yandex.net/management/v1/counter/98615635/goals'
+    req=Request(target,headers={'Authorization':'OAuth '+api._token,'Accept-Language':'ru'},method='GET')
+    diag={'http':None,'matched':{}}
+    report['metrika']=diag
+    try:
+        with api.opener.open(req,timeout=15) as response:
+            diag['http']=response.status
+            data=response.read(MAX_RESPONSE+1)
+        if diag['http']!=200 or len(data)>MAX_RESPONSE or api._token.encode() in data:
+            return
+        rows=json.loads(data)['goals']
+        if not isinstance(rows,list) or len(rows)>200 or len({v['id'] for v in rows})!=len(rows):
+            return
+        for row in rows:
+            if type(row.get('id')) is int and row['id'] in wanted and isinstance(row.get('name'),str):
+                label=row['name']
+                if len(label)<=110 and label.isprintable():
+                    diag['matched'][str(row['id'])]=label
+    except HTTPError as e:
+        diag['http']=e.code
+        e.close()
+    except Exception:
+        diag['http']=None
+        diag['matched']={}
 
 
 def main():
