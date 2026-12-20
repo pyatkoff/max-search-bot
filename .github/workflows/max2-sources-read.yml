@@ -1,0 +1,250 @@
+name: MAX2 AnyTour MAX routing counts for catalog request readiness
+on:
+  push:
+    branches: [audit/max2-sources-read-20261220]
+    paths: ['.github/workflows/max2-sources-read.yml']
+permissions:
+  contents: read
+concurrency:
+  group: anytour-issue-1566-registry-read
+  cancel-in-progress: false
+jobs:
+  registry:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.event.repository.id == 1342493152 &&
+      github.actor == 'pyatkoff' && github.event.sender.id == 226193297 &&
+      github.triggering_actor == 'pyatkoff' &&
+      github.event.before == 'b5ed34d1ab4759cb3f3bc1da6658a1b41ee156e1' &&
+      github.event.created == false && github.event.deleted == false &&
+      github.event.forced == false && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Verify the exact audit delta and unmodified branch before loading connection material
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/main --jq .object.sha)" = 'b5ed34d1ab4759cb3f3bc1da6658a1b41ee156e1'
+          test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/audit/max2-sources-read-20261220 --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/pyatkoff/max-search-bot/commits/$GITHUB_SHA" --jq '.parents|map(.sha)|join(",")')" = 'b5ed34d1ab4759cb3f3bc1da6658a1b41ee156e1'
+          test "$(gh api "repos/pyatkoff/max-search-bot/commits/$GITHUB_SHA" --jq '.files|map(.filename)|join(",")')" = '.github/workflows/max2-sources-read.yml'
+      - name: Prepare the bounded eligibility check with no production writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir pub
+          cat > pub/read-only.php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          // No endpoint execution, no provider calls, no application writes. CLI input only.
+          // Only AnyTour MAX routing configuration counts. No private routes or customer records.
+          // The current registry is observed in one read-only transaction. Only counters leave it.
+          ini_set('display_errors','0');
+          ini_set('log_errors','0');
+          const APP='/var/www/anytoour/data/www/app.anytoour.ru';
+          const HEAD='b5ed34d1ab4759cb3f3bc1da6658a1b41ee156e1';
+          const MAP='c5ee090912b5e20402a46b79294137ef3045a02b1dd37abf4a1f9cb5fae50172';
+          const OPERATIONS='/var/www/anytoour/data/channel-post-operations';
+          const SCOPED_SQL=<<<'SQL'
+          SELECT COUNT(*) AS active_max,
+            COALESCE(SUM(CASE WHEN mode_name='manager' THEN 1 ELSE 0 END),0) AS manager_sources,
+            COALESCE(SUM(CASE WHEN mode_name='ask' THEN 1 ELSE 0 END),0) AS ask_sources,
+            COALESCE(SUM(CASE WHEN channel_binding=1 AND mode_name IN ('manager','ask') THEN 1 ELSE 0 END),0) AS qualification_sources,
+            COALESCE(SUM(CASE WHEN transport=1 THEN 1 ELSE 0 END),0) AS transport_active,
+            COALESCE(SUM(CASE WHEN transport=1 AND mode_name='manager' THEN 1 ELSE 0 END),0) AS transport_manager,
+            COALESCE(SUM(CASE WHEN transport=1 AND mode_name='ask' THEN 1 ELSE 0 END),0) AS transport_ask,
+            COALESCE(SUM(CASE WHEN reviewed=1 AND mode_name='manager' THEN 1 ELSE 0 END),0) AS checked_channel_manager,
+            COALESCE(SUM(CASE WHEN reviewed=1 AND mode_name='ask' THEN 1 ELSE 0 END),0) AS checked_channel_ask,
+            COALESCE(SUM(CASE WHEN reviewed=1 AND legacy_channel=1 THEN 1 ELSE 0 END),0) AS checked_channel_legacy_key,
+            COALESCE(SUM(CASE WHEN reviewed=1 AND primary_active=1 THEN 1 ELSE 0 END),0) AS checked_channel_primary_group,
+            COALESCE(SUM(CASE WHEN reviewed=1 AND transport_primary=1 THEN 1 ELSE 0 END),0) AS checked_channel_same_primary_as_transport,
+            COALESCE(SUM(CASE WHEN channel_binding=0 AND transport=0 AND legacy_channel=0 AND mode_name='manager' THEN 1 ELSE 0 END),0) AS unlinked_manager,
+            COALESCE(SUM(CASE WHEN channel_binding=0 AND transport=0 AND legacy_channel=0 AND mode_name='ask' THEN 1 ELSE 0 END),0) AS unlinked_ask,
+            COALESCE(SUM(CASE WHEN channel_binding=0 AND transport=0 AND legacy_channel=0 AND mode_name='manager' AND simple_key=1 AND primary_active=1 THEN 1 ELSE 0 END),0) AS unlinked_manager_syntax_and_group,
+            COALESCE(SUM(CASE WHEN channel_binding=0 AND transport=0 AND legacy_channel=0 AND mode_name='ask' AND simple_key=1 AND primary_active=1 THEN 1 ELSE 0 END),0) AS unlinked_ask_syntax_and_group
+          FROM (
+            SELECT s.handling_mode AS mode_name,
+              (BINARY s.source_key='max:anytour-main') AS transport,
+              (s.source_key IN ('max_anytour_msk','max_anytour_msk1','max_anytour_spb')) AS legacy_channel,
+              (BINARY LOWER(s.source_key)=BINARY s.source_key
+                AND s.source_key REGEXP '^[a-z0-9][a-z0-9_-]{0,57}$'
+                AND s.source_key NOT REGEXP '(_region_|_campaign_|_r_|_c_)') AS simple_key,
+              EXISTS (SELECT 1 FROM manager_groups g WHERE g.project_id=p.id AND g.id=s.primary_group_id AND g.is_active=1) AS primary_active,
+              EXISTS (SELECT 1 FROM conversation_sources t WHERE t.project_id=p.id AND t.channel='max'
+                AND t.is_active=1 AND BINARY t.source_key='max:anytour-main'
+                AND t.primary_group_id=s.primary_group_id) AS transport_primary,
+              EXISTS (SELECT 1 FROM post_channels pc WHERE pc.project_id=p.id AND pc.source_id=s.id
+                AND pc.platform='max' AND pc.bot_key='id9704048781_1_bot' AND pc.is_enabled=1) AS channel_binding,
+              EXISTS (SELECT 1 FROM post_channels pc WHERE pc.project_id=p.id AND pc.source_id=s.id
+                AND BINARY pc.platform='max' AND BINARY pc.bot_key='id9704048781_1_bot' AND pc.is_enabled=1
+                AND BINARY pc.channel_id='-80492244209683' AND BINARY pc.canonical_bot_username='id9704048781_1_bot'
+                AND BINARY pc.bot_url='https://max.ru/id9704048781_1_bot') AS reviewed
+            FROM projects p
+            JOIN conversation_sources s ON s.project_id=p.id
+            WHERE BINARY p.project_key='anytour' AND p.is_active=1 AND s.is_active=1 AND BINARY s.channel='max'
+          ) AS source_modes
+          SQL;
+          function check(bool $c):void{if(!$c)throw new RuntimeException('check');}
+          function currentApp(string &$stage):void{
+              $stage='app_directory';
+              check(PHP_SAPI==='cli' && getcwd()===APP && realpath(APP)===APP);
+              foreach(['rev-parse HEAD'=>HEAD,'status --porcelain --untracked-files=no'=>'']as $command=>$want){
+                  $stage=$want===''?'app_tree':'app_sha';$lines=[];exec('GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false '.$command.' 2>/dev/null',$lines,$status);
+                  check($status===0&&implode("\n",$lines)===$want);
+              }
+              $stage='app_map';check(hash_file('sha256',APP.'/resources/max2-common-v2/canonical-map-v1055.json')===MAP);
+          }
+          function observe(PDO $pdo,string &$stage):array{
+              check($pdo->inTransaction());
+              $stage='identity';
+              $bot=ProjectConfig::get('channel_posts.max');
+              check(($bot['bot_key']??'')==='id9704048781_1_bot'&&($bot['bot_url']??'')==='https://max.ru/id9704048781_1_bot');
+              check(ProjectConfig::get('routing.source_key')==='max:anytour-main');
+              $stage='source_counts';
+              $rows=$pdo->query(SCOPED_SQL)->fetchAll(PDO::FETCH_ASSOC);
+              $stage='validate_counts';check(count($rows)===1);
+              $record=$rows[0];$counts=[];
+              foreach(["active_max", "manager_sources", "ask_sources", "qualification_sources", "transport_active", "transport_manager", "transport_ask", "checked_channel_manager", "checked_channel_ask", "checked_channel_legacy_key", "checked_channel_primary_group", "checked_channel_same_primary_as_transport", "unlinked_manager", "unlinked_ask", "unlinked_manager_syntax_and_group", "unlinked_ask_syntax_and_group"] as $k){
+                  $n=$record[$k]??null;
+                  check((is_string($n)||is_int($n))&&preg_match('~\A[0-9]{1,6}\z~D',(string)$n)===1);
+                  $counts[$k]=(int)$n;
+              }
+              check($counts['active_max']>0&&$counts['transport_active']<=1);
+              check($counts['checked_channel_manager']+$counts['checked_channel_ask']<=1);
+              return ['app_writes'=>0,'provider_calls'=>0,'counts'=>$counts];
+          }
+          function main():void{
+              $stage='app_identity';$db=null;$lock=null;$out=[];$ok=false;
+              ob_start();
+              try{
+                  currentApp($stage);
+                  $stage='price_lease';
+                  $path=OPERATIONS.'/monitor-price-after-collection-v1.jsonl';
+                  check(realpath($path)===$path&&!is_link($path)&&is_file($path));
+                  $stage='price_lock';$lock=fopen($path,'rb');check(is_resource($lock)&&flock($lock,LOCK_SH|LOCK_NB));
+                  $stage='bootstrap';
+                  require APP.'/config.php';
+                  $stage='project_config';require_once APP.'/services/ProjectConfig.php';
+                  $stage='db_config';require_once APP.'/services/ConversationDb.php';
+                  $stage='project_scope';check(ProjectConfig::projectId()==='anytour');
+                  $stage='db_ready';check(ConversationDb::isConfigured());
+                  $stage='db_connect';$db=ConversationDb::connection();
+                  $stage='db_initial_state';check($db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'&&!$db->inTransaction());
+                  $stage='read_only';
+                  $db->exec('SET SESSION TRANSACTION READ ONLY');
+                  $stage='transaction';check($db->beginTransaction());
+                  $stage='select';
+                  $out=observe($db,$stage);$stage='rollback';
+                  check($db->inTransaction()&&$db->rollBack());
+                  $stage='app_recheck';currentApp($stage);
+                  $ok=true;
+              }catch(Throwable $e){
+                  $code=match(true){
+                      $e instanceof PDOException=>'pdo',
+                      $e instanceof TypeError=>'type',
+                      $e instanceof JsonException=>'json',
+                      $e instanceof Error=>'php',
+                      $e instanceof RuntimeException=>'check',
+                      default=>'runtime',
+                  };
+                  $state=$e instanceof PDOException?(string)($e->errorInfo[0]??$e->getCode()):'';
+                  $native=$e instanceof PDOException?(int)($e->errorInfo[1]??0):0;
+                  $out=['stopped'=>$stage,'code'=>$code,
+                        'sqlstate'=>preg_match('~\A[A-Z0-9]{5}\z~D',$state)?$state:'none',
+                        'driver_code'=>$native>0&&$native<=99999?$native:0,
+                        'recipe_line'=>$e->getFile()===__FILE__?$e->getLine():0];
+              }
+              finally{
+                  try{if($db instanceof PDO&&$db->inTransaction())$db->rollBack();}catch(Throwable $ignored){}
+                  if(is_resource($lock))fclose($lock);
+                  ob_end_clean();
+              }
+              echo json_encode($out,JSON_THROW_ON_ERROR),"\n";
+              exit($ok?0:2);
+          }
+          main();
+          PHP
+          echo '39aee1550a4ed66b4c9445aeeae7ee3e7840afbbbb2cd7eb054d36b76f866345  pub/read-only.php' | sha256sum -c
+          php -l pub/read-only.php
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Read current public publication eligibility in one read-only transaction
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          rc=0
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || rc=$?
+          export MAX2_READ_EXIT="$rc"
+          python3 - <<'PY'
+          import json,pathlib,os
+          rc=int(os.environ['MAX2_READ_EXIT'])
+          try:
+              raw=pathlib.Path('pub/registry.json').read_bytes()
+              if not 1<=len(raw)<=8192: raise ValueError()
+              r=json.loads(raw)
+              if not isinstance(r,dict): raise ValueError()
+          except (ValueError,OSError):
+              print('MAX2_SOURCES_STOP',dict(stopped='remote_output',code='empty_or_invalid_json',exit=rc))
+              raise SystemExit(2)
+          if rc or 'stopped' in r:
+              import re
+              stages=["app_directory", "app_identity", "app_map", "app_recheck", "app_sha", "app_tree", "bootstrap", "db_config", "db_connect", "db_initial_state", "db_ready", "identity", "price_lease", "price_lock", "project_config", "project_scope", "read_only", "rollback", "select", "source_counts", "transaction", "validate_counts"]
+              safe={'stopped':'unexpected_exit','code':'unrecognized','exit':rc}
+              if r.get('stopped')in stages:safe['stopped']=r['stopped']
+              if r.get('code')in ['pdo','type','json','php','check','runtime']:safe['code']=r['code']
+              if re.fullmatch('[A-Z0-9]{5}',str(r.get('sqlstate'))):safe['sqlstate']=r['sqlstate']
+              for k in ('driver_code','recipe_line'):
+                  if type(r.get(k))is int and 0<=r[k]<=99999:safe[k]=r[k]
+              print('MAX2_SOURCES_STOP',json.dumps(safe,sort_keys=True))
+              raise SystemExit(2)
+          assert set(r)=={'app_writes','provider_calls','counts'}
+          assert r['app_writes']==r['provider_calls']==0
+          assert set(r['counts'])==set(["active_max", "manager_sources", "ask_sources", "qualification_sources", "transport_active", "transport_manager", "transport_ask", "checked_channel_manager", "checked_channel_ask", "checked_channel_legacy_key", "checked_channel_primary_group", "checked_channel_same_primary_as_transport", "unlinked_manager", "unlinked_ask", "unlinked_manager_syntax_and_group", "unlinked_ask_syntax_and_group"])
+          assert all(type(count)is int and 0<=count<=999999 for count in r['counts'].values())
+          print('MAX2_SOURCES_READ',json.dumps(r,sort_keys=True))
+          PY
+      - name: Remove runner connection material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/read-only.php pub/registry.json
