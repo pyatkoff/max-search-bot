@@ -256,6 +256,8 @@ class MaxUpdateHandler
             require_once __DIR__.'/../services/SourceQualificationPrompt.php';
             $incoming['entry_kind']='channel_post';
             $incoming['source_post_context']=SourceQualificationPrompt::publicationContext($post);
+            // Only a decoded MiniApp action may reopen the prompt. Never expose the tag.
+            if ($tagged) $incoming['source_post_context']['miniapp_started_at']=(string)$update['timestamp'];
         }
         ConversationRecorder::captureEntryRegion($incoming);
         if (MaxStartSourcePolicy::apply($incoming,$entry)) {

@@ -265,9 +265,86 @@ try {
         cpeCheck('contextual greeting never queues manager prematurely: '.$platform,cpeEventCount((int)$conversation['id'],'manager_request'),0);
     }
 
+    require_once dirname(__DIR__).'/services/ManagerCallbackPresentationService.php';
+    foreach(['trip'=>'Даты поездки','window'=>'Любой вылет'] as $kind=>$title) {
+        $action='g1_1234abcd_hotel_intent_'.$kind.':'.str_repeat('c',32);
+        $label=ManagerCallbackPresentationService::fromMessage(['direction'=>'inbound','sender_type'=>'customer','text'=>$action],['type'=>'callback']);
+        cpeCheck('date action is readable without a raw key: '.$kind,
+            [strlen($action)<=64,$label['label']??null,$label['raw_payload']??null],[true,'Нажата кнопка «'.$title.'»','']);
+    }
+
+    // Only the explicit MiniApp action reopens qualification. Ordinary post starts above stay quiet.
+    $user=88877612; $chat=-$user; $basePost=$publications['max'];
+    $known=['city'=>'Казань','adults'=>2,'children'=>0,'nights'=>'9'];
+    MaxSearchApi::$needContexts[$chat]=$known;
+    MaxSearchApi::$missingNeeds[$chat]=['country','date'];
+    $tags=[];
+    foreach(['Hotel North','Hotel South'] as $i=>$name){
+        $post=$registry->registerPublication('anytour','max',$basePost['bot_key'],$basePost['channel_id'],
+            'mid.return.'.$i,['text'=>"🏖 ".$name." 5★\nУсловия из рекламы",'format'=>'native']);
+        $tags[]='m2h_'.substr($post['start_payload'],2).'_'.str_repeat((string)$i,30);
+    }
+    $before=count($sent);
+    cpeStartMax($user,$tags[0],11000);
+    $id=(int)cpeConversation('max',$user)['id'];
+    $old=$sent[$before]['payload']['buttons'][0][0]['callback_data']??'';
+    cpeCheck('first tagged MiniApp start keeps the greeting',str_contains($sent[$before]['payload']['text']??'','Здравствуйте')&&$old!=='');
+    cpeStartMax($user,$tags[0],21000);
+    $return=$sent[$before+1]['payload']??[];
+    $same=$return['buttons'][0][0]['callback_data']??'';
+    cpeCheck('fresh return offers a short actionable choice without greeting',
+        count($sent)===$before+2 && str_contains($return['text']??'','Hotel North') && !str_contains($return['text'],'Здравствуйте')
+        && $same!=='' && $same!==$old && ($return['buttons'][2][0]['callback_data']??'')==='source_choice_manager');
+    cpeStartMax($user,$tags[0],21000);
+    cpeStartMax($user,$tags[0],11000);
+    cpeCheck('duplicate and delayed starts are quiet',count($sent),$before+2);
+    $click=['platform'=>'max','type'=>'callback','user'=>['chat_id'=>$chat,'external_user_id'=>$user]];
+    $dispatcher->dispatch($click+['callback_data'=>$old,'callback_id'=>'old.keyboard']);
+    cpeCheck('pre-return keyboard cannot select the hotel',SourceHotelIntentService::current($id)['choice']??null,'pending');
+    $dispatcher->dispatch($click+['callback_data'=>$same,'callback_id'=>'fresh.keyboard']);
+    $before=count($sent);
+    cpeStartMax($user,$tags[0],31000);
+    $answer=$sent[$before]['payload']??[];
+    cpeCheck('confirmed MiniApp return continues with missing dates',
+        count($sent)===$before+1 && str_contains($answer['text']??'','Hotel North') && str_contains($answer['text'],'дат')
+        && str_contains($answer['text'],'2 взр.') && str_contains($answer['text'],'9 ноч.')
+        && !str_contains($answer['text'],'Здравствуйте') && !str_contains($answer['text'],'другой отель?'));
+    require_once dirname(__DIR__).'/services/PendingMonthStore.php';
+    require_once dirname(__DIR__).'/services/NativeDateService.php';
+    MaxSearchApi::$missingNeeds[$chat]=['country','date','adults'];
+    $year=(int)date('Y')+1;
+    try {
+        PendingMonthStore::set($chat,6,$year,true,['from'=>'10.06.'.$year,'to'=>'19.06.'.$year,'kind'=>'window']);
+        cpeStartMax($user,$tags[0],41000);
+        $answer=$sent[$before+1]['payload']??[];
+        cpeCheck('return respects a confirmed window and asks the next missing field',str_contains($answer['text']??'','взросл')
+            && !str_contains($answer['text'],'Когда планируете'));
+    } finally { PendingMonthStore::clear($chat); }
+    cpeStartMax($user,$tags[1],51000);
+    $answer=$sent[$before+2]['payload']??[];
+    cpeCheck('different tagged hotel is offered without adopting it',
+        str_contains($answer['text']??'','Hotel South') && !str_contains($answer['text'],'Здравствуйте')
+        && (SourceHotelIntentService::projection($id)['status']??null)==='unconfirmed');
+    cpeStartMax($user,$tags[0],53000);
+    cpeCheck('opening another card alone does not erase the previous selection',
+        SourceHotelIntentService::projection($id)['status']??null,'post_hotel');
+    cpeStartMax($user,$tags[1],55000);
+    $answer=end($sent)['payload']??[];
+    $dispatcher->dispatch($click+['callback_data'=>$answer['buttons'][0][0]['callback_data']??'','callback_id'=>'changed.hotel']);
+    cpeCheck('only current selection changes intent and preserves needs',
+        [SourceHotelIntentService::projection($id)['source_hotel_name']??null,SourceHotelIntentService::projection($id)['status']??null,
+            MaxSearchApi::$needContexts[$chat],cpeEventCount($id,'manager_request')],['Hotel South','post_hotel',$known,0]);
+    $before=count($sent);
+    foreach(['waiting_manager','manager'] as $i=>$owner){
+        $pdo->prepare('UPDATE conversations SET status=?,manager_id=? WHERE id=?')->execute([$owner,$i?9:null,$id]);
+        cpeStartMax($user,$tags[0],61000+$i);
+        $row=cpeConversation('max',$user);
+        cpeCheck('tagged return preserves owner and silence '.$owner,
+            [$row['status'],(int)$row['manager_id'],count($sent),cpeEventCount($id,'manager_request')],[$owner,$i?9:0,$before,0]);
+    }
+
     // Hotel choice is persisted independently of the source and canonical trip values.
     require_once dirname(__DIR__).'/services/ManagerHandoffEventContextService.php';
-    require_once dirname(__DIR__).'/services/ManagerCallbackPresentationService.php';
     foreach(['max','telegram'] as $index=>$platform){
         $basePost=$publications[$platform];
         $post=$registry->registerPublication('anytour',$platform,$basePost['bot_key'],$basePost['channel_id'],

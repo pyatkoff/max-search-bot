@@ -18,14 +18,21 @@ final class SourceHotelIntentService
                 || (int)($post['publication_id'] ?? 0) < 1 || (int)($post['version_id'] ?? 0) < 1
                 || !is_string($post['hotel_name'] ?? null) || trim($post['hotel_name']) === '') return [];
             $previous = self::state($row, false);
-            // A later advert must never overwrite a choice already made for this trip.
-            if ($previous && ($previous['choice'] !== 'pending'
-                || ($previous['schema'] === 1 && $previous['publication_id'] === (int)$post['publication_id']
-                    && $previous['version_id'] === (int)$post['version_id']))) return $previous;
+            $stamp = $post['miniapp_started_at'] ?? null;
+            $miniapp = $row['channel'] === 'max' && is_string($stamp) && preg_match('/\A[1-9][0-9]{0,19}\z/D',$stamp);
             $state = ['schema'=>1, 'conversation_id'=>$conversationId, 'platform'=>$row['channel'],
                 'source_id'=>(int)$row['source_id'], 'publication_id'=>(int)$post['publication_id'],
                 'version_id'=>(int)$post['version_id'], 'hotel_name'=>trim($post['hotel_name']),
                 'choice'=>'pending', 'token'=>bin2hex(random_bytes(16)), 'prompted'=>false, 'needs_progressed'=>false];
+            if ($miniapp) {
+                $last = $previous['miniapp_started_at'] ?? '';
+                if (is_string($last) && (strlen($stamp) < strlen($last)
+                    || (strlen($stamp) === strlen($last) && strcmp($stamp, $last) <= 0))) return $previous;
+                $state['miniapp_started_at'] = $stamp;
+                return self::openMiniapp($row, $state, $previous);
+            }
+            // Ordinary post links retain their original quiet reentry policy.
+            if ($previous && ($previous['choice'] !== 'pending' || self::identity($previous) === self::identity($state))) return $previous;
             return self::save($row, $state) ? $state : [];
         } catch (Throwable $ignored) { return []; }
     }
@@ -78,18 +85,57 @@ final class SourceHotelIntentService
         if (!$entry || (string)$entry['id'] !== $receipt['catalog_entry_id'] || $entry['offer_id'] !== $receipt['offer_id']
             || $entry['external_user_id'] !== (string)($incoming['user']['external_user_id'] ?? '')) return [];
         $previous = self::state($row, false);
-        if ($previous && ($previous['catalog_event_id'] ?? null) === $receipt['catalog_event_id']) return self::state($row);
-        if ($previous && $previous['choice'] !== 'pending') {
-            // Keep the explicit selection. Only a repeat of that same hotel may carry it forward.
-            if (($previous['offer_id'] ?? null) !== $receipt['offer_id'] || $previous['source_id'] !== (int)$row['source_id']) return [];
-            $state = $receipt + $previous;
-            $state['token'] = bin2hex(random_bytes(16));
-        } else {
-            $state = $receipt + ['schema'=>2, 'conversation_id'=>$conversationId, 'platform'=>'max',
-                'source_id'=>(int)$row['source_id'], 'choice'=>'pending', 'token'=>bin2hex(random_bytes(16)),
-                'prompted'=>false, 'needs_progressed'=>false];
+        $sameReceipt = ($previous['catalog_event_id'] ?? null) === $receipt['catalog_event_id'];
+        $stamp = (string)($incoming['raw']['timestamp'] ?? '');
+        $repeat = !empty($incoming['catalog_repeat']);
+        if ($repeat) {
+            // Same paid click, still the current dialogue and offer. MAX
+            // timestamps are milliseconds. Respect the MiniApp's 900 ms tap guard.
+            if (!$sameReceipt || $previous['source_id'] !== (int)$row['source_id']
+                || !preg_match('/\A[1-9][0-9]{12}\z/D',$stamp)
+                || !isset($previous['catalog_started_at'])
+                || (int)$stamp - (int)$previous['catalog_started_at'] < 900) return [];
+        } elseif ($sameReceipt) return self::state($row);
+        $state = $receipt + ['schema'=>2, 'conversation_id'=>$conversationId, 'platform'=>'max',
+            'source_id'=>(int)$row['source_id'], 'choice'=>'pending', 'token'=>bin2hex(random_bytes(16)),
+            'prompted'=>false, 'needs_progressed'=>false];
+        if (preg_match('/\A[1-9][0-9]{12}\z/D',$stamp)) $state['catalog_started_at'] = $stamp;
+        $opened = self::openMiniapp($row, $state, $previous);
+        if ($opened && $repeat) $opened['catalog_repeat'] = true;
+        return $opened;
+    }
+
+    private static function identity(array $state): string
+    {
+        return $state['schema'] === 2 ? 'catalog:'.$state['offer_id'] : 'post:'.$state['publication_id'].':'.$state['version_id'];
+    }
+
+    /** A new native start owns a new keyboard. The return flag is request-local, never replayable. */
+    private static function openMiniapp(array $row, array $state, array $previous): array
+    {
+        $returning = $previous && $previous['source_id'] === $state['source_id'];
+        if ($returning) {
+            // Preserve explicit needs in their canonical store. A different hotel needs its own
+            // consent and may never inherit the old hotel's completed qualification.
+            $identity = self::identity($state);
+            if (self::identity($previous) === $identity) {
+                $state['choice'] = $previous['choice'];
+                $state['needs_progressed'] = !empty($previous['needs_progressed']);
+            }
+            // Remember at most one explicit choice while another card is undecided. Only
+            // the exact re-opened card can recover it, never its old keyboard or receipt.
+            $prior = $previous['choice'] === 'pending' ? ($previous['prior_selection'] ?? null)
+                : ['identity'=>self::identity($previous), 'choice'=>$previous['choice']];
+            if ($state['choice'] === 'pending' && is_string($prior['identity'] ?? null)
+                && in_array($prior['choice'] ?? null, ['same','other'], true)) {
+                if ($prior['identity'] === $identity) $state['choice'] = $prior['choice'];
+                else $state['prior_selection'] = $prior;
+            }
+            if ($state['choice'] !== 'pending') $state['prompted'] = true;
+            if (isset($previous['input_message_id'])) $state['input_message_id'] = $previous['input_message_id'];
+            if (isset($previous['miniapp_started_at'])) $state['miniapp_started_at'] ??= $previous['miniapp_started_at'];
         }
-        return self::save($row, $state) ? $state : [];
+        return self::save($row, $state) ? $state + ['miniapp_return'=>$returning] : [];
     }
 
     public static function current(int $conversationId): array
@@ -114,6 +160,15 @@ final class SourceHotelIntentService
     {
         if (preg_match('/\Ahotel_intent_(same|other):([a-f0-9]{32})\z/D', $payload, $m) !== 1) return null;
         return ['choice'=>$m[1], 'token'=>$m[2]];
+    }
+
+    /** Bind both buttons to this hotel, conversation and unresolved date pair. */
+    public static function periodKey(array $intent, array $period): string
+    {
+        if (($period['kind'] ?? '') !== 'undecided' || ($intent['choice'] ?? 'pending') === 'pending') return '';
+        require_once __DIR__.'/NativeDateService.php';
+        if (!NativeDateService::isTodayOrFuture($period['from']) || !NativeDateService::isTodayOrFuture($period['to'])) return '';
+        return substr(hash('sha256', $intent['token'].'|'.$period['from'].'|'.$period['to']), 0, 32);
     }
 
     public static function buttons(array $state): array
@@ -235,6 +290,7 @@ final class SourceHotelIntentService
     private static function apply(array $row, array $state, string $choice, string $inputId, bool $button = false): array
     {
         $state['choice'] = $choice;
+        unset($state['prior_selection']);
         // Only a first "same" click leaves its sibling "other" button usable.
         // Text answers and "other" close the entire keyboard, including replays.
         if (!$button || $choice !== 'same') $state['token'] = bin2hex(random_bytes(16));

@@ -47,6 +47,24 @@ final class SourceQualificationPrompt
             .'Вас интересует тур в '.$name.' или подобрать другой отель?';
     }
 
+    public static function returnText(array $missing, string $hotelName, string $choice, array $needs): string
+    {
+        $hotel = htmlspecialchars(trim(str_replace(["\r","\n"],' ',$hotelName)), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        if ($choice === 'pending') return 'Рассчитать тур в '.$hotel.'? Можно сохранить ваши условия или написать новые.';
+        if ($choice === 'other') return 'Продолжим подбор по вашим пожеланиям. Если хотите вернуться к '.$hotel.', напишите «в этот отель».';
+        $facts = [];
+        if (!in_array('date',$missing,true) && empty($needs['date_requires_clarification'])
+            && preg_match('/\A\d{2}\.\d{2}\.\d{4}\z/D',(string)($needs['date'] ?? ''))) {
+            $facts[] = 'вылет '.$needs['date'];
+        }
+        if (!in_array('adults',$missing,true) && preg_match('/\A[1-6]\z/D',(string)($needs['adults'] ?? ''))) $facts[] = $needs['adults'].' взр.';
+        if (!in_array('children',$missing,true) && preg_match('/\A[1-3]\z/D',(string)($needs['children'] ?? ''))) $facts[] = $needs['children'].' реб.';
+        if (!in_array('nights',$missing,true) && preg_match('/\A\d{1,2}(?:[-–]\d{1,2})?\z/uD',(string)($needs['nights'] ?? ''))) $facts[] = $needs['nights'].' ноч.';
+        $question = !$missing ? 'Что хотите уточнить?' : self::text($missing, '', false);
+        return 'Продолжим подбор тура в '.$hotel.($facts ? ' ('.implode(', ', $facts).')' : '').".\n".$question
+            .(in_array('date',$missing,true) ? '' : ' Если даты изменились, напишите новые.');
+    }
+
     public static function text(array $missing, string $hotelName = '', bool $greet = true): string
     {
         $missing = array_fill_keys(array_intersect(

@@ -63,7 +63,18 @@ class MissingFieldQuestionService
             $from = $choice['from'];
             $to = $choice['to'];
             if ($choice['kind'] === 'undecided') {
-                return self::sendText($chatId, "Вам нужно вылететь $from и вернуться $to или можно вылететь в любой день с $from по $to?");
+                $key = class_exists('SourceHandlingService', false) ? SourceHandlingService::dateChoiceKey($chatId, $choice) : '';
+                if ($key !== '') return self::sendPeriodButtons($chatId,$choice,$key,$options);
+                if (!empty($options['ambiguous_day'])) {
+                    $day = (int)$options['ambiguous_day'];
+                    return self::sendText($chatId, "Если подходит вылет только {$day}-го, напишите «Только {$day}». Если это срок поездки, укажите число ночей.\nМожно также написать «Даты поездки», «Любой вылет» или «Позвать менеджера».");
+                }
+                if (!empty($options['new_period']) || !empty($options['ambiguous_range'])) {
+                    return self::sendText($chatId, "Что означают эти даты?\n«Даты поездки» — нужно вылететь $from и вернуться $to.\n«Любой вылет» — можно вылететь в любой день с $from по $to.\nНапишите подходящий вариант или «Позвать менеджера».");
+                }
+                $duration = !empty($options['duration_answer']) ? (MaxSearchApi::getAiSearchContext($chatId)['nights'] ?? '') : '';
+                $intro = $duration !== '' ? "Ночей в отеле — {$duration}. " : '';
+                return self::sendText($chatId, $intro."Если нужно вернуться $to, напишите «Даты поездки». Если с $from по $to выбираем день вылета, напишите «Любой вылет». Для помощи — «Позвать менеджера».");
             }
             if ($choice['kind'] === 'trip') {
                 [$from,$to] = PendingMonthStore::tripLabels($choice);
@@ -79,6 +90,22 @@ class MissingFieldQuestionService
             if ($suggestion !== []) return DialogueView::departureSuggestion($chatId, $suggestion);
         }
         return IntegrationRegistry::messenger()->send($chatId, self::question($field, $options));
+    }
+
+    public static function sendPeriodButtons($chatId, array $period, string $key, array $options=[]): bool
+    {
+        $from = $period['from'];
+        $to = $period['to'];
+        $day = (int)($options['ambiguous_day'] ?? 0);
+        $duration = !empty($options['duration_answer']) ? (MaxSearchApi::getAiSearchContext($chatId)['nights'] ?? '') : '';
+        $intro = $day ? "Если вылет только {$day}-го, напишите «Только {$day}». Если это длительность, укажите число ночей.\n"
+            : ($duration !== '' ? "Ночей в отеле — {$duration}.\n" : '');
+        return (bool)IntegrationRegistry::messenger()->sendWithButtons($chatId,
+            $intro."С $from по $to — это даты поездки или можно вылететь в любой день этого периода?", [
+                [['text'=>'Даты поездки','callback_data'=>'hotel_intent_trip:'.$key]],
+                [['text'=>'Любой вылет','callback_data'=>'hotel_intent_window:'.$key]],
+                [['text'=>'Позвать менеджера','callback_data'=>'source_choice_manager']],
+            ]);
     }
 
     public static function sendForMissing($chatId, array $missing, array $options = []): bool

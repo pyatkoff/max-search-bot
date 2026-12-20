@@ -31,6 +31,8 @@ class DateContextResolver
             }
             $noChildren = $choice['no_children'] ?? false;
             unset($choice['no_children']);
+            $newPeriod = $choice['kind'] === 'undecided'
+                && $choice !== (PendingMonthStore::get($chatId)['departure_choice'] ?? null);
         } else {
             $choice = PendingMonthStore::currentChoice($chatId, $previous);
             // A separately stated return constrains the whole set of outbound
@@ -78,14 +80,22 @@ class DateContextResolver
                 }
             }
             $undecided = $choice['kind'] === 'undecided';
-            $roundTrip = preg_match('/\A(?:даты поездки|вылет и (?:возврат|возвращение)|туда и обратно)[.!]?\z/ui', $text);
-            if (($roundTrip && ($undecided || $choice['kind'] === 'window'))
+            $answer = DateParser::periodAnswer($text);
+            if ($undecided && preg_match('/\Aвылет\s+(\d{1,2})\s*,?\s+(?:возврат|возвращение|обратно|прил[её]т)\s+(\d{1,2})[.!]?\z/ui', $text, $days)) {
+                // A short confirmation must name the actual pair. A different
+                // or reversed pair needs full dates, not the old month by guess.
+                if ((int)$days[1] !== (int)$choice['from'] || (int)$days[2] !== (int)$choice['to']) {
+                    return ['ask'=>true, 'invalid'=>true];
+                }
+                $answer = 'trip';
+            }
+            if (($answer === 'trip' && ($undecided || $choice['kind'] === 'window'))
                 || ($undecided && preg_match('/\Aпервый вариант[.!]?\z/ui', $text))) {
                 unset($choice['preview']);
                 $choice['kind'] = 'trip';
             } elseif (!$undecided && $missing !== 'date') {
                 return null;
-            } elseif (preg_match('/\A(?:(?:в\s+)?любой день|любые(?: даты)?|без разницы|любая дата|второй вариант)(?: в этом (?:интервале|диапазоне|промежутке))?[.!]?\z/ui', $text)) {
+            } elseif ($answer === 'window') {
                 if (!$undecided) return ['ask'=>true];
                 $choice['kind'] = 'window';
             } else {
@@ -93,6 +103,10 @@ class DateContextResolver
                 $date = DateParser::choiceDay($text, $choice['from'], $choice['to']);
                 if ($date === null) return null;
                 if (!NativeDateService::isTodayOrFuture($date)) return ['ask'=>true];
+                if ($undecided && preg_match('/\A\d{1,2}[.!]?\z/u', $text)
+                    && strtotime($date) >= strtotime($choice['from']) && strtotime($date) <= strtotime($choice['to'])) {
+                    return ['ask'=>true, 'ambiguous_day'=>(int)$text];
+                }
                 $inside = match ($choice['kind']) {
                     'either' => in_array($date, [$choice['from'], $choice['to']], true),
                     'trip', 'undecided' => false, // an exact return cannot be guaranteed by a one-way filter
@@ -104,7 +118,8 @@ class DateContextResolver
         // Never interpret the next adult count/age as the selected day.
         PendingMonthStore::set($chatId, 0, 0, true, $choice);
         if ((PendingMonthStore::get($chatId)['departure_choice'] ?? null) !== $choice) return ['invalid'=>true];
-        return ['ask'=>$choice['kind'] === 'undecided', 'no_children'=>$noChildren ?? false];
+        return ['ask'=>$choice['kind'] === 'undecided', 'no_children'=>$noChildren ?? false,
+            'new_period'=>$newPeriod ?? false];
     }
 
     public static function resolveFromText($chatId, string $text): array
@@ -115,7 +130,13 @@ class DateContextResolver
         if ((PendingMonthStore::get($chatId)['departure_choice']['kind'] ?? '') === 'trip') return [];
 
         if (!empty($resolved['ambiguous_range'])) {
-            PendingMonthStore::set($chatId, (int)$resolved['month'], (int)$resolved['year'], true);
+            if (isset($resolved['range_from'], $resolved['range_to'])
+                && NativeDateService::isTodayOrFuture($resolved['range_from'])) {
+                PendingMonthStore::set($chatId, 0, 0, true,
+                    ['from'=>$resolved['range_from'], 'to'=>$resolved['range_to'], 'kind'=>'undecided']);
+            } else {
+                PendingMonthStore::set($chatId, (int)$resolved['month'], (int)$resolved['year'], true);
+            }
             return $resolved;
         }
         if (!empty($resolved['ambiguous_months'])) {

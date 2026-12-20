@@ -64,7 +64,10 @@ $summary=ManagerHandoffContextService::build([],[],['hotel_request_intent'=>$pro
 catalogCheck(str_contains($summary,'Карточка отеля Carina Beach Resort') && !str_contains($summary,'публикация'),'manager summary names a card');
 catalogCheck(catalogChoose($entry,$button,'choice.1') && count($sent)===2,'replay is quiet');
 $repeat=catalogEntry($id,$start,'max_228');
-catalogCheck(SourceHandlingService::handle($repeat) && count($sent)===2 && SourceHotelIntentService::projection($id)===$projection,'confirmed reentry keeps explicit choice');
+catalogCheck(SourceHandlingService::handle($repeat) && count($sent)===3 && SourceHotelIntentService::projection($id)===$projection
+    && !str_contains(end($sent)['text'],'Здравствуйте') && str_contains(end($sent)['text'],'Carina Beach Resort')
+    && str_contains(end($sent)['text'],'дат'),'fresh catalog start resumes same hotel without a new greeting');
+catalogCheck(SourceHandlingService::handle($repeat) && count($sent)===3,'repeat of the same return receipt stays quiet');
 catalogChoose($repeat,$sent[0]['buttons'][1][0]['callback_data'],'old.change');
 catalogCheck(SourceHotelIntentService::projection($id)===$projection,'reentry revokes earlier keyboard');
 $chat=$start['user']['chat_id'];
@@ -91,6 +94,13 @@ foreach (['max_228','max_516','max_877','max_1554','max_1654','max_2077','max_37
     catalogCheck(catalogChoose($in,$other,'other.'.$n) && end($sent)['text']==='Куда хотите поехать?','other keeps qualification '.$offer);
     catalogCheck(SourceHotelIntentService::projection($id)['status']==='custom_request','different hotel confirmed');
 }
+$reopen=catalogEntry($id,$start,$offer);
+catalogCheck(SourceHandlingService::handle($reopen) && str_contains(end($sent)['text'],'«в этот отель»')
+    && SourceHotelIntentService::projection($id)['status']==='custom_request','custom choice remains explicit on reopening');
+$reply=['platform'=>'max','type'=>'message','text'=>'В этот отель','message_id'=>'return.text','user'=>$start['user']];
+ConversationRecorder::inbound($reply);
+catalogCheck(SourceHandlingService::handle($reply) && SourceHotelIntentService::projection($id)['status']==='catalog_hotel',
+    'explicit return text switches back to the same hotel');
 catalogChoose($in,'source_choice_manager','call.1');
 catalogCheck($pdo->query("SELECT status FROM conversations WHERE id=$id")->fetchColumn()==='waiting_manager','immediate explicit handoff');
 catalogCheck((int)$pdo->query('SELECT COUNT(*) FROM post_entries')->fetchColumn()===0,'no synthetic post entries');
@@ -113,7 +123,13 @@ ConversationRecorder::inbound($reply);
 catalogCheck(SourceHandlingService::handle($reply) && SourceHotelIntentService::projection($id)['status']==='catalog_hotel','explicit words use current intent');
 $before=count($sent);
 SourceHandlingService::handle(catalogEntry($id,$start,'max_516'));
-catalogCheck(count($sent)===$before && SourceHotelIntentService::current($id)===[],'new offer neither overwrites nor borrows explicit prior intent');
+catalogCheck(count($sent)===$before+1 && str_contains(end($sent)['text'],'Uni Sharm Aqua Park')
+    && !str_contains(end($sent)['text'],'Здравствуйте') && SourceHotelIntentService::projection($id)['status']==='unconfirmed',
+    'new offer asks for fresh confirmation without borrowing prior consent');
+$select=end($sent)['buttons'][0][0]['callback_data'];
+catalogCheck(catalogChoose($start,$select,'new.hotel') && SourceHotelIntentService::projection($id)['offer_id']==='max_516'
+    && SourceHotelIntentService::projection($id)['status']==='catalog_hotel' && MaxSearchApi::$needContexts[$chat]['nights']==='9',
+    'changing hotel explicitly keeps entered needs');
 
 [$id,$start]=catalogChat(941061);
 $chat=$start['user']['chat_id'];

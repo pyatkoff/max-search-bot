@@ -76,6 +76,9 @@ final class ManagerCallbackPresentationService
     private static function label(string $payload): string
     {
         if (isset(self::LABELS[$payload])) return self::LABELS[$payload];
+        if (preg_match('/\Ahotel_intent_(trip|window):[a-f0-9]{32}\z/D',$payload,$dateChoice)) {
+            return 'Нажата кнопка «'.($dateChoice[1]==='trip'?'Даты поездки':'Любой вылет').'»';
+        }
         $hotelChoice=SourceHotelIntentService::callback($payload);
         if($hotelChoice)return 'Нажата кнопка «'.($hotelChoice['choice']==='same'?'В этот отель':'Подобрать другой').'»';
         // Keep the existing historical like-button presentation without exposing its opaque offer/token.

@@ -39,6 +39,12 @@ class SourceHandlingService
                 &&preg_match('~\A/start(?:@[A-Za-z0-9_]+)?\s+p_[A-Za-z0-9_-]{1,62}\s*\z~u',trim((string)($incoming['text']??'')));
             $explicitStart=$maxStart||$postStart;
 
+            if ($type==='callback' && preg_match('/\Ahotel_intent_(trip|window):([a-f0-9]{32})\z/D',
+                (string)($incoming['callback_data'] ?? ''), $parts)) {
+                require_once __DIR__.'/InteractionGuard.php';
+                return InteractionGuard::synchronized((int)$chatId, 'hotel_dates',
+                    static fn()=>self::applyPeriodButton($incoming, $platform, $chatId, $parts[1], $parts[2]));
+            }
             $row=self::conversation($platform,$chatId);
             if(!$row)return false;
             $mode=(string)($row['handling_mode']??self::AI);
@@ -63,22 +69,18 @@ class SourceHandlingService
             $catalog=($incoming['entry_kind']??'')==='hotel_catalog';
             $sourceQualifies=self::qualificationSource($row,$platform);
             if($catalog&&(!$maxStart||!$sourceQualifies||($incoming['source_key']??'')!==$row['source_key']))return true;
+            if($catalog&&!empty($incoming['catalog_repeat'])&&!self::isQualificationChoice($savedChoice,$row))return true;
             if($sourceQualifies){
                 if((int)($row['manager_id']??0)>0||in_array((string)$row['status'],['manager','waiting_manager'],true)){
                     return $explicitStart;
                 }
                 if($catalog){
                     $intent=SourceHotelIntentService::beginCatalog((int)$row['id'],$incoming);
-                    if(!$intent||$intent['choice']!=='pending'||$intent['prompted'])return true;
+                    if(!$intent||(empty($intent['miniapp_return'])&&($intent['choice']!=='pending'||$intent['prompted'])))return true;
                     if(!self::isQualificationChoice($savedChoice,$row)){
                         self::recordChoice($platform,$chatId,self::AI,self::QUALIFICATION_REASON,['source_id'=>(int)$row['source_id']]);
                     }
-                    require_once __DIR__.'/DialogueView.php';
-                    if(DialogueView::sourceQualificationStart($chatId,self::missing($chatId),true,$intent['hotel_name'],$intent)){
-                        SourceHotelIntentService::prompted((int)$row['id'],$intent['token']);
-                        self::recordChoice($platform,$chatId,self::AI,self::QUALIFICATION_REASON,
-                            ['source_id'=>(int)$row['source_id'],'prompted'=>true,'catalog_entry_id'=>$intent['catalog_entry_id']]);
-                    }
+                    self::presentHotelStart($chatId,$platform,$row,$intent);
                     return true;
                 }
                 $sourceStart=$explicitStart||($type==='message'
@@ -141,16 +143,10 @@ class SourceHandlingService
                                 }
                                 return true;
                             }
-                            if($intent['choice']!=='pending'||$intent['publication_id']!==(int)$postContext['publication_id']
+                            if($intent['schema']!==1||$intent['publication_id']!==(int)$postContext['publication_id']
                                 ||$intent['version_id']!==(int)$postContext['version_id'])return true;
-                            if(!$intent['prompted']){
-                                require_once __DIR__.'/DialogueView.php';
-                                if(DialogueView::sourceQualificationStart($chatId,self::missing($chatId),true,
-                                    $intent['hotel_name'],$intent)){
-                                    SourceHotelIntentService::prompted((int)$row['id'],$intent['token']);
-                                    self::recordChoice($platform,$chatId,self::AI,self::QUALIFICATION_REASON,
-                                        ['source_id'=>(int)$row['source_id'],'prompted'=>true,'publication_id'=>(int)$postContext['publication_id']]);
-                                }
+                            if(!empty($intent['miniapp_return'])||($intent['choice']==='pending'&&!$intent['prompted'])){
+                                self::presentHotelStart($chatId,$platform,$row,$intent);
                             }
                             return true;
                         }
@@ -243,6 +239,28 @@ class SourceHandlingService
         }
     }
 
+    private static function presentHotelStart($chatId,string $platform,array $row,array $intent): void
+    {
+        require_once __DIR__.'/DialogueView.php';
+        $returning=!empty($intent['miniapp_return']);
+        $missing=self::missing($chatId);
+        if($returning&&$intent['choice']==='same'){
+            $intent['saved_needs']=self::needContext($chatId);
+            $missing=array_values(array_diff($missing,['country']));
+            if(in_array('date',$missing,true)){
+                require_once __DIR__.'/PendingMonthStore.php';
+                $missing=self::afterDepartureChoice($missing,PendingMonthStore::get($chatId)['departure_choice']??null);
+            }
+        }
+        if(!DialogueView::sourceQualificationStart($chatId,$missing,!$returning,$intent['hotel_name'],$intent)
+            ||$intent['choice']!=='pending')return;
+        SourceHotelIntentService::prompted((int)$row['id'],$intent['token']);
+        if(!empty($intent['catalog_repeat']))return;
+        $entry=$intent['schema']===2?['catalog_entry_id'=>$intent['catalog_entry_id']]:['publication_id'=>$intent['publication_id']];
+        self::recordChoice($platform,$chatId,self::AI,self::QUALIFICATION_REASON,
+            ['source_id'=>(int)$row['source_id'],'prompted'=>true]+$entry);
+    }
+
     private static function continueHotelChoice(array $incoming,array $row,array $selected): void
     {
         $chatId=$incoming['user']['chat_id'];
@@ -332,6 +350,54 @@ class SourceHandlingService
         return false;
     }
 
+    private static function afterDepartureChoice(array $missing,?array $dates): array
+    {
+        require_once __DIR__.'/NativeDateService.php';
+        if ($dates && in_array($dates['kind'], ['window','either','trip'], true)
+            && NativeDateService::isTodayOrFuture($dates['from']) && NativeDateService::isTodayOrFuture($dates['to'])) {
+            return array_values(array_diff($missing, ['date']));
+        }
+        return $missing;
+    }
+
+    /** An old button is consumed here, including after handoff. Never notify the queue for a replay. */
+    private static function applyPeriodButton(array $incoming, string $platform, $chatId, string $kind, string $key): bool
+    {
+        $row = self::conversation($platform, $chatId);
+        if (!$row || $row['status'] !== 'ai' || (int)($row['manager_id'] ?? 0) > 0
+            || !self::qualificationSource($row,$platform)
+            || !self::isQualificationChoice(self::latestChoiceData((int)$row['id']),$row)) return true;
+
+        require_once __DIR__.'/AiDateContextService.php';
+        require_once __DIR__.'/NeedProgressionService.php';
+        $period = PendingMonthStore::get($chatId)['departure_choice'] ?? [];
+        $intent = SourceHotelIntentService::current((int)$row['id']);
+        if (!$intent || $intent['source_id'] !== (int)$row['source_id']
+            || !hash_equals(SourceHotelIntentService::periodKey($intent, $period), $key)) return true;
+
+        $before = self::needContext($chatId);
+        $label = $kind === 'trip' ? 'Даты поездки' : 'Любой вылет';
+        $result = AiDateContextService::applyDepartureChoice($chatId, $label, '', 'date');
+        if (!$result || !empty($result['invalid']) || !empty($result['ask'])
+            || (PendingMonthStore::get($chatId)['departure_choice']['kind'] ?? '') !== $kind) {
+            MissingFieldQuestionService::send($chatId,'date',['invalid_period'=>true]);
+            return true;
+        }
+        self::$qualificationTurn = ['incoming'=>$incoming,'conversation_id'=>(int)$row['id'],
+            'project_key'=>ProjectConfig::projectId(),'source_id'=>(int)$row['source_id'],
+            'before'=>$before,'date_choice_applied'=>true];
+        NeedProgressionService::advance($chatId,['source_need_applied'=>true]);
+        return true;
+    }
+
+    public static function dateChoiceKey($chatId, array $period): string
+    {
+        if (!self::qualifyingTurn($chatId)) return '';
+        $intent = SourceHotelIntentService::current(self::$qualificationTurn['conversation_id']);
+        return $intent && $intent['source_id'] === self::$qualificationTurn['source_id']
+            ? SourceHotelIntentService::periodKey($intent, $period) : '';
+    }
+
     /** A confirmed hotel or departure window can qualify a handoff, never a search ID or date. */
     public static function qualificationMissingFields($chatId,array $missing): array
     {
@@ -342,17 +408,14 @@ class SourceHandlingService
         try{
             $turn=self::$qualificationTurn;
             $incoming=$turn['incoming'];
-            if(($incoming['type']??'')!=='message'&&empty($turn['hotel_choice_applied']))return $missing;
+            if(($incoming['type']??'')!=='message'&&empty($turn['hotel_choice_applied'])&&empty($turn['date_choice_applied']))return $missing;
             $platform=(string)($incoming['platform']??'');
             $row=self::conversation($platform,$chatId);
             if(!$row||(int)$row['id']!==$turn['conversation_id']||(string)$row['status']!=='ai'
                 ||(int)($row['manager_id']??0)!==0||(int)$row['source_id']!==$turn['source_id']
                 ||!self::qualificationSource($row,$platform)
                 ||!self::isQualificationChoice(self::latestChoiceData((int)$row['id']),$row))return $missing;
-            if ($dates && in_array($dates['kind'], ['window','either','trip'], true)
-                && NativeDateService::isTodayOrFuture($dates['from']) && NativeDateService::isTodayOrFuture($dates['to'])) {
-                $missing = array_values(array_diff($missing, ['date']));
-            }
+            $missing=self::afterDepartureChoice($missing,$dates);
             if (!in_array('country', $missing, true)) return $missing;
             $intent=SourceHotelIntentService::current((int)$row['id']);
             if(($intent['choice']??'')!=='same'||(int)($intent['source_id']??0)!==(int)$row['source_id'])return $missing;
@@ -399,7 +462,7 @@ class SourceHandlingService
         $turn=self::$qualificationTurn;
         $incoming=$turn['incoming'];
         $hotelChoiceApplied=!empty($turn['hotel_choice_applied'])&&($incoming['type']??'')==='callback';
-        if(!$hotelChoiceApplied&&(($incoming['type']??'')!=='message'||trim((string)($incoming['text']??''))===''
+        if(!$hotelChoiceApplied&&empty($turn['date_choice_applied'])&&(($incoming['type']??'')!=='message'||trim((string)($incoming['text']??''))===''
             ||preg_match('~\A/start(?:\s|@|\z)~u',trim((string)($incoming['text']??'')))))return false;
         $platform=(string)$incoming['platform'];
         try{

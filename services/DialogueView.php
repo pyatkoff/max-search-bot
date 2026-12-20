@@ -115,6 +115,21 @@ class DialogueView
         // Delivery failure must not leave the next real reply on an old check
         // surface. This changes mode, never resets or replaces the collected trip.
         MaxSearchApi::setStatus($chatId,MaxSearchApi::$statusAi);
+        if (!empty($hotelChoice['miniapp_return'])) {
+            if ($hotelChoice['choice'] === 'same' && in_array('date', $missing, true)) {
+                require_once __DIR__.'/PendingMonthStore.php';
+                $period = PendingMonthStore::get($chatId)['departure_choice'] ?? [];
+                $key = SourceHotelIntentService::periodKey($hotelChoice, $period);
+                if ($key !== '') {
+                    require_once __DIR__.'/MissingFieldQuestionService.php';
+                    return MissingFieldQuestionService::sendPeriodButtons($chatId,$period,$key);
+                }
+            }
+            $buttons = SourceHotelIntentService::buttons($hotelChoice);
+            $buttons[] = [['text'=>'Позвать менеджера','callback_data'=>'source_choice_manager']];
+            return (bool)IntegrationRegistry::messenger()->sendWithButtons($chatId,
+                SourceQualificationPrompt::returnText($missing, $hotelName, $hotelChoice['choice'], $hotelChoice['saved_needs'] ?? []), $buttons);
+        }
         if (($hotelChoice['choice'] ?? '') === 'pending') {
             require_once __DIR__.'/SourceHotelIntentService.php';
             return (bool)IntegrationRegistry::messenger()->sendWithButtons($chatId,

@@ -21,7 +21,11 @@ class AiMessageHandler
         $choice = AiDateContextService::applyDepartureChoice($chatId, $text, $previous, $firstMissing);
         if ($choice === null) return false;
         if (!empty($choice['ask']) || !empty($choice['invalid'])) {
-            MissingFieldQuestionService::send($chatId, 'date', ['invalid_period'=>!empty($choice['invalid'])]);
+            MissingFieldQuestionService::send($chatId, 'date', [
+                'invalid_period'=>!empty($choice['invalid']),
+                'new_period'=>!empty($choice['new_period']),
+                'ambiguous_day'=>$choice['ambiguous_day'] ?? null,
+            ]);
             return true;
         }
         if (!empty($choice['no_children'])) {
@@ -62,10 +66,26 @@ class AiMessageHandler
                     }
                     return;
                 }
-                // A labelled answer to the clarification may arrive before
-                // departure. It must not silently select the default city.
-                if ($firstMissing === 'city' && preg_match('/ноч(?:ь|и|ей)[.!]?\z/ui', $userText)) {
-                    $nightAnswer = AiNeedCompletionService::resolveApplyAndAdvance($chat_id, 'nights', $userText);
+                // Duration corrections can arrive while a date interval is
+                // unresolved. Keep its endpoints and do not infer a day.
+                if (($firstMissing === 'city' || !empty($current['date_requires_clarification']))
+                    && preg_match('/ноч(?:ь|и|ей)[.!]?\z/ui', $userText)) {
+                    // Split only an explicit interval answer plus a labelled
+                    // duration. A new date range must reach the full collector.
+                    if (!empty($current['date_requires_clarification'])
+                        && preg_match('/\A(.+?)(?:\s*,\s*|\s+)((?:на\s+)?\d{1,2}(?:\s*[-–—]\s*\d{1,2})?\s*ноч(?:ь|и|ей))[.!]?\z/ui', $userText, $parts)
+                        && DateParser::periodAnswer($parts[1]) !== null
+                        && (PendingMonthStore::get($chat_id)['departure_choice']['kind'] ?? '') === 'undecided') {
+                        $duration = NeedApplicationService::resolveAndApply($chat_id, 'nights', $parts[2]);
+                        if (empty($duration['applied'])
+                            || (MaxSearchApi::getAiSearchContext($chat_id)['nights'] ?? null) !== $duration['value']) {
+                            MissingFieldQuestionService::send($chat_id, 'nights');
+                            return;
+                        }
+                        if (self::handleDepartureChoice($chat_id, $parts[1], '', $firstMissing)) return;
+                    }
+                    $nightAnswer = AiNeedCompletionService::resolveApplyAndAdvance($chat_id, 'nights', $userText,
+                        [], ['duration_answer'=>true]);
                     if (!empty($nightAnswer['advanced'])) return;
                     if (!empty($nightAnswer['recognized'])) {
                         MissingFieldQuestionService::send($chat_id, 'nights');
