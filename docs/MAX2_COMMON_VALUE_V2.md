@@ -76,6 +76,24 @@ selected bytes match the accepted live helper/map. That history is not relabeled
 as a successful whole release. A regional override absent from this mapping is
 not silently admitted.
 
+### Additional exact hotel publications
+
+The separately pinned `resources/max2-common-v2/supplement-v267.json` contains 267
+additional public pairs from the same channel, outside the original 1,055.
+A new pair must match the publication ID and exact immutable snapshot URL.
+The projection uses the same TVID, numeric publication, offer and URL as the
+reviewed channel records. The derived alias is a coordinate, not evidence that
+a route is live or that an ad was clicked. Another channel's post for the same
+hotel is not interchangeable. The original map wins and keeps its digest in
+all existing frames. A missing, changed or symlinked supplement cannot admit
+an additional pair. It does not prevent verification of a primary row.
+
+`publicBinding()` returns only public coordinates. It cannot authorize a
+media read or prove a paid launch. A tagged start alone is not an inquiry.
+Only the existing capture, actor, inquiry, receipt, recheck and reservation
+rules can admit value. No activation, backfill, campaign, goal, sender, change
+to the tracker lookup contract or recomputation of earlier frames is included.
+
 An inquiry must have the actual customer message, immutable source journal,
 current subject/channel/actor binding and a saved profile that contains that
 source. Existing ownership and manager routing are preserved. Message and entry

@@ -6,8 +6,11 @@ require_once __DIR__.'/channel_post_entry_fixture.php';
 [$db, , $posts] = createChannelPostEntryFixture();
 $root = dirname(__DIR__, 2);
 $map = json_decode(file_get_contents($root.'/resources/max2-common-v2/canonical-map-v1055.json'), true, 16, JSON_THROW_ON_ERROR);
-$pair = array_values($map['bindings_by_post_id'])[0];
 $scenario = $_GET['case'] ?? '';
+if (str_starts_with($scenario,'supplement')) {
+    $map = json_decode(file_get_contents($root.'/resources/max2-common-v2/supplement-v267.json'), true, 16, JSON_THROW_ON_ERROR);
+}
+$pair = array_values($map['bindings_by_post_id'])[0];
 $actor = 98779589;
 $payload = 'p_'.str_repeat('aB-_', 6);
 $tag = str_repeat('ac01b9', 5);
@@ -20,7 +23,7 @@ $db->prepare("UPDATE post_channels SET channel_id=? WHERE platform='max'")->exec
 $db->prepare('UPDATE post_publications SET id=?,start_payload=? WHERE id=?')
     ->execute([$pair['publication_id'],$payload,$posts['max']['publication_id']]);
 $db->prepare('UPDATE post_versions SET snapshot_json=? WHERE publication_id=?')
-    ->execute([json_encode(['post_url'=>$scenario === 'wrong_post' ? 'https://example.invalid' : $pair['post_url']]), $pair['publication_id']]);
+    ->execute([json_encode(['post_url'=>in_array($scenario,['wrong_post','supplement_wrong_post'],true) ? 'https://example.invalid' : $pair['post_url']]), $pair['publication_id']]);
 $db->exec("INSERT INTO customers(id,display_name) VALUES(1,'Fixture')");
 $db->prepare("INSERT INTO customer_channels(id,customer_id,project_key,channel,external_user_id,external_chat_id)
     VALUES(1,1,'anytour','max',?,?)")->execute([(string)($actor + (int)($scenario === 'wrong_actor')),(string)-$actor]);
