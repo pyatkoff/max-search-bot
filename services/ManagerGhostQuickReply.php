@@ -19,6 +19,12 @@ final class ManagerGhostQuickReply
     /** A null action is the deadline path. Never override an explicit no-contact or another model decision. */
     public static function proposal(array $context,int $inputId,?string $action=null,int $imageCount=0): ?array
     {
+        return self::candidate($context,$inputId,$action,$imageCount)['proposal']??null;
+    }
+
+    /** Keep the delivery decision outside the validated and persisted proposal. */
+    public static function candidate(array $context,int $inputId,?string $action=null,int $imageCount=0): ?array
+    {
         if($action!==null&&!in_array($action,['prepare_selection','check_offer'],true))return null;
         if($inputId<1||($context['history_incomplete']??null)!==false||($context['selections_link_unread']??null)!==false
             ||!is_array($context['messages']??null)||!array_is_list($context['messages'])||count($context['messages'])>120)return null;
@@ -41,6 +47,7 @@ final class ManagerGhostQuickReply
         $ids=[$inputId];
         $kind='answer_question';
         $draft=null;
+        $immediate=false;
         $previous=$rows;
         unset($previous[$inputId]);
         $card=end($previous);
@@ -51,7 +58,14 @@ final class ManagerGhostQuickReply
         }
         if($draft===null){
             if(($context['media_unread']??null)!==false)return null;
-            if($imageCount===0)$draft=self::independentAnswer($text,$context['verified_company_facts']??[]);
+            if($imageCount===0){
+                $draft=self::definition($text);
+                if($draft!==null){
+                    $immediate=$action===null&&self::standalone($previous,$context);
+                }else{
+                    $draft=self::website($text,$context['verified_company_facts']??[]);
+                }
+            }
         }
         if($draft===null){
             $selection=self::familyOffer($rows,$context,$imageCount);
@@ -62,7 +76,7 @@ final class ManagerGhostQuickReply
         $proposal=['ok'=>true,'should_draft'=>true,'draft'=>$draft,'next_action'=>$action??$kind,
             'reason'=>'Локальная подсказка по подтверждённым данным диалога.','checks'=>[],
             'evidence_message_ids'=>$ids,'history_incomplete'=>false,'manager_promises'=>[]];
-        return ManagerAiDraftProposal::valid($proposal,$rows)?$proposal:null;
+        return ManagerAiDraftProposal::valid($proposal,$rows)?compact('proposal','immediate'):null;
     }
 
     private static function handoff(string $text): bool
@@ -85,8 +99,10 @@ final class ManagerGhostQuickReply
     }
 
     /** Full questions only. No raw customer or hotel text is copied into the answer. */
-    private static function independentAnswer(string $text,array $facts): ?string
+    private static function definition(string $text): ?string
     {
+        // An unqualified AI can also mean artificial intelligence.
+        if(preg_match('/\bai\b/u',$text)&&!preg_match('/\b(?:питание|bb|hb|fb)\b/u',$text))return null;
         if(preg_match('/\A(?:что (?:значит|означает|такое) (?:питание )?(bb|hb|fb|ai)|(bb|hb|fb|ai) (?:это )?что(?: за питание)?)\z/u',$text,$m)){
             return 'В обозначениях питания '.self::MEALS[$m[1]?:$m[2]].'. Точный состав питания зависит от отеля.';
         }
@@ -98,6 +114,23 @@ final class ManagerGhostQuickReply
             $unit=$days%10===1&&$days!==11?'календарный день':(in_array($days%10,[2,3,4],true)&&($days<12||$days>14)?'календарных дня':'календарных дней');
             return "От заезда до выезда включительно получается $days $unit. Сколько времени останется на отдых, зависит от времени прилёта и вылета.";
         }
+        return null;
+    }
+
+    /** Skip inference only for one self-contained glossary or calendar question. */
+    private static function standalone(array $previous,array $context): bool
+    {
+        if(!self::initialEnquiry($context)||!empty($context['reference_coverage']))return false;
+        foreach($previous as $row){
+            if($row['sender_type']!=='manager'||!empty($row['media_unread'])
+                ||!preg_match('/\A(?:(?:здравствуйте|добрый (?:день|вечер)|доброе утро|привет)[ !.,]*)?(?:чем (?:я )?могу помочь[?.! ]*)?\z/iu',trim($row['text']))
+                ||trim($row['text'])==='')return false;
+        }
+        return true;
+    }
+
+    private static function website(string $text,array $facts): ?string
+    {
         if(preg_match('/\A(?:какой у вас сайт|где (?:можно )?посмотреть туры|пришлите ссылку на (?:ваш )?сайт)\z/u',$text)){
             foreach($facts as $fact){
                 if(($fact['id']??null)==='anytour.search_site'&&($fact['source']['field']??null)==='search.base_domain')return $fact['text'];
@@ -184,18 +217,24 @@ final class ManagerGhostQuickReply
         return [$draft,array_column($tail,'id'),'prepare_selection'];
     }
 
-    /** Only a fully parsed first enquiry. Unknown words, corrections and duplicate fields defer to the model. */
-    private static function newSelection(array $rows,array $context): ?array
+    private static function initialEnquiry(array $context): bool
     {
         $state=$context['ghost_trip_state']??[];
         if(!in_array($state['crm_stage']??null,['new','working','clarifying'],true)
             ||!empty($state['boundary_message_id'])||!empty($state['priced_draft_variants'])
             ||!empty($state['sent_link_message_ids'])||!empty($state['sent_card_message_ids'])
             ||!empty($context['origin_posts']['current'])||!empty($context['origin_posts']['history'])
-            ||($context['hotel_reference']['status']??null)==='available')return null;
+            ||($context['hotel_reference']['status']??null)==='available')return false;
         foreach(['request_profile','working_selection','selection_snapshots','search3_inquiry','hotel_request_intent'] as $key){
-            if(!empty($context[$key]))return null;
+            if(!empty($context[$key]))return false;
         }
+        return true;
+    }
+
+    /** Only a fully parsed first enquiry. Unknown words, corrections and duplicate fields defer to the model. */
+    private static function newSelection(array $rows,array $context): ?array
+    {
+        if(!self::initialEnquiry($context))return null;
         $fields=[];$ids=[];
         foreach($rows as $id=>$row){
             if(!empty($row['media_unread'])||strlen($row['text'])>1024)return null;

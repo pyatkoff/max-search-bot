@@ -972,6 +972,7 @@ draftCheck('transport security and deadline are explicit',str_contains($client,"
     &&str_contains($client,'DEFAULT_TIMEOUT_SECONDS = 20') && ManagerDraftClient::AUTOMATIC_TIMEOUT_SECONDS===6
     && str_contains($client,'CURLOPT_FOLLOWLOCATION=>false') && str_contains($client,'CURLOPT_SSL_VERIFYPEER=>true'));
 draftCheck('transport refuses incomplete cURL option configuration',str_contains($client,"if (!\$configured) return ['_error'=>'provider_unavailable'];"));
+require __DIR__.'/support/ghost-auto-transport.php';
 
 // Synthetic contract replay, not a claim of live model quality on customer data.
 $missing=draftResult();$missing['draft']='Из какого города вылетаете и какой бюджет рассматриваете?';

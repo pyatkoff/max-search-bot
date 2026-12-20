@@ -650,6 +650,7 @@ function preparedReplyRun(): void
     require_once __DIR__.'/support/ghost-newer-input.php';
     preparedReplyGhostRecovery();
     require __DIR__.'/support/ghost-quick-reply.php';
+    require __DIR__.'/support/ghost-direct-reply.php';
     require_once __DIR__.'/support/manager-ghost-sent-diff.php';
     preparedReplyGhostSentDiff();
     require_once __DIR__.'/support/manager-supervision-regression.php';

@@ -172,8 +172,9 @@ final class ManagerDraftClient
             $handle=curl_init(self::ENDPOINT);
             if ($handle===false) return ['_error'=>'provider_unavailable'];
             try {
+                $headers=['Authorization: Bearer '.OPENAI_API_KEY,'Content-Type: application/json'];
                 $configured=curl_setopt_array($handle,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>$encoded,
-                    CURLOPT_HTTPHEADER=>['Authorization: Bearer '.OPENAI_API_KEY,'Content-Type: application/json'],
+                    CURLOPT_HTTPHEADER=>$headers,
                     CURLOPT_CONNECTTIMEOUT=>3,CURLOPT_TIMEOUT=>$timeout,CURLOPT_FOLLOWLOCATION=>false,
                     CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
                     CURLOPT_PROXY=>'',CURLOPT_RETURNTRANSFER=>false,
@@ -187,18 +188,19 @@ final class ManagerDraftClient
                         $bytes.=$chunk;return strlen($chunk);
                     }]);
                 if (!$configured) return ['_error'=>'provider_unavailable'];
-                if($cancel!==null){
-                    $progress=defined('CURLOPT_XFERINFOFUNCTION')?CURLOPT_XFERINFOFUNCTION:CURLOPT_PROGRESSFUNCTION;
-                    curl_setopt($handle,$progress,static fn():int=>(int)$cancel());
-                    curl_setopt($handle,CURLOPT_NOPROGRESS,false);
-                }
                 if($deadlineMs!==null){
                     $remaining=min($timeout*1000,$deadlineMs-(int)(microtime(true)*1000));
                     if($remaining<=0)return ['_error'=>'provider_timeout'];
                     if(!curl_setopt($handle,CURLOPT_TIMEOUT_MS,$remaining))return ['_error'=>'provider_unavailable'];
                 }
-                $success=curl_exec($handle);
-                $errno=curl_errno($handle);$status=(int)curl_getinfo($handle,CURLINFO_HTTP_CODE);
+                if($cancel===null){
+                    $success=curl_exec($handle);
+                    $errno=curl_errno($handle);
+                }else{
+                    $errno=self::automaticTransfer($handle,$cancel,$headers,strlen($encoded));
+                    $success=$errno===CURLE_OK;
+                }
+                $status=(int)curl_getinfo($handle,CURLINFO_HTTP_CODE);
                 if ($timingObserver !== null) {
                     $firstByte = curl_getinfo($handle,CURLINFO_STARTTRANSFER_TIME);
                     $total = curl_getinfo($handle,CURLINFO_TOTAL_TIME);
@@ -233,6 +235,42 @@ final class ManagerDraftClient
             }
             return $hotel?self::parseHotelResponse($bytes,$status,$metadataObserver):self::parseResponse($bytes,$status,$metadataObserver);
         } catch (Throwable $ignored) {return ['_error'=>'provider_unavailable'];}
+    }
+
+    /** One Ghost request. The worker throttles its freshness query independently. */
+    private static function automaticTransfer(CurlHandle $handle,callable $cancel,array $headers,int $length): int
+    {
+        // Avoid HTTP/1.1's wait for 100 Continue on large image inputs.
+        if($length>1_048_576&&!curl_setopt($handle,CURLOPT_HTTPHEADER,[...$headers,'Expect:']))return CURLE_FAILED_INIT;
+        $progress=defined('CURLOPT_XFERINFOFUNCTION')?CURLOPT_XFERINFOFUNCTION:CURLOPT_PROGRESSFUNCTION;
+        curl_setopt($handle,$progress,static fn():int=>(int)$cancel());
+        curl_setopt($handle,CURLOPT_NOPROGRESS,false);
+        foreach(['init','add_handle','exec','select','info_read','remove_handle','close'] as $name){
+            if(!function_exists('curl_multi_'.$name)){
+                $success=curl_exec($handle);
+                return curl_errno($handle)?:($success===false?CURLE_FAILED_INIT:CURLE_OK);
+            }
+        }
+        // During a silent response curl_exec can leave a second between progress callbacks.
+        $multi=curl_multi_init();
+        $attached=false;
+        try{
+            if(curl_multi_add_handle($multi,$handle)!==CURLM_OK)return CURLE_FAILED_INIT;
+            $attached=true;
+            do{
+                do{$code=curl_multi_exec($multi,$running);}while($code===CURLM_CALL_MULTI_PERFORM);
+                if($code!==CURLM_OK)return CURLE_FAILED_INIT;
+                if(!$running)break;
+                if(curl_multi_select($multi,0.25)===-1)usleep(1000);
+                if($cancel())return CURLE_ABORTED_BY_CALLBACK;
+            }while(true);
+            $info=curl_multi_info_read($multi);
+            return $info!==false&&$info['msg']===CURLMSG_DONE&&$info['handle']===$handle
+                ?$info['result']:CURLE_FAILED_INIT;
+        }finally{
+            if($attached)curl_multi_remove_handle($multi,$handle);
+            curl_multi_close($multi);
+        }
     }
 
     // Ghost Text shares the full draft policy. Keep this extra developer

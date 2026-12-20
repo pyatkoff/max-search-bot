@@ -779,8 +779,13 @@ Previously stored windows are honored. The latest eligible
 message and current preparation policy are rechecked before claiming the job
 and before saving. Opening an owned chat can enqueue a missing draft.
 The minute tick is the fallback.
-During automatic inference a progress callback checks for newer customer
-input at most four times a second. Transport callbacks may run less often.
+Draft context reads omit the inbox reply queue calculation. They keep the
+same message window, visibility checks, references and revision checks.
+During automatic inference the worker checks for new customer input at most
+four times a second. With cURL multi, a single outstanding request also checks
+for cancellation during silent periods, using waits of at most 250 ms.
+Other cURL installations use progress callbacks. For automatic requests
+over 1 MiB, the client suppresses the optional HTTP/1.1 wait for 100 Continue.
 After releasing its locks, a superseded or failed worker can wake the
 latest eligible pending input. The original job remains single-claim.
 The same bounded slot wait applies to immediate detached recovery.
@@ -799,8 +804,16 @@ the current Ghost. Previously issued private previews retain their own expiry.
 No background entry point delivers a reply.
 
 The five-second target applies to an open, foreground, eligible chat.
-When the server can independently produce a useful answer from verified
-facts, the fast model gets up to 3.5 seconds from webhook receipt. A transport
+For a single unambiguous meal-plan or night-count question on a new enquiry,
+the worker can use a validated local definition immediately. This requires
+a complete history, no earlier customer request, no attachments and no
+evidence of an active selection or specific offer. A bare “AI” alone is
+ambiguous. The normal preflight, opt-out, final revision check and private
+completion still apply. The job records readiness and its Ghost ID without
+a model request timestamp or a provider input receipt.
+
+For other requests with a verified local answer, the fast model gets up to
+3.5 seconds from webhook receipt. A transport
 timeout or an empty selection/offer decision can use that local answer.
 No-contact decisions remain final. No safe local answer means the usual
 provider fallback can finish later. Delivery, congestion and browser scheduling

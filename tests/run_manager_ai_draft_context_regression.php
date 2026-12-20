@@ -128,6 +128,37 @@ function draftContextMessageReads(DraftContextPdo $pdo): array
     return array_values(array_filter($pdo->executed, static fn(string $sql): bool => str_contains($sql, 'FROM messages')));
 }
 
+function draftContextQueueChecks(): void
+{
+    $pdo = draftContextFixture(121);
+    $pdo->exec("UPDATE messages SET sender_type='manager',direction='outbound',sender_id='1',text='A &amp; B' WHERE id=120");
+    $queueReads = static fn(array $queries): array => array_filter($queries, static fn(string $sql): bool =>
+        str_contains($sql, 'AS queue_event_id') || str_contains($sql, 'AS reply_wait_started_unix'));
+    $snapshot = draftContextCapture($pdo);
+    draftContextCheck('draft snapshot avoids reply queue frontiers and wait calculations',
+        $snapshot['ok'] && !$queueReads($pdo->executed) && $snapshot['has_manager_reply']
+        && $snapshot['history_incomplete'] && draftContextIds($snapshot) === range(2,121)
+        && $snapshot['context']['messages'][118]['text'] === 'A & B');
+
+    $pdo->beginTransaction();
+    $pdo->executed = [];
+    $manual = ManagerConversationService::detail(1,1,0,120);
+    $manualSql = $pdo->executed;
+    $pdo->executed = [];
+    $draft = ManagerConversationService::detail(1,1,0,120,includeReplyQueue:false);
+    $draftSql = $pdo->executed;
+    $pdo->executed = [];
+    $denied = ManagerConversationService::detail(1,3,0,120,includeReplyQueue:false);
+    $pdo->rollBack();
+    draftContextCheck('normal detail still loads the queue while the draft reads less',
+        ($manual['reply_queue']['customer_message_id'] ?? 0) === 121 && $queueReads($manualSql)
+        && !$queueReads($draftSql) && count($draftSql) < count($manualSql));
+    unset($manual['reply_queue']);
+    draftContextCheck('omitting the queue preserves every other detail field', $draft === $manual);
+    draftContextCheck('draft detail denies outside viewers before reading messages',
+        $denied === null && draftContextMessageReads($pdo) === [] && $pdo->writeAttempts === 0);
+}
+
 /** Real registered repair conversations remain available to their manual managers. */
 function draftRepairBoundaryFixture(string $projectKey, bool $waiting = false): DraftContextPdo
 {
@@ -534,6 +565,7 @@ if (($argv[1]??'')==='--hotel-knowledge-http') {
 
 try {
     draftRepairBoundaryChecks();
+    draftContextQueueChecks();
     $pdo = draftContextFixture();
     $unmarkedClock = draftContextCapture($pdo);
     $clockReceipt = json_encode(ConversationRecordClock::stamp(['type'=>'message'], strtotime('2026-11-04T07:26:00Z')), JSON_THROW_ON_ERROR);

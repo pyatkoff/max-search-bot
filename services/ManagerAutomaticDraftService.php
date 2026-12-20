@@ -95,23 +95,28 @@ final class ManagerAutomaticDraftService
                         $packet['instructions'].="\n\nНа новую реплику подготовь короткий ответ по сути. При check_offer и prepare_selection дай подтверждённую часть ответа или задай один необходимый вопрос, если данных для этого хватает. Не повторяй известное и не обещай проверку. Сохрани запреты на контакт и неподтверждённые сведения.";
                         $packet=ManagerGhostTripState::enrich(ConversationDb::connection(),$packet,$gate['message']);
                         $context=$packet['context'];
-                        try{$quick=ManagerGhostQuickReply::proposal($context,$gate['message'],imageCount:count($images));}
-                        catch(Throwable $ignored){/* Optional local answer must never block generation. */}
+                        try{
+                            $candidate=ManagerGhostQuickReply::candidate($context,$gate['message'],imageCount:count($images));
+                            $quick=$candidate['proposal']??null;
+                            if(!empty($candidate['immediate']))$proposal=$quick;
+                        }catch(Throwable $ignored){/* Optional local answer must never block generation. */}
                     }
-                    // Bound the primary request only when an independently validated answer is available.
-                    $deadline=$quick===null?null:($gate['clock']['received_ms']??ManagerGhostTriggerLatency::now())+self::QUICK_DEADLINE_MS;
-                    $sol ??= static function(string $instructions,array $context,array $images,bool $fast,?callable $cancel)use(&$timing,$deadline): array {
-                        return ManagerDraftClient::requestAutomatic($instructions,$context,$images,$fast,
-                            static function(array $metadata) use (&$timing):void{$timing+=$metadata;},$deadline,$cancel);
-                    };
-                    ++$calls;
-                    $requestAt=(int)(microtime(true)*1000);
-                    $result=self::invoke($sol,[$packet['instructions'],$context,$images,$fast,$cancel]);
-                    if($superseded){
-                        $state='stale';
-                        return compact('state','calls','fallback');
+                    if($proposal===null){
+                        // Bound the primary request only when an independently validated answer is available.
+                        $deadline=$quick===null?null:($gate['clock']['received_ms']??ManagerGhostTriggerLatency::now())+self::QUICK_DEADLINE_MS;
+                        $sol ??= static function(string $instructions,array $context,array $images,bool $fast,?callable $cancel)use(&$timing,$deadline): array {
+                            return ManagerDraftClient::requestAutomatic($instructions,$context,$images,$fast,
+                                static function(array $metadata) use (&$timing):void{$timing+=$metadata;},$deadline,$cancel);
+                        };
+                        ++$calls;
+                        $requestAt=(int)(microtime(true)*1000);
+                        $result=self::invoke($sol,[$packet['instructions'],$context,$images,$fast,$cancel]);
+                        if($superseded){
+                            $state='stale';
+                            return compact('state','calls','fallback');
+                        }
+                        $proposal=$fast?self::projectCompact($result,$context,false):$result;
                     }
-                    $proposal=$fast?self::projectCompact($result,$context,false):$result;
                 }
                 $valid=self::valid($proposal,$context);
                 $emptyAnswer=$valid&&!$proposal['should_draft']&&in_array($proposal['next_action'],['prepare_selection','check_offer'],true);
