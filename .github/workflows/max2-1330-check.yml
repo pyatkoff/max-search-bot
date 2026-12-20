@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   read:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '46542027be217685756f377e35002f9360304125'
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '24d27a3a019628077d1aba59d662d3f3eb4298d4'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -26,7 +26,7 @@ jobs:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          READER_SHA256: 4548fc723ff00cd58a02fe8baeab3f89670bfbfd5efad816f41232b8715df0d2
+          READER_SHA256: e215734eb06770bd2746f4e2f305411735f589ca8fc3a9d87a51a5506af81a6c
           REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUFtTit3Z2xNMVliYjA0OFNyNEt6MgpGb3d5aVNTZ2RpcWptWHBKT3RWUE5MODBtOGpXUzJaZEY2aHRTYkhJUll5eTFvOWJnSGt0TGR3dEY0WW9DV3VmClBGQnV3MmU5aWNtT0dBMkNPbVRyYnNTSWZsQUw1TEpmVjhPTnl2bE9zYUUwWjI0R0VJYXNzOUF5RC9iN1NaS2MKMVJQVUxabkpNditKVCtaU1djREdNbldpNHkvU3M0ZDFTTGZaQjhHU2lMazZSWE05U1pXTTBXUGlKVnpWWGRyYgorTFZiK1RTcS9QakMzMUkxbjJPYXc5aEFQa1c2QisrM2V6QUF0eXh0K3lBTU12OXk0VmFGZUcyZmtpQURvUmwzCktTeFhSUFJDclpWb3R0NG16WXBJclE2RXVMQjFwb1IyOWtNQlBoSWRLWUhMQmpON2V2d3FGeGo3aTZkbXd3eHMKdjhzTGc0WFQwNU1XY3prRDVlbmVXNi9qQ0dPc1hVWTgvY2hIK3Y5aXZQbGt2WUNRbWNMTDZkcEdSSFVSRlc4dQp6VEZzaUx6cm5mWHRSWDFFQkNTMGF2bjRLalp6a0xwck9vdEl6TDBFUmx4Y3ByZk8xd1FzdTIyNHZoQVlJRUxzCmszTmdnZzhreUNpdERzVlZybWhaOGN5a1dKSEV4amdUc1ZEWXJ0TUlXaUZkQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
         run: |
           set -eu

@@ -252,46 +252,42 @@ def collect(api, report):
         fail('FEED_CATALOG_SHAPE_OR_BOUND')
     seen = set()
     matches = []
+    # Preserve only the relevant import results and aggregate visibility of source types.
+    expected = (715826855,715826790,715778593,715826656)
+    histogram = {}
+    report['responses'] = {'matches':matches, 'sources':histogram}
     for feed in feeds:
-        if not isinstance(feed, dict):
-            fail('FEED_ROW_SHAPE_INVALID')
-        fid = feed.get('Id')
-        if type(fid) is not int or fid <= 0 or fid in seen:
-            fail('FEED_ID_INVALID_OR_DUPLICATE')
-        seen.add(fid)
-        if feed.get('SourceType') not in {'FILE', 'URL'}:
-            fail('FEED_SOURCE_TYPE_INVALID')
-        if feed.get('Status') not in {'NEW', 'UPDATING', 'DONE', 'ERROR'}:
-            fail('FEED_STATUS_INVALID')
-        number = feed.get('NumberOfItems')
-        if number is not None and (type(number) is not int or number < 0):
-            fail('FEED_ITEM_COUNT_INVALID')
-        campaigns = feed.get('CampaignIds')
-        if campaigns is not None:
-            if not isinstance(campaigns, dict) or set(campaigns) != {'Items'}:
-                fail('FEED_CAMPAIGN_IDS_INVALID')
-            items = campaigns['Items']
-            if not isinstance(items, list) or any(type(value) is not int or value <= 0 for value in items):
-                fail('FEED_CAMPAIGN_IDS_INVALID')
-        if feed['SourceType'] != 'URL':
+        if not isinstance(feed,dict) or type(feed.get('Id')) is not int or feed['Id'] <= 0 or feed['Id'] in seen:
+            fail('BAD_FEED_ID')
+        seen.add(feed['Id'])
+        def enum(value):
+            if type(value) is str and re.fullmatch('[A-Z_]{1,28}',value):
+                return value
+            return 'OTHER'
+        source_type=enum(feed.get('SourceType'))
+        histogram[source_type]=histogram.get(source_type,0)+1
+        data=feed.get('UrlFeed')
+        raw=data.get('Url') if type(data) is dict else None
+        kind='none'
+        if type(raw) is str:
+            url=urlsplit(raw)
+            if url.hostname == 'app.anytoour.ru' and not url.username and not url.password and url.scheme in ('http','https'):
+                match=re.fullmatch(r'/feed/hotel-posts-(max|all|telegram)[.]xml',url.path)
+                if match:
+                    kind=match.group(1)
+        campaigns=feed.get('CampaignIds')
+        items=campaigns.get('Items') if type(campaigns) is dict else ([] if campaigns is None else None)
+        valid=type(items) is list and all(type(n) is int and n>0 for n in items)
+        overlap=[k+1 for k,n in enumerate(expected) if valid and n in items]
+        if kind=='none' and not overlap:
             continue
-        source = feed.get('UrlFeed')
-        if not isinstance(source, dict) or not isinstance(source.get('Url'),str):
-            fail('BAD_URL_ROW')
-        url = urlsplit(source['Url'])
-        if url.hostname != 'app.anytoour.ru' or url.username or url.password or url.scheme not in ('http','https'):
-            continue
-        match = re.fullmatch(r'/feed/hotel-posts-(max|all|telegram)[.]xml', url.path)
-        if not match:
-            continue
-        stamp = feed.get('UpdatedAt')
-        if stamp is not None and (not isinstance(stamp, str) or not re.fullmatch(r'[0-9 TZ+:.-]{10,40}',stamp)):
-            fail('BAD_TIME')
-        matches.append({'kind':match.group(1), 'exact':source['Url']=='https://app.anytoour.ru'+url.path,
-                        'status':feed['Status'], 'count':number, 'updated':stamp,
-                        'campaigns':len(set((campaigns or {}).get('Items',[]))),
-                        'remove_utm':source.get('RemoveUtmTags') if source.get('RemoveUtmTags') in ('YES','NO') else None})
-    report['responses']['matches']=matches
+        stamp=feed.get('UpdatedAt')
+        number=feed.get('NumberOfItems')
+        matches.append({'kind':kind, 'source':source_type, 'exact':kind!='none' and raw=='https://app.anytoour.ru/feed/hotel-posts-'+kind+'.xml',
+                        'status':enum(feed.get('Status')), 'count':number if type(number) is int and number>=0 else None,
+                        'updated':stamp if type(stamp) is str and re.fullmatch(r'[0-9 TZ+:.-]{10,40}',stamp) else None,
+                        'campaigns':len(set(items)) if valid else None,'matched':overlap,
+                        'remove_utm':enum(data.get('RemoveUtmTags')) if type(data) is dict else None})
     report['feed_count'] = len(feeds)
     if feed_body['result'].get('LimitedBy') is not None:
         fail('FEED_CATALOG_TRUNCATED')
