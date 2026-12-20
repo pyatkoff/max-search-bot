@@ -29,22 +29,26 @@ function delivery_xml_input(array $proofs,string $receipt,array $originals,int $
         'files'=>$files,'generated_at'=>gmdate('Y-m-d\TH:i:s\Z',$at),'price_updates'=>$proofs];
 }
 
-function delivery_xml_verify(array $pending,int $deadline):void {
+function delivery_xml_verify(array $pending,int $deadline):array {
+    $checked=[];
     hook_need(count($pending['files'])===3,'xml_manifest_missing');
     foreach($pending['files'] as $name=>$hash){
         hook_need(hash('sha256',hook_read(getcwd().'/feed/'.$name,4000000))===$hash,'xml_local_changed');
         hook_verify_public_feed('https://app.anytoour.ru/feed/'.$name,$hash,$deadline);
+        $checked[$name]=gmdate('c');
     }
+    return $checked;
 }
 
 function delivery_confirm_xml(array &$state,$lock,array &$out,int $deadline):void {
     $pending=$state['xml_pending'];
-    hook_measure($out,'xml_readback',fn()=>delivery_xml_verify($pending,$deadline));
+    $checked=hook_measure($out,'xml_readback',fn()=>delivery_xml_verify($pending,$deadline));
     foreach($pending['marks'] as $tv=>$mark){
         $state['xml_confirmed'][$tv]=array_replace($mark,['at'=>gmdate('c')]);
         $out['channel_delivery']['xml']['confirmed'][]=$tv;
     }
-    $out['channel_delivery']['xml']['batches'][]=['operation'=>$pending['operation'],'files'=>$pending['files'],'at'=>gmdate('c')];
+    $out['channel_delivery']['xml']['batches'][]=['operation'=>$pending['operation'],'files'=>$pending['files'],'at'=>gmdate('c'),
+        'receipt_sha256'=>$pending['receipt_sha256'],'verified_at'=>$checked];
     unset($state['xml_pending']);
     hook_append($lock,$state);
 }
@@ -101,7 +105,10 @@ function delivery_confirm_telegram(int $tv,$registry,array &$state,$lock,array &
     hook_need($status==='target','telegram_readback_changed');
     $state['telegram_confirmed'][$tv]=array_replace($pending['mark'],['at'=>gmdate('c')]);
     if($prior)$out['channel_delivery']['prior_telegram']['confirmed'][]=$tv;
-    else $out['channel_delivery']['telegram']['confirmed'][]=$tv;
+    else {
+        $out['channel_delivery']['telegram']['confirmed'][]=$tv;
+        $out['channel_delivery']['telegram']['verified_at'][$tv]=$state['telegram_confirmed'][$tv]['at'];
+    }
     unset($state['telegram_pending'][$tv]);
     hook_append($lock,$state);
 }
@@ -182,13 +189,28 @@ function delivery_telegram(array $row,array $snapshot,array $price,array &$state
     $state['telegram_pending'][$tv]=['operation'=>$op,'manifest_hash'=>$hash,'receipt_sha256'=>$receipt['receipt_sha256'],
         'plan'=>$plan,'mark'=>delivery_mark($price),'until'=>$until];
     hook_append($lock,$state);
-    hook_measure($out,'post_edit',fn()=>hook_child(base64_decode(HOOK_EDITOR_B64,true),[
+    delivery_edit_once($tv,$registry,$state,$lock,$out,$until,fn()=>hook_child(base64_decode(HOOK_EDITOR_B64,true),[
         'EXPECTED_INSTALLED_SHA'=>$installed,'APPROVED_UPDATE_OPERATION'=>$op,'APPROVED_UPDATE_TOURVISOR_ID'=>$tv,
         'APPROVED_UPDATE_HOTEL_ID'=>$row['hotel_id'],'APPROVED_UPDATE_KEY_B64'=>base64_encode($row['key']),
         'APPROVED_UPDATE_LOGICAL_B64'=>base64_encode($row['logical_id']),'APPROVED_MANIFEST_SHA256'=>$hash,
         'APPROVED_PRICE_TELEGRAM_MANIFEST'=>$hash,'MANIFEST_BASE64'=>base64_encode($raw),
         'APPROVED_PRICE_PREFLIGHT_RETRY_UNTIL'=>$until]));
+}
+
+/** A child may exit after durably recording success but before returning its result.
+ * Read exactly once under the original lock. Never re-enter the editor on failure. */
+function delivery_edit_once(int $tv,$registry,array &$state,$lock,array &$out,int $until,Closure $edit):void {
+    $lost=false;
+    try{
+        hook_measure($out,'post_edit',$edit);
+    }catch(RuntimeException $error){
+        // Only these errors occur after proc_close. All other failures propagate.
+        if(!in_array($error->getMessage(),['hook_child_failed_read_original_journal','hook_child_output_invalid'],true)
+            || time()+15 >= $until)throw $error;
+        $lost=true;
+    }
     delivery_confirm_telegram($tv,$registry,$state,$lock,$out);
+    if($lost)$out['channel_delivery']['telegram']['recovered_after_exit'][]=$tv;
 }
 
 function delivery_guard(callable $work,array &$out,string $channel,int $tv):bool {

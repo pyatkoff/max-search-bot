@@ -13,6 +13,28 @@ $tv=(int)$hotel['tourvisorHotelId'];
 $row=array_column($rows,null,'tourvisor_hotel_id')[$tv];
 $snapshot=$hotel['source'];$now=strtotime($snapshot['generatedAt']);
 $price=monitor_price_observation($snapshot,$tv,$now);
+// MAX2 and the publisher must agree on calendar days in every runtime zone.
+$zone=date_default_timezone_get();
+try {
+    foreach(['UTC','Europe/Moscow','Europe/Kaliningrad','America/New_York'] as $tz){
+        date_default_timezone_set($tz);
+        hook_need(monitor_price_observation($snapshot,$tv,$now)===$price,'calendar_drift');
+        foreach(['2027-02-29','2026-12-00','2026-12-29Z'] as $invalid){
+            $bad=$snapshot;
+            $bad['item']['offers'][0]['departureDate']=$invalid;
+            reject_delivery(fn()=>monitor_price_observation($bad,$tv,$now));
+        }
+    }
+}finally{date_default_timezone_set($zone);}
+$edge=$snapshot;
+$edge['observationWindowHours']=36;
+foreach($edge['item']['offers'] as &$offer){
+    $offer['ageSecondsAtExport']=36*3600-1;
+    $offer['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',$now+1);
+}
+unset($offer);
+hook_need(monitor_price_observation($edge,$tv,$now)['record_id']===$price['record_id'],'early_expiry');
+reject_delivery(fn()=>monitor_price_observation($edge,$tv,$now+1,false));
 $hash=str_repeat('b',64);
 $binding=$row['feed_binding'];$blocks=[];
 foreach(['max','telegram'] as $channel){
@@ -177,6 +199,39 @@ $original=['complete'=>true,'manifest_hash'=>$hash,'posts'=>[['state'=>'confirme
 $url=$row['posts']['telegram'];
 $pending['plan']['url']=$url;
 $operation=$pending['operation']='commercial-monitor-price-h'.$tv.'-'.$record;
+// Simulate failure after the editor exited. No second provider write is allowed.
+$complete=$original;
+foreach(['ok','timeout','bad_output','missing','partial','drift','wrong_hash','deadline','authority'] as $fault){
+    $state=$initial=['telegram_pending'=>[$tv=>$pending]];
+    $out=$calls=$lookups=$appends=[];
+    $writes=0;
+    $original=$complete;
+    if($fault==='missing')$original=null;
+    if($fault==='partial')$original['complete']=false;
+    if($fault==='wrong_hash')$original['manifest_hash']=str_repeat('c',64);
+    $status=$fault==='drift'?'other':'target';
+    $accepted=in_array($fault,['ok','timeout','bad_output'],true);
+    try{
+        delivery_edit_once($tv,null,$state,null,$out,time()+($fault==='deadline'?0:90),
+            static function()use(&$writes,$fault){
+                ++$writes;
+                if($fault==='ok')return;
+                throw new RuntimeException(match($fault){
+                    'authority'=>'hook_native_permit_changed_stop',
+                    'bad_output'=>'hook_child_output_invalid',
+                    default=>'hook_child_failed_read_original_journal'
+                });
+            });
+        if(!$accepted)throw new LogicException('unsafe recovery');
+        hook_need(count($appends)===1 && !$state['telegram_pending']
+            && isset($out['channel_delivery']['telegram']['verified_at'][$tv])
+            && ($out['channel_delivery']['telegram']['recovered_after_exit']??[])===($fault==='ok'?[]:[$tv]),'missing confirmation');
+    }catch(RuntimeException $e){
+        hook_need(!$accepted && $state===$initial && !$appends,'unexpected settlement');
+    }
+    hook_need($writes===1 && $lookups===(in_array($fault,['authority','deadline'],true)?[]:[$operation]),'repeated edit');
+}
+$original=$complete;
 foreach(['other','target'] as $status){
     $state=$initial=['telegram_pending'=>[$tv=>$pending]];
     $out=$calls=$lookups=$appends=[];
