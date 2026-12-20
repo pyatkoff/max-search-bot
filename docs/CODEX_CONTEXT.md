@@ -66,6 +66,37 @@ by operation ID before any retry. Continue unrelated permitted work.
    Until then, keep reuse unverified. If it fails,
    check whether the rule was loaded and whether it covered that case.
 
+## Continuing in another chat
+
+Use the [existing six fields](#leave-one-checkpoint) in an authorized shared
+location. Carry forward decisions and restrictions, open work, owner, evidence
+and unknown writes. Include the source and destination task/chat IDs where
+allowed. Record the last verified history boundary, any gaps and a private
+reference to opaque finding keys and their last reported material revision.
+Keep sensitive details out of shared notes. Recheck permissions on arrival.
+
+The recipient must read the checkpoint and reconcile changes since that
+boundary. For scheduled work, check the intended chat and the previous schedule
+against the owner's instructions. Confirm delivery and history use from the
+next authorized run. A saved setting alone leaves acceptance pending. Never
+restart a stopped task or send a test message for this check.
+
+Compare findings within the same scope by stable case and violated rule.
+Skip an unchanged finding, even if reworded, only after confirmed delivery
+of that revision. Keep uncertain delivery pending until reconciled by ID.
+Never resend blindly. Explain a changed risk or new evidence for the same
+key. Treat a different key as new only after checking coverage. If history
+is incomplete, mark novelty unknown and recover the missing evidence.
+Still surface urgent risks and required status updates within authority.
+
+Count an independent failure of the same rule separately from a retry or
+duplicate report. Before calling it a regression, verify the fix applied to
+the affected version before the new event. Link both cases in the current
+checkpoint, identify what the rule or test missed, and check a nearby valid
+case. Label uncertain causes. Reuse the [Manager3 review](AUTOPILOT.md#manager3-recurring-defects)
+where applicable. Update the owning check within scope and verify later use
+as described [above](#learning-from-corrections).
+
 ## Execution checks
 
 ### Required steps

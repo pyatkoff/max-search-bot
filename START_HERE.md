@@ -11,7 +11,9 @@ for the affected behavior. Historical PRs and old chats grant no authority.
    Check for a confirmed successor before writing. Keep #55 as history,
    including unresolved claims and receipts. A move grants no new permissions.
    Confirm the publisher, permissions and any revocation.
-   Resume existing work by ID. Branch new work from current
+   Resume existing work by ID. When [continuing in another chat](docs/CODEX_CONTEXT.md#continuing-in-another-chat),
+   verify the destination and history before reporting new findings.
+   Branch new work from current
    `main` without reviving completed slices.
 2. Check the latest [redacted snapshot](docs/OPERATIONS.md#autopilot-first-read) against the [production gates](docs/AGENT_TASKS.md#required-gate-for-every-pr).
    Treat security exposure, broken releases and lost messages or handoffs as

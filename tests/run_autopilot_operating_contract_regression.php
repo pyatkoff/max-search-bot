@@ -72,6 +72,20 @@ foreach ($correctionSteps as $step => $requirements) {
     $missing = array_filter($requirements, static fn(string $term): bool => !str_contains($body, $term));
     contractCheck("correction handling covers {$step}", $missing === []);
 }
+$transfer = contractSection($context, '## Continuing in another chat');
+contractCheck('resume routes a chat change to the existing checkpoint',
+    str_contains($resume, '(docs/CODEX_CONTEXT.md#continuing-in-another-chat)')
+    && str_contains($transfer, '(#leave-one-checkpoint)'));
+$transfer = preg_replace('/\s+/', ' ', $transfer);
+foreach ([
+    'history coverage' => ['decisions and restrictions', 'history boundary', 'material revision'],
+    'destination acceptance' => ['intended chat', 'previous schedule', 'read the checkpoint', 'Never restart a stopped task'],
+    'finding identity' => ['unchanged', 'changed risk', 'novelty unknown', 'confirmed delivery', 'uncertain delivery pending'],
+    'recurrence review' => ['independent failure', 'affected version', 'missed', '(AUTOPILOT.md#manager3-recurring-defects)'],
+] as $topic => $terms) {
+    $missing = array_filter($terms, static fn(string $term): bool => !str_contains($transfer, $term));
+    contractCheck("chat transfer covers {$topic}", $missing === []);
+}
 $checks = contractSection($context, '## Execution checks');
 contractCheck('task routing includes execution checks',
     str_contains(contractSection($start, '## Task routing'), '(docs/CODEX_CONTEXT.md#execution-checks)'));
