@@ -154,6 +154,30 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function channelLabel(row) {
     return channel[row.channel]+(duplicates.has(row.id)?' · №'+row.id:'');
   }
+  function previewLabel(row) {
+    return 'Быстрый просмотр — '+(row.name||'Без имени')+(duplicates.has(row.id)?' · '+channelLabel(row):'');
+  }
+  // A newer transcript may introduce a namesake outside the search results.
+  // Keep only IDs until the next inbox, without replacing buttons or changing order.
+  function distinguishContact(header) {
+    if (!selected || header.id!==selected.id || header.name===selected.name) return;
+    const key=labelKey(header);
+    function number(row) {
+      if (duplicates.has(row.id)) return;
+      duplicates.add(row.id);
+      const item=visible.get(row);
+      if (item) {
+        item.querySelector('.m3in-person small').textContent=channelLabel(row);
+        item.nextElementSibling.setAttribute('aria-label',previewLabel(row));
+      }
+      if (sheet?.row===row) sheet.provider.textContent=channelLabel(row);
+    }
+    for (const row of rows) {
+      if (row.id===header.id || labelKey(row)!==key) continue;
+      number(selected);
+      number(row);
+    }
+  }
   function portrait(row) {
     const node=el('span','m3in-portrait');
     node.setAttribute('aria-hidden','true');
@@ -1752,7 +1776,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     header.append(el('strong','',row.name||'Без имени'),close);
     const body=el('p','',row.preview||'Нет текста');
     const mark=previewMatch(row,body);
-    dialog.append(header,el('small','',channelLabel(row)),body);
+    const provider=el('small','',channelLabel(row));
+    dialog.append(header,provider,body);
     const actions=el('footer','m3in-person');
     if (ideas && row.action) {
       const [action,why]=ideaFor(row);
@@ -1798,7 +1823,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       placed=body.scrollTop;
     }
     const observer=new page.ResizeObserver(layout);
-    sheet={dialog,opener,observer};
+    sheet={dialog,opener,observer,row,provider};
     shell.append(dialog);
     dialog.showModal();
     layout();
@@ -1807,7 +1832,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function bindPreview(row,item) {
     const entry=el('div','m3in-entry');
     const more=button('m3in-more','···',()=>previewRow(row,item,more));
-    more.setAttribute('aria-label','Быстрый просмотр — '+(row.name||'Без имени'));
+    more.setAttribute('aria-label',previewLabel(row));
     more.setAttribute('aria-haspopup','dialog');
     entry.append(item,more);
     // Escape can close the dialog before pointerup. Discard the click from
@@ -2180,6 +2205,48 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       (!selectedChannel || row.channel===selectedChannel) && (!q || matchesQuery(row,q,excerpts))) : rows;
     return {channel:selectedChannel,query:q,found,excerpts};
   }
+  function selectView(target) {
+    // The independent navigation asset may still be loading.
+    doc.body.dataset.view=target.dataset.view;
+    for (const button of nav.querySelectorAll('button[data-view]')) {
+      if (button===target) button.setAttribute('aria-current','page');
+      else button.removeAttribute('aria-current');
+    }
+    const next=target.dataset.view==='ideas';
+    if (next!==ideas) {
+      ideas=next;
+      title.hidden=ideas;
+      cancelOpen();
+      cancelHold();
+      visible.clear();
+      list.replaceChildren();
+      missedPosition=null;
+      renderRows();
+    }
+  }
+  function searchNotice(matches,q) {
+    // An answered or deferred chat is still searchable in the admitted list.
+    const other=ideas && q && !matches.length && lastFilter.found.length &&
+      nav?.querySelector('button[data-view="dialogues"]');
+    let message='';
+    if (!matches.length && !other) {
+      if (selectedChannel || q) message=ideas && more
+        ? 'Среди загруженных диалогов совпадений нет.' : 'Ничего не найдено.';
+      else message=ideas && rows.length?'В загруженных диалогах пока нет идей.':'Нет открытых диалогов.';
+    }
+    if (more && !ideas) message=(message+' Загружены первые '+rows.length+' диалогов.').trim();
+    if (more && ideas && q && !message) message='Поиск только по загруженным диалогам.';
+    notice.textContent=message;
+    if (!other || busy) return;
+    const show=button('m3in-show-matches','Показать совпадения в «Диалогах»',event=>{
+      if (event.detail>1 || !ideas || busy || closed || sheet || !canUseList() || !notice.contains(show) ||
+          !root.isConnected || root.hidden || doc.hidden || (connect && !doc.hasFocus()) ||
+          composingList() || normalize(search.value)!==q || chat.querySelector('dialog[open]')) return;
+      selectView(other);
+      visible.values().next().value?.focus();
+    });
+    notice.append(show);
+  }
   // A filter change during composition must use the last committed query.
   function renderRows(q=lastFilter?.query ?? '',restore=false) {
     if (closed || search.disabled) return;
@@ -2223,8 +2290,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     visible=next;
     if (!queuedOpen) showFirstIdea();
-    notice.textContent=(!matches.length ? (selectedChannel || q?'Ничего не найдено. ':ideas && rows.length?'В загруженных диалогах пока нет идей. ':'Нет открытых диалогов. ') : '')+
-      (!ideas && more?'Загружены первые '+rows.length+' диалогов.':'');
+    searchNotice(matches,q);
     if (!restore) {
       side.scrollTop=0;
       list.scrollTop=returning && list.clientWidth===returning.width ? returning.top : 0;
@@ -2241,7 +2307,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         side.scrollTop=0;
         list.scrollTop=0;
         const filtered=rows.some(row=>row.id===anchor);
-        notice.textContent=(filtered?'Диалог больше не подходит под фильтр. ':'Диалога больше нет в этом списке. ')+notice.textContent;
+        notice.prepend(filtered?'Диалог больше не подходит под фильтр. ':'Диалога больше нет в этом списке. ');
         if (restoreFocus) search.focus({preventScroll:true});
       }
       anchor=null;
@@ -2784,6 +2850,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     rendered=view.messages;
     media=conversationMedia(view);
     // The current contact name can be newer than the list projection.
+    distinguishContact(view.header);
     if (pendingQuery && normalize(view.header.name).includes(normalize(pendingQuery))) pendingQuery='';
     const head=el('header','m3in-head');
     head.id='m3in-contact';
@@ -2927,7 +2994,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         const item=visible.get(row);
         if (item && !requested.preview) return openRow(row,item);
         if (item) previewRow(row,item,requested.more?item.nextElementSibling:item);
-        else notice.textContent='Диалога больше нет в этом списке. '+notice.textContent;
+        else notice.prepend('Диалога больше нет в этом списке. ');
       }
       if (!chat.firstChild) chat.append(el('p','m3in-empty',rows[0]?.action?'Выберите идею':'Выберите диалог для просмотра'));
     } else {
@@ -3091,23 +3158,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const target=event.target.closest('button[data-view]');
       if (!target || closed || root.hidden || doc.hidden || sheet || switcher ||
           (connect && !doc.hasFocus()) || chat.querySelector('dialog[open]')) return;
-      // The independent navigation asset may still be loading.
-      doc.body.dataset.view=target.dataset.view;
-      for (const button of nav.querySelectorAll('button[data-view]')) {
-        if (button===target) button.setAttribute('aria-current','page');
-        else button.removeAttribute('aria-current');
-      }
-      const next=target.dataset.view==='ideas';
-      if (next!==ideas) {
-        ideas=next;
-        title.hidden=ideas;
-        cancelOpen();
-        cancelHold();
-        visible.clear();
-        list.replaceChildren();
-        missedPosition=null;
-        renderRows();
-      }
+      selectView(target);
       const opener=chat.querySelector('.m3in-switch');
       if (selected) showSwitcher(opener || target);
     },{signal:lifetime.signal});
