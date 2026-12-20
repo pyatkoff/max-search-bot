@@ -50,9 +50,13 @@ if (!isset($_SERVER['HTTP_X_TEST_PENDING'])) {
 }
 $writes=$pdo->cacheWrites;
 if ($path==='/manager/api.php') {
-    if ((json_decode(file_get_contents('php://input'),true)['action']??null)!=='ghost_text_event') exit;
+    $action=json_decode(file_get_contents('php://input'),true)['action']??null;
+    if (!in_array($action,['ghost_text_event','ghost_watch'],true)) exit;
     $pdo->mutate("ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40) DEFAULT NULL");
-    $pdo->guard=false;
+    if ($action==='ghost_watch') {
+        if (isset($_SERVER['HTTP_X_TEST_OTHER_OWNER'])) $pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=101");
+        $pdo->mutate('PRAGMA query_only=ON');
+    } else $pdo->guard=false;
     require __DIR__.'/manager/api.php';
     exit;
 }
@@ -163,6 +167,27 @@ test('Ghost impressions through the actual API require the session, CSRF, versio
   assert.equal((await post({},null))[0],403);
   assert.equal((await post({},'old'))[0],403);
   assert.equal((await post({csrf:'old'}))[0],403);
+  const watch=async(fields={},proof=binding,extra={})=>{
+    const r=await fetch(base+'/manager/api.php',{method:'POST',
+      headers:{...headers,...(proof?{'X-Manager3-Binding':proof}:{}),...extra},
+      body:JSON.stringify({action:'ghost_watch',conversation_id:101,latest_message_id:2,cabinet:'manager3',csrf,...fields})});
+    assert.equal(r.headers.get('set-cookie'),null);
+    assert.equal(r.headers.get('cache-control'),'no-store');
+    return [r.status,await r.json()];
+  };
+  const ready={ok:true,changed:false,ready:true};
+  assert.deepEqual(await watch(),[200,ready]);
+  assert.deepEqual(await watch({cabinet:'manager2'},null),[200,ready]);
+  assert.deepEqual(await watch({},binding,{'X-Test-Pending':'1'}),[200,{...ready,ready:false}]);
+  assert.deepEqual(await watch({latest_message_id:1}),[200,{ok:true,changed:true,ready:false}]);
+  assert.deepEqual(await watch({latest_message_id:0,cabinet:'manager2'},null),[200,{ok:true,changed:true,ready:false}]);
+  assert.equal((await watch({latest_message_id:-1}))[0],422);
+  assert.equal((await watch({cabinet:'manager2'}))[0],403);
+  assert.equal((await watch({},'stale'))[0],403);
+  assert.equal((await watch({csrf:'invalid'}))[0],403);
+  assert.equal((await watch({conversation_id:909}))[0],404);
+  assert.equal((await watch({},binding,{'X-Test-Other-Owner':'1'}))[0],404);
+  assert.equal((await watch({cabinet:'manager2'},null,{'X-Test-Other-Owner':'1'}))[0],404);
 });
 
 test('Manager3 HTTP reads enforce admission across changes of login and session locks', {timeout:20000}, async t=>{
@@ -374,6 +399,7 @@ test('session admission discloses only the existing credentials to an active sam
       body:JSON.stringify(body)});
     assert.equal(r.status,status);
     assert.equal(r.headers.get('X-Manager3-Read'),r.ok?'1':null);
+    assert.equal(r.headers.get('X-Manager3-Ghost-Watch'),r.ok?'1':null);
     assert.equal(r.headers.get('cache-control'),'no-store');
     assert.equal(r.headers.get('X-Manager3-Transcript'),null);
     assert.equal(r.headers.get('set-cookie'),null);

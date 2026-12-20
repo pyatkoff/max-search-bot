@@ -64,6 +64,7 @@ final class Manager3ReadHttp
             if ($action === 'session') {
                 $session = $app->session();
                 header('X-Manager3-Read: '.Manager3ReadV1::VERSION);
+                header('X-Manager3-Ghost-Watch: 1');
                 $host->respond($session, 200);
             }
             if ($action === 'attachment') {

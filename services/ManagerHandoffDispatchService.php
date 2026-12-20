@@ -84,7 +84,12 @@ class ManagerHandoffDispatchService
             if ($sourceEntry) {
                 $text = ManagerRequestService::sourceEntryMessageText($withinWorkingHours);
             }
-            $result['sent'] = (bool)IntegrationRegistry::messenger()->sendWithButtons($chatId, $text, $buttons);
+            $messenger=IntegrationRegistry::messenger();
+            $proof=class_exists(ManagerAutomaticDraftDispatch::class,false)
+                ? ManagerAutomaticDraftDispatch::handoffToken((int)($conversation['id']??0),$platform) : null;
+            $result['sent'] = $proof!==null && $messenger instanceof OutboundMetadataMessengerInterface
+                ? $messenger->sendWithButtonsAndMetadata($chatId,$text,$buttons,['_ghost_handoff_token'=>$proof])
+                : (bool)$messenger->sendWithButtons($chatId,$text,$buttons);
         } catch (Throwable $ignored) {
             // A failed acknowledgement must never undo or hide the saved request.
             $result['sent'] = false;

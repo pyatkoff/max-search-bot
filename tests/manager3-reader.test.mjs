@@ -35,6 +35,8 @@ function fixture(options = {}) {
   let rows = [], messages = [];
   const reader = createManager3Reader({
     currentSession: () => ({...session}),
+    readGhostWatch: options.watch,
+    canWatch: options.canWatch,
     readInbox(input) {
       calls.push(['list', input]);
       return options.inbox ? options.inbox(input) : list(11, 12);
@@ -462,6 +464,152 @@ async function advance(t,ms) {
   t.mock.timers.tick(ms);
   await new Promise(resolve=>setImmediate(resolve));
 }
+
+test('live watch sees a new message beyond two minutes and follows its late Ghost without another open',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const first=recent(11,true), next=recent(), loading=delayed(), probes=[];
+  first.messages[0].created_at='2026-12-12T11:50:00Z';
+  first.ghost_audit.expires_at='9999-12-31 23:59:59';
+  next.messages.push({id:47,conversation_id:11,sender_type:'customer',text:'Завтра',created_at:'2026-12-12T12:00:00Z'});
+  const ready={...next,current_source_id:47,ghost_audit:{...first.ghost_audit,
+    last_tourist_message_id:47,latest_message_id:47,draft:'Проверю вылет',ghost_id:'c'.repeat(64)}};
+  const reads=[first,loading.promise,ready];
+  const f=fixture({conversation:()=>reads.shift(),watch:input=>{
+    probes.push(input);
+    return {ok:true,changed:probes.length===2,ready:probes.length>=4};
+  }});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  await advance(t,900);
+  assert.equal(f.views.at(-1).ghost.text,'Даты?');
+  assert.equal(f.calls.length,2);
+  await advance(t,900);
+  assert.equal(f.views.at(-1).ghost,undefined);
+  assert.equal(f.views.at(-1).changed,true);
+  assert.equal(f.calls.length,3);
+  await advance(t,1000);
+  assert.equal(probes.length,2);
+  loading.resolve(next);
+  await advance(t,0);
+  assert.equal(f.messages.at(-1).text,'Завтра');
+  const messages=f.messages;
+  await advance(t,500);
+  assert.equal(f.calls.length,3);
+  await advance(t,500);
+  assert.equal(f.views.at(-1).ghost.text,'Проверю вылет');
+  assert.equal(f.views.at(-1).ghost.sourceIndex,2);
+  assert.equal(f.messages,messages);
+  await advance(t,900);
+  assert.equal(f.calls.length,4);
+  assert.equal(f.views.filter(v=>v.state==='loading-conversation').length,1);
+  assert.deepEqual(probes,[46,46,47,47,47].map(latest_message_id=>({conversation_id:11,latest_message_id})));
+  f.reader.clear();
+  await advance(t,10000);
+  assert.equal(probes.length,5);
+});
+
+test('live watch serializes reads, backs off after a network error and keeps watching an old question',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const deferred=delayed(), data=recent(), result=recent(11,true);
+  data.messages[0].created_at=result.messages[0].created_at='2026-12-12T11:50:00Z';
+  let probes=0, reads=0;
+  const f=fixture({conversation:()=>++reads===1?data:result,watch:()=>{
+    if(++probes===1)return deferred.promise;
+    return {ok:true,changed:false,ready:true};
+  }});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  await advance(t,900);
+  await advance(t,900);
+  assert.equal(probes,1);
+  deferred.reject(new Error('offline'));
+  await advance(t,0);
+  await advance(t,950);
+  assert.equal(probes,1);
+  await advance(t,1100);
+  assert.equal(probes,2);
+  assert.equal(f.views.at(-1).ghost.text,'Даты?');
+  f.reader.clear();
+});
+
+test('a candidate withheld by the canonical read does not slow down detection of a newer message',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const first=recent(), newQuestion=recent();
+  newQuestion.messages.push({id:47,conversation_id:11,sender_type:'customer',text:'Сегодня'});
+  const reads=[first,first,newQuestion];
+  let probes=0;
+  const f=fixture({conversation:()=>reads.shift(),watch:()=>({ok:true,changed:++probes===3,ready:true})});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  await advance(t,500);
+  assert.equal(f.calls.length,3);
+  await advance(t,900);
+  assert.equal(f.calls.length,3);
+  assert.equal(probes,2);
+  await advance(t,900);
+  assert.equal(probes,3);
+  assert.equal(f.messages.at(-1).id,47);
+  assert.equal(f.calls.length,4);
+  f.reader.clear();
+});
+
+test('live watch polls an empty conversation from zero, recovers from timeout and aborts a pending detail on close',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const stuck=delayed(), loading=delayed(), probes=[];
+  let probeSignal, detailSignal;
+  const reader=createManager3Reader({
+    currentSession:()=>({actorId:7,generation:1,admitted:true}),
+    readInbox:()=>list(11),readConversation:(_,signal)=>{
+      if(!probes.length)return {...detail(11),messages:[]};
+      detailSignal=signal;
+      return loading.promise;
+    },
+    readGhostWatch:(input,signal)=>{
+      probes.push(input);
+      if(probes.length===1){probeSignal=signal;return stuck.promise;}
+      return {ok:true,changed:true,ready:false};
+    },present:view=>views.push(view)
+  });
+  const views=[];
+  await reader.list('all');
+  await reader.open(views.at(-1).rows[0]);
+  await advance(t,900);
+  await advance(t,3000);
+  assert.equal(probeSignal.aborted,true);
+  await advance(t,1800);
+  assert.deepEqual(probes,[0,0].map(latest_message_id=>({conversation_id:11,latest_message_id})));
+  assert.equal(detailSignal.aborted,false);
+  reader.clear();
+  assert.equal(detailSignal.aborted,true);
+  loading.resolve(recent(11,true));
+  stuck.resolve({ok:true,changed:true,ready:true});
+  await advance(t,15000);
+  assert.equal(views.at(-1).state,'cleared');
+  assert.equal(probes.length,2);
+});
+
+for(const change of ['switch','session','background']) {
+  test('live watch never applies a stale result after '+change,async t=>{
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+    const deferred=delayed();
+    let active=true,signal;
+    const f=fixture({conversation:({conversation_id})=>recent(conversation_id),canWatch:()=>active,
+      watch:(_,requestSignal)=>{signal=requestSignal;return deferred.promise}});
+    await f.reader.list('all');
+    await f.reader.open(f.rows[0]);
+    await advance(t,500);
+    assert.ok(signal);
+    if(change==='switch')await f.reader.open(f.rows[1]);
+    if(change==='session')f.session.generation++;
+    if(change==='background')active=false;
+    deferred.resolve({ok:true,changed:true,ready:true});
+    await advance(t,0);
+    assert.equal(f.calls.length,change==='switch'?3:2);
+    assert.equal(f.views.at(-1).header?.id,change==='switch'?12:undefined);
+    f.reader.clear();
+  });
+}
+
 for (const late of [false,true]) {
   for (const [kind, tail, valid] of [
     ['typed text',{text:'Выбрана дата'},false],

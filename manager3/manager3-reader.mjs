@@ -1,4 +1,4 @@
-// No transport, session credentials or UI. Only the two explicitly supplied reads.
+// No transport, session credentials or UI. Only explicitly supplied reads.
 // The host must replace the view synchronously and use textContent for all strings.
 const queues = ['mine', 'waiting', 'all'];
 const channels = ['max', 'telegram', 'website'];
@@ -188,10 +188,9 @@ export function parseMessageTime(stamp) {
 
 // Bound the whole read, including JSON decoding. A cancelled adapter can
 // still settle later, or ignore its signal and never settle at all.
-export async function boundedManagerRead(controller, start) {
+export async function boundedManagerRead(controller, start, limit = 20000) {
   const {signal} = controller;
   signal.throwIfAborted();
-  const limit = 20000;
   const started = performance.now();
   let cancel;
   const timer = setTimeout(() => controller.abort(), limit);
@@ -219,7 +218,7 @@ const followUpDelays = [1500, 2000, 4000, 8000];
  * A fresh generation is required on every session/access change, even for one actor.
  * The host must also call clear() immediately on logout, revocation or pagehide.
  */
-export function createManager3Reader({currentSession, readInbox, readConversation, present}) {
+export function createManager3Reader({currentSession, readInbox, readConversation, readGhostWatch, canWatch, present}) {
   requireValid([currentSession, readInbox, readConversation, present].every(fn => typeof fn === 'function'));
   let intent = 0;
   let opened = null;
@@ -279,7 +278,93 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       readConversation({conversation_id: row.id, before_id: 0, open_unread: false}, signal, followUp));
   }
 
-  // One bounded series per selection. No list refresh, overlapping reads or
+  // The admitted watch only hints that the ordinary conversation needs a
+  // fresh read. It can neither supply a suggestion nor authorize a transcript.
+  function watchConversation(row, ticket, session, initial) {
+    const selection = controller.signal;
+    let snapshot = initial, stale = false, failures = 0, recentUntil = 0, detailAfter = 0;
+    function current() {
+      if (ticket !== intent || selection.aborted) return false;
+      requireValid(opened === row && matches(scope(), session));
+      if (!canWatch || canWatch(row)) return true;
+      clear();
+      return false;
+    }
+    function schedule() {
+      if (ticket !== intent || selection.aborted) return;
+      const {view, questionTime} = snapshot;
+      const now = Date.now(), time = parseMessageTime(questionTime);
+      const recent = now < recentUntil || (time !== null && time <= now && now - time < 120000);
+      const fast = recent && !(view.ghost?.expiresAt > now);
+      const delay = failures ? Math.min(15000, 1800 * 2 ** (failures - 1)) : fast ? 450 : 900;
+      followUp = setTimeout(tick, delay);
+      followUp.unref?.();
+    }
+    async function tick() {
+      followUp = null;
+      // Timing out a probe must not cancel the user's selected conversation.
+      // Switching away, however, aborts either stage of this exact read.
+      const attempt = new AbortController();
+      const cancel = () => attempt.abort();
+      selection.addEventListener('abort', cancel, {once:true});
+      const failed = Symbol();
+      const read = (start, limit) => boundedManagerRead(attempt, start, limit).catch(() => failed);
+      try {
+        if (!current()) return;
+        const {view, questionId} = snapshot;
+        const latest = view.messages.at(-1)?.id ?? 0;
+        const status = await read(signal => readGhostWatch({
+          conversation_id:row.id, latest_message_id:latest
+        }, signal), 3000);
+        if (!current()) return;
+        if (status === failed) { failures++; return; }
+        requireValid(status?.ok === true && typeof status.changed === 'boolean' && typeof status.ready === 'boolean');
+        if (!stale && !status.changed &&
+            (!status.ready || view.ghost?.expiresAt > Date.now() || Date.now() < detailAfter)) {
+          failures = 0;
+          return;
+        }
+        if (status.changed && !stale) {
+          stale = true;
+          clearTimeout(expiry);
+          const {ghost, ...previous} = view;
+          present({...previous, changed:true, live:true});
+          if (!current()) return;
+        }
+        // A new transcript always gets a full, authorized projection. Never
+        // apply a compact delta against a different version of the messages.
+        const result = await read(signal => readConversation({
+          conversation_id:row.id, before_id:0, open_unread:false
+        }, signal), 10000);
+        if (!current()) return;
+        if (result === failed) { failures++; return; }
+        requireValid(result?.ok === true && positiveId(result.viewer_id) === session.actor);
+        const next = transcript(result, row);
+        if (!current()) return;
+        if (status.changed && (next.view.messages.at(-1)?.id ?? 0) === latest) { failures++; return; }
+        const replace = stale || questionId !== next.questionId || !sameTranscript(view,next.view);
+        if (!replace) next.view.messages = view.messages;
+        if (next.questionId && next.questionId !== questionId) recentUntil = Date.now() + 15000;
+        snapshot = next;
+        stale = false;
+        clearTimeout(expiry);
+        if (next.view.ghost) scheduleExpiry(next.view, ticket, session);
+        if (replace || next.view.ghost) present({...next.view, live:true});
+        // A candidate can be ineligible for this viewer. Throttle only the
+        // large reread of the same version, never detection of new messages.
+        failures = 0;
+        detailAfter = !replace && !next.view.ghost ? Date.now() + 2500 : 0;
+      } catch {
+        if (ticket === intent) clear('unavailable');
+      } finally {
+        selection.removeEventListener('abort', cancel);
+        schedule();
+      }
+    }
+    schedule();
+  }
+
+  // Older admissions use one bounded series per selection. No list refresh, overlapping reads or
   // subscription. Switching away invalidates even a response already in flight.
   function checkLater(row, ticket, session, initial, recorded, attempt = 0) {
     const {view} = initial;
@@ -363,7 +448,8 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       } else {
         opened = input;
         if (view.ghost) scheduleExpiry(view, ticket, session);
-        else if (result.ghost_audit == null) {
+        if (typeof readGhostWatch === 'function') watchConversation(input, ticket, session, initial);
+        else if (!view.ghost && result.ghost_audit == null) {
           // Only schedule against an unambiguous UTC timestamp from the first read.
           checkLater(input, ticket, session, initial, parseMessageTime(initial.questionTime));
         }

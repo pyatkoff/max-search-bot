@@ -645,6 +645,9 @@ function preparedReplyRun(): void
     preparedReplyGhostAudit();
     require_once __DIR__.'/support/manager-ghost-events.php';
     preparedReplyGhostEvents();
+    require_once __DIR__.'/support/ghost-handoff-worker-regression.php';
+    preparedReplyGhostHandoffRace();
+    require __DIR__.'/support/ghost-quick-reply.php';
     require_once __DIR__.'/support/manager-ghost-sent-diff.php';
     preparedReplyGhostSentDiff();
     require_once __DIR__.'/support/manager-supervision-regression.php';

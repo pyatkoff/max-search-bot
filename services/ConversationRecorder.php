@@ -153,7 +153,8 @@ class ConversationRecorder
             }
             if($automatic && ctype_digit($inputId) && (int)$inputId>0){
                 try {
-                    ManagerAutomaticDraftDispatch::rememberInbound($conversationId,(int)$inputId,$savedMs,$routing['status']);
+                    ManagerAutomaticDraftDispatch::rememberInbound($conversationId,(int)$inputId,$savedMs,$routing['status'],
+                        $routing['manager_id']===null?null:(int)$routing['manager_id']);
                 } catch (Throwable $ignored) {
                     self::logFailure('ghost_dispatch',new RuntimeException('automatic_dispatch_unavailable'));
                 }
@@ -249,7 +250,13 @@ class ConversationRecorder
             // Never capture here: a new inbound may already have arrived.
             if($senderType==='manager'&&!array_key_exists('_manager_reply_boundary',$metadata))$metadata['_manager_reply_boundary']=['version'=>0,'customer_message_id'=>0,'request_event_id'=>0];
             $ghostFence=$metadata['_manager_ghost_send_fence']??null;
-            unset($metadata['_manager_ghost_send_fence']);
+            $ack=$metadata['_ghost_handoff_token']??null;
+            unset($metadata['_manager_ghost_send_fence'],$metadata['_ghost_handoff_token'],$metadata['ghost_handoff_ack_for']);
+            if ($senderType==='ai' && $senderId===null && ($metadata['has_buttons']??false)===true
+                && is_object($ack) && class_exists(ManagerAutomaticDraftDispatch::class,false)) {
+                $input=ManagerAutomaticDraftDispatch::consumeHandoff($conversationId,$platform,$ack);
+                if ($input!==null) $metadata['ghost_handoff_ack_for']=$input;
+            }
             $pdo = ConversationDb::connection();
             $stmt = $pdo->prepare('INSERT INTO messages (conversation_id,direction,sender_type,sender_id,channel,external_message_id,text,metadata_json) VALUES (?,?,?,?,?,?,?,?)');
             $stmt->execute([$conversationId,'outbound',$senderType,$senderId,$platform,$externalMessageId !== '' ? $externalMessageId : null,$text,self::json(ConversationRecordClock::stamp($metadata))]);

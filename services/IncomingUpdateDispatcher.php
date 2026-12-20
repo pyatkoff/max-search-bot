@@ -28,8 +28,12 @@ class IncomingUpdateDispatcher
             return false;
         }
 
-        ConversationRecorder::inbound($incoming);
+        $recorded=ConversationRecorder::inbound($incoming);
         ConversationAttributionService::syncByChat($platform,$chatId);
+        // MAX can refresh source_id here. It is part of the preparation snapshot.
+        if ($recorded && class_exists(ManagerAutomaticDraftDispatch::class,false)) {
+            ManagerAutomaticDraftDispatch::afterAttribution($type);
+        }
         MetrikaConversionGoalService::observeIncoming($incoming);
         MetrikaConversionGoalService::customerActivity($platform,$chatId,$type);
         // Preferences are independent of AI/manager ownership. The application
