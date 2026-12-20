@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/Max2CommonFrameV2.php';
 require_once __DIR__.'/Max2CommonEntryEvidenceV2.php';
+require_once __DIR__.'/Max2CommonCatalogEvidenceV2.php';
 if (!class_exists('Max2ValueBindingPolicyV2',false)) require_once __DIR__.'/Max2ValueBindingPolicyV2.php';
 
 /** Joins a saved substantive inquiry to its own authenticated native message frame. */
@@ -68,6 +69,14 @@ final class Max2CommonValueBindingV2
             if (count($native)!==1 || !is_string($native[0]['external_message_id']) || (string)$native[0]['sender_id']!==$mf['actor']['external_user_id']
                 || hash('sha256',$native[0]['external_message_id'])!==($mf['native_external_message_sha256'] ?? null)) return self::hold('INQUIRY_NATIVE_FRAME_CHANGED');
             $actor = $mf['actor']; $actor['authenticated_actor'] = true;
+            $catalog=array_key_exists('catalog_entry',$mf);
+            if ($catalog) {
+                if (($mf['prospective_entry_count_bound']??null)!==1 || ($mf['entry_frame_key']??null)!==null
+                    || !is_array($mf['catalog_entry']) || !Max2CommonCatalogEvidenceV2::matches($this->pdo,
+                        $mf['catalog_entry'],$s,$actor['external_user_id'],$actor['customer_channel_id'],
+                        $activation['activated_at_unix'],$mf['observed_at_unix'],$inquiry['recorded_at_unix']))
+                    return self::hold('CATALOG_ENTRY_UNPROVED');
+            }
             $context = ['event_ref'=>$key,'frame_sha256'=>$mr['frame_sha256'],'cutoff_unix'=>$inquiry['recorded_at_unix']];
             $private = $gateway->lookup($actor['external_user_id'],$context);
             if (!is_array($private) || !is_array($private['receipt'] ?? null)) return self::hold('OWN_EARLY_LOOKUP_UNAVAILABLE');
@@ -83,17 +92,23 @@ final class Max2CommonValueBindingV2
                 'blank_row_count'=>$r['blank_row_count'] ?? null,'cutoff_unix'=>$inquiry['recorded_at_unix'],
                 'candidates'=>$r['candidates'],'status'=>$r['status'] ?? null,'coverage'=>$r['coverage'],
                 'possible_max2_unresolved'=>false,'actor_binding'=>$actor];
+            if ($catalog && count($proof['candidates'])!==1) return self::hold('CATALOG_UNIQUE_RESERVE_REQUIRED');
             if (count($proof['candidates'])===1) {
-                if (($mf['prospective_entry_count_bound'] ?? null)!==1 || !Max2CommonFrameV2::sha($mf['entry_frame_key'] ?? null)) return self::hold('EXACT_INQUIRY_ENTRY_UNPROVED');
-                $entry = $this->frame($mf['entry_frame_key'],$s,$activation);
-                if ($entry === null) return self::hold('ENTRY_FRAME_MISSING');
-                $ef = $entry['frame']; $er = $entry['record']; $e = $ef['entry'] ?? null;
-                if (($ef['origin'] ?? null)!=='authenticated_max_post_entry_v2' || !is_array($e) || !self::actor($e,$saved,$er)
-                    || $ef['observed_at_unix']>$inquiry['recorded_at_unix']) return self::hold('INQUIRY_ENTRY_FRAME_CONFLICT');
-                foreach (['entry_id','publication_id','version_id','entry_key'] as $field)
-                    if ((string)($er[$field] ?? '')!==($e[$field] ?? null)) return self::hold('ENTRY_FRAME_COLUMNS_CHANGED');
-                $current = (new Max2CommonEntryEvidenceV2($this->pdo,$this->mapFile))->read($e['entry_id'],$s['conversation_id'],$actor['external_user_id'],$e['source_event_key'] ?? '');
-                if ($current === null || $current!=$e) return self::hold('IMMUTABLE_PUBLICATION_PAIR_CHANGED');
+                if ($catalog) {
+                    $e=$actor+$mf['catalog_entry'];
+                    $e['catalog_observed_at']=$mf['observed_at_unix'];
+                } else {
+                    if (($mf['prospective_entry_count_bound'] ?? null)!==1 || !Max2CommonFrameV2::sha($mf['entry_frame_key'] ?? null)) return self::hold('EXACT_INQUIRY_ENTRY_UNPROVED');
+                    $entry = $this->frame($mf['entry_frame_key'],$s,$activation);
+                    if ($entry === null) return self::hold('ENTRY_FRAME_MISSING');
+                    $ef = $entry['frame']; $er = $entry['record']; $e = $ef['entry'] ?? null;
+                    if (($ef['origin'] ?? null)!=='authenticated_max_post_entry_v2' || !is_array($e) || !self::actor($e,$saved,$er)
+                        || $ef['observed_at_unix']>$inquiry['recorded_at_unix']) return self::hold('INQUIRY_ENTRY_FRAME_CONFLICT');
+                    foreach (['entry_id','publication_id','version_id','entry_key'] as $field)
+                        if ((string)($er[$field] ?? '')!==($e[$field] ?? null)) return self::hold('ENTRY_FRAME_COLUMNS_CHANGED');
+                    $current = (new Max2CommonEntryEvidenceV2($this->pdo,$this->mapFile))->read($e['entry_id'],$s['conversation_id'],$actor['external_user_id'],$e['source_event_key'] ?? '');
+                    if ($current === null || $current!=$e) return self::hold('IMMUTABLE_PUBLICATION_PAIR_CHANGED');
+                }
                 $e['authenticated_actor']=true; $e['exact_inquiry_context']=true; $proof['entry']=$e;
                 $candidate=$proof['candidates'][0]; $claim=$claims->receiptClaim($candidate['tracker_record_id'],$key);
                 if (($claim['status'] ?? null)!=='OBSERVED') return self::hold('OWN_RECEIPT_CLAIM_UNKNOWN');
@@ -110,6 +125,7 @@ final class Max2CommonValueBindingV2
                 $rr=$checked['receipt']; $rc=$rr['candidates'][0] ?? null;
                 if (($rr['status'] ?? null)!=='match' || ($rr['action'] ?? null)!=='recheck'
                     || ($rr['coverage'] ?? null)!=='exact_selected_record_only' || !is_array($rc)
+                    || ($catalog && $rc!==$r['candidates'][0])
                     || ($rc['tracker_record_id'] ?? null)!==$binding['tracker_record_id'] || ($rc['immutable_tuple_sha256'] ?? null)!==$binding['immutable_tuple_sha256'])
                     return self::hold('EXACT_EARLY_RECHECK_CHANGED');
                 $identity=['admitted'=>true,'subject'=>$s,'inquiry_key'=>$key,'client_id'=>$binding['client_id'],
@@ -117,6 +133,7 @@ final class Max2CommonValueBindingV2
                 $recheck=['status'=>'match','action'=>'recheck','coverage'=>'exact_selected_record_only',
                     'tracker_record_id'=>$rc['tracker_record_id'],'immutable_tuple_sha256'=>$rc['immutable_tuple_sha256'],
                     'source_sha256'=>$checked['source_receipt_sha256'],'checked_at_unix'=>$rr['checked_at_unix']];
+                if ($catalog) $recheck['click_digest']=$rc['click_digest'];
             } else { $identity=($this->identity)($saved,$key); $recheck=[]; }
             if (!is_array($identity)) return self::hold('SAVED_DELIVERY_IDENTITY_UNAVAILABLE');
             return ['status'=>'READY','binding'=>$binding,'estimate'=>$saved['estimate'],'identity'=>$identity,'recheck'=>$recheck];

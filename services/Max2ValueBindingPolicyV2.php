@@ -86,6 +86,7 @@ final class Max2ValueBindingPolicyV2
             'proof_observed_at_unix' => $proof['observed_at_unix'],
             'provider_calls' => 0, 'writes' => 0];
         if ($candidates === []) {
+            if (isset($proof['entry']['entry_kind'])) return self::hold('CATALOG_UNIQUE_RESERVE_REQUIRED');
             // Complete legacy/blank rows mean ZERO OWN NEW reserve under the pinned
             // same-add producer. This makes no claim about historical MAX2 traffic.
             // An empty post-filter or identity lookup cannot prove this absence.
@@ -109,16 +110,38 @@ final class Max2ValueBindingPolicyV2
             || ($context['external_user_id'] ?? null) !== $proof['actor_binding']['external_user_id']
             || ($context['customer_channel_id'] ?? null) !== $proof['actor_binding']['customer_channel_id']
             || ($context['exact_inquiry_context'] ?? null) !== true
+            || !is_string($context['offer_id'] ?? null) || preg_match('/\Amax_[1-9][0-9]{0,18}\z/D', $context['offer_id']) !== 1) {
+            return self::hold('ENTRY_CONTEXT_UNPROVED');
+        }
+        $catalog=($context['entry_kind']??null)==='hotel_catalog';
+        $details=[];
+        if ($catalog) {
+            require_once __DIR__.'/Max2ValueLookupProtocolV2.php';
+            if (!Max2ValueLookupProtocolV2::catalogOffer($context['offer_id'])
+                || !self::positiveId($context['catalog_entry_id']??null)
+                || !Max2ValueLookupProtocolV2::hash($context['catalog_entry_key']??null)
+                || !Max2ValueLookupProtocolV2::hash($context['click_digest']??null)
+                || array_intersect(['publication_id','entry_id','entry_key','version_id','pair_mapping_sha256'],array_keys($context))
+                || !is_int($context['catalog_created_at']??null) || !is_int($context['catalog_observed_at']??null)
+                || $context['catalog_created_at']>$inquiry['recorded_at_unix']
+                || $context['catalog_observed_at']<$inquiry['recorded_at_unix']
+                || $context['catalog_observed_at']>$proof['observed_at_unix']
+                || ($receipt['entry_kind']??null)!=='hotel_catalog' || !array_key_exists('post_id',$receipt)
+                || $receipt['post_id']!==null || ($receipt['click_digest']??null)!==$context['click_digest']
+                || !is_int($receipt['recorded_at_unix']??null) || $receipt['recorded_at_unix']>$context['catalog_created_at'])
+                return self::hold('CATALOG_RECEIPT_CONFLICT');
+            $details=array_intersect_key($context,array_flip(['entry_kind','catalog_entry_id','catalog_entry_key',
+                'catalog_created_at','catalog_observed_at','click_digest']));
+        } elseif (isset($context['entry_kind']) || isset($receipt['entry_kind']) || isset($receipt['click_digest'])
             || !self::positiveId($context['entry_id'] ?? null) || !self::digest($context['entry_key'] ?? null)
             || !self::positiveId($context['publication_id'] ?? null) || !self::positiveId($context['version_id'] ?? null)
-            || !self::digest($context['pair_mapping_sha256'] ?? null)
-            || !is_string($context['offer_id'] ?? null) || preg_match('/\Amax_[1-9][0-9]{0,18}\z/D', $context['offer_id']) !== 1) {
+            || !self::digest($context['pair_mapping_sha256'] ?? null)) {
             return self::hold('ENTRY_CONTEXT_UNPROVED');
         }
         if (!self::positiveId($receipt['tracker_record_id'] ?? null) || !self::digest($receipt['immutable_tuple_sha256'] ?? null)
             || ($receipt['counter_id'] ?? null) !== self::COUNTER || ($receipt['metric_project_id'] ?? null) !== '1538'
             || ($receipt['external_user_id'] ?? null) !== $context['external_user_id']
-            || ($receipt['post_id'] ?? null) !== $context['publication_id'] || ($receipt['offer_id'] ?? null) !== $context['offer_id']
+            || (!$catalog && ($receipt['post_id'] ?? null) !== $context['publication_id']) || ($receipt['offer_id'] ?? null) !== $context['offer_id']
             || !is_string($receipt['client_id'] ?? null) || preg_match('/\A[1-9][0-9]{0,63}\z/D', $receipt['client_id']) !== 1
             || !self::positiveKopeks($receipt['early_kopeks'] ?? null)
             || !in_array($receipt['early_kopeks'] ?? null, ['1799','2636'], true)
@@ -132,13 +155,13 @@ final class Max2ValueBindingPolicyV2
             || (($receipt['binding_state'] ?? null) === 'same_inquiry' && ($receipt['bound_inquiry_key'] ?? null) !== $key)) {
             return self::hold('MAX2_RECEIPT_ALREADY_BOUND_ELSEWHERE');
         }
-        return $base + ['status' => 'UNIQUE_OBSERVED_MAX2', 'initial_common_kopeks' => (int)$receipt['common_kopeks'],
+        return $base + $details + ['status' => 'UNIQUE_OBSERVED_MAX2', 'initial_common_kopeks' => (int)$receipt['common_kopeks'],
             'binding_key' => hash('sha256', json_encode(['max2/common/binding/v2', $key, $receipt['tracker_record_id'],
                 $receipt['immutable_tuple_sha256']], JSON_THROW_ON_ERROR)),
             'tracker_record_id' => $receipt['tracker_record_id'], 'client_id' => $receipt['client_id'],
             'immutable_tuple_sha256' => $receipt['immutable_tuple_sha256'],
             'external_user_id' => $context['external_user_id'], 'customer_channel_id' => $context['customer_channel_id'],
-            'entry_id' => $context['entry_id'], 'publication_id' => $context['publication_id'], 'version_id' => $context['version_id'],
+            'entry_id' => $context['entry_id']??null, 'publication_id' => $context['publication_id']??null, 'version_id' => $context['version_id']??null,
             'offer_id' => $context['offer_id'], 'max2_model_version' => $receipt['model_version']];
     }
 }

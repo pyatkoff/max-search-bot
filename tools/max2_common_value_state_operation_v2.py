@@ -25,6 +25,11 @@ CLI = 'tools/max2_common_value_state_v2.php'
 MANIFEST = 'resources/max2-common-v2/release-manifest.json'
 SIDECAR = 'resources/max2-common-v2/sidecar-admission.json'
 SIDECAR_SHA = '0adba48cf79defdf7fc83db3ea3e7126c4e578594b601a6df3b7e2014335e1ba'
+CATALOG_READER_PINS = {
+    'services/Max2ValueLookupProtocolV2.php': '0a66a43386a2ae6e830fe086c471d84f083b97e7b40dee8b212a8e5a0e17b53f',
+    'services/Max2ValueLookupRepositoryV2.php': 'a09b53e6835eca10398e9d27d1ec219af09ab3e39805a0683519ad372413f708',
+    'resources/max2-common-v2/catalog-reader-admission.json': '930ea93a6b71eefa5be8ed8dbac9399954f32a8c9611413111b8cf54e0e77b63',
+}
 CONTRACT = '3a563c1b7921915fd8b17c08f585cde88127904170a086c291a5677d49cf365e'
 TARGET = 'anytour_modeled_value_v2_max2'
 SCOPE = {'project_key': 'anytour', 'counter_id': 98615635, 'goal_id': 687941321, 'target': TARGET}
@@ -115,7 +120,7 @@ def relative(name):
 def permitted_source(name):
     if not relative(name):
         return False
-    return name in {CLI, RUNNER, WORKFLOW, SIDECAR, 'webhook.php', 'cron_metrika.php',
+    return name in {CLI, RUNNER, WORKFLOW, SIDECAR, *CATALOG_READER_PINS, 'webhook.php', 'cron_metrika.php',
         'services/ChannelPostEntryService.php', 'tools/deployment_release.js',
         'tests/run_deployment_release_regression.js', 'tests/required_checks_manifest.php',
         'tests/run_max2_common_value_v2_regression.php', 'tests/run_max2_common_value_state_operation_v2_regression.py',
@@ -154,6 +159,9 @@ def source_package(root):
          and dependency.get('scope', {}).get('source_pin_is_not_permission') is True
          and dependency.get('scope', {}).get('signed_business_lookup_observed') is False,
          'ACCEPTED_SIDECAR_SCOPE_CHANGED')
+    # Additive receipt only. Never reinterpret the old admission or the active epoch.
+    need(all(files.get(name) == digest for name, digest in CATALOG_READER_PINS.items()),
+         'ACCEPTED_CATALOG_READER_REQUIRED')
     return {'sha256': sha(raw), 'files': files, 'snapshot': snapshot}
 
 

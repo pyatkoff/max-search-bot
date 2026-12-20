@@ -27,16 +27,8 @@ function ledgerDb(): CommitUnknownMemoryPdo {
     $pdo=new CommitUnknownMemoryPdo('sqlite::memory:');
     $pdo->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
     $pdo->exec('PRAGMA foreign_keys=ON');
-    $sql=file_get_contents(dirname(__DIR__).'/migrations/112_max2_common_value_v2.sql');
-    // Only the dialect differs; use the actual forward migration's constraints.
-    $sql=preg_replace('/BIGINT UNSIGNED NOT NULL AUTO_INCREMENT/','INTEGER PRIMARY KEY AUTOINCREMENT',$sql,-1,$auto);
-    $sql=str_replace(' CHARACTER SET ascii COLLATE ascii_bin','',$sql);
-    $sql=preg_replace('/^\s*PRIMARY KEY \(id\),\n/m','',$sql);
-    $sql=preg_replace('/UNIQUE KEY ([a-z0-9_]+) \(/','CONSTRAINT $1 UNIQUE (',$sql);
-    $sql=preg_replace('/^\s*KEY ix_m2_common_delivery \(delivery_state,id\),\n/m','',$sql);
-    $sql=preg_replace('/\) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;/',' );',$sql);
-    if ($auto!==2||!is_string($sql)) throw new RuntimeException('SYNTHETIC_SCHEMA_TRANSLATION_FAILED');
-    $pdo->exec($sql);
+    require_once __DIR__.'/schema.php';
+    ledgerMemorySchema($pdo);
     $pdo->exec('CREATE TABLE max_channel_conversion_outbox (id INTEGER PRIMARY KEY,value_rub INTEGER,target TEXT)');
     $pdo->exec("INSERT INTO max_channel_conversion_outbox VALUES (1,300,'anytour_modeled_value_v1')");
     return $pdo;

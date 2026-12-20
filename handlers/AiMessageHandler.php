@@ -194,7 +194,7 @@ class AiMessageHandler
                         // A newly confirmed place is not a failed departure.
                         if ($sourceQualification && in_array('country', $missingBeforeTurn, true)
                             && !empty($current['country'])
-                            && (SourceHandlingService::sourcePostContext($chat_id)['hotel_request_intent']['status'] ?? '') === 'custom_request') {
+                            && SourceHandlingService::wantsAnotherHotel($chat_id)) {
                             require_once __DIR__ . '/../services/DestinationResolver.php';
                             if (DestinationResolver::matchesStoredPlace($chat_id, $userText, $current['country'])) {
                                 NeedProgressionService::advance($chat_id);

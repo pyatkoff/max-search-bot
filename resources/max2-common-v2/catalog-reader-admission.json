@@ -1,0 +1,139 @@
+{
+  "actor": "pyatkoff",
+  "base_commit": "418aae17308b52402bfb0717eea77151b4aee9c8",
+  "event": "push",
+  "evidence": {
+    "acceptance": {
+      "branch": "audit/max2-catalog8-lookup-20261220",
+      "commit": "06d3c3dacfec2d93a8f2480510f579fa776a535f",
+      "job": "acceptance",
+      "job_id": 156362199148,
+      "report_sha256": "d85f0810564ecc2806a8bb373207033d2a40d5f655ea56e03b95e0dc429f5fff",
+      "result": {
+        "business_rows_read": 0,
+        "checked_at_unix": 1797797037,
+        "database_calls": 0,
+        "database_writes": 0,
+        "http_requests": 1,
+        "http_status": 405,
+        "message_sends": 0,
+        "ok": true,
+        "operation": "max2-catalog8-lookup-20261220-v1",
+        "postimages": {
+          "lookup.php": "1bf959cba0b0e95c889708adca9158420ebd2135262ad68ec4700920758bba77",
+          "services/Max2ValueLookupHttpV2.php": "372632718bba127a89e871a05e620e40bbb9183f6da895426aed828251f44553",
+          "services/Max2ValueLookupProtocolV2.php": "0a66a43386a2ae6e830fe086c471d84f083b97e7b40dee8b212a8e5a0e17b53f",
+          "services/Max2ValueLookupRepositoryV2.php": "a09b53e6835eca10398e9d27d1ec219af09ab3e39805a0683519ad372413f708",
+          "services/Max2ValueLookupRuntimeV2.php": "9d18c288ae9a07c87b4db22f16a52f05c22ad6a6b3a9058163fe35a2972025c6"
+        },
+        "preflight_sha256": "024fb68b8c30ae36db4d133e0e6f13a55c003674224f3e3170ee597be3d8919b",
+        "provider_calls": 0,
+        "receipt_sha256": "fb86e6ea1bcd95f038e1fe758f31207db0182b5d18b91377240ba1168dd1685d",
+        "schema": "max2-catalog8-lookup-result-v1",
+        "state": "SIDECAR_FILES_AND_METHOD_ROUTE_ACCEPTED",
+        "writes_performed": false
+      },
+      "run_attempt": 1,
+      "run_id": 50673343018,
+      "workflow": ".github/workflows/max2-catalog8-acceptance-20261220.yml",
+      "workflow_sha256": "bfd9288ed86765b29c86d8bb9583ffce51e995fb63ba94292005782eed1a8f57"
+    },
+    "install": {
+      "branch": "prepare/max2-catalog8-lookup-20261220",
+      "commit": "834edd668a04808b4286863bfa228abbd302cfc8",
+      "job": "lookup",
+      "job_id": 156361960870,
+      "report_sha256": "e9d2c754fdd6cba6fa3e829d735b80bd27f48648b6e9fa41f0d2696306935575",
+      "result": {
+        "business_rows_read": 0,
+        "changed_files": [
+          "services/Max2ValueLookupProtocolV2.php",
+          "services/Max2ValueLookupRepositoryV2.php"
+        ],
+        "checked_at_unix": 1797797002,
+        "database_writes": 0,
+        "live_replacements": 1,
+        "live_restores": 0,
+        "message_sends": 0,
+        "ok": true,
+        "operation": "max2-catalog8-lookup-20261220-v1",
+        "postimages": {
+          "lookup.php": "1bf959cba0b0e95c889708adca9158420ebd2135262ad68ec4700920758bba77",
+          "services/Max2ValueLookupHttpV2.php": "372632718bba127a89e871a05e620e40bbb9183f6da895426aed828251f44553",
+          "services/Max2ValueLookupProtocolV2.php": "0a66a43386a2ae6e830fe086c471d84f083b97e7b40dee8b212a8e5a0e17b53f",
+          "services/Max2ValueLookupRepositoryV2.php": "a09b53e6835eca10398e9d27d1ec219af09ab3e39805a0683519ad372413f708",
+          "services/Max2ValueLookupRuntimeV2.php": "9d18c288ae9a07c87b4db22f16a52f05c22ad6a6b3a9058163fe35a2972025c6"
+        },
+        "preflight_sha256": "024fb68b8c30ae36db4d133e0e6f13a55c003674224f3e3170ee597be3d8919b",
+        "provider_calls": 0,
+        "receipt_sha256": "fb86e6ea1bcd95f038e1fe758f31207db0182b5d18b91377240ba1168dd1685d",
+        "schema": "max2-catalog8-lookup-result-v1",
+        "state": "INSTALLED",
+        "writes_performed": true
+      },
+      "run_attempt": 1,
+      "run_id": 50673268538,
+      "workflow": ".github/workflows/max2-catalog8-lookup-20261220.yml",
+      "workflow_sha256": "54d1b5bdf896bfe63cca02ef95506f96d50db1d8e21bd597cbd19016680bce9c"
+    },
+    "preflight": {
+      "branch": "prepare/max2-catalog8-lookup-20261220",
+      "commit": "409803ca37ddc9d010b185eedadb6e858553c4e6",
+      "job": "lookup",
+      "job_id": 156359260316,
+      "report_sha256": "41890285f147df19dd5b79d902a208dd9b53998874b690b17211b753e6d7f5aa",
+      "result": {
+        "apache": {
+          "enabled": true,
+          "profile": true,
+          "protection": 2,
+          "seconds": 0,
+          "timestamps": true
+        },
+        "business_rows_read": 0,
+        "checked_at_unix": 1797796510,
+        "database_writes": 0,
+        "message_sends": 0,
+        "ok": true,
+        "operation": "max2-catalog8-lookup-20261220-v1",
+        "postimages": {
+          "lookup.php": "1bf959cba0b0e95c889708adca9158420ebd2135262ad68ec4700920758bba77",
+          "services/Max2ValueLookupHttpV2.php": "372632718bba127a89e871a05e620e40bbb9183f6da895426aed828251f44553",
+          "services/Max2ValueLookupProtocolV2.php": "0a66a43386a2ae6e830fe086c471d84f083b97e7b40dee8b212a8e5a0e17b53f",
+          "services/Max2ValueLookupRepositoryV2.php": "a09b53e6835eca10398e9d27d1ec219af09ab3e39805a0683519ad372413f708",
+          "services/Max2ValueLookupRuntimeV2.php": "9d18c288ae9a07c87b4db22f16a52f05c22ad6a6b3a9058163fe35a2972025c6"
+        },
+        "preimages": {
+          "lookup.php": "1bf959cba0b0e95c889708adca9158420ebd2135262ad68ec4700920758bba77",
+          "services/Max2ValueLookupHttpV2.php": "372632718bba127a89e871a05e620e40bbb9183f6da895426aed828251f44553",
+          "services/Max2ValueLookupProtocolV2.php": "04100d16541e5d1c961845ad59a5fb9b11840361630c4bf3b83a80c360bc2fe2",
+          "services/Max2ValueLookupRepositoryV2.php": "40ab600c7b8e619da212d0a10942046fb36a37ab13ba661f6019d40b3bd9fac9",
+          "services/Max2ValueLookupRuntimeV2.php": "9d18c288ae9a07c87b4db22f16a52f05c22ad6a6b3a9058163fe35a2972025c6"
+        },
+        "provider_calls": 0,
+        "readiness_sha256": "7075177e3476bf2adcfdc0f3acd246a2674fffe2fe53f0ce475073e368b48829",
+        "schema": "max2-catalog8-lookup-result-v1",
+        "snapshot_sha256": "9eab080a60d1daf74d1e03a7fbbc2e6735857a59cbea0f6f8d6c9bed3e248591",
+        "state": "PREFLIGHT_OK",
+        "writes_performed": false
+      },
+      "run_attempt": 1,
+      "run_id": 50672411710,
+      "workflow": ".github/workflows/max2-catalog8-lookup-20261220.yml",
+      "workflow_sha256": "ba451ba144585d0e70807f12b654cffd36ed5a4f7554b8cd4e3730c70ec2db60"
+    }
+  },
+  "existing_producer_contract_sha256": "3a563c1b7921915fd8b17c08f585cde88127904170a086c291a5677d49cf365e",
+  "legacy_admission_sha256": "0adba48cf79defdf7fc83db3ea3e7126c4e578594b601a6df3b7e2014335e1ba",
+  "repository": "pyatkoff/tour-max",
+  "review_sha256": "5681228e22a09ef373e979aac2155d98e90cd5f623d0413834a771e2c245c718",
+  "schema": "max2-catalog8-reader-admission-v1",
+  "scope": {
+    "activation_or_cursor_change": false,
+    "financial_processing_verified": false,
+    "producer_authorized": false,
+    "reader_replacement_only": true,
+    "signed_business_lookup_observed": false,
+    "source_pin_is_not_permission": true
+  }
+}

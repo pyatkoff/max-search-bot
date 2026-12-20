@@ -227,6 +227,8 @@ return [
         'php tests/run_channel_post_telegram_album_regression.php',
         'php tests/test_channel_post_album_member_delivery.php',
         'php tests/run_channel_post_entry_regression.php',
+        'php tests/run_max2_catalog_start_regression.php',
+        'php tests/run_max2_catalog_qualification_regression.php',
         'php tests/run_channel_post_admin_regression.php',
         'php tests/run_channel_post_media_regression.php',
         'php tests/run_channel_post_webhook_config_regression.php',

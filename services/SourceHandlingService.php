@@ -60,9 +60,26 @@ class SourceHandlingService
 
             // A configured publication source identifies the bounded hotel/feed
             // entry policy. Other manager/ask sources keep their existing route.
-            if(self::qualificationSource($row,$platform)){
+            $catalog=($incoming['entry_kind']??'')==='hotel_catalog';
+            $sourceQualifies=self::qualificationSource($row,$platform);
+            if($catalog&&(!$maxStart||!$sourceQualifies||($incoming['source_key']??'')!==$row['source_key']))return true;
+            if($sourceQualifies){
                 if((int)($row['manager_id']??0)>0||in_array((string)$row['status'],['manager','waiting_manager'],true)){
                     return $explicitStart;
+                }
+                if($catalog){
+                    $intent=SourceHotelIntentService::beginCatalog((int)$row['id'],$incoming);
+                    if(!$intent||$intent['choice']!=='pending'||$intent['prompted'])return true;
+                    if(!self::isQualificationChoice($savedChoice,$row)){
+                        self::recordChoice($platform,$chatId,self::AI,self::QUALIFICATION_REASON,['source_id'=>(int)$row['source_id']]);
+                    }
+                    require_once __DIR__.'/DialogueView.php';
+                    if(DialogueView::sourceQualificationStart($chatId,self::missing($chatId),true,$intent['hotel_name'],$intent)){
+                        SourceHotelIntentService::prompted((int)$row['id'],$intent['token']);
+                        self::recordChoice($platform,$chatId,self::AI,self::QUALIFICATION_REASON,
+                            ['source_id'=>(int)$row['source_id'],'prompted'=>true,'catalog_entry_id'=>$intent['catalog_entry_id']]);
+                    }
+                    return true;
                 }
                 $sourceStart=$explicitStart||($type==='message'
                     &&(string)($incoming['source_key']??'')===(string)$row['source_key']
@@ -413,6 +430,18 @@ class SourceHandlingService
     /** Bounded immutable post text for this current source, never a live offer. */
     public static function sourcePostContext($chatId): array
     {
+        return self::sourceContext($chatId,false);
+    }
+
+    /** The resort answer belongs to the explicit alternative, not to the advert. */
+    public static function wantsAnotherHotel($chatId): bool
+    {
+        return self::qualifyingTurn($chatId)
+            && (self::sourceContext($chatId,true)['hotel_request_intent']['status']??'')==='custom_request';
+    }
+
+    private static function sourceContext($chatId,bool $includeCatalogChoice): array
+    {
         if(self::$postContextTurn===null
             ||(string)(self::$postContextTurn['incoming']['user']['chat_id']??'')!==(string)$chatId
             ||self::$postContextTurn['project_key']!==ProjectConfig::projectId())return [];
@@ -424,6 +453,11 @@ class SourceHandlingService
             if(!$identity||!$row||(int)$row['id']!==self::$postContextTurn['conversation_id']
                 ||(int)$row['source_id']!==self::$postContextTurn['source_id']
                 ||(int)($row['manager_id']??0)>0||in_array((string)$row['status'],['manager','waiting_manager'],true))return [];
+            if($platform==='max'&&SourceHotelIntentService::blocksPost((int)$row['id'])){
+                if(!$includeCatalogChoice)return [];
+                $intent=SourceHotelIntentService::projection((int)$row['id']);
+                return ($intent['entry_kind']??'')==='hotel_catalog'?['hotel_request_intent'=>$intent]:[];
+            }
             if(array_key_exists('post_context',self::$postContextTurn))return self::$postContextTurn['post_context'];
             self::$postContextTurn['post_context']=[];
             $registry=new ChannelPostRegistryService();

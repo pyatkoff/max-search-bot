@@ -17,10 +17,10 @@ final class SourceHotelIntentService
                 || (int)($post['source_id'] ?? 0) !== (int)$row['source_id']
                 || (int)($post['publication_id'] ?? 0) < 1 || (int)($post['version_id'] ?? 0) < 1
                 || !is_string($post['hotel_name'] ?? null) || trim($post['hotel_name']) === '') return [];
-            $previous = self::state($row);
+            $previous = self::state($row, false);
             // A later advert must never overwrite a choice already made for this trip.
             if ($previous && ($previous['choice'] !== 'pending'
-                || ($previous['publication_id'] === (int)$post['publication_id']
+                || ($previous['schema'] === 1 && $previous['publication_id'] === (int)$post['publication_id']
                     && $previous['version_id'] === (int)$post['version_id']))) return $previous;
             $state = ['schema'=>1, 'conversation_id'=>$conversationId, 'platform'=>$row['channel'],
                 'source_id'=>(int)$row['source_id'], 'publication_id'=>(int)$post['publication_id'],
@@ -28,6 +28,68 @@ final class SourceHotelIntentService
                 'choice'=>'pending', 'token'=>bin2hex(random_bytes(16)), 'prompted'=>false, 'needs_progressed'=>false];
             return self::save($row, $state) ? $state : [];
         } catch (Throwable $ignored) { return []; }
+    }
+
+    /** Cross-ledger order is defined by the event pointer, never by wall-clock seconds. */
+    private const LATEST_ENTRY = " FROM conversation_events WHERE conversation_id=? AND event_type IN ('channel_post_entry','max2_catalog_entry') ORDER BY id DESC LIMIT 1";
+
+    /** null means no catalog boundary. A damaged catalog receipt still blocks older posts. */
+    private static function catalogReceipt(int $conversationId): ?array
+    {
+        $q = ConversationDb::connection()->prepare("SELECT id,event_type,actor_type,payload_json".self::LATEST_ENTRY);
+        $q->execute([$conversationId]);
+        $event = $q->fetch();
+        if (!$event || $event['event_type'] !== 'max2_catalog_entry') return null;
+        $payload = json_decode((string)$event['payload_json'], true);
+        if ($event['actor_type'] !== 'system' || !is_string($payload['catalog_entry_id'] ?? null)
+            || !preg_match('/\A[1-9][0-9]{0,19}\z/D', $payload['catalog_entry_id'])
+            || !is_string($payload['offer_id'] ?? null)) return [];
+        require_once __DIR__.'/Max2HotelCatalog.php';
+        $hotel = Max2HotelCatalog::row($payload['offer_id']);
+        if (!$hotel) return [];
+        return ['catalog_event_id'=>(string)$event['id'], 'catalog_entry_id'=>$payload['catalog_entry_id'],
+            'offer_id'=>$payload['offer_id'], 'hotel_name'=>$hotel['name']];
+    }
+
+    public static function blocksPost(int $conversationId): bool
+    {
+        return self::catalogReceipt($conversationId) !== null;
+    }
+
+    /** Catalog starts are recorded before qualification. Never borrow a post or a client-supplied title. */
+    public static function beginCatalog(int $conversationId, array $incoming): array
+    {
+        $row = self::row($conversationId);
+        if (!self::writable($row) || $row['channel'] !== 'max' || ($incoming['platform'] ?? '') !== 'max'
+            || ($incoming['type'] ?? '') !== 'bot_started' || ($incoming['entry_kind'] ?? '') !== 'hotel_catalog'
+            || isset($incoming['source_post_context'])) return [];
+        $receipt = self::catalogReceipt($conversationId);
+        if (!$receipt || $receipt['catalog_entry_id'] !== ($incoming['catalog_entry_id'] ?? null)
+            || $receipt['offer_id'] !== ($incoming['catalog_offer_id'] ?? null)) return [];
+        $q = ConversationDb::connection()->prepare("SELECT e.id,e.offer_id,e.external_user_id FROM max2_catalog_entries e
+            JOIN conversations c ON c.id=e.conversation_id AND c.customer_channel_id=e.customer_channel_id
+            JOIN customer_channels u ON u.id=c.customer_channel_id AND u.customer_id=c.customer_id
+              AND u.project_key=c.project_key AND u.channel=c.channel AND u.external_user_id=e.external_user_id
+            JOIN post_channels pc ON pc.source_id=c.source_id AND pc.platform='max' AND pc.is_enabled=1
+              AND pc.channel_id='-80492244209683' AND pc.bot_key='id9704048781_1_bot'
+            WHERE e.conversation_id=? AND c.source_id=? ORDER BY e.id DESC LIMIT 1");
+        $q->execute([$conversationId, (int)$row['source_id']]);
+        $entry = $q->fetch();
+        if (!$entry || (string)$entry['id'] !== $receipt['catalog_entry_id'] || $entry['offer_id'] !== $receipt['offer_id']
+            || $entry['external_user_id'] !== (string)($incoming['user']['external_user_id'] ?? '')) return [];
+        $previous = self::state($row, false);
+        if ($previous && ($previous['catalog_event_id'] ?? null) === $receipt['catalog_event_id']) return self::state($row);
+        if ($previous && $previous['choice'] !== 'pending') {
+            // Keep the explicit selection. Only a repeat of that same hotel may carry it forward.
+            if (($previous['offer_id'] ?? null) !== $receipt['offer_id'] || $previous['source_id'] !== (int)$row['source_id']) return [];
+            $state = $receipt + $previous;
+            $state['token'] = bin2hex(random_bytes(16));
+        } else {
+            $state = $receipt + ['schema'=>2, 'conversation_id'=>$conversationId, 'platform'=>'max',
+                'source_id'=>(int)$row['source_id'], 'choice'=>'pending', 'token'=>bin2hex(random_bytes(16)),
+                'prompted'=>false, 'needs_progressed'=>false];
+        }
+        return self::save($row, $state) ? $state : [];
     }
 
     public static function current(int $conversationId): array
@@ -39,7 +101,8 @@ final class SourceHotelIntentService
     public static function prompted(int $conversationId, string $token): void
     {
         try {
-            $row = self::row($conversationId); $state = self::state($row);
+            // A MAX post receipt follows its greeting. The exact fresh token owns this acknowledgement.
+            $row = self::row($conversationId); $state = self::state($row, false);
             if (!$state || $state['choice'] !== 'pending' || !hash_equals($state['token'], $token)
                 || $state['prompted']) return;
             $state['prompted'] = true;
@@ -142,6 +205,11 @@ final class SourceHotelIntentService
     {
         $state = self::current($conversationId);
         if (!$state) return [];
+        if ($state['schema'] === 2) {
+            return ['status'=>['same'=>'catalog_hotel','other'=>'custom_request','pending'=>'unconfirmed'][$state['choice']],
+                'entry_kind'=>'hotel_catalog','offer_id'=>$state['offer_id'],
+                'source_hotel_name'=>$state['hotel_name'],'label'=>self::label($state)];
+        }
         return ['status'=>['same'=>'post_hotel','other'=>'custom_request','pending'=>'unconfirmed'][$state['choice']],
             'source_hotel_name'=>$state['hotel_name'], 'publication_id'=>$state['publication_id'],
             'version_id'=>$state['version_id'], 'label'=>self::label($state)];
@@ -160,7 +228,7 @@ final class SourceHotelIntentService
         try {
             $q = ConversationDb::connection()->prepare("SELECT id FROM conversations WHERE project_key='anytour' AND channel=? AND external_chat_id=? AND status='ai' ORDER BY id DESC LIMIT 1");
             $q->execute([$platform, (string)$chatId]); $id = (int)$q->fetchColumn();
-            if ($id > 0) { $row = self::row($id); if (self::state($row)) self::save($row, null); }
+            if ($id > 0) { $row = self::row($id); if (self::state($row, false)) self::save($row, null); }
         } catch (Throwable $ignored) {}
     }
 
@@ -183,18 +251,29 @@ final class SourceHotelIntentService
             && in_array($row['channel'], ['max','telegram'], true) ? $row : [];
     }
 
-    private static function state(array $row): array
+    private static function state(array $row, bool $current = true): array
     {
         if (!$row) return [];
         $metadata = json_decode((string)($row['metadata_json'] ?? ''), true);
         $s = is_array($metadata) ? ($metadata[self::KEY] ?? null) : null;
-        if (!is_array($s) || ($s['schema'] ?? null) !== 1 || ($s['conversation_id'] ?? null) !== (int)$row['id']
+        if (!is_array($s) || !in_array($s['schema'] ?? null, [1,2], true) || ($s['conversation_id'] ?? null) !== (int)$row['id']
             || ($s['platform'] ?? null) !== $row['channel'] || !is_string($s['hotel_name'] ?? null)
             || trim($s['hotel_name']) === '' || strlen($s['hotel_name']) > 720
             || !in_array($s['choice'] ?? null, ['pending','same','other'], true)
             || !is_string($s['token'] ?? null) || preg_match('/\A[a-f0-9]{32}\z/D', $s['token']) !== 1
             || !is_bool($s['prompted'] ?? null)) return [];
-        foreach (['source_id','publication_id','version_id'] as $key) if (!is_int($s[$key] ?? null) || $s[$key] < 1) return [];
+        if (!is_int($s['source_id'] ?? null) || $s['source_id'] < 1) return [];
+        if ($s['schema'] === 2) {
+            if ($row['channel'] !== 'max' || $s['source_id'] !== (int)$row['source_id']) return [];
+            if ($current) {
+                $receipt = self::catalogReceipt((int)$row['id']);
+                if (!$receipt) return [];
+                foreach ($receipt as $key=>$value) if (($s[$key] ?? null) !== $value) return [];
+            }
+        } else {
+            foreach (['publication_id','version_id'] as $key) if (!is_int($s[$key] ?? null) || $s[$key] < 1) return [];
+            if ($current && $row['channel'] === 'max' && self::blocksPost((int)$row['id'])) return [];
+        }
         return $s;
     }
 
@@ -215,7 +294,14 @@ final class SourceHotelIntentService
         $json = json_encode((object)$metadata, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         $sql = "UPDATE conversations SET metadata_json=? WHERE id=? AND project_key='anytour' AND channel=? AND source_id=? AND status='ai' AND (manager_id IS NULL OR manager_id=0) AND COALESCE(metadata_json,'')=?";
         $params = [$json, (int)$row['id'], $row['channel'], (int)$row['source_id'], $raw];
-        if ($button) {
+        if (($state['schema'] ?? null) === 2) {
+            $sql .= ' AND (SELECT id'.self::LATEST_ENTRY.')=?';
+            array_push($params, (int)$row['id'], $state['catalog_event_id']);
+        } elseif ($state && $row['channel'] === 'max' && isset($state['input_id'])) {
+            $sql .= " AND COALESCE((SELECT event_type".self::LATEST_ENTRY."),'') <> 'max2_catalog_entry'";
+            $params[] = (int)$row['id'];
+        }
+        if ($button && $state['schema'] === 1) {
             // A new entry can leave an earlier explicit choice in place. Its
             // old keyboard must not act on the newly opened publication.
             $sql .= ' AND (SELECT publication_id=? AND version_id=? FROM post_entries WHERE conversation_id=? ORDER BY id DESC LIMIT 1)';

@@ -24,10 +24,10 @@ class ManagerHandoffContextService
         }
         $summary = trim(ManagerSummaryService::build($state));
         $hotelIntent = $handoffContext['hotel_request_intent'] ?? null;
-        if (is_array($hotelIntent) && in_array($hotelIntent['status'] ?? '', ['post_hotel','custom_request','unconfirmed'], true)
+        if (is_array($hotelIntent) && in_array($hotelIntent['status'] ?? '', ['post_hotel','catalog_hotel','custom_request','unconfirmed'], true)
             && is_string($hotelIntent['label'] ?? null) && is_string($hotelIntent['source_hotel_name'] ?? null)) {
             $summary = 'Запрос: '.$hotelIntent['label']."\n"
-                .'Источник: публикация '.$hotelIntent['source_hotel_name']."\n".$summary;
+                .(($hotelIntent['entry_kind'] ?? '') === 'hotel_catalog' ? 'Карточка отеля ' : 'Источник: публикация ').$hotelIntent['source_hotel_name']."\n".$summary;
         }
         $note = self::latestMeaningfulCustomerNote($messages);
         $transcript = self::customerTranscript($messages);
