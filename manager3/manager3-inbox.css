@@ -27,6 +27,14 @@
 .m3in-channel:not([hidden]) + .m3in-refresh{padding-inline:3px}
 .m3in .m3in-search{background:var(--pane);margin:0 16px 12px;padding:10px 13px;border-radius:12px;border:1px solid var(--rule);font-size:16px}
 .m3in .m3in-search::placeholder{color:var(--gray);font-size:14px}
+.m3in-tools:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:0 6px;margin:-6px 12px 6px;
+  font-size:13px;color:var(--gray);flex:none}
+.m3in-tools button{min-height:44px;padding:0 6px;font-weight:600;color:var(--green)}
+.m3in-tools .m3in-drafts{background:var(--pane);border:1px solid var(--rule);border-radius:12px}
+.m3in-drafts[aria-pressed=true]{background:var(--green);border-color:var(--green);color:var(--paper)}
+.m3in-total:not(:empty){padding-left:4px}
+.m3in-reset{margin-left:auto}
+.m3in .m3in-show-matches{display:block;min-height:44px;padding:0;color:var(--green);font-weight:600}
 .m3in-notice:not(:empty){padding:4px 20px 13px;color:var(--gray);font-size:14px}
 @media(max-height:420px) {
   /* Scroll the whole column when the controls and notice can crowd out a row. */
@@ -35,6 +43,7 @@
   .m3in-side .m3in-list{overflow:visible}
   .m3in-bar{padding-block:0}
   .m3in .m3in-search{margin-bottom:4px}
+  .m3in-tools:not([hidden]){margin-block:0 4px}
   .m3in-notice:not(:empty){padding:0 14px 4px;font-size:13px}
 }
 .m3in-list{overflow:auto;overscroll-behavior:contain;padding:0 8px 12px}
@@ -150,6 +159,9 @@
 .m3in .m3in-more{flex:none;width:44px;height:44px;text-align:center;color:var(--gray);font-size:20px;border-radius:12px}
 .m3in-decide{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:10px;flex:none}
 .m3in-decide button,.m3in-held button,.m3in-postponed summary{color:var(--green);font-weight:600;min-height:44px;padding:10px 4px;cursor:pointer}
+.m3in-entry:has(.m3in-shortcuts){flex-wrap:wrap;padding-bottom:8px;border-bottom:1px solid var(--rule)}
+.m3in-shortcuts{flex-basis:100%;margin:0;padding:0 10px}
+.m3in-shortcuts button{background:var(--mint);border-radius:12px;padding:8px 12px;font-size:14px;overflow-wrap:anywhere}
 .m3in-decide .m3in-dismiss{color:var(--gray)}
 .m3in-postponed{padding:0 12px;font-size:14px;background:var(--pane);flex:none}
 .m3in-held{overflow:auto;max-height:22dvh;overflow-wrap:anywhere}
