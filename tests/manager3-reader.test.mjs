@@ -1145,3 +1145,21 @@ for (const state of ['ready','edited','wrong digest','no digest','wrong source',
     reader.clear();
   });
 }
+
+test('catalog entries belong to this MAX transcript, never to the question or another contact', async () => {
+  const hotel={conversation_id:11,tvid:'228',name:'Hotel <b>One</b>',created_at:'2026-12-20T04:20:00Z',token:'PRIVATE'};
+  const max={...row(11),channel:'max'};
+  const f=fixture({
+    inbox:()=>({...list(),conversations:[max,row(12)]}),
+    conversation:({conversation_id:id})=>({...detail(id),conversation:id===11?max:row(id),
+      catalog_entries:[hotel,{...hotel,conversation_id:12},{...hotel,tvid:'max_228'},{...hotel,created_at:'bad'}]})
+  });
+  await f.reader.list('mine');
+  await f.reader.open(f.rows[0]);
+  assert.deepEqual(f.views.at(-1).catalogEntries,[{name:hotel.name,tvid:'228',createdAt:hotel.created_at}]);
+  assert.equal(f.messages.length,3);
+  assert.equal(f.views.at(-1).questionIndex,undefined);
+  await f.reader.open(f.rows[1]);
+  assert.equal(f.views.at(-1).catalogEntries,undefined);
+  assert.doesNotMatch(JSON.stringify(f.views),/PRIVATE/);
+});

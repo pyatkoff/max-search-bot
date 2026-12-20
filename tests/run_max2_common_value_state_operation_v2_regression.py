@@ -59,6 +59,7 @@ class NativeFixture:
             M.MIGRATIONS[0]: b'-- synthetic migration112; never executed\n', M.MIGRATIONS[1]: b'-- synthetic migration113; never executed\n',
             'services/Max2CommonValueStateV2.php': b'<?php // synthetic state file; never executed\n',
             'webhook.php': b'<?php // synthetic webhook; never executed\n', 'cron_metrika.php': b'<?php // synthetic cron; never executed\n'}
+        paths.update({name: (ROOT / name).read_bytes() for name in M.CATALOG_READER_PINS})
         for name, raw in paths.items():
             p = root / name
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -259,6 +260,21 @@ class FiniteCarrierTests(unittest.TestCase):
             f.select('activate')
             self.assertFalse(f.run()['ok'])
             self.assertEqual(f.calls, [])
+
+    def test_catalog_admission_cannot_be_omitted_or_resealed_locally(self):
+        for name in M.CATALOG_READER_PINS:
+            for omit in (True, False):
+                f = self.fixture('status', state('collect', activation()))
+                if omit:
+                    del f.manifest['files'][name]
+                else:
+                    raw = (f.root / name).read_bytes() + b'\n'
+                    (f.root / name).write_bytes(raw)
+                    f.manifest['files'][name] = M.sha(raw)
+                f.seal()
+                f.select('status')
+                self.assertEqual(f.run()['reason'], 'ACCEPTED_CATALOG_READER_REQUIRED')
+                self.assertEqual(f.calls, [])
 
     def test_accepted_sidecar_bytes_cannot_be_synthesized(self):
         f = self.fixture('activate')

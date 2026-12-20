@@ -41,6 +41,16 @@ class MaxUpdateHandler
         $type = (string)($update['update_type'] ?? '');
         if (function_exists('put_log_in')) put_log_in('LIVE_UPDATE_RECEIVED type=' . $type);
 
+        if ($type==='bot_started' && ProjectConfig::projectId()==='anytour') {
+            require_once __DIR__.'/../services/Max2HotelCatalogStart.php';
+            if (Max2HotelCatalogStart::reserved($update)) {
+                $status=Max2HotelCatalogStart::receive($update);
+                http_response_code($status);
+                echo $status===200?'ok':($status===403?'forbidden':'retry');
+                return;
+            }
+        }
+
         if (class_exists('ChannelPostRuntime')&&ChannelPostIncomingAdapter::isChannelUpdate('max',$update)) {
             $post=ChannelPostRuntime::receive('max',$update);
             if (ChannelPostRuntime::storageFailed('max')) {http_response_code(503);echo 'retry';return;}

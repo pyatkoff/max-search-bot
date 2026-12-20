@@ -69,6 +69,102 @@ function bindingSetup(bool $entry=true): array
 }
 function bindingProject(array $set): array { [$db,$f,$saved,$gateway,$claims,$binder]=$set;return $binder->project($saved,$f['activation'],$gateway,$claims,$f['now']); }
 
+require_once v2BindingTestPackage('ledger').'/tests/schema.php';
+require_once dirname(__DIR__).'/services/Max2CommonValueRepositoryV2.php';
+require_once dirname(__DIR__).'/services/Max2ValueLookupRepositoryV2.php';
+// Only synthetic evidence in SQLite. An organic catalog start and a missing
+// reserve must never fall back to the full legacy no-early-reserve amount.
+function catalogSetup(string $offer='max_228', bool $organic=false, bool $post=false): array
+{
+    $db=v2BindingTestDb(); $f=v2BindingFixture($db,$post);
+    if ($post) bindingCheck(v2BindingCaptureEntry($db,$f)['status']==='CAPTURED','catalog_parallel_post');
+    // Exact read-only tuple parser, without tracker DB or network transport.
+    $tuple=['71',$f['actor'],'123456','1576','1538',null,$offer,gmdate('Y-m-d H:i:s',$f['entry_observed_at']-20),
+        'n2'.str_repeat('c',30),'2636','2636',Max2ValueLookupProtocolV2::MODEL,'issued_unconfirmed','12345678','715826790'];
+    $parse=new ReflectionMethod(Max2ValueLookupRepositoryV2::class,'candidate');
+    $candidate=$parse->invoke(null,$tuple,$f['actor'],$f['now']);
+    $click=$organic ? null : $candidate['click_digest'];
+    $q=$db->prepare('INSERT INTO max2_catalog_entries VALUES(77,?,?,29,25,?,?,?)');
+    if (!$organic) {
+        $db->exec("INSERT INTO conversations VALUES(30,'anytour','max',18,26,'-92',0)");
+        $db->prepare("INSERT INTO max2_catalog_entries VALUES(76,?,?,30,26,'92',?,?)")
+            ->execute([hash('sha256','forwarded marker'),$click,$offer,gmdate('Y-m-d H:i:s',$f['entry_observed_at']-1)]);
+    }
+    $q->execute([hash('sha256','synthetic catalog webhook'),$click,$f['actor'],$offer,gmdate('Y-m-d H:i:s',$f['entry_observed_at'])]);
+    bindingCheck(v2BindingCaptureMessage($db,$f)['status']==='CAPTURED','catalog_message_capture');
+    $g=new BindingGatewayFixture($f);
+    $g->candidates=[$candidate];
+    return [$db,$f,bindingSaved($f),$g,new BindingClaimFixture(),new Max2CommonValueBindingV2($db,$f['map_file'],'bindingIdentity')];
+}
+foreach ([false,true] as $organic) {
+    $cat=catalogSetup('max_228',$organic); $cat[3]->candidates=[];
+    bindingCheck(bindingProject($cat)['status']==='HOLD'&&$cat[3]->rechecks===0,'no_catalog_without_early_reserve');
+}
+$cat=catalogSetup();
+$cat[0]->exec("UPDATE max2_catalog_entries SET customer_channel_id=26 WHERE id=77");
+bindingCheck(bindingProject($cat)['status']==='HOLD','catalog_channel_changed');
+$cat=catalogSetup();$cat[3]->available=false;
+bindingCheck(bindingProject($cat)['status']==='HOLD','catalog_reader_down');
+$cat=catalogSetup();$cat[3]->complete=false;
+bindingCheck(bindingProject($cat)['status']==='HOLD','catalog_reader_incomplete');
+$cat=catalogSetup(); $cat[0]->prepare("INSERT INTO max2_catalog_entries VALUES(78,?,NULL,29,25,'91','max_516',?)")
+    ->execute([hash('sha256','parallel organic'),gmdate('Y-m-d H:i:s',$cat[1]['entry_observed_at'])]);
+bindingCheck(bindingProject($cat)['status']==='HOLD','catalog_history_changed');
+$cat=catalogSetup();$cat[3]=new BindingGatewayFixture($cat[1],true);
+bindingCheck(bindingProject($cat)['status']==='HOLD','catalog_never_uses_post_candidate');
+$legacy=bindingSetup();$legacy[3]=catalogSetup()[3];
+bindingCheck(bindingProject($legacy)['status']==='HOLD','post_never_uses_catalog_candidate');
+foreach([228,516,877,1554,1654,2077,3726,3737] as $tvid) {
+    $cat=catalogSetup('max_'.$tvid); $projected=bindingProject($cat); $b=$projected['binding']??[];
+    bindingCheck($projected['status']==='READY' && $b['status']==='UNIQUE_OBSERVED_MAX2'
+        && $b['entry_kind']==='hotel_catalog' && $b['offer_id']==='max_'.$tvid
+        && $b['publication_id']===null && $b['version_id']===null && $b['entry_id']===null
+        && $b['initial_common_kopeks']===2636 && $b['catalog_entry_id']==='77'
+        && $cat[3]->rechecks===1 && $cat[4]->calls===1,'catalog_admitted_'.$tvid);
+    $catalogDb=$cat[0];
+    ledgerMemorySchema($catalogDb);
+    $activation=$cat[1]['activation']+['version'=>1,'producer_contract_sha256'=>Max2ValueBindingPolicyV2::PRODUCER_CONTRACT_SHA256];
+    $ledger=new Max2CommonValueRepositoryV2($catalogDb,$activation,true);
+    $args=[$b,$projected['estimate'],$projected['identity'],$projected['recheck'],$cat[1]['now']];
+    foreach ([['publication_id'=>'1'],['catalog_entry_id'=>'9'],['click_digest'=>hash('sha256','wrong')],
+        ['catalog_entry_key'=>hash('sha256','wrong')],['catalog_created_at'=>1795263499]] as $wrong) {
+        $invalid=$args; $invalid[0]=$wrong+$args[0];
+        bindingCheck($ledger->reserve(...$invalid)['status']==='HOLD','catalog_revalidate_ledger');
+    }
+    $withoutReceipt=$args; unset($withoutReceipt[3]['click_digest']);
+    bindingCheck($ledger->reserve(...$withoutReceipt)['status']==='HOLD'
+        && (int)$catalogDb->query('SELECT COUNT(*) FROM max2_common_value_accounts_v2')->fetchColumn()===0,'catalog_no_reserve_after_conflict');
+    $result=$ledger->reserve(...$args);
+    bindingCheck($result['status']==='RESERVED' && $result['delta_kopeks']===7364 && !$result['delivery_permitted'],'catalog_delta_no_delivery');
+    bindingCheck($ledger->reserve(...$args)['status']==='ALREADY_RECORDED','catalog_deduplicated');
+    $stored=$catalogDb->query('SELECT entry_id,publication_id,version_id,offer_id,tracker_record_id FROM max2_common_value_accounts_v2')->fetch(PDO::FETCH_ASSOC);
+    bindingCheck($stored===['entry_id'=>null,'publication_id'=>null,'version_id'=>null,'offer_id'=>'max_'.$tvid,'tracker_record_id'=>'71'],
+        'catalog_no_post_identifiers');
+    $catalogDb->exec('DELETE FROM max2_catalog_entries');
+    bindingCheck($ledger->reserve(...$args)['status']==='HOLD','catalog_revalidate_current_journal');
+
+}
+foreach (['post_id'=>'53','entry_kind'=>'channel_post','offer_id'=>'max_516','external_user_id'=>'92',
+    'click_digest'=>hash('sha256','wrong'),'recorded_at_unix'=>1795263510] as $key=>$wrong) {
+    $cat=catalogSetup(); $cat[3]->candidates[0][$key]=$wrong;
+    bindingCheck(bindingProject($cat)['status']==='HOLD'&&$cat[3]->rechecks===0,'catalog_wrong_'.$key);
+}
+$cat=catalogSetup();$cat[3]->sameRecheck=false;
+bindingCheck(bindingProject($cat)['status']==='HOLD','catalog_recheck_unavailable');
+$cat=catalogSetup();$cat[4]->state='other_inquiry';
+bindingCheck(bindingProject($cat)['status']==='HOLD','catalog_prior_claim');
+$cat=catalogSetup();$cat[3]->candidates[]=$cat[3]->candidates[0];
+bindingCheck(bindingProject($cat)['status']==='HOLD','catalog_ambiguous_receipt');
+$cat=catalogSetup('max_228',false,true);
+bindingCheck(bindingProject($cat)['status']==='HOLD','mixed_catalog_and_post_held');
+$cat=catalogSetup('max_228',true);
+bindingCheck(bindingProject($cat)['status']==='HOLD','organic_never_paid');
+foreach(["UPDATE max2_catalog_entries SET offer_id='max_516'","UPDATE max2_catalog_entries SET external_user_id='93' WHERE id=77",
+ "UPDATE max2_catalog_entries SET click_digest=NULL","DELETE FROM max2_catalog_entries"] as $change) {
+    $cat=catalogSetup(); $cat[0]->exec($change);
+    bindingCheck(bindingProject($cat)['status']==='HOLD','catalog_mutated_evidence');
+}
+
 $set=bindingSetup();$out=bindingProject($set);
 bindingCheck($out['status']==='READY' && $out['binding']['status']==='UNIQUE_OBSERVED_MAX2'
     && $out['binding']['initial_common_kopeks']===2636 && $out['identity']['client_id']==='123456'

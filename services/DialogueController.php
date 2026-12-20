@@ -143,7 +143,7 @@ class DialogueController
             if (($missing[0] ?? '') === 'city' && in_array('country', $missing, true)
                 && SourceHandlingService::qualifyingTurn($chatId)
                 && ($resort = DestinationResolver::resortAnswer($plainText)) !== null
-                && (SourceHandlingService::sourcePostContext($chatId)['hotel_request_intent']['status'] ?? '') === 'custom_request') {
+                && SourceHandlingService::wantsAnotherHotel($chatId)) {
                 if (DestinationResolver::resolveAndStore($chatId, $plainText, $resort) !== []) {
                     NeedProgressionService::advance($chatId);
                 } else {

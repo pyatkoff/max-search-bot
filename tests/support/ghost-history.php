@@ -16,7 +16,7 @@ declare(strict_types=1);
     preparedReplyCheck('cache contains no link capability, attachment metadata, phone, mail or author id',
         is_string($raw)&&!preg_match('/PRIVATE|AAAA-0001|https:|example\.org|900 222/',$raw));
     if(PreparedReplyPdo::$mysqlFixture){
-        $pdo->mutate(file_get_contents(dirname(__DIR__,2).'/migrations/119_manager_ghost_history.sql'));
+        $pdo->mutate(file_get_contents(dirname(__DIR__,2).'/migrations/120_manager_ghost_history.sql'));
         preparedReplyCheck('repeat migration preserves the cache',$raw===$pdo->query('SELECT payload FROM manager_ghost_history')->fetchColumn());
     }
     $hot=preparedReplySnapshot();

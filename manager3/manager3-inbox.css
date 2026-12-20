@@ -60,6 +60,10 @@
 .m3in-later{content-visibility:auto;contain-intrinsic-block-size:auto 126px}
 .m3in-out{margin-left:auto;background:var(--mint);border-color:transparent;border-radius:19px 19px 4px}
 .m3in-bubble p,.m3in-ghost p{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:3px}
+.m3in-catalog-entry{display:grid;gap:3px;margin:0 auto 12px;padding:10px 14px;width:fit-content;
+  max-width:min(100%,560px);text-align:center;overflow-wrap:anywhere;border-radius:12px;background:var(--mint)}
+.m3in-catalog-entry strong{font-size:15px;color:var(--green)}
+.m3in-catalog-entry time{display:inline-block;max-width:100%}
 .m3in-ghost{margin:0 clamp(12px,3vw,36px);background:var(--paper);padding:0 18px;max-height:33%;overflow:auto;
   border:1px solid var(--rule);border-left:4px solid var(--green);border-radius:12px}
 .m3in-ghost p{padding-bottom:12px}

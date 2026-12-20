@@ -151,6 +151,13 @@ function transcript(result, selected) {
       createdAt: text(message.created_at)};
   });
   const view = {state: 'conversation', header, messages, hasEarlier: result.history.has_more};
+  if (header.channel === 'max' && Array.isArray(result.catalog_entries) && result.catalog_entries.length <= 20) {
+    const entries = result.catalog_entries.filter(row => row?.conversation_id === header.id
+      && typeof row.name === 'string' && row.name.trim() && typeof row.tvid === 'string'
+      && /^[1-9][0-9]{0,8}$/.test(row.tvid) && parseMessageTime(row.created_at) !== null)
+      .map(row => ({name:row.name, tvid:row.tvid, createdAt:row.created_at}));
+    if (entries.length) view.catalogEntries = entries;
+  }
   // Event flags can change which question a reply answers without changing
   // any displayed text. Keep the normalized ID private to the read series.
   const source = latestQuestion(result.messages);
@@ -168,6 +175,10 @@ function transcript(result, selected) {
 function sameTranscript(a, b) {
   if (a.header.name !== b.header.name || a.hasEarlier !== b.hasEarlier
       || a.messages.length !== b.messages.length) return false;
+  if (a.catalogEntries?.length !== b.catalogEntries?.length || a.catalogEntries?.some((entry,i) => {
+    const other = b.catalogEntries[i];
+    return entry.name !== other.name || entry.tvid !== other.tvid || entry.createdAt !== other.createdAt;
+  })) return false;
   return a.messages.every((m, i) => {
     const n = b.messages[i];
     return m.id === n.id && m.author === n.author && m.callback === n.callback

@@ -508,6 +508,40 @@ $pdo->exec("CREATE TABLE projects(id INTEGER PRIMARY KEY,project_key TEXT,displa
     CREATE TABLE messages(id INTEGER PRIMARY KEY,conversation_id INTEGER,direction TEXT,sender_type TEXT,text TEXT,
         created_at TEXT,channel TEXT,metadata_json TEXT);
     INSERT INTO messages VALUES(10,9,'inbound','customer','Есть багаж?','2026-01-01 12:00:00','telegram','{}');");
+if (isset($_SERVER['HTTP_X_TEST_CATALOG'])) {
+    $case=$_SERVER['HTTP_X_TEST_CATALOG'];
+    $pdo->exec("ALTER TABLE conversations ADD COLUMN external_chat_id TEXT;
+        ALTER TABLE customer_channels ADD COLUMN external_chat_id TEXT;
+        UPDATE conversations SET customer_channel_id=13,channel='max',external_chat_id='-600';
+        UPDATE messages SET channel='max';
+        INSERT INTO customer_channels VALUES(13,8,'anytour','max','600','-600');
+        CREATE TABLE max2_catalog_entries(id INTEGER PRIMARY KEY,conversation_id INTEGER,customer_channel_id INTEGER,
+            external_user_id TEXT,offer_id TEXT,created_at TEXT);
+        INSERT INTO max2_catalog_entries VALUES(20,9,13,'600','max_228','2026-12-20 04:20:00'),
+            (21,9,13,'600','max_516','2026-12-20 04:22:00');
+        CREATE TABLE conversation_events(id INTEGER PRIMARY KEY,conversation_id INTEGER,event_type TEXT,actor_type TEXT,payload_json TEXT);
+        INSERT INTO conversation_events VALUES(32,9,'post_entry','system','{\"post_url\":\"PRIVATE\"}');");
+    $receipt=$pdo->prepare("INSERT INTO conversation_events VALUES(?,9,'max2_catalog_entry','system',?)");
+    foreach ([[31,'max_228','20'],[33,'max_516','21']] as [$event,$offer,$entry]) {
+        $receipt->execute([$event,json_encode(ConversationRecordClock::stamp(['offer_id'=>$offer,'catalog_entry_id'=>$entry]))]);
+    }
+    $change=[
+        'other_channel'=>"UPDATE max2_catalog_entries SET customer_channel_id=99",
+        'other_actor'=>"UPDATE max2_catalog_entries SET external_user_id='601'",
+        'other_customer'=>"UPDATE customer_channels SET customer_id=7",
+        'other_project'=>"UPDATE customer_channels SET project_key='other'",
+        'other_chat'=>"UPDATE conversations SET external_chat_id='-601'",
+        'channel_chat'=>"UPDATE customer_channels SET external_chat_id='-601'",
+        'other_event'=>"UPDATE conversation_events SET conversation_id=8",
+        'other_conversation'=>"UPDATE max2_catalog_entries SET conversation_id=8",
+        'customer'=>"UPDATE conversation_events SET actor_type='customer'",
+        'wrong_pair'=>"UPDATE max2_catalog_entries SET offer_id=CASE WHEN id=20 THEN 'max_516' ELSE 'max_228' END",
+        'duplicate'=>"INSERT INTO conversation_events SELECT id+10,conversation_id,event_type,actor_type,payload_json FROM conversation_events",
+        'corrupt'=>"UPDATE conversation_events SET payload_json='{'",
+        'old'=>"DROP TABLE max2_catalog_entries",
+    ];
+    if (isset($change[$case])) $pdo->exec($change[$case]);
+}
 if (isset($_SERVER['HTTP_X_TEST_MEDIA'])) {
     putenv('MAX_SEARCH_INCOMING_MEDIA_DIR='.__DIR__.'/archive');
     $channel=$_SERVER['HTTP_X_TEST_MEDIA']==='max'?'max':'telegram';
@@ -589,6 +623,26 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
   assert.match(digest,/^[0-9a-f]{64}$/);
   assert.equal((await read(request,200,prior)).same_transcript,true);
   assert.equal(reply.get('x-manager3-profile'),'conditional');
+
+  // The actual read port and ACL run against a read-only synthetic MAX conversation.
+  await copy('services/Max2HotelCatalog.php');
+  const catalog={'X-Test-Catalog':'valid'};
+  const max=await read(request,200,catalog);
+  assert.deepEqual(max.catalog_entries,[
+    {conversation_id:9,tvid:'228',name:'Carina Beach Resort',created_at:'2026-12-20T04:20:00Z'},
+    {conversation_id:9,tvid:'516',name:'Uni Sharm Aqua Park',created_at:'2026-12-20T04:22:00Z'}
+  ]);
+  assert.deepEqual(max.messages,detail.messages);
+  assert.doesNotMatch(JSON.stringify(max),/PRIVATE|_recorded_clock|catalog_entry_id|external_user_id|post_url|anytour_id|country|click_digest|entry_key/);
+  const known={'X-Manager3-Transcript':reply.get('x-manager3-transcript')};
+  assert.equal((await read(request,200,{...catalog,...known})).same_transcript,true);
+  for (const kind of ['other_channel','other_actor','other_customer','other_project','other_chat','channel_chat',
+      'other_event','other_conversation','customer','wrong_pair','duplicate','corrupt','old']) {
+    const safe=await read(request,200,{...known,'X-Test-Catalog':kind});
+    assert.equal(safe.catalog_entries,undefined,kind);
+    assert.deepEqual(safe.messages,detail.messages,kind);
+  }
+  await read(request,403,{...catalog,'X-Test-Revoked':'1'});
 
   // One admitted session survives an independent response change and return.
   const registry=join(top,'max-search-bot-private-logs','manager3-ui-releases');

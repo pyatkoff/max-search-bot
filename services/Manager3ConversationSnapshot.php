@@ -54,6 +54,8 @@ final class Manager3ConversationSnapshot
             }
             $rows = self::latestRows($pdo, $cid, 201);
             $history = self::history($rows, $header['conversation']['channel'], $mediaKey);
+            $catalog = $header['conversation']['channel'] === 'max'
+                ? self::catalogEntries($pdo, $cid, (int)$header['customer']) : [];
             $window = $before ? self::draftWindow($rows) : null;
             unset($rows);
             $latest = $history['messages'] ? $history['messages'][array_key_last($history['messages'])]['id'] : 0;
@@ -98,6 +100,9 @@ final class Manager3ConversationSnapshot
                 } catch (Throwable $ignored) {
                     $ghost = null;
                 }
+            }
+            if ($catalog && self::catalogEntries($pdo, $cid, (int)$header['customer']) === $catalog) {
+                $history['catalog_entries'] = $catalog;
             }
             if ($pdo->inTransaction() || self::visible($pdo, $cid, $actor) !== $header || Manager3ReadAccess::role($actor) !== $header['role']) return null;
             if ($ghost && $ghost['expires_at'] <= gmdate('Y-m-d H:i:s')) $ghost = null;
@@ -175,6 +180,60 @@ final class Manager3ConversationSnapshot
         if (empty($s['ok']) || $s['project_key'] !== 'anytour' || $s['owner_id'] !== $owner) return null;
         if ($owner === $actor) return empty($s['supervisor_read']) ? $s : null;
         return ($s['viewer_id'] ?? null) === $actor && !empty($s['supervisor_read']) && !empty($s['owner_read']) ? $s : null;
+    }
+
+    // Keep confirmed catalogue openings separate from messages, questions and post attribution.
+    private static function catalogEntries(PDO $pdo, int $cid, int $customer): array
+    {
+        try {
+            $q = $pdo->prepare("SELECT k.id,k.offer_id,k.created_at,k.external_user_id,
+                    cc.external_user_id AS actor,cc.external_chat_id AS channel_chat,c.external_chat_id AS chat,
+                    cc.channel,cc.project_key
+                FROM max2_catalog_entries k
+                JOIN conversations c ON c.id=k.conversation_id AND c.customer_channel_id=k.customer_channel_id
+                JOIN customer_channels cc ON cc.id=k.customer_channel_id AND cc.customer_id=c.customer_id
+                WHERE k.conversation_id=? AND c.customer_id=? AND c.channel='max' AND c.project_key='anytour'
+                    AND c.is_test=0 AND c.closed_at IS NULL
+                ORDER BY k.created_at DESC,k.id DESC LIMIT 20");
+            $q->execute([$cid,$customer]);
+            $entries = $q->fetchAll(PDO::FETCH_ASSOC);
+            if (!$entries || !is_file(__DIR__.'/Max2HotelCatalog.php')) return [];
+            require_once __DIR__.'/Max2HotelCatalog.php';
+
+            $q = $pdo->prepare("SELECT event_type,actor_type,payload_json FROM conversation_events
+                WHERE conversation_id=? AND event_type='max2_catalog_entry' AND actor_type='system'
+                    AND LENGTH(payload_json)<=512 ORDER BY id DESC LIMIT 20");
+            $q->execute([$cid]);
+            $confirmed = [];
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $event) {
+                if ($event['event_type'] !== 'max2_catalog_entry' || $event['actor_type'] !== 'system') continue;
+                $p = json_decode($event['payload_json'],true,4);
+                $id = $p['catalog_entry_id'] ?? null;
+                if (is_string($id) && preg_match('/\A[1-9][0-9]{0,19}\z/', $id) && is_string($p['offer_id'] ?? null)) {
+                    $confirmed[$id] = array_key_exists($id, $confirmed) ? null : $p['offer_id'];
+                }
+            }
+
+            $result = [];
+            foreach (array_reverse($entries) as $entry) {
+                $offer = $entry['offer_id'];
+                $actor = (string)$entry['actor'];
+                if (($confirmed[$entry['id']] ?? null) !== $offer || !preg_match('/\Amax_([1-9][0-9]{0,8})\z/', $offer, $m)
+                    || $entry['project_key'] !== 'anytour' || $entry['channel'] !== 'max'
+                    || !preg_match('/\A[1-9][0-9]{0,19}\z/', $actor) || $entry['external_user_id'] !== $actor
+                    || $entry['chat'] !== '-'.$actor || $entry['channel_chat'] !== '-'.$actor) continue;
+                $hotel = Max2HotelCatalog::row($offer);
+                // Only this table's recording time has an explicit UTC contract.
+                $at = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $entry['created_at'], new DateTimeZone('UTC'));
+                if (!$at || $at->format('Y-m-d H:i:s') !== $entry['created_at'] || ($hotel['tvid'] ?? null) !== $m[1]
+                    || !is_string($hotel['name'] ?? null) || trim($hotel['name']) === '') continue;
+                $result[] = ['conversation_id'=>$cid,'tvid'=>$m[1],'name'=>$hotel['name'],'created_at'=>$at->format('Y-m-d\TH:i:s\Z')];
+            }
+            return $result;
+        } catch (Throwable $ignored) {
+            // Older schemas and rollback must leave the ordinary transcript usable.
+            return [];
+        }
     }
 
     private static function latestRows(PDO $pdo, int $cid, int $limit): array

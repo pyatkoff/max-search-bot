@@ -116,6 +116,15 @@ final class Manager3ReadV1
         }
 
         self::checkConversation($data);
+        // Optional MAX system events participate in the digest, never the message ID sequence.
+        if ($data['conversation']['channel'] === 'max' && !empty($snapshot['catalog_entries'])) {
+            $data['catalog_entries'] = self::rows($snapshot['catalog_entries'], static function (array $row) use ($data) {
+                if (($row['conversation_id'] ?? null) !== $data['conversation']['id']) {
+                    throw new UnexpectedValueException('inconsistent_manager3_snapshot');
+                }
+                return self::fields($row, ['conversation_id','tvid','name','created_at']);
+            });
+        }
 
         // Preserve the digest of already open v1 tabs. Ghost may change independently.
         $transcript = $data;

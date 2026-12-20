@@ -61,6 +61,12 @@ function v2BindingTestDb(): V2BindingMemoryPdo
     $db->exec('CREATE TABLE post_versions (id INTEGER PRIMARY KEY, publication_id INTEGER NOT NULL, snapshot_json TEXT NOT NULL)');
     $db->exec('CREATE TABLE customer_channels (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL, project_key TEXT NOT NULL, channel TEXT NOT NULL, external_user_id TEXT NOT NULL, external_chat_id TEXT NOT NULL)');
     $db->exec('CREATE TABLE conversations (id INTEGER PRIMARY KEY, project_key TEXT NOT NULL, channel TEXT NOT NULL, customer_id INTEGER NOT NULL, customer_channel_id INTEGER NOT NULL, external_chat_id TEXT NOT NULL, is_test INTEGER NOT NULL)');
+    // Minimal mirror of 119. A forwarded marker cannot steal the owner's actor-scoped claim.
+    $db->exec("CREATE TABLE max2_catalog_entries (id INTEGER PRIMARY KEY,entry_key TEXT NOT NULL UNIQUE,click_digest TEXT,
+        conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        customer_channel_id INTEGER NOT NULL,external_user_id TEXT NOT NULL,offer_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,UNIQUE(external_user_id,click_digest),
+        CHECK (offer_id IN ('max_228','max_516','max_877','max_1554','max_1654','max_2077','max_3726','max_3737')))");
     $db->exec("CREATE TABLE post_entries (id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, publication_id INTEGER NULL, version_id INTEGER NULL, entry_key TEXT NOT NULL, availability_reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, UNIQUE(conversation_id,entry_key))");
     $db->exec('CREATE TABLE messages (id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, channel TEXT NOT NULL, direction TEXT NOT NULL, sender_type TEXT NOT NULL, sender_id TEXT NULL, external_message_id TEXT COLLATE NOCASE NULL, metadata_json TEXT NULL, created_at TEXT NOT NULL)');
     return $db;

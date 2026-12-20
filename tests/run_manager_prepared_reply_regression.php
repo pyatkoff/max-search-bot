@@ -212,7 +212,7 @@ INSERT INTO messages VALUES(2,101,'inbound','customer','Подберите ту�
         $pdo->exec($generationMigration);
         $pdo->exec($generationMigration);
         $pdo->exec(file_get_contents(dirname(__DIR__).'/migrations/118_manager_ghost_modes.sql'));
-        $pdo->exec(file_get_contents(dirname(__DIR__).'/migrations/119_manager_ghost_history.sql'));
+        $pdo->exec(file_get_contents(dirname(__DIR__).'/migrations/120_manager_ghost_history.sql'));
     } else {
         $pdo->exec($schema);
         $pdo->exec('ALTER TABLE manager_prepared_replies ADD COLUMN ghost_id CHAR(64)');

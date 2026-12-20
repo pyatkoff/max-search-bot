@@ -134,12 +134,26 @@ final class Max2ValueLookupProtocolV2
             && openssl_verify(self::PURPOSE . "\n" . $body, $raw, $key, OPENSSL_ALGO_SHA256) === 1, 'unauthorized');
         return self::decodeBody($body, $now);
     }
+    /** Dedicated launch-only catalog. A catalog receipt is never a channel post. */
+    public const CATALOG_OFFERS = ['max_228','max_516','max_877','max_1554','max_1654','max_2077','max_3726','max_3737'];
+    public static function catalogOffer(mixed $offer): bool
+    {
+        return in_array($offer, self::CATALOG_OFFERS, true);
+    }
+    private static function candidateKeys(mixed $candidate): array
+    {
+        return is_array($candidate) && ($candidate['entry_kind'] ?? null) === 'hotel_catalog'
+            ? [...self::CANDIDATE_KEYS, 'entry_kind', 'click_digest'] : self::CANDIDATE_KEYS;
+    }
     public static function validateCandidate(mixed $candidate, string $actor, int $now): void
     {
-        self::need(self::keys($candidate, self::CANDIDATE_KEYS) && self::id($candidate['tracker_record_id'])
+        self::need(self::keys($candidate, self::candidateKeys($candidate)) && self::id($candidate['tracker_record_id'])
             && self::hash($candidate['immutable_tuple_sha256']) && $candidate['counter_id'] === self::COUNTER
             && $candidate['metric_project_id'] === self::PROJECT && $candidate['external_user_id'] === $actor
-            && self::id($candidate['post_id'], 19) && is_string($candidate['offer_id'])
+            && (isset($candidate['entry_kind'])
+                ? $candidate['post_id'] === null && self::catalogOffer($candidate['offer_id']) && self::hash($candidate['click_digest'])
+                : self::id($candidate['post_id'], 19))
+            && is_string($candidate['offer_id'])
             && preg_match('/\Amax_[1-9][0-9]{0,18}\z/D', $candidate['offer_id']) === 1
             && self::id($candidate['client_id'], 64) && self::id($candidate['early_kopeks'], 8)
             && (int)$candidate['early_kopeks'] <= 10000000 && in_array($candidate['early_kopeks'], ['1799', '2636'], true)
@@ -153,8 +167,8 @@ final class Max2ValueLookupProtocolV2
         // Fixed field order avoids associative-key-order fingerprints.
         $rows = [];
         foreach ($candidates as $candidate) {
-            self::need(self::keys($candidate, self::CANDIDATE_KEYS), 'invalid_candidate');
-            $rows[] = array_map(static fn($k) => $candidate[$k], self::CANDIDATE_KEYS);
+            self::need(self::keys($candidate, self::candidateKeys($candidate)), 'invalid_candidate');
+            $rows[] = array_map(static fn($k) => $candidate[$k], self::candidateKeys($candidate));
         }
         return hash('sha256', self::json([self::PURPOSE, 'candidate-set-v2', $rows]));
     }
