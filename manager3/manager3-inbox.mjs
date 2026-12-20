@@ -2180,6 +2180,48 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       (!selectedChannel || row.channel===selectedChannel) && (!q || matchesQuery(row,q,excerpts))) : rows;
     return {channel:selectedChannel,query:q,found,excerpts};
   }
+  function selectView(target) {
+    // The independent navigation asset may still be loading.
+    doc.body.dataset.view=target.dataset.view;
+    for (const button of nav.querySelectorAll('button[data-view]')) {
+      if (button===target) button.setAttribute('aria-current','page');
+      else button.removeAttribute('aria-current');
+    }
+    const next=target.dataset.view==='ideas';
+    if (next!==ideas) {
+      ideas=next;
+      title.hidden=ideas;
+      cancelOpen();
+      cancelHold();
+      visible.clear();
+      list.replaceChildren();
+      missedPosition=null;
+      renderRows();
+    }
+  }
+  function searchNotice(matches,q) {
+    // An answered or deferred chat is still searchable in the admitted list.
+    const other=ideas && q && !matches.length && lastFilter.found.length &&
+      nav?.querySelector('button[data-view="dialogues"]');
+    let message='';
+    if (!matches.length && !other) {
+      if (selectedChannel || q) message=ideas && more
+        ? 'Среди загруженных диалогов совпадений нет.' : 'Ничего не найдено.';
+      else message=ideas && rows.length?'В загруженных диалогах пока нет идей.':'Нет открытых диалогов.';
+    }
+    if (more && !ideas) message=(message+' Загружены первые '+rows.length+' диалогов.').trim();
+    if (more && ideas && q && !message) message='Поиск только по загруженным диалогам.';
+    notice.textContent=message;
+    if (!other || busy) return;
+    const show=button('m3in-show-matches','Показать совпадения в «Диалогах»',event=>{
+      if (event.detail>1 || !ideas || busy || closed || sheet || !canUseList() || !notice.contains(show) ||
+          !root.isConnected || root.hidden || doc.hidden || (connect && !doc.hasFocus()) ||
+          composingList() || normalize(search.value)!==q || chat.querySelector('dialog[open]')) return;
+      selectView(other);
+      visible.values().next().value?.focus();
+    });
+    notice.append(show);
+  }
   // A filter change during composition must use the last committed query.
   function renderRows(q=lastFilter?.query ?? '',restore=false) {
     if (closed || search.disabled) return;
@@ -2223,8 +2265,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     visible=next;
     if (!queuedOpen) showFirstIdea();
-    notice.textContent=(!matches.length ? (selectedChannel || q?'Ничего не найдено. ':ideas && rows.length?'В загруженных диалогах пока нет идей. ':'Нет открытых диалогов. ') : '')+
-      (!ideas && more?'Загружены первые '+rows.length+' диалогов.':'');
+    searchNotice(matches,q);
     if (!restore) {
       side.scrollTop=0;
       list.scrollTop=returning && list.clientWidth===returning.width ? returning.top : 0;
@@ -2241,7 +2282,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         side.scrollTop=0;
         list.scrollTop=0;
         const filtered=rows.some(row=>row.id===anchor);
-        notice.textContent=(filtered?'Диалог больше не подходит под фильтр. ':'Диалога больше нет в этом списке. ')+notice.textContent;
+        notice.prepend(filtered?'Диалог больше не подходит под фильтр. ':'Диалога больше нет в этом списке. ');
         if (restoreFocus) search.focus({preventScroll:true});
       }
       anchor=null;
@@ -2927,7 +2968,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         const item=visible.get(row);
         if (item && !requested.preview) return openRow(row,item);
         if (item) previewRow(row,item,requested.more?item.nextElementSibling:item);
-        else notice.textContent='Диалога больше нет в этом списке. '+notice.textContent;
+        else notice.prepend('Диалога больше нет в этом списке. ');
       }
       if (!chat.firstChild) chat.append(el('p','m3in-empty',rows[0]?.action?'Выберите идею':'Выберите диалог для просмотра'));
     } else {
@@ -3091,23 +3132,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const target=event.target.closest('button[data-view]');
       if (!target || closed || root.hidden || doc.hidden || sheet || switcher ||
           (connect && !doc.hasFocus()) || chat.querySelector('dialog[open]')) return;
-      // The independent navigation asset may still be loading.
-      doc.body.dataset.view=target.dataset.view;
-      for (const button of nav.querySelectorAll('button[data-view]')) {
-        if (button===target) button.setAttribute('aria-current','page');
-        else button.removeAttribute('aria-current');
-      }
-      const next=target.dataset.view==='ideas';
-      if (next!==ideas) {
-        ideas=next;
-        title.hidden=ideas;
-        cancelOpen();
-        cancelHold();
-        visible.clear();
-        list.replaceChildren();
-        missedPosition=null;
-        renderRows();
-      }
+      selectView(target);
       const opener=chat.querySelector('.m3in-switch');
       if (selected) showSwitcher(opener || target);
     },{signal:lifetime.signal});
