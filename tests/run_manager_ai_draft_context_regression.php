@@ -697,6 +697,13 @@ INSERT INTO post_entries VALUES(1,1,1,1,'','2026-10-17 11:59:00');");
         isset($postSnapshot['reference_context'])
         && $postSnapshot['reference_context']->forContext($postSnapshot['context'])['origin_posts']['current']['title'] === 'Египет из Краснодара');
     $references = $postSnapshot['reference_context']->forContext($postSnapshot['context']);
+    $withChoice = $postSnapshot['context'];
+    $withChoice['hotel_request_intent'] = ['status'=>'custom_request','source_hotel_name'=>'Example Bay','token'=>'PRIVATE_TOKEN','publication_id'=>42];
+    $choiceRef = ManagerAiDraftReferenceContext::capture($pdo,['id'=>1,'project_key'=>'anytour'],$withChoice);
+    $choiceData = $choiceRef->forContext($withChoice);
+    draftContextCheck('server references carry only public hotel name and status and invalidate an earlier proposal',
+        ($choiceData['hotel_request_intent']??null)===['status'=>'custom_request','source_hotel_name'=>'Example Bay']
+        && $choiceRef->revision()!==$postSnapshot['reference_context']->revision());
     $postJson = json_encode($references,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
     draftContextCheck('publication keeps readable offer text but never URLs, contacts, provider tokens or channel identities',
         str_contains($postJson,'120000 RUB') && !str_contains($postJson,'POST_CANARY')

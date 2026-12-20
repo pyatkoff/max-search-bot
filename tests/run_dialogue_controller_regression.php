@@ -659,6 +659,19 @@ PHP
                     [array_map(static fn($k)=>(string)($saved[$k]??''),[65,67,68,69,72]),
                      MaxSearchApi::getAiMissingFields($chat,true),str_contains(end($sent)['text'],'первого просмотра')],
                     [['4','2','1','8','9'],['date'],true]);
+                $user=$chatBase+985+$index; $chat=$platform==='max'?-$user:$user; $chats[]=$chat;
+                MaxSearchApi::$needs[$chat]=[66=>'4',70=>'4',71=>'7',72=>'9'];
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                $native($platform,$user,++$mid,'Тестоград');
+                ConversationRecorder::outbound($platform,$chat,MissingFieldQuestionService::question('city',['unresolved_city'=>true]));
+                $back('manager_request');
+                $native($platform,$user,++$mid,'Двое взрослых, дети 7 и 12 лет');
+                $native($platform,$user,++$mid,"После 18 февраля $year");
+                $back('back_check');
+                $resumed=MaxSearchApi::getAiSearchContext($chat);
+                $check($platform.' returning keeps the city unresolved, both ages and first eligible day',
+                    [$resumed['city']??null,$resumed['child_ages']??null,$resumed['date']??null,end($sent)['text']],
+                    [null,'7, 12',"19.02.$year",'Указанный город вылета остался в переписке. Для него нужен подбор с менеджером. Если готовы вылететь из другого города, напишите его для онлайн-поиска.']);
                 $user=$chatBase+960+$index; $chat=$platform==='max'?-$user:$user; $chats[]=$chat;
                 MaxSearchApi::$needs[$chat]=[65=>'4',66=>'4',67=>'2',68=>'1',69=>'8',70=>'4',71=>'7',72=>'9'];
                 MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
@@ -1841,6 +1854,13 @@ PHP
             [$result['missing'], count($result['messages']), $result['model_calls']], [['child_ages'], 1, []]);
         foreach (['max', 'telegram'] as $index=>$platform) {
             $chat = $platform === 'max' ? -($chatBase + 150 + $index) : $chatBase + 150 + $index;
+            $familyChat = $platform === 'max' ? -($chatBase + 811) : $chatBase + 812;
+            $result = $cityTurn($familyChat, $platform, 'Самара. Двое взрослых, дети 7 и 12 лет', ['country'=>'Таиланд'],
+                ['city','adults','children','child_ages','nights','date'], MaxSearchApi::$statusAi, false);
+            $check($platform.' city sentence and family keep both ages', $result['context'],
+                ['country'=>'Таиланд','city'=>'Самара','adults'=>2,'children'=>2,'child_ages'=>[7,12]]);
+            $check($platform.' family advances once without guessing', [array_column($result['messages'],'text'),$result['model_calls']],
+                [[MissingFieldQuestionService::question('nights')],[]]);
             $text = 'Самара 2 взрослых и 1 ребёнок 5 лет с 12 декабря ' . $tripYear . ' на 10 ночей';
             $result = $cityTurn($chat, $platform, $text, ['country'=>'Таиланд'],
                 ['city', 'adults', 'children', 'child_ages', 'nights', 'date', 'stars'], MaxSearchApi::$statusAi, false);
