@@ -289,7 +289,7 @@ function monthlyReplyQualityReadRegression(PDO $pdo): int
         $send=static function(int $i,string $status,int $ts,int $actor=2,int $cid=9001)use($pdo,$job):void{
             $pdo->prepare("INSERT INTO messages(id,conversation_id,direction,sender_type,sender_id,channel,text)
                 VALUES(?,?,'outbound','manager',?,'max','PRIVATE_REPLY_CANARY')")->execute([12000000+$i,$cid,(string)$actor]);
-            $pdo->prepare('INSERT INTO manager_ghost_audit_pairs VALUES(?,?,?,?)')
+            $pdo->prepare('INSERT INTO manager_ghost_audit_pairs(message_id,job_id,disposition,saved_at) VALUES(?,?,?,?)')
                 ->execute([12000000+$i,$job($i),$status,gmdate('Y-m-d H:i:s',$ts)]);
         };
         $from=$now-7*86400;
@@ -329,6 +329,92 @@ function monthlyReplyQualityReadRegression(PDO $pdo): int
         $calls=0;
         $reject(fn()=>$lateDeny->inventory(1,$connection,$args),'forbidden');
         $check(!$pdo->inTransaction()&&$before===$fingerprint(),'usage_and_late_revocation_leave_sources_unchanged');
+        $check(is_string($report['edits_cursor']??null),'edited_sends_have_private_review_cursor');
+        // A usage read must also work without any of the three private columns.
+        foreach(['context_json','sol_draft','manager_reply'] as $name)$pdo->exec("ALTER TABLE manager_ghost_audit_pairs ADD COLUMN $name $long");
+        $setPair=static function(int $id,string $draft,string $reply,?string $context=null)use($pdo,$job):void{
+            $pdo->prepare('UPDATE manager_ghost_audit_pairs SET sol_draft=?,manager_reply=?,context_json=? WHERE job_id=?')
+                ->execute([$draft,$reply,$context,$job($id)]);
+        };
+        $context=$json(['history_incomplete'=>false,'media_unread'=>true,
+            'messages'=>[['role'=>'customer','text'=>'Поездка на двоих','extra'=>'PRIVATE_FIELD_CANARY']],
+            'origin_post'=>['text'=>'PRIVATE_ORIGIN_CANARY']]);
+        $draft='Какой бюджет заложить на поездку для двоих?';
+        $reply='Есть свободные места, цена 105 000 ₽. https://example.invalid/PRIVATE_URL';
+        $setPair(2,$draft,$reply,$context);
+        $editArgs=['cursor'=>$report['edits_cursor'],'limit'=>1];
+        $reject(fn()=>$review->inventory(1,$connection,$editArgs),'invalid_arguments');
+        $reject(fn()=>$service->inventory(1,str_repeat('b',32),$editArgs),'stale_cursor');
+        $before=$fingerprint();
+        $page=$service->inventory(1,$connection,$editArgs);
+        $check($page['total']===1&&$page['returned']===1&&!$page['has_more']&&$page['next_cursor']===null
+            &&$page['quality_period']===$report['quality_period']&&!str_contains($json($page),$draft)
+            &&!str_contains($json($page),'PRIVATE_')&&!str_contains($json($page),$job(2)),
+            'only_confirmed_edited_pair_in_metadata_only_inventory');
+        $ref=$page['records'][0]['record_ref'];
+        $pairArgs=['dialogue_ref'=>$ref];
+        $reject(fn()=>$review->context(1,$connection,$pairArgs),'invalid_arguments');
+        $reject(fn()=>$service->context(1,str_repeat('e',32),$pairArgs),'stale_cursor');
+        $reject(fn()=>$service->context(1,$connection,['dialogue_ref'=>$report['edits_cursor']]),'stale_cursor');
+        $calls=0;
+        $reject(fn()=>$lateDeny->context(1,$connection,$pairArgs),'forbidden');
+        $part=$service->context(1,$connection,$pairArgs);
+        $pair=json_decode($part['content']['fragment'],true,32,JSON_THROW_ON_ERROR);
+        $check($part['kind']==='ghost_edit'&&!$part['has_more']&&$pair['sol_draft']===$draft&&$pair['disposition']==='accepted_edited'
+            &&str_contains($pair['manager_reply'],'105 000 ₽')&&!str_contains($json($part),'PRIVATE_')
+            &&!str_contains($json($part),$job(2))&&$pair['context_tail']===[['role'=>'customer','text'=>'Поездка на двоих']]
+            &&$pair['media_unread']&&!$pair['history_incomplete']&&$pair['comparison']['signal']==='rewrite_candidate'
+            &&$pair['comparison']['numbers_changed']&&$pair['comparison']['question_changed']&&$pair['comparison']['semantic_review_required']
+            &&$before===$fingerprint()&&!$pdo->inTransaction(),'redacted_first_send_not_live_body_or_arbitrary_context_no_writes');
+        $event(12,'shown',$now-10);$event(12,'accepted',$now-8);$send(12,'accepted_edited',$now-7);
+        $reject(fn()=>$service->inventory(1,$connection,$editArgs),'source_changed');
+        $reject(fn()=>$service->context(1,$connection,$pairArgs),'source_changed');
+        $usage2=$service->inventory(1,$connection,$args);
+        $first=$service->inventory(1,$connection,['cursor'=>$usage2['edits_cursor'],'limit'=>1]);
+        $second=$service->inventory(1,$connection,['cursor'=>$first['next_cursor'],'limit'=>1]);
+        $check($first['total']===2&&$first['has_more']&&!$second['has_more']
+            &&$first['records'][0]['edit_key']===$page['records'][0]['edit_key']
+            &&$first['records'][0]['edit_key']!==$second['records'][0]['edit_key'],'fixed_cohort_paging_and_overlap_key');
+        $one=['dialogue_ref'=>$first['records'][0]['record_ref']];
+        $two=['dialogue_ref'=>$second['records'][0]['record_ref']];
+        $check($service->context(1,$connection,$two)['availability']==='insufficient_evidence','missing_snapshot_not_reconstructed');
+        foreach([
+            ['Тур в отель на [7 ночей 115 000 ₽]','Тур в отель на [10 ночей 209 000 ₽]','partial_overlap',true],
+            ['Стоимость тура на двоих 300 ₽','Стоимость тура на двоих 400 ₽','high_overlap',true],
+
+            ['Жду ваших пожеланий','ЖДУ ваших пожеланий!','same_words',false],
+            ['[имя скрыто]','[имя скрыто]','difference_hidden',false],
+            ['Да','Нет','insufficient_words',false],
+            ['Море море море море','Море рядом с отелем','rewrite_candidate',false],
+            ['Тур из города на неделю','Тур из города на неделю с трансфером и завтраком','partial_overlap',false],
+        ] as [$aText,$bText,$signal,$numbers]){
+            $setPair(12,$aText,$bText);
+            $payload=json_decode($service->context(1,$connection,$two)['content']['fragment'],true,32,JSON_THROW_ON_ERROR);
+            $check($payload['comparison']['signal']===$signal&&$payload['comparison']['numbers_changed']===$numbers
+                &&$payload['history_incomplete']&&$payload['comparison']['semantic_review_required'],'comparison_'.$signal);
+        }
+        $setPair(12,'Номер свободен на эти даты','Номер не свободен на эти даты',
+            $json(['messages'=>[['role'=>'customer','text'=>'[фрагмент скрыт]']],'history_incomplete'=>false]));
+        $negated=json_decode($service->context(1,$connection,$two)['content']['fragment'],true,32,JSON_THROW_ON_ERROR);
+        $check($negated['comparison']['signal']==='high_overlap'&&$negated['comparison']['negation_changed']
+            &&$negated['history_incomplete'],'almost_identical_reply_can_reverse_the_meaning');
+        $setPair(12,$draft,str_repeat('текст ',2200));
+        $chunk=$service->context(1,$connection,$two);
+        $check($chunk['has_more']&&$chunk['content']['offset_bytes']===0,'long_pair_first_page');
+        $cursor=$chunk['next_cursor'];
+        $reject(fn()=>$service->context(1,$connection,$one+['cursor'=>$cursor]),'stale_cursor');
+        $end=$service->context(1,$connection,$two+['cursor'=>$cursor]);
+        $joined=$chunk['content']['fragment'].$end['content']['fragment'];
+        $check(!$end['has_more']&&$end['content']['offset_bytes']===strlen($chunk['content']['fragment'])
+            &&$end['content']['total_bytes']===strlen($joined)&&hash('sha256',$joined)===$chunk['content']['projection_sha256']
+            &&$end['content']['projection_sha256']===$chunk['content']['projection_sha256'],'pair_utf8_digest_and_offsets');
+        $setPair(12,$draft,'Другой ответ');
+        $reject(fn()=>$service->context(1,$connection,$two+['cursor'=>$cursor]),'source_changed');
+        $setPair(12,$draft,'Ответ',str_repeat('x',1048576));
+        $check($service->context(1,$connection,$two)['availability']==='oversized_retained_pair','oversized_pair_not_materialized');
+        $pdo->exec("UPDATE customer_channels SET external_user_id='changed' WHERE id=9001");
+        $reject(fn()=>$service->context(1,$connection,$one),'source_changed');
+        $pdo->exec("UPDATE customer_channels SET external_user_id='99001' WHERE id=9001");
         for($i=0;$i<2001;$i++)$event(1,'shown',$now-1);
         $reject(fn()=>$service->inventory(1,$connection,$args),'source_limit');
         $pdo->exec('DROP TABLE manager_ghost_audit_pairs');
