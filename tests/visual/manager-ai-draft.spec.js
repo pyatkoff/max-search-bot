@@ -442,13 +442,14 @@ for(const width of [390,1440])test('Native Ghost Text watches a quiet chat and r
   await expect(page.locator('#replyText')).toHaveValue('');
   clean(state);
 });
-for(const width of [390,430,768,1440])test('Native Ghost Text renews a held watch and reads ready text immediately '+width,async({page})=>{
+for(const width of [390,430,768,1440])test('Native Ghost Text renews a held watch and displays its authorized status without another request '+width,async({page})=>{
   await page.setViewportSize({width,height:900});await page.clock.install();
   let release,attempts=0;
   const held=new Promise(resolve=>{release=resolve});
   const state=await setup(page,{nativeGhost:true,
     ghostWatch:data=>data.latest_message_id!==36?{ok:true,changed:false,ready:false}
-      :++attempts===1?held:{ok:true,changed:false,ready:true,waited:true},
+      :++attempts===1?held:{ok:true,changed:false,ready:true,waited:true,
+        ghost_status:{ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(36,{latest_message_id:36})}},
     ghostProbe:()=>({ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(36,{latest_message_id:36})})
   });
   await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
@@ -457,7 +458,7 @@ for(const width of [390,430,768,1440])test('Native Ghost Text renews a held watc
   const calls=action=>state.calls.filter(x=>x.action===action&&x.latest_message_id===36);
   await page.clock.fastForward(460);
   await expect.poll(()=>calls('ghost_watch').length).toBe(1);
-  expect(calls('ghost_watch')[0]).toMatchObject({foreground:true,await_ready:true});
+  expect(calls('ghost_watch')[0]).toMatchObject({foreground:true,await_ready:true,include_ghost_status:true});
   await page.clock.fastForward(700);
   expect(attempts).toBe(1);
   const response=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='ghost_watch');
@@ -465,14 +466,55 @@ for(const width of [390,430,768,1440])test('Native Ghost Text renews a held watc
   await page.clock.fastForward(20);
   expect(attempts).toBe(1);
   await advanceGhostWatch(page,30);
-  expect(calls('ghost_watch')[1]).toMatchObject({foreground:true,await_ready:true});
-  // The clock stays paused: ready must immediately trigger a separate, authorized read.
+  expect(calls('ghost_watch')[1]).toMatchObject({foreground:true,await_ready:true,include_ghost_status:true});
+  // The clock stays paused. The status was already authorized by the server.
   await expect(page.locator('.m2ReplyGhostText')).toHaveText(proposal().draft);
-  expect(calls('ghost_text_status')).toHaveLength(1);
-  expect(calls('ghost_text_status')[0]).not.toHaveProperty('await_ready');
+  expect(calls('ghost_text_status')).toHaveLength(0);
   await advanceGhostWatch(page,950);
   expect(calls('ghost_watch').at(-1)).not.toHaveProperty('await_ready');
+  expect(calls('ghost_watch').at(-1)).not.toHaveProperty('include_ghost_status');
   await page.clock.resume();
+  await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>[x.event,x.message_id])).toEqual([['shown',36]]);
+  clean(state);
+});
+for(const change of ['refresh','typing','blur','empty','wrong message'])test('Native Ghost Text guards a held inline status on '+change,async({page})=>{
+  await page.clock.install();
+  let release,attempts=0;
+  const held=new Promise(resolve=>{release=resolve});
+  const state=await setup(page,{nativeGhost:true,
+    ghostWatch:data=>data.latest_message_id===36&&++attempts===1?held:{ok:true,changed:false,ready:change==='empty'&&attempts>1},
+    ghostProbe:()=>({ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(36,{latest_message_id:36,draft:'Проверенный ответ'})})
+  });
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+  state.messages.get(11).push({id:36,sender_type:'customer',text:'А на неделю?',created_at:await page.evaluate(()=>new Date().toISOString())});
+  await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+  await page.clock.fastForward(460);
+  await expect.poll(()=>attempts).toBe(1);
+  if(change==='refresh')await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+  if(change==='typing')await page.locator('#replyText').fill('Отвечу сам');
+  if(change==='blur')await page.evaluate(()=>{
+    Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>false});
+    window.dispatchEvent(new Event('blur'));
+  });
+  const response=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='ghost_watch');
+  const draft=change==='empty'?null:nativeSuggestion(36,{latest_message_id:change==='wrong message'?35:36,draft:'Старый снимок'});
+  release({ok:true,changed:false,ready:true,ghost_status:{ok:true,ghost_pending:false,draft_suggestion:draft}});
+  await (await response).finished();
+  if(change==='empty'){
+    await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.ghost_pending)).toBe(false);
+    await advanceGhostWatch(page,950);
+    expect(state.calls.filter(x=>x.action==='ghost_watch').at(-1)).not.toHaveProperty('include_ghost_status');
+  }
+  await page.clock.resume();
+  await settled(page);
+  if(change==='refresh')await expect(page.locator('.m2ReplyGhostText')).toHaveText('Проверенный ответ');
+  else{
+    await expect(page.locator('.m2ReplyGhost')).toBeHidden();
+    expect(await page.evaluate(()=>WorkspaceV2.S.detail.draft_suggestion)).toBeNull();
+    expect(state.calls.filter(x=>x.action==='ghost_text_event')).toEqual([]);
+  }
+  await expect(page.locator('#replyText')).toHaveValue(change==='typing'?'Отвечу сам':'');
+  expect(state.calls.filter(x=>x.action==='ghost_text_status')).toHaveLength(change==='refresh'?1:0);
   clean(state);
 });
 test('Native Ghost Text limits held watches to fresh focused questions and ignores immediate waited replies',async({page})=>{
@@ -513,6 +555,7 @@ test('Native Ghost Text limits held watches to fresh focused questions and ignor
   await advanceGhostWatch(page,950);
   expect(watches()).toHaveLength(before+1);
   expect(watches().at(-1)).not.toHaveProperty('await_ready');
+  for(const watch of watches())expect(watch.include_ghost_status).toBe(watch.await_ready);
   expect(state.calls.filter(x=>x.action==='ghost_text_status')).toEqual([]);
   await page.clock.resume();
   clean(state);
@@ -537,11 +580,13 @@ for(const handoff of [false,true])test('Native Ghost Text accelerates a pending 
   await expect.poll(()=>page.evaluate(()=>WorkspaceV2Media.isRestoring())).toBe(false);
   await advanceGhostWatch(page,180);
   expect(watchCount()).toBe(before+1);
-  expect(state.calls.filter(x=>x.action==='ghost_watch').at(-1)).toMatchObject({latest_message_id:latest,foreground:true,await_ready:true});
+  expect(state.calls.filter(x=>x.action==='ghost_watch').at(-1)).toMatchObject({latest_message_id:latest,foreground:true,await_ready:true,include_ghost_status:true});
   ready=true;
   await advanceGhostWatch(page,180);
   await expect(page.locator('.m2ReplyGhostText')).toHaveText(proposal().draft);
   expect(state.calls.filter(x=>x.action==='ghost_text_status').map(x=>x.latest_message_id)).toEqual([latest]);
+  // A server without inline status still gets one ordinary authorized request.
+  expect(state.calls.find(x=>x.action==='ghost_text_status')).not.toHaveProperty('include_ghost_status');
   await page.clock.fastForward(250);
   expect(watchCount()).toBe(before+2);
   await page.clock.resume();

@@ -3450,7 +3450,7 @@ async function openLiveGhost(page,width,hold) {
     const {conversation_id:id,latest_message_id:last}=body;
     const waiting=id===7&&last===pending;
     expect(body).toEqual({action:'ghost_watch',cabinet:'manager3',csrf:'a'.repeat(48),foreground:true,
-      conversation_id:id,latest_message_id:last,...(waiting?{await_ready:true}:{})});
+      conversation_id:id,latest_message_id:last,...(waiting?{await_ready:true,deadline_hint:true}:{})});
     expect([7,8]).toContain(id);
     state.checks.push([id,last]);
     if(id===7 && hold)await hold;

@@ -10,7 +10,14 @@ require_once __DIR__.'/ManagerGhostSignal.php';
 final class ManagerGhostWatch
 {
     public static function read(int $cid,int $actor,int $displayed,string $cabinet,bool $foreground=false,
-        bool $awaitReady=false,?Closure $revalidate=null): ?array
+        bool $awaitReady=false,?Closure $revalidate=null,bool $deadlineHint=false): ?array
+    {
+        $track=$deadlineHint&&$cabinet==='manager3'&&$foreground&&$awaitReady&&$revalidate!==null;
+        return self::inspect($cid,$actor,$displayed,$cabinet,$foreground,$awaitReady,$revalidate,$track);
+    }
+
+    private static function inspect(int $cid,int $actor,int $displayed,string $cabinet,bool $foreground,
+        bool $awaitReady,?Closure $revalidate,bool $track,?array $original=null): ?array
     {
         if($actor<1||$cid<1||$displayed<0||ProjectConfig::projectId()!=='anytour')return null;
         // HTTP watches use server receipt time, never the end of a delayed request.
@@ -61,20 +68,43 @@ final class ManagerGhostWatch
                 if(!$input)return compact('changed','ready');
             }
             $job=ManagerPreparedReplyService::automaticJobId($cid,$input);
-            $q=$pdo->prepare("SELECT status,expires_at FROM manager_prepared_replies WHERE job_id=? AND conversation_id=? AND manager_id IN (0,?)
+            $bindingFields=$track?',manager_id,latest_message_id,context_revision,preparation_policy_revision':'';
+            $q=$pdo->prepare("SELECT status,expires_at$bindingFields FROM manager_prepared_replies WHERE job_id=? AND conversation_id=? AND manager_id IN (0,?)
                 AND project_key='anytour' AND purpose='background' AND (status='pending' OR (status='ready' AND ghost_id IS NOT NULL))
                 AND latest_message_id IN (?,?) LIMIT 1");
-            $q->execute([$job,$cid,$owner,$displayed,$receipt??$displayed]);
+            $args=[$job,$cid,$owner,$displayed,$receipt??$displayed];
+            $q->execute($args);
             $candidate=$q->fetch(PDO::FETCH_ASSOC);
             $q->closeCursor();
             $ready=($candidate['status']??null)==='ready'&&ManagerPreparationPolicy::effective($pdo,$owner,$cid,'anytour')['allowed'];
-            if($signal&&($candidate['status']??null)==='pending'&&$candidate['expires_at']>gmdate('Y-m-d H:i:s')
-                &&($latest['sender_type']==='customer'||$receipt!==null)&&self::recent($pdo,$cid,$input,$owner)){
-                $waited=$signal->wait();
+            if(($signal||($original!==null&&$owner===$actor))&&($candidate['status']??null)==='pending'&&$candidate['expires_at']>gmdate('Y-m-d H:i:s')
+                &&($latest['sender_type']==='customer'||$receipt!==null)){
+                $clock=self::waitClock($pdo,$cid,$input,$owner);
+                if($clock===null)return compact('changed','ready');
+                $proof=$track&&$clock['received_ms']!==null?[$args,$candidate,$clock]:null;
+                if($original!==null){
+                    // This path is reachable only after a real hold, fresh session
+                    // validation and another authorized read of the same job.
+                    $hint=compact('changed','ready');
+                    if($proof===$original){
+                        $age=ManagerGhostTriggerLatency::now()-$clock['received_ms'];
+                        if($age>=0&&$age<4700)$hint['probe_in_ms']=max(0,4660-$age);
+                    }
+                    return $hint;
+                }
+                // An indexed status check can only wake the original read. It
+                // never supplies the response, even if the row is now ready.
+                $waited=$signal->wait($clock['received_ms'],static function()use($q,$args):bool{
+                    $q->execute($args);
+                    $pending=$q->fetchColumn()==='pending';
+                    $q->closeCursor();
+                    return $pending;
+                });
                 unset($signal);
                 // Never renew focus or wait a second time on the same request.
                 if($revalidate!==null&&!$revalidate())return null;
-                $hint=self::read($cid,$actor,$displayed,$cabinet);
+                $verify=$waited&&$proof!==null;
+                $hint=self::inspect($cid,$actor,$displayed,$cabinet,false,false,null,$verify,$verify?$proof:null);
                 if($hint!==null&&$waited)$hint['waited']=true;
                 return $hint;
             }
@@ -82,17 +112,22 @@ final class ManagerGhostWatch
         return compact('changed','ready');
     }
 
-    private static function recent(PDO $pdo,int $cid,int $input,int $owner): bool
+    /** Recording gates admission. Only a verified webhook clock starts the delivery deadline. */
+    private static function waitClock(PDO $pdo,int $cid,int $input,int $owner): ?array
     {
         try{
             $customer=ManagerPreparationEligibility::customerSql('m',$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
             $q=$pdo->prepare("SELECT m.metadata_json FROM messages m WHERE m.id=? AND m.conversation_id=? AND $customer");
             $q->execute([$input,$cid]);
-            $stamp=ConversationRecordClock::read($q->fetchColumn());
+            $metadata=$q->fetchColumn();
             $q->closeCursor();
-            $age=time()-($stamp??0);
-            return $age>=0&&$age<8&&ManagerPreparationPolicy::effective($pdo,$owner,$cid,'anytour')['allowed']
-                &&!$pdo->inTransaction();
-        }catch(Throwable $ignored){return false;}
+            if(!is_string($metadata))return null;
+            $clock=ManagerAutomaticDraftDispatch::webhookMilliseconds($metadata);
+            $age=time()-($clock===null?(ConversationRecordClock::read($metadata)??0):intdiv($clock['recorded_ms'],1000));
+            if($age<0||$age>=8||($clock!==null&&$clock['recorded_ms']>ManagerGhostTriggerLatency::now())
+                ||!ManagerPreparationPolicy::effective($pdo,$owner,$cid,'anytour')['allowed']
+                ||$pdo->inTransaction())return null;
+            return $clock??['received_ms'=>null,'recorded_ms'=>null];
+        }catch(Throwable $ignored){return null;}
     }
 }

@@ -164,7 +164,7 @@ function manager3GhostWatch({currentSession,fetchImpl,onDenied,signal:lifetime})
         method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
         headers:{'Content-Type':'application/json','X-Manager3-Binding':binding},
         body:JSON.stringify({action:'ghost_watch',csrf,cabinet:'manager3',conversation_id,latest_message_id,
-          ...(focused?{foreground:true}:{}),...(wait?{await_ready:true}:{})}),
+          ...(focused?{foreground:true}:{}),...(wait?{await_ready:true,deadline_hint:true}:{})}),
         signal:AbortSignal.any ? AbortSignal.any([lifetime,signal]) : signal
       });
       revalidate();
@@ -176,8 +176,12 @@ function manager3GhostWatch({currentSession,fetchImpl,onDenied,signal:lifetime})
       const result=await response.json();
       revalidate();
       if (Object.hasOwn(result,'waited')) {
-        requireFields(result,['ok','changed','ready','waited']);
         if (!wait || result.waited!==true) unavailable();
+        if (Object.hasOwn(result,'probe_in_ms')) {
+          requireFields(result,['ok','changed','ready','waited','probe_in_ms']);
+          if (result.changed!==false || result.ready!==false || !Number.isInteger(result.probe_in_ms)
+              || result.probe_in_ms<0 || result.probe_in_ms>4660) unavailable();
+        } else requireFields(result,['ok','changed','ready','waited']);
       } else requireFields(result,['ok','changed','ready']);
       if (result.ok!==true || typeof result.changed!=='boolean' || typeof result.ready!=='boolean') unavailable();
       return result;
