@@ -424,7 +424,8 @@ terminal_branches = ['ops/recover-pr1505-terminal-20261112', 'ops/recover-pr1529
                      'ops/recover-pr1701-terminal-20261125', 'ops/recover-pr1720-terminal-20261125',
                      'ops/recover-pr1785-terminal-20261128', 'ops/recover-pr1921-terminal-20261208',
                      'ops/recover-pr1973-terminal-20261210',
-                     'ops/recover-pr2027-terminal-20261214']
+                     'ops/recover-pr2027-terminal-20261214',
+                     'ops/recover-pr2193-terminal-20261220']
 check(tail_events['push'] == {'branches': terminal_branches}, 'terminal continuations use only the fixed owner branches, no timer')
 recovery = tail_workflow['jobs']['release-slot-recovery']
 check(recovery['if'] == "github.event_name == 'push' && (" +
