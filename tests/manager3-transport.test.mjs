@@ -290,12 +290,17 @@ test('Ghost wait requires focus and a displayed tail, and accepts only a solicit
   await assert.rejects(read('true'),error);
   await assert.rejects(read(true,{...input,latest_message_id:0}),error);
   await assert.rejects(read(true,{...input,await_ready:true}),error);
+  await assert.rejects(read(true,{...input,deadline_hint:true}),error);
   assert.equal(calls.length,0);
   assert.deepEqual(await read(),status);
   assert.deepEqual(JSON.parse(calls.at(-1)[1].body),{action:'ghost_watch',csrf:session().csrf,
-    cabinet:'manager3',...input,foreground:true,await_ready:true});
+    cabinet:'manager3',...input,foreground:true,await_ready:true,deadline_hint:true});
   reply={...status,waited:true};
   assert.deepEqual(await read(),reply);
+  for(const probe_in_ms of [0,1,4660]){
+    reply={...status,waited:true,probe_in_ms};
+    assert.deepEqual(await read(),reply);
+  }
   await assert.rejects(read(false),error);
   focused=false;
   await assert.rejects(read(),error);
@@ -303,6 +308,11 @@ test('Ghost wait requires focus and a displayed tail, and accepts only a solicit
   focused=true;
   for(const extra of [{waited:1},{waited:false},{waited:null},{waited:true,draft:'PRIVATE'}]){
     reply={...status,...extra};
+    await assert.rejects(read(),error);
+  }
+  for(const invalid of [{waited:undefined},{waited:false},{changed:true},{ready:true},{draft:'PRIVATE'},
+    ...[-1,4661,1.5,null,false,'1'].map(probe_in_ms=>({probe_in_ms}))]){
+    reply={...status,waited:true,probe_in_ms:100,...invalid};
     await assert.rejects(read(),error);
   }
 });

@@ -30,8 +30,13 @@ function adminDirectorySaveStatus(array $result): int {
 }
 
 $data=ManagerHttp::body(); $action=(string)($data['action']??'');
-// A late anonymous probe must never replace a newer login cookie.
-if($action==='ghost_watch')header_remove('Set-Cookie');
+// Session revalidation may reinstall PHP's cache limiter or a stale cookie.
+if(in_array($action,['ghost_watch','ghost_text_status'],true)){
+    header_register_callback(static function():void{
+        header_remove('Set-Cookie');
+        header('Cache-Control: no-store');
+    });
+}
 if($action==='login'){
     $m=ManagerAuthService::authenticate((string)($data['login']??''),(string)($data['password']??''));
     if(!$m) out(['ok'=>false,'error'=>'invalid_credentials'],401);
@@ -199,11 +204,22 @@ if(in_array($action,['ghost_watch','ghost_text_event'],true)
     if(($data['cabinet']??null)!=='manager3'||$binding===null||!hash_equals($binding,$_SERVER['HTTP_X_MANAGER3_BINDING']??''))
         out(['ok'=>false,'error'=>'invalid_manager3_binding'],403);
 }
+$managerGhostTextStatus=static function(int $cid,int $actor,int $latest): array {
+    $c=ManagerConversationService::visibleConversation($cid,$actor);
+    if(($c['project_key']??null)!=='anytour'||($c['status']??null)!=='manager'||(int)($c['manager_id']??0)!==$actor)
+        out(['ok'=>false,'error'=>'not_found'],404);
+    require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
+    return ['ok'=>true]+ManagerAutomaticDraftService::suggestionStatus($cid,$actor,$latest);
+};
 if($action==='ghost_watch'){
     $cid=$data['conversation_id']??null;$latest=$data['latest_message_id']??null;$cabinet=$data['cabinet']??null;
     if(!is_int($cid)||$cid<1||!is_int($latest)||$latest<0||!in_array($cabinet,['manager2','manager3'],true)
         ||(array_key_exists('foreground',$data)&&($data['foreground']!==true||($_SERVER['REQUEST_METHOD']??'')!=='POST'))
-        ||(array_key_exists('await_ready',$data)&&($data['await_ready']!==true||($data['foreground']??null)!==true)))
+        ||(array_key_exists('await_ready',$data)&&($data['await_ready']!==true||($data['foreground']??null)!==true))
+        ||(array_key_exists('include_ghost_status',$data)&&($data['include_ghost_status']!==true
+            ||$cabinet!=='manager2'||$latest<1||($data['await_ready']??null)!==true))
+        ||(array_key_exists('deadline_hint',$data)&&($data['deadline_hint']!==true
+            ||$cabinet!=='manager3'||$latest<1||($data['await_ready']??null)!==true)))
         out(['ok'=>false,'error'=>'invalid_ghost_input'],422);
     try{
         $session=session_id();
@@ -221,8 +237,21 @@ if($action==='ghost_watch'){
                 return $current!==null&&hash_equals($current,$_SERVER['HTTP_X_MANAGER3_BINDING']??'');
             }finally{session_abort();}
         };
-        $hint=ManagerGhostWatch::read($cid,(int)$m['id'],$latest,$cabinet,$data['foreground']??false,$data['await_ready']??false,$revalidate);
+        $hint=ManagerGhostWatch::read($cid,(int)$m['id'],$latest,$cabinet,$data['foreground']??false,
+            $data['await_ready']??false,$revalidate,$data['deadline_hint']??false);
         if(!$hint)out(['ok'=>false,'error'=>'not_found'],404);
+        if(($data['include_ghost_status']??false)&&!$hint['changed']&&$hint['ready']){
+            // Read the same authorized projection as a separate status request.
+            // The signal itself cannot authorize disclosure of the draft.
+            $status=$managerGhostTextStatus($cid,(int)$m['id'],$latest);
+            if(!$revalidate())out(['ok'=>false,'error'=>'not_found'],404);
+            // Reopening the session may have waited behind another request.
+            // Discard the projection if its owner, policy or tip changed meanwhile.
+            $current=ManagerGhostWatch::read($cid,(int)$m['id'],$latest,$cabinet);
+            if(!$current)out(['ok'=>false,'error'=>'not_found'],404);
+            if(!$current['ready']||$current['changed'])out(['ok'=>true]+$current);
+            $hint['ghost_status']=$status;
+        }
         out(['ok'=>true]+$hint);
     }catch(Throwable $ignored){out(['ok'=>false,'error'=>'ghost_unavailable'],503);}
 }
@@ -230,14 +259,18 @@ if($action==='ghost_text_status'){
     $cid=$data['conversation_id']??0;$latest=$data['latest_message_id']??0;$actor=(int)$m['id'];
     if(!is_int($cid)||$cid<1||!is_int($latest)||$latest<1)out(['ok'=>false,'error'=>'invalid_ghost_input'],422);
     session_write_close();
-    $c=ManagerConversationService::visibleConversation($cid,$actor);
-    if(($c['project_key']??null)!=='anytour'||($c['status']??null)!=='manager'||(int)($c['manager_id']??0)!==$actor)
-        out(['ok'=>false,'error'=>'not_found'],404);
     try {
-        require_once $baseDir.'/services/ManagerAutomaticDraftService.php';
-        $ghost=ManagerAutomaticDraftService::suggestionStatus($cid,$actor,$latest);
-        if($ghost['draft_suggestion']!==null)ManagerHttp::revalidateSession($actor,(string)$data['csrf']);
-        out(['ok'=>true]+$ghost);
+        $ghost=$managerGhostTextStatus($cid,$actor,$latest);
+        if($ghost['draft_suggestion']!==null){
+            ManagerHttp::revalidateSession($actor,(string)$data['csrf']);
+            require_once $baseDir.'/services/ManagerGhostWatch.php';
+            $current=ManagerGhostWatch::read($cid,$actor,$latest,'manager2');
+            if(!$current)out(['ok'=>false,'error'=>'not_found'],404);
+            if($current['changed'])$ghost['draft_suggestion']=null;
+            // Legacy jobs may predate the persisted readiness marker.
+            elseif(!$current['ready'])$ghost=$managerGhostTextStatus($cid,$actor,$latest);
+        }
+        out($ghost);
     } catch (Throwable $ignored) { out(['ok'=>false,'error'=>'ghost_unavailable'],503); }
 }
 if($action==='ghost_text_event'){

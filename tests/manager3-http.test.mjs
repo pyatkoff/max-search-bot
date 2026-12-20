@@ -52,11 +52,28 @@ if (!isset($_SERVER['HTTP_X_TEST_PENDING'])) {
 $writes=$pdo->cacheWrites;
 if ($path==='/manager/api.php') {
     $action=json_decode(file_get_contents('php://input'),true)['action']??null;
-    if (!in_array($action,['ghost_text_event','ghost_watch'],true)) exit;
+    if (!in_array($action,['ghost_text_event','ghost_watch','ghost_text_status'],true)) exit;
     $pdo->mutate("ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40) DEFAULT NULL");
-    if ($action==='ghost_watch') {
+    if ($action!=='ghost_text_event') {
         if (isset($_SERVER['HTTP_X_TEST_OTHER_OWNER'])) $pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=101");
+        if (isset($_SERVER['HTTP_X_TEST_LEGACY'])) $pdo->mutate('UPDATE manager_prepared_replies SET ghost_id=NULL');
         $pdo->mutate('PRAGMA query_only=ON');
+        if (isset($_SERVER['HTTP_X_TEST_REVALIDATE'])) {
+            session_set_save_handler(new class extends SessionHandler {
+                private int $reads=0;
+                public function read(string $id): string|false {
+                    $raw=parent::read($id);
+                    if (++$this->reads!==2) return $raw;
+                    if ($_SERVER['HTTP_X_TEST_REVALIDATE']==='logout') return '';
+                    global $pdo;
+                    $mutation=$_SERVER['HTTP_X_TEST_REVALIDATE']==='owner'
+                        ? "UPDATE conversations SET manager_id=2 WHERE id=101"
+                        : "INSERT INTO messages SELECT 3,101,'inbound','customer','Новый вопрос',created_at,channel,metadata_json,NULL,NULL FROM messages WHERE id=2";
+                    $pdo->mutate("PRAGMA query_only=OFF; $mutation; PRAGMA query_only=ON");
+                    return $raw;
+                }
+            },true);
+        }
     } else $pdo->guard=false;
     require __DIR__.'/manager/api.php';
     exit;
@@ -189,7 +206,29 @@ test('Ghost impressions through the actual API require the session, CSRF, versio
   assert.equal((await watch({foreground:true},'stale'))[0],403);
   assert.equal((await watch({foreground:true,csrf:'invalid'}))[0],403);
   assert.equal((await watch({foreground:true},binding,{'X-Test-Other-Owner':'1'}))[0],404);
+  const inline={cabinet:'manager2',foreground:true,await_ready:true,include_ghost_status:true};
+  const deadline={cabinet:'manager3',foreground:true,await_ready:true,deadline_hint:true};
+  for(const [options,key,proof] of [[inline,'include_ghost_status',null],[deadline,'deadline_hint',binding]]){
+    for(const bad of ['true',1,false,null])assert.equal((await watch({...options,[key]:bad},proof))[0],422);
+    for(const bad of [{foreground:undefined},{await_ready:undefined},{latest_message_id:0}]){
+      assert.equal((await watch({...options,...bad},proof))[0],422);
+    }
+    assert.equal((await watch({...options,csrf:'invalid'},proof))[0],403);
+    assert.equal((await watch(options,proof,{'X-Test-Other-Owner':'1'}))[0],404);
+  }
+  assert.equal((await watch({...deadline,include_ghost_status:true}))[0],422);
+  assert.equal((await watch({...inline,deadline_hint:true},null))[0],422);
+  assert.equal((await watch(inline))[0],403);
+  assert.equal((await watch(deadline,null))[0],403);
   await assert.rejects(readFile(marker),{code:'ENOENT'});
+  for (const race of ['logout','owner']){
+    assert.deepEqual(await watch(inline,null,{'X-Test-Revalidate':race}),[404,{ok:false,error:'not_found'}]);
+  }
+  assert.deepEqual(await watch(inline,null,{'X-Test-Revalidate':'new'}),[200,{ok:true,changed:true,ready:false}]);
+  const legacy={action:'ghost_text_status',cabinet:'manager2'};
+  assert.deepEqual(await watch(legacy,null,{'X-Test-Revalidate':'owner'}),[404,{ok:false,error:'not_found'}]);
+  assert.deepEqual(await watch(legacy,null,{'X-Test-Revalidate':'new'}),
+    [200,{ok:true,draft_suggestion:null,ghost_pending:false}]);
   for(const cabinet of ['manager2','manager3']){
     assert.deepEqual(await watch({cabinet,foreground:true},cabinet==='manager3'?binding:null),[200,ready]);
     const focus=JSON.parse(await readFile(marker,'utf8'));
@@ -197,6 +236,21 @@ test('Ghost impressions through the actual API require the session, CSRF, versio
     assert.equal(focus.cabinet,cabinet);
     assert.ok(Number.isSafeInteger(focus.at_ms)&&focus.at_ms>0);
   }
+  assert.deepEqual(await watch(deadline),[200,ready]);
+  assert.deepEqual(await watch({...inline,include_ghost_status:undefined},null),[200,ready]);
+  assert.deepEqual(await watch({...inline,latest_message_id:1},null),[200,{ok:true,changed:true,ready:false}]);
+  assert.deepEqual(await watch(inline,null,{'X-Test-Pending':'1'}),[200,{...ready,ready:false}]);
+  const [http,combined]=await watch(inline,null);
+  assert.equal(http,200);
+  const [statusHttp,status]=await watch(legacy,null);
+  assert.equal(statusHttp,200);
+  assert.equal(status.draft_suggestion.ghost_id,ghost_id);
+  const [legacyHttp,oldJob]=await watch(legacy,null,{'X-Test-Legacy':'1'});
+  assert.equal(legacyHttp,200);
+  assert.equal(oldJob.draft_suggestion.ghost_id,ghost_id);
+  // Two independent fixtures can prepare the same proposal in different seconds.
+  assert.deepEqual(combined,{...ready,ghost_status:{...status,draft_suggestion:{
+    ...status.draft_suggestion,prepared_at:combined.ghost_status.draft_suggestion.prepared_at}}});
   assert.deepEqual(await watch({},binding,{'X-Test-Pending':'1'}),[200,{...ready,ready:false}]);
   assert.deepEqual(await watch({latest_message_id:1}),[200,{ok:true,changed:true,ready:false}]);
   assert.deepEqual(await watch({latest_message_id:0,cabinet:'manager2'},null),[200,{ok:true,changed:true,ready:false}]);

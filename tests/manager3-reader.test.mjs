@@ -508,7 +508,7 @@ test('live watch sees a new message beyond two minutes and follows its late Ghos
   assert.equal(probes.length,5);
 });
 
-async function timedWatch(t, openingStamp) {
+async function timedWatch(t, openingStamp, canWatch) {
   t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
   t.mock.method(performance,'now',()=>Date.now()-startTime);
   const next=recent();
@@ -518,8 +518,9 @@ async function timedWatch(t, openingStamp) {
     last_tourist_message_id:47,latest_message_id:47,draft:'Проверю вылет'}};
   const probes=[];
   let transcript=openingStamp?next:recent(), readyAt=Infinity;
-  const f=fixture({conversation:()=>transcript,watch:(_input,_signal,awaitReady)=>{
+  const f=fixture({conversation:()=>transcript,canWatch,watch:(_input,signal,awaitReady)=>{
     const request=delayed();
+    request.signal=signal;
     request.awaitReady=awaitReady===true;
     probes.push(request);
     return request.promise;
@@ -539,7 +540,123 @@ async function timedWatch(t, openingStamp) {
   }
   await f.reader.list('all');
   await f.reader.open(f.rows[0]);
-  return {f,probe,probes,next,setTranscript(value) { transcript=value; },readyAfter(ms) { readyAt=Date.now()+ms; }};
+  return {f,probe,probes,next,ready,setTranscript(value) { transcript=value; },readyAfter(ms) { readyAt=Date.now()+ms; }};
+}
+
+test('a late watch is cancelled at the earliest deadline before a single authorized conversation read',async t=>{
+  const {f,probe,probes,ready,setTranscript}=await timedWatch(t,'2026-12-12T12:00:00Z');
+  await probe(450,700,{waited:true,probe_in_ms:3510});
+  await probe(25,700,{waited:true,probe_in_ms:3000}); // A later estimate cannot postpone the first.
+  await probe(25,700,{waited:true});
+  await probe(25,700,{waited:true,probe_in_ms:1335});
+  await probe(25,700,{waited:true});
+  await advance(t,25);
+  const slow=probes.at(-1);
+  assert.equal(slow.awaitReady,true);
+  await advance(t,584);
+  assert.equal(Date.now()-startTime,4659);
+  assert.equal(slow.signal.aborted,false);
+  assert.equal(f.calls.length,2);
+  const pending=delayed();
+  setTranscript(pending.promise);
+  await advance(t,1);
+  assert.equal(slow.signal.aborted,true);
+  assert.deepEqual(f.calls[2],['detail',{conversation_id:11,before_id:0,open_unread:false}]);
+  slow.resolve({ok:true,ready:true,changed:true});
+  await advance(t,0);
+  assert.equal(f.calls.length,3);
+  assert.equal(f.views.at(-1).changed,undefined);
+  pending.resolve(ready);
+  await advance(t,80);
+  assert.equal(f.views.at(-1).ghost.text,'Проверю вылет');
+  assert.equal(f.views.filter(v=>v.state==='loading-conversation').length,1);
+  assert.equal(probes.length,6);
+  f.reader.clear();
+});
+
+test('a deadline in the gap checks only once and a miss never throttles a real wake',async t=>{
+  const {f,probe,probes,ready,setTranscript}=await timedWatch(t,'2026-12-12T12:00:00Z');
+  await probe(450,700,{waited:true,probe_in_ms:10});
+  await advance(t,10);
+  assert.equal(probes.length,1);
+  assert.equal(f.calls.length,3);
+  assert.equal(f.views.at(-1).ghost,undefined);
+  await advance(t,25);
+  assert.equal(probes.length,2);
+  probes.at(-1).resolve({ok:true,ready:false,changed:false,waited:true,probe_in_ms:0});
+  await advance(t,0);
+  assert.equal(f.calls.length,3);
+  setTranscript(ready);
+  await advance(t,450);
+  probes.at(-1).resolve({ok:true,ready:true,changed:false});
+  await advance(t,0);
+  assert.equal(f.calls.length,4);
+  assert.equal(f.views.at(-1).ghost.text,'Проверю вылет');
+  f.reader.clear();
+});
+
+test('a normal watch timeout before the deadline cannot defer the authorized check past it',async t=>{
+  const {f,probe,probes,ready,setTranscript}=await timedWatch(t,'2026-12-12T12:00:00Z');
+  await probe(450,700,{waited:true,probe_in_ms:3510});
+  await advance(t,25);
+  await advance(t,3000);
+  assert.equal(probes.at(-1).signal.aborted,true);
+  await advance(t,484);
+  assert.equal(f.calls.length,2);
+  setTranscript(ready);
+  await advance(t,1);
+  assert.equal(Date.now()-startTime,4660);
+  assert.equal(f.views.at(-1).ghost?.text,'Проверю вылет');
+  assert.equal(probes.length,2);
+  f.reader.clear();
+});
+
+test('a real wake supersedes the pending deadline without a second read',async t=>{
+  const {f,probe,probes,ready,setTranscript}=await timedWatch(t,'2026-12-12T12:00:00Z');
+  await probe(450,700,{waited:true,probe_in_ms:1100});
+  setTranscript(ready);
+  await probe(25,60,{waited:true,ready:true});
+  assert.equal(f.views.at(-1).ghost.text,'Проверю вылет');
+  await advance(t,900);
+  await advance(t,115);
+  assert.equal(probes.at(-1).signal.aborted,false);
+  assert.equal(f.calls.length,3);
+  f.reader.clear();
+});
+
+test('a new question drops the old deadline and can use a zero delay of its own',async t=>{
+  const {f,probe,probes,next,setTranscript}=await timedWatch(t,'2026-12-12T12:00:00Z');
+  await probe(450,700,{waited:true,probe_in_ms:100});
+  setTranscript({...next,messages:[...next.messages,
+    {id:48,conversation_id:11,sender_type:'customer',text:'Сегодня',created_at:'2026-12-12T12:00:01Z'}]});
+  await probe(25,0,{changed:true});
+  await advance(t,75);
+  assert.equal(f.calls.length,3);
+  assert.equal(probes.length,2);
+  await probe(375,0,{waited:true,probe_in_ms:0});
+  assert.equal(f.calls.length,4);
+  await probe(25,0,{waited:true,probe_in_ms:0});
+  assert.equal(f.calls.length,4);
+  f.reader.clear();
+});
+
+for(const change of ['blur','session','close']){
+  test('a stalled watch cannot request detail on a deadline after '+change,async t=>{
+    let active=true;
+    const {f,probe,probes}=await timedWatch(t,'2026-12-12T12:00:00Z',()=>active);
+    await probe(450,700,{waited:true,probe_in_ms:100});
+    await advance(t,25);
+    const slow=probes.at(-1);
+    if(change==='close')f.reader.clear();
+    if(change==='blur')active=false;
+    if(change==='session')f.session.generation++;
+    await advance(t,75);
+    assert.equal(slow.signal.aborted,true);
+    assert.equal(f.calls.length,2);
+    assert.equal(f.views.at(-1).state,change==='session'?'unavailable':'cleared');
+    await advance(t,5000);
+    assert.equal(probes.length,2);
+  });
 }
 
 test('live watch immediately reads the authorized detail on wake and re-arms only after an actual wait',async t=>{

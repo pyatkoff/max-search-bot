@@ -13,6 +13,10 @@ final class ManagerGhostSignal
     private const TOPIC_BYTES=32;
     private const WINDOW_NS=700000000;
     private const TICK_US=15000;
+    // Reserve delivery time before five seconds if the publisher cannot
+    // reach this host. Only the hold spanning this one instant may check.
+    private const CHECK_AT_MS=4740;
+    private const FINAL_READ_US=40000;
 
     private function __construct(private $owner,private $slot,private int $deadline){}
 
@@ -61,13 +65,30 @@ final class ManagerGhostSignal
     }
 
     /** True only after sleeping. A signal in the subscription race gets an immediate recheck. */
-    public function wait(): bool
+    public function wait(?int $receivedMs=null,?Closure $stillPending=null): bool
     {
         $slept=false;
         try{
+            $check=null;
+            if($receivedMs!==null&&$stillPending!==null){
+                $until=$receivedMs+self::CHECK_AT_MS-(int)floor(microtime(true)*1000);
+                if($until>0&&$until<=intdiv(self::WINDOW_NS,1000000)){
+                    $target=hrtime(true)+$until*1000000;
+                    if($target+self::FINAL_READ_US*1000<$this->deadline)$check=$target;
+                }
+            }
             while(!connection_aborted()&&session_status()!==PHP_SESSION_ACTIVE){
-                $remaining=intdiv($this->deadline-hrtime(true),1000);
+                $now=hrtime(true);
+                $remaining=intdiv($this->deadline-$now,1000);
                 if($remaining<=0||(@fstat($this->slot)['size']??null)!==self::TOPIC_BYTES)break;
+                if($check!==null){
+                    if($now>=$check){
+                        $check=null;
+                        if($remaining>self::FINAL_READ_US&&!$stillPending())break;
+                        continue;
+                    }
+                    $remaining=min($remaining,max(1,intdiv($check-$now,1000)));
+                }
                 usleep(min(self::TICK_US,$remaining));
                 $slept=true;
             }

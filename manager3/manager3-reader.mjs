@@ -309,6 +309,9 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
     }
     let waitUntil = waitDeadline(ageAtOpen);
     let shortIntervals = 0;
+    // The server knows the actual receipt time. Its earliest hint bounds
+    // one watch for this question, independent of the client's wall clock.
+    let probeAt = Infinity, probed = false;
     function current() {
       if (ticket !== intent || selection.aborted) return false;
       requireValid(opened === row && matches(scope(), session));
@@ -316,7 +319,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       clear();
       return false;
     }
-    function schedule(started, waited = false) {
+    function schedule(started, waited = false, probe = false) {
       if (ticket !== intent || selection.aborted) return;
       const {view, questionId, questionTime} = snapshot;
       const now = Date.now(), time = parseMessageTime(questionTime);
@@ -330,12 +333,15 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         // Re-arm quickly after a held request. Even a spurious immediate
         // receipt cannot raise the existing per-question probe rate.
         const short = Math.max(70, Math.ceil(160 - elapsed));
-        if (waited && elapsed >= 425 && end < waitUntil) delay = 25;
+        if (probe || (waited && elapsed >= 425 && end < waitUntil)) delay = 25;
         else if (age >= 2000 && age + short <= 4800 && shortIntervals < 18) {
           ++shortIntervals;
           delay = short;
         } else delay = Math.max(100, Math.ceil(450 - elapsed));
       }
+      // Even if an earlier watch hits its own timeout, backoff must not
+      // postpone this one check. The next tick revalidates the selection.
+      if (Number.isFinite(probeAt)) delay = Math.min(delay, Math.max(0, Math.ceil(probeAt - performance.now())));
       followUp = setTimeout(tick, delay);
       followUp.unref?.();
     }
@@ -344,30 +350,50 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       const started = performance.now();
       // Timing out a probe must not cancel the user's selected conversation.
       // Switching away, however, aborts either stage of this exact read.
-      const attempt = new AbortController();
+      let attempt = new AbortController();
       const cancel = () => attempt.abort();
       selection.addEventListener('abort', cancel, {once:true});
       const failed = Symbol();
       const read = (start, limit) => boundedManagerRead(attempt, start, limit).catch(() => failed);
-      let waited = false;
+      let waited = false, probe = false;
       try {
         if (!current()) return;
         const {view, questionId} = snapshot;
         const latest = view.messages.at(-1)?.id ?? 0;
         const awaitReady = !stale && !!questionId && !view.ghost && started < waitUntil && Date.now() >= detailAfter;
-        const status = await read(signal => readGhostWatch({
-          conversation_id:row.id, latest_message_id:latest
-        }, signal, awaitReady), 3000);
-        if (!current()) return;
-        if (status === failed) { failures++; return; }
-        requireValid(status?.ok === true && typeof status.changed === 'boolean' && typeof status.ready === 'boolean');
-        waited = awaitReady && status.waited === true && !status.changed && !status.ready;
-        if (!stale && !status.changed &&
-            (!status.ready || view.ghost?.expiresAt > Date.now() || Date.now() < detailAfter)) {
-          failures = 0;
-          return;
+        const remaining = Math.ceil(probeAt - started);
+        let changed = false;
+        probe = remaining <= 0;
+        if (!probe) {
+          const status = await read(signal => readGhostWatch({
+            conversation_id:row.id, latest_message_id:latest
+          }, signal, awaitReady), Math.min(3000,remaining));
+          if (!current()) return;
+          if (status === failed) {
+            if (!attempt.signal.aborted || remaining > 3000) { failures++; return; }
+            // End the held watch before starting the ordinary authorized
+            // read. A late response cannot race it or revoke this selection.
+            attempt = new AbortController();
+            probe = true;
+          } else {
+            requireValid(status?.ok === true && typeof status.changed === 'boolean' && typeof status.ready === 'boolean');
+            changed = status.changed;
+            waited = awaitReady && status.waited === true && !changed && !status.ready;
+            if (waited && !probed && Number.isInteger(status.probe_in_ms)
+                && status.probe_in_ms >= 0 && status.probe_in_ms <= 4660) {
+              probeAt = Math.min(probeAt, performance.now() + status.probe_in_ms);
+            }
+            probe = !changed && !status.ready && performance.now() >= probeAt;
+            if (!probe && !stale && !changed &&
+                (!status.ready || view.ghost?.expiresAt > Date.now() || Date.now() < detailAfter)) {
+              failures = 0;
+              return;
+            }
+          }
         }
-        if (status.changed && !stale) {
+        probeAt = Infinity;
+        if (probe) probed = true;
+        if (changed && !stale) {
           stale = true;
           clearTimeout(expiry);
           const {ghost, ...previous} = view;
@@ -384,10 +410,11 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         requireValid(result?.ok === true && positiveId(result.viewer_id) === session.actor);
         const next = transcript(result, row);
         if (!current()) return;
-        if (status.changed && (next.view.messages.at(-1)?.id ?? 0) === latest) { failures++; return; }
+        if (changed && (next.view.messages.at(-1)?.id ?? 0) === latest) { failures++; return; }
         const replace = stale || questionId !== next.questionId || !sameTranscript(view,next.view);
         if (!replace) next.view.messages = view.messages;
         if (next.questionId !== questionId) {
+          probed = false;
           detectedAt = next.questionId ? performance.now() : null;
           const recordedAt = parseMessageTime(next.questionTime);
           waitUntil = waitDeadline(recordedAt === null ? 0 : Date.now() - recordedAt);
@@ -402,12 +429,12 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         // A candidate can be ineligible for this viewer. Throttle only the
         // large reread of the same version, never detection of new messages.
         failures = 0;
-        detailAfter = !replace && !next.view.ghost ? Date.now() + 2500 : 0;
+        detailAfter = !probe && !replace && !next.view.ghost ? Date.now() + 2500 : 0;
       } catch {
         if (ticket === intent) clear('unavailable');
       } finally {
         selection.removeEventListener('abort', cancel);
-        schedule(started, waited);
+        schedule(started, waited, probe);
       }
     }
     schedule();

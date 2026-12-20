@@ -389,6 +389,11 @@
     if(!live&&(!pending()||probe.next>=legacyGhostDelays.length))return;
     const current=()=>ghostProbe===probe&&sameContext(scope)&&ghostChatActive()
       &&Number(S.detail.messages?.at(-1)?.id??0)===latestId&&(live?S.detail.ghost_watch===true:pending());
+    // A held status belongs to one focused interval, even across blur/refocus
+    // on the same conversation. Capture the snapshot at dispatch, not at scheduling.
+    let included=null;
+    const canApply=()=>!ghostEditorBlocked()&&(!included
+      ||included.view===foreground&&included.view.key===foregroundKey());
     const read=async action=>{
       const controller=probe.controller=typeof AbortController==='function'?new AbortController():null;
       const timer=controller&&setTimeout(()=>controller.abort(),3000);
@@ -397,8 +402,10 @@
         const watching=action==='ghost_watch';
         const focused=watching&&foreground&&foreground.key===foregroundKey();
         const wait=focused&&canWait();
+        if(wait)included={detail:S.detail,view:foreground};
         const result=await api(action,{conversation_id:scope.conversationId,latest_message_id:latestId,
-          ...(watching?{cabinet:'manager2'}:{}),...(focused?{foreground:true}:{}),...(wait?{await_ready:true}:{})},
+          ...(watching?{cabinet:'manager2'}:{}),...(focused?{foreground:true}:{}),
+          ...(wait?{await_ready:true,include_ghost_status:true}:{})},
           {isCurrent:current,signal:controller?.signal});
         probe.waited=wait&&result?.ok===true&&result.waited===true&&result.changed===false&&result.ready===false;
         return result;
@@ -425,6 +432,7 @@
       probe.startedAt=performance.now();
       probe.reading=true;
       try{
+        let observed,result;
         if(live){
           const watch=await read('ghost_watch');
           if(!current())return;
@@ -443,12 +451,25 @@
           }
           probe.staleId=null;
           if(!watch.ready)probe.emptySnapshot=null;
-          if(!watch.ready||!latestId||S.detail.draft_suggestion||probe.emptySnapshot===S.detail||ghostEditorBlocked()){
+          if(!watch.ready||!latestId||S.detail.draft_suggestion||probe.emptySnapshot===S.detail||!canApply()){
             probe.failures=0;return;
           }
+          if(included&&Object.hasOwn(watch,'ghost_status')){
+            observed=included.detail;
+            result=watch.ghost_status;
+            const draft=result?.draft_suggestion;
+            if(result?.ok!==true||typeof result.ghost_pending!=='boolean'
+              ||draft!==null&&(result.ghost_pending||draft?.state!=='ready'||draft.latest_message_id!==latestId)){
+              ++probe.failures;return;
+            }
+          }
         }
-        let observed=S.detail,result=await read('ghost_text_status');
-        if(!current())return;
+        if(!result){
+          // Older servers and ordinary watches supply only a readiness hint.
+          observed=S.detail;
+          result=await read('ghost_text_status');
+        }
+        if(!current()||!canApply())return;
         if(!result?.ok){++probe.failures;return}
         probe.failures=0;
         if(S.detail!==observed){
@@ -458,7 +479,7 @@
           probe.rechecked=true;
           observed=S.detail;
           result=await read('ghost_text_status');
-          if(!current()||S.detail!==observed||!result?.ok)return;
+          if(!current()||!canApply()||S.detail!==observed||!result?.ok)return;
         }
         if(observed.draft_suggestion)return;
         if(result.draft_suggestion?.latest_message_id===latestId)observed.draft_suggestion=result.draft_suggestion;
