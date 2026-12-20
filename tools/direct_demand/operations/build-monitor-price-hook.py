@@ -41,10 +41,36 @@ extra_rows = addon['rows']
 assert addon['schema_version'] == 1 and addon['source_run'] == 48061210170
 assert len(extra_rows) == 43 and len({r['tourvisor_hotel_id'] for r in rows + extra_rows}) == len(rows) + 43
 assert len({r['posts'][c] for r in rows + extra_rows for c in ('max','telegram')}) == 2 * (len(rows) + 43)
+# Historical HOTEL evidence confirms an existing XML destination only. Never
+# add these addresses to the transferred post editor or to the receipt roster.
+hotel_xml = (root / 'monitor-price-hotel-xml-evidence.json').read_bytes()
+if (hashlib.sha256(hotel_xml).hexdigest() != '93502a6b6e95d318737e5b06e5defc1bcfab173ae2fef34c621a8d3fcf77f305'
+        or feed55_sha != '178cbce4cabe82cc84a6d6b9ccf2f40882987193283d4667bae584ab1ef6b8e3'):
+    raise ValueError('HOTEL XML evidence or FEED55 changed')
+xml_scope = {}
+transfers = json.loads((root / 'monitor-price-transferred-204-bindings.json').read_bytes())['rows']
+for route in json.loads(hotel_xml)['rows']:
+    tv = route['tvid']
+    original, = (r for r in extra_rows if r['tourvisor_hotel_id'] == tv)
+    if (tv in xml_scope or route['price_write_authorized'] is not False
+            or route['blocked'] != (tv == 1589) or route['app_route'] != (tv != 1589)
+            or route['url'] != 'https://t.me/anytour/' + str(route['mid'])
+            or original['posts']['telegram'] != route['source_url']
+            or original['feed_binding']['destinations']['telegram'] != route['source_url']
+            or any(t['tvid'] == tv or t['target_url'] == route['url']
+                   or t['publication_id'] == route['publication_id'] for t in transfers)):
+        raise ValueError('invalid or overlapping HOTEL XML route')
+    fields = ('source_url','source_publication_id','source_version','url','publication_id','version','mid','blocked')
+    xml_scope[tv] = {k: route[k] for k in fields}
+    encoded_row = json.dumps(original, ensure_ascii=False, separators=(',', ':')).encode()
+    xml_scope[tv]['row_sha256'] = hashlib.sha256(encoded_row).hexdigest()
+if set(xml_scope) != {236, 1589, 2522, 2794, 26844, 64918, 73082}:
+    raise ValueError('unexpected HOTEL XML scope')
 compressed_feed55 = io.BytesIO()
 with gzip.GzipFile(fileobj=compressed_feed55, mode='wb', mtime=0) as archive:
     archive.write(feed55_scope)
 values = {'HOOK_ACCEPTED_BASE': '8164359eba9a633f3f25d743e534386ecffe622f',
+          'HOOK_HOTEL_XML_B64': base64.b64encode(json.dumps(xml_scope).encode()).decode(),
           'HOOK_ROSTER_COUNT': len(rows),
           'HOOK_ROSTER_GZIP_B64': base64.b64encode(packed_roster).decode(),
           'HOOK_FEED55_SCOPE_SHA256': feed55_sha,

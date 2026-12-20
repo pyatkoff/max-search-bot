@@ -802,7 +802,8 @@ function hook_attempt_verified_feed_hashes(string $xml,string $file,array $bindi
 }
 
 /** Telegram GET from the public copy. Match the exact message and its existing keyboard. */
-function hook_attempt_telegram_caption(string $html, string $channel, string $mid, string $button): string {
+function hook_attempt_telegram_caption(string $html, string $channel, string $mid, string $button,
+    string $label='✈️ Узнать стоимость тура'): string {
     $dom=new DOMDocument();
     hook_need(@$dom->loadHTML('<?xml encoding="UTF-8">'.$html,LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING),'hook_attempt_telegram_read_invalid');
     $xpath=new DOMXPath($dom);
@@ -815,7 +816,7 @@ function hook_attempt_telegram_caption(string $html, string $channel, string $mi
     $buttons=$xpath->query($withClass('tgme_widget_message_inline_button'),$root);
     hook_need($texts->length===1 && $photos->length===1 && $buttons->length===1
         && $buttons->item(0)->getAttribute('href')===$button
-        && trim($buttons->item(0)->textContent)==='✈️ Узнать стоимость тура','hook_attempt_telegram_read_invalid');
+        && trim($buttons->item(0)->textContent)===$label,'hook_attempt_telegram_read_invalid');
     $caption='';
     foreach ($texts->item(0)->childNodes as $node) $caption.=$dom->saveHTML($node);
     return html_entity_decode(strip_tags(preg_replace('~<br\s*/?>~i',"\n",$caption)),ENT_QUOTES | ENT_HTML5,'UTF-8');

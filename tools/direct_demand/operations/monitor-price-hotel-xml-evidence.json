@@ -1,0 +1,209 @@
+{
+  "app_sha": "8c2498733aff934ac445094e6d0aa864da818607",
+  "price_scope": "https://github.com/pyatkoff/max-search-bot/pull/1979",
+  "price_sha256": "d5e489e8878e8c04630bc8be0d8c27c1f5b75d553f82b98f98452cdd79923564",
+  "price_write_authorized": false,
+  "registry_read_required": true,
+  "rows": [
+    {
+      "app_route": true,
+      "block_reason": null,
+      "blocked": false,
+      "evidence_sha256": "a88d4d35110efe01b2e63e51e5f35e45d646936fc1bbf1b5031c7c48cc93ec56",
+      "evidence_url": "https://github.com/pyatkoff/max-search-bot/blob/fc8e6aaa75181c24d58fbf55a6f843c657235add/docs/evidence/hotel-transfer/45412108128/telegram-ad-routes-17-plus-2-plus-40.json",
+      "hash_scope": "manifest",
+      "max_post_hold": null,
+      "mid": 1074,
+      "native": {
+        "artifact_sha256": "b9c8555058485a086ffd421ce21b703c760c599a42075dd5e8a9580211a39aba",
+        "head_sha": "5e0eeefd0a673fe492329a21f980351f80c2eccb",
+        "job_url": "https://github.com/pyatkoff/max-search-bot/actions/runs/45412108128/job/138508371647"
+      },
+      "price_write_authorized": false,
+      "public": {
+        "artifact_sha256": "876fc0f6b4cb1838ba67b9375633a52ae91ec2cf98e7995d1c70040231c2abb1",
+        "head_sha": "5e0eeefd0a673fe492329a21f980351f80c2eccb",
+        "job_url": "https://github.com/pyatkoff/max-search-bot/actions/runs/45412965030/job/138511418394"
+      },
+      "publication_id": 3783,
+      "source_publication_id": 2370,
+      "source_url": "https://t.me/any_toour/1110",
+      "source_version": 8079,
+      "tvid": 236,
+      "url": "https://t.me/anytour/1074",
+      "version": 14359
+    },
+    {
+      "app_route": false,
+      "block_reason": "APP_route_absent_despite_HOTEL_and_XML",
+      "blocked": true,
+      "evidence_sha256": "dee8c484575c878c88183fda8eb715055ba4cbded724d72a8c23040eed6ce6b5",
+      "evidence_url": "https://github.com/pyatkoff/max-search-bot/issues/1566#issuecomment-7488222890",
+      "hash_scope": "github_comment_utf8",
+      "max_post_hold": "protected_post",
+      "mid": 1089,
+      "native": {
+        "artifact_sha256": "be2c95cf2fc02ad8e08eb3f377f65313582852df78897aec159a2935bac8ccec",
+        "head_sha": "f9c226653ec989e99b44b431828dbc8a9565e166",
+        "job_url": "https://github.com/pyatkoff/max-search-bot/actions/runs/48135445717/job/147722714757"
+      },
+      "price_write_authorized": false,
+      "public": {
+        "artifact_sha256": "fd6fde17651bdab700fc390cd14141fa7969646362e6e07e53ed30a39d1f9fa1",
+        "head_sha": "f9c226653ec989e99b44b431828dbc8a9565e166",
+        "job_url": "https://github.com/pyatkoff/max-search-bot/actions/runs/48136241572/job/147725385039"
+      },
+      "publication_id": 4282,
+      "source_publication_id": 2360,
+      "source_url": "https://t.me/any_toour/1106",
+      "source_version": 8069,
+      "tvid": 1589,
+      "url": "https://t.me/anytour/1089",
+      "version": 22715
+    },
+    {
+      "app_route": true,
+      "block_reason": null,
+      "blocked": false,
+      "evidence_sha256": "e8f32f0d3686da7f9e3dcddac04b2e04d636898c2c21879f68217ce4b3afc6de",
+      "evidence_url": "https://github.com/pyatkoff/max-search-bot/pull/1699#issuecomment-7151188588",
+      "hash_scope": "github_comment_utf8",
+      "max_post_hold": null,
+      "mid": 1120,
+      "native": {
+        "artifact_sha256": "57da3588ddd111dfaf28fa74249b4cef7d5bd26aeb914d9c586f55e55c0616fa",
+        "head_sha": "b0d996f26f2291bc0a8bdc3cbdddae7ec1ab0a2f",
+        "job_url": "https://github.com/pyatkoff/max-search-bot/actions/runs/45533762784/job/138935227044"
+      },
+      "price_write_authorized": false,
+      "public": {
+        "artifact_sha256": "0e7ea775accfb1bef47b9824ff3f66b874d0688a25627d9832e463dcb5d2531f",
+        "head_sha": "b0d996f26f2291bc0a8bdc3cbdddae7ec1ab0a2f",
+        "job_url": "https://github.com/pyatkoff/max-search-bot/actions/runs/45533991881/job/138935978914"
+      },
+      "publication_id": 3818,
+      "source_publication_id": 2248,
+      "source_url": "https://t.me/any_toour/1049",
+      "source_version": 7777,
+      "tvid": 2522,
+      "url": "https://t.me/anytour/1120",
+      "version": 14394
+    },
+    {
+      "app_route": true,
+      "block_reason": null,
+      "blocked": false,
+      "evidence_sha256": "e8f32f0d3686da7f9e3dcddac04b2e04d636898c2c21879f68217ce4b3afc6de",
+      "evidence_url": "https://github.com/pyatkoff/max-search-bot/pull/1699#issuecomment-7151188588",
+      "hash_scope": "github_comment_utf8",
+      "max_post_hold": "protected_post",
+      "mid": 768,
+      "native": {
+        "artifact_sha256": "57da3588ddd111dfaf28fa74249b4cef7d5bd26aeb914d9c586f55e55c0616fa",
+        "head_sha": "b0d996f26f2291bc0a8bdc3cbdddae7ec1ab0a2f",
+        "job_url": "https://github.com/pyatkoff/max-search-bot/actions/runs/45533762784/job/138935227044"
+      },
+      "price_write_authorized": false,
+      "public": {
+        "artifact_sha256": "0e7ea775accfb1bef47b9824ff3f66b874d0688a25627d9832e463dcb5d2531f",
+        "head_sha": "b0d996f26f2291bc0a8bdc3cbdddae7ec1ab0a2f",
+        "job_url": "https://github.com/pyatkoff/max-search-bot/actions/runs/45533991881/job/138935978914"
+      },
+      "publication_id": 3819,
+      "source_publication_id": 2265,
+      "source_url": "https://t.me/any_toour/1056",
+      "source_version": 7794,
+      "tvid": 2794,
+      "url": "https://t.me/anytour/768",
+      "version": 14395
+    },
+    {
+      "app_route": true,
+      "block_reason": null,
+      "blocked": false,
+      "evidence_sha256": "a88d4d35110efe01b2e63e51e5f35e45d646936fc1bbf1b5031c7c48cc93ec56",
+      "evidence_url": "https://github.com/pyatkoff/max-search-bot/blob/fc8e6aaa75181c24d58fbf55a6f843c657235add/docs/evidence/hotel-transfer/45412108128/telegram-ad-routes-17-plus-2-plus-40.json",
+      "hash_scope": "manifest",
+      "max_post_hold": "protected_post",
+      "mid": 799,
+      "native": {
+        "artifact_sha256": "b9c8555058485a086ffd421ce21b703c760c599a42075dd5e8a9580211a39aba",
+        "head_sha": "5e0eeefd0a673fe492329a21f980351f80c2eccb",
+        "job_url": "https://github.com/pyatkoff/max-search-bot/actions/runs/45412108128/job/138508371647"
+      },
+      "price_write_authorized": false,
+      "public": {
+        "artifact_sha256": "876fc0f6b4cb1838ba67b9375633a52ae91ec2cf98e7995d1c70040231c2abb1",
+        "head_sha": "5e0eeefd0a673fe492329a21f980351f80c2eccb",
+        "job_url": "https://github.com/pyatkoff/max-search-bot/actions/runs/45412965030/job/138511418394"
+      },
+      "publication_id": 3777,
+      "source_publication_id": 2247,
+      "source_url": "https://t.me/any_toour/1048",
+      "source_version": 7776,
+      "tvid": 26844,
+      "url": "https://t.me/anytour/799",
+      "version": 14353
+    },
+    {
+      "app_route": true,
+      "block_reason": null,
+      "blocked": false,
+      "evidence_sha256": "a88d4d35110efe01b2e63e51e5f35e45d646936fc1bbf1b5031c7c48cc93ec56",
+      "evidence_url": "https://github.com/pyatkoff/max-search-bot/blob/fc8e6aaa75181c24d58fbf55a6f843c657235add/docs/evidence/hotel-transfer/45412108128/telegram-ad-routes-17-plus-2-plus-40.json",
+      "hash_scope": "manifest",
+      "max_post_hold": null,
+      "mid": 1020,
+      "native": {
+        "artifact_sha256": "8029b9413ba563c32e5ac331447141e87324ec5a68297fc4830930302c6765e0",
+        "head_sha": "5e0eeefd0a673fe492329a21f980351f80c2eccb",
+        "job_url": "https://github.com/pyatkoff/max-search-bot/actions/runs/45411940356/job/138507781796"
+      },
+      "price_write_authorized": false,
+      "public": {
+        "artifact_sha256": "c468fd465dc4729daa307ce7bde67d3e9cf8cdeaae198df5444894a469992158",
+        "head_sha": "5e0eeefd0a673fe492329a21f980351f80c2eccb",
+        "job_url": "https://github.com/pyatkoff/max-search-bot/actions/runs/45412058830/job/138508197950"
+      },
+      "publication_id": 3767,
+      "source_publication_id": 2245,
+      "source_url": "https://t.me/any_toour/1046",
+      "source_version": 7774,
+      "tvid": 64918,
+      "url": "https://t.me/anytour/1020",
+      "version": 14343
+    },
+    {
+      "app_route": true,
+      "block_reason": null,
+      "blocked": false,
+      "evidence_sha256": "116bc4714e321c993e58eefc76d103795f035d824317c12c49406da2a48829d8",
+      "evidence_url": "https://github.com/pyatkoff/max-search-bot/pull/1699#issuecomment-7175255660",
+      "hash_scope": "github_comment_utf8",
+      "max_post_hold": "protected_post",
+      "mid": 588,
+      "native": {
+        "artifact_sha256": "6f991f97417b4167360ff47aff1a1b943a85914edd949271a6a1e543873a39c9",
+        "head_sha": "fe28a6383d16139691300821dd4ce768a9c2d096",
+        "job_url": "https://github.com/pyatkoff/max-search-bot/actions/runs/45704784247/job/139523857518"
+      },
+      "price_write_authorized": false,
+      "public": {
+        "artifact_sha256": "8336cee7e6982b759b453086fa799d9180756b5b6f5404319651350f37a36c3a",
+        "head_sha": "69116d7ada19a3d6487670568bb3e91e674a232a",
+        "job_url": "https://github.com/pyatkoff/max-search-bot/actions/runs/45705326204/job/139525694642"
+      },
+      "publication_id": 3871,
+      "source_publication_id": 2204,
+      "source_url": "https://t.me/any_toour/1025",
+      "source_version": 7733,
+      "tvid": 73082,
+      "url": "https://t.me/anytour/588",
+      "version": 15606
+    }
+  ],
+  "schema": 1,
+  "scope": "Historical HOTEL Telegram transfer evidence only. No write permission. Version at acceptance only.",
+  "source_sha256": "ea05b7c766e0dbc459e79bc473ff4867d7441733492a96b9968bb33771306a3a",
+  "source_url": "https://github.com/pyatkoff/max-search-bot/blob/495aaeb28dabf661047ac594c761a100b11a2b8e/tools/direct_demand/operations/price-feed55-source-addresses.csv"
+}
