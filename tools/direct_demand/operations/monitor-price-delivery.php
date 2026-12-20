@@ -219,7 +219,7 @@ function delivery_telegram(array $row,array $snapshot,array $price,array &$state
     $context=hook_context($row,$registry,null,true);
     $p=$context['telegram'];
     hook_need(time()+15<$until,'hook_route_deadline');
-    hook_route_check('telegram','provider',$row['posts']['telegram'],hook_route_provider_url('telegram',$p));
+    // Check route and caption on the same fresh public copy immediately before the permit.
     $r=array_intersect_key($row,array_flip(['key','hotel_id','tourvisor_hotel_id','logical_id','original_publication_operation','cover_sha256']));$r['channel_texts']=[];
     if(array_key_exists('legacy_proof',$row)){$r['legacy_proof']=$row['legacy_proof'];$r['posts']=$row['posts'];}
     if(array_key_exists('caption_proof',$row)){$r['caption_proof']=$row['caption_proof'];$r['posts']=$row['posts'];}
@@ -232,7 +232,7 @@ function delivery_telegram(array $row,array $snapshot,array $price,array &$state
     $plan=['publication_id'=>(int)$p['publication_id'],'version_id'=>(int)$p['version_id'],
         'mid'=>$p['external_message_id'],'url'=>$row['posts']['telegram'],'old'=>hash('sha256',$old),
         'target'=>hash('sha256',$text),'photo'=>hook_attempt_photo($p['snapshot']),'button'=>ChannelPostButtonTransport::buttonUrl($p)];
-    hook_need($plan['photo']!==null && $plan['button']!=='' && hook_attempt_post_readback($registry,'telegram',$plan,$price['record_id'])==='old',
+    hook_need($plan['photo']!==null && $plan['button']!=='' && hook_attempt_post_readback($registry,'telegram',$plan,$price['record_id'],null,$until)==='old',
         'telegram_original_changed');
     $until=min($until,$permit());
     hook_need(hook_runtime()===$installed,'hook_native_runtime_changed');
@@ -369,6 +369,55 @@ function delivery_distinct_observation(array $hold,int $at,array $price):bool {
     return monitor_price_time($price['observed_at'])>$at && monitor_price_operation($price)!==$hold['operation'];
 }
 
+/** Select at most the original number of distinct pairs for both writers combined.
+ * Keep over-limit pairs first in the next scan, without altering any delivery marks. */
+function delivery_admit_batch(array $batch,int $remaining,array &$out):array {
+    if(count($batch)<=$remaining)return $batch;
+    $out['bounded_pass_stopped']=true;
+    foreach(array_slice($batch,$remaining,null,true) as $tv=>$_){
+        $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>'delivery_pair_limit'];
+    }
+    return array_slice($batch,0,$remaining,true);
+}
+
+function delivery_order_telegram(array $queue,array $state,array $receipt):array {
+    $rank=$state['telegram_checked']??[];
+    uksort($queue,static fn($a,$b)=>($rank[$a]??0)<=>($rank[$b]??0));
+    // Keep an oldest-first turn for every round. A queued offer would otherwise
+    // skip the earlier original-only read until its normal turn, possibly for days.
+    $started=monitor_hook_preflight_utc_time($receipt['collection_started_at']??null);
+    if($started!==null){
+        $prior=$waiting=$ordered=[];
+        foreach($queue as $tv=>[,,$price]){
+            $pending=$state['telegram_pending'][$tv]??null;
+            if($pending!==null){
+                $source=$pending['receipt_sha256']??null;
+                if(is_string($source) && preg_match('/\A[a-f0-9]{64}\z/D',$source)===1
+                    && $source!==$receipt['receipt_sha256'])$prior[]=$tv;
+                continue;
+            }
+            $xml=$state['xml_confirmed'][$tv]??null;
+            $tg=$state['telegram_confirmed'][$tv]??null;
+            // Only a previously confirmed, identical XML observation can be waiting.
+            if(isset($xml['at'],$xml['record_id'],$xml['price'],$xml['observed_at'],$tg['record_id'],$tg['observed_at'])
+                && $xml['record_id']===$price['record_id']
+                && $xml['price']===$price['price'] && $xml['observed_at']===$price['observed_at']
+                && (monitor_hook_preflight_utc_time($xml['at'])??$started)<$started){
+                try{if(delivery_newer($tg,$price))$waiting[]=$tv;}
+                catch(RuntimeException|TypeError){continue;} // Leave malformed marks to the regular guard.
+            }
+        }
+        foreach(array_keys($queue) as $i=>$oldest){
+            foreach([$prior[$i]??null,$waiting[$i]??null,$oldest] as $id){
+                if($id!==null)$ordered[$id]=$queue[$id];
+            }
+        }
+        $queue=$ordered;
+        unset($ordered,$prior,$waiting);
+    }
+    return $queue;
+}
+
 function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $policy,array &$state,$lock,
     string $installed,array $receipt,Closure $permit,array &$out):void {
     hook_need(preg_match('/^[a-f0-9]{64}$/D',$receipt['receipt_sha256']??'')===1
@@ -376,6 +425,12 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
         && is_string($receipt['collector_run_id']??null)
         && ($receipt['collector_run_id']??null)===($state['nightly_cycle']['collector_run_id']??null)
         && ($state['nightly_cycle']['state']??null)==='started','hook_native_receipt_changed');
+    $scanLimit=$policy['pair_limit'];
+    if(count($roster)===1043){
+        hook_need($scanLimit===1000 && ($out['feed55_admitted_pairs']??null)===43,'hook_feed55_scope_changed_stop');
+        // Only the pinned and admitted extension can expand the read side.
+        $scanLimit=count($roster);
+    }
     $out['channel_delivery']=['max'=>['mode'=>'mini_app_read_only','post_writes'=>0],'xml'=>[],'telegram'=>[]];
     $until=min($policy['admit_until'],$receipt['deadline']-300);
     $out['snapshot_reads']=0;
@@ -407,7 +462,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             return (new ChannelPostRegistryService(ConversationDb::connection()))->publication($id);
         });
     };
-    foreach(array_chunk(array_slice($roster,0,$policy['pair_limit']),25) as $rows){
+    foreach(array_chunk(array_slice($roster,0,$scanLimit),25) as $rows){
         if(time()>=$cutoff){$out['bounded_pass_stopped']=true;break;}
         // Keep the original scan boundaries and rotation, even for an entirely held group.
         $wanted=[];$scoped=[];
@@ -430,7 +485,6 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             $tv=$row['tourvisor_hotel_id'];
             if(!in_array($tv,[630,1582,66860,68661],true) && isset($state['telegram_pending'][$tv]))$originals[$tv]=$row['posts']['telegram']??null;
             $out['scanned_pairs']++;
-            $state['delivery_scanned'][$tv]=['at'=>gmdate('c')];
             if(delivery_held($state,$tv) && !isset($scoped[$tv])){
                 $out['held_pairs']++;$out['held_ids'][]=$tv;continue;
             }
@@ -453,6 +507,12 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                 $batch[$tv]=[$row,$snapshot,$price];
             }catch(Throwable $error){$out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>delivery_reason($error)];}
         }
+        $admitted=delivery_admit_batch($batch,$policy['pair_limit']-count($queue),$out);
+        foreach($rows as $row){
+            $tv=$row['tourvisor_hotel_id'];
+            if(!isset($batch[$tv]) || isset($admitted[$tv]))$state['delivery_scanned'][$tv]=['at'=>gmdate('c')];
+        }
+        $batch=$admitted;
         $queue+=$batch;
         if($batch && $xmlReady && time()<$cutoff){
             $xmlReady=delivery_guard(function()use($batch,&$state,$lock,$installed,$receipt,$permit,&$out,$cutoff){
@@ -480,13 +540,12 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             delivery_confirm_telegram($tv,$registry,$state,$lock,$out,true);
         },$out,'prior_telegram',$tv);
     }
-    $rank=$state['telegram_checked']??[];
-    uksort($queue,static fn($a,$b)=>($rank[$a]??0)<=>($rank[$b]??0));
+    $queue=delivery_order_telegram($queue,$state,$receipt);
     $groups=array_chunk($queue,25,true);
     $index=[];
     foreach($groups as $i=>$group)foreach($group as $id=>$item)$index[$id]=$i;
     $exports=[];
-    $reload=static function(int $tv)use($index,$groups,&$exports,$today,$read,$until,&$out):array {
+    $reload=static function(int $tv)use($index,&$groups,&$exports,$today,$read,$until,&$out):array {
         hook_need(time()+15<$until,'hook_route_deadline');
         $i=$index[$tv];
         if(!isset($exports[$i])){
@@ -500,14 +559,20 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
         return $exports[$i][$tv];
     };
     $deferred=[];
+    $checked=0;
     foreach($queue as $tv=>[$row,$snapshot,$price]){
         if(time()+15>=$until){$out['bounded_pass_stopped']=true;break;}
         $state['telegram_checked'][$tv]=time();
         delivery_guard(function()use($row,$snapshot,$price,&$state,$lock,$installed,$receipt,$permit,&$out,$until,$reload,&$deferred){
             delivery_telegram($row,$snapshot,$price,$state,$lock,$installed,$receipt,$permit,$out,$until,$reload,$deferred);
         },$out,'telegram',$tv);
+        // A later export refresh only needs the unconsumed suffix of its group.
+        unset($groups[$index[$tv]][$tv]);
+        $checked++;
         delivery_public_lag($deferred,$state,$lock,$out,$receipt,$until);
     }
     $out['channel_delivery']['source_records']=count($queue);
+    $out['channel_delivery']['telegram_checked_records']=$checked;
+    $out['channel_delivery']['telegram_waiting_ids']=array_slice(array_keys($queue),$checked);
     $out['bounded_pass_stopped']=!empty($out['bounded_pass_stopped']) || $out['scanned_pairs']<count($roster);
 }

@@ -365,3 +365,4 @@ hook_need($permits===1 && count($calls)===1 && $reloads===[$tv] && !$appends && 
 echo "Telegram expiry reserve and no-intent checks passed\n";
 
 require __DIR__.'/test-monitor-price-stale-public.php';
+require __DIR__.'/test-monitor-price-telegram-preflight.php';
