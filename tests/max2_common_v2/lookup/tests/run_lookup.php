@@ -19,7 +19,7 @@ final class LookupFixturePDO extends PDO
     {
         $this->rows = $rows;
         $columns = ['ID', 'UF_CHAT_ID', 'UF_CLIENT_ID', 'UF_SOURCE', 'UF_METRIC_SOURCE', 'UF_POST_ID',
-            'UF_OFFER_ID', 'UF_DATE', 'UF_CODE', 'UF_M2_EARLY_KOP', 'UF_M2_COMMON_KOP', 'UF_M2_VALUE_MODEL', 'UF_M2_VALUE_STATE'];
+            'UF_OFFER_ID', 'UF_DATE', 'UF_CODE', 'UF_M2_EARLY_KOP', 'UF_M2_COMMON_KOP', 'UF_M2_VALUE_MODEL', 'UF_M2_VALUE_STATE', 'UF_YCLID', 'UF_CAMPAIGN'];
         $this->metadata = array_map(static fn($c): array => ['column', $c,
             $c === 'ID' ? 'int' : ($c === 'UF_DATE' ? 'datetime' : 'text')], $columns);
         array_push($this->metadata, ['actor_index', 'ix_max_actor', 3, 'BTREE'], ['primary', 'ID', null, 0],
@@ -79,7 +79,7 @@ function body(): string { return Max2ValueLookupProtocolV2::listBody('12345', co
 function row(string $id = '1001'): array
 {
     return [$id, '12345', '987654321234567890', '1539', '1538', '740', 'max_551', '2026-11-21 12:10:00',
-        'n2' . str_repeat('d', 30), '2636', '2636', Max2ValueLookupProtocolV2::MODEL, 'issued_unconfirmed'];
+        'n2' . str_repeat('d', 30), '2636', '2636', Max2ValueLookupProtocolV2::MODEL, 'issued_unconfirmed', null, null];
 }
 function readFixture(LookupFixturePDO $db, ?string $request = null, ?callable $clock = null, ?string $admission = null): array
 {
@@ -99,11 +99,54 @@ function unknown(array $r, ?string $reason = null): void
     valid($r);
 }
 $tests = [];
+$tests['catalog_requires_exact_non_post_tuple_and_recheck'] = static function():void {
+    $p=Max2ValueLookupProtocolV2::class;
+    foreach([228,516,877,1554,1654,2077,3726,3737] as $tvid) {
+        $r=row(); $r[3]='1576'; $r[5]=null; $r[6]='max_'.$tvid; $r[13]='000292233844561'; $r[14]='715826790';
+        $list=valid(readFixture(new LookupFixturePDO([$r])));
+        $c=$list['candidates'][0];
+        $tag=substr(hash('sha256','anytour/catalog/click/v1|1538|'.$r[8].'|'.$r[0]),0,30);
+        demand($c['entry_kind']==='hotel_catalog' && $c['post_id']===null && $c['offer_id']===$r[6]
+            && $c['click_digest']===hash('sha256','catalog/claimed/v1|'.$tag),'catalog_tuple');
+        $wire=$p::json($list);
+        demand(!str_contains($wire,$tag) && !str_contains($wire,$r[8]),'raw_tag_never_disclosed');
+        $req=$p::recheckBody($list,hash('sha256',$wire),'1001',unixNow());
+        demand(valid(readFixture(new LookupFixturePDO([$r]),$req),$req)['status']==='match');
+        demand(!str_contains($wire,$r[13]) && !str_contains($wire,$r[14]),'never_emit_paid_fields');
+        foreach ([[13,'000292233844562'],[14,'715778593'],[14,'715826656']] as [$i,$value]) {
+            $changed=$r; $changed[$i]=$value;
+            demand(valid(readFixture(new LookupFixturePDO([$changed]),$req),$req)['status']==='changed','paid_tuple_changed');
+        }
+        foreach ([[13,null],[13,'0'],[13,'00000'],[13,'12-3'],[13,str_repeat('1',65)],
+            [14,null],[14,'715826855'],[14,'715826799'],[14,'0715826790']] as [$i,$value]) {
+            $wrong=$r; $wrong[$i]=$value;
+            unknown(readFixture(new LookupFixturePDO([$wrong])), 'invalid_value_fields');
+        }
+        $special=$r; $special[14]='715826855'; $special[9]=$special[10]='1799';
+        demand(valid(readFixture(new LookupFixturePDO([$special])))['status']==='complete','exact_campaign_value');
+        $changed=$r; $changed[8]='n2'.str_repeat('e',30);
+        demand(valid(readFixture(new LookupFixturePDO([$changed]),$req),$req)['status']==='changed');
+        foreach([['post_id'=>'740'],['entry_kind'=>'post'],['click_digest'=>null],['offer_id'=>'max_498']] as $alter)
+            fail(static fn()=>$p::validateCandidate($alter+$c,'12345',unixNow()));
+        foreach([[3,'1538'],[5,''],[6,'max_498'],[8,''],[2,null],[9,null]] as [$index,$value]){
+            $wrong=$r; $wrong[$index]=$value;
+            unknown(readFixture(new LookupFixturePDO([$wrong])));
+        }
+        $empty=$r; foreach([9,10,11,12] as $i) $empty[$i]=null;
+        $blank=valid(readFixture(new LookupFixturePDO([$empty])));
+        demand($blank['status']==='complete_empty' && $blank['blank_row_count']===1,'blank_not_a_reserve');
+        $mixed=valid(readFixture(new LookupFixturePDO([$r,row('1002')])));
+        demand(count($mixed['candidates'])===2,'catalog_never_hides_another_receipt');
+    }
+};
 $tests['single_exact_receipt_64_digit_cid'] = static function(): void {
+    $p=Max2ValueLookupProtocolV2::class;
     $r = row(); $r[2] = str_repeat('9', 64); $result = valid(readFixture(new LookupFixturePDO([$r])));
     demand($result['status'] === 'complete' && count($result['candidates']) === 1 && $result['blank_row_count'] === 0);
     $c = $result['candidates'][0]; demand($c['client_id'] === $r[2] && $c['post_id'] === '740'
         && $c['offer_id'] === 'max_551' && $c['common_kopeks'] === '2636' && strlen($c['immutable_tuple_sha256']) === 64);
+    $prior=hash('sha256',$p::json([$p::PURPOSE,'immutable-hl9-tuple-v2',$p::COUNTER,array_slice($r,0,13)]));
+    demand($prior===$c['immutable_tuple_sha256'],'legacy_digest_unchanged');
 };
 $tests['complete_empty_is_own_reserve_only'] = static function(): void {
     $r = valid(readFixture(new LookupFixturePDO()));
@@ -129,7 +172,9 @@ $tests['entire_prefix_bounded_before_exact_actor_project_filter'] = static funct
     demand(count($prepares) === 2 && str_contains($prepares[1][1], 'FORCE INDEX (`ix_max_actor`) WHERE UF_CHAT_ID LIKE ? LIMIT 65')
         && !str_contains($prepares[1][1], 'ORDER BY') && !str_contains($prepares[1][1], 'UF_METRIC_SOURCE='));
     $executes = array_values(array_filter($db->calls, static fn($c): bool => $c[0] === 'execute'));
-    demand($executes[1][1][2] === ['123%', PDO::PARAM_STR]);
+    demand(substr_count($prepares[1][1], 'CAST(s.UF_CHAT_ID AS BINARY)=CAST(? AS BINARY) AND s.UF_POST_ID IS NULL')===2);
+    demand($executes[1][1][2] === ['12345', PDO::PARAM_STR] && $executes[1][1][3] === ['12345', PDO::PARAM_STR]
+        && $executes[1][1][4] === ['123%', PDO::PARAM_STR]);
 };
 $tests['65_prefix_rows_unknown_even_foreign_rows'] = static function(): void {
     $rows = []; for ($i = 1; $i <= 65; $i++) { $r = row((string)$i); $r[1] = '123456'; $rows[] = $r; }

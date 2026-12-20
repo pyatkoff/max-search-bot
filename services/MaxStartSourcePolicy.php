@@ -16,7 +16,7 @@ final class MaxStartSourcePolicy
         return self::$preservedEntry;
     }
 
-    public static function apply(array $incoming,string $sourceKey): bool
+    public static function apply(array $incoming,string $sourceKey,?Max2HotelCatalogStart $catalog=null): bool
     {
         self::$preservedEntry = null;
         $policyOwned=false;
@@ -44,7 +44,10 @@ final class MaxStartSourcePolicy
                 $q=$pdo->prepare('SELECT GET_LOCK(?,3)');
                 $q->execute([$lockKey]);
                 $locked=(int)$q->fetchColumn()===1;
-                if(!$locked)return true;
+                if(!$locked)return $catalog===null;
+            }
+            if ($catalog!==null) {
+                return $project==='anytour' && $catalog->store($pdo,$incoming,(int)$source['id']);
             }
             $q=$pdo->prepare("SELECT id,status,manager_id,source_id FROM conversations WHERE project_key=? AND channel='max' AND external_chat_id=? AND status<>? ORDER BY id DESC LIMIT 1");
             $q->execute([$project,(string)$chat,'closed']);
@@ -92,7 +95,7 @@ final class MaxStartSourcePolicy
         } catch(Throwable $e) {
             try { DiagnosticLogger::log('max_start_policy','failed',['policy_resolved'=>$policyOwned],null,'error'); } catch(Throwable $ignored) {}
             // Never replace a resolved manager/ask start with a misleading AI greeting.
-            return $policyOwned;
+            return $catalog===null && $policyOwned;
         } finally {
             if($locked&&$pdo){
                 try {$q=$pdo->prepare('SELECT RELEASE_LOCK(?)');$q->execute([$lockKey]);} catch(Throwable $ignored) {}

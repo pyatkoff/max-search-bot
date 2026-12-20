@@ -2964,29 +2964,51 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const history=el('div','m3in-history');
     history.tabIndex=0;
     if (view.hasEarlier) history.append(el('p','m3in-info','Показаны последние сообщения'));
-    if (!view.messages.length) history.append(el('p','m3in-info','Пока нет сообщений'));
+    if (!view.messages.length && !view.catalogEntries?.length) history.append(el('p','m3in-info','Пока нет сообщений'));
     const earlier=[];
     const defer=view.messages.length>64 && page.CSS?.supports('content-visibility','auto');
     let lastMinute, clockText;
+    function timeLabel(time,createdAt) {
+      // Only reuse the displayed minute within this transcript. The instant
+      // and the clock used for Ghost checks retain their full precision.
+      const minute=Math.floor(time/60000);
+      // Early historical Moscow offsets can include seconds.
+      if (minute!==lastMinute || time<0) {
+        messageClock??=new Intl.DateTimeFormat('ru-RU',
+          {day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
+        clockText=messageClock.format(time)+'\u00a0МСК';
+        lastMinute=minute;
+      }
+      const stamp=el('time','',clockText);
+      stamp.dateTime=createdAt;
+      return stamp;
+    }
+    // A card opening is a dated system event. Keep article positions reserved for real messages.
+    const entries=view.catalogEntries || [];
+    const cutoff=view.hasEarlier?parseMessageTime(view.messages[0]?.createdAt):null;
+    let entryIndex=0;
+    function showEntries(until) {
+      while (entryIndex<entries.length) {
+        const {name,tvid,createdAt}=entries[entryIndex];
+        const time=parseMessageTime(createdAt);
+        if (time>until) break;
+        entryIndex++;
+        if (cutoff!==null && time<cutoff) continue;
+        const event=el('div','m3in-catalog-entry');
+        const label=el('small','','Переход из карточки отеля · ');
+        label.append(timeLabel(time,createdAt));
+        event.append(label,el('strong','',name),el('small','','TVID '+tvid));
+        history.append(event);
+      }
+    }
     for (const message of view.messages) {
       const bubble=el('article','m3in-bubble '+(message.author==='manager'?'m3in-out':''));
       const label=el('small','',sender[message.author]);
       if (message.callback) label.textContent+=' · Кнопка';
       const time=parseMessageTime(message.createdAt);
       if (time!==null) {
-        // Only reuse the displayed minute within this transcript. The instant
-        // and the clock used for Ghost checks retain their full precision.
-        const minute=Math.floor(time/60000);
-        // Early historical Moscow offsets can include seconds.
-        if (minute!==lastMinute || time<0) {
-          messageClock??=new Intl.DateTimeFormat('ru-RU',
-            {day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
-          clockText=messageClock.format(time)+'\u00a0МСК';
-          lastMinute=minute;
-        }
-        const stamp=el('time','',clockText);
-        stamp.dateTime=message.createdAt;
-        label.append(' · ',stamp);
+        showEntries(time);
+        label.append(' · ',timeLabel(time,message.createdAt));
       } else if (/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(message.createdAt)) {
         const day=message.createdAt.slice(0,10), date=calendarDay(day);
         if (date) {
@@ -3004,6 +3026,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       }
       history.append(bubble);
     }
+    showEntries(Infinity);
     if (view.messages.length) addMessageSearch(head,history,view.hasEarlier);
     chat.append(head,history);
     if (!live && view.ghost) updateGhost(view.ghost,history);

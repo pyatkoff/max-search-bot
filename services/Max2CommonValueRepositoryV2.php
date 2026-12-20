@@ -88,12 +88,33 @@ final class Max2CommonValueRepositoryV2
             || !Max2ValueBindingPolicyV2::sameSubject($identity['subject'] ?? null, $binding['subject'])
             || ($identity['inquiry_key'] ?? null) !== ($binding['inquiry_key'] ?? null)
             || !Max2ValueBindingPolicyV2::digest($identity['source_sha256'] ?? null)) return 'DELIVERY_IDENTITY_UNPROVED';
+        $catalog=($binding['entry_kind']??null)==='hotel_catalog';
+        if ($catalog) {
+            require_once __DIR__.'/Max2CommonCatalogEvidenceV2.php';
+            if ($binding['status']!=='UNIQUE_OBSERVED_MAX2' || $binding['subject']['platform']!=='max'
+                || !Max2ValueLookupProtocolV2::catalogOffer($binding['offer_id']??null)
+                || !Max2ValueLookupProtocolV2::id($binding['catalog_entry_id']??null)
+                || !Max2ValueLookupProtocolV2::id($binding['external_user_id']??null)
+                || !Max2ValueLookupProtocolV2::id($binding['customer_channel_id']??null)
+                || !Max2ValueLookupProtocolV2::hash($binding['catalog_entry_key']??null)
+                || !Max2ValueLookupProtocolV2::hash($binding['click_digest']??null)
+                || $binding['click_digest']!==($recheck['click_digest']??null)
+                || !is_int($binding['catalog_created_at']??null) || !is_int($binding['catalog_observed_at']??null)
+                || $binding['catalog_observed_at']<$binding['inquiry_recorded_at_unix']
+                || $binding['catalog_observed_at']>$binding['proof_observed_at_unix']
+                || !array_key_exists('entry_id',$binding) || $binding['entry_id']!==null
+                || !array_key_exists('publication_id',$binding) || $binding['publication_id']!==null
+                || !array_key_exists('version_id',$binding) || $binding['version_id']!==null)
+                return 'CATALOG_RECEIPT_UNPROVED';
+        } elseif (isset($binding['entry_kind']) || isset($binding['click_digest']) || isset($recheck['click_digest'])) {
+            return 'CATALOG_RECEIPT_UNPROVED';
+        }
         if ($binding['status'] === 'UNIQUE_OBSERVED_MAX2') {
             if (!Max2ValueBindingPolicyV2::positiveId($binding['tracker_record_id'] ?? null)
                 || !Max2ValueBindingPolicyV2::digest($binding['immutable_tuple_sha256'] ?? null)
-                || !Max2ValueBindingPolicyV2::positiveId($binding['entry_id'] ?? null)
-                || !Max2ValueBindingPolicyV2::positiveId($binding['publication_id'] ?? null)
-                || !Max2ValueBindingPolicyV2::positiveId($binding['version_id'] ?? null)
+                || (!$catalog && (!Max2ValueBindingPolicyV2::positiveId($binding['entry_id'] ?? null)
+                    || !Max2ValueBindingPolicyV2::positiveId($binding['publication_id'] ?? null)
+                    || !Max2ValueBindingPolicyV2::positiveId($binding['version_id'] ?? null)))
                 || !is_string($binding['offer_id'] ?? null) || preg_match('/\Amax_[1-9][0-9]{0,18}\z/D',$binding['offer_id']) !== 1
                 || ($binding['max2_model_version'] ?? null) !== Max2ValueBindingPolicyV2::MAX2_MODEL
                 || $identity['client_id'] !== ($binding['client_id'] ?? null)
@@ -170,6 +191,15 @@ final class Max2CommonValueRepositoryV2
         $mutationAttempted = false; $commitAttempted = false;
         try {
             if ($this->pdo->beginTransaction() !== true) throw new RuntimeException('V2_TRANSACTION_NOT_STARTED');
+            if (($binding['entry_kind']??null)==='hotel_catalog') {
+                $journal=array_intersect_key($binding,array_flip(['entry_kind','catalog_entry_id','catalog_entry_key',
+                    'catalog_created_at','offer_id','click_digest']));
+                if (!Max2CommonCatalogEvidenceV2::matches($this->pdo,$journal,$binding['subject'],
+                    $binding['external_user_id'],$binding['customer_channel_id'],$this->activation['activated_at_unix'],
+                    $binding['catalog_observed_at'],$binding['inquiry_recorded_at_unix'])) {
+                    $this->rollback(); return self::hold('CATALOG_ENTRY_CHANGED');
+                }
+            }
             $stored = $this->query('SELECT * FROM max2_common_value_accounts_v2 WHERE counter_id=? AND target=? AND project_key=? AND platform=? AND conversation_id=?'.$this->forUpdate,
                 [$incoming['counter_id'],$incoming['target'],$incoming['project_key'],$incoming['platform'],$incoming['conversation_id']])->fetch(PDO::FETCH_ASSOC);
             if ($stored === false) {

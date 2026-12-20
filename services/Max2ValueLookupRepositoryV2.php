@@ -10,7 +10,7 @@ final class Max2ValueLookupRepositoryV2
     private Closure $clock;
     private const COLUMNS = ['ID', 'UF_CHAT_ID', 'UF_CLIENT_ID', 'UF_SOURCE', 'UF_METRIC_SOURCE',
         'UF_POST_ID', 'UF_OFFER_ID', 'UF_DATE', 'UF_CODE', 'UF_M2_EARLY_KOP', 'UF_M2_COMMON_KOP',
-        'UF_M2_VALUE_MODEL', 'UF_M2_VALUE_STATE'];
+        'UF_M2_VALUE_MODEL', 'UF_M2_VALUE_STATE', 'UF_YCLID', 'UF_CAMPAIGN'];
     private const VALUE_COLUMNS = ['UF_M2_EARLY_KOP', 'UF_M2_COMMON_KOP', 'UF_M2_VALUE_MODEL', 'UF_M2_VALUE_STATE'];
 
     /** Admission comes from the sealed sidecar configuration, NEVER from the incoming body. */
@@ -46,7 +46,15 @@ final class Max2ValueLookupRepositoryV2
             try {
                 $index = $this->metadata($started, $bytes);
                 $columns = implode(',', self::COLUMNS);
-                $tuple = implode(',', array_map(static fn($name): string => 'CAST(s.' . $name . ' AS CHAR)', self::COLUMNS));
+                // Keep private paid fields out of prefix-neighbour and legacy packets.
+                // Bound the entire index prefix before either of these projections.
+                $tuple = implode(',', array_map(static fn($name): string => 'CAST(s.' . $name . ' AS CHAR)', array_slice(self::COLUMNS, 0, 13)));
+                $catalog = "CAST(s.UF_CHAT_ID AS BINARY)=CAST(? AS BINARY) AND s.UF_POST_ID IS NULL"
+                    . " AND CAST(s.UF_SOURCE AS BINARY)='1576' AND CAST(s.UF_METRIC_SOURCE AS BINARY)='1538'"
+                    . " AND CAST(s.UF_OFFER_ID AS BINARY) IN ('" . implode("','", $p::CATALOG_OFFERS) . "')";
+                foreach (['UF_YCLID','UF_CAMPAIGN'] as $name) {
+                    $tuple .= ',CASE WHEN ' . $catalog . ' THEN CAST(s.' . $name . ' AS CHAR) ELSE NULL END';
+                }
                 if ($request['action'] === 'list') {
                     $prefix = substr($request['external_user_id'], 0, $index['prefix']);
                     // LIMIT covers the ENTIRE index prefix, before actor/project/value/clock filtering.
@@ -58,7 +66,7 @@ final class Max2ValueLookupRepositoryV2
                     $args = [$request['selection']['candidate']['tracker_record_id']];
                 }
                 $rows = $this->packets('SELECT JSON_ARRAY(' . $tuple . ') AS packet FROM (' . $inner . ') s',
-                    $args, $started, $bytes);
+                    [$request['external_user_id'], $request['external_user_id'], ...$args], $started, $bytes);
                 $candidates = []; $scoped = 0; $blank = 0; $seen = [];
                 foreach ($rows as $row) {
                     if (!is_array($row) || !array_is_list($row) || count($row) !== count(self::COLUMNS)
@@ -126,7 +134,7 @@ final class Max2ValueLookupRepositoryV2
         $quoted = "'" . implode("','", self::COLUMNS) . "'";
         $sql = "SELECT JSON_ARRAY('column',COLUMN_NAME,DATA_TYPE) AS packet FROM"
             . " (SELECT COLUMN_NAME,DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()"
-            . " AND TABLE_NAME='max_sub_links' AND COLUMN_NAME IN (" . $quoted . ") LIMIT 14) c"
+            . " AND TABLE_NAME='max_sub_links' AND COLUMN_NAME IN (" . $quoted . ") LIMIT 16) c"
             . " UNION ALL SELECT JSON_ARRAY('actor_index',INDEX_NAME,SUB_PART,INDEX_TYPE) AS packet FROM"
             . " (SELECT INDEX_NAME,SUB_PART,INDEX_TYPE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()"
             . " AND TABLE_NAME='max_sub_links' AND SEQ_IN_INDEX=1 AND COLUMN_NAME='UF_CHAT_ID' LIMIT 9) i"
@@ -207,7 +215,20 @@ final class Max2ValueLookupRepositoryV2
     private static function candidate(array $tuple, string $actor, int $now): array
     {
         $p = Max2ValueLookupProtocolV2::class;
-        foreach ($tuple as $value) if (!is_string($value)) throw new UnexpectedValueException('invalid_value_fields');
+        // Only this exact catalog can omit UF_POST_ID. Do not normalize blank, malformed,
+        // legacy or regional visits into catalog evidence. No other column becomes optional.
+        $catalog = $tuple[5] === null && $tuple[3] === '1576' && $p::catalogOffer($tuple[6]);
+        if (!$catalog) {
+            // Preserve the exact historical 13-field digest for every post recheck.
+            $tuple = array_slice($tuple, 0, 13);
+        } elseif (count($tuple) !== count(self::COLUMNS) || !is_string($tuple[13])
+            || preg_match('/\A[0-9]{1,64}\z/D', $tuple[13]) !== 1 || preg_match('/[1-9]/', $tuple[13]) !== 1
+            || !in_array($tuple[14], ['715826855','715826790','715778593','715826656'], true)
+            || $tuple[9] !== ($tuple[14] === '715826855' ? '1799' : '2636')) {
+            throw new UnexpectedValueException('invalid_value_fields');
+        }
+        foreach ($tuple as $i=>$value) if (!is_string($value) && !($catalog && $i === 5))
+            throw new UnexpectedValueException('invalid_value_fields');
         if ($tuple[1] !== $actor || $tuple[4] !== $p::PROJECT || !$p::id($tuple[3])
             || preg_match('/\An2[a-f0-9]{30}\z/D', $tuple[8]) !== 1) throw new UnexpectedValueException('invalid_value_fields');
         $candidate = ['tracker_record_id' => $tuple[0],
@@ -216,6 +237,11 @@ final class Max2ValueLookupRepositoryV2
             'post_id' => $tuple[5], 'offer_id' => $tuple[6], 'client_id' => $tuple[2], 'early_kopeks' => $tuple[9],
             'common_kopeks' => $tuple[10], 'model_version' => $tuple[11], 'issuance_state' => $tuple[12],
             'recorded_at_unix' => self::sourceTime($tuple[7], $now)];
+        if ($catalog) {
+            $tag = substr(hash('sha256','anytour/catalog/click/v1|1538|'.$tuple[8].'|'.$tuple[0]),0,30);
+            $candidate['entry_kind'] = 'hotel_catalog';
+            $candidate['click_digest'] = hash('sha256','catalog/claimed/v1|'.$tag);
+        }
         try { $p::validateCandidate($candidate, $actor, $now); }
         catch (Throwable $ignored) { throw new UnexpectedValueException('invalid_value_fields'); }
         return $candidate;

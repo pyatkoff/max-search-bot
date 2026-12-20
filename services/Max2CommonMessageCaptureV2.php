@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/Max2CommonFrameV2.php';
+require_once __DIR__.'/Max2CommonCatalogEvidenceV2.php';
 
 /** Records only an authenticated native message reference in the new private table. */
 final class Max2CommonMessageCaptureV2
@@ -51,8 +52,10 @@ final class Max2CommonMessageCaptureV2
             $q = $this->pdo->prepare('SELECT '.$hint.'id FROM post_entries WHERE conversation_id=? AND created_at>=? AND created_at<=? ORDER BY id ASC LIMIT 2');
             $q->execute([$s['conversation_id'],gmdate('Y-m-d H:i:s',$this->activation['activated_at_unix']),gmdate('Y-m-d H:i:s',$now)]);
             $entries = $q->fetchAll(PDO::FETCH_COLUMN); $q->closeCursor();
+            $catalog=Max2CommonCatalogEvidenceV2::read($this->pdo,$s['conversation_id'],$actor,
+                (string)$r['customer_channel_id'],$this->activation['activated_at_unix'],$now);
             $entryFrameKey = null;
-            if (count($entries) === 1) {
+            if (!$catalog && count($entries) === 1) {
                 $q = $this->pdo->prepare('SELECT frame_key FROM max2_common_entry_frames_v2 WHERE entry_id=? AND activation_sha256=? AND observed_at_unix<=? LIMIT 1');
                 $q->execute([(string)$entries[0],$this->activation['activation_sha256'],$now]); $v = $q->fetchColumn(); $q->closeCursor();
                 if (Max2CommonFrameV2::sha($v)) $entryFrameKey = $v;
@@ -63,6 +66,11 @@ final class Max2CommonMessageCaptureV2
             $frame = ['version'=>1,'origin'=>'authenticated_max_customer_message_v2','frame_key'=>$key,'native_message_id'=>(string)$r['id'],
                 'native_external_message_sha256'=>hash('sha256',$mid),'observed_at_unix'=>$now,'activation_sha256'=>$this->activation['activation_sha256'],
                 'actor'=>$actorContext,'entry_frame_key'=>$entryFrameKey,'prospective_entry_count_bound'=>count($entries)];
+            if ($catalog) {
+                $frame['prospective_entry_count_bound']=min(2,count($entries)+$catalog['count']);
+                // Keep organic and ambiguous starts explicit even if the lookup has no reserve.
+                $frame['catalog_entry']=$frame['prospective_entry_count_bound']===1 ? $catalog['entry'] : null;
+            }
             $json = Max2CommonFrameV2::canonical($frame); if (strlen($json)>15000) throw new RuntimeException('FRAME_BOUND');
             $q = $this->pdo->prepare('INSERT INTO max2_common_entry_frames_v2 (frame_key,project_key,platform,external_user_id,customer_channel_id,customer_key,conversation_id,entry_id,publication_id,version_id,entry_key,observed_at_unix,frame_json,frame_sha256,activation_sha256) VALUES(?,?,?,?,?,?,?,NULL,NULL,NULL,NULL,?,?,?,?)');
             $mutation = true; $q->execute([$key,'anytour','max',$actor,(string)$r['customer_channel_id'],$s['customer_key'],$s['conversation_id'],

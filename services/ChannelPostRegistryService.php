@@ -2356,6 +2356,12 @@ final class ChannelPostRegistryService
         $empty = ['current' => null, 'history' => []];
         $conversation = $this->fetch('SELECT id,project_key,channel FROM conversations WHERE id=? AND project_key=?', [$conversationId, $projectKey]);
         if (!$conversation || $conversation['project_key'] !== $projectKey) return $empty;
+        if ($projectKey === 'anytour' && $conversation['channel'] === 'max') {
+            // Both the manager panel and draft context use this snapshot. An earlier
+            // advert cannot supply text, price or images for a later catalog inquiry.
+            $latest = $this->fetch("SELECT event_type FROM conversation_events WHERE conversation_id=? AND event_type IN ('channel_post_entry','max2_catalog_entry') ORDER BY id DESC LIMIT 1", [$conversationId]);
+            if (($latest['event_type'] ?? '') === 'max2_catalog_entry') return $empty;
+        }
         $limit = max(1, min(8, $limit));
         $q = $this->pdo->prepare('SELECT e.id AS entry_id,e.created_at AS entered_at,e.availability_reason,pp.id AS publication_id,pp.external_message_id,pc.platform,pc.channel_id,pc.display_name AS channel_name,s.source_key,s.display_name AS source_name,v.id AS version_id,v.version_number,v.snapshot_json FROM post_entries e LEFT JOIN post_publications pp ON pp.id=e.publication_id LEFT JOIN post_channels pc ON pc.id=pp.post_channel_id LEFT JOIN projects p ON p.id=pc.project_id LEFT JOIN conversation_sources s ON s.id=pp.source_id AND s.project_id=pc.project_id LEFT JOIN post_versions v ON v.id=e.version_id AND v.publication_id=pp.id WHERE e.conversation_id=? AND ((e.publication_id IS NULL AND e.version_id IS NULL) OR (p.project_key=? AND pc.platform=? AND v.id IS NOT NULL)) ORDER BY e.id DESC LIMIT ' . $limit);
         $q->execute([$conversationId, $projectKey, $conversation['channel']]);

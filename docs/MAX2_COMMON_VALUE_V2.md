@@ -76,6 +76,42 @@ selected bytes match the accepted live helper/map. That history is not relabeled
 as a successful whole release. A regional override absent from this mapping is
 not silently admitted.
 
+### Hotel catalog entries without a publication
+
+The 2026-12-20 review covers exactly eight hotel offers. The offer suffix is
+the Tourvisor hotel ID. An internal AnyTour ID belongs to a different namespace.
+No row in this group needs a channel post, a surrogate post ID or a fallback
+to a publication for a similar name.
+
+The authenticated AnyTour MAX bot accepts a hotel request with an optional
+opaque click reference. An organic request carries no paid claim. A supplied
+reference alone cannot establish paid attribution. The database transaction
+checks the active actor, channel and conversation and preserves an assigned
+manager. Manager3 reads the hotel from this source record. A stale post from
+a previous entry cannot provide a new offer, price or AI draft context.
+
+For a paid catalog visit the reader checks a null post, the exact typed offer,
+project, source, campaign, click identifier and existing model fields. The
+private digest binds the paid fields. A separate selection check verifies
+the same immutable row for the same actor. Ambiguous history and partial
+records block credit. The previous post digest remains byte-compatible.
+The additive catalog reader receipt binds both installed PHP files. Its
+passive check covers the files and method restriction only.
+
+The reviewed registry SHA256 is
+`a852a8b7df6331cf59a4210418e7754da101adcd1fa0154cbdb58c05773807b1`.
+Relative to `24d9d05b2c1adc61dfb726b7a935e0726e94307e`, only the manager
+context selector changed. Both registry entry writers and the UTC clock
+are unchanged. Existing goals, budgets, reservations, value formula,
+activation and cursor remain in place.
+
+Deploy the compatible reader before this application and migration 119.
+Verify the application before enabling the tracker, then the miniapp and
+finally the feed. On failure first withhold the eight feed entries. Retain
+the new ledger and compatible reader for all previously accepted visits.
+Never replay reservations, reset the cursor or drop recorded entries.
+Only natural traffic can establish downstream processing and attribution.
+
 ### Additional exact hotel publications
 
 The separately pinned `resources/max2-common-v2/supplement-v267.json` contains 267
