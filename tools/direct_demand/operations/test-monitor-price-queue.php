@@ -107,3 +107,47 @@ queue_check(array_keys(delivery_order_telegram($queue,$state,[]))===$ids,'invali
 $state['telegram_pending'][4095]=['receipt_sha256'=>str_repeat('c',64)];
 queue_check(array_slice(array_keys(delivery_order_telegram($queue,$state,$receipt)),0,4)===[4078,55721,11,4095],'same ID in two queues');
 echo "Price queue ordering passed, prior-only turns, exact XML, oldest-first rotation, zero writes\n";
+
+// Virtual monotonic time. Preflight and readback use the interval between
+// edits. Interrupted waits are retried and the final lock is never freed early.
+$clockNs=0;$sleeps=[];
+$pace=delivery_telegram_pacer(
+    static function()use(&$clockNs){return $clockNs;},
+    static function(int $us)use(&$clockNs,&$sleeps){
+        $sleeps[]=$us;
+        $clockNs+=count($sleeps)===1?100000000:$us*1000;
+    }
+);
+$pace(false);
+queue_check(!$sleeps,'delay before first change');
+$pace(true);
+$clockNs+=1200000001;
+$pace(false);
+queue_check($sleeps===[2000000,1900000] && $clockNs>=3200000000,'short or duplicate wait');
+$pace(true);
+$clockNs+=4500000000;
+$pace(false);
+queue_check(count($sleeps)===2,'redundant pause after slow checks');
+$pace(true);
+$pace(false);
+queue_check($sleeps===[2000000,1900000,3200000],'last edit lost cooldown');
+echo "Telegram pacing passed (residual wait, interrupted sleep, slow checks, final release)\n";
+
+// Exercise the actual editor branch with an intercepted sleep. The normal
+// editor and the legacy paired monitor must retain their own cooldown.
+(function(){
+    $source=file_get_contents(__DIR__.'/update-commercial-price-20261104-remaining1.php');
+    $start=strpos($source,'$parentPaces=');
+    $end=strpos($source,"\n    }",$start);
+    $pacing=str_replace('usleep(','$wait(',substr($source,$start,$end-$start),$count);
+    queue_check($count===1,'missing editor cooldown');
+    define('APPROVED_PRICE_PARENT_PACING',str_repeat('a',64));
+    define('APPROVED_MANIFEST_SHA256',APPROVED_PRICE_PARENT_PACING);
+    foreach([[true,true,'telegram',0],[true,false,'telegram',3200000],[false,false,'max',3200000]] as
+        [$monitorMode,$telegramDelivery,$platform,$expected]){
+        $slept=0;
+        $wait=static function($us)use(&$slept){$slept+=$us;};
+        eval($pacing);
+        queue_check($slept===$expected,'wrong cooldown owner');
+    }
+})();

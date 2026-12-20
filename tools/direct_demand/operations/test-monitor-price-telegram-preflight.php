@@ -14,12 +14,29 @@ function hook_journal($op){return null;}
 function delivery_newer($mark,$price):bool{return true;}
 function delivery_queue_snapshot($snapshot,$price):array{return [$snapshot,$price];}
 function monitor_hook_draft($template,$price):string{return 'target';}
-function hook_context($row,$registry,$preloaded,$onlyTelegram):array{
+function hook_context($row,$registry,$preloaded,$onlyTelegram,&$journal):array{
+    $journal=$GLOBALS['proof']??null;
     check($onlyTelegram,'paired preflight');
     return ['telegram'=>$GLOBALS['publication']];
 }
 function hook_runtime():string{return 'runtime';}
-function hook_append($lock,$state):void{throw new LogicException('unexpected journal append');}
+function hook_append($lock,$state):void{
+    check(($GLOBALS['simulateChild']??false) && isset($state['telegram_pending'][8987]),'unexpected append');
+}
+function monitor_price_time($value):int{return strtotime($value);}
+function delivery_queue_observation($s,$id,$now):void{check($id===8987 && $now===time(),'late check');}
+function delivery_mark($price):array{return $price;}
+function delivery_edit_once($tv,$registry,&$state,$lock,&$out,$until,$edit):void{$edit();}
+const HOOK_EDITOR_B64='Zml4dHVyZQ==';
+function hook_child($code,$constants):array{
+    global $intent,$events;
+    check($code==='fixture' && $constants['APPROVED_PRICE_PARENT_PACING']===$constants['APPROVED_PRICE_TELEGRAM_MANIFEST']
+        && $constants['APPROVED_PRICE_PARENT_PACING']===hash('sha256',base64_decode($constants['MANIFEST_BASE64'],true)),
+        'wrong pacing owner');
+    $events[]='editor';
+    if($intent==='error')throw new RuntimeException('fixture failure');
+    return [];
+}
 class HookRouteMismatch extends RuntimeException{function __construct($detail){parent::__construct('route_mismatch_hold');}}
 class ConversationDb{static function connection(){return null;}}
 class ChannelPostRegistryService{
@@ -51,7 +68,7 @@ class PromotedHotelPriceWriter{
 }
 foreach(['monitor-price-after-collection.php'=>['hook_attempt_photo','hook_route_telegram_url','hook_route_provider_url',
         'hook_route_check','hook_attempt_telegram_caption','hook_attempt_post_readback'],
-    'monitor-price-delivery.php'=>['delivery_telegram']] as $file=>$functions){
+    'monitor-price-delivery.php'=>['delivery_same_telegram_offer','delivery_telegram']] as $file=>$functions){
     $driver=file_get_contents(__DIR__.'/'.$file);
     foreach($functions as $name){
         $offset=strpos($driver,'function '.$name.'(');
@@ -93,3 +110,40 @@ check($read(12,null)==='stale_public' && $reads===2,'first public lag');
 $visible='target';
 check($read(12,null)==='target' && $reads===3,'late read was cached');
 echo "Telegram preflight checks passed (one GET, independent public confirmation, no writes)\n";
+
+// A recent matching caption never asks for an edit permit, advances the
+// old confirmation or incurs the editor cooldown.
+$old=['price'=>150000,'record_id'=>$price['record_id'],'observed_at'=>gmdate('c',900)];
+$price=['price'=>150000,'record_id'=>str_repeat('d',64),'observed_at'=>gmdate('c',950)];
+$proof=['monitor_snapshot'=>['observationWindowHours'=>36],'posts'=>[['state'=>'confirmed','receipt'=>['platform'=>'telegram','version_id'=>12,
+    'price_link_verified'=>true,'price_link_url'=>'button','monitor_price'=>$old]]]];
+$state=$initial=['telegram_confirmed'=>[8987=>$old]];
+$inspectTime=1000;$out=[];$deferred=[];
+$never=static fn()=>throw new LogicException('unexpected I/O or pacing');
+delivery_telegram($row,[],$price,$state,null,'runtime',[],$never,$out,1200,null,$deferred,$never);
+check($state===$initial && $reads===3 && $out===['channel_delivery'=>['telegram'=>['unchanged_terms'=>[8987]]]],
+    'timestamp counted as delivery');
+
+// Pacing starts even on failure. Expiration during the previous cooldown
+// prevents the next provider read, permit, intent and child.
+$simulateChild=true;
+$row+=['hotel_id'=>1,'key'=>'key','logical_id'=>'logical'];
+$receipt=['receipt_sha256'=>str_repeat('e',64)];
+$visible=$publication['snapshot']['text']='old';
+foreach(['ok','error','cutoff'] as $intent){
+    $inspectTime=1000;$events=$state=$out=[];
+    $pace=static function(bool $done)use(&$events,&$inspectTime,$intent){
+        $events[]=$done?'finish':'wait';
+        if($intent==='cutoff')$inspectTime=1185;
+    };
+    $permit=static function()use(&$events){$events[]='permit';return 1200;};
+    try{
+        delivery_telegram($row,[],$price,$state,null,'runtime',$receipt,$permit,$out,1200,null,$deferred,$pace);
+        check($intent==='ok','failed to stop');
+    }catch(RuntimeException $e){
+        check($e->getMessage()===($intent==='cutoff'?'hook_route_deadline':'fixture failure'),'wrong stop');
+    }
+    check($events===($intent==='cutoff'?['wait']:['wait','permit','editor','finish']),'unsafe pacing order');
+    check(isset($state['telegram_pending'][8987])===($intent!=='cutoff'),'incorrect intent');
+}
+echo "Telegram skip, cooldown, failure and cutoff checks passed\n";

@@ -77,7 +77,7 @@ function delivery_telegram($row,$snapshot,$price,&$state,$lock,$installed,$recei
 // Load the actual functions in this namespace so the pass cannot reach a real writer.
 $driver=file_get_contents(__DIR__.'/monitor-price-delivery.php');
 foreach(['delivery_reason','delivery_guard','delivery_held','delivery_newer','delivery_public_lag',
-    'delivery_queue_observation','delivery_queue_snapshot','delivery_order_telegram','delivery_admit_batch','delivery_xml_batches',
+    'delivery_queue_observation','delivery_queue_snapshot','delivery_order_telegram','delivery_telegram_pacer','delivery_admit_batch','delivery_xml_batches',
     'hook_deliver_channels'] as $name){
     $start=strpos($driver,'function '.$name.'(');
     check($start!==false,$name);

@@ -278,7 +278,7 @@ function hook_preload_context(array $rows,PDO $db,ChannelPostRegistryService $re
     return ['proofs'=>$proofs,'publications'=>$publications,'errors'=>$errors];
 }
 
-function hook_context(array $row,ChannelPostRegistryService $registry,?array $preloaded=null,bool $telegram=false):array {
+function hook_context(array $row,ChannelPostRegistryService $registry,?array $preloaded=null,bool $telegram=false,?array &$telegramJournal=null):array {
     $tv=$row['tourvisor_hotel_id'];
     if(isset($preloaded['errors'][$tv]))throw $preloaded['errors'][$tv];
     $cached=isset($preloaded['proofs'][$tv]);
@@ -299,6 +299,7 @@ function hook_context(array $row,ChannelPostRegistryService $registry,?array $pr
             $prior=$priorJournals[$record];
         }
         hook_need(monitor_hook_telegram_caption_allowed($p,$row,$platform,$prior),'hook_manual_caption_changed_hold');
+        if($telegram && $platform==='telegram')$telegramJournal=$prior;
         $result[$platform]=$p;
     }return $result;
 }

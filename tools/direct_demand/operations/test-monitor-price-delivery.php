@@ -100,6 +100,42 @@ $bad=$proof;$bad['binding']['destinations']['telegram'].='x';
 reject_delivery(fn()=>delivery_xml_input([$bad],$hash,$xml,$now));
 $bad=$proof;$bad['operation'].='x';
 reject_delivery(fn()=>delivery_xml_input([$bad],$hash,$xml,$now));
+
+// A newer timestamp alone should not consume a Telegram edit. Keep the old
+// timestamp and confirmation, never pretend a new observation was delivered.
+(function()use($price,$texts,$row){
+    $observed=monitor_price_time($price['observed_at']);
+    $old=delivery_mark($price);
+    $p=['version_id'=>1,'snapshot'=>['text'=>$texts['telegram'],'metadata'=>['monitor_price_record_id'=>$old['record_id']]]];
+    $next=array_replace($price,['record_id'=>hash('sha256','next'),'observed_at'=>gmdate('c',$observed+60)]);
+    $journal=['monitor_snapshot'=>['observationWindowHours'=>36],'posts'=>[['state'=>'confirmed','receipt'=>['platform'=>'telegram','version_id'=>1,
+        'price_link_verified'=>true,'price_link_url'=>'button','monitor_price'=>$price]]]];
+    $same=static fn($mark,$post,$candidate,$at)=>delivery_same_telegram_offer($row,$post,$mark,$candidate,$at,$journal);
+    foreach(['price_link_verified'=>false,'price_link_url'=>'other','version_id'=>2,'monitor_price'=>[]] as $key=>$value){
+        $bad=$journal;
+        $bad['posts'][0]['receipt'][$key]=$value;
+        hook_need(!delivery_same_telegram_offer($row,$p,$old,$next,$observed+100,$bad),'unsafe_skip_'.$key);
+    }
+    $short=$journal;$short['monitor_snapshot']['observationWindowHours']=24;
+    hook_need(!delivery_same_telegram_offer($row,$p,$old,$next,$observed+86399,$short),'old_window');
+    hook_need($same($old,$p,$next,$observed+86399),'timestamp_only_edit');
+    hook_need(!$same($old,$p,$next,$observed+86400),'timestamp_refresh_starved');
+    hook_need(!$same(null,$p,$next,$observed+100),'missing_prior_confirmation');
+    $bad=$p;
+    $bad['snapshot']['metadata']['monitor_price_record_id']=$next['record_id'];
+    hook_need(!$same($old,$bad,$next,$observed+100),'different_registry_record');
+    $bad=$p;
+    $bad['snapshot']['text'].='!';
+    hook_need(!$same($old,$bad,$next,$observed+100),'different_caption');
+    foreach(['price'=>$price['price']+1,'nights'=>$price['offer']['nights']===7?8:7,
+        'roomType'=>'a different room','departureDate'=>'2027-10-19','mealId'=>$price['offer']['mealId']===2?3:2] as $key=>$value){
+        $candidate=$next;
+        $candidate['offer'][$key]=$value;
+        if($key==='price')$candidate['price']=$value;
+        hook_need(!$same($old,$p,$candidate,$observed+100),'change_lost_'.$key);
+    }
+})();
+
 $mark=delivery_mark($price);
 hook_need(!delivery_newer($mark,$price),'replay');
 $events=[];$out=[];
