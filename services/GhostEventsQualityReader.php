@@ -203,14 +203,15 @@ final class GhostEventsQualityReader
             :$this->type($json,'ready')."='true'";
         $accepted=$this->field($json,'accepted');
         $shown=$this->field($json,'shown_ms');
-        $intType=$this->mysql?"'INTEGER'":"'integer'";
+        // MySQL reports positive epoch milliseconds parsed from JSON as UNSIGNED INTEGER.
+        $intType=$this->mysql?" IN ('INTEGER','UNSIGNED INTEGER')":"='integer'";
         $bool=$this->mysql?"='BOOLEAN'":" IN ('true','false')";
         $sql="SELECT s.conversation_id,s.actor_id,s.event_type,$job AS job_id,$clock AS recorded,
                 ".$this->field($json,'ghost_id')." AS ghost_id,".$this->field($json,'cabinet')." AS cabinet,
                 ".$this->field($json,'result')." AS outcome,($ready) AS ready,
                 CASE WHEN ".$this->type($json,'accepted')."$bool THEN $accepted END AS accepted,
-                CASE WHEN ".$this->type($json,'message_id')."=$intType THEN $message END AS message_id,
-                CASE WHEN ".$this->type($json,'shown_ms')."=$intType THEN $shown END AS shown_ms,
+                CASE WHEN ".$this->type($json,'message_id')."$intType THEN $message END AS message_id,
+                CASE WHEN ".$this->type($json,'shown_ms')."$intType THEN $shown END AS shown_ms,
                 m.id AS outbound_id,m.sender_id
             FROM conversation_events s JOIN conversations c ON c.id=s.conversation_id
             LEFT JOIN messages m ON s.event_type='manager_ghost_sent_diff' AND m.id=$message
