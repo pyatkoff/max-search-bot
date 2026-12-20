@@ -418,6 +418,41 @@ function delivery_order_telegram(array $queue,array $state,array $receipt):array
     return $queue;
 }
 
+/** A small, per-receipt XML buffer. Never delay the scan or wait for another cycle.
+ * A local export can take six 12s reads (one group plus the smaller fallback).
+ * Only carry a group into the next read with at least 150s to expiry and cutoff.
+ * The actual writer still checks every export and the three original routes afresh. */
+function delivery_xml_batches(array $batch,array $confirmed,array &$buffer,int $now,int $cutoff,bool $last):array {
+    $changed=[];$expires=$cutoff;$ready=[];
+    try{
+        foreach($batch as $tv=>$entry){
+            if(!delivery_newer($confirmed[$tv]??null,$entry[2]))continue;
+            $changed[$tv]=$entry;
+            foreach($entry[1]['item']['offers'] as $offer){
+                $expires=min($expires,monitor_price_time($offer['expiresAt']));
+            }
+        }
+    }catch(RuntimeException|TypeError){
+        // Keep malformed data in its original batch, under the normal writer guard.
+        $changed=$batch;$expires=0;
+    }
+    if($buffer && (count($buffer['rows'])+count($changed)>25 || $now+150>=min($buffer['expires'],$expires)
+        || $now-$buffer['since']>=30)){
+        $ready[]=$buffer['rows'];
+        $buffer=[];
+    }
+    if(!$buffer && !$changed)return $ready;
+    if(!$buffer)$buffer=['since'=>$now,'expires'=>$expires,'groups'=>0,'rows'=>[]];
+    $buffer['rows']+=$changed;
+    $buffer['expires']=min($buffer['expires'],$expires);
+    $buffer['groups']++;
+    if($last || $buffer['groups']>=3 || count($buffer['rows'])===25 || $now+150>=$buffer['expires']){
+        $ready[]=$buffer['rows'];
+        $buffer=[];
+    }
+    return $ready;
+}
+
 function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $policy,array &$state,$lock,
     string $installed,array $receipt,Closure $permit,array &$out):void {
     hook_need(preg_match('/^[a-f0-9]{64}$/D',$receipt['receipt_sha256']??'')===1
@@ -462,7 +497,9 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             return (new ChannelPostRegistryService(ConversationDb::connection()))->publication($id);
         });
     };
-    foreach(array_chunk(array_slice($roster,0,$scanLimit),25) as $rows){
+    $xmlBuffer=[];
+    $scans=array_chunk(array_slice($roster,0,$scanLimit),25);
+    foreach($scans as $pos=>$rows){
         if(time()>=$cutoff){$out['bounded_pass_stopped']=true;break;}
         // Keep the original scan boundaries and rotation, even for an entirely held group.
         $wanted=[];$scoped=[];
@@ -514,12 +551,21 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
         }
         $batch=$admitted;
         $queue+=$batch;
-        if($batch && $xmlReady && time()<$cutoff){
-            $xmlReady=delivery_guard(function()use($batch,&$state,$lock,$installed,$receipt,$permit,&$out,$cutoff){
-                delivery_xml($batch,$state,$lock,$installed,$receipt,$permit,$out,$cutoff);
-            },$out,'xml',array_key_first($batch));
+        $groups=delivery_xml_batches($batch,$state['xml_confirmed']??[],$xmlBuffer,time(),$cutoff,
+            !$xmlReady || $pos===array_key_last($scans));
+        foreach($groups as $changes){
+            if(!$xmlReady || time()>=$cutoff){
+                foreach($changes as $tv=>$_)$out['channel_delivery']['xml_waiting_ids'][]=$tv;
+                if(time()>=$cutoff)$out['bounded_pass_stopped']=true;
+                continue;
+            }
+            $xmlReady=delivery_guard(function()use($changes,&$state,$lock,$installed,$receipt,$permit,&$out,$cutoff){
+                delivery_xml($changes,$state,$lock,$installed,$receipt,$permit,$out,$cutoff);
+            },$out,'xml',array_key_first($changes));
         }
     }
+    // A slow read or writer can consume the remaining half-window. Do not retry.
+    foreach($xmlBuffer['rows']??[] as $tv=>$_)$out['channel_delivery']['xml_waiting_ids'][]=$tv;
     // A held or unchanged record can disappear from the new-offer queue.
     // Reconcile only the prior child. Never give this path a writer or a new price.
     foreach($originals as $tv=>$url){

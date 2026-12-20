@@ -54,6 +54,44 @@ foreach($input['files'] as $file){
     hook_need(substr_count($body,'<price>'.monitor_price_amount($price['price']).'</price>')===$file['rows']
         && !str_contains($body,'<description>old') && hash('sha256',$body)===$file['sha256'],'xml_price_changed');
 }
+// Independent snapshots in one permitted group must render exactly the same offers
+// and source destinations in all three files as consecutive individual publications.
+(function()use($rows,$hash,$now){
+    $roster=array_column($rows,null,'tourvisor_hotel_id');
+    $items=json_decode(file_get_contents(__DIR__.'/monitor-price-six-20261111-handoff.json'),true)['hotels'];
+    $files=['hotel-posts-max.xml'=>'','hotel-posts-telegram.xml'=>'','hotel-posts-all.xml'=>''];
+    $proofs=[];
+    foreach($items as $item){
+        $id=(int)$item['tourvisorHotelId'];
+        $hotel=$roster[$id];
+        $price=monitor_price_observation($item['source'],$id,$now);
+        $binding=$hotel['feed_binding'];$texts=[];
+        foreach(['max','telegram'] as $side){
+            $texts[$side]=monitor_hook_draft($hotel['templates'][$side],$price);
+            $block='<offer id="'.$binding['offer_ids'][$side].'"><url>'.htmlspecialchars($binding['destinations'][$side],ENT_XML1)
+                .'</url><description>old</description></offer>';
+            $files['hotel-posts-'.$side.'.xml'].=$block;
+            $files['hotel-posts-all.xml'].=$block;
+        }
+        $proofs[]=['binding'=>$binding,'receipt_sha256'=>$hash,'operation'=>monitor_price_operation($price),
+            'snapshot'=>$item['source'],'descriptions'=>$texts];
+    }
+    foreach($files as $name=>$body)$files[$name]='<yml_catalog date="old">'.$body.'</yml_catalog>';
+    $combined=delivery_xml_input($proofs,$hash,$files,$now);
+    $serial=$files;
+    foreach($proofs as $proof){
+        foreach(delivery_xml_input([$proof],$hash,$serial,$now)['files'] as $file){
+            $serial[$file['name']]=base64_decode($file['content_base64'],true);
+        }
+    }
+    hook_need(count($combined['price_updates'])===6 && count($combined['files'])===3,'xml_incomplete');
+    foreach($combined['files'] as $file){
+        hook_need($file['sha256']===hash('sha256',$serial[$file['name']])
+            && $file['expected_previous_sha256']===hash('sha256',$files[$file['name']]),'xml_group_drift');
+    }
+    $proofs[3]['receipt_sha256']=str_repeat('c',64);
+    reject_delivery(fn()=>delivery_xml_input($proofs,$hash,$files,$now));
+})();
 reject_delivery(fn()=>delivery_xml_input([$proof],'',$xml,$now));
 reject_delivery(fn()=>delivery_xml_input([$proof],str_repeat('c',64),$xml,$now));
 reject_delivery(fn()=>delivery_xml_input([$proof],$hash,$xml,$now+901));

@@ -21,6 +21,11 @@ function hook_snapshots($rows,$today,$read,$defer):array{
     $ids=array_column($rows,'tourvisor_hotel_id');
     check($defer && count($ids)>0 && count($ids)<=25,'unexpected export size');
     $requests[]=$ids;
+    if(count($requests)===2){
+        if($case==='slow')$GLOBALS['queueClock']+=30;
+        if($case==='cutoff')$GLOBALS['queueClock']+=750;
+        if($case==='elapsed')$GLOBALS['queueClock']+=620;
+    }
     $reload=!empty($visits);
     if($reload && $case==='failed' && $ids[0]===20)throw new RuntimeException('hook_http_read_failed');
     $base=['departureId'=>1,'adults'=>2,'childrenCount'=>0,'currency'=>'RUB'];
@@ -48,7 +53,9 @@ function hook_snapshots($rows,$today,$read,$defer):array{
     return $snapshots;
 }
 function delivery_xml($batch):void{
-    global $xml;
+    global $xml,$xmlCalls,$case;
+    $xmlCalls[]=array_keys($batch);
+    if($case==='blocked')throw new RuntimeException('xml_unavailable');
     check(count($batch)<=25,'oversized XML batch');
     foreach($batch as $tv=>[$row,$snapshot,$price]){
         check($row['tourvisor_hotel_id']===$tv && $price===monitor_price_observation($snapshot,$tv,time()),'XML identity');
@@ -70,7 +77,7 @@ function delivery_telegram($row,$snapshot,$price,&$state,$lock,$installed,$recei
 // Load the actual functions in this namespace so the pass cannot reach a real writer.
 $driver=file_get_contents(__DIR__.'/monitor-price-delivery.php');
 foreach(['delivery_reason','delivery_guard','delivery_held','delivery_newer','delivery_public_lag',
-    'delivery_queue_observation','delivery_queue_snapshot','delivery_order_telegram','delivery_admit_batch',
+    'delivery_queue_observation','delivery_queue_snapshot','delivery_order_telegram','delivery_admit_batch','delivery_xml_batches',
     'hook_deliver_channels'] as $name){
     $start=strpos($driver,'function '.$name.'(');
     check($start!==false,$name);
@@ -87,7 +94,7 @@ check($policy['pair_limit']===1000,'normal write limit changed');
 $sha=str_repeat('a',64);
 $receipt=['receipt_sha256'=>$sha,'collector_run_id'=>'A','deadline'=>START+1800,'collection_started_at'=>gmdate('c',START-900)];
 foreach(['full','partial','budget','deadline','failed','changed'] as $case){
-    $visits=$xml=$telegram=$requests=[];
+    $visits=$xml=$telegram=$requests=$xmlCalls=[];
     $queueClock=START;
     $state=['nightly_cycle'=>['state'=>'started','collector_run_id'=>'A','native_receipt_sha256'=>$sha]];
     $out=['scanned_pairs'=>0,'feed55_admitted_pairs'=>43];
@@ -121,3 +128,42 @@ foreach(['full','partial','budget','deadline','failed','changed'] as $case){
         'reloaded a consumed row, repeated a failed group or read past cutoff');
 }
 echo "Queue integration passed (1043 scanned, 1000 ceiling, waiting IDs, suffix, expiry and failure, no writes)\n";
+
+// Exercise the same pass with sparse XML deltas. The Telegram queue must retain
+// every source record, even when no XML publication is due or a writer stops.
+foreach(['unchanged','sparse','tight','slow','blocked','cutoff','full_plus_one','elapsed'] as $case){
+    $visits=$xml=$telegram=$requests=$xmlCalls=[];
+    $queueClock=START;
+    $state=['nightly_cycle'=>['state'=>'started','collector_run_id'=>'A','native_receipt_sha256'=>$sha]];
+    $out=['scanned_pairs'=>0];
+    $changes=match($case){
+        'unchanged'=>[],
+        'tight'=>[20,30,51,76],
+        'full_plus_one'=>array_merge(range(101,114),range(126,137),[151,176]),
+        default=>[101,126,151,176]
+    };
+    $scope=$case==='tight'?range(1,100):range(101,200);
+    foreach(array_diff($scope,$changes) as $tv)$state['xml_confirmed'][$tv]=['record_id'=>hash('sha256','id'.$tv)];
+    $selection=array_map(static fn($id)=>['tourvisor_hotel_id'=>$id],$scope);
+    hook_deliver_channels($selection,new DateTimeImmutable('@'.START),monitor_hook_pass_policy(true,100,START),
+        $state,null,'',$receipt,fn()=>throw new LogicException('permit requested'),$out);
+    $cd=$out['channel_delivery'];
+    $expected=match($case){
+        'unchanged'=>[],
+        'tight'=>[[20],[30,51,76]],
+        'slow'=>[[101],[126,151,176]],
+        'blocked'=>[[101,126,151]],
+        'cutoff'=>[],
+        'elapsed'=>[[101],[126],[151],[176]],
+        'full_plus_one'=>[range(101,114),array_merge(range(126,137),[151,176])],
+        default=>[[101,126,151],[176]]
+    };
+    check($xmlCalls===$expected,'unexpected XML grouping '.$case);
+    $waiting=match($case){'cutoff'=>[101,126],'blocked'=>[176],default=>[]};
+    check(($cd['xml_waiting_ids']??[])===$waiting,'incorrect XML backlog '.$case);
+    check(($cd['xml']['held']??[])===($case==='blocked'?[101=>'xml_unavailable']:[]),'incorrect XML hold');
+    $seen=$case==='cutoff'?array_slice($scope,0,50):$scope;
+    check($visits===$seen && $telegram===$seen && !$cd['max']['post_writes'],'sibling changed '.$case);
+    check($out['scanned_pairs']===count($seen) && !empty($out['bounded_pass_stopped'])===($case==='cutoff'),'wrong status');
+}
+echo "XML sparse groups passed (newer only, TTL, capacity, cutoff, failure and Telegram independence)\n";
