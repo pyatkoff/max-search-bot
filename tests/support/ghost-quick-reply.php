@@ -230,3 +230,175 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
             &&(int)$pdo->query("SELECT COUNT(*) FROM manager_prepared_replies WHERE status='ready'")->fetchColumn()===1);
     }
 })();
+
+// Synthetic incoming turns. The two latest messages are one request, not
+// evidence of an available flight. A budget must not be inferred or repeated.
+(static function():void {
+    $turns=[
+        ['ai','В какие даты вам удобно лететь?'],
+        ['customer','С 8 по 9 июня, на 8–10 ночей. Двое взрослых и ребёнок 6 лет, хотим тёплое море.'],
+        ['ai','Из какого города планируете вылет?'],
+        ['customer','Казань'],
+        ['ai','Какое направление рассматриваете?'],
+        ['customer','Выбираем Таиланд.'],
+        ['customer','Только прямые рейсы.'],
+    ];
+    $pdo=preparedReplyFixture();
+    $job=ManagerAutomaticDraftService::request(101,2);
+    $packet=ManagerPreparedReplyService::context($job,automatic:true,fast:true);
+    $sample=ManagerGhostTripState::enrich($pdo,$packet,2)['context'];
+    $sample['travel_reference']=['status'=>'available','departures'=>[['departure'=>'Казань']]];
+    $sample['messages']=[];
+    foreach($turns as $i=>[$sender,$text]){
+        $sample['messages'][]=['id'=>$i+1,'sender_type'=>$sender,'event_type'=>'message','text'=>$text];
+    }
+    $sample['as_of_message_id']=count($turns);
+    $candidate=ManagerGhostQuickReply::candidate($sample,count($turns));
+    $draft=$candidate['proposal']['draft']??'';
+    preparedReplyCheck('direct flights for a family keep the chosen country and ask only about an unknown total',
+        !empty($candidate['immediate'])&&$candidate['proposal']['next_action']==='clarify'
+        &&$candidate['proposal']['evidence_message_ids']===[2,4,6,7]&&$candidate['proposal']['manager_promises']===[]
+        &&str_contains($draft,'Таиланд')&&str_contains($draft,'прям')&&str_contains($draft,'трансфер')
+        &&str_contains($draft,'бюджет')&&str_contains($draft,'семь')&&substr_count($draft,'?')===1
+        &&!preg_match('/есть рейс|гарант|обеща|найду|брониру|цена|\\d/u',$draft));
+
+    $discussion=$sample;
+    $discussion['travel_reference']['departures'][0]['departure']='Екатеринбург';
+    $discussion['messages'][1]['text']='15,16 марта на 9-12 ночей к тёплому морю 2 вз и 1 реб 5 лет';
+    $discussion['messages'][3]['text']='ЕКБ';
+    $discussion['messages']=array_slice($discussion['messages'],0,4);
+    foreach([
+        ['ai','Уточните название города вылета.'],['customer','Екатеринбург'],
+        ['ai','Какая страна вам интересна?'],['customer','Может Тайланд?'],
+        ['ai','Можно рассмотреть юг страны.'],['customer','А где точно будет тепло?'],
+        ['ai','Обычно на юге тепло, но погоду заранее гарантировать нельзя.'],
+        ['customer','Тогда Таиланд!'],['customer','На прямых рейсах'],
+    ] as [$sender,$text]){
+        $discussion['messages'][]=['id'=>count($discussion['messages'])+1,'sender_type'=>$sender,'event_type'=>'message','text'=>$text];
+    }
+    $discussion['as_of_message_id']=count($discussion['messages']);
+    $fast=ManagerGhostQuickReply::candidate($discussion,13);
+    preparedReplyCheck('confirmed city and country after a weather discussion resolve a split flight constraint',
+        ($fast['immediate']??false)&&$fast['proposal']['draft']===$draft&&$fast['proposal']['evidence_message_ids']===[2,4,6,8,10,12,13]);
+    $tentative=$discussion;
+    $tentative['messages'][7]['text']='Может быть, Тайланд наверное))';
+    $tentative['messages'][9]['text']='А где будет гарантированно тёплое море или океан?';
+    $tentative['messages'][10]['text']='В марте вода на курортах юга страны часто около +28 °C. Точную погоду предсказать нельзя.';
+    preparedReplyCheck('tentative spelling and an answered weather question do not override the final destination',
+        (ManagerGhostQuickReply::candidate($tentative,13)['immediate']??false));
+    $uncertain=$tentative;
+    $uncertain['messages'][7]['text']='Не знаю))Вьетнам возможно';
+    $uncertain['messages'][11]['text']='Вьетнам тогда';
+    $uncertain['messages'][12]['text']='На прямых перелётах';
+    $resolved=ManagerGhostQuickReply::candidate($uncertain,13);
+    preparedReplyCheck('a hesitant earlier answer requires an unambiguous later choice of the same country',
+        !empty($resolved['immediate'])&&str_contains($resolved['proposal']['draft'],'во Вьетнам'));
+    $split=$discussion;
+    $split['messages'][1]['text']='2 взрослых и ребенок 8 лет';
+    $split['messages'][3]['text']='Екатеринбург';
+    $split['messages'][5]['text']='На 10 ночей, 9 или 10 апреля, хотим к тёплому морю.';
+    preparedReplyCheck('party, city and dates can arrive in separate turns and in different order',
+        (ManagerGhostQuickReply::candidate($split,13)['immediate']??false));
+    foreach([
+        'unanswered weather question'=>[10,'Какой курорт интересует?'],
+        'second question'=>[9,'А где точно тепло и не нужна виза?'],
+        'declined budget'=>[7,'Может Тайланд, бюджет обсуждать не буду'],
+        'different country'=>[7,'Наверное, Турция'],
+        'country was uncertain and changed'=>[7,'Не знаем, возможно Египет'],
+        'only connecting flights offered'=>[8,'Из этого города есть рейсы только с пересадкой.'],
+        'direct routes ruled out'=>[8,'Прямых рейсов нет.'],
+        'tentative final choice'=>[11,'Возможно, Тайланд))'],
+        'changed departure'=>[3,'МСК'],
+    ] as $case=>[$index,$text]){
+        $bad=$tentative;
+        $bad['messages'][$index]['text']=$text;
+        preparedReplyCheck('flight answer defers for '.$case,ManagerGhostQuickReply::candidate($bad,13)===null);
+    }
+    $other=$sample;
+    $other['messages'][5]['text']='Египет';
+    $other['messages'][6]['text']='Без пересадок!';
+    preparedReplyCheck('flight answer never carries an unrelated destination',
+        str_contains(ManagerGhostQuickReply::proposal($other,7)['draft']??'','в Египет'));
+    foreach([
+        'fare cap'=>[1,$turns[1][1].' До 300 тысяч на всех'],
+        'unlabelled amount'=>[1,$turns[1][1].' 240000'],
+        'fare in prior quote'=>[2,'Вариант стоит 240 000 рублей.'],
+        'prior limit in bot confirmation'=>[2,'Отметила до 250 на всех.'],
+        'hidden contact'=>[2,'Указанный номер [телефон скрыт]'],
+        'incomplete dates'=>[1,'Хотим на море с ребёнком'],
+        'reversed duration'=>[1,str_replace('8–10','10–8',$turns[1][1])],
+        'invalid dates'=>[1,str_replace('8 по 9 июня','30 по 31 февраля',$turns[1][1])],
+        'conflicting age'=>[1,$turns[1][1].' Но ему будет 7'],
+        'opt out'=>[3,'Не пишите мне'], 'contact'=>[3,'[телефон скрыт]'],
+        'other destination'=>[5,'ОАЭ или Египет'], 'unconfirmed choice'=>[5,'Вьетнам?'],
+        'negated constraint'=>[6,'Не обязательно прямые рейсы'],
+        'question about availability'=>[6,'Прямые рейсы?'],
+        'mixed request'=>[6,'Только прямые рейсы. Что с визой?'],
+    ] as $case=>[$index,$text]){
+        $bad=$sample;
+        $bad['messages'][$index]['text']=$text;
+        preparedReplyCheck('no immediate flight answer for '.$case,ManagerGhostQuickReply::candidate($bad,7)===null);
+    }
+    foreach(['reference_coverage','media_unread','history_incomplete','request_profile','working_selection',
+        'selection_snapshots','search3_inquiry','hotel_request_intent','promise_sources','photo_evidence'] as $key){
+        $bad=$sample;
+        $bad[$key]=true;
+        preparedReplyCheck('no early flight answer over '.$key,ManagerGhostQuickReply::candidate($bad,7)===null);
+    }
+    foreach(['links_redacted','selections_link_unread','text_truncated','media_unread'] as $flag){
+        $bad=$sample;
+        $bad['messages'][3][$flag]=true;
+        preparedReplyCheck('flight answer declines missing evidence '.$flag,ManagerGhostQuickReply::candidate($bad,7)===null);
+    }
+    $bad=$sample;
+    $bad['ghost_trip_state']['priced_draft_variants']=['A'];
+    preparedReplyCheck('never replace a calculation or generation decision with a budget question',
+        ManagerGhostQuickReply::candidate($bad,7)===null&&ManagerGhostQuickReply::candidate($sample,7,imageCount:1)===null
+        &&ManagerGhostQuickReply::proposal($sample,7,'check_offer')===null&&ManagerGhostQuickReply::proposal($sample,6)===null);
+    foreach([['status'=>'unavailable'],['departures'=>[]],['departures_truncated'=>true],
+        ['departures'=>[['departure'=>'Москва']]],['departures'=>[['departure'=>'Казань'],['departure'=>'Самара']]]] as $extra){
+        $bad=$sample;
+        $bad['travel_reference']=$extra+$bad['travel_reference'];
+        preparedReplyCheck('flight answer needs an unambiguous full departure',ManagerGhostQuickReply::candidate($bad,7)===null);
+    }
+
+    // Exercise the real route projection and worker. No pre-filled context or provider.
+    require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
+    $catalog=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+    $catalog->sqliteCreateFunction('UNIX_TIMESTAMP',static fn(string $value):int=>(int)strtotime($value.' UTC'),1);
+    $catalog->exec("CREATE TABLE catalog_departures(id INTEGER PRIMARY KEY,name TEXT,name_genitive TEXT,is_active INTEGER);
+        CREATE TABLE catalog_countries(id INTEGER PRIMARY KEY,name TEXT,is_active INTEGER);
+        INSERT INTO catalog_departures VALUES(1,'Екатеринбург','Екатеринбурга',1);
+        INSERT INTO catalog_countries VALUES(4,'Таиланд',1)");
+    foreach(['catalog_departure_countries','catalog_departure_countries_direct','catalog_departure_countries_charter','catalog_departure_countries_direct_charter'] as $table){
+        $catalog->exec("CREATE TABLE {$table}(departure_id INTEGER,country_id INTEGER,is_active INTEGER,synced_at TEXT);
+            INSERT INTO {$table} VALUES(1,4,1,'".gmdate('Y-m-d H:i:s',time()-120)."')");
+    }
+    (new ReflectionProperty(HotelDatabase::class,'pdo'))->setValue(null,$catalog);
+    try{
+        foreach(['telegram','max'] as $channel){
+            $pdo=preparedReplyFixture($channel);
+            $pdo->mutate('ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
+                ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32); DELETE FROM messages');
+            foreach($tentative['messages'] as $row){
+                $now=ManagerGhostTriggerLatency::now();
+                $stamp=ManagerAutomaticDraftDispatch::stampWebhookMessage(['type'=>'message','_ghost_quiet_ms'=>0],$now-1,$now-2);
+                $direction=$row['sender_type']==='ai'?'outbound':'inbound';
+                $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
+                    VALUES({$row['id']},101,'$direction','{$row['sender_type']}',".$pdo->quote($row['text']).",'".gmdate('Y-m-d H:i:s')."','$channel',"
+                    .$pdo->quote(json_encode($stamp,JSON_THROW_ON_ERROR)).")");
+            }
+            $before=preparedReplySourceState($pdo);
+            $job=ManagerAutomaticDraftService::request(101,13);
+            $calls=0;
+            $timeout=static function()use(&$calls):array{++$calls;return ['_error'=>'provider_timeout'];};
+            $run=ManagerAutomaticDraftService::run($job,true,$timeout,$timeout);
+            $m2=ManagerAutomaticDraftService::suggestion(101,1,13);
+            $m3=Manager3ConversationSnapshot::read(101,static fn():int=>1)['ghost_audit']??null;
+            preparedReplyCheck($channel.' verified family flight request produces one private answer in both cabinets',
+                $run===['state'=>'ready','calls'=>0,'fallback'=>0]&&$calls===0
+                &&($m2['draft']??null)===$draft&&($m3['draft']??null)===$draft&&$m3['ghost_id']===$m2['ghost_id']
+                &&ManagerAutomaticDraftService::suggestion(101,2,13)===null&&$before===preparedReplySourceState($pdo));
+        }
+    }finally{HotelDatabase::resetForTests();}
+})();

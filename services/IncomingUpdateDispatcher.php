@@ -41,7 +41,11 @@ class IncomingUpdateDispatcher
         if ($type === 'callback' && str_starts_with((string)($incoming['callback_data'] ?? ''), 'tour_like_')) {
             return $this->application->dispatch($incoming);
         }
-        if (SourceHandlingService::handle($incoming)) {
+        $handled=SourceHandlingService::handle($incoming);
+        if ($recorded && class_exists(ManagerAutomaticDraftDispatch::class,false)) {
+            ManagerAutomaticDraftDispatch::afterSourceHandling();
+        }
+        if ($handled) {
             DiagnosticLogger::log('incoming_dispatch','source_handling',['platform'=>$platform,'type'=>$type],$chatId);
             return true;
         }

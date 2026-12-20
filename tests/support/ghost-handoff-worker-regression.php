@@ -6,7 +6,7 @@ function preparedReplyGhostHandoffRace(): void
 {
     require_once dirname(__DIR__,2).'/services/ConversationControlService.php';
     require_once dirname(__DIR__,2).'/services/ManagerGhostWatch.php';
-    foreach(['during','after','unmarked','other_question','burst','interrupted'] as $point){
+    foreach(['during','after','unmarked','other_question','burst','interrupted','pending','unmarked_pending'] as $point){
         $channel=in_array($point,['during','unmarked'],true)?'max':'telegram';
         $pdo=preparedReplyFixture($channel);
         $pdo->mutate("ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40) DEFAULT NULL");
@@ -32,7 +32,7 @@ function preparedReplyGhostHandoffRace(): void
         }
         $receipt=static function()use($pdo,$point,$channel,$input):void{
             $meta=['has_buttons'=>true];
-            if($point!=='unmarked')$meta['ghost_handoff_ack_for']=$point==='other_question'?1:2;
+            if(!str_starts_with($point,'unmarked'))$meta['ghost_handoff_ack_for']=$point==='other_question'?1:2;
             $pdo->guard=false;
             try{
                 $pdo->prepare("INSERT INTO messages (id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
@@ -41,11 +41,20 @@ function preparedReplyGhostHandoffRace(): void
             }finally{$pdo->guard=true;}
         };
         $job=ManagerAutomaticDraftService::request(101,$input);
-        $run=ManagerAutomaticDraftService::run($job,true,static function()use($point,$receipt):array{
+        $pending=str_ends_with($point,'pending');
+        if($pending){
+            $receipt();
+            ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
+            $jobs=ManagerPreparedReplyService::pending(automatic:true)['jobs']??[];
+            preparedReplyCheck('only proven receipts preserve unclaimed automatic work in the queue '.$point,
+                in_array($job,array_column($jobs,'job_id'),true)===($point==='pending'));
+        }
+        $prepare=static fn()=>ManagerAutomaticDraftService::run($job,true,static function()use($point,$receipt):array{
             if($point==='during')$receipt();
             return ['next_action'=>'clarify','draft'=>'Откуда вылет?'];
         });
-        if($point!=='during')$receipt();
+        if(!$pending)$run=$prepare();
+        if(!$pending&&$point!=='during')$receipt();
         $pdo->guard=false;
         try{
             $pdo->beginTransaction();
@@ -54,9 +63,17 @@ function preparedReplyGhostHandoffRace(): void
             ManagerPreparedReplyService::recordWaitingTake($pdo,101,1);
             $pdo->commit();
         }finally{if($pdo->inTransaction())$pdo->rollBack();$pdo->guard=true;}
+        if($pending){
+            $jobs=ManagerPreparedReplyService::pending(automatic:true)['jobs']??[];
+            preparedReplyCheck('only a genuine greeting enables a fast watch and worker recovery after take '.$point,
+                in_array($job,array_column($jobs,'job_id'),true)===($point==='pending')
+                &&ManagerAutomaticDraftService::suggestionStatus(101,1,$input+1)['ghost_pending']===($point==='pending'));
+            if($point==='unmarked_pending')continue;
+            $run=$prepare();
+        }
         $suggestion=ManagerAutomaticDraftService::suggestion(101,1,$input+1);
         $retry=ManagerAutomaticDraftService::request(101,$input);
-        $visible=in_array($point,['during','after','burst'],true);
+        $visible=in_array($point,['during','after','burst','pending'],true);
         preparedReplyCheck('only the exact handoff receipt preserves a single Ghost after take: '.$point,
             $run['state']==='ready'&&$run['calls']===1&&$retry===$job
             &&($visible?(($suggestion['draft']??null)==='Откуда вылет?'&&$suggestion['last_tourist_message_id']===$input):$suggestion===null));

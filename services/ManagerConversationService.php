@@ -663,8 +663,11 @@ class ManagerConversationService
 
     private static function accessibleConversation(int $conversationId,int $managerId,bool $forUpdate=false): ?array
     {
-        RoutingAccessService::ensureSchema();$sql='SELECT id,project_key,source_id,status,manager_id,external_chat_id,started_at,last_message_at,channel FROM conversations WHERE id=? LIMIT 1'.($forUpdate?' FOR UPDATE':'');
-        $q=ConversationDb::connection()->prepare($sql);$q->execute([$conversationId]);$row=$q->fetch();
+        RoutingAccessService::ensureSchema();
+        $pdo=ConversationDb::connection();
+        $lock=$forUpdate&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite'?' FOR UPDATE':'';
+        $sql='SELECT id,project_key,source_id,status,manager_id,external_chat_id,started_at,last_message_at,channel FROM conversations WHERE id=? LIMIT 1'.$lock;
+        $q=$pdo->prepare($sql);$q->execute([$conversationId]);$row=$q->fetch();
         if(!$row||($forUpdate&&!RoutingAccessService::lockConversationVisibilityInputs($managerId,$row))||!ManagerConversationAccessPolicy::canView($managerId,$row,$forUpdate))return null;return$row;
     }
 
@@ -743,10 +746,25 @@ class ManagerConversationService
                 $pdo->commit();
                 return ['ok'=>true];
             }
+            $unassigned=$row['manager_id']===null&&$row['project_key']==='anytour';
+            $bindGhost=$unassigned&&$row['status']==='waiting_manager';
+            if($unassigned&&$row['status']==='ai'){
+                try {
+                    // A direct manual take can overtake the worker. Only bind the exact
+                    // stamped customer turn, never promote a normal bot reply to a receipt.
+                    require_once __DIR__.'/ManagerPreparedReplyService.php';
+                    $last=$pdo->prepare('SELECT MAX(id) FROM messages WHERE conversation_id=?');
+                    $last->execute([$conversationId]);
+                    $input=(int)$last->fetchColumn();
+                    $last->closeCursor();
+                    $bindGhost=ManagerGhostBeforeHandoff::eligible($pdo,$conversationId,$input)
+                        &&ManagerPreparationPolicy::effective($pdo,$managerId,$conversationId,'anytour')['allowed'];
+                }catch(Throwable $ignored){/* Draft evidence must not block a manager from taking a chat. */}
+            }
             $pdo->prepare('UPDATE conversations SET status=?,manager_id=? WHERE id=?')->execute(['manager',$managerId,$conversationId]);
             $pdo->prepare('INSERT INTO manager_assignments (conversation_id,manager_id,assignment_type) VALUES (?,?,?)')->execute([$conversationId,$managerId,'manual']);
             ConversationControlService::event($conversationId,'manager_taken','manager',$managerId);
-            if($row['status']==='waiting_manager'&&$row['manager_id']===null&&$row['project_key']==='anytour'){
+            if($bindGhost){
                 try {
                     require_once __DIR__.'/ManagerPreparedReplyService.php';
                     ManagerPreparedReplyService::recordWaitingTake($pdo,$conversationId,$managerId);

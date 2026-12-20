@@ -198,8 +198,13 @@ final class ManagerPreparedReplyService
                 if (!is_int($cid) || $cid <= 0 || !is_int($actor) || $actor < 0
                     || (!$captureCurrent && (!self::revision($revision) || !is_int($latest) || $latest <= 0)) || !self::project($project)
                     || $project !== ProjectConfig::projectId()) { ++$out['skipped']; continue; }
-                if(self::projectFor($pdo,$cid,$actor)!==$project){++$out['skipped'];continue;}
-                $policy=ManagerPreparationPolicy::effective($pdo,$actor,$cid,$project);
+                $message=$candidate['tourist_message_id']??null;
+                $early=$captureCurrent && $actor===0 && $project==='anytour' && is_int($message)
+                    && ManagerGhostBeforeHandoff::eligible($pdo,$cid,$message) ? $message : null;
+                if(self::projectFor($pdo,$cid,$actor,early:$early)!==$project){++$out['skipped'];continue;}
+                $policyForInput=static fn()=>$early!==null ? ManagerPreparationPolicy::waitingQueueDecision($pdo,$cid,$project)
+                    : ManagerPreparationPolicy::effective($pdo,$actor,$cid,$project);
+                $policy=$policyForInput();
                 if(!$policy['allowed']){++$out['skipped'];continue;}
                 $source=ManagerPreparationEligibility::source($pdo,$cid);
                 if($source===null || ($automatic && ($project!=='anytour'
@@ -212,19 +217,19 @@ final class ManagerPreparedReplyService
                 $automaticId = $automatic ? self::automaticJobId($cid, $source['id']) : null;
                 if ($captureCurrent && self::load($pdo, $automaticId) !== null) {
                     if (ManagerPreparationEligibility::source($pdo, $cid) !== $source
-                        || self::projectFor($pdo, $cid, $actor) !== $project
-                        || ManagerPreparationPolicy::effective($pdo, $actor, $cid, $project) !== $policy) {
+                        || self::projectFor($pdo, $cid, $actor,early:$early) !== $project
+                        || $policyForInput() !== $policy) {
                         ++$out['skipped']; continue;
                     }
                     ++$out['existing']; $out['job_ids'][] = $automaticId; continue;
                 }
-                $snapshot = ManagerAiDraftContextService::preparationSnapshot($cid, $actor);
+                $snapshot = ManagerAiDraftContextService::preparationSnapshot($cid, $actor,ghostInput:$early);
                 if($captureCurrent){
                     if(ManagerPreparationEligibility::source($pdo,$cid)!==$source){++$out['skipped'];continue;}
                     $revision=$snapshot['revision']??null;
                     $latest=$snapshot['latest_message_id']??null;
                 }
-                if (!self::matches($snapshot, $revision, $latest) || self::projectFor($pdo, $cid, $actor) !== $project) {
+                if (!self::matches($snapshot, $revision, $latest) || self::projectFor($pdo, $cid, $actor,early:$early) !== $project) {
                     ++$out['skipped']; continue;
                 }
                 $instruction = self::instructionRevision();
@@ -249,7 +254,7 @@ final class ManagerPreparedReplyService
                 $now = time();
                 try {
                     if(ManagerPreparationEligibility::input($pdo,$cid)!==$input){++$out['skipped'];continue;}
-                    if(ManagerPreparationPolicy::effective($pdo,$actor,$cid,$project)!==$policy){++$out['skipped'];continue;}
+                    if($policyForInput()!==$policy){++$out['skipped'];continue;}
                     // An edited/new message must not wait behind its obsolete pending revision.
                     if(!$automatic){
                         $q = $pdo->prepare("UPDATE manager_prepared_replies SET expires_at=? WHERE conversation_id=? AND project_key=? AND purpose='background' AND status='pending' AND job_id<>? AND expires_at>? AND job_id NOT LIKE ?");
@@ -344,8 +349,12 @@ final class ManagerPreparedReplyService
         foreach($rows as $row){
             ++$stats['checked'];$next=(int)$row['conversation_id'];
             if (!self::validRow($row)){++$stats['deferred'];continue;}
-            if($automatic&&$row['worker_started_at']!==null&&self::isAutomaticJob($row['job_id']))continue;
-            if($automatic&&self::waitingTakeOwner($pdo,$row)!==null&&self::snapshotFor($pdo,$row)!==null)continue;
+            if(self::isAutomaticJob($row['job_id'])){
+                if($automatic&&$row['worker_started_at']!==null)continue;
+                // A receipt can arrive while a background job waits for a slot.
+                // Recheck the same input and policy that the worker will use.
+                if(hash_equals(self::instructionRevision(),$row['instruction_revision'])&&self::snapshotFor($pdo,$row)!==null)continue;
+            }
             $opened=self::openRequest($row);
             if($opened){
                 $snapshot=ManagerAiDraftContextService::viewerSnapshot((int)$row['conversation_id'],(int)$row['requested_by_manager_id']);
@@ -399,12 +408,16 @@ final class ManagerPreparedReplyService
             $pdo=ConversationDb::connection();
             if($pdo->inTransaction())return self::failure('queue_unavailable');
             $now=self::utc(time());
-            $base="SELECT j.job_id,j.conversation_id,j.manager_id,j.project_key,j.context_revision,j.instruction_revision,j.latest_message_id,j.created_at,j.expires_at,j.purpose,j.requested_by_manager_id,j.viewer_access_revision,j.preparation_policy_revision,pc.manager_id AS policy_current_owner,pc.status AS policy_current_status,pc.project_key AS policy_current_project,ps.state_json AS policy_personal_json,pq.rule_json AS policy_queue_json FROM manager_prepared_replies j LEFT JOIN conversations pc ON pc.id=j.conversation_id LEFT JOIN manager_personal_workspace_states ps ON ps.manager_id=j.manager_id LEFT JOIN manager_preparation_queue_policies pq ON pq.project_key=j.project_key WHERE j.project_key=? AND j.status='pending' AND j.created_at<=? AND j.expires_at>? AND j.instruction_revision=?"
-                .' AND j.latest_message_id=(SELECT MAX(pm.id) FROM messages pm WHERE pm.conversation_id=j.conversation_id)'
+            $latest='(SELECT MAX(pm.id) FROM messages pm WHERE pm.conversation_id=j.conversation_id)';
+            $tail=$automatic?"$latest AS observed_tail,":'';
+            $base="SELECT $tail j.job_id,j.conversation_id,j.manager_id,j.project_key,j.context_revision,j.instruction_revision,j.latest_message_id,j.created_at,j.expires_at,j.purpose,j.requested_by_manager_id,j.viewer_access_revision,j.preparation_policy_revision,pc.manager_id AS policy_current_owner,pc.status AS policy_current_status,pc.project_key AS policy_current_project,ps.state_json AS policy_personal_json,pq.rule_json AS policy_queue_json FROM manager_prepared_replies j LEFT JOIN conversations pc ON pc.id=j.conversation_id LEFT JOIN manager_personal_workspace_states ps ON ps.manager_id=j.manager_id LEFT JOIN manager_preparation_queue_policies pq ON pq.project_key=j.project_key WHERE j.project_key=? AND j.status='pending' AND j.created_at<=? AND j.expires_at>? AND j.instruction_revision=?"
+                ." AND (j.latest_message_id=$latest"
+                .($automatic?" OR (j.manager_id=0 AND j.latest_message_id=".ManagerPreparationEligibility::latestSql('j.conversation_id',$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)).")":'').')'
                 .' AND '.($automatic?'':'NOT ')."(j.job_id LIKE '".self::AUTOMATIC_JOB_PREFIX."%')"
                 .($automatic?' AND j.worker_started_at IS NULL':'');
             $taken=$automatic?" OR (j.manager_id=0 AND c.status='manager' AND m.is_active=1)":"";
-            $background=$base." AND j.purpose='background' AND EXISTS (SELECT 1 FROM conversations c LEFT JOIN managers m ON m.id=c.manager_id WHERE c.id=j.conversation_id AND c.project_key=j.project_key AND c.is_test=0 AND NOT ".InternalOwnerDialogueScope::conversationSql('c')." AND ((c.manager_id=j.manager_id AND c.status='manager' AND m.is_active=1) OR (j.manager_id=0 AND c.manager_id IS NULL AND c.status='waiting_manager' AND EXISTS (SELECT 1 FROM managers a JOIN manager_projects ap ON ap.manager_id=a.id JOIN projects p ON p.id=ap.project_id WHERE a.is_active=1 AND a.role='admin' AND p.is_active=1 AND p.project_key=j.project_key))".$taken."))"
+            $queue=$automatic?"c.status IN ('waiting_manager','ai')":"c.status='waiting_manager'";
+            $background=$base." AND j.purpose='background' AND EXISTS (SELECT 1 FROM conversations c LEFT JOIN managers m ON m.id=c.manager_id WHERE c.id=j.conversation_id AND c.project_key=j.project_key AND c.is_test=0 AND NOT ".InternalOwnerDialogueScope::conversationSql('c')." AND ((c.manager_id=j.manager_id AND c.status='manager' AND m.is_active=1) OR (j.manager_id=0 AND c.manager_id IS NULL AND $queue AND EXISTS (SELECT 1 FROM managers a JOIN manager_projects ap ON ap.manager_id=a.id JOIN projects p ON p.id=ap.project_id WHERE a.is_active=1 AND a.role='admin' AND p.is_active=1 AND p.project_key=j.project_key))".$taken."))"
                 .' AND '.ManagerPreparationEligibility::sql('j.conversation_id',(string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
             // Metadata-only current requester/project/source scope. Histories,
             // precise context and access revisions are rechecked in context/save.
@@ -423,8 +436,10 @@ final class ManagerPreparedReplyService
             $lanes=['open_chat'=>[],'background'=>[]];
             foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
                 if(!self::validRow($row))continue;
-                if(!ManagerPreparationPolicy::matchesInventory($row)
+                if(!ManagerPreparationPolicy::matchesInventory($row,automatic:$automatic)
                     &&(!$automatic||self::waitingTakeOwner($pdo,$row)===null))continue;
+                if($automatic&&!self::matchesAutomaticTail($pdo,$row,(int)$row['observed_tail']))continue;
+                unset($row['observed_tail']);
                 foreach(['policy_current_owner','policy_current_status','policy_current_project','policy_personal_json','policy_queue_json'] as $field)unset($row[$field]);
                 if(self::openRequest($row)&&count($lanes['open_chat'])>=$limit)continue;
                 if(self::openRequest($row)&&!self::openMetadataAllowed($row))continue;
@@ -554,9 +569,11 @@ final class ManagerPreparedReplyService
         $driver=(string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
         $q=$pdo->prepare("SELECT m.id,m.metadata_json,c.status,c.manager_id FROM conversations c JOIN messages m
             ON m.id=".ManagerPreparationEligibility::latestSql('c.id',$driver)."
-            WHERE c.id=? AND c.project_key='anytour' AND c.is_test=0 AND c.status IN ('waiting_manager','manager')");
+            WHERE c.id=? AND c.project_key='anytour' AND c.is_test=0 AND (c.status IN ('waiting_manager','manager')
+                OR (c.status='ai' AND c.manager_id IS NULL AND m.channel=c.channel AND c.channel IN ('max','telegram')))");
         $q->execute([$cid]);$input=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
         if(!$input||($expected>0&&(int)$input['id']!==$expected))return null;
+        if($input['status']==='ai'&&!ManagerGhostBeforeHandoff::stamped($input['metadata_json']))return null;
         $metadata=json_decode($input['metadata_json']??'',true,32);
         $quiet=$metadata['_ghost_quiet_ms']??null;
         if(!in_array($quiet,[ManagerAutomaticDraftDispatch::INBOUND_QUIET_MS,300,1000,2500],true)){
@@ -571,7 +588,7 @@ final class ManagerPreparedReplyService
         return ['conversation'=>$cid,'message'=>(int)$input['id'],'remaining_ms'=>$remaining,'clock'=>$clock,'immediate'=>$quiet===0,
             'series_end_ms'=>$clock===null?null:$clock['recorded_ms']+$quiet,
             'owner'=>$input['status']==='manager'?(int)$input['manager_id']:0,
-            'queue_lane'=>$input['status']==='waiting_manager'?'waiting':'mine'];
+            'queue_lane'=>match($input['status']){'waiting_manager'=>'waiting','ai'=>'ai',default=>'mine'}];
     }
 
     /** Claim once even if two APP processes observe the same pending row. */
@@ -630,7 +647,7 @@ final class ManagerPreparedReplyService
             if($authorize!==null)$authorize();
             $pdo->beginTransaction();$started=true;
             if(!ManagerPreparationPolicy::lockJobPolicy($pdo,$row,$automatic
-                ? static fn(): bool => self::waitingTakeOwner($pdo,$row,true)!==null : null))return self::failure('stale_context');
+                ? static fn(): bool => self::privateBotJob($pdo,$row)||self::waitingTakeOwner($pdo,$row,true)!==null : null))return self::failure('stale_context');
             $row=self::lockedJob($pdo,$jobId);
             if(!$row||!self::currentRow($row)||!hash_equals($row['context_revision'],$expectedRevision))return self::failure('job_unavailable');
             if($automatic){
@@ -668,7 +685,7 @@ final class ManagerPreparedReplyService
             }
             if($row['status']!=='pending'||$linked!==null)return self::failure('completion_conflict');
             if(!ManagerPreparationPolicy::matchesJob($pdo,$row)
-                &&(!$automatic||self::waitingTakeOwner($pdo,$row,true)===null))return self::failure('stale_context');
+                &&(!$automatic||(!self::privateBotJob($pdo,$row)&&self::waitingTakeOwner($pdo,$row,true)===null)))return self::failure('stale_context');
             $now=time();
             // Record generation in the same private write as the proposal, including waiting chats.
             $generation='';
@@ -887,13 +904,25 @@ final class ManagerPreparedReplyService
         $cid=(int)$row['conversation_id'];
         return $latest===$input||($latest>$input&&$row['project_key']==='anytour'
             &&self::automaticJobId($cid,$input)===$row['job_id']
-            &&ManagerGhostHandoff::input($pdo,$cid,$latest,$lock)===$input);
+            &&(ManagerGhostHandoff::input($pdo,$cid,$latest,$lock)===$input
+                ||((int)$row['manager_id']===0&&ManagerGhostBeforeHandoff::privateTail($pdo,$cid,$input,$latest,$lock))));
+    }
+
+    private static function privateBotJob(PDO $pdo,array $row): bool
+    {
+        $cid=(int)$row['conversation_id'];
+        $input=(int)$row['latest_message_id'];
+        return (int)$row['manager_id']===0&&$row['project_key']==='anytour'&&$row['purpose']==='background'
+            &&$row['job_id']===self::automaticJobId($cid,$input)
+            &&ManagerGhostBeforeHandoff::eligible($pdo,$cid,$input)
+            &&ManagerPreparationPolicy::matchesWaitingBinding($pdo,$row);
     }
 
     private static function snapshotFor(PDO $pdo, array $row, bool $savedGhost=false, ?array $travel=null): ?array
     {
         $takenOwner=null;
-        if(!ManagerPreparationPolicy::matchesJob($pdo,$row)){
+        $early=false;
+        if(!ManagerPreparationPolicy::matchesJob($pdo,$row)&&!($early=self::privateBotJob($pdo,$row))){
             $takenOwner=self::waitingTakeOwner($pdo,$row);
             if($takenOwner===null)return null;
         }
@@ -923,7 +952,7 @@ final class ManagerPreparedReplyService
             if(self::waitingTakeOwner($pdo,$row)!==$takenOwner)return null;
         }
         return self::matches($snapshot,$row['context_revision'],(int)$row['latest_message_id'])
-            && self::projectFor($pdo,(int)$row['conversation_id'],$owner)===$row['project_key'] ? $snapshot : null;
+            && self::projectFor($pdo,(int)$row['conversation_id'],$owner,early:$early?$input:null)===$row['project_key'] ? $snapshot : null;
     }
 
     /** Read current work for an explicit AI request without claiming or extending it. */
@@ -1039,9 +1068,10 @@ final class ManagerPreparedReplyService
             && ($row['viewer_access_revision']??null)===($snapshot['viewer_access_revision']??null);
     }
 
-    private static function projectFor(PDO $pdo, int $cid, int $actor,?string $readProject=null): ?string
+    private static function projectFor(PDO $pdo, int $cid, int $actor,?string $readProject=null,?int $early=null): ?string
     {
-        $q = $pdo->prepare('SELECT c.project_key FROM conversations c WHERE c.id=? AND c.is_test=0 AND NOT '.InternalOwnerDialogueScope::conversationSql('c').' AND '.($actor === 0 ? "c.manager_id IS NULL AND c.status='waiting_manager'" : "c.manager_id=? AND c.status='manager'"));
+        $status=$early===null?"c.status='waiting_manager'":"c.status IN ('waiting_manager','ai') AND c.project_key='anytour'";
+        $q = $pdo->prepare('SELECT c.project_key FROM conversations c WHERE c.id=? AND c.is_test=0 AND NOT '.InternalOwnerDialogueScope::conversationSql('c').' AND '.($actor === 0 ? "c.manager_id IS NULL AND ".$status : "c.manager_id=? AND c.status='manager'"));
         $q->execute($actor === 0 ? [$cid] : [$cid,$actor]);
         $project = $q->fetchColumn();
         return self::project($project) && $project === ($readProject??ProjectConfig::projectId()) ? $project : null;
