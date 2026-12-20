@@ -89,7 +89,17 @@ class MissingFieldQuestionService
             $suggestion = DepartureSuggestionService::forChat($chatId);
             if ($suggestion !== []) return DialogueView::departureSuggestion($chatId, $suggestion);
         }
-        return IntegrationRegistry::messenger()->send($chatId, self::question($field, $options));
+        // A suggested phrasing can replace ordinary text only after checking
+        // actual saved needs. Special clarifications and buttons take precedence.
+        $text = self::question($field, $options);
+        if (isset($options['sol_input'])) {
+            if (($options['sol_field'] ?? '') === $field && isset($options['sol_question'])) {
+                require_once __DIR__.'/SolDialogueText.php';
+                $text = SolDialogueText::question($field, $options) ?? $text;
+            }
+            if (!ConversationRecorder::solTurnCurrent($chatId, $options['sol_input'])) return false;
+        }
+        return IntegrationRegistry::messenger()->send($chatId, $text);
     }
 
     public static function sendPeriodButtons($chatId, array $period, string $key, array $options=[]): bool

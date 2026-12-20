@@ -37,6 +37,8 @@ class AiMessageHandler
 
     public static function handle($message, $chat_id, $resolvedDeparture = false, ?array $missingBeforeTurn = null)
     {
+                $native = in_array($message['_platform'] ?? '', ['max','telegram'], true)
+                    && (string)($message['message_id'] ?? '') !== '';
                 $userText = trim((string)$message['text']);
                 MaxSearchApi::funnelLog($chat_id,'ai_text',['text'=>function_exists('mb_substr')?mb_substr($userText,0,300,'UTF-8'):substr($userText,0,300)]);
                 if($userText === '') {
@@ -152,9 +154,18 @@ class AiMessageHandler
                     return;
                 }
 
+                // Strict scalar answers, buttons and ambiguous dates retain their
+                // owners. Other eligible native free text gets a single model turn,
+                // including a short question outside the hotel intake flow.
+                $solInput = $native && !$compoundFieldAnswer && AiInvocationService::solDialogueEligible($chat_id)
+                    ? ConversationRecorder::solInputId($chat_id) : null;
+                if ($solInput !== null && !ConversationRecorder::solTurnCurrent($chat_id, $solInput)) return;
+                if ($solInput !== null) require_once __DIR__.'/../services/SolDialogueText.php';
+
                 // Если сейчас не хватает возраста детей, короткий ответ проходит через
                 // общий deterministic resolver/application/progression pipeline.
-                if (!$compoundFieldAnswer && in_array('child_ages', $missingNow, true)) {
+                if (!$compoundFieldAnswer && in_array('child_ages', $missingNow, true)
+                    && ($solInput === null || !SolDialogueText::needsAnswer($userText))) {
                     $ageResult = AiNeedCompletionService::resolveApplyAndAdvance(
                         $chat_id,
                         'child_ages',
@@ -260,7 +271,7 @@ class AiMessageHandler
                     // A post can name a different departure. Do not persist the
                     // local Moscow default before the existing router sees it.
                     // Explicit departures have already been applied by the controller.
-                    if (($sourceQualification || $dayDuration !== null) && empty($current['city'])) {
+                    if (($sourceQualification || $solInput !== null || $dayDuration !== null) && empty($current['city'])) {
                         unset($localParams['city']);
                     }
 
@@ -283,7 +294,7 @@ class AiMessageHandler
                     }
 
                     $missingLocal=MaxSearchApi::getAiMissingFields($chat_id);
-                    $simpleLocal = !empty($route['simple']);
+                    $simpleLocal = $solInput === null && !empty($route['simple']);
 
                     // The compound departure matcher admits only a complete
                     // remainder of supported trip facts. All facts have now
@@ -316,6 +327,11 @@ class AiMessageHandler
 
                     $ai = AiInvocationService::invoke('SHORT_AI', $chat_id, $userText, $current);
                 }
+
+                // The original input must still own the answer, even on timeout.
+                // Recheck before any model-derived mutation or fallback delivery.
+                if ($solInput !== null && !ConversationRecorder::solTurnCurrent($chat_id, $solInput)) return;
+                $sol = $solInput !== null && ($ai['sol_dialogue'] ?? false) === true;
 
                 // $ai уже получен либо через RICH_AI, либо через SHORT_AI.
                 // Ни local fallback, ни второй AiRouter здесь повторно не запускаются.
@@ -351,7 +367,7 @@ class AiMessageHandler
                     if (is_array($ai['parameters'] ?? null)) {
                         $ai['parameters'] = DepartureSuggestionService::withoutDefaultCity($ai['parameters'], $current, $departureSuggestion, $sourceRawParams);
                     }
-                    if (($sourceQualification || $dayDuration !== null) && empty($sourceRawParams['city']) && empty($current['city'])) {
+                    if (($sourceQualification || $solInput !== null || $dayDuration !== null) && empty($sourceRawParams['city']) && empty($current['city'])) {
                         unset($ai['parameters']['city']);
                     }
                 }
@@ -360,6 +376,14 @@ class AiMessageHandler
                     put_log_out('AI ERROR: '.json_encode($ai, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
 
                     $missingAfterError=MaxSearchApi::getAiMissingFields($chat_id);
+                    if ($solInput !== null && !ConversationRecorder::solTurnCurrent($chat_id, $solInput)) return;
+                    if ($solInput !== null && $sourceQualification && SolDialogueText::needsAnswer($userText)
+                        && !SolDialogueText::asksForOffer($userText)) {
+                        // A timeout cannot reinterpret an age inside an FAQ as
+                        // a completed order or replace the answer with a form.
+                        MissingFieldQuestionService::sendText($chat_id, SolDialogueText::reply('',false,$userText));
+                        return;
+                    }
                     // Reapplying an age mentioned in a hotel question does not
                     // complete a trip that was already fully saved before this turn.
                     if ($missingAfterError === [] && $missingBeforeTurn !== [] && $confirmedFacts !== []) {
@@ -385,12 +409,27 @@ class AiMessageHandler
                 // A hotel FAQ or refusal is not completion of a trip merely
                 // because a previous saved context happens to be complete.
                 // Keep interpretation in the same router and mutations in Need*.
-                if($sourceQualification&&in_array((string)($ai['intent']??''),['question','stop'],true)){
+                if (($sourceQualification || $sol) && in_array($ai['intent'] ?? '', ['question','stop'], true)) {
                     $stopped=($ai['intent']??'')==='stop';
                     $questionParams=AiDateContextService::applyAiGuard($chat_id,$userText,$sourceRawParams);
                     $questionParams=array_diff_key($questionParams,$confirmedFacts);
                     if(!$stopped&&$questionParams)NeedApplicationService::applyParameters($chat_id,$questionParams);
-                    $reply=trim((string)($ai['reply']??''));
+                    // The last need may arrive together with a request for
+                    // offers. The normal handoff owns the only confirmation.
+                    // An incidental age in a hotel FAQ is not such a request.
+                    if ($sol && $sourceQualification && !$stopped && $missingBeforeTurn !== []
+                        && SolDialogueText::asksForOffer($userText)
+                        && MaxSearchApi::getAiMissingFields($chat_id) === []
+                        && SourceHandlingService::qualificationNeedsChanged($chat_id)) {
+                        NeedProgressionService::advance($chat_id,['sol_input'=>$solInput,'source_need_applied'=>true]);
+                        return;
+                    }
+                    $reply=is_string($ai['reply']??null)?trim($ai['reply']):'';
+                    if ($sol) {
+                        $reply=SolDialogueText::reply($reply,$stopped,$userText,
+                            (string)(SourceHandlingService::sourcePostContext($chat_id)['text'] ?? ''));
+                    }
+                    if ($solInput !== null && !ConversationRecorder::solTurnCurrent($chat_id, $solInput)) return;
                     if($reply==='')$reply=$stopped?'Хорошо.':'Точного ответа в доступных данных у меня сейчас нет.';
                     MissingFieldQuestionService::sendText($chat_id,$reply);
                     return;
@@ -408,6 +447,15 @@ class AiMessageHandler
                 if($sourceQualification){
                     $questionOptions['source_need_fields']=$sourceNeedFields;
                     $questionOptions['source_need_preapplied']=$sourceNeedPreapplied;
+                }
+                if ($solInput !== null) $questionOptions['sol_input']=$solInput;
+                if ($sol && in_array($ai['intent'] ?? '', ['search','correction'], true)
+                    && ($ai['dialogue_style'] ?? '') === 'clarification'
+                    && is_string($ai['question_field'] ?? null) && is_string($ai['question'] ?? null)) {
+                    // No manager note, rating, raw parameters or unvalidated
+                    // model text may bypass the canonical question owner.
+                    $questionOptions['sol_field']=$ai['question_field'];
+                    $questionOptions['sol_question']=$ai['question'];
                 }
                 $completion = AiNeedCompletionService::applyAndAdvance(
                     $chat_id,

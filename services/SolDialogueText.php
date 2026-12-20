@@ -1,0 +1,106 @@
+<?php
+declare(strict_types=1);
+
+/** Customer wording only. No state changes, parameter inference or model metadata. */
+final class SolDialogueText
+{
+    public static function needsAnswer(string $text): bool
+    {
+        return preg_match('/[?？]|\b(?:ли|как|какие|какой|какая|сколько|где|есть|подскажите)\b/iu',$text) === 1;
+    }
+
+    /** Explicit request for offers, not a question about a hotel feature. */
+    public static function asksForOffer(string $text): bool
+    {
+        if (preg_match('/\b(?:не надо|не нужно|не хочу|не хотим|не подбирайте|не предлагайте|не считайте|отмена)\b/iu',$text)) return false;
+        return preg_match('/\b(?:(?:какие|есть|предложите|покажите|пришлите)\s+(?:есть\s+|ли\s+)?варианты\b(?=\s*(?:[?!.]|$|туров\b))'
+            .'|(?:подберите|предложите|покажите|рассчитайте|посчитайте)\s+(?:(?:нам|мне)\s+)?(?:тур(?:ы)?|стоимость)'
+            .'|какие\s+(?:есть\s+)?туры|что\s+(?:можете\s+)?предложи(?:те|ть)|сколько\s+(?:будет\s+стоить|стоит|выйдет)\s+тур)\b/iu',$text) === 1;
+    }
+
+    /** A clarification may ask about exactly one actually missing need. */
+    public static function question(string $field, array $options): ?string
+    {
+        if (($options['sol_field'] ?? null) !== $field || !is_string($options['sol_question'] ?? null)
+            || ($field === 'city' && (!empty($options['unresolved_city']) || !empty($options['departure_alternatives'])))
+            || ($field === 'nights' && !empty($options['days_only']))
+            || ($field === 'date' && (!empty($options['month_only']) || !empty($options['flexible_month'])
+                || !empty($options['ambiguous_range']) || !empty($options['ambiguous_months'])))
+            || !empty($options['unsupported_format'])) return null;
+
+        // Pure questions: no quoted values, extra needs, promises, prices or
+        // unsupported recap. The field label alone is not evidence of the text.
+        $topic = match ($field) {
+            'city' => 'город(?:а|ов)?|откуда',
+            'country' => 'куда|стран(?:а|у|е|ы)|направлени[ея]',
+            'adults' => 'взрослых|взрослые',
+            'children' => 'дет(?:и|ей)|реб[её]нок|реб[её]нка',
+            'child_ages' => 'лет|возраст[ае]?',
+            'nights' => 'ноч(?:ь|и|ей)',
+            'date' => 'когда|дат[ауые]|числ[оа]|период',
+            default => null,
+        };
+        $text = trim($options['sol_question']);
+        if (!$topic || strlen($text) > 360
+            || !preg_match('/\A(?:(?:Спасибо(?: за уточнение)?|Поняла?|Хорошо|Отлично)[.!] +)?[а-яё][а-яё ,—–-]+\?\z/iuD', $text)
+            || !preg_match('/\b(?:'.$topic.')\b/iu', $text)) return null;
+        $common = 'спасибо|уточнение|поняла?|хорошо|отлично|уточню|уточните|подскажите|пожалуйста|ещ[её]|'
+            .'а|и|вы|вас|вам|ваш(?:а|ей)?|с|вами|из|на|для|за|в|к|по|ли|или|у|от|сколько|како[йем]|какого|какую|какая|какие|'
+            .'удобн(?:о|ее)|хотите|предпочитаете|сможете|планируете|подойд[её]т|подойдут|рассматриваете|выберем|'
+            .'поехать|отдохнуть|поездк[ауеи]|отдыха?|полететь|лететь|вылет(?:а|еть)?|поед(?:ет|ут|ете)|'
+            .'полет(?:ит|ят|ите)|буд(?:ет|ут|ете)|нужно|ориентировочно|примерно|примерн(?:ую|ая|ые)|туристов|тур[ае]?';
+        if ($field === 'child_ages') $common .= '|детям|детей|реб[её]нку|реб[её]нка|момент|каждому';
+        if ($field === 'nights') $common .= '|отеле|провести';
+        if ($field === 'date') $common .= '|ориентировочн(?:ую|ая|ые)|начать|вылетаете';
+        foreach (preg_split('/[ ,.!?—–-]+/u', $text, -1, PREG_SPLIT_NO_EMPTY) as $word) {
+            if (!preg_match('/\A(?:'.$common.'|'.$topic.')\z/iuD', $word)) return null;
+        }
+        return $text;
+    }
+
+    /** A hotel fact may be quoted only as a complete extract of this post. */
+    public static function reply(
+        string $text, bool $stopped, string $userText, string $postText = '', bool $withFallback = true
+    ): string {
+        $text = trim($text);
+        if ($stopped) {
+            return preg_match('/\A(?:Хорошо|Поняла?|Договорились|Спасибо)(?:, (?:поняла?|спасибо))?[.!]?(?: (?:Остановимся|Не буду беспокоить|Можно вернуться к подбору позже)\.)?\z/iuD', $text)
+                ? $text : 'Хорошо.';
+        }
+
+        $verify = ' Чтобы проверить условия, напишите «Позвать менеджера».';
+        $safe = preg_match('/цен[аыуе]|стоит|стоимост|поч[её]м|сколько.+(?:тур|выйдет)/iu',$userText)
+            ? 'Актуальную цену на ваши даты нужно уточнить у туроператора.'
+            : 'У меня нет подтверждённых данных об этих условиях.';
+        $fallback = $withFallback ? $safe.$verify : '';
+        if (!self::plain($text)) return $fallback;
+
+        if (preg_match('/\AВ публикации указано[:,]? (?:«([^»]+)»|([^«»]+?))\.?\z/iuD', $text, $quote)) {
+            $fact = trim($quote[1] !== '' ? $quote[1] : $quote[2], " .");
+            // Do not turn a substring of a negation or conditional into a fact.
+            if ($fact === '' || !preg_match('/(?:\A|[.!?\n])\h*(?:[-•]\h*)?'.preg_quote($fact,'/').'(?=\h*(?:[.!?\n]|\z))/iu', $postText)) return $fallback;
+            return $text;
+        }
+        if ($postText !== '' && preg_match('/\AВ публикации нет информации (?:о|об) (бассейн|питан|пляж|трансфер|аквапарк|анимаци|детск|номер|сервис|услуг)[а-яё -]{0,40}\.\z/iuD', $text, $unknown)
+            && !preg_match('/'.preg_quote($unknown[1],'/').'/iu',$postText)) return $text.$verify;
+        // A bare "yes" is also a claim when the tourist named the feature.
+        if (preg_match('/публикаци|в посте|бассейн|аквапарк|пляж|трансфер|питани|вс[её] включено|завтрак|анимаци|детский клуб|wi-?fi|вай-?фай|в отеле есть/iu',
+            $text."\n".$userText)) return $fallback;
+        return $text;
+    }
+
+    private static function plain(string $text): bool
+    {
+        // Block links, amounts, contact details, service fields, ratings and
+        // unsupported claims about availability, handoff or action taken.
+        return strlen($text) <= 1200 && substr_count($text,'?') <= 1
+            && preg_match('/\A[\p{L} ,.!?…«»():—–\n-]{1,560}\z/uD',$text) === 1
+            && preg_match('/[а-яё]/iu',$text) === 1
+            && preg_match('/\p{L}\.\p{L}|приоритет|вероятност|оценк[аиу] (?:заявки|лида|покупки)|рейтинг клиента|'
+                .'прогноз|инструкци|служебн|системн|промпт|черновик|priority|purchase|assessment|manager|intent|'
+                .'брон[ьи]|заброн|заявк|оплат|гаранти|переда[лмн]|передаю|передад|отправ[ил]|подключ[иеё]|пригла[сш]|'
+                .'мест[ао]\s+(?:точно\s+)?есть|мест[ао]\s+свободн|наличие подтверж|евро|доллар|валют|свободн(?:ые|ый) номер|'
+                .'перезвон|свяжется|ответит|напишет|подтвержд[её]н|есть места|места есть|в наличии|'
+                .'доступ(?:ен|на|ны|но)\b|рубл|тысяч|миллион|бесплатн|парол|паспорт|реквизит|телефон|код из/iu',$text) === 0;
+    }
+}

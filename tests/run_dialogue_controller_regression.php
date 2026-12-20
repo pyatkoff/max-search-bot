@@ -144,6 +144,10 @@ class AiInvocationService {
     public static array $calls = [];
     public static ?array $answer = null;
     public static $duringInvoke = null;
+    public static bool $sol = false;
+    public static function solDialogueEligible($chat): bool {
+        return self::$sol && ConversationRecorder::solInputId($chat)!==null;
+    }
     public static function invoke($route, $chat, $text, $context): array {
         self::$calls[] = [$route, $chat, $text, $context];
         if (self::$duringInvoke !== null) {
@@ -1002,6 +1006,7 @@ PHP
         } elseif ($overlapOnly) {
             require_once $tmp . '/tests/fixtures/channel_post_entry_fixture.php';
             [$pdo, $registry, $publications] = createChannelPostEntryFixture();
+            $pdo->exec('ALTER TABLE conversations ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0');
             MaxSearchApi::$canonicalStorage = true;
             foreach (['max','telegram'] as $index=>$platform) {
                 $user=$chatBase+750+$index; $chat=$platform==='max'?-$user:$user; $chats[]=$chat;
@@ -1057,6 +1062,161 @@ PHP
                 AiInvocationService::$duringInvoke=static function()use($native,$mid):void { $native($mid+7,'3'); };
                 $native($mid+6,'Есть ли бассейн?');
                 $check($platform.' delayed FAQ remains outside the no-fact search guard',array_column(array_slice($sent,$sentBefore),'text'),[MissingFieldQuestionService::question('children'),'Описание бассейна можно уточнить у менеджера.']);
+
+                // A synthetic customer model answer traverses the actual dispatcher,
+                // post qualification, state read-back and delivery path exactly once.
+                AiInvocationService::$sol=true;
+                $solMid=$mid+600;
+                $solTurn=static function(string $text,array $answer,?callable $during=null)
+                    use($chat,$native,$seedNeeds,&$sent,&$solMid):array {
+                    MaxSearchApi::$needs[$chat]=$seedNeeds;
+                    MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                    AiInvocationService::$answer=$answer+['parameters'=>[], 'sol_dialogue'=>true,
+                        'sol_assessment'=>['purchase_30d_pct'=>70,'priority'=>'high']];
+                    AiInvocationService::$duringInvoke=$during;
+                    AiInvocationService::$calls=[];
+                    $before=count($sent);
+                    $native(++$solMid,$text);
+                    return [array_column(array_slice($sent,$before),'text'), count(AiInvocationService::$calls)];
+                };
+                $ask='Подскажите, сколько взрослых поедет с вами?';
+                $proposal=['intent'=>'search','dialogue_style'=>'clarification','question_field'=>'adults','question'=>$ask];
+                $check($platform.' Sol asks just the missing need in one message and one call',
+                    $solTurn('Хочу тихий номер',$proposal),[[$ask],1]);
+                $before=count($sent);
+                $native($solMid,'Хочу тихий номер');
+                $check($platform.' delayed redelivery cannot call or speak twice',[count($sent)-$before,count(AiInvocationService::$calls)],[0,1]);
+                $advice='Можно сравнить соседние даты и сохранить длительность поездки.';
+                $check($platform.' Sol responds to a price objection without inventing a price',
+                    $solTurn('Очень дорого',['intent'=>'question','reply'=>$advice]),[[$advice],1]);
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusCheck;
+                $before=count($sent);
+                $saved=MaxSearchApi::getSavedData($chat);
+                AiInvocationService::$calls=[];
+                AiInvocationService::$answer=['intent'=>'question','parameters'=>['nights'=>'20'],'reply'=>$advice,'sol_dialogue'=>true];
+                $native(++$solMid,'Что можно изменить, чтобы сэкономить?');
+                $check($platform.' Sol can advise on a completed selection without silently editing it',
+                    [count($sent)-$before, str_contains($sent[$before]['text']??'', $advice),
+                        count(AiInvocationService::$calls), MaxSearchApi::getSavedData($chat), MaxSearchApi::getCurentStatus($chat)],
+                    [1,true,1,$saved,MaxSearchApi::$statusCheck]);
+                $check($platform.' simple form preserves the canonical scalar prompt',
+                    $solTurn('Семь ночей',['dialogue_style'=>'form']+$proposal),
+                    [[MissingFieldQuestionService::question('adults')],1]);
+                $check($platform.' Sol uses actual missing field after applying the answer',
+                    $solTurn('Взрослых будет трое',['parameters'=>['adults'=>3]]+$proposal),
+                    [[MissingFieldQuestionService::question('children')],1]);
+                foreach (['Из какого города планируете вылет?', 'Есть места! Сколько взрослых?', 'Сколько взрослых? Куда летите?',
+                    'Цена 80000 ₽. Сколько взрослых?', 'Приоритет высокий. Сколько взрослых?', ['Сколько взрослых?']] as $bad) {
+                    $check($platform.' unsupported, conflicting or internal question keeps the safe prompt',
+                        $solTurn('Рассматриваю тихое место',['question'=>$bad]+$proposal),
+                        [[MissingFieldQuestionService::question('adults')],1]);
+                }
+                $faq='В публикации нет информации о бассейне.';
+                $verify=' Чтобы проверить условия, напишите «Позвать менеджера».';
+                $unknown='У меня нет подтверждённых данных об этих условиях.'.$verify;
+                $check($platform.' Sol answers FAQ without a second questionnaire',
+                    $solTurn('А там есть бассейн?',['intent'=>'question','reply'=>$faq]),[[$faq.$verify],1]);
+                $check($platform.' exact publication fact can be quoted without claiming current availability',
+                    SolDialogueText::reply('В публикации указано: «Есть бассейн».',false,'Есть бассейн?', "Описание. Есть бассейн. Рядом пляж."),
+                    'В публикации указано: «Есть бассейн».');
+                $check($platform.' do not quote a negated fragment as fact',
+                    SolDialogueText::reply('В публикации указано: «Есть бассейн».',false,'Есть бассейн?', 'Не сказано, что есть бассейн.'),$unknown);
+                $check($platform.' price verification gives an actionable option',
+                    $solTurn('Сколько стоит?',['intent'=>'question','reply'=>'Стоимость 120000 руб.']),
+                    [['Актуальную цену на ваши даты нужно уточнить у туроператора.'.$verify],1]);
+                foreach (['Номер доступен за 85000 ₽.', 'Менеджеру уже передала.', 'Ваш приоритет высокий, вероятность 70%.',
+                    'В публикации указано: «Есть бассейн».', 'В отеле есть бассейн.', 'Конечно, есть.',
+                    'Да, места точно есть.', 'Заявка уже у менеджера.', 'Бронь оформлена.', 'Да, этот тур стоит восемьдесят евро.',
+                    'Напишите в https://example.invalid/', ['invalid']] as $bad) {
+                    $check($platform.' unsafe FAQ does not expose a claim or rating',
+                        $solTurn('Есть ли бассейн?',['intent'=>'question','reply'=>$bad]),
+                        [[$unknown],1]);
+                }
+                $check($platform.' Sol respects refusal without asking another question',
+                    $solTurn('Пока не буду выбирать',['intent'=>'stop','reply'=>'Хорошо. Сколько взрослых?']),[['Хорошо.'],1]);
+                foreach (['waiting_manager','manager'] as $owner) {
+                    $change=static function()use($pdo,$id,$owner):void {
+                        $pdo->prepare('UPDATE conversations SET status=?,manager_id=? WHERE id=?')
+                            ->execute([$owner,$owner==='manager'?1:null,$id]);
+                    };
+                    foreach ([$proposal,['intent'=>'question','reply'=>$faq],['_error'=>true]] as $race) {
+                        $check($platform.' Sol is silent after a concurrent '.$owner,
+                            $solTurn('А там есть бассейн?',$race,$change),[[],1]);
+                        $pdo->exec("UPDATE conversations SET status='ai',manager_id=NULL WHERE id={$id}");
+                    }
+                }
+                $check($platform.' newer recorded turn prevents stale Sol FAQ',
+                    $solTurn('А там есть бассейн?',['intent'=>'question','reply'=>$faq],
+                        static function()use($platform,$user,$chat,$solMid):void {
+                            ConversationRecorder::inbound(IncomingMessage::text($platform,$user,$chat,(string)($solMid+100),'Стоп'));
+                        }),[[],1]);
+                // A short question in an ordinary native conversation used to
+                // skip inference and set Moscow as a silent departure default.
+                $plainUser=$user+20000;
+                $plainChat=$platform==='max'?-$plainUser:$plainUser;
+                $chats[]=$plainChat;
+                MaxSearchApi::$statuses[$plainChat]=MaxSearchApi::$statusAi;
+                $plainReply='Сначала сравним варианты. Какой отдых вы предпочитаете?';
+                AiInvocationService::$answer=['intent'=>'question','sol_dialogue'=>true,'parameters'=>[],'reply'=>$plainReply];
+                AiInvocationService::$calls=[];
+                $before=count($sent);
+                (new IncomingUpdateDispatcher())->dispatch(
+                    IncomingMessage::text($platform,$plainUser,$plainChat,(string)(++$solMid),'С чего начать?'));
+                $check($platform.' short non-hotel question uses Sol once without a default departure',
+                    [SourceHandlingService::qualifyingTurn($plainChat),array_column(array_slice($sent,$before),'text'),
+                        count(AiInvocationService::$calls),MaxSearchApi::getAiSearchContext($plainChat)],
+                    [false,[$plainReply],1,[]]);
+                $askCity='Из какого города вам удобно вылететь?';
+                AiInvocationService::$answer=['intent'=>'search','parameters'=>['country'=>'Египет'],
+                    'sol_dialogue'=>true,'dialogue_style'=>'clarification','question'=>$askCity,'question_field'=>'city'];
+                $before=count($sent);
+                (new IncomingUpdateDispatcher())->dispatch(
+                    IncomingMessage::text($platform,$plainUser,$plainChat,(string)(++$solMid),'Хочу в Египет'));
+                $check($platform.' ordinary intake keeps confirmed country and asks for departure once',
+                    [array_column(array_slice($sent,$before),'text'), count(AiInvocationService::$calls),
+                        MaxSearchApi::getAiSearchContext($plainChat)['country']??null],
+                    [[$askCity],2,'Египет']);
+                // A question can also contain the last real need for the hotel
+                // request. Pure FAQs never authorize queue entry on their own.
+                $mixUser=$user+30000;
+                $mixChat=$platform==='max'?-$mixUser:$mixUser;
+                $chats[]=$mixChat;
+                $enter($platform,$mixUser,$publications[$platform]['start_payload']);
+                $q=$pdo->prepare('SELECT id FROM conversations WHERE channel=? AND external_chat_id=? ORDER BY id DESC LIMIT 1');
+                $q->execute([$platform,(string)$mixChat]);
+                $mixId=(int)$q->fetchColumn();
+                $mixHotel=SourceHotelIntentService::current($mixId);
+                (new IncomingUpdateDispatcher())->dispatch(['platform'=>$platform,'type'=>'callback',
+                    'callback_data'=>'hotel_intent_same:'.($mixHotel['token']??''),'callback_id'=>'sol.mix.'.$mixUser,
+                    'user'=>['chat_id'=>$mixChat,'external_user_id'=>$mixUser]]);
+                $mixTurn=static function(array $needs,string $text,?array $parameters)
+                    use($platform,$mixUser,$mixChat,$mixId,$pdo,&$solMid,&$sent):array {
+                    MaxSearchApi::$needs[$mixChat]=$needs;
+                    MaxSearchApi::$statuses[$mixChat]=MaxSearchApi::$statusAi;
+                    AiInvocationService::$answer=$parameters===null?['_error'=>true]:
+                        ['intent'=>'question','sol_dialogue'=>true,'parameters'=>$parameters,'reply'=>'Какой вариант вам подходит?'];
+                    AiInvocationService::$calls=[];
+                    $before=count($sent);
+                    (new IncomingUpdateDispatcher())->dispatch(
+                        IncomingMessage::text($platform,$mixUser,$mixChat,(string)(++$solMid),$text));
+                    return [count($sent)-$before, count(AiInvocationService::$calls),
+                        (int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id={$mixId} AND event_type='manager_request'")->fetchColumn(),
+                        ConversationControlService::statusByChat($platform,$mixChat)['status']];
+                };
+                $allNeeds=$seedNeeds+[67=>2,68=>1,69=>'5'];
+                $check($platform.' previous complete trip cannot hand off on an FAQ',
+                    $mixTurn($allNeeds,'А какие есть варианты?',[]),[1,1,0,'ai']);
+                $check($platform.' age in a hotel FAQ alone cannot hand off',
+                    $mixTurn(array_diff_key($allNeeds,[69=>true]),'Есть ли в отеле детский клуб для ребёнка 5 лет?',
+                        ['child_ages'=>[5]]),[1,1,0,'ai']);
+                $check($platform.' hotel FAQ with an age stays out of the queue even on timeout',
+                    $mixTurn(array_diff_key($allNeeds,[69=>true]),'Есть ли в отеле детский клуб для ребёнка 5 лет?',
+                        null),[1,1,0,'ai']);
+                $check($platform.' mixed question completing the hotel request hands off exactly once',
+                    $mixTurn(array_diff_key($allNeeds,[72=>true]),'На семь ночей, какие есть варианты?',
+                        ['nights'=>'7']),[1,1,1,'waiting_manager']);
+                AiInvocationService::$sol=false;
+                AiInvocationService::$answer=['intent'=>'search','parameters'=>[]];
 
                 // Separate, fully synthetic source-qualified conversation:
                 // the terminal manager handoff must not alter the pre-existing

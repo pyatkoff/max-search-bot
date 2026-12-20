@@ -301,11 +301,14 @@ class DialogueView
         return $ok;
     }
 
-    public static function checkTextGuidance($chatId): bool
+    public static function checkTextGuidance($chatId, string $advice = ''): bool
     {
+        $message = $advice !== ''
+            ? $advice . "\n\nПараметры пока не изменены."
+            : "Параметры пока не изменены.\n\nДля просмотра туров и цен по собранным условиям нажмите «Показать туры» в сообщении с итогами. Если интересует конкретный отель или нужна помощь с выбором — «Подобрать с менеджером». Чтобы изменить условия, используйте «Изменить параметры».";
         return (bool)IntegrationRegistry::messenger()->sendWithButtons(
             $chatId,
-            "Параметры пока не изменены.\n\nДля просмотра туров и цен по собранным условиям нажмите «Показать туры» в сообщении с итогами. Если интересует конкретный отель или нужна помощь с выбором — «Подобрать с менеджером». Чтобы изменить условия, используйте «Изменить параметры».",
+            $message,
             ButtonFactory::rows(ButtonFactory::row(ButtonFactory::callback('✏️ Изменить параметры', 'edit_params')))
         );
     }

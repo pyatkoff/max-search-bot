@@ -8,6 +8,7 @@ try{
     $pdo=new PDO($dsn,getenv('PREPARED_REPLY_MYSQL_USER')?:null,getenv('PREPARED_REPLY_MYSQL_PASS')?:null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
     if($pdo->query('SELECT DATABASE()')->fetchColumn()!==$m[1])throw new RuntimeException('unsafe_fixture_database');
     $safe=true;
+    array_unshift($tables,'sol_dialogue_assessments');
     foreach($tables as $table)$pdo->exec('DROP TABLE IF EXISTS '.$table);
     $pdo->exec('CREATE TABLE managers(id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
     $pdo->exec('CREATE TABLE conversations(id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
@@ -75,6 +76,21 @@ try{
     if($pdo->query('SELECT * FROM manager_ai_draft_inputs ORDER BY draft_id')->fetchAll()!==$inputsBefore
         ||$pdo->query('SELECT * FROM manager_ai_drafts')->fetchAll()!==$feedbackBefore)throw new RuntimeException('draft_input_migration_retry_changed_data');
     $pdo->exec('CREATE TABLE messages(id BIGINT UNSIGNED PRIMARY KEY,conversation_id BIGINT UNSIGNED,direction VARCHAR(20),sender_type VARCHAR(20),sender_id VARCHAR(64),text MEDIUMTEXT) ENGINE=InnoDB');
+    $solMigration=file_get_contents(dirname(__DIR__,2).'/migrations/121_sol_dialogue_assessments.sql');
+    $pdo->exec($solMigration);
+    $pdo->exec("INSERT INTO messages VALUES(89,1,'inbound','customer','1','fixture')");
+    $pdo->exec("INSERT INTO sol_dialogue_assessments VALUES(89,1,1800000000,1,0,'high','support')");
+    $solBefore=$pdo->query('SELECT * FROM sol_dialogue_assessments')->fetchAll();
+    $pdo->exec($solMigration);
+    $duplicateSol=false;
+    try{$pdo->exec("INSERT INTO sol_dialogue_assessments VALUES(89,1,1800000001,1,100,'normal','booking')");}
+    catch(PDOException $e){$duplicateSol=($e->errorInfo[1]??null)===1062;}
+    if(!$duplicateSol||$pdo->query('SELECT * FROM sol_dialogue_assessments')->fetchAll()!==$solBefore)
+        throw new RuntimeException('sol_assessment_not_immutable');
+    $pdo->exec('DELETE FROM messages WHERE id=89');
+    if((int)$pdo->query('SELECT COUNT(*) FROM sol_dialogue_assessments')->fetchColumn()!==0)
+        throw new RuntimeException('sol_assessment_input_cascade_failed');
+    echo "PASS native MySQL Sol assessment, retry, duplicate and input deletion\n";
     $pdo->exec(file_get_contents(dirname(__DIR__,2).'/migrations/079_manager_ai_sent_texts.sql'));
     require_once dirname(__DIR__,2).'/services/ManagerAiSentTextService.php';
     $sentText=str_repeat('🧳',19980)."\nA &amp; <b> literal";$sentStored=htmlspecialchars($sentText,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');

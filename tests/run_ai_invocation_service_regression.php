@@ -114,6 +114,10 @@ try {
     file_put_contents($tmp . '/ai/AiClient.php', <<<'PHP'
 <?php
 class AiClient {
+    public static string $model = 'gpt-6.2-sol';
+    public static function requestBody(string $instructions, array $payload): array {
+        return ['model' => self::$model];
+    }
     public static array $payloads = [];
     public static string $instructions = '';
     public static array $instructionHistory = [];
@@ -136,7 +140,21 @@ class SourceHandlingService {
     public static array $recent = [];
     public static array $post = ['historical_publication'=>true,'text'=>'Synthetic unrelated publication'];
     public static function sourcePostContext($chat): array { return $chat === 41001 ? self::$post : []; }
+    public static function confirmedCatalogHotel($chat): ?string { return $chat === 46100 ? 'Fixture Resort' : null; }
     public static function recentDialogueContext($chat): array { return $chat === 41001 ? self::$recent : []; }
+}
+class ConversationRecorder {
+    public static array $predictions = [];
+    public static bool $failWrite = false;
+    public static function solInputId($chatId): ?string { return $chatId === 46100 ? '704' : null; }
+    public static function solPrediction($chatId, array $value, string $inputId): bool {
+        if (self::$failWrite) throw new RuntimeException('fixture database unavailable');
+        self::$predictions[] = [$chatId, $value, $inputId];
+        return true;
+    }
+}
+class MaxSearchApi {
+    public static function getAiMissingFields($chatId): array { return ['adults', 'children', 'nights']; }
 }
 PHP
     );
@@ -467,6 +485,42 @@ PHP;
             && $parsed->getTimestamp() >= $earliest && $parsed->getTimestamp() <= $latest;
     }
     aiInvocationCheck('recording metadata is a bounded UTC instant despite a non-UTC default timezone', $utcValid);
+
+    // A customer answer and a private, immediately recorded forecast share one request.
+    $assessment = ['purchase_30d_pct'=>0, 'priority'=>'high', 'reason_code'=>'support'];
+    $answer = ['intent'=>'question','parameters'=>[], 'reply'=>'Уточните, что случилось?'];
+    $solFixture = static fn() => $answer + ['sol_assessment'=>$assessment, 'sol_dialogue'=>true];
+    AiClient::reset(); AiRuntimeLogger::reset(); ConversationDb::reset();
+    AiClient::$onRequest = $solFixture;
+    $result = AiInvocationService::invoke('SHORT_AI', 46100, 'Срочный вопрос по действующему туру', []);
+    aiInvocationCheck('eligible native text requests dialogue, missing needs and both scores in one turn',
+        count(AiClient::$payloads) === 1 && str_contains(AiClient::$instructions, 'purchase_30d_pct')
+        && str_contains(AiClient::$instructions, 'question_field') && str_contains(AiClient::$instructions, 'dialogue_style')
+        && (AiClient::$payloads[0]['current']['_missing_needs'] ?? null) === ['adults','children','nights']
+        && (AiClient::$payloads[0]['current']['_selected_catalog_hotel'] ?? null) === 'Fixture Resort'
+        && !isset(AiClient::$payloads[0]['current']['_source_post']));
+    aiInvocationCheck('urgent support can have zero purchase forecast, separated from reply and logs',
+        ConversationRecorder::$predictions === [[46100, $assessment, '704']]
+        && $result === $answer + ['sol_dialogue'=>true]
+        && !str_contains(json_encode(AiRuntimeLogger::$attempts), 'purchase_30d_pct'));
+    foreach ([[46101,'gpt-6.2-sol'], [46100,'fixture-other-model']] as [$chat, $model]) {
+        AiClient::$model = $model;
+        $result = AiInvocationService::invoke('RICH_AI', $chat, 'Вопрос', []);
+        aiInvocationCheck('unsupported turn or model cannot forge a forecast or dialogue switch '. $chat,
+            count(ConversationRecorder::$predictions) === 1 && $result === $answer
+            && !str_contains(AiClient::$instructions,'purchase_30d_pct'));
+    }
+    AiClient::$model = 'gpt-6.2-sol';
+    AiClient::$onRequest = static fn() => ['_error'=>'TIMEOUT','sol_assessment'=>$assessment,'sol_dialogue'=>true];
+    $failure = AiInvocationService::invoke('RICH_AI', 46100, 'Вопрос', []);
+    aiInvocationCheck('model errors cannot produce forecasts or generated answers',
+        count(ConversationRecorder::$predictions) === 1 && $failure === ['_error'=>'TIMEOUT']);
+    ConversationRecorder::$failWrite = true;
+    AiClient::$onRequest = $solFixture;
+    $result = AiInvocationService::invoke('RICH_AI', 46100, 'Вопрос', []);
+    aiInvocationCheck('failed private forecast cannot suppress the customer response',
+        $result === $answer + ['sol_dialogue'=>true] && count(AiClient::$payloads) === 5);
+    ConversationRecorder::$failWrite = false;
 
     // Fixture-only fault injection: namespace a copy of the actual service and
     // shadow random_bytes there. The production class and public API are unchanged.
