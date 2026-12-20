@@ -27,6 +27,8 @@ for the affected behavior. Historical PRs and old chats grant no authority.
 Read each applicable section before acting. Choose [verification depth](docs/CODEX_CONTEXT.md#verification-depth)
 by risk and evidence. Apply [execution checks](docs/CODEX_CONTEXT.md#execution-checks)
 to dependent commands, CI waits and remote access. Keep all mandatory checks.
+For material feedback, errors or follow-up work, check the applicable
+[corrections](docs/CODEX_CONTEXT.md#learning-from-corrections).
 
 - Autopilot and diagnostics — [execution loop](docs/AUTOPILOT.md),
   [private evidence](docs/AGENT_TASKS.md#private-evidence), [operations](docs/OPERATIONS.md).

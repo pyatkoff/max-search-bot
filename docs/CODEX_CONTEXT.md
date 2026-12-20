@@ -45,9 +45,26 @@ or conflicting journal blocks dependent writes. Never infer a new command
 route from a successor issue. If a write timed out, recover its outcome
 by operation ID before any retry. Continue unrelated permitted work.
 
-For a new lesson, record the failure, the exception and the verification
-in the existing task. Check another case before generalizing. Preserve the
-original evidence and report partial results separately from completion.
+## Learning from corrections
+
+1. **Scope the correction.** After a material user correction or observed
+   failure, fix the current case within scope. In the existing checkpoint
+   preserve the evidence, cause (label hypotheses), scope and exception.
+   Keep one-off inputs local. Before generalizing, test another matching
+   case and a counterexample where the rule must not apply.
+2. **Choose the owner.** Update the narrowest authorized source for a
+   confirmed rule. Pair a code fix with a regression test. Put a project
+   invariant in its canonical document and a workflow rule in the skill
+   or task that actually runs it. Reuse an existing rule when possible.
+   If access is missing, record the proposed change as pending.
+3. **Verify the write.** Read back the target by ID and revision. Compare
+   the intended change and surrounding settings. For an unknown outcome,
+   follow the recovery instructions above. Report partial results separately.
+4. **Check later use.** On the next applicable task, retrieve the rule
+   and check its effect against the new input. Link the rule revision and
+   run or test result in the current task's checkpoint when authorized.
+   Until then, keep reuse unverified. If it fails,
+   check whether the rule was loaded and whether it covered that case.
 
 ## Execution checks
 

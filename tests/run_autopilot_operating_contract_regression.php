@@ -56,6 +56,22 @@ $context = (string)file_get_contents($root.'/docs/CODEX_CONTEXT.md');
 contractCheck('task routing links to verification depth',
     strpos(contractSection($start, '## Task routing'), '(docs/CODEX_CONTEXT.md#verification-depth)') !== false
     && trim(contractSection($context, '## Verification depth')) !== '');
+$corrections = contractSection($context, '## Learning from corrections');
+contractCheck('task routing links to correction handling',
+    str_contains(contractSection($start, '## Task routing'), '(docs/CODEX_CONTEXT.md#learning-from-corrections)')
+    && $corrections !== '');
+$correctionSteps = [
+    'Scope the correction' => ['one-off inputs', 'counterexample'],
+    'Choose the owner' => ['authorized source', 'regression test'],
+    'Verify the write' => ['Read back', 'ID and revision'],
+    'Check later use' => ['new input', 'keep reuse unverified'],
+];
+foreach ($correctionSteps as $step => $requirements) {
+    $parts = explode("**{$step}.**", $corrections, 2);
+    $body = preg_replace('/\s+/', ' ', explode('**', $parts[1] ?? '', 2)[0]);
+    $missing = array_filter($requirements, static fn(string $term): bool => !str_contains($body, $term));
+    contractCheck("correction handling covers {$step}", $missing === []);
+}
 $checks = contractSection($context, '## Execution checks');
 contractCheck('task routing includes execution checks',
     str_contains(contractSection($start, '## Task routing'), '(docs/CODEX_CONTEXT.md#execution-checks)'));
