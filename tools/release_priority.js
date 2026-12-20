@@ -481,7 +481,15 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
     refusal('previous_release_source_changed');
   let binding;
   let terminal;
-  if (r.phase !== 'pending_terminal') {
+  if (context.baseSha === '67bbd0ccbc34f24c2c3a11bd4f2c0924bb8da640') {
+    // Only the two-file compatible successor in this reviewed checkout.
+    // The failed original remains a failure. The later terminal has its own proof.
+    const recovery = require('./release_slot_2054_recovery');
+    api.artifact = logReader.artifact;
+    binding = await recovery.verifyClosed(api, context);
+    terminal = recovery.TERMINAL;
+    await previousInterfaceReturn(api, context, binding);
+  } else if (r.phase !== 'pending_terminal') {
     const recovery = require('./release_slot_1701_recovery');
     if (context.baseSha === recovery.P.sha) {
       binding = await recovery.verifyClosed(api, location);
