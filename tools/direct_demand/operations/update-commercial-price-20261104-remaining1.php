@@ -495,9 +495,11 @@ try {
         }
         $out['price_block_updates']++;
         echo json_encode(['progress'=>'existing_post_updated','platform'=>$platform,'logical_id'=>$plan['logical_id'],'post_url'=>$plan['post_url'],'content_updated'=>$plan['update_text']],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),PHP_EOL;flush();
-        // Monitor mode edits one MAX then Telegram pair. A final cooldown keeps
-        // at least 3.2 seconds between same-channel edits in successive pairs.
-        if(!$monitorMode||$platform==='telegram')usleep(3200000);
+        // Only a single Telegram edit under the matching native parent can
+        // share its cooldown with the parent's readback. Other callers wait here.
+        $parentPaces=defined('APPROVED_PRICE_PARENT_PACING') && $telegramDelivery
+            && $platform==='telegram' && APPROVED_PRICE_PARENT_PACING===APPROVED_MANIFEST_SHA256;
+        if(!$parentPaces && (!$monitorMode||$platform==='telegram'))usleep(3200000);
     }
     $out['ok']=true;$out['new_posts_created']=0;
     $editedPosts=$tv1582Recovery?array_filter($out['posts'],static fn($p)=>$p['platform']==='telegram'):$out['posts'];
