@@ -15,6 +15,16 @@ final class ManagerGhostHistory
     private const MAX_BYTES = 262144;
     // Bump when changing the redactor, receipt, callback or row projection.
     public const VERSION = 1;
+    private static ?array $generation=null;
+
+    /** Reuse one projection only inside a single automatic call, including its final validation. */
+    public static function duringGeneration(Closure $work): array
+    {
+        $outer=self::$generation;
+        self::$generation=[];
+        try{return $work();}
+        finally{self::$generation=$outer;}
+    }
 
     /** Same bounded window and manager HTML decoding as detail, without inbox/UI joins. */
     public static function window(PDO $pdo,int $cid,int $before=0): array
@@ -44,6 +54,11 @@ final class ManagerGhostHistory
     /** Redact only new/changed rows. Keep canonical full-source revisions even for identical redactions. */
     public static function project(PDO $pdo,int $conversationId,array $window,bool $useCache): array
     {
+        // All access, policy and current source reads happen again. Compare every
+        // original field, not just the tip ID, before skipping JSON/redaction work.
+        if($useCache&&self::$generation&&self::$generation['pdo']===$pdo
+            &&self::$generation['conversationId']===$conversationId&&self::$generation['window']===$window)
+            return self::$generation['result'];
         $cache=$useCache?self::cached($pdo,$conversationId):[];
         $latest=$window['latest'];
         $source=$metadata=$projected=$selectionSources=$keys=[];
@@ -56,16 +71,19 @@ final class ManagerGhostHistory
             if($row['sender_type']==='manager')$text=html_entity_decode($text,ENT_QUOTES|ENT_HTML5,'UTF-8');
             $entry=[$id,(string)$row['direction'],(string)$row['sender_type'],$text,(string)$row['created_at'],hash('sha256',$raw)];
             $source[]=$entry;
-            $key=$keys[$id]=hash('sha256',serialize([self::VERSION,$conversationId,$entry]));
             $stored=$cache[$id]??null;
-            if(is_array($stored)&&($stored[0]??null)===$key&&($stored[1]['id']??null)===$id){
+            // Bind the redacted projection to this precise source, including metadata.
+            if(is_array($stored)&&($stored[1]['id']??null)===$id&&is_string($stored[1]['text']??null)
+                &&($stored[0]??null)===hash('sha256',serialize([self::VERSION,$conversationId,$entry,$stored[1]]))){
                 $message=$stored[1];
+                $keys[$id]=$stored[0];
                 ++$reused;
             }else{
                 $message=self::message($id,$row,$raw,$text,$metadataIncomplete);
+                $keys[$id]=hash('sha256',serialize([self::VERSION,$conversationId,$entry,$message]));
             }
             $projected[]=$message;
-            if($message['event_type']==='message'){
+            if($message['event_type']==='message'&&stripos($text,'qui-quo.ru')!==false){
                 $selectionSources[$id]=ManagerSelectionLinks::inMessage($text,$id,$message['sender_type'],$message['created_at']);
             }
         }
@@ -101,9 +119,13 @@ final class ManagerGhostHistory
         // Never reuse a truncated message if the window later shifts.
         $records=[];
         if(!$metadataIncomplete)foreach($messages as $message){
-            if(empty($message['text_truncated']))$records[$message['id']]=[$keys[$message['id']],$message];
+            // contact_phone can be a short local number. Never persist contact or unknown events.
+            if(empty($message['text_truncated'])&&$message['event_type']!=='unknown')
+                $records[$message['id']]=[$keys[$message['id']],$message];
         }
-        return compact('context','source','metadata','selectionLinks','records','reused');
+        $result=compact('context','source','metadata','selectionLinks','records','reused');
+        if($useCache&&self::$generation!==null)self::$generation=compact('pdo','conversationId','window','result');
+        return $result;
     }
 
     public static function save(PDO $pdo,int $cid,int $latest,array $records): bool

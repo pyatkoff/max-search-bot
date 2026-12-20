@@ -72,11 +72,16 @@ final class ManagerPreparedReplyService
     {
         // Two shared slots, a third for live input, and a fourth only for its active owner.
         // Consult focus only under contention, while the conversation lock is held.
-        $limit=$freshWebhook?4:2;
-        for ($slot = 1; $slot <= $limit; ++$slot) {
-            if ($slot===4 && ($focused===null || !$focused())) return null;
+        for ($slot = 1; $slot <= 2; ++$slot) {
             $key = 'mgr-draft:anytour:auto:'.$slot;
             if (self::tryGenerationLock($key)) return $key;
+        }
+        if(!$freshWebhook)return null;
+        // A foreground request should not strand the shared live slot when it arrives first.
+        $slots=$focused!==null&&$focused()?[4,3]:[3];
+        foreach($slots as $slot){
+            $key='mgr-draft:anytour:auto:'.$slot;
+            if(self::tryGenerationLock($key))return $key;
         }
         return null;
     }

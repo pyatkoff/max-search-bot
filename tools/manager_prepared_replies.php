@@ -128,8 +128,10 @@ try {
         }
     }
     if($automatic){
-        require_once dirname(__DIR__).'/services/ManagerGhostWarmup.php';
-        ManagerGhostWarmup::sweep($pdo);
+        try {
+            require_once dirname(__DIR__).'/services/ManagerGhostWarmup.php';
+            ManagerGhostWarmup::sweep($pdo);
+        } catch(Throwable $ignored){/* Failure here cannot invalidate completed work. */}
     }
     // Aggregate counters only; snapshots and proposals never go to cron logs.
     $queueCounts=[];$deliveryCounts=[];

@@ -292,7 +292,10 @@ class ConversationRecorder
             self::touch($conversationId);
             if(PHP_SAPI!=='cli'&&in_array($senderType,['manager','ai'],true)&&in_array($platform,['max','telegram'],true)
                 &&($metadata['project_key']??'anytour')==='anytour'){
-                self::warmAfterSend($conversationId);
+                try {
+                    require_once __DIR__.'/ManagerGhostWarmup.php';
+                    ManagerGhostWarmup::afterResponse($conversationId);
+                }catch(Throwable $ignored){/* Optional warmup cannot fail a delivered reply. */}
             }
             return true;
         } catch (Throwable $e) {
@@ -408,20 +411,6 @@ class ConversationRecorder
         $q = $pdo->prepare('SELECT id FROM conversations WHERE project_key=? AND channel=? AND external_chat_id=? AND status<>? ORDER BY id DESC LIMIT 1');
         $q->execute([ProjectConfig::projectId(),$platform,$chatId,'closed']);
         return (int)$q->fetchColumn();
-    }
-
-    private static function warmAfterSend(int $conversationId): void
-    {
-        static $scheduled=[];
-        if(isset($scheduled[$conversationId]))return;
-        $scheduled[$conversationId]=true;
-        register_shutdown_function(static function()use($conversationId):void{
-            try {
-                if(ProjectConfig::projectId()!=='anytour')return;
-                require_once __DIR__.'/ManagerGhostWarmup.php';
-                ManagerGhostWarmup::refresh(ConversationDb::connection(),$conversationId);
-            } catch(Throwable $ignored){/* The tick catches up after the send transaction. */}
-        });
     }
 
     private static function recordEntryRegion(int $conversationId, string $projectKey, array $incoming): void

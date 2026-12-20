@@ -17,6 +17,12 @@ final class ManagerAutomaticDraftService
     public const UNTIL_NEXT_INPUT = '9999-12-31 23:59:59';
     // Leave time for the transaction, foreground probe and authorized conversation read.
     private const QUICK_DEADLINE_MS = 3500;
+    // Keep at most fourteen retries. Back off under sustained global contention.
+    private const SLOT_RETRY_MS = [150,150,150,250,300,400,500,600,600,600,600,600,800,800];
+    private const LIVE_SLOT_MS = 5000;
+    // A six-second Sol timeout can release a base slot just after the live window.
+    private const SLOT_WAIT_MS = 6500;
+
     /** Use the owner and canonical preparation snapshot, never a webhook or browser supplied role. */
     public static function request(int $conversationId, int $expectedTouristId = 0): ?string
     {
@@ -60,6 +66,12 @@ final class ManagerAutomaticDraftService
 
     public static function run(string $jobId, bool $fast, ?callable $sol=null, ?callable $qwen=null, ?array $trigger=null,
         ?callable $dispatch=null): array
+    {
+        return ManagerGhostHistory::duringGeneration(static fn():array=>
+            self::generate($jobId,$fast,$sol,$qwen,$trigger,$dispatch));
+    }
+
+    private static function generate(string $jobId,bool $fast,?callable $sol,?callable $qwen,?array $trigger,?callable $dispatch): array
     {
         $runnerEntered=$trigger===null?null:ManagerGhostTriggerLatency::now();
         $calls=0;
@@ -217,6 +229,9 @@ final class ManagerAutomaticDraftService
         [$source,$attempt]=$trigger??[null,null];
         $retryDelays=$source==='event'?[100_000,250_000,500_000]:[];
         $waitStarted=hrtime(true);
+        $liveClock=null;
+        // Anchor to the original receipt even if the wall clock moves backwards during a wait.
+        $now=static fn():int=>max(ManagerGhostTriggerLatency::now(),$runnerEntered+intdiv(hrtime(true)-$waitStarted,1_000_000));
         for($retry=0;;++$retry){
             $gate=ManagerPreparedReplyService::automaticQuietRemaining($jobId);
             if($gate===null)return null;
@@ -224,7 +239,11 @@ final class ManagerAutomaticDraftService
                 // Detached recovery and chat-open workers have no webhook timestamp.
                 // Give them the same bounded chance without stalling a cron batch.
                 $retryDelays=array_fill(0,14,150_000);
+                $clock=$gate['clock'];
+                if($source==='event'&&$clock!==null&&$clock['recorded_ms']<=$attempt&&$attempt<=$runnerEntered
+                    &&$clock['received_ms']>$now()-self::LIVE_SLOT_MS)$liveClock=$clock;
             }
+            $live=$liveClock!==null&&$gate['immediate']&&$gate['clock']===$liveClock;
             if($retry===0&&$source!==null){
                 if($source==='cron')ManagerGhostTriggerLatency::attempt($gate['message'],$source,$attempt,$runnerEntered);
                 ManagerGhostTriggerLatency::input($gate,$source,$attempt);
@@ -237,10 +256,7 @@ final class ManagerAutomaticDraftService
                 $slot=null;
                 try{
                     // The five-second window applies only to extra capacity, never to the job or its draft.
-                    $clock=$gate['clock'];
-                    $fresh=$source==='event'&&$gate['immediate']&&$clock!==null
-                        &&$clock['recorded_ms']<=$attempt&&$attempt<=$runnerEntered
-                        &&$clock['received_ms']>ManagerGhostTriggerLatency::now()-5000;
+                    $fresh=$live&&$liveClock['received_ms']>$now()-self::LIVE_SLOT_MS;
                     $slot=ManagerPreparedReplyService::tryAutomaticSlot($fresh,
                         static fn():bool=>ManagerGhostFocus::cabinet($gate['conversation'],$gate['owner'])!==null);
                     if($slot!==null)return [$gate,$slot];
@@ -249,12 +265,17 @@ final class ManagerAutomaticDraftService
                 }
                 $stop='model_slot_busy';
             }
-            if($stop==='quiet_window_open'||!isset($retryDelays[$retry])||hrtime(true)-$waitStarted>=2_000_000_000){
+            $delay=$retryDelays[$retry]??0;
+            if($stop==='model_slot_busy'&&$live){
+                $remaining=$liveClock['received_ms']+self::SLOT_WAIT_MS-$now();
+                $delay=min(self::SLOT_RETRY_MS[$retry]??0,$remaining)*1000;
+            }elseif(hrtime(true)-$waitStarted>=2_000_000_000)$delay=0;
+            if($stop==='quiet_window_open'||$delay<=0){
                 if($source!==null)ManagerGhostTriggerLatency::decision($gate['message'],$source,$attempt,$stop);
                 return null;
             }
             // Retry before any claim or inference, with neither lock held.
-            usleep($retryDelays[$retry]);
+            usleep($delay);
         }
     }
 
