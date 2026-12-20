@@ -66,9 +66,21 @@ foreach ($tvList as $i=>$tv) {
     must8($s===$prior+1 && str_contains($sent[$prior][1],htmlspecialchars(Max2HotelCatalog::row('max_'.$tv)['name']))
         && count($sent[$prior][2]??[])===2,'one exact hotel prompt');
     must8(!str_contains(json_encode($sent),$tag),'no raw claim');
+    $later=['timestamp'=>1800000001050]+$u;
+    must8($run($later)===200 && $entries()===$i+1 && $events()===$n && count($sent)===$s+1
+        && !str_contains(end($sent)[1],'Здравствуйте') && count(end($sent)[2])===3,
+        'new native start with the same click resumes without any new receipt');
+    must8($run($later)===200 && $run($u)===200 && $run(['timestamp'=>1800000001040]+$u)===200
+        && $entries()===$i+1 && $events()===$n && count($sent)===$s+1,'replay and delayed same-click events are quiet');
+    $wrong='m2c_'.($i===0?516:228).'_'.$tag;
+    must8($run(['timestamp'=>1800000003050,'payload'=>$wrong,'start_payload'=>$wrong]+$u)===200
+        && $entries()===$i+1 && $events()===$n && count($sent)===$s+1,'same click cannot reopen another offer');
 }
 $db->exec("UPDATE conversations SET manager_id=87,status='manager',source_id=1 WHERE external_chat_id='-99701000'");
 $s=count($sent);
+$again=['timestamp'=>1800000005050,'user'=>['id'=>99701000],
+    'payload'=>'m2c_228_'.substr(hash('sha256','local-fixture-0'),0,30)]+$base;
+must8($run($again)===200 && $entries()===8 && count($sent)===$s,'same paid click stays silent after assignment');
 $reopen=['user'=>['id'=>99701000],'payload'=>'m2o_3737']+$base;
 must8($run($reopen)===200 && $entries()===9 && count($sent)===$s,'owned organic silent');
 $owned=$db->query("SELECT manager_id,status,source_id FROM conversations WHERE external_chat_id='-99701000'")->fetch();

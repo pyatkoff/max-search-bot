@@ -20,6 +20,25 @@ DateContextResolver::clear($chatId);
 // parser below still serves wizard and compatibility callers.
 $turn = static fn(string $text, string $field='date', string $previous='') =>
     DateContextResolver::departureTurn($chatId, $text, $previous, $field);
+foreach (['Вылет и обратно','Вылет и прилёт','Вылет 5, возврат 9','Даты поездки'] as $reply) {
+    $turn('с 5 по 9 июля 2030');
+    dcrCheck('clarifies exact return without creating a departure preview: '.$reply,
+        ($turn($reply)['ask']??null)===false
+        && PendingMonthStore::get($chatId)['departure_choice']===['from'=>'05.07.2030','to'=>'09.07.2030','kind'=>'trip']);
+}
+foreach (['Можно в любой день','Мне без разницы','Любой вылет','В любой день в этом интервале'] as $reply) {
+    $turn('с 5 по 9 июля 2030');
+    dcrCheck('clarifies window without narrowing to a single date: '.$reply,
+        ($turn($reply)['ask']??null)===false
+        && PendingMonthStore::get($chatId)['departure_choice']===['from'=>'05.07.2030','to'=>'09.07.2030','kind'=>'window']);
+}
+$turn('с 5 по 9 июля 2030');
+foreach (['Не в любой день','Мне без разницы какой отель','Вылет 5, возврат 4','Вылет и прилёт?','Любой день, но только до 7'] as $reply) {
+    $turn($reply);
+    dcrCheck('ambiguous replies cannot silently confirm the original endpoints: '.$reply,
+        (PendingMonthStore::get($chatId)['departure_choice']['kind']??null)==='undecided');
+}
+DateContextResolver::clear($chatId);
 dcrCheck('two valid dates split over the new year need clarification',
     !empty($turn('28.12.2030 – 06.01')['ask']) &&
     PendingMonthStore::get($chatId)['departure_choice']['to'] === '06.01.2031');
@@ -361,7 +380,8 @@ DateContextResolver::rememberMonth($chatId, 12, 2030);
 $rangeLocal = AiDateContextService::resolveLocal($chatId, 'с 17 по 26 июля 2030');
 dcrCheck('range replaces an obsolete pending month without guessing a departure',
     !empty($rangeLocal['ambiguous_range']) && $rangeLocal['date'] === ''
-    && PendingMonthStore::get($chatId) === ['month'=>7,'year'=>2030,'requires_clarification'=>true]);
+    && PendingMonthStore::get($chatId) === ['month'=>0,'year'=>0,'requires_clarification'=>true,
+        'departure_choice'=>['from'=>'17.07.2030','to'=>'26.07.2030','kind'=>'undecided']]);
 $guardedWindow = AiDateContextService::applyAiGuard($chatId, '2 взрослых', ['date'=>'26.07.2030','adults'=>2,'nights'=>'9']);
 dcrCheck('later unrelated answer cannot restore an AI-guessed departure',
     $guardedWindow === ['date'=>null,'adults'=>2,'nights'=>'9'] && PendingMonthStore::requiresClarification($chatId));

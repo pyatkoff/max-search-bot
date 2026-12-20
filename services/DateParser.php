@@ -118,6 +118,20 @@ class DateParser
         return self::twoDates((int)$m[1], $m1, $y1, (int)$m[4], $m2, $y2, $kind);
     }
 
+    /** A complete answer to the interval question, never a guess from prose. */
+    public static function periodAnswer(string $text): ?string
+    {
+        if (preg_match('/\A(?:даты поездки|вылет и (?:возврат|возвращение|обратно|прил[её]т)|туда и обратно)[.!]?\z/ui', $text)) {
+            return 'trip';
+        }
+        if (preg_match('/\A(?:(?:(?:можно|можем|подходит|подойд[её]т)\s+)?(?:вылететь\s+)?(?:в\s+)?любой день'
+            .'|любой вылет|любые(?: даты)?|(?:(?:мне|нам) )?без разницы|любая дата|второй вариант)'
+            .'(?: в этом (?:интервале|диапазоне|промежутке))?[.!]?\z/ui', $text)) {
+            return 'window';
+        }
+        return null;
+    }
+
     /** "Можно и" adds a discrete alternative. Never interpolate days between the two. */
     public static function additionalDeparture(string $text, string $previous, bool $askingChildren): ?array
     {
@@ -267,7 +281,15 @@ class DateParser
             $from = (int)$range[1];
             $to = (int)$range[2];
             if ($from !== $to || !checkdate($month, $from, $year)) {
-                return ['ambiguous_range'=>true, 'month'=>$month, 'year'=>$year];
+                $result = ['ambiguous_range'=>true, 'month'=>$month, 'year'=>$year];
+                // Preserve both endpoints of a single interval embedded in a
+                // longer request. Several dates are not one agreed interval.
+                if ($from < $to && checkdate($month, $from, $year) && checkdate($month, $to, $year)
+                    && preg_match_all('/(?<![а-яё])(?:'.$monthStems.')[а-яё]*/ui', $text) === 1) {
+                    $result['range_from'] = self::buildDate($from, $month, $year);
+                    $result['range_to'] = self::buildDate($to, $month, $year);
+                }
+                return $result;
             }
         }
         $day = 0;

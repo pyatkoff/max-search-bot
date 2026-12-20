@@ -104,9 +104,19 @@ final class Max2HotelCatalogStart
         try {
             $source=self::source($pdo);
             if ((int)$source['id']!==$sourceId || $incoming['source_key']!==$source['source_key']) throw new RuntimeException('catalog_route_changed');
-            $q=$pdo->prepare('SELECT id FROM max2_catalog_entries WHERE entry_key=? OR (external_user_id=? AND click_digest=?) LIMIT 1');
+            $q=$pdo->prepare('SELECT id,entry_key,offer_id FROM max2_catalog_entries WHERE entry_key=? OR (external_user_id=? AND click_digest=?) LIMIT 1');
             $q->execute([$this->eventKey,$this->actor,$this->claim]);
-            if ($q->fetchColumn()!==false) { $pdo->rollBack(); return true; }
+            if ($prior=$q->fetch()) {
+                $pdo->rollBack();
+                // A later native start can reuse the same MiniApp click. Never
+                // insert a second receipt, replay attribution or reopen a chat.
+                if ($this->claim!==null && $prior['entry_key']!==$this->eventKey && $prior['offer_id']===$this->offer) {
+                    $incoming['catalog_entry_id']=(string)$prior['id'];
+                    $incoming['catalog_repeat']=true;
+                    SourceHandlingService::handle($incoming);
+                }
+                return true;
+            }
             $lock=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
             $q=$pdo->prepare("SELECT id,manager_id,status FROM conversations WHERE project_key='anytour'
                 AND channel='max' AND external_chat_id=? AND status<>'closed' ORDER BY id DESC LIMIT 2".$lock);
