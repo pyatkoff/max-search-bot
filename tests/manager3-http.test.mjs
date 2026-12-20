@@ -535,6 +535,18 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
   `.trim().split(/\s+/);
   for (const name of services) await copy('services/'+name+'.php');
   const base=await fixture(t,{dir,script:isolated});
+  const checkBundled=response=>{
+    assert.equal(response.headers.get('x-manager3-server'),'bundled');
+    assert.equal(response.headers.get('x-manager3-contract'),'1');
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    assert.equal(response.headers.get('set-cookie'),null);
+  };
+  for (const [method,status] of [['GET',405],['POST',403]]) {
+    const denied=await fetch(base+'/manager/manager3-read.php',{method});
+    assert.equal(denied.status,status);
+    checkBundled(denied);
+    assert.deepEqual(await denied.json(),{ok:false,error:'unavailable'});
+  }
   const login=await fetch(base+'/manager/test-login',{method:'POST'});
   assert.equal(login.status,200);
   const cookie=login.headers.get('set-cookie').split(';')[0];
@@ -544,8 +556,7 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
     const response=await fetch(base+'/manager/manager3-read.php',{method:'POST',
       headers:{...headers,...extra},body:JSON.stringify(fields)});
     assert.equal(response.status,status);
-    assert.equal(response.headers.get('cache-control'),'no-store');
-    assert.equal(response.headers.get('set-cookie'),null);
+    checkBundled(response);
     reply=response.headers;
     return response.json();
   };
@@ -633,7 +644,7 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
     const download=await fetch(base+'/manager/manager3-read.php',{method:'POST',
       headers:{...headers,...source},body:JSON.stringify(fields)});
     assert.equal(download.status,200);
-    assert.equal(download.headers.get('cache-control'),'no-store');
+    checkBundled(download);
     assert.equal(download.headers.get('content-disposition'),'attachment');
     assert.equal(download.headers.get('content-type'),channel==='max'?'image/png':'application/pdf');
     assert.deepEqual(Buffer.from(await download.arrayBuffer()),channel==='max'?png:pdf);

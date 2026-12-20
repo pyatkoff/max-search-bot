@@ -7107,6 +7107,62 @@ for (const width of [390,1160]) {
   });
 }
 
+for(const allChannels of [true,false]) {
+  const action=allChannels?'Показать во всех каналах':'Показать совпадения в «Диалогах»';
+  base('Manager3 broadens Ideas search only on request — '+action,async({page})=>{
+    const row=(id,channel,display_name,next_action,last_preview_text)=>
+      ({id,channel,display_name,next_action,last_preview_text,project_key:'anytour'});
+    const inbox={has_more:true,conversations:[
+      row(7,'telegram','Ирина','reply','Какой нужен паспорт?'),
+      row(8,'max','Мария','reply','Подскажите, есть ли туры на Мальдивы?'),
+      row(9,'telegram','Лена','review','Вылетаем в Казань утром.')
+    ]};
+    const {calls,errors}=await openCoreInbox(page,null,{inbox});
+    await page.setViewportSize({width:allChannels?390:1080,height:740});
+    const channel=page.locator('.m3in-channel'),search=page.locator('.m3in-search');
+    const rows=page.locator('.m3in-row'),query=allChannels?'Мальдивы':'Казань';
+    await channel.selectOption('telegram');
+    await search.fill(query);
+    await expect(rows).toHaveCount(0);
+    await expect(channel).toHaveValue('telegram');
+    const ideas=page.getByRole('button',{name:'Идеи',exact:true});
+    await expect(ideas).toHaveAttribute('aria-current','page');
+    const show=page.getByRole('button',{name:action,exact:true});
+    await expect(show).toBeVisible();
+    await show.click();
+    await expect(search).toHaveValue(query);
+    await expect(channel).toHaveValue(allChannels?'':'telegram');
+    await expect(allChannels?ideas:page.getByRole('button',{name:'Диалоги',exact:true})).toHaveAttribute('aria-current','page');
+    await expect(rows.locator('strong')).toHaveText([allChannels?'Мария':'Лена']);
+    await expect(rows).toBeFocused();
+    expect(calls.map(([action])=>action)).toEqual(['session','inbox']);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 distinguishes new namesakes outside the active search in quick view',async({page})=>{
+  const conversations=['telegram','telegram','max'].map((channel,i)=>({
+    id:7+i,channel,project_key:'anytour',display_name:i?'Гость':'Ирина',last_preview_text:['Май','Июнь','Июль'][i]
+  }));
+  const {calls,errors}=await openCoreInbox(page,null,{inbox:{conversations},messageAge:180000});
+  const search=page.locator('.m3in-search'),rows=page.locator('.m3in-row');
+  await search.fill('Ирина');
+  await rows.click();
+  // The newer conversation header now says «Гость», matching a hidden Telegram contact.
+  await expect(page.locator('.m3in-head h2')).toHaveText('Гость');
+  await expect(page.locator('.m3in-head small')).toHaveText('Telegram · №7');
+  await search.fill('');
+  await expect(rows.locator('.m3in-person small')).toHaveText(['Telegram · №7','Telegram · №8','MAX']);
+  await page.getByRole('button',{name:'Быстрый просмотр — Гость · Telegram · №8',exact:true}).click();
+  const preview=page.getByRole('dialog');
+  await expect(preview).toContainText('Telegram · №8');
+  await expect(preview).toContainText('Июнь');
+  await page.keyboard.press('Escape');
+  await expect(rows.first()).toHaveAttribute('aria-pressed','true');
+  expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7]);
+  expect(errors).toEqual([]);
+});
+
 base('Manager3 Ideas suggests a call but never supplies a reply when Ghost is absent',async({page})=>{
   const question='Можно мне перезвонить?';
   const conversation={id:7,display_name:'Гость',channel:'telegram',project_key:'anytour',next_action:'reply',
