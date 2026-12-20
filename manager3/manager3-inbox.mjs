@@ -107,7 +107,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   root.replaceChildren(shell);
   let rows=[], selected=null, anchor=null, more=false, closed=false, busy=false;
   let rendered=null, ghost=null, jumpState=null, layout=null;
-  let recordGhost, exposure;
+  let recordGhost, exposure, foreground;
   let messageClock;
   // A registered Range retains its document nodes. Remove it on every context change.
   const highlightName='m3in-current';
@@ -1908,6 +1908,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     list.replaceChildren();
   }
   function wipe() {
+    foreground=null;
     journeys.clear();
     decisions.clear();
     clearChat();
@@ -2384,33 +2385,55 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     return false;
   }
+  function foregroundDuration() {
+    if (!foreground || foreground.row!==selected || doc.hidden || !doc.hasFocus()) return;
+    const elapsed=page.performance?.now?.()-foreground.since;
+    if (Number.isFinite(elapsed) && elapsed>=0) return Math.min(60000,Math.floor(elapsed));
+  }
   function watchGhost(suggestion) {
     if (!recordGhost || !suggestion?.ghostId) return null;
     const row=selected, messages=rendered, panel=ghost, draft=panel.querySelector('p');
     const receipt={conversationId:row.id,messageId:messages[suggestion.sourceIndex].id,ghostId:suggestion.ghostId};
-    const active=()=>!closed && !root.hidden && !doc.hidden && doc.hasFocus() &&
+    const active=()=>!closed && panel.isConnected && !root.hidden && !doc.hidden && doc.hasFocus() &&
       panel===ghost && row===selected && messages===rendered && suggestion.expiresAt>Date.now() &&
       reader.isCurrent(row);
-    let frame, shown=false;
+    let frame, retry, pending=false, retried=false, stopped=false, clicked=false, confirmed=false;
     function stop() {
+      stopped=true;
+      page.clearTimeout(retry);
       page.cancelAnimationFrame(frame);
       changes.disconnect();
       intersection?.disconnect();
       chat.removeEventListener('scroll',schedule,true);
       page.visualViewport?.removeEventListener('resize',schedule);
     }
-    function check() {
-      frame=null;
-      if (shown || !active()) return;
+    function visible() {
       const idea=chat.querySelector('.m3in-compose[open] .m3in-idea');
-      if (!visibleGhostText(draft,suggestion.text) &&
-          !visibleGhostText(idea,suggestion.text.replace(/\r\n?/g,'\n'))) return;
-      shown=true;
-      stop();
-      recordGhost(receipt,'shown');
+      return visibleGhostText(draft,suggestion.text) ||
+        visibleGhostText(idea,suggestion.text.replace(/\r\n?/g,'\n'));
+    }
+    async function check() {
+      frame=null;
+      if (stopped || pending || retry || !active() || (!clicked && !visible())) return;
+      pending=true;
+      const recorded=await recordGhost(receipt,'shown',foregroundDuration());
+      pending=false;
+      if (stopped) return;
+      if (recorded) {
+        confirmed=true;
+        stop();
+        if (clicked && active()) recordGhost(receipt,'accepted');
+        return;
+      }
+      if (retried || !active()) return stop();
+      // The server deduplicates this exact version and cabinet. Recheck
+      // visibility on the next attempt, including after a fold or modal.
+      retried=true;
+      if (clicked) return check();
+      retry=page.setTimeout(()=>{retry=null; schedule()},1000);
     }
     function schedule() {
-      if (!shown && !frame) frame=page.requestAnimationFrame(check);
+      if (!stopped && !pending && !retry && !frame) frame=page.requestAnimationFrame(check);
     }
     const intersection=page.IntersectionObserver && new page.IntersectionObserver(schedule);
     const changes=new MutationObserver(schedule);
@@ -2422,11 +2445,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     page.visualViewport?.addEventListener('resize',schedule);
     return {stop,inserted(current) {
       if (current!==suggestion || !active()) return;
-      // Reuse a confirmed or pending impression and retry a failed one only
-      // on insertion. A fast click can also beat the first observer callback.
-      if (shown) recordGhost(receipt,'shown');
-      else check();
-      recordGhost(receipt,'accepted');
+      if (confirmed) return void recordGhost(receipt,'accepted');
+      // The editor hides the text on insertion. Remember this trusted click
+      // only for a version already seen or visible at insertion time.
+      if (stopped || (!pending && !retried && !visible())) return;
+      clicked=true;
+      page.clearTimeout(retry);
+      retry=null;
+      check();
     }};
   }
   function updateGhost(suggestion,history) {
@@ -2955,7 +2981,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       reload.disabled=busy;
     }
     search.disabled=busy && !returningFrom;
-    if (view.state==='conversation') return showChat(view);
+    // Keep the foreground interval across both live and manual reads of
+    // this same admitted row. Blur and hidden documents clear the reader.
+    if (view.state==='conversation') {
+      if (root.hidden || doc.hidden || !doc.hasFocus()) foreground=null;
+      else if (foreground?.row!==selected) foreground={row:selected,since:page.performance?.now?.()};
+      return showChat(view);
+    }
+    if (view.state!=='loading-conversation' || foreground?.row!==selected) foreground=null;
     clearChat();
     if (view.state==='loading-conversation') {
       shell.classList.add('m3in-open');

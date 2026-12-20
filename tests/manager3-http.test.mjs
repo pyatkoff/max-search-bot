@@ -159,7 +159,12 @@ test('Ghost impressions through the actual API require the session, CSRF, versio
     assert.equal(r.headers.get('cache-control'),'no-store');
     return [r.status,(await r.json()).recorded];
   };
+  assert.deepEqual(await post({foreground_ms:60000}),[200,true]);
   assert.deepEqual(await post(),[200,true]);
+  for (const foreground_ms of [null,1.5,-1,60001,'3000',true]) {
+    assert.equal((await post({foreground_ms}))[0],422);
+  }
+  assert.equal((await post({foreground_ms:1000,event:'accepted'}))[0],422);
   assert.deepEqual(await post({cabinet:'manager2'},null),[200,true]);
   assert.deepEqual(await post({ghost_id:'0'.repeat(64)}),[200,false]);
   assert.equal((await post({ghost_id:null}))[0],422);

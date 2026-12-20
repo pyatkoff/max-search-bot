@@ -779,6 +779,11 @@ Previously stored windows are honored. The latest eligible
 message and current preparation policy are rechecked before claiming the job
 and before saving. Opening an owned chat can enqueue a missing draft.
 The minute tick is the fallback.
+During automatic inference a progress callback checks for newer customer
+input at most four times a second. Transport callbacks may run less often.
+After releasing its locks, a superseded or failed worker can wake the
+latest eligible pending input. The original job remains single-claim.
+The same bounded slot wait applies to immediate detached recovery.
 A completed waiting draft can follow an authorized take of the same input.
 Manager2 opts in via the owned detail flag `ghost_watch`. Manager3 opts in via
 `X-Manager3-Ghost-Watch: 1` on a fresh session. The active conversation
@@ -799,6 +804,24 @@ can also extend the interval. Use `by_cabinet.*.input_saved_to_first_shown_secon
 in the private Ghost events report to count measured first impressions within
 five seconds. This includes time until opening the chat and recording the event.
 Unmeasured impressions and unseen drafts do not supply durations.
+
+The optional `foreground_ms` on a first impression reports how long that
+chat has been continuously active, capped at 60 seconds. Only a value
+covering the entire interval measured on the server qualifies for
+`by_cabinet.*.already_open_input_to_first_shown_seconds`. This conservative
+subset includes reporting time. A late receipt, a background tab or an older
+client can leave a display outside it. A retry preserves the original
+observation. The duration grants no access and never changes the deadline.
+
+For readiness use `quality_history.lanes.prepared.ghost_events.ready_since_2187_cursor`.
+This private aggregate covers up to seven days of recorded text inputs with
+a routed webhook attempt since #2187. It groups by the original assigned
+or waiting lane, counts each input once and verifies a saved draft before
+counting it as ready. It reports durations up to and including five seconds,
+later results, missing clocks and observed reasons for missing drafts.
+Inputs without a recorded event, earlier job contracts and media without
+text may lack evidence. Opening a chat or a clockless recovery can produce
+a verified text without an attributable duration.
 
 The fast Sol response has a 240-token output limit and a two-field schema
 (`next_action`, `draft`). It has no model-authored rationale. The transport

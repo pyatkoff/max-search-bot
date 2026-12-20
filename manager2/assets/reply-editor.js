@@ -163,6 +163,24 @@
   const legacyGhostDelays=[500,900,1400,2100,3000];
   const reportedGhostEvents=new Map();
   let renderedGhostKey=null,ghostAppearance=0,ghostPress=null;
+  // The viewing interval belongs to the chat, not a particular question or
+  // detail request. Typing and refreshing the same chat keep it running.
+  let foreground=null;
+  function foregroundKey(){
+    if(!activeChat()||!document.hasFocus?.()||!window.WorkspaceV2Conversation?.hasReadAccess?.()
+      ||ghostProbe?.blocked&&sameContext(ghostProbe.scope))return null;
+    return JSON.stringify([S.manager.id,S.authGeneration,Number(S.current)]);
+  }
+  function syncForeground(){
+    const key=foregroundKey();
+    if(!key)foreground=null;
+    else if(foreground?.key!==key)foreground={key,since:performance.now()};
+  }
+  function foregroundDuration(){
+    if(!foreground||foreground.key!==foregroundKey())return;
+    const elapsed=performance.now()-foreground.since;
+    if(Number.isFinite(elapsed)&&elapsed>=0)return Math.min(60000,Math.floor(elapsed));
+  }
   function ghostKey(conversationId,draft){
     return JSON.stringify([S.manager?.id,S.authGeneration,Number(conversationId),draft?.last_tourist_message_id,draft?.ghost_id]);
   }
@@ -178,6 +196,9 @@
     if(record.confirmed.has(event))return;
     if(event==='shown'){
       if(record.appearance===ghostAppearance&&!accepting)return;
+      // Capture even an unknown duration once. A network retry must never
+      // count time spent waiting for a receipt as time before first display.
+      if(record.appearance===undefined)record.foregroundMs=foregroundDuration();
       record.appearance=ghostAppearance;
     }
     // Serialize the receipts. A successful response may still mean that the
@@ -193,7 +214,8 @@
         try{
           const result=await api('ghost_text_event',{
             event,cabinet:'manager2',conversation_id:suggestion.conversationId,
-            message_id:suggestion.messageId,ghost_id:suggestion.ghostId
+            message_id:suggestion.messageId,ghost_id:suggestion.ghostId,
+            ...(event==='shown'&&record.foregroundMs!==undefined?{foreground_ms:record.foregroundMs}:{})
           },{isCurrent:current,signal:controller?.signal});
           if(result?.ok&&result.recorded===true){record.confirmed.add(event);return}
         }catch{/* Best effort only. */}
@@ -212,11 +234,13 @@
       acceptedGhost=null;
     }
   });
-  function ghostChatActive(){
+  function activeChat(){
     const mobile=window.WorkspaceV2Mobile;
-    return !unavailable()&&!S.logoutPending&&!S.detail?.owner_read&&!S.detail?.supervisor_read&&!reply.disabled&&!document.hidden
-      &&(!mobile?.isMobile()||mobile.getScreen?.()==='conversation')
-      &&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false;
+    return !unavailable()&&!S.logoutPending&&!S.detail?.owner_read&&!S.detail?.supervisor_read&&!document.hidden
+      &&(!mobile?.isMobile()||mobile.getScreen?.()==='conversation');
+  }
+  function ghostChatActive(){
+    return activeChat()&&!reply.disabled&&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false;
   }
   function ghostEditorBlocked(){
     return !ghostChatActive()||reply.value!==''||composing
@@ -399,7 +423,7 @@
       }
     },live?delay:legacyGhostDelays[probe.next]);
   }
-  function syncGhost(){if(renderGhost())schedule();scheduleGhostProbe()}
+  function syncGhost(){syncForeground();if(renderGhost())schedule();scheduleGhostProbe()}
   function acceptGhost({focus=true}={}){
     const suggestion=reportVisibleGhost(true);if(!suggestion)return false;
     reply.value=suggestion.text;
@@ -456,6 +480,8 @@
     event.preventDefault();event.stopImmediatePropagation();
   },true);
   document.addEventListener('visibilitychange',syncGhost);
+  window.addEventListener('blur',()=>{foreground=null});
+  window.addEventListener('focus',syncForeground);
   const workspace=$('workspaceRoot');
   if(workspace&&typeof MutationObserver==='function')new MutationObserver(syncGhost).observe(workspace,{attributes:true,attributeFilter:['data-mobile-screen']});
   const media=$('mediaSelection');
@@ -590,7 +616,7 @@
   window.addEventListener('resize',schedule);
   window.visualViewport?.addEventListener('resize',schedule);
   window.visualViewport?.addEventListener('scroll',schedule);
-  window.addEventListener('pagehide',()=>{close(false);stopGhostProbe();edits=pendingHistory=imeScope=null;composing=false});
+  window.addEventListener('pagehide',()=>{close(false);stopGhostProbe();foreground=null;edits=pendingHistory=imeScope=null;composing=false});
   window.addEventListener('pageshow',()=>{syncEdits();syncGhost()});
   if(typeof ResizeObserver==='function'){
     const observer=new ResizeObserver(schedule);observer.observe(zone);observer.observe(form);

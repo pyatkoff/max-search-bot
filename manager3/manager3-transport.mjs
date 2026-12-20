@@ -183,7 +183,7 @@ function manager3GhostWatch({currentSession,fetchImpl,onDenied,signal:lifetime})
 function manager3GhostEvents({signal,fetchImpl,onDenied,currentSession}) {
   const receipts=new Map();
   signal.addEventListener('abort',()=>receipts.clear(),{once:true});
-  async function post({conversationId,messageId,ghostId},event) {
+  async function post({conversationId,messageId,ghostId},event,foregroundMs) {
     try {
       signal.throwIfAborted();
       const {binding,csrf}=admission(currentSession());
@@ -192,7 +192,8 @@ function manager3GhostEvents({signal,fetchImpl,onDenied,currentSession}) {
         method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
         headers:{'Content-Type':'application/json','X-Manager3-Binding':binding},
         body:JSON.stringify({action:'ghost_text_event',csrf,cabinet:'manager3',
-          conversation_id:conversationId,message_id:messageId,ghost_id:ghostId,event}),
+          conversation_id:conversationId,message_id:messageId,ghost_id:ghostId,event,
+          ...(event==='shown' && foregroundMs!==undefined ? {foreground_ms:foregroundMs} : {})}),
         signal:requestSignal
       });
       requestSignal.throwIfAborted();
@@ -205,8 +206,10 @@ function manager3GhostEvents({signal,fetchImpl,onDenied,currentSession}) {
       return false;
     }
   }
-  return async (input,event)=>{
+  return async (input,event,foregroundMs)=>{
     if (signal.aborted || (event!=='shown' && event!=='accepted')) return false;
+    if (foregroundMs!==undefined && (event!=='shown' || !Number.isInteger(foregroundMs)
+        || foregroundMs<0 || foregroundMs>60000)) return false;
     try { requireFields(input,['conversationId','messageId','ghostId']); } catch { return false; }
     const {conversationId,messageId,ghostId}=input;
     if (![conversationId,messageId].every(id=>Number.isSafeInteger(id) && id>0)
@@ -215,13 +218,15 @@ function manager3GhostEvents({signal,fetchImpl,onDenied,currentSession}) {
     if (event==='accepted' && !receipts.get(key)?.shown) return false;
     if (!receipts.has(key)) {
       if (receipts.size>=256) receipts.delete(receipts.keys().next().value);
-      receipts.set(key,{});
+      // Capture even an unknown interval once. A slow response or re-render
+      // cannot add time to the first actual appearance of this same version.
+      receipts.set(key,{foregroundMs});
     }
     const version=receipts.get(key);
     if (version[event]) return version[event];
     // A real click can occur before the impression response arrives. Preserve
     // its order without inventing an impression for an off-screen proposal.
-    const send=()=>post({conversationId,messageId,ghostId},event);
+    const send=()=>post({conversationId,messageId,ghostId},event,version.foregroundMs);
     version[event]=event==='accepted' ? version.shown.then(ok=>ok && send()) : send();
     const recorded=await version[event];
     if (!recorded) delete version[event];

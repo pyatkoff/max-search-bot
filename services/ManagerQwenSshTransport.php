@@ -28,11 +28,11 @@ final class ManagerQwenSshTransport
         return new self($keyPath, $knownHostsPath);
     }
 
-    public function __invoke(string $path, ?string $payload, int $timeoutMs): ?string
+    public function __invoke(string $path, ?string $payload, int $timeoutMs, ?callable $cancel=null): ?string
     {
         $line = self::requestLine($path, $payload, $timeoutMs);
         if ($line === null || !self::validFiles($this->keyPath, $this->knownHostsPath)) return null;
-        return self::exchange(self::arguments($this->keyPath, $this->knownHostsPath), $line, $timeoutMs);
+        return self::exchange(self::arguments($this->keyPath, $this->knownHostsPath), $line, $timeoutMs, $cancel);
     }
 
     private static function requestLine(string $path, ?string $payload, int $timeoutMs): ?string
@@ -131,7 +131,7 @@ final class ManagerQwenSshTransport
             && $stat['size'] > 0 && $stat['size'] <= $limit;
     }
 
-    private static function exchange(array $arguments, string $line, int $timeoutMs): ?string
+    private static function exchange(array $arguments, string $line, int $timeoutMs, ?callable $cancel=null): ?string
     {
         $deadline = hrtime(true) + $timeoutMs * 1000000;
         $pipes = [];
@@ -147,6 +147,7 @@ final class ManagerQwenSshTransport
             $length = strlen($line);
             $output = '';
             while (hrtime(true) < $deadline) {
+                if ($cancel !== null && $cancel()) return null;
                 if ($stdin !== null && $written === $length) {
                     fclose($stdin);
                     $stdin = null;

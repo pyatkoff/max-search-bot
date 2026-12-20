@@ -234,11 +234,14 @@ if($action==='ghost_text_event'){
         if(!is_string($ghostId)||!preg_match('/\A[a-f0-9]{64}\z/',$ghostId)||!in_array($cabinet,['manager2','manager3'],true))
             out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
     }
+    $foreground=$data['foreground_ms']??null;
+    if(array_key_exists('foreground_ms',$data)&&($event!=='shown'||$ghostId===null
+        ||!is_int($foreground)||$foreground<0||$foreground>60000))out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
     session_write_close();
     try{
         require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
         ProjectAccessService::initializeReadOnly();
-        $recorded=ManagerGhostTextTelemetry::record($cid,(int)$m['id'],$mid,$event,$ghostId,$cabinet);
+        $recorded=ManagerGhostTextTelemetry::record($cid,(int)$m['id'],$mid,$event,$ghostId,$cabinet,$foreground);
     }catch(Throwable $ignored){$recorded=false;}
     out(['ok'=>true,'recorded'=>$recorded]);
 }

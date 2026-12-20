@@ -3544,6 +3544,31 @@ base('Manager3 live Ghost ignores the previous chat, picks up late replies and p
   expect(state.errors).toEqual([]);
 });
 
+base('Manager3 live Ghost clocks only the current uninterrupted foreground conversation',async({page})=>{
+  await page.clock.install();
+  const state=await openLiveGhost(page,1160);
+  const elapsed=id=>state.events.find(body=>body.message_id===id && body.event==='shown')?.foreground_ms;
+  await expect.poll(()=>elapsed(32)).toBeLessThan(60000);
+  await page.clock.fastForward(65000);
+  await page.locator('.m3in-recheck').click();
+  await expect(page.locator('#m3in-ghost-text')).toHaveText(state.draft);
+  state.add('Можно на неделю позже?');
+  state.draft='Проверю другие даты.';
+  await expect.poll(()=>elapsed(33)).toBe(60000);
+  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  await expect(page.locator('.m3in-row')).toHaveCount(0);
+  state.add('А если на две недели?');
+  state.draft='Проверю сразу оба варианта.';
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await page.locator('.m3in-row').first().click();
+  await expect.poll(()=>elapsed(34)).toBeLessThan(60000);
+  await page.clock.fastForward(65000);
+  state.other='Отдельная подсказка для второго клиента.';
+  await page.locator('.m3in-row').last().click();
+  await expect.poll(()=>elapsed(65)).toBeLessThan(60000);
+  expect(state.errors).toEqual([]);
+});
+
 for(const width of [390,1160]) {
   base('Manager3 records visible Ghost text and real insertion once at '+width,async({page})=>{
     const ghostId='c'.repeat(64),draft='Проверю цены.\r\nСкоро напишу.',events=[];
@@ -3581,6 +3606,7 @@ for(const width of [390,1160]) {
       await page.locator('#cover').evaluate(node=>node.remove());
     }
     const expected=event=>({action:'ghost_text_event',event,ghost_id:ghostId,cabinet:'manager3',
+      ...(event==='shown'?{foreground_ms:expect.any(Number)}:{}),
       csrf:'a'.repeat(48),conversation_id:7,message_id:2});
     await expect.poll(()=>events).toEqual([expected('shown')]);
     if(width===1160) {
@@ -3598,6 +3624,115 @@ for(const width of [390,1160]) {
     await painted();
     expect(events).toHaveLength(2);
     expect(errors).toEqual([]);
+  });
+}
+
+for(const failure of ['network','unconfirmed','folded','exit','denied']) {
+  base('Manager3 retries only a current visible Ghost impression once after '+failure,async({page})=>{
+    await page.clock.install();
+    const ghostId='b'.repeat(64),events=[];
+    const {errors}=await openCoreInbox(page,null,{prepared:true,ghostId,size:2});
+    let release;
+    const pending=new Promise(resolve=>release=resolve);
+    await page.route('https://manager.invalid/manager/api.php',async route=>{
+      events.push(route.request().postDataJSON());
+      if(events.length===1)await pending;
+      if(failure==='network' && events.length===1)return route.abort();
+      return route.fulfill({status:failure==='denied'?403:200,headers:{'Cache-Control':'no-store'},
+        json:{ok:true,recorded:events.length>1 && failure!=='unconfirmed'}});
+    });
+    const toggle=page.locator('.m3in-ghost-toggle');
+    try {
+      await page.locator('.m3in-row').click();
+      await expect.poll(()=>events.length).toBe(1);
+      if(failure==='folded')await toggle.click();
+      if(failure==='exit')await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+      await page.clock.fastForward(2500);
+      expect(events).toHaveLength(1);
+    } finally { release(); }
+    if(failure==='denied')await expect(page.locator('#m3in-ghost-text')).toHaveCount(0);
+    if(failure==='folded') {
+      await page.clock.fastForward(5000);
+      expect(events).toHaveLength(1);
+      await toggle.click();
+    }
+    const expected=['exit','denied'].includes(failure)?1:2;
+    await expect.poll(()=>events.length).toBe(expected);
+    await page.clock.fastForward(10000);
+    expect(Number.isInteger(events[0].foreground_ms)).toBe(true);
+    expect(events).toEqual(Array.from({length:expected},()=>({action:'ghost_text_event',event:'shown',
+      foreground_ms:events[0].foreground_ms,
+      csrf:'a'.repeat(48),cabinet:'manager3',conversation_id:7,message_id:2,ghost_id:ghostId})));
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 never retries an impression superseded by the next customer input',async({page})=>{
+  await page.clock.install();
+  const state=await openLiveGhost(page,1160),attempts=[];
+  let release;
+  const pending=new Promise(resolve=>release=resolve);
+  await page.route('https://manager.invalid/manager/api.php',async route=>{
+    const body=route.request().postDataJSON();
+    if(body.action!=='ghost_text_event' || body.message_id<33)return route.fallback();
+    attempts.push(body.message_id);
+    if(body.message_id===33)await pending;
+    return route.fulfill({headers:{'Cache-Control':'no-store'},json:{ok:true,recorded:body.message_id===34}});
+  });
+  try {
+    state.add('Есть ночной рейс?');
+    state.draft='Проверю ночной рейс.';
+    await expect.poll(()=>attempts).toEqual([33]);
+    state.add('А утром?');
+    state.draft='Проверю утренние рейсы.';
+    await expect.poll(()=>attempts).toEqual([33,34]);
+  } finally { release(); }
+  await page.clock.fastForward(5000);
+  expect(attempts).toEqual([33,34]);
+  expect(state.errors).toEqual([]);
+});
+
+for(const outcome of ['unconfirmed','offline','replaced','denied','exit']) {
+  base('Manager3 insertion during a pending Ghost impression with outcome '+outcome,async({page})=>{
+    await page.clock.install();
+    const state=await openLiveGhost(page,1160),events=[];
+    let release;
+    const pending=new Promise(resolve=>release=resolve);
+    await page.route('https://manager.invalid/manager/api.php',async route=>{
+      const {action,event,message_id:id}=route.request().postDataJSON();
+      if(action!=='ghost_text_event' || id<33)return route.fallback();
+      events.push([id,event]);
+      const first=events.length===1;
+      if(first)await pending;
+      if(first && outcome==='offline')return route.abort();
+      return route.fulfill({status:first && outcome==='denied'?403:200,
+        headers:{'Cache-Control':'no-store'},json:{ok:true,recorded:!first}});
+    });
+    const dialog=page.locator('.m3in-compose');
+    try {
+      state.add('Можно на неделю позже?');
+      state.draft='Проверяю другие даты.';
+      await expect.poll(()=>events).toEqual([[33,'shown']]);
+      await page.locator('.m3in-write').click();
+      await dialog.getByText('Вставить Ghost').click();
+      await expect(dialog.locator('textarea')).toHaveValue(state.draft);
+      await expect(dialog.locator('.m3in-idea')).toBeHidden();
+      expect(events).toEqual([[33,'shown']]);
+      if(outcome==='exit')await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+      if(outcome==='replaced') {
+        state.add('Есть ночной рейс?');
+        state.draft='Проверяю рейсы.';
+        await expect.poll(()=>events).toEqual([[33,'shown'],[34,'shown']]);
+      }
+    } finally { release(); }
+    if(outcome==='denied')await expect(dialog).toHaveCount(0);
+    const expected=[[33,'shown']];
+    if(outcome==='replaced')expected.push([34,'shown']);
+    if(outcome==='offline' || outcome==='unconfirmed')expected.push([33,'shown'],[33,'accepted']);
+    await expect.poll(()=>events).toEqual(expected);
+    await page.clock.fastForward(5000);
+    expect(events).toEqual(expected);
+    expect(state.errors).toEqual([]);
   });
 }
 

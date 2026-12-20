@@ -357,6 +357,31 @@ test('only admitted Ghost impressions and insertions use the separate event endp
   assert.equal(calls.length,3);
 });
 
+test('only shown can report elapsed foreground time, fixed at first visibility even across retries',async()=>{
+  const {actorId,csrf,binding}=session(), calls=[];
+  const source=await connectManager3({signal:new AbortController().signal,fetchImpl:async(url,options)=>{
+    if(url==='/manager/manager3-read.php')return response({ok:true,actorId,csrf,binding});
+    calls.push(JSON.parse(options.body));
+    return response({ok:true,recorded:calls.length!==1 && calls.length!==4});
+  }});
+  const receipt={conversationId:101,messageId:8,ghostId:'1'.repeat(64)};
+  for(const ms of [null,1.5,-1,60001,'3000',true,NaN]) {
+    assert.equal(await source.recordGhost(receipt,'shown',ms),false);
+  }
+  assert.deepEqual(calls,[]);
+  assert.equal(await source.recordGhost(receipt,'shown',0),false);
+  assert.equal(await source.recordGhost(receipt,'shown',5000),true);
+  assert.equal(await source.recordGhost(receipt,'accepted',100),false);
+  assert.equal(await source.recordGhost(receipt,'accepted'),true);
+  const other={...receipt,messageId:9};
+  assert.equal(await source.recordGhost(other,'shown'),false);
+  assert.equal(await source.recordGhost(other,'shown',1200),true);
+  assert.equal(await source.recordGhost({...receipt,messageId:10},'shown',60000),true);
+  assert.deepEqual(calls.map(body=>[body.event,body.foreground_ms]),[
+    ['shown',0],['shown',0],['accepted',undefined],['shown',undefined],['shown',undefined],['shown',60000]
+  ]);
+});
+
 test('a failed or unconfirmed impression never authorizes acceptance, a later rendering can record it',async()=>{
   const {actorId,csrf,binding}=session(), calls=[];
   const source=await connectManager3({signal:new AbortController().signal,fetchImpl:async(url,options)=>{
