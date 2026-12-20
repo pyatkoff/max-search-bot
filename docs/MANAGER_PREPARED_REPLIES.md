@@ -788,6 +788,10 @@ A completed waiting draft can follow an authorized take of the same input.
 Manager2 opts in via the owned detail flag `ghost_watch`. Manager3 opts in via
 `X-Manager3-Ghost-Watch: 1` on a fresh session. The active conversation
 checks for changes every 900 ms, or 450 ms while awaiting a recent answer.
+For a new question detected while watching the same active conversation,
+both clients can check every 160 ms between 2 and 4.8 seconds after
+detection. This is limited to 18 short intervals with at least 70 ms
+after a completed read. Reads never overlap. Failure backoff still applies.
 The lightweight read returns only two flags. A change requires a fresh
 authorized conversation read. Stale responses cannot replace manual input.
 An active old tab needs the new assets once. There is no hourly expiry for

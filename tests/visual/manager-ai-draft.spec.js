@@ -442,6 +442,36 @@ for(const width of [390,1440])test('Native Ghost Text watches a quiet chat and r
   await expect(page.locator('#replyText')).toHaveValue('');
   clean(state);
 });
+test('Native Ghost Text accelerates only the new pending input near the five-second target',async({page})=>{
+  await page.clock.install();
+  let latest=35;
+  const state=await setup(page,{nativeGhost:true,
+    ghostWatch:data=>({ok:true,changed:data.latest_message_id!==latest,ready:false}),
+    ghostProbe:()=>({ok:true,ghost_pending:true,draft_suggestion:null})
+  });
+  const watches=()=>state.calls.filter(x=>x.action==='ghost_watch'&&x.latest_message_id===36).length;
+  await refreshGhost(page,state,35);
+  await expect(page.locator('.m2ReplyGhostText')).toBeVisible();
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+  latest=36;state.suggestions.delete(11);
+  state.messages.get(11).push({id:latest,sender_type:'customer',text:'А на неделю?'});
+  await advanceGhostWatch(page,950);
+  await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.messages.at(-1)?.id)).toBe(36);
+  await page.clock.fastForward(180);
+  expect(watches()).toBe(0);
+  for(let i=0;i<5;i++)await advanceGhostWatch(page,460);
+  await advanceGhostWatch(page,180);
+  expect(watches()).toBe(6);
+  // An unanswered question must not permanently raise the request rate.
+  await advanceGhostWatch(page,3000);
+  await page.clock.fastForward(200);
+  expect(watches()).toBe(7);
+  await advanceGhostWatch(page,300);
+  expect(watches()).toBe(8);
+  expect(state.calls.filter(x=>x.action==='ghost_text_status')).toEqual([]);
+  await page.clock.resume();
+  clean(state);
+});
 test('Native Ghost Text watches new messages without touching a manual reply or attachment',async({page})=>{
   await page.setViewportSize({width:430,height:900});
   let latest=35;

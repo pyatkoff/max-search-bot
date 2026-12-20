@@ -346,8 +346,11 @@
     if(!ghostChatActive()||!Number.isSafeInteger(latestId)||latestId<0)return stopGhostProbe();
     const scope=context(),key=JSON.stringify([scope,latestId,live]);
     if(ghostProbe?.key!==key){
+      const newQuestion=live&&ghostProbe?.live&&latestId>ghostProbe.latestId&&sameContext(ghostProbe.scope)
+        &&detail.messages.at(-1)?.sender_type==='customer';
       stopGhostProbe();
-      ghostProbe={key,scope,next:0,timer:0,reading:false,rechecked:false,failures:0};
+      ghostProbe={key,scope,live,latestId,next:0,timer:0,reading:false,rechecked:false,failures:0,
+        observedAt:newQuestion?performance.now():null,shortChecks:0};
     }
     const probe=ghostProbe;
     if(probe.blocked||probe.timer||probe.reading)return;
@@ -365,9 +368,15 @@
     };
     // Only the visible conversation polls. Always wait for the prior request,
     // including any authorized detail/status read, before scheduling the next.
-    const elapsed=probe.startedAt===undefined?0:performance.now()-probe.startedAt;
+    const now=performance.now(),elapsed=probe.startedAt===undefined?0:now-probe.startedAt;
+    // Reserve delivery time near the target only for a new question in this open chat.
+    const age=probe.observedAt===null?0:now-probe.observedAt;
+    const shortDelay=Math.max(70,Math.ceil(160-elapsed));
+    const quick=!probe.failures&&age>=2000&&age+shortDelay<=4800&&probe.shortChecks<18
+      &&pending()&&document.hasFocus()&&probe.emptySnapshot!==detail;
+    if(quick)++probe.shortChecks;
     const delay=probe.failures?Math.min(8000,900*2**Math.min(4,probe.failures-1))
-      :Math.max(100,(pending()?450:900)-elapsed);
+      :quick?shortDelay:Math.max(100,(pending()?450:900)-elapsed);
     probe.timer=setTimeout(async()=>{
       probe.timer=0;
       if(!current())return;

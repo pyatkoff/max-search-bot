@@ -283,6 +283,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
   function watchConversation(row, ticket, session, initial) {
     const selection = controller.signal;
     let snapshot = initial, stale = false, failures = 0, recentUntil = 0, detailAfter = 0;
+    let detectedAt = null, shortIntervals = 0;
     function current() {
       if (ticket !== intent || selection.aborted) return false;
       requireValid(opened === row && matches(scope(), session));
@@ -290,18 +291,30 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       clear();
       return false;
     }
-    function schedule() {
+    function schedule(started) {
       if (ticket !== intent || selection.aborted) return;
-      const {view, questionTime} = snapshot;
+      const {view, questionId, questionTime} = snapshot;
       const now = Date.now(), time = parseMessageTime(questionTime);
       const recent = now < recentUntil || (time !== null && time <= now && now - time < 120000);
-      const fast = recent && !(view.ghost?.expiresAt > now);
-      const delay = failures ? Math.min(15000, 1800 * 2 ** (failures - 1)) : fast ? 450 : 900;
+      const fast = questionId && recent && !(view.ghost?.expiresAt > now);
+      let delay = failures ? Math.min(15000, 1800 * 2 ** (failures - 1)) : fast ? 450 : 900;
+      if (fast && !failures && now >= detailAfter && started !== undefined) {
+        // Measure from probe start, but always leave a quiet gap after I/O.
+        // Only a new question observed live gets the bounded faster cadence.
+        const end = performance.now(), elapsed = end - started;
+        const age = detectedAt === null ? 0 : end - detectedAt;
+        const short = Math.max(70, Math.ceil(160 - elapsed));
+        if (age >= 2000 && age + short <= 4800 && shortIntervals < 18) {
+          ++shortIntervals;
+          delay = short;
+        } else delay = Math.max(100, Math.ceil(450 - elapsed));
+      }
       followUp = setTimeout(tick, delay);
       followUp.unref?.();
     }
     async function tick() {
       followUp = null;
+      const started = performance.now();
       // Timing out a probe must not cancel the user's selected conversation.
       // Switching away, however, aborts either stage of this exact read.
       const attempt = new AbortController();
@@ -344,7 +357,11 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         if (status.changed && (next.view.messages.at(-1)?.id ?? 0) === latest) { failures++; return; }
         const replace = stale || questionId !== next.questionId || !sameTranscript(view,next.view);
         if (!replace) next.view.messages = view.messages;
-        if (next.questionId && next.questionId !== questionId) recentUntil = Date.now() + 15000;
+        if (next.questionId !== questionId) {
+          detectedAt = next.questionId ? performance.now() : null;
+          shortIntervals = 0;
+          recentUntil = next.questionId ? Date.now() + 15000 : 0;
+        }
         snapshot = next;
         stale = false;
         clearTimeout(expiry);
@@ -358,7 +375,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         if (ticket === intent) clear('unavailable');
       } finally {
         selection.removeEventListener('abort', cancel);
-        schedule();
+        schedule(started);
       }
     }
     schedule();
