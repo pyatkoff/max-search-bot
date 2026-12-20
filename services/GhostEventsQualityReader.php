@@ -1,0 +1,254 @@
+<?php
+declare(strict_types=1);
+
+/** Private aggregate inside the quality reader's bounded, authorized read-only snapshot. */
+final class GhostEventsQualityReader
+{
+    private const WEEK='qh.prepared.ghost_events.start';
+    private const SHORT='qh.prepared.ghost_events.3d';
+    private const SINCE='qh.prepared.ghost_events.since2175';
+    private const MARKED='qh.prepared.ghost_events.generation_marked';
+    private const RELEASE=1797723041; // #2175, 2026-12-19 23:30:41 UTC
+    private const COUNTS=['shown'=>0,'accepted'=>0,'sent_exact'=>0,'sent_edited'=>0,'sent_replaced'=>0];
+
+    public function __construct(private bool $mysql,private Closure $query,private int $limit) {}
+
+    public static function descriptor(): array
+    {
+        return ['start_cursor'=>self::WEEK,'three_days_cursor'=>self::SHORT,'since_2175_cursor'=>self::SINCE,
+            'generation_marked_cursor'=>self::MARKED,'operation'=>'quality_history_ghost_events','window_seconds'=>7*86400,
+            'since_2175_utc'=>gmdate(DATE_ATOM,self::RELEASE),'since_2175_clipped_to_window'=>true,
+            'text_materialized'=>false,'required_scopes'=>['quality:read']];
+    }
+
+    public function period(string $cursor,int $until): array
+    {
+        $week=$until-7*86400;
+        $from=match($cursor){
+            self::WEEK,self::MARKED=>$week,
+            self::SHORT=>$until-3*86400,
+            self::SINCE=>max($week,self::RELEASE),
+            default=>throw new DialogueReviewReadException('invalid_arguments')
+        };
+        if($from>=$until)throw new DialogueReviewReadException('invalid_arguments');
+        return ['f'=>$from,'t'=>$until];
+    }
+
+    public function read(string $cursor,array $period): array
+    {
+        require_once __DIR__.'/ManagerPreparedReplyService.php';
+        $markedOnly=$cursor===self::MARKED;
+        $inbound=$this->inbound($period);
+        $jobs=$this->generated($period,$markedOnly);
+        $this->events($period,$jobs);
+        $empty=['generated'=>0]+self::COUNTS;
+        $total=$empty;
+        $cohorts=array_fill_keys(['pre_2175','since_2175_unmarked','generation_marked'],$empty);
+        $managers=[];
+        $cabinets=array_fill_keys(['manager2','manager3','unknown'],self::COUNTS);
+        foreach($jobs as $job){
+            $counts=['generated'=>1,'shown'=>(int)(bool)$job['shown'],'accepted'=>(int)(bool)$job['accepted']]+self::COUNTS;
+            $outcome=$job['sent'];
+            if($outcome!==null)$counts['sent_'.$outcome['result']]=1;
+            $manager=$job['manager'];
+            $managers[$manager]??=['manager_id'=>$manager?:null]+$empty;
+            foreach($counts as $key=>$value){
+                $total[$key]+=$value;
+                $cohorts[$job['cohort']][$key]+=$value;
+                $managers[$manager][$key]+=$value;
+            }
+            // Generation is independent of the UI. An impression in each cabinet
+            // counts once in each, while the job contributes only once above.
+            foreach($job['shown'] as $cabinet=>$at){
+                ++$cabinets[$cabinet]['shown'];
+                if(isset($job['accepted'][$cabinet]))++$cabinets[$cabinet]['accepted'];
+                if($outcome!==null&&$outcome['cabinet']===$cabinet)++$cabinets[$cabinet]['sent_'.$outcome['result']];
+            }
+        }
+        ksort($managers,SORT_NUMERIC);
+        return ['from_utc'=>gmdate(DATE_ATOM,$period['f']),'until_utc'=>gmdate(DATE_ATOM,$period['t']),'bounds'=>'[from,until)',
+            'unit'=>'unique_ghost_id_by_prepared_at_utc','generation_marked_only'=>$markedOnly,
+            'inbound_customer_messages'=>array_sum($inbound),'inbound_by_channel'=>$inbound,
+            'input_saved_to_draft_ready_seconds'=>self::timing($jobs),
+            'inbound_scope'=>'Full window, including bot stage and media, verified recording times only. Excludes bots, spam, buttons and /start.',
+            'counts'=>self::metrics($total),'cohorts'=>array_map(self::metrics(...),$cohorts),
+            'by_manager'=>array_map(self::metrics(...),array_values($managers)),
+            'by_cabinet'=>array_map(self::metrics(...),$cabinets),
+            'attribution'=>'Preparation manager or first ready take. Null means unassigned. Cabinet impressions overlap.',
+            'coverage'=>'Unmarked generations may predate sent diff tracking. Missing events are unknown, never rejections.',
+            'has_more'=>false,'next_cursor'=>null];
+    }
+
+    private static function timing(array $jobs): array
+    {
+        $durations=array_column($jobs,'duration_ms');
+        sort($durations,SORT_NUMERIC);
+        $count=count($durations);
+        $percentile=static fn(int $p)=>$count?$durations[(int)ceil($count*$p/100)-1]/1000:null;
+        return ['measured'=>$count,'unmeasured'=>count($jobs)-$count,'p50'=>$percentile(50),'p90'=>$percentile(90)];
+    }
+
+    private function inbound(array $period): array
+    {
+        $customer=ManagerPreparationEligibility::customerSql('s',$this->mysql?'mysql':'sqlite');
+        $clock=ConversationRecordClock::sql('s.metadata_json',$this->mysql);
+        $integer=$this->mysql?'SIGNED':'INTEGER';
+        // Some launch commands arrive as ordinary messages with a deep-link
+        // argument. SQL returns only counts by channel.
+        $text="LOWER(TRIM(REPLACE(REPLACE(REPLACE(COALESCE(s.text,''),CHAR(9),' '),CHAR(10),' '),CHAR(13),' ')))";
+        $q=($this->query)("SELECT c.channel,COUNT(*) AS n FROM messages s
+            JOIN conversations c ON c.id=s.conversation_id AND c.channel=s.channel
+            JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
+                AND cc.project_key=c.project_key AND cc.channel=c.channel
+            JOIN projects p ON p.project_key=c.project_key
+            WHERE c.project_key='anytour' AND p.is_active=1 AND c.is_test=0 AND c.channel IN ('max','telegram')
+                AND NOT ".InternalOwnerDialogueScope::conversationSql('c')." AND $customer
+                AND $clock BETWEEN CAST(? AS $integer) AND CAST(? AS $integer)
+                AND $text<>'/start' AND $text NOT LIKE '/start %' AND $text NOT LIKE '/start@%'
+            GROUP BY c.channel",[$period['f'],$period['t']-1]);
+        $counts=['max'=>0,'telegram'=>0];
+        while($row=$q->fetch(PDO::FETCH_ASSOC))$counts[$row['channel']]=(int)$row['n'];
+        $q->closeCursor();
+        return $counts;
+    }
+
+    private static function metrics(array $counts): array
+    {
+        if(isset($counts['generated']))$counts['shown_per_generated']=$counts['generated']?round($counts['shown']/$counts['generated'],4):null;
+        $counts['accepted_per_shown']=$counts['shown']?round($counts['accepted']/$counts['shown'],4):null;
+        $counts['shown_without_verified_send']=$counts['shown']-$counts['sent_exact']-$counts['sent_edited']-$counts['sent_replaced'];
+        return $counts;
+    }
+
+    private function generated(array $period,bool $markedOnly): array
+    {
+        // The proposal is VARBINARY in production. Project only eligibility in
+        // SQL, never proposal bytes. Dates here were explicitly written in UTC.
+        $text=$this->mysql?'CONVERT(r.proposal_json USING utf8mb4)':'CAST(r.proposal_json AS TEXT)';
+        $json="CASE WHEN JSON_VALID($text) THEN $text ELSE '{}' END";
+        $draft=$this->field($json,'draft');
+        $action=$this->field($json,'next_action');
+        $yes=$this->mysql?$this->type($json,'should_draft')."='BOOLEAN' AND ".$this->field($json,'should_draft')."='true'"
+            :$this->type($json,'should_draft')."='true'";
+        $string=$this->mysql?"'STRING'":"'text'";
+        $filter=$markedOnly?' AND r.ghost_id IS NOT NULL':'';
+        $q=($this->query)("SELECT r.job_id,r.ghost_id,r.proposal_sha256,r.conversation_id,r.manager_id,r.prepared_at,
+                t.saved_ms,t.ready_ms
+            FROM manager_prepared_replies r JOIN conversations c ON c.id=r.conversation_id AND c.project_key=r.project_key
+            LEFT JOIN manager_ghost_trigger_latency t ON t.job_id=r.job_id AND t.incoming_message_id=r.latest_message_id AND t.has_draft=1
+            JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
+                AND cc.project_key=c.project_key AND cc.channel=c.channel
+            JOIN projects p ON p.project_key=c.project_key
+            WHERE r.project_key='anytour' AND p.is_active=1 AND c.is_test=0 AND c.channel IN ('max','telegram')
+                AND NOT ".InternalOwnerDialogueScope::conversationSql('c')."
+                AND r.status='ready' AND r.purpose='background' AND r.prepared_at>=? AND r.prepared_at<?
+                AND r.job_id LIKE ? $filter AND $yes AND ".$this->type($json,'draft')."=$string
+                AND TRIM(REPLACE(REPLACE(REPLACE($draft,CHAR(9),''),CHAR(10),''),CHAR(13),''))<>''
+                AND ".$this->type($json,'next_action')."=$string AND $action NOT IN ('','no_contact')
+            LIMIT ".($this->limit+1),[gmdate('Y-m-d H:i:s',$period['f']),gmdate('Y-m-d H:i:s',$period['t']),
+                ManagerPreparedReplyService::AUTOMATIC_JOB_PREFIX.'%']);
+        $jobs=[];$n=0;
+        while($row=$q->fetch(PDO::FETCH_ASSOC)){
+            if(++$n>$this->limit)throw new DialogueReviewReadException('source_limit');
+            $id=$row['job_id'];$hash=$row['proposal_sha256'];
+            if(!preg_match('/\A[a-f0-9]{64}\z/D',$id)||!ManagerPreparedReplyService::isAutomaticJob($id)
+                ||!is_string($hash)||!preg_match('/\A[a-f0-9]{64}\z/D',$hash))continue;
+            $ghost=ManagerPreparedReplyService::ghostId($id,$hash);
+            $marked=$row['ghost_id']!==null;
+            if($marked&&!hash_equals($ghost,$row['ghost_id']))throw new DialogueReviewReadException('source_changed');
+            $cohort=$marked?'generation_marked':($row['prepared_at']<gmdate('Y-m-d H:i:s',self::RELEASE)?'pre_2175':'since_2175_unmarked');
+            $jobs[$id]=['ghost'=>$ghost,'cid'=>(int)$row['conversation_id'],'manager'=>(int)$row['manager_id'],
+                'at'=>$row['prepared_at'],'cohort'=>$cohort,'shown'=>[],'accepted'=>[],'sent'=>null];
+            if((int)$row['saved_ms']>0&&(int)$row['ready_ms']>=(int)$row['saved_ms']){
+                $jobs[$id]['duration_ms']=(int)$row['ready_ms']-(int)$row['saved_ms'];
+            }
+        }
+        $q->closeCursor();
+        return $jobs;
+    }
+
+    private function field(string $json,string $key): string
+    {
+        $value="JSON_EXTRACT($json,'$.$key')";
+        return $this->mysql?"JSON_UNQUOTE($value)":$value;
+    }
+
+    private function type(string $json,string $key): string
+    {
+        return $this->mysql?"JSON_TYPE(JSON_EXTRACT($json,'$.$key'))":"JSON_TYPE($json,'$.$key')";
+    }
+
+    private function events(array $period,array &$jobs): void
+    {
+        if(!$jobs)return;
+        $ids=array_values(array_unique(array_column($jobs,'cid')));
+        $scope=implode(',',array_fill(0,count($ids),'?'));
+        $clock=ConversationRecordClock::sql('s.payload_json',$this->mysql);
+        $json="CASE WHEN JSON_VALID(s.payload_json) THEN s.payload_json ELSE '{}' END";
+        $job=$this->field($json,'job_id');
+        $message=$this->field($json,'message_id');
+        $integer=$this->mysql?'SIGNED':'INTEGER';
+        $ready=$this->mysql?$this->type($json,'ready')."='BOOLEAN' AND ".$this->field($json,'ready')."='true'"
+            :$this->type($json,'ready')."='true'";
+        $accepted=$this->field($json,'accepted');
+        $bool=$this->mysql?"='BOOLEAN'":" IN ('true','false')";
+        $sql="SELECT s.conversation_id,s.actor_id,s.event_type,$job AS job_id,$clock AS recorded,
+                ".$this->field($json,'ghost_id')." AS ghost_id,".$this->field($json,'cabinet')." AS cabinet,
+                ".$this->field($json,'result')." AS outcome,($ready) AS ready,
+                CASE WHEN ".$this->type($json,'accepted')."$bool THEN $accepted END AS accepted,
+                CASE WHEN ".$this->type($json,'message_id')."=".($this->mysql?"'INTEGER'":"'integer'")." THEN $message END AS message_id,
+                m.id AS outbound_id,m.sender_id
+            FROM conversation_events s JOIN conversations c ON c.id=s.conversation_id
+            LEFT JOIN messages m ON s.event_type='manager_ghost_sent_diff' AND m.id=$message
+                AND m.conversation_id=c.id AND m.channel=c.channel AND m.direction='outbound' AND m.sender_type='manager'
+            WHERE s.conversation_id IN ($scope) AND s.actor_type='manager'
+                AND s.event_type IN ('manager_waiting_ghost_at_take','manager_ghost_shown','manager_ghost_accepted','manager_ghost_sent_diff')
+                AND $clock>=CAST(? AS $integer) AND $clock<CAST(? AS $integer)
+            ORDER BY s.id LIMIT ".($this->limit+1);
+        $q=($this->query)($sql,[...$ids,$period['f'],$period['t']]);
+        $n=0;
+        while($row=$q->fetch(PDO::FETCH_ASSOC)){
+            if(++$n>$this->limit)throw new DialogueReviewReadException('source_limit');
+            $id=$row['job_id'];
+            if(!is_string($id)||!isset($jobs[$id])||$jobs[$id]['cid']!==(int)$row['conversation_id']
+                ||gmdate('Y-m-d H:i:s',(int)$row['recorded'])<$jobs[$id]['at'])continue;
+            self::apply($jobs[$id],$row);
+        }
+        $q->closeCursor();
+    }
+
+    private static function apply(array &$job,array $row): void
+    {
+        $actor=(int)$row['actor_id'];
+        if($actor<1||(string)$actor!==(string)$row['actor_id'])return;
+        $event=$row['event_type'];
+        if($event==='manager_waiting_ghost_at_take'){
+            if(!$job['manager']&&$row['ready']&&!$job['shown'])$job['manager']=$actor;
+            return;
+        }
+        if(($job['manager']?:($job['observer']??$actor))!==$actor)return;
+        $cabinet=$row['cabinet'];
+        if($row['ghost_id']===null&&$cabinet===null&&$job['cohort']!=='generation_marked'){
+            $cabinet='unknown';
+        }elseif($row['ghost_id']!==$job['ghost']||!in_array($cabinet,['manager2','manager3'],true))return;
+        $at=(int)$row['recorded'];
+        if($event==='manager_ghost_shown'){
+            $job['observer']=$actor;
+            $job['shown'][$cabinet]??=$at;
+            return;
+        }
+        if(!isset($job['shown'][$cabinet])||$at<$job['shown'][$cabinet])return;
+        if($event==='manager_ghost_accepted'){
+            $job['accepted'][$cabinet]??=$at;
+            return;
+        }
+        if($event!=='manager_ghost_sent_diff'||$job['sent']!==null||$cabinet==='unknown'
+            ||!in_array($row['outcome'],['exact','edited','replaced'],true)||$row['accepted']===null
+            ||$row['message_id']===null||(int)$row['message_id']<1||(string)$row['outbound_id']!==(string)$row['message_id']
+            ||(string)$row['sender_id']!==(string)$actor)return;
+        // The writer uses the acceptance cabinet before the send fence, or
+        // the observed cabinet for a direct manual reply. Late clicks are separate.
+        if(in_array($row['accepted'],['true',1,'1'],true)&&($job['accepted'][$cabinet]??PHP_INT_MAX)>$at)return;
+        $job['sent']=['cabinet'=>$cabinet,'result'=>$row['outcome']];
+    }
+}

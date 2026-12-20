@@ -108,7 +108,11 @@ final class Manager3ReadV1
         }
         if ($data['ghost_audit'] !== null) {
             $data['ghost_audit'] = self::fields($data['ghost_audit'], ['viewer_id','conversation_id','state',
-                'draft','expires_at','latest_message_id','last_tourist_message_id']);
+                'draft','expires_at','latest_message_id','last_tourist_message_id'], ['ghost_id']);
+            if (array_key_exists('ghost_id', $data['ghost_audit'])
+                && (!is_string($data['ghost_audit']['ghost_id']) || !preg_match('/\A[a-f0-9]{64}\z/', $data['ghost_audit']['ghost_id']))) {
+                throw new UnexpectedValueException('invalid_manager3_ghost_id');
+            }
         }
 
         self::checkConversation($data);

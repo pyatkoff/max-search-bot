@@ -161,30 +161,58 @@
   let ghostExpiry=0,ghostTimer=0,composing=false,acceptedGhost=null,ghostProbe=null;
   const ghostProbeDelays=[500,900,1400,2100,3000];
   const reportedGhostEvents=new Map();
-  function reportGhost(event,suggestion){
-    const previous=reportedGhostEvents.get(suggestion.key);
-    if(previous?.events.has(event))return;
-    const events=previous?.events||new Set();
-    events.add(event);
-    const sent=(previous?.sent||Promise.resolve()).then(()=>api('ghost_text_event',{
-      event,conversation_id:suggestion.conversationId,message_id:suggestion.messageId
-    })).catch(()=>{});
-    reportedGhostEvents.set(suggestion.key,{events,sent});
+  let renderedGhostKey=null,ghostAppearance=0,ghostPress=null;
+  function ghostKey(conversationId,draft){
+    return JSON.stringify([S.manager?.id,S.authGeneration,Number(conversationId),draft?.last_tourist_message_id,draft?.ghost_id]);
+  }
+  function sameGhost(suggestion){
+    return sameContext(suggestion.scope)&&!unavailable()&&!S.detail?.owner_read&&!S.detail?.supervisor_read
+      &&ghostKey(S.current,S.detail?.draft_suggestion)===suggestion.key
+      &&Number(S.detail?.messages?.at(-1)?.id)===suggestion.latestMessageId&&Date.now()<suggestion.expires;
+  }
+  function reportGhost(event,suggestion,accepting=false){
+    // Older detail responses can still be displayed, but cannot identify a version.
+    if(!suggestion.ghostId)return;
+    const record=reportedGhostEvents.get(suggestion.key)||{confirmed:new Set()};
+    if(record.confirmed.has(event))return;
+    if(event==='shown'){
+      if(record.appearance===ghostAppearance&&!accepting)return;
+      record.appearance=ghostAppearance;
+    }
+    // Serialize the receipts. A successful response may still mean that the
+    // event was not recorded. Retry once, only for the same manager and draft.
+    const current=()=>sameGhost(suggestion);
+    const sent=Promise.resolve(record.pending).then(async()=>{
+      if(record.confirmed.has(event))return;
+      if(event==='accepted'&&!record.confirmed.has('shown'))return;
+      if(event==='edited'&&!record.confirmed.has('accepted'))return;
+      for(let attempt=0;attempt<2&&current();attempt++){
+        const controller=typeof AbortController==='function'?new AbortController():null;
+        const timer=controller&&setTimeout(()=>controller.abort(),3000);
+        try{
+          const result=await api('ghost_text_event',{
+            event,cabinet:'manager2',conversation_id:suggestion.conversationId,
+            message_id:suggestion.messageId,ghost_id:suggestion.ghostId
+          },{isCurrent:current,signal:controller?.signal});
+          if(result?.ok&&result.recorded===true){record.confirmed.add(event);return}
+        }catch{/* Best effort only. */}
+        finally{clearTimeout(timer)}
+      }
+    }).finally(()=>{if(record.pending===sent)record.pending=null});
+    record.pending=sent;
+    reportedGhostEvents.set(suggestion.key,record);
     if(reportedGhostEvents.size>100)reportedGhostEvents.delete(reportedGhostEvents.keys().next().value);
   }
   reply.addEventListener('input',event=>{
     if(!event.isTrusted||!acceptedGhost)return;
-    const latest=S.detail?.messages?.at(-1);
-    if(Number(S.current)!==acceptedGhost.conversationId||Number(latest?.id)!==acceptedGhost.latestMessageId){
-      acceptedGhost=null;return;
-    }
+    if(!sameGhost(acceptedGhost)){acceptedGhost=null;return}
     if(reply.value!==acceptedGhost.text){
       reportGhost('edited',acceptedGhost);
       acceptedGhost=null;
     }
   });
   function ghostEditorBlocked(){
-    return unavailable()||reply.disabled||reply.value!==''||document.hidden||composing
+    return unavailable()||S.detail?.owner_read||S.detail?.supervisor_read||reply.disabled||reply.value!==''||document.hidden||composing
       ||window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()===false
       ||window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()
       ||$('replyFile')?.files?.length;
@@ -199,35 +227,84 @@
     if(draft.latest_message_id===undefined){
       if(latest.sender_type!=='customer'||id!==latestId)return null;
     }else if(draft.latest_message_id!==latestId||id>latestId)return null;
-    const key=JSON.stringify([S.manager.id,S.current,id]);
-    const expires=window.ManagerTime.parse(draft.expires_at)?.getTime();
+    const ghostId=draft.ghost_id;
+    if(ghostId!=null&&(typeof ghostId!=='string'||!/^[a-f0-9]{64}$/.test(ghostId)))return null;
+    const key=ghostKey(S.current,draft);
+    // The automatic reply stays current until the next inbound message.
+    const expires=draft.expires_at==='9999-12-31 23:59:59'?Infinity:window.ManagerTime.parse(draft.expires_at)?.getTime();
     if(!(expires>Date.now())||dismissedSuggestions.has(key))return null;
-    return {text:draft.draft,key,expires,conversationId:Number(S.current),messageId:id,latestMessageId:latestId};
+    return {text:draft.draft,key,ghostId,expires,scope:context(),conversationId:Number(S.current),messageId:id,latestMessageId:latestId};
   }
-  function reportVisibleGhost(){
+  let visibilityFrame=0;
+  function checkGhostAfterLayout(){
+    if(visibilityFrame||ghost.hidden)return;
+    visibilityFrame=requestAnimationFrame(()=>{
+      const appearance=ghostAppearance;
+      visibilityFrame=requestAnimationFrame(()=>{
+        visibilityFrame=0;
+        if(appearance===ghostAppearance)reportVisibleGhost();
+        else checkGhostAfterLayout();
+      });
+    });
+  }
+  // Closing a modal or changing a parent's visibility need not change the
+  // intersection. Watch only the covering element and its ancestors.
+  const coverObserver=typeof MutationObserver==='function'?new MutationObserver(checkGhostAfterLayout):null;
+  function watchCover(node){
+    for(;node&&coverObserver;node=node.parentElement){
+      coverObserver.observe(node,{childList:true,attributes:true,attributeFilter:['class','style','hidden','open','data-mobile-screen']});
+    }
+  }
+  function ghostTextVisible(){
+    const mobile=window.WorkspaceV2Mobile;
+    if(mobile?.isMobile()&&mobile.getScreen?.()!=='conversation'
+      ||ghostText.checkVisibility?.({checkOpacity:true,checkVisibilityCSS:true})===false
+      ||getComputedStyle(ghostText).visibility!=='visible')return false;
+    // The buttons can remain visible when the suggestion text is clipped.
+    // Test a painted line against the viewport and overlays covering the editor.
+    const box=ghostText.getBoundingClientRect(),viewport=window.visualViewport;
+    const x=viewport?.offsetLeft||0,y=viewport?.offsetTop||0;
+    const range=document.createRange();range.selectNodeContents(ghostText);
+    for(const line of range.getClientRects()){
+      const left=Math.max(line.left,box.left,x),right=Math.min(line.right,box.right,x+(viewport?.width||innerWidth));
+      const top=Math.max(line.top,box.top,y),bottom=Math.min(line.bottom,box.bottom,y+(viewport?.height||innerHeight));
+      if(right<=left||bottom<=top)continue;
+      const hit=document.elementFromPoint((left+right)/2,(top+bottom)/2);
+      if(hit===reply||ghost.contains(hit))return true;
+      watchCover(hit);
+    }
+    return false;
+  }
+  function reportVisibleGhost(accepting=false){
+    coverObserver?.disconnect();
     const suggestion=currentSuggestion();
-    if(!suggestion||ghost.hidden)return;
-    const bounds=ghost.getBoundingClientRect();
-    if(bounds.width>0&&bounds.height>0&&bounds.bottom>0&&bounds.right>0&&bounds.top<innerHeight&&bounds.left<innerWidth)
-      reportGhost('shown',suggestion);
+    if(!suggestion||ghost.hidden||renderedGhostKey!==suggestion.key||ghostText.textContent!==suggestion.text)return;
+    if(!ghostTextVisible()){watchCover(ghostText);return}
+    coverObserver?.disconnect();
+    reportGhost('shown',suggestion,accepting);
+    return suggestion;
   }
   if(typeof IntersectionObserver==='function'){
     new IntersectionObserver(entries=>{
-      if(entries.some(entry=>entry.isIntersecting))reportVisibleGhost();
-    }).observe(ghost);
+      if(entries.some(entry=>entry.isIntersecting))checkGhostAfterLayout();
+    }).observe(ghostText);
   }
   function renderGhost(){
     const suggestion=currentSuggestion(),text=suggestion?.text||'';
-    const hidden=!suggestion;
+    const hidden=!suggestion,key=suggestion?.key??null,keyChanged=renderedGhostKey!==key;
     const visibilityChanged=ghost.hidden!==hidden, textChanged=ghostText.textContent!==text;
+    if(ghostPress&&(textChanged||keyChanged))ghostPress.changed=true;
+    if(hidden)coverObserver?.disconnect();
+    if(suggestion&&keyChanged)++ghostAppearance;
+    renderedGhostKey=key;
     if(textChanged)ghostText.textContent=text;
     // The composer observes hidden attributes throughout its subtree.
     if(visibilityChanged)ghost.hidden=hidden;
-    if(suggestion&&(visibilityChanged||textChanged))requestAnimationFrame(reportVisibleGhost);
+    if(suggestion&&(keyChanged||visibilityChanged||textChanged))checkGhostAfterLayout();
     const expires=suggestion?.expires||0;
     if(expires!==ghostExpiry){
       clearTimeout(ghostTimer);ghostExpiry=expires;
-      if(expires)ghostTimer=setTimeout(syncGhost,Math.min(expires-Date.now(),2147483647));
+      if(expires&&Number.isFinite(expires))ghostTimer=setTimeout(syncGhost,Math.min(expires-Date.now(),2147483647));
     }
     return visibilityChanged||textChanged;
   }
@@ -239,7 +316,7 @@
     const scope=context(),key=JSON.stringify([scope,latestId]);
     if(ghostProbe?.key!==key){
       clearTimeout(ghostProbe?.timer);
-      ghostProbe={key,next:0,timer:0,reading:false};
+      ghostProbe={key,next:0,timer:0,reading:false,rechecked:false};
     }
     const probe=ghostProbe;
     if(probe.timer||probe.reading||probe.next>=ghostProbeDelays.length)return;
@@ -248,12 +325,22 @@
     probe.timer=setTimeout(async()=>{
       probe.timer=0;
       if(!current())return;
-      const observed=S.detail;
+      let observed=S.detail;
       ++probe.next;
       probe.reading=true;
       try{
-        const result=await api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId},{isCurrent:current});
-        if(!current()||S.detail!==observed||!result?.ok)return;
+        const read=()=>api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId},{isCurrent:current});
+        let result=await read();
+        if(!current()||!result?.ok)return;
+        if(S.detail!==observed){
+          // A concurrent refresh still says pending. Recheck once instead of
+          // copying a ready result from the previous snapshot into the editor.
+          if(probe.rechecked||result.draft_suggestion?.state!=='ready'||result.draft_suggestion.latest_message_id!==latestId)return;
+          probe.rechecked=true;
+          observed=S.detail;
+          result=await read();
+          if(!current()||S.detail!==observed||!result?.ok)return;
+        }
         if(result.draft_suggestion?.latest_message_id===latestId)observed.draft_suggestion=result.draft_suggestion;
         observed.ghost_pending=result.ghost_pending===true;
       }catch(e){/* Ordinary conversation refresh remains available. */}
@@ -265,8 +352,7 @@
   }
   function syncGhost(){if(renderGhost())schedule();scheduleGhostProbe()}
   function acceptGhost({focus=true}={}){
-    const suggestion=currentSuggestion();if(!suggestion)return false;
-    reportVisibleGhost();
+    const suggestion=reportVisibleGhost(true);if(!suggestion)return false;
     reply.value=suggestion.text;
     reply.dispatchEvent(new Event('input',{bubbles:true}));
     acceptedGhost=suggestion;
@@ -276,9 +362,17 @@
     if(focus)revealCaret();
     return true;
   }
-  ghostAccept.addEventListener('click',()=>acceptGhost());
+  // The same DOM button can outlive a refreshed suggestion under a finger.
+  ghost.addEventListener('pointerdown',()=>{ghostPress={changed:false}});
+  ghost.addEventListener('pointercancel',()=>{ghostPress=null});
+  function clickGhost(event){
+    const press=ghostPress;ghostPress=null;
+    if(!event.isTrusted||event.detail&&(!press||press.changed))return;
+    acceptGhost({focus:event.currentTarget===ghostAccept});
+  }
+  ghostAccept.addEventListener('click',clickGhost);
   ghostTap.addEventListener('mousedown',event=>event.preventDefault());
-  ghostTap.addEventListener('click',()=>acceptGhost({focus:false}));
+  ghostTap.addEventListener('click',clickGhost);
   reply.addEventListener('compositionstart',()=>{syncEdits();imeScope=context();composing=true;syncGhost()});
   reply.addEventListener('compositionend',()=>{
     // A final insertCompositionText can arrive after compositionend. Keep
@@ -287,17 +381,18 @@
     composing=false;syncGhost();
   });
   reply.addEventListener('beforeinput',event=>{
-    if(narrow.matches&&event.cancelable&&!event.isComposing&&event.inputType==='insertText'&&event.data===' '&&acceptGhost())event.preventDefault();
+    if(event.isTrusted&&narrow.matches&&event.cancelable&&!event.isComposing&&event.inputType==='insertText'&&event.data===' '&&acceptGhost())event.preventDefault();
   });
   reply.addEventListener('keydown',event=>{
-    if(event.defaultPrevented||event.isComposing||event.repeat||event.shiftKey||event.altKey||event.ctrlKey||event.metaKey)return;
+    if(!event.isTrusted||event.defaultPrevented||event.isComposing||event.repeat||event.shiftKey||event.altKey||event.ctrlKey||event.metaKey)return;
     const suggestion=currentSuggestion();if(!suggestion)return;
     if(event.key==='Escape'){
       dismissedSuggestions.add(suggestion.key);
       if(dismissedSuggestions.size>100)dismissedSuggestions.delete(dismissedSuggestions.values().next().value);
       syncGhost();
-    }else if(narrow.matches?event.key===' ':['Tab','ArrowRight'].includes(event.key))acceptGhost();
-    else return;
+    }else if(narrow.matches?event.key===' ':['Tab','ArrowRight'].includes(event.key)){
+      if(!acceptGhost())return;
+    }else return;
     event.preventDefault();event.stopImmediatePropagation();
   },true);
   document.addEventListener('visibilitychange',syncGhost);
@@ -442,9 +537,8 @@
     if($('messages'))observer.observe($('messages'));
   }
   function settleGhostEvents(conversationId){
-    const c=S.detail?.draft_suggestion;
-    const key=JSON.stringify([S.manager.id,conversationId,c?.last_tourist_message_id]);
-    const pending=reportedGhostEvents.get(key)?.sent;
+    const key=ghostKey(conversationId,S.detail?.draft_suggestion);
+    const pending=reportedGhostEvents.get(key)?.pending;
     if(!pending)return;
     // Audit acknowledgement is best-effort. It cannot strand a human send.
     return new Promise(resolve=>{

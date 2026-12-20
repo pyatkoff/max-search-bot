@@ -26,6 +26,11 @@ final class ManagerPreparedReplyService
     // Reserved hex domain in the existing queue ID. MCP inventory and job access exclude it.
     public const AUTOMATIC_JOB_PREFIX = 'a620d2af8afe';
 
+    public static function ghostId(string $jobId,string $proposalHash): string
+    {
+        return hash('sha256','ghost:v1:'.$jobId.':'.$proposalHash);
+    }
+
     public static function automaticJobId(int $conversationId, int $touristMessageId): string
     {
         static $contract = null;
@@ -664,8 +669,17 @@ final class ManagerPreparedReplyService
             if(!ManagerPreparationPolicy::matchesJob($pdo,$row)
                 &&(!$automatic||self::waitingTakeOwner($pdo,$row,true)===null))return self::failure('stale_context');
             $now=time();
-            $q=$pdo->prepare("UPDATE manager_prepared_replies SET status='ready',proposal_json=?,proposal_sha256=?,prepared_at=?,expires_at=? WHERE job_id=? AND status='pending' AND context_revision=? AND instruction_revision=? AND expires_at>?");
-            $q->execute([$json,$hash,self::utc($now),self::utc($now+self::TTL_SECONDS),$jobId,$expectedRevision,self::instructionRevision(),self::utc($now)]);
+            // Record generation in the same private write as the proposal, including waiting chats.
+            $generation='';
+            $args=[$json,$hash,self::utc($now),self::utc($now+self::TTL_SECONDS)];
+            if($automatic&&$row['project_key']==='anytour'&&$row['purpose']==='background'
+                &&($proposal['should_draft']??false)===true&&$proposal['next_action']!=='no_contact'
+                &&trim($proposal['draft'])!==''&&array_key_exists('ghost_id',$row)){
+                $generation=',ghost_id=?';
+                $args[]=self::ghostId($jobId,$hash);
+            }
+            $q=$pdo->prepare("UPDATE manager_prepared_replies SET status='ready',proposal_json=?,proposal_sha256=?,prepared_at=?,expires_at=?".$generation." WHERE job_id=? AND status='pending' AND context_revision=? AND instruction_revision=? AND expires_at>?");
+            $q->execute([...$args,$jobId,$expectedRevision,self::instructionRevision(),self::utc($now)]);
             if($q->rowCount()!==1)return self::failure('completion_conflict');
             if($automaticEvidence!==null){
                 $receipt=ManagerPreparedInputService::recordAutomatic($pdo,$row,$automaticEvidence);
@@ -742,7 +756,13 @@ final class ManagerPreparedReplyService
                 || !self::revision($row['proposal_sha256'] ?? null) || !hash_equals($row['proposal_sha256'], hash('sha256', $json))) return $empty;
             $proposal = json_decode($json, true, 16, JSON_THROW_ON_ERROR);
             if (!is_array($proposal) || self::validatedJson($proposal, $fresh) !== $json) return $empty;
-            return ['ok'=>true,'prepared'=>true,'proposal'=>$proposal,'job_id'=>$row['job_id'],
+            $version=[];
+            if($ghost){
+                $id=self::ghostId($row['job_id'],$row['proposal_sha256']);
+                if(isset($row['ghost_id'])&&!hash_equals($id,$row['ghost_id']))return $empty;
+                $version=['ghost_id'=>$id];
+            }
+            return $version+['ok'=>true,'prepared'=>true,'proposal'=>$proposal,'job_id'=>$row['job_id'],
                 'revision'=>$fresh['revision'],'latest_message_id'=>(int)$row['latest_message_id'],
                 'prepared_at'=>$row['prepared_at'],'expires_at'=>$row['expires_at'],'preparation_source'=>self::isAutomaticJob($row['job_id'])?'manager2_automatic':'chatgpt_assistant'];
         } catch (Throwable $ignored) { return $empty; }

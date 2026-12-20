@@ -6,6 +6,7 @@ require_once __DIR__.'/DialogueReviewReadService.php';
 require_once __DIR__.'/ArchiveResearchReadService.php';
 require_once __DIR__.'/VirtualReplySourceReader.php';
 require_once __DIR__.'/VirtualReplySampling.php';
+require_once __DIR__.'/GhostEventsQualityReader.php';
 
 /** Private retained-history projection. Never a worker, collector or state owner. */
 final class MonthlyReplyQualityReadService
@@ -34,6 +35,7 @@ final class MonthlyReplyQualityReadService
         $lanes['prepared']['ghost_usage']=['start_cursor'=>self::GHOST_USAGE_CURSOR,
             'operation'=>'quality_history_ghost_usage','window_seconds'=>self::GHOST_USAGE_SECONDS,
             'text_materialized'=>false,'required_scopes'=>['quality:read']];
+        $lanes['prepared']['ghost_events']=GhostEventsQualityReader::descriptor();
         $lanes['archive']['newest_retained']=['start_cursor'=>'qh.archive.recent.start','operation'=>'recent_business_message_inventory',
             'order'=>'archive_record_id_desc','clock_basis'=>'stored_record_order_not_receipt_time',
             'text_materialized'=>false,'required_scopes'=>['quality:read','archive:read']];
@@ -74,6 +76,12 @@ final class MonthlyReplyQualityReadService
             if($cursor===self::GHOST_USAGE_CURSOR){
                 if($this->forecastReview)self::fail('invalid_arguments');
                 return $this->readOnly(fn():array=>$this->ghostUsage($this->now()));
+            }
+            if(str_starts_with($cursor,'qh.prepared.ghost_events.')){
+                if($this->forecastReview)self::fail('invalid_arguments');
+                $reader=new GhostEventsQualityReader($this->mysql,$this->q(...),self::GHOST_EVENT_LIMIT);
+                $period=$reader->period($cursor,$this->now());
+                return $this->base('ghost_events',$period)+$this->readOnly(fn():array=>$reader->read($cursor,$period));
             }
             $directRecent=$cursor==='qh.archive.recent.start';
             if($directRecent||preg_match('/\Aqh\.(native|archive|manual|prepared|virtual)\.start\z/D',$cursor,$m)){

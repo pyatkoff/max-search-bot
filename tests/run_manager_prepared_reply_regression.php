@@ -203,8 +203,12 @@ INSERT INTO messages VALUES(2,101,'inbound','customer','Подберите ту�
         $pdo->exec(file_get_contents(dirname(__DIR__).'/migrations/062_prepared_reply_customer_input.sql'));
         $pdo->exec(file_get_contents(dirname(__DIR__).'/migrations/069_prepared_reply_open_requests.sql'));
         $pdo->exec(file_get_contents(dirname(__DIR__).'/migrations/114_manager_prepared_reply_worker_start.sql'));
+        $generationMigration=file_get_contents(dirname(__DIR__).'/migrations/117_manager_prepared_ghost_id.sql');
+        $pdo->exec($generationMigration);
+        $pdo->exec($generationMigration);
     } else {
         $pdo->exec($schema);
+        $pdo->exec('ALTER TABLE manager_prepared_replies ADD COLUMN ghost_id CHAR(64)');
     }
     require_once __DIR__.'/support/prepared-input-fixture.php';
     preparedInputFixtureSchema($pdo);
@@ -637,7 +641,12 @@ function preparedReplyRun(): void
     preparedReplyGhostLifetime();
     preparedReplyGhostCatalogClock();
     preparedReplySolAutomatic();
+    require __DIR__.'/support/ghost-trip-state-regression.php';
     preparedReplyGhostAudit();
+    require_once __DIR__.'/support/manager-ghost-events.php';
+    preparedReplyGhostEvents();
+    require_once __DIR__.'/support/manager-ghost-sent-diff.php';
+    preparedReplyGhostSentDiff();
     require_once __DIR__.'/support/manager-supervision-regression.php';
     managerSupervisorRegression();
     preparedReplyOpenRequests();

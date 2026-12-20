@@ -306,6 +306,31 @@ test('show only an already prepared reply for this viewer, chat and latest incom
   }
 });
 
+test('only a canonical owner Ghost ID survives full and conditional projections, with the same question',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const valid='9a'.repeat(32);
+  for(const ghost_id of [valid,null,'',123,[valid],valid+'0',valid.slice(1),valid.toUpperCase(),valid+'\n']) {
+    for(const conditional of [false,true]) {
+      const data=recent(11,true);
+      data.ghost_audit.ghost_id=ghost_id;
+      let reads=0;
+      const f=fixture({conversation:()=>{
+        if(!conditional)return data;
+        if(!reads++)return recent();
+        return {ok:true,viewer_id:7,same_transcript:true,current_source_id:44,ghost_audit:data.ghost_audit};
+      }});
+      await f.reader.list('all');
+      await f.reader.open(f.rows[0]);
+      if(conditional)await advance(t,1500);
+      const view=f.views.at(-1);
+      assert.equal(view.ghost.text,'Даты?');
+      assert.equal(view.messages[view.ghost.sourceIndex].id,44);
+      assert.equal(view.ghost.ghostId,ghost_id===valid?valid:undefined);
+      f.reader.clear();
+    }
+  }
+});
+
 test('audit distinguishes the triggering customer input from the latest transcript event', async () => {
   for (const [tail, source, valid] of [
     [{sender_type:'system'},44,true],

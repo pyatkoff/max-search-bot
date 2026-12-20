@@ -122,6 +122,57 @@ export function createManager3Transport({currentSession, fetchImpl = globalThis.
   });
 }
 
+// Admission-only telemetry, separate from the passive read adapter. No
+// message text, arbitrary action, routing or identity comes from the caller.
+function manager3GhostEvents({signal,fetchImpl,onDenied,currentSession}) {
+  const receipts=new Map();
+  signal.addEventListener('abort',()=>receipts.clear(),{once:true});
+  async function post({conversationId,messageId,ghostId},event) {
+    try {
+      signal.throwIfAborted();
+      const {binding,csrf}=admission(currentSession());
+      const requestSignal=AbortSignal.any ? AbortSignal.any([signal,AbortSignal.timeout(10000)]) : signal;
+      const response=await fetchImpl('/manager/api.php',{
+        method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
+        headers:{'Content-Type':'application/json','X-Manager3-Binding':binding},
+        body:JSON.stringify({action:'ghost_text_event',csrf,cabinet:'manager3',
+          conversation_id:conversationId,message_id:messageId,ghost_id:ghostId,event}),
+        signal:requestSignal
+      });
+      requestSignal.throwIfAborted();
+      if (response.status===401 || response.status===403) onDenied?.();
+      requirePrivateJson(response);
+      const result=await response.json();
+      return !requestSignal.aborted && result?.ok===true && result.recorded===true;
+    } catch {
+      // Telemetry failures must never erase the local draft or trigger a read.
+      return false;
+    }
+  }
+  return async (input,event)=>{
+    if (signal.aborted || (event!=='shown' && event!=='accepted')) return false;
+    try { requireFields(input,['conversationId','messageId','ghostId']); } catch { return false; }
+    const {conversationId,messageId,ghostId}=input;
+    if (![conversationId,messageId].every(id=>Number.isSafeInteger(id) && id>0)
+        || typeof ghostId!=='string' || !/^[a-f0-9]{64}$/.test(ghostId)) return false;
+    const key=conversationId+':'+messageId+':'+ghostId;
+    if (event==='accepted' && !receipts.get(key)?.shown) return false;
+    if (!receipts.has(key)) {
+      if (receipts.size>=256) receipts.delete(receipts.keys().next().value);
+      receipts.set(key,{});
+    }
+    const version=receipts.get(key);
+    if (version[event]) return version[event];
+    // A real click can occur before the impression response arrives. Preserve
+    // its order without inventing an impression for an off-screen proposal.
+    const send=()=>post({conversationId,messageId,ghostId},event);
+    version[event]=event==='accepted' ? version.shown.then(ok=>ok && send()) : send();
+    const recorded=await version[event];
+    if (!recorded) delete version[event];
+    return recorded;
+  };
+}
+
 // Called once for an admitted page, after installing the revocation listener.
 // No session ID, cookie access, URL parameters or cached credentials.
 export async function connectManager3({signal,fetchImpl=globalThis.fetch,onDenied}) {
@@ -142,7 +193,8 @@ export async function connectManager3({signal,fetchImpl=globalThis.fetch,onDenie
     let session=Object.freeze({admitted:true,...admission({actorId,csrf,binding,admitted:true,generation:1})});
     signal.addEventListener('abort',()=>{session=null},{once:true});
     const currentSession=()=>session;
-    return {currentSession,...createManager3Transport({currentSession,fetchImpl,onDenied})};
+    const recordGhost=manager3GhostEvents({signal,currentSession,fetchImpl,onDenied});
+    return {currentSession,recordGhost,...createManager3Transport({currentSession,fetchImpl,onDenied})};
   } catch {
     unavailable();
   }

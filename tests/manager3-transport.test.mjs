@@ -208,6 +208,94 @@ test('admission keeps the binding in memory only and never silently renews it',a
   assert.equal(calls.length,1);
 });
 
+test('only admitted Ghost impressions and insertions use the separate event endpoint, in order',async()=>{
+  const {actorId,csrf,binding}=session(), calls=[];
+  const controller=new AbortController();
+  let release;
+  const source=await connectManager3({signal:controller.signal,fetchImpl:async(url,options)=>{
+    if(url==='/manager/manager3-read.php')return response({ok:true,actorId,csrf,binding});
+    calls.push([url,options]);
+    if(calls.length===1)await new Promise(resolve=>release=resolve);
+    return response({ok:true,recorded:true});
+  }});
+  const receipt={conversationId:101,messageId:8,ghostId:'1'.repeat(64)};
+  for(const forged of [null,{...receipt,actorId:7},{...receipt,text:'private'},{...receipt,conversationId:0},
+    {...receipt,messageId:'8'},{...receipt,ghostId:'a'.repeat(63)},{...receipt,ghostId:['b'.repeat(64)]}]) {
+    assert.equal(await source.recordGhost(forged,'shown'),false);
+  }
+  for(const event of ['send','sent_diff','generated','toString'])assert.equal(await source.recordGhost(receipt,event),false);
+  assert.deepEqual(calls,[]);
+  const first=source.recordGhost(receipt,'shown');
+  const second=source.recordGhost({...receipt},'accepted');
+  const duplicate=source.recordGhost(receipt,'shown');
+  await Promise.resolve();
+  assert.equal(calls.length,1);
+  release();
+  assert.deepEqual(await Promise.all([first,second,duplicate]),[true,true,true]);
+  assert.equal(await source.recordGhost(receipt,'accepted'),true);
+  assert.equal(calls.length,2);
+  for(const [i,[url,options]] of calls.entries()) {
+    assert.equal(url,'/manager/api.php');
+    assert.deepEqual(JSON.parse(options.body),{action:'ghost_text_event',csrf,cabinet:'manager3',
+      conversation_id:101,message_id:8,ghost_id:receipt.ghostId,event:['shown','accepted'][i]});
+    assert.deepEqual(options.headers,{'Content-Type':'application/json','X-Manager3-Binding':binding});
+    assert.deepEqual([options.method,options.mode,options.credentials,options.redirect,options.cache],
+      ['POST','same-origin','same-origin','error','no-store']);
+  }
+  assert.equal(await source.recordGhost({...receipt,ghostId:'2'.repeat(64)},'shown'),true);
+  assert.equal(calls.length,3);
+  controller.abort();
+  assert.equal(await source.recordGhost(receipt,'accepted'),false);
+  assert.equal(calls.length,3);
+});
+
+test('a failed or unconfirmed impression never authorizes acceptance, a later rendering can record it',async()=>{
+  const {actorId,csrf,binding}=session(), calls=[];
+  const source=await connectManager3({signal:new AbortController().signal,fetchImpl:async(url,options)=>{
+    if(url==='/manager/manager3-read.php')return response({ok:true,actorId,csrf,binding});
+    calls.push(JSON.parse(options.body).event);
+    if(calls.length===1)throw new Error('offline');
+    if(calls.length===2)return response({ok:true,recorded:false});
+    if(calls.length===3)return new Response('{"ok":true,"recorded":true}');
+    return response({ok:true,recorded:true});
+  }});
+  const receipt={conversationId:101,messageId:8,ghostId:'1'.repeat(64)};
+  assert.equal(await source.recordGhost(receipt,'accepted'),false);
+  for(let i=0;i<3;i++) {
+    const shown=source.recordGhost(receipt,'shown');
+    const accepted=source.recordGhost(receipt,'accepted');
+    assert.deepEqual(await Promise.all([shown,accepted]),[false,false]);
+  }
+  assert.equal(await source.recordGhost(receipt,'shown'),true);
+  assert.equal(await source.recordGhost(receipt,'accepted'),true);
+  assert.deepEqual(calls,['shown','shown','shown','shown','accepted']);
+});
+
+test('a session change or admission refusal cancels queued Ghost events without adopting another login',async()=>{
+  const {actorId,csrf,binding}=session();
+  for(const scenario of ['abort','denied']) {
+    const controller=new AbortController();
+    let calls=0,release,deniedCount=0;
+    const source=await connectManager3({signal:controller.signal,onDenied:()=>{deniedCount++;controller.abort()},
+      fetchImpl:async url=>{
+        if(url==='/manager/manager3-read.php')return response({ok:true,actorId,csrf,binding});
+        calls++;
+        await new Promise(resolve=>release=resolve);
+        return scenario==='denied'?new Response('',{status:403}):response({ok:true,recorded:true});
+      }});
+    const receipt={conversationId:101,messageId:8,ghostId:'1'.repeat(64)};
+    const shown=source.recordGhost(receipt,'shown');
+    const accepted=source.recordGhost(receipt,'accepted');
+    await Promise.resolve();
+    if(scenario==='abort')controller.abort();
+    release();
+    assert.deepEqual(await Promise.all([shown,accepted]),[false,false]);
+    assert.equal(deniedCount,scenario==='denied'?1:0);
+    assert.equal(calls,1);
+    assert.equal(source.currentSession(),null);
+  }
+});
+
 test('reject malformed, non-private or superseded admission before using any data',async()=>{
   const {actorId,csrf,binding}=session();
   const data={ok:true,actorId,csrf,binding};
