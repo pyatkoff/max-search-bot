@@ -140,12 +140,13 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
 // Only an admitted server advertising this version can enable the lightweight
 // probe. All text, including a ready suggestion, still requires a transcript read.
 function manager3GhostWatch({currentSession,fetchImpl,onDenied,signal:lifetime}) {
-  return async (input,signal)=>{
+  return async (input,signal,awaitReady=false)=>{
     try {
       requireFields(input,['conversation_id','latest_message_id']);
       const {conversation_id,latest_message_id}=input;
       if (!Number.isSafeInteger(conversation_id) || conversation_id<1 ||
-          !Number.isSafeInteger(latest_message_id) || latest_message_id<0) unavailable();
+          !Number.isSafeInteger(latest_message_id) || latest_message_id<0 ||
+          typeof awaitReady!=='boolean' || (awaitReady && !latest_message_id)) unavailable();
       // connectManager3 freezes the admission and only ever revokes it.
       const session=currentSession();
       const {binding,csrf}=admission(session);
@@ -158,11 +159,12 @@ function manager3GhostWatch({currentSession,fetchImpl,onDenied,signal:lifetime})
       // The reader has checked its selected row. Sample focus again for this request.
       const doc=globalThis.document;
       const focused=doc?.visibilityState==='visible' && !doc.hidden && doc.hasFocus?.()===true;
+      const wait=focused && awaitReady;
       const response=await fetchImpl('/manager/api.php',{
         method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
         headers:{'Content-Type':'application/json','X-Manager3-Binding':binding},
         body:JSON.stringify({action:'ghost_watch',csrf,cabinet:'manager3',conversation_id,latest_message_id,
-          ...(focused?{foreground:true}:{})}),
+          ...(focused?{foreground:true}:{}),...(wait?{await_ready:true}:{})}),
         signal:AbortSignal.any ? AbortSignal.any([lifetime,signal]) : signal
       });
       revalidate();
@@ -173,7 +175,10 @@ function manager3GhostWatch({currentSession,fetchImpl,onDenied,signal:lifetime})
       requirePrivateJson(response);
       const result=await response.json();
       revalidate();
-      requireFields(result,['ok','changed','ready']);
+      if (Object.hasOwn(result,'waited')) {
+        requireFields(result,['ok','changed','ready','waited']);
+        if (!wait || result.waited!==true) unavailable();
+      } else requireFields(result,['ok','changed','ready']);
       if (result.ok!==true || typeof result.changed!=='boolean' || typeof result.ready!=='boolean') unavailable();
       return result;
     } catch {

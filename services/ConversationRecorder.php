@@ -159,6 +159,8 @@ class ConversationRecorder
                 try {
                     ManagerAutomaticDraftDispatch::rememberInbound($conversationId,(int)$inputId,$savedMs,$routing['status'],
                         $routing['manager_id']===null?null:(int)$routing['manager_id'],!empty($metadata['_ghost_before_handoff'])&&$receivedMs>0);
+                    require_once __DIR__.'/ManagerGhostSignal.php';
+                    ManagerGhostSignal::notify($conversationId);
                 } catch (Throwable $ignored) {
                     self::logFailure('ghost_dispatch',new RuntimeException('automatic_dispatch_unavailable'));
                 }
@@ -288,6 +290,10 @@ class ConversationRecorder
                 }catch(Throwable $ignored){/* Optional redacted audit cannot fail a delivered reply. */}
             }
             self::touch($conversationId);
+            if(PHP_SAPI!=='cli'&&in_array($senderType,['manager','ai'],true)&&in_array($platform,['max','telegram'],true)
+                &&($metadata['project_key']??'anytour')==='anytour'){
+                self::warmAfterSend($conversationId);
+            }
             return true;
         } catch (Throwable $e) {
             self::logFailure('outbound_for_conversation', $e);
@@ -402,6 +408,20 @@ class ConversationRecorder
         $q = $pdo->prepare('SELECT id FROM conversations WHERE project_key=? AND channel=? AND external_chat_id=? AND status<>? ORDER BY id DESC LIMIT 1');
         $q->execute([ProjectConfig::projectId(),$platform,$chatId,'closed']);
         return (int)$q->fetchColumn();
+    }
+
+    private static function warmAfterSend(int $conversationId): void
+    {
+        static $scheduled=[];
+        if(isset($scheduled[$conversationId]))return;
+        $scheduled[$conversationId]=true;
+        register_shutdown_function(static function()use($conversationId):void{
+            try {
+                if(ProjectConfig::projectId()!=='anytour')return;
+                require_once __DIR__.'/ManagerGhostWarmup.php';
+                ManagerGhostWarmup::refresh(ConversationDb::connection(),$conversationId);
+            } catch(Throwable $ignored){/* The tick catches up after the send transaction. */}
+        });
     }
 
     private static function recordEntryRegion(int $conversationId, string $projectKey, array $incoming): void

@@ -442,6 +442,81 @@ for(const width of [390,1440])test('Native Ghost Text watches a quiet chat and r
   await expect(page.locator('#replyText')).toHaveValue('');
   clean(state);
 });
+for(const width of [390,430,768,1440])test('Native Ghost Text renews a held watch and reads ready text immediately '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});await page.clock.install();
+  let release,attempts=0;
+  const held=new Promise(resolve=>{release=resolve});
+  const state=await setup(page,{nativeGhost:true,
+    ghostWatch:data=>data.latest_message_id!==36?{ok:true,changed:false,ready:false}
+      :++attempts===1?held:{ok:true,changed:false,ready:true,waited:true},
+    ghostProbe:()=>({ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(36,{latest_message_id:36})})
+  });
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+  state.messages.get(11).push({id:36,sender_type:'customer',text:'А на неделю?',created_at:await page.evaluate(()=>new Date().toISOString())});
+  await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+  const calls=action=>state.calls.filter(x=>x.action===action&&x.latest_message_id===36);
+  await page.clock.fastForward(460);
+  await expect.poll(()=>calls('ghost_watch').length).toBe(1);
+  expect(calls('ghost_watch')[0]).toMatchObject({foreground:true,await_ready:true});
+  await page.clock.fastForward(700);
+  expect(attempts).toBe(1);
+  const response=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='ghost_watch');
+  release({ok:true,changed:false,ready:false,waited:true});await (await response).finished();
+  await page.clock.fastForward(20);
+  expect(attempts).toBe(1);
+  await advanceGhostWatch(page,30);
+  expect(calls('ghost_watch')[1]).toMatchObject({foreground:true,await_ready:true});
+  // The clock stays paused: ready must immediately trigger a separate, authorized read.
+  await expect(page.locator('.m2ReplyGhostText')).toHaveText(proposal().draft);
+  expect(calls('ghost_text_status')).toHaveLength(1);
+  expect(calls('ghost_text_status')[0]).not.toHaveProperty('await_ready');
+  await advanceGhostWatch(page,950);
+  expect(calls('ghost_watch').at(-1)).not.toHaveProperty('await_ready');
+  await page.clock.resume();
+  clean(state);
+});
+test('Native Ghost Text limits held watches to fresh focused questions and ignores immediate waited replies',async({page})=>{
+  await page.clock.install();
+  const state=await setup(page,{nativeGhost:true,
+    ghostWatch:()=>({ok:true,changed:false,ready:false,waited:true}),
+    ghostProbe:()=>({ok:true,ghost_pending:true,draft_suggestion:null})
+  });
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+  const stamp=await page.evaluate(()=>new Date().toISOString());
+  state.messages.get(11).push({id:36,sender_type:'customer',text:'А на неделю?',created_at:stamp});
+  await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+  const watches=()=>state.calls.filter(x=>x.action==='ghost_watch'&&x.latest_message_id===36);
+  await advanceGhostWatch(page,460);
+  expect(watches().at(-1)).toMatchObject({foreground:true,await_ready:true});
+  await page.clock.fastForward(400);
+  expect(watches()).toHaveLength(1);
+  await page.locator('#replyText').fill('Отвечу сам');
+  await advanceGhostWatch(page,60);
+  expect(watches().at(-1)).not.toHaveProperty('await_ready');
+  await page.locator('#replyText').fill('');
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>false});
+    window.dispatchEvent(new Event('blur'));
+  });
+  await advanceGhostWatch(page,950);
+  expect(watches().at(-1)).not.toHaveProperty('foreground');
+  expect(watches().at(-1)).not.toHaveProperty('await_ready');
+  await page.evaluate(()=>{delete document.hasFocus;window.dispatchEvent(new Event('focus'))});
+  await advanceGhostWatch(page,500);
+  expect(watches().at(-1)).toMatchObject({foreground:true,await_ready:true});
+  await advanceGhostWatch(page,4000);
+  expect(watches().at(-1)).not.toHaveProperty('await_ready');
+  // The pending flag can outlast the wait window. Reopening cannot restart it.
+  await openClient(page,12,'Алексей Иванов');
+  await openClient(page,11,'Анна Морозова');
+  const before=watches().length;
+  await advanceGhostWatch(page,950);
+  expect(watches()).toHaveLength(before+1);
+  expect(watches().at(-1)).not.toHaveProperty('await_ready');
+  expect(state.calls.filter(x=>x.action==='ghost_text_status')).toEqual([]);
+  await page.clock.resume();
+  clean(state);
+});
 for(const handoff of [false,true])test('Native Ghost Text accelerates a pending question when opening during generation'
     +(handoff?' after the AI handoff greeting':''),async({page})=>{
   await page.clock.install();
@@ -462,6 +537,7 @@ for(const handoff of [false,true])test('Native Ghost Text accelerates a pending 
   await expect.poll(()=>page.evaluate(()=>WorkspaceV2Media.isRestoring())).toBe(false);
   await advanceGhostWatch(page,180);
   expect(watchCount()).toBe(before+1);
+  expect(state.calls.filter(x=>x.action==='ghost_watch').at(-1)).toMatchObject({latest_message_id:latest,foreground:true,await_ready:true});
   ready=true;
   await advanceGhostWatch(page,180);
   await expect(page.locator('.m2ReplyGhostText')).toHaveText(proposal().draft);

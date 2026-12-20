@@ -704,7 +704,7 @@ try {
     $empty = draftContextCapture($pdo);
     draftContextCheck('empty conversation remains empty and does not invent a latest ID', $empty['ok'] && $empty['latest_message_id'] === 0 && $empty['context']['messages'] === []);
     $pdo = draftContextFixture();
-    $pdo->failQuery = 'SELECT id,metadata_json FROM messages';
+    $pdo->failQuery = 'SELECT id,direction,sender_type,text,created_at,metadata_json FROM messages';
     draftContextCheck('failed metadata read has a safe refusal and releases the snapshot', draftContextCapture($pdo) === ['ok'=>false,'error'=>'context_unavailable']);
     $pdo = draftContextFixture();
     $pdo->beginTransaction();

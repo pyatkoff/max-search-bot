@@ -3420,6 +3420,7 @@ async function openLiveGhost(page,width,hold) {
   const messages=Array.from({length:32},(_,i)=>({id:i+1,conversation_id:7,sender_type:'customer',
     text:'Реплика '+(i+1),created_at:stamp(180000)}));
   const second=[{id:65,conversation_id:8,sender_type:'customer',text:'Другой клиент',created_at:stamp(180000)}];
+  let pending=0;
   const state={errors,reads:[],checks:[],events:[],draft:'Ранний вариант',add(text) {
     messages.push({id:messages.length+1,conversation_id:7,sender_type:'customer',text,created_at:stamp(0)});
     state.draft=null;
@@ -3432,6 +3433,7 @@ async function openLiveGhost(page,width,hold) {
     const conversation=conversations.find(row=>row.id===id);
     const active=id===7?messages:second;
     const last=active.at(-1).id,draft=id===7 ? state.draft : state.other;
+    pending=id===7&&!draft ? last : 0;
     return route.fulfill({headers,json:{ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},
       messages:active,current_source_id:draft?last:null,ghost_audit:draft?{state:'ready',draft,
         viewer_id:2,conversation_id:id,latest_message_id:last,last_tourist_message_id:last,
@@ -3446,18 +3448,39 @@ async function openLiveGhost(page,width,hold) {
       return route.fulfill({headers,json:{ok:true,recorded:true}});
     }
     const {conversation_id:id,latest_message_id:last}=body;
+    const waiting=id===7&&last===pending;
     expect(body).toEqual({action:'ghost_watch',cabinet:'manager3',csrf:'a'.repeat(48),foreground:true,
-      conversation_id:id,latest_message_id:last});
+      conversation_id:id,latest_message_id:last,...(waiting?{await_ready:true}:{})});
     expect([7,8]).toContain(id);
     state.checks.push([id,last]);
     if(id===7 && hold)await hold;
+    const waited=waiting && !!state.onWait;
+    if(waited)await state.onWait();
     const changed=last!==(id===7?messages.at(-1).id:65);
-    return route.fulfill({headers,json:{ok:true,changed,ready:!changed && !!(id===7?state.draft:state.other)}});
+    return route.fulfill({headers,json:{ok:true,changed,ready:!changed && !!(id===7?state.draft:state.other),
+      ...(waited?{waited:true}:{})}});
   });
   await page.setViewportSize({width,height:800});
   await page.locator('.m3in-row').first().click();
   await expect(page.locator('#m3in-ghost-text')).toHaveText(state.draft);
   return state;
+}
+
+for(const width of [390,430,768,1440]) {
+  base('Manager3 live Ghost wakes for a fresh reply without reopening the chat at '+width,async({page})=>{
+    const state=await openLiveGhost(page,width);
+    let waits=0;
+    state.onWait=async()=>{
+      ++waits;
+      await new Promise(resolve=>setTimeout(resolve,200));
+      state.draft='Новый ответ по датам.';
+    };
+    state.add('Есть вылет завтра?');
+    await expect(page.locator('#m3in-ghost-text')).toHaveText('Новый ответ по датам.',{timeout:5000});
+    expect(waits).toBe(1);
+    expect(state.reads).toEqual([7,7,7]);
+    expect(state.errors).toEqual([]);
+  });
 }
 
 for(const width of [390,1160]) {

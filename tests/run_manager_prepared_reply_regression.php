@@ -5,6 +5,7 @@ require_once __DIR__.'/fixtures/regional_access_schema.php';
 
 
 require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
+require_once dirname(__DIR__).'/services/ManagerGhostWarmup.php';
 require_once dirname(__DIR__).'/services/ManagerDraftPilotCollector.php';
 
 /** Exercise the real authorization/snapshot services; only the cache may write. */
@@ -34,7 +35,7 @@ final class PreparedReplyStatement extends PDOStatement
 
 final class PreparedReplyPdo extends PDO
 {
-    public const TABLES = ['manager_ghost_modes','manager_ghost_trigger_latency','manager_ghost_sol_metrics','manager_ghost_audit_pairs','manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
+    public const TABLES = ['manager_ghost_history','manager_ghost_modes','manager_ghost_trigger_latency','manager_ghost_sol_metrics','manager_ghost_audit_pairs','manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
     public static bool $mysqlFixture = false;
     public bool $guard = false;
     public bool $supervisorWrites = false;
@@ -114,7 +115,7 @@ final class PreparedReplyPdo extends PDO
         if($this->preferenceWrites&&preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_personal_workspace_states|manager_personal_workspace_operations|manager_preparation_queue_policies)\b/i',$sql))return;
         if ($this->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
             && in_array($sql, ['SET TRANSACTION ISOLATION LEVEL REPEATABLE READ','SET TRANSACTION READ ONLY'], true)) return;
-        if (preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_prepared_replies|manager_preparation_cursors|manager_prepared_reply_inputs|manager_prepared_reply_input_links|manager_ghost_sol_metrics|manager_ghost_modes|manager_ghost_trigger_latency)\b/i', $sql)) {
+        if (preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_prepared_replies|manager_preparation_cursors|manager_prepared_reply_inputs|manager_prepared_reply_input_links|manager_ghost_sol_metrics|manager_ghost_modes|manager_ghost_history|manager_ghost_trigger_latency)\b/i', $sql)) {
             ++$this->cacheWrites;
             return;
         }
@@ -211,9 +212,12 @@ INSERT INTO messages VALUES(2,101,'inbound','customer','Подберите ту�
         $pdo->exec($generationMigration);
         $pdo->exec($generationMigration);
         $pdo->exec(file_get_contents(dirname(__DIR__).'/migrations/118_manager_ghost_modes.sql'));
+        $pdo->exec(file_get_contents(dirname(__DIR__).'/migrations/119_manager_ghost_history.sql'));
     } else {
         $pdo->exec($schema);
         $pdo->exec('ALTER TABLE manager_prepared_replies ADD COLUMN ghost_id CHAR(64)');
+        $pdo->exec('CREATE TABLE manager_ghost_history(conversation_id INTEGER PRIMARY KEY,latest_message_id INTEGER NOT NULL,
+            version INTEGER NOT NULL,payload BLOB NOT NULL,payload_sha256 TEXT NOT NULL)');
         $pdo->exec('CREATE TABLE manager_ghost_modes(job_id TEXT PRIMARY KEY,decided_ms INTEGER NOT NULL,
             focus_cabinet TEXT,requested_tier TEXT NOT NULL,served_tier TEXT,result_kind TEXT NOT NULL,output_tokens INTEGER)');
     }
@@ -308,7 +312,7 @@ function preparedReplyCoverage(): void
     sort($processed);
     preparedReplyCheck('fresh pages drain all45clients without duplicate work',$processed===range(1001,1045));
     $pdo->executed=[];$again=ManagerPreparedReplyService::collectAndEnqueue([1]);
-    $fullReads=array_filter($pdo->executed,static fn(string $sql):bool=>str_starts_with($sql,'SELECT id,metadata_json FROM messages'));
+    $fullReads=array_filter($pdo->executed,static fn(string $sql):bool=>(str_starts_with($sql,'SELECT id,metadata_json FROM messages')||str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,metadata_json FROM messages')));
     preparedReplyCheck('handled customer input is skipped before full context capture',$again['exported_count']===0&&$again['queue']['inserted']===0&&$fullReads===[]);
 
     $pdo=preparedReplyFixture();$snap=preparedReplySnapshot();$job=preparedReplyQueue($snap);
@@ -408,7 +412,7 @@ function preparedReplyReconciliationBoundaries(): void
 /** Current native snapshots may learn a NULL lookup hint, never rewrite a result. */
 function preparedReplyLegacyInputCoverage(): void
 {
-    $fullReads=static fn(PreparedReplyPdo $pdo):array=>array_values(array_filter($pdo->executed,static fn(string $sql):bool=>str_starts_with($sql,'SELECT id,metadata_json FROM messages')));
+    $fullReads=static fn(PreparedReplyPdo $pdo):array=>array_values(array_filter($pdo->executed,static fn(string $sql):bool=>(str_starts_with($sql,'SELECT id,metadata_json FROM messages')||str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,metadata_json FROM messages'))));
     $legacy=static function(array $changes=[]):array{
         $pdo=preparedReplyFixture();$snapshot=preparedReplySnapshot();$job=preparedReplyQueue($snapshot);
         if(!(ManagerPreparedReplyService::complete($job,$snapshot['revision'],preparedReplyProposal($changes))['ok']??false))throw new RuntimeException('FAIL legacy fixture completion');
@@ -512,7 +516,7 @@ function preparedReplyOpenRequests(): void
     $again=ManagerPreparedReplyService::requestOnOpen(101,1,$snap);
     $check('reopening an unchanged pending context does not duplicate or rewrite work',$again['preparation_state']==='pending'&&(int)$pdo->query('SELECT COUNT(*) FROM manager_prepared_replies')->fetchColumn()===1&&$pdo->cacheWrites===$writes);
     $pdo->executed=[];$pending=ManagerPreparedReplyService::pending(20);
-    $history=array_filter($pdo->executed,static fn(string $sql):bool=>str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages')||str_starts_with($sql,'SELECT id,metadata_json FROM messages'));
+    $history=array_filter($pdo->executed,static fn(string $sql):bool=>str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,')||str_starts_with($sql,'SELECT id,metadata_json FROM messages'));
     $check('pending request inventory is bounded metadata with canonical source visibility',count($pending['jobs'])===1&&$pending['jobs'][0]['job_id']===$job&&$history===[]&&!str_contains(json_encode($pending,JSON_THROW_ON_ERROR),'PRIVATE'));
     $context=ManagerPreparedReplyService::context($job);
     $check('waiting job can be taken by an explicit click',
@@ -599,7 +603,7 @@ function preparedReplyOpenRequests(): void
     $pdo->mutate("UPDATE manager_prepared_replies SET created_at='$older',expires_at='$olderExpiry'");
     $pdo->mutate("INSERT INTO conversation_sources VALUES(31,'New owner-visible source',1,99,'none',NULL,0,1,'telegram')");
     $fresh=ManagerAiDraftContextService::viewerSnapshot(1021,2);$result=ManagerPreparedReplyService::requestOnOpen(1021,2,$fresh);$pdo->executed=[];$inventory=ManagerPreparedReplyService::pending(20);
-    $histories=array_filter($pdo->executed,static fn(string $sql):bool=>str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages')||str_starts_with($sql,'SELECT id,metadata_json FROM messages'));
+    $histories=array_filter($pdo->executed,static fn(string $sql):bool=>str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,')||str_starts_with($sql,'SELECT id,metadata_json FROM messages'));
     $check('stale access rows beyond one page cannot hide a fresh opening',!empty($result['ok'])&&array_column($inventory['jobs'],'conversation_id')===[1021]&&$histories===[]);
 
     $pdo=preparedReplyFixture();$snap=ManagerAiDraftContextService::viewerSnapshot(101,1);ManagerPreparedReplyService::requestOnOpen(101,1,$snap);$job=$latest($pdo)['job_id'];$pdo->failSnapshotOnce=true;
@@ -661,6 +665,8 @@ function preparedReplyRun(): void
     require __DIR__.'/support/ghost-direct-reply.php';
     require_once __DIR__.'/support/ghost-focus.php';
     preparedReplyGhostFocus();
+    require __DIR__.'/support/ghost-signal.php';
+    require __DIR__.'/support/ghost-history.php';
     require __DIR__.'/support/ghost-modes.php';
     require_once __DIR__.'/support/manager-ghost-sent-diff.php';
     preparedReplyGhostSentDiff();
@@ -1176,7 +1182,7 @@ function preparedReplyManager3Read(): void
         return $pdo;
     };
     $builtContext=static fn(PreparedReplyPdo $pdo,int $start):bool=>(bool)array_filter(array_slice($pdo->executed,$start),static fn(string $sql):bool=>
-            str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages'));
+            str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,'));
     $viewer=static fn():int=>2;
     $read=static fn()=>Manager3ConversationSnapshot::read(101,$viewer);
     // Match the reader's last-question test without forwarding arbitrary metadata.
@@ -1445,7 +1451,7 @@ function preparedReplySolAutomatic(): void
     $reads=array_slice($pdo->executed,$queries);
     preparedReplyCheck('a repeated automatic request reuses the canonical job before reading transcript history',
         is_string($job)&&$repeated===$job&&!array_filter($reads,static fn(string $sql):bool=>
-            str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,sender_id FROM messages')
+            str_starts_with($sql,'SELECT id,direction,sender_type,text,created_at,')
             ||str_starts_with($sql,'SELECT id,metadata_json FROM messages')));
     $cron=ManagerPreparedReplyService::collectAndEnqueue([1],automatic:true);
     preparedReplyCheck('Telegram recording clock admits inbound and cron with one private job',

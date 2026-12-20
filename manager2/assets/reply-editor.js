@@ -341,20 +341,28 @@
     const probe=ghostProbe;ghostProbe=null;
     clearTimeout(probe?.timer);probe?.controller?.abort();
   }
-  function pendingQuestionStart(detail){
-    if(detail.ghost_pending!==true||detail.draft_suggestion)return null;
+  function pendingQuestionTiming(detail,newQuestion){
+    const now=performance.now(),timing={observedAt:newQuestion?now:null,waitUntil:0};
+    if(detail.ghost_watch!==true||detail.ghost_pending!==true||detail.draft_suggestion)return timing;
     const last=detail.messages?.at(-1);
     // The server can confirm a pending question immediately before a handoff
     // greeting. Only the timer uses it. Reads stay pinned to the latest ID.
     const question=last?.sender_type==='ai'?detail.messages.at(-2):last;
-    if(question?.sender_type!=='customer')return null;
+    if(question?.sender_type!=='customer')return timing;
     // The pending flag is already bounded by the server. Never infer a timezone
     // from a bare DB date. Allow one second of clock skew in either direction
     // and up to 999 ms truncated from the server's whole-second UTC receipt.
-    const now=performance.now(),stamp=question.created_at;
-    if(typeof stamp!=='string'||!stamp.endsWith('Z'))return now;
+    const stamp=question.created_at;
+    if(typeof stamp!=='string'||!stamp.endsWith('Z')){
+      timing.observedAt=now;
+      if(newQuestion)timing.waitUntil=now+6000;
+      return timing;
+    }
     const age=Date.now()-window.ManagerTime.parse(stamp)?.getTime();
-    return age>=-1000&&age<5000?now-Math.max(0,age-1000-999):null;
+    if(!newQuestion&&age>=-1000&&age<5000)timing.observedAt=now-Math.max(0,age-1000-999);
+    // Reopening a chat must not buy another six seconds of server waits.
+    if(age>=-1000&&age<6000)timing.waitUntil=now+6000-Math.max(0,age);
+    return timing;
   }
   function scheduleGhostProbe(){
     const detail=S.detail,live=detail?.ghost_watch===true,latestId=Number(detail?.messages?.at(-1)?.id??0);
@@ -365,11 +373,12 @@
         &&detail.messages.at(-1)?.sender_type==='customer';
       stopGhostProbe();
       ghostProbe={key,scope,live,latestId,next:0,timer:0,reading:false,rechecked:false,failures:0,
-        observedAt:newQuestion?performance.now():live?pendingQuestionStart(detail):null,shortChecks:0};
+        ...pendingQuestionTiming(detail,newQuestion),shortChecks:0};
     }
     const probe=ghostProbe;
     if(probe.blocked||probe.reading)return;
     const pending=()=>latestId>0&&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&!ghostEditorBlocked();
+    const canWait=()=>live&&performance.now()<probe.waitUntil&&probe.emptySnapshot!==S.detail&&pending();
     if(probe.timer){
       // The first render may still be restoring attachments. If it finds no
       // files, replace the idle timer once before the very first watch.
@@ -387,9 +396,12 @@
         // A visible window can keep polling after blur. Check focus at dispatch.
         const watching=action==='ghost_watch';
         const focused=watching&&foreground&&foreground.key===foregroundKey();
-        return await api(action,{conversation_id:scope.conversationId,latest_message_id:latestId,
-          ...(watching?{cabinet:'manager2'}:{}),...(focused?{foreground:true}:{})},
+        const wait=focused&&canWait();
+        const result=await api(action,{conversation_id:scope.conversationId,latest_message_id:latestId,
+          ...(watching?{cabinet:'manager2'}:{}),...(focused?{foreground:true}:{}),...(wait?{await_ready:true}:{})},
           {isCurrent:current,signal:controller?.signal});
+        probe.waited=wait&&result?.ok===true&&result.waited===true&&result.changed===false&&result.ready===false;
+        return result;
       }finally{clearTimeout(timer);probe.controller=null}
     };
     // Only the visible conversation polls. Always wait for the prior request,
@@ -397,12 +409,15 @@
     const now=performance.now(),elapsed=probe.startedAt===undefined?0:now-probe.startedAt;
     // The same pending question keeps its original window across detail refreshes.
     const age=probe.observedAt===null?0:now-probe.observedAt;
-    const shortDelay=Math.max(70,Math.ceil(160-elapsed));
+    // Only shorten the gap after a real hold. Immediate or older responses
+    // keep the existing polling budget even if they echo the waited flag.
+    const renew=probe.waited&&canWait()&&document.hasFocus();
+    const shortDelay=Math.max(renew?25:70,Math.ceil(160-elapsed));
     const quick=!probe.failures&&age>=2000&&age+shortDelay<=4800&&probe.shortChecks<18
       &&pending()&&document.hasFocus()&&probe.emptySnapshot!==detail;
     if(quick)++probe.shortChecks;
     const delay=probe.failures?Math.min(8000,900*2**Math.min(4,probe.failures-1))
-      :quick?shortDelay:Math.max(100,(pending()?450:900)-elapsed);
+      :quick?shortDelay:Math.max(renew?25:100,(pending()?450:900)-elapsed);
     probe.timer=setTimeout(async()=>{
       probe.timer=0;
       if(!current())return;

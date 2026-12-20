@@ -518,8 +518,9 @@ async function timedWatch(t, openingStamp) {
     last_tourist_message_id:47,latest_message_id:47,draft:'Проверю вылет'}};
   const probes=[];
   let transcript=openingStamp?next:recent(), readyAt=Infinity;
-  const f=fixture({conversation:()=>transcript,watch:()=>{
+  const f=fixture({conversation:()=>transcript,watch:(_input,_signal,awaitReady)=>{
     const request=delayed();
+    request.awaitReady=awaitReady===true;
     probes.push(request);
     return request.promise;
   }});
@@ -538,8 +539,64 @@ async function timedWatch(t, openingStamp) {
   }
   await f.reader.list('all');
   await f.reader.open(f.rows[0]);
-  return {f,probe,next,setTranscript(value) { transcript=value; },readyAfter(ms) { readyAt=Date.now()+ms; }};
+  return {f,probe,probes,next,setTranscript(value) { transcript=value; },readyAfter(ms) { readyAt=Date.now()+ms; }};
 }
+
+test('live watch immediately reads the authorized detail on wake and re-arms only after an actual wait',async t=>{
+  const {f,probe,probes,next,setTranscript}=await timedWatch(t,'2026-12-12T12:00:00Z');
+  await probe(450,700,{waited:true});
+  assert.equal(probes.at(-1).awaitReady,true);
+  assert.equal(probes.length,1);
+  assert.equal(f.calls.length,2);
+  // An immediate response cannot turn the bounded wait into a tight poll.
+  await probe(25,0,{waited:true});
+  await probe(450,0);
+  assert.equal(f.calls.length,2);
+  setTranscript({...next,current_source_id:47,ghost_audit:{...recent(11,true).ghost_audit,
+    last_tourist_message_id:47,latest_message_id:47,draft:'Готово'}});
+  await probe(450,340,{waited:true,ready:true});
+  assert.equal(probes.at(-1).awaitReady,true);
+  assert.equal(f.calls.length,3);
+  assert.equal(f.views.at(-1).ghost.text,'Готово');
+  await probe(900,0);
+  assert.equal(probes.at(-1).awaitReady,false);
+  f.reader.clear();
+});
+
+test('ending the six-second wait window still allows a late Ghost on the same input',async t=>{
+  const {f,probe,probes,readyAfter}=await timedWatch(t,'2026-12-12T12:00:00Z');
+  for(let i=0;i<8;i++){
+    await probe(i===0?450:25,700,{waited:true});
+    assert.equal(probes.at(-1).awaitReady,true);
+  }
+  assert.equal(Date.now()-startTime,6225);
+  readyAfter(0);
+  await probe(100,0);
+  assert.equal(probes.at(-1).awaitReady,false);
+  assert.equal(f.views.at(-1).ghost.text,'Проверю вылет');
+  f.reader.clear();
+});
+
+test('only a fresh unanswered input can arm a bounded wait, including a new arrival in an old chat',async t=>{
+  const {f,probe,probes,next,setTranscript}=await timedWatch(t,'2026-12-12T11:59:53Z');
+  const ask=async(gap,expected,status)=>{
+    await probe(gap,0,status);
+    assert.equal(probes.at(-1).awaitReady,expected);
+  };
+  await ask(450,false);
+  const fresh={...next,messages:[...next.messages,
+    {id:48,conversation_id:11,sender_type:'customer',text:'Завтра',created_at:'2026-12-12T11:59:55Z'}]};
+  setTranscript(fresh);
+  await ask(450,false,{changed:true});
+  await ask(450,false);
+  setTranscript({...fresh,messages:[...fresh.messages,
+    {id:49,conversation_id:11,sender_type:'customer',text:'Или позже',created_at:'2026-12-12T12:00:01Z'}]});
+  await ask(450,false,{changed:true});
+  await ask(450,true,{ready:true});
+  // A withheld read has its own cooldown even if a candidate is still pending.
+  await ask(450,false);
+  f.reader.clear();
+});
 
 for (const stamp of ['12:00:00','12:00:01','11:59:58']) {
   test('live watch sees a 4.64 s draft before 5 s on opening, receipt '+stamp,async t=>{

@@ -236,7 +236,13 @@ final class ManagerAutomaticDraftService
             }else{
                 $slot=null;
                 try{
-                    $slot=ManagerPreparedReplyService::tryAutomaticSlot();
+                    // The five-second window applies only to extra capacity, never to the job or its draft.
+                    $clock=$gate['clock'];
+                    $fresh=$source==='event'&&$gate['immediate']&&$clock!==null
+                        &&$clock['recorded_ms']<=$attempt&&$attempt<=$runnerEntered
+                        &&$clock['received_ms']>ManagerGhostTriggerLatency::now()-5000;
+                    $slot=ManagerPreparedReplyService::tryAutomaticSlot($fresh,
+                        static fn():bool=>ManagerGhostFocus::cabinet($gate['conversation'],$gate['owner'])!==null);
                     if($slot!==null)return [$gate,$slot];
                 }finally{
                     if($slot===null)ManagerPreparedReplyService::releaseGeneration($gate['conversation']);
