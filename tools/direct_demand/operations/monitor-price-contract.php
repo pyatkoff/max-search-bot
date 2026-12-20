@@ -7,6 +7,14 @@ declare(strict_types=1);
 function monitor_price_require(bool $ok,string $reason):void {
     if(!$ok)throw new RuntimeException($reason);
 }
+/** The sole alternate reviewed blob is APP #2197's managerContext read.
+ * Legacy editors and all other monitored inputs keep their exact pins.
+ */
+function monitor_price_surface_blob(bool $monitor,string $path,string $pin,string $actual):bool {
+    if(!$monitor || $path!=='services/ChannelPostRegistryService.php')return $actual===$pin;
+    return $pin==='7a157f6226baa43d030d6bda65dd2c83bcab24a3'
+        && ($actual===$pin || $actual==='2e27216ae957b206d57094fbbc66a00a626e5ba1');
+}
 /** Preserve only bounded transport diagnostics. A failed PUT never authorizes replay. */
 function monitor_price_max_failure(?array $failure): array {
     $status=$failure['http_code']??null;

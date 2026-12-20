@@ -289,7 +289,10 @@ try {
         'services/ProjectConfig.php'=>'63c17c8103412f8cff8cdcc4bbb062e744106af9',
         'services/ProjectConfiguration.php'=>'07019d473c588e3386ace42977db93092e8112e3',
     ]);
-    foreach($accepted as $path=>$blob)if(trim((string)shell_exec('git hash-object -- '.escapeshellarg($path)))!==$blob)throw new RuntimeException('publishing_surface_changed');
+    foreach($accepted as $path=>$blob){
+        $actualBlob=trim((string)shell_exec('git hash-object -- '.escapeshellarg($path)));
+        if(!monitor_price_surface_blob($monitorMode,$path,$blob,$actualBlob))throw new RuntimeException('publishing_surface_changed');
+    }
     ob_start();try {
         require getcwd().'/config.php';
         require_once getcwd().'/services/ChannelPostRuntime.php';
