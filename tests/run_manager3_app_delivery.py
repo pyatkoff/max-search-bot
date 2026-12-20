@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import run_manager3_build_source as fixture
+from manager3_inspect_2067_cases import Inspect2067Cases
 from manager3_journal_cases import JournalCases
 from manager3_delivery_lock_cases import DeliveryLockCases
 from manager3_delivery_v2_lock_cases import IndependentLockCases
