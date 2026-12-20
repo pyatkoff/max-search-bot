@@ -48,6 +48,13 @@ if ($command==='open'&&in_array(count($argv),[4,5],true)&&ctype_digit($argv[2])&
         $openExit=1;
     } finally {
         if($trace)ManagerGhostTriggerLatency::flushWrites();
+        // Warm for the next turn only after releasing generation slots and publishing the result.
+        if(isset($cid)&&$cid>0&&isset($job)&&$job!==null){
+            try {
+                require_once dirname(__DIR__).'/services/ManagerGhostWarmup.php';
+                ManagerGhostWarmup::refresh(ConversationDb::connection(),$cid);
+            } catch(Throwable $ignored){/* Optional cache. */}
+        }
     }
     exit($openExit);
 }
@@ -119,6 +126,12 @@ try {
         } finally {
             ManagerGhostTriggerLatency::flushWrites();
         }
+    }
+    if($automatic){
+        try {
+            require_once dirname(__DIR__).'/services/ManagerGhostWarmup.php';
+            ManagerGhostWarmup::sweep($pdo);
+        } catch(Throwable $ignored){/* Failure here cannot invalidate completed work. */}
     }
     // Aggregate counters only; snapshots and proposals never go to cron logs.
     $queueCounts=[];$deliveryCounts=[];

@@ -159,6 +159,8 @@ class ConversationRecorder
                 try {
                     ManagerAutomaticDraftDispatch::rememberInbound($conversationId,(int)$inputId,$savedMs,$routing['status'],
                         $routing['manager_id']===null?null:(int)$routing['manager_id'],!empty($metadata['_ghost_before_handoff'])&&$receivedMs>0);
+                    require_once __DIR__.'/ManagerGhostSignal.php';
+                    ManagerGhostSignal::notify($conversationId);
                 } catch (Throwable $ignored) {
                     self::logFailure('ghost_dispatch',new RuntimeException('automatic_dispatch_unavailable'));
                 }
@@ -288,6 +290,13 @@ class ConversationRecorder
                 }catch(Throwable $ignored){/* Optional redacted audit cannot fail a delivered reply. */}
             }
             self::touch($conversationId);
+            if(PHP_SAPI!=='cli'&&in_array($senderType,['manager','ai'],true)&&in_array($platform,['max','telegram'],true)
+                &&($metadata['project_key']??'anytour')==='anytour'){
+                try {
+                    require_once __DIR__.'/ManagerGhostWarmup.php';
+                    ManagerGhostWarmup::afterResponse($conversationId);
+                }catch(Throwable $ignored){/* Optional warmup cannot fail a delivered reply. */}
+            }
             return true;
         } catch (Throwable $e) {
             self::logFailure('outbound_for_conversation', $e);

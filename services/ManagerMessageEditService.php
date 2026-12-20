@@ -74,6 +74,12 @@ class ManagerMessageEditService
             $u->execute([$safe,$json,$messageId,(int)$policy['conversation_id']]);
             if($u->rowCount()<1) return ['ok'=>false,'error'=>'storage_update_failed'];
             ConversationControlService::event((int)$policy['conversation_id'],'manager_message_edited','manager',$managerId,['channel'=>$channel,'message_id'=>$messageId]);
+            if(in_array($channel,['max','telegram'],true)&&function_exists('fastcgi_finish_request')){
+                try{
+                    require_once __DIR__.'/ManagerGhostWarmup.php';
+                    ManagerGhostWarmup::afterResponse((int)$policy['conversation_id']);
+                }catch(Throwable $ignored){/* The edit is already committed. */}
+            }
             return ['ok'=>true,'message_id'=>$messageId,'text'=>$safe,'edited'=>true];
         }catch(Throwable $e){
             return ['ok'=>false,'error'=>'edit_failed'];

@@ -302,6 +302,12 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
     let detectedAt = !initial.view.ghost && ageAtOpen >= -1000 && ageAtOpen < 5000
       ? performance.now() - Math.max(0, ageAtOpen - 1000 - 999) : null;
     if (detectedAt !== null && ageAtOpen < 0) recentUntil = recorded;
+    // Let the server wake a foreground read for this question only. Reopening
+    // an old conversation or seeing a trailing service event must not renew it.
+    function waitDeadline(age) {
+      return age >= -1000 && age < 6000 ? performance.now() + 6000 - Math.max(0,age) : 0;
+    }
+    let waitUntil = waitDeadline(ageAtOpen);
     let shortIntervals = 0;
     function current() {
       if (ticket !== intent || selection.aborted) return false;
@@ -310,7 +316,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       clear();
       return false;
     }
-    function schedule(started) {
+    function schedule(started, waited = false) {
       if (ticket !== intent || selection.aborted) return;
       const {view, questionId, questionTime} = snapshot;
       const now = Date.now(), time = parseMessageTime(questionTime);
@@ -321,8 +327,11 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         // Measure from probe start, but always leave a quiet gap after I/O.
         const end = performance.now(), elapsed = started === undefined ? 0 : end - started;
         const age = detectedAt === null ? 0 : end - detectedAt;
+        // Re-arm quickly after a held request. Even a spurious immediate
+        // receipt cannot raise the existing per-question probe rate.
         const short = Math.max(70, Math.ceil(160 - elapsed));
-        if (age >= 2000 && age + short <= 4800 && shortIntervals < 18) {
+        if (waited && elapsed >= 425 && end < waitUntil) delay = 25;
+        else if (age >= 2000 && age + short <= 4800 && shortIntervals < 18) {
           ++shortIntervals;
           delay = short;
         } else delay = Math.max(100, Math.ceil(450 - elapsed));
@@ -340,16 +349,19 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       selection.addEventListener('abort', cancel, {once:true});
       const failed = Symbol();
       const read = (start, limit) => boundedManagerRead(attempt, start, limit).catch(() => failed);
+      let waited = false;
       try {
         if (!current()) return;
         const {view, questionId} = snapshot;
         const latest = view.messages.at(-1)?.id ?? 0;
+        const awaitReady = !stale && !!questionId && !view.ghost && started < waitUntil && Date.now() >= detailAfter;
         const status = await read(signal => readGhostWatch({
           conversation_id:row.id, latest_message_id:latest
-        }, signal), 3000);
+        }, signal, awaitReady), 3000);
         if (!current()) return;
         if (status === failed) { failures++; return; }
         requireValid(status?.ok === true && typeof status.changed === 'boolean' && typeof status.ready === 'boolean');
+        waited = awaitReady && status.waited === true && !status.changed && !status.ready;
         if (!stale && !status.changed &&
             (!status.ready || view.ghost?.expiresAt > Date.now() || Date.now() < detailAfter)) {
           failures = 0;
@@ -377,6 +389,8 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         if (!replace) next.view.messages = view.messages;
         if (next.questionId !== questionId) {
           detectedAt = next.questionId ? performance.now() : null;
+          const recordedAt = parseMessageTime(next.questionTime);
+          waitUntil = waitDeadline(recordedAt === null ? 0 : Date.now() - recordedAt);
           shortIntervals = 0;
           recentUntil = next.questionId ? Date.now() + 15000 : 0;
         }
@@ -393,7 +407,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         if (ticket === intent) clear('unavailable');
       } finally {
         selection.removeEventListener('abort', cancel);
-        schedule(started);
+        schedule(started, waited);
       }
     }
     schedule();

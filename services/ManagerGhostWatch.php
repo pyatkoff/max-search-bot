@@ -4,11 +4,13 @@ declare(strict_types=1);
 require_once __DIR__.'/ManagerPreparationPolicy.php';
 require_once __DIR__.'/ManagerGhostHandoff.php';
 require_once __DIR__.'/ManagerGhostFocus.php';
+require_once __DIR__.'/ManagerGhostSignal.php';
 
 /** Read-only by default. Only the canonical detail/status readers may return text. */
 final class ManagerGhostWatch
 {
-    public static function read(int $cid,int $actor,int $displayed,string $cabinet,bool $foreground=false): ?array
+    public static function read(int $cid,int $actor,int $displayed,string $cabinet,bool $foreground=false,
+        bool $awaitReady=false,?Closure $revalidate=null): ?array
     {
         if($actor<1||$cid<1||$displayed<0||ProjectConfig::projectId()!=='anytour')return null;
         // HTTP watches use server receipt time, never the end of a delayed request.
@@ -28,6 +30,10 @@ final class ManagerGhostWatch
             $canPreview=true;
         }else return null;
 
+        // Subscribe before reading either the transcript tip or the job. A commit
+        // before publication is seen by SQL, a later commit marks the slot.
+        $signal=$awaitReady&&$foreground&&$displayed>0&&$owner===$actor&&$canPreview
+            ?ManagerGhostSignal::listen($cid,$owner):null;
         $binding=$owner>0?"c.status='manager' AND c.manager_id=?":"c.status='waiting_manager' AND c.manager_id IS NULL";
         $q=$pdo->prepare("SELECT m.id,m.sender_type FROM conversations c
             LEFT JOIN messages m ON m.id=(SELECT MAX(t.id) FROM messages t WHERE t.conversation_id=c.id)
@@ -55,14 +61,38 @@ final class ManagerGhostWatch
                 if(!$input)return compact('changed','ready');
             }
             $job=ManagerPreparedReplyService::automaticJobId($cid,$input);
-            $q=$pdo->prepare("SELECT 1 FROM manager_prepared_replies WHERE job_id=? AND conversation_id=? AND manager_id IN (0,?)
-                AND project_key='anytour' AND purpose='background' AND status='ready' AND ghost_id IS NOT NULL
+            $q=$pdo->prepare("SELECT status,expires_at FROM manager_prepared_replies WHERE job_id=? AND conversation_id=? AND manager_id IN (0,?)
+                AND project_key='anytour' AND purpose='background' AND (status='pending' OR (status='ready' AND ghost_id IS NOT NULL))
                 AND latest_message_id IN (?,?) LIMIT 1");
             $q->execute([$job,$cid,$owner,$displayed,$receipt??$displayed]);
-            $candidate=$q->fetchColumn()!==false;
+            $candidate=$q->fetch(PDO::FETCH_ASSOC);
             $q->closeCursor();
-            $ready=$candidate&&ManagerPreparationPolicy::effective($pdo,$owner,$cid,'anytour')['allowed'];
+            $ready=($candidate['status']??null)==='ready'&&ManagerPreparationPolicy::effective($pdo,$owner,$cid,'anytour')['allowed'];
+            if($signal&&($candidate['status']??null)==='pending'&&$candidate['expires_at']>gmdate('Y-m-d H:i:s')
+                &&($latest['sender_type']==='customer'||$receipt!==null)&&self::recent($pdo,$cid,$input,$owner)){
+                $waited=$signal->wait();
+                unset($signal);
+                // Never renew focus or wait a second time on the same request.
+                if($revalidate!==null&&!$revalidate())return null;
+                $hint=self::read($cid,$actor,$displayed,$cabinet);
+                if($hint!==null&&$waited)$hint['waited']=true;
+                return $hint;
+            }
         }
         return compact('changed','ready');
+    }
+
+    private static function recent(PDO $pdo,int $cid,int $input,int $owner): bool
+    {
+        try{
+            $customer=ManagerPreparationEligibility::customerSql('m',$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+            $q=$pdo->prepare("SELECT m.metadata_json FROM messages m WHERE m.id=? AND m.conversation_id=? AND $customer");
+            $q->execute([$input,$cid]);
+            $stamp=ConversationRecordClock::read($q->fetchColumn());
+            $q->closeCursor();
+            $age=time()-($stamp??0);
+            return $age>=0&&$age<8&&ManagerPreparationPolicy::effective($pdo,$owner,$cid,'anytour')['allowed']
+                &&!$pdo->inTransaction();
+        }catch(Throwable $ignored){return false;}
     }
 }
