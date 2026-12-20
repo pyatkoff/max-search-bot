@@ -206,11 +206,23 @@ if($action==='ghost_text_status'){
 if($action==='ghost_text_event'){
     $cid=$data['conversation_id']??null;$mid=$data['message_id']??null;$event=$data['event']??null;
     if(!is_int($cid)||!is_int($mid)||!is_string($event))out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
+    $ghostId=$data['ghost_id']??null;$cabinet=$data['cabinet']??null;
+    // Both fields are absent only on older Manager2 tabs.
+    if(array_key_exists('ghost_id',$data)||array_key_exists('cabinet',$data)){
+        if(!is_string($ghostId)||!preg_match('/\A[a-f0-9]{64}\z/',$ghostId)||!in_array($cabinet,['manager2','manager3'],true))
+            out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
+    }
+    if($cabinet==='manager3'||isset($_SERVER['HTTP_X_MANAGER3_BINDING'])){
+        require_once dirname(__DIR__).'/services/Manager3ReadApp.php';
+        $binding=Manager3ReadApp::binding();
+        if($cabinet!=='manager3'||$binding===null||!hash_equals($binding,$_SERVER['HTTP_X_MANAGER3_BINDING']??''))
+            out(['ok'=>false,'error'=>'invalid_manager3_binding'],403);
+    }
     session_write_close();
     try{
         require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
         ProjectAccessService::initializeReadOnly();
-        $recorded=ManagerGhostTextTelemetry::record($cid,(int)$m['id'],$mid,$event);
+        $recorded=ManagerGhostTextTelemetry::record($cid,(int)$m['id'],$mid,$event,$ghostId,$cabinet);
     }catch(Throwable $ignored){$recorded=false;}
     out(['ok'=>true,'recorded'=>$recorded]);
 }

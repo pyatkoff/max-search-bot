@@ -107,6 +107,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   root.replaceChildren(shell);
   let rows=[], selected=null, anchor=null, more=false, closed=false, busy=false;
   let rendered=null, ghost=null, jumpState=null, layout=null;
+  let recordGhost, exposure;
   let messageClock;
   // A registered Range retains its document nodes. Remove it on every context change.
   const highlightName='m3in-current';
@@ -1312,12 +1313,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       check.textContent=!preview.hidden?'К правке':required?'Предпросмотр':quote && field.value?'Сверил текст · посмотреть':review?'Сверил · посмотреть':'Предпросмотр';
       visible.get(row)?.classList.toggle('m3in-has-draft',hasDraft(row));
     }
-    const insert=button('','Вставить Ghost',()=>{
+    const insert=button('','Вставить Ghost',event=>{
       if (!active() || !preview.hidden || field.value) return;
       if (!valid()) return update();
       verified.checked=false;
       field.value=suggestion.text;
       inserted=ghostHistory=true;
+      if (event.isTrusted && field.value===ghostText()) exposure?.inserted(suggestion);
       if (multiple) review=true;
       update();
       field.focus();
@@ -1628,6 +1630,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   let media=null;
   function clearChat() {
+    exposure?.stop();
+    exposure=null;
     media?.destroy();
     media=null;
     closeSwitcher();
@@ -2313,7 +2317,72 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     panel.append(controls,draft);
     return panel;
   }
+  // Intersection alone also matches transparent, covered or folded panels.
+  // Hit-test a line of the actual proposal, including in the modal editor.
+  function visibleGhostText(node,text) {
+    if (!node?.isConnected || node.closest('[hidden]') || node.textContent!==text ||
+        node.checkVisibility?.({opacityProperty:true,visibilityProperty:true})===false) return false;
+    const range=doc.createRange();
+    range.selectNodeContents(node);
+    const viewport=page.visualViewport;
+    const left=viewport?.offsetLeft||0, top=viewport?.offsetTop||0;
+    const right=left+(viewport?.width||page.innerWidth), bottom=top+(viewport?.height||page.innerHeight);
+    for (const rect of range.getClientRects()) {
+      if (!rect.width || !rect.height) continue;
+      const x=rect.left+rect.width/2, y=rect.top+rect.height/2;
+      if (x>=left && y>=top && x<right && y<bottom &&
+          node.contains(doc.elementFromPoint(x,y))) return true;
+    }
+    return false;
+  }
+  function watchGhost(suggestion) {
+    if (!recordGhost || !suggestion?.ghostId) return null;
+    const row=selected, messages=rendered, panel=ghost, draft=panel.querySelector('p');
+    const receipt={conversationId:row.id,messageId:messages[suggestion.sourceIndex].id,ghostId:suggestion.ghostId};
+    const active=()=>!closed && !root.hidden && !doc.hidden && doc.hasFocus() &&
+      panel===ghost && row===selected && messages===rendered && suggestion.expiresAt>Date.now() &&
+      reader.isCurrent(row);
+    let frame, shown=false;
+    function stop() {
+      page.cancelAnimationFrame(frame);
+      changes.disconnect();
+      intersection?.disconnect();
+      chat.removeEventListener('scroll',schedule,true);
+      page.visualViewport?.removeEventListener('resize',schedule);
+    }
+    function check() {
+      frame=null;
+      if (shown || !active()) return;
+      const idea=chat.querySelector('.m3in-compose[open] .m3in-idea');
+      if (!visibleGhostText(draft,suggestion.text) &&
+          !visibleGhostText(idea,suggestion.text.replace(/\r\n?/g,'\n'))) return;
+      shown=true;
+      stop();
+      recordGhost(receipt,'shown');
+    }
+    function schedule() {
+      if (!shown && !frame) frame=page.requestAnimationFrame(check);
+    }
+    const intersection=page.IntersectionObserver && new page.IntersectionObserver(schedule);
+    const changes=new MutationObserver(schedule);
+    if (intersection) intersection.observe(draft);
+    else schedule();
+    // Closing a covering menu need not alter the chat's own geometry.
+    changes.observe(doc.body,{subtree:true,childList:true,attributeFilter:['hidden','open','style','class']});
+    chat.addEventListener('scroll',schedule,true);
+    page.visualViewport?.addEventListener('resize',schedule);
+    return {stop,inserted(current) {
+      if (current!==suggestion || !active()) return;
+      // Reuse a confirmed or pending impression and retry a failed one only
+      // on insertion. A fast click can also beat the first observer callback.
+      if (shown) recordGhost(receipt,'shown');
+      else check();
+      recordGhost(receipt,'accepted');
+    }};
+  }
   function updateGhost(suggestion,history) {
+    exposure?.stop();
+    exposure=null;
     if (!layout?.paused) layout?.finish();
     composer?.sync(suggestion);
     // Expiry can clamp the viewport twice if the reader already folded
@@ -2333,6 +2402,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (returning) history.focus({preventScroll:true});
     });
     if (readingTop!==undefined) rememberFold(history,readingTop);
+    exposure=watchGhost(suggestion);
   }
   // Keep only message IDs and the viewport offset across an explicit reload.
   function readingPosition(history) {
@@ -2697,6 +2767,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // Keep the transcript, selection and keyboard focus on arrival and expiry.
     if (rendered===view.messages) {
       if (view.changed) {
+        exposure?.stop();
+        exposure=null;
         media?.destroy();
         composer?.sync(null,true);
         chat.querySelector('[role="status"]').textContent='Диалог изменился';
@@ -2882,6 +2954,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (closed) return;
     if (shell.parentNode!==root || (connect && (doc.hidden || !doc.hasFocus()))) return revoke();
     readAttachment=source.readAttachment;
+    recordGhost=source.recordGhost;
     reader=createManager3Reader({...source,present});
     unbind=bindManager3Lifetime(reader,sessionEvents,page);
     loadList();

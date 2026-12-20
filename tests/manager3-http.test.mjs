@@ -49,6 +49,13 @@ if (!isset($_SERVER['HTTP_X_TEST_PENDING'])) {
     ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>'Когда хотите вылететь?']);
 }
 $writes=$pdo->cacheWrites;
+if ($path==='/manager/api.php') {
+    if ((json_decode(file_get_contents('php://input'),true)['action']??null)!=='ghost_text_event') exit;
+    $pdo->mutate("ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40) DEFAULT NULL");
+    $pdo->guard=false;
+    require __DIR__.'/manager/api.php';
+    exit;
+}
 if (isset($_SERVER['HTTP_X_TEST_MEDIA'])) {
     putenv('MAX_SEARCH_INCOMING_MEDIA_DIR='.__DIR__);
     $png=base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAGUlEQVR4AQEOAPH/AAx4SBKqmwAOfFAojIIa+gQ00971XwAAAABJRU5ErkJggg==',true);
@@ -123,6 +130,40 @@ export async function fixture(t,{dir:existing,script=router}={}) {
     });
   });
 }
+
+test('Ghost impressions through the actual API require the session, CSRF, version and cabinet',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'ghost-api-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const root=fileURLToPath(new URL('..',import.meta.url));
+  await mkdir(join(dir,'manager'));
+  await copyFile(join(root,'manager/api.php'),join(dir,'manager/api.php'));
+  for (const path of ['services','manager/lib']) await symlink(join(root,path),join(dir,path));
+  for (const path of ['config.php','maxsearchclass.php']) await writeFile(join(dir,path),'<?php');
+  const base=await fixture(t,{dir});
+  const login=await fetch(base+'/manager/test-login',{method:'POST',body:JSON.stringify({id:1})});
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  const {binding,csrf}=await login.json();
+  const headers={Cookie:cookie,'Content-Type':'application/json','X-Test-Transcript':'1'};
+  const read=await fetch(base+'/manager/manager3-read.php',{method:'POST',headers:{...headers,
+    'X-Manager3-Read':'1','X-Manager3-Binding':binding,'Sec-Fetch-Site':'same-origin'},
+    body:JSON.stringify({action:'conversation',conversation_id:101,csrf})});
+  const {ghost_id}= (await read.json()).ghost_audit;
+  const input={action:'ghost_text_event',conversation_id:101,message_id:2,event:'shown',cabinet:'manager3',ghost_id,csrf};
+  const post=async(fields={},proof=binding)=>{
+    const r=await fetch(base+'/manager/api.php',{method:'POST',headers:{...headers,...(proof?{'X-Manager3-Binding':proof}:{})},
+      body:JSON.stringify({...input,...fields})});
+    assert.equal(r.headers.get('cache-control'),'no-store');
+    return [r.status,(await r.json()).recorded];
+  };
+  assert.deepEqual(await post(),[200,true]);
+  assert.deepEqual(await post({cabinet:'manager2'},null),[200,true]);
+  assert.deepEqual(await post({ghost_id:'0'.repeat(64)}),[200,false]);
+  assert.equal((await post({ghost_id:null}))[0],422);
+  assert.equal((await post({cabinet:'manager2'}))[0],403);
+  assert.equal((await post({},null))[0],403);
+  assert.equal((await post({},'old'))[0],403);
+  assert.equal((await post({csrf:'old'}))[0],403);
+});
 
 test('Manager3 HTTP reads enforce admission across changes of login and session locks', {timeout:20000}, async t=>{
   const base=await fixture(t);
@@ -249,6 +290,9 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   assert.equal(invalid.digest,initial.digest);
   assert.deepEqual(invalid.data.messages,initial.data.messages);
   assert.equal(invalid.data.ghost_audit.draft,'Когда хотите вылететь?');
+  // The admin sees the audit without an owner receipt, on either wire form.
+  assert.equal(Object.hasOwn(invalid.data.ghost_audit,'ghost_id'),false);
+  assert.equal(Object.hasOwn(ready.data.ghost_audit,'ghost_id'),false);
   // Each HTTP request prepares a new synthetic draft with its own expiry.
   assert.match(ready.data.ghost_audit.expires_at,/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
   assert.deepEqual(ready.data,{ok:true,viewer_id:2,same_transcript:true,current_source_id:2,
@@ -295,6 +339,11 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   assert.equal(await reader.list('all'),true);
   assert.deepEqual(view.rows.map(row=>row.id),[101]);
   assert.equal((await read({})).data.viewer_id,1);
+  const owner=await read({});
+  assert.match(owner.data.ghost_audit.ghost_id,/^[a-f0-9]{64}$/);
+  const next=await read({[header]:owner.digest});
+  assert.equal(next.data.same_transcript,true);
+  assert.equal(next.data.ghost_audit.ghost_id,owner.data.ghost_audit.ghost_id);
   const other={'X-Test-Other-Owner':'1'};
   await expectDenied(403,detail,other);
   const mediaForOwner={...mediaHeaders,'X-Manager3-Binding':session.binding};

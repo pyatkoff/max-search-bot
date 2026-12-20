@@ -105,7 +105,13 @@ function currentGhost(result, id, questionId) {
     const utc = ghost.expires_at.replace(' ', 'T') + '.000Z';
     const expiresAt = Date.parse(utc);
     if (!(expiresAt > Date.now()) || new Date(expiresAt).toISOString() !== utc) return null;
-    return {text: ghost.draft, expiresAt};
+    const suggestion = {text: ghost.draft, expiresAt};
+    // Older servers and non-owner audits can display the text but cannot
+    // attribute events. Never infer a version from the draft or a job ID.
+    if (typeof ghost.ghost_id === 'string' && /^[a-f0-9]{64}$/.test(ghost.ghost_id)) {
+      suggestion.ghostId = ghost.ghost_id;
+    }
+    return suggestion;
   } catch {
     return null;
   }

@@ -3346,7 +3346,7 @@ function corePage(app,origin) {
   `,app,origin],{cwd:root,encoding:'utf8'}));
 }
 
-async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,release,shellWait,attachments,prepared=false}={}) {
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,release,shellWait,attachments,prepared=false,ghostId}={}) {
   const origin='https://manager.invalid';
   const {html,assets}=corePage(release?.app??'',origin);
   const files=new Map();
@@ -3398,7 +3398,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
     const json=action==='session'?{ok:true,actorId:2,csrf:'a'.repeat(48),binding:'b'.repeat(64)}
       :action==='inbox'?{ok:true,viewer_id:2,...(inbox??{conversations:[conversation]})}
       :{ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},messages,
-        current_source_id:ready?size:null,ghost_audit:ready?{state:'ready',draft,viewer_id:2,
+        current_source_id:ready?size:null,ghost_audit:ready?{state:'ready',draft,viewer_id:2,ghost_id:ghostId,
           conversation_id:7,latest_message_id:size,last_tourist_message_id:size,
           expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}:null};
     await route.fulfill({headers:{'Cache-Control':'no-store'},json});
@@ -3408,6 +3408,101 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
   await expect(page.locator('.m3in-row')).toHaveCount(inbox?.conversations.filter(row=>row.next_action!=='review').length??1);
   return {calls,errors,size};
 }
+
+for(const width of [390,1160]) {
+  base('Manager3 records visible Ghost text and real insertion once at '+width,async({page})=>{
+    const ghostId='c'.repeat(64),draft='Проверю цены.\r\nСкоро напишу.',events=[];
+    const {errors}=await openCoreInbox(page,null,{prepared:width===1160,ghostId,draft,size:2});
+    await page.route('https://manager.invalid/manager/api.php',async route=>{
+      const request=route.request();
+      expect(request.method()).toBe('POST');
+      expect(request.headers()['x-manager3-binding']).toBe('b'.repeat(64));
+      events.push(request.postDataJSON());
+      await route.fulfill({headers:{'Cache-Control':'no-store'},json:{ok:true,recorded:true}});
+    });
+    await page.setViewportSize({width,height:800});
+    const hidden=await page.addStyleTag({content:'#m3in-ghost-text{display:none!important}'});
+    await page.locator('.m3in-row').click();
+    const hint=page.locator('#m3in-ghost-text');
+    await expect(hint).toHaveText(draft,{timeout:10000});
+    const painted=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+    await painted();
+    expect(events).toEqual([]);
+    if(width===390) {
+      // The panel remains hidden. Only the text inside the open editor is visible.
+      await page.locator('.m3in-write').click();
+      await expect(page.locator('.m3in-idea')).toBeVisible();
+    } else {
+      await page.evaluate(()=>{
+        const cover=document.createElement('div');
+        cover.id='cover';
+        cover.style.cssText='position:fixed;inset:0;z-index:9999;background:white';
+        document.body.append(cover);
+      });
+      await hidden.evaluate(node=>node.remove());
+      await expect(hint).toBeVisible();
+      await painted();
+      expect(events).toEqual([]);
+      await page.locator('#cover').evaluate(node=>node.remove());
+    }
+    const expected=event=>({action:'ghost_text_event',event,ghost_id:ghostId,cabinet:'manager3',
+      csrf:'a'.repeat(48),conversation_id:7,message_id:2});
+    await expect.poll(()=>events).toEqual([expected('shown')]);
+    if(width===1160) {
+      await page.locator('.m3in-ghost-toggle').click();
+      await page.locator('.m3in-ghost-toggle').click();
+      await page.locator('.m3in-write').click();
+    }
+    const insert=page.getByRole('button',{name:'Вставить Ghost'});
+    const field=page.getByRole('textbox',{name:'Ответ туристу'});
+    await insert.click();
+    await expect(field).toHaveValue(draft.replace('\r',''));
+    await expect.poll(()=>events).toEqual([expected('shown'),expected('accepted')]);
+    await field.fill('');
+    await insert.click();
+    await painted();
+    expect(events).toHaveLength(2);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 can confirm a failed impression on actual insertion without losing the draft',async({page})=>{
+  const {errors}=await openCoreInbox(page,null,{prepared:true,ghostId:'e'.repeat(64),size:2});
+  const events=[];
+  await page.route('https://manager.invalid/manager/api.php',route=>{
+    events.push(route.request().postDataJSON().event);
+    return route.fulfill({headers:{'Cache-Control':'no-store'},json:{ok:true,recorded:events.length!==1}});
+  });
+  await page.locator('.m3in-row').click();
+  await expect.poll(()=>events).toEqual(['shown']);
+  await page.locator('.m3in-write').click();
+  await page.getByRole('button',{name:'Вставить Ghost'}).click();
+  await expect(page.getByRole('textbox',{name:'Ответ туристу'})).toHaveValue('Какие даты?');
+  await expect.poll(()=>events).toEqual(['shown','shown','accepted']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 discards hidden Ghost observation on exit and ignores audits without an owner receipt',async({page})=>{
+  for(const ghostId of ['d'.repeat(64),undefined]) {
+    const events=[];
+    const {errors}=await openCoreInbox(page,null,{prepared:true,ghostId,size:2});
+    await page.route('https://manager.invalid/manager/api.php',route=>{
+      events.push(route.request().postDataJSON());
+      return route.abort();
+    });
+    if(ghostId)await page.addStyleTag({content:'#m3in-ghost-text{display:none!important}'});
+    await page.locator('.m3in-row').click();
+    await expect(page.locator('#m3in-ghost-text')).toHaveCount(1);
+    if(!ghostId) {
+      await page.locator('.m3in-write').click();
+      await page.getByRole('button',{name:'Вставить Ghost'}).click();
+    }
+    await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+    await expect(page.locator('#m3in-ghost-text')).toHaveCount(0);
+    expect(events).toEqual([]);
+    expect(errors).toEqual([]);
+  }
+});
 
 for (const width of [390,1160]) {
   base('Manager3 opens the visible photo once and loads other files only on demand at '+width,async({page})=>{

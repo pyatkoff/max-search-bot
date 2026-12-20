@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/ManagerPreparedReplyService.php';
 require_once __DIR__.'/ManagerAutomaticDraftDispatch.php';
+require_once __DIR__.'/ManagerGhostTripState.php';
 require_once __DIR__.'/ManagerQwenShadowService.php';
 require_once __DIR__.'/ManagerQwenSshTransport.php';
 
@@ -89,6 +90,8 @@ final class ManagerAutomaticDraftService
                     // This instruction follows the new input stamp only. Do not replay older decisions.
                     if($fast && $gate['immediate']){
                         $packet['instructions'].="\n\nНа новую реплику подготовь короткий ответ по сути. При check_offer и prepare_selection дай подтверждённую часть ответа или задай один необходимый вопрос, если данных для этого хватает. Не повторяй известное и не обещай проверку. Сохрани запреты на контакт и неподтверждённые сведения.";
+                        $packet=ManagerGhostTripState::enrich(ConversationDb::connection(),$packet,$gate['message']);
+                        $context=$packet['context'];
                     }
                     ++$calls;
                     $requestAt=(int)(microtime(true)*1000);
@@ -320,7 +323,7 @@ final class ManagerAutomaticDraftService
         if(($ready['job_id']??null)!==$id||($ready['latest_message_id']??null)!==$displayedLatest
             ||($proposal['next_action']??null)==='no_contact'||empty($proposal['should_draft']))return null;
         if(ManagerPreparationEligibility::ghostSource(ConversationDb::connection(),$conversationId)!==$source)return null;
-        return ['state'=>'ready','last_tourist_message_id'=>$source['id'],'latest_message_id'=>$displayedLatest,'draft'=>$proposal['draft'],
+        return ['state'=>'ready','ghost_id'=>$ready['ghost_id'],'last_tourist_message_id'=>$source['id'],'latest_message_id'=>$displayedLatest,'draft'=>$proposal['draft'],
             'next_action'=>$proposal['next_action'],'prepared_at'=>$ready['prepared_at'],'expires_at'=>self::UNTIL_NEXT_INPUT];
     }
 }

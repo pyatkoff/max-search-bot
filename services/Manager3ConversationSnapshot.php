@@ -93,6 +93,7 @@ final class Manager3ConversationSnapshot
                         $ghost = ['viewer_id'=>$actor, 'conversation_id'=>$cid] +
                             array_intersect_key($candidate, array_flip(['state','draft','expires_at',
                                 'latest_message_id','last_tourist_message_id']));
+                        if ($owner === $actor) $ghost['ghost_id'] = $candidate['ghost_id'];
                     }
                 } catch (Throwable $ignored) {
                     $ghost = null;

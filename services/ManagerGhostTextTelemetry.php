@@ -10,15 +10,18 @@ final class ManagerGhostTextTelemetry
     private const TAKE='manager_waiting_ghost_at_take';
     private const UI=['shown','accepted','edited'];
 
-    public static function record(int $cid,int $manager,int $message,string $event): bool
+    public static function record(int $cid,int $manager,int $message,string $event,?string $ghostId=null,?string $cabinet=null): bool
     {
         if(ProjectConfig::projectId()!=='anytour'||!in_array($event,self::UI,true)||$cid<1||$manager<1||$message<1)return false;
+        if(($ghostId===null)!==($cabinet===null)||($cabinet!==null&&!in_array($cabinet,['manager2','manager3'],true)))return false;
+        if($cabinet==='manager3'&&$event==='edited')return false;
         $pdo=ConversationDb::connection();
         if($pdo->inTransaction())return false;
         $latest=$pdo->prepare('SELECT MAX(id) FROM messages WHERE conversation_id=?');
         $latest->execute([$cid]);$displayedLatest=(int)$latest->fetchColumn();$latest->closeCursor();
         $suggestion=ManagerAutomaticDraftService::suggestion($cid,$manager,$displayedLatest);
         if(($suggestion['last_tourist_message_id']??null)!==$message)return false;
+        if($ghostId!==null&&($suggestion['ghost_id']??null)!==$ghostId)return false;
         $job=ManagerPreparedReplyService::automaticJobId($cid,$message);
         $type='manager_ghost_'.$event;
 
@@ -34,21 +37,28 @@ final class ManagerGhostTextTelemetry
             $q->execute([$cid]);$latest=(int)$q->fetchColumn();$q->closeCursor();
             if($latest!==$displayedLatest||!ManagerPreparationPolicy::effective($pdo,$manager,$cid,'anytour')['allowed'])return false;
 
+            // Filter before reading the receipts. Other jobs cannot evict this job from a recent-events window.
+            $jobField="JSON_EXTRACT(CASE WHEN JSON_VALID(payload_json) THEN payload_json ELSE '{}' END,'$.job_id')";
+            if($suffix!=='')$jobField="JSON_UNQUOTE($jobField)";
             $q=$pdo->prepare("SELECT event_type,payload_json FROM conversation_events WHERE conversation_id=?
                 AND actor_type='manager' AND actor_id=? AND event_type IN ('manager_ghost_shown','manager_ghost_accepted','manager_ghost_edited')
-                ORDER BY id DESC LIMIT 96");
-            $q->execute([$cid,(string)$manager]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();
+                AND $jobField=?");
+            $q->execute([$cid,(string)$manager,$job]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();
             $seen=[];
             foreach($rows as $row){
                 $payload=json_decode($row['payload_json'],true,16);
-                if(($payload['job_id']??null)===$job)$seen[$row['event_type']]=true;
+                if(($payload['job_id']??null)===$job&&($payload['ghost_id']??null)===$ghostId
+                    &&($payload['cabinet']??null)===$cabinet)$seen[$row['event_type']]=true;
             }
             if(isset($seen[$type]))return true;
             if($event==='accepted'&&!isset($seen['manager_ghost_shown']))return false;
             if($event==='edited'&&!isset($seen['manager_ghost_accepted']))return false;
 
             $shown=$event==='shown'?ManagerGhostTriggerLatency::now():null;
-            ConversationControlService::event($cid,$type,'manager',$manager,['job_id'=>$job]+($shown===null?[]:['shown_ms'=>$shown]));
+            $meta=['job_id'=>$job];
+            if($ghostId!==null)$meta+=['ghost_id'=>$ghostId,'cabinet'=>$cabinet];
+            if($shown!==null)$meta['shown_ms']=$shown;
+            ConversationControlService::event($cid,$type,'manager',$manager,$meta);
             $pdo->commit();
             return true;
         } finally {

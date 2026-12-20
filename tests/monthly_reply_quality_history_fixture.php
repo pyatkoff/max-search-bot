@@ -331,13 +331,15 @@ function monthlyReplyQualityReadRegression(PDO $pdo): int
         $check(!$pdo->inTransaction()&&$before===$fingerprint(),'usage_and_late_revocation_leave_sources_unchanged');
         for($i=0;$i<2001;$i++)$event(1,'shown',$now-1);
         $reject(fn()=>$service->inventory(1,$connection,$args),'source_limit');
+        require_once __DIR__.'/monthly_ghost_events_fixture.php';
+        monthlyGhostEventsRegression($pdo,$connection,$key,$check,$reject,$fingerprint);
         $pdo->exec('DROP TABLE manager_ghost_audit_pairs');
         $reject(fn()=>$service->inventory(1,$connection,$args),'unavailable');
         return$count;
     }finally{
         if($pdo->inTransaction())$pdo->rollBack();
         $drop();
-        $pdo->exec('DELETE FROM messages WHERE id=9000000 OR id BETWEEN 12000001 AND 12000007');
+        $pdo->exec('DELETE FROM messages WHERE id=9000000 OR id BETWEEN 12000001 AND 12000007 OR id BETWEEN 13000001 AND 13000004 OR id BETWEEN 15000001 AND 15000030');
         $pdo->exec('DELETE FROM conversation_events WHERE id>=9000001');
         $pdo->exec('DELETE FROM conversations WHERE id IN (9001,9002)');
         $pdo->exec('DELETE FROM customer_channels WHERE id IN (9001,9002)');
