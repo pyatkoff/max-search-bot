@@ -822,7 +822,8 @@ function hook_attempt_telegram_caption(string $html, string $channel, string $mi
 }
 
 /** No provider edits, registry writes or feed publishing may be reachable from this reader. */
-function hook_attempt_post_readback(ChannelPostRegistryService $registry, string $platform, array $plan, string $record): string {
+function hook_attempt_post_readback(ChannelPostRegistryService $registry, string $platform, array $plan, string $record,
+    ?int $editedVersion = null): string {
     $p=$registry->publication($plan['publication_id']);
     $snapshot=$p['snapshot']??[];
     hook_need(($p['project_key']??null)==='anytour' && ($p['platform']??null)===$platform && ($p['state']??null)==='sent'
@@ -849,9 +850,21 @@ function hook_attempt_post_readback(ChannelPostRegistryService $registry, string
         $html=PromotedHotelPriceWriter::publicBytes('https://t.me/s/'.$match[1].'/'.$match[2]);
         $caption=hook_attempt_telegram_caption($html,$match[1],$match[2],$plan['button']);
     }
-    if ($caption!==$snapshot['text']) return 'other';
+    if ($caption!==$snapshot['text']) {
+        // Only a completed Telegram edit can identify a lagging public copy.
+        // Never classify it as 'old': that status also authorizes preflight.
+        if ($platform==='telegram' && $editedVersion!==null && $editedVersion>($plan['version_id']??PHP_INT_MAX)
+            && (int)($p['version_id']??0)===$editedVersion
+            && ($snapshot['metadata']['monitor_price_record_id']??null)===$record
+            && hash('sha256',$snapshot['text'])===$plan['target'] && hash('sha256',$caption)===$plan['old']) {
+            return 'stale_public';
+        }
+        return 'other';
+    }
     $hash=hash('sha256',$caption);
-    if ($hash===$plan['target'] && ($snapshot['metadata']['monitor_price_record_id']??null)===$record) return 'target';
+    if ($hash===$plan['target'] && ($snapshot['metadata']['monitor_price_record_id']??null)===$record) {
+        return $editedVersion===null || ($p['version_id']??null)===$editedVersion ? 'target' : 'other';
+    }
     return $hash===$plan['old'] && (int)$p['version_id']===$plan['version_id']?'old':'other';
 }
 

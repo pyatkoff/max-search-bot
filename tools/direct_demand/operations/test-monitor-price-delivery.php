@@ -160,7 +160,10 @@ foreach(['other','wrong_url','wrong_hash','same_source','wrong_tv','same_operati
 
 // The queued export can expire while other posts are being read. No provider
 // context or fresh permit is needed to reject it. Prior receipts still win.
-function hook_context(...$args):array {throw new LogicException('unexpected_provider_context');}
+function hook_context(...$args):array {
+    global $testContext;
+    return $testContext??throw new LogicException('unexpected_provider_context');
+}
 $original=null;
 $state=$out=$appends=$lookups=$calls=[];
 $noPermit=fn()=>throw new LogicException('unexpected_permit');
@@ -295,3 +298,70 @@ foreach(['ageSecondsAtExport','roomType','price','recordId'] as $field){
 }
 reject_delivery(fn()=>delivery_queue_snapshot($expired,$expiredPrice,$tv,fn()=>$expired));
 reject_delivery(fn()=>delivery_queue_snapshot($expired,$expiredPrice,$tv,fn()=>[]));
+
+// TV1512 had just one second left when the parent committed its intent.
+// Respect every offer's deadline, including an earlier secondary deadline.
+foreach([0,1] as $idx){
+    foreach([1,15,16] as $left){
+        $short=$again;
+        $short['item']['offers'][$idx]['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',$exported+$left);
+        $shortPrice=monitor_price_observation($short,$tv,$exported);
+        if($left===16){
+            hook_need(delivery_queue_observation($short,$tv,$exported)===$shortPrice,'reserve_too_large');
+            reject_delivery(fn()=>delivery_queue_observation($short,$tv,$exported+1));
+        }else{
+            try{
+                delivery_queue_observation($short,$tv,$exported);
+                throw new LogicException('insufficient_reserve');
+            }catch(RuntimeException $error){
+                hook_need(delivery_reason($error)==='monitor_price_expiring','wrong_reserve_error');
+            }
+        }
+    }
+}
+$skew=$again;
+$skew['generatedAt']=gmdate('Y-m-d\TH:i:s\Z',$exported+61);
+reject_delivery(fn()=>delivery_queue_observation($skew,$tv,$exported));
+$short=$again;
+$short['item']['offers'][0]['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',$exported+10);
+$shortPrice=monitor_price_observation($short,$tv,$exported);
+$reloads=[];
+hook_need(delivery_queue_snapshot($short,$shortPrice,$tv,$reload)===[$again,$againPrice]
+    && $reloads===[$tv],'reserve_reload');
+$changed=$again;
+$changed['item']['offers'][0]['roomType'].=' changed';
+reject_delivery(fn()=>delivery_queue_snapshot($short,$shortPrice,$tv,fn()=>$changed));
+$original=null;
+$state=$out=$appends=$calls=$lookups=$reloads=[];
+$sameShort=static function(int $id)use(&$reloads,$short){$reloads[]=$id;return $short;};
+try{
+    delivery_telegram($row,$short,$shortPrice,$state,null,'',$receipt,$noPermit,$out,time()+300,$sameShort);
+    throw new LogicException('short_reload_accepted');
+}catch(RuntimeException $error){
+    hook_need($error->getMessage()==='monitor_price_expiring','unexpected_reload_failure');
+}
+hook_need($reloads===[$tv] && !$calls && !$appends && !$state && count($lookups)===1,'short_reload_replayed');
+
+// A permit may be tighter than the route. No new intent after provider readback.
+function hook_runtime():string{return 'runtime';}
+function hook_route_provider_url(string $platform,array $p):string{return $p['url'];}
+function hook_route_check(string $platform,string $source,string $expected,?string $actual):void{
+    hook_need($expected===$actual,'unexpected_route');
+}
+function hook_attempt_photo(array $snapshot):array{return ['photo'];}
+class ChannelPostButtonTransport {public static function buttonUrl(array $p):string{return 'button';}}
+$testContext=['telegram'=>['url'=>$row['posts']['telegram'],'snapshot'=>['text'=>'old'],
+    'version_id'=>1,'publication_id'=>1,'external_message_id'=>'123']];
+$status='old';
+$permits=0;
+$narrow=static function()use(&$permits){++$permits;return time()+15;};
+try{
+    delivery_telegram($row,$again,$againPrice,$state,null,'runtime',$receipt,$narrow,$out,time()+300,$reload);
+    throw new LogicException('short_permit_accepted');
+}catch(RuntimeException $error){
+    hook_need($error->getMessage()==='telegram_permit_expired','unexpected_permit_failure');
+}
+hook_need($permits===1 && count($calls)===1 && $reloads===[$tv] && !$appends && !$state,'short_permit_replayed');
+echo "Telegram expiry reserve and no-intent checks passed\n";
+
+require __DIR__.'/test-monitor-price-stale-public.php';
