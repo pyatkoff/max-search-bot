@@ -138,6 +138,14 @@ final class Manager3ConversationSnapshot
         return (bool)$q->fetchColumn();
     }
 
+    /** Same visibility as a full read. A waiting row can be visible without access to its draft. */
+    public static function watchAccess(PDO $pdo, int $cid, int $actor): ?array
+    {
+        $header = self::visible($pdo, $cid, $actor);
+        if (!$header) return null;
+        return ['owner'=>$header['owner'], 'may_preview'=>$header['owner'] === $actor || $header['role'] === 'admin'];
+    }
+
     private static function visible(PDO $pdo, int $cid, int $actor, bool $media = false): ?array
     {
         $role = Manager3ReadAccess::role($actor);

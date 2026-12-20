@@ -159,7 +159,8 @@
   ghost.append(ghostText,ghostTap,ghostAccept);main.insertBefore(ghost,reply);
 
   let ghostExpiry=0,ghostTimer=0,composing=false,acceptedGhost=null,ghostProbe=null;
-  const ghostProbeDelays=[500,900,1400,2100,3000];
+  // Servers without the lightweight watch keep the bounded legacy status reads.
+  const legacyGhostDelays=[500,900,1400,2100,3000];
   const reportedGhostEvents=new Map();
   let renderedGhostKey=null,ghostAppearance=0,ghostPress=null;
   function ghostKey(conversationId,draft){
@@ -211,9 +212,14 @@
       acceptedGhost=null;
     }
   });
+  function ghostChatActive(){
+    const mobile=window.WorkspaceV2Mobile;
+    return !unavailable()&&!S.logoutPending&&!S.detail?.owner_read&&!S.detail?.supervisor_read&&!reply.disabled&&!document.hidden
+      &&(!mobile?.isMobile()||mobile.getScreen?.()==='conversation')
+      &&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false;
+  }
   function ghostEditorBlocked(){
-    return unavailable()||S.detail?.owner_read||S.detail?.supervisor_read||reply.disabled||reply.value!==''||document.hidden||composing
-      ||window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()===false
+    return !ghostChatActive()||reply.value!==''||composing
       ||window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()
       ||$('replyFile')?.files?.length;
   }
@@ -222,6 +228,7 @@
     if(ghostEditorBlocked()||draft?.state!=='ready'||draft.next_action==='no_contact'
       ||typeof draft.draft!=='string'||!draft.draft.trim())return null;
     const latest=detail.messages?.at(-1),latestId=Number(latest?.id);
+    if(ghostProbe?.staleId===latestId&&sameContext(ghostProbe.scope))return null;
     const id=draft.last_tourist_message_id;
     if(!Number.isSafeInteger(id)||id<1||!Number.isSafeInteger(latestId))return null;
     if(draft.latest_message_id===undefined){
@@ -256,9 +263,7 @@
     }
   }
   function ghostTextVisible(){
-    const mobile=window.WorkspaceV2Mobile;
-    if(mobile?.isMobile()&&mobile.getScreen?.()!=='conversation'
-      ||ghostText.checkVisibility?.({checkOpacity:true,checkVisibilityCSS:true})===false
+    if(ghostText.checkVisibility?.({checkOpacity:true,checkVisibilityCSS:true})===false
       ||getComputedStyle(ghostText).visibility!=='visible')return false;
     // The buttons can remain visible when the suggestion text is clipped.
     // Test a painted line against the viewport and overlays covering the editor.
@@ -308,47 +313,91 @@
     }
     return visibilityChanged||textChanged;
   }
+  function stopGhostProbe(){
+    const probe=ghostProbe;ghostProbe=null;
+    clearTimeout(probe?.timer);probe?.controller?.abort();
+  }
   function scheduleGhostProbe(){
-    const mobile=window.WorkspaceV2Mobile;
-    const isOpen=()=>!mobile?.isMobile()||mobile.getScreen?.()==='conversation';
-    const detail=S.detail,latestId=Number(detail?.messages?.at(-1)?.id);
-    if(!isOpen()||ghostEditorBlocked()||!detail?.ghost_pending||detail.draft_suggestion||!Number.isSafeInteger(latestId)||latestId<1)return;
-    const scope=context(),key=JSON.stringify([scope,latestId]);
+    const detail=S.detail,live=detail?.ghost_watch===true,latestId=Number(detail?.messages?.at(-1)?.id??0);
+    if(!ghostChatActive()||!Number.isSafeInteger(latestId)||latestId<0)return stopGhostProbe();
+    const scope=context(),key=JSON.stringify([scope,latestId,live]);
     if(ghostProbe?.key!==key){
-      clearTimeout(ghostProbe?.timer);
-      ghostProbe={key,next:0,timer:0,reading:false,rechecked:false};
+      stopGhostProbe();
+      ghostProbe={key,scope,next:0,timer:0,reading:false,rechecked:false,failures:0};
     }
     const probe=ghostProbe;
-    if(probe.timer||probe.reading||probe.next>=ghostProbeDelays.length)return;
-    const current=()=>ghostProbe===probe&&sameContext(scope)&&isOpen()&&!ghostEditorBlocked()
-      &&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&Number(S.detail.messages?.at(-1)?.id)===latestId;
+    if(probe.blocked||probe.timer||probe.reading)return;
+    const pending=()=>latestId>0&&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&!ghostEditorBlocked();
+    if(!live&&(!pending()||probe.next>=legacyGhostDelays.length))return;
+    const current=()=>ghostProbe===probe&&sameContext(scope)&&ghostChatActive()
+      &&Number(S.detail.messages?.at(-1)?.id??0)===latestId&&(live?S.detail.ghost_watch===true:pending());
+    const read=async action=>{
+      const controller=probe.controller=typeof AbortController==='function'?new AbortController():null;
+      const timer=controller&&setTimeout(()=>controller.abort(),3000);
+      try{
+        return await api(action,{conversation_id:scope.conversationId,latest_message_id:latestId,
+          ...(action==='ghost_watch'?{cabinet:'manager2'}:{})},{isCurrent:current,signal:controller?.signal});
+      }finally{clearTimeout(timer);probe.controller=null}
+    };
+    // Only the visible conversation polls. Always wait for the prior request,
+    // including any authorized detail/status read, before scheduling the next.
+    const elapsed=probe.startedAt===undefined?0:performance.now()-probe.startedAt;
+    const delay=probe.failures?Math.min(8000,900*2**Math.min(4,probe.failures-1))
+      :Math.max(100,(pending()?450:900)-elapsed);
     probe.timer=setTimeout(async()=>{
       probe.timer=0;
       if(!current())return;
-      let observed=S.detail;
-      ++probe.next;
+      if(!live)++probe.next;
+      probe.startedAt=performance.now();
       probe.reading=true;
       try{
-        const read=()=>api('ghost_text_status',{conversation_id:scope.conversationId,latest_message_id:latestId},{isCurrent:current});
-        let result=await read();
-        if(!current()||!result?.ok)return;
+        if(live){
+          const watch=await read('ghost_watch');
+          if(!current())return;
+          const denied=watch?.http_status===403||watch?.http_status===404;
+          if(denied||watch?.ok===true&&watch.changed===true){
+            // Revoke the old overlay immediately, including while a previous
+            // detail read is settling. Only Conversation may update the chat.
+            probe.staleId=latestId;probe.blocked=denied;
+            S.detail.draft_suggestion=null;S.detail.ghost_pending=false;
+            if(renderGhost())schedule();
+            if(!await window.WorkspaceV2Conversation.refreshVisible())++probe.failures;
+            return;
+          }
+          if(watch?.ok!==true||watch.changed!==false||typeof watch.ready!=='boolean'){
+            ++probe.failures;return;
+          }
+          probe.staleId=null;
+          if(!watch.ready)probe.emptySnapshot=null;
+          if(!watch.ready||!latestId||S.detail.draft_suggestion||probe.emptySnapshot===S.detail||ghostEditorBlocked()){
+            probe.failures=0;return;
+          }
+        }
+        let observed=S.detail,result=await read('ghost_text_status');
+        if(!current())return;
+        if(!result?.ok){++probe.failures;return}
+        probe.failures=0;
         if(S.detail!==observed){
           // A concurrent refresh still says pending. Recheck once instead of
           // copying a ready result from the previous snapshot into the editor.
-          if(probe.rechecked||result.draft_suggestion?.state!=='ready'||result.draft_suggestion.latest_message_id!==latestId)return;
+          if(probe.rechecked||S.detail.draft_suggestion||result.draft_suggestion?.state!=='ready'||result.draft_suggestion.latest_message_id!==latestId)return;
           probe.rechecked=true;
           observed=S.detail;
-          result=await read();
+          result=await read('ghost_text_status');
           if(!current()||S.detail!==observed||!result?.ok)return;
         }
+        if(observed.draft_suggestion)return;
         if(result.draft_suggestion?.latest_message_id===latestId)observed.draft_suggestion=result.draft_suggestion;
         observed.ghost_pending=result.ghost_pending===true;
-      }catch(e){/* Ordinary conversation refresh remains available. */}
+        // A ready job can contain no presentable text. Don't keep loading
+        // its full context until a new snapshot or candidate appears.
+        if(!observed.ghost_pending&&!observed.draft_suggestion)probe.emptySnapshot=observed;
+      }catch(e){++probe.failures}
       finally{
         probe.reading=false;
         if(ghostProbe===probe)syncGhost();
       }
-    },ghostProbeDelays[probe.next]);
+    },live?delay:legacyGhostDelays[probe.next]);
   }
   function syncGhost(){if(renderGhost())schedule();scheduleGhostProbe()}
   function acceptGhost({focus=true}={}){
@@ -362,12 +411,23 @@
     if(focus)revealCaret();
     return true;
   }
-  // The same DOM button can outlive a refreshed suggestion under a finger.
-  ghost.addEventListener('pointerdown',()=>{ghostPress={changed:false}});
+  // The button survives refreshes while a pointer or Space is held. Keyboard
+  // clicks have detail=0, as do direct assistive-technology activations.
+  function beginGhostPress(event){
+    if(!event.isTrusted)return;
+    if(event.type==='keydown'){
+      if(event.key!==' '&&event.key!=='Enter')return;
+      if(event.repeat){event.preventDefault();return}
+    }
+    ghostPress={button:event.target,changed:false};
+  }
+  ghost.addEventListener('pointerdown',beginGhostPress);
+  ghost.addEventListener('keydown',beginGhostPress);
   ghost.addEventListener('pointercancel',()=>{ghostPress=null});
   function clickGhost(event){
+    if(!event.isTrusted)return;
     const press=ghostPress;ghostPress=null;
-    if(!event.isTrusted||event.detail&&(!press||press.changed))return;
+    if(press?(press.changed||press.button!==event.currentTarget):event.detail)return;
     acceptGhost({focus:event.currentTarget===ghostAccept});
   }
   ghostAccept.addEventListener('click',clickGhost);
@@ -396,6 +456,8 @@
     event.preventDefault();event.stopImmediatePropagation();
   },true);
   document.addEventListener('visibilitychange',syncGhost);
+  const workspace=$('workspaceRoot');
+  if(workspace&&typeof MutationObserver==='function')new MutationObserver(syncGhost).observe(workspace,{attributes:true,attributeFilter:['data-mobile-screen']});
   const media=$('mediaSelection');
   if(media&&typeof MutationObserver==='function')new MutationObserver(syncGhost).observe(media,{attributes:true,childList:true});
   function ghostSuggestion(){return !ghost.hidden?ghost:reply.value===''?main.querySelector('.aiSuggestionGhost:not([hidden])'):null}
@@ -528,8 +590,8 @@
   window.addEventListener('resize',schedule);
   window.visualViewport?.addEventListener('resize',schedule);
   window.visualViewport?.addEventListener('scroll',schedule);
-  window.addEventListener('pagehide',()=>{close(false);edits=pendingHistory=imeScope=null;composing=false});
-  window.addEventListener('pageshow',syncEdits);
+  window.addEventListener('pagehide',()=>{close(false);stopGhostProbe();edits=pendingHistory=imeScope=null;composing=false});
+  window.addEventListener('pageshow',()=>{syncEdits();syncGhost()});
   if(typeof ResizeObserver==='function'){
     const observer=new ResizeObserver(schedule);observer.observe(zone);observer.observe(form);
     // Opening a panel can change only the transcript, leaving zone/form sizes

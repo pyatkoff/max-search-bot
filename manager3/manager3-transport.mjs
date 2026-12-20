@@ -46,7 +46,11 @@ function requirePrivateJson(response) {
       || cache.includes('"') || !cache.split(',').some(part => part.trim().toLowerCase() === 'no-store')) unavailable();
 }
 
-export function createManager3Transport({currentSession, fetchImpl = globalThis.fetch, onDenied}) {
+export function createManager3Transport(options) {
+  return manager3ReadAdapter(options, false);
+}
+
+function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDenied}, live) {
   if (typeof currentSession !== 'function' || typeof fetchImpl !== 'function') unavailable();
 
   // One AbortSignal per open conversation, shared only by its bounded follow-ups.
@@ -57,7 +61,10 @@ export function createManager3Transport({currentSession, fetchImpl = globalThis.
     try {
       const fields = request(action, input);
       const {actorId, generation, csrf, binding} = admission(currentSession());
+      const liveDetail = live && action === 'conversation';
+      if (liveDetail) signal.throwIfAborted();
       function revalidate() {
+        if (liveDetail) signal.throwIfAborted();
         const now = admission(currentSession());
         if (now.actorId !== actorId || now.generation !== generation
             || now.csrf !== csrf || now.binding !== binding) unavailable();
@@ -72,6 +79,11 @@ export function createManager3Transport({currentSession, fetchImpl = globalThis.
         headers,
         body:JSON.stringify({...fields, csrf}), signal
       });
+      if (liveDetail && [401,403,404].includes(response.status)) {
+        revalidate();
+        onDenied?.();
+        unavailable();
+      }
       if (action === 'attachment') {
         revalidate();
         signal.throwIfAborted();
@@ -97,7 +109,10 @@ export function createManager3Transport({currentSession, fetchImpl = globalThis.
       revalidate();
       const result = await response.json();
       revalidate();
-      if (result?.ok !== true || result.viewer_id !== actorId) unavailable();
+      if (result?.ok !== true || result.viewer_id !== actorId) {
+        if (liveDetail && result?.ok === true) onDenied?.();
+        unavailable();
+      }
       const digest = detail && response.headers.get(header);
       if (Object.hasOwn(result, 'same_transcript')) {
         requireFields(result, ['ok','viewer_id','same_transcript','current_source_id','ghost_audit']);
@@ -120,6 +135,47 @@ export function createManager3Transport({currentSession, fetchImpl = globalThis.
     readConversation: (input, signal, followUp = false) => read('conversation', input, signal, followUp),
     readAttachment: (input, signal) => read('attachment', input, signal)
   });
+}
+
+// Only an admitted server advertising this version can enable the lightweight
+// probe. All text, including a ready suggestion, still requires a transcript read.
+function manager3GhostWatch({currentSession,fetchImpl,onDenied,signal:lifetime}) {
+  return async (input,signal)=>{
+    try {
+      requireFields(input,['conversation_id','latest_message_id']);
+      const {conversation_id,latest_message_id}=input;
+      if (!Number.isSafeInteger(conversation_id) || conversation_id<1 ||
+          !Number.isSafeInteger(latest_message_id) || latest_message_id<0) unavailable();
+      // connectManager3 freezes the admission and only ever revokes it.
+      const session=currentSession();
+      const {binding,csrf}=admission(session);
+      function revalidate() {
+        signal.throwIfAborted();
+        lifetime.throwIfAborted();
+        if (currentSession()!==session) unavailable();
+      }
+      revalidate();
+      const response=await fetchImpl('/manager/api.php',{
+        method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
+        headers:{'Content-Type':'application/json','X-Manager3-Binding':binding},
+        body:JSON.stringify({action:'ghost_watch',csrf,cabinet:'manager3',conversation_id,latest_message_id}),
+        signal:AbortSignal.any ? AbortSignal.any([lifetime,signal]) : signal
+      });
+      revalidate();
+      if ([401,403,404].includes(response.status)) {
+        onDenied?.();
+        unavailable();
+      }
+      requirePrivateJson(response);
+      const result=await response.json();
+      revalidate();
+      requireFields(result,['ok','changed','ready']);
+      if (result.ok!==true || typeof result.changed!=='boolean' || typeof result.ready!=='boolean') unavailable();
+      return result;
+    } catch {
+      throw new Error('manager3_watch_unavailable');
+    }
+  };
 }
 
 // Admission-only telemetry, separate from the passive read adapter. No
@@ -193,8 +249,12 @@ export async function connectManager3({signal,fetchImpl=globalThis.fetch,onDenie
     let session=Object.freeze({admitted:true,...admission({actorId,csrf,binding,admitted:true,generation:1})});
     signal.addEventListener('abort',()=>{session=null},{once:true});
     const currentSession=()=>session;
-    const recordGhost=manager3GhostEvents({signal,currentSession,fetchImpl,onDenied});
-    return {currentSession,recordGhost,...createManager3Transport({currentSession,fetchImpl,onDenied})};
+    const options={signal,currentSession,fetchImpl,onDenied};
+    const live=response.headers.get('X-Manager3-Ghost-Watch')==='1';
+    const recordGhost=manager3GhostEvents(options);
+    const source={currentSession,recordGhost,...manager3ReadAdapter(options,live)};
+    if (live) source.readGhostWatch=manager3GhostWatch(options);
+    return source;
   } catch {
     unavailable();
   }

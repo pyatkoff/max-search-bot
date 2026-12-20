@@ -3346,7 +3346,7 @@ function corePage(app,origin) {
   `,app,origin],{cwd:root,encoding:'utf8'}));
 }
 
-async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,release,shellWait,attachments,prepared=false,ghostId}={}) {
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,release,shellWait,attachments,prepared=false,ghostId,watch=false}={}) {
   const origin='https://manager.invalid';
   const {html,assets}=corePage(release?.app??'',origin);
   const files=new Map();
@@ -3401,13 +3401,148 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
         current_source_id:ready?size:null,ghost_audit:ready?{state:'ready',draft,viewer_id:2,ghost_id:ghostId,
           conversation_id:7,latest_message_id:size,last_tourist_message_id:size,
           expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}:null};
-    await route.fulfill({headers:{'Cache-Control':'no-store'},json});
+    const headers={'Cache-Control':'no-store'};
+    if(watch && action==='session')headers['X-Manager3-Ghost-Watch']='1';
+    await route.fulfill({headers,json});
   });
   await page.setViewportSize({width:1080,height:680});
   await page.goto(origin+'/manager3/');
   await expect(page.locator('.m3in-row')).toHaveCount(inbox?.conversations.filter(row=>row.next_action!=='review').length??1);
   return {calls,errors,size};
 }
+
+// Only the synthetic, admitted page is eligible for monitoring. Neither API
+// receives a real message, credentials, or data from another conversation.
+async function openLiveGhost(page,width,hold) {
+  const conversations=[7,8].map(id=>({id,channel:'telegram',project_key:'anytour',display_name:'Гость '+id}));
+  const {errors}=await openCoreInbox(page,null,{watch:true,inbox:{conversations}});
+  const stamp=age=>new Date(Date.now()-age).toISOString().replace(/\.\d{3}Z$/,'Z');
+  const messages=Array.from({length:32},(_,i)=>({id:i+1,conversation_id:7,sender_type:'customer',
+    text:'Реплика '+(i+1),created_at:stamp(180000)}));
+  const second=[{id:65,conversation_id:8,sender_type:'customer',text:'Другой клиент',created_at:stamp(180000)}];
+  const state={errors,reads:[],checks:[],events:[],draft:'Ранний вариант',add(text) {
+    messages.push({id:messages.length+1,conversation_id:7,sender_type:'customer',text,created_at:stamp(0)});
+    state.draft=null;
+  }};
+  const headers={'Cache-Control':'no-store'};
+  await page.route('https://manager.invalid/manager/manager3-read.php',route=>{
+    const {action,conversation_id:id}=route.request().postDataJSON();
+    if(action!=='conversation')return route.fallback();
+    state.reads.push(id);
+    const conversation=conversations.find(row=>row.id===id);
+    const active=id===7?messages:second;
+    const last=active.at(-1).id,draft=id===7 ? state.draft : state.other;
+    return route.fulfill({headers,json:{ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},
+      messages:active,current_source_id:draft?last:null,ghost_audit:draft?{state:'ready',draft,
+        viewer_id:2,conversation_id:id,latest_message_id:last,last_tourist_message_id:last,
+        expires_at:'9999-12-31 23:59:59',ghost_id:last.toString(16).padStart(64,'0')}:null}});
+  });
+  await page.route('https://manager.invalid/manager/api.php',async route=>{
+    const request=route.request(),body=request.postDataJSON();
+    expect(request.method()).toBe('POST');
+    expect(request.headers()['x-manager3-binding']).toBe('b'.repeat(64));
+    if(body.action==='ghost_text_event'){
+      state.events.push(body);
+      return route.fulfill({headers,json:{ok:true,recorded:true}});
+    }
+    const {conversation_id:id,latest_message_id:last}=body;
+    expect(body).toEqual({action:'ghost_watch',cabinet:'manager3',csrf:'a'.repeat(48),
+      conversation_id:id,latest_message_id:last});
+    expect([7,8]).toContain(id);
+    state.checks.push([id,last]);
+    if(id===7 && hold)await hold;
+    const changed=last!==(id===7?messages.at(-1).id:65);
+    return route.fulfill({headers,json:{ok:true,changed,ready:!changed && !!(id===7?state.draft:state.other)}});
+  });
+  await page.setViewportSize({width,height:800});
+  await page.locator('.m3in-row').first().click();
+  await expect(page.locator('#m3in-ghost-text')).toHaveText(state.draft);
+  return state;
+}
+
+for(const width of [390,1160]) {
+  base('Manager3 live Ghost replaces an old proposal in place and preserves manual trips at '+width,async({page})=>{
+    const state=await openLiveGhost(page,width);
+    const history=page.locator('.m3in-history'),hint=page.locator('#m3in-ghost-text');
+    const top=await history.evaluate(node=>{node.scrollTop=180;return node.scrollTop});
+    expect(top).toBeGreaterThan(0);
+    await page.locator('.m3in-write').click();
+    const dialog=page.locator('.m3in-compose'),pick=dialog.getByLabel('Поездка',{exact:true});
+    const field=dialog.getByRole('textbox',{name:'Ответ туристу'});
+    await field.fill('Ответ по первой поездке');
+    await pick.selectOption('new');
+    await dialog.locator('.m3in-bind').click();
+    await field.fill('Ответ по второй поездке');
+    await field.evaluate(node=>node.setSelectionRange(2,7));
+    state.add('Можно на неделю позже?');
+    await expect(history.locator('article').last()).toContainText('Можно на неделю позже?');
+    await expect(hint).toHaveCount(0);
+    await expect(dialog.locator('.m3in-question')).toHaveText('Можно на неделю позже?');
+    await expect(dialog.locator('.m3in-bind')).toHaveAttribute('aria-pressed','false');
+    state.draft='Проверяю вылет на неделю позже.';
+    await expect(hint).toHaveText(state.draft);
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('Ответ по второй поездке');
+    expect(await field.evaluate(node=>[node.selectionStart,node.selectionEnd])).toEqual([2,7]);
+    await expect(pick).toHaveValue('1');
+    await pick.selectOption('0');
+    await expect(field).toHaveValue('Ответ по первой поездке');
+    await dialog.getByText('К диалогу',{exact:true}).click();
+    await expect(hint).toBeInViewport();
+    await expect.poll(()=>state.events.filter(event=>event.message_id===33).map(event=>event.event)).toEqual(['shown']);
+    expect(await history.evaluate(node=>node.scrollTop)).toBe(top);
+    expect(state.checks).toContainEqual([7,32]);
+    expect(state.checks).toContainEqual([7,33]);
+    expect(state.reads).toEqual([7,7,7]);
+    expect(state.errors).toEqual([]);
+  });
+}
+
+base('Manager3 live Ghost retires an unedited insertion when the next answer is already ready',async({page})=>{
+  const state=await openLiveGhost(page,390);
+  await page.locator('.m3in-write').click();
+  const dialog=page.locator('.m3in-compose'),field=dialog.getByRole('textbox',{name:'Ответ туристу'});
+  await dialog.getByText('Вставить Ghost').click();
+  await expect(field).toHaveValue(state.draft);
+  state.add('Есть более поздний рейс?');
+  state.draft='Проверяю вечерний рейс.';
+  await expect(dialog.locator('.m3in-idea')).toHaveText(state.draft,{timeout:5000});
+  await expect(field).toHaveValue('');
+  await expect(dialog.locator('.m3in-question')).toHaveText('Есть более поздний рейс?');
+  await dialog.getByText('Вставить Ghost').click();
+  await expect(field).toHaveValue(state.draft);
+  await expect.poll(()=>state.events.filter(event=>event.message_id===33).map(event=>event.event))
+    .toEqual(['shown','accepted']);
+  expect(state.reads).toEqual([7,7]);
+  expect(state.errors).toEqual([]);
+});
+
+base('Manager3 live Ghost ignores the previous chat, picks up late replies and pauses on blur',async({page})=>{
+  await page.clock.install();
+  let release;
+  const hold=new Promise(resolve=>release=resolve);
+  const state=await openLiveGhost(page,1160,hold);
+  try {
+    await expect.poll(()=>state.checks).toEqual([[7,32]]);
+    await page.clock.fastForward(1100);
+    expect(state.checks).toEqual([[7,32]]);
+    state.add('Вопрос из предыдущего диалога');
+    await page.locator('.m3in-row').last().click();
+    await expect(page.locator('.m3in-history')).toContainText('Другой клиент');
+  } finally { release(); }
+  await expect.poll(()=>state.checks).toContainEqual([8,65]);
+  // The unanswered message in the newly selected chat is already three minutes old.
+  state.other='Отдельная подсказка для второго клиента.';
+  await expect(page.locator('#m3in-ghost-text')).toHaveText(state.other);
+  expect(state.reads).toEqual([7,8,8]);
+  expect(state.checks.filter(([id])=>id===7)).toHaveLength(1);
+  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  const before=state.checks.length;
+  await page.clock.fastForward(15000);
+  await expect(page.locator('.m3in-ghost,.m3in-bubble,.m3in-row')).toHaveCount(0);
+  expect(state.checks).toHaveLength(before);
+  expect(state.errors).toEqual([]);
+});
 
 for(const width of [390,1160]) {
   base('Manager3 records visible Ghost text and real insertion once at '+width,async({page})=>{
@@ -7600,5 +7735,78 @@ for(const width of [390,1440]) {
     await expect(dialog.locator('.m3in-trip-receipt')).toContainText('211 500');
     await expect(dialog.locator('.m3in-warning')).not.toContainText(/срок (?:действия )?цен/iu);
     expect(await page.evaluate(()=>reads)).toEqual([1]);
+  });
+}
+
+base('Manager3 live Ghost keeps the unfinished quote open and the active hotel input selected',async({page})=>{
+  const state=await openLiveGhost(page,390);
+  await page.locator('.m3in-write').click();
+  const dialog=page.locator('.m3in-compose'),toggle=dialog.locator('.m3in-trip-toggle');
+  const people=dialog.locator('[data-trip=people]'),hotel=dialog.locator('[data-trip=hotel]');
+  await toggle.click();
+  await people.fill('3');
+  await hotel.fill('Отель у моря');
+  await hotel.evaluate(node=>node.setSelectionRange(6,12));
+  state.add('Есть номер с балконом?');
+  await expect(dialog.locator('.m3in-question')).toHaveText('Есть номер с балконом?');
+  state.draft='Проверяю наличие номера с балконом.';
+  await expect(page.locator('#m3in-ghost-text')).toHaveText(state.draft);
+  await expect(toggle).toHaveAttribute('aria-expanded','true');
+  await expect(people).toHaveValue('3');
+  await expect(hotel).toHaveValue('Отель у моря');
+  await expect(hotel).toBeFocused();
+  expect(await hotel.evaluate(node=>[node.selectionStart,node.selectionEnd])).toEqual([6,12]);
+  expect(state.errors).toEqual([]);
+});
+
+base('Manager3 live Ghost never restores an old insertion when an input composition is cancelled',async({page})=>{
+  const state=await openLiveGhost(page,390);
+  await page.locator('.m3in-write').click();
+  const dialog=page.locator('.m3in-compose'),field=dialog.getByRole('textbox',{name:'Ответ туристу'});
+  await dialog.getByText('Вставить Ghost').click();
+  await field.evaluate(node=>node.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true})));
+  state.add('Есть ночной рейс?');
+  state.draft='Проверяю расписание.';
+  await expect(dialog.locator('.m3in-question')).toHaveText('Есть ночной рейс?');
+  await field.evaluate(node=>node.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:''})));
+  await expect(field).toHaveValue('');
+  await expect(dialog.locator('.m3in-idea')).toHaveText(state.draft);
+  expect(state.errors).toEqual([]);
+});
+
+for(const gesture of ['pointer','Space','Enter']) {
+  base('Manager3 live Ghost never inserts a replacement under a held '+gesture,async({page})=>{
+    const state=await openLiveGhost(page,1160);
+    await page.locator('.m3in-write').click();
+    const dialog=page.locator('.m3in-compose'),insert=dialog.getByText('Вставить Ghost');
+    const field=dialog.getByRole('textbox',{name:'Ответ туристу'});
+    if(gesture==='pointer') {
+      await insert.hover();
+      await page.mouse.down();
+    } else {
+      await insert.focus();
+      await page.keyboard.down(gesture);
+      // Enter normally activates on keydown. Its repeats still belong to A.
+      if(gesture==='Enter')await expect(field).toHaveValue(state.draft);
+    }
+    state.add('На три дня позже?');
+    state.draft='Проверю вылет позже.';
+    await expect(dialog.locator('.m3in-idea')).toHaveText(state.draft);
+    if(gesture==='pointer') {
+      await insert.hover();
+      await page.mouse.up();
+    } else {
+      await insert.focus();
+      await page.keyboard.down(gesture);
+      await page.keyboard.up(gesture);
+    }
+    await expect(field).toHaveValue('');
+    const receipts=()=>state.events.filter(event=>event.message_id===33).map(event=>event.event);
+    await expect.poll(receipts).toEqual(['shown']);
+    if(gesture==='pointer')await insert.click();
+    else await insert.press(gesture);
+    await expect(field).toHaveValue(state.draft);
+    await expect.poll(receipts).toEqual(['shown','accepted']);
+    expect(state.errors).toEqual([]);
   });
 }

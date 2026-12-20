@@ -30,6 +30,8 @@ function adminDirectorySaveStatus(array $result): int {
 }
 
 $data=ManagerHttp::body(); $action=(string)($data['action']??'');
+// A late anonymous probe must never replace a newer login cookie.
+if($action==='ghost_watch')header_remove('Set-Cookie');
 if($action==='login'){
     $m=ManagerAuthService::authenticate((string)($data['login']??''),(string)($data['password']??''));
     if(!$m) out(['ok'=>false,'error'=>'invalid_credentials'],401);
@@ -40,7 +42,7 @@ if($action==='login'){
 // Healthy startup and queue polling need only the existing project metadata.
 // Preserve the legacy startup recovery if the read-only check refuses.
 $startupRead=in_array($action,['me','list','counts'],true);
-if(($startupRead||in_array($action,['detail','ghost_text_status','ghost_text_event','message_target','message_search','message_context','message_materials','reply_queue_resolve','reply_queue_undo','reply_queue_receipt','media_receipt','media_cancel'],true))&&ManagerHttp::managerId()>0){
+if(($startupRead||in_array($action,['detail','ghost_text_status','ghost_text_event','ghost_watch','message_target','message_search','message_context','message_materials','reply_queue_resolve','reply_queue_undo','reply_queue_receipt','media_receipt','media_cancel'],true))&&ManagerHttp::managerId()>0){
     try{ProjectAccessService::initializeReadOnly();}
     catch(Throwable $ignored){if(!$startupRead)out(['ok'=>false,'error'=>'project_unavailable'],503);}
 }
@@ -175,6 +177,7 @@ if($action==='detail'){
     }
     if($beforeId===0&&($d['conversation']['project_key']??null)==='anytour'){
         $d['draft_suggestion']=null;
+        $d['ghost_watch']=!$supervisor&&(int)$d['conversation']['manager_id']===(int)$m['id']&&$d['conversation']['status']==='manager';
         if(!$supervisor&&(int)$d['conversation']['manager_id']===(int)$m['id']&&$d['conversation']['status']==='manager'){
             try {
                 require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
@@ -188,6 +191,25 @@ if($action==='detail'){
         }
     }
     out(['ok'=>true]+$d);
+}
+if(in_array($action,['ghost_watch','ghost_text_event'],true)
+    &&(($data['cabinet']??null)==='manager3'||isset($_SERVER['HTTP_X_MANAGER3_BINDING']))){
+    require_once $baseDir.'/services/Manager3ReadApp.php';
+    $binding=Manager3ReadApp::binding();
+    if(($data['cabinet']??null)!=='manager3'||$binding===null||!hash_equals($binding,$_SERVER['HTTP_X_MANAGER3_BINDING']??''))
+        out(['ok'=>false,'error'=>'invalid_manager3_binding'],403);
+}
+if($action==='ghost_watch'){
+    $cid=$data['conversation_id']??null;$latest=$data['latest_message_id']??null;$cabinet=$data['cabinet']??null;
+    if(!is_int($cid)||$cid<1||!is_int($latest)||$latest<0||!in_array($cabinet,['manager2','manager3'],true))
+        out(['ok'=>false,'error'=>'invalid_ghost_input'],422);
+    try{
+        session_write_close();
+        require_once $baseDir.'/services/ManagerGhostWatch.php';
+        $hint=ManagerGhostWatch::read($cid,(int)$m['id'],$latest,$cabinet);
+        if(!$hint)out(['ok'=>false,'error'=>'not_found'],404);
+        out(['ok'=>true]+$hint);
+    }catch(Throwable $ignored){out(['ok'=>false,'error'=>'ghost_unavailable'],503);}
 }
 if($action==='ghost_text_status'){
     $cid=$data['conversation_id']??0;$latest=$data['latest_message_id']??0;$actor=(int)$m['id'];
@@ -211,12 +233,6 @@ if($action==='ghost_text_event'){
     if(array_key_exists('ghost_id',$data)||array_key_exists('cabinet',$data)){
         if(!is_string($ghostId)||!preg_match('/\A[a-f0-9]{64}\z/',$ghostId)||!in_array($cabinet,['manager2','manager3'],true))
             out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
-    }
-    if($cabinet==='manager3'||isset($_SERVER['HTTP_X_MANAGER3_BINDING'])){
-        require_once dirname(__DIR__).'/services/Manager3ReadApp.php';
-        $binding=Manager3ReadApp::binding();
-        if($cabinet!=='manager3'||$binding===null||!hash_equals($binding,$_SERVER['HTTP_X_MANAGER3_BINDING']??''))
-            out(['ok'=>false,'error'=>'invalid_manager3_binding'],403);
     }
     session_write_close();
     try{

@@ -910,17 +910,17 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       panel.append(confirm,remove);
       refresh();
     }
-    return {toggle,panel,value,confirmed:()=>accepted,close,build,update(previewing,quote) {
+    return {toggle,panel,value,confirmed:()=>accepted,close,build,invalidate(){accepted=null},update(previewing,quote) {
       toggle.hidden=previewing;
       toggle.setAttribute('aria-expanded',String(!panel.hidden));
       toggle.textContent=!panel.hidden?'Свернуть подборку':!item.plan?'Подборка':
         quote===null?'Проверить подборку':'Изменить подборку';
-      if (changed() && confirm) confirm.disabled=true;
+      if (confirm && (changed() || confirm.disabled)) confirm.disabled=changed() || !item.plan || !tripSummary(item.plan);
     }};
   }
   function addComposer({header,messages,questionIndex,ghost},footer) {
     const row=selected, key=draftKey(header);
-    const question=messages[questionIndex];
+    let question=messages[questionIndex];
     const dialog=el('dialog','m3in-compose');
     const name=header.name||'Без имени', destination=channelLabel(header);
     dialog.setAttribute('aria-label','Черновик для '+name+' · '+destination);
@@ -1037,8 +1037,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     top.append(identity,button('','К диалогу',finish));
     bar.append(pick,label,rename);
     dialog.append(top,content);
-    if (question) content.append(el('p','m3in-question',question.text || (question.attachment?'Вложение':'Сообщение без текста')));
-    if (question?.files) media.add(content,question,false);
+    function showQuestion() {
+      for (const old of content.querySelectorAll(':scope > .m3in-question,:scope > .m3in-files')) old.remove();
+      const current=doc.createDocumentFragment();
+      if (question) current.append(el('p','m3in-question',question.text || (question.attachment?'Вложение':'Сообщение без текста')));
+      if (question?.files) media.add(current,question,false);
+      content.prepend(current);
+    }
+    showQuestion();
     content.append(bar,bind,body,el('small','','Без отправки. При уходе из окна черновики удалятся.'));
     dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
     function show(index,action) {
@@ -1060,11 +1066,26 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const open=button('m3in-write','Черновик',()=>show());
     open.setAttribute('aria-haspopup','dialog');
     footer.append(open);
-    return {resumeTrip:show,sync(next,stale=false) {
+    return {resumeTrip:show,refresh(view,footer) {
+      // The recipient is unchanged. Keep the actual controls, selection and
+      // unfinished trip inputs, but no link or confirmation from the old turn.
+      messages=view.messages;
+      question=messages[view.questionIndex];
+      person.title=person.textContent=view.header.name||'Без имени';
+      dialog.setAttribute('aria-label','Черновик для '+person.textContent+' · '+destination);
+      linked.clear();
+      if (!changed) editor?.sync(null,true,true);
+      changed=false;
+      ghost=view.ghost;
+      showQuestion();
+      showLink();
+      editor?.sync(scopedGhost());
+      footer.append(open);
+    },sync(next,stale=false,live=false) {
       ghost=next;
       changed=changed || stale;
       showLink();
-      editor?.sync(scopedGhost(),changed);
+      editor?.sync(scopedGhost(),changed,live);
     },destroy() {
       editor?.destroy();
       if (dialog.open) dialog.close();
@@ -1104,7 +1125,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // history, pending events and an untouched Ghost must not cross trips.
   function composeJourney(item,row,body,multiple,finish,isCurrent) {
     let suggestion=null, changed=false, review=!!item.draft, inserted=false;
-    let field=el('textarea',''), ghostHistory=false, composing=false;
+    let field=el('textarea',''), ghostHistory=false, composing=false, replacedDuringInput=false;
     field.setAttribute('aria-label','Ответ туристу');
     field.placeholder='Напишите ответ…';
     field.autocomplete='off';
@@ -1313,8 +1334,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       check.textContent=!preview.hidden?'К правке':required?'Предпросмотр':quote && field.value?'Сверил текст · посмотреть':review?'Сверил · посмотреть':'Предпросмотр';
       visible.get(row)?.classList.toggle('m3in-has-draft',hasDraft(row));
     }
+    // The control survives an automatic refresh. Never retarget a held
+    // pointer or key to a new proposal, even when both texts are identical.
+    let version=0, pressed=null;
     const insert=button('','Вставить Ghost',event=>{
-      if (!active() || !preview.hidden || field.value) return;
+      const start=pressed;
+      pressed=null;
+      // Assistive activation can produce a click without a preceding press.
+      if (start===null ? event.detail>0 : start!==version) return;
+      if (!active() || insert.hidden || !preview.hidden || field.value) return;
       if (!valid()) return update();
       verified.checked=false;
       field.value=suggestion.text;
@@ -1324,6 +1352,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       update();
       field.focus();
       selectAnswer(field.value.length,field.value.length);
+    });
+    insert.addEventListener('pointerdown',()=>{pressed=version});
+    insert.addEventListener('pointercancel',()=>{pressed=null});
+    insert.addEventListener('keydown',event=>{
+      if (event.key!==' ' && event.key!=='Enter') return;
+      if (event.repeat) { event.preventDefault(); return; }
+      pressed=version;
     });
     verified.addEventListener('change',()=>{if (active()) update()});
     const locate=button('m3in-locate','',()=>{
@@ -1403,12 +1438,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     function endComposition(event) {
       if (!composing) return;
       composing=false;
-      const target=event.currentTarget;
-      // Cancelling composition can reveal the original, now expired, text.
-      if (!event.data && !valid()) field.value=item.draft?.text ?? '';
+      const target=event.currentTarget, replaced=replacedDuringInput;
+      replacedDuringInput=false;
+      // Cancellation can reveal an old insertion even if the new suggestion
+      // has already arrived. Only a personal edit may survive that change.
+      if (!event.data && (replaced || !valid())) field.value=item.draft?.text ?? '';
       onInput(event);
       queueMicrotask(()=>{
-        if (target===field && !valid()) clearGhostHistory();
+        if (target===field && (replaced || !valid())) clearGhostHistory();
       });
     }
     function onInput(event) {
@@ -1444,12 +1481,19 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       update();
       resume(reviewPlan);
     }
-    function sync(next,stale=false) {
-      if (suggestion!==next || stale) comparing=false;
+    function sync(next,stale=false,live=false) {
+      if (suggestion!==next || stale) {
+        version++;
+        comparing=false;
+      }
       suggestion=next;
       changed=stale;
-      if (stale) trip.close();
+      if (stale) {
+        if (live) trip.invalidate();
+        else trip.close();
+      }
       if (stale || (ghostHistory && !valid())) {
+        if (composing && ghostHistory) replacedDuringInput=true;
         verified.checked=false;
         if (!item.draft && !composing) field.value='';
         inserted=false;
@@ -1629,21 +1673,26 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return {add,destroy};
   }
   let media=null;
-  function clearChat() {
+  function clearChat(live=false) {
     exposure?.stop();
     exposure=null;
     media?.destroy();
     media=null;
-    closeSwitcher();
+    if (!live) closeSwitcher();
     if (layout) page.cancelAnimationFrame(layout.frame);
     layout=null;
-    composer?.destroy();
-    composer=null;
+    if (!live) {
+      composer?.destroy();
+      composer=null;
+    }
     jumpState?.observer.disconnect();
     jumpState=null;
     clearMark();
     rendered=ghost=null;
-    chat.replaceChildren();
+    if (!live) chat.replaceChildren();
+    else for (const child of [...chat.children]) {
+      if (!child.matches('dialog.m3in-compose')) child.remove();
+    }
   }
   // All three belong to this admitted snapshot. Never carry a control across a reload.
   const searchText=new Map();
@@ -2456,6 +2505,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const position=jumpState.searchOrigin===undefined
       ?readingPosition(chat.querySelector('.m3in-history')):jumpState.searchOrigin;
     if (!await reader.open(row) || closed || row!==selected || !rendered) return;
+    restoreReading(position,focusHistory);
+  }
+  function restoreReading(position,focusHistory) {
     const history=chat.querySelector('.m3in-history');
     if (position) layout?.finish();
     if (position && rendered[0]?.id>position.lastId) {
@@ -2770,8 +2822,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         exposure?.stop();
         exposure=null;
         media?.destroy();
-        composer?.sync(null,true);
-        chat.querySelector('[role="status"]').textContent='Диалог изменился';
+        if (ghost) updateGhost(null,chat.querySelector('.m3in-history'));
+        composer?.sync(null,true,view.live);
+        chat.querySelector('.m3in-footer [role="status"]').textContent='Диалог изменился';
         return;
       }
       updateGhost(view.ghost,chat.querySelector('.m3in-history'));
@@ -2780,7 +2833,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // Replacing the loading panel removes its focused back button.
     const backFocused=doc.activeElement===chat.querySelector('.m3in-back');
     const chatFocused=doc.activeElement===chat;
-    clearChat();
+    const live=view.live && !!composer;
+    const previous=live && chat.querySelector('.m3in-history');
+    const find=live && chat.querySelector('.m3in-find input');
+    const query=find && doc.activeElement===find ? [find.value,find.selectionStart,find.selectionEnd] : null;
+    const historyFocused=live && doc.activeElement===previous;
+    if (live) layout?.finish();
+    const position=live && (jumpState.searchOrigin===undefined ? readingPosition(previous) : jumpState.searchOrigin);
+    clearChat(live);
     rendered=view.messages;
     media=conversationMedia(view);
     // The current contact name can be newer than the list projection.
@@ -2842,7 +2902,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     if (view.messages.length) addMessageSearch(head,history,view.hasEarlier);
     chat.append(head,history);
-    if (view.ghost) updateGhost(view.ghost,history);
+    if (!live && view.ghost) updateGhost(view.ghost,history);
     const footer=el('footer','m3in-info m3in-footer');
     const status=el('span','','Только просмотр');
     status.setAttribute('role','status');
@@ -2852,10 +2912,22 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     jumpState=addHistoryJump(history,footer);
     footer.append(refresh);
     chat.append(footer);
-    composer=addComposer(view,footer);
+    if (live) {
+      composer.refresh(view,footer);
+      if (view.ghost) updateGhost(view.ghost,history);
+    } else composer=addComposer(view,footer);
     if (earlier.length) layOutEarlier(history,earlier);
     history.scrollTop=history.scrollHeight;
     jumpState.update();
+    if (live) {
+      restoreReading(position,historyFocused);
+      if (query && view.messages.length) {
+        pendingQuery=query[0];
+        head.querySelector('.m3in-find-open').click();
+        chat.querySelector('.m3in-find input')?.setSelectionRange(query[1],query[2]);
+      }
+      return;
+    }
     // A cached MediaQueryList can still report the old viewport in WebKit
     // when the read finishes just after a rotation. Follow actual layout.
     if ((chatFocused || (side.getClientRects().length===0
@@ -2955,7 +3027,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (shell.parentNode!==root || (connect && (doc.hidden || !doc.hasFocus()))) return revoke();
     readAttachment=source.readAttachment;
     recordGhost=source.recordGhost;
-    reader=createManager3Reader({...source,present});
+    reader=createManager3Reader({...source,present,canWatch:row=>!closed && root.isConnected &&
+      !root.hidden && !doc.hidden && doc.hasFocus() && selected===row});
     unbind=bindManager3Lifetime(reader,sessionEvents,page);
     loadList();
   }

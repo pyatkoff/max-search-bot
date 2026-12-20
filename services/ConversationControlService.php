@@ -77,6 +77,12 @@ class ConversationControlService
         // Only the successful transition owns its initial acknowledgement.
         // Reentries and a lost concurrent UPDATE retain queue success, not send ownership.
         $created = true;
+        // The worker must see both the waiting state and its event before any
+        // push or customer transport. Never dispatch for an outer transaction.
+        if ($ownTransaction && $legacyGoals && $projectKey==='anytour' && ($payload['source']??null)==='manager_dispatch'
+            && class_exists(ManagerAutomaticDraftDispatch::class,false)) {
+            ManagerAutomaticDraftDispatch::handoffCommitted((int)$row['id'],$platform);
+        }
         // No API call here: owned transactions capture after commit. An outer
         // transaction captured locally above, so a late commit cannot fall
         // behind the event cursor; its outbox and marker roll back together.

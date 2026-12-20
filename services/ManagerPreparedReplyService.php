@@ -637,9 +637,9 @@ final class ManagerPreparedReplyService
                 $suffix=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
                 $latest=$pdo->prepare('SELECT id FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 1'.$suffix);
                 $latest->execute([(int)$row['conversation_id']]);
-                $stillCurrent=(int)$latest->fetchColumn()===(int)$row['latest_message_id'];
+                $current=(int)$latest->fetchColumn();
                 $latest->closeCursor();
-                if(!$stillCurrent)return self::failure('stale_context');
+                if(!self::matchesAutomaticTail($pdo,$row,$current,true))return self::failure('stale_context');
             }
             if($inputReceipt!==null){
                 $e=ManagerPreparedInputService::receipt($pdo,$inputReceipt,$row,$admin,$connection);
@@ -720,7 +720,10 @@ final class ManagerPreparedReplyService
             $project = self::projectFor($pdo, $cid, $actor,$readProject);
             if ($project === null) return $empty;
             $ghost=$passive && $automaticJob!==null && self::isAutomaticJob($automaticJob) && $project==='anytour';
-            $args=[$cid,$project,self::instructionRevision(),$fresh['latest_message_id'],$actor];
+            $args=[$cid,$project,self::instructionRevision()];
+            $latestFilter=$ghost?'':' AND latest_message_id=?';
+            if(!$ghost)$args[]=$fresh['latest_message_id'];
+            $args[]=$actor;
             // For a specific saved Ghost, snapshotFor checks the full revision after receipt validation.
             $binding=$ghost ? 'manager_id IN (0,?)'
                 : '((manager_id=? AND context_revision=?) OR (manager_id=0 AND context_revision=?))';
@@ -736,11 +739,13 @@ final class ManagerPreparedReplyService
                 $policyFilter.=' AND job_id=?';
                 $args[]=$automaticJob;
             }
-            $q = $pdo->prepare("SELECT * FROM manager_prepared_replies WHERE conversation_id=? AND project_key=? AND purpose='background' AND instruction_revision=? AND latest_message_id=? AND status='ready' AND ".$binding.$policyFilter.' ORDER BY prepared_at DESC,created_at DESC,job_id DESC LIMIT 1');
+            $q = $pdo->prepare("SELECT * FROM manager_prepared_replies WHERE conversation_id=? AND project_key=? AND purpose='background' AND instruction_revision=?".$latestFilter." AND status='ready' AND ".$binding.$policyFilter.' ORDER BY prepared_at DESC,created_at DESC,job_id DESC LIMIT 1');
             $q->execute($args);
             $row = $q->fetch(PDO::FETCH_ASSOC);
             if (!$row || !self::validRow($row)) return $empty;
             if($ghost && !hash_equals($automaticJob,$row['job_id']))return $empty;
+            $receipt=$ghost&&(int)$row['latest_message_id']!==$fresh['latest_message_id'];
+            if($receipt&&!self::matchesAutomaticTail($pdo,$row,$fresh['latest_message_id']))return $empty;
             if ($ghost ? !self::validGhostReceipt($row) : (!self::currentRow($row) || !self::readyTimes($row))) return $empty;
             if($passive&&!ManagerPreparationPolicy::matchesJob($pdo,$row)
                 &&($automaticJob===null||self::waitingTakeOwner($pdo,$row)!==$actor))return $empty;
@@ -748,14 +753,19 @@ final class ManagerPreparedReplyService
             if($ghost && $row['context_revision']!==$fresh[(int)$row['manager_id']===0?'preparation_revision':'revision']){
                 $archive=ManagerPreparedInputService::read($pdo,['preparation_job_id'=>$row['job_id']]+$row);
                 $travel=$archive['prepared_packet']['context']['travel_reference']??null;
-                if(!is_array($travel))return $empty;
+                if(!is_array($travel)&&!($receipt&&$travel===null))return $empty;
             }
-            if(self::isAutomaticJob($row['job_id']) && self::snapshotFor($pdo,$row,$ghost,$travel)===null)return $empty;
+            $validated=$fresh;
+            if(self::isAutomaticJob($row['job_id'])){
+                $original=self::snapshotFor($pdo,$row,$ghost,$travel);
+                if($original===null)return $empty;
+                if($receipt)$validated=$original;
+            }
             $json = $row['proposal_json'] ?? null;
             if (!is_string($json) || strlen($json) > self::MAX_PROPOSAL_BYTES
                 || !self::revision($row['proposal_sha256'] ?? null) || !hash_equals($row['proposal_sha256'], hash('sha256', $json))) return $empty;
             $proposal = json_decode($json, true, 16, JSON_THROW_ON_ERROR);
-            if (!is_array($proposal) || self::validatedJson($proposal, $fresh) !== $json) return $empty;
+            if (!is_array($proposal) || self::validatedJson($proposal, $validated) !== $json) return $empty;
             $version=[];
             if($ghost){
                 $id=self::ghostId($row['job_id'],$row['proposal_sha256']);
@@ -763,7 +773,7 @@ final class ManagerPreparedReplyService
                 $version=['ghost_id'=>$id];
             }
             return $version+['ok'=>true,'prepared'=>true,'proposal'=>$proposal,'job_id'=>$row['job_id'],
-                'revision'=>$fresh['revision'],'latest_message_id'=>(int)$row['latest_message_id'],
+                'revision'=>$fresh['revision'],'latest_message_id'=>$fresh['latest_message_id'],
                 'prepared_at'=>$row['prepared_at'],'expires_at'=>$row['expires_at'],'preparation_source'=>self::isAutomaticJob($row['job_id'])?'manager2_automatic':'chatgpt_assistant'];
         } catch (Throwable $ignored) { return $empty; }
     }
@@ -830,7 +840,7 @@ final class ManagerPreparedReplyService
         $id=self::automaticJobId($cid,$input['id']);
         $row=self::lockedJob($pdo,$id);
         $ready=false;
-        if($row&&(int)$row['manager_id']===0&&(int)$row['latest_message_id']===$last
+        if($row&&(int)$row['manager_id']===0&&self::matchesAutomaticTail($pdo,$row,$last)
             &&self::validGhostReceipt($row)
             &&($row['customer_input_revision']??null)===$input['revision']
             &&ManagerPreparationPolicy::matchesWaitingBinding($pdo,$row)){
@@ -870,6 +880,15 @@ final class ManagerPreparedReplyService
         return $owner;
     }
 
+    private static function matchesAutomaticTail(PDO $pdo,array $row,int $latest,bool $lock=false): bool
+    {
+        $input=(int)$row['latest_message_id'];
+        $cid=(int)$row['conversation_id'];
+        return $latest===$input||($latest>$input&&$row['project_key']==='anytour'
+            &&self::automaticJobId($cid,$input)===$row['job_id']
+            &&ManagerGhostHandoff::input($pdo,$cid,$latest,$lock)===$input);
+    }
+
     private static function snapshotFor(PDO $pdo, array $row, bool $savedGhost=false, ?array $travel=null): ?array
     {
         $takenOwner=null;
@@ -888,13 +907,14 @@ final class ManagerPreparedReplyService
         if(self::isAutomaticJob($row['job_id'])
             && !hash_equals($row['job_id'],self::automaticJobId((int)$row['conversation_id'],$source['id'])))return null;
         $owner=$takenOwner??(int)$row['manager_id'];
-        $snapshot=ManagerAiDraftContextService::preparationSnapshot((int)$row['conversation_id'],$owner,$travel);
+        $input=self::isAutomaticJob($row['job_id'])&&(int)$row['latest_message_id']===$source['id']?$source['id']:null;
+        $snapshot=ManagerAiDraftContextService::preparationSnapshot((int)$row['conversation_id'],$owner,$travel,$input);
         if($owner===0&&empty($snapshot['ok'])){
             // A take can commit between the policy read and the first snapshot.
             $takenOwner=self::waitingTakeOwner($pdo,$row);
             if($takenOwner!==null){
                 $owner=$takenOwner;
-                $snapshot=ManagerAiDraftContextService::preparationSnapshot((int)$row['conversation_id'],$owner,$travel);
+                $snapshot=ManagerAiDraftContextService::preparationSnapshot((int)$row['conversation_id'],$owner,$travel,$input);
             }
         }
         if($takenOwner!==null){
