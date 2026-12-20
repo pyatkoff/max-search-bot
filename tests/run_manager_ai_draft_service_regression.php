@@ -392,6 +392,22 @@ draftCheck('images leave only a source-bound hash manifest and explicit replay l
     && !str_contains($inputEvidence->json(),$imagePayload['image_url'])
     && !str_contains($inputEvidence->json(),'SYNTHETIC_PRIVATE_IMAGE_BYTES')
     && ManagerAiDraftInputEvidence::fromJson($inputEvidence->json())?->hash()===$inputEvidence->hash());
+
+// Compare the serialized requests without contacting a model. Compact output and Fast are independent.
+$ghostBytes=static fn(array $request):string=>json_encode($request,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+foreach(['maximum transcript'=>[ManagerAiDraftService::instructions(),$wirePayload,[]],
+    'hotel'=>[$hotelPrompt[0],$hotelPrompt[1],[]],'photo'=>$imageWire] as $case=>[$rules,$payload,$images]){
+    $standard=ManagerDraftClient::automaticBody($rules,$payload,$images,true);
+    $foreground=ManagerDraftClient::automaticBody($rules,$payload,$images,true,true);
+    draftCheck('foreground Ghost changes only the requested service tier for '.$case,
+        $standard['service_tier']==='default'
+        && $standard===ManagerDraftClient::automaticBody($rules,$payload,$images,true,false)
+        && $ghostBytes($foreground)===$ghostBytes(array_replace($standard,['service_tier'=>'fast'])));
+}
+draftCheck('foreground hint cannot upgrade the full diagnostic request',
+    $fullHotel['service_tier']==='default'
+    && $fullHotel===ManagerDraftClient::automaticBody($hotelPrompt[0],$hotelPrompt[1],[],false,true));
+
 draftCheck('observer exceptions do not discard a valid result',
     ManagerAiDraftService::generate(draftContext(),static fn():array=>draftResult(),null,null,null,null,
         static function(ManagerAiDraftInputEvidence $ignored):void {throw new RuntimeException('PRIVATE_OBSERVER_FAILURE');})===draftResult());
@@ -972,6 +988,7 @@ draftCheck('transport security and deadline are explicit',str_contains($client,"
     &&str_contains($client,'DEFAULT_TIMEOUT_SECONDS = 20') && ManagerDraftClient::AUTOMATIC_TIMEOUT_SECONDS===6
     && str_contains($client,'CURLOPT_FOLLOWLOCATION=>false') && str_contains($client,'CURLOPT_SSL_VERIFYPEER=>true'));
 draftCheck('transport refuses incomplete cURL option configuration',str_contains($client,"if (!\$configured) return ['_error'=>'provider_unavailable'];"));
+require __DIR__.'/support/ghost-auto-transport.php';
 
 // Synthetic contract replay, not a claim of live model quality on customer data.
 $missing=draftResult();$missing['draft']='Из какого города вылетаете и какой бюджет рассматриваете?';

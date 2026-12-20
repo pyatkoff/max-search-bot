@@ -441,14 +441,16 @@ class ManagerConversationService
             'post_url'=>$url ?? '', 'reply'=>['state'=>$intent['state'],'text'=>$intent['text']]];
     }
 
-    public static function detail(int $conversationId,int $managerId,int $beforeId=0,int $limit=200,bool $markRead=false,bool $openUnread=false,bool $reuseQueueContext=false): ?array
+    public static function detail(int $conversationId,int $managerId,int $beforeId=0,int $limit=200,bool $markRead=false,bool $openUnread=false,bool $reuseQueueContext=false,bool $includeReplyQueue=true): ?array
     {
         if($beforeId<0)throw new InvalidArgumentException('invalid_history_cursor');
         $limit=max(1,min(200,$limit));
         ManagerReadService::ensureSchema();
+        // Draft snapshots never display queue actions. Keep the same transcript and access checks.
+        $loadQueue=$includeReplyQueue&&$beforeId===0;
         // Capture the displayed action's frontier BEFORE fetching the transcript:
         // an inbound arriving between reads must never be silently resolved.
-        if($reuseQueueContext&&$beforeId===0){
+        if($reuseQueueContext&&$loadQueue){
             $conversationContext=[];
             $replyQueue=ManagerReplyQueueService::snapshot($managerId,$conversationId,$conversationContext);
             // A queue denial may still allow the existing read-only supervisor view.
@@ -456,7 +458,7 @@ class ManagerConversationService
             if(!$conversation)return null;
         }else{
             $conversation=self::visibleConversation($conversationId,$managerId,true);if(!$conversation)return null;
-            $replyQueue=$beforeId===0?ManagerReplyQueueService::snapshot($managerId,$conversationId):null;
+            $replyQueue=$loadQueue?ManagerReplyQueueService::snapshot($managerId,$conversationId):null;
         }
         $supervisorRead=(int)($conversation['manager_id']??0)!==$managerId&&ManagerSupervisorAccessService::canRead($managerId,$conversation);
         $pdo=ConversationDb::connection();
@@ -490,7 +492,7 @@ class ManagerConversationService
         $detail=['conversation'=>$conversation,'messages'=>$messages,'has_manager_reply'=>(bool)$q->fetchColumn(),
             'history'=>['has_more'=>$hasMore,'before_id'=>$messages?(int)$messages[0]['id']:0,'page_size'=>$limit,'mode'=>$beforeId>0?'older':'latest']+$opening,
             'handoff_cancellation'=>ManagerHandoffCancellationViewService::fromVisibleContext($conversation)];
-        if($beforeId===0)$detail['reply_queue']=!empty($replyQueue['ok'])?$replyQueue['reply_queue']:null;
+        if($loadQueue)$detail['reply_queue']=!empty($replyQueue['ok'])?$replyQueue['reply_queue']:null;
         // Only after the existing visibility check; an optional panel failure
         // must not make the customer's conversation unavailable.
         if ($beforeId === 0) {

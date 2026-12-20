@@ -96,6 +96,33 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
     }
     preparedReplyCheck('family calculation does not override no_contact or a newer input',
         ManagerGhostQuickReply::proposal($family,16,'no_contact')===null&&ManagerGhostQuickReply::proposal($family,14)===null);
+    $party=$family;
+    $party['messages'][3]['text']='2';
+    $party['messages'][5]['text']='8 и 9';
+    $party['messages'][]=['id'=>17,'sender_type'=>'ai','text'=>'На сколько ночей планируете поездку?'];
+    $party['messages'][]=['id'=>18,'sender_type'=>'customer','text'=>'9-10'];
+    $party['as_of_message_id']=18;
+    $party['origin_posts']['current']['text']="Предложения для двоих взрослых с вылетом из Казани\nПервая линия, 152\u{00a0}000 RUB\nС завтраком, 175 000 RUB";
+    $party['origin_posts']['current']['media_unread']=false;
+    $party['photo_evidence']=[['kind'=>'origin_post','entry_id'=>81,'version_id'=>93,'status'=>'attached','image_index'=>1]];
+    $answer=ManagerGhostQuickReply::proposal($party,18,'prepare_selection',1);
+    preparedReplyCheck('two children and nights after ages can use the current post text alongside its own photo',
+        str_contains($answer['draft']??'','двумя детьми')&&!preg_match('/\d|₽|\?/u',$answer['draft'])
+        &&$answer['evidence_message_ids']===range(11,18));
+    foreach(['message photo'=>['kind'=>'message'],'previous post'=>['entry_id'=>78],'previous version'=>['version_id'=>91],
+        'omitted'=>['status'=>'omitted'],'index mismatch'=>['image_index'=>2]] as $case=>$change){
+        $unsafe=$party;
+        $unsafe['photo_evidence'][0]=array_replace($unsafe['photo_evidence'][0],$change);
+        preparedReplyCheck('never ignore unverified image evidence: '.$case,ManagerGhostQuickReply::proposal($unsafe,18,null,1)===null);
+    }
+    preparedReplyCheck('two attached photos cannot be inferred from one source',ManagerGhostQuickReply::proposal($party,18,null,2)===null);
+    foreach([[5,'8'],[5,'18 и 9'],[5,'8, 9 и 11'],[3,'1'],[7,'10-9'],[7,'9, не пишите'],[7,'9, а если трое?']] as [$idx,$text]){
+        $unsafe=$party;$unsafe['messages'][$idx]['text']=$text;
+        preparedReplyCheck('family intake rejects conflicting or incomplete field '.$idx,ManagerGhostQuickReply::proposal($unsafe,18,null,1)===null);
+    }
+    $unsafe=$party;
+    $unsafe['origin_posts']['current']['text'].="\nСкидка для детей.";
+    preparedReplyCheck('conflicting child terms in a post with a photo are not ignored',ManagerGhostQuickReply::proposal($unsafe,18,null,1)===null);
     foreach(['no current post'=>null,'different current party'=>$earlier,'withdrawn post'=>array_replace($post,['unavailable'=>true]),
         'truncated text'=>array_replace($post,['text_truncated'=>true]),
         'conflicting child terms'=>array_replace($post,['text'=>$post['text']."\nДети до 12 лет уже включены в стоимость."]),
@@ -154,6 +181,32 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
     preparedReplyCheck('the confirmed card states the duration',str_contains(ManagerGhostQuickReply::proposal($card,2)['draft']??'','7 ночей'));
     $card['ghost_trip_state']['sent_card_message_ids']=[1,5];
     preparedReplyCheck('ambiguous offer references go to the model',ManagerGhostQuickReply::proposal($card,2)===null);
+
+    foreach(['primary','fallback'] as $phase){
+        $pdo=preparedReplyFixture();
+        $now=ManagerGhostTriggerLatency::now();
+        $stamp=json_encode(ManagerAutomaticDraftDispatch::stampWebhookMessage(
+            ['type'=>'message','_ghost_quiet_ms'=>0],$now-10,$now-20),JSON_THROW_ON_ERROR);
+        $pdo->mutate("UPDATE messages SET text='А есть другие варианты?',metadata_json='$stamp' WHERE id=2");
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $probe=null;
+        $slow=static function(...$args)use($pdo,$stamp,&$probe):array{
+            $cancel=end($args);
+            $at=gmdate('Y-m-d H:i:s');
+            $pdo->mutate("INSERT INTO messages VALUES(3,101,'inbound','customer','Что значит HB?','$at','telegram','$stamp','synthetic','synthetic')");
+            $probe=is_callable($cancel)&&$cancel();
+            return ['_error'=>'provider_unavailable'];
+        };
+        $run=ManagerAutomaticDraftService::run($job,true,$phase==='primary'?$slow:static fn()=>null,$slow,
+            dispatch:static function(){});
+        preparedReplyCheck('in-flight '.$phase.' detects a newer input and frees the generation slot',
+            $probe===true&&$run['state']==='stale'&&$run['calls']===($phase==='primary'?1:2)
+            &&ManagerAutomaticDraftService::suggestion(101,1,2)===null);
+        $new=ManagerAutomaticDraftService::request(101,3);
+        $next=ManagerAutomaticDraftService::run($new,true,static fn()=>['_error'=>'provider_timeout']);
+        preparedReplyCheck('newest input gets the slot and the correct local answer after '.$phase,
+            $next['state']==='ready'&&str_contains(ManagerAutomaticDraftService::suggestion(101,1,3)['draft']??'','полупансион'));
+    }
 
     foreach(['prepare_selection','check_offer','no_contact','provider_timeout','model_text'] as $action){
         $pdo=preparedReplyFixture();

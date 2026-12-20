@@ -10,7 +10,12 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
     $pdo->exec("ALTER TABLE manager_prepared_replies ADD COLUMN purpose VARCHAR(20) DEFAULT 'background'");
     $pdo->exec('ALTER TABLE manager_prepared_replies ADD COLUMN ghost_id CHAR(64)');
-    $pdo->exec('CREATE TEMPORARY TABLE manager_ghost_trigger_latency(job_id CHAR(64) PRIMARY KEY,incoming_message_id BIGINT,has_draft INTEGER,saved_ms BIGINT,ready_ms BIGINT)');
+    $pdo->exec('CREATE TEMPORARY TABLE manager_ghost_trigger_latency(job_id CHAR(64) UNIQUE,incoming_message_id BIGINT,
+        has_draft INTEGER,saved_ms BIGINT,ready_ms BIGINT,trigger_source VARCHAR(5),trigger_attempt_ms BIGINT,
+        queue_lane VARCHAR(7),stop_stage VARCHAR(24),worker_enter_ms BIGINT)');
+    $pdo->exec('CREATE INDEX manager_ghost_trigger_window ON manager_ghost_trigger_latency(trigger_attempt_ms)');
+    $pdo->exec('CREATE TEMPORARY TABLE manager_ghost_modes(job_id CHAR(64) PRIMARY KEY,
+        requested_tier VARCHAR(7),served_tier VARCHAR(12),result_kind VARCHAR(12),focus_cabinet VARCHAR(8))');
     if($mysql)$pdo->exec('ALTER TABLE manager_prepared_replies MODIFY proposal_json VARBINARY(32768)');
     $release=1797723041;$now=$release+2*86400;$from=$now-7*86400;
     $service=new MonthlyReplyQualityReadService($pdo,static fn()=>$now,static fn()=>$key);
@@ -51,18 +56,19 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $t=$release+10;
     $prepare(3,$t);
     foreach([3=>2150,4=>4010,5=>9550,6=>-1] as $i=>$ms){
-        $pdo->prepare("INSERT INTO manager_ghost_trigger_latency VALUES(?,?,1,?,?)")->execute([$job($i),$i,$t*1000-$ms,$t*1000]);
+        $pdo->prepare("INSERT INTO manager_ghost_trigger_latency(job_id,incoming_message_id,has_draft,saved_ms,ready_ms)
+            VALUES(?,?,1,?,?)")->execute([$job($i),$i,$t*1000-$ms,$t*1000]);
     }
-    $event(3,'shown',$t,'manager2',2,['shown_ms'=>$t*1000+225]);
+    $event(3,'shown',$t,'manager2',2,['shown_ms'=>$t*1000+225,'foreground_ms'=>2374]);
     $event(3,'shown',$t+1,'manager2',2,['shown_ms'=>$t*1000+1150]);
     $event(3,'accepted',$t+1,'manager3'); // Not yet shown there.
-    $event(3,'shown',$t+2,'manager3',2,['shown_ms'=>$t*1000+2850]);
+    $event(3,'shown',$t+2,'manager3',2,['shown_ms'=>$t*1000+2850,'foreground_ms'=>5000]);
     $event(3,'accepted',$t+3,'manager3');$event(3,'accepted',$t+4,'manager3');
     foreach(['exact','replaced'] as $result)
         $event(3,'sent_diff',$t+5,'manager3',2,['result'=>$result,'message_id'=>13000001,'accepted'=>true]);
     $prepare(4,$t,0);
     $event(4,'take',$t+1,null,3,['ready'=>true]);$event(4,'take',$t+2,null,2,['ready'=>true]);
-    $event(4,'shown',$t+3,'manager2',3,['shown_ms'=>$t*1000+3120]);$event(4,'accepted',$t+4,'manager2',3);
+    $event(4,'shown',$t+3,'manager2',3,['shown_ms'=>$t*1000+3120,'foreground_ms'=>10000]);$event(4,'accepted',$t+4,'manager2',3);
     $event(4,'sent_diff',$t+5,'manager2',3,['result'=>'edited','message_id'=>13000002,'accepted'=>true]);
     $prepare(5,$t,0);
     $event(5,'take',$t+1,null,3,['ready'=>false]);$event(5,'take',$t+1,null,3,['ready'=>1]);
@@ -83,6 +89,13 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $prepare(13,$t,2,true,9001,['draft'=>" \r\n\t "]);
     $prepare(14,$t,2,true,9001,[],'open_chat');
     $prepare(15,$t,2,true,9001,[],'background','pending');
+    $mode=$pdo->prepare('INSERT INTO manager_ghost_modes VALUES(?,?,?,?,?)');
+    $mode->execute([$job(3),'fast','priority','sol','manager3']);
+    $mode->execute([$job(4),'default','default','sol',null]);
+    $mode->execute([$job(5),'fast',null,'fallback','manager2']);
+    $mode->execute([$job(6),'none',null,'local','manager3']);
+    $mode->execute([$job(7),'invalid','PRIVATE_TIER','PRIVATE_KIND','PRIVATE_']);
+    $mode->execute([$job(11),'fast','fast','no_draft','manager3']);
     foreach([1,2,14,15,16,17,18,19] as $cid)$prepare(20+$cid,$t,2,true,$cid);
     $inputId=15000000;
     $inbound=static function(int $ts,?string $text,array $meta=[],int $cid=9001,string $channel='max',
@@ -102,13 +115,43 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     foreach([2,15,16,17,18,19] as $cid)$inbound($release,'bad scope',[],$cid);
     // At handoff the latest transcript row may be an acknowledgement. The job still binds the original input.
     foreach([3,4,5,6] as $i)$pdo->prepare('UPDATE manager_prepared_replies SET latest_message_id=? WHERE job_id=?')->execute([$i===4?104:$i,$job($i)]);
-    $pdo->prepare("INSERT INTO manager_ghost_trigger_latency VALUES(?,?,1,?,?)")->execute([$job(8),99,$t*1000-1000,$t*1000]);
+    $pdo->prepare("INSERT INTO manager_ghost_trigger_latency(job_id,incoming_message_id,has_draft,saved_ms,ready_ms)
+        VALUES(?,?,1,?,?)")->execute([$job(8),99,$t*1000-1000,$t*1000]);
     $before=$fingerprint();DialogueReviewTraceStatement::$payloadBytes=0;
     $week=$read();$short=$read('three_days_cursor');$since=$read('since_2175_cursor');$marked=$read('generation_marked_cursor');
     $counts=$week['counts'];$managers=array_column($week['by_manager'],null,'manager_id');$cabs=$week['by_cabinet'];
-    $check($week['input_saved_to_draft_ready_seconds']===['measured'=>3,'unmeasured'=>5,'p50'=>4.01,'p90'=>9.55]
+    $check($week['input_saved_to_draft_ready_seconds']===['measured'=>3,'unmeasured'=>5,'p50'=>4.01,'p90'=>9.55,'max'=>9.55,'within_5s'=>2]
         &&$empty['input_saved_to_draft_ready_seconds']['p90']===null,'ghost_timing_excludes_missing_and_negative_measurements');
     $field='input_saved_to_first_shown_seconds';
+    $active='already_open_input_to_first_shown_seconds';
+    $ready='input_saved_to_draft_ready_seconds';
+    $tiers=$week['by_requested_tier']??[];
+    $check(array_map(static fn(array $group)=>$group['generated'],$tiers)===['fast'=>2,'default'=>1,'none'=>1,'unknown'=>4]
+        &&$marked['by_requested_tier']['unknown']['generated']===1
+        &&$empty['by_requested_tier']['fast'][$ready]['within_5s_rate']===null,
+        'ghost_modes_only_verified_drafts_separate_untracked_from_local');
+    $fast=$tiers['fast'];$normal=$tiers['default'];$none=$tiers['none'];
+    $check($fast['served_tier']['priority']===1&&$fast['served_tier']['unknown']===1
+        &&$fast['result_kind']['sol']===1&&$fast['result_kind']['fallback']===1
+        &&$fast['focus_cabinet']['manager3']===1&&$fast['focus_cabinet']['manager2']===1
+        &&$normal['served_tier']['default']===1&&$normal['focus_cabinet']['unknown']===1
+        &&$none['result_kind']['local']===1&&$none['served_tier']['none']===1,
+        'ghost_requested_and_served_tiers_are_independent_of_fallback_and_focus');
+    $age='last_focus_to_first_shown_seconds';
+    $check(($fast[$age]['p50']??null)===2.374&&$normal[$age]['p50']===10
+        &&$none[$age]['unmeasured']===1,'ghost_focus_timer_is_separate_from_server_and_wait_for_open');
+    $check($fast['shown']===1&&$fast['accepted']===1&&$fast['shown_per_generated']===0.5
+        &&$fast['sent_exact']===1&&$normal['sent_edited']===1&&$none['sent_replaced']===1
+        &&$fast[$ready]['measured']===2&&$fast[$ready]['within_5s_rate']===0.5
+        &&$fast[$field]['measured']===1&&$fast[$field]['p50']===2.375
+        &&$fast[$active]['p50']===5&&$fast[$active]['within_5s_rate']===1.0
+        &&$fast['already_open_ready_to_first_shown_seconds']['p50']===2.85
+        &&$normal[$ready]['within_5s_rate']===1.0&&$normal[$active]['within_5s_rate']===0.0
+        &&$none[$field]['unmeasured']===1&&$none[$active]['measured']===0,
+        'ghost_tier_rates_deduplicate_cabinets_and_use_the_first_confirmed_foreground_display');
+    $check(($cabs['manager2'][$active]??null)===['measured'=>1,'unmeasured'=>0,'p50'=>7.13,'p90'=>7.13,'max'=>7.13,'within_5s'=>0]
+        &&$cabs['manager3'][$active]===['measured'=>1,'unmeasured'=>0,'p50'=>5,'p90'=>5,'max'=>5,'within_5s'=>1]
+        &&$cabs['unknown'][$active]['measured']===0,'foreground_duration_must_cover_the_full_server_interval');
     $check(($cabs['manager2'][$field]??null)===['measured'=>2,'unmeasured'=>1,'p50'=>2.375,'p90'=>7.13,'max'=>7.13,'within_5s'=>1]
         &&$cabs['manager3'][$field]===['measured'=>1,'unmeasured'=>1,'p50'=>5,'p90'=>5,'max'=>5,'within_5s'=>1]
         &&$cabs['unknown'][$field]['unmeasured']===2&&$empty['by_cabinet']['manager2'][$field]['max']===null,
@@ -160,4 +203,57 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $pdo->prepare('UPDATE manager_prepared_replies SET ghost_id=? WHERE job_id=?')->execute([$versions[3],$job(3)]);
     for($i=0;$i<2001;$i++)$event(3,'shown',$t+10);
     $reject(fn()=>$read(),'source_limit');
+
+    $which='ready_since_2187_cursor';$cut=1797767240;$ms=$cut*1000;
+    $check(isset($descriptor[$which])&&$read($which)['by_lane']['mine']['ready_per_registered']===null,'ghost_ready_window_descriptor');
+    $attempt=static function(?string $lane,int $delay,?string $stop=null,?int $ready=null,?int $draft=null,string $source='event')
+        use($pdo,$job,&$inputId,$ms):void{
+        $pdo->prepare('INSERT INTO manager_ghost_trigger_latency VALUES (?,?,?,?,?,?,?,?,?,?)')->execute([
+            $draft===null?null:$job($inputId),$inputId,$draft,$source==='event'?$ms:null,$ready===null?null:$ms+$ready,
+            $source,$ms+$delay,$lane,$stop,$ms+$delay]);
+    };
+    $inbound($cut,'PRIVATE_IN');$attempt('mine',0,null,5000,1);$attempt('waiting',500,'job_unavailable');
+    $prepare($inputId,$cut+5);
+    $inbound($cut,'PRIVATE_QUEUE');$attempt('waiting',1,'model_slot_busy');$attempt('waiting',2,'generation_lock_busy');
+    $attempt('mine',3000,null,5001,1,'cron');$prepare($inputId,$cut+5);
+    $inbound($cut,'PRIVATE_UNTIMED');$attempt('mine',1);$prepare($inputId,$cut+2);
+    $inbound($cut,'PRIVATE_DECLINE');$attempt('mine',2,null,2000,0);
+    $prepare($inputId,$cut+2,2,false,9001,['next_action'=>'no_contact','should_draft'=>false,'draft'=>null]);
+    $inbound($cut,'PRIVATE_MISSING');$attempt('mine',2,'job_unavailable');
+    $inbound($cut,'PRIVATE_BLANK');$attempt('waiting',1,null,4000,1);
+    $prepare($inputId,$cut+4,0,true,9001,['draft'=>" \t\n"]);
+    $inbound($cut,'PRIVATE_FAILURE');$attempt('waiting',1,'PRIVATE_FAILURE');
+    $inbound($cut,'PRIVATE_CRON');$attempt('mine',2,null,1000,1,'cron');$prepare($inputId,$cut+1);
+    $inbound($cut,'bot lane');$attempt(null,1);
+    $inbound($cut,'bot',['is_bot'=>true]);$attempt('mine',2);
+    $inbound($cut,'/start link');$attempt('mine',3);
+    $inbound($cut-1,'old');$attempt('mine',4);
+    $inbound($cut,'future');$attempt('mine',$now*1000-$ms);
+    foreach([2,15,16,17,18,19] as $cid){$inbound($cut,'bad scope',[],$cid);$attempt('mine',4);}
+    DialogueReviewTraceStatement::$queries=[];DialogueReviewTraceStatement::$payloadBytes=0;
+    $report=$read($which);$mine=$report['by_lane']['mine'];$waiting=$report['by_lane']['waiting'];
+    $timing='input_saved_to_draft_ready_seconds';
+    $check($report['from_utc']===gmdate(DATE_ATOM,$cut)&&$mine['registered']===4&&$mine['ready']===2
+        &&$mine['ready_per_registered']===0.5&&$mine[$timing]['within_5s']===1&&$mine[$timing]['over_5s']===0
+        &&$mine[$timing]['unmeasured']===1&&$mine['without_verified_draft']===2
+        &&$mine['without_verified_draft_by_reason']['no_draft']===1&&$mine['without_verified_draft_by_reason']['job_unavailable']===1,
+        'ghost_registered_mine_only_counts_verified_text_and_deduplicates_before_attribution');
+    $check($waiting['registered']===3&&$waiting['ready']===1&&$waiting[$timing]['max']===5.001
+        &&$waiting[$timing]['over_5s']===1&&$waiting['without_verified_draft_by_reason']['draft_unverified']===1
+        &&$waiting['without_verified_draft_by_reason']['unknown']===1,
+        'ghost_waiting_cron_recovery_uses_original_event_lane_and_clock_and_excludes_empty_draft');
+    $check(!str_contains(json_encode($report,JSON_THROW_ON_ERROR),'PRIVATE_')&&DialogueReviewTraceStatement::$payloadBytes===0
+        &&!array_filter(DialogueReviewTraceStatement::$queries,static fn(string $sql)=>preg_match('/FROM (messages|conversation_events) /i',$sql)),
+        'ghost_trigger_aggregate_avoids_history_scan_and_private_payload');
+    $inbound($cut+2,'PRIVATE_CLOCK');$attempt('mine',2300,null,3000,1);$prepare($inputId,$cut+3);
+    $bad=$read($which)['by_lane']['mine'];
+    $check($bad['ready']===3&&$bad[$timing]['unmeasured']===2&&$bad[$timing]['within_5s']===1,
+        'ghost_saved_before_inbound_is_never_counted_as_a_timed_success');
+    $future=new MonthlyReplyQualityReadService($pdo,static fn()=>$now+8*86400,static fn()=>$key);
+    $args=['cursor'=>$descriptor[$which]];
+    $check($future->inventory(1,$connection,$args)['from_utc']===gmdate(DATE_ATOM,$now+86400),'ghost_trigger_window_clipped_to_week');
+    $reject(fn()=>$service->inventory(2,$connection,$args),'forbidden');
+    $inbound($cut,'limit');
+    for($i=0;$i<2001;++$i)$attempt('mine',$i);
+    $reject(fn()=>$read($which),'source_limit');
 }

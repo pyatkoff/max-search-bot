@@ -163,6 +163,24 @@
   const legacyGhostDelays=[500,900,1400,2100,3000];
   const reportedGhostEvents=new Map();
   let renderedGhostKey=null,ghostAppearance=0,ghostPress=null;
+  // The viewing interval belongs to the chat, not a particular question or
+  // detail request. Typing and refreshing the same chat keep it running.
+  let foreground=null;
+  function foregroundKey(){
+    if(!activeChat()||!document.hasFocus?.()||!window.WorkspaceV2Conversation?.hasReadAccess?.()
+      ||ghostProbe?.blocked&&sameContext(ghostProbe.scope))return null;
+    return JSON.stringify([S.manager.id,S.authGeneration,Number(S.current)]);
+  }
+  function syncForeground(){
+    const key=foregroundKey();
+    if(!key)foreground=null;
+    else if(foreground?.key!==key)foreground={key,since:performance.now()};
+  }
+  function foregroundDuration(){
+    if(!foreground||foreground.key!==foregroundKey())return;
+    const elapsed=performance.now()-foreground.since;
+    if(Number.isFinite(elapsed)&&elapsed>=0)return Math.min(60000,Math.floor(elapsed));
+  }
   function ghostKey(conversationId,draft){
     return JSON.stringify([S.manager?.id,S.authGeneration,Number(conversationId),draft?.last_tourist_message_id,draft?.ghost_id]);
   }
@@ -178,6 +196,9 @@
     if(record.confirmed.has(event))return;
     if(event==='shown'){
       if(record.appearance===ghostAppearance&&!accepting)return;
+      // Capture even an unknown duration once. A network retry must never
+      // count time spent waiting for a receipt as time before first display.
+      if(record.appearance===undefined)record.foregroundMs=foregroundDuration();
       record.appearance=ghostAppearance;
     }
     // Serialize the receipts. A successful response may still mean that the
@@ -193,7 +214,8 @@
         try{
           const result=await api('ghost_text_event',{
             event,cabinet:'manager2',conversation_id:suggestion.conversationId,
-            message_id:suggestion.messageId,ghost_id:suggestion.ghostId
+            message_id:suggestion.messageId,ghost_id:suggestion.ghostId,
+            ...(event==='shown'&&record.foregroundMs!==undefined?{foreground_ms:record.foregroundMs}:{})
           },{isCurrent:current,signal:controller?.signal});
           if(result?.ok&&result.recorded===true){record.confirmed.add(event);return}
         }catch{/* Best effort only. */}
@@ -212,11 +234,13 @@
       acceptedGhost=null;
     }
   });
-  function ghostChatActive(){
+  function activeChat(){
     const mobile=window.WorkspaceV2Mobile;
-    return !unavailable()&&!S.logoutPending&&!S.detail?.owner_read&&!S.detail?.supervisor_read&&!reply.disabled&&!document.hidden
-      &&(!mobile?.isMobile()||mobile.getScreen?.()==='conversation')
-      &&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false;
+    return !unavailable()&&!S.logoutPending&&!S.detail?.owner_read&&!S.detail?.supervisor_read&&!document.hidden
+      &&(!mobile?.isMobile()||mobile.getScreen?.()==='conversation');
+  }
+  function ghostChatActive(){
+    return activeChat()&&!reply.disabled&&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false;
   }
   function ghostEditorBlocked(){
     return !ghostChatActive()||reply.value!==''||composing
@@ -322,8 +346,11 @@
     if(!ghostChatActive()||!Number.isSafeInteger(latestId)||latestId<0)return stopGhostProbe();
     const scope=context(),key=JSON.stringify([scope,latestId,live]);
     if(ghostProbe?.key!==key){
+      const newQuestion=live&&ghostProbe?.live&&latestId>ghostProbe.latestId&&sameContext(ghostProbe.scope)
+        &&detail.messages.at(-1)?.sender_type==='customer';
       stopGhostProbe();
-      ghostProbe={key,scope,next:0,timer:0,reading:false,rechecked:false,failures:0};
+      ghostProbe={key,scope,live,latestId,next:0,timer:0,reading:false,rechecked:false,failures:0,
+        observedAt:newQuestion?performance.now():null,shortChecks:0};
     }
     const probe=ghostProbe;
     if(probe.blocked||probe.timer||probe.reading)return;
@@ -335,15 +362,25 @@
       const controller=probe.controller=typeof AbortController==='function'?new AbortController():null;
       const timer=controller&&setTimeout(()=>controller.abort(),3000);
       try{
+        // A visible window can keep polling after blur. Check focus at dispatch.
+        const watching=action==='ghost_watch';
+        const focused=watching&&foreground&&foreground.key===foregroundKey();
         return await api(action,{conversation_id:scope.conversationId,latest_message_id:latestId,
-          ...(action==='ghost_watch'?{cabinet:'manager2'}:{})},{isCurrent:current,signal:controller?.signal});
+          ...(watching?{cabinet:'manager2'}:{}),...(focused?{foreground:true}:{})},
+          {isCurrent:current,signal:controller?.signal});
       }finally{clearTimeout(timer);probe.controller=null}
     };
     // Only the visible conversation polls. Always wait for the prior request,
     // including any authorized detail/status read, before scheduling the next.
-    const elapsed=probe.startedAt===undefined?0:performance.now()-probe.startedAt;
+    const now=performance.now(),elapsed=probe.startedAt===undefined?0:now-probe.startedAt;
+    // Reserve delivery time near the target only for a new question in this open chat.
+    const age=probe.observedAt===null?0:now-probe.observedAt;
+    const shortDelay=Math.max(70,Math.ceil(160-elapsed));
+    const quick=!probe.failures&&age>=2000&&age+shortDelay<=4800&&probe.shortChecks<18
+      &&pending()&&document.hasFocus()&&probe.emptySnapshot!==detail;
+    if(quick)++probe.shortChecks;
     const delay=probe.failures?Math.min(8000,900*2**Math.min(4,probe.failures-1))
-      :Math.max(100,(pending()?450:900)-elapsed);
+      :quick?shortDelay:Math.max(100,(pending()?450:900)-elapsed);
     probe.timer=setTimeout(async()=>{
       probe.timer=0;
       if(!current())return;
@@ -399,7 +436,7 @@
       }
     },live?delay:legacyGhostDelays[probe.next]);
   }
-  function syncGhost(){if(renderGhost())schedule();scheduleGhostProbe()}
+  function syncGhost(){syncForeground();if(renderGhost())schedule();scheduleGhostProbe()}
   function acceptGhost({focus=true}={}){
     const suggestion=reportVisibleGhost(true);if(!suggestion)return false;
     reply.value=suggestion.text;
@@ -456,6 +493,8 @@
     event.preventDefault();event.stopImmediatePropagation();
   },true);
   document.addEventListener('visibilitychange',syncGhost);
+  window.addEventListener('blur',()=>{foreground=null});
+  window.addEventListener('focus',syncForeground);
   const workspace=$('workspaceRoot');
   if(workspace&&typeof MutationObserver==='function')new MutationObserver(syncGhost).observe(workspace,{attributes:true,attributeFilter:['data-mobile-screen']});
   const media=$('mediaSelection');
@@ -590,7 +629,7 @@
   window.addEventListener('resize',schedule);
   window.visualViewport?.addEventListener('resize',schedule);
   window.visualViewport?.addEventListener('scroll',schedule);
-  window.addEventListener('pagehide',()=>{close(false);stopGhostProbe();edits=pendingHistory=imeScope=null;composing=false});
+  window.addEventListener('pagehide',()=>{close(false);stopGhostProbe();foreground=null;edits=pendingHistory=imeScope=null;composing=false});
   window.addEventListener('pageshow',()=>{syncEdits();syncGhost()});
   if(typeof ResizeObserver==='function'){
     const observer=new ResizeObserver(schedule);observer.observe(zone);observer.observe(form);
