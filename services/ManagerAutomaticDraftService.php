@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__.'/ManagerPreparedReplyService.php';
 require_once __DIR__.'/ManagerAutomaticDraftDispatch.php';
 require_once __DIR__.'/ManagerGhostTripState.php';
+require_once __DIR__.'/ManagerGhostQuickReply.php';
 require_once __DIR__.'/ManagerQwenShadowService.php';
 require_once __DIR__.'/ManagerQwenSshTransport.php';
 
@@ -13,6 +14,8 @@ final class ManagerAutomaticDraftService
 {
     // Both deployed readers require a UTC DATETIME. Its upper bound means no time-based expiry.
     public const UNTIL_NEXT_INPUT = '9999-12-31 23:59:59';
+    // Leave time for the transaction, foreground probe and authorized conversation read.
+    private const QUICK_DEADLINE_MS = 3500;
     /** Use the owner and canonical preparation snapshot, never a webhook or browser supplied role. */
     public static function request(int $conversationId, int $expectedTouristId = 0): ?string
     {
@@ -78,10 +81,7 @@ final class ManagerAutomaticDraftService
             if($proposal===null){
                 $context=$packet['context'];
                 $images=$packet['image_inputs'];
-                $sol ??= static function(string $instructions,array $context,array $images,bool $fast)use(&$timing): array {
-                    return ManagerDraftClient::requestAutomatic($instructions,$context,$images,$fast,
-                        static function(array $metadata) use (&$timing):void{$timing+=$metadata;});
-                };
+                $quick=null;
                 $qwen ??= [self::class,'qwen'];
                 if(self::explicitStop($context)){
                     $result=['next_action'=>'no_contact','draft'=>null];
@@ -92,13 +92,31 @@ final class ManagerAutomaticDraftService
                         $packet['instructions'].="\n\nНа новую реплику подготовь короткий ответ по сути. При check_offer и prepare_selection дай подтверждённую часть ответа или задай один необходимый вопрос, если данных для этого хватает. Не повторяй известное и не обещай проверку. Сохрани запреты на контакт и неподтверждённые сведения.";
                         $packet=ManagerGhostTripState::enrich(ConversationDb::connection(),$packet,$gate['message']);
                         $context=$packet['context'];
+                        if(!$images){
+                            try{$quick=ManagerGhostQuickReply::proposal($context,$gate['message']);}
+                            catch(Throwable $ignored){/* Optional local answer must never block generation. */}
+                        }
                     }
+                    // Bound the primary request only when an independently validated answer is available.
+                    $deadline=$quick===null?null:($gate['clock']['received_ms']??ManagerGhostTriggerLatency::now())+self::QUICK_DEADLINE_MS;
+                    $sol ??= static function(string $instructions,array $context,array $images,bool $fast)use(&$timing,$deadline): array {
+                        return ManagerDraftClient::requestAutomatic($instructions,$context,$images,$fast,
+                            static function(array $metadata) use (&$timing):void{$timing+=$metadata;},$deadline);
+                    };
                     ++$calls;
                     $requestAt=(int)(microtime(true)*1000);
                     $result=self::invoke($sol,[$packet['instructions'],$context,$images,$fast]);
                     $proposal=$fast?self::projectCompact($result,$context,false):$result;
                 }
-                if(self::valid($proposal,$context)){
+                $valid=self::valid($proposal,$context);
+                $emptyAnswer=$valid&&!$proposal['should_draft']&&in_array($proposal['next_action'],['prepare_selection','check_offer'],true);
+                $transportError=!$valid&&in_array($result['_error']??null,['provider_timeout','provider_unavailable'],true);
+                if($quick!==null&&($emptyAnswer||$transportError)){
+                    // A local text must not be attributed to the model or override no_contact.
+                    $proposal=$quick;
+                    if($emptyAnswer)$proposal['next_action']=$result['next_action'];
+                    ++$fallback;
+                }elseif($valid){
                     if($calls>0){
                         unset($packet['image_inputs'],$packet['preflight']);
                         if($fast)$packet['instructions'].=ManagerDraftClient::AUTOMATIC_FAST_SUFFIX;
@@ -153,9 +171,14 @@ final class ManagerAutomaticDraftService
     {
         [$source,$attempt]=$trigger??[null,null];
         $retryDelays=$source==='event'?[100_000,250_000,500_000]:[];
+        $waitStarted=hrtime(true);
         for($retry=0;;++$retry){
             $gate=ManagerPreparedReplyService::automaticQuietRemaining($jobId);
             if($gate===null)return null;
+            if($retry===0&&$source==='event'&&$gate['immediate']){
+                // New input arriving during another inference gets a bounded chance at its own slot.
+                $retryDelays=array_fill(0,14,150_000);
+            }
             if($retry===0&&$source!==null){
                 if($source==='cron')ManagerGhostTriggerLatency::attempt($gate['message'],$source,$attempt,$runnerEntered);
                 ManagerGhostTriggerLatency::input($gate,$source,$attempt);
@@ -174,7 +197,7 @@ final class ManagerAutomaticDraftService
                 }
                 $stop='model_slot_busy';
             }
-            if($stop==='quiet_window_open'||!isset($retryDelays[$retry])){
+            if($stop==='quiet_window_open'||!isset($retryDelays[$retry])||hrtime(true)-$waitStarted>=2_000_000_000){
                 if($source!==null)ManagerGhostTriggerLatency::decision($gate['message'],$source,$attempt,$stop);
                 return null;
             }
@@ -292,11 +315,13 @@ final class ManagerAutomaticDraftService
         $source=ManagerPreparationEligibility::ghostSource($pdo,$conversationId);
         if($source===null)return $status;
         $id=ManagerPreparedReplyService::automaticJobId($conversationId,$source['id']);
-        $q=$pdo->prepare("SELECT status,expires_at FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)
-            AND latest_message_id=?");
-        $q->execute([$id,$viewer,$displayedLatest]);
+        $q=$pdo->prepare("SELECT status,expires_at,latest_message_id FROM manager_prepared_replies WHERE job_id=? AND manager_id IN (0,?)");
+        $q->execute([$id,$viewer]);
         $job=$q->fetch(PDO::FETCH_ASSOC);
         $q->closeCursor();
+        if($job&&(int)$job['latest_message_id']!==$displayedLatest
+            &&((int)$job['latest_message_id']!==$source['id']
+                ||ManagerGhostHandoff::input($pdo,$conversationId,$displayedLatest)!==$source['id']))return $status;
         // A retired automatic job keeps its key and cannot be re-enqueued.
         if(($job['status']??null)!=='ready'){
             if($job!==false&&$job['expires_at']<=gmdate('Y-m-d H:i:s'))return $status;

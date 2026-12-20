@@ -11,10 +11,49 @@ final class ManagerAutomaticDraftDispatch
     public const INBOUND_QUIET_MS = 0;
 
     private static ?array $inbound = null;
+    private static ?array $handoff = null;
 
-    public static function rememberInbound(int $conversationId,int $messageId,int $savedMs,string $status): void
+    public static function rememberInbound(int $conversationId,int $messageId,int $savedMs,string $status,?int $managerId): void
     {
-        self::$inbound = [$conversationId,$messageId,$savedMs,match($status){'manager'=>'mine','waiting_manager'=>'waiting',default=>null}];
+        self::$handoff = null;
+        $lane=match(true){
+            $status==='manager' && $managerId>0=>'mine',
+            $status==='waiting_manager' && $managerId===null=>'waiting',
+            default=>null,
+        };
+        self::$inbound = [$conversationId,$messageId,$savedMs,$lane];
+    }
+
+    /** A waiting contact can still receive a phone-flow response before the normal ACK. */
+    public static function afterAttribution(string $type): void
+    {
+        $lane=self::$inbound[3]??null;
+        if ($lane==='mine' || ($lane==='waiting' && $type==='message')) self::beforeManagerPush(self::$inbound[0]);
+    }
+
+    /** Only the successful, committed manager handoff can promote a saved AI-lane input. */
+    public static function handoffCommitted(int $conversationId,string $platform): void
+    {
+        if (PHP_SAPI === 'cli' || self::$inbound === null || self::$inbound[0] !== $conversationId
+            || self::$inbound[3] !== null || !in_array($platform,['max','telegram'],true)) return;
+        self::$handoff = [$conversationId,$platform,self::$inbound[1],new \stdClass()];
+        self::$inbound[3] = 'waiting';
+        self::startInbound();
+    }
+
+    /** Request-local proof carried only by the greeting's private recorder metadata. */
+    public static function handoffToken(int $conversationId,string $platform): ?object
+    {
+        $ack=self::$handoff;
+        return $ack!==null&&$ack[0]===$conversationId&&$ack[1]===$platform ? $ack[3] : null;
+    }
+
+    public static function consumeHandoff(int $conversationId,string $platform,object $token): ?int
+    {
+        if (self::handoffToken($conversationId,$platform)!==$token) return null;
+        $messageId=self::$handoff[2];
+        self::$handoff=null;
+        return $messageId;
     }
 
     /** High-resolution server stamps for the native webhook latency measurement. */

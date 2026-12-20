@@ -159,7 +159,7 @@ final class ManagerDraftClient
         }catch(Throwable $ignored){return ['_error'=>'provider_metadata_unavailable'];}
     }
 
-    private static function requestPreparedJson(array $body,int $requestLimit,?callable $metadataObserver=null,bool $hotel=false,bool $development=false,int $developmentResponseLimit=8192,int $timeout=self::DEFAULT_TIMEOUT_SECONDS,?callable $timingObserver=null): array
+    private static function requestPreparedJson(array $body,int $requestLimit,?callable $metadataObserver=null,bool $hotel=false,bool $development=false,int $developmentResponseLimit=8192,int $timeout=self::DEFAULT_TIMEOUT_SECONDS,?callable $timingObserver=null,?int $deadlineMs=null): array
     {
         if (!defined('OPENAI_API_KEY') || !is_string(OPENAI_API_KEY) || trim(OPENAI_API_KEY)===''
             || OPENAI_API_KEY==='PASTE_OPENAI_API_KEY_HERE' || strlen(OPENAI_API_KEY)>4096
@@ -187,6 +187,11 @@ final class ManagerDraftClient
                         $bytes.=$chunk;return strlen($chunk);
                     }]);
                 if (!$configured) return ['_error'=>'provider_unavailable'];
+                if($deadlineMs!==null){
+                    $remaining=min($timeout*1000,$deadlineMs-(int)(microtime(true)*1000));
+                    if($remaining<=0)return ['_error'=>'provider_timeout'];
+                    if(!curl_setopt($handle,CURLOPT_TIMEOUT_MS,$remaining))return ['_error'=>'provider_unavailable'];
+                }
                 $success=curl_exec($handle);
                 $errno=curl_errno($handle);$status=(int)curl_getinfo($handle,CURLINFO_HTTP_CODE);
                 if ($timingObserver !== null) {
@@ -257,12 +262,12 @@ PROMPT;
         return $body;
     }
 
-    public static function requestAutomatic(string $instructions, array $context, array $images, bool $fast, ?callable $observer=null): array
+    public static function requestAutomatic(string $instructions, array $context, array $images, bool $fast, ?callable $observer=null, ?int $deadlineMs=null): array
     {
         return self::requestPreparedJson(
             self::automaticBody($instructions, $context, $images, $fast),
             ($images ? self::MAX_IMAGE_REQUEST_BYTES + self::MAX_REQUEST_BYTES : self::MAX_REQUEST_BYTES),
-            timeout:self::AUTOMATIC_TIMEOUT_SECONDS, timingObserver:$observer
+            timeout:self::AUTOMATIC_TIMEOUT_SECONDS, timingObserver:$observer, deadlineMs:$deadlineMs
         );
     }
 

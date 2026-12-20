@@ -13,6 +13,7 @@ require_once __DIR__.'/ManagerSelectionLinks.php';
 require_once __DIR__.'/ManagerAiDraftReferenceContext.php';
 require_once __DIR__.'/ManagerAiDraftPhotoContext.php';
 require_once __DIR__.'/ConversationRecordClock.php';
+require_once __DIR__.'/ManagerGhostHandoff.php';
 require_once __DIR__.'/SourceHotelIntentService.php';
 
 /** A bounded, read-only input snapshot. It neither generates nor sends a reply. */
@@ -62,9 +63,9 @@ final class ManagerAiDraftContextService
     }
 
     /** Worker-only read scope. Zero means no assigned owner, never a synthetic take. */
-    public static function preparationSnapshot(int $conversationId, int $owner, ?array $ghostTravel=null): array
+    public static function preparationSnapshot(int $conversationId, int $owner, ?array $ghostTravel=null, ?int $ghostInput=null): array
     {
-        if ($owner > 0) return self::capture($conversationId,$owner,false,false,$ghostTravel);
+        if ($owner > 0) return self::capture($conversationId,$owner,false,false,$ghostTravel,$ghostInput);
         if ($owner !== 0) return self::failure('unauthorized');
         try {
             $pdo = ConversationDb::connection();
@@ -72,11 +73,11 @@ final class ManagerAiDraftContextService
             $q = $pdo->prepare("SELECT m.id FROM managers m JOIN manager_projects mp ON mp.manager_id=m.id JOIN projects p ON p.id=mp.project_id WHERE m.is_active=1 AND m.role='admin' AND p.is_active=1 AND p.project_key=? ORDER BY m.id LIMIT 1");
             $q->execute([ProjectConfig::projectId()]);
             $admin = (int)$q->fetchColumn();
-            return $admin > 0 ? self::capture($conversationId,$admin,true,false,$ghostTravel) : self::failure('unauthorized');
+            return $admin > 0 ? self::capture($conversationId,$admin,true,false,$ghostTravel,$ghostInput) : self::failure('unauthorized');
         } catch (Throwable $ignored) { return self::failure('context_unavailable'); }
     }
 
-    private static function capture(int $conversationId, int $actor, bool $waiting, bool $ownerRead=false, ?array $ghostTravel=null): array
+    private static function capture(int $conversationId, int $actor, bool $waiting, bool $ownerRead=false, ?array $ghostTravel=null, ?int $ghostInput=null): array
     {
         if ($conversationId <= 0) return self::failure('invalid_conversation_id');
         if ($actor <= 0) return self::failure('unauthorized');
@@ -127,6 +128,14 @@ final class ManagerAiDraftContextService
             $detail = ManagerConversationService::detail($conversationId, $actor, 0, self::MAX_MESSAGES, false);
             if (!$detail) return self::failure('not_found');
             $rows = $detail['messages'];
+            if($ghostInput!==null&&$rows&&(int)end($rows)['id']>$ghostInput){
+                $receipt=(int)end($rows)['id'];
+                if(ManagerGhostHandoff::input($pdo,$conversationId,$receipt)!==$ghostInput)return self::failure('stale_context');
+                // Rebuild the original full window, including the oldest row pushed out by the receipt.
+                $detail=ManagerConversationService::detail($conversationId,$actor,$receipt,self::MAX_MESSAGES,false);
+                if(!$detail)return self::failure('not_found');
+                $rows=$detail['messages'];
+            }
             $ids = array_map(static fn(array $row): int => (int)$row['id'], $rows);
             $metadata = [];
             if ($ids) {

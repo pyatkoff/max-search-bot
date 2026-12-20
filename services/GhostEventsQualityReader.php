@@ -46,6 +46,7 @@ final class GhostEventsQualityReader
         $cohorts=array_fill_keys(['pre_2175','since_2175_unmarked','generation_marked'],$empty);
         $managers=[];
         $cabinets=array_fill_keys(['manager2','manager3','unknown'],self::COUNTS);
+        $durations=array_fill_keys(array_keys($cabinets),[]);
         foreach($jobs as $job){
             $counts=['generated'=>1,'shown'=>(int)(bool)$job['shown'],'accepted'=>(int)(bool)$job['accepted']]+self::COUNTS;
             $outcome=$job['sent'];
@@ -61,15 +62,21 @@ final class GhostEventsQualityReader
             // counts once in each, while the job contributes only once above.
             foreach($job['shown'] as $cabinet=>$at){
                 ++$cabinets[$cabinet]['shown'];
+                if(isset($job['shown_duration_ms'][$cabinet]))$durations[$cabinet][]=$job['shown_duration_ms'][$cabinet];
                 if(isset($job['accepted'][$cabinet]))++$cabinets[$cabinet]['accepted'];
                 if($outcome!==null&&$outcome['cabinet']===$cabinet)++$cabinets[$cabinet]['sent_'.$outcome['result']];
             }
+        }
+        foreach($durations as $cabinet=>$samples){
+            $cabinets[$cabinet]['input_saved_to_first_shown_seconds']=self::timing($samples,$cabinets[$cabinet]['shown'])+[
+                'max'=>$samples?max($samples)/1000:null,'within_5s'=>count(array_filter($samples,static fn(int $ms)=>$ms<=5000))];
         }
         ksort($managers,SORT_NUMERIC);
         return ['from_utc'=>gmdate(DATE_ATOM,$period['f']),'until_utc'=>gmdate(DATE_ATOM,$period['t']),'bounds'=>'[from,until)',
             'unit'=>'unique_ghost_id_by_prepared_at_utc','generation_marked_only'=>$markedOnly,
             'inbound_customer_messages'=>array_sum($inbound),'inbound_by_channel'=>$inbound,
-            'input_saved_to_draft_ready_seconds'=>self::timing($jobs),
+            'input_saved_to_draft_ready_seconds'=>self::timing(array_column($jobs,'duration_ms'),count($jobs)),
+            'first_shown_scope'=>'First server-confirmed impression per cabinet. Includes waiting for chat opening and reporting. Unmeasured counts shown jobs without valid clocks.',
             'inbound_scope'=>'Full window, including bot stage and media, verified recording times only. Excludes bots, spam, buttons and /start.',
             'counts'=>self::metrics($total),'cohorts'=>array_map(self::metrics(...),$cohorts),
             'by_manager'=>array_map(self::metrics(...),array_values($managers)),
@@ -79,13 +86,12 @@ final class GhostEventsQualityReader
             'has_more'=>false,'next_cursor'=>null];
     }
 
-    private static function timing(array $jobs): array
+    private static function timing(array $durations,int $total): array
     {
-        $durations=array_column($jobs,'duration_ms');
         sort($durations,SORT_NUMERIC);
         $count=count($durations);
         $percentile=static fn(int $p)=>$count?$durations[(int)ceil($count*$p/100)-1]/1000:null;
-        return ['measured'=>$count,'unmeasured'=>count($jobs)-$count,'p50'=>$percentile(50),'p90'=>$percentile(90)];
+        return ['measured'=>$count,'unmeasured'=>$total-$count,'p50'=>$percentile(50),'p90'=>$percentile(90)];
     }
 
     private function inbound(array $period): array
@@ -133,9 +139,9 @@ final class GhostEventsQualityReader
         $string=$this->mysql?"'STRING'":"'text'";
         $filter=$markedOnly?' AND r.ghost_id IS NOT NULL':'';
         $q=($this->query)("SELECT r.job_id,r.ghost_id,r.proposal_sha256,r.conversation_id,r.manager_id,r.prepared_at,
-                t.saved_ms,t.ready_ms
+                r.latest_message_id,t.incoming_message_id,t.saved_ms,t.ready_ms
             FROM manager_prepared_replies r JOIN conversations c ON c.id=r.conversation_id AND c.project_key=r.project_key
-            LEFT JOIN manager_ghost_trigger_latency t ON t.job_id=r.job_id AND t.incoming_message_id=r.latest_message_id AND t.has_draft=1
+            LEFT JOIN manager_ghost_trigger_latency t ON t.job_id=r.job_id AND t.has_draft=1
             JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                 AND cc.project_key=c.project_key AND cc.channel=c.channel
             JOIN projects p ON p.project_key=c.project_key
@@ -159,8 +165,13 @@ final class GhostEventsQualityReader
             $cohort=$marked?'generation_marked':($row['prepared_at']<gmdate('Y-m-d H:i:s',self::RELEASE)?'pre_2175':'since_2175_unmarked');
             $jobs[$id]=['ghost'=>$ghost,'cid'=>(int)$row['conversation_id'],'manager'=>(int)$row['manager_id'],
                 'at'=>$row['prepared_at'],'cohort'=>$cohort,'shown'=>[],'accepted'=>[],'sent'=>null];
-            if((int)$row['saved_ms']>0&&(int)$row['ready_ms']>=(int)$row['saved_ms']){
-                $jobs[$id]['duration_ms']=(int)$row['ready_ms']-(int)$row['saved_ms'];
+            // A handoff greeting can be the latest message. Require a verified input binding in that case.
+            $input=(int)$row['incoming_message_id'];
+            $saved=(int)$row['saved_ms'];$ready=(int)$row['ready_ms'];
+            if($input>0&&$saved>0&&$ready>=$saved&&($input===(int)$row['latest_message_id']
+                ||$id===ManagerPreparedReplyService::automaticJobId((int)$row['conversation_id'],$input))){
+                $jobs[$id]['saved_ms']=$saved;
+                $jobs[$id]['duration_ms']=$ready-$saved;
             }
         }
         $q->closeCursor();
@@ -191,12 +202,15 @@ final class GhostEventsQualityReader
         $ready=$this->mysql?$this->type($json,'ready')."='BOOLEAN' AND ".$this->field($json,'ready')."='true'"
             :$this->type($json,'ready')."='true'";
         $accepted=$this->field($json,'accepted');
+        $shown=$this->field($json,'shown_ms');
+        $intType=$this->mysql?"'INTEGER'":"'integer'";
         $bool=$this->mysql?"='BOOLEAN'":" IN ('true','false')";
         $sql="SELECT s.conversation_id,s.actor_id,s.event_type,$job AS job_id,$clock AS recorded,
                 ".$this->field($json,'ghost_id')." AS ghost_id,".$this->field($json,'cabinet')." AS cabinet,
                 ".$this->field($json,'result')." AS outcome,($ready) AS ready,
                 CASE WHEN ".$this->type($json,'accepted')."$bool THEN $accepted END AS accepted,
-                CASE WHEN ".$this->type($json,'message_id')."=".($this->mysql?"'INTEGER'":"'integer'")." THEN $message END AS message_id,
+                CASE WHEN ".$this->type($json,'message_id')."=$intType THEN $message END AS message_id,
+                CASE WHEN ".$this->type($json,'shown_ms')."=$intType THEN $shown END AS shown_ms,
                 m.id AS outbound_id,m.sender_id
             FROM conversation_events s JOIN conversations c ON c.id=s.conversation_id
             LEFT JOIN messages m ON s.event_type='manager_ghost_sent_diff' AND m.id=$message
@@ -233,8 +247,15 @@ final class GhostEventsQualityReader
         }elseif($row['ghost_id']!==$job['ghost']||!in_array($cabinet,['manager2','manager3'],true))return;
         $at=(int)$row['recorded'];
         if($event==='manager_ghost_shown'){
+            if(isset($job['shown'][$cabinet]))return;
             $job['observer']=$actor;
-            $job['shown'][$cabinet]??=$at;
+            $job['shown'][$cabinet]=$at;
+            $shown=(int)$row['shown_ms'];
+            // The millisecond receipt and recording clock are stamped consecutively, possibly across a second boundary.
+            if(isset($job['saved_ms'])&&$shown-$job['saved_ms']>=$job['duration_ms']
+                &&in_array(intdiv($shown,1000),[$at,$at-1],true)){
+                $job['shown_duration_ms'][$cabinet]=$shown-$job['saved_ms'];
+            }
             return;
         }
         if(!isset($job['shown'][$cabinet])||$at<$job['shown'][$cabinet])return;

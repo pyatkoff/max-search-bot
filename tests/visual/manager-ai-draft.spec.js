@@ -13,7 +13,7 @@ const visualPreparedAt=new Date().toISOString();
 const prepared=(changes={})=>proposal({prepared:true,prepared_at:visualPreparedAt,expires_at:new Date(Date.now()+3600000).toISOString(),source:'chatgpt',draft_id:null,...changes});
 // Render the actual PHP shell and canonical assets. Every identity, message,
 // proposal and HTTP response in this fixture is synthetic and stays in loopback.
-async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hideNotice=false,supervisor=false,owner=false,ownerState='manager',previewHandler=null,blocked=false,manualTask=false,profilePanel=false,preparationControls=false,unsupportedProject=false,nativeGhost=false,ghostProbe=null,ghostAudit=null,ghostEvent=null}={}){
+async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hideNotice=false,supervisor=false,owner=false,ownerState='manager',previewHandler=null,blocked=false,manualTask=false,profilePanel=false,preparationControls=false,unsupportedProject=false,nativeGhost=false,ghostProbe=null,ghostAudit=null,ghostEvent=null,ghostWatch=null}={}){
   const calls=[],unexpected=[],errors=[],messages=new Map(),suggestions=new Map();
   let preparationHandler=null;const personal=require('./fixtures/personal-workspace-default').emptyPersonalWorkspaceSnapshot();
   let profileHandler=null,profileRevision='1'.repeat(64);const profiles=new Map(),handoffContexts=new Map();
@@ -54,7 +54,8 @@ async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hi
     }
     if(url.pathname==='/manager/api.php'){
       if(['me','login'].includes(data.action))return reply({ok:true,manager,csrf:'fixture-csrf',projects:[]});
-      if(data.action==='detail')return reply({ok:true,conversation:conversation(data.conversation_id),messages:messages.get(data.conversation_id),...(nativeGhost?{draft_suggestion:suggestions.get(data.conversation_id)||null,ghost_pending:!!ghostProbe&&data.conversation_id===11}:{}),...(handoffContexts.has(Number(data.conversation_id))?{handoff_context:handoffContexts.get(Number(data.conversation_id))}:{}),delivery_failure:deliveryBlocked&&data.conversation_id===11?{category:'suspended',message:'Клиент недоступен в MAX'}:null,supervisor_read:(supervisor||owner)&&data.conversation_id===11,owner_read:owner&&data.conversation_id===11});
+      if(data.action==='detail')return reply({ok:true,conversation:conversation(data.conversation_id),messages:messages.get(data.conversation_id),...(nativeGhost?{draft_suggestion:suggestions.get(data.conversation_id)||null,ghost_pending:!!ghostProbe&&data.conversation_id===11&&!suggestions.get(data.conversation_id)}:{}),...(ghostWatch?{ghost_watch:true}:{}),...(handoffContexts.has(Number(data.conversation_id))?{handoff_context:handoffContexts.get(Number(data.conversation_id))}:{}),delivery_failure:deliveryBlocked&&data.conversation_id===11?{category:'suspended',message:'Клиент недоступен в MAX'}:null,supervisor_read:(supervisor||owner)&&data.conversation_id===11,owner_read:owner&&data.conversation_id===11});
+      if(data.action==='ghost_watch'&&ghostWatch)return reply(await ghostWatch(data));
       if(data.action==='ghost_text_status'&&ghostProbe)return reply(await ghostProbe(data));
       if(data.action==='ghost_text_event'&&nativeGhost)return reply(ghostEvent?await ghostEvent(data):{ok:true,recorded:true});
       if(data.action==='counts')return reply({ok:true,counts:{waiting:{count:2,unread:0},mine:{count:2}}});
@@ -399,6 +400,132 @@ async function refreshGhost(page,state,id,changes={}){
   state.suggestions.set(11,nativeSuggestion(id,changes));
   await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
 }
+async function advanceGhostWatch(page,ms){
+  const watch=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='ghost_watch',{timeout:2500});
+  await page.clock.fastForward(ms);
+  await (await watch).finished();
+}
+for(const width of [390,1440])test('Native Ghost Text watches a quiet chat and replaces a shown draft without push '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});await page.clock.install();
+  let latest=35,ready=false;
+  const state=await setup(page,{nativeGhost:true,
+    ghostWatch:data=>({ok:true,changed:data.latest_message_id!==latest,ready}),
+    ghostProbe:()=>({ok:true,ghost_pending:!ready,draft_suggestion:ready?nativeSuggestion(latest,{latest_message_id:latest,draft:'Готовый ответ'}):null})
+  });
+  const calls=action=>state.calls.filter(x=>x.path==='/manager/api.php'&&x.action===action);
+  const ghost=page.locator('.m2ReplyGhostText');
+  await refreshGhost(page,state,35);
+  await expect(ghost).toBeVisible();
+  await expect.poll(()=>calls('ghost_text_event').length).toBe(1);
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+  const poll=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='detail');
+  await advanceGhostWatch(page,10*60*1000);
+  await (await poll).finished();
+  const before=calls('detail').length;
+  // Only the simulated server changes. No push, selection or manual refresh.
+  latest=36;state.suggestions.delete(11);
+  state.messages.get(11).push({id:latest,sender_type:'customer',text:'А на неделю?'});
+  await advanceGhostWatch(page,1000);
+  await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.messages.at(-1)?.id),{timeout:2000}).toBe(latest);
+  await expect(ghost).toBeHidden();
+  expect(calls('ghost_watch').at(-1)).toEqual({path:'/manager/api.php',action:'ghost_watch',csrf:'fixture-csrf',cabinet:'manager2',conversation_id:11,latest_message_id:35});
+  for(let i=0;i<6;i++)await advanceGhostWatch(page,500);
+  expect(calls('ghost_text_status')).toEqual([]);
+  ready=true;
+  await advanceGhostWatch(page,550);
+  await expect(ghost).toHaveText('Готовый ответ');
+  await page.clock.resume();
+  await expect.poll(()=>calls('ghost_text_event').map(x=>[x.event,x.message_id])).toEqual([['shown',35],['shown',36]]);
+  expect(calls('ghost_text_status')).toHaveLength(1);
+  expect(calls('detail')).toHaveLength(before+1);
+  await expect(page.locator('#replyText')).toHaveValue('');
+  clean(state);
+});
+test('Native Ghost Text watches new messages without touching a manual reply or attachment',async({page})=>{
+  await page.setViewportSize({width:430,height:900});
+  let latest=35;
+  const state=await setup(page,{nativeGhost:true,ghostWatch:data=>({ok:true,changed:data.latest_message_id!==latest,ready:latest>35})});
+  const reply=page.locator('#replyText'),file=page.locator('#mediaSelection');
+  await reply.fill('Пишу свой ответ');
+  await page.locator('#replyFile').setInputFiles({name:'ticket.txt',mimeType:'text/plain',buffer:Buffer.from('fixture')});
+  await expect(file).toContainText('ticket.txt');
+  latest=36;state.messages.get(11).push({id:latest,sender_type:'customer',text:'А на неделю?'});
+  state.suggestions.set(11,nativeSuggestion(latest));
+  await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.messages.at(-1)?.id)).toBe(latest);
+  await expect(reply).toHaveValue('Пишу свой ответ');
+  await expect(file).toContainText('ticket.txt');
+  await expect(page.locator('.m2ReplyGhost')).toBeHidden();
+  expect(state.calls.filter(x=>['ghost_text_status','ghost_text_event'].includes(x.action))).toEqual([]);
+  await reply.fill('');await expect(page.locator('.m2ReplyGhost')).toBeHidden();
+  await file.locator('.mediaRemove').click();
+  await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>[x.event,x.message_id])).toEqual([['shown',36]]);
+  clean(state);
+});
+test('Native Ghost Text watches from zero in an empty conversation',async({page})=>{
+  let latest=0;
+  const state=await setup(page,{nativeGhost:true,ghostWatch:data=>({ok:true,changed:data.latest_message_id!==latest,ready:false})});
+  state.messages.set(11,[]);
+  await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+  await expect.poll(()=>state.calls.some(x=>x.action==='ghost_watch'&&x.latest_message_id===0)).toBe(true);
+  latest=36;state.messages.get(11).push({id:latest,sender_type:'customer',text:'Первый вопрос'});
+  state.suggestions.set(11,nativeSuggestion(latest));
+  await expect(page.locator('.m2ReplyGhostText')).toHaveText(proposal().draft);
+  await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>[x.event,x.message_id])).toEqual([['shown',36]]);
+  clean(state);
+});
+test('Native Ghost Text pauses the watch in a hidden tab and in the mobile inbox',async({page})=>{
+  await page.setViewportSize({width:768,height:900});await page.clock.install();
+  const state=await setup(page,{nativeGhost:true,ghostWatch:()=>({ok:true,changed:false,ready:false})});
+  const count=()=>state.calls.filter(x=>x.action==='ghost_watch').length;
+  await expect.poll(count).toBeGreaterThan(0);
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const hidden=count();
+  await page.clock.fastForward(2*60*1000);expect(count()).toBe(hidden);
+  await page.evaluate(()=>{delete document.hidden;delete document.visibilityState;document.dispatchEvent(new Event('visibilitychange'))});
+  await expect.poll(count).toBeGreaterThan(hidden);
+  await page.locator('#mobileBack').click();
+  await expect(page.locator('#workspaceRoot')).toHaveAttribute('data-mobile-screen','inbox');
+  const inbox=count();
+  await page.clock.fastForward(2*60*1000);expect(count()).toBe(inbox);
+  clean(state);
+});
+test('Native Ghost Text never overlaps a slow watch or applies it to another conversation',async({page})=>{
+  await page.clock.install();
+  let release;
+  const held=new Promise(resolve=>{release=resolve});
+  const state=await setup(page,{nativeGhost:true,ghostWatch:data=>data.conversation_id===11?held:{ok:true,changed:false,ready:false}});
+  const watches=()=>state.calls.filter(x=>x.action==='ghost_watch'&&x.conversation_id===11).length;
+  await expect.poll(watches).toBe(1);
+  await page.evaluate(()=>{AbortController.prototype.abort=function(){}});
+  await page.clock.fastForward(1300);
+  expect(watches()).toBe(1);
+  await openClient(page,12,'Алексей Иванов');
+  const details=()=>state.calls.filter(x=>x.path==='/manager/api.php'&&x.action==='detail').length;
+  const before=details();
+  const late=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='ghost_watch'&&r.request().postDataJSON().conversation_id===11);
+  release({ok:true,changed:true,ready:true});await (await late).finished();
+  await settled(page);
+  expect(details()).toBe(before);
+  expect(watches()).toBe(1);
+  expect(state.calls.filter(x=>['ghost_text_status','ghost_text_event'].includes(x.action))).toEqual([]);
+  clean(state);
+});
+test('Native Ghost Text recovers after a failed watch and avoids repeated empty status loads',async({page})=>{
+  let attempts=0;
+  const state=await setup(page,{nativeGhost:true,
+    ghostWatch:()=>++attempts===1?{ok:false,error:'temporary_unavailable'}:{ok:true,changed:false,ready:true},
+    ghostProbe:()=>({ok:true,ghost_pending:false,draft_suggestion:null})
+  });
+  await expect.poll(()=>attempts).toBeGreaterThanOrEqual(3);
+  await settled(page);
+  expect(state.calls.filter(x=>x.action==='ghost_text_status')).toHaveLength(1);
+  expect(state.calls.filter(x=>x.action==='ghost_text_event')).toEqual([]);
+  clean(state);
+});
 for(const width of [390,1440])test('Native Ghost Text checks readiness without reloading the transcript '+width,async({page})=>{
   await page.setViewportSize({width,height:900});
   let probes=0;
@@ -507,18 +634,21 @@ test('Native Ghost Text still inserts a legacy suggestion without unattributed t
   expect(await page.evaluate(()=>!!WorkspaceV2ReplyEditor.settleGhostEvents(11))).toBe(false);
   clean(state);
 });
-test('Native Ghost Text never accepts a replacement between pointer down and click',async({page})=>{
+for(const gesture of ['pointer','Space','repeated Space'])test('Native Ghost Text never accepts a replacement between '+gesture+' down and click',async({page})=>{
   const state=await setup(page,{nativeGhost:true}),first='a'.repeat(64),second='b'.repeat(64);
   const events=()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>[x.event,x.ghost_id]);
   await refreshGhost(page,state,35,{ghost_id:first});
   await expect.poll(events).toEqual([['shown',first]]);
   const button=page.locator('.m2ReplyGhostAccept');
-  await button.hover();await page.mouse.down();
+  if(gesture==='pointer'){await button.hover();await page.mouse.down()}
+  else{await button.focus();await page.keyboard.down('Space')}
   await refreshGhost(page,state,35,{ghost_id:second});
-  await page.mouse.up();
+  if(gesture==='pointer')await page.mouse.up();
+  else{if(gesture==='repeated Space')await page.keyboard.down('Space');await page.keyboard.up('Space')}
   await expect(page.locator('#replyText')).toHaveValue('');
   await expect.poll(events).toEqual([['shown',first],['shown',second]]);
-  await button.click();
+  if(gesture==='pointer')await button.click();
+  else await button.press('Space');
   await expect.poll(events).toEqual([['shown',first],['shown',second],['accepted',second]]);
   clean(state);
 });

@@ -18,7 +18,7 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $empty=$read();
     $check($empty['counts']['generated']===0&&$empty['counts']['shown_per_generated']===null
         &&$empty['counts']['accepted_per_shown']===null,'empty_ghost_events_has_no_invented_rates');
-    $job=static fn(int $i):string=>'a620d2af8afe'.substr(hash('sha256','ghost-fixture-'.$i),12);
+    $job=static fn(int $i):string=>ManagerPreparedReplyService::automaticJobId(9001,$i);
     $versions=[];
     $prepare=static function(int $i,int $at,int $manager=2,bool $marked=true,int $cid=9001,array $patch=[],
         string $purpose='background',string $status='ready')use($pdo,$job,&$versions):void{
@@ -53,20 +53,22 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     foreach([3=>2150,4=>4010,5=>9550,6=>-1] as $i=>$ms){
         $pdo->prepare("INSERT INTO manager_ghost_trigger_latency VALUES(?,?,1,?,?)")->execute([$job($i),$i,$t*1000-$ms,$t*1000]);
     }
-    $event(3,'shown',$t);$event(3,'shown',$t+1);
+    $event(3,'shown',$t,'manager2',2,['shown_ms'=>$t*1000+225]);
+    $event(3,'shown',$t+1,'manager2',2,['shown_ms'=>$t*1000+1150]);
     $event(3,'accepted',$t+1,'manager3'); // Not yet shown there.
-    $event(3,'shown',$t+2,'manager3');$event(3,'accepted',$t+3,'manager3');$event(3,'accepted',$t+4,'manager3');
+    $event(3,'shown',$t+2,'manager3',2,['shown_ms'=>$t*1000+2850]);
+    $event(3,'accepted',$t+3,'manager3');$event(3,'accepted',$t+4,'manager3');
     foreach(['exact','replaced'] as $result)
         $event(3,'sent_diff',$t+5,'manager3',2,['result'=>$result,'message_id'=>13000001,'accepted'=>true]);
     $prepare(4,$t,0);
     $event(4,'take',$t+1,null,3,['ready'=>true]);$event(4,'take',$t+2,null,2,['ready'=>true]);
-    $event(4,'shown',$t+3,'manager2',3);$event(4,'accepted',$t+4,'manager2',3);
+    $event(4,'shown',$t+3,'manager2',3,['shown_ms'=>$t*1000+3120]);$event(4,'accepted',$t+4,'manager2',3);
     $event(4,'sent_diff',$t+5,'manager2',3,['result'=>'edited','message_id'=>13000002,'accepted'=>true]);
     $prepare(5,$t,0);
     $event(5,'take',$t+1,null,3,['ready'=>false]);$event(5,'take',$t+1,null,3,['ready'=>1]);
     $event(5,'sent_diff',$t+5,'manager2',3,['result'=>'replaced','message_id'=>13000002,'accepted'=>false]);
     $prepare(6,$t,3);
-    $event(6,'shown',$t+1,'manager3',3);
+    $event(6,'shown',$t+1,'manager3',3,['shown_ms'=>$t*1000+1100]);
     $event(6,'sent_diff',$t+2,'manager3',3,['result'=>'replaced','message_id'=>13000003,'accepted'=>false]);
     $prepare(7,$t);
     $event(7,'shown',$t-1);$event(7,'shown',0);$event(7,'shown',$now);
@@ -98,12 +100,19 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $inbound($release,'mismatched',[],9001,'telegram');$inbound($release,'out',[],9001,'max','outbound');
     $inbound($release,'staff',[],9001,'max','inbound','manager');
     foreach([2,15,16,17,18,19] as $cid)$inbound($release,'bad scope',[],$cid);
-    foreach([3,4,5,6] as $i)$pdo->prepare('UPDATE manager_prepared_replies SET latest_message_id=? WHERE job_id=?')->execute([$i,$job($i)]);
+    // At handoff the latest transcript row may be an acknowledgement. The job still binds the original input.
+    foreach([3,4,5,6] as $i)$pdo->prepare('UPDATE manager_prepared_replies SET latest_message_id=? WHERE job_id=?')->execute([$i===4?104:$i,$job($i)]);
+    $pdo->prepare("INSERT INTO manager_ghost_trigger_latency VALUES(?,?,1,?,?)")->execute([$job(8),99,$t*1000-1000,$t*1000]);
     $before=$fingerprint();DialogueReviewTraceStatement::$payloadBytes=0;
     $week=$read();$short=$read('three_days_cursor');$since=$read('since_2175_cursor');$marked=$read('generation_marked_cursor');
     $counts=$week['counts'];$managers=array_column($week['by_manager'],null,'manager_id');$cabs=$week['by_cabinet'];
     $check($week['input_saved_to_draft_ready_seconds']===['measured'=>3,'unmeasured'=>5,'p50'=>4.01,'p90'=>9.55]
         &&$empty['input_saved_to_draft_ready_seconds']['p90']===null,'ghost_timing_excludes_missing_and_negative_measurements');
+    $field='input_saved_to_first_shown_seconds';
+    $check(($cabs['manager2'][$field]??null)===['measured'=>2,'unmeasured'=>1,'p50'=>2.375,'p90'=>7.13,'max'=>7.13,'within_5s'=>1]
+        &&$cabs['manager3'][$field]===['measured'=>1,'unmeasured'=>1,'p50'=>5,'p90'=>5,'max'=>5,'within_5s'=>1]
+        &&$cabs['unknown'][$field]['unmeasured']===2&&$empty['by_cabinet']['manager2'][$field]['max']===null,
+        'ghost_first_impression_latency_by_cabinet_counts_five_seconds_inclusively_and_wait_for_open');
     $check($week['inbound_customer_messages']===4&&$week['inbound_by_channel']===['max'=>3,'telegram'=>1]
         &&$marked['inbound_customer_messages']===4&&$short['inbound_customer_messages']===3&&$since['inbound_customer_messages']===2,
         'ghost_events_count_timestamped_customer_media_and_text_exclude_commands_callbacks_and_bots');
@@ -137,6 +146,15 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     });
     $reject(fn()=>$revoked->inventory(1,$connection,$args),'forbidden');
     $check(!$pdo->inTransaction()&&$before===$fingerprint(),'ghost_events_authorization_rechecked_without_writes');
+    $pdo->prepare("UPDATE manager_ghost_trigger_latency SET incoming_message_id=8 WHERE job_id=?")->execute([$job(8)]);
+    $event(8,'shown',$t+2,'manager2',2,['shown_ms'=>$t*1000+2100]);
+    foreach([(string)($t*1000+21),$t*1000-1,$t*1000+1000] as $invalid){
+        $event(8,'shown',$t,'manager3',2,['shown_ms'=>$invalid]);
+        $report=$read()['by_cabinet'];
+        $check($report['manager3'][$field]['measured']===1&&$report['manager2'][$field]['measured']===2,
+            'ghost_bad_or_missing_initial_timestamp_is_not_replaced_by_a_later_impression');
+        $pdo->exec('DELETE FROM conversation_events WHERE id='.$id);
+    }
     $pdo->prepare('UPDATE manager_prepared_replies SET ghost_id=? WHERE job_id=?')->execute([$versions[4],$job(3)]);
     $reject(fn()=>$read(),'source_changed');
     $pdo->prepare('UPDATE manager_prepared_replies SET ghost_id=? WHERE job_id=?')->execute([$versions[3],$job(3)]);

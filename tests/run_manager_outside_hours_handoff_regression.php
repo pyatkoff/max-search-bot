@@ -51,6 +51,11 @@ exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/fixtures/manager_qu
 echo implode(PHP_EOL,$fixtureOutput).PHP_EOL;
 ohCheck('real dispatch and durable queue regression', $fixtureCode, 0);
 
+$fixtureOutput=[]; $fixtureCode=0;
+exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/fixtures/ghost_dispatch.php').' 2>&1',$fixtureOutput,$fixtureCode);
+echo implode(PHP_EOL,$fixtureOutput).PHP_EOL;
+ohCheck('Ghost starts only after a committed native route', $fixtureCode, 0);
+
 $total = $passed + $failed;
 echo "\n--------------------------\n";
 echo "TOTAL {$total} | PASS {$passed} | FAIL {$failed}\n";

@@ -208,6 +208,114 @@ test('admission keeps the binding in memory only and never silently renews it',a
   assert.equal(calls.length,1);
 });
 
+async function watchSession(reply,version='1') {
+  const {actorId,csrf,binding}=session(), lifetime=new AbortController(), calls=[];
+  let denials=0;
+  const source=await connectManager3({signal:lifetime.signal,onDenied:()=>denials++,fetchImpl:(url,options)=>{
+    if(JSON.parse(options.body).action==='session') {
+      const admission=response({ok:true,actorId,csrf,binding});
+      if(version!==null)admission.headers.set('X-Manager3-Ghost-Watch',version);
+      return admission;
+    }
+    calls.push([url,options]);
+    return reply(options);
+  }});
+  return {source,lifetime,calls,denials:()=>denials};
+}
+
+test('Ghost watch is opt-in at admission and sends only the selected chat and its displayed tail',async()=>{
+  const state={ok:true,changed:true,ready:false};
+  for(const version of [null,'0','2','01','1, 1']) {
+    const {source,calls}=await watchSession(()=>response(state),version);
+    assert.equal(Object.hasOwn(source,'readGhostWatch'),false);
+    assert.deepEqual(calls,[]);
+  }
+  const {source,calls}=await watchSession(()=>response(state));
+  assert.equal(typeof source.readGhostWatch,'function');
+  assert.deepEqual(calls,[]);
+  const {csrf,binding}=session(), signal=new AbortController().signal;
+  const input={conversation_id:101,latest_message_id:0};
+  for(const invalid of [null,{},Object.create(input),{...input,csrf},{...input,actorId:7},{...input,action:'send'},
+    {...input,conversation_id:0},{...input,conversation_id:'101'},{...input,open_unread:true},
+    ...[-1,'9',null,2.5,2**53].map(latest_message_id=>({...input,latest_message_id}))]) {
+    await assert.rejects(source.readGhostWatch(invalid,signal),{message:'manager3_watch_unavailable'});
+  }
+  assert.deepEqual(calls,[]);
+  for(const latest_message_id of [0,45]) {
+    assert.deepEqual(await source.readGhostWatch({...input,latest_message_id},signal),state);
+    const [url,options]=calls.at(-1);
+    assert.equal(url,'/manager/api.php');
+    assert.deepEqual(JSON.parse(options.body),{action:'ghost_watch',csrf,cabinet:'manager3',conversation_id:101,latest_message_id});
+    assert.deepEqual(options.headers,{'Content-Type':'application/json','X-Manager3-Binding':binding});
+    assert.deepEqual([options.method,options.mode,options.credentials,options.redirect,options.cache],
+      ['POST','same-origin','same-origin','error','no-store']);
+  }
+  assert.equal(calls.length,2);
+});
+
+test('a live conversation returned for another viewer revokes local admission',async()=>{
+  const {source,denials}=await watchSession(()=>response({...detail,viewer_id:8}));
+  await denied(source.readConversation(selection,new AbortController().signal));
+  assert.equal(denials(),1);
+});
+
+test('Ghost watch accepts only a private status response, without draft content, and never retries on its own',async()=>{
+  const state={ok:true,changed:false,ready:true}, signal=new AbortController().signal;
+  for(const reply of [()=>{throw new Error('PRIVATE')},()=>new Response('PRIVATE',{headers}),
+    ()=>new Response(JSON.stringify(state)),()=>new Response('',{status:503}),
+    ...[null,{ok:true},{...state,ready:1},{...state,changed:null},{...state,ok:false},{...state,draft:'PRIVATE'}]
+      .map(value=>()=>response(value))]) {
+    const {source,calls,denials}=await watchSession(reply);
+    await assert.rejects(source.readGhostWatch({conversation_id:101,latest_message_id:8},signal),error=>{
+      assert.equal(error.message,'manager3_watch_unavailable');
+      assert.equal(error.cause,undefined);
+      return true;
+    });
+    assert.equal(calls.length,1);
+    assert.equal(denials(),0);
+  }
+});
+
+for(const watching of [true,false]) {
+  const operation=watching?'Ghost watch':'live conversation';
+  const invoke=(source,signal)=>watching?
+    source.readGhostWatch({conversation_id:101,latest_message_id:8},signal):source.readConversation(selection,signal);
+  const error={message:watching?'manager3_watch_unavailable':'manager3_read_unavailable'};
+  test(operation+' closes the current admission on access loss, never on a late response or server error',async()=>{
+    for(const status of [401,403,404,503]) {
+      for(const cancel of ['none','chat','session']) {
+        const chat=new AbortController();
+        let release;
+        const {source,lifetime,denials}=await watchSession(()=>new Promise(resolve=>release=resolve));
+        const pending=invoke(source,chat.signal);
+        if(cancel==='chat')chat.abort();
+        if(cancel==='session')lifetime.abort();
+        release(new Response('',{status}));
+        await assert.rejects(pending,error);
+        assert.equal(denials(),cancel==='none'&&status!==503?1:0);
+      }
+    }
+  });
+  test(operation+' ignores a cancelled selection before I/O and after delayed decoding',async()=>{
+    for(const cancel of ['before','chat','session']) {
+      const chat=new AbortController();
+      const {source,lifetime,calls}=await watchSession(()=>{
+        const reply=response(watching?{ok:true,changed:true,ready:true}:detail);
+        const decode=reply.json.bind(reply);
+        reply.json=async()=>{
+          const value=await decode();
+          (cancel==='session'?lifetime:chat).abort();
+          return value;
+        };
+        return reply;
+      });
+      if(cancel==='before')chat.abort();
+      await assert.rejects(invoke(source,chat.signal),error);
+      assert.equal(calls.length,cancel==='before'?0:1);
+    }
+  });
+}
+
 test('only admitted Ghost impressions and insertions use the separate event endpoint, in order',async()=>{
   const {actorId,csrf,binding}=session(), calls=[];
   const controller=new AbortController();

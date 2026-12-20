@@ -765,20 +765,40 @@ footer and editing stay with the constructor owner.
 
 Формат из восьми полей сохранён. Изменение точных инструкций меняет существующую `instruction_revision`; сохранённый ответ со старой версией недоступен через обычное чтение без изменения его записи, срока хранения или очереди. Проверки с подставным ответом проверяют контракт и интерфейс, а не качество живой модели. Клиентские переписки в публичные тесты и PR не включаются.
 
-### Manager2 Ghost Text copilot and audit pairs
+### Manager2 and Manager3 Ghost Text copilot and audit pairs
 
 The AnyTour MAX/Telegram webhook detaches the existing preparation worker for
-an already routed conversation after recording the input and before manager
-Web Push delivery. Inputs routed later in the webhook start after handling.
-New inputs record a 300 ms burst window in «Ожидают» and «Мои».
+an already routed conversation after recording the input and resolving the
+source, before manager Web Push delivery. An AI-to-manager handoff can start
+as soon as the waiting transition commits. The private handoff receipt may
+follow the request without revoking its draft. A burst needs an uninterrupted
+set of customer messages and the recorded handoff boundary. Only the newest
+input may be shown. Phone handling in the waiting queue retains its own flow.
+New inputs record zero delay in «Ожидают» and «Мои».
 Previously stored windows are honored. The latest eligible
 message and current preparation policy are rechecked before claiming the job
 and before saving. Opening an owned chat can enqueue a missing draft.
 The minute tick is the fallback.
 A completed waiting draft can follow an authorized take of the same input.
-An open editor briefly probes the exact latest input for a ready suggestion.
-A retired automatic job ends the probes while its deduplication key is retained.
+Manager2 opts in via the owned detail flag `ghost_watch`. Manager3 opts in via
+`X-Manager3-Ghost-Watch: 1` on a fresh session. The active conversation
+checks for changes every 900 ms, or 450 ms while awaiting a recent answer.
+The lightweight read returns only two flags. A change requires a fresh
+authorized conversation read. Stale responses cannot replace manual input.
+An active old tab needs the new assets once. There is no hourly expiry for
+the current Ghost. Previously issued private previews retain their own expiry.
 No background entry point delivers a reply.
+
+The five-second target applies to an open, foreground, eligible chat.
+When the server can independently produce a useful answer from verified
+facts, the fast model gets up to 3.5 seconds from webhook receipt. A transport
+timeout or an empty selection/offer decision can use that local answer.
+No-contact decisions remain final. No safe local answer means the usual
+provider fallback can finish later. Delivery, congestion and browser scheduling
+can also extend the interval. Use `by_cabinet.*.input_saved_to_first_shown_seconds`
+in the private Ghost events report to count measured first impressions within
+five seconds. This includes time until opening the chat and recording the event.
+Unmeasured impressions and unseen drafts do not supply durations.
 
 The fast Sol response has a 240-token output limit and a two-field schema
 (`next_action`, `draft`). It has no model-authored rationale. The transport
@@ -786,7 +806,7 @@ reports cache tokens only when the provider supplies them. The private
 `manager_ghost_sol_metrics` row joins the same preparation job to
 server-side webhook, recording, model start and observed ready times in
 milliseconds. Only a committed usable draft supplies a ready timestamp.
-`fallback_attempted` separates Qwen fallback from Sol. Sol timings record
+`fallback_attempted` distinguishes local or Qwen fallback from Sol. Sol timings record
 transport time to first byte and total time, with token timing unavailable.
 The existing scheduled shadow reader excludes automatic Ghost Text jobs.
 Their frozen input receipts remain available for offline comparison.
