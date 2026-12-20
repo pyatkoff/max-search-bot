@@ -1,4 +1,4 @@
-"""Fixed-account, two-call, GET-method-only Direct feeds preflight.
+"""Fixed-account, five-call, GET-method-only Direct feeds preflight.
 
 Stream over the established strict-pinned SSH path; stdout is private input to
 the encrypted report runner. No installed application imports or database use.
@@ -34,7 +34,18 @@ FEED_PAYLOAD = {'method': 'get', 'params': {
                    'NumberOfItems', 'CampaignIds'],
     'UrlFeedFieldNames': ['Url', 'RemoveUtmTags'],
     'Page': {'Limit': 50, 'Offset': 0}}}
-FIXED_CALLS = (('clients', CLIENT_PAYLOAD), ('feeds', FEED_PAYLOAD))
+COHORT = (715826855,715826790,715778593,715826656)
+def select(keys, **options):
+    return {'method':'get','params':{'SelectionCriteria':{keys:list(COHORT)},'Page':{'Limit':1000,'Offset':0},**options}}
+CAMP = select('Ids', FieldNames=['Id','State','Status','Type'],
+              UnifiedCampaignFieldNames=['CounterIds','PriorityGoals','BiddingStrategy'],
+              TextCampaignFieldNames=['CounterIds','PriorityGoals','BiddingStrategy'])
+ADS = select('CampaignIds',FieldNames=['Id','CampaignId','AdGroupId','Type','State','Status'],
+             ShoppingAdFieldNames=['FeedId','FeedProcessingStatus','FeedFilterConditions'],
+             ListingAdFieldNames=['FeedId','FeedProcessingStatus','FeedFilterConditions'])
+GROUPS = select('CampaignIds',FieldNames=['Id','CampaignId','Type','Status','ServingStatus'],
+                TextAdGroupFeedParamsFieldNames=['FeedId'])
+FIXED_CALLS = (('clients', CLIENT_PAYLOAD), ('feeds', FEED_PAYLOAD), ('campaigns',CAMP), ('ads',ADS), ('adgroups',GROUPS))
 
 
 class SafeError(Exception):
@@ -163,7 +174,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class API:
-    """Exactly the two fixed read calls, in order; no automatic retry."""
+    """Exactly the five fixed read calls, in order; no automatic retry."""
 
     def __init__(self, token, deadline, report):
         self._token = token
@@ -253,7 +264,8 @@ def collect(api, report):
     seen = set()
     matches = []
     # Preserve only the relevant import results and aggregate visibility of source types.
-    expected = (715826855,715826790,715778593,715826656)
+    expected = COHORT
+    mapping = {}
     histogram = {}
     report['responses'] = {'matches':matches, 'sources':histogram}
     for feed in feeds:
@@ -279,6 +291,7 @@ def collect(api, report):
         items=campaigns.get('Items') if type(campaigns) is dict else ([] if campaigns is None else None)
         valid=type(items) is list and all(type(n) is int and n>0 for n in items)
         overlap=[k+1 for k,n in enumerate(expected) if valid and n in items]
+        mapping[feed['Id']]=kind if kind!='none' and raw=='https://app.anytoour.ru/feed/hotel-posts-'+kind+'.xml' else 'other'
         if kind=='none' and not overlap:
             continue
         stamp=feed.get('UpdatedAt')
@@ -292,6 +305,54 @@ def collect(api, report):
     if feed_body['result'].get('LimitedBy') is not None:
         fail('FEED_CATALOG_TRUNCATED')
     report['feed_catalog_complete'] = True
+    stats = {'campaigns':{},'ads':{},'groups':{}}
+    report['cohort']=stats
+    def goal_ids(v):
+        if isinstance(v,dict):
+            for k,sub in v.items():
+                if k in ('GoalId','GoalIds') and type(sub) in (str,int) and str(sub).isdigit():
+                    yield int(sub)
+                else:
+                    yield from goal_ids(sub)
+        elif isinstance(v,list):
+            for sub in v:
+                yield from goal_ids(sub)
+    def feed_id(source):
+        if source is None:return 'none'
+        return mapping.get(source,'unmapped')
+    def aggregate(service,rows,label):
+        data=rows['result']
+        if data.get('LimitedBy') is not None or not isinstance(data.get(label),list) or len(data[label])>1000:
+            fail('COHORT_INCOMPLETE')
+        known=set()
+        for row in data[label]:
+            oid=row.get('Id')
+            cid=oid if service=='campaigns' else row.get('CampaignId')
+            if cid not in COHORT or type(oid) is not int or oid in known:
+                fail('COHORT_MISMATCH')
+            known.add(oid)
+            index=str(COHORT.index(cid)+1)
+            typ=enum(row.get('Type'))
+            if service=='campaigns':
+                x=row.get('UnifiedCampaign') or row.get('TextCampaign') or {}
+                goals=set(goal_ids(x))
+                stats[service][index]=dict(state=enum(row.get('State')),status=enum(row.get('Status')),type=typ,
+                    counter=98615635 in ((x.get('CounterIds') or {}).get('Items') or []),
+                    max2_goals=sorted({687931224,687941321}&goals),other_goals=len(goals-{687931224,687941321}))
+            else:
+                if service=='ads':
+                    link=row.get('ShoppingAd') or row.get('ListingAd') or {}
+                    filters=bool((link.get('FeedFilterConditions') or {}).get('Items'))
+                    state=enum(row.get('State'))+'/'+enum(link.get('FeedProcessingStatus'))+('/filtered' if filters else '')
+                else:
+                    link=row.get('TextAdGroupFeedParams') or {}
+                    state=enum(row.get('ServingStatus'))
+                sig='/'.join([index,typ,enum(row.get('Status')),state,feed_id(link.get('FeedId'))])
+                stats[service][sig]=stats[service].get(sig,0)+1
+        if service=='campaigns' and known!=set(COHORT):stats['missing']=len(set(COHORT)-known)
+    aggregate('campaigns',api.post('campaigns',CAMP),'Campaigns')
+    aggregate('ads',api.post('ads',ADS),'Ads')
+    aggregate('groups',api.post('adgroups',GROUPS),'AdGroups')
 
 
 def main():
