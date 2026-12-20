@@ -54,7 +54,7 @@ final class ManagerGhostQuickReply
             $draft=self::independentAnswer($text,$context['verified_company_facts']??[]);
         }
         if($draft===null){
-            $selection=self::newSelection($rows,$context);
+            $selection=self::familyOffer($rows,$context)??self::newSelection($rows,$context);
             if($selection===null)return null;
             [$draft,$ids,$kind]=$selection;
         }
@@ -124,6 +124,44 @@ final class ManagerGhostQuickReply
             if($code!==null)return 'В карточке указано '.self::MEALS[$code].'.';
         }
         return null;
+    }
+
+    /** A completed intake can already establish why the advertised amount does not cover this family. */
+    private static function familyOffer(array $rows,array $context): ?array
+    {
+        $state=$context['ghost_trip_state']??[];
+        $posts=$context['origin_posts']??[];
+        $post=$posts['current']??null;
+        if(($state['crm_stage']??null)!=='new'||!empty($state['boundary_message_id'])
+            ||!empty($state['priced_draft_variants'])||!empty($state['sent_card_message_ids'])
+            ||!empty($state['sent_link_message_ids'])||!empty($context['working_selection'])
+            ||!empty($context['selection_snapshots'])||!empty($context['request_profile'])
+            ||($posts['status']??null)!=='available'||($post['unavailable']??null)!==false
+            ||($post['text_truncated']??null)!==false||empty($post['entry_id'])||empty($post['version_id'])
+            ||!is_string($post['text']??null)||count($rows)<6)return null;
+
+        // Only the explicit text in the current publication. Never quote a price, infer
+        // terms from its photo or reuse the historical post when the current one is absent.
+        $offer=mb_strtolower($post['text'],'UTF-8');
+        if(!preg_match('/^\h*предложение для двоих взрослых с вылетом из \p{L}/mu',$offer)
+            ||!preg_match('/\d[\d\h]{3,}\h*(?:₽|руб\b|рублей\b|rub\b)/u',$offer)
+            ||preg_match_all('/взросл|двоих/u',$offer)!==2
+            ||preg_match('/реб[её]н|дет(?:ск|ьми|ей|и|ям|ях)|семейн|малыш|\bchd\b/u',$offer))return null;
+        foreach($rows as $m){
+            if(!in_array($m['sender_type'],['customer','ai'],true)||!empty($m['media_unread']))return null;
+            if($m['sender_type']==='customer'&&preg_match('/не пишите|не писать|не связывайтесь|отмен|отказ|не актуаль|неактуаль/iu',$m['text']))return null;
+        }
+        $tail=array_slice(array_values($rows),-6);
+        require_once __DIR__.'/MissingFieldQuestionService.php';
+        foreach(['adults','children','child_ages'] as $i=>$field){
+            if($tail[2*$i]['sender_type']!=='ai'||$tail[2*$i]['text']!==MissingFieldQuestionService::question($field)
+                ||$tail[2*$i+1]['sender_type']!=='customer')return null;
+        }
+        if(!preg_match('/\A[1-6]\z/u',trim($tail[1]['text']))
+            ||!preg_match('/\A(?:1|один)(?:\h+реб[её]нок)?\z/iu',trim($tail[3]['text']))
+            ||!preg_match('/\A(?:[0-9]|1[0-7])\z/u',trim($tail[5]['text'])))return null;
+        return ['В публикации указана стоимость для двоих взрослых. Для поездки с ребёнком нужен отдельный расчёт на всю семью с учётом возраста ребёнка и размещения.',
+            array_column($tail,'id'),'prepare_selection'];
     }
 
     /** Only a fully parsed first enquiry. Unknown words, corrections and duplicate fields defer to the model. */
