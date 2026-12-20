@@ -1,0 +1,278 @@
+name: MAX2 cross-check eight hotel identities in three registered MAX channels
+on:
+  push:
+    branches: [audit/max2-three-channel-8-read-20261220]
+    paths: ['.github/workflows/max2-three-channel-8-read.yml']
+permissions:
+  contents: read
+concurrency:
+  group: anytour-issue-1566-registry-read
+  cancel-in-progress: false
+jobs:
+  registry:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.event.repository.id == 1342493152 &&
+      github.actor == 'pyatkoff' && github.event.sender.id == 226193297 &&
+      github.triggering_actor == 'pyatkoff' &&
+      github.event.before == 'b7068ae1eeabe2727ba0374742f6bcde142f1ff8' &&
+      github.event.created == false && github.event.deleted == false &&
+      github.event.forced == false && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Verify the exact audit delta and unmodified branch before loading connection material
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/main --jq .object.sha)" = 'b7068ae1eeabe2727ba0374742f6bcde142f1ff8'
+          test "$(gh api repos/pyatkoff/max-search-bot/git/ref/heads/audit/max2-three-channel-8-read-20261220 --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/pyatkoff/max-search-bot/commits/$GITHUB_SHA" --jq '.parents|map(.sha)|join(",")')" = 'b7068ae1eeabe2727ba0374742f6bcde142f1ff8'
+          test "$(gh api "repos/pyatkoff/max-search-bot/commits/$GITHUB_SHA" --jq '.files|map(.filename)|join(",")')" = '.github/workflows/max2-three-channel-8-read.yml'
+      - name: Prepare the bounded eligibility check with no production writes
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir pub
+          cat > pub/read-only.php <<'PHP'
+          <?php
+          declare(strict_types=1);
+          // No endpoint execution, no provider calls, no application writes. CLI input only.
+          // Three known AnyTour MAX channels, eight public hotels, aggregate counts only.
+          // The current registry is observed in one read-only transaction. Only counters leave it.
+          ini_set('display_errors','0');
+          ini_set('log_errors','0');
+          const APP='/var/www/anytoour/data/www/app.anytoour.ru';
+          const HEAD='b7068ae1eeabe2727ba0374742f6bcde142f1ff8';
+          const MAP='c5ee090912b5e20402a46b79294137ef3045a02b1dd37abf4a1f9cb5fae50172';
+          const OPERATIONS='/var/www/anytoour/data/channel-post-operations';
+          const SCOPED_SQL=<<<'SQL'
+          SELECT channel_name, COUNT(DISTINCT pub) AS scoped,
+            COUNT(DISTINCT CASE WHEN readable=0 THEN pub END) AS unreadable,
+            SUM(CASE WHEN pub=existing_pub AND channel_name='channel_anytour' AND url_sha=original_sha THEN 1 ELSE 0 END) AS known_cross,
+            COUNT(DISTINCT CASE WHEN pub<>existing_pub AND (name_hit=1 OR tv_hit=1 OR local_hit=1) THEN pub END) AS other_candidates,
+            COUNT(DISTINCT CASE WHEN pub<>existing_pub AND name_hit=1 THEN pub END) AS title_match,
+            COUNT(DISTINCT CASE WHEN pub<>existing_pub AND tv_hit=1 THEN pub END) AS tvid_match,
+            COUNT(DISTINCT CASE WHEN pub<>existing_pub AND local_hit=1 THEN pub END) AS catalog_match,
+            COUNT(DISTINCT CASE WHEN pub<>existing_pub AND name_hit=1 AND tv_hit=1 AND sent=1 AND url_ok=1 THEN tv END) AS possible_bindings
+          FROM (
+            SELECT public_fields.*,target_hotels.*,
+              CASE WHEN LOWER(caption) REGEXP hotel_name THEN 1 ELSE 0 END AS name_hit,
+              CASE WHEN tv IN (cat_id, tv_id, tv_hotel_id)
+                     OR logical_id REGEXP CONCAT('^commercial-(main-)?hotel-',tv,'-v[1-9][0-9]*$')
+                   THEN 1 ELSE 0 END AS tv_hit,
+              CASE WHEN aid IN (cat_id,tv_id,tv_hotel_id)
+                     OR logical_id REGEXP CONCAT('^commercial-(main-)?hotel-',aid,'-v[1-9][0-9]*$')
+                   THEN 1 ELSE 0 END AS local_hit,
+              CASE WHEN post_url REGEXP CONCAT('^https://max[.]ru/',channel_name,'/[a-zA-Z0-9_-]{11}$') THEN 1 ELSE 0 END AS url_ok,
+              SHA2(post_url,256) AS url_sha
+            FROM (
+              SELECT scoped_versions.channel_name, pub, sent,
+                CASE WHEN snap IS NULL THEN 0 ELSE 1 END AS readable,
+                JSON_UNQUOTE(JSON_EXTRACT(snap,'$.metadata.hotel_catalog_id')) AS cat_id,
+                JSON_UNQUOTE(JSON_EXTRACT(snap,'$.metadata.tourvisor_id')) AS tv_id,
+                JSON_UNQUOTE(JSON_EXTRACT(snap,'$.metadata.tourvisor_hotel_id')) AS tv_hotel_id,
+                JSON_UNQUOTE(JSON_EXTRACT(snap,'$.metadata.logical_id')) AS logical_id,
+                JSON_UNQUOTE(JSON_EXTRACT(snap,'$.post_url')) AS post_url,
+                JSON_UNQUOTE(JSON_EXTRACT(snap,'$.text')) AS caption
+              FROM (
+                SELECT CASE pc.channel_id WHEN '-80492244209683' THEN 'channel_anytour'
+                                         WHEN '-72182945320979' THEN 'channel_anytoour'
+                                         WHEN '-68765999669267' THEN 'anytour' END AS channel_name,
+                       pp.id AS pub,
+                       (v.state='sent' AND v.claim_token IS NULL AND v.claimed_at IS NULL AND pp.external_message_id<>'') AS sent,
+                       CASE WHEN OCTET_LENGTH(v.snapshot_json)<=131072 AND JSON_VALID(v.snapshot_json)
+                            THEN v.snapshot_json ELSE NULL END AS snap
+                FROM projects p
+                JOIN post_channels pc ON pc.project_id=p.id
+                JOIN post_publications pp ON pp.post_channel_id=pc.id
+                LEFT JOIN post_versions v ON v.id=pp.current_version_id AND v.publication_id=pp.id
+                WHERE BINARY p.project_key='anytour' AND BINARY pc.platform='max'
+                  AND BINARY pc.channel_id IN ('-80492244209683','-72182945320979','-68765999669267')
+              ) AS scoped_versions
+            ) AS public_fields
+            CROSS JOIN (
+              SELECT '228' AS tv, '69' AS aid, 140 AS existing_pub, '2c672c67f55e19c6c8e662877a0dc19811f5ef2624ec2cc02ae29c5f62ceb528' AS original_sha, 'carina[ -]+beach|карина[ -]+бич' AS hotel_name
+              UNION ALL SELECT '516' AS tv, '238' AS aid, 135 AS existing_pub, '5ebec172ed77a7e2588c912cb39db8bccaa3c2ba601d7a790b16b2a04c68cc9b' AS original_sha, 'uni[ -]+sharm|karma[ -]+eastotels|юни[ -]+шарм' AS hotel_name
+              UNION ALL SELECT '877' AS tv, '390' AS aid, 122 AS existing_pub, '77898300f9c8bd60a683aa1f7325ac33cb88154ba01d7cb91dbf2445bc2888ba' AS original_sha, 'heritage[ -]+village|херит(е|э)й?дж[ -]+вил' AS hotel_name
+              UNION ALL SELECT '1554' AS tv, '740' AS aid, 139 AS existing_pub, '629732606d3adf5e3651aa5cc4b833e840a445a800f4a74a6c4f5786036dd997' AS original_sha, 'marmara[ -]+antalya|мармара[ -]+антал' AS hotel_name
+              UNION ALL SELECT '1654' AS tv, '4113' AS aid, 121 AS existing_pub, '5ef6d59b2693ad702d1244480519e122b712c0ed87da4ddb8e1b3f03b54a5d8d' AS original_sha, 'baia[ -]+bodrum|бая[ -]+бодрум|байя[ -]+бодрум' AS hotel_name
+              UNION ALL SELECT '2077' AS tv, '4491' AS aid, 123 AS existing_pub, '7d897433b9c4bb2d9ef42fc343858d261db859239e22f0c68689d8b1b1ada705' AS original_sha, 'westin[ -]+siray|вестин[ -]+сира' AS hotel_name
+              UNION ALL SELECT '3726' AS tv, '7854' AS aid, 128 AS existing_pub, '4fc847669a80f09e04c8249a694a5a22918f211f01c0ef762ebdd76a2b5fab5a' AS original_sha, 'evripidis|эврипидис|еврипидис' AS hotel_name
+              UNION ALL SELECT '3737' AS tv, '7857' AS aid, 133 AS existing_pub, '97c89a732072235cb666db6b097ba7532c823be172b4646e0b6e2a60d8dd66b4' AS original_sha, 'olea[ -]+garden|sithonia[ -]+village|олеа[ -]+гарден|ситония[ -]+вил' AS hotel_name
+            ) AS target_hotels
+          ) AS evaluated
+          GROUP BY channel_name
+          ORDER BY channel_name
+          SQL;
+          function check(bool $c):void{if(!$c)throw new RuntimeException('check');}
+          function currentApp(string &$stage):void{
+              $stage='app_directory';
+              check(PHP_SAPI==='cli' && getcwd()===APP && realpath(APP)===APP);
+              foreach(['rev-parse HEAD'=>HEAD,'status --porcelain --untracked-files=no'=>'']as $command=>$want){
+                  $stage=$want===''?'app_tree':'app_sha';$lines=[];exec('GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false '.$command.' 2>/dev/null',$lines,$status);
+                  check($status===0&&implode("\n",$lines)===$want);
+              }
+              $stage='app_map';check(hash_file('sha256',APP.'/resources/max2-common-v2/canonical-map-v1055.json')===MAP);
+          }
+          function observe(PDO $pdo,string &$stage):array{
+              check($pdo->inTransaction());
+              $stage='three_channel_inventory';
+              $rows=$pdo->query(SCOPED_SQL)->fetchAll(PDO::FETCH_ASSOC);
+              $stage='validate_counts';
+              $summary=[];
+              foreach($rows as $record){
+                  $ch=$record['channel_name']??'';
+                  check(in_array($ch,['anytour','channel_anytour','channel_anytoour'],true)&&!isset($summary[$ch]));
+                  $counts=[];
+                  foreach(["scoped", "unreadable", "known_cross", "other_candidates", "title_match", "tvid_match", "catalog_match", "possible_bindings"] as $k){
+                      $n=$record[$k]??null;
+                      check((is_string($n)||is_int($n))&&preg_match('~\A[0-9]{1,6}\z~D',(string)$n)===1);
+                      $counts[$k]=(int)$n;
+                  }
+                  check($counts['scoped']>0&&$counts['known_cross']<=8&&$counts['possible_bindings']<=8);
+                  $summary[$ch]=$counts;
+              }
+              check(count($summary)===3);
+              return ['app_writes'=>0,'provider_calls'=>0,'hotels'=>8,'channels'=>$summary];
+          }
+          function main():void{
+              $stage='app_identity';$db=null;$lock=null;$out=[];$ok=false;
+              ob_start();
+              try{
+                  currentApp($stage);
+                  $stage='price_lease';
+                  $path=OPERATIONS.'/monitor-price-after-collection-v1.jsonl';
+                  check(realpath($path)===$path&&!is_link($path)&&is_file($path));
+                  $stage='price_lock';$lock=fopen($path,'rb');check(is_resource($lock)&&flock($lock,LOCK_SH|LOCK_NB));
+                  $stage='bootstrap';
+                  require APP.'/config.php';
+                  $stage='project_config';require_once APP.'/services/ProjectConfig.php';
+                  $stage='db_config';require_once APP.'/services/ConversationDb.php';
+                  $stage='project_scope';check(ProjectConfig::projectId()==='anytour');
+                  $stage='db_ready';check(ConversationDb::isConfigured());
+                  $stage='db_connect';$db=ConversationDb::connection();
+                  $stage='db_initial_state';check($db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'&&!$db->inTransaction());
+                  $stage='read_only';
+                  $db->exec('SET SESSION TRANSACTION READ ONLY');
+                  $stage='transaction';check($db->beginTransaction());
+                  $stage='select';
+                  $out=observe($db,$stage);$stage='rollback';
+                  check($db->inTransaction()&&$db->rollBack());
+                  $stage='app_recheck';currentApp($stage);
+                  $ok=true;
+              }catch(Throwable $e){
+                  $code=match(true){
+                      $e instanceof PDOException=>'pdo',
+                      $e instanceof TypeError=>'type',
+                      $e instanceof JsonException=>'json',
+                      $e instanceof Error=>'php',
+                      $e instanceof RuntimeException=>'check',
+                      default=>'runtime',
+                  };
+                  $state=$e instanceof PDOException?(string)($e->errorInfo[0]??$e->getCode()):'';
+                  $native=$e instanceof PDOException?(int)($e->errorInfo[1]??0):0;
+                  $out=['stopped'=>$stage,'code'=>$code,
+                        'sqlstate'=>preg_match('~\A[A-Z0-9]{5}\z~D',$state)?$state:'none',
+                        'driver_code'=>$native>0&&$native<=99999?$native:0,
+                        'recipe_line'=>$e->getFile()===__FILE__?$e->getLine():0];
+              }
+              finally{
+                  try{if($db instanceof PDO&&$db->inTransaction())$db->rollBack();}catch(Throwable $ignored){}
+                  if(is_resource($lock))fclose($lock);
+                  ob_end_clean();
+              }
+              echo json_encode($out,JSON_THROW_ON_ERROR),"\n";
+              exit($ok?0:2);
+          }
+          main();
+          PHP
+          echo 'faaf4440d4a98e67bd4ece07455ae9580e564bb117916ac2afe6d3743ca86705  pub/read-only.php' | sha256sum -c
+          php -l pub/read-only.php
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Read current public publication eligibility in one read-only transaction
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          options=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10
+                   -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                   -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts")
+          rc=0
+          ssh "${options[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; cd /var/www/anytoour/data/www/app.anytoour.ru; php' < pub/read-only.php > pub/registry.json || rc=$?
+          export MAX2_READ_EXIT="$rc"
+          python3 - <<'PY'
+          import json,pathlib,os
+          rc=int(os.environ['MAX2_READ_EXIT'])
+          try:
+              raw=pathlib.Path('pub/registry.json').read_bytes()
+              if not 1<=len(raw)<=8192: raise ValueError()
+              r=json.loads(raw)
+              if not isinstance(r,dict): raise ValueError()
+          except (ValueError,OSError):
+              print('MAX2_THREE_CHANNEL_STOP',dict(stopped='remote_output',code='empty_or_invalid_json',exit=rc))
+              raise SystemExit(2)
+          if rc or 'stopped' in r:
+              import re
+              stages=["app_directory", "app_identity", "app_map", "app_recheck", "app_sha", "app_tree", "bootstrap", "db_config", "db_connect", "db_initial_state", "db_ready", "price_lease", "price_lock", "project_config", "project_scope", "read_only", "rollback", "select", "three_channel_inventory", "transaction", "validate_counts"]
+              safe={'stopped':'unexpected_exit','code':'unrecognized','exit':rc}
+              if r.get('stopped')in stages:safe['stopped']=r['stopped']
+              if r.get('code')in ['pdo','type','json','php','check','runtime']:safe['code']=r['code']
+              if re.fullmatch('[A-Z0-9]{5}',str(r.get('sqlstate'))):safe['sqlstate']=r['sqlstate']
+              for k in ('driver_code','recipe_line'):
+                  if type(r.get(k))is int and 0<=r[k]<=99999:safe[k]=r[k]
+              print('MAX2_THREE_CHANNEL_STOP',json.dumps(safe,sort_keys=True))
+              raise SystemExit(2)
+          assert set(r)=={'app_writes','provider_calls','hotels','channels'}
+          assert r['app_writes']==r['provider_calls']==0 and r['hotels']==8
+          assert set(r['channels'])=={'anytour','channel_anytour','channel_anytoour'}
+          for name,counters in r['channels'].items():
+              assert set(counters)==set(["scoped", "unreadable", "known_cross", "other_candidates", "title_match", "tvid_match", "catalog_match", "possible_bindings"])
+              assert all(type(count)is int and 0<=count<=999999 for count in counters.values())
+              assert 0<counters['scoped'] and counters['possible_bindings']<=8 and counters['known_cross']<=8
+          print('MAX2_THREE_CHANNEL_READ',json.dumps(r,sort_keys=True))
+          if r['channels']['channel_anytour']['known_cross']!=8 or any(
+              x['unreadable'] or x['other_candidates'] for x in r['channels'].values()):
+              raise SystemExit('MANUAL_REVIEW_REQUIRED')
+          PY
+      - name: Remove runner connection material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" pub/read-only.php pub/registry.json
