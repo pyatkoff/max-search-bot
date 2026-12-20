@@ -56,6 +56,12 @@ $context = (string)file_get_contents($root.'/docs/CODEX_CONTEXT.md');
 contractCheck('task routing links to verification depth',
     strpos(contractSection($start, '## Task routing'), '(docs/CODEX_CONTEXT.md#verification-depth)') !== false
     && trim(contractSection($context, '## Verification depth')) !== '');
+$checks = contractSection($context, '## Execution checks');
+contractCheck('task routing includes execution checks',
+    str_contains(contractSection($start, '## Task routing'), '(docs/CODEX_CONTEXT.md#execution-checks)'));
+foreach (['Required steps', 'Watching CI', 'Access blockers'] as $heading) {
+    contractCheck("execution checks cover {$heading}", str_contains($checks, "### {$heading}\n"));
+}
 contractCheck('resume points to the current checkpoint journal',
     strpos($resume, '[#1122](https://github.com/pyatkoff/max-search-bot/issues/1122)') !== false);
 contractCheck('roadmap is not permanent knowledge store',

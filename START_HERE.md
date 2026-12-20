@@ -25,7 +25,8 @@ for the affected behavior. Historical PRs and old chats grant no authority.
 ## Task routing
 
 Read each applicable section before acting. Choose [verification depth](docs/CODEX_CONTEXT.md#verification-depth)
-by risk and evidence. Keep all mandatory checks.
+by risk and evidence. Apply [execution checks](docs/CODEX_CONTEXT.md#execution-checks)
+to dependent commands, CI waits and remote access. Keep all mandatory checks.
 
 - Autopilot and diagnostics — [execution loop](docs/AUTOPILOT.md),
   [private evidence](docs/AGENT_TASKS.md#private-evidence), [operations](docs/OPERATIONS.md).

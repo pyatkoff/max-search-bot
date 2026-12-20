@@ -49,6 +49,71 @@ For a new lesson, record the failure, the exception and the verification
 in the existing task. Check another case before generalizing. Preserve the
 original evidence and report partial results separately from completion.
 
+## Execution checks
+
+### Required steps
+
+For dependent work, check each required exit before starting the next step.
+Use separate commands or a checked script. For a simple Bash pipeline use
+`bash -euo pipefail` and explicitly handle conditionals, expected nonzero
+results and background jobs. Test helpers and shell wrappers can hide errors.
+Check the full result for the expected tests, missing input and inner failures.
+An exception printed by an expected negative test needs context.
+
+For example, from the repository root, use the function defined above.
+Check the entire fresh report against the planned eleven unittest cases.
+Revisit the count and format when that plan changes. Unexpected output
+requires inspection even with a zero exit.
+
+```bash
+task_context run -- bash -euo pipefail -s <<'CHECKS'
+python3 -B tests/test_codex_context.py 2>&1 | python3 -B -c '
+import re, sys
+report = sys.stdin.read()
+print(report, end="")
+expected = r"[.]{11}\n-+\nRan 11 tests in [0-9]+[.][0-9]+s\n\nOK\n"
+if not re.fullmatch(expected, report):
+    sys.exit("Unexpected or incomplete unittest report")
+'
+CHECKS
+```
+
+Match the actual artifact, version or receipt to this invocation and target.
+On an ambiguous write, recover the original operation by ID before any retry.
+Continue independent work and report missing evidence explicitly.
+
+### Watching CI
+
+Use the existing completion event when available. Otherwise follow one run
+by repository, SHA, ID and attempt. For ordinary observation, read just its
+status after 10, 20, 40, then at most 60 seconds while unchanged. Reset on a
+transition. Fetch job details on change, failure or a missing result. A new
+attempt or SHA needs fresh evidence. Respect stricter project deadlines,
+API limits and Retry-After. If the remaining budget is insufficient, record
+the pending run in the current checkpoint. Stop on refusal or incomplete
+evidence. Do not retry a refused admission on unchanged evidence or start
+a new watcher.
+
+On completion, verify the required checks and their conclusions on the exact
+source. Before any shared write, refresh owner, permission, head, base and
+the applicable [release gates](AGENT_TASKS.md#required-verification).
+Polling never grants admission.
+
+### Access blockers
+
+Before remote-dependent work, check the last relevant blocker in the existing
+checkpoint or operating notes for that project, environment, target and access
+method. A different task name alone does not clear a blocker. If still current,
+skip the known failing path. When evidence expires, is missing or the target,
+certificate, role or environment changes, recheck through the authorized
+read-only path. Verify hostname and TLS before authentication, then identity
+and the required scope. Never bypass TLS or use a write as a probe.
+
+Keep the cause, observation time, safe target alias, scope and recheck condition
+in `blocker` and `next`. Bound the next check by a time or a change in evidence.
+Omit credentials and private URLs. Clear the blocker
+only on fresh proof. Local success does not prove a remote result.
+
 ## Select evidence before displaying it
 
 Use reviewed, non-sensitive sources only. Capture authorized JSON, XML and job
