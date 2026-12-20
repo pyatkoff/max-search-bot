@@ -24,6 +24,31 @@ subcommand to force a new snapshot and view. Recheck main, PR head and event bas
 active runs, claim, permissions, revocations and release gates live. A local
 checkpoint never grants permission. Resume a running job by ID.
 
+## Verification depth
+
+Choose depth by the decision and its consequences. Use the smallest sufficient
+check, keep required gates at every level and expand when evidence conflicts.
+These levels change neither authority nor model settings.
+
+| Level | Task | How to proceed |
+| --- | --- | --- |
+| L0 | Single fact | Read the exact version or run ID and check its status and completeness. |
+| L1 | Calculation | Use a reproducible script on the identified inputs. Keep missing data distinct from zero. |
+| L2 | Local fix | Find the owning code. Reproduce the failure, fix it and test a nearby valid case. |
+| L3 | High-impact transition | Check the before/after state and get independent review against the original inputs. |
+| L4 | Cross-system discrepancy | Compare independent sources in parallel where permitted. One owner traces the first divergence. |
+| L5 | Unexplained incident | List competing causes and the smallest safe observation that distinguishes them. |
+
+Before resuming, verify the target branch, local HEAD and current owner.
+Follow a journal move only when confirmed by the owning project. A full
+or conflicting journal blocks dependent writes. Never infer a new command
+route from a successor issue. If a write timed out, recover its outcome
+by operation ID before any retry. Continue unrelated permitted work.
+
+For a new lesson, record the failure, the exception and the verification
+in the existing task. Check another case before generalizing. Preserve the
+original evidence and report partial results separately from completion.
+
 ## Select evidence before displaying it
 
 Use reviewed, non-sensitive sources only. Capture authorized JSON, XML and job
@@ -78,10 +103,18 @@ useful for repeated searches. Prefer a single focused read for one question.
 
 ## Leave one checkpoint
 
+Use the same six fields on each handoff. Include the acceptance criterion in
+`goal`, owner and current authorization in `rules`, the result and evidence
+reference in `verified`, operation ID and status in `run`, unresolved effects
+and spent attempts in `blocker`, and the next safe action and stop in `next`.
+Keep the required shared handoff in the [checkpoint journal](../START_HERE.md#resume-or-start)
+when authorized. Never rely on temporary files to transfer work between machines.
+
 ```sh
-task_context save --goal 'verify editor' --rules 'all gates, no external writes' \
-  --verified 'local test passed on <sha>' --run 'CI <id> pending' \
-  --blocker 'awaiting current CI' --next 'inspect the existing job'
+task_context save --goal 'verify editor preserves the draft after reload' \
+  --rules 'owner <team>, all gates, no external writes' \
+  --verified 'reload test passed on <sha>, evidence <ref>' --run 'CI <id> pending' \
+  --blocker 'first attempt pending' --next 'read job <id>, stop if incomplete'
 ```
 
 Save replaces one JSON file atomically. The 2048-byte limit includes HEAD.

@@ -51,6 +51,28 @@ contractCheck('required CI remains merge gate',strpos($agents,'merge only after 
 contractCheck('production completion requires diagnostics',strpos($ops,'production diagnostics transfer')!==false&&strpos($autopilot,'production diagnostics download')!==false);
 contractCheck('canonical snapshots are documented',strpos($ops,'tools/production_snapshot.php')!==false&&strpos($ops,'tools/live_session_snapshot.php')!==false);
 contractCheck('visual QA baseline is explicit',strpos($agents,'390, 430, 768 and 1440 CSS px')!==false);
-contractCheck('roadmap is not permanent knowledge store',strpos($agents,'issue #55 — current roadmap/checkpoints')!==false&&strpos($autopilot,'Durable rules belong in repository docs')!==false);
+$resume = contractSection($start, '## Resume or start');
+$context = (string)file_get_contents($root.'/docs/CODEX_CONTEXT.md');
+contractCheck('task routing links to verification depth',
+    strpos(contractSection($start, '## Task routing'), '(docs/CODEX_CONTEXT.md#verification-depth)') !== false
+    && trim(contractSection($context, '## Verification depth')) !== '');
+contractCheck('resume points to the current checkpoint journal',
+    strpos($resume, '[#1122](https://github.com/pyatkoff/max-search-bot/issues/1122)') !== false);
+contractCheck('roadmap is not permanent knowledge store',
+    strpos(contractSection($autopilot, '## Roadmap rule'), 'Durable rules belong in repository docs') !== false);
+// Check active instructions only: dated evidence must keep its original issue.
+$tasks = (string)file_get_contents($root.'/docs/AGENT_TASKS.md');
+foreach ([
+    'agent instructions' => contractSection($agents, '## Evidence and verification'),
+    'autopilot' => contractSection($autopilot, '## One pass'),
+    'roadmap' => contractSection($autopilot, '## Roadmap rule'),
+    'post-deploy' => contractSection($tasks, '## Stop conditions'),
+    'document owners' => contractSection($tasks, '## Documentation ownership'),
+] as $name => $section) {
+    $target = ($name === 'agent instructions' ? '' : '../').'START_HERE.md#resume-or-start';
+    contractCheck("{$name} uses the shared checkpoint route",
+        strpos($section, '[checkpoint journal]('.$target.')') !== false
+        && !preg_match('~(?:#|/issues/)55\b~', $section));
+}
 echo "\n--------------------------\nTOTAL ".($passed+$failed)." | PASS {$passed} | FAIL {$failed}\n";
 exit($failed?1:0);
