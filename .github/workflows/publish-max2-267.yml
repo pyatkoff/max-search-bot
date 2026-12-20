@@ -1,4 +1,4 @@
-name: MAX2 267 XML inspect
+name: MAX2 267 XML apply
 on:
   push:
     branches: ['ops/max2-267-hold8-20261220']
@@ -15,7 +15,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' && github.event.repository.id == 1342493152 &&
       github.actor == 'pyatkoff' && github.event.sender.id == 226193297 && github.run_attempt == 1 &&
-      github.event.created == false && github.event.forced == false && github.event.before == 'b5ed34d1ab4759cb3f3bc1da6658a1b41ee156e1'
+      github.event.created == false && github.event.forced == false && github.event.before == '48475f6ced2377c9e1c2f3d50e420d41c69630d2'
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     steps:
@@ -27,12 +27,12 @@ jobs:
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 'b5ed34d1ab4759cb3f3bc1da6658a1b41ee156e1'
           test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR2196: установлено, выпуск свободен'
-          true
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50669926667" | jq -e '.head_sha=="48475f6ced2377c9e1c2f3d50e420d41c69630d2" and .head_branch=="ops/max2-267-hold8-20261220" and .event=="push" and .name=="MAX2 267 XML inspect" and .actor.id==226193297 and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
           mkdir -m 700 legacy-pilot
           for name in public.py invoke.php manifest.json; do
             gh api "repos/$GITHUB_REPOSITORY/contents/tools/direct_demand/operations/max2-267/$name?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > "legacy-pilot/$name"
           done
-          echo 'fb7802a69a96c68edcf9e7cd9d9e273e9fe94265c6d8878622a8931613d2e716  legacy-pilot/invoke.php' | sha256sum -c
+          echo '22e4acf63a1a7c4543b7b44fda6f677c961dd587f2b16a5b1ef6a7521a9174b2  legacy-pilot/invoke.php' | sha256sum -c
           echo 'bd66c241b73ca7089dcf97126eae258cd98d64dad0c77c4a6697ff5120466dd4  legacy-pilot/public.py' | sha256sum -c
           echo 'da68ca8c74c5058148e49788c2daef49d9cacbd2dbcb06c928b81610cfcde04a  legacy-pilot/manifest.json' | sha256sum -c
           php -l legacy-pilot/invoke.php
@@ -81,7 +81,7 @@ jobs:
           ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php -d display_errors=0 -d log_errors=0' < legacy-pilot/invoke.php > legacy-pilot/native.json 2> "$RUNNER_TEMP/feed-stderr" || rc=$?
           jq -c '{ok,reason,phase,mode,plan,xml_files_written,state,posts_sent,supplier_searches,telegram_writes}' legacy-pilot/native.json
           test "$rc" = 0
-          jq -e '.ok==true and .mode=="inspect" and .xml_files_written==0 and .telegram_writes==0 and .posts_sent==0 and .supplier_searches==0' legacy-pilot/native.json >/dev/null
+          jq -e '.ok==true and .mode=="apply" and .xml_files_written==2 and .telegram_writes==0 and .posts_sent==0 and .supplier_searches==0' legacy-pilot/native.json >/dev/null
       - name: Independent HTTPS readback of all three XML
         run: python3 -I -B legacy-pilot/public.py
       - name: Clean up
