@@ -51,6 +51,12 @@ final class GhostEventsQualityReader
         $empty=['generated'=>0]+self::COUNTS;
         $total=$empty;
         $cohorts=array_fill_keys(['pre_2175','since_2175_unmarked','generation_marked'],$empty);
+        $tiers=array_fill_keys(['fast','default','none','unknown'],$empty+[
+            'served_tier'=>array_fill_keys(['fast','default','priority','ultrafast','flex','scale','none','unknown'],0),
+            'result_kind'=>array_fill_keys(['sol','local','fallback','unknown'],0),
+            'focus_cabinet'=>array_fill_keys(['manager2','manager3','unknown'],0),
+        ]);
+        $samplesByTier=[];
         $managers=[];
         $cabinets=array_fill_keys(['manager2','manager3','unknown'],self::COUNTS);
         $durations=array_fill_keys(array_keys($cabinets),[]);
@@ -61,10 +67,30 @@ final class GhostEventsQualityReader
             if($outcome!==null)$counts['sent_'.$outcome['result']]=1;
             $manager=$job['manager'];
             $managers[$manager]??=['manager_id'=>$manager?:null]+$empty;
+            $tier=$job['requested_tier']??'unknown';
+            if(!isset($tiers[$tier]))$tier='unknown';
             foreach($counts as $key=>$value){
                 $total[$key]+=$value;
                 $cohorts[$job['cohort']][$key]+=$value;
                 $managers[$manager][$key]+=$value;
+                $tiers[$tier][$key]+=$value;
+            }
+            foreach(['served_tier','result_kind','focus_cabinet'] as $field){
+                $label=$job[$field]??'unknown';
+                if($field==='served_tier'&&$tier==='none')$label='none';
+                if(!isset($tiers[$tier][$field][$label]))$label='unknown';
+                ++$tiers[$tier][$field][$label];
+            }
+            // Count a version once, even when both cabinets report it. A later
+            // impression cannot repair the clock of the first receipt.
+            if(isset($job['duration_ms']))$samplesByTier[$tier]['ready'][]=$job['duration_ms'];
+            $first=array_key_first($job['shown']);
+            if($first!==null&&isset($job['shown_duration_ms'][$first]))$samplesByTier[$tier]['shown'][]=$job['shown_duration_ms'][$first];
+            if($first!==null&&isset($job['foreground_age_ms'][$first]))$samplesByTier[$tier]['focus'][]=$job['foreground_age_ms'][$first];
+            if(!empty($job['already_open_ms'])){
+                $active=min($job['already_open_ms']);
+                $samplesByTier[$tier]['active'][]=$active;
+                $samplesByTier[$tier]['delivery'][]=$active-$job['duration_ms'];
             }
             // Generation is independent of the UI. An impression in each cabinet
             // counts once in each, while the job contributes only once above.
@@ -81,6 +107,16 @@ final class GhostEventsQualityReader
             $open=$alreadyOpen[$cabinet];
             $cabinets[$cabinet]['already_open_input_to_first_shown_seconds']=self::timing($open,count($open));
         }
+        foreach($tiers as $tier=>$counts){
+            $times=$samplesByTier[$tier]??[];
+            $tiers[$tier]=self::metrics($counts)+[
+                'input_saved_to_draft_ready_seconds'=>self::tierTiming($times['ready']??[],$counts['generated']),
+                'input_saved_to_first_shown_seconds'=>self::tierTiming($times['shown']??[],$counts['shown']),
+                'last_focus_to_first_shown_seconds'=>self::tierTiming($times['focus']??[],$counts['shown']),
+                'already_open_input_to_first_shown_seconds'=>self::tierTiming($times['active']??[]),
+                'already_open_ready_to_first_shown_seconds'=>self::tierTiming($times['delivery']??[]),
+            ];
+        }
         ksort($managers,SORT_NUMERIC);
         return ['from_utc'=>gmdate(DATE_ATOM,$period['f']),'until_utc'=>gmdate(DATE_ATOM,$period['t']),'bounds'=>'[from,until)',
             'unit'=>'unique_ghost_id_by_prepared_at_utc','generation_marked_only'=>$markedOnly,
@@ -90,11 +126,19 @@ final class GhostEventsQualityReader
             'already_open_scope'=>'Subset of measured first impressions where continuous foreground time reported by the client (capped at 60s) covers the entire server interval. Excludes unknown or shorter coverage. Includes reporting time.',
             'inbound_scope'=>'Full window, including bot stage and media, verified recording times only. Excludes bots, spam, buttons and /start.',
             'counts'=>self::metrics($total),'cohorts'=>array_map(self::metrics(...),$cohorts),
+            'by_requested_tier'=>$tiers,
+            'tier_scope'=>'Generated texts only. None means no model request. Unknown includes missing telemetry. One first display per text across cabinets, first qualifying display for already-open timings. Last focus measures the current uninterrupted viewing period at first paint, excludes capped values and can include time before arrival. Rates within 5s use measured samples only.',
             'by_manager'=>array_map(self::metrics(...),array_values($managers)),
             'by_cabinet'=>array_map(self::metrics(...),$cabinets),
             'attribution'=>'Preparation manager or first ready take. Null means unassigned. Cabinet impressions overlap.',
             'coverage'=>'Unmarked generations may predate sent diff tracking. Missing events are unknown, never rejections.',
             'has_more'=>false,'next_cursor'=>null];
+    }
+
+    private static function tierTiming(array $durations,?int $total=null): array
+    {
+        $times=self::timing($durations,$total??count($durations));
+        return $times+['within_5s_rate'=>$times['measured']?round($times['within_5s']/$times['measured'],4):null];
     }
 
     private static function timing(array $durations,int $total): array
@@ -232,9 +276,11 @@ final class GhostEventsQualityReader
         $filter=$markedOnly?' AND r.ghost_id IS NOT NULL':'';
         if($selected)$filter.=' AND r.job_id IN ('.implode(',',array_fill(0,count($selected),'?')).')';
         $q=($this->query)("SELECT r.job_id,r.ghost_id,r.proposal_sha256,r.conversation_id,r.manager_id,r.prepared_at,
-                r.latest_message_id,t.incoming_message_id,t.saved_ms,t.ready_ms
+                r.latest_message_id,t.incoming_message_id,t.saved_ms,t.ready_ms,
+                g.requested_tier,g.served_tier,g.result_kind,g.focus_cabinet
             FROM manager_prepared_replies r JOIN conversations c ON c.id=r.conversation_id AND c.project_key=r.project_key
             LEFT JOIN manager_ghost_trigger_latency t ON t.job_id=r.job_id AND t.has_draft=1
+            LEFT JOIN manager_ghost_modes g ON g.job_id=r.job_id
             JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                 AND cc.project_key=c.project_key AND cc.channel=c.channel
             JOIN projects p ON p.project_key=c.project_key
@@ -257,7 +303,9 @@ final class GhostEventsQualityReader
             if($marked&&!hash_equals($ghost,$row['ghost_id']))throw new DialogueReviewReadException('source_changed');
             $cohort=$marked?'generation_marked':($row['prepared_at']<gmdate('Y-m-d H:i:s',self::RELEASE)?'pre_2175':'since_2175_unmarked');
             $jobs[$id]=['ghost'=>$ghost,'cid'=>(int)$row['conversation_id'],'manager'=>(int)$row['manager_id'],
-                'at'=>$row['prepared_at'],'cohort'=>$cohort,'shown'=>[],'accepted'=>[],'sent'=>null];
+                'at'=>$row['prepared_at'],'cohort'=>$cohort,'shown'=>[],'accepted'=>[],'sent'=>null,
+                'requested_tier'=>$row['requested_tier'],'served_tier'=>$row['served_tier'],
+                'result_kind'=>$row['result_kind'],'focus_cabinet'=>$row['focus_cabinet']];
             // A handoff greeting can be the latest message. Require a verified input binding in that case.
             $input=(int)$row['incoming_message_id'];
             $saved=(int)$row['saved_ms'];$ready=(int)$row['ready_ms'];
@@ -347,13 +395,15 @@ final class GhostEventsQualityReader
             $job['observer']=$actor;
             $job['shown'][$cabinet]=$at;
             $shown=(int)$row['shown_ms'];
+            // Browser interval, never subtract it from a server timestamp. The cap is a lower bound.
+            $active=(int)($row['foreground_ms']??-1);
+            if($active>=0&&$active<60000)$job['foreground_age_ms'][$cabinet]=$active;
             // The millisecond receipt and recording clock are stamped consecutively, possibly across a second boundary.
             if(isset($job['saved_ms'])&&$shown-$job['saved_ms']>=$job['duration_ms']
                 &&in_array(intdiv($shown,1000),[$at,$at-1],true)){
                 $job['shown_duration_ms'][$cabinet]=$shown-$job['saved_ms'];
                 // A short signal cannot distinguish a late opening from time spent reporting.
                 // Client observations may only select a subset, never change the server clocks.
-                $active=(int)($row['foreground_ms']??-1);
                 if($active<=60000&&$active>=$shown-$job['saved_ms'])$job['already_open_ms'][$cabinet]=$shown-$job['saved_ms'];
             }
             return;

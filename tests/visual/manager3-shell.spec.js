@@ -3446,7 +3446,7 @@ async function openLiveGhost(page,width,hold) {
       return route.fulfill({headers,json:{ok:true,recorded:true}});
     }
     const {conversation_id:id,latest_message_id:last}=body;
-    expect(body).toEqual({action:'ghost_watch',cabinet:'manager3',csrf:'a'.repeat(48),
+    expect(body).toEqual({action:'ghost_watch',cabinet:'manager3',csrf:'a'.repeat(48),foreground:true,
       conversation_id:id,latest_message_id:last});
     expect([7,8]).toContain(id);
     state.checks.push([id,last]);

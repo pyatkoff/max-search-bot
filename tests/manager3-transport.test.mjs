@@ -236,7 +236,7 @@ test('Ghost watch is opt-in at admission and sends only the selected chat and it
   const {csrf,binding}=session(), signal=new AbortController().signal;
   const input={conversation_id:101,latest_message_id:0};
   for(const invalid of [null,{},Object.create(input),{...input,csrf},{...input,actorId:7},{...input,action:'send'},
-    {...input,conversation_id:0},{...input,conversation_id:'101'},{...input,open_unread:true},
+    {...input,conversation_id:0},{...input,conversation_id:'101'},{...input,open_unread:true},{...input,foreground:true},
     ...[-1,'9',null,2.5,2**53].map(latest_message_id=>({...input,latest_message_id}))]) {
     await assert.rejects(source.readGhostWatch(invalid,signal),{message:'manager3_watch_unavailable'});
   }
@@ -251,6 +251,24 @@ test('Ghost watch is opt-in at admission and sends only the selected chat and it
       ['POST','same-origin','same-origin','error','no-store']);
   }
   assert.equal(calls.length,2);
+});
+
+test('Ghost watch samples foreground at request time, never from a caller or a prior poll',async t=>{
+  const {source,calls}=await watchSession(()=>response({ok:true,changed:false,ready:false}));
+  const signal=new AbortController().signal;
+  const original=Object.getOwnPropertyDescriptor(globalThis,'document');
+  t.after(()=>{
+    if(original)Object.defineProperty(globalThis,'document',original);
+    else delete globalThis.document;
+  });
+  for(const [hidden,focused] of [[false,true],[false,false],[true,true],[false,true]]){
+    const doc={hidden,visibilityState:hidden?'hidden':'visible',hasFocus:()=>focused};
+    Object.defineProperty(globalThis,'document',{configurable:true,value:doc});
+    await source.readGhostWatch({conversation_id:101,latest_message_id:45},signal);
+    const body=JSON.parse(calls.at(-1)[1].body);
+    if(focused&&!hidden)assert.equal(body.foreground,true);
+    else assert.equal(Object.hasOwn(body,'foreground'),false);
+  }
 });
 
 test('a live conversation returned for another viewer revokes local admission',async()=>{

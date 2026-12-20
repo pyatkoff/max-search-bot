@@ -285,11 +285,13 @@ final class ManagerDraftClient
 «Не звоните» допускает чат. «Спасибо» не закрывает вопрос. Без пользы или no_contact — draft=null.
 PROMPT;
 
-    public static function automaticBody(string $instructions, array $context, array $images, bool $fast): array
+    public static function automaticBody(string $instructions, array $context, array $images, bool $fast, bool $foreground=false): array
     {
         $base=ManagerAiDraftService::instructions();
         if(!str_starts_with($instructions,$base))throw new InvalidArgumentException('automatic_prompt_prefix');
-        $body=self::buildRequestBody($base,$context,$images,'gpt-6.2-sol','low','default');
+        // Compact Ghost prompts are also used in the background. Only a foreground job requests Fast.
+        $tier=$fast && $foreground ? 'fast' : 'default';
+        $body=self::buildRequestBody($base,$context,$images,'gpt-6.2-sol','low',$tier);
         $suffix=substr($instructions,strlen($base)).($fast?self::AUTOMATIC_FAST_SUFFIX:'');
         if($suffix!==''){
             array_splice($body['input'],1,0,[[ 'role'=>'developer','content'=>[['type'=>'input_text','text'=>$suffix]] ]]);
@@ -305,10 +307,11 @@ PROMPT;
         return $body;
     }
 
-    public static function requestAutomatic(string $instructions, array $context, array $images, bool $fast, ?callable $observer=null, ?int $deadlineMs=null, ?callable $cancel=null): array
+    public static function requestAutomatic(string $instructions, array $context, array $images, bool $fast,
+        ?callable $observer=null, ?int $deadlineMs=null, ?callable $cancel=null, bool $foreground=false): array
     {
         return self::requestPreparedJson(
-            self::automaticBody($instructions, $context, $images, $fast),
+            self::automaticBody($instructions, $context, $images, $fast, $foreground),
             ($images ? self::MAX_IMAGE_REQUEST_BYTES + self::MAX_REQUEST_BYTES : self::MAX_REQUEST_BYTES),
             timeout:self::AUTOMATIC_TIMEOUT_SECONDS, timingObserver:$observer, deadlineMs:$deadlineMs, cancel:$cancel
         );

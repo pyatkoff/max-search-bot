@@ -138,16 +138,62 @@ final class ManagerGhostTriggerLatency
         return $shown;
     }
 
+    private static function percentiles(array $values): array
+    {
+        sort($values,SORT_NUMERIC);$n=count($values);
+        return ['n'=>$n,'p50'=>$n?$values[(int)ceil(.50*$n)-1]:null,
+            'p90'=>$n?$values[(int)ceil(.90*$n)-1]:null,'p95'=>$n?$values[(int)ceil(.95*$n)-1]:null];
+    }
+
+    /** One row per claimed job. A requested tier does not prove which service the provider delivered. */
+    private static function collectMode(array &$modes, array $row): void
+    {
+        if($row['job_id']===null||$row['claimed_ms']===null)return;
+        $tier=in_array($row['requested_tier'],['fast','default','none'],true)?$row['requested_tier']:'unknown';
+        $mode=&$modes[$tier];
+        $mode??=['claimed'=>0,'fallback_observed'=>0,'fallback_attempted'=>0,
+            'intervals_ms'=>['ttfb'=>[],'total'=>[],'webhook_to_draft_ready'=>[],'webhook_to_shown'=>[]]];
+        ++$mode['claimed'];
+        $mode['fallback_observed']+=(int)($row['fallback_attempted']!==null);
+        $mode['fallback_attempted']+=(int)((int)$row['fallback_attempted']===1);
+        foreach([
+            'served_tier'=>['fast','default','priority','ultrafast','flex','scale'],
+            'result_kind'=>['sol','local','fallback','no_draft','stale','failed'],
+            'focus_cabinet'=>['manager2','manager3'],
+        ] as $field=>$allowed){
+            $key=in_array($row[$field],$allowed,true)?$row[$field]:'unknown';
+            $mode[$field][$key]=($mode[$field][$key]??0)+1;
+        }
+        foreach(['input_tokens','output_tokens'] as $field){
+            $mode[$field]??=['known'=>0,'sum'=>null];
+            if($row[$field]===null||(int)$row[$field]<0)continue;
+            ++$mode[$field]['known'];
+            $mode[$field]['sum']=($mode[$field]['sum']??0)+(int)$row[$field];
+        }
+        foreach(['ttfb','total'] as $name){
+            $value=$row[$name.'_ms'];
+            if($value!==null&&(int)$value>=0)$mode['intervals_ms'][$name][]=(int)$value;
+        }
+        foreach(['draft_ready','shown'] as $stage){
+            $end=$row[$stage.'_ms'];
+            if($row['webhook_ms']===null||$end===null||(int)$end<(int)$row['claimed_ms'])continue;
+            $elapsed=(int)$end-$row['webhook_ms'];
+            if($elapsed>=0)$mode['intervals_ms']['webhook_to_'.$stage][]=$elapsed;
+        }
+    }
+
     /** Aggregate only. The window is an attempt cohort and includes attempts without a claim or a render. */
     public static function stats(PDO $pdo, int $from, int $until): array
     {
         if($from<1||$until<=$from||$until-$from>86400)throw new InvalidArgumentException('invalid_window');
         $q=$pdo->prepare("SELECT t.*,m.conversation_id,m.channel,m.metadata_json,s.input_tokens,s.cached_tokens,s.fallback_attempted,
+                s.ttfb_ms,s.total_ms,g.requested_tier,g.served_tier,g.focus_cabinet,g.result_kind,g.output_tokens,
                 COALESCE(t.saved_ms,(SELECT MIN(e.saved_ms) FROM manager_ghost_trigger_latency e
                     WHERE e.incoming_message_id=t.incoming_message_id AND e.trigger_source='event')) AS observed_saved_ms
             FROM manager_ghost_trigger_latency t
             JOIN messages m ON m.id=t.incoming_message_id
             LEFT JOIN manager_ghost_sol_metrics s ON s.job_id=t.job_id
+            LEFT JOIN manager_ghost_modes g ON g.job_id=t.job_id
             WHERE t.trigger_attempt_ms>=? AND t.trigger_attempt_ms<?
             ORDER BY t.trigger_attempt_ms,t.incoming_message_id,t.trigger_source LIMIT 2001");
         $q->execute([$from*1000,$until*1000]);
@@ -156,7 +202,7 @@ final class ManagerGhostTriggerLatency
         $covered=count($attempts)<=2000;
         if(!$covered)array_pop($attempts);
         $shown=self::shownByJob($pdo,$attempts);
-        $groups=[];
+        $groups=[];$modes=[];
         foreach($attempts as $r){
             $r['shown_ms']=$shown[$r['job_id']]??null;
             $channel=in_array($r['channel'],['max','telegram'],true)?$r['channel']:'other';
@@ -196,6 +242,7 @@ final class ManagerGhostTriggerLatency
             $clock=ManagerAutomaticDraftDispatch::webhookMilliseconds($r['metadata_json']);
             $r['webhook_ms']=$clock['received_ms']??null;
             $r['saved_ms']=$r['observed_saved_ms'];
+            self::collectMode($modes,$r);
             $segments=[
                 'webhook_to_saved'=>['webhook_ms','saved_ms'],
                 'saved_to_series_end'=>['saved_ms','series_end_ms'],
@@ -229,13 +276,22 @@ final class ManagerGhostTriggerLatency
         }
         foreach($groups as &$lanes)foreach($lanes as &$sources)foreach($sources as &$group){
             foreach($group['intervals_ms'] as &$values){
-                sort($values,SORT_NUMERIC);$n=count($values);
-                $values=['n'=>$n,'p50'=>$n?$values[(int)ceil(.50*$n)-1]:null,
-                    'p90'=>$n?$values[(int)ceil(.90*$n)-1]:null,'p95'=>$n?$values[(int)ceil(.95*$n)-1]:null];
+                $values=self::percentiles($values);
             }
             unset($values);
         }
         unset($lanes,$sources,$group);
-        return ['from'=>$from,'until'=>$until,'lower_boundary_covered'=>$covered,'resolution_ms'=>1,'groups'=>$groups];
+        foreach($modes as &$mode){
+            // Confirmed successes over all claims, including missing timestamps, failures and unshown drafts.
+            foreach(['draft_ready','shown'] as $stage){
+                $values=$mode['intervals_ms']['webhook_to_'.$stage];
+                $hits=count(array_filter($values,static fn(int $ms):bool=>$ms<=5000));
+                $mode['within_5s'][$stage]=['confirmed'=>$hits,'claimed'=>$mode['claimed'],'share'=>$hits/$mode['claimed']];
+            }
+            $mode['intervals_ms']=array_map(self::percentiles(...),$mode['intervals_ms']);
+        }
+        unset($mode);
+        return ['from'=>$from,'until'=>$until,'lower_boundary_covered'=>$covered,'resolution_ms'=>1,'groups'=>$groups,
+            'by_requested_tier'=>$modes];
     }
 }

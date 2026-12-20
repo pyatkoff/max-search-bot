@@ -20,6 +20,7 @@ require getenv('TEST_ROOT').'/services/Manager3ReadHttp.php';
 $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 $_SERVER['SCRIPT_NAME']=$path;
 $pdo=preparedReplyFixture();
+DiagnosticLogger::setFile(__DIR__.'/structured.log');
 preparedReplyPortraitSchema($pdo);
 $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
     ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32);
@@ -183,6 +184,19 @@ test('Ghost impressions through the actual API require the session, CSRF, versio
   const ready={ok:true,changed:false,ready:true};
   assert.deepEqual(await watch(),[200,ready]);
   assert.deepEqual(await watch({cabinet:'manager2'},null),[200,ready]);
+  const marker=join(dir,'manager_ghost_focus_1.json');
+  for(const foreground of ['true',1,false,null])assert.equal((await watch({foreground}))[0],422);
+  assert.equal((await watch({foreground:true},'stale'))[0],403);
+  assert.equal((await watch({foreground:true,csrf:'invalid'}))[0],403);
+  assert.equal((await watch({foreground:true},binding,{'X-Test-Other-Owner':'1'}))[0],404);
+  await assert.rejects(readFile(marker),{code:'ENOENT'});
+  for(const cabinet of ['manager2','manager3']){
+    assert.deepEqual(await watch({cabinet,foreground:true},cabinet==='manager3'?binding:null),[200,ready]);
+    const focus=JSON.parse(await readFile(marker,'utf8'));
+    assert.equal(focus.cid,101);
+    assert.equal(focus.cabinet,cabinet);
+    assert.ok(Number.isSafeInteger(focus.at_ms)&&focus.at_ms>0);
+  }
   assert.deepEqual(await watch({},binding,{'X-Test-Pending':'1'}),[200,{...ready,ready:false}]);
   assert.deepEqual(await watch({latest_message_id:1}),[200,{ok:true,changed:true,ready:false}]);
   assert.deepEqual(await watch({latest_message_id:0,cabinet:'manager2'},null),[200,{ok:true,changed:true,ready:false}]);

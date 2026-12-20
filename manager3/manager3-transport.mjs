@@ -155,10 +155,14 @@ function manager3GhostWatch({currentSession,fetchImpl,onDenied,signal:lifetime})
         if (currentSession()!==session) unavailable();
       }
       revalidate();
+      // The reader has checked its selected row. Sample focus again for this request.
+      const doc=globalThis.document;
+      const focused=doc?.visibilityState==='visible' && !doc.hidden && doc.hasFocus?.()===true;
       const response=await fetchImpl('/manager/api.php',{
         method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
         headers:{'Content-Type':'application/json','X-Manager3-Binding':binding},
-        body:JSON.stringify({action:'ghost_watch',csrf,cabinet:'manager3',conversation_id,latest_message_id}),
+        body:JSON.stringify({action:'ghost_watch',csrf,cabinet:'manager3',conversation_id,latest_message_id,
+          ...(focused?{foreground:true}:{})}),
         signal:AbortSignal.any ? AbortSignal.any([lifetime,signal]) : signal
       });
       revalidate();

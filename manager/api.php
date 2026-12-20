@@ -201,12 +201,13 @@ if(in_array($action,['ghost_watch','ghost_text_event'],true)
 }
 if($action==='ghost_watch'){
     $cid=$data['conversation_id']??null;$latest=$data['latest_message_id']??null;$cabinet=$data['cabinet']??null;
-    if(!is_int($cid)||$cid<1||!is_int($latest)||$latest<0||!in_array($cabinet,['manager2','manager3'],true))
+    if(!is_int($cid)||$cid<1||!is_int($latest)||$latest<0||!in_array($cabinet,['manager2','manager3'],true)
+        ||(array_key_exists('foreground',$data)&&($data['foreground']!==true||($_SERVER['REQUEST_METHOD']??'')!=='POST')))
         out(['ok'=>false,'error'=>'invalid_ghost_input'],422);
     try{
         session_write_close();
         require_once $baseDir.'/services/ManagerGhostWatch.php';
-        $hint=ManagerGhostWatch::read($cid,(int)$m['id'],$latest,$cabinet);
+        $hint=ManagerGhostWatch::read($cid,(int)$m['id'],$latest,$cabinet,$data['foreground']??false);
         if(!$hint)out(['ok'=>false,'error'=>'not_found'],404);
         out(['ok'=>true]+$hint);
     }catch(Throwable $ignored){out(['ok'=>false,'error'=>'ghost_unavailable'],503);}

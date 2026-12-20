@@ -6,6 +6,7 @@ require_once __DIR__.'/ManagerPreparedReplyService.php';
 require_once __DIR__.'/ManagerAutomaticDraftDispatch.php';
 require_once __DIR__.'/ManagerGhostTripState.php';
 require_once __DIR__.'/ManagerGhostQuickReply.php';
+require_once __DIR__.'/ManagerGhostFocus.php';
 require_once __DIR__.'/ManagerQwenShadowService.php';
 require_once __DIR__.'/ManagerQwenSshTransport.php';
 
@@ -64,6 +65,7 @@ final class ManagerAutomaticDraftService
         [$source,$attempt]=$trigger??[null,null];
         $cid=$gate['conversation'];
         $requestAt=$readyAt=$completedAt=null;
+        $decidedAt=$focus=null;
         $timing=[];
         $claimed=false;
         $stop=null;
@@ -77,6 +79,9 @@ final class ManagerAutomaticDraftService
                 return compact('state','calls','fallback');
             }
 
+            // One routing decision for this input. A later tab change cannot restart inference.
+            $focus=$fast?ManagerGhostFocus::cabinet($cid,$gate['owner']):null;
+            $decidedAt=ManagerGhostTriggerLatency::now();
             $proposal=$packet['preflight'];
             $evidence=null;
             if($proposal===null){
@@ -104,9 +109,9 @@ final class ManagerAutomaticDraftService
                     if($proposal===null){
                         // Bound the primary request only when an independently validated answer is available.
                         $deadline=$quick===null?null:($gate['clock']['received_ms']??ManagerGhostTriggerLatency::now())+self::QUICK_DEADLINE_MS;
-                        $sol ??= static function(string $instructions,array $context,array $images,bool $fast,?callable $cancel)use(&$timing,$deadline): array {
+                        $sol ??= static function(string $instructions,array $context,array $images,bool $fast,?callable $cancel)use(&$timing,$deadline,$focus): array {
                             return ManagerDraftClient::requestAutomatic($instructions,$context,$images,$fast,
-                                static function(array $metadata) use (&$timing):void{$timing+=$metadata;},$deadline,$cancel);
+                                static function(array $metadata) use (&$timing):void{$timing+=$metadata;},$deadline,$cancel,foreground:$focus!==null);
                         };
                         ++$calls;
                         $requestAt=(int)(microtime(true)*1000);
@@ -171,6 +176,16 @@ final class ManagerAutomaticDraftService
             if($stop!==null&&$trigger!==null)ManagerGhostTriggerLatency::decision($gate['message'],$source,$attempt,$stop);
             if($claimed&&$trigger!==null)ManagerGhostTriggerLatency::outcome($jobId,$requestAt,$completedAt,$readyAt!==null);
             if($requestAt!==null)self::recordMetrics($jobId,$requestAt,$readyAt,$gate['clock'],$timing,$fallback);
+            if($claimed){
+                $kind=match(true){
+                    $state!=='ready'=>$state==='stale'?'stale':'failed',
+                    $readyAt===null=>'no_draft',
+                    $fallback>0=>'fallback',
+                    $requestAt===null=>'local',
+                    default=>'sol',
+                };
+                self::recordMode($jobId,$decidedAt??ManagerGhostTriggerLatency::now(),$focus,$requestAt!==null,$kind,$timing);
+            }
             if($claimed&&in_array($state,['stale','failed'],true)){
                 try {self::resumeNewerInput($cid,$gate['message'],$dispatch??ManagerAutomaticDraftDispatch::dispatch(...));}
                 catch(Throwable $ignored){/* The minute tick is the fallback. */}
@@ -227,6 +242,18 @@ final class ManagerAutomaticDraftService
             // Retry before any claim or inference, with neither lock held.
             usleep($retryDelays[$retry]);
         }
+    }
+
+    /** The returned tier is optional. Never infer it from the request or the fallback text. */
+    private static function recordMode(string $job,int $at,?string $focus,bool $requested,string $kind,array $timing): void
+    {
+        try {
+            $q=ConversationDb::connection()->prepare("INSERT INTO manager_ghost_modes
+                (job_id,decided_ms,focus_cabinet,requested_tier,served_tier,result_kind,output_tokens)
+                VALUES (?,?,?,?,?,?,?)");
+            $q->execute([$job,$at,$focus,$requested?($focus===null?'default':'fast'):'none',
+                $timing['service_tier']??null,$kind,$timing['usage']['output_tokens']??null]);
+        }catch(Throwable $ignored){/* A missing diagnostic must never invalidate a reply. */}
     }
 
     private static function recordMetrics(string $job,int $start,?int $ready,?array $clock,array $timing,int $fallback): void

@@ -362,8 +362,12 @@
       const controller=probe.controller=typeof AbortController==='function'?new AbortController():null;
       const timer=controller&&setTimeout(()=>controller.abort(),3000);
       try{
+        // A visible window can keep polling after blur. Check focus at dispatch.
+        const watching=action==='ghost_watch';
+        const focused=watching&&foreground&&foreground.key===foregroundKey();
         return await api(action,{conversation_id:scope.conversationId,latest_message_id:latestId,
-          ...(action==='ghost_watch'?{cabinet:'manager2'}:{})},{isCurrent:current,signal:controller?.signal});
+          ...(watching?{cabinet:'manager2'}:{}),...(focused?{foreground:true}:{})},
+          {isCurrent:current,signal:controller?.signal});
       }finally{clearTimeout(timer);probe.controller=null}
     };
     // Only the visible conversation polls. Always wait for the prior request,

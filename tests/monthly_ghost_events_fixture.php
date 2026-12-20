@@ -14,6 +14,8 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
         has_draft INTEGER,saved_ms BIGINT,ready_ms BIGINT,trigger_source VARCHAR(5),trigger_attempt_ms BIGINT,
         queue_lane VARCHAR(7),stop_stage VARCHAR(24),worker_enter_ms BIGINT)');
     $pdo->exec('CREATE INDEX manager_ghost_trigger_window ON manager_ghost_trigger_latency(trigger_attempt_ms)');
+    $pdo->exec('CREATE TEMPORARY TABLE manager_ghost_modes(job_id CHAR(64) PRIMARY KEY,
+        requested_tier VARCHAR(7),served_tier VARCHAR(12),result_kind VARCHAR(12),focus_cabinet VARCHAR(8))');
     if($mysql)$pdo->exec('ALTER TABLE manager_prepared_replies MODIFY proposal_json VARBINARY(32768)');
     $release=1797723041;$now=$release+2*86400;$from=$now-7*86400;
     $service=new MonthlyReplyQualityReadService($pdo,static fn()=>$now,static fn()=>$key);
@@ -87,6 +89,13 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $prepare(13,$t,2,true,9001,['draft'=>" \r\n\t "]);
     $prepare(14,$t,2,true,9001,[],'open_chat');
     $prepare(15,$t,2,true,9001,[],'background','pending');
+    $mode=$pdo->prepare('INSERT INTO manager_ghost_modes VALUES(?,?,?,?,?)');
+    $mode->execute([$job(3),'fast','priority','sol','manager3']);
+    $mode->execute([$job(4),'default','default','sol',null]);
+    $mode->execute([$job(5),'fast',null,'fallback','manager2']);
+    $mode->execute([$job(6),'none',null,'local','manager3']);
+    $mode->execute([$job(7),'invalid','PRIVATE_TIER','PRIVATE_KIND','PRIVATE_']);
+    $mode->execute([$job(11),'fast','fast','no_draft','manager3']);
     foreach([1,2,14,15,16,17,18,19] as $cid)$prepare(20+$cid,$t,2,true,$cid);
     $inputId=15000000;
     $inbound=static function(int $ts,?string $text,array $meta=[],int $cid=9001,string $channel='max',
@@ -115,6 +124,31 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
         &&$empty['input_saved_to_draft_ready_seconds']['p90']===null,'ghost_timing_excludes_missing_and_negative_measurements');
     $field='input_saved_to_first_shown_seconds';
     $active='already_open_input_to_first_shown_seconds';
+    $ready='input_saved_to_draft_ready_seconds';
+    $tiers=$week['by_requested_tier']??[];
+    $check(array_map(static fn(array $group)=>$group['generated'],$tiers)===['fast'=>2,'default'=>1,'none'=>1,'unknown'=>4]
+        &&$marked['by_requested_tier']['unknown']['generated']===1
+        &&$empty['by_requested_tier']['fast'][$ready]['within_5s_rate']===null,
+        'ghost_modes_only_verified_drafts_separate_untracked_from_local');
+    $fast=$tiers['fast'];$normal=$tiers['default'];$none=$tiers['none'];
+    $check($fast['served_tier']['priority']===1&&$fast['served_tier']['unknown']===1
+        &&$fast['result_kind']['sol']===1&&$fast['result_kind']['fallback']===1
+        &&$fast['focus_cabinet']['manager3']===1&&$fast['focus_cabinet']['manager2']===1
+        &&$normal['served_tier']['default']===1&&$normal['focus_cabinet']['unknown']===1
+        &&$none['result_kind']['local']===1&&$none['served_tier']['none']===1,
+        'ghost_requested_and_served_tiers_are_independent_of_fallback_and_focus');
+    $age='last_focus_to_first_shown_seconds';
+    $check(($fast[$age]['p50']??null)===2.374&&$normal[$age]['p50']===10
+        &&$none[$age]['unmeasured']===1,'ghost_focus_timer_is_separate_from_server_and_wait_for_open');
+    $check($fast['shown']===1&&$fast['accepted']===1&&$fast['shown_per_generated']===0.5
+        &&$fast['sent_exact']===1&&$normal['sent_edited']===1&&$none['sent_replaced']===1
+        &&$fast[$ready]['measured']===2&&$fast[$ready]['within_5s_rate']===0.5
+        &&$fast[$field]['measured']===1&&$fast[$field]['p50']===2.375
+        &&$fast[$active]['p50']===5&&$fast[$active]['within_5s_rate']===1.0
+        &&$fast['already_open_ready_to_first_shown_seconds']['p50']===2.85
+        &&$normal[$ready]['within_5s_rate']===1.0&&$normal[$active]['within_5s_rate']===0.0
+        &&$none[$field]['unmeasured']===1&&$none[$active]['measured']===0,
+        'ghost_tier_rates_deduplicate_cabinets_and_use_the_first_confirmed_foreground_display');
     $check(($cabs['manager2'][$active]??null)===['measured'=>1,'unmeasured'=>0,'p50'=>7.13,'p90'=>7.13,'max'=>7.13,'within_5s'=>0]
         &&$cabs['manager3'][$active]===['measured'=>1,'unmeasured'=>0,'p50'=>5,'p90'=>5,'max'=>5,'within_5s'=>1]
         &&$cabs['unknown'][$active]['measured']===0,'foreground_duration_must_cover_the_full_server_interval');

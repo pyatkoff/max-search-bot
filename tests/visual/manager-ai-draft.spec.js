@@ -428,7 +428,7 @@ for(const width of [390,1440])test('Native Ghost Text watches a quiet chat and r
   await advanceGhostWatch(page,1000);
   await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.messages.at(-1)?.id),{timeout:2000}).toBe(latest);
   await expect(ghost).toBeHidden();
-  expect(calls('ghost_watch').at(-1)).toEqual({path:'/manager/api.php',action:'ghost_watch',csrf:'fixture-csrf',cabinet:'manager2',conversation_id:11,latest_message_id:35});
+  expect(calls('ghost_watch').at(-1)).toEqual({path:'/manager/api.php',action:'ghost_watch',csrf:'fixture-csrf',cabinet:'manager2',conversation_id:11,latest_message_id:35,foreground:true});
   for(let i=0;i<6;i++)await advanceGhostWatch(page,500);
   expect(calls('ghost_text_status')).toEqual([]);
   ready=true;
@@ -583,10 +583,14 @@ test('Native Ghost Text measures continuous foreground time at first paint and p
   await page.clock.install();
   let release,attempts=0;
   const held=new Promise(resolve=>{release=resolve});
-  const state=await setup(page,{nativeGhost:true,ghostEvent:()=>++attempts===1?held:{ok:true,recorded:true}});
+  const state=await setup(page,{nativeGhost:true,ghostWatch:()=>({ok:true,changed:false,ready:false}),
+    ghostEvent:()=>++attempts===1?held:{ok:true,recorded:true}});
   const events=()=>state.calls.filter(x=>x.action==='ghost_text_event');
+  const watch=()=>state.calls.filter(x=>x.action==='ghost_watch').at(-1);
   await expect(page.locator('#replyText')).toBeVisible();
   await settled(page);
+  // Start the interval only after the open chat reports its first focused watch.
+  await expect.poll(watch).toMatchObject({conversation_id:11,latest_message_id:35,foreground:true});
   await page.clock.fastForward(8000);
   await refreshGhost(page,state,36);
   try{
@@ -605,6 +609,8 @@ test('Native Ghost Text measures continuous foreground time at first paint and p
   await refreshGhost(page,state,37);
   await expect.poll(()=>events().length).toBe(3);
   expect(events()[2]).not.toHaveProperty('foreground_ms');
+  await expect.poll(watch).toMatchObject({conversation_id:11,latest_message_id:37});
+  expect(watch()).not.toHaveProperty('foreground');
   // Focus also triggers the canonical conversation refresh. Let that read
   // finish before simulating a later incoming question on the same thread.
   const refreshed=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='detail');
@@ -613,6 +619,7 @@ test('Native Ghost Text measures continuous foreground time at first paint and p
   await page.clock.fastForward(500);
   await refreshGhost(page,state,38);
   await expect.poll(()=>events().length).toBe(4);
+  await expect.poll(watch).toMatchObject({conversation_id:11,latest_message_id:38,foreground:true});
   expect(events()[3].foreground_ms).toBeGreaterThanOrEqual(500);
   expect(events()[3].foreground_ms).toBeLessThan(5000);
   clean(state);

@@ -3,13 +3,16 @@ declare(strict_types=1);
 
 require_once __DIR__.'/ManagerPreparationPolicy.php';
 require_once __DIR__.'/ManagerGhostHandoff.php';
+require_once __DIR__.'/ManagerGhostFocus.php';
 
-/** A read-only invalidation hint. Only the canonical detail/status readers may return text. */
+/** Read-only by default. Only the canonical detail/status readers may return text. */
 final class ManagerGhostWatch
 {
-    public static function read(int $cid,int $actor,int $displayed,string $cabinet): ?array
+    public static function read(int $cid,int $actor,int $displayed,string $cabinet,bool $foreground=false): ?array
     {
         if($actor<1||$cid<1||$displayed<0||ProjectConfig::projectId()!=='anytour')return null;
+        // HTTP watches use server receipt time, never the end of a delayed request.
+        $received=isset($_SERVER['REQUEST_METHOD'])?($_SERVER['REQUEST_TIME_FLOAT']??0):microtime(true);
         $pdo=ConversationDb::connection();
         if($pdo->inTransaction())return null;
         if($cabinet==='manager3'){
@@ -33,6 +36,9 @@ final class ManagerGhostWatch
         $latest=$q->fetch(PDO::FETCH_ASSOC);
         $q->closeCursor();
         if($latest===false)return null;
+        if($foreground&&$owner===$actor&&$canPreview){
+            ManagerGhostFocus::observe($cid,$owner,$cabinet,(int)floor($received*1000));
+        }
         $changed=(int)$latest['id']!==$displayed;
         $ready=false;
         if(!$changed&&$canPreview&&$displayed>0&&$latest['sender_type']!=='manager'){

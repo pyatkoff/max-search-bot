@@ -509,9 +509,9 @@ It runs only when the APP account can read `data/private/manager-qwen-shadow/con
 The approved initial rollout creates this file after the APP SSH probe passes.
 For AnyTour, the primary tick uses the existing queue to run GPT-6.2 Sol with
 low reasoning and a six-second timeout. New text in an assigned chat can
-wake the same APP worker immediately. Fast suggestions use an 80-token budget
-and a two-field model response. The minute tick uses the full proposal,
-including the internal reason. Both routes share an ID bound to the conversation,
+wake the same APP worker immediately. Both the event worker and minute tick
+use the compact two-field Ghost response with a 240-token output limit.
+Both routes share an ID bound to the conversation,
 latest tourist message and prompt contract. Only the current proposal is exposed,
 through the existing readiness poll and the latest chat detail.
 
@@ -803,6 +803,25 @@ An active old tab needs the new assets once. There is no hourly expiry for
 the current Ghost. Previously issued private previews retain their own expiry.
 No background entry point delivers a reply.
 
+The existing authenticated `ghost_watch` POST can include `foreground: true`
+when the selected conversation is visible and the document has focus.
+Only the current owner can refresh the hint after access, CSRF and applicable
+Manager3 session checks. The watch uses no additional SQL and never changes
+read receipts. Each owner has one small record (chat ID, cabinet and server
+receipt time) in the private diagnostic directory shared by PHP and the CLI.
+Switching chats replaces the hint. The same chat renews at most once per
+600 ms. The worker trusts the observation for strictly less than 1.8 seconds.
+Before the first watch, after a missed renewal, with old clients, on lock
+contention or without shared storage, the worker defaults to Standard.
+A recent hint can outlive a blur or closed tab by up to 1.8 seconds.
+
+Automatic Ghost requests use `service_tier=fast` only with that owner's fresh
+signal for this conversation at preparation time. Otherwise they use
+`default`. The two routes start immediately with the same model, reasoning,
+evidence, output limits, safeguards and supersession logic. Changing focus
+never retries or replaces a job. Manual drafting and bot profiles are separate.
+Fast may cost more. Only the provider's response identifies the served tier.
+
 The five-second target applies to an open, foreground, eligible chat.
 For a single unambiguous meal-plan or night-count question on a new enquiry,
 the worker can use a validated local definition immediately. This requires
@@ -840,7 +859,29 @@ Inputs without a recorded event, earlier job contracts and media without
 text may lack evidence. Opening a chat or a clockless recovery can produce
 a verified text without an attributable duration.
 
-The fast Sol response has a 240-token output limit and a two-field schema
+Migration 118 adds a single routing receipt per claimed job in
+`manager_ghost_modes`, independent of text generation or a later UI event.
+The private Ghost events report groups usable replies under
+`by_requested_tier` with `fast`, `default`, `none` (no model call) and
+`unknown` (including historical data). It reports the served tier, focus
+cabinet, local or fallback path, impressions, acceptance and actual send
+comparison. Readiness is timed from input storage. Already-open timings
+require the continuous foreground evidence above. The separate browser
+metric `last_focus_to_first_shown_seconds` measures uninterrupted viewing
+up to the first display, excludes capped 60-second values and can include
+time before the message arrived. It does not subtract browser time from
+server clocks. The five-second rates in this report use measured samples.
+
+The CLI `ghost-latency` breakdown under `by_requested_tier` includes claims
+with an event or cron trace, including failures, within the attempt limit.
+It omits unclaimed attempts and detached recoveries without a trigger trace.
+It counts known input and output tokens and reports TTFB, total model time
+and webhook-to-ready and webhook-to-shown percentiles. Its five-second shares
+use all traced claims in each group, including those without a confirmed
+result. A late opening can delay a display. Comparing these groups alone
+cannot isolate the effect of the provider tier.
+
+The compact Sol response has a 240-token output limit and a two-field schema
 (`next_action`, `draft`). It has no model-authored rationale. The transport
 reports cache tokens only when the provider supplies them. The private
 `manager_ghost_sol_metrics` row joins the same preparation job to
