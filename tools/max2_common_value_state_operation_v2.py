@@ -119,7 +119,8 @@ def permitted_source(name):
         'services/ChannelPostEntryService.php', 'tools/deployment_release.js',
         'tests/run_deployment_release_regression.js', 'tests/required_checks_manifest.php',
         'tests/run_max2_common_value_v2_regression.php', 'tests/run_max2_common_value_state_operation_v2_regression.py',
-        'docs/MAX2_COMMON_VALUE_V2.md', 'resources/max2-common-v2/canonical-map-v1055.json', *MIGRATIONS} \
+        'docs/MAX2_COMMON_VALUE_V2.md', 'resources/max2-common-v2/canonical-map-v1055.json',
+        'resources/max2-common-v2/supplement-v267.json', *MIGRATIONS} \
         or re.fullmatch(r'services/Max2[A-Za-z0-9]*V2\.php', name) is not None \
         or name.startswith('tests/max2_common_v2/')
 

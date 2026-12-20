@@ -945,7 +945,7 @@ try {
         .var_export(__DIR__.'/fixtures/max2_hotel_entry.php',true).';');
     $token = str_repeat('aB-_', 6);
     $tagged = 'm2h_'.$token.'_'.str_repeat('ac01b9', 5);
-    $hotelCases = ['valid','alternate','ordinary','wrong_actor','wrong_post','test_actor','write_error','duplicate',
+    $hotelCases = ['valid','alternate','ordinary','supplement','supplement_wrong_post','wrong_actor','wrong_post','test_actor','write_error','duplicate',
         'already_used','other_conversation','actor_conflict','conflict','truncated','whitespace','bot','different_user','message'];
     foreach ($hotelCases as $idx=>$scenario) {
         $u = ['update_type'=>'bot_started','timestamp'=>1791962001000+$idx,'user'=>['user_id'=>98779589]];
@@ -961,7 +961,7 @@ try {
         $result = json_decode((string)file_get_contents('http://'.$address.'/max2-hotel.php?case='.$scenario,false,$context),true);
         $rejected = in_array($scenario,['conflict','truncated','whitespace','bot','different_user','message'],true);
         $prior = in_array($scenario,['already_used','other_conversation','actor_conflict'],true);
-        $expect = in_array($scenario,['valid','alternate'],true)?'new':($prior?'unchanged':'none');
+        $expect = in_array($scenario,['valid','alternate','supplement'],true)?'new':($prior?'unchanged':'none');
         cpeCheck('MAX2 hotel entry '.$scenario, ($result['safe']??false) && ($result[$expect]??false)
             && ($result[$rejected?'rejected':'canonical']??false));
         if ($scenario==='valid') {

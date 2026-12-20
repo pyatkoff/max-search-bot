@@ -6,8 +6,17 @@ final class Max2CommonEntryEvidenceV2
 {
     public const MAP_SHA256 = 'c5ee090912b5e20402a46b79294137ef3045a02b1dd37abf4a1f9cb5fae50172';
     public const RAW_MAP_SHA256 = '581591d2165213a65b53a457123f3078fd36b0db1bbf664d91008efa359e5595';
+    public const SUPPLEMENT_SHA256 = '5afa5de04fd24e4cbef59e5b4eba687e38f6da5465c6bd88f1fb9f4bd3b0db1e';
+    private const SUPPLEMENT_FILE = 'supplement-v267.json';
     private array $map;
+    private string $mapDirectory;
     public function __construct(private PDO $pdo, string $mapFile)
+    {
+        $this->map = self::primary($mapFile);
+        $this->mapDirectory = dirname($mapFile);
+    }
+
+    private static function primary(string $mapFile): array
     {
         if (is_link($mapFile) || !is_file($mapFile) || filesize($mapFile) > 300000) throw new RuntimeException('V2_MAP_UNAVAILABLE');
         $raw = file_get_contents($mapFile);
@@ -17,7 +26,39 @@ final class Max2CommonEntryEvidenceV2
             || ($m['project_key'] ?? null) !== 'anytour' || ($m['platform'] ?? null) !== 'max'
             || ($m['source_map_sha256'] ?? null) !== self::RAW_MAP_SHA256 || ($m['binding_count'] ?? null) !== 1055
             || !is_array($m['bindings_by_post_id'] ?? null) || count($m['bindings_by_post_id']) !== 1055) throw new RuntimeException('V2_MAP_SCOPE');
-        $this->map = $m;
+        return $m;
+    }
+
+    /** The optional extension cannot override a primary row or change its evidence digest. */
+    private static function supplement(array $primary, string $directory, string $pub): ?array
+    {
+        $file = $directory.'/'.self::SUPPLEMENT_FILE;
+        if (is_link($file) || !is_file($file) || filesize($file) > 100000) return null;
+        $raw = file_get_contents($file);
+        if (!is_string($raw) || hash('sha256',$raw) !== self::SUPPLEMENT_SHA256) return null;
+        $extra = json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+        if (($extra['kind'] ?? null) !== 'anytour_max2_canonical_publication_offer_supplement_v1'
+            || ($extra['base_map_sha256'] ?? null) !== self::MAP_SHA256
+            || ($extra['binding_count'] ?? null) !== 267 || !is_array($extra['bindings_by_post_id'] ?? null)
+            || count($extra['bindings_by_post_id']) !== 267) return null;
+        foreach (['schema_version','project_key','platform','project_id','post_bot_key','miniapp_bot_key','channel_id','channel_url'] as $field) {
+            if (($extra[$field] ?? null) !== $primary[$field]) return null;
+        }
+        $pair = $extra['bindings_by_post_id'][$pub] ?? null;
+        if (!is_array($pair) || ($pair['post_id'] ?? null) !== $pub || ($pair['publication_id'] ?? null) !== $pub
+            || !self::id($pair['hotel_id'] ?? null) || ($pair['offer_id'] ?? null) !== 'max_'.$pair['hotel_id']
+            || !preg_match('~\Ahttps://max\.ru/channel_anytour/[A-Za-z0-9_-]{11}\z~D',$pair['post_url'] ?? '')
+            || ($pair['alias'] ?? null) !== 'h1_'.substr(hash('sha256','anytour|'.$pair['offer_id'].'|'.$pair['post_url']),0,32)) return null;
+        return $pair;
+    }
+
+    /** Public coordinates only. These are never a click, an authenticated entry or an authorization. */
+    public static function publicBinding(string $publicationId): ?array
+    {
+        if (!self::id($publicationId)) return null;
+        $directory = dirname(__DIR__).'/resources/max2-common-v2';
+        $primary = self::primary($directory.'/canonical-map-v1055.json');
+        return $primary['bindings_by_post_id'][$publicationId] ?? self::supplement($primary,$directory,$publicationId);
     }
     private static function id($v): bool { return is_string($v) && preg_match('/\A[1-9][0-9]{0,19}\z/D',$v) === 1; }
     private static function sha($v): bool { return is_string($v) && preg_match('/\A[a-f0-9]{64}\z/D',$v) === 1; }
@@ -49,18 +90,23 @@ final class Max2CommonEntryEvidenceV2
             || $r['entry_key'] !== hash('sha256','max|'.$r['bot_key'].'|'.$sourceEventKey) || !is_string($r['snapshot_json'])) return null;
         $pub = (string)$r['publication_id']; $version = (string)$r['version_id'];
         $pair = $this->map['bindings_by_post_id'][$pub] ?? null;
+        $mapHash = self::MAP_SHA256;
+        if ($pair === null && self::id($pub)) {
+            $pair = self::supplement($this->map,$this->mapDirectory,$pub);
+            $mapHash = self::SUPPLEMENT_SHA256;
+        }
         $snapshot = json_decode($r['snapshot_json'],true,32,JSON_THROW_ON_ERROR);
         if (!self::id($pub) || !self::id($version) || !is_array($pair) || !is_array($snapshot)
             || ($pair['publication_id'] ?? null) !== $pub || ($pair['post_id'] ?? null) !== $pub
             || ($snapshot['post_url'] ?? null) !== $pair['post_url']) return null;
         $subject = ['project_key'=>'anytour','platform'=>'max','customer_key'=>(string)$r['customer_id'],'conversation_id'=>$conversationId];
-        $pairHash = hash('sha256',json_encode(['version'=>1,'map_sha256'=>self::MAP_SHA256,'pair'=>$pair,
+        $pairHash = hash('sha256',json_encode(['version'=>1,'map_sha256'=>$mapHash,'pair'=>$pair,
             'entry_id'=>$entryId,'entry_key'=>$r['entry_key'],'version_id'=>$version,'snapshot_sha256'=>hash('sha256',$r['snapshot_json'])],JSON_THROW_ON_ERROR));
         return ['subject'=>$subject,'external_user_id'=>$actor,'external_chat_id'=>'-'.$actor,
             'customer_channel_id'=>(string)$r['customer_channel_id'],'entry_id'=>$entryId,'entry_key'=>$r['entry_key'],
             'source_event_key'=>$sourceEventKey,
             'publication_id'=>$pub,'version_id'=>$version,'offer_id'=>$pair['offer_id'],'hotel_id'=>$pair['hotel_id'],
-            'pair_mapping_sha256'=>$pairHash,'map_sha256'=>self::MAP_SHA256,
+            'pair_mapping_sha256'=>$pairHash,'map_sha256'=>$mapHash,
             'subject_actor_binding_sha256'=>hash('sha256',json_encode([$subject,(string)$r['customer_channel_id'],$actor,'-'.$actor],JSON_THROW_ON_ERROR))];
     }
 }
