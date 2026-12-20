@@ -26,7 +26,10 @@ function hook_runtime():string {
     $pins=json_decode(base64_decode(HOOK_RUNTIME_PINS_B64,true),true,32,JSON_THROW_ON_ERROR);
     hook_need(is_array($pins)&&count($pins)===23,'hook_publishing_surface_changed');
     $hashes=explode("\n",hook_git(array_merge(['hash-object','--'],array_keys($pins)),'hook_publishing_surface_changed'));
-    hook_need($hashes===array_values($pins),'hook_publishing_surface_changed');
+    hook_need(count($hashes)===count($pins),'hook_publishing_surface_changed');
+    foreach(array_keys($pins) as $index=>$path){
+        hook_need(monitor_price_surface_blob(true,$path,$pins[$path],$hashes[$index]),'hook_publishing_surface_changed');
+    }
     return $head;
 }
 /** Aggregate elapsed stage time, including a stage that fails. No extra I/O. */
