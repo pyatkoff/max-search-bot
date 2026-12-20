@@ -43,7 +43,7 @@ try {
     $app=$tmp.'/app';mkdir($app,0700);mkdir($app.'/tools',0700);mkdir($app.'/services',0700);
     copy(dirname(__DIR__).'/tools/manager_prepared_replies.php',$app.'/tools/manager_prepared_replies.php');
     foreach (['ManagerPreparationHealth','DiagnosticLogger','ManagerGhostTriggerLatency'] as $name) copy(dirname(__DIR__).'/services/'.$name.'.php',$app.'/services/'.$name.'.php');
-    foreach (['ManagerDraftPilotCollector','ManagerPreparedReplyService','ManagerPreparationMcpService'] as $name) file_put_contents($app.'/services/'.$name.'.php','<?php');
+    foreach (['ManagerDraftPilotCollector','ManagerPreparedReplyService','ManagerPreparationMcpService','ManagerGhostWarmup'] as $name) file_put_contents($app.'/services/'.$name.'.php','<?php');
     file_put_contents($app.'/services/ManagerAutomaticDraftService.php',"<?php\nrequire_once __DIR__.'/ManagerGhostTriggerLatency.php';\n");
     $fixture= <<<'PHP'
 <?php
@@ -65,6 +65,16 @@ class ConversationDb {public static function connection(){
 }}
 class ProjectAccessService {public static function initializeReadOnly(){}}
 class ProjectConfig {public static function projectId(){return is_file(__DIR__.'/native')?'anytour':'legacy';}}
+class ManagerGhostWarmup {
+    public static function refresh($pdo,int $cid):bool {
+        if($cid===101&&is_file(__DIR__.'/generated'))file_put_contents(__DIR__.'/warmed','1');
+        throw new RuntimeException('PRIVATE CACHE UNAVAILABLE');
+    }
+    public static function sweep($pdo):int {
+        file_put_contents(__DIR__.'/swept','1');
+        throw new RuntimeException('PRIVATE CACHE UNAVAILABLE');
+    }
+}
 class ManagerPreparationOAuth {
     public function __construct($pdo=null){}
     public function eventConnectionAuthorizedAcrossProfiles(string $domain,string $connection,int $admin):bool {
@@ -91,6 +101,7 @@ class ManagerAutomaticDraftService {
         if(($GLOBALS['argv'][1]??null)==='open'){
             $expected=is_file(__DIR__.'/trace-fail')?'event':null;
             if($job!=='synthetic'||!$fast||($trigger[0]??null)!==$expected)throw new RuntimeException('unexpected open request');
+            file_put_contents(__DIR__.'/generated','1');
             echo "open draft worker called\n";
             return ['state'=>'ready','calls'=>1,'fallback'=>0];
         }
@@ -106,10 +117,13 @@ PHP;
     file_put_contents($app.'/config.php',$fixture);
     $script=escapeshellarg(PHP_BINARY).' '.escapeshellarg($app.'/tools/manager_prepared_replies.php');
     foreach(['absent'=>'','future'=>(string)((int)(microtime(true)*1000)+60_000),'malformed'=>'bad','zero'=>'0'] as $label=>$stamp){
+        if(is_file($app.'/warmed'))unlink($app.'/warmed');
+        if(is_file($app.'/generated'))unlink($app.'/generated');
         $out=[];$code=-1;
         $argument=$stamp===''?'':' '.escapeshellarg($stamp);
         exec($script.' open 101 2'.$argument.' 2>&1',$out,$code);
         healthCheck('real CLI processes open with '.$label.' telemetry stamp',$code===0&&$out===['open draft worker called']);
+        healthCheck('history refresh follows the draft and can fail independently '.$label,is_file($app.'/warmed'));
     }
     file_put_contents($app.'/trace-fail','1');
     $past=(string)((int)(microtime(true)*1000)-1000);
@@ -127,6 +141,8 @@ PHP;
         if (in_array($mode,['collectionfail','enqueuefail'],true)) healthCheck('real CLI distinguishes '.$mode,($row['stage']??null)===($mode==='enqueuefail'?'enqueue':'collection'));
         if ($mode==='authfail') healthCheck('unknown authority is not a healthy disconnected reply worker',($row['stage']??null)==='subscription');
         if ($mode==='native') healthCheck('AnyTour generates in background without a subscription', (json_decode(implode('',$out),true)['provider_calls']??null)===1);
+        if(in_array($mode,['ok','native'],true))healthCheck('only native tick attempts optional history sweep '.$mode,
+            is_file($app.'/swept')===($mode==='native'));
         if ($mode==='fail') healthCheck('real CLI catches configuration failure at bootstrap',($row['stage']??null)==='bootstrap');
         if ($mode!=='ok') unlink($app.'/'.$mode);
     }

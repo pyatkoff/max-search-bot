@@ -271,6 +271,42 @@ test('Ghost watch samples foreground at request time, never from a caller or a p
   }
 });
 
+test('Ghost wait requires focus and a displayed tail, and accepts only a solicited true wait receipt',async t=>{
+  const signal=new AbortController().signal, input={conversation_id:101,latest_message_id:45};
+  const original=Object.getOwnPropertyDescriptor(globalThis,'document');
+  t.after(()=>{
+    if(original)Object.defineProperty(globalThis,'document',original);
+    else delete globalThis.document;
+  });
+  let focused=true;
+  Object.defineProperty(globalThis,'document',{configurable:true,value:{
+    hidden:false,visibilityState:'visible',hasFocus:()=>focused
+  }});
+  const status={ok:true,changed:false,ready:false};
+  let reply=status;
+  const {source,calls}=await watchSession(()=>response(reply));
+  const read=(wait=true,data=input)=>source.readGhostWatch(data,signal,wait);
+  const error={message:'manager3_watch_unavailable'};
+  await assert.rejects(read('true'),error);
+  await assert.rejects(read(true,{...input,latest_message_id:0}),error);
+  await assert.rejects(read(true,{...input,await_ready:true}),error);
+  assert.equal(calls.length,0);
+  assert.deepEqual(await read(),status);
+  assert.deepEqual(JSON.parse(calls.at(-1)[1].body),{action:'ghost_watch',csrf:session().csrf,
+    cabinet:'manager3',...input,foreground:true,await_ready:true});
+  reply={...status,waited:true};
+  assert.deepEqual(await read(),reply);
+  await assert.rejects(read(false),error);
+  focused=false;
+  await assert.rejects(read(),error);
+  assert.deepEqual(JSON.parse(calls.at(-1)[1].body),{action:'ghost_watch',csrf:session().csrf,cabinet:'manager3',...input});
+  focused=true;
+  for(const extra of [{waited:1},{waited:false},{waited:null},{waited:true,draft:'PRIVATE'}]){
+    reply={...status,...extra};
+    await assert.rejects(read(),error);
+  }
+});
+
 test('a live conversation returned for another viewer revokes local admission',async()=>{
   const {source,denials}=await watchSession(()=>response({...detail,viewer_id:8}));
   await denied(source.readConversation(selection,new AbortController().signal));

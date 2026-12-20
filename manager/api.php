@@ -202,12 +202,26 @@ if(in_array($action,['ghost_watch','ghost_text_event'],true)
 if($action==='ghost_watch'){
     $cid=$data['conversation_id']??null;$latest=$data['latest_message_id']??null;$cabinet=$data['cabinet']??null;
     if(!is_int($cid)||$cid<1||!is_int($latest)||$latest<0||!in_array($cabinet,['manager2','manager3'],true)
-        ||(array_key_exists('foreground',$data)&&($data['foreground']!==true||($_SERVER['REQUEST_METHOD']??'')!=='POST')))
+        ||(array_key_exists('foreground',$data)&&($data['foreground']!==true||($_SERVER['REQUEST_METHOD']??'')!=='POST'))
+        ||(array_key_exists('await_ready',$data)&&($data['await_ready']!==true||($data['foreground']??null)!==true)))
         out(['ok'=>false,'error'=>'invalid_ghost_input'],422);
     try{
+        $session=session_id();
         session_write_close();
         require_once $baseDir.'/services/ManagerGhostWatch.php';
-        $hint=ManagerGhostWatch::read($cid,(int)$m['id'],$latest,$cabinet,$data['foreground']??false);
+        $revalidate=static function()use($session,$m,$data,$cabinet):bool{
+            ManagerHttp::start();
+            header_remove('Set-Cookie');
+            try{
+                if(!hash_equals($session,session_id())||ManagerHttp::managerId()!==(int)$m['id'])return false;
+                ManagerHttp::requireCsrf($data);
+                ManagerHttp::requireManager();
+                if($cabinet!=='manager3')return true;
+                $current=Manager3ReadApp::binding();
+                return $current!==null&&hash_equals($current,$_SERVER['HTTP_X_MANAGER3_BINDING']??'');
+            }finally{session_abort();}
+        };
+        $hint=ManagerGhostWatch::read($cid,(int)$m['id'],$latest,$cabinet,$data['foreground']??false,$data['await_ready']??false,$revalidate);
         if(!$hint)out(['ok'=>false,'error'=>'not_found'],404);
         out(['ok'=>true]+$hint);
     }catch(Throwable $ignored){out(['ok'=>false,'error'=>'ghost_unavailable'],503);}

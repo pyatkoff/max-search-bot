@@ -68,11 +68,20 @@ final class ManagerPreparedReplyService
     }
 
     /** Bound concurrent automatic model work across webhook, cron and chat-open CLI. */
-    public static function tryAutomaticSlot(): ?string
+    public static function tryAutomaticSlot(bool $freshWebhook=false, ?callable $focused=null): ?string
     {
+        // Two shared slots, a third for live input, and a fourth only for its active owner.
+        // Consult focus only under contention, while the conversation lock is held.
         for ($slot = 1; $slot <= 2; ++$slot) {
             $key = 'mgr-draft:anytour:auto:'.$slot;
             if (self::tryGenerationLock($key)) return $key;
+        }
+        if(!$freshWebhook)return null;
+        // A foreground request should not strand the shared live slot when it arrives first.
+        $slots=$focused!==null&&$focused()?[4,3]:[3];
+        foreach($slots as $slot){
+            $key='mgr-draft:anytour:auto:'.$slot;
+            if(self::tryGenerationLock($key))return $key;
         }
         return null;
     }
@@ -707,6 +716,12 @@ final class ManagerPreparedReplyService
             $fresh=self::load($pdo,$jobId);$result=$fresh?self::completed($fresh,$hash):self::failure('queue_unavailable');
             if(empty($result['ok']))return $result;
             $pdo->commit();$started=false;$result['idempotent']=false;
+            if($generation!==''){
+                try {
+                    require_once __DIR__.'/ManagerGhostSignal.php';
+                    ManagerGhostSignal::notify((int)$row['conversation_id']);
+                } catch(Throwable $ignored){/* Committed text remains available to a normal read. */}
+            }
             return $result+['input_provenance'=>$inputReceipt===null?'not_captured':'server_issued_context'];
         }catch(DomainException $error){throw $error;}
         catch(Throwable $ignored){return self::failure('queue_unavailable');}
