@@ -37,11 +37,13 @@ function preparedReplyGhostEvents(): void
         &&!$record('shown','manager4')&&!$record('generated')&&!$record('sent_diff')&&!$record('accepted')
         &&(int)$pdo->query('SELECT COUNT(*) FROM conversation_events')->fetchColumn()===0);
     preparedReplyCheck('both cabinets can display a version; acceptance cannot cross a cabinet boundary',
-        $record('shown')&&$record('shown')&&!$record('accepted','manager3')
+        ManagerGhostTextTelemetry::record(101,1,2,'shown',$id,'manager2',60000)&&$record('shown')&&!$record('accepted','manager3')
         &&$record('shown','manager3')&&$record('accepted','manager3')&&$record('accepted','manager3')
         &&!$record('edited','manager3'));
     $logs=$pdo->query('SELECT payload_json FROM conversation_events ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
     $values=array_map(static fn(string $json)=>json_decode($json,true,16,JSON_THROW_ON_ERROR),$logs);
+    preparedReplyCheck('only the first impression retains the optional foreground duration',
+        array_column($values,'foreground_ms')===[60000]);
     preparedReplyCheck('idempotent impressions and clicks carry no message text',
         array_column($values,'cabinet')===['manager2','manager3','manager3']
         &&array_column($values,'ghost_id')===[$id,$id,$id]

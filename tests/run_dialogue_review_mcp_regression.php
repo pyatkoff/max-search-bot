@@ -526,7 +526,8 @@ try{
         ALTER TABLE manager_prepared_replies ADD COLUMN prepared_at TEXT;
         ALTER TABLE manager_prepared_replies ADD COLUMN ghost_id TEXT;
         ALTER TABLE manager_prepared_replies ADD COLUMN latest_message_id INTEGER;
-        CREATE TABLE manager_ghost_trigger_latency(job_id TEXT PRIMARY KEY,incoming_message_id INTEGER,has_draft INTEGER,saved_ms INTEGER,ready_ms INTEGER)");
+        CREATE TABLE manager_ghost_trigger_latency(job_id TEXT PRIMARY KEY,incoming_message_id INTEGER,has_draft INTEGER,saved_ms INTEGER,ready_ms INTEGER);
+        CREATE TABLE manager_ghost_modes(job_id TEXT PRIMARY KEY,requested_tier TEXT,served_tier TEXT,result_kind TEXT,focus_cabinet TEXT)");
     $proposal=json_encode(['draft'=>'PRIVATE_DRAFT_CANARY','next_action'=>'clarify','should_draft'=>true],JSON_THROW_ON_ERROR);
     $insert=$pdo->prepare("INSERT INTO manager_prepared_replies VALUES(?,'ready',10,?,'anytour','background',CAST(? AS BLOB),?,?,?,NULL)");
     $insert->execute([$ghostJob,1,$proposal,hash('sha256',$proposal),gmdate('Y-m-d H:i:s',$now-10),null]);
@@ -537,6 +538,7 @@ try{
     dialogueMcpCheck('quality-only admin can reach deduplicated Ghost events within both response byte limits',
         ($eventsResult['operation']??null)==='quality_history_ghost_events'&&$eventsResult['counts']['generated']===1
         &&$eventsResult['counts']['shown']===1&&$eventsResult['by_manager'][0]['manager_id']===1
+        &&$eventsResult['by_requested_tier']['unknown']['shown']===1
         &&json_decode($eventsResponse['result']['content'][0]['text'],true)==$eventsResult
         &&strlen($wire)<=262144&&strlen(json_encode($eventsResult))<=DialogueReviewMcpAdapter::MAX_OUTPUT_BYTES
         &&!str_contains($wire,'PRIVATE_')&&!str_contains($wire,$ghostJob)

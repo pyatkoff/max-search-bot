@@ -34,7 +34,7 @@ final class PreparedReplyStatement extends PDOStatement
 
 final class PreparedReplyPdo extends PDO
 {
-    public const TABLES = ['manager_ghost_trigger_latency','manager_ghost_sol_metrics','manager_ghost_audit_pairs','manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
+    public const TABLES = ['manager_ghost_modes','manager_ghost_trigger_latency','manager_ghost_sol_metrics','manager_ghost_audit_pairs','manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
     public static bool $mysqlFixture = false;
     public bool $guard = false;
     public bool $supervisorWrites = false;
@@ -103,14 +103,14 @@ final class PreparedReplyPdo extends PDO
         if ($this->beforeInputAnnotation !== null && str_starts_with($sql,'UPDATE manager_prepared_replies SET customer_input_revision=')){$callback=$this->beforeInputAnnotation;$this->beforeInputAnnotation=null;$callback($this);}
         if ($this->beforeOpenBindingRead !== null && str_starts_with($sql,"SELECT * FROM manager_prepared_replies WHERE conversation_id=? AND requested_by_manager_id=? AND purpose='open_chat' AND project_key=? AND manager_id=?")){$callback=$this->beforeOpenBindingRead;$this->beforeOpenBindingRead=null;$callback($this);}
         if ($this->beforeAiInboxConfirmation !== null && str_starts_with($sql,'SELECT c.id,c.project_key,c.source_id,c.channel,c.status,c.manager_id,v.role,')){$callback=$this->beforeAiInboxConfirmation;$this->beforeAiInboxConfirmation=null;$callback($this);}
-        if ($this->beforeQuietGate!==null&&str_starts_with($sql,'SELECT m.id,m.metadata_json,c.status FROM conversations'))($this->beforeQuietGate)($this);
+        if ($this->beforeQuietGate!==null&&str_starts_with($sql,'SELECT m.id,m.metadata_json,c.status,c.manager_id FROM conversations'))($this->beforeQuietGate)($this);
         if($this->beforeReceiptLink!==null&&str_starts_with($sql,'INSERT INTO manager_prepared_reply_input_links')){$cb=$this->beforeReceiptLink;$this->beforeReceiptLink=null;$cb();}
         $this->executed[] = $sql;
         if (preg_match('/\A\s*SELECT\b/i', $sql)) return;
         if($this->preferenceWrites&&preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_personal_workspace_states|manager_personal_workspace_operations|manager_preparation_queue_policies)\b/i',$sql))return;
         if ($this->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
             && in_array($sql, ['SET TRANSACTION ISOLATION LEVEL REPEATABLE READ','SET TRANSACTION READ ONLY'], true)) return;
-        if (preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_prepared_replies|manager_preparation_cursors|manager_prepared_reply_inputs|manager_prepared_reply_input_links|manager_ghost_sol_metrics|manager_ghost_trigger_latency)\b/i', $sql)) {
+        if (preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_prepared_replies|manager_preparation_cursors|manager_prepared_reply_inputs|manager_prepared_reply_input_links|manager_ghost_sol_metrics|manager_ghost_modes|manager_ghost_trigger_latency)\b/i', $sql)) {
             ++$this->cacheWrites;
             return;
         }
@@ -206,9 +206,12 @@ INSERT INTO messages VALUES(2,101,'inbound','customer','Подберите ту�
         $generationMigration=file_get_contents(dirname(__DIR__).'/migrations/117_manager_prepared_ghost_id.sql');
         $pdo->exec($generationMigration);
         $pdo->exec($generationMigration);
+        $pdo->exec(file_get_contents(dirname(__DIR__).'/migrations/118_manager_ghost_modes.sql'));
     } else {
         $pdo->exec($schema);
         $pdo->exec('ALTER TABLE manager_prepared_replies ADD COLUMN ghost_id CHAR(64)');
+        $pdo->exec('CREATE TABLE manager_ghost_modes(job_id TEXT PRIMARY KEY,decided_ms INTEGER NOT NULL,
+            focus_cabinet TEXT,requested_tier TEXT NOT NULL,served_tier TEXT,result_kind TEXT NOT NULL,output_tokens INTEGER)');
     }
     require_once __DIR__.'/support/prepared-input-fixture.php';
     preparedInputFixtureSchema($pdo);
@@ -647,7 +650,13 @@ function preparedReplyRun(): void
     preparedReplyGhostEvents();
     require_once __DIR__.'/support/ghost-handoff-worker-regression.php';
     preparedReplyGhostHandoffRace();
+    require_once __DIR__.'/support/ghost-newer-input.php';
+    preparedReplyGhostRecovery();
     require __DIR__.'/support/ghost-quick-reply.php';
+    require __DIR__.'/support/ghost-direct-reply.php';
+    require_once __DIR__.'/support/ghost-focus.php';
+    preparedReplyGhostFocus();
+    require __DIR__.'/support/ghost-modes.php';
     require_once __DIR__.'/support/manager-ghost-sent-diff.php';
     preparedReplyGhostSentDiff();
     require_once __DIR__.'/support/manager-supervision-regression.php';
@@ -1780,6 +1789,7 @@ function preparedReplyGhostAudit(): void
                     preparedReplyCheck('Sol usage sums separate cached and uncached input tokens',
                         array_values($usage['groups'])[0]['mine']['cron']['sol_input_tokens']===
                             ['input_observed'=>1,'input_sum'=>1200,'cache_known_input_sum'=>1200,'cached_sum'=>1024,'uncached_sum'=>176]);
+                    require __DIR__.'/support/ghost-modes-stats.php';
                     $pdo->exec("DELETE FROM conversation_events WHERE conversation_id=101 AND event_type='manager_ghost_shown'");
                     ConversationControlService::event(102,'manager_ghost_shown','manager',1,$shown);
                     ConversationControlService::event(101,'manager_ghost_shown','manager',1,

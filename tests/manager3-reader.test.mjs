@@ -508,6 +508,90 @@ test('live watch sees a new message beyond two minutes and follows its late Ghos
   assert.equal(probes.length,5);
 });
 
+async function timedWatch(t) {
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  t.mock.method(performance,'now',()=>Date.now()-startTime);
+  const next=recent();
+  next.messages.push({id:47,conversation_id:11,sender_type:'customer',text:'Завтра'});
+  const ready={...next,current_source_id:47,ghost_audit:{...recent(11,true).ghost_audit,
+    last_tourist_message_id:47,latest_message_id:47,draft:'Проверю вылет'}};
+  const probes=[];
+  let transcript=recent(), readyAt=Infinity;
+  const f=fixture({conversation:()=>transcript,watch:()=>{
+    const request=delayed();
+    probes.push(request);
+    return request.promise;
+  }});
+  async function probe(gap,latency,status={}) {
+    const count=probes.length;
+    await advance(t,gap-1);
+    assert.equal(probes.length,count);
+    await advance(t,1);
+    assert.equal(probes.length,count+1);
+    const available=Date.now()>=readyAt;
+    if(available)transcript=ready;
+    await advance(t,latency);
+    if(status==='offline')probes.at(-1).reject(new Error('offline'));
+    else probes.at(-1).resolve({ok:true,changed:false,ready:available,...status});
+    await advance(t,0);
+  }
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  return {f,probe,next,setTranscript(value) { transcript=value; },readyAfter(ms) { readyAt=Date.now()+ms; }};
+}
+
+test('live watch shortens probes only for a newly detected question and sees a 4.64 s draft before 5 s',async t=>{
+  const {f,probe,next,setTranscript,readyAfter}=await timedWatch(t);
+  // Merely opening a recent question does not start the short intervals.
+  for(let i=0;i<5;i++)await probe(450,0);
+  setTranscript(next);
+  await probe(450,0,{changed:true});
+  const detected=Date.now();
+  readyAfter(4640);
+  await probe(450,80);
+  for(let i=0;i<4;i++)await probe(370,80);
+  for(let i=0;i<14;i++)await probe(80,80);
+  assert.equal(f.calls.length,3);
+  assert.equal(Date.now()-detected,4570);
+  await probe(80,80);
+  assert.equal(Date.now()-detected,4730);
+  assert.equal(f.views.at(-1).ghost.text,'Проверю вылет');
+  await probe(900,80);
+  assert.equal(f.calls.length,4);
+  f.reader.clear();
+});
+
+test('live watch leaves quiet gaps for slow replies and stops the shorter intervals by 4.8 s',async t=>{
+  const {f,probe,next,setTranscript}=await timedWatch(t);
+  setTranscript(next);
+  await probe(450,400,{changed:true});
+  const detected=Date.now();
+  await probe(100,0);
+  for(let i=0;i<4;i++)await probe(450,0);
+  await probe(450,130);
+  await probe(70,0);
+  for(let i=0;i<14;i++)await probe(160,0);
+  assert.equal(Date.now()-detected,4790);
+  await probe(450,0);
+  assert.equal(f.calls.length,3);
+  f.reader.clear();
+});
+
+for(const state of ['withheld','offline','answered']) {
+  test('live watch skips accelerated probes while '+state,async t=>{
+    const {f,probe,next,setTranscript}=await timedWatch(t);
+    setTranscript(next);
+    await probe(450,0,{changed:true});
+    for(let i=0;i<5;i++)await probe(450,0);
+    if(state==='answered')setTranscript({...next,messages:[...next.messages,
+      {id:48,conversation_id:11,sender_type:'manager',text:'Отправил'}]});
+    await probe(160,80,state==='offline'?'offline':{changed:state==='answered',ready:state==='withheld'});
+    await probe({offline:1800,answered:900,withheld:450}[state],0,{ready:state==='withheld'});
+    assert.equal(f.calls.length,state==='offline'?3:4);
+    f.reader.clear();
+  });
+}
+
 test('live watch serializes reads, backs off after a network error and keeps watching an old question',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
   const deferred=delayed(), data=recent(), result=recent(11,true);

@@ -552,7 +552,7 @@ final class ManagerPreparedReplyService
     {
         $pdo=ConversationDb::connection();
         $driver=(string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
-        $q=$pdo->prepare("SELECT m.id,m.metadata_json,c.status FROM conversations c JOIN messages m
+        $q=$pdo->prepare("SELECT m.id,m.metadata_json,c.status,c.manager_id FROM conversations c JOIN messages m
             ON m.id=".ManagerPreparationEligibility::latestSql('c.id',$driver)."
             WHERE c.id=? AND c.project_key='anytour' AND c.is_test=0 AND c.status IN ('waiting_manager','manager')");
         $q->execute([$cid]);$input=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
@@ -570,6 +570,7 @@ final class ManagerPreparedReplyService
         $remaining=$quiet===0||$recorded===null?0:max(0,$recorded+$quiet-(int)(microtime(true)*1000));
         return ['conversation'=>$cid,'message'=>(int)$input['id'],'remaining_ms'=>$remaining,'clock'=>$clock,'immediate'=>$quiet===0,
             'series_end_ms'=>$clock===null?null:$clock['recorded_ms']+$quiet,
+            'owner'=>$input['status']==='manager'?(int)$input['manager_id']:0,
             'queue_lane'=>$input['status']==='waiting_manager'?'waiting':'mine'];
     }
 

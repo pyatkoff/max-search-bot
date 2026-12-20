@@ -428,7 +428,7 @@ for(const width of [390,1440])test('Native Ghost Text watches a quiet chat and r
   await advanceGhostWatch(page,1000);
   await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.messages.at(-1)?.id),{timeout:2000}).toBe(latest);
   await expect(ghost).toBeHidden();
-  expect(calls('ghost_watch').at(-1)).toEqual({path:'/manager/api.php',action:'ghost_watch',csrf:'fixture-csrf',cabinet:'manager2',conversation_id:11,latest_message_id:35});
+  expect(calls('ghost_watch').at(-1)).toEqual({path:'/manager/api.php',action:'ghost_watch',csrf:'fixture-csrf',cabinet:'manager2',conversation_id:11,latest_message_id:35,foreground:true});
   for(let i=0;i<6;i++)await advanceGhostWatch(page,500);
   expect(calls('ghost_text_status')).toEqual([]);
   ready=true;
@@ -436,9 +436,40 @@ for(const width of [390,1440])test('Native Ghost Text watches a quiet chat and r
   await expect(ghost).toHaveText('Готовый ответ');
   await page.clock.resume();
   await expect.poll(()=>calls('ghost_text_event').map(x=>[x.event,x.message_id])).toEqual([['shown',35],['shown',36]]);
+  expect(calls('ghost_text_event')[1].foreground_ms).toBe(60000);
   expect(calls('ghost_text_status')).toHaveLength(1);
   expect(calls('detail')).toHaveLength(before+1);
   await expect(page.locator('#replyText')).toHaveValue('');
+  clean(state);
+});
+test('Native Ghost Text accelerates only the new pending input near the five-second target',async({page})=>{
+  await page.clock.install();
+  let latest=35;
+  const state=await setup(page,{nativeGhost:true,
+    ghostWatch:data=>({ok:true,changed:data.latest_message_id!==latest,ready:false}),
+    ghostProbe:()=>({ok:true,ghost_pending:true,draft_suggestion:null})
+  });
+  const watches=()=>state.calls.filter(x=>x.action==='ghost_watch'&&x.latest_message_id===36).length;
+  await refreshGhost(page,state,35);
+  await expect(page.locator('.m2ReplyGhostText')).toBeVisible();
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+  latest=36;state.suggestions.delete(11);
+  state.messages.get(11).push({id:latest,sender_type:'customer',text:'А на неделю?'});
+  await advanceGhostWatch(page,950);
+  await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.messages.at(-1)?.id)).toBe(36);
+  await page.clock.fastForward(180);
+  expect(watches()).toBe(0);
+  for(let i=0;i<5;i++)await advanceGhostWatch(page,460);
+  await advanceGhostWatch(page,180);
+  expect(watches()).toBe(6);
+  // An unanswered question must not permanently raise the request rate.
+  await advanceGhostWatch(page,3000);
+  await page.clock.fastForward(200);
+  expect(watches()).toBe(7);
+  await advanceGhostWatch(page,300);
+  expect(watches()).toBe(8);
+  expect(state.calls.filter(x=>x.action==='ghost_text_status')).toEqual([]);
+  await page.clock.resume();
   clean(state);
 });
 test('Native Ghost Text watches new messages without touching a manual reply or attachment',async({page})=>{
@@ -544,8 +575,53 @@ for(const width of [390,1440])test('Native Ghost Text checks readiness without r
   await expect(reply).toHaveValue('');
   await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event')).toEqual([{
     path:'/manager/api.php',action:'ghost_text_event',csrf:'fixture-csrf',event:'shown',
-    cabinet:'manager2',conversation_id:11,message_id:35,ghost_id:nativeSuggestion(35).ghost_id
+    cabinet:'manager2',conversation_id:11,message_id:35,ghost_id:nativeSuggestion(35).ghost_id,foreground_ms:expect.any(Number)
   }]);
+  clean(state);
+});
+test('Native Ghost Text measures continuous foreground time at first paint and preserves it on retry',async({page})=>{
+  await page.clock.install();
+  let release,attempts=0;
+  const held=new Promise(resolve=>{release=resolve});
+  const state=await setup(page,{nativeGhost:true,ghostWatch:()=>({ok:true,changed:false,ready:false}),
+    ghostEvent:()=>++attempts===1?held:{ok:true,recorded:true}});
+  const events=()=>state.calls.filter(x=>x.action==='ghost_text_event');
+  const watch=()=>state.calls.filter(x=>x.action==='ghost_watch').at(-1);
+  await expect(page.locator('#replyText')).toBeVisible();
+  await settled(page);
+  // Start the interval only after the open chat reports its first focused watch.
+  await expect.poll(watch).toMatchObject({conversation_id:11,latest_message_id:35,foreground:true});
+  await page.clock.fastForward(8000);
+  await refreshGhost(page,state,36);
+  try{
+    await expect.poll(()=>events().length).toBe(1);
+    expect(Number.isInteger(events()[0].foreground_ms)).toBe(true);
+    expect(events()[0].foreground_ms).toBeGreaterThanOrEqual(8000);
+    await page.clock.fastForward(900);
+  }finally{release({ok:true,recorded:false})}
+  await expect.poll(()=>events().length).toBe(2);
+  expect(events()[1]).toEqual(events()[0]);
+  // An unfocused but visible window may report a display without a duration.
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>false});
+    window.dispatchEvent(new Event('blur'));
+  });
+  await refreshGhost(page,state,37);
+  await expect.poll(()=>events().length).toBe(3);
+  expect(events()[2]).not.toHaveProperty('foreground_ms');
+  await expect.poll(watch).toMatchObject({conversation_id:11,latest_message_id:37});
+  expect(watch()).not.toHaveProperty('foreground');
+  // Focus also triggers the canonical conversation refresh. Let that read
+  // finish before simulating a later incoming question on the same thread.
+  const refreshed=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='detail');
+  await page.evaluate(()=>{delete document.hasFocus;window.dispatchEvent(new Event('focus'))});
+  await (await refreshed).finished();await settled(page);
+  await page.clock.fastForward(500);
+  await refreshGhost(page,state,38);
+  await expect.poll(()=>events().length).toBe(4);
+  await expect.poll(watch).toMatchObject({conversation_id:11,latest_message_id:38,foreground:true});
+  expect(events()[3].foreground_ms).toBeGreaterThanOrEqual(500);
+  expect(events()[3].foreground_ms).toBeLessThan(5000);
   clean(state);
 });
 test('Native Ghost Text revalidates a late result crossing a pending transcript refresh',async({page})=>{
@@ -714,6 +790,7 @@ for(const key of ['Tab','ArrowRight'])test('Native Ghost Text accepts '+key+' at
   await page.keyboard.insertText(' Спасибо.');
   await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.event)).toEqual(['shown','accepted','edited']);
   expect(state.calls.filter(x=>x.action==='ghost_text_event').every(x=>x.message_id===36&&x.text===undefined)).toBe(true);
+  expect(state.calls.filter(x=>x.action==='ghost_text_event'&&x.event!=='shown').every(x=>!('foreground_ms' in x))).toBe(true);
   clean(state);
 });
 test.describe('Native Ghost Text at 390 with touch',()=>{

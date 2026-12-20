@@ -201,12 +201,13 @@ if(in_array($action,['ghost_watch','ghost_text_event'],true)
 }
 if($action==='ghost_watch'){
     $cid=$data['conversation_id']??null;$latest=$data['latest_message_id']??null;$cabinet=$data['cabinet']??null;
-    if(!is_int($cid)||$cid<1||!is_int($latest)||$latest<0||!in_array($cabinet,['manager2','manager3'],true))
+    if(!is_int($cid)||$cid<1||!is_int($latest)||$latest<0||!in_array($cabinet,['manager2','manager3'],true)
+        ||(array_key_exists('foreground',$data)&&($data['foreground']!==true||($_SERVER['REQUEST_METHOD']??'')!=='POST')))
         out(['ok'=>false,'error'=>'invalid_ghost_input'],422);
     try{
         session_write_close();
         require_once $baseDir.'/services/ManagerGhostWatch.php';
-        $hint=ManagerGhostWatch::read($cid,(int)$m['id'],$latest,$cabinet);
+        $hint=ManagerGhostWatch::read($cid,(int)$m['id'],$latest,$cabinet,$data['foreground']??false);
         if(!$hint)out(['ok'=>false,'error'=>'not_found'],404);
         out(['ok'=>true]+$hint);
     }catch(Throwable $ignored){out(['ok'=>false,'error'=>'ghost_unavailable'],503);}
@@ -234,11 +235,14 @@ if($action==='ghost_text_event'){
         if(!is_string($ghostId)||!preg_match('/\A[a-f0-9]{64}\z/',$ghostId)||!in_array($cabinet,['manager2','manager3'],true))
             out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
     }
+    $foreground=$data['foreground_ms']??null;
+    if(array_key_exists('foreground_ms',$data)&&($event!=='shown'||$ghostId===null
+        ||!is_int($foreground)||$foreground<0||$foreground>60000))out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
     session_write_close();
     try{
         require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
         ProjectAccessService::initializeReadOnly();
-        $recorded=ManagerGhostTextTelemetry::record($cid,(int)$m['id'],$mid,$event,$ghostId,$cabinet);
+        $recorded=ManagerGhostTextTelemetry::record($cid,(int)$m['id'],$mid,$event,$ghostId,$cabinet,$foreground);
     }catch(Throwable $ignored){$recorded=false;}
     out(['ok'=>true,'recorded'=>$recorded]);
 }

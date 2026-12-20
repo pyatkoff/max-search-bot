@@ -117,7 +117,8 @@ function managerAiInboxStatusRegression(): void
     $stale=managerAiInboxRow($pdo)+['ai_preparation_status'=>'ready','ai_preparation_expires_at'=>'2099-01-01 00:00:00'];$pdo->executed=[];
     $check('missing actor strips stale fields without reading metadata',!isset(ManagerAiInboxStatusService::decorate([$stale],0)[0]['ai_preparation_status'])&&$pdo->executed===[]);
     $pdo->guard=false;
-    // Simulate missing cache in the disposable fixture while respecting082 FK ownership.
+    // Remove dependent tables before simulating a missing cache in the fixture.
+    $pdo->exec('DROP TABLE manager_ghost_modes');
     $pdo->exec('DROP TABLE manager_prepared_reply_input_links');
     $pdo->exec('DROP TABLE manager_prepared_reply_inputs');
     $pdo->exec('DROP TABLE manager_prepared_replies');$pdo->guard=true;

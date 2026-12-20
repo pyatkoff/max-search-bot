@@ -95,6 +95,11 @@ transportCheck(childExchange('stream_get_contents(STDIN); echo str_repeat("x",24
 transportCheck(childExchange('stream_get_contents(STDIN); echo "body"; exit(255);', $line) === null,
     'nonzero SSH exit discards stdout');
 transportCheck(childExchange('stream_get_contents(STDIN);', $line) === null, 'empty response discarded');
+$polls=0;
+$cancelled=transportMethod('exchange',[PHP_BINARY,'-n','-r',
+    'stream_get_contents(STDIN); echo "late"; usleep(300000);'],$line,1800,
+    static function()use(&$polls):bool{return ++$polls>=2;});
+transportCheck($cancelled===null&&$polls===2,'newer customer input stops an in-flight child and discards partial output');
 $start = hrtime(true);
 transportCheck(childExchange('stream_get_contents(STDIN); echo "body"; usleep(2500000);', $line, 120) === null
     && hrtime(true) - $start < 1000000000, 'monotonic deadline terminates running child');

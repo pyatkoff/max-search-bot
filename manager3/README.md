@@ -19,6 +19,27 @@ A manager can keep up to three separate trips for the same conversation. The cur
 - The admitted shell replaces its history URL with /manager3/; reload follows the server admission again. BFCache restoration triggers fresh admission. This is not a new identity or API boundary for future live data. The same-origin POST to /manager/manager3-read.php with action session returns only the current admitted identity, existing CSRF and a session binding. Each inbox and conversation POST validates both values and checks the current project, role, visibility and session again after reads. A tab never silently adopts another login. Losing focus clears visible data and the next refresh uses the original binding. Without a local event, a server-side revocation is detected on the next request.
 - In bundled, v1 and v2 mode CORE owns reader.js and provides the default reader.css. The five passive modules ship as one SHA-256 addressed ES module. No customer data or credentials are embedded in the bundle. The CLI-only demo is a separate synthetic test fixture.
 
+## Bundled features and independent changes
+
+The bundled inbox can expand an Ideas search to Dialogues or to all
+loaded channels on request. Quick view distinguishes contacts with the
+same name on one channel by conversation number. The bundled HTTP handler
+reports the read API version in `X-Manager3-Contract`. These features ship
+with APP even when both registries select `bundled`.
+
+Develop and test UI and PHP changes independently using the routes below.
+When an accepted change becomes part of the baseline, port its reviewed
+source and regression tests in an ordinary APP PR. Keep the independent
+PRs separate. Compare the four UI assets and two PHP files built for the
+same candidate, including any intervening APP edits.
+
+An APP PR does not change an active selection. Before an incompatible APP
+change, follow the [existing transition rules](#independent-releases-after-the-initial-trial)
+for each active component. Once both select `bundled`, the APP release
+provides the incorporated features without republishing either package.
+Preserve both journals and retained releases. Base any new independent
+change on the installed APP.
+
 ## Server releases
 
 The [server command](../docs/MANAGER3_OPERATION_V2.md#independent-server-command)

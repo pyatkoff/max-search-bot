@@ -125,14 +125,14 @@ final class ManagerAiDraftContextService
                 && ManagerDeliveryStateService::activeFailure($conversationId) !== null) {
                 return self::failure('suspended');
             }
-            $detail = ManagerConversationService::detail($conversationId, $actor, 0, self::MAX_MESSAGES, false);
+            $detail = ManagerConversationService::detail($conversationId, $actor, 0, self::MAX_MESSAGES, includeReplyQueue:false);
             if (!$detail) return self::failure('not_found');
             $rows = $detail['messages'];
             if($ghostInput!==null&&$rows&&(int)end($rows)['id']>$ghostInput){
                 $receipt=(int)end($rows)['id'];
                 if(ManagerGhostHandoff::input($pdo,$conversationId,$receipt)!==$ghostInput)return self::failure('stale_context');
                 // Rebuild the original full window, including the oldest row pushed out by the receipt.
-                $detail=ManagerConversationService::detail($conversationId,$actor,$receipt,self::MAX_MESSAGES,false);
+                $detail=ManagerConversationService::detail($conversationId,$actor,$receipt,self::MAX_MESSAGES,includeReplyQueue:false);
                 if(!$detail)return self::failure('not_found');
                 $rows=$detail['messages'];
             }

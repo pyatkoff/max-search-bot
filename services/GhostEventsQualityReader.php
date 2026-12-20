@@ -9,6 +9,10 @@ final class GhostEventsQualityReader
     private const SINCE='qh.prepared.ghost_events.since2175';
     private const MARKED='qh.prepared.ghost_events.generation_marked';
     private const RELEASE=1797723041; // #2175, 2026-12-19 23:30:41 UTC
+    private const READY='qh.prepared.ghost_events.ready_since2187';
+    private const READY_FROM=1797767240; // #2187, 2026-12-20 11:47:20 UTC
+    private const STOPS=['input_unavailable','quiet_window_limit','job_lookup_failed','job_unavailable',
+        'claim_not_acquired','generation_lock_busy','model_slot_busy','quiet_window_open'];
     private const COUNTS=['shown'=>0,'accepted'=>0,'sent_exact'=>0,'sent_edited'=>0,'sent_replaced'=>0];
 
     public function __construct(private bool $mysql,private Closure $query,private int $limit) {}
@@ -18,6 +22,7 @@ final class GhostEventsQualityReader
         return ['start_cursor'=>self::WEEK,'three_days_cursor'=>self::SHORT,'since_2175_cursor'=>self::SINCE,
             'generation_marked_cursor'=>self::MARKED,'operation'=>'quality_history_ghost_events','window_seconds'=>7*86400,
             'since_2175_utc'=>gmdate(DATE_ATOM,self::RELEASE),'since_2175_clipped_to_window'=>true,
+            'ready_since_2187_cursor'=>self::READY,'ready_since_2187_utc'=>gmdate(DATE_ATOM,self::READY_FROM),
             'text_materialized'=>false,'required_scopes'=>['quality:read']];
     }
 
@@ -28,6 +33,7 @@ final class GhostEventsQualityReader
             self::WEEK,self::MARKED=>$week,
             self::SHORT=>$until-3*86400,
             self::SINCE=>max($week,self::RELEASE),
+            self::READY=>max($week,self::READY_FROM),
             default=>throw new DialogueReviewReadException('invalid_arguments')
         };
         if($from>=$until)throw new DialogueReviewReadException('invalid_arguments');
@@ -37,6 +43,7 @@ final class GhostEventsQualityReader
     public function read(string $cursor,array $period): array
     {
         require_once __DIR__.'/ManagerPreparedReplyService.php';
+        if($cursor===self::READY)return $this->registered($period);
         $markedOnly=$cursor===self::MARKED;
         $inbound=$this->inbound($period);
         $jobs=$this->generated($period,$markedOnly);
@@ -44,32 +51,71 @@ final class GhostEventsQualityReader
         $empty=['generated'=>0]+self::COUNTS;
         $total=$empty;
         $cohorts=array_fill_keys(['pre_2175','since_2175_unmarked','generation_marked'],$empty);
+        $tiers=array_fill_keys(['fast','default','none','unknown'],$empty+[
+            'served_tier'=>array_fill_keys(['fast','default','priority','ultrafast','flex','scale','none','unknown'],0),
+            'result_kind'=>array_fill_keys(['sol','local','fallback','unknown'],0),
+            'focus_cabinet'=>array_fill_keys(['manager2','manager3','unknown'],0),
+        ]);
+        $samplesByTier=[];
         $managers=[];
         $cabinets=array_fill_keys(['manager2','manager3','unknown'],self::COUNTS);
         $durations=array_fill_keys(array_keys($cabinets),[]);
+        $alreadyOpen=$durations;
         foreach($jobs as $job){
             $counts=['generated'=>1,'shown'=>(int)(bool)$job['shown'],'accepted'=>(int)(bool)$job['accepted']]+self::COUNTS;
             $outcome=$job['sent'];
             if($outcome!==null)$counts['sent_'.$outcome['result']]=1;
             $manager=$job['manager'];
             $managers[$manager]??=['manager_id'=>$manager?:null]+$empty;
+            $tier=$job['requested_tier']??'unknown';
+            if(!isset($tiers[$tier]))$tier='unknown';
             foreach($counts as $key=>$value){
                 $total[$key]+=$value;
                 $cohorts[$job['cohort']][$key]+=$value;
                 $managers[$manager][$key]+=$value;
+                $tiers[$tier][$key]+=$value;
+            }
+            foreach(['served_tier','result_kind','focus_cabinet'] as $field){
+                $label=$job[$field]??'unknown';
+                if($field==='served_tier'&&$tier==='none')$label='none';
+                if(!isset($tiers[$tier][$field][$label]))$label='unknown';
+                ++$tiers[$tier][$field][$label];
+            }
+            // Count a version once, even when both cabinets report it. A later
+            // impression cannot repair the clock of the first receipt.
+            if(isset($job['duration_ms']))$samplesByTier[$tier]['ready'][]=$job['duration_ms'];
+            $first=array_key_first($job['shown']);
+            if($first!==null&&isset($job['shown_duration_ms'][$first]))$samplesByTier[$tier]['shown'][]=$job['shown_duration_ms'][$first];
+            if($first!==null&&isset($job['foreground_age_ms'][$first]))$samplesByTier[$tier]['focus'][]=$job['foreground_age_ms'][$first];
+            if(!empty($job['already_open_ms'])){
+                $active=min($job['already_open_ms']);
+                $samplesByTier[$tier]['active'][]=$active;
+                $samplesByTier[$tier]['delivery'][]=$active-$job['duration_ms'];
             }
             // Generation is independent of the UI. An impression in each cabinet
             // counts once in each, while the job contributes only once above.
             foreach($job['shown'] as $cabinet=>$at){
                 ++$cabinets[$cabinet]['shown'];
                 if(isset($job['shown_duration_ms'][$cabinet]))$durations[$cabinet][]=$job['shown_duration_ms'][$cabinet];
+                if(isset($job['already_open_ms'][$cabinet]))$alreadyOpen[$cabinet][]=$job['already_open_ms'][$cabinet];
                 if(isset($job['accepted'][$cabinet]))++$cabinets[$cabinet]['accepted'];
                 if($outcome!==null&&$outcome['cabinet']===$cabinet)++$cabinets[$cabinet]['sent_'.$outcome['result']];
             }
         }
         foreach($durations as $cabinet=>$samples){
-            $cabinets[$cabinet]['input_saved_to_first_shown_seconds']=self::timing($samples,$cabinets[$cabinet]['shown'])+[
-                'max'=>$samples?max($samples)/1000:null,'within_5s'=>count(array_filter($samples,static fn(int $ms)=>$ms<=5000))];
+            $cabinets[$cabinet]['input_saved_to_first_shown_seconds']=self::timing($samples,$cabinets[$cabinet]['shown']);
+            $open=$alreadyOpen[$cabinet];
+            $cabinets[$cabinet]['already_open_input_to_first_shown_seconds']=self::timing($open,count($open));
+        }
+        foreach($tiers as $tier=>$counts){
+            $times=$samplesByTier[$tier]??[];
+            $tiers[$tier]=self::metrics($counts)+[
+                'input_saved_to_draft_ready_seconds'=>self::tierTiming($times['ready']??[],$counts['generated']),
+                'input_saved_to_first_shown_seconds'=>self::tierTiming($times['shown']??[],$counts['shown']),
+                'last_focus_to_first_shown_seconds'=>self::tierTiming($times['focus']??[],$counts['shown']),
+                'already_open_input_to_first_shown_seconds'=>self::tierTiming($times['active']??[]),
+                'already_open_ready_to_first_shown_seconds'=>self::tierTiming($times['delivery']??[]),
+            ];
         }
         ksort($managers,SORT_NUMERIC);
         return ['from_utc'=>gmdate(DATE_ATOM,$period['f']),'until_utc'=>gmdate(DATE_ATOM,$period['t']),'bounds'=>'[from,until)',
@@ -77,8 +123,11 @@ final class GhostEventsQualityReader
             'inbound_customer_messages'=>array_sum($inbound),'inbound_by_channel'=>$inbound,
             'input_saved_to_draft_ready_seconds'=>self::timing(array_column($jobs,'duration_ms'),count($jobs)),
             'first_shown_scope'=>'First server-confirmed impression per cabinet. Includes waiting for chat opening and reporting. Unmeasured counts shown jobs without valid clocks.',
+            'already_open_scope'=>'Subset of measured first impressions where continuous foreground time reported by the client (capped at 60s) covers the entire server interval. Excludes unknown or shorter coverage. Includes reporting time.',
             'inbound_scope'=>'Full window, including bot stage and media, verified recording times only. Excludes bots, spam, buttons and /start.',
             'counts'=>self::metrics($total),'cohorts'=>array_map(self::metrics(...),$cohorts),
+            'by_requested_tier'=>$tiers,
+            'tier_scope'=>'Generated texts only. None means no model request. Unknown includes missing telemetry. One first display per text across cabinets, first qualifying display for already-open timings. Last focus measures the current uninterrupted viewing period at first paint, excludes capped values and can include time before arrival. Rates within 5s use measured samples only.',
             'by_manager'=>array_map(self::metrics(...),array_values($managers)),
             'by_cabinet'=>array_map(self::metrics(...),$cabinets),
             'attribution'=>'Preparation manager or first ready take. Null means unassigned. Cabinet impressions overlap.',
@@ -86,12 +135,25 @@ final class GhostEventsQualityReader
             'has_more'=>false,'next_cursor'=>null];
     }
 
+    private static function tierTiming(array $durations,?int $total=null): array
+    {
+        $times=self::timing($durations,$total??count($durations));
+        return $times+['within_5s_rate'=>$times['measured']?round($times['within_5s']/$times['measured'],4):null];
+    }
+
     private static function timing(array $durations,int $total): array
     {
         sort($durations,SORT_NUMERIC);
         $count=count($durations);
         $percentile=static fn(int $p)=>$count?$durations[(int)ceil($count*$p/100)-1]/1000:null;
-        return ['measured'=>$count,'unmeasured'=>$total-$count,'p50'=>$percentile(50),'p90'=>$percentile(90)];
+        return ['measured'=>$count,'unmeasured'=>$total-$count,'p50'=>$percentile(50),'p90'=>$percentile(90),
+            'max'=>$percentile(100),'within_5s'=>count(array_filter($durations,static fn(int $ms)=>$ms<=5000))];
+    }
+
+    // Some launch commands arrive as ordinary messages with a deep-link argument.
+    private static function inputText(): string
+    {
+        return "LOWER(TRIM(REPLACE(REPLACE(REPLACE(COALESCE(s.text,''),CHAR(9),' '),CHAR(10),' '),CHAR(13),' ')))";
     }
 
     private function inbound(array $period): array
@@ -99,19 +161,22 @@ final class GhostEventsQualityReader
         $customer=ManagerPreparationEligibility::customerSql('s',$this->mysql?'mysql':'sqlite');
         $clock=ConversationRecordClock::sql('s.metadata_json',$this->mysql);
         $integer=$this->mysql?'SIGNED':'INTEGER';
-        // Some launch commands arrive as ordinary messages with a deep-link
-        // argument. SQL returns only counts by channel.
-        $text="LOWER(TRIM(REPLACE(REPLACE(REPLACE(COALESCE(s.text,''),CHAR(9),' '),CHAR(10),' '),CHAR(13),' ')))";
+        $text=self::inputText();
+        $bounds=[$period['f'],$period['t']-1];
+        // Avoid parsing every field in historical LONGTEXT on MySQL. Keep the
+        // canonical typed clock check for every candidate, including backfills.
+        $prefilter=$this->mysql?"AND CASE WHEN JSON_VALID(s.metadata_json)
+            THEN JSON_EXTRACT(s.metadata_json,'$._recorded_clock.unix') END BETWEEN CAST(? AS SIGNED) AND CAST(? AS SIGNED)":'';
         $q=($this->query)("SELECT c.channel,COUNT(*) AS n FROM messages s
             JOIN conversations c ON c.id=s.conversation_id AND c.channel=s.channel
             JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                 AND cc.project_key=c.project_key AND cc.channel=c.channel
             JOIN projects p ON p.project_key=c.project_key
             WHERE c.project_key='anytour' AND p.is_active=1 AND c.is_test=0 AND c.channel IN ('max','telegram')
-                AND NOT ".InternalOwnerDialogueScope::conversationSql('c')." AND $customer
+                AND NOT ".InternalOwnerDialogueScope::conversationSql('c')." $prefilter AND $customer
                 AND $clock BETWEEN CAST(? AS $integer) AND CAST(? AS $integer)
                 AND $text<>'/start' AND $text NOT LIKE '/start %' AND $text NOT LIKE '/start@%'
-            GROUP BY c.channel",[$period['f'],$period['t']-1]);
+            GROUP BY c.channel",$this->mysql?[...$bounds,...$bounds]:$bounds);
         $counts=['max'=>0,'telegram'=>0];
         while($row=$q->fetch(PDO::FETCH_ASSOC))$counts[$row['channel']]=(int)$row['n'];
         $q->closeCursor();
@@ -126,7 +191,78 @@ final class GhostEventsQualityReader
         return $counts;
     }
 
-    private function generated(array $period,bool $markedOnly): array
+    /** A cron recovery cannot move a waiting input to the assigned lane. */
+    private function registered(array $period): array
+    {
+        $customer=ManagerPreparationEligibility::customerSql('s',$this->mysql?'mysql':'sqlite');
+        $clock=ConversationRecordClock::sql('s.metadata_json',$this->mysql);
+        $integer=$this->mysql?'SIGNED':'INTEGER';
+        $text=self::inputText();
+        // Drive this read from the indexed attempt window and fetch messages only by primary key.
+        $join=$this->mysql?'FORCE INDEX (manager_ghost_trigger_window) STRAIGHT_JOIN':'CROSS JOIN';
+        $q=($this->query)("SELECT t.incoming_message_id,t.trigger_source,t.trigger_attempt_ms,t.queue_lane,t.stop_stage,
+                t.job_id,t.has_draft,t.saved_ms,t.ready_ms,t.worker_enter_ms,c.id AS cid,$clock AS recorded
+            FROM manager_ghost_trigger_latency t $join messages s ON s.id=t.incoming_message_id
+            JOIN conversations c ON c.id=s.conversation_id AND c.channel=s.channel
+            JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
+                AND cc.project_key=c.project_key AND cc.channel=c.channel
+            JOIN projects p ON p.project_key=c.project_key
+            WHERE t.trigger_attempt_ms>=? AND t.trigger_attempt_ms<? AND t.trigger_source IN ('event','cron')
+                AND c.project_key='anytour' AND p.is_active=1 AND c.is_test=0 AND c.channel IN ('max','telegram')
+                AND NOT ".InternalOwnerDialogueScope::conversationSql('c')." AND $customer
+                AND $clock BETWEEN CAST(? AS $integer) AND CAST(? AS $integer)
+                AND $text<>'' AND $text<>'/start' AND $text NOT LIKE '/start %' AND $text NOT LIKE '/start@%'
+            ORDER BY t.trigger_attempt_ms LIMIT ".($this->limit+1),[$period['f']*1000,$period['t']*1000,$period['f'],$period['t']-1]);
+        $inputs=[];$n=0;
+        while($row=$q->fetch(PDO::FETCH_ASSOC)){
+            if(++$n>$this->limit)throw new DialogueReviewReadException('source_limit');
+            $id=ManagerPreparedReplyService::automaticJobId((int)$row['cid'],(int)$row['incoming_message_id']);
+            if($row['trigger_source']==='event')$inputs[$id]['event']??=$row;
+            if($row['job_id']===$id)$inputs[$id]['claim']=$row;
+            if(in_array($row['stop_stage'],self::STOPS,true))$inputs[$id]['stop']=$row['stop_stage'];
+        }
+        $q->closeCursor();
+        $lanes=array_fill_keys(['mine','waiting'],['registered'=>0,'ready'=>0,'without_verified_draft_by_reason'=>[]]);
+        $inputs=array_filter($inputs,static fn($input)=>isset($lanes[$input['event']['queue_lane']??'']));
+        $jobs=$inputs?$this->generated($period,true,array_keys($inputs)):[];
+        $samples=[];
+        foreach($inputs as $id=>$input){
+            $event=$input['event'];$lane=$event['queue_lane'];++$lanes[$lane]['registered'];
+            $claim=$input['claim']??null;
+            $saved=(int)$event['saved_ms'];$ready=(int)($claim['ready_ms']??0);
+            $outcome=$claim['has_draft']??null;
+            if(isset($jobs[$id])&&$jobs[$id]['cid']===(int)$event['cid']&&$jobs[$id]['at']>=gmdate('Y-m-d H:i:s',(int)$event['recorded'])){
+                ++$lanes[$lane]['ready'];
+                if((int)$outcome===1&&$saved>=(int)$event['recorded']*1000&&$saved<=(int)$event['trigger_attempt_ms']
+                    &&$ready>=$saved&&$ready>=(int)$claim['trigger_attempt_ms']&&$ready<$period['t']*1000
+                    &&gmdate('Y-m-d H:i:s',intdiv($ready,1000))>=$jobs[$id]['at'])$samples[$lane][]=$ready-$saved;
+                continue;
+            }
+            $reason=match(true){
+                (int)$outcome===1=>'draft_unverified',
+                $outcome!==null&&(int)$outcome===0&&$ready>=(int)$claim['trigger_attempt_ms']&&$ready<$period['t']*1000=>'no_draft',
+                $claim!==null=>'claim_without_confirmed_result',
+                isset($input['stop'])=>$input['stop'],
+                $event['worker_enter_ms']===null=>'worker_unconfirmed',
+                default=>'unknown',
+            };
+            $counts=&$lanes[$lane]['without_verified_draft_by_reason'];
+            $counts[$reason]=($counts[$reason]??0)+1;
+            unset($counts);
+        }
+        foreach($lanes as $lane=>$counts){
+            $timing=self::timing($samples[$lane]??[],$counts['ready']);
+            $lanes[$lane]+=['ready_per_registered'=>$counts['registered']?round($counts['ready']/$counts['registered'],4):null,
+                'without_verified_draft'=>$counts['registered']-$counts['ready'],
+                'input_saved_to_draft_ready_seconds'=>$timing+['over_5s'=>$timing['measured']-$timing['within_5s']]];
+        }
+        return ['from_utc'=>gmdate(DATE_ATOM,$period['f']),'until_utc'=>gmdate(DATE_ATOM,$period['t']),'bounds'=>'[from,until)',
+            'unit'=>'unique_registered_customer_input','by_lane'=>$lanes,
+            'coverage'=>'Text inputs and routing events recorded in this window. Original routing only. Excludes untracked inputs and bot stage. Reasons can include unfinished work. Readiness is independent of display.',
+            'has_more'=>false,'next_cursor'=>null];
+    }
+
+    private function generated(array $period,bool $markedOnly,array $selected=[]): array
     {
         // The proposal is VARBINARY in production. Project only eligibility in
         // SQL, never proposal bytes. Dates here were explicitly written in UTC.
@@ -138,10 +274,13 @@ final class GhostEventsQualityReader
             :$this->type($json,'should_draft')."='true'";
         $string=$this->mysql?"'STRING'":"'text'";
         $filter=$markedOnly?' AND r.ghost_id IS NOT NULL':'';
+        if($selected)$filter.=' AND r.job_id IN ('.implode(',',array_fill(0,count($selected),'?')).')';
         $q=($this->query)("SELECT r.job_id,r.ghost_id,r.proposal_sha256,r.conversation_id,r.manager_id,r.prepared_at,
-                r.latest_message_id,t.incoming_message_id,t.saved_ms,t.ready_ms
+                r.latest_message_id,t.incoming_message_id,t.saved_ms,t.ready_ms,
+                g.requested_tier,g.served_tier,g.result_kind,g.focus_cabinet
             FROM manager_prepared_replies r JOIN conversations c ON c.id=r.conversation_id AND c.project_key=r.project_key
             LEFT JOIN manager_ghost_trigger_latency t ON t.job_id=r.job_id AND t.has_draft=1
+            LEFT JOIN manager_ghost_modes g ON g.job_id=r.job_id
             JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                 AND cc.project_key=c.project_key AND cc.channel=c.channel
             JOIN projects p ON p.project_key=c.project_key
@@ -152,7 +291,7 @@ final class GhostEventsQualityReader
                 AND TRIM(REPLACE(REPLACE(REPLACE($draft,CHAR(9),''),CHAR(10),''),CHAR(13),''))<>''
                 AND ".$this->type($json,'next_action')."=$string AND $action NOT IN ('','no_contact')
             LIMIT ".($this->limit+1),[gmdate('Y-m-d H:i:s',$period['f']),gmdate('Y-m-d H:i:s',$period['t']),
-                ManagerPreparedReplyService::AUTOMATIC_JOB_PREFIX.'%']);
+                ManagerPreparedReplyService::AUTOMATIC_JOB_PREFIX.'%',...$selected]);
         $jobs=[];$n=0;
         while($row=$q->fetch(PDO::FETCH_ASSOC)){
             if(++$n>$this->limit)throw new DialogueReviewReadException('source_limit');
@@ -164,7 +303,9 @@ final class GhostEventsQualityReader
             if($marked&&!hash_equals($ghost,$row['ghost_id']))throw new DialogueReviewReadException('source_changed');
             $cohort=$marked?'generation_marked':($row['prepared_at']<gmdate('Y-m-d H:i:s',self::RELEASE)?'pre_2175':'since_2175_unmarked');
             $jobs[$id]=['ghost'=>$ghost,'cid'=>(int)$row['conversation_id'],'manager'=>(int)$row['manager_id'],
-                'at'=>$row['prepared_at'],'cohort'=>$cohort,'shown'=>[],'accepted'=>[],'sent'=>null];
+                'at'=>$row['prepared_at'],'cohort'=>$cohort,'shown'=>[],'accepted'=>[],'sent'=>null,
+                'requested_tier'=>$row['requested_tier'],'served_tier'=>$row['served_tier'],
+                'result_kind'=>$row['result_kind'],'focus_cabinet'=>$row['focus_cabinet']];
             // A handoff greeting can be the latest message. Require a verified input binding in that case.
             $input=(int)$row['incoming_message_id'];
             $saved=(int)$row['saved_ms'];$ready=(int)$row['ready_ms'];
@@ -203,6 +344,7 @@ final class GhostEventsQualityReader
             :$this->type($json,'ready')."='true'";
         $accepted=$this->field($json,'accepted');
         $shown=$this->field($json,'shown_ms');
+        $foreground=$this->field($json,'foreground_ms');
         // MySQL reports positive epoch milliseconds parsed from JSON as UNSIGNED INTEGER.
         $intType=$this->mysql?" IN ('INTEGER','UNSIGNED INTEGER')":"='integer'";
         $bool=$this->mysql?"='BOOLEAN'":" IN ('true','false')";
@@ -212,6 +354,7 @@ final class GhostEventsQualityReader
                 CASE WHEN ".$this->type($json,'accepted')."$bool THEN $accepted END AS accepted,
                 CASE WHEN ".$this->type($json,'message_id')."$intType THEN $message END AS message_id,
                 CASE WHEN ".$this->type($json,'shown_ms')."$intType THEN $shown END AS shown_ms,
+                CASE WHEN ".$this->type($json,'foreground_ms')."$intType THEN $foreground END AS foreground_ms,
                 m.id AS outbound_id,m.sender_id
             FROM conversation_events s JOIN conversations c ON c.id=s.conversation_id
             LEFT JOIN messages m ON s.event_type='manager_ghost_sent_diff' AND m.id=$message
@@ -252,10 +395,16 @@ final class GhostEventsQualityReader
             $job['observer']=$actor;
             $job['shown'][$cabinet]=$at;
             $shown=(int)$row['shown_ms'];
+            // Browser interval, never subtract it from a server timestamp. The cap is a lower bound.
+            $active=(int)($row['foreground_ms']??-1);
+            if($active>=0&&$active<60000)$job['foreground_age_ms'][$cabinet]=$active;
             // The millisecond receipt and recording clock are stamped consecutively, possibly across a second boundary.
             if(isset($job['saved_ms'])&&$shown-$job['saved_ms']>=$job['duration_ms']
                 &&in_array(intdiv($shown,1000),[$at,$at-1],true)){
                 $job['shown_duration_ms'][$cabinet]=$shown-$job['saved_ms'];
+                // A short signal cannot distinguish a late opening from time spent reporting.
+                // Client observations may only select a subset, never change the server clocks.
+                if($active<=60000&&$active>=$shown-$job['saved_ms'])$job['already_open_ms'][$cabinet]=$shown-$job['saved_ms'];
             }
             return;
         }

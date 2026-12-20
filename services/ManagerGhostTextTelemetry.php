@@ -10,11 +10,13 @@ final class ManagerGhostTextTelemetry
     private const TAKE='manager_waiting_ghost_at_take';
     private const UI=['shown','accepted','edited'];
 
-    public static function record(int $cid,int $manager,int $message,string $event,?string $ghostId=null,?string $cabinet=null): bool
+    public static function record(int $cid,int $manager,int $message,string $event,?string $ghostId=null,?string $cabinet=null,
+        ?int $foregroundMs=null): bool
     {
         if(ProjectConfig::projectId()!=='anytour'||!in_array($event,self::UI,true)||$cid<1||$manager<1||$message<1)return false;
         if(($ghostId===null)!==($cabinet===null)||($cabinet!==null&&!in_array($cabinet,['manager2','manager3'],true)))return false;
         if($cabinet==='manager3'&&$event==='edited')return false;
+        if($foregroundMs!==null&&($event!=='shown'||$ghostId===null||$foregroundMs<0||$foregroundMs>60000))return false;
         $pdo=ConversationDb::connection();
         if($pdo->inTransaction())return false;
         $latest=$pdo->prepare('SELECT MAX(id) FROM messages WHERE conversation_id=?');
@@ -58,6 +60,7 @@ final class ManagerGhostTextTelemetry
             $meta=['job_id'=>$job];
             if($ghostId!==null)$meta+=['ghost_id'=>$ghostId,'cabinet'=>$cabinet];
             if($shown!==null)$meta['shown_ms']=$shown;
+            if($foregroundMs!==null)$meta['foreground_ms']=$foregroundMs;
             ConversationControlService::event($cid,$type,'manager',$manager,$meta);
             $pdo->commit();
             return true;

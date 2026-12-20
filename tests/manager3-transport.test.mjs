@@ -236,7 +236,7 @@ test('Ghost watch is opt-in at admission and sends only the selected chat and it
   const {csrf,binding}=session(), signal=new AbortController().signal;
   const input={conversation_id:101,latest_message_id:0};
   for(const invalid of [null,{},Object.create(input),{...input,csrf},{...input,actorId:7},{...input,action:'send'},
-    {...input,conversation_id:0},{...input,conversation_id:'101'},{...input,open_unread:true},
+    {...input,conversation_id:0},{...input,conversation_id:'101'},{...input,open_unread:true},{...input,foreground:true},
     ...[-1,'9',null,2.5,2**53].map(latest_message_id=>({...input,latest_message_id}))]) {
     await assert.rejects(source.readGhostWatch(invalid,signal),{message:'manager3_watch_unavailable'});
   }
@@ -251,6 +251,24 @@ test('Ghost watch is opt-in at admission and sends only the selected chat and it
       ['POST','same-origin','same-origin','error','no-store']);
   }
   assert.equal(calls.length,2);
+});
+
+test('Ghost watch samples foreground at request time, never from a caller or a prior poll',async t=>{
+  const {source,calls}=await watchSession(()=>response({ok:true,changed:false,ready:false}));
+  const signal=new AbortController().signal;
+  const original=Object.getOwnPropertyDescriptor(globalThis,'document');
+  t.after(()=>{
+    if(original)Object.defineProperty(globalThis,'document',original);
+    else delete globalThis.document;
+  });
+  for(const [hidden,focused] of [[false,true],[false,false],[true,true],[false,true]]){
+    const doc={hidden,visibilityState:hidden?'hidden':'visible',hasFocus:()=>focused};
+    Object.defineProperty(globalThis,'document',{configurable:true,value:doc});
+    await source.readGhostWatch({conversation_id:101,latest_message_id:45},signal);
+    const body=JSON.parse(calls.at(-1)[1].body);
+    if(focused&&!hidden)assert.equal(body.foreground,true);
+    else assert.equal(Object.hasOwn(body,'foreground'),false);
+  }
 });
 
 test('a live conversation returned for another viewer revokes local admission',async()=>{
@@ -355,6 +373,31 @@ test('only admitted Ghost impressions and insertions use the separate event endp
   controller.abort();
   assert.equal(await source.recordGhost(receipt,'accepted'),false);
   assert.equal(calls.length,3);
+});
+
+test('only shown can report elapsed foreground time, fixed at first visibility even across retries',async()=>{
+  const {actorId,csrf,binding}=session(), calls=[];
+  const source=await connectManager3({signal:new AbortController().signal,fetchImpl:async(url,options)=>{
+    if(url==='/manager/manager3-read.php')return response({ok:true,actorId,csrf,binding});
+    calls.push(JSON.parse(options.body));
+    return response({ok:true,recorded:calls.length!==1 && calls.length!==4});
+  }});
+  const receipt={conversationId:101,messageId:8,ghostId:'1'.repeat(64)};
+  for(const ms of [null,1.5,-1,60001,'3000',true,NaN]) {
+    assert.equal(await source.recordGhost(receipt,'shown',ms),false);
+  }
+  assert.deepEqual(calls,[]);
+  assert.equal(await source.recordGhost(receipt,'shown',0),false);
+  assert.equal(await source.recordGhost(receipt,'shown',5000),true);
+  assert.equal(await source.recordGhost(receipt,'accepted',100),false);
+  assert.equal(await source.recordGhost(receipt,'accepted'),true);
+  const other={...receipt,messageId:9};
+  assert.equal(await source.recordGhost(other,'shown'),false);
+  assert.equal(await source.recordGhost(other,'shown',1200),true);
+  assert.equal(await source.recordGhost({...receipt,messageId:10},'shown',60000),true);
+  assert.deepEqual(calls.map(body=>[body.event,body.foreground_ms]),[
+    ['shown',0],['shown',0],['accepted',undefined],['shown',undefined],['shown',undefined],['shown',60000]
+  ]);
 });
 
 test('a failed or unconfirmed impression never authorizes acceptance, a later rendering can record it',async()=>{
