@@ -69,6 +69,57 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
     preparedReplyCheck('child age only when it is actually missing',
         str_contains($ask('Подберите тур в Турцию из Москвы в июне на 7 ночей, двое взрослых и ребёнок')['draft']??'','лет')
         &&$ask('Подберите тур в Турцию из Москвы в июне на 7 ночей, двое взрослых и ребёнок 8 лет')===null);
+
+    $family=$context;
+    $family['messages']=[];
+    foreach(['Сколько будет взрослых туристов?','2','Будут дети? Если да — сколько?','1 ребёнок','Сколько лет детям?','9'] as $i=>$text){
+        $family['messages'][]=['id'=>11+$i,'sender_type'=>$i%2?'customer':'ai','event_type'=>'message','text'=>$text];
+    }
+    $family['as_of_message_id']=16;
+    $post=['entry_id'=>81,'version_id'=>93,'entered_at'=>'2026-10-19 10:00:00','title'=>'Осень на побережье',
+        'text'=>"Предложение для двоих взрослых с вылетом из Казани\nСемь ночей у моря — 143 500 ₽.\nСтоимость действительна на момент размещения поста.",
+        'unavailable'=>false,'text_truncated'=>false,'media_unread'=>true,'media_count'=>1,'current_price_verified'=>false];
+    $earlier=array_replace($post,['entry_id'=>73,'version_id'=>85,'title'=>'Другая поездка',
+        'text'=>"Предложение для семьи с ребёнком с вылетом из Уфы\nСтоимость от 165 000 ₽."]);
+    $family['origin_posts']=['status'=>'available','current'=>$post,'history'=>[$earlier],'history_truncated'=>false];
+    $formatted=$family;
+    $formatted['origin_posts']['current']['text']=str_replace('143 500 ₽',"143\u{00a0}500 RUB",$post['text']);
+    preparedReplyCheck('published total in RUB with a nonbreaking thousands separator',
+        (ManagerGhostQuickReply::proposal($formatted,16)['should_draft']??false)===true);
+    $familyDraft='В публикации указана стоимость для двоих взрослых. Для поездки с ребёнком нужен отдельный расчёт на всю семью с учётом возраста ребёнка и размещения.';
+    foreach([null,'prepare_selection'] as $action){
+        $answer=ManagerGhostQuickReply::proposal($family,16,$action);
+        preparedReplyCheck('family answers explain only the current post party mismatch on '.($action??'deadline'),
+            ($answer['draft']??null)===$familyDraft&&$answer['next_action']==='prepare_selection'
+            &&in_array(16,$answer['evidence_message_ids'],true)&&$answer['manager_promises']===[]
+            &&ManagerAiDraftProposal::valid($answer,array_fill_keys(array_column($family['messages'],'id'),true)));
+    }
+    preparedReplyCheck('family calculation does not override no_contact or a newer input',
+        ManagerGhostQuickReply::proposal($family,16,'no_contact')===null&&ManagerGhostQuickReply::proposal($family,14)===null);
+    foreach(['no current post'=>null,'different current party'=>$earlier,'withdrawn post'=>array_replace($post,['unavailable'=>true]),
+        'truncated text'=>array_replace($post,['text_truncated'=>true]),
+        'conflicting child terms'=>array_replace($post,['text'=>$post['text']."\nДети до 12 лет уже включены в стоимость."]),
+        'missing amount'=>array_replace($post,['text'=>'Предложение для двоих взрослых с вылетом из Казани'])] as $case=>$current){
+        $unsafe=$family;
+        $unsafe['origin_posts']=['status'=>$current===null?'none':(!empty($current['unavailable'])?'unavailable':'available'),
+            'current'=>$current,'history'=>[$post],'history_truncated'=>false];
+        preparedReplyCheck('previous post cannot provide family terms with '.$case,ManagerGhostQuickReply::proposal($unsafe,16)===null);
+    }
+    foreach(['unresolved adult count'=>[1,'Пока не знаем'],'no children'=>[3,'Нет детей'],'two children and one age'=>[3,'2 ребёнка'],
+        'duration answer'=>[4,'На сколько ночей планируете поездку?'],'adult age'=>[5,'19'],
+        'stop request'=>[5,'9, больше не пишите']] as $case=>[$index,$text]){
+        $unsafe=$family;
+        $unsafe['messages'][$index]['text']=$text;
+        preparedReplyCheck('family reply rejects '.$case,ManagerGhostQuickReply::proposal($unsafe,16)===null);
+    }
+    foreach([3,5] as $index){
+        $unsafe=$family;
+        $unsafe['media_unread']=$unsafe['messages'][$index]['media_unread']=true;
+        preparedReplyCheck('unread media in family answer '.$index.' is not an unread post photo',ManagerGhostQuickReply::proposal($unsafe,16)===null);
+    }
+    $unsafe=$family;
+    $unsafe['messages'][4]['sender_type']='customer';
+    preparedReplyCheck('the customer quoting a bot question does not establish a family answer',ManagerGhostQuickReply::proposal($unsafe,16)===null);
     preparedReplyCheck('a stated per-person limit gives a total budget, never an invented fare',
         str_contains($ask('Подберите тур в Египет из Уфы на двоих на 7 ночей в апреле, бюджет до 90 000 рублей на человека')['draft']??'','180 000')
         &&str_contains($ask('Подберите тур в Египет из Уфы на двоих на 7 ночей в апреле, бюджет до 90 тыс рублей на человека')['draft']??'','180 000')
