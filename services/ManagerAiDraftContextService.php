@@ -14,6 +14,7 @@ require_once __DIR__.'/ManagerAiDraftReferenceContext.php';
 require_once __DIR__.'/ManagerAiDraftPhotoContext.php';
 require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/ManagerGhostHandoff.php';
+require_once __DIR__.'/ManagerGhostBeforeHandoff.php';
 require_once __DIR__.'/SourceHotelIntentService.php';
 
 /** A bounded, read-only input snapshot. It neither generates nor sends a reply. */
@@ -103,8 +104,10 @@ final class ManagerAiDraftContextService
             $conversation = ManagerConversationService::visibleConversation($conversationId, $actor);
             if (!$conversation) return self::failure('not_found');
             if($ownerRead&&!ManagerAuthService::isAdmin($manager))return self::failure('reply_not_allowed');
+            $early=$waiting && $ghostInput!==null && $conversation['status']==='ai'
+                && ManagerGhostBeforeHandoff::eligible($pdo,$conversationId,$ghostInput);
             if ($waiting) {
-                if (($manager['role'] ?? '') !== 'admin' || ($conversation['status'] ?? '') !== 'waiting_manager'
+                if (($manager['role'] ?? '') !== 'admin' || (!$early && ($conversation['status'] ?? '') !== 'waiting_manager')
                     || $conversation['manager_id'] !== null) return self::failure('reply_not_allowed');
                 $q = $pdo->prepare('SELECT 1 FROM conversations c JOIN projects p ON p.project_key=c.project_key JOIN manager_projects mp ON mp.project_id=p.id WHERE c.id=? AND c.is_test=0 AND c.project_key=? AND p.is_active=1 AND mp.manager_id=?');
                 $q->execute([$conversationId,(string)$conversation['project_key'],$actor]);
@@ -130,12 +133,16 @@ final class ManagerAiDraftContextService
             $rows = $detail['messages'];
             if($ghostInput!==null&&$rows&&(int)end($rows)['id']>$ghostInput){
                 $receipt=(int)end($rows)['id'];
-                if(ManagerGhostHandoff::input($pdo,$conversationId,$receipt)!==$ghostInput)return self::failure('stale_context');
+                if($early){
+                    if(!ManagerGhostBeforeHandoff::privateTail($pdo,$conversationId,$ghostInput,$receipt))return self::failure('stale_context');
+                    $receipt=$ghostInput+1;
+                }elseif(ManagerGhostHandoff::input($pdo,$conversationId,$receipt)!==$ghostInput)return self::failure('stale_context');
                 // Rebuild the original full window, including the oldest row pushed out by the receipt.
                 $detail=ManagerConversationService::detail($conversationId,$actor,$receipt,self::MAX_MESSAGES,includeReplyQueue:false);
                 if(!$detail)return self::failure('not_found');
                 $rows=$detail['messages'];
             }
+            if($early&&(!$rows||(int)end($rows)['id']!==$ghostInput))return self::failure('stale_context');
             $ids = array_map(static fn(array $row): int => (int)$row['id'], $rows);
             $metadata = [];
             if ($ids) {

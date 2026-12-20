@@ -12,11 +12,14 @@ final class ManagerAutomaticDraftDispatch
 
     private static ?array $inbound = null;
     private static ?array $handoff = null;
+    private static ?array $botTurn = null;
 
-    public static function rememberInbound(int $conversationId,int $messageId,int $savedMs,string $status,?int $managerId): void
+    public static function rememberInbound(int $conversationId,int $messageId,int $savedMs,string $status,?int $managerId,bool $beforeHandoff=false): void
     {
         self::$handoff = null;
+        self::$botTurn = null;
         $lane=match(true){
+            $beforeHandoff && $status==='ai' && $managerId===null=>'ai',
             $status==='manager' && $managerId>0=>'mine',
             $status==='waiting_manager' && $managerId===null=>'waiting',
             default=>null,
@@ -31,11 +34,31 @@ final class ManagerAutomaticDraftDispatch
         if ($lane==='mine' || ($lane==='waiting' && $type==='message')) self::beforeManagerPush(self::$inbound[0]);
     }
 
-    /** Only the successful, committed manager handoff can promote a saved AI-lane input. */
+    /** Source handling may resolve the hotel choice. Start before the conversational model. */
+    public static function afterSourceHandling(): void
+    {
+        if((self::$inbound[3]??null)==='ai')self::beforeManagerPush(self::$inbound[0]);
+    }
+
+    /** A bot reply is evidence for the private worker only, never a handoff receipt. */
+    public static function botInput(int $conversationId): ?int
+    {
+        if((self::$inbound[3]??null)==='ai' && self::$inbound[0]===$conversationId)return self::$inbound[1];
+        return (self::$botTurn[0]??null)===$conversationId ? self::$botTurn[1] : null;
+    }
+
+    /** Preserve the greeting proof even if the private worker has already started. */
     public static function handoffCommitted(int $conversationId,string $platform): void
     {
-        if (PHP_SAPI === 'cli' || self::$inbound === null || self::$inbound[0] !== $conversationId
-            || self::$inbound[3] !== null || !in_array($platform,['max','telegram'],true)) return;
+        if (PHP_SAPI === 'cli' || !in_array($platform,['max','telegram'],true)) return;
+        if((self::$botTurn[0]??null)===$conversationId){
+            $input=self::$botTurn[1];
+            self::$botTurn=null;
+            self::$handoff=[$conversationId,$platform,$input,new \stdClass()];
+            return;
+        }
+        if(self::$inbound===null || self::$inbound[0]!==$conversationId
+            || !in_array(self::$inbound[3],[null,'ai'],true))return;
         self::$handoff = [$conversationId,$platform,self::$inbound[1],new \stdClass()];
         self::$inbound[3] = 'waiting';
         self::startInbound();
@@ -83,6 +106,7 @@ final class ManagerAutomaticDraftDispatch
     /** Flush the ACK before other work, then start any input routed later in the webhook. */
     public static function afterResponse(bool $flushForOtherWork = false): void
     {
+        self::$botTurn=null;
         if (self::$inbound === null && !$flushForOtherWork) return;
         try {
             if (function_exists('fastcgi_finish_request')) {
@@ -93,6 +117,7 @@ final class ManagerAutomaticDraftDispatch
             // A response flush failure does not invalidate the committed input.
         }
         if (PHP_SAPI !== 'cli') self::startInbound();
+        self::$botTurn=null;
     }
 
     private static function startInbound(): void
@@ -100,6 +125,7 @@ final class ManagerAutomaticDraftDispatch
         $inbound = self::$inbound;
         self::$inbound = null;
         if ($inbound === null) return;
+        if($inbound[3]==='ai')self::$botTurn=[$inbound[0],$inbound[1]];
         try {
             self::dispatch(...$inbound);
         } catch (Throwable $ignored) {

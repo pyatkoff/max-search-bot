@@ -283,7 +283,15 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
   function watchConversation(row, ticket, session, initial) {
     const selection = controller.signal;
     let snapshot = initial, stale = false, failures = 0, recentUntil = 0, detailAfter = 0;
-    let detectedAt = null, shortIntervals = 0;
+    // If generation started before opening, spend only the remainder of the
+    // short window. Allow one second of clock skew in either direction and
+    // up to 999 ms truncated from the server's whole-second UTC receipt.
+    const recorded = parseMessageTime(initial.questionTime);
+    const ageAtOpen = recorded === null ? Infinity : Date.now() - recorded;
+    let detectedAt = !initial.view.ghost && ageAtOpen >= -1000 && ageAtOpen < 5000
+      ? performance.now() - Math.max(0, ageAtOpen - 1000 - 999) : null;
+    if (detectedAt !== null && ageAtOpen < 0) recentUntil = recorded;
+    let shortIntervals = 0;
     function current() {
       if (ticket !== intent || selection.aborted) return false;
       requireValid(opened === row && matches(scope(), session));
@@ -298,10 +306,9 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       const recent = now < recentUntil || (time !== null && time <= now && now - time < 120000);
       const fast = questionId && recent && !(view.ghost?.expiresAt > now);
       let delay = failures ? Math.min(15000, 1800 * 2 ** (failures - 1)) : fast ? 450 : 900;
-      if (fast && !failures && now >= detailAfter && started !== undefined) {
+      if (fast && !failures && now >= detailAfter) {
         // Measure from probe start, but always leave a quiet gap after I/O.
-        // Only a new question observed live gets the bounded faster cadence.
-        const end = performance.now(), elapsed = end - started;
+        const end = performance.now(), elapsed = started === undefined ? 0 : end - started;
         const age = detectedAt === null ? 0 : end - detectedAt;
         const short = Math.max(70, Math.ceil(160 - elapsed));
         if (age >= 2000 && age + short <= 4800 && shortIntervals < 18) {

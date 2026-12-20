@@ -101,13 +101,15 @@ final class ManagerPreparationPolicy
     }
 
     /** Policy metadata is selected with the bounded inventory, never N+1 reads. */
-    public static function matchesInventory(array $row,?int $now=null): bool
+    public static function matchesInventory(array $row,?int $now=null,bool $automatic=false): bool
     {
         if(($row['policy_current_project']??null)!==$row['project_key']||(int)($row['policy_current_owner']??0)!==(int)$row['manager_id'])return false;
-        if(($row['purpose']??'background')==='background'&&($row['policy_current_status']??null)!==((int)$row['manager_id']===0?'waiting_manager':'manager'))return false;
+        $early=$automatic&&$row['project_key']==='anytour'&&$row['policy_current_owner']===null
+            &&$row['policy_current_status']==='ai'&&$row['purpose']==='background';
+        if(!$early&&($row['purpose']??'background')==='background'&&($row['policy_current_status']??null)!==((int)$row['manager_id']===0?'waiting_manager':'manager'))return false;
         if((int)$row['manager_id']>0)$policy=self::personalPolicy($row['policy_personal_json']??null);
         else{
-            $json=($row['policy_current_owner']===null&&$row['policy_current_status']==='waiting_manager')?($row['policy_queue_json']??null):null;
+            $json=($early||($row['policy_current_owner']===null&&$row['policy_current_status']==='waiting_manager'))?($row['policy_queue_json']??null):null;
             $policy=$json===null?null:json_decode((string)$json,true,32,JSON_THROW_ON_ERROR);
         }
         if($policy!==null&&!is_array($policy))throw new RuntimeException('invalid_preparation_storage');

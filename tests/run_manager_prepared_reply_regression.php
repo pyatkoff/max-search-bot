@@ -54,6 +54,7 @@ final class PreparedReplyPdo extends PDO
     public ?Closure $beforeOpenBindingRead = null;
     public ?Closure $beforeAiInboxConfirmation = null;
     public ?Closure $beforeQuietGate = null;
+    public ?Closure $beforeGhostAdmission = null;
 
     public function __construct()
     {
@@ -90,6 +91,9 @@ final class PreparedReplyPdo extends PDO
     public function observe(string $sql): void
     {
         if (!$this->guard) return;
+        if($this->beforeGhostAdmission!==null&&str_starts_with($sql,'SELECT m.metadata_json FROM conversations c JOIN messages m ON m.conversation_id=c.id')){
+            $callback=$this->beforeGhostAdmission;$this->beforeGhostAdmission=null;$callback($this);
+        }
         if ($this->failDraftProbeOnce && str_contains($sql, 'FROM manager_prepared_replies') && str_contains($sql, 'JSON_VALID')) {
             $this->failDraftProbeOnce = false;
             throw new PDOException('synthetic_draft_probe_failure');
@@ -652,6 +656,7 @@ function preparedReplyRun(): void
     preparedReplyGhostHandoffRace();
     require_once __DIR__.'/support/ghost-newer-input.php';
     preparedReplyGhostRecovery();
+    require __DIR__.'/support/ghost-before-handoff.php';
     require __DIR__.'/support/ghost-quick-reply.php';
     require __DIR__.'/support/ghost-direct-reply.php';
     require_once __DIR__.'/support/ghost-focus.php';

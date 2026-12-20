@@ -128,7 +128,11 @@ class ConversationRecorder
                     $lane=$pdo->prepare("SELECT status,manager_id FROM conversations WHERE id=? AND is_test=0");
                     $lane->execute([$conversationId]);$routing=$lane->fetch(PDO::FETCH_ASSOC);$lane->closeCursor();
                     $automatic=$routing!==false && in_array($routing['status'],['ai','waiting_manager','manager'],true);
-                    if($automatic)$metadata['_ghost_quiet_ms']=ManagerAutomaticDraftDispatch::INBOUND_QUIET_MS;
+                    if($automatic){
+                        $metadata['_ghost_quiet_ms']=ManagerAutomaticDraftDispatch::INBOUND_QUIET_MS;
+                        if($routing['status']==='ai' && $routing['manager_id']===null && !preg_match('~^/start(?:@\w+)?(?:\s|$)~iu',trim($text)))
+                            $metadata['_ghost_before_handoff']=true;
+                    }
                 } catch (Throwable $ignored) {
                     $automatic = false;
                     self::logFailure('ghost_routing',new RuntimeException('automatic_routing_unavailable'));
@@ -154,7 +158,7 @@ class ConversationRecorder
             if($automatic && ctype_digit($inputId) && (int)$inputId>0){
                 try {
                     ManagerAutomaticDraftDispatch::rememberInbound($conversationId,(int)$inputId,$savedMs,$routing['status'],
-                        $routing['manager_id']===null?null:(int)$routing['manager_id']);
+                        $routing['manager_id']===null?null:(int)$routing['manager_id'],!empty($metadata['_ghost_before_handoff'])&&$receivedMs>0);
                 } catch (Throwable $ignored) {
                     self::logFailure('ghost_dispatch',new RuntimeException('automatic_dispatch_unavailable'));
                 }
@@ -251,7 +255,11 @@ class ConversationRecorder
             if($senderType==='manager'&&!array_key_exists('_manager_reply_boundary',$metadata))$metadata['_manager_reply_boundary']=['version'=>0,'customer_message_id'=>0,'request_event_id'=>0];
             $ghostFence=$metadata['_manager_ghost_send_fence']??null;
             $ack=$metadata['_ghost_handoff_token']??null;
-            unset($metadata['_manager_ghost_send_fence'],$metadata['_ghost_handoff_token'],$metadata['ghost_handoff_ack_for']);
+            unset($metadata['_manager_ghost_send_fence'],$metadata['_ghost_handoff_token'],$metadata['ghost_handoff_ack_for'],$metadata['ghost_bot_reply_for']);
+            if($senderType==='ai' && $senderId===null && $ack===null && class_exists(ManagerAutomaticDraftDispatch::class,false)){
+                $input=ManagerAutomaticDraftDispatch::botInput($conversationId);
+                if($input!==null)$metadata['ghost_bot_reply_for']=$input;
+            }
             if ($senderType==='ai' && $senderId===null && ($metadata['has_buttons']??false)===true
                 && is_object($ack) && class_exists(ManagerAutomaticDraftDispatch::class,false)) {
                 $input=ManagerAutomaticDraftDispatch::consumeHandoff($conversationId,$platform,$ack);

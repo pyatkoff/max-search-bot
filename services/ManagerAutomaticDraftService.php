@@ -23,15 +23,23 @@ final class ManagerAutomaticDraftService
         $pdo=ConversationDb::connection();
         if($pdo->inTransaction()||ProjectConfig::projectId()!=='anytour'||$conversationId<1)return null;
         $q=$pdo->prepare("SELECT COALESCE(manager_id,0) FROM conversations WHERE id=? AND project_key='anytour' AND is_test=0
-            AND ((status='manager' AND manager_id>0) OR (status='waiting_manager' AND manager_id IS NULL))");
+            AND ((status='manager' AND manager_id>0) OR (status IN ('waiting_manager','ai') AND manager_id IS NULL))");
         $q->execute([$conversationId]);
         $owner=$q->fetchColumn();
         if($owner===false)return null;
         $owner=(int)$owner;
-        $queued=ManagerPreparedReplyService::enqueue([[
+        $enqueue=static fn(int $owner)=>ManagerPreparedReplyService::enqueue([[
             'conversation_id'=>$conversationId,'manager_id'=>$owner,'project_key'=>'anytour',
             'tourist_message_id'=>$expectedTouristId>0?$expectedTouristId:null,
         ]],automatic:true,captureCurrent:true);
+        $queued=$enqueue($owner);
+        if($owner===0&&$expectedTouristId>0&&!empty($queued['ok'])&&!empty($queued['skipped'])){
+            // A manager can take the unassigned chat between the owner read
+            // and admission. Revalidate this exact input once for the new owner.
+            $q->execute([$conversationId]);
+            $taken=(int)$q->fetchColumn();
+            if($taken>0)$queued=$enqueue($taken);
+        }
         return $queued['job_ids'][0]??null;
     }
 
@@ -402,7 +410,8 @@ final class ManagerAutomaticDraftService
         if(($job['status']??null)!=='ready'){
             if($job!==false&&$job['expires_at']<=gmdate('Y-m-d H:i:s'))return $status;
             // Only a recent server-stamped input may start a bounded browser probe.
-            if(!$checkPending||$source['id']!==$displayedLatest||$source['recorded_at']===null)return $status;
+            if(!$checkPending||$source['recorded_at']===null)return $status;
+            if($source['id']!==$displayedLatest&&ManagerGhostHandoff::input($pdo,$conversationId,$displayedLatest)!==$source['id'])return $status;
             if($job!==false&&$job['status']!=='pending')return $status;
             $age=time()-$source['recorded_at'];
             if($age<0||$age>=12)return $status;

@@ -38,7 +38,8 @@ PROMPT;
             $q=$pdo->prepare("SELECT c.lead_stage_key,m.id,m.external_message_id,
                 CASE WHEN m.sender_type='manager' AND LENGTH(m.metadata_json)<=16384 AND m.metadata_json LIKE '%tour_selection%' THEN m.metadata_json END AS card
                 FROM conversations c JOIN messages m ON m.conversation_id=c.id AND m.channel=c.channel
-                WHERE c.id=? AND c.is_test=0 AND c.project_key='anytour' AND c.status IN ('manager','waiting_manager') AND m.id IN ($slots)
+                WHERE c.id=? AND c.is_test=0 AND c.project_key='anytour' AND m.id IN ($slots)
+                AND (c.status IN ('manager','waiting_manager') OR (c.status='ai' AND c.manager_id IS NULL))
                 AND ((m.id=? AND m.direction='inbound' AND m.sender_type='customer')
                      OR (m.id<? AND m.direction='outbound' AND m.sender_type='manager'))");
             $q->execute([$cid,...$ids,$input,$input]);

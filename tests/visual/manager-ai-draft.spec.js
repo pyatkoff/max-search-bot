@@ -442,6 +442,63 @@ for(const width of [390,1440])test('Native Ghost Text watches a quiet chat and r
   await expect(page.locator('#replyText')).toHaveValue('');
   clean(state);
 });
+for(const handoff of [false,true])test('Native Ghost Text accelerates a pending question when opening during generation'
+    +(handoff?' after the AI handoff greeting':''),async({page})=>{
+  await page.clock.install();
+  const latest=handoff?36:35;
+  let ready=false;
+  const state=await setup(page,{nativeGhost:true,
+    ghostWatch:()=>({ok:true,changed:false,ready}),
+    ghostProbe:()=>({ok:true,ghost_pending:!ready,draft_suggestion:ready?nativeSuggestion(35,{latest_message_id:latest}):null})
+  });
+  await openClient(page,12,'Алексей Иванов');
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+  const watchCount=()=>state.calls.filter(x=>x.action==='ghost_watch'&&x.conversation_id===11).length;
+  const before=watchCount();
+  state.messages.get(11).at(-1).created_at=new Date(await page.evaluate(()=>Date.now()-4000)).toISOString().replace(/\.\d{3}Z$/,'Z');
+  if(handoff)state.messages.get(11).push({id:latest,sender_type:'ai',text:'Заявка передана менеджеру.',
+    created_at:new Date(await page.evaluate(()=>Date.now())).toISOString().replace(/\.\d{3}Z$/,'Z')});
+  await openClient(page,11,'Анна Морозова');
+  await expect.poll(()=>page.evaluate(()=>WorkspaceV2Media.isRestoring())).toBe(false);
+  await advanceGhostWatch(page,180);
+  expect(watchCount()).toBe(before+1);
+  ready=true;
+  await advanceGhostWatch(page,180);
+  await expect(page.locator('.m2ReplyGhostText')).toHaveText(proposal().draft);
+  expect(state.calls.filter(x=>x.action==='ghost_text_status').map(x=>x.latest_message_id)).toEqual([latest]);
+  await page.clock.fastForward(250);
+  expect(watchCount()).toBe(before+2);
+  await page.clock.resume();
+  clean(state);
+});
+test('Native Ghost Text tolerates a slow client clock and stops on an empty status after switching',async({page})=>{
+  await page.clock.install();
+  let ready=false;
+  const state=await setup(page,{nativeGhost:true,
+    ghostWatch:()=>({ok:true,changed:false,ready}),
+    ghostProbe:()=>({ok:true,ghost_pending:false,draft_suggestion:null})
+  });
+  await openClient(page,12,'Алексей Иванов');
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+  state.messages.get(11).at(-1).created_at=new Date(await page.evaluate(()=>Date.now()+1000)).toISOString().replace(/\.\d{3}Z$/,'Z');
+  await openClient(page,11,'Анна Морозова');
+  await expect.poll(()=>page.evaluate(()=>WorkspaceV2Media.isRestoring())).toBe(false);
+  for(let i=0;i<5;i++)await advanceGhostWatch(page,460);
+  ready=true;
+  await advanceGhostWatch(page,180);
+  await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.ghost_pending)).toBe(false);
+  const watches=()=>state.calls.filter(x=>x.action==='ghost_watch').length;
+  const before=watches();
+  await page.clock.fastForward(250);
+  expect(watches()).toBe(before);
+  await page.locator('#replyText').fill('Отвечу сам');
+  await advanceGhostWatch(page,950);
+  await expect(page.locator('#replyText')).toHaveValue('Отвечу сам');
+  expect(state.calls.filter(x=>x.action==='ghost_text_status')).toHaveLength(1);
+  expect(state.calls.filter(x=>x.action==='ghost_text_event')).toEqual([]);
+  await page.clock.resume();
+  clean(state);
+});
 test('Native Ghost Text accelerates only the new pending input near the five-second target',async({page})=>{
   await page.clock.install();
   let latest=35;
@@ -453,6 +510,8 @@ test('Native Ghost Text accelerates only the new pending input near the five-sec
   await refreshGhost(page,state,35);
   await expect(page.locator('.m2ReplyGhostText')).toBeVisible();
   await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+  // Finish the old question's idle watch before changing the server fixture.
+  await advanceGhostWatch(page,950);
   latest=36;state.suggestions.delete(11);
   state.messages.get(11).push({id:latest,sender_type:'customer',text:'А на неделю?'});
   await advanceGhostWatch(page,950);

@@ -118,8 +118,10 @@ $dispatch=new ReflectionProperty(ManagerAutomaticDraftDispatch::class,'inbound')
 $startMeta=$pdo->query("SELECT metadata_json FROM messages WHERE channel='telegram' AND external_message_id='91'")->fetchColumn();
 erCheck('Telegram entry with a payload preserves the original message and handoff opportunity',
     json_decode($startMeta,true,32,JSON_THROW_ON_ERROR)['type']==='message'&&$dispatch->getValue()!==null);
-$dispatch->setValue(null,null);
 $tgId=erId($pdo,'telegram','9001002');
+erCheck('Telegram /start payload does not trigger a private draft before handoff',
+    !str_contains($startMeta,'_ghost_before_handoff')&&ManagerAutomaticDraftDispatch::botInput($tgId)===null);
+$dispatch->setValue(null,null);
 $tg=ConversationEntryRegionService::forChat(9001002,'telegram',null,$pdo);
 erCheck('Telegram stores region and provenance despite the project MAX provider',$tg['yandex_region_id']==='2'&&$tg['source']==='telegram_start_payload'&&erRow($pdo,$tgId)['attribution_region']==='2');
 $changedRetry=$telegram;$changedRetry['text']='/start 123456789_region_54_campaign_42';
@@ -133,7 +135,7 @@ $pdo->failGhostRouting = false;
 $saved = $pdo->query("SELECT metadata_json FROM messages WHERE channel='telegram' AND external_message_id='92'")->fetchAll(PDO::FETCH_COLUMN);
 erCheck('ordinary Telegram input is durably recorded with the canonical clock despite Ghost Text failure',
     count($saved)===1 && ConversationRecordClock::read($saved[0])!==null && !str_contains($saved[0],'_ghost_quiet_ms'));
-foreach ([['waiting_manager',null,'93'],['manager',7,'94']] as [$lane,$manager,$message]) {
+foreach ([['ai',null,'93','ai'],['waiting_manager',null,'94','waiting'],['manager',7,'95','mine']] as [$lane,$manager,$message,$expectedLane]) {
     $pdo->prepare('UPDATE conversations SET status=?,manager_id=? WHERE id=?')->execute([$lane,$manager,$tgId]);
     $ordinary['message_id']=$message;
     $stored=ConversationRecorder::inbound($ordinary);
@@ -143,7 +145,8 @@ foreach ([['waiting_manager',null,'93'],['manager',7,'94']] as [$lane,$manager,$
     $pending=$dispatch->getValue();
     erCheck('each new Telegram input is scheduled immediately in '.$lane,$stored&&($metadata['_ghost_quiet_ms']??null)===0
         &&$pending!==null&&$pending[0]===$tgId&&$pending[1]===ConversationRecorder::currentInputId($tgId)
-        &&$pending[3]===($manager===null?'waiting':'mine'));
+        &&$pending[3]===$expectedLane&&($metadata['_ghost_before_handoff']??false)===($lane==='ai')
+        &&ManagerAutomaticDraftDispatch::botInput($tgId)===($lane==='ai'?$pending[1]:null));
     $dispatch->setValue(null,null);
 }
 $photo=MaxIncomingAdapter::fromUpdate(['update_type'=>'message_created','message'=>['sender'=>['user_id'=>9001001],

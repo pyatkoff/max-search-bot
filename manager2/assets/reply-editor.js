@@ -341,6 +341,21 @@
     const probe=ghostProbe;ghostProbe=null;
     clearTimeout(probe?.timer);probe?.controller?.abort();
   }
+  function pendingQuestionStart(detail){
+    if(detail.ghost_pending!==true||detail.draft_suggestion)return null;
+    const last=detail.messages?.at(-1);
+    // The server can confirm a pending question immediately before a handoff
+    // greeting. Only the timer uses it. Reads stay pinned to the latest ID.
+    const question=last?.sender_type==='ai'?detail.messages.at(-2):last;
+    if(question?.sender_type!=='customer')return null;
+    // The pending flag is already bounded by the server. Never infer a timezone
+    // from a bare DB date. Allow one second of clock skew in either direction
+    // and up to 999 ms truncated from the server's whole-second UTC receipt.
+    const now=performance.now(),stamp=question.created_at;
+    if(typeof stamp!=='string'||!stamp.endsWith('Z'))return now;
+    const age=Date.now()-window.ManagerTime.parse(stamp)?.getTime();
+    return age>=-1000&&age<5000?now-Math.max(0,age-1000-999):null;
+  }
   function scheduleGhostProbe(){
     const detail=S.detail,live=detail?.ghost_watch===true,latestId=Number(detail?.messages?.at(-1)?.id??0);
     if(!ghostChatActive()||!Number.isSafeInteger(latestId)||latestId<0)return stopGhostProbe();
@@ -350,11 +365,18 @@
         &&detail.messages.at(-1)?.sender_type==='customer';
       stopGhostProbe();
       ghostProbe={key,scope,live,latestId,next:0,timer:0,reading:false,rechecked:false,failures:0,
-        observedAt:newQuestion?performance.now():null,shortChecks:0};
+        observedAt:newQuestion?performance.now():live?pendingQuestionStart(detail):null,shortChecks:0};
     }
     const probe=ghostProbe;
-    if(probe.blocked||probe.timer||probe.reading)return;
+    if(probe.blocked||probe.reading)return;
     const pending=()=>latestId>0&&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&!ghostEditorBlocked();
+    if(probe.timer){
+      // The first render may still be restoring attachments. If it finds no
+      // files, replace the idle timer once before the very first watch.
+      if(!probe.restoring||!pending())return;
+      clearTimeout(probe.timer);
+    }
+    probe.restoring=live&&probe.startedAt===undefined&&probe.observedAt!==null&&window.WorkspaceV2Media?.isRestoring?.();
     if(!live&&(!pending()||probe.next>=legacyGhostDelays.length))return;
     const current=()=>ghostProbe===probe&&sameContext(scope)&&ghostChatActive()
       &&Number(S.detail.messages?.at(-1)?.id??0)===latestId&&(live?S.detail.ghost_watch===true:pending());
@@ -373,7 +395,7 @@
     // Only the visible conversation polls. Always wait for the prior request,
     // including any authorized detail/status read, before scheduling the next.
     const now=performance.now(),elapsed=probe.startedAt===undefined?0:now-probe.startedAt;
-    // Reserve delivery time near the target only for a new question in this open chat.
+    // The same pending question keeps its original window across detail refreshes.
     const age=probe.observedAt===null?0:now-probe.observedAt;
     const shortDelay=Math.max(70,Math.ceil(160-elapsed));
     const quick=!probe.failures&&age>=2000&&age+shortDelay<=4800&&probe.shortChecks<18

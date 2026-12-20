@@ -45,7 +45,7 @@ final class GhostEventsQualityReader
         require_once __DIR__.'/ManagerPreparedReplyService.php';
         if($cursor===self::READY)return $this->registered($period);
         $markedOnly=$cursor===self::MARKED;
-        $inbound=$this->inbound($period);
+        [$inbound,$attempted]=$this->inbound($period);
         $jobs=$this->generated($period,$markedOnly);
         $this->events($period,$jobs);
         $empty=['generated'=>0]+self::COUNTS;
@@ -56,7 +56,9 @@ final class GhostEventsQualityReader
             'result_kind'=>array_fill_keys(['sol','local','fallback','unknown'],0),
             'focus_cabinet'=>array_fill_keys(['manager2','manager3','unknown'],0),
         ]);
-        $samplesByTier=[];
+        $samplesByTier=array_fill_keys(array_keys($tiers),[]);
+        $impressions=array_fill_keys(['manager2','manager3'],['fast'=>[],'default'=>[]]);
+        $stages=[];
         $managers=[];
         $cabinets=array_fill_keys(['manager2','manager3','unknown'],self::COUNTS);
         $durations=array_fill_keys(array_keys($cabinets),[]);
@@ -83,19 +85,16 @@ final class GhostEventsQualityReader
             }
             // Count a version once, even when both cabinets report it. A later
             // impression cannot repair the clock of the first receipt.
-            if(isset($job['duration_ms']))$samplesByTier[$tier]['ready'][]=$job['duration_ms'];
-            $first=array_key_first($job['shown']);
-            if($first!==null&&isset($job['shown_duration_ms'][$first]))$samplesByTier[$tier]['shown'][]=$job['shown_duration_ms'][$first];
-            if($first!==null&&isset($job['foreground_age_ms'][$first]))$samplesByTier[$tier]['focus'][]=$job['foreground_age_ms'][$first];
-            if(!empty($job['already_open_ms'])){
-                $active=min($job['already_open_ms']);
-                $samplesByTier[$tier]['active'][]=$active;
-                $samplesByTier[$tier]['delivery'][]=$active-$job['duration_ms'];
-            }
+            self::sample($samplesByTier[$tier],$job,array_key_first($job['shown']),
+                empty($job['already_open_ms'])?null:min($job['already_open_ms']));
+            if(isset($job['stages']))$stages[$tier][]=$job['stages'];
             // Generation is independent of the UI. An impression in each cabinet
             // counts once in each, while the job contributes only once above.
             foreach($job['shown'] as $cabinet=>$at){
                 ++$cabinets[$cabinet]['shown'];
+                if(isset($impressions[$cabinet][$tier])){
+                    self::sample($impressions[$cabinet][$tier],$job,$cabinet,$job['already_open_ms'][$cabinet]??null);
+                }
                 if(isset($job['shown_duration_ms'][$cabinet]))$durations[$cabinet][]=$job['shown_duration_ms'][$cabinet];
                 if(isset($job['already_open_ms'][$cabinet]))$alreadyOpen[$cabinet][]=$job['already_open_ms'][$cabinet];
                 if(isset($job['accepted'][$cabinet]))++$cabinets[$cabinet]['accepted'];
@@ -106,33 +105,61 @@ final class GhostEventsQualityReader
             $cabinets[$cabinet]['input_saved_to_first_shown_seconds']=self::timing($samples,$cabinets[$cabinet]['shown']);
             $open=$alreadyOpen[$cabinet];
             $cabinets[$cabinet]['already_open_input_to_first_shown_seconds']=self::timing($open,count($open));
+            foreach($impressions[$cabinet]??[] as $tier=>$times){
+                $n=$times['count']??0;
+                $cabinets[$cabinet]['by_requested_tier'][$tier]=['shown'=>$n]+self::timings($times,$n,$n);
+            }
         }
         foreach($tiers as $tier=>$counts){
-            $times=$samplesByTier[$tier]??[];
-            $tiers[$tier]=self::metrics($counts)+[
-                'input_saved_to_draft_ready_seconds'=>self::tierTiming($times['ready']??[],$counts['generated']),
-                'input_saved_to_first_shown_seconds'=>self::tierTiming($times['shown']??[],$counts['shown']),
-                'last_focus_to_first_shown_seconds'=>self::tierTiming($times['focus']??[],$counts['shown']),
-                'already_open_input_to_first_shown_seconds'=>self::tierTiming($times['active']??[]),
-                'already_open_ready_to_first_shown_seconds'=>self::tierTiming($times['delivery']??[]),
-            ];
+            $tiers[$tier]=self::metrics($counts)+self::timings($samplesByTier[$tier],$counts['generated'],$counts['shown']);
+            if(!in_array($tier,['fast','default'],true))continue;
+            $rows=$stages[$tier]??[];
+            $parts=['measured'=>count($rows),'unmeasured'=>$counts['generated']-count($rows)];
+            foreach(['saved_to_trigger','trigger_to_worker','worker_to_request','request_to_ready'] as $i=>$name){
+                $parts[$name]=array_intersect_key(self::timing(array_column($rows,$i),count($rows)),array_flip(['p50','p90','max']));
+            }
+            $tiers[$tier]['stages_seconds']=$parts;
         }
         ksort($managers,SORT_NUMERIC);
         return ['from_utc'=>gmdate(DATE_ATOM,$period['f']),'until_utc'=>gmdate(DATE_ATOM,$period['t']),'bounds'=>'[from,until)',
             'unit'=>'unique_ghost_id_by_prepared_at_utc','generation_marked_only'=>$markedOnly,
             'inbound_customer_messages'=>array_sum($inbound),'inbound_by_channel'=>$inbound,
+            'inbound_with_event_attempt'=>$attempted,'inbound_without_event_attempt'=>array_sum($inbound)-$attempted,
             'input_saved_to_draft_ready_seconds'=>self::timing(array_column($jobs,'duration_ms'),count($jobs)),
             'first_shown_scope'=>'First server-confirmed impression per cabinet. Includes waiting for chat opening and reporting. Unmeasured counts shown jobs without valid clocks.',
             'already_open_scope'=>'Subset of measured first impressions where continuous foreground time reported by the client (capped at 60s) covers the entire server interval. Excludes unknown or shorter coverage. Includes reporting time.',
-            'inbound_scope'=>'Full window, including bot stage and media, verified recording times only. Excludes bots, spam, buttons and /start.',
+            'inbound_scope'=>'Full window, including bot stage and media, verified recording times only. Excludes bots, spam, buttons and /start. Attempts count recorded dispatches. Worker entry or missing telemetry require separate checks.',
             'counts'=>self::metrics($total),'cohorts'=>array_map(self::metrics(...),$cohorts),
             'by_requested_tier'=>$tiers,
+            'timing_scope'=>'Cabinet tiers cover texts shown there only. Stages require a full ordered event trace. Request to ready includes fallback and saving.',
             'tier_scope'=>'Generated texts only. None means no model request. Unknown includes missing telemetry. One first display per text across cabinets, first qualifying display for already-open timings. Last focus measures the current uninterrupted viewing period at first paint, excludes capped values and can include time before arrival. Rates within 5s use measured samples only.',
             'by_manager'=>array_map(self::metrics(...),array_values($managers)),
             'by_cabinet'=>array_map(self::metrics(...),$cabinets),
             'attribution'=>'Preparation manager or first ready take. Null means unassigned. Cabinet impressions overlap.',
             'coverage'=>'Unmarked generations may predate sent diff tracking. Missing events are unknown, never rejections.',
             'has_more'=>false,'next_cursor'=>null];
+    }
+
+    private static function sample(array &$times,array $job,?string $cabinet,?int $active): void
+    {
+        $times['count']=($times['count']??0)+1;
+        if(isset($job['duration_ms']))$times['ready'][]=$job['duration_ms'];
+        if(isset($job['shown_duration_ms'][$cabinet]))$times['shown'][]=$job['shown_duration_ms'][$cabinet];
+        if(isset($job['foreground_age_ms'][$cabinet]))$times['focus'][]=$job['foreground_age_ms'][$cabinet];
+        if($active===null)return;
+        $times['active'][]=$active;
+        $times['delivery'][]=$active-$job['duration_ms'];
+    }
+
+    private static function timings(array $times,int $prepared,int $shown): array
+    {
+        return [
+            'input_saved_to_draft_ready_seconds'=>self::tierTiming($times['ready']??[],$prepared),
+            'input_saved_to_first_shown_seconds'=>self::tierTiming($times['shown']??[],$shown),
+            'last_focus_to_first_shown_seconds'=>self::tierTiming($times['focus']??[],$shown),
+            'already_open_input_to_first_shown_seconds'=>self::tierTiming($times['active']??[]),
+            'already_open_ready_to_first_shown_seconds'=>self::tierTiming($times['delivery']??[]),
+        ];
     }
 
     private static function tierTiming(array $durations,?int $total=null): array
@@ -167,7 +194,11 @@ final class GhostEventsQualityReader
         // canonical typed clock check for every candidate, including backfills.
         $prefilter=$this->mysql?"AND CASE WHEN JSON_VALID(s.metadata_json)
             THEN JSON_EXTRACT(s.metadata_json,'$._recorded_clock.unix') END BETWEEN CAST(? AS SIGNED) AND CAST(? AS SIGNED)":'';
-        $q=($this->query)("SELECT c.channel,COUNT(*) AS n FROM messages s
+        $q=($this->query)("SELECT c.channel,COUNT(*) AS n,
+                SUM(CASE WHEN EXISTS (SELECT 1 FROM manager_ghost_trigger_latency t
+                    WHERE t.incoming_message_id=s.id AND t.trigger_source='event'
+                    AND t.trigger_attempt_ms>=($clock)*1000 AND t.trigger_attempt_ms<CAST(? AS $integer))
+                    THEN 1 ELSE 0 END) AS attempted FROM messages s
             JOIN conversations c ON c.id=s.conversation_id AND c.channel=s.channel
             JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                 AND cc.project_key=c.project_key AND cc.channel=c.channel
@@ -176,11 +207,14 @@ final class GhostEventsQualityReader
                 AND NOT ".InternalOwnerDialogueScope::conversationSql('c')." $prefilter AND $customer
                 AND $clock BETWEEN CAST(? AS $integer) AND CAST(? AS $integer)
                 AND $text<>'/start' AND $text NOT LIKE '/start %' AND $text NOT LIKE '/start@%'
-            GROUP BY c.channel",$this->mysql?[...$bounds,...$bounds]:$bounds);
-        $counts=['max'=>0,'telegram'=>0];
-        while($row=$q->fetch(PDO::FETCH_ASSOC))$counts[$row['channel']]=(int)$row['n'];
+            GROUP BY c.channel",[$period['t']*1000,...($this->mysql?$bounds:[]),...$bounds]);
+        $counts=['max'=>0,'telegram'=>0];$attempted=0;
+        while($row=$q->fetch(PDO::FETCH_ASSOC)){
+            $counts[$row['channel']]=(int)$row['n'];
+            $attempted+=(int)$row['attempted'];
+        }
         $q->closeCursor();
-        return $counts;
+        return [$counts,$attempted];
     }
 
     private static function metrics(array $counts): array
@@ -201,8 +235,9 @@ final class GhostEventsQualityReader
         // Drive this read from the indexed attempt window and fetch messages only by primary key.
         $join=$this->mysql?'FORCE INDEX (manager_ghost_trigger_window) STRAIGHT_JOIN':'CROSS JOIN';
         $q=($this->query)("SELECT t.incoming_message_id,t.trigger_source,t.trigger_attempt_ms,t.queue_lane,t.stop_stage,
-                t.job_id,t.has_draft,t.saved_ms,t.ready_ms,t.worker_enter_ms,c.id AS cid,$clock AS recorded
+                t.job_id,t.has_draft,t.saved_ms,t.ready_ms,t.worker_enter_ms,g.result_kind,c.id AS cid,$clock AS recorded
             FROM manager_ghost_trigger_latency t $join messages s ON s.id=t.incoming_message_id
+            LEFT JOIN manager_ghost_modes g ON g.job_id=t.job_id
             JOIN conversations c ON c.id=s.conversation_id AND c.channel=s.channel
             JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                 AND cc.project_key=c.project_key AND cc.channel=c.channel
@@ -212,7 +247,7 @@ final class GhostEventsQualityReader
                 AND NOT ".InternalOwnerDialogueScope::conversationSql('c')." AND $customer
                 AND $clock BETWEEN CAST(? AS $integer) AND CAST(? AS $integer)
                 AND $text<>'' AND $text<>'/start' AND $text NOT LIKE '/start %' AND $text NOT LIKE '/start@%'
-            ORDER BY t.trigger_attempt_ms LIMIT ".($this->limit+1),[$period['f']*1000,$period['t']*1000,$period['f'],$period['t']-1]);
+            ORDER BY t.trigger_attempt_ms,t.incoming_message_id LIMIT ".($this->limit+1),[$period['f']*1000,$period['t']*1000,$period['f'],$period['t']-1]);
         $inputs=[];$n=0;
         while($row=$q->fetch(PDO::FETCH_ASSOC)){
             if(++$n>$this->limit)throw new DialogueReviewReadException('source_limit');
@@ -222,7 +257,7 @@ final class GhostEventsQualityReader
             if(in_array($row['stop_stage'],self::STOPS,true))$inputs[$id]['stop']=$row['stop_stage'];
         }
         $q->closeCursor();
-        $lanes=array_fill_keys(['mine','waiting'],['registered'=>0,'ready'=>0,'without_verified_draft_by_reason'=>[]]);
+        $lanes=array_fill_keys(['mine','waiting','ai'],['registered'=>0,'ready'=>0,'without_verified_draft_by_reason'=>[]]);
         $inputs=array_filter($inputs,static fn($input)=>isset($lanes[$input['event']['queue_lane']??'']));
         $jobs=$inputs?$this->generated($period,true,array_keys($inputs)):[];
         $samples=[];
@@ -241,6 +276,7 @@ final class GhostEventsQualityReader
             $reason=match(true){
                 (int)$outcome===1=>'draft_unverified',
                 $outcome!==null&&(int)$outcome===0&&$ready>=(int)$claim['trigger_attempt_ms']&&$ready<$period['t']*1000=>'no_draft',
+                in_array($claim['result_kind']??null,['stale','failed'],true)=>$claim['result_kind'],
                 $claim!==null=>'claim_without_confirmed_result',
                 isset($input['stop'])=>$input['stop'],
                 $event['worker_enter_ms']===null=>'worker_unconfirmed',
@@ -258,7 +294,7 @@ final class GhostEventsQualityReader
         }
         return ['from_utc'=>gmdate(DATE_ATOM,$period['f']),'until_utc'=>gmdate(DATE_ATOM,$period['t']),'bounds'=>'[from,until)',
             'unit'=>'unique_registered_customer_input','by_lane'=>$lanes,
-            'coverage'=>'Text inputs and routing events recorded in this window. Original routing only. Excludes untracked inputs and bot stage. Reasons can include unfinished work. Readiness is independent of display.',
+            'coverage'=>'Text inputs with recorded event lanes in this window. Original routing only. Excludes untracked inputs. Reasons can include unfinished work. Readiness is independent of display.',
             'has_more'=>false,'next_cursor'=>null];
     }
 
@@ -277,6 +313,7 @@ final class GhostEventsQualityReader
         if($selected)$filter.=' AND r.job_id IN ('.implode(',',array_fill(0,count($selected),'?')).')';
         $q=($this->query)("SELECT r.job_id,r.ghost_id,r.proposal_sha256,r.conversation_id,r.manager_id,r.prepared_at,
                 r.latest_message_id,t.incoming_message_id,t.saved_ms,t.ready_ms,
+                t.trigger_source,t.trigger_attempt_ms,t.worker_enter_ms,t.sol_request_ms,
                 g.requested_tier,g.served_tier,g.result_kind,g.focus_cabinet
             FROM manager_prepared_replies r JOIN conversations c ON c.id=r.conversation_id AND c.project_key=r.project_key
             LEFT JOIN manager_ghost_trigger_latency t ON t.job_id=r.job_id AND t.has_draft=1
@@ -313,6 +350,11 @@ final class GhostEventsQualityReader
                 ||$id===ManagerPreparedReplyService::automaticJobId((int)$row['conversation_id'],$input))){
                 $jobs[$id]['saved_ms']=$saved;
                 $jobs[$id]['duration_ms']=$ready-$saved;
+                $trigger=(int)$row['trigger_attempt_ms'];$worker=(int)$row['worker_enter_ms'];$request=(int)$row['sol_request_ms'];
+                if($row['trigger_source']==='event'&&$saved<=$trigger&&$trigger<=$worker&&$worker<=$request&&$request<=$ready
+                    &&$ready<$period['t']*1000&&gmdate('Y-m-d H:i:s',intdiv($ready,1000))>=$row['prepared_at']){
+                    $jobs[$id]['stages']=[$trigger-$saved,$worker-$trigger,$request-$worker,$ready-$request];
+                }
             }
         }
         $q->closeCursor();

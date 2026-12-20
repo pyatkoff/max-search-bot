@@ -59,8 +59,12 @@ final class ManagerGhostQuickReply
         if($draft===null){
             if(($context['media_unread']??null)!==false)return null;
             if($imageCount===0){
-                $draft=self::definition($text);
-                if($draft!==null){
+                $flight=$action===null?self::familyFlights($rows,$context):null;
+                if($flight!==null){
+                    [$draft,$ids]=$flight;
+                    $immediate=true;
+                    $kind='clarify';
+                }elseif(($draft=self::definition($text))!==null){
                     $immediate=$action===null&&self::standalone($previous,$context);
                 }else{
                     $draft=self::website($text,$context['verified_company_facts']??[]);
@@ -229,6 +233,98 @@ final class ManagerGhostQuickReply
             if(!empty($context[$key]))return false;
         }
         return true;
+    }
+
+    /** A flight constraint immediately after an explicit destination. Only a
+     * fully accounted-for intake can establish that no budget was provided. */
+    private static function familyFlights(array $rows,array $context): ?array
+    {
+        if(!preg_match('/\A(?:только )?(?:прямые (?:рейсы|перел[её]ты)|прямыми (?:рейсами|перел[её]тами)|на прямых (?:рейсах|перел[её]тах)|без пересадок)[.!]*\z/iu',
+            trim(end($rows)['text']))
+            ||!self::initialEnquiry($context)||($context['ghost_trip_state']['crm_stage']??null)!=='new'
+            ||!empty($context['reference_coverage'])||!empty($context['promise_sources'])||!empty($context['photo_evidence'])
+            ||!empty($context['origin_posts']['history_truncated'])||!empty($context['ghost_trip_state']['current_price_verified'])
+            ||count($rows)>20)return null;
+        $travel=$context['travel_reference']??[];
+        $departures=$travel['departures']??[];
+        if(($travel['status']??null)!=='available'||!empty($travel['departures_truncated'])||!empty($travel['current_price_verified'])
+            ||!is_array($departures)||count($departures)!==1||!is_string($departures[0]['departure']??null))return null;
+        $city=self::normalize($departures[0]['departure']);
+        if($city==='')return null;
+        $customer=[];
+        foreach($rows as $id=>$row){
+            if(!empty($row['media_unread'])||strlen($row['text'])>2048)return null;
+            if($row['sender_type']==='customer'){
+                $customer[$id]=self::normalize($row['text']);
+            }elseif($row['sender_type']!=='ai'||preg_match('/пересад|прям\p{L}*\s+(?:рейс|перел[её]т)|не лет|бюджет|рубл|тыс|\bцен[ауые]|стоимост|сумм|расч[её]т|смет|подборк|брони|[₽$€]|\d{3}(?!\s*%)|https?:|\[.*\]/iu',$row['text']))return null;
+        }
+        $ids=array_keys($customer);
+        if(count($ids)<4||array_slice($ids,-2)!==array_slice(array_keys($rows),-2))return null;
+        array_pop($customer);
+        if(str_contains($rows[array_key_last($customer)]['text'],'?'))return null;
+        $choice=array_pop($customer);
+        $destination=self::flightDestination(preg_replace('/\A(?:тогда|выбираем|давайте) | тогда\z/u','',$choice));
+        if($destination===null)return null;
+        // Account for earlier turns by meaning, independent of bot prompts and field order.
+        $seen=[];$intake=[];
+        foreach($customer as $id=>$text){
+            if($text==='')return null;
+            if($text===$city){
+                $field='city';
+            }elseif(!isset($seen['city'])&&!in_array($text,['нет','без','или'],true)&&preg_match('/\A[а-я]{3}\z/u',$text)){
+                // A short code never establishes the airport. Require the full city name too.
+                $letters=preg_split('//u',$text,-1,PREG_SPLIT_NO_EMPTY);
+                if(!preg_match('/\A'.implode('.*',$letters).'/u',$city))return null;
+                $field='code';
+            }elseif(preg_match('/\bгде\b/u',$text)&&preg_match('/\bтепл(?:о|ое|ый|ая)\b/u',$text)){
+                $weather='/\b(?:а|где|точно|гарантированно|гарантировано|наверняка|будет|тепло|теплое|теплый|теплая|море|вода|или|и|океан)\b/u';
+                if(preg_match('/[^\s,.?!()\/]/u',preg_replace($weather,'',$text)))return null;
+                $field='weather';
+            }elseif(self::flightDestination(trim(preg_replace('/\Aне зна(?:ем|ю)[ ,.)!]+|\b(?:ну|может быть|может|наверное|наверно|возможно|думаю|скорее всего)\b/u','',$text),' ,.?!()'))===$destination){
+                $field='country';
+            }else{
+                $intake[]=$text;
+                continue;
+            }
+            if(isset($seen[$field]))return null;
+            $seen[$field]=$id;
+        }
+        if(!isset($seen['city'])||!self::familyIntake(implode(' ',$intake)))return null;
+        if(isset($seen['weather'])){
+            $answered=false;
+            foreach($rows as $id=>$row){
+                if($id>$seen['weather']&&$row['sender_type']==='ai'&&preg_match('/тепл[^?]*[.!]|[12]\d\s*°/iu',$row['text']))$answered=true;
+            }
+            if(!$answered)return null;
+        }
+        return ["Какой бюджет вы планируете на тур $destination для всей семьи с прямым перелётом туда и обратно? С ребёнком стоит учесть и время трансфера от аэропорта до отеля.",$ids];
+    }
+
+    private static function flightDestination(string $choice): ?string
+    {
+        return match(preg_replace('/\A(?:в|во|на) /u','',$choice)){
+            'таиланд','тайланд'=>'в Таиланд','турция','турцию'=>'в Турцию','оаэ'=>'в ОАЭ',
+            'египет'=>'в Египет','вьетнам'=>'во Вьетнам','мальдивы'=>'на Мальдивы',default=>null,
+        };
+    }
+
+    /** Reject every unrecognised clause, including a limit, correction or second request. */
+    private static function familyIntake(string $text): bool
+    {
+        $day='(?:0?[1-9]|[12]\d|3[01])';
+        $months='января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря';
+        $fields=[
+            "/\b(?:с )?($day) *(?:[-–—,]|по|или) *($day) ($months)\b/u",
+            '/\b(?:на )?([1-9]|[1-5]\d|60)(?: *[-–—] *([1-9]|[1-5]\d|60))? ноч(?:ь|и|ей)\b/u',
+            '/\b(?:[1-6] вз(?:р|рослых|рослый)?\.?|двое взрослых) (?:и |с )?(?:1 )?реб(?:енок|енком)?\.? (?:[0-9]|1[0-7]) (?:год|года|лет)\b/u',
+        ];
+        foreach($fields as $pattern){
+            if(!preg_match($pattern,$text,$m))return false;
+            if(isset($m[2])&&(int)$m[1]>(int)$m[2])return false;
+            if(isset($m[3])&&!checkdate(array_search($m[3],explode('|',$months),true)+1,(int)$m[2],2000))return false;
+            $text=preg_replace($pattern,' ',$text,1);
+        }
+        return preg_match('/\A[ ,.]*(?:(?:хотим )?(?:к теплому морю|теплое море))?[ ,.]*\z/u',$text)===1;
     }
 
     /** Only a fully parsed first enquiry. Unknown words, corrections and duplicate fields defer to the model. */
