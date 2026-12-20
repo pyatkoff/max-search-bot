@@ -1,0 +1,42 @@
+name: MAX2 verify feed imports read only
+on:
+  push:
+    branches: [audit/max2-1330-feed-20261220]
+    paths:
+      - .github/workflows/max2-1330-check.yml
+      - audit/direct-feed-readonly.py
+      - audit/direct-feed-runner.py
+permissions:
+  contents: read
+concurrency:
+  group: direct-max2-feed-1330-20261220
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '46542027be217685756f377e35002f9360304125'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read fixed client and feed metadata with existing server token
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: 4548fc723ff00cd58a02fe8baeab3f89670bfbfd5efad816f41232b8715df0d2
+          REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUFtTit3Z2xNMVliYjA0OFNyNEt6MgpGb3d5aVNTZ2RpcWptWHBKT3RWUE5MODBtOGpXUzJaZEY2aHRTYkhJUll5eTFvOWJnSGt0TGR3dEY0WW9DV3VmClBGQnV3MmU5aWNtT0dBMkNPbVRyYnNTSWZsQUw1TEpmVjhPTnl2bE9zYUUwWjI0R0VJYXNzOUF5RC9iN1NaS2MKMVJQVUxabkpNditKVCtaU1djREdNbldpNHkvU3M0ZDFTTGZaQjhHU2lMazZSWE05U1pXTTBXUGlKVnpWWGRyYgorTFZiK1RTcS9QakMzMUkxbjJPYXc5aEFQa1c2QisrM2V6QUF0eXh0K3lBTU12OXk0VmFGZUcyZmtpQURvUmwzCktTeFhSUFJDclpWb3R0NG16WXBJclE2RXVMQjFwb1IyOWtNQlBoSWRLWUhMQmpON2V2d3FGeGo3aTZkbXd3eHMKdjhzTGc0WFQwNU1XY3prRDVlbmVXNi9qQ0dPc1hVWTgvY2hIK3Y5aXZQbGt2WUNRbWNMTDZkcEdSSFVSRlc4dQp6VEZzaUx6cm5mWHRSWDFFQkNTMGF2bjRLalp6a0xwck9vdEl6TDBFUmx4Y3ByZk8xd1FzdTIyNHZoQVlJRUxzCmszTmdnZzhreUNpdERzVlZybWhaOGN5a1dKSEV4amdUc1ZEWXJ0TUlXaUZkQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
+        run: |
+          set -eu
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+          echo '8d0b2ced1e033fabe856eb72e238d1c93eae663b3409f957e1e79b8360699bb4  audit/direct-feed-runner.py' | sha256sum -c -
+          python3 -I -B audit/direct-feed-runner.py
+      - name: Retain ciphertext only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: direct-max2-feed-1330-20261220
+          path: encrypted-direct-feed/*.enc.json
+          retention-days: 1
+          if-no-files-found: error
