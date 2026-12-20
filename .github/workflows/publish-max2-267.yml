@@ -1,0 +1,89 @@
+name: MAX2 267 XML inspect
+on:
+  push:
+    branches: ['ops/max2-267-hold8-20261220']
+    paths: ['.github/workflows/publish-max2-267.yml']
+permissions:
+  contents: read
+  actions: read
+  issues: read
+concurrency:
+  group: anytour-authorized-channel-publication
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.repository.id == 1342493152 &&
+      github.actor == 'pyatkoff' && github.event.sender.id == 226193297 && github.run_attempt == 1 &&
+      github.event.created == false && github.event.forced == false && github.event.before == 'b5ed34d1ab4759cb3f3bc1da6658a1b41ee156e1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Check APP, shared release status, exact preflight and checked contents
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 'b5ed34d1ab4759cb3f3bc1da6658a1b41ee156e1'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR2196: установлено, выпуск свободен'
+          true
+          mkdir -m 700 legacy-pilot
+          for name in public.py invoke.php manifest.json; do
+            gh api "repos/$GITHUB_REPOSITORY/contents/tools/direct_demand/operations/max2-267/$name?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > "legacy-pilot/$name"
+          done
+          echo 'fb7802a69a96c68edcf9e7cd9d9e273e9fe94265c6d8878622a8931613d2e716  legacy-pilot/invoke.php' | sha256sum -c
+          echo 'bd66c241b73ca7089dcf97126eae258cd98d64dad0c77c4a6697ff5120466dd4  legacy-pilot/public.py' | sha256sum -c
+          echo 'da68ca8c74c5058148e49788c2daef49d9cacbd2dbcb06c928b81610cfcde04a  legacy-pilot/manifest.json' | sha256sum -c
+          php -l legacy-pilot/invoke.php
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Execute the existing scoped operation under both native locks
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          test "$USER_VALUE" != "" && [[ "$USER_VALUE" != -* && "$HOST_VALUE" != -* ]]
+          rc=0
+          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php -d display_errors=0 -d log_errors=0' < legacy-pilot/invoke.php > legacy-pilot/native.json 2> "$RUNNER_TEMP/feed-stderr" || rc=$?
+          jq -c '{ok,reason,phase,mode,plan,xml_files_written,state,posts_sent,supplier_searches,telegram_writes}' legacy-pilot/native.json
+          test "$rc" = 0
+          jq -e '.ok==true and .mode=="inspect" and .xml_files_written==0 and .telegram_writes==0 and .posts_sent==0 and .supplier_searches==0' legacy-pilot/native.json >/dev/null
+      - name: Independent HTTPS readback of all three XML
+        run: python3 -I -B legacy-pilot/public.py
+      - name: Clean up
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/feed-stderr"
