@@ -1,0 +1,103 @@
+name: MAX2 eight XML inspect
+on:
+  push:
+    branches: ['ops/max2-eight-final-20261220']
+    paths: ['.github/workflows/publish-max2-eight.yml']
+permissions:
+  contents: read
+  actions: read
+  issues: read
+concurrency:
+  group: anytour-authorized-channel-publication
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.repository.id == 1342493152 &&
+      github.actor == 'pyatkoff' && github.event.sender.id == 226193297 && github.run_attempt == 1 &&
+      github.event.deleted == false && github.event.created == false && github.event.forced == false && github.event.before == 'cc20d2df1f76cf69480613285c956c1b29c4c7ea'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Check APP, shared release status, exact preflight and checked contents
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 'cc20d2df1f76cf69480613285c956c1b29c4c7ea'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR2197: установлено, выпуск свободен'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/ops/max2-eight-final-20261220" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e '.parents|map(.sha)==["cc20d2df1f76cf69480613285c956c1b29c4c7ea"]' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e '(.files|map(.filename)|sort)==[".github/workflows/publish-max2-eight.yml","tools/direct_demand/operations/max2-eight/invoke.php","tools/direct_demand/operations/max2-eight/manifest.json","tools/direct_demand/operations/max2-eight/public.py"]' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" | jq -e '.user.id==226193297 and .author_association=="OWNER" and .body=="PR2197: установлено, выпуск свободен" and .updated_at=="2026-12-20T20:53:54Z"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50677113337" | jq -e '.head_sha=="cc20d2df1f76cf69480613285c956c1b29c4c7ea" and .head_branch=="main" and .event=="push" and .actor.id==226193297 and .run_attempt==1 and .path==".github/workflows/deploy.yml" and .status=="completed" and .conclusion=="success"' >/dev/null
+          true
+          mkdir -m 700 legacy-pilot
+          for name in public.py invoke.php manifest.json; do
+            gh api "repos/$GITHUB_REPOSITORY/contents/tools/direct_demand/operations/max2-eight/$name?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > "legacy-pilot/$name"
+          done
+          echo 'fe84358d630ff41287811a582e05916744fddf665783bbf9e21c241a63226a7b  legacy-pilot/invoke.php' | sha256sum -c
+          echo '058702b34a12455aa85fdd3053a2c1598e4adfc99ca37a666e05f92afd7e0b5d  legacy-pilot/public.py' | sha256sum -c
+          echo 'fee538adb0365309374ee98e6fd2f8f3139e8d3f8bf4949e23c745ef59929fc3  legacy-pilot/manifest.json' | sha256sum -c
+          php -l legacy-pilot/invoke.php
+          python3 -I -B -c 'import sys, pathlib,json
+          sys.path.insert(0,str(pathlib.Path("legacy-pilot").resolve()))
+          import public
+          public.fetch_assets(json.loads(pathlib.Path("legacy-pilot/manifest.json").read_bytes()))'
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Execute the existing scoped operation under both native locks
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          test "$USER_VALUE" != "" && [[ "$USER_VALUE" != -* && "$HOST_VALUE" != -* ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 'cc20d2df1f76cf69480613285c956c1b29c4c7ea'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/ops/max2-eight-final-20261220" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .updated_at)" = '2026-12-20T20:53:54Z'
+          rc=0
+          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php -d display_errors=0 -d log_errors=0' < legacy-pilot/invoke.php > legacy-pilot/native.json 2> "$RUNNER_TEMP/feed-stderr" || rc=$?
+          printf 'CATALOG8_XML '
+          jq -c '{ok,reason,phase,mode,plan,xml_files_written,state,posts_sent,supplier_searches,telegram_writes}' legacy-pilot/native.json
+          test "$rc" = 0
+          jq -e '.ok==true and .mode=="inspect" and .xml_files_written==0 and .telegram_writes==0 and .posts_sent==0 and .supplier_searches==0' legacy-pilot/native.json >/dev/null
+      - name: Independent HTTPS readback of all three XML
+        run: python3 -I -B legacy-pilot/public.py
+      - name: Clean up
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/feed-stderr"
