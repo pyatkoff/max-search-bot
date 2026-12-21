@@ -15,7 +15,10 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
         queue_lane VARCHAR(7),stop_stage VARCHAR(24),worker_enter_ms BIGINT,sol_request_ms BIGINT,claimed_ms BIGINT)');
     $pdo->exec('CREATE INDEX manager_ghost_trigger_window ON manager_ghost_trigger_latency(trigger_attempt_ms)');
     $pdo->exec('CREATE TEMPORARY TABLE manager_ghost_modes(job_id CHAR(64) PRIMARY KEY,
-        requested_tier VARCHAR(7),served_tier VARCHAR(12),result_kind VARCHAR(12),focus_cabinet VARCHAR(8))');
+        requested_tier VARCHAR(7),served_tier VARCHAR(12),result_kind VARCHAR(12),focus_cabinet VARCHAR(8),output_tokens INTEGER)');
+    $pdo->exec('CREATE TEMPORARY TABLE manager_ghost_sol_metrics(job_id CHAR(64) PRIMARY KEY,
+        request_started_ms BIGINT,input_tokens INTEGER,cached_tokens INTEGER,fallback_attempted INTEGER,
+        ttfb_ms INTEGER,total_ms INTEGER)');
     if($mysql)$pdo->exec('ALTER TABLE manager_prepared_replies MODIFY proposal_json VARBINARY(32768)');
     $release=1797723041;$now=$release+2*86400;$from=$now-7*86400;
     $service=new MonthlyReplyQualityReadService($pdo,static fn()=>$now,static fn()=>$key);
@@ -98,13 +101,33 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $prepare(13,$t,2,true,9001,['draft'=>" \r\n\t "]);
     $prepare(14,$t,2,true,9001,[],'open_chat');
     $prepare(15,$t,2,true,9001,[],'background','pending');
-    $mode=$pdo->prepare('INSERT INTO manager_ghost_modes VALUES(?,?,?,?,?)');
+    $mode=$pdo->prepare('INSERT INTO manager_ghost_modes(job_id,requested_tier,served_tier,result_kind,focus_cabinet) VALUES(?,?,?,?,?)');
     $mode->execute([$job(3),'fast','priority','sol','manager3']);
     $mode->execute([$job(4),'default','default','sol',null]);
     $mode->execute([$job(5),'fast',null,'fallback','manager2']);
     $mode->execute([$job(6),'none',null,'local','manager3']);
     $mode->execute([$job(7),'invalid','PRIVATE_TIER','sol','PRIVATE_']);
     $mode->execute([$job(11),'fast','fast','no_draft','manager3']);
+    $pdo->exec('UPDATE manager_ghost_modes SET output_tokens=64');
+    $sample=$pdo->prepare('INSERT INTO manager_ghost_sol_metrics VALUES(?,?,?,?,?,?,?)');
+    $sample->execute([$job(3),$t*1000-2000,4096,2048,0,1800,1900]);
+    $sample->execute([$job(4),$t*1000-3860,8192,null,0,4001,4000]);
+    $sample->execute([$job(5),$t*1000,300,0,1,1,1]);
+    $sample->execute([$job(7),$t*1000,300,0,0,1,1]);
+    $sol=$read('sol_week_cursor');
+    $observed=$sol['by_requested_tier']['fast'];
+    $regular=$sol['by_requested_tier']['default'];
+    $check($observed['generated']===1&&$observed['served_tier']===['priority'=>1]
+        &&$observed['seconds']['matched_priority_le4096_le64_at_least_half']['p50']===1.9
+        &&$observed['seconds']['outside_http']['p50']===0.1&&$observed['seconds']['http_first_byte']['p50']===1.8
+        &&$observed['cache_known']===1&&$observed['cached_tokens']===2048,
+        'sol_transport_pairs_observed_http_with_same_job_and_excludes_fallback');
+    $check($regular['generated']===1&&$regular['cache_known']===0
+        &&$regular['seconds']['cache_unknown']['measured']===1
+        &&!isset($regular['seconds']['cache_miss'])&&!isset($regular['seconds']['outside_http'])
+        &&!isset($regular['seconds']['http_first_byte'])&&!str_contains(json_encode($sol),'PRIVATE_')
+        &&!str_contains(json_encode($sol),$job(3))&&$read('sol_day_cursor')['by_requested_tier']['fast']['generated']===0,
+        'sol_transport_unknown_cache_inverted_timing_privacy_and_day_bound');
     foreach([1,2,14,15,16,17,18,19] as $cid)$prepare(20+$cid,$t,2,true,$cid);
     $inputId=15000000;
     $inbound=static function(int $ts,?string $text,array $meta=[],int $cid=9001,string $channel='max',
