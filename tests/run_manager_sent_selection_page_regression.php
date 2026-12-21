@@ -1,0 +1,161 @@
+<?php
+declare(strict_types=1);
+if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
+require_once dirname(__DIR__).'/services/ManagerSentSelectionPage.php';
+
+$checks=0;
+$check=static function(bool $ok,string $label)use(&$checks):void{
+    if(!$ok)throw new RuntimeException('FAIL '.$label);
+    ++$checks;
+};
+$message='Подборка https://www.qui-quo.ru/AB12-CD34).';
+$check(ManagerSentSelectionPage::eligible($message),'supported selection');
+$check(!class_exists('ManagerSelectionSnapshot',false),'pure link admission loads no transport');
+require_once dirname(__DIR__).'/services/ManagerDraftMaterialBudget.php';
+$attempts=0;
+$never=static function()use(&$attempts):array{++$attempts;return [];};
+foreach(['','https://qui-quo.ru/AB12-CD34?private=1','https://qui-quo.ru/AB12-CD34/',
+    htmlspecialchars('https://qui-quo.ru/AB12-CD34?utm_source=synthetic&utm_medium=share', ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8'),'https://qui-quo.ru/AB12-CD34#token',
+    'https://qui-quo.ru.example.test/AB12-CD34','https://x@qui-quo.ru/AB12-CD34',
+    'https://qui-quo.ru:80/AB12-CD34','https://qui-quo.ru/synthetic','https://qui-quo.ru/AB12-CD34/other',
+    $message.' '.$message,$message.' https://qui-quo.ru/EF56-GH78',$message.' https://example.test/x',
+    $message.' qui-quo.ru/AB12-CD34',$message.' ftp://example.test',
+    str_repeat('X',32769).' '.$message,"\xff".$message]as$i=>$text){
+    $check(!ManagerSentSelectionPage::eligible($text)
+        &&ManagerSentSelectionPage::capture(1,2,$text,$never)===null,'ineligible source '.$i);
+}
+$check(ManagerSentSelectionPage::capture(0,2,$message,$never)===null
+    &&ManagerSentSelectionPage::capture(1,0,$message,$never)===null
+    &&ManagerSentSelectionPage::capture(1,2,$message,$never,new ManagerDraftMaterialBudget(0))===null&&$attempts===0,
+    'no I/O on invalid scope or spent budget');
+
+$detail=static fn(string $price,string $room='2 взрослых, стандарт')=>
+    '<div class="details"><span class="depcity">Самара</span><span class="dates">20.10.2026 — 27.10.2026</span>'
+    .'<span class="nights">7 ночей</span><span class="board">Всё включено</span><span class="room">'.$room.'</span>'
+    .'<span class="price">'.$price.'</span><div class="flight-direction">PRIVATE_FLIGHT</div></div>';
+$card=static fn(string $hotel,string $details)=>'<div class="tour"><div class="name">'.$hotel.'</div>'
+    .'<span class="country">PRIVATE_CITY</span>'.$details.'</div>';
+$read=static function(string $html)use($message,&$attempts):?array{
+    $urlsSeen=[];
+    $transport=static function(array $urls)use($html,&$attempts,&$urlsSeen):array{
+        ++$attempts;$urlsSeen[]=$urls;
+        return [$urls[0]=>['status'=>200,'type'=>'text/html; charset=utf-8','html'=>$html]];
+    };
+    $result=ManagerSentSelectionPage::capture(1,2,$message,$transport);
+    if($urlsSeen!==[['https://qui-quo.ru/AB12-CD34']])throw new RuntimeException('unexpected source or retry');
+    return $result;
+};
+$html=$card('Synthetic Hotel 5*',$detail('125 000 RUB'));
+$start=time();
+$first=$read('<script>PRIVATE_SCRIPT</script><div>+7 999 111-22-33 test@example.test</div>'.$html);
+$check(ManagerSentSelectionPage::valid($first)&&$first['version']===1&&$first['ordinal_safe']
+    &&$first['observed_at_unix']>=$start&&$first['observed_at_unix']<=time(),'bounded server observation');
+$check($first['offers']===[['hotel'=>'Synthetic Hotel 5★','amount'=>null,'display_rub'=>125000,'departure'=>'Самара','date_from'=>'2026-10-20',
+    'nights'=>7,'adults'=>2,'children'=>0,'room'=>'стандарт','meal'=>'AI']],'only typed facts and no inferred price basis');
+$serialized=json_encode($first,JSON_THROW_ON_ERROR);
+foreach(['AB12','qui-quo','PRIVATE','http','999 111','test@','<div','message_id','source_messages']as$token)
+    $check(!str_contains($serialized,$token),'no private field or raw text '.$token);
+$second=$read($card('Synthetic Hotel',$detail('Общая стоимость: 215&nbsp;000 ₽','Deluxe Sea View / 2 взрослых + 1 ребёнок'))
+    .$card('Example Beach',$detail('235 500 руб. за тур')));
+$check($second['ordinal_safe']&&array_column($second['offers'],'amount')===[215000,235500]
+    &&$second['offers'][0]['room']==='Deluxe Sea View'&&$second['offers'][0]['children']===1,'separate variants and explicit group totals');
+$check(json_encode($first,JSON_THROW_ON_ERROR)===$serialized,'another read cannot reprice the first observation');
+$multiple=$read($card('Example Beach',$detail('120000 RUB за двоих').$detail('130 000,00 руб. за всех')));
+$check(!$multiple['ordinal_safe']&&array_column($multiple['offers'],'amount')===[120000,130000],
+    'multiple variants of one hotel keep both amounts without ordinal matching');
+$mixed=$read($card('Example Beach',$detail('от 120000 RUB за двоих').$detail('130 000,00 руб. за всех')));
+$check(!$mixed['ordinal_safe']&&array_column($mixed['offers'],'amount')===[null,130000],
+    'a qualifier inside one price field applies only to its own variant');
+$check(!$read($html.$card('SYNTHETIC HOTEL 4★',$detail('158000 RUB за всех')))['ordinal_safe'],
+    'case and star changes cannot hide a repeated hotel');
+$duplicate=str_replace('</span><div class="flight-direction">','</span><span class="price">135000 RUB за тур</span><div class="flight-direction">',
+    str_replace('125 000 RUB','125 000 RUB за тур',$html));
+$check(ManagerSelectionPageParser::parse($duplicate)['offers'][0]['price_text']==='125 000 RUB за тур',
+    'ordinary draft context still uses the first field');
+foreach([$duplicate,str_replace('2 взрослых, стандарт</span>','2 взрослых, стандарт</span><span class="room">другой номер</span>',$html),
+    str_replace('Synthetic Hotel 5*</div>','Synthetic Hotel 5*</div><div class="name">Другой</div>',$html),
+    $card('Outer Hotel',$html),$card('Outer Hotel','<div class="details">'.$detail('135000 RUB за тур').'</div>'),
+    $card('Example Beach','<span class="price">135000 RUB за тур</span>'.$detail('125000 RUB за тур'))]as$i=>$ambiguous)
+    $check($read($ambiguous)===null,'no first-field fallback for conflicting markup '.$i);
+$numbered=$read($card('Sample Hotel',$detail('120 000 ₽ за 2 туристов')));
+$check($numbered['offers'][0]['amount']===120000,'party count explicitly matches numerical basis');
+foreach(['120 000 ₽ за 3 туристов','от 120 000 RUB за тур','120000 ₽ за одного','120000 RUB/чел','120000 ₽ за ночь','120000 ₽ за номер',
+    '120000 USD за тур','120000 ₽ за троих','120000 ₽ + сбор 500 ₽ за всех','120 000,50 RUB за всех',
+    '1 20 000 ₽ за тур','120000–150000 ₽ за всех','Около 120000 RUB за тур','Скидка 120000 ₽ за тур',
+    '120000 или 135000 ₽ за всех','120000 ₽ за тур на человека','1200 ₽ за тур','10000001 ₽ за тур',
+    'Общая стоимость -120000 руб','Общая стоимость115000 руб.']as$i=>$price){
+    $item=$read($card('Synthetic Hotel',$detail($price)));
+    $check(count($item['offers'])===1&&$item['offers'][0]['amount']===null,'price ambiguity '.$i);
+}
+$check($read($card('Example Beach',$detail('130000 ₽ за тур','стандарт')))['offers'][0]['amount']===null,
+    'no verified party');
+foreach(['от','на человека','За 1 туриста','за ночь','примерно']as$qualifier){
+    $item=$read($card('Example Beach','<span>'.$qualifier.'</span>'.$detail('130000 ₽ за тур')));
+    $check($item['offers'][0]['amount']===null,'contradictory card-level qualifier '.$qualifier);
+}
+$badDate=$read(str_replace('20.10.2026','31.02.2026',$html));
+$check($badDate['offers'][0]['date_from']===null,'invalid calendar dates are not corrected');
+foreach(['Hotel +7 999 555-44-33','Hotel test@example.test','Hotel https://example.test','Hotel @private',
+    'Hotel PRIVATE.test','Hotel 123456789','Hotel [телефон скрыт]','Hotel &lt;script&gt;',
+    'Hotel AB12-CD34','Иван Иванов','Имя Анна','Hotel +123']as$i=>$name)
+    $check($read($card($name,$detail('120000 ₽ за тур')))===null,'reject unsafe hotel '.$i);
+$redacted=$read(str_replace(['Самара','Всё включено','2 взрослых, стандарт'],
+    ['secret@example.test','https://example.test','2 взрослых, +7 999 111-22-33'],$html));
+$check($redacted['offers'][0]['departure']===null&&$redacted['offers'][0]['meal']===null
+    &&$redacted['offers'][0]['room']===null,'unsafe optional labels unavailable');
+foreach(['',str_repeat($html,13),str_repeat('x',1048577),'<div class="tour"><p>private</p></div>',substr($html,0,-6),
+    '<section hidden>'.$html.'</section>',$html.$card(str_repeat('x',200),$detail('120000 RUB'))]as$i=>$bad)
+    $check($read($bad)===null,'reject incomplete page '.$i);
+foreach([static fn($urls)=>[],static fn($urls)=>throw new RuntimeException('PRIVATE_FAILURE'),
+    static fn($urls)=>[$urls[0]=>['status'=>302,'type'=>'text/html','html'=>$html]],
+    static fn($urls)=>[$urls[0]=>['status'=>200,'type'=>'application/json','html'=>$html]]]as$i=>$transport)
+    $check(ManagerSentSelectionPage::capture(1,2,$message,$transport)===null,'read failure '.$i);
+$slow=static function(array $urls)use($html):array{
+    usleep(30000);return [$urls[0]=>['status'=>200,'type'=>'text/html','html'=>$html]];
+};
+$check(ManagerSentSelectionPage::capture(1,2,$message,$slow,new ManagerDraftMaterialBudget(10))===null,
+    'late successful read is discarded');
+foreach([null,[],['version'=>1],$first+['url'=>'example.test'],array_replace($first,['version'=>true]),
+    array_replace($first,['offers'=>[]]),array_replace($first,['observed_at_unix'=>0]),
+    array_replace($multiple,['ordinal_safe'=>true])]as$i=>$invalid)
+    $check(!ManagerSentSelectionPage::valid($invalid),'snapshot validation '.$i);
+foreach(['hotel'=>'Hotel https://example.test','room'=>'[телефон скрыт]','departure'=>'@private','date_from'=>'2027-02-29',
+    'nights'=>0,'adults'=>-1,'children'=>false,'meal'=>'PRIVATE','amount'=>'120000','operator'=>'private']as$field=>$value){
+    $bad=$first;$bad['offers'][0][$field]=$value;
+    $check(!ManagerSentSelectionPage::valid($bad),'reject modified field '.$field);
+}
+require_once dirname(__DIR__).'/services/ManagerSentSelectionSnapshot.php';
+$valid=$read($card('Sample Hotel',$detail('125 000 ₽ за двоих'))
+    .$card('Sun Resort',$detail('Общая стоимость: 235 500 руб.')));
+$at=$valid['observed_at_unix'];
+$check(ManagerSentSelectionSnapshot::comparableTotals($valid)===[125000,235500], 'all prices in display order');
+$check(ManagerSentSelectionSnapshot::chosenTotal($valid,'Выбрали второй вариант.',$at+1)===235500
+    &&ManagerSentSelectionSnapshot::chosenTotal($valid,'Берём Sample Hotel',$at+2)===125000,
+    'unambiguous ordinal and name select the matching original prices');
+$check(ManagerSentSelectionSnapshot::chosenTotal($valid,'Берём второй вариант',$at-1)===null,
+    'no early reply gets matched to a later observation');
+foreach (['Второй вариант?', 'Берём первый или второй вариант', 'Второй вариант не подходит',
+    'Берём второй вариант на 9 ночей','Берём второй вариант на 3 взрослых','Берём Sun Resort за 125 000 ₽',
+    'Берём Sun Resort и Sample Hotel','Берём второй вариант с вылетом из Омска',
+    'Пересчитайте второй вариант подешевле','Бронируйте второй вариант на другие даты'] as $i=>$text) {
+    $check(ManagerSentSelectionSnapshot::chosenTotal($valid,$text,$at+1)===null, 'ambiguous or conflicting response '.$i);
+}
+foreach ([$second,$mixed,$first] as $i=>$variant) {
+    $check(ManagerSentSelectionSnapshot::comparableTotals($variant)===[], 'do not mix parties, qualifiers or unknown bases '.$i);
+}
+$foreign=$valid;
+$foreign['offers'][1]['departure']='Москва';
+$check(ManagerSentSelectionSnapshot::comparableTotals($foreign)===[], 'do not merge two departure cities');
+$check(ManagerSentSelectionSnapshot::chosenTotal($multiple,'Выбрали первый вариант',$at+1)===null,
+    'protect against ambiguous order in repeated hotel');
+$check(ManagerSentSelectionSnapshot::chosenTotal($multiple,'Берём Example Beach за 130 000 ₽',$at+1)===130000,
+    'exact named variant can be disambiguated by its listed amount');
+$pkg="Москва → Турция\n📅 19.01 на 🌙 7+1 ночей\n🌴 Example Beach 5*\n🔥 243 000 RUB";
+$check(array_column(ManagerSentSelectionSnapshot::textPackages($pkg),'amount')===[243000],
+    'complete standalone manager itinerary');
+foreach (['от 243 000 RUB','243 000 RUB за человека','243 000 RUB/ночь','243 000 RUB + сбор 500 ₽',
+    '243 000 RUB доплата','243 000 RUB за номер','243 000 RUB без перелета'] as $i=>$replacement){
+    $x=ManagerSentSelectionSnapshot::textPackages(str_replace('243 000 RUB',$replacement,$pkg));
+    $check(!array_filter(array_column($x,'amount')), 'no partial manager amount '.$i);
+}
+echo 'Sent selection page regression: '.$checks." passed\n";

@@ -360,9 +360,17 @@ class ConversationRecorder
             }
             $pdo = ConversationDb::connection();
             $stmt = $pdo->prepare('INSERT INTO messages (conversation_id,direction,sender_type,sender_id,channel,external_message_id,text,metadata_json) VALUES (?,?,?,?,?,?,?,?)');
-            $stmt->execute([$conversationId,'outbound',$senderType,$senderId,$platform,$externalMessageId !== '' ? $externalMessageId : null,$text,self::json(ConversationRecordClock::stamp($metadata))]);
+            $storedMetadata = self::json(ConversationRecordClock::stamp($metadata));
+            $stmt->execute([$conversationId,'outbound',$senderType,$senderId,$platform,$externalMessageId !== '' ? $externalMessageId : null,$text,$storedMetadata]);
             // Capture this exact INSERT before optional owners can change lastInsertId.
             $insertedMessageId = (int)$pdo->lastInsertId();
+            if ($senderType==='manager' && ($metadata['project_key']??null)==='anytour'
+                && in_array($platform,['max','telegram'],true) && stripos($text,'qui-quo.ru')!==false && $storedMetadata!==null) {
+                try {
+                    require_once __DIR__.'/ManagerSentSelectionDispatch.php';
+                    ManagerSentSelectionDispatch::defer($pdo,$insertedMessageId,$conversationId,$platform,(string)$senderId,$externalMessageId,$text,$storedMetadata);
+                } catch (Throwable $ignored) { /* Observations cannot block or repeat delivery. */ }
+            }
             if($initialAiText!==null){
                 // Capture this INSERT's ID before optional storage or touch can
                 // change lastInsertId or fail. Never retry successful transport.
