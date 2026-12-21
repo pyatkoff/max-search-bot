@@ -1,0 +1,42 @@
+name: MAX2 Direct goals and visit totals read only
+on:
+  push:
+    branches: [audit/max2-attribution-20261221-ads]
+    paths:
+      - .github/workflows/hotel-attribution-ads-20261221.yml
+      - audit/direct-feed-readonly.py
+      - audit/direct-feed-runner.py
+permissions:
+  contents: read
+concurrency:
+  group: direct-max2-attribution-20261221
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' && github.ref == 'refs/heads/audit/max2-attribution-20261221-ads' && github.run_attempt == 1 && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'aca89d0c3111769674166a1b0a3ed91caa80c5b4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read aggregate Direct and Metrika reports
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: 61c1a68aa1299d83cad686fbf87ecf05683e031f0a138bfb9eb766d4a374b5f3
+          REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUF5QVBzckE1eEtBWmh6c1F2SzkzNQo5TWpFQlJWcXF6QnlkUnh5MUFkT0tHV2lSb01NcVNuZkdBT0grWlpPZWxTY29GVmZqWDg1aHQ2R1Awb1FyOXhwCk12aE1Nam9kRWFhT0VyNS85TG04cC9zZHcyRUU5U3hFdm5BcTkrcmZvaWQrd1gzWTZhRUlYcVlHNWdlc0I0MkEKZW1UYnZ5alEvdVl3S041Y3B0Nm5QYkovSmI1WEM1cXJmUi9xaERGeThYVm5JakZ4UTg3SWx6NmxYeXh6U3M4SAppOFp6enRLSjlibDJhVGN2Y3hnK056UW5JaUpneEVjYTE0aUNheFZOUzhJK1lpa3FIRW9tYktudnduQ1czd0tLCmhob1R6ZlF5VTdIdk4rdHVKR1gyaTd6dW5MelB2V0NQb2lWYzJaei9jUW5IOTdtalI5V1YxWU5yNHZjMVpYeHUKeVdSUHRERGNQWEYxMDVNZWhXQzAzSmJvSzBUWGNOWlJrNUFXRENyNkJLTC9BUGg5UTRqQkRscTdxdVB3Q1FHeQpmeFVKMkgrTnlKR1N0c0ZqZVRRazNCY29Vc3JlaDM5bitZaCtHTHlQc0tJYXhaeHlkTC9PeENmallmdmFHTEhYCkZHajBRYlpDbThVYzB1NExwWmZNK0FZb0YvNmpLZEkySW0wR2FFYXFhRXRIQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
+        run: |
+          set -eu
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+          echo '14a4749cf3b525d319faf3929b5befaa9b9d2948f865cd5f7fb0d9793265fc1f  audit/direct-feed-runner.py' | sha256sum -c -
+          python3 -I -B audit/direct-feed-runner.py
+      - name: Retain ciphertext only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: direct-max2-attribution-20261221
+          path: encrypted-direct-feed/*.enc.json
+          retention-days: 1
+          if-no-files-found: error
