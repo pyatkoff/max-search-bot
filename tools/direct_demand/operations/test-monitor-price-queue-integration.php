@@ -212,6 +212,12 @@ function delivery_telegram($row,$snapshot,$price,&$state,$lock,$installed,$recei
     global $visits,$case,$checked,$queueClock;
     $id=$row['tourvisor_hotel_id'];
     $visits[]=$id;
+    if($case==='prior_turn' && isset($state['telegram_pending'][$id])){
+        if($id===2)throw new RuntimeException('telegram_child_unresolved');
+        unset($state['telegram_pending'][$id]);
+        $out['channel_delivery']['telegram']['held'][$id]='telegram_prior_only';
+        return;
+    }
     if(!in_array($id,[20,22,25,26,27],true))return;
     if($case==='timeout' && $id===20)$queueClock=$until-15;
     $checked[]=$reload($id)['id'];
@@ -256,3 +262,31 @@ foreach(['ok','fail','timeout','wrong_source'] as $case){
     }
 }
 echo "Queue suffix checks passed (no attempts, one refresh per group, late XML preserved)\n";
+
+// A prior-only visit settles a different record. Keep the current offer's
+// original turn, but still rotate an unresolved child so it cannot starve peers.
+$case='prior_turn';
+$visits=$requests=$xmlChecks=$checked=[];
+$queueClock=1000;
+$out=['scanned_pairs'=>0];
+$state=['nightly_cycle'=>['native_receipt_sha256'=>$sha,'collector_run_id'=>'A','state'=>'started'],
+    'telegram_checked'=>[1=>400,2=>500,4=>300],
+    'telegram_pending'=>[1=>['operation'=>'old'],2=>['operation'=>'held'],4=>['operation'=>'first']]];
+$subset=[$rows[0],$rows[1],$rows[3],$rows[4]];
+$permit=fn()=>throw new LogicException('permit requested');
+hook_deliver_channels($subset,new DateTimeImmutable(),$policy,$state,null,'',$receipt,$permit,$out);
+check($visits===[5,4,1,2] && $out['channel_delivery']['telegram_checked_records']===4,
+    'an original-only visit must still consume exactly one turn');
+check($state['telegram_pending']===[2=>['operation'=>'held']] && $state['telegram_checked'][2]===1000,
+    'unresolved child lost or permanently first');
+check($state['telegram_checked'][1]===400 && $state['telegram_checked'][4]===300,
+    'checking a prior post moved the current offer to the back');
+$visits=$requests=[];
+$queueClock=1050;
+$out=['scanned_pairs'=>0];
+hook_deliver_channels($subset,new DateTimeImmutable(),$policy,$state,null,'',$receipt,$permit,$out);
+check($visits===[4,1,2,5] && $state['telegram_checked'][1]===1050 && $state['telegram_checked'][4]===1050,
+    'a current offer did not get its next turn');
+check($state['telegram_pending']===[2=>['operation'=>'held']] && !$out['channel_delivery']['max']['post_writes'],
+    'held child or sibling changed');
+echo "Previous Telegram receipts keep the current offer in order\n";

@@ -761,10 +761,15 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     try{
         foreach($queue as $tv=>[$row,$snapshot,$price]){
             if(time()+15>=$until){$out['bounded_pass_stopped']=true;break;}
-            $state['telegram_checked'][$tv]=time();
-            delivery_guard(function()use($row,$snapshot,$price,&$state,$lock,$installed,$receipt,$permit,&$out,$until,$reload,&$deferred,$pace){
+            // A successful original-only read does not inspect the current
+            // offer. Preserve its turn. Rotate unresolved originals normally.
+            $wasPending=isset($state['telegram_pending'][$tv]);
+            $checkedAt=time();
+            if(!$wasPending)$state['telegram_checked'][$tv]=$checkedAt;
+            $ok=delivery_guard(function()use($row,$snapshot,$price,&$state,$lock,$installed,$receipt,$permit,&$out,$until,$reload,&$deferred,$pace){
                 delivery_telegram($row,$snapshot,$price,$state,$lock,$installed,$receipt,$permit,$out,$until,$reload,$deferred,$pace);
             },$out,'telegram',$tv);
+            if($wasPending && !$ok)$state['telegram_checked'][$tv]=$checkedAt;
             // Preserve the export of a HOTEL source until the late read can settle it.
             if(!isset($deferredXml[$tv]))unset($groups[$index[$tv]][$tv]);
             $checked++;
