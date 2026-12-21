@@ -62,9 +62,9 @@ function delivery_expiry_authorize(Closure $permit,int $until,int $reserve=0):vo
     hook_need(is_int($end)&&time()+$reserve<min($until,$end),'xml_permit_expired');
 }
 
-function delivery_expiry_verify(array $hashes,int $deadline):void {
+function delivery_expiry_verify(array $hashes,int $deadline,bool $preflight=false):void {
     foreach($hashes as $name=>$digest){
-        hook_need(time()<$deadline,'xml_permit_expired');
+        hook_need(time()<$deadline,$preflight?'expiry_cutoff':'xml_permit_expired');
         hook_verify_public_feed('https://app.anytoour.ru/feed/'.$name,$digest,$deadline);
     }
 }
@@ -129,8 +129,13 @@ function delivery_expiry_commit(array $before,array $after,array &$state,$lock,a
     $identity=array_map('delivery_expiry_identity',$paths);
     $root=delivery_expiry_root($lock);
     hook_need(delivery_expiry_snapshot($paths)===$old,'expiry_preimage');
-    delivery_expiry_verify($old,$until);
-    delivery_expiry_authorize($permit,$until,30);
+    // A slow read may exhaust only the local XML half-window. Until
+    // intent exists this must defer expiry without stranding the collector.
+    delivery_expiry_verify($old,$until,true);
+    hook_need(time()+30<$until,'expiry_cutoff');
+    $end=$permit();
+    hook_need(is_int($end)&&time()+30<$end,'xml_permit_expired');
+    hook_need(time()+30<$until,'expiry_cutoff');
     $intent=['kind'=>'max_expiry','receipt_sha256'=>$receipt,'previous'=>$old,'files'=>$new,'targets'=>$targets];
     $op=delivery_expiry_operation($intent);
     $dir=$root.'/'.$op;
