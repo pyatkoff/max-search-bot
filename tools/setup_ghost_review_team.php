@@ -10,7 +10,7 @@ final class GhostReviewTeamSetup
     private const TTL=900;
     private const LIMIT=8192;
 
-    private static function installed(string $sha): bool
+    public static function installed(string $sha): bool
     {
         if(realpath(dirname(__DIR__))!==self::ROOT)return false;
         foreach([['rev-parse','HEAD'],['diff','--quiet'],['diff','--cached','--quiet']] as $args){

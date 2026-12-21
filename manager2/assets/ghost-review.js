@@ -14,6 +14,13 @@
     facts: 'Факты, цена или наличие', promise: 'Обещание без оснований',
     step: 'Ответ по существу и следующий шаг', style: 'Стиль и ясность', other: 'Другое'
   };
+  const astraReasons = {
+    none: 'Ответ подходит', context: 'Упущены условия или уточнения',
+    missed: 'Пропущен вопрос или просьба', repeat: 'Повторный вопрос об известном',
+    facts: 'Ошибка или неподтверждённый факт', promise: 'Обещание без оснований',
+    contact: 'Отказ от контакта', handoff: 'Передача менеджеру',
+    step: 'Следующий шаг', style: 'Формулировка', evidence: 'Не хватает данных', other: 'Другое'
+  };
   const speakers = {customer: 'Турист', manager: 'Менеджер', ai: 'Бот'};
   let identity, epoch = 0, saving = false, inArchive = false;
 
@@ -141,7 +148,7 @@
     const result = await request('vote', {id: item.id, revision: item.revision, ...fields});
     if (!result) return;
     saving = false;
-    await load('Оценка сохранена.');
+    await load({notice: 'Оценка сохранена.'});
   }
   function evaluation(item) {
     const form = $('vote-template').content.firstElementChild.cloneNode(true);
@@ -212,12 +219,35 @@
     work.append(grid);
   }
 
+  function astraReport(astra) {
+    const report = el('section', '', 'astra-report');
+    if (!astra) {
+      report.append(el('p', 'Нет оценки Астры.', 'hint'));
+      return report;
+    }
+    const when = window.ManagerTime.format(astra.graded_at, {year:true});
+    const title = verdicts[astra.verdict][0];
+    report.append(el('h3', 'Астра · ' + title), el('small', astra.model + ' · ' + when));
+    const reason = astraReasons[astra.reason];
+    if (reason && reason !== title && astra.reason !== 'none') report.append(el('p', reason));
+    if (astra.verdict === 'insufficient') {
+      report.append(el('p', 'Астре не хватило данных для сравнения с оценками команды.', 'hint'));
+    } else if (astra.compared || astra.insufficient) {
+      const counts = el('div', '', 'astra-counts');
+      counts.append(el('span', 'Совпало · ' + (astra.compared - astra.different)),
+        el('span', 'Расхождений · ' + astra.different));
+      if (astra.insufficient) counts.append(el('span', 'Не хватило данных · ' + astra.insufficient));
+      report.append(counts);
+    }
+    return report;
+  }
+
   function results(item) {
     const card = el('section', '', 'card');
     if (item.blind) {
       card.classList.add('blind-review');
       card.append(el('h2', 'Сначала оцените'),
-        el('p', 'После вашей оценки здесь появятся мнения и комментарии коллег.', 'hint'));
+        el('p', 'После вашей оценки здесь появятся мнения коллег и сравнение с Астрой.', 'hint'));
       if (identity.reviewer) card.append(button('Перейти к моим заданиям', () => switchView(false)));
       return card;
     }
@@ -226,10 +256,17 @@
     if (item.waiting?.length) card.append(el('p', 'Ожидаем оценки — ' + item.waiting.join(', '), 'hint'));
     if (item.unavailable > 0) card.append(el('p', 'Подсказка недоступна для ' + item.unavailable +
       (item.unavailable === 1 ? ' проверяющего' : ' проверяющих'), 'warning'));
-    if (item.disputed) card.append(el('p', 'Мнения разошлись', 'warning'));
+    if (item.disputed) card.append(el('p', 'Мнения проверяющих разошлись', 'warning'));
+    card.append(astraReport(item.astra));
     for (const vote of item.votes) {
       const block = el('div', '', 'vote');
-      block.append(el('h3', vote.name));
+      const heading = el('div', '', 'vote-heading');
+      heading.append(el('h3', vote.name));
+      if (item.astra && item.astra.verdict !== 'insufficient' && vote.verdict !== 'insufficient') {
+        if (vote.agrees_astra === true) heading.append(el('span', 'Совпадает с Астрой', 'count matches'));
+        if (vote.agrees_astra === false) heading.append(el('span', 'Расходится с Астрой', 'count differs'));
+      }
+      block.append(heading);
       if (vote.participant) block.append(el('p', 'Участник переписки или уже видел подсказку', 'hint'));
       block.append(el('p', verdicts[vote.verdict][0]));
       if (vote.reason !== 'none') block.append(el('p', reasons[vote.reason], 'hint'));
@@ -300,7 +337,7 @@
       event.preventDefault();
       const ids = selected();
       if (saving || new Set(ids).size !== 4 || ids.length !== 4) return;
-      void load('', [], {reviewer_ids: ids, team_revision: data.team_revision});
+      void load({team: {reviewer_ids: ids, team_revision: data.team_revision}});
     });
     sync();
     return panel;
@@ -317,6 +354,7 @@
     const excerpt = el('span', '', 'excerpt');
     const tourist = item.messages.slice().reverse().find(message => message.role === 'customer');
     excerpt.append(el('strong', tourist?.text || 'Текст обращения недоступен'), el('span', item.draft));
+    if (!item.blind && item.astra?.different > 0) excerpt.append(el('small', 'Есть расхождения с Астрой', 'diff-note'));
     brief.append(el('span', when, 'hint'), excerpt, state);
     row.append(brief);
     row.addEventListener('toggle', () => {
@@ -329,9 +367,9 @@
   }
 
   // Keep only server-issued cursors. Returning to a page rechecks its permissions.
-  function overview(data, cursors) {
-    const previous = () => void load('', cursors.slice(0, -1));
-    const next = () => void load('', [...cursors, data.next_cursor]);
+  function overview(data, cursors, astraDiff) {
+    const previous = () => void load({astraDiff, cursors: cursors.slice(0, -1)});
+    const next = () => void load({astraDiff, cursors: [...cursors, data.next_cursor]});
     const pager = () => {
       const nav = el('nav', '', 'pager');
       nav.setAttribute('aria-label', 'Страницы архива');
@@ -343,8 +381,12 @@
       return nav;
     };
     $('progress').textContent = 'В архиве · ' + data.total;
-    const tools = el('div', '', 'tools');
-    tools.append(el('h2', 'Архив подсказок'), button('Обновить', () => void load()));
+    const tools = el('div', '', 'tools archive-heading');
+    const diff = button('Расхождения с Астрой', () => void load({astraDiff: !astraDiff}));
+    diff.className = 'astra-filter';
+    diff.setAttribute('aria-label', diff.textContent);
+    diff.setAttribute('aria-pressed', String(astraDiff));
+    tools.append(el('h2', 'Архив подсказок'), button('Обновить', () => void load({astraDiff})), diff);
     const warning = teamWarnings[data.team_state] || (data.team_size !== 4 ? teamWarnings.incomplete : '');
     if (warning) work.append(el('p', warning, 'warning'));
     const archive = el('section', '', 'archive');
@@ -370,14 +412,14 @@
     groups.forEach(([title, items], i) => tabs.append(button(title + ' · ' + items.length, () => display(i))));
     filters.append(tabs);
     if (cursors.length || data.next_cursor) filters.append(pager());
-    const details = 'Фильтры действуют на этой странице. Время московское. ' +
+    const details = 'Расхождения с Астрой ищем по всему архиву. «Все», «В работе» и «Спорные» действуют на этой странице. Время московское. ' +
       'Записи без подтверждённого контекста входят в общее число, но скрыты из списка.';
     archive.append(tools, filters, el('p', details, 'hint scope'), list);
     if (data.cases.length > 5 && (cursors.length || data.next_cursor)) archive.append(pager());
     display(0);
   }
 
-  async function load(notice = '', cursors = [], team = null) {
+  async function load({notice = '', cursors = [], team = null, astraDiff = false} = {}) {
     const version = ++epoch;
     const restoreFocus = !!identity;
     work.inert = true;
@@ -399,14 +441,16 @@
     }
     $('mode').textContent = inArchive ? 'Ghost · Оценки команды' : 'Ghost · Мои задания';
     const cursor = cursors.at(-1);
+    const fields = cursor ? {cursor} : {};
+    if (astraDiff) fields.filter = 'astra_diff';
     const data = team ? await request('save_team', team) :
-      await request(inArchive ? 'overview' : 'queue', cursor ? {cursor} : {});
+      await request(inArchive ? 'overview' : 'queue', fields);
     if (!data || version !== epoch) return;
     saving = false;
     try {
       if (inArchive) identity.reviewer = data.reviewer === true;
       viewNavigation();
-      if (inArchive) overview(data, cursors);
+      if (inArchive) overview(data, cursors, astraDiff);
       else queue(data);
       work.inert = false;
       status(team ? 'Состав проверяющих сохранён.' : notice);
