@@ -4,9 +4,9 @@ declare(strict_types=1);
 require_once dirname(__DIR__,2).'/services/ManagerGhostReviewService.php';
 
 if(!function_exists('ghostReviewTeam')){
-    function ghostReviewTeam(): PDO
+    function ghostReviewTeam(string $mode='sol'): PDO
     {
-        [$pdo]=ghostReviewSourceFixture();
+        [$pdo]=ghostReviewSourceFixture($mode);
         $pdo->guard=false;
         $pdo->exec("ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40) DEFAULT NULL;
             INSERT INTO managers VALUES (4,'four','А','manager','',1,1),(5,'five','Б','manager','',1,0),
@@ -162,4 +162,16 @@ if(!function_exists('ghostReviewTeam')){
         preparedReplyCheck('tick restores the group without a new model call',
             ManagerGhostReviewService::recoverRecent()['review_recovered']===1&&$count()===9);
     }
+
+    // An empty Sol decision can now yield a local, visible check_offer answer.
+    // The automatic worker and the repair tick must agree on who wrote it.
+    $pdo=ghostReviewTeam('fallback');
+    $pdo->exec("INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
+        SELECT 3,101,'inbound','customer','Как убедиться, что вы не мошенники?',created_at,channel,metadata_json FROM messages WHERE id=2");
+    $check=ManagerAutomaticDraftService::request(101,3);
+    $run=ManagerAutomaticDraftService::run($check,true,static fn()=>['next_action'=>'check_offer','draft'=>null],static fn()=>null);
+    $shown=ManagerAutomaticDraftService::suggestion(101,1,3);
+    preparedReplyCheck('local advice after empty Sol check remains visible but never enters human Sol review',
+        $run['state']==='ready'&&$run['fallback']===1&&!empty($shown['draft'])&&!$count()
+        &&ManagerGhostReviewService::recoverRecent()['review_recovered']===0&&!$count()&&$call(4,'queue')['items']===[]);
 })();
