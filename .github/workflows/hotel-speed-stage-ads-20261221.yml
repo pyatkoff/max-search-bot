@@ -1,0 +1,42 @@
+name: MAX2 hotel speed and stage after 310 read only
+on:
+  push:
+    branches: [audit/max2-speed-stage-20261221-adstiming]
+    paths:
+      - .github/workflows/hotel-speed-stage-ads-20261221.yml
+      - audit/direct-feed-readonly.py
+      - audit/direct-feed-runner.py
+permissions:
+  contents: read
+concurrency:
+  group: direct-max2-speed-stage-20261221
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' && github.ref == 'refs/heads/audit/max2-speed-stage-20261221-adstiming' && github.run_attempt == 1 && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'aca89d0c3111769674166a1b0a3ed91caa80c5b4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read fixed aggregate visit speed buckets only
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: 6116a5e9684ffc0564bb27b53f5f660dd80a827ef2610f6d794126cf90f95a3b
+          REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUE3akRLVGt6UXZ3VEZqMS92ZWFndgpzQlBzaXpXc2NzOXh4ekw2S2RXd3RIR05YZDRRcjUrNU8vMTRIQy9IWEY3U0IvcFd0aVg4ZmttaUVGMGxPckR2CkNDY2dlaGxoa3A3RnBrNVVPZmZ1UWxlcWpVTkJPbVV0cFJrbzZyQXpxYjB5SEJIbXlseFJTL3Bha1dPWjYzaWQKaGVWTXZ4a0xBUXovb0pKTVlIckY1ckhtbzJiVm9wNHJmYlJEaGxtYUhGKzVpWjYwV3BiNVc2dG5MMUNmY082Zgo2TzRLUDh4RHJXVkJhSzJDV2JkRi8xRmZHSzNZS0tkSVNyUXBoazNRaHhSSmdJempzUVhRQVd3dUJIV0p4aWJ2CitKZGNzMWtuYUpoUGdqdHcvNDIyYWpWSWxzSlNseXgraXh0Y2Jqd1VuKzJuM1M1ZGZCZy9JYnQwYU9FOTNIR3EKdDNiZkNLY0ZTeERkTWM5Y250ZDZDcnNaODVoN3g2em1jMFJIRzhBVE9DaU5nUktlcFRiTXVJREdvQWo3UUlkcwp5MjlHOTlhQ3ZTRnUyOWFtSmh6M3FFMDNHcTAxZGl5VmY1NHU5ZjBjUmZlWTBHTGZyZURWa1JCRUtkbXNUSmIyCk5Qa2hIZHppL0JIZDFiUUZQU2Y1V21abXRaQ3Ztd1FISk11NFhGRUZmWDV2QWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
+        run: |
+          set -eu
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+          echo 'a204b39b044aec2b8a4eae7724d71770d298a3e43757991b00525c15ba65e735  audit/direct-feed-runner.py' | sha256sum -c -
+          python3 -I -B audit/direct-feed-runner.py
+      - name: Retain ciphertext only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: direct-max2-speed-stage-20261221
+          path: encrypted-direct-feed/*.enc.json
+          retention-days: 1
+          if-no-files-found: error
