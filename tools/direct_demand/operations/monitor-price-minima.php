@@ -71,8 +71,19 @@ function price_minima_calculate(array $rows,array $state,array $receipt,DateTime
         return hook_retained_source($url);
     };
     $offers=$unread=0;
+    $retry=[];
     foreach(array_chunk($wanted,25) as $batch){
         $snapshots=time()+15<$cutoff ? hook_snapshots($batch,$day,$read,true):[];
+        // hook_snapshots explicitly returns null for a transport failure of a
+        // group of up to five. Never retry a singleton, an unvisited row, a
+        // missing observation or a rejected observation.
+        foreach(array_chunk($batch,5) as $group){
+            if(count($group)<2)continue;
+            foreach($group as $row){
+                $tv=$row['tourvisor_hotel_id'];
+                if(array_key_exists($tv,$snapshots) && $snapshots[$tv]===null)$retry[$tv]=$row;
+            }
+        }
         $part=delivery_select_minima($batch,$snapshots);
         foreach($part as $entry){
             if($entry===null)$unread++;
@@ -81,6 +92,18 @@ function price_minima_calculate(array $rows,array $state,array $receipt,DateTime
         $entries+=$part;
     }
     hook_need(count($entries)===count($rows) && $unread<count($wanted),'price_minima_no_source');
+    // Finish the normal pass first. Isolate at most ten IDs in the retained
+    // archive, once each, within 30 s and with extra headroom for handoff.
+    $until=min($cutoff-15,time()+30);
+    foreach(array_slice($retry,0,10,true) as $tv=>$row){
+        if(time()+15>=$until)break;
+        $single=hook_snapshots([$row],$day,$read,true);
+        $entry=delivery_select_minima([$row],$single)[$tv];
+        if($entry===null)continue;
+        $entries[$tv]=$entry;
+        $unread--;
+        if(isset($entry['minimum']))$offers++;
+    }
     return ['entries'=>$entries,'offers'=>$offers,'unread'=>$unread];
 }
 

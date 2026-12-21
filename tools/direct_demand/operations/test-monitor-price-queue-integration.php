@@ -211,7 +211,13 @@ if(PHP_SAPI!=='cli')exit(1);
 function check(bool $value,string $error):void{if(!$value)throw new LogicException($error);}
 function hook_need(bool $value,string $error):void{if(!$value)throw new RuntimeException($error);}
 function time():int{return $GLOBALS['queueClock'];}
-function hook_measure(&$out,$name,$fn):mixed{check($name==='monitor_read','unexpected operation');return $fn();}
+function sleep(int $seconds):int{
+    global $queueClock,$sleeps;
+    $sleeps[]=$seconds;
+    $queueClock+=$seconds;
+    return 0;
+}
+function hook_measure(&$out,$name,$fn):mixed{check(in_array($name,['monitor_read','telegram_tail_wait'],true),'unexpected operation');return $fn();}
 function monitor_hook_fixed_child_error(string $message):string{return $message;}
 function monitor_price_time($v):int{return $v;}
 function monitor_hook_preflight_utc_time($v):?int{return null;}
@@ -234,15 +240,33 @@ function delivery_xml($batch):void{
     global $xmlChecks;
     if(isset($batch[3]))$xmlChecks[]=$batch[3][1]['id'];
 }
-function delivery_public_lag(&$deferred,&$state,$lock,&$out):void{
-    if(count($GLOBALS['visits'])!==24)return;
+function delivery_public_lag(&$deferred,&$state,$lock,&$out,$receipt,$until):void{
+    if(time()+45>=$until)return;
+    if(str_starts_with($GLOBALS['case'],'tail_')){
+        if(!isset($deferred[3]) || time()<$deferred[3][0])return;
+        unset($deferred[3],$state['telegram_pending'][3]);
+    }elseif(count($GLOBALS['visits'])!==24)return;
     $state['telegram_confirmed'][3]=['record_id'=>'r3'];
     $out['channel_delivery']['telegram']['confirmed_after_lag'][]=3;
 }
-function delivery_telegram($row,$snapshot,$price,&$state,$lock,$installed,$receipt,$permit,&$out,$until,$reload):void{
+function delivery_telegram($row,$snapshot,$price,&$state,$lock,$installed,$receipt,$permit,&$out,$until,$reload,&$deferred):void{
     global $visits,$case,$checked,$queueClock;
     $id=$row['tourvisor_hotel_id'];
     $visits[]=$id;
+    if(str_starts_with($case,'tail_')){
+        if($id===3){
+            $deferred[3]=[time()+60,'pin'];
+            $state['telegram_pending'][3]=['until'=>$case==='tail_short'?time()+105:$until,
+                'receipt_sha256'=>$receipt['receipt_sha256']];
+        }
+        if($id===4)$queueClock+=$case==='tail_budget'?185:25;
+        if($id===5 && $case==='tail_split'){
+            $state['telegram_pending'][3]['until']=1110;
+            $state['telegram_pending'][5]=['until'=>$until,'receipt_sha256'=>$receipt['receipt_sha256']];
+            $deferred[5]=[time()+60,'pin'];
+        }
+        return;
+    }
     if($case==='prior_turn' && isset($state['telegram_pending'][$id])){
         if($id===2)throw new RuntimeException('telegram_child_unresolved');
         unset($state['telegram_pending'][$id]);
@@ -292,6 +316,21 @@ foreach(['ok','fail','timeout','wrong_source'] as $case){
     }else{
         check($checked===[20,22,25,26,27] && $xmlChecks===[3],'late XML lost');
     }
+}
+foreach(['tail_ready','tail_short','tail_budget','tail_split'] as $case){
+    $sleeps=$visits=$requests=$xmlChecks=[];
+    $queueClock=1000;
+    $out=['scanned_pairs'=>0];
+    $state=['nightly_cycle'=>['native_receipt_sha256'=>$sha,'collector_run_id'=>'A','state'=>'started']];
+    hook_deliver_channels(array_slice($rows,0,5),new DateTimeImmutable(),$policy,$state,null,'',$receipt,
+        fn()=>throw new LogicException('permit requested'),$out,
+        static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),fn()=>null,true)));
+    $ready=in_array($case,['tail_ready','tail_split'],true);
+    if($case==='tail_split')check(isset($state['telegram_pending'][5]),'late permit was not preserved');
+    check($sleeps===($ready?[35]:[]),'tail delay '.$case);
+    check($visits===($case==='tail_budget'?range(1,4):range(1,5)),'replayed editor '.$case);
+    check($xmlChecks===($ready?[3]:[]) && isset($state['telegram_pending'][3])!==$ready,'tail hotel '.$case);
+    check($out['channel_delivery']['telegram_waiting_ids']===($case==='tail_budget'?[5]:[]),'missed queue '.$case);
 }
 echo "Queue suffix checks passed (no attempts, one refresh per group, late XML preserved)\n";
 

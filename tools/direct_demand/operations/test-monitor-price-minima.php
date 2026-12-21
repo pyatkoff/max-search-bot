@@ -36,14 +36,21 @@ function hook_native_authority(string $name):array {
     if($revoked && $name==='handoff' && count($authorityRequests)>3)return [];
     return $authorities[$name];
 }
-function hook_snapshots(array $rows,DateTimeImmutable $day,Closure $read,bool $defer):array{
-    global $readBatches,$sample,$hotelId;
-    $ids=array_column($rows,'tourvisor_hotel_id');
+function hook_retained_source(string $url):string {
+    global $readBatches,$sample,$hotelId,$transport;
+    parse_str(parse_url($url,PHP_URL_QUERY),$query);
+    $ids=array_map('intval',$query['tourvisorHotelIds']);
     $readBatches[]=$ids;
-    hook_need($defer && count($ids)<=25,'unexpected_batch');
-    $entries=array_fill_keys($ids,['item'=>['state'=>'no_fresh_observation']]);
-    if(isset($entries[$hotelId]))$entries[$hotelId]=$sample;
-    return $entries;
+    hook_need($ids && count($ids)<=25 && $query['departureId']==='1','unexpected_batch');
+    if(isset($transport) && ($override=$transport($ids))!==null)return $override;
+    $payload=$sample;
+    unset($payload['item']);
+    $payload['scope']['tourvisorHotelIds']=$ids;
+    foreach(['dateFrom','dateTo'] as $date)$payload['scope'][$date]=$query[$date];
+    $payload['ok']=true;
+    foreach($ids as $id)$payload['items'][]=$id===$hotelId ? $sample['item']
+        : ['tourvisorHotelId'=>$id,'state'=>'no_fresh_observation'];
+    return json_encode($payload,JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION);
 }
 function delivery_xml(array $batch,$state,$lock,$installed,$receipt,Closure $permit):void{
     $permit();
@@ -55,6 +62,8 @@ function delivery_telegram($row,$snapshot,$price,$state,$lock,$installed,$receip
 }
 function delivery_hotel_xml_scope():array{return [];}
 $driver=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
+$begin=strpos($driver,'function hook_snapshot_batch(');
+eval(substr($driver,$begin,strpos($driver,'function hook_output_and_exit(',$begin)-$begin));
 $begin=strpos($driver,'function hook_native_require_window(');
 eval(substr($driver,$begin,strpos($driver,"\n}",$begin)-$begin+2));
 $delivery=file_get_contents(__DIR__.'/monitor-price-delivery.php');
@@ -99,11 +108,45 @@ try{
     $hotelId=$sample['item']['tourvisorHotelId'];
     $sample['generatedAt']=gmdate('c',$now);
     $sample['observationWindowHours']=36;
+    $day=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));
     foreach($sample['item']['offers'] as &$offer){
+        $offer['departureDate']=$day->modify('+1 day')->format('Y-m-d');
         $offer['expiresAt']=gmdate('c',$now+90);
         $offer['ageSecondsAtExport']=10;
     }
     unset($offer);
+    // One bad hotel must not strand four neighbours. The last singleton
+    // fails on its own and is never retried. A held row is never requested.
+    $ids=range($hotelId,$hotelId+25);
+    $probe=array_map(static fn($id)=>['tourvisor_hotel_id'=>$id],[...$ids,66860]);
+    $calculate=static fn($cutoff)=>price_minima_calculate($probe,['completed'=>[],'holds'=>[66860=>[]]],$receipt,$day,$cutoff);
+    $transport=static function($batch)use($ids){
+        if(in_array($ids[2],$batch,true) || $batch===[$ids[25]])throw new RuntimeException('hook_http_read_failed');
+    };
+    $readBatches=[];
+    $partial=$calculate($now+120);
+    $normal=[array_slice($ids,0,25),...array_chunk(array_slice($ids,0,25),5),[$ids[25]]];
+    hook_need($readBatches===[...$normal,...array_chunk(array_slice($ids,0,5),1)]
+        && array_keys($partial['entries'])===[66860,...$ids] && $partial['unread']===2 && $partial['offers']===1
+        && $partial['entries'][$hotelId]['minimum']===monitor_price_observation($sample,$hotelId,$now)
+        && $partial['entries'][$ids[1]]===['deferred'=>'no_fresh_observation']
+        && $partial['entries'][$ids[2]]===null && $partial['entries'][$ids[25]]===null,'partial_archive_read');
+    $readBatches=[];
+    hook_need($calculate($now+30)['unread']===6 && $readBatches===$normal,'spent_handoff_reserve');
+    $readBatches=[];
+    $transport=static function($batch){
+        if(count($batch)>1)throw new RuntimeException('hook_http_read_failed');
+    };
+    hook_need($calculate($now+120)['unread']===15 && count($readBatches)===count($normal)+10,'unbounded_archive_reads');
+    $readBatches=[];
+    $transport=static fn()=>throw new RuntimeException('hook_http_read_failed');
+    refuse_minima(fn()=>$calculate($now+120),'price_minima_no_source');
+    hook_need($readBatches===$normal,'retried_total_outage');
+    $readBatches=[];
+    $transport=static fn()=>'{"ok":true,"items":[]}';
+    refuse_minima(fn()=>$calculate($now+120),'hook_monitor_identity_missing');
+    hook_need(count($readBatches)===1,'retried_integrity_error');
+    unset($transport);
     $authorityRequests=$readBatches=[];
     $revoked=false;
     refuse_minima(fn()=>price_minima_prepare(array_slice($args,0,4),$now),'hook_argument_invalid');
