@@ -3587,7 +3587,11 @@ for(const [width,decision,text] of [
     await expect(manual?inline:advice).toBeInViewport();
     if(!manual)await page.locator('.m3in-write').click();
     await expect(inline).toHaveText('Ghost · '+text);
-    await expect(inline).toHaveCSS('user-select','none');
+    // WebKit exposes only the prefixed computed property in some builds.
+    await expect.poll(()=>inline.evaluate(node=>{
+      const style=getComputedStyle(node);
+      return style.getPropertyValue('user-select')||style.getPropertyValue('-webkit-user-select');
+    })).toBe('none');
     await expect(field).toBeFocused();
     await expect(field).toHaveValue(manual);
     if(manual)expect(await field.evaluate(node=>[node.selectionStart,node.selectionEnd])).toEqual([3,8]);
