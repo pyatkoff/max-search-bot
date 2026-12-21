@@ -12,22 +12,28 @@ final class ManagerSelectionPageParser
     private array $nodes = [];
     private bool $truncated = false;
 
-    public static function parse(string $html): array
+    public static function parse(string $html, bool $strict = false): array
     {
         $empty = ['state'=>'unread', 'offer_count'=>0, 'offers'=>[], 'truncated'=>false];
         if ($html === '' || strlen($html) > self::MAX_BYTES || preg_match('//u', $html) !== 1) return $empty;
         $p = new self();
-        if (!$p->tokenize($html)) return $empty;
+        if (!$p->tokenize($html, $strict)) return $empty;
         $offers = []; $count = 0;
         foreach ($p->find(0, 'tour') as $card) {
             $variants = $p->find($card, 'details');
             if (!$variants) $variants = [$card];
             $count += count($variants);
+            if ($strict && ($count > self::MAX_OFFERS || !$p->unambiguous($card, $variants))) return $empty;
+            // A card-wide qualifier can contradict even an explicit total inside a variant.
+            $uncertainPrice = $strict && preg_match('~\b(?:от|примерно|около|ориентировочно|per person|per night)\b'
+                .'|(?:\b(?:за|на|с|в)\b|/) *(?:(?:1|одн\pL*) *)?(?:чел|турист|взросл|персон|гостя|ноч|сут|день|номер|pax)~iu',
+                $p->text($card, skipPrices:true)) !== 0;
             foreach ($variants as $variant) {
                 if (count($offers) >= self::MAX_OFFERS) { $p->truncated = true; continue; }
                 $hotel = $p->hotel($card);
                 if ($hotel === '') { $p->truncated = true; continue; }
                 $price = $p->field($variant, 'price', 180);
+                if ($uncertainPrice) $price = '';
                 $offer = ['hotel'=>$hotel, 'location'=>$p->field($card, 'country', 140),
                     'departure_city'=>$p->field($variant, 'depcity', 140),
                     'dates_text'=>$p->field($variant, 'dates', 180), 'nights_text'=>$p->field($variant, 'nights', 100),
@@ -54,7 +60,29 @@ final class ManagerSelectionPageParser
         return ['state'=>$state, 'offer_count'=>$count, 'offers'=>$offers, 'truncated'=>$p->truncated];
     }
 
-    private function tokenize(string $html): bool
+    /** A recorded observation cannot use the draft reader's first-field fallback. */
+    private function unambiguous(int $card, array $variants): bool
+    {
+        $names = $this->find($card, 'name');
+        if (count($names) !== 1 || $this->find($card, 'tour')) return false;
+        $links = 0;
+        foreach ($this->tags($names[0], 'a') as $link) {
+            if (in_array('nofollow', $this->nodes[$link]['rel'], true) && ++$links > 1) return false;
+        }
+        foreach ($variants as $variant) if ($this->find($variant, 'details')) return false;
+        foreach (['price','depcity','dates','nights','board','room'] as $field) {
+            $assigned = 0;
+            foreach ($variants as $variant) {
+                $n = count($this->find($variant, $field));
+                if ($n > 1) return false;
+                $assigned += $n;
+            }
+            if ($assigned !== count($this->find($card, $field))) return false;
+        }
+        return true;
+    }
+
+    private function tokenize(string $html, bool $strict): bool
     {
         $html = preg_replace('~<(script|style|svg|template|noscript|textarea)\b[^>]*>.*?</\1\s*>~is', '', $html);
         if (!is_string($html)) return false;
@@ -86,6 +114,9 @@ final class ManagerSelectionPageParser
                 if (!in_array($tag, $void, true) && !str_ends_with($token, '/>')) $stack[] = $id;
             } else $this->nodes[$parent]['children'][] = html_entity_decode($token, ENT_QUOTES|ENT_HTML5, 'UTF-8');
         }
+        if ($strict) foreach ($stack as $node) {
+            if (in_array('tour', $this->nodes[$node]['class'], true)) return false;
+        }
         return true;
     }
 
@@ -100,11 +131,12 @@ final class ManagerSelectionPageParser
         return $out;
     }
 
-    private function text(int $node): string
+    private function text(int $node, bool $skipPrices = false): string
     {
         if ($this->nodes[$node]['hidden'] || in_array($this->nodes[$node]['tag'], ['script','style','svg','template','noscript','textarea'], true)) return '';
+        if ($skipPrices && in_array('price', $this->nodes[$node]['class'], true)) return '';
         $parts = [];
-        foreach ($this->nodes[$node]['children'] as $child) $parts[] = is_int($child) ? $this->text($child) : $child;
+        foreach ($this->nodes[$node]['children'] as $child) $parts[] = is_int($child) ? $this->text($child, $skipPrices) : $child;
         return preg_replace('/[\s\x{00A0}\x{202F}]+/u', ' ', implode(' ', $parts)) ?? '';
     }
 

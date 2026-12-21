@@ -12,7 +12,8 @@ final class ManagerSelectionSnapshot
     public const VERSION = 1;
     private function __construct(private readonly string $binding, private readonly array $data, private readonly array $completeIds) {}
 
-    public static function read(array $authorized, ?callable $transport = null, ?ManagerDraftMaterialBudget $budget = null): self
+    public static function read(array $authorized, ?callable $transport = null, ?ManagerDraftMaterialBudget $budget = null,
+        bool $strict = false): self
     {
         $context = $authorized['context'] ?? [];
         $sourceLimitReached = count($authorized['selection_sources'] ?? []) > 40;
@@ -44,7 +45,7 @@ final class ManagerSelectionSnapshot
             $parsed = ['state'=>in_array($status,[403,404,410],true)?'unavailable':'unread','offer_count'=>0,'offers'=>[],'truncated'=>false];
             if ($status === 200 && is_string($response['html'] ?? null)
                 && is_string($response['type'] ?? null) && preg_match('~\A(?:text/html|application/xhtml\+xml)(?:;|\z)~i', $response['type'])) {
-                $candidate = ManagerSelectionPageParser::parse($response['html']);
+                $candidate = ManagerSelectionPageParser::parse($response['html'], $strict);
                 if ($budget?->remainingMilliseconds() !== 0) {
                     $parsed = $candidate;
                 } else {
