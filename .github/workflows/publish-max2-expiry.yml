@@ -1,0 +1,110 @@
+name: MAX2 expiry XML inspect
+on:
+  push:
+    branches: ['ops/max2-expiry-ffaa8f0de3baae5b']
+    paths: ['.github/workflows/publish-max2-expiry.yml']
+permissions:
+  contents: read
+  actions: read
+  issues: read
+concurrency:
+  group: anytour-authorized-channel-publication
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event.repository.id == 1342493152 &&
+      github.actor == 'pyatkoff' && github.event.sender.id == 226193297 && github.run_attempt == 1 &&
+      github.event.deleted == false && github.event.created == false && github.event.forced == false && github.event.before == 'c2e5d32ebb7c099b2cb77e7a40903ac1560c2472'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - name: Check APP, shared release status, exact preflight and checked contents
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/7029866773" | jq -e '.user.id==226193297 and .updated_at=="2026-11-20T08:11:29Z" and (.body|fromjson)=={"state":"FEED55_PERMIT_NONE","scope":"55","writes":0}' >/dev/null
+          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/7336465222" --jq .updated_at)" = '2026-12-20T09:24:14Z'
+          test "$(gh api "repos/pyatkoff/poisk-turov-test/git/ref/heads/main" --jq .object.sha)" = 'b44e3a9fce326bcf8aba695e762462e0a41f83d2'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 'c2e5d32ebb7c099b2cb77e7a40903ac1560c2472'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR2209: установлено, выпуск свободен'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/ops/max2-expiry-ffaa8f0de3baae5b" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e '.parents|map(.sha)==["c2e5d32ebb7c099b2cb77e7a40903ac1560c2472"]' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e '(.files|map(.filename)|sort)==[".github/workflows/publish-max2-expiry.yml","tools/direct_demand/operations/max2-xml-expiry/invoke.php","tools/direct_demand/operations/max2-xml-expiry/manifest.json","tools/direct_demand/operations/max2-xml-expiry/public.py"]' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" | jq -e '.user.id==226193297 and .author_association=="OWNER" and .body=="PR2209: установлено, выпуск свободен" and .updated_at=="2026-12-21T17:17:19Z"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/git/commits/c2e5d32ebb7c099b2cb77e7a40903ac1560c2472" | jq -e '.sha=="c2e5d32ebb7c099b2cb77e7a40903ac1560c2472" and .tree.sha=="c699e8257698ccc3d4b7dc75daf85eefe735146f" and (.parents|map(.sha))==["d40ace361a6bcffb796168f0ec488bceb95df702","84b2ec762a8430f1c5d3a9013993f2d62789fece"]' >/dev/null
+          test "$(gh api "repos/$GITHUB_REPOSITORY/contents/deploy_status.json?ref=diagnostics" --jq .sha)" = '4f1d1a89abdcb009442cced656af4d1a759a4bce'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50852699187" | jq -e '.head_sha=="c2e5d32ebb7c099b2cb77e7a40903ac1560c2472" and .head_branch=="main" and .event=="push" and .actor.id==226193297 and .run_attempt==1 and .path==".github/workflows/deploy.yml" and .status=="completed" and .conclusion=="success"' >/dev/null
+          mkdir -m 700 expiry
+          for name in public.py invoke.php manifest.json; do
+            gh api "repos/$GITHUB_REPOSITORY/contents/tools/direct_demand/operations/max2-xml-expiry/$name?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > "expiry/$name"
+          done
+          echo '2cca2d87b5174af7bb0cea93651f60201be0a3d15a9ea2e0b2f3a34262a0c758  expiry/invoke.php' | sha256sum -c
+          echo '594d0248f2c57d3da1cb2f3a74754d937dd7762afed1148f7f0ea80c0715fc2a  expiry/public.py' | sha256sum -c
+          echo '3c3ae80b91b0338a6f96fb89c5635b3da2fdfdc7f5aca46b9a6387ce67c93bf7  expiry/manifest.json' | sha256sum -c
+          php -l expiry/invoke.php
+          python3 -I -B expiry/public.py before
+      - name: Pin established SSH host continuity and authentication identity
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[A-Za-z0-9_.:-]+',os.environ['HOST_VALUE'] or '')
+          assert re.fullmatch(r'[A-Za-z0-9_-]+',os.environ['USER_VALUE'] or '')
+          PY
+          if [[ "$KEY_VALUE" == *"PRIVATE KEY"* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; else printf '%s\n' "$KEY_VALUE" | tr -d '\r' > "$RUNNER_TEMP/channel_key"; fi
+          else printf '%s' "$KEY_VALUE" | base64 --decode > "$RUNNER_TEMP/channel_key"; fi
+          chmod 600 "$RUNNER_TEMP/channel_key"
+          ssh-keygen -y -f "$RUNNER_TEMP/channel_key" >/dev/null
+          python3 - <<'PY'
+          import base64,hashlib,os,pathlib,subprocess
+          scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',os.environ['HOST_VALUE']],capture_output=True,text=True,timeout=35);found=[]
+          for s in scan.stdout.splitlines():
+              q=s.split()
+              if len(q)<3 or q[0].startswith('#'):continue
+              try:fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(q[2])).digest()).decode().rstrip('=')
+              except Exception:continue
+              if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0':found.append(s)
+          assert found,'HOST_PIN_MISMATCH_STOP'
+          pathlib.Path(os.environ['RUNNER_TEMP']+'/channel_known_hosts').write_text('\n'.join(found)+'\n')
+          print('ESTABLISHED_HOST_PIN_VERIFIED')
+          PY
+      - name: Execute the existing scoped operation under both native locks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i "$RUNNER_TEMP/channel_key" -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="$RUNNER_TEMP/channel_known_hosts" -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+          test "$USER_VALUE" != "" && [[ "$USER_VALUE" != -* && "$HOST_VALUE" != -* ]]
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/7029866773" | jq -e '.user.id==226193297 and .updated_at=="2026-11-20T08:11:29Z" and (.body|fromjson)=={"state":"FEED55_PERMIT_NONE","scope":"55","writes":0}' >/dev/null
+          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/7336465222" --jq .updated_at)" = '2026-12-20T09:24:14Z'
+          test "$(gh api "repos/pyatkoff/poisk-turov-test/git/ref/heads/main" --jq .object.sha)" = 'b44e3a9fce326bcf8aba695e762462e0a41f83d2'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 'c2e5d32ebb7c099b2cb77e7a40903ac1560c2472'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/ops/max2-expiry-ffaa8f0de3baae5b" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .updated_at)" = '2026-12-21T17:17:19Z'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/contents/deploy_status.json?ref=diagnostics" --jq .sha)" = '4f1d1a89abdcb009442cced656af4d1a759a4bce'
+          test "$(( $(date +%s) + 235 ))" -lt 1797875990
+          unset GH_TOKEN
+          rc=0
+          ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php -d display_errors=0 -d log_errors=0' < expiry/invoke.php > expiry/native.json 2> "$RUNNER_TEMP/feed-stderr" || rc=$?
+          printf 'MAX_EXPIRY_XML '
+          jq -c '{ok,reason,phase,mode,plan,xml_files_written,state,posts_sent,supplier_searches,telegram_writes}' expiry/native.json
+          test "$rc" = 0
+          jq -e '.ok==true and .mode=="inspect" and .xml_files_written==0 and .telegram_writes==0 and .posts_sent==0 and .supplier_searches==0' expiry/native.json >/dev/null
+      - name: Independent HTTPS readback of all three XML
+        run: python3 -I -B expiry/public.py inspect
+      - name: Clean up
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/feed-stderr"
