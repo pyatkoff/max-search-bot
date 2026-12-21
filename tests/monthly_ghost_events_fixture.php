@@ -133,7 +133,23 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $before=$fingerprint();DialogueReviewTraceStatement::$payloadBytes=0;
     $week=$read();$short=$read('three_days_cursor');$since=$read('since_2175_cursor');$marked=$read('generation_marked_cursor');
     $counts=$week['counts'];$managers=array_column($week['by_manager'],null,'manager_id');$cabs=$week['by_cabinet'];
-    $check($week['input_saved_to_draft_ready_seconds']===['measured'=>3,'unmeasured'=>5,'p50'=>4.01,'p90'=>9.55,'max'=>9.55,'within_5s'=>2]
+    $kinds=$week['by_result_kind']??[];
+    $check(array_map(static fn(array $g)=>$g['generated'],$kinds)===['sol'=>2,'local'=>1,'fallback'=>1,'unknown'=>4]&&$kinds['sol']['shown']===2
+        &&$kinds['sol']['accepted']===2&&$kinds['sol']['sent_edited']===1&&$kinds['sol']['sent_exact']===1
+        &&$kinds['local']['sent_replaced']===1&&$kinds['fallback']['shown']===0
+        &&$kinds['unknown']['shown']===3&&$kinds['unknown']['accepted']===2,
+        'ghost_result_kind_counts_unique_versions_not_requested_tiers_or_cabinet_events');
+    $times='input_saved_to_draft_ready_seconds';
+    $check($kinds['sol'][$times]['p95']===4.01&&$kinds['fallback'][$times]['p95']===9.55
+        &&$kinds['local'][$times]['unmeasured']===1&&$kinds['unknown'][$times]['p95']===null
+        &&$empty['by_result_kind']['sol'][$times]['p95']===null,
+        'ghost_ready_tail_by_result_keeps_unknown_clocks_out_of_successes');
+    $check($week['mode_evidence']['absent_before_2192']===['generated'=>3,'shown'=>3]
+        &&$week['mode_evidence']['absent_since_2192']===['generated'=>0,'shown'=>0]
+        &&$week['mode_evidence']['invalid']===['generated'=>1,'shown'=>0]
+        &&$week['mode_evidence']['recorded']===['generated'=>4,'shown'=>3],
+        'ghost_missing_telemetry_not_conflated_with_invalid_mode_or_local_draft');
+    $check($week['input_saved_to_draft_ready_seconds']===['measured'=>3,'unmeasured'=>5,'p50'=>4.01,'p90'=>9.55,'max'=>9.55,'within_5s'=>2,'p95'=>9.55,'within_2s'=>0]
         &&$empty['input_saved_to_draft_ready_seconds']['p90']===null,'ghost_timing_excludes_missing_and_negative_measurements');
     $field='input_saved_to_first_shown_seconds';
     $active='already_open_input_to_first_shown_seconds';
@@ -152,6 +168,10 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
         &&$empty['by_requested_tier']['fast']['stages_seconds']['request_to_ready']['p50']===null,
         'ghost_request_stage_percentiles_require_one_complete_ordered_event_trace');
     $m2=$cabs['manager2']['by_requested_tier']??[];$m3=$cabs['manager3']['by_requested_tier']??[];
+    $check(($m2['unknown']['shown']??null)===1&&$m3['none']['shown']===1
+        &&array_sum(array_column($m2,'shown'))===$cabs['manager2']['shown']
+        &&array_sum(array_column($m3,'shown'))===$cabs['manager3']['shown'],
+        'ghost_cabinet_breakdown_includes_local_and_unknown_requests');
     $delivery='already_open_ready_to_first_shown_seconds';
     $check(($m2['fast'][$field]['p50']??null)===2.375&&$m2['fast'][$active]['measured']===0
         &&$m3['fast'][$field]['p50']===5&&$m3['fast'][$active]['within_5s']===1&&$m3['fast'][$delivery]['p50']===2.85
@@ -220,6 +240,21 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     });
     $reject(fn()=>$revoked->inventory(1,$connection,$args),'forbidden');
     $check(!$pdo->inTransaction()&&$before===$fingerprint(),'ghost_events_authorization_rechecked_without_writes');
+    // No implicit attribution even at the #2192 migration boundary. Test nearest-rank p95.
+    $boundary=1797788478;
+    for($i=1;$i<=20;$i++){
+        $keyId=8000+$i;
+        $prepare($keyId,$boundary);
+        $pdo->prepare('UPDATE manager_prepared_replies SET latest_message_id=? WHERE job_id=?')->execute([$keyId,$job($keyId)]);
+        $pdo->prepare('INSERT INTO manager_ghost_trigger_latency(job_id,incoming_message_id,has_draft,saved_ms,ready_ms)
+            VALUES(?,?,1,?,?)')->execute([$job($keyId),$keyId,$boundary*1000-$i*200,$boundary*1000]);
+    }
+    $event(8001,'shown',$boundary+1);
+    $later=$read('generation_marked_cursor');
+    $tail=$later['by_result_kind']['unknown'][$times];
+    $check($later['mode_evidence']['absent_since_2192']===['generated'=>20,'shown'=>1]
+        &&$tail['p95']===3.8&&$tail['max']===4&&$tail['within_2s']===10&&$tail['unmeasured']===1,
+        'ghost_recent_missing_modes_p95_and_inclusive_two_second_threshold');
     $pdo->prepare("UPDATE manager_ghost_trigger_latency SET incoming_message_id=8 WHERE job_id=?")->execute([$job(8)]);
     $event(8,'shown',$t+2,'manager2',2,['shown_ms'=>$t*1000+2100]);
     foreach([(string)($t*1000+21),$t*1000-1,$t*1000+1000] as $invalid){

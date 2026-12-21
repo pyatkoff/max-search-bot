@@ -9,6 +9,8 @@ final class GhostEventsQualityReader
     private const SINCE='qh.prepared.ghost_events.since2175';
     private const MARKED='qh.prepared.ghost_events.generation_marked';
     private const RELEASE=1797723041; // #2175, 2026-12-19 23:30:41 UTC
+    // Migration 118 completed on APP at 2026-12-20 17:41:18 UTC. Time alone never proves authorship.
+    private const MODES_FROM=1797788478;
     private const READY='qh.prepared.ghost_events.ready_since2187';
     private const READY_FROM=1797767240; // #2187, 2026-12-20 11:47:20 UTC
     // Historical reads only. #2201 and #2207 used the same automatic contract before the prompt changed.
@@ -59,8 +61,12 @@ final class GhostEventsQualityReader
             'result_kind'=>array_fill_keys(['sol','local','fallback','unknown'],0),
             'focus_cabinet'=>array_fill_keys(['manager2','manager3','unknown'],0),
         ]);
+        $kinds=array_fill_keys(['sol','local','fallback','unknown'],$empty);
+        $modeEvidence=array_fill_keys(['recorded','absent_before_2192','absent_since_2192','invalid'],['generated'=>0,'shown'=>0]);
+        $modeBoundary=gmdate('Y-m-d H:i:s',self::MODES_FROM);
+        $kindDurations=[];
         $samplesByTier=array_fill_keys(array_keys($tiers),[]);
-        $impressions=array_fill_keys(['manager2','manager3'],['fast'=>[],'default'=>[]]);
+        $impressions=array_fill_keys(['manager2','manager3'],$samplesByTier);
         $stages=[];
         $managers=[];
         $cabinets=array_fill_keys(['manager2','manager3','unknown'],self::COUNTS);
@@ -74,7 +80,21 @@ final class GhostEventsQualityReader
             $managers[$manager]??=['manager_id'=>$manager?:null]+$empty;
             $tier=$job['requested_tier']??'unknown';
             if(!isset($tiers[$tier]))$tier='unknown';
+            // Count the recorded outcome, never the requested speed or a guessed model.
+            $kind=$job['result_kind'];
+            $valid=match($kind){
+                'sol','fallback'=>in_array($tier,['fast','default'],true),
+                'local'=>$tier==='none',
+                default=>false,
+            };
+            $evidence=$job['has_mode']?($valid?'recorded':'invalid'):
+                ($job['at']<$modeBoundary?'absent_before_2192':'absent_since_2192');
+            if(!$valid)$kind='unknown';
+            ++$modeEvidence[$evidence]['generated'];
+            $modeEvidence[$evidence]['shown']+=$counts['shown'];
+            if(isset($job['duration_ms']))$kindDurations[$kind][]=$job['duration_ms'];
             foreach($counts as $key=>$value){
+                $kinds[$kind][$key]+=$value;
                 $total[$key]+=$value;
                 $cohorts[$job['cohort']][$key]+=$value;
                 $managers[$manager][$key]+=$value;
@@ -123,17 +143,22 @@ final class GhostEventsQualityReader
             }
             $tiers[$tier]['stages_seconds']=$parts;
         }
+        foreach($kinds as $kind=>$counts){
+            $kinds[$kind]=self::metrics($counts);
+            $kinds[$kind]['input_saved_to_draft_ready_seconds']=self::timing($kindDurations[$kind]??[],$counts['generated'],true);
+        }
         ksort($managers,SORT_NUMERIC);
         return ['from_utc'=>gmdate(DATE_ATOM,$period['f']),'until_utc'=>gmdate(DATE_ATOM,$period['t']),'bounds'=>'[from,until)',
             'unit'=>'unique_ghost_id_by_prepared_at_utc','generation_marked_only'=>$markedOnly,
             'inbound_customer_messages'=>array_sum($inbound),'inbound_by_channel'=>$inbound,
             'inbound_with_event_attempt'=>$attempted,'inbound_without_event_attempt'=>array_sum($inbound)-$attempted,
-            'input_saved_to_draft_ready_seconds'=>self::timing(array_column($jobs,'duration_ms'),count($jobs)),
+            'input_saved_to_draft_ready_seconds'=>self::timing(array_column($jobs,'duration_ms'),count($jobs),true),
             'first_shown_scope'=>'First server-confirmed impression per cabinet. Includes waiting for chat opening and reporting. Unmeasured counts shown jobs without valid clocks.',
             'already_open_scope'=>'Subset of measured first impressions where continuous foreground time reported by the client (capped at 60s) covers the entire server interval. Excludes unknown or shorter coverage. Includes reporting time.',
             'inbound_scope'=>'Full window, including bot stage and media, verified recording times only. Excludes bots, spam, buttons and /start. Attempts count recorded dispatches. Worker entry or missing telemetry require separate checks.',
             'counts'=>self::metrics($total),'cohorts'=>array_map(self::metrics(...),$cohorts),
-            'by_requested_tier'=>$tiers,
+            'by_requested_tier'=>$tiers,'by_result_kind'=>$kinds,'mode_evidence'=>$modeEvidence,
+            'mode_scope'=>'Recorded worker outcome per version. Missing rows split by preparation time at '.gmdate(DATE_ATOM,self::MODES_FROM).'. Unknown includes absent and inconsistent records. Fallback does not identify a provider.',
             'timing_scope'=>'Cabinet tiers cover texts shown there only. Stages require a full ordered event trace. Request to ready includes fallback and saving.',
             'tier_scope'=>'Generated texts only. None means no model request. Unknown includes missing telemetry. One first display per text across cabinets, first qualifying display for already-open timings. Last focus measures the current uninterrupted viewing period at first paint, excludes capped values and can include time before arrival. Rates within 5s use measured samples only.',
             'by_manager'=>array_map(self::metrics(...),array_values($managers)),
@@ -171,13 +196,15 @@ final class GhostEventsQualityReader
         return $times+['within_5s_rate'=>$times['measured']?round($times['within_5s']/$times['measured'],4):null];
     }
 
-    private static function timing(array $durations,int $total): array
+    private static function timing(array $durations,int $total,bool $targets=false): array
     {
         sort($durations,SORT_NUMERIC);
         $count=count($durations);
         $percentile=static fn(int $p)=>$count?$durations[(int)ceil($count*$p/100)-1]/1000:null;
-        return ['measured'=>$count,'unmeasured'=>$total-$count,'p50'=>$percentile(50),'p90'=>$percentile(90),
+        $timing=['measured'=>$count,'unmeasured'=>$total-$count,'p50'=>$percentile(50),'p90'=>$percentile(90),
             'max'=>$percentile(100),'within_5s'=>count(array_filter($durations,static fn(int $ms)=>$ms<=5000))];
+        if($targets)$timing+=['p95'=>$percentile(95),'within_2s'=>count(array_filter($durations,static fn(int $ms)=>$ms<=2000))];
+        return $timing;
     }
 
     // Some launch commands arrive as ordinary messages with a deep-link argument.
@@ -377,7 +404,7 @@ final class GhostEventsQualityReader
         $q=($this->query)("SELECT r.job_id,r.ghost_id,r.proposal_sha256,r.conversation_id,r.manager_id,r.prepared_at,
                 r.latest_message_id,t.incoming_message_id,t.saved_ms,t.ready_ms,
                 t.trigger_source,t.trigger_attempt_ms,t.worker_enter_ms,t.sol_request_ms,
-                g.requested_tier,g.served_tier,g.result_kind,g.focus_cabinet
+                g.job_id IS NOT NULL AS has_mode,g.requested_tier,g.served_tier,g.result_kind,g.focus_cabinet
             FROM manager_prepared_replies r JOIN conversations c ON c.id=r.conversation_id AND c.project_key=r.project_key
             LEFT JOIN manager_ghost_trigger_latency t ON t.job_id=r.job_id AND t.has_draft=1
             LEFT JOIN manager_ghost_modes g ON g.job_id=r.job_id
@@ -403,7 +430,7 @@ final class GhostEventsQualityReader
             if($marked&&!hash_equals($ghost,$row['ghost_id']))throw new DialogueReviewReadException('source_changed');
             $cohort=$marked?'generation_marked':($row['prepared_at']<gmdate('Y-m-d H:i:s',self::RELEASE)?'pre_2175':'since_2175_unmarked');
             $jobs[$id]=['ghost'=>$ghost,'cid'=>(int)$row['conversation_id'],'manager'=>(int)$row['manager_id'],
-                'at'=>$row['prepared_at'],'cohort'=>$cohort,'shown'=>[],'accepted'=>[],'sent'=>null,
+                'has_mode'=>(bool)$row['has_mode'],'at'=>$row['prepared_at'],'cohort'=>$cohort,'shown'=>[],'accepted'=>[],'sent'=>null,
                 'requested_tier'=>$row['requested_tier'],'served_tier'=>$row['served_tier'],
                 'result_kind'=>$row['result_kind'],'focus_cabinet'=>$row['focus_cabinet']];
             // A handoff greeting can be the latest message. Require a verified input binding in that case.
