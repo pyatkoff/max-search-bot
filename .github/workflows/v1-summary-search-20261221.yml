@@ -1,0 +1,41 @@
+name: AnyTour saved V1 delivery aggregates read only
+on:
+  push:
+    branches: [audit/max2-v1-summary-20261221-search]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: anytour-max2-observation-search
+  cancel-in-progress: false
+jobs:
+  observe:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' && github.run_attempt == 1 && github.event.created && !github.event.deleted && !github.event.forced
+    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    env:
+      EXACT_PROGRAM: 33a42fabf2409c573e1b09d7ba064bb708c0a4f7c82e0e7874a04fffd6dc4020
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Validate source and read scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo 'a55e39aaee212217eb80ad86a52f98a1662e3965f0f050ffb13b0b5ec045807a  audit/anytour-shadow-search/read.py' | sha256sum -c -
+          python3 -I -B audit/anytour-shadow-search/read.py admit
+      - name: Receive sealed snapshot
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+        run: python3 -I -B audit/anytour-shadow-search/read.py read
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v1-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          path: sealed/search.enc.json
+          retention-days: 1
+          if-no-files-found: error
