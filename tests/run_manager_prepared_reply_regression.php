@@ -1435,6 +1435,39 @@ function preparedReplyGhostCatalogClock(): void
 
 function preparedReplySolAutomatic(): void
 {
+    // Exercise the real automatic job, input and readback. Only the provider is simulated.
+    $pdo=preparedReplyFixture();
+    preparedReplyShiftInboundClock($pdo);
+    $original='Из Казани на море 10–17 июня, 7–8 ночей. Двое взрослых и дети 6 и 12 лет.';
+    $handoff='Запрос передан менеджеру.';
+    $correction='Вылет 9–11 июня. Нас трое, один взрослый и те же дети.';
+    $pdo->mutate("UPDATE messages SET direction='inbound',sender_type='customer',text='$original' WHERE id=1;
+        INSERT INTO messages SELECT 3,conversation_id,direction,sender_type,'$correction',created_at,channel,metadata_json,sender_id,external_message_id FROM messages WHERE id=2;
+        UPDATE messages SET direction='outbound',sender_type='ai',text='$handoff' WHERE id=2");
+    $before=preparedReplySourceState($pdo);
+    $job=ManagerAutomaticDraftService::request(101,3);
+    $clarification='Учту вылет из Казани 9–11 июня на 7–8 ночей для одного взрослого и детей 6 и 12 лет. Вернуться нужно к 17 июня или можно позже?';
+    $observed=[];
+    $run=ManagerAutomaticDraftService::run($job,true,static function($instructions,$context,$images,$fast)
+        use (&$observed,$clarification): array {
+        $wire=ManagerDraftClient::automaticBody($instructions,$context,$images,$fast);
+        $observed=[$instructions,json_decode($wire['input'][2]['content'][0]['text'],true)['messages']];
+        return ['next_action'=>'clarify','draft'=>$clarification];
+    });
+    preparedReplyCheck('Ghost keeps the original ages, AI handoff and corrected party in order',
+        array_column($observed[1],'text')===[$original,$handoff,$correction]
+        &&array_column($observed[1],'sender_type')===['customer','ai','customer']);
+    preparedReplyCheck('Ghost prioritizes an unresolved return after a party correction',
+        str_contains($observed[0],'пересобери состав')
+        &&str_contains($observed[0],'возраст каждого оставшегося ребёнка')
+        &&str_contains($observed[0],'Окно вылета не меняет дату возврата')
+        &&str_contains($observed[0],'clarify с текстом вместо prepare_selection')
+        &&str_contains($observed[0],'Не переспрашивай подтверждённые даты'));
+    $ready=ManagerAutomaticDraftService::suggestion(101,1,3);
+    preparedReplyCheck('only the corrected turn exposes the private clarification without changing the chat',
+        $run['state']==='ready'&&($ready['draft']??null)===$clarification&&$ready['next_action']==='clarify'
+        &&ManagerAutomaticDraftService::suggestion(101,1,2)===null&&preparedReplySourceState($pdo)===$before);
+
     $auditFixture=static function(string $channel='telegram'): PreparedReplyPdo {
         $pdo=preparedReplyFixture($channel);
         $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;

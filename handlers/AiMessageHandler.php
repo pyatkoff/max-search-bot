@@ -352,6 +352,9 @@ class AiMessageHandler
                     return;
                 }
 
+                if (is_array($ai['parameters'] ?? null)) {
+                    $ai['parameters'] = LocalAiFallbackService::guardMonthAges($userText, $current, $ai['parameters']);
+                }
                 $sourceNeedFields=[];
                 $sourceNeedPreapplied=false;
                 $sourceRawParams=is_array($ai['parameters']??null)?$ai['parameters']:[];

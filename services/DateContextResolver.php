@@ -35,6 +35,17 @@ class DateContextResolver
                 && $choice !== (PendingMonthStore::get($chatId)['departure_choice'] ?? null);
         } else {
             $choice = PendingMonthStore::currentChoice($chatId, $previous);
+            // Resolve a known pair only when the tourist identifies the return.
+            // A bare "yes", an age or a different day cannot select a meaning.
+            if (($choice['kind'] ?? '') === 'undecided'
+                && preg_match('/\A(?:обратно\s+(\d{1,2})|(.+?)\s+вылет\s+и\s+(\d{1,2})\s+обратно)[.!]?\z/ui', trim($text), $days)
+                && DateParser::choiceDay($days[1] ?: $days[3], $choice['from'], $choice['to']) === $choice['to']
+                && (empty($days[2]) || DateParser::choiceDay($days[2], $choice['from'], $choice['to']) === $choice['from'])) {
+                $choice['kind'] = 'trip';
+                $choice['separate_return'] = true;
+                PendingMonthStore::set($chatId, 0, 0, true, $choice);
+                return ['ask'=>true];
+            }
             // A separately stated return constrains the whole set of outbound
             // dates. Never promote a preview to the only possible flight.
             if (preg_match('/\A(?:нужно\s+)?(?:вернуться|возврат|возвращение|обратно)(?:\s+нужно)?\s+(?:(до|не позднее)\s+)?(.+)\z/iu',$text,$ret)

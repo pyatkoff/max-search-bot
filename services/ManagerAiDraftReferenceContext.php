@@ -48,6 +48,18 @@ final class ManagerAiDraftReferenceContext
         }
         $hotel = ManagerHotelReferenceContext::capture($pdo, $conversation, $context);
         $data=['origin_posts'=>$posts,'travel_reference'=>$travel,'hotel_reference'=>$hotel];
+        // A button event alone does not establish that the choice was applied.
+        $intent=$context['hotel_request_intent']??null;
+        $post=$rows['current']??null;
+        if (is_array($intent) && is_array($post) && empty($post['unavailable'])
+            && ($post['publication_id']??0)>0 && ($post['version_id']??0)>0
+            && ($intent['publication_id']??null)===$post['publication_id']
+            && ($intent['version_id']??null)===$post['version_id']
+            && in_array($intent['status']??null,['custom_request','post_hotel','unconfirmed'],true)
+            && is_string($intent['source_hotel_name']??null)) {
+            $data['hotel_request_intent']=['status'=>$intent['status'],
+                'source_hotel_name'=>self::text($intent['source_hotel_name'],720)];
+        }
         $working=ManagerTourSelectionReferenceContext::capture($pdo,$conversation,$context);
         if($working!==null)$data['working_selection']=$working;
         $focusReference=null;

@@ -108,6 +108,22 @@ dcrCheck('a December alternative precedes the original January',
     ($turn('28 декабря')['date'] ?? null) === '28.12.2030');
 DateContextResolver::clear($chatId);
 dcrCheck('a duration is not a departure pair', $turn('4 или 6 ночей') === null);
+$turn('6-13 мая 2030');
+$turn('Обратно 13');
+dcrCheck('return day resolves an undecided same-month pair without preview',
+    (PendingMonthStore::get($chatId)['departure_choice'] ?? []) ===
+        ['from'=>'06.05.2030','to'=>'13.05.2030','kind'=>'trip','separate_return'=>true]);
+DateContextResolver::clear($chatId);
+$turn('6-13 мая 2030');
+$turn('6 мая вылет и 13 обратно');
+dcrCheck('restating both endpoints confirms the trip',
+    (PendingMonthStore::get($chatId)['departure_choice']['kind'] ?? '') === 'trip');
+DateContextResolver::clear($chatId);
+$turn('6-13 мая 2030');
+$turn('Да');
+dcrCheck('yes cannot select between two meanings',
+    (PendingMonthStore::get($chatId)['departure_choice']['kind'] ?? '') === 'undecided');
+DateContextResolver::clear($chatId);
 $turn('Вылет 4 апреля, возврат 12 апреля 2030');
 dcrCheck('explicit return stays distinct from a window',
     (PendingMonthStore::get($chatId)['departure_choice'] ?? null) === ['from'=>'04.04.2030','to'=>'12.04.2030','kind'=>'trip']
