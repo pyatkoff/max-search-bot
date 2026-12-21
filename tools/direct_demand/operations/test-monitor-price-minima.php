@@ -4,6 +4,7 @@ declare(strict_types=1);
 // a temporary journal, the real preparation functions and in-memory boundaries.
 if(PHP_SAPI!=='cli')exit(1);
 require_once __DIR__.'/monitor-price-hook-contract.php';
+require_once __DIR__.'/monitor-price-expiry.php';
 require_once __DIR__.'/monitor-price-native-policy.php';
 require_once __DIR__.'/monitor-price-journal-preparation.php';
 function hook_need(bool $ok,string $why):void{monitor_price_require($ok,$why);}

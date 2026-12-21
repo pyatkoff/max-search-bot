@@ -13,6 +13,12 @@ editor = source('update-commercial-price-20261104-remaining1.php').replace("requ
 writer = source('publish-commercial-channel-hotel-feeds-20261103-1.php').replace("require_once __DIR__.'/monitor-price-contract.php';", '')
 driver = source('monitor-price-after-collection.php').replace("require_once __DIR__.'/monitor-price-hook-contract.php';", '')
 driver = driver.replace("require_once __DIR__.'/monitor-price-delivery.php';", source('monitor-price-delivery.php'))
+# Keep the deletion plan and its recovery path inside the existing, pinned writer.
+for unit in ('expiry', 'expiry-plan', 'expiry-transaction'):
+    file = 'monitor-price-' + unit + '.php'
+    include = "require_once __DIR__.'/" + file + "';"
+    assert driver.count(include) == 1, file
+    driver = driver.replace(include, source(file).replace("require_once __DIR__.'/monitor-price-hook-contract.php';", ''))
 driver = driver.replace("require_once __DIR__.'/monitor-price-minima.php';", source('monitor-price-minima.php'))
 journal_preparation = source('monitor-price-journal-preparation.php')
 native_policy = source('monitor-price-native-policy.php')

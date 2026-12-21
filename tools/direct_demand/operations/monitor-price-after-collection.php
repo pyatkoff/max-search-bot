@@ -1780,6 +1780,10 @@ try{
         $pending=$state['pending']??[];
         $newNativeReceipt=$native&&!isset($attemptedRuns['run:'.$collectorRunId])
             &&($state['nightly_cycle']['collector_run_id']??null)!==$collectorRunId;
+        if(($state['xml_pending']['kind']??null)==='max_expiry'){
+            hook_need($newNativeReceipt&&$standing&&!$inspect&&$feed55Approved===true,'expiry_new_receipt_required');
+            delivery_expiry_resume($state,$lock,$out,$nativeReceipt,$attemptedRuns,$installed,$checkWindow);
+        }
         if($newNativeReceipt&&($pending['defer_feed']??false)===true&&!isset($pending['child_failure'])){
             $child=hook_journal($pending['operation']);
             if(($child['complete']??false)===true){

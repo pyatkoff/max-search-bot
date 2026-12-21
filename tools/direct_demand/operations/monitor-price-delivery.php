@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/monitor-price-expiry.php';
 
 // Called only under the existing native collector receipt and exclusive writer lock.
 // MAX2 is a reader of the saved observations. There is deliberately no MAX sender here.
@@ -659,6 +660,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     $until=min($policy['admit_until'],$receipt['deadline']-300);
     $out['snapshot_reads']=0;
     $xmlReady=true;
+    hook_need(($state['xml_pending']['kind']??null)!=='max_expiry','expiry_recovery_required');
     if(isset($state['xml_pending'])){
         $xmlReady=delivery_guard(function()use(&$state,$lock,&$out,$receipt){
             delivery_confirm_xml($state,$lock,$out,$receipt['deadline']);
@@ -673,7 +675,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
         return hook_retained_source($url);
     };
     $route=delivery_route_reader($cutoff);
-    $xmlBuffer=[];
+    $xmlBuffer=[];$expiryEntries=[];
     $scans=array_chunk(array_slice($roster,0,$scanLimit),25);
     foreach($scans as $pos=>$rows){
         if(time()>=$cutoff){$out['bounded_pass_stopped']=true;break;}
@@ -698,6 +700,9 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             $tv=$row['tourvisor_hotel_id'];
             if(!in_array($tv,[630,1582,66860,68661],true) && isset($state['telegram_pending'][$tv]))$originals[$tv]=$row['posts']['telegram']??null;
             $out['scanned_pairs']++;
+            // Reuse only the explicit negative result of this already-scanned
+            // batch. Never read or calculate a second time for expiry.
+            $expiryEntries[$tv]=($snapshots[$tv]??null)===['deferred'=>'no_fresh_observation']?$snapshots[$tv]:null;
             if(delivery_held($state,$tv) && !isset($scoped[$tv])){
                 $out['held_pairs']++;$out['held_ids'][]=$tv;continue;
             }
@@ -756,6 +761,19 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     }
     // A slow read or writer can consume the remaining half-window. Do not retry.
     foreach($xmlBuffer['rows']??[] as $tv=>$_)$out['channel_delivery']['xml_waiting_ids'][]=$tv;
+    // Evaluate the final pair only after fresh XML replacements. Never spend the
+    // reserved Telegram window, manufacture a minimum or clear a prior hold.
+    if($xmlReady&&is_resource($lock)&&!isset($out['reconciled_xml_expiry'])){
+        try{
+            delivery_expiry_run($roster,$expiryEntries,$state,$lock,$out,$receipt,$installed,$permit,$cutoff);
+        }catch(Throwable $error){
+            $code=delivery_reason($error);
+            // Once intent exists there is no blind retry or competing writer.
+            if(isset($state['xml_pending'])||(!str_starts_with($code,'expiry_')
+                &&$code!=='hook_public_feed_readback_pending'))throw $error;
+            $out['channel_delivery']['xml']['expiry_deferred']=$code;
+        }
+    }
     // A held or unchanged record can disappear from the new-offer queue.
     // Reconcile only the prior child. Never give this path a writer or a new price.
     foreach($originals as $tv=>$url){
