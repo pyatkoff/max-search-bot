@@ -9,6 +9,10 @@ function check(bool $ok,string $why):void{if(!$ok)throw new LogicException($why)
 function hook_need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
 function time():int{return $GLOBALS['inspectTime'];}
 function hook_load_telegram_reader():void{}
+function hook_measure(&$out,$name,$action):mixed{
+    $GLOBALS['timed'][]=$name;
+    return $action();
+}
 function monitor_price_operation($p):string{return 'fixture';}
 function hook_journal($op){return null;}
 function delivery_newer($mark,$price):bool{return true;}
@@ -131,7 +135,7 @@ $row+=['hotel_id'=>1,'key'=>'key','logical_id'=>'logical'];
 $receipt=['receipt_sha256'=>str_repeat('e',64)];
 $visible=$publication['snapshot']['text']='old';
 foreach(['ok','error','cutoff'] as $intent){
-    $inspectTime=1000;$events=$state=$out=[];
+    $inspectTime=1000;$timed=$events=$state=$out=[];
     $pace=static function(bool $done)use(&$events,&$inspectTime,$intent){
         $events[]=$done?'finish':'wait';
         if($intent==='cutoff')$inspectTime=1185;
@@ -144,6 +148,63 @@ foreach(['ok','error','cutoff'] as $intent){
         check($e->getMessage()===($intent==='cutoff'?'hook_route_deadline':'fixture failure'),'wrong stop');
     }
     check($events===($intent==='cutoff'?['wait']:['wait','permit','editor','finish']),'unsafe pacing order');
+    check($timed===($intent==='cutoff'?[]:['telegram_preflight','telegram_permit']),'missing preflight timing');
     check(isset($state['telegram_pending'][8987])===($intent!=='cutoff'),'incorrect intent');
 }
 echo "Telegram skip, cooldown, failure and cutoff checks passed\n";
+
+// The real window driver, with the SSH pipes and policy verifier replaced in memory.
+namespace TelegramAuthorityTest;
+use Closure;
+use JsonException;
+use RuntimeException;
+use function TelegramPreflightTest\{check,hook_need};
+function fwrite($fd,$bytes):int{
+    check($fd===STDOUT,'wrong request pipe');
+    $GLOBALS['writes'][]=$bytes;
+    return strlen($bytes)-($GLOBALS['short']?1:0);
+}
+function fflush($fd):bool{return $fd===STDOUT;}
+function fgets($fd,$size):string|false{
+    check($fd===STDIN && $size===262145,'unbounded response');
+    return array_shift($GLOBALS['replies'])??false;
+}
+function monitor_hook_native_standing_permit($handoff,$feed,$main,$binding,$now):int{
+    hook_need([$main,$feed,$handoff]===[[1],[2],[3]],'authority_changed');
+    return 1200;
+}
+function monitor_hook_feed55_approved($handoff):bool{return $handoff===[3];}
+$driver=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
+$begin=strpos($driver,'function hook_native_authority(');
+$end=strpos($driver,"\n}",strpos($driver,'function hook_native_require_window('));
+check(str_contains($driver,"? hook_native_standing_reader() : 'hook_native_authority'"),'unexpected transport');
+eval('namespace '.__NAMESPACE__.'; use Closure; use JsonException; use RuntimeException; use function TelegramPreflightTest\hook_need; '.
+    substr($driver,$begin,$end-$begin+2));
+$batch="PRICE_AUTHORITY_REQUEST main\nPRICE_AUTHORITY_REQUEST feed\nPRICE_AUTHORITY_REQUEST handoff\n";
+$short=false;
+foreach(['ok','revoked','truncated','invalid','wrong order','short request','missing'] as $case){
+    $writes=[];
+    $replies=["[1]\n","[2]\n","[3]\n"];
+    $short=$case==='short request';
+    if($case==='revoked')$replies[2]="[4]\n";
+    if($case==='truncated')$replies[1]='[2]';
+    if($case==='invalid')$replies[0]="?\n";
+    if($case==='missing')array_pop($replies);
+    $permit=null;
+    try{
+        $read=hook_native_standing_reader();
+        if($case==='wrong order')$read('feed');
+        check(hook_native_require_window(['standing_policy_sha256'=>'fixture'],$read,$permit)===1200,'expiry changed');
+        check($case==='ok' && !$replies && $permit===['feed55_approved'=>true],'unexpected permit');
+        try{$read('main');check(false,'reused exchange');}
+        catch(RuntimeException $e){check($e->getMessage()==='hook_native_permit_read_stop','wrong replay guard');}
+    }catch(RuntimeException $e){
+        check($case!=='ok' && $permit===null &&
+            $e->getMessage()===($case==='revoked'?'authority_changed':'hook_native_permit_read_stop'),'unexpected refusal');
+    }
+    check($writes===[$batch],'request order or count changed');
+}
+$writes=[];
+$replies=["[5]\n"];
+check(hook_native_authority('content')===[5] && $writes===["PRICE_AUTHORITY_REQUEST content\n"],'legacy exchange changed');
+echo "Fresh pipelined standing authority and legacy permit checks passed\n";

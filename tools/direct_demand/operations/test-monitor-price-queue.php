@@ -122,6 +122,59 @@ foreach([null,[],[19,19],[19,0],[19,'18'],[19,[]],['a'=>19],range(1,1001),'19'] 
     $resume['telegram_waiting_ids']=$badTail;
     queue_check(delivery_order_telegram($queue,$resume,$receipt)===$baseline,'malformed tail changed order');
 }
+// An XML comparison is only a same-receipt scheduling hint. Move an amount
+// or terms change ahead of a timestamp refresh without skipping any TVID.
+(function()use($queue,$receipt,$resume){
+    $deadline=strtotime('2026-12-20T15:00:00+00:00');
+    $stamp=static fn($time)=>"Цена найдена мониторингом $time МСК. Стоимость и наличие могут измениться.";
+    $offer=static fn($id,$text)=>'<offer id="tg_'.$id.'"><url>https://t.me/feed/'.$id.'</url><price>100</price><currencyId>RUB</currencyId><description>'.$text.'</description></offer>';
+    $old="Цена 100 ₽\nЗавтраки\n";
+    $body=$proofs=$marks=[];
+    foreach([11,12,13,14,15,16,17,18,19,4078,4095,55721] as $id){
+        $body[$id]=$offer($id,$old.$stamp('19.12.2026, 12:00'));
+        $terms=match($id){
+            14,18,4078=>"Цена 200 ₽\nЗавтраки\n",
+            16,19,4095=>"Цена 100 ₽\nВсё включено\n",
+            default=>$old};
+        $marks[$id]=['price'=>in_array($id,[14,18,4078],true)?200:100];
+        $proofs[$id]=['binding'=>['tourvisor_hotel_id'=>$id,'offer_ids'=>['telegram'=>'tg_'.$id],
+            'destinations'=>['telegram'=>'https://t.me/feed/'.$id]],
+            'descriptions'=>['telegram'=>$terms.$stamp('20.12.2026, 17:59')]];
+    }
+    $xml=static fn($offers)=>'<yml_catalog>'.implode('',$offers).'</yml_catalog>';
+    $turns=delivery_xml_turns($xml($body),$proofs,$marks,$deadline);
+    queue_check(count($turns)===count($body) && $turns[11]==='refresh'
+        && $turns[14]==='changed' && $turns[16]==='changed','XML delta classification');
+    $resume['telegram_waiting_ids']=[11,17,55721,4078,99999999,15];
+    $prior=delivery_order_telegram($queue,$resume,$receipt);
+    $ranked=delivery_order_telegram($queue,$resume,$receipt,$turns);
+    $fixed=[11,17,55721,4078,12,15,4095];
+    foreach($fixed as $id)queue_check(array_search($id,array_keys($ranked),true)===array_search($id,array_keys($prior),true),
+        'pending, previous XML or tail slot moved');
+    queue_check(array_values(array_diff(array_keys($ranked),$fixed))===[14,16,18,19,13],'unstable change priority');
+    queue_check(count($ranked)===count($queue),'lost turn');
+    foreach($queue as $id=>$item)queue_check($ranked[$id]===$item,'changed observation');
+    $partial=delivery_order_telegram($queue,$resume,$receipt,[13=>'refresh',16=>'changed',99999999=>'changed']);
+    $expected=array_map(static fn($id)=>match($id){13=>16,16=>13,default=>$id},array_keys($prior));
+    queue_check(array_keys($partial)===$expected,'unconfirmed or missing row moved');
+    queue_check(delivery_order_telegram($queue,$resume,$receipt,[])===$prior,'absent hints changed order');
+    $wrong=$proofs;
+    $wrong[11]['binding']['destinations']['telegram']='https://t.me/feed/12';
+    queue_check(!isset(delivery_xml_turns($xml($body),$wrong,$marks,$deadline)[11]),'foreign route');
+    $wrong[11]['binding']['offer_ids']['telegram']='tg_12';
+    queue_check(!delivery_xml_turns($xml($body),$wrong,$marks,$deadline),'foreign TVID');
+    foreach(['19.12.2026, 07:00','19.12.2026, 06:00','20.12.2026, 19:01','31.11.2026, 09:00'] as $date){
+        $body[11]=$offer(11,$old.$stamp($date));
+        queue_check(!isset(delivery_xml_turns($xml($body),$proofs,$marks,$deadline)[11]),'expiry, boundary or invalid date');
+    }
+    $body[11]=$offer(11,$old.$stamp('19.12.2026, 07:01'));
+    queue_check(delivery_xml_turns($xml($body),$proofs,$marks,$deadline)[11]==='refresh','fresh boundary');
+    $body[11]=str_replace('<price>100</price>','<price>90</price>',$body[11]);
+    queue_check(delivery_xml_turns($xml($body),$proofs,$marks,$deadline)[11]==='changed','XML amount differs');
+    $body[11]=$offer(11,'unparseable');
+    queue_check(!isset(delivery_xml_turns($xml($body),$proofs,$marks,$deadline)[11]),'unrecognized time');
+    queue_check(!delivery_xml_turns('<!DOCTYPE fake>'.$xml($body),$proofs,$marks,$deadline),'DTD accepted');
+})();
 $state['telegram_pending'][4095]=['receipt_sha256'=>str_repeat('c',64)];
 queue_check(array_slice(array_keys(delivery_order_telegram($queue,$state,$receipt)),0,4)===[4078,55721,11,4095],'same ID in two queues');
 echo "Price queue ordering passed, prior-only turns, exact XML, oldest-first rotation, zero writes\n";

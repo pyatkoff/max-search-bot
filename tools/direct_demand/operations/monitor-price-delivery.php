@@ -131,7 +131,52 @@ function delivery_hotel_xml_binding(array $row,array $feeds,array $price,int $un
     return $checked['feed_binding'];
 }
 
-function delivery_xml(array $batch,array &$state,$lock,string $installed,array $receipt,Closure $permit,array &$out,int $until):void {
+// Queue hints only. Compare the already validated XML preimage with this batch's
+// accepted targets. Never use an XML description to confirm or skip a Telegram edit.
+function delivery_xml_turns(string $before,array $proofs,array $marks,int $deadline):array {
+    if(stripos($before,'<!DOCTYPE')!==false || stripos($before,'<!ENTITY')!==false)return [];
+    $dom=new DOMDocument();
+    if(!@$dom->loadXML($before,LIBXML_NONET))return [];
+    $byId=$turns=[];
+    foreach($proofs as $proof){
+        $tv=$proof['binding']['tourvisor_hotel_id'];
+        $id='tg_'.$tv;
+        if($proof['binding']['offer_ids']['telegram']!==$id || isset($byId[$id]))return [];
+        $byId[$id]=$proof;
+    }
+    $zone=new DateTimeZone('Europe/Moscow');
+    $stamp='/^Цена найдена мониторингом (\d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}) МСК\. Стоимость и наличие могут измениться\.$/m';
+    foreach($dom->getElementsByTagName('offer') as $offer){
+        $id=$offer->getAttribute('id');
+        if(!isset($byId[$id]))continue;
+        $proof=$byId[$id];
+        $tv=$proof['binding']['tourvisor_hotel_id'];
+        if(isset($turns[$tv]))return [];
+        $urls=$offer->getElementsByTagName('url');
+        $texts=$offer->getElementsByTagName('description');
+        if($urls->length!==1 || $texts->length!==1
+            || $urls->item(0)->textContent!==$proof['binding']['destinations']['telegram'])continue;
+        $prices=$offer->getElementsByTagName('price');
+        $currencies=$offer->getElementsByTagName('currencyId');
+        if($prices->length!==1 || $currencies->length!==1 || $currencies->item(0)->textContent!=='RUB')continue;
+        $old=$texts->item(0)->textContent;
+        $new=$proof['descriptions']['telegram'];
+        if(preg_match_all($stamp,$old,$a)!==1 || preg_match_all($stamp,$new,$b)!==1)continue;
+        if($prices->item(0)->textContent!==monitor_price_amount($marks[$tv]['price'])
+            || str_replace($a[0][0],$b[0][0],$old)!==$new){
+            $turns[$tv]='changed';
+            continue;
+        }
+        // Keep the ordinary turn if the old quote would expire before the next hourly tick.
+        $at=DateTimeImmutable::createFromFormat('!d.m.Y, H:i',$a[1][0],$zone);
+        if($at && $at->format('d.m.Y, H:i')===$a[1][0] && $at->getTimestamp()<$deadline
+            && $at->getTimestamp()+36*3600>$deadline+3600 && $old!==$new)$turns[$tv]='refresh';
+    }
+    return $turns;
+}
+
+function delivery_xml(array $batch,array &$state,$lock,string $installed,array $receipt,Closure $permit,array &$out,int $until,
+    ?array &$turns=null):void {
     $feeds=[];$originals=[];$proofs=[];$marks=[];
     hook_route_feeds($feeds,$until);
     foreach(array_keys($feeds['local']) as $file)$originals[$file]=hook_read(getcwd().'/feed/'.$file,4000000);
@@ -173,6 +218,7 @@ function delivery_xml(array $batch,array &$state,$lock,string $installed,array $
         'APPROVED_PRICE_XML_UNTIL'=>$until,'PUBLIC_STATIC_FEED_OPERATION'=>$input['operation'],
         'PUBLIC_STATIC_FEED_INPUT_SHA256'=>hash('sha256',$raw),'PUBLIC_STATIC_FEED_INPUT_B64'=>base64_encode($raw)]));
     delivery_confirm_xml($state,$lock,$out,$receipt['deadline']);
+    if($turns!==null)$turns+=delivery_xml_turns($originals['hotel-posts-telegram.xml'],$proofs,$marks,$receipt['deadline']);
 }
 
 function delivery_confirm_telegram(int $tv,$registry,array &$state,$lock,array &$out,bool $prior=false,
@@ -365,9 +411,10 @@ function delivery_telegram(array $row,array $snapshot,array $price,array &$state
     $plan=['publication_id'=>(int)$p['publication_id'],'version_id'=>(int)$p['version_id'],
         'mid'=>$p['external_message_id'],'url'=>$row['posts']['telegram'],'old'=>hash('sha256',$old),
         'target'=>hash('sha256',$text),'photo'=>hook_attempt_photo($p['snapshot']),'button'=>ChannelPostButtonTransport::buttonUrl($p)];
-    hook_need($plan['photo']!==null && $plan['button']!=='' && hook_attempt_post_readback($registry,'telegram',$plan,$price['record_id'],null,$until)==='old',
+    hook_need($plan['photo']!==null && $plan['button']!=='' && hook_measure($out,'telegram_preflight',
+        static fn()=>hook_attempt_post_readback($registry,'telegram',$plan,$price['record_id'],null,$until))==='old',
         'telegram_original_changed');
-    $until=min($until,$permit());
+    $until=min($until,hook_measure($out,'telegram_permit',$permit));
     hook_need(hook_runtime()===$installed,'hook_native_runtime_changed');
     $now=time();
     hook_need($now+15<$until,'telegram_permit_expired');
@@ -518,7 +565,7 @@ function delivery_admit_batch(array $batch,int $remaining,array &$out):array {
     return array_slice($batch,0,$remaining,true);
 }
 
-function delivery_order_telegram(array $queue,array $state,array $receipt):array {
+function delivery_order_telegram(array $queue,array $state,array $receipt,array $changes=[]):array {
     $rank=$state['telegram_checked']??[];
     uksort($queue,static fn($a,$b)=>($rank[$a]??0)<=>($rank[$b]??0));
     // Keep an oldest-first turn for every round. A queued offer would otherwise
@@ -554,15 +601,37 @@ function delivery_order_telegram(array $queue,array $state,array $receipt):array
         // A terminal hint changes only the order of today's eligible offers.
         // Keep every pending original in its exact slot, even if its binding is bad.
         $tail=$state['telegram_waiting_ids']??[];
-        if(is_array($tail) && $tail && count($tail)<=1000 && array_values($tail)===$tail
+        $validTail=is_array($tail) && $tail && count($tail)<=1000 && array_values($tail)===$tail
             && !array_filter($tail,static fn($id)=>!is_int($id) || $id<=0)
-            && count(array_unique($tail))===count($tail)){
+            && count(array_unique($tail))===count($tail);
+        if($validTail){
             $offers=array_diff_key($ordered,$state['telegram_pending']??[]);
             $turns=array_keys(array_intersect_key($offers,array_flip($tail))+$offers);
             $queue=[];$n=0;
             foreach($ordered as $id=>$_){
                 if(isset($offers[$id]))$id=$turns[$n++];
                 $queue[$id]=$ordered[$id];
+            }
+        }
+        // Stable partition only the current XML turns. Keep pending originals,
+        // waiting XML, the previous unvisited tail and all other slots intact.
+        if($changes){
+            $fixed=($state['telegram_pending']??[])+array_flip($waiting);
+            if($validTail)$fixed+=array_flip($tail);
+            $offers=array_diff_key(array_intersect_key($queue,$changes),$fixed);
+            $changed=$refresh=[];
+            foreach($offers as $id=>$item){
+                if($changes[$id]==='changed')$changed[]=$id;
+                elseif($changes[$id]==='refresh')$refresh[]=$id;
+                else unset($offers[$id]);
+            }
+            if($changed && $refresh){
+                $turns=array_merge($changed,$refresh);
+                $ordered=$queue;$queue=[];$n=0;
+                foreach($ordered as $id=>$_){
+                    if(isset($offers[$id]))$id=$turns[$n++];
+                    $queue[$id]=$ordered[$id];
+                }
             }
         }
         unset($ordered,$prior,$waiting);
@@ -666,7 +735,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             delivery_confirm_xml($state,$lock,$out,$receipt['deadline']);
         },$out,'xml',0);
     }
-    $queue=[];$originals=[];$deferredXml=[];
+    $queue=[];$originals=[];$deferredXml=[];$xmlTurns=[];
     $roster=monitor_hook_order($roster,$state['delivery_scanned']??[]);
     // Reserve half the remaining window for Telegram. Neither provider is contacted by the XML writer.
     $cutoff=time()+intdiv(max(0,$until-time()),2);
@@ -754,8 +823,8 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                 if(time()>=$cutoff)$out['bounded_pass_stopped']=true;
                 continue;
             }
-            $xmlReady=delivery_guard(function()use($changes,&$state,$lock,$installed,$receipt,$permit,&$out,$cutoff){
-                delivery_xml($changes,$state,$lock,$installed,$receipt,$permit,$out,$cutoff);
+            $xmlReady=delivery_guard(function()use($changes,&$state,$lock,$installed,$receipt,$permit,&$out,$cutoff,&$xmlTurns){
+                delivery_xml($changes,$state,$lock,$installed,$receipt,$permit,$out,$cutoff,$xmlTurns);
             },$out,'xml',array_key_first($changes));
         }
     }
@@ -794,7 +863,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             delivery_confirm_telegram($tv,$registry,$state,$lock,$out,true);
         },$out,'prior_telegram',$tv);
     }
-    $queue=delivery_order_telegram($queue,$state,$receipt);
+    $queue=delivery_order_telegram($queue,$state,$receipt,$xmlTurns);
     $groups=array_chunk($queue,25,true);
     $index=[];
     foreach($groups as $i=>$group)foreach($group as $id=>$item)$index[$id]=$i;
