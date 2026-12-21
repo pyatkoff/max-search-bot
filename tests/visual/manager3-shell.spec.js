@@ -3413,7 +3413,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
 
 // Only the synthetic, admitted page is eligible for monitoring. Neither API
 // receives a real message, credentials, or data from another conversation.
-async function openLiveGhost(page,width,hold) {
+async function openLiveGhost(page,width,hold,opening) {
   const conversations=[7,8].map(id=>({id,channel:'telegram',project_key:'anytour',display_name:'Гость '+id}));
   const {errors}=await openCoreInbox(page,null,{watch:true,inbox:{conversations}});
   const stamp=age=>new Date(Date.now()-age).toISOString().replace(/\.\d{3}Z$/,'Z');
@@ -3471,9 +3471,45 @@ async function openLiveGhost(page,width,hold) {
       ...(waited?{waited:true}:{}),...(decision?{decision}:{})}});
   });
   await page.setViewportSize({width,height:800});
+  if(opening){
+    // The customer's question predates the first open. There is no old Ghost.
+    messages.at(-1).created_at=stamp(250);
+    state.compact=opening.compact;
+    state.draft=null;
+    state.onWait=async()=>{state.draft=opening.answer};
+  }
   await page.locator('.m3in-row').first().click();
-  await expect(page.locator('#m3in-ghost-text')).toHaveText(state.draft);
+  if(opening)await expect.poll(()=>state.checks.length).toBeGreaterThan(0);
+  else await expect(page.locator('#m3in-ghost-text')).toHaveText(state.draft);
   return state;
+}
+
+for(const [width,compact] of [[390,true],[1440,false]]){
+  base('Manager3 live Ghost arrives during typing on first open via '+(compact?'compact read':'fallback'),async({page})=>{
+    let release;
+    const hold=new Promise(resolve=>release=resolve);
+    const answer='Проверю ближайший вылет.',manual='Сверяю даты поездки.';
+    const dialog=page.locator('.m3in-compose'),field=dialog.getByRole('textbox',{name:'Ответ туристу'});
+    const idea=dialog.locator('.m3in-idea');
+    let state;
+    try {
+      state=await openLiveGhost(page,width,hold,{compact,answer});
+      await page.locator('.m3in-write').click();
+      await field.fill(manual);
+      await field.evaluate(node=>node.setSelectionRange(2,7));
+      await expect(idea).toBeHidden();
+      expect(state.events).toEqual([]);
+    } finally { release(); }
+    await expect.poll(()=>state.events.map(e=>[e.message_id,e.event]),{timeout:5000}).toEqual([[32,'shown']]);
+    await expect(idea).toHaveText(answer);
+    await expect(idea).toBeInViewport();
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue(manual);
+    expect(await field.evaluate(node=>[node.selectionStart,node.selectionEnd])).toEqual([2,7]);
+    await expect(dialog.getByText('Вставить Ghost')).toBeHidden();
+    expect(state.reads).toEqual(compact?[7]:[7,7]);
+    expect(state.errors).toEqual([]);
+  });
 }
 
 for(const width of [390,430,768,1440]) {

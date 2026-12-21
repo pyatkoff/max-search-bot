@@ -806,8 +806,9 @@ test('Native Ghost Text limits held watches to fresh focused questions and ignor
   await page.clock.resume();
   clean(state);
 });
-for(const handoff of [false,true])test('Native Ghost Text accelerates a pending question when opening during generation'
-    +(handoff?' after the AI handoff greeting':''),async({page})=>{
+for(const handoff of [false,true])for(const typing of [false,true])
+test('Native Ghost Text accelerates a pending question when opening during generation'
+    +(handoff?' after the AI handoff greeting':'')+(typing?' with typing':''),async({page})=>{
   await page.clock.install();
   const latest=handoff?36:35;
   let ready=false;
@@ -827,9 +828,13 @@ for(const handoff of [false,true])test('Native Ghost Text accelerates a pending 
   await advanceGhostWatch(page,180);
   expect(watchCount()).toBe(before+1);
   expect(state.calls.filter(x=>x.action==='ghost_watch').at(-1)).toMatchObject({latest_message_id:latest,foreground:true,await_ready:true,include_ghost_status:true});
+  const reply=page.locator('#replyText');
+  if(typing)await reply.fill('Пишу свой ответ');
   ready=true;
   await advanceGhostWatch(page,180);
-  await expect(page.locator('.m2ReplyGhostText')).toHaveText(proposal().draft);
+  await expect(page.locator(typing?'.m2ReplyGhostPreview .aiSuggestionText':'.m2ReplyGhostText')).toHaveText(proposal().draft,{timeout:1500});
+  await expect(reply).toHaveValue(typing?'Пишу свой ответ':'');
+  if(typing)await expect(page.locator('.m2ReplyGhost')).toBeHidden();
   expect(state.calls.filter(x=>x.action==='ghost_text_status').map(x=>x.latest_message_id)).toEqual([latest]);
   // A server without inline status still gets one ordinary authorized request.
   expect(state.calls.find(x=>x.action==='ghost_text_status')).not.toHaveProperty('include_ghost_status');

@@ -417,11 +417,19 @@
       // After an inline display or the first preview edit typing still wins.
       const previewState=newQuestion&&!ghostInputBlocked()&&!window.WorkspaceV2Conversation.aiDraftPreview?.()
         ?(reply.value?'typing':'empty'):null;
+      const timing=pendingQuestionTiming(detail,newQuestion,question);
       stopGhostProbe();
       ghostProbe={key,scope,live,latestId,questionId,previewState,next:0,timer:0,reading:false,rechecked:false,failures:0,
-        ...pendingQuestionTiming(detail,newQuestion,question),shortChecks:0};
+        ...timing,openingPending:!newQuestion&&timing.waitUntil>0,shortChecks:0};
     }
     const probe=ghostProbe;
+    // A background job may already be running when the manager opens the
+    // chat. Arm a preview once for an initially empty, freshly restored editor.
+    if(probe.openingPending&&!window.WorkspaceV2Media?.isRestoring?.()){
+      probe.openingPending=false;
+      if(performance.now()<probe.waitUntil&&detail.ghost_pending&&!detail.draft_suggestion&&!reply.value
+        &&!ghostInputBlocked()&&!window.WorkspaceV2Conversation.aiDraftPreview?.())probe.previewState='empty';
+    }
     if(detail.draft_suggestion||probe.decision&&(probe.decision.id!==question?.id||probe.decision.input!==question?.text))probe.decision=null;
     if(probe.blocked||probe.reading)return;
     const pending=()=>latestId>0&&!probe.decision&&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&!ghostEditorBlocked();
