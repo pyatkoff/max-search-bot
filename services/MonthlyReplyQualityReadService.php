@@ -15,6 +15,7 @@ final class MonthlyReplyQualityReadService
     private const MAX_INPUT=1048576;
     private const FRAGMENT_BYTES=16384;
     private const GHOST_USAGE_CURSOR='qh.prepared.ghost_usage.start';
+    private const GHOST_PENDING_CURSOR='qh.prepared.ghost_pending.start';
     private const GHOST_USAGE_SECONDS=7*86400;
     private const GHOST_EVENT_LIMIT=2000;
     private float $deadline=0;
@@ -36,6 +37,9 @@ final class MonthlyReplyQualityReadService
             'operation'=>'quality_history_ghost_usage','window_seconds'=>self::GHOST_USAGE_SECONDS,
             'text_materialized'=>false,'required_scopes'=>['quality:read']];
         $lanes['prepared']['ghost_events']=GhostEventsQualityReader::descriptor();
+        $lanes['prepared']['ghost_pending']=['start_cursor'=>self::GHOST_PENDING_CURSOR,
+            'meaning'=>'retained Sol Ghost candidates missing a grade; server revalidates the original input and answer',
+            'text_materialized'=>false,'required_scopes'=>['quality:read']];
         $lanes['archive']['newest_retained']=['start_cursor'=>'qh.archive.recent.start','operation'=>'recent_business_message_inventory',
             'order'=>'archive_record_id_desc','clock_basis'=>'stored_record_order_not_receipt_time',
             'text_materialized'=>false,'required_scopes'=>['quality:read','archive:read']];
@@ -84,11 +88,13 @@ final class MonthlyReplyQualityReadService
                 return $this->base('ghost_events',$period)+$this->readOnly(fn():array=>$reader->read($cursor,$period));
             }
             $directRecent=$cursor==='qh.archive.recent.start';
-            if($directRecent||preg_match('/\Aqh\.(native|archive|manual|prepared|virtual)\.start\z/D',$cursor,$m)){
+            $pending=$cursor===self::GHOST_PENDING_CURSOR;
+            if($directRecent||$pending||preg_match('/\Aqh\.(native|archive|manual|prepared|virtual)\.start\z/D',$cursor,$m)){
                 $until=$this->now();$date=(new DateTimeImmutable('@'.$until))->setTimezone(new DateTimeZone('Europe/Moscow'));
                 $previous=$date->modify('first day of last month')->setTime(0,0);
                 $from=$previous->setDate((int)$previous->format('Y'),(int)$previous->format('m'),min((int)$date->format('d'),(int)$previous->format('t')))->getTimestamp();
-                $s=['k'=>'inventory','l'=>$directRecent?'archive':$m[1],'f'=>$from,'t'=>$until];
+                $s=['k'=>'inventory','l'=>$directRecent?'archive':($pending?'prepared':$m[1]),'f'=>$from,'t'=>$until];
+                if($pending)$s['pending']=true;
             }else{$s=$this->decode($cursor,$key,$admin,$connection);if($s['k']!=='inventory')self::fail('stale_cursor');}
             $lane=$s['l'];if($this->forecastReview&&$lane!=='native')self::fail('invalid_arguments');$limit=min($limit,25);
             if(in_array($lane,['native','archive'],true)){
@@ -124,7 +130,12 @@ final class MonthlyReplyQualityReadService
             }
             foreach($proofs as [$row,$proof])if($this->sourceProof($lane,$row)!==$proof)self::fail('source_changed');
             $next=null;
-            if($more&&$rows){$last=$rows[count($rows)-1];$next=$this->encode(['k'=>'inventory','l'=>$lane,'f'=>$s['f'],'t'=>$s['t'],'at'=>$last['at'],'after'=>(string)$last['id']],$key,$admin,$connection);}
+            if($more&&$rows){
+                $last=$rows[count($rows)-1];
+                $page=['k'=>'inventory','l'=>$lane,'f'=>$s['f'],'t'=>$s['t'],'at'=>$last['at'],'after'=>(string)$last['id']];
+                if(!empty($s['pending']))$page['pending']=true;
+                $next=$this->encode($page,$key,$admin,$connection);
+            }
             return $this->base('inventory',$s)+['records'=>$records,'returned'=>count($records),'examined_records'=>count($rows),
                 'skipped_source_scope_records'=>$skipped,'has_more'=>$more,'next_cursor'=>$next];
         });
@@ -255,6 +266,11 @@ final class MonthlyReplyQualityReadService
                 .' AND r.proposal_json IS NOT NULL AND '.$at.'>=? AND '.$at.'<=?';
         }
         $bindings=['anytour',gmdate('Y-m-d H:i:s',$s['f']),gmdate('Y-m-d H:i:s',$s['t'])];
+        if($lane==='prepared'&&$id===null&&!empty($s['pending'])){
+            require_once __DIR__.'/ManagerGhostReviewService.php';
+            $where.=' AND EXISTS (SELECT 1 '.ManagerGhostReviewService::archive().' AND p.job_id=r.job_id
+                AND NOT EXISTS (SELECT 1 FROM manager_ghost_astra_reviews a WHERE '.ManagerGhostAstraService::CURRENT.'))';
+        }
         if($id!==null){
             if(preg_match($lane==='manual'?'/\A[a-f0-9]{32}\z/D':'/\A[a-f0-9]{64}\z/D',$id)!==1)self::fail('stale_cursor');
             $where.=' AND '.$idColumn.'=?';$bindings[]=$id;
@@ -293,6 +309,24 @@ final class MonthlyReplyQualityReadService
             ." FROM conversations c JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id AND cc.project_key=c.project_key AND cc.channel=c.channel"
             ." JOIN projects p ON p.project_key=c.project_key WHERE c.id=? AND c.project_key=? AND p.is_active=1 AND c.is_test=0 AND c.channel IN ('max','telegram') AND NOT ".InternalOwnerDialogueScope::conversationSql('c'),[$id,'anytour'])->fetch(PDO::FETCH_ASSOC);
         return $row===false?null:$row;
+    }
+
+    /** Reproduce the two exact quality_history projections without exposing the private input. */
+    public static function preparedDigests(PDO $pdo,string $job): ?array
+    {
+        if(PHP_SAPI!=='cli'||ProjectConfig::projectId()!=='anytour'||!$pdo->inTransaction())return null;
+        $reader=new self($pdo,null,null);
+        $reader->deadline=microtime(true)+5;
+        $row=$reader->q('SELECT job_id AS id,proposal_sha256 AS stored_hash,'.$reader->length('proposal_json')
+            .' AS payload_bytes FROM manager_prepared_replies WHERE job_id=? AND project_key=?',[$job,'anytour'])->fetch(PDO::FETCH_ASSOC);
+        if(!$row)return null;
+        $digests=[];
+        foreach(['answer','input'] as $section){
+            $data=$reader->loadJson('prepared',$row,$section);
+            if($data['availability']!=='available')return null;
+            $digests[]=hash('sha256',self::json($reader->minimize($data['value'])));
+        }
+        return $digests;
     }
 
     private function loadJson(string $lane,array $row,string $section): array

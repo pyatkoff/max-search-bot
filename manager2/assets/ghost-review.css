@@ -92,6 +92,10 @@ details[open].roster > summary::after, details[open].archive-entry > summary::af
 .team-actions .hint { margin-right: auto }
 .team-actions .primary { width: auto }
 .archive[inert] { opacity: .5 }
+.archive-heading h2 { margin-right: auto }
+.astra-filter[aria-pressed=true] { border-color: var(--forest); color: white; background: var(--forest) }
+.astra-filter[aria-pressed=true]:enabled:hover { background: #25624f }
+.astra-filter[aria-pressed=true]::before { content: '✓ '; }
 .pager { justify-content: space-between }
 .entries + .pager { margin-top: 16px; justify-content: center }
 .archive-entry + .archive-entry { border-top: 1px solid var(--line) }
@@ -101,11 +105,17 @@ details[open].roster > summary::after, details[open].archive-entry > summary::af
 .archive-entry .grid .card { padding: 16px }
 .roster > summary:hover, .archive-entry > summary:hover { background: var(--wash); border-radius: 12px }
 .count { font-size: 13px; padding: 5px 10px; white-space: nowrap; border-radius: 8px; background: var(--wash) }
-.count.dispute { color: #854407; background: #fff3da }
+.count.dispute, .count.differs { color: #854407; background: #fff3da }
 .count.blind { color: #244b66; background: #e6f0f8 }
 .excerpt { display: grid; min-width: 0; gap: 4px }
 .excerpt > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; unicode-bidi: plaintext }
 .excerpt > span { color: var(--muted); font-weight: 400 }
+.diff-note { margin: 0; color: #854407; font-weight: 600 }
+.astra-report { padding: 12px; background: var(--paper); border-radius: 10px }
+.astra-report p:not(:first-child) { margin-top: 6px }
+.astra-counts, .vote-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px }
+.astra-counts { color: var(--forest); margin-top: 8px; font-size: 13px; font-weight: 600 }
+.vote-heading { justify-content: space-between }
 .vote { padding-top: 14px; border-top: 1px solid var(--line) }
 .vote > * + * { margin-top: 6px }
 @media (min-width: 761px) and (max-width: 950px) {
@@ -117,6 +127,7 @@ details[open].roster > summary::after, details[open].archive-entry > summary::af
   header { min-height: 56px }
   main { padding-top: 18px }
   .intro { gap: 6px; flex-direction: column; align-items: flex-start }
+  .astra-filter { width: 100% }
   .archive-entry > summary { grid-template-columns: 1fr auto auto; gap: 8px }
   .excerpt { grid-column: 1 / -1; grid-row: 2 }
   .pager { width: 100% }
