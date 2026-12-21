@@ -8,7 +8,8 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     require_once dirname(__DIR__,2).'/services/Manager3IdeaFeed.php';
     $pdo = preparedReplyFixture();
     preparedReplyPortraitSchema($pdo);
-    $pdo->mutate("ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40);
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome VARCHAR(32);
+        ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40);
         CREATE TABLE manager_task_promises(task_id INTEGER PRIMARY KEY,conversation_id INTEGER,kind VARCHAR(32));
         CREATE INDEX ix_ideas_task ON lead_tasks(conversation_id,assigned_manager_id)");
     $ddl = file_get_contents(dirname(__DIR__,2).'/migrations/121_sol_dialogue_assessments.sql');
@@ -47,9 +48,14 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $row = $read()['conversations'][0];
     preparedReplyCheck('Ideas preserves the earliest open promise through a status reply and thanks',
         $row['idea'] === ['action'=>'promise','reason'=>'overdue','ghost'=>false,'at'=>$iso(-300)]);
+    $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json) VALUES
+        (7,101,'inbound','customer','Бронируйте этот тур!','telegram',".$stamp(-40).")");
+    $row = $read()['conversations'][0];
+    preparedReplyCheck('Ideas promotes a direct booking in the same chat without erasing its promised deadline',
+        $row['idea']['action']==='check_booking' && $row['idea']['reason']==='booking' && $row['idea']['at']===$iso(-300));
     $pdo->mutate("UPDATE lead_tasks SET status='done' WHERE id=1;
         INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel) VALUES
-            (7,101,'outbound','manager','Отправлено','telegram')");
+            (8,101,'outbound','manager','Отправлено','telegram')");
     $row = $read()['conversations'][0];
     preparedReplyCheck('Ideas removes answered questions but keeps the next plan',
         $row['idea'] === ['action'=>'task','reason'=>'planned','ghost'=>false,'at'=>$iso(3600)]);
@@ -81,9 +87,10 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $page = $read();
     $queryCount = count($pdo->executed)-$start;
     $ids = array_column($page['conversations'], 'id');
-    preparedReplyCheck('Ideas ranks the entire admitted cohort before the top 100, keeping urgent support above sales',
+    preparedReplyCheck('Ideas ranks support then booking above a late selection across the entire admitted cohort',
         !in_array(409, array_column($ordinary,'id'),true) && $page['has_more'] && count($ids) === 100
-        && array_slice($ids,0,5) === [414,410,409,415,411] && !in_array(412,$ids,true) && !in_array(413,$ids,true));
+        && array_slice($ids,0,5) === [410,409,414,415,411] && !in_array(412,$ids,true) && !in_array(413,$ids,true)
+        && $page['conversations'][4]['idea']['reason'] === 'new_request');
     preparedReplyCheck('Ideas stays batched and read-only and keeps ordinary inbox order and projection intact',
         $queryCount < 100 && $pdo->cacheWrites === $writes && $pdo->sourceWriteAttempts === 0
         && preparedReplySourceState($pdo) === $before && Manager3InboxSnapshot::read($viewer)['conversations'] === $ordinary);
@@ -104,4 +111,94 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         $changed = true;
     }
     preparedReplyCheck('Ideas never returns a moved task, and a content-only race does not revoke the chat', $changed);
+})();
+
+(static function(): void {
+    $pdo = preparedReplyFixture();
+    preparedReplyPortraitSchema($pdo);
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome VARCHAR(32);
+        ALTER TABLE customer_channels ADD COLUMN external_chat_id VARCHAR(64);
+        ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40);
+        CREATE TABLE manager_task_promises(task_id INTEGER PRIMARY KEY,conversation_id INTEGER,kind VARCHAR(32));
+        CREATE TABLE manager_send_attempts(conversation_id INTEGER,state VARCHAR(16),result_json TEXT,updated_at TEXT);
+        CREATE TABLE manager_request_profiles(conversation_id INTEGER,version INTEGER,trip_id TEXT,boundary_message_id INTEGER,
+            manager_id INTEGER,context_sha256 TEXT,profile_json TEXT,profile_sha256 TEXT,created_at TEXT,PRIMARY KEY(conversation_id,version));
+        UPDATE conversations SET closed_at='2026-11-01 10:00:00' WHERE id=101");
+    ProjectAccessService::initializeReadOnly();
+    $now = strtotime('2026-12-20 09:00:00 UTC');
+    $day = 86400;
+    $stamp = static fn(int $at,array $meta=[])=>json_encode(ConversationRecordClock::stamp($meta,$at),JSON_THROW_ON_ERROR);
+    $utc = static fn(int $at)=>gmdate('Y-m-d H:i:s',$at);
+    $seed = static function(int $cid,string $stage,int $days,string $text,?string $date=null,string $reply='Понял, спасибо')
+        use($pdo,$now,$day,$stamp,$utc): void {
+        $touch = $now-$days*$day;
+        $id = $cid*100;
+        $source = ['id'=>$id,'direction'=>'inbound','sender_type'=>'customer','text'=>$text,
+            'created_at'=>$utc($touch-120),'metadata'=>$stamp($touch-120)];
+        $boundary = [ManagerReplyQueueService::SEND_BOUNDARY=>['version'=>1,'customer_message_id'=>$id,'request_event_id'=>0]];
+        $pdo->mutate("INSERT INTO customer_channels VALUES($cid,10,'anytour','telegram','guest$cid','room$cid');
+            INSERT INTO conversations(id,customer_id,customer_channel_id,project_key,source_id,channel,status,manager_id,
+                lead_stage_key,started_at,last_message_at,external_chat_id)
+                VALUES($cid,10,$cid,'anytour',0,'telegram','manager',1,'$stage','2025-01-01 10:00:00','".$utc($touch)."','room$cid');
+            INSERT INTO messages VALUES
+                ($id,$cid,'inbound','customer',".$pdo->quote($text).",'".$source['created_at']."','telegram',"
+                    .$pdo->quote($source['metadata']).",'guest$cid','in$cid'),
+                (".($id+1).",$cid,'outbound','manager',".$pdo->quote($reply).",'".$utc($touch)."','telegram',"
+                    .$pdo->quote($stamp($touch,$boundary)).",'1','out$cid')");
+        if ($date === null) return;
+        $fields = ManagerRequestProfile::normalize(['dates'=>['value'=>$date,'kind'=>'customer_statement','importance'=>'hard',
+            'note'=>'','source_id'=>$id,'quote'=>$date]], [$id=>ManagerRequestProfileService::messageSource($source)],$id);
+        $json = json_encode(['schema_version'=>1,'label'=>'Проверка','fields'=>$fields],ManagerRequestProfile::FLAGS);
+        $pdo->mutate("INSERT INTO manager_request_profiles VALUES($cid,1,'".str_repeat('a',32)."',$id,1,'"
+            .str_repeat('b',64)."',".$pdo->quote($json).",'".hash('sha256',$json)."','".$utc($touch-60)."')");
+    };
+    $booking = static function(int $cid,string $terms) use($pdo): void {
+        $record = ['schema'=>1,'source_key'=>'web:5',
+            'binding'=>['project_key'=>'anytour','customer_id'=>10,'channel'=>'telegram','external_chat_id'=>'room'.$cid],
+            'source'=>['kind'=>'web','id'=>5,'demo'=>false,'choice'=>['inquiry_id'=>5,'public_offer'=>['nights'=>7]]],
+            'revision'=>1,'actor_id'=>1,'fields'=>['state'=>'confirmed','amount'=>'120000','currency'=>'RUB',
+                'available'=>true,'checked_at'=>'2025-01-01T10:00:00Z','verification_source'=>'operator',
+                'terms'=>$terms,'customer_agreed'=>true,'agreement_evidence'=>'yes','operator'=>'operator',
+                'booking_reference'=>'PRIVATE','confirmed_at'=>'2025-01-01T22:00:00Z']];
+        $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,actor_id)
+            VALUES($cid,$cid,'tour_booking_record','manager',".$pdo->quote(json_encode($record,JSON_THROW_ON_ERROR)).",1)");
+    };
+    $read = static fn(int $delta=0)=>array_column(Manager3IdeaFeed::page($pdo,1,'manager',$utc($now+$delta)),'idea','id');
+    foreach ([7=>2,8=>3,21=>3,22=>7,60=>7,61=>14] as $left=>$gap) {
+        $date = gmdate('d.m.Y',$now+$left*$day);
+        $seed(200+$left,'waiting_customer',$gap,'Вылет '.$date,$date);
+    }
+    preparedReplyCheck('Ideas uses elapsed days for contact, calendar days for departure and closest departure first',
+        !$read(-1) && array_keys($read())===[207,208,221,222,260,261] && $read()[221]['reason']==='near_departure'
+        && $read()[222]['reason']==='later_departure' && !isset($read(7*$day)[207]));
+    $seed(270,'won',8,'Спасибо');
+    $booking(270,"Возвращение 18.12.2026");
+    $seed(271,'follow_up',7,'Напишите мне о турах на НГ',null,'Туров на НГ пока нет, напишу позже');
+    $seed(272,'working',30,'Интересуют туры по РБ');
+    $seed(273,'won',60,'Спасибо');
+    $booking(273,"Раннее бронирование\nВозвращение 10.11.2026");
+    $seed(274,'won',2,'Спасибо',null,'Как вы отдохнули?');
+    $booking(274,"Возвращение 18.12.2026");
+    $seed(275,'working',38,'Напомните о турах на Новый год',null,'Напоминаю о турах на Новый год');
+    $seed(276,'working',38,'Интересуют туры по РБ, но больше не пишите');
+    $seed(277,'working',40,'Интересуют туры по РБ');
+    $pdo->mutate("INSERT INTO manager_send_attempts(conversation_id,state) VALUES(277,'processing')");
+    $ideas = $read();
+    preparedReplyCheck('Ideas interleaves once per dialogue, suppressing a prior reminder, refusal and pending send',
+        array_keys($ideas)===[207,208,221,270,222,260,261,271,273,272]
+        && $ideas[270]===['action'=>'ask_review','reason'=>'returned','ghost'=>false,'day'=>'2026-12-18']
+        && $ideas[271]['action']==='new_year' && $ideas[272]['reason']==='early_interest' && $ideas[273]['reason']==='past_early');
+    preparedReplyCheck('Ideas asks about a return on Moscow days two and three only and respects seasonal windows',
+        !isset($read(-43201)[270]) && isset($read(-43200)[270]) && isset($read(129599)[270])
+        && !isset($read(129600)[270]) && !isset($read(-1)[271]) && !isset($read(-1)[272]) && !isset($read(11*$day)[271]));
+    $pdo->mutate("INSERT INTO messages VALUES
+        (30000,207,'inbound','customer','Готовы бронировать!','".$utc($now)."','telegram',".$pdo->quote($stamp($now)).",'guest207','in'),
+        (30001,208,'outbound','manager','Сверяю цену','".$utc($now)."','telegram',".$pdo->quote($stamp($now,[ManagerReplyQueueService::SEND_BOUNDARY=>
+            ['version'=>1,'customer_message_id'=>20800,'request_event_id'=>0]])).",'1','out');
+        INSERT INTO lead_tasks VALUES(900,272,1,'open','".$utc($now+600)."')");
+    $ideas = $read();
+    preparedReplyCheck('Ideas replaces follow-ups on new input, schedule or contact and rechecks the shortening interval',
+        array_key_first($ideas)===207 && $ideas[207]['reason']==='booking' && !isset($ideas[208])
+        && $ideas[272]['action']==='task' && !isset($read(2*$day-1)[208]) && $read(2*$day)[208]['action']==='reprice'
+        && $pdo->sourceWriteAttempts===0 && $pdo->cacheWrites===0);
 })();

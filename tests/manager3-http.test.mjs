@@ -94,7 +94,8 @@ if (isset($_SERVER['HTTP_X_TEST_MEDIA'])) {
 if (isset($_SERVER['HTTP_X_TEST_OTHER_OWNER'])) $pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=101");
 if (isset($_SERVER['HTTP_X_TEST_DEMOTED'])) $pdo->mutate("UPDATE managers SET role='manager' WHERE id IN (2,3)");
 if ((json_decode(file_get_contents('php://input'),true)['action']??null)==='ideas') {
-    $pdo->mutate("ALTER TABLE conversation_events ADD COLUMN actor_id TEXT;
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome TEXT;
+        ALTER TABLE conversation_events ADD COLUMN actor_id TEXT;
         CREATE TABLE manager_task_promises(task_id INTEGER UNIQUE,conversation_id INTEGER,kind TEXT)");
     if (!isset($_SERVER['HTTP_X_TEST_RACE'])) $pdo->mutate('PRAGMA query_only=ON');
 }

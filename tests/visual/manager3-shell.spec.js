@@ -3428,7 +3428,7 @@ async function openSmartIdeas(page,width) {
     task_due_at:due,idea:{action:'promise',reason:'overdue',at:due,ghost:false}};
   const restricted={...task,id:9,display_name:'Денис',last_preview_text:'Больше не пишите',
     priority_reason:'recent',idea:{action:'task',reason:'restricted',ghost:false}};
-  const smartIdeas={conversations:[promise,booking,restricted]};
+  const smartIdeas={conversations:[booking,promise,restricted]};
   const inbox={conversations:[question,row(10,'Лена','Вылет в выходные?')]};
   const state=await openCoreInbox(page,null,{smartIdeas,inbox,question:question.last_preview_text,
     size:7,messageAge:180000,prepared:true,draft:'Пример личной подсказки'});
@@ -3437,8 +3437,9 @@ async function openSmartIdeas(page,width) {
     const updated=sameTurn?{...booking,idea:{...booking.idea,since:'2026-12-15T10:00:00Z'}}
       :{...booking,latest_message_id:12,last_preview_text:'Вылет только утром',
         idea:{action:'reply',reason:'incoming',ghost:false}};
-    smartIdeas.conversations=[promise,{...row(11,'Катя','Вылет сегодня, нужна помощь'),
-      idea:{action:'reply',reason:'urgent',ghost:false,since:'2026-12-15T09:55:00Z'}},updated,restricted];
+    const earlier={...row(11,'Катя',sameTurn?'Готова бронировать, вылет из Москвы':'Вылет сегодня, нужна помощь'),
+      idea:{action:sameTurn?'check_booking':'reply',reason:sameTurn?'booking':'urgent',ghost:false,since:'2026-12-15T09:55:00Z'}};
+    smartIdeas.conversations=sameTurn?[earlier,updated,promise,restricted]:[promise,earlier,updated,restricted];
     await page.clock.fastForward(5100);
   }};
 }
@@ -3447,10 +3448,11 @@ for(const width of [390,430,768,1440]) {
   base('Manager3 smart Ideas preserves server rank and search, and stops polling in Dialogues at '+width,async({page})=>{
     const {rows,calls,errors,advance}=await openSmartIdeas(page,width);
     expect(calls.map(x=>x[0])).toEqual(['session','ideas']);
-    await expect(rows.locator('strong')).toHaveText(['Анна','Гость','Денис']);
-    await expect(rows.first()).toHaveAttribute('data-reason','overdue');
-    for (const text of ['Проверить обещание','Просрочено','12:30']) await expect(rows.first()).toContainText(text);
-    for (const text of ['Проверить условия брони','Сейчас','Ghost готов']) await expect(rows.nth(1)).toContainText(text);
+    await expect(rows.locator('strong')).toHaveText(['Гость','Анна','Денис']);
+    await expect(rows.first()).toHaveAttribute('data-reason','booking');
+    for (const text of ['Проверить условия брони','Готовы бронировать','Сейчас','Ghost готов']) await expect(rows.first()).toContainText(text);
+    await expect(rows.nth(1)).toHaveAttribute('data-reason','overdue');
+    for (const text of ['Проверить обещание','Просрочено','12:30']) await expect(rows.nth(1)).toContainText(text);
     await expect(rows.last()).toContainText('Не писать');
     await expect(page.locator('body')).not.toContainText('Пример личной подсказки');
     await bounded(page);
@@ -3480,16 +3482,17 @@ for(const width of [390,430,768,1440]) {
 
   base('Manager3 smart Ideas keeps the active conversation and draft through a reorder at '+width,async({page})=>{
     const {rows,calls,errors,advance}=await openSmartIdeas(page,width);
-    await rows.nth(1).click();
+    await rows.first().click();
     await expect(page.locator('#m3in-ghost-text')).toHaveText('Пример личной подсказки');
     await page.locator('.m3in-write').click();
     const field=page.locator('.m3in-compose textarea');
     await field.fill('Проверю утренние рейсы');
     await field.evaluate(node=>node.setSelectionRange(8,16));
     await advance({sameTurn:true});
-    await expect(rows.nth(1)).toContainText('Катя');
-    await expect(rows.nth(2)).toHaveAttribute('aria-pressed','true');
-    await expect(rows.nth(2)).toContainText('13:00');
+    await expect(rows.first()).toContainText('Катя');
+    await expect(rows.first()).not.toContainText('Ghost готов');
+    await expect(rows.nth(1)).toHaveAttribute('aria-pressed','true');
+    await expect(rows.nth(1)).toContainText('13:00');
     await expect(field).toBeFocused();
     await expect(field).toHaveValue('Проверю утренние рейсы');
     expect(await field.evaluate(node=>[node.selectionStart,node.selectionEnd])).toEqual([8,16]);
@@ -3499,6 +3502,66 @@ for(const width of [390,430,768,1440]) {
     expect(errors).toEqual([]);
   });
 }
+
+base.describe('Manager3 smart Ideas travel follow-ups',()=>{
+  // A Moscow calendar day must not slide backwards on a manager's device.
+  base.use({timezoneId:'America/Los_Angeles'});
+  for (const width of [390,1440]) {
+    base('shows first replies, travel dates and seasonal reasons without sending at '+width,async({page})=>{
+      await page.clock.install();
+      const row=(id,display_name,action,reason,day)=>({id,display_name,channel:'telegram',project_key:'anytour',
+        last_preview_text:'Обсуждали поездку',message_day:'2026-10-19',priority_reason:'recent',
+        next_action:action==='reply'?'reply':'review',idea:{action,reason,ghost:false,...(day?{day}:{})}});
+      const conversations=[
+        row(1,'Иван','reply','new_request'),
+        row(2,'Анна','reprice','near_departure','2026-12-31'),
+        row(3,'Борис','reprice','later_departure','2027-03-01'),
+        row(4,'Вера','ask_review','returned','2026-12-20'),
+        row(5,'Глеб','early_booking','early_interest'),
+        row(6,'Дина','early_booking','past_early'),
+        row(7,'Егор','new_year','holiday_interest')
+      ];
+      const {calls,errors}=await openCoreInbox(page,null,{smartIdeas:{conversations}});
+      await page.setViewportSize({width,height:800});
+      const rows=page.locator('.m3in-row');
+      await expect(rows.locator('strong')).toHaveText(conversations.map(row=>row.display_name));
+      for (const [i,row] of conversations.entries()) await expect(rows.nth(i)).toHaveAttribute('data-reason',row.idea.reason);
+      await expect(rows.first()).toContainText('Первый ответ');
+      for (const i of [1,2]) {
+        await expect(rows.nth(i)).toContainText('Актуализировать цену');
+        await expect(rows.nth(i)).toContainText('Вылет');
+      }
+      await expect(rows.nth(1)).toContainText(/31\s+дек.*до 3 недель/iu);
+      await expect(rows.nth(2)).toContainText(/1\s+мар.*ждём решения/iu);
+      await expect(rows.nth(3)).toContainText('Узнать, как прошла поездка');
+      await expect(rows.nth(3)).toContainText(/отзыв на картах/iu);
+      await expect(rows.nth(3)).toContainText(/20\s+дек/iu);
+      for (const i of [4,5]) {
+        await expect(rows.nth(i)).toContainText(/раннее бронирование/iu);
+        await expect(rows.nth(i)).toContainText(/предоплату/iu);
+      }
+      await expect(rows.nth(4)).toContainText('Ранее интересовались');
+      await expect(rows.nth(5)).toContainText('Уже бронировали заранее');
+      await expect(rows.last()).toContainText(/на Новый год/iu);
+      await expect(page.locator('.m3in-ready,.m3in-ghost')).toHaveCount(0);
+      await expect(page.getByRole('button',{name:/^(?:отправить|автоотправка)/iu})).toHaveCount(0);
+      await bounded(page);
+      const labels=page.locator('.m3in-row .m3in-action,.m3in-row .m3in-date');
+      await expect(labels).toHaveCount(conversations.length*2);
+      expect(await labels.evaluateAll(nodes=>nodes.every(node=>node.clientHeight>0 &&
+        node.scrollWidth<=node.clientWidth+1 && node.scrollHeight<=node.clientHeight+1))).toBe(true);
+
+      // Changing only the approved travel day must invalidate the previous row.
+      conversations[1].idea.day='2027-01-01';
+      await page.clock.fastForward(5100);
+      await expect(rows.nth(1)).toContainText(/1\s+янв/iu);
+      await expect(rows.nth(1)).not.toContainText(/31\s+дек/iu);
+      expect(calls[0][0]).toBe('session');
+      expect(calls.slice(1).every(([action])=>action==='ideas')).toBe(true);
+      expect(errors).toEqual([]);
+    });
+  }
+});
 
 // Only the synthetic, admitted page is eligible for monitoring. Neither API
 // receives a real message, credentials, or data from another conversation.

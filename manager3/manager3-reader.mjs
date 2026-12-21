@@ -30,14 +30,38 @@ const reasons = new Map([
   ['recent', 'Последняя активность']
 ]);
 
+const tripReasons = new Map([
+  ['reprice',['near_departure','later_departure']],
+  ['ask_review',['returned']],
+  ['early_booking',['early_interest','past_early']],
+  ['new_year',['holiday_interest']]
+]);
+
+// Keep the Moscow calendar day unchanged, even on a device in another time zone.
+function tripDay(value) {
+  requireValid(typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value));
+  const [year,month,day] = value.split('-').map(Number);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31,leap ? 29 : 28,31,30,31,30,31,31,30,31,30,31];
+  requireValid(year > 0 && day > 0 && day <= days[month-1]);
+  return value;
+}
+
 // An idea can explain ordering. Only the authenticated transcript supplies Ghost text.
 function ideaSummary(raw) {
   const {action,reason,ghost} = raw;
-  requireValid(['reply','clarify','check_offer','prepare_selection','check_booking','promise',
+  const idea = {action,reason,ghost};
+  const hasDay = Object.hasOwn(raw,'day');
+  if (tripReasons.has(action)) {
+    requireValid(tripReasons.get(action).includes(reason) && hasDay === ['reprice','ask_review'].includes(action)
+      && ghost === false && !Object.hasOwn(raw,'at') && !Object.hasOwn(raw,'since'));
+    if (hasDay) idea.day = tripDay(raw.day);
+    return Object.freeze(idea);
+  }
+  requireValid(!hasDay && ['reply','clarify','check_offer','prepare_selection','check_booking','promise',
     'task','assign','review'].includes(action));
   requireValid(['overdue','due','soon','planned','booking','urgent','waiting','incoming',
-    'restricted','review','unassigned'].includes(reason) && typeof ghost === 'boolean');
-  const idea = {action,reason,ghost};
+    'restricted','review','unassigned','new_request'].includes(reason) && typeof ghost === 'boolean');
   for (const key of ['at','since']) {
     if (!Object.hasOwn(raw,key)) continue;
     requireValid(parseMessageTime(raw[key]) !== null);

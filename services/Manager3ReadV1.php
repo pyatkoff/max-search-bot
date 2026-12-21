@@ -50,11 +50,32 @@ final class Manager3ReadV1
     private static function idea(mixed $value): array
     {
         if (!is_array($value)) throw new UnexpectedValueException('invalid_manager3_idea');
-        $idea = self::fields($value, ['action','reason','ghost'], ['at','since']);
-        if (!in_array($idea['action'], ['reply','clarify','check_offer','prepare_selection','check_booking',
+        $idea = self::fields($value, ['action','reason','ghost'], ['at','since','day']);
+        $tripReasons = match ($idea['action']) {
+            'reprice' => ['near_departure','later_departure'],
+            'ask_review' => ['returned'],
+            'early_booking' => ['early_interest','past_early'],
+            'new_year' => ['holiday_interest'],
+            default => null,
+        };
+        $hasDay = array_key_exists('day', $idea);
+        if ($tripReasons !== null) {
+            $needsDay = in_array($idea['action'], ['reprice','ask_review'], true);
+            if (!in_array($idea['reason'], $tripReasons, true) || $hasDay !== $needsDay
+                || $idea['ghost'] !== false || array_key_exists('at', $idea) || array_key_exists('since', $idea)) {
+                throw new UnexpectedValueException('invalid_manager3_idea');
+            }
+            // This is the trip's Moscow calendar day, independent of the UTC task clock.
+            if ($hasDay && (!is_string($idea['day']) || !preg_match('/\A(\d{4})-(\d\d)-(\d\d)\z/', $idea['day'], $m)
+                || !checkdate((int)$m[2], (int)$m[3], (int)$m[1]))) {
+                throw new UnexpectedValueException('invalid_manager3_idea_day');
+            }
+            return $idea;
+        }
+        if ($hasDay || !in_array($idea['action'], ['reply','clarify','check_offer','prepare_selection','check_booking',
                 'promise','task','assign','review'], true)
             || !in_array($idea['reason'], ['overdue','due','soon','planned','booking','urgent','waiting',
-                'incoming','restricted','review','unassigned'], true)
+                'incoming','restricted','review','unassigned','new_request'], true)
             || !is_bool($idea['ghost'])) throw new UnexpectedValueException('invalid_manager3_idea');
         foreach (['at','since'] as $key) {
             if (!array_key_exists($key, $idea)) continue;

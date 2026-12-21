@@ -47,11 +47,50 @@ foreach ([[$legacy,'test',400],[$app,'revoked',403]] as [$port,$csrf,$status]) {
     try { $read($port,true,$csrf); throw new LogicException('unexpected access'); }
     catch (Manager3ReadDenied $e) { if ($e->getCode() !== $status) throw $e; }
 }
-foreach ([null, [], ['action'=>'reply'], ['action'=>'raw']+$idea, ['reason'=>'hidden']+$idea,
+$invalid = [null, [], ['action'=>'reply'], ['action'=>'raw']+$idea, ['reason'=>'hidden']+$idea,
     ['ghost'=>1]+$idea, ['at'=>'2027-02-29T09:00:00Z']+$idea, ['since'=>null]+$idea,
-    ['since'=>'2028-02-29 10:00:00']+$idea, ['at'=>'2028-02-29T24:00:00Z']+$idea] as $bad) {
+    ['since'=>'2028-02-29 10:00:00']+$idea, ['at'=>'2028-02-29T24:00:00Z']+$idea];
+$valid = [];
+$day = '2028-02-29';
+foreach (['reply','clarify','check_offer','prepare_selection','check_booking','promise','task','assign','review'] as $action) {
+    $current = ['action'=>$action,'reason'=>'new_request'] + $idea;
+    $valid[] = $current;
+    $invalid[] = $current + ['day'=>$day];
+}
+$pairs = ['reprice'=>['near_departure','later_departure'], 'ask_review'=>['returned'],
+    'early_booking'=>['early_interest','past_early'], 'new_year'=>['holiday_interest']];
+foreach ($pairs as $action=>$allowed) {
+    $dated = in_array($action, ['reprice','ask_review'], true);
+    foreach (array_merge(['waiting','new_request'], ...array_values($pairs)) as $reason) {
+        $summary = ['action'=>$action,'reason'=>$reason,'ghost'=>false];
+        $current = $dated ? $summary + ['day'=>$day] : $summary;
+        if (!in_array($reason, $allowed, true)) {
+            $invalid[] = $current;
+            continue;
+        }
+        $valid[] = $current;
+        $invalid[] = ['action'=>'reply'] + $summary;
+        $invalid[] = $dated ? $summary : $summary + ['day'=>$day];
+        $invalid[] = ['ghost'=>true] + $current;
+        $invalid[] = ['ghost'=>0] + $current;
+        foreach (['at','since'] as $key) {
+            $invalid[] = $current + [$key=>$idea[$key]];
+            $invalid[] = $current + [$key=>null];
+        }
+        if ($dated) foreach ([null,20280229,'0000-01-01','2100-02-29','2028-04-31','2028-2-29',
+            '2028-13-01',$day.'T00:00:00Z',$day."\n"] as $badDay) $invalid[] = $summary + ['day'=>$badDay];
+    }
+}
+foreach ($valid as $expected) {
+    $app->page['conversations'][0]['idea'] = $expected + ['draft'=>'private','score'=>100];
+    $smart['conversations'][0]['idea'] = $expected;
+    if ($read($app,true) !== [$smart,null] || $read($app,false) !== [$page,null]) {
+        throw new LogicException('unexpected trip idea projection');
+    }
+}
+foreach ($invalid as $bad) {
     $app->page['conversations'][0]['idea'] = $bad;
     try { $read($app,true); throw new LogicException('malformed idea accepted'); }
     catch (UnexpectedValueException $expected) {}
 }
-echo "PASS Manager3 ideas optional port, projection, denial and timestamp validation\n";
+echo "PASS Manager3 ideas optional port, projection, denial, trip dates and timestamp validation\n";

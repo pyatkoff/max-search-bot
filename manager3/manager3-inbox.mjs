@@ -2026,11 +2026,23 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   const ideaLabels={
     reply:'Ответить туристу',clarify:'Уточнить детали',check_offer:'Проверить предложение',
     prepare_selection:'Подготовить подборку',check_booking:'Проверить условия брони',
-    promise:'Проверить обещание',task:'Проверить задачу',assign:'Найти ответственного',review:'Проверить переписку'
+    promise:'Проверить обещание',task:'Проверить задачу',assign:'Найти ответственного',review:'Проверить переписку',
+    reprice:'Актуализировать цену и уточнить решение',ask_review:'Узнать, как прошла поездка',
+    early_booking:'Проверить раннее бронирование',new_year:'Напомнить о турах на Новый год'
   };
-  function smartReason({reason,at,since}) {
+  function smartReason({reason,at,since,day}) {
+    if (reason==='near_departure' || reason==='later_departure') {
+      return 'Вылет '+calendarDay(day)+(reason==='near_departure'?' · осталось до 3 недель':' · ждём решения');
+    }
+    if (reason==='returned') return 'Возврат по плану '+calendarDay(day)+' · попросить отзыв на картах';
+    if (reason==='early_interest' || reason==='past_early') {
+      return (reason==='past_early'?'Уже бронировали заранее':'Ранее интересовались')+
+        ' · сверить скидку и минимальную предоплату';
+    }
+    if (reason==='holiday_interest') return 'Спрашивали о праздниках · проверить актуальные варианты';
     const labels={overdue:'Просрочено',due:'Срок наступил',soon:'Скоро срок',planned:'В плане',
-      booking:'Интерес к брони',urgent:'Срочный вопрос',waiting:'Ждёт ответа',incoming:'Новое сообщение',
+      booking:'Готовы бронировать',urgent:'Срочный вопрос',waiting:'Ждёт ответа',incoming:'Новое сообщение',
+      new_request:'Первый ответ',
       restricted:'Не писать',review:'Нужна проверка',unassigned:'Без менеджера'};
     const task=['overdue','due','soon','planned','restricted'].includes(reason);
     const wait=since && !task?(reason==='waiting'?' с ':' · ждёт с ')+briefTime(since)+' МСК':'';
@@ -2063,7 +2075,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   const decisions=new Map();
   let wake, inboxRequestedAt=0, inboxCheckedAt=0;
   const optional=row=>row.action==='reply' && row.priority==='recent' && !!row.latest &&
-    !row.idea?.at && !['booking','urgent'].includes(row.idea?.reason);
+    !row.idea?.at && !['booking','urgent','new_request'].includes(row.idea?.reason);
   function ideaActions(parent,row,item) {
     if (!ideas || !optional(row)) return;
     const controls=el('div','m3in-decide');

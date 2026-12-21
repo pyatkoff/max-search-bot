@@ -81,11 +81,26 @@ final class Manager3IdeaSignals
             $courtesy = empty($meta['attachments']) && empty($meta['linked_message'])
                 && empty($meta['forwarded']) && empty($meta['forward_origin'])
                 && preg_match('/\A\s*(?:спасибо(?:\s+большое)?|большое\s+спасибо|благодарю|и\s+вам)[!.…\s]*\z/iu', $text) === 1;
+            $direct = empty($meta['forwarded']) && empty($meta['forward_origin'])
+                && (empty($meta['linked_message']) || ($meta['linked_message']['type'] ?? null) === 'reply');
             $signals[$cid] = ['input_id'=>$input,'input_at'=>ConversationRecordClock::read($json),'courtesy'=>$courtesy,
+                'ready_to_book'=>$direct && self::bookingRequest($text),
                 'sol'=>null,'ghost_ready'=>false,'next_action'=>null];
         }
         if ($bursts) self::verifyBursts($pdo, $allowed, $bursts, $signals);
         return $signals;
+    }
+
+    // Most turns after handoff have no pre-handoff Sol forecast. Accept only
+    // direct decisions, never a click, a hypothetical price or a quoted offer.
+    private static function bookingRequest(string $text): bool
+    {
+        return preg_match('~\A\s*(?:(?:да|хорошо|мы|я|тогда)[,\s]+){0,2}(?:
+            (?:готов[аы]?|хочу|хотим|давайте)\s+(?:за)?бронировать
+            |(?:давайте\s+)?(?:за)?бронируем|(?:за)?бронируйте|забронируй(?:те)?
+            |готов[аы]?\s+(?:оплатить|внести\s+предоплату)
+            |(?:давайте\s+)?оформ(?:ляем|ляйте|лять)(?=\s+(?:этот\s+)?тур\b)
+        )(?:\s+(?:этот\s+)?(?:тур|вариант|отель))?(?:[,\s]+пожалуйста)?[.!…\s]*\z~iuxD',$text) === 1;
     }
 
     /** Delayed greeting after a burst. Require the exact queue boundary and at most

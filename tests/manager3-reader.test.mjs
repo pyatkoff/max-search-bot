@@ -500,6 +500,46 @@ test('invalid actions, reasons, Ghost flags and noncanonical deadlines cannot re
   assert.deepEqual(f.views.at(-1),{state:'unavailable'});
 });
 
+test('trip Ideas preserve a Moscow calendar day and reject mismatched actions, clocks and Ghost flags', async () => {
+  const day='2028-02-29', valid=[], invalid=[];
+  for (const action of ['reply','clarify','check_offer','prepare_selection','check_booking','promise','task','assign','review']) {
+    const current={...idea,action,reason:'new_request'};
+    valid.push(current);
+    invalid.push({...current,day});
+  }
+  const pairs={reprice:['near_departure','later_departure'],ask_review:['returned'],
+    early_booking:['early_interest','past_early'],new_year:['holiday_interest']};
+  for (const [action,allowed] of Object.entries(pairs)) {
+    const dated=['reprice','ask_review'].includes(action);
+    for (const reason of ['waiting','new_request',...Object.values(pairs).flat()]) {
+      const summary={action,reason,ghost:false};
+      const current=dated?{...summary,day}:summary;
+      if (!allowed.includes(reason)) {
+        invalid.push(current);
+        continue;
+      }
+      valid.push(current);
+      invalid.push({...summary,action:'reply'},dated?summary:{...summary,day},
+        {...current,ghost:true},{...current,ghost:0},{...current,at:idea.at},{...current,since:idea.since},
+        {...current,at:null},{...current,since:null});
+      if (dated) for (const badDay of [null,20280229,'0000-01-01','2100-02-29','2028-04-31','2028-2-29',
+        '2028-13-01',day+'T00:00:00Z',day+'\n']) invalid.push({...summary,day:badDay});
+    }
+  }
+  let page=valid;
+  const f=fixture({ideas:()=>({...list(),conversations:page.map((summary,i)=>({...row(i+1),
+    message_day:'2027-12-30',idea:{...summary,draft:'PRIVATE',score:100}}))})});
+  assert.equal(await f.reader.list('all',undefined,true),true);
+  assert.deepEqual(f.rows.map(r=>r.idea),valid);
+  assert.ok(f.rows.every(r=>r.day==='2027-12-30' && Object.isFrozen(r.idea)));
+  let applied=0;
+  for (const bad of invalid) {
+    page=[valid[0],bad];
+    assert.equal(await f.reader.refreshIdeas(()=>applied++),false,JSON.stringify(bad));
+  }
+  assert.equal(applied,0);
+});
+
 test('a ranked refresh preserves the active transcript and accepts only current list rows', async () => {
   let page=ideasPage(12,11);
   const signals=[];

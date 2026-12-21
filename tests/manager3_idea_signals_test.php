@@ -165,4 +165,14 @@ $r = $read();
 signalsCheck($r[1]['sol']===null && $r[1]['ghost_ready'],'missing optional forecast store does not suppress Ghost');
 $pdo->exec('DROP TABLE manager_prepared_replies');
 signalsCheck($read()[1]['input_id']===1000,'missing Ghost storage preserves current customer turn');
+foreach ([33=>'Готовы бронировать!',34=>'Давайте забронируем этот тур',35=>'Я готова оплатить.',
+    36=>'Мы не готовы бронировать',37=>'Готовы бронировать?',38=>'Бронируйте, если цена не вырастет',
+    39=>'Бронируйте!',40=>'Как забронировать?',41=>'«Бронируйте!»',42=>'Давайте оформлять тур',
+    43=>'Готовы внести предоплату!',44=>'Оформляем документы?'] as $cid=>$text) {
+    $add($cid,$cid*1000+1,$text,$cid===39 ? ['forwarded'=>true] : []);
+}
+$signals = $read();
+foreach (range(33,44) as $cid) {
+    signalsCheck(($signals[$cid]['ready_to_book'] ?? null) === ($cid<=35 || $cid===42 || $cid===43),'explicit booking only '.$cid);
+}
 echo "PASS Manager3 current-turn ranking signals, takeover proof, privacy, batch and optional stores\n";
