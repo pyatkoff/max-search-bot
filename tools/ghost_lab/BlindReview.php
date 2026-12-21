@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace GhostLab;
 
 if (PHP_SAPI !== 'cli') exit;
-require_once __DIR__.'/../../services/ManagerExternalBenchmarkTextRedactor.php';
+require_once __DIR__.'/../../services/ManagerGhostAuditService.php';
 
 /** Private, offline comparison. Requires the complete frozen group manifest, never a page of unrelated pairs. */
 final class BlindReview
@@ -72,18 +72,57 @@ final class BlindReview
             && !str_contains($text,'[') && \ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark($text)===$text;
     }
 
-    /** Caller passes an independently privacy-reviewed ManagerGhostAuditService sample and a local judge.
-     * Each presentation is independent. A stable preference still requires a factual pass.
-     * Only the caller sees the winning source. No text or disposition in the returned decision.
+    /**
+     * Trusted inputs from ManagerPreparedInputService::read and ManagerGhostReviewSource::read
+     * for the same job. The private owner checks permissions, origin and linkage independently.
+     * Raw samples cannot prove completeness. Rebuilding the text-only packet also detects any
+     * omitted image manifest, even when the displayed text matches.
      */
-    public static function compare(array $row, callable $judge): array
+    private static function matches(array $row, array $source): bool
     {
-        $ctx=$row['context']??[];
-        $messages=$ctx['messages']??[];
+        $input=$source['input']??null;
+        $review=$source['review']??null;
+        $packet=$input['prepared_packet']??null;
+        $pins=['job_id'=>$packet['job_id']??null,'input_sha256'=>$input['input_sha256']??null,
+            'receipt_id'=>$input['input_receipt']??null,'ghost_id'=>$review['ghost_id']??null,
+            'review_revision'=>$review['revision']??null];
+        foreach ($pins as $field=>$value) {
+            if (!is_string($value) || !preg_match('/^[a-f0-9]{64}$/D',$value) || ($row[$field]??null)!==$value) return false;
+        }
+        if (!\ManagerPreparedReplyService::isAutomaticJob($pins['job_id']) || ($input['available']??false)!==true
+            || ($input['provenance']??null)!=='server_issued_context' || ($review['incomplete']??true)!==false
+            || ($review['draft']??null)!==($row['sol_draft']??null) || !is_array($packet)
+            || ($input['input_evidence']['coverage']??null)!=='text_only') return false;
+        $e=\ManagerPreparedInputEvidence::capture($packet);
+        if (!$e || $e->hash()!==$pins['input_sha256']
+            || json_decode($e->input()->json(),true,64,JSON_THROW_ON_ERROR)!==$input['input_evidence']) return false;
+
+        $c=$packet['context'];
+        $post=$c['origin_posts']['current']??null;
+        if ($c['history_incomplete'] || $c['media_unread'] || $c['selections_link_unread'] || !empty($c['selection_snapshots'])
+            || !empty($c['reference_coverage']['payload_omitted']) || !empty($c['selection_coverage']['payload_omitted'])
+            || (isset($c['origin_posts']) && !is_array($c['origin_posts']))
+            || ($post!==null && (!is_array($post) || !empty($post['unavailable']) || !empty($post['media_unread'])
+                || !empty($post['text_truncated']) || !is_string($post['title']??null) || !is_string($post['text']??null)))) return false;
+        foreach ($c['messages'] as $m) {
+            if (($m['event_type']??null)!=='message' || !empty($m['text_truncated'])
+                || !empty($m['media_unread']) || !empty($m['selections_link_unread'])) return false;
+        }
+        $ctx=\ManagerGhostAuditService::context($c);
+        $shown=$ctx['origin_post']===null?'':trim(implode("\n",array_unique(array_values($ctx['origin_post']))));
+        return $ctx===($row['context']??null) && count($ctx['messages'])===count($c['messages'])
+            && ($review['messages']??null)===$ctx['messages'] && array_key_exists('post',$review)
+            && $review['post']===($shown===''?null:$shown);
+    }
+
+    /** No private pins, receipt, disposition or origin label enter either presentation. */
+    public static function compare(array $row, callable $judge, ?array $source=null): array
+    {
         $skip=['decision'=>'insufficient'];
-        if (($ctx['history_incomplete']??true)!==false || ($ctx['media_unread']??true)!==false
-            || !is_array($messages) || !array_is_list($messages) || !$messages || count($messages)>120
-            || (end($messages)['role']??'')!=='customer') return $skip;
+        if (!$source || !self::matches($row,$source)) return $skip;
+        $ctx=$row['context'];
+        $messages=$ctx['messages'];
+        if ((end($messages)['role']??'')!=='customer') return $skip;
         $input=['messages'=>[],'origin_post'=>null];
         foreach ($messages as $m) {
             if (!in_array($m['role']??null,['customer','manager','ai'],true) || !self::clean($m['text']??null)) return $skip;
