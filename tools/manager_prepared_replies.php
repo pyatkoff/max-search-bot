@@ -129,10 +129,6 @@ try {
     }
     if($automatic){
         try {
-            require_once dirname(__DIR__).'/services/ManagerGhostReviewService.php';
-            $delivered+=ManagerGhostReviewService::recoverRecent();
-        } catch(Throwable $ignored){$delivered['review_errors']=1;}
-        try {
             require_once dirname(__DIR__).'/services/ManagerGhostWarmup.php';
             ManagerGhostWarmup::sweep($pdo);
         } catch(Throwable $ignored){/* Failure here cannot invalidate completed work. */}
