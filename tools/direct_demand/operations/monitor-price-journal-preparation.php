@@ -153,7 +153,7 @@ function monitor_hook_prepare_history($stream,string $path,string $bundleSha,?in
         && monitor_hook_journal_generation($stream,$path)===$generation ? 'prepared' : 'changed';
 }
 
-/** The compiled #2208 prefix includes the complete history validator,
+/** The audited live XML prefix includes the complete history validator,
  * replay policy, TV1582 checks and cursor codec. A different prefix must
  * rebuild from the original journal. No reader accepts an old SHA directly. */
 function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,string $installed):?array
@@ -162,8 +162,8 @@ function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,str
     if ($bundleSha===$previous || realpath($installed)!==$installed || !is_file($installed)) return null;
     $source=file_get_contents($installed,false,null,0,2000001);
     if (!is_string($source) || strlen($source)>2000000 || hash('sha256',$source)!==$bundleSha
-        || strpos($source,'function monitor_hook_prepare_history(')!==952627
-        || hash('sha256',substr($source,0,952627))!=='619b3db4f71de5a6e49e22962046cb079a6bf12ccff79a4756a48df4c06c9f1d') return null;
+        || strpos($source,'function monitor_hook_prepare_history(')!==955679
+        || hash('sha256',substr($source,0,955679))!=='62f9fabb53166557e0f233258f0a1b8c1200e20bd4c557860c94c261bf2c4964') return null;
     $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);
     if ($history===null || $history['pin']['lines']<1 || $history['trailing_blank_lines']!==0) return null;
     return $prior;
