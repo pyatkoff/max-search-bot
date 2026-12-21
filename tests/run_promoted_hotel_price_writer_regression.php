@@ -640,4 +640,6 @@ promotedPriceReconciliationCase('telegram', static function (array $fixture): vo
     promotedPriceReconciliationHeld($fixture,'original_operation_held',null,0);
 });
 require_once __DIR__.'/promoted_hotel_price_scope_cases.php';
+require_once __DIR__.'/hotel_offer_feed_checks.php';
+runFeedChecks();
 echo "promoted hotel price editor regression passed\n";

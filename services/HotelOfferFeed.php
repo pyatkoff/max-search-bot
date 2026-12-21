@@ -1,0 +1,242 @@
+<?php
+
+declare(strict_types=1);
+
+/** Read-only projection of one catalogue revision onto the two existing YML templates. */
+final class HotelOfferFeed
+{
+    private const SOURCE = 'https://anytoour.ru/data/hotel-offers-v1.php?ids=all';
+    private const LIMIT = 4000000;
+    // Sorted newline-terminated list of tab-separated offer IDs and decoded tracking URLs.
+    private const ROUTES_SHA256 = '8632379137d0f13cd7c8273e818d2c08fd08a82414a1275fabcd34c58a977543';
+    private const IDS_SHA256 = '5b84ee86e689d780af568b99b3ae4caa88af9f5346b37498c68d351b2adabae4';
+    private const MEALS = [2 => 'Без питания', 3 => 'Завтраки', 4 => 'Завтрак и ужин',
+        5 => 'Полный пансион', 7 => 'Всё включено', 9 => 'Ультра всё включено'];
+    private const CATALOG = '~<yml_catalog date="(\d{4}-\d\d-\d\d \d\d:\d\d)">~';
+    private const PRICE = '~\n        <price>[0-9]+(?:\.[0-9]{1,2})?</price>\n        <currencyId>RUB</currencyId>~';
+    private const TERMS = '~\n\n💰 От [0-9 ,]+ ₽ за двоих\n✈️ Вылет из Москвы \d\d\.\d\d\.\d{4} · (?:[5-9]|1[0-4]) ночей'
+        . '\n👥 2 взрослых\n🛏 [^\n]+\n🍽 [^\n]+\nЦена найдена мониторингом \d\d\.\d\d\.\d{4}, \d\d:\d\d МСК\.'
+        . ' Стоимость и наличие могут измениться\.(?=\n\n|\z)~u';
+    private const MARKERS = '~💰|₽|Цена найдена мониторингом|Вылет из Москвы|Стоимость и наличие могут измениться~u';
+
+    private static function ensure(bool $valid, string $code): void
+    {
+        if (!$valid) throw new RuntimeException('hotel_feed_' . $code);
+    }
+
+    /** Fixed endpoint only. No request-derived headers, query, credentials, proxy or redirects. */
+    public static function snapshot(?int $timeoutSeconds = null): array
+    {
+        $timeout = min(12, $timeoutSeconds ?? 12);
+        self::ensure($timeout > 0, 'timeout');
+        $body = '';
+        $ch = curl_init(self::SOURCE);
+        self::ensure($ch !== false && curl_setopt_array($ch, [
+            CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS, CURLOPT_PROXY => '',
+            CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_CONNECTTIMEOUT => min(3, $timeout), CURLOPT_TIMEOUT => $timeout,
+            CURLOPT_HTTPHEADER => ['Accept: application/json', 'Cache-Control: no-cache'],
+            CURLOPT_WRITEFUNCTION => static function ($handle, string $data) use (&$body): int {
+                if (strlen($body) + strlen($data) > self::LIMIT) return 0;
+                $body .= $data;
+                return strlen($data);
+            },
+        ]), 'transport');
+        self::ensure(curl_exec($ch) === true && curl_getinfo($ch, CURLINFO_RESPONSE_CODE) === 200
+            && preg_match('~^application/json(?:;|$)~i', (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE)) === 1, 'source');
+        $snapshot = json_decode($body, true, 16, JSON_THROW_ON_ERROR);
+        self::ensure(is_array($snapshot), 'json');
+        self::prices($snapshot, time());
+        return $snapshot;
+    }
+
+    private static function exact(array $row, array $fields): void
+    {
+        foreach ($fields as $key => $value) {
+            self::ensure(array_key_exists($key, $row) && $row[$key] === $value, 'contract_' . $key);
+        }
+    }
+
+    private static function epoch($iso): int
+    {
+        self::ensure(is_string($iso) && strlen($iso) === 20 && ($value = strtotime($iso)) !== false
+            && gmdate('Y-m-d\TH:i:s\Z', $value) === $iso, 'timestamp');
+        return $value;
+    }
+
+    private static function moscow(int $epoch): DateTimeImmutable
+    {
+        return (new DateTimeImmutable('@' . $epoch))->setTimezone(new DateTimeZone('Europe/Moscow'));
+    }
+
+    /** An explicit no_fresh_observation erases both price and terms. A partial response fails the whole read. */
+    private static function prices(array $snapshot, int $now): array
+    {
+        self::exact($snapshot, [
+            'ok' => true, 'format' => 'anytour-hotel-monitor-prices-v1', 'catalogueVersion' => 'hotel-1330-v1',
+            'identityNamespace' => 'tourvisor', 'source' => 'scheduled_monitor', 'observationWindowHours' => 36,
+            'timeBasis' => 'database-relative; stored observation timezone is not asserted',
+            'supplierRequests' => 0, 'writes' => 0, 'automaticDispatch' => false, 'missingSemantics' => 'unknown_not_no_tours',
+        ]);
+        $generated = self::epoch($snapshot['generatedAt'] ?? null);
+        $clock = self::moscow($now);
+        self::ensure($generated <= $now + 60 && $generated >= $now - 120, 'clock');
+        $scope = $snapshot['scope'] ?? null;
+        $ids = $scope['tourvisorHotelIds'] ?? null;
+        $items = $snapshot['items'] ?? null;
+        self::ensure(is_array($scope) && is_array($ids) && is_array($items) && count($items) === 1330
+            && hash('sha256', json_encode($ids, JSON_THROW_ON_ERROR) . "\n") === self::IDS_SHA256, 'catalogue');
+        self::exact($scope, ['departureId' => 1, 'adults' => 2, 'childrenCount' => 0, 'currency' => 'RUB',
+            'nightsFrom' => 5, 'nightsTo' => 14, 'dateFrom' => $clock->modify('+1 day')->format('Y-m-d'),
+            'dateTo' => $clock->modify('first day of this month')->modify('+12 months -1 day')->format('Y-m-d')]);
+        $rows = $prices = [];
+        foreach ($ids as $index => $id) {
+            $item = $items[$index] ?? null;
+            $offers = $item['offers'] ?? null;
+            self::ensure(($item['tourvisorHotelId'] ?? null) === $id && is_array($offers) && count($offers) <= 1
+                && ($item['state'] ?? null) === ($offers ? 'observed' : 'no_fresh_observation'), 'item');
+            self::ensure(!$offers || is_array($offers[0] ?? null), 'minimum');
+            $rows[] = [$id, $offers[0]['recordId'] ?? null];
+            $prices['max_' . $id] = $offers ? self::terms($offers[0], $id, $scope, $generated, $now) : ['', ''];
+        }
+        self::ensure(is_string($snapshot['revision'] ?? null)
+            && hash('sha256', json_encode([$scope['dateFrom'], $scope['dateTo'], $rows], JSON_THROW_ON_ERROR))
+                === $snapshot['revision'], 'revision');
+        return $prices;
+    }
+
+    private static function terms(array $offer, int $id, array $scope, int $generated, int $now): array
+    {
+        self::exact($offer, ['tourvisorHotelId' => $id, 'departureId' => 1, 'adults' => 2, 'childrenCount' => 0,
+            'currency' => 'RUB', 'source' => 'scheduled_monitor', 'priceKind' => 'listing_observation',
+            'currentPriceVerified' => false, 'fullPackagePriceVerified' => false, 'fuelIncluded' => null, 'availabilityVerified' => false]);
+        $price = $offer['price'] ?? null;
+        $day = $offer['departureDate'] ?? null;
+        $nights = $offer['nights'] ?? null;
+        $meal = $offer['mealId'] ?? null;
+        $room = $offer['roomType'] ?? null;
+        self::ensure((is_int($price) || is_float($price)) && $price > 0 && $price < 1000000000
+            && abs($price * 100 - round($price * 100)) < 0.00001, 'amount');
+        self::ensure(is_string($day) && preg_match('~^\d{4}-\d\d-\d\d$~D', $day) === 1 && $day >= $scope['dateFrom']
+            && $day <= $scope['dateTo'] && checkdate((int)substr($day, 5, 2), (int)substr($day, 8), (int)substr($day, 0, 4))
+            && is_int($nights) && $nights >= 5 && $nights <= 14 && is_int($meal) && isset(self::MEALS[$meal])
+            && is_string($offer['tourId'] ?? null) && trim($offer['tourId']) !== '', 'terms');
+        self::ensure(is_string($room) && trim($room) !== '' && preg_match('~[\x00-\x1f\x7f\x{fffe}\x{ffff}]~u', $room) === 0
+            && preg_match(self::MARKERS, $room) === 0, 'room');
+        $age = $offer['ageSecondsAtExport'] ?? null;
+        $expires = self::epoch($offer['expiresAt'] ?? null);
+        self::ensure(is_int($age) && $age >= 0 && $age < 129600 && $expires > max($now, $generated)
+            && $expires - $generated <= min(900, 129600 - $age), 'age');
+        $identity = [];
+        foreach (['tourvisorHotelId','tourId','searchId','observationId','departureId','countryId','departureDate',
+            'nights','adults','childrenCount','mealId','roomId','roomType','operatorId','price','fuelCharge',
+            'currency','observedAtRaw','source','priceKind'] as $key) {
+            self::ensure(array_key_exists($key, $offer), 'identity');
+            $identity[$key] = $offer[$key];
+        }
+        self::ensure(hash('sha256', json_encode($identity, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR))
+            === ($offer['recordId'] ?? null), 'record');
+        $amount = rtrim(rtrim(number_format($price, 2, '.', ''), '0'), '.');
+        $label = rtrim(rtrim(number_format($price, 2, ',', ' '), '0'), ',');
+        $departure = implode('.', array_reverse(explode('-', $day)));
+        $seen = self::moscow($generated - $age)->format('d.m.Y, H:i');
+        $roomXml = htmlspecialchars($room, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+        return [
+            "\n        <price>$amount</price>\n        <currencyId>RUB</currencyId>",
+            "\n\n💰 От $label ₽ за двоих\n✈️ Вылет из Москвы $departure · $nights ночей\n👥 2 взрослых\n🛏 $roomXml\n🍽 "
+                . self::MEALS[$meal] . "\nЦена найдена мониторингом $seen МСК. Стоимость и наличие могут измениться.",
+        ];
+    }
+
+    /** Bind replacements to the complete set of approved IDs/links and plain XML elements. */
+    private static function routes(string $xml, string $file): array
+    {
+        self::ensure(in_array($file, ['hotel-posts-max.xml', 'hotel-posts-all.xml'], true)
+            && strlen($xml) <= self::LIMIT && str_starts_with($xml, '<?xml version="1.0" encoding="UTF-8"?>')
+            && substr_count($xml, '<?') === 1 && preg_match('~<!(?!\[CDATA\[)~', $xml) === 0
+            && !str_contains($xml, 'available=') && !str_contains($xml, 'xmlns'), 'template');
+        $doc = new DOMDocument();
+        self::ensure($doc->loadXML($xml, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING), 'xml');
+        $offers = (new DOMXPath($doc))->query('/yml_catalog/shop/offers/offer');
+        $total = $file === 'hotel-posts-max.xml' ? 1330 : 2919;
+        self::ensure($offers !== false && $offers->length === $total && $doc->getElementsByTagName('offer')->length === $total, 'count');
+        $routes = $seen = [];
+        foreach ($offers as $offer) {
+            $id = $offer->getAttribute('id');
+            self::ensure(!isset($seen[$id]) && $offer->attributes->length === 1 && preg_match('~^(max|tg)_[1-9]\d*$~D', $id) === 1, 'id');
+            $seen[$id] = true;
+            if (str_starts_with($id, 'tg_')) {
+                self::ensure($file === 'hotel-posts-all.xml'
+                    && $offer->getElementsByTagName('custom_label_0')->item(0)?->textContent === 'telegram', 'telegram');
+                continue;
+            }
+            $fields = [];
+            foreach ($offer->childNodes as $child) {
+                if ($child instanceof DOMText && trim($child->textContent) === '') continue;
+                $tag = $child->nodeName;
+                self::ensure($child instanceof DOMElement && !$child->hasAttributes() && !isset($fields[$tag])
+                    && $child->childNodes->length === 1 && ($child->firstChild->nodeType === XML_TEXT_NODE
+                        || ($tag === 'url' && $child->firstChild->nodeType === XML_CDATA_SECTION_NODE)), 'element');
+                $fields[$tag] = $child->textContent;
+            }
+            self::ensure(in_array(implode(',', array_diff(array_keys($fields), ['picture'])), [
+                'url,price,currencyId,description,categoryId,name,custom_label_0,custom_label_1',
+                'url,price,currencyId,categoryId,name,description,custom_label_0,custom_label_1',
+                'url,description,categoryId,name,custom_label_0,custom_label_1',
+                'url,categoryId,name,description,custom_label_0,custom_label_1',
+            ], true) && $fields['custom_label_0'] === 'max', 'fields');
+            $routes[$id] = $fields['url'];
+        }
+        ksort($routes, SORT_STRING);
+        $pins = '';
+        foreach ($routes as $id => $url) $pins .= "$id\t$url\n";
+        self::ensure(hash('sha256', $pins) === self::ROUTES_SHA256, 'routes');
+        return $routes;
+    }
+
+    private static function replace(string $block, string $price, string $terms): string
+    {
+        $stripped = preg_replace(self::PRICE, '', $block, -1, $old);
+        self::ensure(is_string($stripped) && $old <= 1 && !str_contains($stripped, '<price>')
+            && !str_contains($stripped, '<currencyId>') && substr_count($stripped, '</url>') === 1, 'old_price');
+        $result = preg_replace_callback('~<description>([^<]*)</description>~', static function ($match) use ($old, $terms) {
+            $text = preg_replace(self::TERMS, '', $match[1], -1, $count);
+            self::ensure(is_string($text) && $old === $count && trim($text) !== ''
+                && preg_match(self::MARKERS, html_entity_decode($text, ENT_XML1 | ENT_QUOTES, 'UTF-8')) === 0, 'old_terms');
+            $new = $count ? preg_replace_callback(self::TERMS, static fn() => $terms, $match[1]) : $text . $terms;
+            return '<description>' . $new . '</description>';
+        }, $stripped, -1, $changed);
+        self::ensure(is_string($result) && $changed === 1, 'description');
+        return str_replace('</url>', '</url>' . $price, $result);
+    }
+
+    public static function render(string $xml, string $file, array $snapshot, int $now): string
+    {
+        $prices = self::prices($snapshot, $now);
+        $routes = self::routes($xml, $file);
+        $output = preg_replace_callback('~<offer id="(max_[1-9]\d*)">.*?</offer>~s', static function (array $match) use (&$routes, $prices) {
+            $id = $match[1];
+            self::ensure(isset($routes[$id], $prices[$id]), 'target');
+            unset($routes[$id]);
+            return self::replace($match[0], ...$prices[$id]);
+        }, $xml);
+        self::ensure(is_string($output) && !$routes && strlen($output) <= self::LIMIT, 'projection');
+        $date = self::moscow(self::epoch($snapshot['generatedAt']))->format('Y-m-d H:i');
+        $output = preg_replace(self::CATALOG, '<yml_catalog date="' . $date . '">', $output, -1, $count);
+        self::ensure(is_string($output) && $count === 1, 'date');
+        return $output;
+    }
+
+    /** Compare every byte, including the absence of a price. Only a fresh catalogue clock may differ. */
+    public static function verify(string $original, string $public, string $file, array $snapshot, int $now): bool
+    {
+        $expected = self::render($original, $file, $snapshot, $now);
+        self::ensure(strlen($public) === strlen($expected) && preg_match(self::CATALOG, $public, $shown) === 1
+            && preg_match(self::CATALOG, $expected, $wanted) === 1, 'public_size');
+        $time = DateTimeImmutable::createFromFormat('!Y-m-d H:i', $shown[1], new DateTimeZone('Europe/Moscow'));
+        self::ensure($time && $time->format('Y-m-d H:i') === $shown[1]
+            && abs($time->getTimestamp() - intdiv($now, 60) * 60) <= 120, 'public_clock');
+        self::ensure(str_replace($shown[0], $wanted[0], $public) === $expected, 'public_bytes');
+        return true;
+    }
+}
