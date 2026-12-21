@@ -72,6 +72,8 @@ details[open] summary { margin-bottom: 8px }
 .tabs { display: flex; background: #e8ede5; border-radius: 12px; padding: 4px }
 .tabs button { border: none; background: transparent; padding: 7px 12px; color: var(--muted) }
 .tabs button[aria-pressed=true] { color: var(--forest); background: white; box-shadow: 0 1px 4px #1b3d3312 }
+.review-views { width: fit-content; margin-bottom: 18px }
+.review-views button[aria-pressed=true] { background: var(--forest); color: white }
 .roster, .entries { background: white; border-radius: 14px; border: 1px solid var(--line) }
 .roster { margin: 12px 0 24px }
 .roster > summary, .archive-entry > summary { display: grid; align-items: center; gap: 16px; padding: 14px 18px; list-style: none }
@@ -84,7 +86,7 @@ details[open] summary { margin-bottom: 8px }
 details[open].roster > summary::after, details[open].archive-entry > summary::after { transform: rotate(225deg); margin: 4px 3px 0 }
 .roster form { border-top: 1px solid var(--line); padding: 20px }
 .people { display: grid; gap: 9px; margin: 15px 0; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)) }
-.people small { margin: 0 0 0 auto }
+.people small { margin-top: 3px }
 .people .choice:has(input:disabled) { color: var(--muted); cursor: default; background: var(--paper) }
 .team-actions { justify-content: flex-end; margin-top: 15px }
 .team-actions .hint { margin-right: auto }
@@ -100,6 +102,7 @@ details[open].roster > summary::after, details[open].archive-entry > summary::af
 .roster > summary:hover, .archive-entry > summary:hover { background: var(--wash); border-radius: 12px }
 .count { font-size: 13px; padding: 5px 10px; white-space: nowrap; border-radius: 8px; background: var(--wash) }
 .count.dispute { color: #854407; background: #fff3da }
+.count.blind { color: #244b66; background: #e6f0f8 }
 .excerpt { display: grid; min-width: 0; gap: 4px }
 .excerpt > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; unicode-bidi: plaintext }
 .excerpt > span { color: var(--muted); font-weight: 400 }
@@ -126,6 +129,7 @@ details[open].roster > summary::after, details[open].archive-entry > summary::af
   .card { padding: 16px; border-radius: 14px }
   .tabs { width: 100% }
   .tabs button { flex: 1; padding: 6px; font-size: 13px }
+  .review-views button { flex: 1 auto }
   select, textarea { font-size: 16px }
   .messages { max-height: 42vh }
 }

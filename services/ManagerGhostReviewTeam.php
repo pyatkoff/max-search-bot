@@ -13,9 +13,9 @@ final class ManagerGhostReviewTeam
 
     private static function directory(PDO $pdo,bool $write): array
     {
-        $rows=$pdo->query("SELECT m.id,m.display_name,m.login FROM managers m
+        $rows=$pdo->query("SELECT m.id,m.role,m.display_name,m.login FROM managers m
             JOIN manager_projects mp ON mp.manager_id=m.id
-            JOIN projects p ON p.id=mp.project_id WHERE m.is_active=1 AND m.role='manager'
+            JOIN projects p ON p.id=mp.project_id WHERE m.is_active=1 AND m.role IN ('manager','admin')
             AND p.project_key='anytour' AND p.is_active=1 ORDER BY m.id".self::lock($pdo,$write));
         return $rows->fetchAll(PDO::FETCH_ASSOC);
     }
@@ -39,7 +39,7 @@ final class ManagerGhostReviewTeam
             $name=trim((string)$manager['display_name'])?:'Менеджер №'.$id;
             $chosen=in_array($id,$selected,true);
             if($chosen)++$size;
-            $roster[]=['id'=>$id,'name'=>$name,'selected'=>$chosen];
+            $roster[]=['id'=>$id,'name'=>$name,'role'=>$manager['role'],'selected'=>$chosen];
         }
         $revision=(int)$row['revision'];
         return ['team_size'=>$size,'team_revision'=>$revision,'roster'=>$roster,
@@ -84,19 +84,34 @@ final class ManagerGhostReviewTeam
     public static function initialize(PDO $pdo,array $names): bool
     {
         if(PHP_SAPI!=='cli'||ProjectConfig::projectId()!=='anytour'||!array_is_list($names)||count($names)!==4)return false;
-        $labels=[];
-        foreach(self::directory($pdo,true) as $m){
-            foreach([$m['display_name'],$m['login']] as $value){
-                $label=mb_strtolower(trim((string)$value),'UTF-8');
-                if($label!=='')$labels[$label][(int)$m['id']]=true;
-            }
-        }
+        $staff=self::directory($pdo,true);
         $ids=[];
-        foreach($names as $value){
-            if(!is_string($value))return false;
-            $matches=$labels[mb_strtolower(trim($value),'UTF-8')]??[];
+        foreach($names as $target){
+            $role=null;
+            // A plain label remains valid. An explicit role can disambiguate
+            // equal labels. A staff number is a database ID, never a row index.
+            if(is_array($target)){
+                $role=$target['role']??null;
+                if(count($target)!==2||!in_array($role,['manager','admin'],true))return false;
+                if(isset($target['id'])&&is_int($target['id'])&&$target['id']>0)$target=$target['id'];
+                elseif(isset($target['name'])&&is_string($target['name']))$target=$target['name'];
+                else return false;
+            }elseif(!is_string($target))return false;
+            if(is_string($target)){
+                $target=mb_strtolower(trim($target),'UTF-8');
+                if($target==='')return false;
+            }
+            $matches=[];
+            foreach($staff as $m){
+                if($role!==null&&$m['role']!==$role)continue;
+                $id=(int)$m['id'];
+                if(is_int($target)){
+                    if($target===$id)$matches[]=$id;
+                }elseif(mb_strtolower(trim((string)$m['display_name']),'UTF-8')===$target
+                    ||mb_strtolower(trim((string)$m['login']),'UTF-8')===$target)$matches[]=$id;
+            }
             if(count($matches)!==1)return false;
-            $ids[]=array_key_first($matches);
+            $ids[]=$matches[0];
         }
         return count(array_unique($ids))===4&&self::store($pdo,$ids,0,null);
     }

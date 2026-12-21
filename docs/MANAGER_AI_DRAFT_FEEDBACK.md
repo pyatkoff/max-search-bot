@@ -209,11 +209,18 @@ The active AnyTour session identifies the viewer. Every POST to
 viewer. The administrator can open the archive even before choosing reviewers.
 
 * Apply migrations 123 and 124 in order. The private roster contains four
-  existing active AnyTour managers, independent of shifts and project size.
-  «Проверяющие» saves a complete selection with an expected revision.
+  active project accounts with role `manager` or `admin`. Neither shift nor
+  project size determines eligibility. «Проверяющие» saves a complete selection with an expected revision.
   Changes take effect for all retained and new work. Deactivation or loss of
   project access leaves a vacancy. A removed reviewer loses access even with
   an open ballot. Existing votes remain with the original reviewers.
+* Administration and reviewing are independent. An administrator can vote
+  only when selected. A selected administrator opens «Мои задания» and can
+  switch to «Архив и проверяющие». The API withholds all peer results,
+  comments, disagreement and vote progress per version until the administrator
+  submits their own grade. This applies to the save response too. A change of
+  reviewer membership invalidates outstanding ballots without removing admin
+  rights. An unselected administrator retains full reporting access.
 * The queue is the intersection of retained replies and current individual
   conversation access, minus completed reviews. It requires no assignment
   batch, worker hook, sign-in by an administrator or change to chat routing.
@@ -250,7 +257,9 @@ The repository owner can initialize an empty selection once with the
 installed application SHA, after release closure. Run `status` to check the
 revision and aggregate availability. If revision is zero, `prepare` returns
 a 15-minute public key. Locally seal a UTF-8 JSON object with fields `sha`
-and `names` (four exact account labels) using libsodium
+and either `names` (four exact account labels) or `reviewers` (four objects
+with `role` and exactly one of `name` or a positive integer `id`). The ID is
+the account number shown in the directory. Use libsodium
 `sodium_crypto_box_seal`. Pass only the standard base64 ciphertext to
 `apply`. Never place labels, staff IDs, keys other than the ephemeral public
 key, or transcripts in repository files, workflow inputs or output.

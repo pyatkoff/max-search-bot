@@ -69,7 +69,9 @@ final class GhostReviewTeamSetup
                 if(!in_array($team['team_state'],['pending','auto','manual','incomplete'],true))return self::error('team_unavailable');
                 return ['ok'=>true,'state'=>'status','setup_state'=>$state,'team_size'=>$team['team_size'],
                     'team_revision'=>$team['team_revision'],'team_state'=>$team['team_state'],
-                    'active_managers'=>count($team['roster']),'archive_count'=>ManagerGhostReviewService::archiveCount($pdo)]
+                    'active_managers'=>count(array_filter($team['roster'],static fn($r)=>$r['role']==='manager')),
+                    'active_admins'=>count(array_filter($team['roster'],static fn($r)=>$r['role']==='admin')),
+                    'archive_count'=>ManagerGhostReviewService::archiveCount($pdo)]
                     +ManagerGhostReviewService::readiness($pdo);
             }
             if(in_array($state,['already_configured','setup_sha_mismatch'],true))return self::error($state);
@@ -113,14 +115,26 @@ final class GhostReviewTeamSetup
         $plain=sodium_crypto_box_seal_open($box,$pair);
         sodium_memzero($pair);
         if($plain===false)return null;
-        $body=json_decode($plain,false,4);
+        $body=json_decode($plain,false,5);
         sodium_memzero($plain);
-        if(!is_object($body)||count((array)$body)!==2||($body->sha??null)!==$sha
-            ||!is_array($body->names??null)||count($body->names)!==4)return null;
-        foreach($body->names as $name){
+        if(!is_object($body)||count((array)$body)!==2||($body->sha??null)!==$sha)return null;
+        $typed=isset($body->reviewers);
+        $items=$typed?$body->reviewers:($body->names??null);
+        if(!is_array($items)||count($items)!==4)return null;
+        $out=[];
+        foreach($items as $item){
+            if($typed){
+                if(!is_object($item)||count((array)$item)!==2||!in_array($item->role??null,['manager','admin'],true))return null;
+                if(is_int($item->id??null)&&$item->id>0){
+                    $out[]=(array)$item;
+                    continue;
+                }
+            }
+            $name=$typed?($item->name??null):$item;
             if(!is_string($name)||trim($name)===''||!preg_match('/\A[^\p{C}]{1,191}\z/u',$name))return null;
+            $out[]=$typed?(array)$item:$name;
         }
-        return count(array_unique($body->names))===4?$body->names:null;
+        return $typed||count(array_unique($out))===4?$out:null;
     }
 }
 
