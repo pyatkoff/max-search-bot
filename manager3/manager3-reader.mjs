@@ -83,6 +83,18 @@ function latestQuestion(messages) {
   return null;
 }
 
+// Only these codes can produce a private manager instruction. No server text
+// from a watch can become a suggestion, an editor value or a transcript line.
+const managerAdviceLabels = new Map([
+  ['check_offer','Ghost · Сверьте условия предложения перед ответом'],
+  ['prepare_selection','Ghost · Подготовьте подборку по условиям клиента'],
+  ['no_contact','Ghost · Сейчас писать клиенту не нужно'],
+  ['review','Ghost · Проверьте запрос перед ответом']
+]);
+export function manager3DecisionLabel(code) {
+  return managerAdviceLabels.get(code);
+}
+
 // The server must authorize the audit and bind the projection to this read.
 // A missing or stale suggestion must never prevent reading the conversation.
 // The view must discard the text at expiresAt and on any context change.
@@ -289,10 +301,12 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       readConversation({conversation_id: row.id, before_id: 0, open_unread: false}, signal, followUp));
   }
 
-  // The admitted watch only hints that the ordinary conversation needs a
-  // fresh read. It can neither supply a suggestion nor authorize a transcript.
+  // The admitted watch may supply a manager-only decision. A suggestion or
+  // a changed transcript still requires an authorized conversation read.
   function watchConversation(row, ticket, session, initial) {
     const selection = controller.signal;
+    let readSignal = selection;
+    let managerAdvice;
     let snapshot = initial, stale = false, failures = 0, recentUntil = 0, detailAfter = 0;
     // If generation started before opening, spend only the remainder of the
     // short window. Allow one second of clock skew in either direction and
@@ -319,21 +333,27 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       clear();
       return false;
     }
-    function schedule(started, waited = false, probe = false) {
+    function schedule(started, waited = false, probe = false, fresh = false) {
       if (ticket !== intent || selection.aborted) return;
       const {view, questionId, questionTime} = snapshot;
       const now = Date.now(), time = parseMessageTime(questionTime);
       const recent = now < recentUntil || (time !== null && time <= now && now - time < 120000);
-      const fast = questionId && recent && !(view.ghost?.expiresAt > now);
+      const fast = questionId && recent && !managerAdvice && !(view.ghost?.expiresAt > now);
       let delay = failures ? Math.min(15000, 1800 * 2 ** (failures - 1)) : fast ? 450 : 900;
-      if (fast && !failures && now >= detailAfter) {
+      // Start on the next turn, after the initial view has been presented.
+      // The first foreground signal must not wait for an idle polling interval.
+      if (started === undefined) delay = 0;
+      else if (fast && !failures && now >= detailAfter) {
         // Measure from probe start, but always leave a quiet gap after I/O.
-        const end = performance.now(), elapsed = started === undefined ? 0 : end - started;
+        const end = performance.now(), elapsed = end - started;
         const age = detectedAt === null ? 0 : end - detectedAt;
         // Re-arm quickly after a held request. Even a spurious immediate
         // receipt cannot raise the existing per-question probe rate.
         const short = Math.max(70, Math.ceil(160 - elapsed));
         if (probe || (waited && elapsed >= 425 && end < waitUntil)) delay = 25;
+        // A newly received question may already be near its deadline. Arm
+        // the first wait after one quiet gap, without a second timer or read.
+        else if (fresh && end < waitUntil) delay = 70;
         else if (age >= 2000 && age + short <= 4800 && shortIntervals < 18) {
           ++shortIntervals;
           delay = short;
@@ -355,19 +375,23 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       selection.addEventListener('abort', cancel, {once:true});
       const failed = Symbol();
       const read = (start, limit) => boundedManagerRead(attempt, start, limit).catch(() => failed);
-      let waited = false, probe = false;
+      let waited = false, probe = false, fresh = false;
       try {
         if (!current()) return;
         const {view, questionId} = snapshot;
         const latest = view.messages.at(-1)?.id ?? 0;
-        const awaitReady = !stale && !!questionId && !view.ghost && started < waitUntil && Date.now() >= detailAfter;
+        const undecided = !stale && !!questionId && !view.ghost && !managerAdvice;
+        const awaitReady = undecided && started < waitUntil && Date.now() >= detailAfter;
         const remaining = Math.ceil(probeAt - started);
         let changed = false;
         probe = remaining <= 0;
         if (!probe) {
-          const status = await read(signal => readGhostWatch({
-            conversation_id:row.id, latest_message_id:latest
-          }, signal, awaitReady), Math.min(3000,remaining));
+          const input = {conversation_id:row.id, latest_message_id:latest};
+          // A compact reply may already be in transit at the server's probe
+          // time. Allow one short delivery margin only for this held read.
+          const margin = awaitReady && remaining < 3000 && readGhostWatch.canCompact?.(input,readSignal) ? 60 : 0;
+          const status = await read(signal => readGhostWatch(input,signal,awaitReady,undecided,readSignal),
+            Math.min(3000,remaining + margin));
           if (!current()) return;
           if (status === failed) {
             if (!attempt.signal.aborted || remaining > 3000) { failures++; return; }
@@ -377,6 +401,34 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
             probe = true;
           } else {
             requireValid(status?.ok === true && typeof status.changed === 'boolean' && typeof status.ready === 'boolean');
+            if (Object.hasOwn(status,'ghost_read')) {
+              const detail = status.ghost_read?.result;
+              requireValid(awaitReady && !status.changed && status.ready && detail?.ok === true &&
+                detail.same_transcript === true && positiveId(detail.viewer_id) === session.actor);
+              // The transport bound this compact read to the exact visible
+              // transcript. Recheck the question and expiry at presentation.
+              const ghost = currentGhost({...detail,messages:view.messages},row.id,questionId);
+              if (ghost) {
+                if (!current()) return;
+                const next = {...view,ghost:{...ghost,sourceIndex:view.questionIndex}};
+                snapshot = {...snapshot,view:next};
+                probeAt = Infinity;
+                failures = 0;
+                clearTimeout(expiry);
+                scheduleExpiry(next,ticket,session);
+                present({...next,live:true});
+                return;
+              }
+            }
+            if (Object.hasOwn(status,'decision')) {
+              const label = manager3DecisionLabel(status.decision);
+              requireValid(undecided && label && !status.changed && !status.ready && !Object.hasOwn(status,'probe_in_ms'));
+              managerAdvice = label;
+              probeAt = Infinity;
+              failures = 0;
+              present({...view, managerAdvice, live:true});
+              return;
+            }
             changed = status.changed;
             waited = awaitReady && status.waited === true && !changed && !status.ready;
             if (waited && !probed && Number.isInteger(status.probe_in_ms)
@@ -395,6 +447,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         if (probe) probed = true;
         if (changed && !stale) {
           stale = true;
+          managerAdvice = undefined;
           clearTimeout(expiry);
           const {ghost, ...previous} = view;
           present({...previous, changed:true, live:true});
@@ -410,22 +463,30 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         requireValid(result?.ok === true && positiveId(result.viewer_id) === session.actor);
         const next = transcript(result, row);
         if (!current()) return;
-        if (changed && (next.view.messages.at(-1)?.id ?? 0) === latest) { failures++; return; }
-        const replace = stale || questionId !== next.questionId || !sameTranscript(view,next.view);
+        // A message can be edited in place. Do not ignore a verified change
+        // solely because the latest ID is unchanged.
+        const same = questionId === next.questionId && sameTranscript(view,next.view);
+        if (changed && same) { failures++; return; }
+        const replace = stale || !same;
         if (!replace) next.view.messages = view.messages;
         if (next.questionId !== questionId) {
           probed = false;
           detectedAt = next.questionId ? performance.now() : null;
           const recordedAt = parseMessageTime(next.questionTime);
           waitUntil = waitDeadline(recordedAt === null ? 0 : Date.now() - recordedAt);
+          fresh = recordedAt !== null;
           shortIntervals = 0;
           recentUntil = next.questionId ? Date.now() + 15000 : 0;
         }
         snapshot = next;
+        readSignal = attempt.signal;
         stale = false;
         clearTimeout(expiry);
         if (next.view.ghost) scheduleExpiry(next.view, ticket, session);
-        if (replace || next.view.ghost) present({...next.view, live:true});
+        if (replace || next.view.ghost) {
+          managerAdvice = undefined;
+          present({...next.view, live:true});
+        }
         // A candidate can be ineligible for this viewer. Throttle only the
         // large reread of the same version, never detection of new messages.
         failures = 0;
@@ -434,7 +495,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         if (ticket === intent) clear('unavailable');
       } finally {
         selection.removeEventListener('abort', cancel);
-        schedule(started, waited, probe);
+        schedule(started, waited, probe, fresh);
       }
     }
     schedule();

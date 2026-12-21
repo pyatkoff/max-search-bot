@@ -47,7 +47,8 @@ if (isset($_SERVER['HTTP_X_TEST_TRANSCRIPT'])) {
 }
 $job=ManagerAutomaticDraftService::request(101,2);
 if (!isset($_SERVER['HTTP_X_TEST_PENDING'])) {
-    ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>'Когда хотите вылететь?']);
+    ManagerAutomaticDraftService::run($job,true,static fn()=>isset($_SERVER['HTTP_X_TEST_NO_CONTACT'])
+        ?['next_action'=>'no_contact','draft'=>null]:['next_action'=>'clarify','draft'=>'Когда хотите вылететь?']);
 }
 $writes=$pdo->cacheWrites;
 if ($path==='/manager/api.php') {
@@ -240,6 +241,24 @@ test('Ghost impressions through the actual API require the session, CSRF, versio
   assert.deepEqual(await watch({...inline,include_ghost_status:undefined},null),[200,ready]);
   assert.deepEqual(await watch({...inline,latest_message_id:1},null),[200,{ok:true,changed:true,ready:false}]);
   assert.deepEqual(await watch(inline,null,{'X-Test-Pending':'1'}),[200,{...ready,ready:false}]);
+  const digest=read.headers.get('X-Manager3-Transcript');
+  const current={...deadline,include_decision:true,transcript_digest:digest};
+  const [code,held]=await watch(current);
+  assert.equal(code,200);
+  assert.equal(held.ghost_read?.digest,digest);
+  const projection=held.ghost_read.result;
+  assert.equal(projection.ghost_audit.ghost_id,ghost_id);
+  assert.deepEqual(Object.keys(projection).sort(),['current_source_id','ghost_audit','ok','same_transcript','viewer_id']);
+  assert.equal(projection.same_transcript,true);
+  for (const bad of [false,null,1,'',digest+'0'])assert.equal((await watch({...current,transcript_digest:bad}))[0],422);
+  assert.equal((await watch({...inline,transcript_digest:digest},null))[0],422);
+  assert.equal((await watch({include_decision:true}))[0],422);
+  assert.deepEqual(await watch(current,binding,{'X-Test-Edit':'1'}),[200,{ok:true,changed:true,ready:false}]);
+  assert.deepEqual(await watch(current,binding,{'X-Test-No-Contact':'1','X-Test-Edit':'1'}),[200,{ok:true,changed:true,ready:false}]);
+  for(const [request,proof] of [[current,binding],[{...inline,include_decision:true},null]]){
+    assert.deepEqual(await watch(request,proof,{'X-Test-No-Contact':'1'}),
+      [200,{ok:true,changed:false,ready:false,decision:'no_contact'}]);
+  }
   const [http,combined]=await watch(inline,null);
   assert.equal(http,200);
   const [statusHttp,status]=await watch(legacy,null);

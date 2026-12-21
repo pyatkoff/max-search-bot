@@ -67,6 +67,7 @@
   // in this opening of this chat, before autosave and Ghost receive the input.
   let edits=null,pendingHistory=null,imeScope=null;
   function resetEdits(){
+    dismissReplyPreview();
     pendingHistory=null;
     edits={scope:context(),values:[reply.value],at:0};
   }
@@ -106,6 +107,7 @@
   },true);
   form.addEventListener('input',event=>{
     if(event.target!==reply)return;
+    dismissReplyPreview();
     const step=direction(event),pending=pendingHistory;
     pendingHistory=null;
     const expiredIme=(event.isComposing||event.inputType==='insertCompositionText'||event.inputType==='insertFromComposition')&&imeScope&&!sameContext(imeScope);
@@ -157,6 +159,19 @@
   const ghostAccept=document.createElement('button');
   ghostAccept.className='m2ReplyGhostAccept';ghostAccept.type='button';ghostAccept.textContent='Принять подсказку';
   ghost.append(ghostText,ghostTap,ghostAccept);main.insertBefore(ghost,reply);
+  const preview=document.createElement('section'),previewLabel=document.createElement('strong'),previewText=document.createElement('div');
+  preview.className='m2ReplyGhostPreview aiDraftSuggestion';preview.hidden=true;preview.setAttribute('role','status');
+  previewLabel.className='aiSuggestionHead';previewLabel.textContent='Подсказка к новому сообщению';
+  previewText.className='aiSuggestionText';previewText.style.color='inherit';
+  const decisionNotice=document.createElement('div');
+  decisionNotice.className='m2ReplyGhostDecision aiDraftSuggestion';decisionNotice.hidden=true;decisionNotice.setAttribute('role','status');
+  const decisions=new Map([
+    ['check_offer','Сверьте условия предложения перед ответом'],
+    ['prepare_selection','Подготовьте подборку по условиям клиента'],
+    ['no_contact','Сейчас писать клиенту не нужно'],
+    ['review','Проверьте запрос перед ответом']
+  ]);
+  preview.append(previewLabel,previewText);surface.before(preview,decisionNotice);
 
   let ghostExpiry=0,ghostTimer=0,composing=false,acceptedGhost=null,ghostProbe=null;
   // Servers without the lightweight watch keep the bounded legacy status reads.
@@ -242,12 +257,21 @@
   function ghostChatActive(){
     return activeChat()&&!reply.disabled&&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false;
   }
-  function ghostEditorBlocked(){
-    return !ghostChatActive()||reply.value!==''||composing
+  function dismissReplyPreview(){
+    if(ghostProbe?.previewState==='shown')ghostProbe.previewState=null;
+  }
+  function ghostInputBlocked(){
+    return !ghostChatActive()||composing
       ||window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()
       ||$('replyFile')?.files?.length;
   }
-  function currentSuggestion(){
+  function ghostEditorBlocked(){
+    return ghostInputBlocked()||reply.value!==''&&(!ghostProbe?.previewState||!sameContext(ghostProbe.scope)
+      ||Number(S.detail.messages?.at(-1)?.id)!==ghostProbe.latestId||window.WorkspaceV2Conversation.aiDraftPreview?.());
+  }
+  function currentSuggestion(allowPreview=false){
+    // Keyboard and acceptance paths only ever see an empty native composer.
+    if(!allowPreview&&reply.value!=='')return null;
     const detail=S.detail,draft=detail?.draft_suggestion;
     if(ghostEditorBlocked()||draft?.state!=='ready'||draft.next_action==='no_contact'
       ||typeof draft.draft!=='string'||!draft.draft.trim())return null;
@@ -259,6 +283,7 @@
       if(latest.sender_type!=='customer'||id!==latestId)return null;
     }else if(draft.latest_message_id!==latestId||id>latestId)return null;
     const ghostId=draft.ghost_id;
+    if(reply.value!==''&&(!ghostId||id!==ghostProbe.questionId))return null;
     if(ghostId!=null&&(typeof ghostId!=='string'||!/^[a-f0-9]{64}$/.test(ghostId)))return null;
     const key=ghostKey(S.current,draft);
     // The automatic reply stays current until the next inbound message.
@@ -268,7 +293,7 @@
   }
   let visibilityFrame=0;
   function checkGhostAfterLayout(){
-    if(visibilityFrame||ghost.hidden)return;
+    if(visibilityFrame||ghost.hidden&&preview.hidden)return;
     visibilityFrame=requestAnimationFrame(()=>{
       const appearance=ghostAppearance;
       visibilityFrame=requestAnimationFrame(()=>{
@@ -286,68 +311,83 @@
       coverObserver.observe(node,{childList:true,attributes:true,attributeFilter:['class','style','hidden','open','data-mobile-screen']});
     }
   }
-  function ghostTextVisible(){
-    if(ghostText.checkVisibility?.({checkOpacity:true,checkVisibilityCSS:true})===false
-      ||getComputedStyle(ghostText).visibility!=='visible')return false;
+  function ghostTextVisible(text){
+    if(text.checkVisibility?.({checkOpacity:true,checkVisibilityCSS:true})===false
+      ||getComputedStyle(text).visibility!=='visible')return false;
     // The buttons can remain visible when the suggestion text is clipped.
     // Test a painted line against the viewport and overlays covering the editor.
-    const box=ghostText.getBoundingClientRect(),viewport=window.visualViewport;
+    const box=text.getBoundingClientRect(),viewport=window.visualViewport;
     const x=viewport?.offsetLeft||0,y=viewport?.offsetTop||0;
-    const range=document.createRange();range.selectNodeContents(ghostText);
+    const range=document.createRange();range.selectNodeContents(text);
     for(const line of range.getClientRects()){
       const left=Math.max(line.left,box.left,x),right=Math.min(line.right,box.right,x+(viewport?.width||innerWidth));
       const top=Math.max(line.top,box.top,y),bottom=Math.min(line.bottom,box.bottom,y+(viewport?.height||innerHeight));
       if(right<=left||bottom<=top)continue;
       const hit=document.elementFromPoint((left+right)/2,(top+bottom)/2);
-      if(hit===reply||ghost.contains(hit))return true;
+      if(text===previewText?hit===text:hit===reply||ghost.contains(hit))return true;
       watchCover(hit);
     }
     return false;
   }
   function reportVisibleGhost(accepting=false){
     coverObserver?.disconnect();
-    const suggestion=currentSuggestion();
-    if(!suggestion||ghost.hidden||renderedGhostKey!==suggestion.key||ghostText.textContent!==suggestion.text)return;
-    if(!ghostTextVisible()){watchCover(ghostText);return}
+    const suggestion=currentSuggestion(!accepting),text=reply.value===''?ghostText:previewText;
+    if(!suggestion||text.parentElement.hidden||renderedGhostKey!==suggestion.key||text.textContent!==suggestion.text)return;
+    if(!ghostTextVisible(text)){watchCover(text);return}
     coverObserver?.disconnect();
+    if(text===previewText)ghostProbe.previewState='shown';
     reportGhost('shown',suggestion,accepting);
     return suggestion;
   }
   if(typeof IntersectionObserver==='function'){
-    new IntersectionObserver(entries=>{
+    const observer=new IntersectionObserver(entries=>{
       if(entries.some(entry=>entry.isIntersecting))checkGhostAfterLayout();
-    }).observe(ghostText);
+    });
+    observer.observe(ghostText);observer.observe(previewText);
+  }
+  function setGhostText(container,node,text){
+    // The composer observes hidden attributes throughout its subtree.
+    const hidden=!text;
+    if(node.textContent===text&&container.hidden===hidden)return false;
+    node.textContent=text;node.scrollTop=0;
+    if(container.hidden!==hidden)container.hidden=hidden;
+    return true;
   }
   function renderGhost(){
-    const suggestion=currentSuggestion(),text=suggestion?.text||'';
-    const hidden=!suggestion,key=suggestion?.key??null,keyChanged=renderedGhostKey!==key;
-    const visibilityChanged=ghost.hidden!==hidden, textChanged=ghostText.textContent!==text;
-    if(ghostPress&&(textChanged||keyChanged))ghostPress.changed=true;
-    if(hidden)coverObserver?.disconnect();
+    const suggestion=currentSuggestion(true),text=suggestion?.text||'',readOnly=reply.value!=='';
+    if(suggestion&&!readOnly&&ghostProbe)ghostProbe.previewState=null;
+    const key=suggestion?.key??null,keyChanged=renderedGhostKey!==key;
+    const inlineChanged=setGhostText(ghost,ghostText,readOnly?'':text);
+    const previewChanged=setGhostText(preview,previewText,readOnly?text:'');
+    const advice=ghostProbe?.decision&&!ghostInputBlocked()&&!S.detail.draft_suggestion&&sameContext(ghostProbe.scope)
+      &&Number(S.detail.messages?.at(-1)?.id)===ghostProbe.latestId?ghostProbe.decision.label:'';
+    const decisionChanged=setGhostText(decisionNotice,decisionNotice,advice?'Ghost · '+advice:'');
+    const changed=inlineChanged||previewChanged;
+    if(ghostPress&&(changed||keyChanged))ghostPress.changed=true;
+    if(!suggestion)coverObserver?.disconnect();
     if(suggestion&&keyChanged)++ghostAppearance;
     renderedGhostKey=key;
-    if(textChanged)ghostText.textContent=text;
-    // The composer observes hidden attributes throughout its subtree.
-    if(visibilityChanged)ghost.hidden=hidden;
-    if(suggestion&&(keyChanged||visibilityChanged||textChanged))checkGhostAfterLayout();
+    if(suggestion&&(keyChanged||changed))checkGhostAfterLayout();
     const expires=suggestion?.expires||0;
     if(expires!==ghostExpiry){
       clearTimeout(ghostTimer);ghostExpiry=expires;
       if(expires&&Number.isFinite(expires))ghostTimer=setTimeout(syncGhost,Math.min(expires-Date.now(),2147483647));
     }
-    return visibilityChanged||textChanged;
+    return changed||decisionChanged;
   }
   function stopGhostProbe(){
     const probe=ghostProbe;ghostProbe=null;
     clearTimeout(probe?.timer);probe?.controller?.abort();
   }
-  function pendingQuestionTiming(detail,newQuestion){
+  function ghostQuestion(detail){
+    // A handoff greeting can follow the customer. Reads stay pinned to
+    // the latest ID and only a server-confirmed reply to this question fits.
+    const last=detail.messages?.at(-1);
+    return last?.sender_type==='ai'?detail.messages.at(-2):last;
+  }
+  function pendingQuestionTiming(detail,newQuestion,question){
     const now=performance.now(),timing={observedAt:newQuestion?now:null,waitUntil:0};
     if(detail.ghost_watch!==true||detail.ghost_pending!==true||detail.draft_suggestion)return timing;
-    const last=detail.messages?.at(-1);
-    // The server can confirm a pending question immediately before a handoff
-    // greeting. Only the timer uses it. Reads stay pinned to the latest ID.
-    const question=last?.sender_type==='ai'?detail.messages.at(-2):last;
     if(question?.sender_type!=='customer')return timing;
     // The pending flag is already bounded by the server. Never infer a timezone
     // from a bare DB date. Allow one second of clock skew in either direction
@@ -359,7 +399,9 @@
       return timing;
     }
     const age=Date.now()-window.ManagerTime.parse(stamp)?.getTime();
-    if(!newQuestion&&age>=-1000&&age<5000)timing.observedAt=now-Math.max(0,age-1000-999);
+    // A delayed live detail can arrive near the deadline. Count its known
+    // age too, so it does not restart the quick window from zero.
+    if(age>=-1000&&(newQuestion||age<5000))timing.observedAt=now-Math.max(0,age-1000-999);
     // Reopening a chat must not buy another six seconds of server waits.
     if(age>=-1000&&age<6000)timing.waitUntil=now+6000-Math.max(0,age);
     return timing;
@@ -367,33 +409,50 @@
   function scheduleGhostProbe(){
     const detail=S.detail,live=detail?.ghost_watch===true,latestId=Number(detail?.messages?.at(-1)?.id??0);
     if(!ghostChatActive()||!Number.isSafeInteger(latestId)||latestId<0)return stopGhostProbe();
-    const scope=context(),key=JSON.stringify([scope,latestId,live]);
+    const scope=context(),key=JSON.stringify([scope,latestId,live]),question=ghostQuestion(detail);
     if(ghostProbe?.key!==key){
-      const newQuestion=live&&ghostProbe?.live&&latestId>ghostProbe.latestId&&sameContext(ghostProbe.scope)
-        &&detail.messages.at(-1)?.sender_type==='customer';
+      const questionId=question?.sender_type==='customer'?Number(question.id):0;
+      const newQuestion=live&&ghostProbe?.live&&questionId>ghostProbe.latestId&&sameContext(ghostProbe.scope);
+      // A reply started before the first display can get a read-only preview.
+      // After an inline display or the first preview edit typing still wins.
+      const previewState=newQuestion&&!ghostInputBlocked()&&!window.WorkspaceV2Conversation.aiDraftPreview?.()
+        ?(reply.value?'typing':'empty'):null;
+      const timing=pendingQuestionTiming(detail,newQuestion,question);
       stopGhostProbe();
-      ghostProbe={key,scope,live,latestId,next:0,timer:0,reading:false,rechecked:false,failures:0,
-        ...pendingQuestionTiming(detail,newQuestion),shortChecks:0};
+      ghostProbe={key,scope,live,latestId,questionId,previewState,next:0,timer:0,reading:false,rechecked:false,failures:0,
+        ...timing,openingPending:!newQuestion&&timing.waitUntil>0,shortChecks:0};
     }
     const probe=ghostProbe;
+    // A background job may already be running when the manager opens the
+    // chat. Arm a preview once for an initially empty, freshly restored editor.
+    if(probe.openingPending&&!window.WorkspaceV2Media?.isRestoring?.()){
+      probe.openingPending=false;
+      if(performance.now()<probe.waitUntil&&detail.ghost_pending&&!detail.draft_suggestion&&!reply.value
+        &&!ghostInputBlocked()&&!window.WorkspaceV2Conversation.aiDraftPreview?.())probe.previewState='empty';
+    }
+    if(detail.draft_suggestion||probe.decision&&(probe.decision.id!==question?.id||probe.decision.input!==question?.text))probe.decision=null;
     if(probe.blocked||probe.reading)return;
-    const pending=()=>latestId>0&&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&!ghostEditorBlocked();
+    const pending=()=>latestId>0&&!probe.decision&&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&!ghostEditorBlocked();
     const canWait=()=>live&&performance.now()<probe.waitUntil&&probe.emptySnapshot!==S.detail&&pending();
+    const firstFocused=live&&!probe.failures&&foreground&&!foreground.watched;
+    let remaining=Infinity;
     if(probe.timer){
-      // The first render may still be restoring attachments. If it finds no
-      // files, replace the idle timer once before the very first watch.
-      if(!probe.restoring||!pending())return;
+      // Bring the existing watch forward once on focus, or when the initial
+      // attachment restore finishes empty. Repeated syncs keep the same timer.
+      if(!(firstFocused&&probe.scheduledView!==foreground)&&!(probe.restoring&&pending()))return;
+      remaining=Math.max(0,probe.due-performance.now());
       clearTimeout(probe.timer);
     }
+    probe.scheduledView=foreground;
     probe.restoring=live&&probe.startedAt===undefined&&probe.observedAt!==null&&window.WorkspaceV2Media?.isRestoring?.();
     if(!live&&(!pending()||probe.next>=legacyGhostDelays.length))return;
     const current=()=>ghostProbe===probe&&sameContext(scope)&&ghostChatActive()
       &&Number(S.detail.messages?.at(-1)?.id??0)===latestId&&(live?S.detail.ghost_watch===true:pending());
     // A held status belongs to one focused interval, even across blur/refocus
     // on the same conversation. Capture the snapshot at dispatch, not at scheduling.
-    let included=null;
+    let included=null,decisionRequest=null;
     const canApply=()=>!ghostEditorBlocked()&&(!included
-      ||included.view===foreground&&included.view.key===foregroundKey());
+      ||included.view===foreground&&included.view.key===foregroundKey()&&included.typing===!!reply.value);
     const read=async action=>{
       const controller=probe.controller=typeof AbortController==='function'?new AbortController():null;
       const timer=controller&&setTimeout(()=>controller.abort(),3000);
@@ -401,10 +460,14 @@
         // A visible window can keep polling after blur. Check focus at dispatch.
         const watching=action==='ghost_watch';
         const focused=watching&&foreground&&foreground.key===foregroundKey();
+        if(focused)foreground.watched=true;
+        const askDecision=focused&&latestId>0&&!S.detail.draft_suggestion&&!probe.decision;
+        if(askDecision)decisionRequest={detail:S.detail,view:foreground};
         const wait=focused&&canWait();
-        if(wait)included={detail:S.detail,view:foreground};
+        if(wait)included={detail:S.detail,view:foreground,typing:!!reply.value,input:ghostQuestion(S.detail)?.text};
         const result=await api(action,{conversation_id:scope.conversationId,latest_message_id:latestId,
           ...(watching?{cabinet:'manager2'}:{}),...(focused?{foreground:true}:{}),
+          ...(askDecision?{include_decision:true}:{}),
           ...(wait?{await_ready:true,include_ghost_status:true}:{})},
           {isCurrent:current,signal:controller?.signal});
         probe.waited=wait&&result?.ok===true&&result.waited===true&&result.changed===false&&result.ready===false;
@@ -424,7 +487,8 @@
       &&pending()&&document.hasFocus()&&probe.emptySnapshot!==detail;
     if(quick)++probe.shortChecks;
     const delay=probe.failures?Math.min(8000,900*2**Math.min(4,probe.failures-1))
-      :quick?shortDelay:Math.max(renew?25:100,(pending()?450:900)-elapsed);
+      :Math.min(remaining,firstFocused||quick?shortDelay:Math.max(renew?25:100,(pending()?450:900)-elapsed));
+    probe.due=now+delay;
     probe.timer=setTimeout(async()=>{
       probe.timer=0;
       if(!current())return;
@@ -440,7 +504,7 @@
           if(denied||watch?.ok===true&&watch.changed===true){
             // Revoke the old overlay immediately, including while a previous
             // detail read is settling. Only Conversation may update the chat.
-            probe.staleId=latestId;probe.blocked=denied;
+            probe.staleId=latestId;probe.blocked=denied;probe.decision=null;
             S.detail.draft_suggestion=null;S.detail.ghost_pending=false;
             if(renderGhost())schedule();
             if(!await window.WorkspaceV2Conversation.refreshVisible())++probe.failures;
@@ -450,7 +514,28 @@
             ++probe.failures;return;
           }
           probe.staleId=null;
+          if(watch.ready)probe.decision=null;
+          // A readiness miss alone never implies a decision. A verified
+          // non-text answer is separate from the suggestion and its receipts.
+          if(Object.hasOwn(watch,'decision')){
+            if(decisionRequest&&decisionRequest.view===foreground&&foreground.key===foregroundKey()
+              &&decisionRequest.detail===S.detail&&!S.detail.draft_suggestion&&!watch.ready&&decisions.has(watch.decision)
+              &&Object.keys(watch).every(key=>['ok','changed','ready','decision'].includes(key)||key==='waited'&&watch.waited===true)){
+              const input=ghostQuestion(S.detail);
+              probe.decision={label:decisions.get(watch.decision),id:input?.id,input:input?.text};
+            }
+            probe.failures=0;return;
+          }
           if(!watch.ready)probe.emptySnapshot=null;
+          // The server reauthorizes a held response after waking up. Typing can
+          // change its destination to a read-only preview in this same view.
+          // An old hint, an edited input or a different snapshot must recheck.
+          if(included&&!included.typing&&reply.value&&probe.previewState==='empty'&&watch.waited===true
+            &&watch.ready&&included.detail===S.detail&&included.input===ghostQuestion(S.detail)?.text){
+            const draft=watch.ghost_status?.draft_suggestion;
+            if(draft?.latest_message_id===latestId&&draft.last_tourist_message_id===probe.questionId
+              &&typeof draft.ghost_id==='string'&&/^[a-f0-9]{64}$/.test(draft.ghost_id))included.typing=true;
+          }
           if(!watch.ready||!latestId||S.detail.draft_suggestion||probe.emptySnapshot===S.detail||!canApply()){
             probe.failures=0;return;
           }
@@ -494,7 +579,7 @@
       }
     },live?delay:legacyGhostDelays[probe.next]);
   }
-  function syncGhost(){syncForeground();if(renderGhost())schedule();scheduleGhostProbe()}
+  function syncGhost(){syncForeground();scheduleGhostProbe();if(renderGhost())schedule()}
   function acceptGhost({focus=true}={}){
     const suggestion=reportVisibleGhost(true);if(!suggestion)return false;
     reply.value=suggestion.text;
@@ -552,7 +637,7 @@
   },true);
   document.addEventListener('visibilitychange',syncGhost);
   window.addEventListener('blur',()=>{foreground=null});
-  window.addEventListener('focus',syncForeground);
+  window.addEventListener('focus',syncGhost);
   const workspace=$('workspaceRoot');
   if(workspace&&typeof MutationObserver==='function')new MutationObserver(syncGhost).observe(workspace,{attributes:true,attributeFilter:['data-mobile-screen']});
   const media=$('mediaSelection');

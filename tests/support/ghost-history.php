@@ -1,8 +1,79 @@
 <?php
 declare(strict_types=1);
+require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
 
 (static function():void {
     $read=static fn(PDO $db,bool $cached=true)=>ManagerGhostHistory::project($db,101,ManagerGhostHistory::window($db,101),$cached);
+    $key=str_repeat('ca',16);
+    foreach(['telegram'=>['hotel_intent_trip','Даты поездки'],'max'=>['g1_deadbeef_hotel_intent_window','Любой вылет']] as $channel=>[$action,$label]){
+        $pdo=preparedReplyFixture($channel);
+        $question='С 5 по 12 июня — это даты поездки или можно вылететь в любой день этого периода?';
+        $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
+            ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32);
+            UPDATE messages SET sender_type='ai',text='$question' WHERE id=1;
+            UPDATE messages SET text='$action:$key',metadata_json='{\"type\":\"callback\"}' WHERE id=2;
+            INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel)
+                SELECT 3,101,'inbound','customer','Двое взрослых',created_at,channel FROM messages WHERE id=2");
+        $before=preparedReplySourceState($pdo);
+        $cold=$read($pdo,false);
+        $expected=[$question,'Нажата кнопка «'.$label.'»','Двое взрослых'];
+        preparedReplyCheck($channel.' date choice stays a labelled click beside the original question',
+            array_column($cold['context']['messages'],'text')===$expected&&$cold['context']['messages'][1]['event_type']==='callback');
+        $warmed=ManagerGhostWarmup::refresh($pdo,101);
+        $edited=ManagerGhostHistory::window($pdo,101);
+        $edited['rows'][0]['metadata_json']=json_encode(['has_buttons'=>true,'period_button_hash'=>hash('sha256',str_repeat('ab',16))]);
+        $old=ManagerGhostHistory::project($pdo,101,$edited,true)['context'];
+        preparedReplyCheck($channel.' click from a different keyboard cannot apply to the newer period even on cache hit',
+            $old['messages'][1]['text']==='Старая кнопка периода');
+        $edited['rows'][0]['metadata_json']=json_encode(['has_buttons'=>true,'period_button_hash'=>hash('sha256',$key)]);
+        $edited['rows'][2]['metadata_json']='{"type":"callback"}';
+        $edited['rows'][2]['text']=($channel==='max'?'hotel_intent_trip':'hotel_intent_window').':'.$key;
+        $current=ManagerGhostHistory::project($pdo,101,$edited,true)['context'];
+        preparedReplyCheck($channel.' only the first matching click is evidence, without internal identifiers',
+            $current['messages'][1]['text']===$expected[1]&&$current['messages'][2]['text']==='Старая кнопка периода'
+            &&!str_contains(json_encode($current),hash('sha256',$key)));
+        $pdo->mutate('UPDATE manager_ghost_history SET version=1');
+        preparedReplyCheck($channel.' obsolete callback cache is ignored and rebuilt even without a new message',
+            $warmed&&$read($pdo)['reused']===0&&ManagerGhostWarmup::sweep($pdo)===1&&$read($pdo)['reused']===3
+            &&$read($pdo)['context']===$cold['context']);
+        $job=ManagerAutomaticDraftService::request(101,3);
+        $seen=[];
+        $run=ManagerAutomaticDraftService::run($job,true,static function(string $instructions,array $context)use(&$seen):array{
+            $seen=$context;
+            return ['next_action'=>'clarify','draft'=>'Из какого города планируете вылет?'];
+        },static fn():array=>[]);
+        $row=$pdo->query('SELECT job_id AS preparation_job_id,project_key,conversation_id,latest_message_id,
+            instruction_revision,proposal_json FROM manager_prepared_replies')->fetch();
+        $receipt=ManagerPreparedInputService::read($pdo,$row);
+        $pdo->executed=[];
+        $m2=ManagerAutomaticDraftService::suggestion(101,1,3);
+        $queries=implode(' ',$pdo->executed);
+        preparedReplyCheck($channel.' ready Ghost reuses one projection while rereading the full window for validation',
+            substr_count($queries,'FROM manager_ghost_history')===1
+            &&substr_count($queries,'SELECT id,direction,sender_type,text,created_at,metadata_json FROM messages')>=3);
+        $pdo->executed=[];
+        $m3=Manager3ConversationSnapshot::read(101,static fn():int=>1)['ghost_audit']??null;
+        $queries=implode(' ',$pdo->executed);
+        preparedReplyCheck($channel.' Manager3 retains before and after checks around the same ready lookup',
+            substr_count($queries,'FROM manager_ghost_history')<=3
+            &&substr_count($queries,'SELECT id,direction,sender_type,text,created_at,metadata_json FROM messages')>=5);
+        preparedReplyCheck($channel.' both cabinets use the same Ghost with a token-free choice in the provider input and receipt',
+            $run['state']==='ready'&&$run['calls']===1&&array_column($seen['messages'],'text')===$expected
+            &&!isset($seen['hotel_request_intent'])&&($receipt['prepared_packet']['context']??null)===$seen
+            &&!preg_match('/'.$key.'|deadbeef/',json_encode($seen,JSON_THROW_ON_ERROR))
+            &&isset($m2['ghost_id'])&&$m2['ghost_id']===($m3['ghost_id']??null)
+            &&$before===preparedReplySourceState($pdo));
+        $pdo->mutate("UPDATE messages SET text='Цена изменилась' WHERE id=1");
+        preparedReplyCheck($channel.' an earlier edit with unchanged IDs invalidates the ready text in both cabinets',
+            ManagerAutomaticDraftService::suggestion(101,1,3)===null
+            &&Manager3ConversationSnapshot::read(101,static fn():int=>1)['ghost_audit']===null);
+        $pdo->mutate("UPDATE messages SET text=".$pdo->quote($question)." WHERE id=1");
+        $pdo->mutate("UPDATE manager_prepared_replies SET context_revision='".str_repeat('f',64)."'");
+        preparedReplyCheck($channel.' a draft bound to an earlier projection is stale in both cabinets',
+            ManagerAutomaticDraftService::suggestion(101,1,3)===null
+            &&Manager3ConversationSnapshot::read(101,static fn():int=>1)['ghost_audit']===null);
+    }
+
     $pdo=preparedReplyFixture();
     $pdo->mutate("UPDATE messages SET text='Цена &amp; ссылка https://qui-quo.ru/AAAA-0001' WHERE id=1");
     $pdo->mutate("UPDATE messages SET text='Оставлю почту test@example.org и телефон +7 900 222 33 44',

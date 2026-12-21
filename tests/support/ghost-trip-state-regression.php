@@ -41,6 +41,7 @@ declare(strict_types=1);
         &&$state['priced_draft_variants']===[1]&&$state['sent_card_message_ids']===[3]
         &&$state['sent_link_message_ids']===[]&&$state['current_price_verified']===false
         &&str_contains($seen['instructions'],'ghost_trip_state')&&str_contains($seen['instructions'],'бюджет')
+        &&str_contains($seen['instructions'],'новое условие')&&str_contains($seen['instructions'],'не повод для пустого draft')
         &&!str_contains(json_encode($seen),'chat123')&&!str_contains(json_encode($seen),$publication));
     $q=$pdo->prepare('SELECT job_id AS preparation_job_id,project_key,conversation_id,latest_message_id,instruction_revision,proposal_json FROM manager_prepared_replies WHERE job_id=?');
     $q->execute([$job]);
@@ -50,6 +51,12 @@ declare(strict_types=1);
         &&$pdo->sourceWriteAttempts===0);
     $base=['instructions'=>ManagerAiDraftService::instructions(),'context'=>array_diff_key($seen['context'],['ghost_trip_state'=>1])];
     $project=static fn(array $p)=>ManagerGhostTripState::enrich($pdo,$p,4)['context']['ghost_trip_state']??[];
+    $max=$base;
+    $size=static fn(array $p):int=>strlen(json_encode(ManagerDraftClient::automaticBody(
+        $p['instructions'],$p['context'],[],true),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+    $max['instructions'].=str_repeat('x',ManagerDraftClient::MAX_REQUEST_BYTES-$size($max));
+    preparedReplyCheck('a full packet can omit the live suffix without dropping the input or exceeding the wire limit',
+        $size($max)===ManagerDraftClient::MAX_REQUEST_BYTES&&ManagerGhostTripState::enrich($pdo,$max,4)===$max);
     $withLinks=$base;
     $withLinks['context']['selection_snapshots']=[['source'=>'qui_quo_public_selection','state'=>'unread','source_messages'=>[
         ['message_id'=>3,'sender_type'=>'manager'],['message_id'=>4,'sender_type'=>'customer'],['message_id'=>55,'sender_type'=>'manager']]]];

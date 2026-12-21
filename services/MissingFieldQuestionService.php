@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/IntegrationRegistry.php';
+require_once __DIR__ . '/../contracts/OutboundMetadataMessengerInterface.php';
 
 /**
  * Single source of truth for deterministic follow-up questions.
@@ -7,6 +8,16 @@ require_once __DIR__ . '/IntegrationRegistry.php';
  */
 class MissingFieldQuestionService
 {
+    /** A fixed return is distinct from a window of possible departures. */
+    public static function hasTripDates($chatId): bool
+    {
+        if (!class_exists('PendingMonthStore', false)) return false;
+        $period = PendingMonthStore::get($chatId)['departure_choice'] ?? null;
+        if (($period['kind'] ?? '') !== 'trip') return false;
+        require_once __DIR__.'/NativeDateService.php';
+        return NativeDateService::isTodayOrFuture($period['from']) && NativeDateService::isTodayOrFuture($period['to']);
+    }
+
     public static function question(string $field, array $options = []): string
     {
         $countryQuestion = !empty($options['country_explicit'])
@@ -29,11 +40,13 @@ class MissingFieldQuestionService
             'child_ages' => 'Сколько лет детям?',
             'stars' => 'Какая минимальная категория отеля нужна — 3, 4 или 5 звёзд?',
             'meal' => 'Какое питание предпочитаете?',
-            'nights' => !empty($options['days_only'])
-                ? 'Вы указали срок поездки в днях. Сколько ночей нужно в отеле? Напишите, например, «6 ночей».'
-                : (!empty($options['unsupported_format'])
-                ? 'Не получилось прочитать диапазон ночей: в нём есть буква. Подтвердите количество ночей цифрами, например «7» или «7-9».'
-                : 'На сколько ночей планируете поездку?'),
+            'nights' => match (true) {
+                !empty($options['days_only']) => 'Вы указали срок поездки в днях. Сколько ночей нужно в отеле? Напишите, например, «6 ночей».',
+                !empty($options['unsupported_format']) => 'Не получилось прочитать диапазон ночей: в нём есть буква. Подтвердите количество ночей цифрами, например «7» или «7-9».',
+                !empty($options['split_nights']) => 'Сколько из этих ночей вы проведёте в отеле? Напишите одно число без учёта ночей в дороге.',
+                !empty($options['trip_dates']) => 'Сколько ночей вы хотите провести в отеле? Ночи в дороге не учитывайте.',
+                default => 'На сколько ночей планируете поездку?',
+            },
             'date' => !empty($options['ambiguous_months'])
                 ? 'Поняла, подходят разные месяцы. Для первого поиска на сайте напишите, с какого месяца начать, или «Позвать менеджера», чтобы сравнить варианты.'
                 : (!empty($options['ambiguous_range'])
@@ -91,9 +104,10 @@ class MissingFieldQuestionService
         }
         // A suggested phrasing can replace ordinary text only after checking
         // actual saved needs. Special clarifications and buttons take precedence.
+        if ($field === 'nights') $options['trip_dates'] = self::hasTripDates($chatId);
         $text = self::question($field, $options);
         if (isset($options['sol_input'])) {
-            if (($options['sol_field'] ?? '') === $field && isset($options['sol_question'])) {
+            if (empty($options['trip_dates']) && ($options['sol_field'] ?? '') === $field && isset($options['sol_question'])) {
                 require_once __DIR__.'/SolDialogueText.php';
                 $text = SolDialogueText::question($field, $options) ?? $text;
             }
@@ -110,12 +124,17 @@ class MissingFieldQuestionService
         $duration = !empty($options['duration_answer']) ? (MaxSearchApi::getAiSearchContext($chatId)['nights'] ?? '') : '';
         $intro = $day ? "Если вылет только {$day}-го, напишите «Только {$day}». Если это длительность, укажите число ночей.\n"
             : ($duration !== '' ? "Ночей в отеле — {$duration}.\n" : '');
-        return (bool)IntegrationRegistry::messenger()->sendWithButtons($chatId,
-            $intro."С $from по $to — это даты поездки или можно вылететь в любой день этого периода?", [
-                [['text'=>'Даты поездки','callback_data'=>'hotel_intent_trip:'.$key]],
-                [['text'=>'Любой вылет','callback_data'=>'hotel_intent_window:'.$key]],
-                [['text'=>'Позвать менеджера','callback_data'=>'source_choice_manager']],
-            ]);
+        $text=$intro."С $from по $to — это даты поездки или можно вылететь в любой день этого периода?";
+        $buttons=[
+            [['text'=>'Даты поездки','callback_data'=>'hotel_intent_trip:'.$key]],
+            [['text'=>'Любой вылет','callback_data'=>'hotel_intent_window:'.$key]],
+            [['text'=>'Позвать менеджера','callback_data'=>'source_choice_manager']],
+        ];
+        $messenger=IntegrationRegistry::messenger();
+        // Local mirror only. The model never sees the period key or its fingerprint.
+        return $messenger instanceof OutboundMetadataMessengerInterface
+            ? $messenger->sendWithButtonsAndMetadata($chatId,$text,$buttons,['period_button_hash'=>hash('sha256',$key)])
+            : $messenger->sendWithButtons($chatId,$text,$buttons);
     }
 
     public static function sendForMissing($chatId, array $missing, array $options = []): bool

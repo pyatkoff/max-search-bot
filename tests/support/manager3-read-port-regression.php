@@ -12,6 +12,7 @@ function expectPort(bool $ok): void {
 final class SyntheticReadPort implements Manager3ReadPortV1
 {
     public int $calls = 0;
+    public ?array $dialogue = null;
     public bool $revoked = false;
     public int $returned = 9;
     public function __construct(private readonly bool $extended) {}
@@ -26,6 +27,7 @@ final class SyntheticReadPort implements Manager3ReadPortV1
             throw new Manager3ReadDenied('unavailable',403);
         }
         expectPort($id === 9);
+        if($this->dialogue!==null)return $this->dialogue;
         return ['ok'=>true, 'viewer_id'=>7, 'conversation'=>['id'=>$this->returned,'project_key'=>'anytour',
             'channel'=>'max','display_name'=>'Synthetic'], 'current_source_id'=>null, 'ghost_audit'=>null,
             'history'=>['mode'=>'tail','has_more'=>false], 'messages'=>[]] + ($this->extended ? ['internal'=>true] : []);
@@ -100,3 +102,27 @@ foreach ([$prior, ''] as $previous) {
 echo "PASS 20 inconsistent snapshots refused before full and conditional replies\n";
 expectPort(!class_exists('ManagerHttp',false) && !class_exists('ConversationDb',false));
 echo "PASS two APP shapes, two profiles, both orders, rollback, revoked and mismatched reads\n";
+
+require_once __DIR__.'/../../services/Manager3GhostRead.php';
+$port=new SyntheticReadPort(true);
+$port->dialogue=$detail+['internal'=>'private'];
+$port->dialogue['ghost_audit']['ghost_id']=str_repeat('c',64);
+$verify=static fn(string $hash,int $latest=42,int $viewer=7,string $profile='conditional')=>
+    Manager3GhostRead::compare($port,$profile,'synthetic',$binding,9,$viewer,$latest,$hash);
+[$expected]=Manager3ReadV1::project('conversation',$port->dialogue,$binding,$prior);
+expectPort($verify($prior)===['digest'=>$prior,'result'=>$expected]&&!isset($expected['messages'])&&!isset($expected['internal']));
+expectPort($verify(str_repeat('b',64))===['changed'=>true]&&$verify($prior,41)===null);
+try { $verify($prior,42,8); throw new LogicException('wrong watch viewer'); }
+catch (Manager3ReadDenied $e) { expectPort($e->getCode()===403); }
+$before=$port->calls;
+expectPort($verify($prior,42,7,'full')===null&&$port->calls===$before);
+$port->dialogue['messages'][0]['text']='Edited';
+expectPort($verify($prior)===['changed'=>true]);
+$port->dialogue=$detail;
+expectPort($verify($prior)===null);
+$port->dialogue=$full;
+expectPort($verify($digest)===null);
+$port->revoked=true;
+try { $verify($prior); throw new LogicException('revoked watch read'); }
+catch (Manager3ReadDenied $e) { expectPort($e->getCode()===403); }
+echo "PASS watch reuses only an authorized, same-transcript owner reply\n";

@@ -842,6 +842,81 @@ PHP
                     [(int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id={$id} AND event_type='manager_request'")->fetchColumn(),
                      MaxSearchApi::getAiMissingFields($chat,true)],[1,['date']]);
             }
+            // A return date bounds travel, not the number of nights spent at the hotel.
+            $hotelNights='Сколько ночей вы хотите провести в отеле? Ночи в дороге не учитывайте.';
+            $q=$pdo->prepare('SELECT id FROM conversations WHERE channel=? AND external_chat_id=? ORDER BY id DESC LIMIT 1');
+            foreach (['max','telegram'] as $index=>$platform) {
+                foreach (['trip','window','trip_after_party'] as $case=>$scenario) {
+                    $user=$chatBase+1970+2*$case+$index; $chat=$platform==='max'?-$user:$user; $chats[]=$chat;
+                    $enter($platform,$user,$publications[$platform]['start_payload']);
+                    $q->execute([$platform,(string)$chat]); $id=(int)$q->fetchColumn();
+                    $tap=static function(string $data) use($platform,$chat,$user,&$mid): void {
+                        (new IncomingUpdateDispatcher())->dispatch(['platform'=>$platform,'type'=>'callback',
+                            'callback_data'=>$data,'callback_id'=>'nights.tap.'.(++$mid),'user'=>['chat_id'=>$chat,'external_user_id'=>$user]]);
+                    };
+                    $tap('hotel_intent_same:'.SourceHotelIntentService::current($id)['token']);
+                    $withParty=$scenario==='trip_after_party';
+                    $window=$scenario==='window';
+                    $seed=[65=>'4',66=>'4']+($withParty?[]:[67=>'2',68=>'0']);
+                    MaxSearchApi::$needs[$chat]=$seed;
+                    MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                    AiInvocationService::$sol=true;
+                    AiInvocationService::$calls=[];
+                    $native($platform,$user,++$mid,"с 10 по 21 июля $year");
+                    $choice=end($sent)['buttons'][$window?1:0][0]['callback_data']??'';
+                    $before=count($sent);
+                    $tap($choice);
+                    if ($withParty) {
+                        $check($platform.' earlier party question retains precedence',
+                            array_column(array_slice($sent,$before),'text'),[MissingFieldQuestionService::question('adults')]);
+                        AiInvocationService::$answer=['intent'=>'search','parameters'=>['adults'=>2,'children'=>0],
+                            'sol_dialogue'=>true,'dialogue_style'=>'clarification','question_field'=>'nights',
+                            'question'=>'На сколько ночей планируете поездку?'];
+                        $before=count($sent);
+                        $native($platform,$user,++$mid,'Едем вдвоём, без детей');
+                    }
+                    $period=['from'=>"10.07.$year",'to'=>"21.07.$year",'kind'=>$window?'window':'trip'];
+                    $check($platform.' asks for the right duration once after '.$scenario,
+                        [array_column(array_slice($sent,$before),'text'),count(AiInvocationService::$calls),
+                         PendingMonthStore::get($chat)['departure_choice']??null,MaxSearchApi::getAiMissingFields($chat,true)],
+                        [[$window?'На сколько ночей планируете поездку?':$hotelNights],$withParty?1:0,$period,['nights','date']]);
+                    if ($withParty && $platform==='max') {
+                        $before=count($sent);
+                        $link='m2h_'.substr($publications['max']['start_payload'],2).'_'.str_repeat('d',30);
+                        MaxUpdateHandler::handleStarted(['update_type'=>'bot_started','payload'=>$link,'timestamp'=>1800000000112,
+                            'user'=>['user_id'=>$user,'first_name'=>'Synthetic']]);
+                        $check('MAX return asks only for the still missing hotel nights',
+                            [count($sent)-$before,substr_count(end($sent)['text'],'?'),str_contains(end($sent)['text'],$hotelNights)],
+                            [1,1,true]);
+                    }
+                    if ($scenario==='trip') {
+                        // Even a model willing to add the two numbers cannot choose for the customer.
+                        AiInvocationService::$answer=['sol_dialogue'=>true,'intent'=>'search','parameters'=>['nights'=>'11']];
+                        $before=count($sent);
+                        $native($platform,$user,++$mid,$platform==='max'?'10+1':'10 + 1');
+                        $check($platform.' ambiguous split keeps the trip and requests hotel nights only',
+                            [array_column(array_slice($sent,$before),'text'),
+                             MaxSearchApi::getSavedData($chat),PendingMonthStore::get($chat)['departure_choice']??null,
+                             ConversationControlService::statusByChat($platform,$chat)['status'],AiInvocationService::$calls],
+                            [['Сколько из этих ночей вы проведёте в отеле? Напишите одно число без учёта ночей в дороге.'],
+                             $seed,$period,'ai',[]]);
+                    }
+                    $before=count($sent); AiInvocationService::$calls=[];
+                    $native($platform,$user,++$mid,'10');
+                    $check($platform.' one scalar duration completes '.$scenario.' without re-asking dates',
+                        [count($sent)-$before,MaxSearchApi::getAiSearchContext($chat)['nights']??null,
+                         PendingMonthStore::get($chat)['departure_choice']??null,MaxSearchApi::getAiMissingFields($chat,true),
+                         ConversationControlService::statusByChat($platform,$chat)['status'],AiInvocationService::$calls,
+                         (int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id={$id} AND event_type='manager_request'")->fetchColumn()],
+                        [1,'10',$period,['date'],'waiting_manager',[],1]);
+                    $brief=ManagerHandoffContextService::build(MaxSearchApi::getAiSearchContext($chat),[],[],$chat);
+                    $dates=$window?"Вылет: в любой день с 10.07.$year по 21.07.$year":"Вылет: 10.07.$year, возврат: 21.07.$year";
+                    $check($platform.' manager sees the stated travel dates and independent duration for '.$scenario,
+                        [str_contains($brief,$dates),str_contains($brief,'Ночей: 10')],[true,true]);
+                    AiInvocationService::$sol=false;
+                    AiInvocationService::$answer=['intent'=>'search','parameters'=>[]];
+                }
+            }
             // A confirmed departure window can qualify a manager request.
             // Self-service still needs a single explicit day after back_check.
             foreach (['max','telegram'] as $index=>$platform) {

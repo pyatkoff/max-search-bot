@@ -12,6 +12,7 @@ final class ManagerGhostTripState
 
 ghost_trip_state — ориентиры по диалогу. crm_stage — этап CRM, priced_draft_variants — позиции с суммой в рабочем черновике. Они не доказывают отправку или связь с текущим запросом. sent_card_message_ids — ранее отправленные карточки, sent_link_message_ids — только ссылки. Пустой список означает отсутствие подтверждения в этом окне.
 Сначала сверь поездку и последние изменения условий. Не переноси старый расчёт на новый запрос. Если по этой поездке уже идёт подбор или есть расчёт, ответь по существу конкретного варианта или поправки. Не начинай сбор параметров заново, не переспрашивай известные даты и бюджет. Уточняй лишь то, без чего нельзя ответить. Не подтверждай текущую цену и наличие, не упоминай внутренние поля.
+Проверка цены или подбор сами по себе не повод для пустого draft. Если турист меняет даты, ночи, отель или направление, отрази новое условие и объясни, что именно пересчитать. Если турист готов бронировать, объясни следующий шаг по выбранному варианту. Не обещай бронь и не запрашивай документы. Если ответить безопасно нельзя или контакт не нужен, оставь draft=null.
 PROMPT;
 
     public static function enrich(PDO $pdo,array $packet,int $input): array
@@ -66,7 +67,7 @@ PROMPT;
                 'sent_link_message_ids'=>array_values($links),
                 'current_price_verified'=>false,
             ];
-            $instructions=$packet['instructions'].self::INSTRUCTIONS;
+            $instructions=$packet['instructions'].ManagerDraftClient::AUTOMATIC_IMMEDIATE_RULES.self::INSTRUCTIONS;
             $body=ManagerDraftClient::automaticBody($instructions,$context,[],true);
             if(strlen(json_encode($body,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))<=ManagerDraftClient::MAX_REQUEST_BYTES){
                 $packet['context']=$context;

@@ -317,6 +317,256 @@ test('Ghost wait requires focus and a displayed tail, and accepts only a solicit
   }
 });
 
+test('manager guidance is opt-in for a focused watch and accepts only a closed decision without text',async t=>{
+  const original=Object.getOwnPropertyDescriptor(globalThis,'document');
+  t.after(()=>{
+    if(original)Object.defineProperty(globalThis,'document',original);
+    else delete globalThis.document;
+  });
+  let focused=true;
+  Object.defineProperty(globalThis,'document',{configurable:true,value:{
+    hidden:false,visibilityState:'visible',hasFocus:()=>focused
+  }});
+  const signal=new AbortController().signal, input={conversation_id:101,latest_message_id:45};
+  const status={ok:true,changed:false,ready:false};
+  let reply=status;
+  const {source,calls}=await watchSession(()=>response(reply));
+  const read=(wait=false,include=true,data=input)=>source.readGhostWatch(data,signal,wait,include);
+  const error={message:'manager3_watch_unavailable'};
+  await assert.rejects(read(false,'true'),error);
+  await assert.rejects(read(false,true,{...input,latest_message_id:0}),error);
+  await assert.rejects(read(false,true,{...input,include_decision:true}),error);
+  assert.equal(calls.length,0);
+  const base={action:'ghost_watch',csrf:session().csrf,cabinet:'manager3',...input};
+  assert.deepEqual(await read(),status);
+  assert.deepEqual(JSON.parse(calls.at(-1)[1].body),{...base,foreground:true,include_decision:true});
+  for(const decision of ['check_offer','prepare_selection','no_contact','review']){
+    reply={...status,decision};
+    assert.deepEqual(await read(),reply);
+    reply={...reply,waited:true};
+    assert.deepEqual(await read(true),reply);
+    assert.deepEqual(JSON.parse(calls.at(-1)[1].body),{...base,foreground:true,include_decision:true,
+      await_ready:true,deadline_hint:true});
+    await assert.rejects(read(false),error);
+  }
+  for(const extra of [{changed:true},{ready:true},{waited:true,probe_in_ms:100},{waited:false},
+    {draft:'PRIVATE'},{decision:'PRIVATE'},{decision:'__proto__'},{decision:null},{decision:['review']}]){
+    reply={...status,decision:'review',...extra};
+    await assert.rejects(read(true),error);
+  }
+  reply={...status,decision:'review'};
+  await assert.rejects(read(false,false),error);
+  focused=false;
+  await assert.rejects(read(),error);
+  assert.deepEqual(JSON.parse(calls.at(-1)[1].body),base);
+});
+
+function activeDocument(t) {
+  const original=Object.getOwnPropertyDescriptor(globalThis,'document');
+  t.after(()=>{
+    if(original)Object.defineProperty(globalThis,'document',original);
+    else delete globalThis.document;
+  });
+  const doc={hidden:false,visibilityState:'visible',hasFocus:()=>true};
+  Object.defineProperty(globalThis,'document',{configurable:true,value:doc});
+  return doc;
+}
+
+const watchDigest='e'.repeat(64),watchInput={conversation_id:101,latest_message_id:45};
+const visibleDetail={...detail,messages:[{id:45,conversation_id:101,sender_type:'customer',
+  text:'Есть вылет?',created_at:'2026-12-12T12:00:00Z'}]};
+const compactGhost={ok:true,viewer_id:7,same_transcript:true,current_source_id:45,
+  ghost_audit:{state:'ready',viewer_id:7,conversation_id:101,latest_message_id:45,last_tourist_message_id:45,
+    draft:'Проверю вылет',expires_at:'9999-12-31 23:59:59',ghost_id:'8'.repeat(64)}};
+const wake={ok:true,changed:false,ready:true};
+const held={...wake,ghost_read:{digest:watchDigest,result:compactGhost}};
+
+test('only a focused wait can use the receipt from its own full conversation read',async t=>{
+  const doc=activeDocument(t),selectionRead=new AbortController();
+  const {source,calls,denials}=await watchSession(options=>{
+    if(JSON.parse(options.body).action==='conversation'){
+      const r=response(visibleDetail);
+      r.headers.set('X-Manager3-Transcript',watchDigest);
+      return r;
+    }
+    return response(reply);
+  });
+  let reply=held;
+  await source.readConversation(selection,selectionRead.signal);
+  const read=(wait=true,origin=selectionRead.signal,input=watchInput)=>
+    source.readGhostWatch(input,new AbortController().signal,wait,true,origin);
+  const error={message:'manager3_watch_unavailable'};
+  const sent=()=>JSON.parse(calls.at(-1)[1].body);
+  assert.deepEqual(await read(),held);
+  assert.deepEqual(sent(),{...watchInput,action:'ghost_watch',csrf:session().csrf,cabinet:'manager3',
+    foreground:true,await_ready:true,deadline_hint:true,include_decision:true,transcript_digest:watchDigest});
+  reply={...held,waited:true};
+  assert.deepEqual(await read(),reply);
+  for(const [wait,origin,input] of [[false],[true,new AbortController().signal],
+    [true,undefined,{...watchInput,latest_message_id:44}],[true,undefined,{...watchInput,conversation_id:102}]]){
+    await assert.rejects(read(wait,origin,input),error);
+    assert.equal(Object.hasOwn(sent(),'transcript_digest'),false);
+  }
+  doc.hidden=true;
+  await assert.rejects(read(),error);
+  assert.equal(Object.hasOwn(sent(),'transcript_digest'),false);
+  doc.hidden=false;
+  const pending=read();
+  doc.hasFocus=()=>false;
+  await assert.rejects(pending,error);
+  doc.hasFocus=()=>true;
+  const wrap=result=>({...held,ghost_read:{digest:watchDigest,result}});
+  for(const invalid of [{...held,changed:true},{...held,ready:false},{...held,waited:false},
+    {...held,decision:'review'},{...held,probe_in_ms:1},{...held,ghost_read:null},
+    {...held,ghost_read:{...held.ghost_read,digest:'d'.repeat(64)}},
+    {...held,ghost_read:{...held.ghost_read,extra:true}},wrap({...compactGhost,same_transcript:false}),
+    wrap({...compactGhost,messages:[]}),wrap({...compactGhost,ghost_audit:null}),
+    ...[{draft:' '},{state:'pending'},{conversation_id:102},{latest_message_id:48},{hidden:'PRIVATE'},
+      {ghost_id:'INVALID'}].map(patch=>wrap({...compactGhost,ghost_audit:{...compactGhost.ghost_audit,...patch}}))]){
+    reply=invalid;
+    await assert.rejects(read(),error);
+  }
+  assert.equal(denials(),0);
+  reply=wrap({...compactGhost,viewer_id:8});
+  await assert.rejects(read(),error);
+  assert.equal(denials(),1);
+  selectionRead.abort();
+  const count=calls.length;
+  await assert.rejects(read(),error);
+  assert.equal(calls.length,count);
+});
+
+for(const decision of [true,false]){
+test('a same-ID edit rotates the watch receipt before accepting a '+(decision?'decision':'compact reply'),async t=>{
+  activeDocument(t);
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:Date.UTC(2026,11,12,12,0,0)});
+  const views=[],changed='c'.repeat(64),bodies=[];
+  let reads=0,probes=0;
+  const {source}=await watchSession(options=>{
+    const body=JSON.parse(options.body);
+    bodies.push(body);
+    if(body.action==='inbox')return response(page);
+    if(body.action==='conversation'){
+      const updated=++reads>1;
+      const r=response(updated?{...visibleDetail,messages:[{...visibleDetail.messages[0],text:'Другая дата?'}]}:visibleDetail);
+      r.headers.set('X-Manager3-Transcript',updated?changed:watchDigest);
+      return r;
+    }
+    if(++probes===1)return response({ok:true,changed:true,ready:false});
+    if(decision)return response({ok:true,changed:false,ready:false,decision:'review'});
+    return response({...held,waited:true,ghost_read:{digest:changed,result:compactGhost}});
+  });
+  const reader=createManager3Reader({...source,present:view=>views.push(view)});
+  const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(resolve=>setImmediate(resolve))};
+  await reader.list('all');
+  await reader.open(views.at(-1).rows[0]);
+  await tick(0);
+  assert.equal(views.at(-1).messages[0].text,'Другая дата?');
+  const messages=views.at(-1).messages;
+  await tick(450);
+  assert.equal(views.at(-1).messages,messages);
+  assert.equal(views.at(-1).ghost?.text,decision?undefined:'Проверю вылет');
+  assert.equal(views.at(-1).managerAdvice,decision?'Ghost · Проверьте запрос перед ответом':undefined);
+  assert.deepEqual(bodies.map(body=>body.action),['inbox','conversation','ghost_watch','conversation','ghost_watch']);
+  assert.deepEqual(bodies.filter(body=>body.action==='ghost_watch').map(body=>body.transcript_digest),[watchDigest,changed]);
+  assert.equal(JSON.stringify(views).includes(changed),false);
+  reader.clear();
+});
+}
+
+for(const outcome of ['arrival','timeout','no receipt','gap']){
+  test('the deadline allows 60 ms only for an active compact wait: '+outcome,async t=>{
+    activeDocument(t);
+    const now=Date.UTC(2026,11,12,12,0,0);
+    t.mock.timers.enable({apis:['Date','setTimeout'],now});
+    t.mock.method(performance,'now',()=>Date.now()-now);
+    const views=[],pending=[];
+    let reads=0;
+    const {source}=await watchSession(options=>{
+      const body=JSON.parse(options.body);
+      if(body.action==='inbox')return response(page);
+      if(body.action==='conversation'){
+        ++reads;
+        const r=response(visibleDetail);
+        if(outcome!=='no receipt')r.headers.set('X-Manager3-Transcript',watchDigest);
+        return r;
+      }
+      return new Promise(resolve=>pending.push({resolve,signal:options.signal,body}));
+    });
+    const reader=createManager3Reader({...source,present:view=>views.push(view)});
+    const tick=async ms=>{t.mock.timers.tick(ms);await new Promise(resolve=>setImmediate(resolve))};
+    await reader.list('all');
+    await reader.open(views.at(-1).rows[0]);
+    await tick(0);
+    for(let i=0;i<6;i++){
+      await tick(700);
+      const {body,resolve}=pending.shift();
+      assert.equal(body.transcript_digest,outcome==='no receipt'?undefined:watchDigest);
+      resolve(response({ok:true,changed:false,ready:false,waited:true,
+        ...(!i?{probe_in_ms:outcome==='gap'?10:4006}:{})}));
+      await tick(0);
+      if(outcome==='gap'){
+        await tick(10);
+        assert.equal(reads,2);
+        assert.equal(pending.length,0);
+        reader.clear();
+        return;
+      }
+      await tick(25);
+    }
+    const last=pending.shift();
+    await tick(356);
+    assert.equal(Date.now()-now,4706);
+    if(outcome==='no receipt'){
+      assert.equal(last.signal.aborted,true);
+      assert.equal(reads,2);
+    }else if(outcome==='arrival'){
+      assert.equal(last.signal.aborted,false);
+      await tick(18);
+      last.resolve(response({...held,waited:true}));
+      await tick(0);
+      assert.equal(Date.now()-now,4724);
+      assert.equal(views.at(-1).ghost?.text,'Проверю вылет');
+      assert.equal(reads,1);
+    }else{
+      await tick(59);
+      assert.equal(last.signal.aborted,false);
+      assert.equal(reads,1);
+      await tick(1);
+      assert.equal(last.signal.aborted,true);
+      assert.equal(reads,2);
+      last.resolve(response(held));
+      await tick(0);
+      assert.equal(views.at(-1).ghost,undefined);
+    }
+    reader.clear();
+  });
+}
+
+test('a delayed compact answer or refusal cannot follow the previous selection into a reopened chat',async t=>{
+  activeDocument(t);
+  for(const stale of [response(held),new Response('',{status:403})]){
+    let release;
+    const {source,calls,denials}=await watchSession(options=>{
+      if(JSON.parse(options.body).action==='conversation'){
+        const r=response(visibleDetail);
+        r.headers.set('X-Manager3-Transcript',watchDigest);
+        return r;
+      }
+      return new Promise(resolve=>release=resolve);
+    });
+    const first=new AbortController(),second=new AbortController();
+    await source.readConversation(selection,first.signal);
+    const request=source.readGhostWatch(watchInput,new AbortController().signal,true,true,first.signal);
+    first.abort();
+    await source.readConversation(selection,second.signal);
+    release(stale);
+    await assert.rejects(request,{message:'manager3_watch_unavailable'});
+    assert.equal(denials(),0);
+    assert.equal(calls.length,3);
+  }
+});
+
 test('a live conversation returned for another viewer revokes local admission',async()=>{
   const {source,denials}=await watchSession(()=>response({...detail,viewer_id:8}));
   await denied(source.readConversation(selection,new AbortController().signal));

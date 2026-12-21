@@ -693,6 +693,20 @@ try {
     $pdo->exec("UPDATE messages SET text='g1_deadbeef_PRIVATE_action',metadata_json='{\"type\":\"callback\"}' WHERE id=1");
     $unknown = draftContextCapture($pdo);
     draftContextCheck('unknown callback cannot leak its raw payload', !str_contains(json_encode($unknown['context']), 'PRIVATE_action'));
+    $periodKey = str_repeat('ac',16);
+    $trip = 'hotel_intent_trip:'.$periodKey;
+    foreach (['short'=>substr($trip,0,-1), 'suffix'=>$trip.'x', 'bad key'=>'hotel_intent_window:'.strtoupper($periodKey),
+        'unknown kind'=>'hotel_intent_either:'.$periodKey, 'bad generation'=>'g1_invalid_'.$trip,
+        'outbound'=>$trip, 'noncustomer'=>$trip] as $case=>$payload) {
+        $pdo->prepare('UPDATE messages SET text=?,direction=?,sender_type=? WHERE id=1')->execute([
+            $payload,$case==='outbound'?'outbound':'inbound',$case==='noncustomer'?'ai':'customer']);
+        $message = draftContextCapture($pdo)['context']['messages'][0];
+        draftContextCheck('no date choice or token for '.$case, $message['event_type']==='callback'
+            && $message['text']==='Нажата кнопка; действие не распознано');
+    }
+    $pdo->prepare("UPDATE messages SET text=?,direction='inbound',sender_type='customer',metadata_json=NULL WHERE id=1")->execute([$trip]);
+    $literal = draftContextCapture($pdo)['context']['messages'][0];
+    draftContextCheck('literal date payload does not assert a click', $literal['event_type']==='message' && $literal['text']===$trip);
     $pdo->exec("UPDATE messages SET text='adults_2',metadata_json=NULL WHERE id=1");
     $typed = draftContextCapture($pdo);
     draftContextCheck('typed callback-looking text remains an ordinary customer message', $typed['context']['messages'][0]['event_type'] === 'message' && $typed['context']['messages'][0]['text'] === 'adults_2');
