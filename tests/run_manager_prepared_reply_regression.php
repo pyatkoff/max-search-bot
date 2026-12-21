@@ -663,6 +663,7 @@ function preparedReplyRun(): void
     require __DIR__.'/support/ghost-before-handoff.php';
     require __DIR__.'/support/ghost-quick-reply.php';
     require __DIR__.'/support/ghost-direct-reply.php';
+    require __DIR__.'/support/ghost-offer-change.php';
     require_once __DIR__.'/support/ghost-focus.php';
     preparedReplyGhostFocus();
     require __DIR__.'/support/ghost-signal.php';

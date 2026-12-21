@@ -117,7 +117,6 @@ final class ManagerAutomaticDraftService
                 }else{
                     // This instruction follows the new input stamp only. Do not replay older decisions.
                     if($fast && $gate['immediate']){
-                        $packet['instructions'].=ManagerDraftClient::AUTOMATIC_IMMEDIATE_RULES;
                         $packet=ManagerGhostTripState::enrich(ConversationDb::connection(),$packet,$gate['message']);
                         $context=$packet['context'];
                         try{
@@ -126,9 +125,10 @@ final class ManagerAutomaticDraftService
                             if(!empty($candidate['immediate']))$proposal=$quick;
                         }catch(Throwable $ignored){/* Optional local answer must never block generation. */}
                     }
+                    // A validated answer can outlive its model budget. Do not start or count an expired request.
+                    $deadline=$quick===null?null:($gate['clock']['received_ms']??ManagerGhostTriggerLatency::now())+self::QUICK_DEADLINE_MS;
+                    if($deadline!==null&&$deadline<=ManagerGhostTriggerLatency::now())$proposal=$quick;
                     if($proposal===null){
-                        // Bound the primary request only when an independently validated answer is available.
-                        $deadline=$quick===null?null:($gate['clock']['received_ms']??ManagerGhostTriggerLatency::now())+self::QUICK_DEADLINE_MS;
                         $sol ??= static function(string $instructions,array $context,array $images,bool $fast,?callable $cancel)use(&$timing,$deadline,$focus): array {
                             return ManagerDraftClient::requestAutomatic($instructions,$context,$images,$fast,
                                 static function(array $metadata) use (&$timing):void{$timing+=$metadata;},$deadline,$cancel,foreground:$focus!==null);
@@ -424,7 +424,7 @@ final class ManagerAutomaticDraftService
     }
 
     /** The caller authorizes the owned conversation before using the pending hint. */
-    public static function suggestionStatus(int $conversationId, int $viewer, int $displayedLatest, bool $checkPending = true): array
+    public static function suggestionStatus(int $conversationId, int $viewer, int $displayedLatest, bool $checkPending = true, bool $includeDecision = false): array
     {
         $pdo=ConversationDb::connection();
         $status=['draft_suggestion'=>null,'ghost_pending'=>false];
@@ -453,18 +453,29 @@ final class ManagerAutomaticDraftService
                 &&ManagerPreparationPolicy::effective($pdo,$viewer,$conversationId,'anytour')['allowed'];
             return $status;
         }
-        $snapshot=ManagerAiDraftContextService::snapshot($conversationId,$viewer);
-        $status['draft_suggestion']=self::readySuggestion($conversationId,$viewer,$displayedLatest,$snapshot,$source,$id);
-        return $status;
+        // Each snapshot still reads the source and checks access. Reuse only an identical history projection.
+        return ManagerGhostHistory::duringGeneration(static function()use($conversationId,$viewer,$displayedLatest,$source,$id,$status,$includeDecision):array{
+            $snapshot=ManagerAiDraftContextService::snapshot($conversationId,$viewer);
+            $decision=null;
+            $status['draft_suggestion']=self::readySuggestion($conversationId,$viewer,$displayedLatest,$snapshot,$source,$id,$decision);
+            if($includeDecision&&$decision!==null)$status['decision']=$decision;
+            return $status;
+        });
     }
 
-    private static function readySuggestion(int $conversationId,int $viewer,int $displayedLatest,array $snapshot,array $source,string $id): ?array
+    private static function readySuggestion(int $conversationId,int $viewer,int $displayedLatest,array $snapshot,array $source,string $id,?string &$decision=null): ?array
     {
         $ready=ManagerPreparedReplyService::prepared($conversationId,$viewer,$snapshot,true,$id);
         $proposal=$ready['proposal']??null;
         if(($ready['job_id']??null)!==$id||($ready['latest_message_id']??null)!==$displayedLatest
-            ||($proposal['next_action']??null)==='no_contact'||empty($proposal['should_draft']))return null;
-        if(ManagerPreparationEligibility::ghostSource(ConversationDb::connection(),$conversationId)!==$source)return null;
+            ||!is_array($proposal)||ManagerPreparationEligibility::ghostSource(ConversationDb::connection(),$conversationId)!==$source)return null;
+        if(empty($proposal['should_draft'])||$proposal['next_action']==='no_contact'){
+            $decision=match($proposal['next_action']){
+                'no_contact','check_offer','prepare_selection'=>$proposal['next_action'],
+                default=>'review',
+            };
+            return null;
+        }
         return ['state'=>'ready','ghost_id'=>$ready['ghost_id'],'last_tourist_message_id'=>$source['id'],'latest_message_id'=>$displayedLatest,'draft'=>$proposal['draft'],
             'next_action'=>$proposal['next_action'],'prepared_at'=>$ready['prepared_at'],'expires_at'=>self::UNTIL_NEXT_INPUT];
     }

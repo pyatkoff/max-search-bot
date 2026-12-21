@@ -45,14 +45,29 @@ require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
         $row=$pdo->query('SELECT job_id AS preparation_job_id,project_key,conversation_id,latest_message_id,
             instruction_revision,proposal_json FROM manager_prepared_replies')->fetch();
         $receipt=ManagerPreparedInputService::read($pdo,$row);
+        $pdo->executed=[];
         $m2=ManagerAutomaticDraftService::suggestion(101,1,3);
+        $queries=implode(' ',$pdo->executed);
+        preparedReplyCheck($channel.' ready Ghost reuses one projection while rereading the full window for validation',
+            substr_count($queries,'FROM manager_ghost_history')===1
+            &&substr_count($queries,'SELECT id,direction,sender_type,text,created_at,metadata_json FROM messages')>=3);
+        $pdo->executed=[];
         $m3=Manager3ConversationSnapshot::read(101,static fn():int=>1)['ghost_audit']??null;
+        $queries=implode(' ',$pdo->executed);
+        preparedReplyCheck($channel.' Manager3 retains before and after checks around the same ready lookup',
+            substr_count($queries,'FROM manager_ghost_history')<=3
+            &&substr_count($queries,'SELECT id,direction,sender_type,text,created_at,metadata_json FROM messages')>=5);
         preparedReplyCheck($channel.' both cabinets use the same Ghost with a token-free choice in the provider input and receipt',
             $run['state']==='ready'&&$run['calls']===1&&array_column($seen['messages'],'text')===$expected
             &&!isset($seen['hotel_request_intent'])&&($receipt['prepared_packet']['context']??null)===$seen
             &&!preg_match('/'.$key.'|deadbeef/',json_encode($seen,JSON_THROW_ON_ERROR))
             &&isset($m2['ghost_id'])&&$m2['ghost_id']===($m3['ghost_id']??null)
             &&$before===preparedReplySourceState($pdo));
+        $pdo->mutate("UPDATE messages SET text='Цена изменилась' WHERE id=1");
+        preparedReplyCheck($channel.' an earlier edit with unchanged IDs invalidates the ready text in both cabinets',
+            ManagerAutomaticDraftService::suggestion(101,1,3)===null
+            &&Manager3ConversationSnapshot::read(101,static fn():int=>1)['ghost_audit']===null);
+        $pdo->mutate("UPDATE messages SET text=".$pdo->quote($question)." WHERE id=1");
         $pdo->mutate("UPDATE manager_prepared_replies SET context_revision='".str_repeat('f',64)."'");
         preparedReplyCheck($channel.' a draft bound to an earlier projection is stale in both cabinets',
             ManagerAutomaticDraftService::suggestion(101,1,3)===null

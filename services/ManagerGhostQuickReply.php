@@ -5,6 +5,7 @@ require_once __DIR__.'/ManagerAiDraftProposal.php';
 require_once __DIR__.'/ManagerRequestService.php';
 require_once __DIR__.'/BudgetParser.php';
 require_once __DIR__.'/MealParser.php';
+require_once __DIR__.'/ManagerGhostOfferChange.php';
 
 /** Pure, optional local draft. The worker owns preflight, ACL, freshness and the single durable completion. */
 final class ManagerGhostQuickReply
@@ -130,6 +131,13 @@ final class ManagerGhostQuickReply
         if($imageCount===0&&($card['sender_type']??null)==='manager'&&($state['sent_card_message_ids']??null)===[$card['id']]){
             $draft=self::cardAnswer($text,$card['text']);
             if($draft!==null)$ids=[$card['id'],$inputId];
+        }
+        if($draft===null&&$imageCount===0){
+            $change=ManagerGhostOfferChange::answer($rows,$text,$context);
+            if($change!==null){
+                [$draft,$ids]=$change;
+                $kind='check_offer';
+            }
         }
         if($draft===null){
             if(($context['media_unread']??null)!==false)return null;

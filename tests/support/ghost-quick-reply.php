@@ -255,6 +255,22 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
         str_contains(ManagerGhostQuickReply::proposal($card,2)['draft']??'','полупансион'));
     $card['messages'][1]['text']='На сколько ночей?';
     preparedReplyCheck('the confirmed card states the duration',str_contains(ManagerGhostQuickReply::proposal($card,2)['draft']??'','7 ночей'));
+    $changed=$card;
+    $changed['ghost_trip_state']['crm_stage']='offer_sent';
+    $changed['messages'][1]['text']='А на 10 ночей сколько будет?';
+    $changed['promise_sources']=['sources'=>[]];
+    $changed['request_profile']=['status'=>'fresh'];
+    $priceChange=ManagerGhostQuickReply::proposal($changed,2);
+    preparedReplyCheck('a single delivered offer supports a new night count, never a new amount',
+        ($priceChange['evidence_message_ids']??null)===[1,2]&&str_contains($priceChange['draft'],'10 ночей')
+        &&!str_contains($priceChange['draft'],'150')&&!str_contains($priceChange['draft'],'₽'));
+    foreach(['booking','lost','won','unknown'] as $inactive){
+        $closed=$changed;
+        $closed['ghost_trip_state']['crm_stage']=$inactive;
+        preparedReplyCheck('do not assume a requote at stage '.$inactive,ManagerGhostQuickReply::proposal($closed,2)===null);
+    }
+    $changed['ghost_trip_state']['sent_card_message_ids']=[];
+    preparedReplyCheck('card text without matching delivery cannot ground a requote',ManagerGhostQuickReply::proposal($changed,2)===null);
     $card['ghost_trip_state']['sent_card_message_ids']=[1,5];
     preparedReplyCheck('ambiguous offer references go to the model',ManagerGhostQuickReply::proposal($card,2)===null);
 

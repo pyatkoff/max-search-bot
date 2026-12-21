@@ -216,8 +216,11 @@ if($action==='ghost_watch'){
     if(!is_int($cid)||$cid<1||!is_int($latest)||$latest<0||!in_array($cabinet,['manager2','manager3'],true)
         ||(array_key_exists('foreground',$data)&&($data['foreground']!==true||($_SERVER['REQUEST_METHOD']??'')!=='POST'))
         ||(array_key_exists('await_ready',$data)&&($data['await_ready']!==true||($data['foreground']??null)!==true))
+        ||(array_key_exists('include_decision',$data)&&($data['include_decision']!==true||$latest<1||($data['foreground']??null)!==true))
         ||(array_key_exists('include_ghost_status',$data)&&($data['include_ghost_status']!==true
             ||$cabinet!=='manager2'||$latest<1||($data['await_ready']??null)!==true))
+        ||(array_key_exists('transcript_digest',$data)&&($cabinet!=='manager3'||$latest<1||($data['await_ready']??null)!==true
+            ||!is_string($data['transcript_digest'])||!preg_match('/\A[0-9a-f]{64}\z/D',$data['transcript_digest'])))
         ||(array_key_exists('deadline_hint',$data)&&($data['deadline_hint']!==true
             ||$cabinet!=='manager3'||$latest<1||($data['await_ready']??null)!==true)))
         out(['ok'=>false,'error'=>'invalid_ghost_input'],422);
@@ -238,8 +241,25 @@ if($action==='ghost_watch'){
             }finally{session_abort();}
         };
         $hint=ManagerGhostWatch::read($cid,(int)$m['id'],$latest,$cabinet,$data['foreground']??false,
-            $data['await_ready']??false,$revalidate,$data['deadline_hint']??false);
+            $data['await_ready']??false,$revalidate,$data['deadline_hint']??false,$data['include_decision']??false);
         if(!$hint)out(['ok'=>false,'error'=>'not_found'],404);
+        if(isset($data['transcript_digest'])&&!$hint['changed']&&($hint['ready']||isset($hint['decision']))
+            &&($_SERVER['HTTP_SEC_FETCH_SITE']??'same-origin')==='same-origin'){
+            // Combine the wakeup with the normal private read only for an unchanged transcript.
+            // Another profile, an older browser or an earlier edit keeps the ordinary read path.
+            require_once $baseDir.'/services/Manager3ReadServer.php';
+            require_once $baseDir.'/services/Manager3GhostRead.php';
+            try{
+                Manager3ReadServer::load();
+                $host=new Manager3ReadHost(ManagerHttp::startJson(...));
+                $read=Manager3GhostRead::compare($host->connect(),$host->transcriptProfile(),
+                    $data['csrf'],$_SERVER['HTTP_X_MANAGER3_BINDING'],$cid,(int)$m['id'],$latest,$data['transcript_digest']);
+                if(!empty($read['changed']))$hint=['changed'=>true,'ready'=>false];
+                elseif($read!==null&&$hint['ready'])$hint['ghost_read']=$read;
+            }catch(Manager3ReadDenied $denied){
+                out(['ok'=>false,'error'=>'not_found'],in_array($denied->getCode(),[401,403,404],true)?404:503);
+            }
+        }
         if(($data['include_ghost_status']??false)&&!$hint['changed']&&$hint['ready']){
             // Read the same authorized projection as a separate status request.
             // The signal itself cannot authorize disclosure of the draft.

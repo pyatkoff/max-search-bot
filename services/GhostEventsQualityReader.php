@@ -11,6 +11,9 @@ final class GhostEventsQualityReader
     private const RELEASE=1797723041; // #2175, 2026-12-19 23:30:41 UTC
     private const READY='qh.prepared.ghost_events.ready_since2187';
     private const READY_FROM=1797767240; // #2187, 2026-12-20 11:47:20 UTC
+    // Historical reads only. #2201 and #2207 used the same automatic contract before the prompt changed.
+    private const CONTRACT_2201_2207='2cbd19159f37c2aa7d9a804e56e49433ea85aa8f53bf22ae9481f9be93ae0cb9';
+    private const ACTIONS=['no_contact','check_offer','prepare_selection','clarify','answer_question'];
     private const STOPS=['input_unavailable','quiet_window_limit','job_lookup_failed','job_unavailable',
         'claim_not_acquired','generation_lock_busy','model_slot_busy','quiet_window_open'];
     private const COUNTS=['shown'=>0,'accepted'=>0,'sent_exact'=>0,'sent_edited'=>0,'sent_replaced'=>0];
@@ -225,6 +228,36 @@ final class GhostEventsQualityReader
         return $counts;
     }
 
+    private static function previousJob(int $cid,int $input): string
+    {
+        $prefix=ManagerPreparedReplyService::AUTOMATIC_JOB_PREFIX;
+        return $prefix.substr(hash('sha256',serialize([$cid,$input,self::CONTRACT_2201_2207])),strlen($prefix));
+    }
+
+    /** Project only two integer stamps, never metadata or the proposal payload. */
+    private function webhookProjection(): string
+    {
+        $json="CASE WHEN JSON_VALID(s.metadata_json) THEN s.metadata_json ELSE '{}' END";
+        $key='_webhook_clock_ms';
+        $array=$this->mysql?"JSON_LENGTH($json,'$.$key')=2":"JSON_ARRAY_LENGTH($json,'$.$key')=2";
+        $integer=$this->mysql?" IN ('INTEGER','UNSIGNED INTEGER')":"='integer'";
+        $valid=$array.' AND '.$this->type($json,$key.'[0]').$integer.' AND '.$this->type($json,$key.'[1]').$integer;
+        return 'CASE WHEN '.$valid.' THEN '.$this->field($json,$key.'[0]').' END AS received_ms,'
+            .'CASE WHEN '.$valid.' THEN '.$this->field($json,$key.'[1]').' END AS recorded_ms';
+    }
+
+    /** Only explicit false/null outcomes with a known action can explain a missing text. */
+    private function actionProjection(): string
+    {
+        $text=$this->mysql?'CONVERT(r.proposal_json USING utf8mb4)':'CAST(r.proposal_json AS TEXT)';
+        $json="CASE WHEN JSON_VALID($text) THEN $text ELSE '{}' END";
+        $no=$this->mysql?$this->type($json,'should_draft')."='BOOLEAN' AND ".$this->field($json,'should_draft')."='false'"
+            :$this->type($json,'should_draft')."='false'";
+        $action=$this->field($json,'next_action');
+        return "CASE WHEN $no AND ".$this->type($json,'draft').($this->mysql?"='NULL'":"='null'")
+            ." AND $action IN ('".implode("','",self::ACTIONS)."') THEN $action END AS decision";
+    }
+
     /** A cron recovery cannot move a waiting input to the assigned lane. */
     private function registered(array $period): array
     {
@@ -235,9 +268,12 @@ final class GhostEventsQualityReader
         // Drive this read from the indexed attempt window and fetch messages only by primary key.
         $join=$this->mysql?'FORCE INDEX (manager_ghost_trigger_window) STRAIGHT_JOIN':'CROSS JOIN';
         $q=($this->query)("SELECT t.incoming_message_id,t.trigger_source,t.trigger_attempt_ms,t.queue_lane,t.stop_stage,
-                t.job_id,t.has_draft,t.saved_ms,t.ready_ms,t.worker_enter_ms,g.result_kind,c.id AS cid,$clock AS recorded
+                t.job_id,t.has_draft,t.saved_ms,t.ready_ms,t.worker_enter_ms,g.result_kind,c.id AS cid,$clock AS recorded,
+                r.prepared_at,".$this->actionProjection().",".$this->webhookProjection()."
             FROM manager_ghost_trigger_latency t $join messages s ON s.id=t.incoming_message_id
             LEFT JOIN manager_ghost_modes g ON g.job_id=t.job_id
+            LEFT JOIN manager_prepared_replies r ON t.has_draft=0 AND r.job_id=t.job_id AND r.conversation_id=s.conversation_id
+                AND r.project_key='anytour' AND r.status='ready' AND r.purpose='background' AND r.ghost_id IS NULL
             JOIN conversations c ON c.id=s.conversation_id AND c.channel=s.channel
             JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                 AND cc.project_key=c.project_key AND cc.channel=c.channel
@@ -253,24 +289,41 @@ final class GhostEventsQualityReader
             if(++$n>$this->limit)throw new DialogueReviewReadException('source_limit');
             $id=ManagerPreparedReplyService::automaticJobId((int)$row['cid'],(int)$row['incoming_message_id']);
             if($row['trigger_source']==='event')$inputs[$id]['event']??=$row;
-            if($row['job_id']===$id)$inputs[$id]['claim']=$row;
+            if($row['job_id']===$id||($row['job_id']!==null&&$row['job_id']===self::previousJob((int)$row['cid'],(int)$row['incoming_message_id'])))
+                $inputs[$id]['claim']??=$row;
             if(in_array($row['stop_stage'],self::STOPS,true))$inputs[$id]['stop']=$row['stop_stage'];
         }
         $q->closeCursor();
-        $lanes=array_fill_keys(['mine','waiting','ai'],['registered'=>0,'ready'=>0,'without_verified_draft_by_reason'=>[]]);
+        $lanes=array_fill_keys(['mine','waiting','ai'],['registered'=>0,'ready'=>0,'without_verified_draft_by_reason'=>[],'no_draft_by_action'=>[]]);
         $inputs=array_filter($inputs,static fn($input)=>isset($lanes[$input['event']['queue_lane']??'']));
-        $jobs=$inputs?$this->generated($period,true,array_keys($inputs)):[];
-        $samples=[];
+        $selected=$unclaimed=[];
         foreach($inputs as $id=>$input){
+            $selected[]=$input['claim']['job_id']??$id;
+            // The private generation can commit before its optional latency trace.
+            if(!isset($input['claim'])){
+                $event=$input['event'];
+                $selected[]=$unclaimed[$id]=self::previousJob((int)$event['cid'],(int)$event['incoming_message_id']);
+            }
+        }
+        $jobs=$inputs?$this->generated($period,true,$selected):[];
+        $samples=$webhook=[];
+        foreach($inputs as $key=>$input){
             $event=$input['event'];$lane=$event['queue_lane'];++$lanes[$lane]['registered'];
             $claim=$input['claim']??null;
+            $id=$claim['job_id']??$key;
+            if(isset($unclaimed[$key])&&!isset($jobs[$id]))$id=$unclaimed[$key];
             $saved=(int)$event['saved_ms'];$ready=(int)($claim['ready_ms']??0);
             $outcome=$claim['has_draft']??null;
             if(isset($jobs[$id])&&$jobs[$id]['cid']===(int)$event['cid']&&$jobs[$id]['at']>=gmdate('Y-m-d H:i:s',(int)$event['recorded'])){
                 ++$lanes[$lane]['ready'];
-                if((int)$outcome===1&&$saved>=(int)$event['recorded']*1000&&$saved<=(int)$event['trigger_attempt_ms']
-                    &&$ready>=$saved&&$ready>=(int)$claim['trigger_attempt_ms']&&$ready<$period['t']*1000
-                    &&gmdate('Y-m-d H:i:s',intdiv($ready,1000))>=$jobs[$id]['at'])$samples[$lane][]=$ready-$saved;
+                if((int)$outcome!==1||$ready<(int)$claim['trigger_attempt_ms']||$ready>=$period['t']*1000
+                    ||gmdate('Y-m-d H:i:s',intdiv($ready,1000))<$jobs[$id]['at'])continue;
+                $attempt=(int)$event['trigger_attempt_ms'];
+                if($saved>=(int)$event['recorded']*1000&&$saved<=$attempt&&$ready>=$saved)$samples[$lane][]=$ready-$saved;
+                $received=(int)$event['received_ms'];$recorded=(int)$event['recorded_ms'];
+                if($received>0&&$received<=$recorded&&$recorded-$received<=120000&&intdiv($recorded,1000)===(int)$event['recorded']
+                    &&$recorded<=$attempt&&$attempt<=(int)$claim['trigger_attempt_ms']
+                    &&($event['saved_ms']===null||($recorded<=$saved&&$saved<=$attempt)))$webhook[$lane][]=$ready-$received;
                 continue;
             }
             $reason=match(true){
@@ -285,12 +338,22 @@ final class GhostEventsQualityReader
             $counts=&$lanes[$lane]['without_verified_draft_by_reason'];
             $counts[$reason]=($counts[$reason]??0)+1;
             unset($counts);
+            if($reason==='no_draft'){
+                $valid=(int)$claim['trigger_attempt_ms']>=max((int)$event['trigger_attempt_ms'],(int)$event['recorded']*1000)
+                    &&$claim['prepared_at']>=gmdate('Y-m-d H:i:s',intdiv((int)$claim['trigger_attempt_ms'],1000))
+                    &&$claim['prepared_at']<=gmdate('Y-m-d H:i:s',intdiv($ready,1000))
+                    &&in_array($claim['decision'],self::ACTIONS,true);
+                $action=$valid?$claim['decision']:'unknown';
+                $lanes[$lane]['no_draft_by_action'][$action]=($lanes[$lane]['no_draft_by_action'][$action]??0)+1;
+            }
         }
         foreach($lanes as $lane=>$counts){
             $timing=self::timing($samples[$lane]??[],$counts['ready']);
+            $elapsed=self::timing($webhook[$lane]??[],$counts['ready']);
             $lanes[$lane]+=['ready_per_registered'=>$counts['registered']?round($counts['ready']/$counts['registered'],4):null,
                 'without_verified_draft'=>$counts['registered']-$counts['ready'],
-                'input_saved_to_draft_ready_seconds'=>$timing+['over_5s'=>$timing['measured']-$timing['within_5s']]];
+                'input_saved_to_draft_ready_seconds'=>$timing+['over_5s'=>$timing['measured']-$timing['within_5s']],
+                'webhook_to_draft_ready_seconds'=>$elapsed+['over_5s'=>$elapsed['measured']-$elapsed['within_5s']]];
         }
         return ['from_utc'=>gmdate(DATE_ATOM,$period['f']),'until_utc'=>gmdate(DATE_ATOM,$period['t']),'bounds'=>'[from,until)',
             'unit'=>'unique_registered_customer_input','by_lane'=>$lanes,
@@ -347,7 +410,8 @@ final class GhostEventsQualityReader
             $input=(int)$row['incoming_message_id'];
             $saved=(int)$row['saved_ms'];$ready=(int)$row['ready_ms'];
             if($input>0&&$saved>0&&$ready>=$saved&&($input===(int)$row['latest_message_id']
-                ||$id===ManagerPreparedReplyService::automaticJobId((int)$row['conversation_id'],$input))){
+                ||$id===ManagerPreparedReplyService::automaticJobId((int)$row['conversation_id'],$input)
+                ||$id===self::previousJob((int)$row['conversation_id'],$input))){
                 $jobs[$id]['saved_ms']=$saved;
                 $jobs[$id]['duration_ms']=$ready-$saved;
                 $trigger=(int)$row['trigger_attempt_ms'];$worker=(int)$row['worker_enter_ms'];$request=(int)$row['sol_request_ms'];

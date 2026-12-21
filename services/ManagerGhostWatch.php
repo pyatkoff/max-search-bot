@@ -10,14 +10,29 @@ require_once __DIR__.'/ManagerGhostSignal.php';
 final class ManagerGhostWatch
 {
     public static function read(int $cid,int $actor,int $displayed,string $cabinet,bool $foreground=false,
-        bool $awaitReady=false,?Closure $revalidate=null,bool $deadlineHint=false): ?array
+        bool $awaitReady=false,?Closure $revalidate=null,bool $deadlineHint=false,bool $includeDecision=false): ?array
     {
         $track=$deadlineHint&&$cabinet==='manager3'&&$foreground&&$awaitReady&&$revalidate!==null;
-        return self::inspect($cid,$actor,$displayed,$cabinet,$foreground,$awaitReady,$revalidate,$track);
+        $decisions=$includeDecision&&$foreground&&$displayed>0&&$revalidate!==null;
+        $hint=self::inspect($cid,$actor,$displayed,$cabinet,$foreground,$awaitReady,$revalidate,$track,null,$decisions);
+        if(empty($hint['_check_decision']))return $hint;
+        // A terminal row is only a wake-up. Revalidate session, ownership, message,
+        // policy and full context before returning a fixed, non-insertable action.
+        if(!$revalidate())return null;
+        $current=self::inspect($cid,$actor,$displayed,$cabinet,false,false,null,false,null,true);
+        if(empty($current['_check_decision']))return $current;
+        unset($hint['_check_decision']);
+        require_once __DIR__.'/ManagerAutomaticDraftService.php';
+        $status=ManagerAutomaticDraftService::suggestionStatus($cid,$actor,$displayed,false,true);
+        if(!isset($status['decision']))return $hint;
+        if(!$revalidate())return null;
+        $after=self::inspect($cid,$actor,$displayed,$cabinet,false,false,null,false,null,true);
+        if(empty($after['_check_decision']))return $after;
+        return $hint+['decision'=>$status['decision']];
     }
 
     private static function inspect(int $cid,int $actor,int $displayed,string $cabinet,bool $foreground,
-        bool $awaitReady,?Closure $revalidate,bool $track,?array $original=null): ?array
+        bool $awaitReady,?Closure $revalidate,bool $track,?array $original=null,bool $decisions=false): ?array
     {
         if($actor<1||$cid<1||$displayed<0||ProjectConfig::projectId()!=='anytour')return null;
         // HTTP watches use server receipt time, never the end of a delayed request.
@@ -69,14 +84,18 @@ final class ManagerGhostWatch
             }
             $job=ManagerPreparedReplyService::automaticJobId($cid,$input);
             $bindingFields=$track?',manager_id,latest_message_id,context_revision,preparation_policy_revision':'';
+            $inspectEmpty=$decisions&&$actor===$owner;
+            if($inspectEmpty)$bindingFields.=',ghost_id IS NULL AS without_text';
+            $textOnly=$inspectEmpty?'':' AND ghost_id IS NOT NULL';
             $q=$pdo->prepare("SELECT status,expires_at$bindingFields FROM manager_prepared_replies WHERE job_id=? AND conversation_id=? AND manager_id IN (0,?)
-                AND project_key='anytour' AND purpose='background' AND (status='pending' OR (status='ready' AND ghost_id IS NOT NULL))
+                AND project_key='anytour' AND purpose='background' AND (status='pending' OR (status='ready'$textOnly))
                 AND latest_message_id IN (?,?) LIMIT 1");
             $args=[$job,$cid,$owner,$displayed,$receipt??$displayed];
             $q->execute($args);
             $candidate=$q->fetch(PDO::FETCH_ASSOC);
             $q->closeCursor();
             $ready=($candidate['status']??null)==='ready'&&ManagerPreparationPolicy::effective($pdo,$owner,$cid,'anytour')['allowed'];
+            if($ready&&!empty($candidate['without_text']))return ['changed'=>false,'ready'=>false,'_check_decision'=>true];
             if(($signal||($original!==null&&$owner===$actor))&&($candidate['status']??null)==='pending'&&$candidate['expires_at']>gmdate('Y-m-d H:i:s')
                 &&($latest['sender_type']==='customer'||$receipt!==null)){
                 $clock=self::waitClock($pdo,$cid,$input,$owner);
@@ -104,7 +123,7 @@ final class ManagerGhostWatch
                 // Never renew focus or wait a second time on the same request.
                 if($revalidate!==null&&!$revalidate())return null;
                 $verify=$waited&&$proof!==null;
-                $hint=self::inspect($cid,$actor,$displayed,$cabinet,false,false,null,$verify,$verify?$proof:null);
+                $hint=self::inspect($cid,$actor,$displayed,$cabinet,false,false,null,$verify,$verify?$proof:null,$decisions);
                 if($hint!==null&&$waited)$hint['waited']=true;
                 return $hint;
             }
