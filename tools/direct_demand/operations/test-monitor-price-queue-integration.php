@@ -52,6 +52,9 @@ function hook_snapshots($rows,$today,$read,$defer):array{
     }
     return $snapshots;
 }
+// Synthetic 1..1043 IDs have no HOTEL mapping. The independent HOTEL suite
+// exercises the pinned routes in the generated bundle.
+function delivery_hotel_xml_scope():array{return [];}
 function delivery_xml($batch):void{
     global $xml,$xmlCalls,$case;
     $xmlCalls[]=array_keys($batch);
@@ -167,3 +170,123 @@ foreach(['unchanged','sparse','tight','slow','blocked','cutoff','full_plus_one',
     check($out['scanned_pairs']===count($seen) && !empty($out['bounded_pass_stopped'])===($case==='cutoff'),'wrong status');
 }
 echo "XML sparse groups passed (newer only, TTL, capacity, cutoff, failure and Telegram independence)\n";
+
+// Drive the actual locked-pass queue with a local snapshot fixture and no editor.
+namespace ExportTailTest;
+use RuntimeException;
+use LogicException;
+use DateTimeImmutable;
+if(PHP_SAPI!=='cli')exit(1);
+function check(bool $value,string $error):void{if(!$value)throw new LogicException($error);}
+function hook_need(bool $value,string $error):void{if(!$value)throw new RuntimeException($error);}
+function time():int{return $GLOBALS['queueClock'];}
+function hook_measure(&$out,$name,$fn):mixed{check($name==='monitor_read','unexpected operation');return $fn();}
+function monitor_hook_fixed_child_error(string $message):string{return $message;}
+function monitor_price_time($v):int{return $v;}
+function monitor_hook_preflight_utc_time($v):?int{return null;}
+function monitor_hook_order($rows,$state):array{return $rows;}
+function delivery_hotel_xml_scope():array{return [3=>['blocked'=>false]];}
+function monitor_hook_known_failure($row,$price):?string{return null;}
+function monitor_price_observation($snapshot,$tv,$now):array{return ['record_id'=>'r'.$tv];}
+function delivery_newer($mark,$price):bool{return true;}
+function hook_snapshots($rows,$date,$read,$defer):array{
+    global $requests,$case;
+    $ids=array_column($rows,'tourvisor_hotel_id');
+    $requests[]=$ids;
+    if(count($requests)===3 && $case==='fail')throw new RuntimeException('hook_http_read_failed');
+    return array_combine($ids,array_map(static fn($id)=>['id'=>$id,'item'=>['offers'=>[['expiresAt'=>2000]]]],$ids));
+}
+function delivery_queue_snapshot($export,$offer,$tv,$reload):array{
+    return [$reload($tv),$offer];
+}
+function delivery_xml($batch):void{
+    global $xmlChecks;
+    if(isset($batch[3]))$xmlChecks[]=$batch[3][1]['id'];
+}
+function delivery_public_lag(&$deferred,&$state,$lock,&$out):void{
+    if(count($GLOBALS['visits'])!==24)return;
+    $state['telegram_confirmed'][3]=['record_id'=>'r3'];
+    $out['channel_delivery']['telegram']['confirmed_after_lag'][]=3;
+}
+function delivery_telegram($row,$snapshot,$price,&$state,$lock,$installed,$receipt,$permit,&$out,$until,$reload):void{
+    global $visits,$case,$checked,$queueClock;
+    $id=$row['tourvisor_hotel_id'];
+    $visits[]=$id;
+    if($case==='prior_turn' && isset($state['telegram_pending'][$id])){
+        if($id===2)throw new RuntimeException('telegram_child_unresolved');
+        unset($state['telegram_pending'][$id]);
+        $out['channel_delivery']['telegram']['held'][$id]='telegram_prior_only';
+        return;
+    }
+    if(!in_array($id,[20,22,25,26,27],true))return;
+    if($case==='timeout' && $id===20)$queueClock=$until-15;
+    $checked[]=$reload($id)['id'];
+}
+$source=file_get_contents(__DIR__.'/monitor-price-delivery.php');
+foreach(['delivery_reason','delivery_guard','delivery_held','delivery_hotel_ready','delivery_admit_batch','delivery_xml_batches','delivery_order_telegram','delivery_telegram_pacer','hook_deliver_channels'] as $name){
+    $start=strpos($source,'function '.$name.'(');
+    check($start!==false,$name);
+    eval('namespace '.__NAMESPACE__.'; use DateTimeImmutable; use RuntimeException; use Throwable; use Closure; '.
+        substr($source,$start,strpos($source,"\n}",$start)-$start+2));
+}
+$rows=array_map(static fn(int $id)=>['tourvisor_hotel_id'=>$id],range(1,27));
+$policy=['pair_limit'=>27,'admit_until'=>1200];
+$sha=str_repeat('b',64);
+$receipt=['receipt_sha256'=>$sha,'collector_run_id'=>'A','deadline'=>1500];
+foreach(['ok','fail','timeout','wrong_source'] as $case){
+    $visits=$requests=$xmlChecks=$checked=[];
+    $queueClock=1000;
+    $out=['scanned_pairs'=>0];
+    $state=['nightly_cycle'=>['native_receipt_sha256'=>$case==='wrong_source'?'changed':$sha,
+        'collector_run_id'=>'A','state'=>'started']];
+    try{
+        hook_deliver_channels($rows,new DateTimeImmutable(),$policy,$state,null,'',$receipt,
+            fn()=>throw new LogicException('permit requested'),$out);
+        check($case!=='wrong_source','source bypass');
+    }catch(RuntimeException $e){
+        check($case==='wrong_source' && $e->getMessage()==='hook_native_receipt_changed' && !$requests,'unexpected rejection');
+        continue;
+    }
+    check(array_slice($requests,0,2)===[range(1,25),[26,27]],'initial scan changed');
+    if($case==='timeout'){
+        check(count($requests)===2 && !$checked && !empty($out['bounded_pass_stopped']),'deadline bypass');
+        continue;
+    }
+    check($visits===range(1,27),'queue changed');
+    check(array_slice($requests,2)===[[3,20,21,22,23,24,25],[26,27]],'refresh repeated consumed rows');
+    check($out['snapshot_reads']===4,'group reloaded');
+    if($case==='fail'){
+        check($checked===[26,27] && !$xmlChecks && isset($out['channel_delivery']['xml']['held'][3]),'failed read reused');
+    }else{
+        check($checked===[20,22,25,26,27] && $xmlChecks===[3],'late XML lost');
+    }
+}
+echo "Queue suffix checks passed (no attempts, one refresh per group, late XML preserved)\n";
+
+// A prior-only visit settles a different record. Keep the current offer's
+// original turn, but still rotate an unresolved child so it cannot starve peers.
+$case='prior_turn';
+$visits=$requests=$xmlChecks=$checked=[];
+$queueClock=1000;
+$out=['scanned_pairs'=>0];
+$state=['nightly_cycle'=>['native_receipt_sha256'=>$sha,'collector_run_id'=>'A','state'=>'started'],
+    'telegram_checked'=>[1=>400,2=>500,4=>300],
+    'telegram_pending'=>[1=>['operation'=>'old'],2=>['operation'=>'held'],4=>['operation'=>'first']]];
+$subset=[$rows[0],$rows[1],$rows[3],$rows[4]];
+$permit=fn()=>throw new LogicException('permit requested');
+hook_deliver_channels($subset,new DateTimeImmutable(),$policy,$state,null,'',$receipt,$permit,$out);
+check($visits===[5,4,1,2] && $out['channel_delivery']['telegram_checked_records']===4,
+    'an original-only visit must still consume exactly one turn');
+check($state['telegram_pending']===[2=>['operation'=>'held']] && $state['telegram_checked'][2]===1000,
+    'unresolved child lost or permanently first');
+check($state['telegram_checked'][1]===400 && $state['telegram_checked'][4]===300,
+    'checking a prior post moved the current offer to the back');
+$visits=$requests=[];
+$queueClock=1050;
+$out=['scanned_pairs'=>0];
+hook_deliver_channels($subset,new DateTimeImmutable(),$policy,$state,null,'',$receipt,$permit,$out);
+check($visits===[4,1,2,5] && $state['telegram_checked'][1]===1050 && $state['telegram_checked'][4]===1050,
+    'a current offer did not get its next turn');
+check($state['telegram_pending']===[2=>['operation'=>'held']] && !$out['channel_delivery']['max']['post_writes'],
+    'held child or sibling changed');
+echo "Previous Telegram receipts keep the current offer in order\n";
