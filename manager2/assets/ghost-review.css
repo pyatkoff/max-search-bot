@@ -17,7 +17,7 @@ body {
   overflow-wrap: anywhere;
 }
 header, main { width: min(100% - 48px, 1144px); margin: auto }
-header, .intro, .tools, .row, .case-nav { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+header, .intro, .tools, .pager, .team-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
 header, .intro, .tools { justify-content: space-between }
 header { min-height: 66px; border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 600 }
 a { color: var(--forest); text-decoration: none }
@@ -72,8 +72,37 @@ details[open] summary { margin-bottom: 8px }
 .tabs { display: flex; background: #e8ede5; border-radius: 12px; padding: 4px }
 .tabs button { border: none; background: transparent; padding: 7px 12px; color: var(--muted) }
 .tabs button[aria-pressed=true] { color: var(--forest); background: white; box-shadow: 0 1px 4px #1b3d3312 }
-.case-nav { margin: 0 0 13px }
-.case-nav select { margin-right: auto; max-width: 560px; margin-top: 0; flex: 1; min-width: 0 }
+.roster, .entries { background: white; border-radius: 14px; border: 1px solid var(--line) }
+.roster { margin: 12px 0 24px }
+.roster > summary, .archive-entry > summary { display: grid; align-items: center; gap: 16px; padding: 14px 18px; list-style: none }
+.roster > summary { grid-template-columns: 1fr auto auto }
+.roster > summary::-webkit-details-marker, .archive-entry > summary::-webkit-details-marker { display: none }
+.roster > summary::after, .archive-entry > summary::after {
+  content: ''; width: 7px; height: 7px; border: solid var(--forest); border-width: 0 2px 2px 0;
+  transform: rotate(45deg); margin: 0 3px 4px;
+}
+details[open].roster > summary::after, details[open].archive-entry > summary::after { transform: rotate(225deg); margin: 4px 3px 0 }
+.roster form { border-top: 1px solid var(--line); padding: 20px }
+.people { display: grid; gap: 9px; margin: 15px 0; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)) }
+.people small { margin: 0 0 0 auto }
+.people .choice:has(input:disabled) { color: var(--muted); cursor: default; background: var(--paper) }
+.team-actions { justify-content: flex-end; margin-top: 15px }
+.team-actions .hint { margin-right: auto }
+.team-actions .primary { width: auto }
+.archive[inert] { opacity: .5 }
+.pager { justify-content: space-between }
+.entries + .pager { margin-top: 16px; justify-content: center }
+.archive-entry + .archive-entry { border-top: 1px solid var(--line) }
+.archive-entry > summary { grid-template-columns: 126px 1fr auto auto }
+.archive-entry[open] > summary { margin: 0 }
+.archive-entry .grid { background: var(--paper); padding: 12px; border-radius: 0 0 14px 14px }
+.archive-entry .grid .card { padding: 16px }
+.roster > summary:hover, .archive-entry > summary:hover { background: var(--wash); border-radius: 12px }
+.count { font-size: 13px; padding: 5px 10px; white-space: nowrap; border-radius: 8px; background: var(--wash) }
+.count.dispute { color: #854407; background: #fff3da }
+.excerpt { display: grid; min-width: 0; gap: 4px }
+.excerpt > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; unicode-bidi: plaintext }
+.excerpt > span { color: var(--muted); font-weight: 400 }
 .vote { padding-top: 14px; border-top: 1px solid var(--line) }
 .vote > * + * { margin-top: 6px }
 @media (min-width: 761px) and (max-width: 950px) {
@@ -85,12 +114,18 @@ details[open] summary { margin-bottom: 8px }
   header { min-height: 56px }
   main { padding-top: 18px }
   .intro { gap: 6px; flex-direction: column; align-items: flex-start }
-  .case-nav { justify-content: space-between }
+  .archive-entry > summary { grid-template-columns: 1fr auto auto; gap: 8px }
+  .excerpt { grid-column: 1 / -1; grid-row: 2 }
+  .pager { width: 100% }
+  .team-actions { gap: 8px }
+  .team-actions .hint { width: 100% }
+  .team-actions .primary { flex-grow: 1 }
+  .roster form, .archive-entry .grid .card { padding: 12px }
+  .archive-entry .grid { padding: 6px }
   .grid { grid-template-columns: minmax(0, 1fr); gap: 14px }
   .card { padding: 16px; border-radius: 14px }
   .tabs { width: 100% }
   .tabs button { flex: 1; padding: 6px; font-size: 13px }
-  .case-nav select { flex-basis: 100%; max-width: none }
   select, textarea { font-size: 16px }
   .messages { max-height: 42vh }
 }

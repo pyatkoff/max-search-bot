@@ -283,6 +283,7 @@ async function gitBridge(){
     f.complete();const baseline=await R.acceptedBaseline(f.api,await R.readRecord(f.api));
     equal(baseline.release.baseline_eligible,true,'first full real release becomes the accepted baseline');
     await connectionSetupConsumer(f, a, a);
+    await ghostReviewSetupConsumer(f, a, a);
     await pilotPublisherConsumer(f, a, a);
     await commonValueStateConsumer(f, a, a);
     await publicationOperationConsumer(f, a, a);
@@ -360,6 +361,7 @@ async function gitBridge(){
     equal([result.repository_sha,result.application_sha,result.perform_actions,result.ready],[r,a,true,true],
       'scheduled monitoring resumes against original application after terminal acceptance');
     await connectionSetupConsumer(f, r, a);
+    await ghostReviewSetupConsumer(f, r, a);
     await pilotPublisherConsumer(f, r, a);
     await commonValueStateConsumer(f, r, a);
     await publicationOperationConsumer(f, r, a);
@@ -471,6 +473,48 @@ async function connectionSetupConsumer(f,repositorySha,applicationSha){
   await refuses(()=>R.resolveConsumer({env:{...env,GITHUB_WORKFLOW_REF:R.REPOSITORY+'/'+run.path+'@refs/heads/main'},event,api:f.api}),
     'untrusted_consumer_event','allowing this setup does not allow arbitrary manual operations');
   f.runs.delete(run.id);
+}
+async function ghostReviewSetupConsumer(f,repositorySha,applicationSha){
+  const workflow=R.PREFIX+'setup-ghost-review-team.yml';
+  const source=fs.readFileSync(path.join(__dirname,'..',workflow),'utf8');
+  const setup=source.slice(source.indexOf('\n  setup:'));
+  const admission=setup.indexOf('node tools/deployment_release.js resolve-consumer');
+  const credentials=setup.indexOf('$'+'{{ secrets.');
+  equal(['github.repository_id == \'1342493152\'','github.actor_id == \'226193297\'',
+    "github.actor == 'pyatkoff'","github.ref == 'refs/heads/main'","github.event_name == 'workflow_dispatch'",
+    'github.triggering_actor == github.actor','github.run_attempt == 1','group: production-deploy',
+    'cancel-in-progress: false','bash tools/verify_deploy_main_provenance.sh'].every(v=>setup.includes(v))
+    && !/^  (?:push|schedule|pull_request|workflow_run|issue_comment):/m.test(source),true,
+    'only the first original owner dispatch on the canonical main may reserve the Ghost setup slot');
+  equal(admission>0&&credentials>admission&&['test "$READY" = true','test "$PERFORM_ACTIONS" = true',
+    'test "$GITHUB_SHA" = "$REPOSITORY_SHA"', "sha != os.environ['APPLICATION_SHA']",
+    'base64.b64decode(raw, validate=True)'].every(v=>setup.slice(admission,credentials).includes(v))
+    && setup.includes('StrictHostKeyChecking=yes') && setup.includes('input=payload')
+    && !source.includes('inputs.encrypted_envelope') && !source.includes('continue-on-error:'),true,
+    'Ghost setup checks the accepted binding and sealed input before host access without logging dispatch inputs');
+  const run={...copy(f.wave.parent),id:6504,path:workflow,event:'workflow_dispatch',status:'in_progress',conclusion:null};
+  f.runs.set(run.id,run);
+  const event={repository:{full_name:R.REPOSITORY},schedule:'0 * * * *'};
+  const resolve=()=>R.resolveConsumer({
+    env:{...consumerEnv(run,run.path,run.event,'setup'),GITHUB_RUN_ATTEMPT:String(run.run_attempt)},event,api:f.api});
+  const before=f.calls.length;
+  const result=await resolve();
+  equal([result.repository_sha,result.application_sha,result.perform_actions,result.ready],
+    [repositorySha,applicationSha,true,true],'Ghost setup binds the actual installed application');
+  run.run_attempt=2;
+  await refuses(resolve,'consumer_rerun_forbidden','Ghost setup cannot repeat a manual operation');
+  run.run_attempt=1;
+  for(const name of ['push','schedule','workflow_run','issue_comment']){
+    run.event=name;
+    await refuses(resolve,name==='push'?'untrusted_push_consumer':'untrusted_consumer_event',
+      'Ghost setup admits no '+name+' event');
+  }
+  run.event='workflow_dispatch';run.path=R.PREFIX+'setup-ghost-review-team-copy.yml';
+  await refuses(resolve,'untrusted_consumer_event','Ghost setup authorizes only the fixed workflow path');
+  run.path=workflow;f.main='f'.repeat(40);
+  await refuses(resolve,'main_changed','an obsolete Ghost setup revision cannot access credentials');
+  f.main=repositorySha;f.runs.delete(run.id);
+  equal(f.calls.slice(before).every(c=>c.method==='GET'),true,'Ghost setup admission is read-only');
 }
 async function pilotPublisherConsumer(f,repositorySha,applicationSha){
   const workflow=R.PREFIX+'publish-appleservice39-pilot.yml';

@@ -50,6 +50,7 @@ if($manager2Admin) {
     <nav class="nav" aria-label="Другие разделы кабинета">
       <a class="adminBack" href="/manager2/">← К диалогам</a>
       <a href="/manager2/clients.php">Компании</a>
+      <?php if($manager2Admin): ?><a href="/manager2/ghost-review.php" target="_blank" rel="noopener">Оценка подсказок</a><?php endif; ?>
       <a href="/manager/anytour-publisher-telegram.php">Бот публикаций AnyTour</a>
       <a href="routing.php">Маршрутизация</a>
       <a href="pipeline-admin.php">Этапы и теги продаж</a>
