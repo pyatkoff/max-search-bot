@@ -550,6 +550,20 @@ function delivery_order_telegram(array $queue,array $state,array $receipt):array
             }
         }
         $queue=$ordered;
+        // A terminal hint changes only the order of today's eligible offers.
+        // Keep every pending original in its exact slot, even if its binding is bad.
+        $tail=$state['telegram_waiting_ids']??[];
+        if(is_array($tail) && $tail && count($tail)<=1000 && array_values($tail)===$tail
+            && !array_filter($tail,static fn($id)=>!is_int($id) || $id<=0)
+            && count(array_unique($tail))===count($tail)){
+            $offers=array_diff_key($ordered,$state['telegram_pending']??[]);
+            $turns=array_keys(array_intersect_key($offers,array_flip($tail))+$offers);
+            $queue=[];$n=0;
+            foreach($ordered as $id=>$_){
+                if(isset($offers[$id]))$id=$turns[$n++];
+                $queue[$id]=$ordered[$id];
+            }
+        }
         unset($ordered,$prior,$waiting);
     }
     return $queue;
@@ -590,8 +604,46 @@ function delivery_xml_batches(array $batch,array $confirmed,array &$buffer,int $
     return $ready;
 }
 
+function delivery_route_reader(int $cutoff):Closure {
+    $routeFeeds=[];
+    $route=static function(array $row)use(&$routeFeeds,$cutoff):array{
+        monitor_price_require($routeFeeds!==null && time()<$cutoff,'hook_route_deadline');
+        try{
+            hook_route_feeds($routeFeeds,$cutoff);
+        }catch(RuntimeException $e){
+            // Do not refetch a failed shared snapshot for each held hotel.
+            $routeFeeds=null;
+            throw $e;
+        }
+        return hook_route_row($row,$routeFeeds,static function(int $id){
+            return (new ChannelPostRegistryService(ConversationDb::connection()))->publication($id);
+        });
+    };
+    return $route;
+}
+
+/** Prepare only from the saved monitor's ordered offer set. */
+function delivery_select_minima(array $rows,array $snapshots):array {
+    $entries=[];
+    foreach($rows as $row){
+        $tv=$row['tourvisor_hotel_id'];
+        $snapshot=$snapshots[$tv]??null;
+        if($snapshot===null){$entries[$tv]=null;continue;}
+        if(($snapshot['item']['state']??null)==='no_fresh_observation'){
+            $entries[$tv]=['deferred'=>'no_fresh_observation'];continue;
+        }
+        try{
+            $price=monitor_price_observation($snapshot,$tv,time());
+            $entries[$tv]=['snapshot'=>$snapshot,'minimum'=>$price];
+        }catch(RuntimeException|TypeError $error){
+            $entries[$tv]=['deferred'=>delivery_reason($error)];
+        }
+    }
+    return $entries;
+}
+
 function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $policy,array &$state,$lock,
-    string $installed,array $receipt,Closure $permit,array &$out):void {
+    string $installed,array $receipt,Closure $permit,array &$out,Closure $calculated):void {
     hook_need(preg_match('/^[a-f0-9]{64}$/D',$receipt['receipt_sha256']??'')===1
         && ($state['nightly_cycle']['native_receipt_sha256']??null)===$receipt['receipt_sha256']
         && is_string($receipt['collector_run_id']??null)
@@ -620,20 +672,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
         hook_need(time()<$until,'hook_native_deadline_elapsed');
         return hook_retained_source($url);
     };
-    $routeFeeds=[];
-    $route=static function(array $row)use(&$routeFeeds,$cutoff):array{
-        monitor_price_require($routeFeeds!==null && time()<$cutoff,'hook_route_deadline');
-        try{
-            hook_route_feeds($routeFeeds,$cutoff);
-        }catch(RuntimeException $e){
-            // Do not refetch a failed shared snapshot for each held hotel.
-            $routeFeeds=null;
-            throw $e;
-        }
-        return hook_route_row($row,$routeFeeds,static function(int $id){
-            return (new ChannelPostRegistryService(ConversationDb::connection()))->publication($id);
-        });
-    };
+    $route=delivery_route_reader($cutoff);
     $xmlBuffer=[];
     $scans=array_chunk(array_slice($roster,0,$scanLimit),25);
     foreach($scans as $pos=>$rows){
@@ -652,7 +691,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
         $snapshots=[];
         if($wanted){
             $out['snapshot_reads']++;
-            $snapshots=hook_measure($out,'monitor_read',fn()=>hook_snapshots($wanted,$today,$read,true));
+            $snapshots=$calculated($wanted);
         }
         $batch=[];
         foreach($rows as $row){
@@ -662,13 +701,15 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             if(delivery_held($state,$tv) && !isset($scoped[$tv])){
                 $out['held_pairs']++;$out['held_ids'][]=$tv;continue;
             }
-            $snapshot=$snapshots[$tv]??null;
-            if($snapshot===null){$out['source_unread_ids'][]=$tv;continue;}
-            if(($snapshot['item']['state']??null)==='no_fresh_observation'){
-                $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>'no_fresh_observation'];continue;
+            $entry=$snapshots[$tv]??null;
+            if($entry===null || isset($entry['held'])){$out['source_unread_ids'][]=$tv;continue;}
+            if(isset($entry['deferred'])){
+                $out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>$entry['deferred']];continue;
             }
             try{
-                $price=monitor_price_observation($snapshot,$tv,time());
+                $snapshot=$entry['snapshot'];
+                $price=$entry['minimum'];
+                hook_need(monitor_price_observation($snapshot,$tv,time())===$price,'price_minima_changed');
                 $reason=monitor_hook_known_failure($row,$price);
                 hook_need($reason===null,$reason??'hook_known_failure');
                 if(isset($scoped[$tv])){
@@ -793,5 +834,8 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     $out['channel_delivery']['source_records']=count($queue);
     $out['channel_delivery']['telegram_checked_records']=$checked;
     $out['channel_delivery']['telegram_waiting_ids']=array_slice(array_keys($queue),$checked);
+    // Persist only unvisited IDs in the existing terminal append. Never reuse offers or permits.
+    if($out['channel_delivery']['telegram_waiting_ids'])$state['telegram_waiting_ids']=$out['channel_delivery']['telegram_waiting_ids'];
+    else unset($state['telegram_waiting_ids']);
     $out['bounded_pass_stopped']=!empty($out['bounded_pass_stopped']) || $out['scanned_pairs']<count($roster);
 }

@@ -115,7 +115,8 @@ foreach(delivery_hotel_xml_scope() as $tv=>$route){
     $run=static function(array &$state,int $permit)use($receipt,$row,$until):array{
         $out=['scanned_pairs'=>0,'held_pairs'=>0,'held_ids'=>[]];
         hook_deliver_channels([$row],new DateTimeImmutable(),['admit_until'=>$until,'pair_limit'=>1],
-            $state,null,'same',$receipt,fn()=>$permit,$out);
+            $state,null,'same',$receipt,fn()=>$permit,$out,
+        static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true)));
         return $out;
     };
     $before=$writes;$state=$initial;

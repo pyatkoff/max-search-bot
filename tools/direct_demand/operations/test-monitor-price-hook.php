@@ -1348,10 +1348,25 @@ if (PHP_OS_FAMILY === 'Linux') {
         monitor_price_require(monitor_hook_prepare_history($stream,$path,$bundle,0)==='partial','cursor_slice');
         monitor_price_require(monitor_hook_prepared_history($stream,$path,$bundle,$cursor)===null
             && $cursor['bytes']===strlen($first),'cursor_partial_not_publishable');
-        $out=[];
-        $resumed=MonitorJournalWriter::read($stream,$path,$bundle,$out);
+        $miss=static function(string $sha,int $offset)use($stream,$path,$cache):void {
+            $out=[];$error=null;
+            $prior=is_file($cache)?hash_file('sha256',$cache):null;
+            $journal=hash_file('sha256',$path);
+            rewind($stream);
+            try { MonitorJournalWriter::read($stream,$path,$sha,$out); }
+            catch (RuntimeException $e) { $error=$e->getMessage(); }
+            MonitorJournalWriter::finish($stream);
+            monitor_price_require($error==='hook_journal_preparation_required'
+                && $out['journal_preparation']==='miss' && $out['journal_resume_bytes']===$offset
+                && ftell($stream)===0 && !isset($out['timings_ms']['journal_read'])
+                && hash_file('sha256',$path)===$journal
+                && (is_file($cache)?hash_file('sha256',$cache):null)===$prior,'unexpected_cold_publication');
+        };
+        $miss($bundle,strlen($first));
+        monitor_price_require(monitor_hook_prepare_history($stream,$path,$bundle)==='prepared','cursor_resume');
+        $out=[];$resumed=MonitorJournalWriter::read($stream,$path,$bundle,$out);
         monitor_price_require($resumed===monitor_hook_read_history($stream)
-            && $out['journal_resume_bytes']===strlen($first),'cursor_resume');
+            && $out['journal_resume_bytes']===strlen($first.$second),'cursor_complete_only');
         $third=json_encode(['nightly_cycle'=>['collector_run_id'=>'732','state'=>'completed']])."\n";
         MonitorJournalWriter::beforeAppend($stream);
         fseek($stream,0,SEEK_END);
@@ -1379,10 +1394,48 @@ if (PHP_OS_FAMILY === 'Linux') {
         $corrupt=str_replace('run:733','run:734',file_get_contents($cache));
         file_put_contents($cache,$corrupt);
         monitor_price_require(monitor_hook_prepared_history($stream,$path,$bundle)===null,'cursor_changed_runs');
-        $cases+=10;
+        $miss($bundle,0);
+        unlink($cache);
+        $miss($bundle,0);
+        $publisher=$dir.'/hook.php';
+        file_put_contents($publisher,$bundleSource);
+        $new=hash('sha256',$bundleSource);
+        $old='a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e';
+        monitor_price_require(monitor_hook_prepare_history($stream,$path,$old)==='prepared','prepare_previous');
+        $miss($new,0);
+        $full=monitor_hook_read_history($stream);
+        $previous=file_get_contents($cache);
+        rewind($stream);
+        monitor_price_require(monitor_hook_prepare_history($stream,$path,$new,0,$publisher)==='prepared'
+            && ftell($stream)===0 && monitor_hook_prepared_history($stream,$path,$new)===$full
+            && monitor_hook_prepared_history($stream,$path,$old)===null,'prepare_verified_handoff');
+        $out=[];$resumed=MonitorJournalWriter::read($stream,$path,$new,$out);
+        monitor_price_require($resumed===$full && $out['journal_preparation']==='hit'
+            && $resumed['attempted_runs']===['run:733'=>true,'run:732'=>true]
+            && ftell($stream)===0,'handoff_lost_replay_protection');
+        MonitorJournalWriter::finish($stream);
+        $different=str_replace('function monitor_hook_record_attempt(', 'function monitor_hook_changed_attempt(', $bundleSource);
+        foreach (['code','sha','partial','other','damaged','generation'] as $case) {
+            file_put_contents($cache,$previous);
+            file_put_contents($publisher,$case==='code'?$different:$bundleSource);
+            $sha=$case==='sha'?str_repeat('c',64):hash_file('sha256',$publisher);
+            if ($case==='partial' || $case==='other') {
+                unlink($cache);
+                monitor_hook_prepare_history($stream,$path,$case==='partial'?$old:$bundle,$case==='partial'?0:null);
+            }
+            if ($case==='damaged') file_put_contents($cache,'bad');
+            if ($case==='generation') {
+                usleep(2000);
+                file_put_contents($path,str_replace('733','734',$first).$second.$third);
+            }
+            monitor_price_require(monitor_hook_prepare_history($stream,$path,$sha,0,$publisher)==='partial',
+                'unexpected_cursor_handoff_'.$case);
+            $miss($sha,strlen($first));
+        }
+        $cases+=30;
     } finally {
         if (is_resource($stream)) fclose($stream);
-        foreach ([$path,$cache,$dir.'/old'] as $file) {
+        foreach ([$path,$cache,$dir.'/old',$dir.'/hook.php'] as $file) {
             if (is_file($file)) unlink($file);
         }
         rmdir($dir);

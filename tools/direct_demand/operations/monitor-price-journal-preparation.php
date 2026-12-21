@@ -130,17 +130,43 @@ function monitor_hook_prepared_history($stream,string $path,string $bundleSha,?a
     return $cursor!==null && $cursor['bytes']===fstat($stream)['size'] ? monitor_history_result($cursor) : null;
 }
 
-function monitor_hook_prepare_history($stream,string $path,string $bundleSha,?int $stop=null):string
+function monitor_hook_prepare_history($stream,string $path,string $bundleSha,?int $stop=null,?string $installed=null):string
 {
     // Reserve 20 seconds for checkpoint serialization, fs operations and process shutdown.
     $stop??=hrtime(true)+80000000000;
     $generation=monitor_hook_journal_generation($stream,$path);
     if ($generation===null) return 'unavailable';
     if (monitor_hook_prepared_history($stream,$path,$bundleSha,$cursor)!==null) return 'current';
-    $cursor??=monitor_history_cursor();
-    monitor_history_scan($stream,$cursor,$stop);
+    // Only the existing preparer can transfer a *complete* cursor. A partial
+    // checkpoint of this version always resumes here under the same lock.
+    if ($cursor===null && $installed!==null) {
+        $cursor=monitor_hook_previous_cursor($stream,$path,$bundleSha,$installed);
+    }
+    if ($cursor===null || $cursor['bytes']<fstat($stream)['size']) {
+        $cursor??=monitor_history_cursor();
+        monitor_history_scan($stream,$cursor,$stop);
+    }
     $status=monitor_save_cursor($stream,$path,$bundleSha,$generation,$cursor);
-    return $status==='prepared' && $cursor['bytes']<fstat($stream)['size'] ? 'partial' : $status;
+    if ($status!=='prepared') return $status;
+    if ($cursor['bytes']<fstat($stream)['size']) return 'partial';
+    return monitor_hook_prepared_history($stream,$path,$bundleSha)===monitor_history_result($cursor)
+        && monitor_hook_journal_generation($stream,$path)===$generation ? 'prepared' : 'changed';
+}
+
+/** The compiled #2191 prefix includes the complete history validator,
+ * replay policy, TV1582 checks and cursor codec. A different prefix must
+ * rebuild from the original journal. No reader accepts an old SHA directly. */
+function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,string $installed):?array
+{
+    $previous='a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e';
+    if ($bundleSha===$previous || realpath($installed)!==$installed || !is_file($installed)) return null;
+    $source=file_get_contents($installed,false,null,0,2000001);
+    if (!is_string($source) || strlen($source)>2000000 || hash('sha256',$source)!==$bundleSha
+        || strpos($source,'function monitor_hook_prepare_history(')!==952627
+        || hash('sha256',substr($source,0,952627))!=='619b3db4f71de5a6e49e22962046cb079a6bf12ccff79a4756a48df4c06c9f1d') return null;
+    $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);
+    if ($history===null || $history['pin']['lines']<1 || $history['trailing_blank_lines']!==0) return null;
+    return $prior;
 }
 
 /** Lifetime is one native CLI invocation, strictly inside the journal's exclusive lock. */
@@ -160,19 +186,12 @@ final class MonitorJournalWriter
             return monitor_hook_prepared_history($stream,$path,$bundle,$cursor);
         });
         $out['journal_preparation']=$prepared===null?'miss':'hit';
-        $cursor??=monitor_history_cursor();
-        $out['journal_resume_bytes']=$cursor['bytes'];
-        $history=$prepared??hook_measure($out,'journal_read',static function()use($stream,&$cursor){
-            monitor_history_scan($stream,$cursor);
-            return monitor_history_result($cursor);
-        });
-        if ($generation!==null) {
-            monitor_price_require(monitor_hook_journal_generation($stream,$path)===$generation
-                && $cursor['bytes']===fstat($stream)['size'],'hook_journal_changed_stop');
-            self::$active=new self($stream,$path,$bundle,$generation,$cursor);
-            self::$active->dirty=$prepared===null;
-        }
-        return $history;
+        $out['journal_resume_bytes']=$cursor['bytes']??0;
+        monitor_price_require($prepared!==null && $generation!==null,'hook_journal_preparation_required');
+        monitor_price_require(monitor_hook_journal_generation($stream,$path)===$generation
+            && $cursor['bytes']===fstat($stream)['size'],'hook_journal_changed_stop');
+        self::$active=new self($stream,$path,$bundle,$generation,$cursor);
+        return $prepared;
     }
 
     public static function beforeAppend($stream):void
@@ -197,7 +216,7 @@ final class MonitorJournalWriter
             $writer->generation=monitor_hook_journal_generation($stream,$writer->path)??'';
             if ($writer->generation!=='') self::$active=$writer;
         } catch (Throwable) {
-            // The authoritative journal remains readable by the cold path.
+            // Only the preparer may rebuild a missing checkpoint.
         }
     }
 

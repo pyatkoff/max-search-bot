@@ -149,7 +149,8 @@ hook_need($events===['telegram','xml'],'sibling_stopped');
 reject_delivery(fn()=>delivery_guard(fn()=>throw new RuntimeException('hook_journal_write_failed'),$out,'telegram',1));
 $state=['nightly_cycle'=>['state'=>'started','collector_run_id'=>'A','native_receipt_sha256'=>$hash]];
 foreach([[],['collector_run_id'=>'B','receipt_sha256'=>$hash]] as $receipt){
-    reject_delivery(fn()=>hook_deliver_channels([],new DateTimeImmutable(),[],$state,null,'',$receipt,fn()=>throw new LogicException(),$out));
+    reject_delivery(fn()=>hook_deliver_channels([],new DateTimeImmutable(),[],$state,null,'',$receipt,fn()=>throw new LogicException(),$out,
+        static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true))));
 }
 echo "Independent XML, channel isolation and receipt checks passed\n";
 
@@ -170,7 +171,8 @@ $run=static function(array $ids,int $limit)use(&$state,$receipt):array{
     $out=['scanned_pairs'=>0,'held_pairs'=>0,'held_ids'=>[]];
     $policy=['pair_limit'=>$limit,'admit_until'=>time()+300];
     hook_deliver_channels(array_map(fn($id)=>['tourvisor_hotel_id'=>$id],$ids),
-        new DateTimeImmutable(),$policy,$state,null,'',$receipt,fn()=>throw new LogicException(),$out);
+        new DateTimeImmutable(),$policy,$state,null,'',$receipt,fn()=>throw new LogicException(),$out,
+        static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true)));
     return $out;
 };
 $out=$run([129,132,630,1582,66860,68661,99999],6);
@@ -219,7 +221,8 @@ foreach(['other','wrong_url','wrong_hash','same_source','wrong_tv','same_operati
     $out=['scanned_pairs'=>0,'held_pairs'=>0,'held_ids'=>[]];
     hook_deliver_channels([['tourvisor_hotel_id'=>1031,'posts'=>['telegram'=>$case==='wrong_url'?'other':$url]]],
         new DateTimeImmutable(),['pair_limit'=>1,'admit_until'=>time()+($case==='expired'?-1:300)],
-        $state,null,'',$receipt,fn()=>throw new LogicException('unexpected grant'),$out);
+        $state,null,'',$receipt,fn()=>throw new LogicException('unexpected grant'),$out,
+        static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true)));
     hook_need($reads===[] && $initial['holds']===$state['holds'] && $out['channel_delivery']['telegram']===[]
         && $out['channel_delivery']['max']['post_writes']===0,'replayed');
     if($case==='target'){

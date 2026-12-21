@@ -81,7 +81,7 @@ function delivery_telegram($row,$snapshot,$price,&$state,$lock,$installed,$recei
 $driver=file_get_contents(__DIR__.'/monitor-price-delivery.php');
 foreach(['delivery_reason','delivery_guard','delivery_held','delivery_newer','delivery_public_lag',
     'delivery_queue_observation','delivery_queue_snapshot','delivery_order_telegram','delivery_telegram_pacer','delivery_admit_batch','delivery_xml_batches',
-    'hook_deliver_channels'] as $name){
+    'delivery_route_reader','delivery_select_minima','hook_deliver_channels'] as $name){
     $start=strpos($driver,'function '.$name.'(');
     check($start!==false,$name);
     $end=strpos($driver,"\n}",$start);
@@ -102,7 +102,8 @@ foreach(['full','partial','budget','deadline','failed','changed'] as $case){
     $state=['nightly_cycle'=>['state'=>'started','collector_run_id'=>'A','native_receipt_sha256'=>$sha]];
     $out=['scanned_pairs'=>0,'feed55_admitted_pairs'=>43];
     hook_deliver_channels($rows,new DateTimeImmutable('@'.START),$policy,$state,null,'',$receipt,
-        fn()=>throw new LogicException('permit requested'),$out);
+        fn()=>throw new LogicException('permit requested'),$out,
+        static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true)));
     $cd=$out['channel_delivery'];
     $fresh=$case==='partial'?array_values(array_diff($ids,[2])):$ids;
     $admitted=array_slice($fresh,0,1000);
@@ -119,6 +120,8 @@ foreach(['full','partial','budget','deadline','failed','changed'] as $case){
     check($visits===$expected && array_keys($state['telegram_checked'])===$expected,'duplicate or missing Telegram visit');
     check($cd['telegram_checked_records']===$count && $cd['telegram_waiting_ids']===array_slice($admitted,$count),
         'waiting IDs contain checked or unadmitted pairs');
+    check(($state['telegram_waiting_ids']??[])===$cd['telegram_waiting_ids'],'changed terminal tail');
+    if($case==='budget')$carry=$state['telegram_waiting_ids'];
     $blocked=match($case){'failed'=>[20,22,25],'changed'=>[22],'deadline'=>[20],default=>[]};
     check(array_keys($cd['telegram']['held']??[])===$blocked,'incorrect refresh failure accounting');
     check($telegram===array_values(array_diff($expected,$blocked)) && !$cd['max']['post_writes'],'unsafe admission');
@@ -131,6 +134,33 @@ foreach(['full','partial','budget','deadline','failed','changed'] as $case){
         'reloaded a consumed row, repeated a failed group or read past cutoff');
 }
 echo "Queue integration passed (1043 scanned, 1000 ceiling, waiting IDs, suffix, expiry and failure, no writes)\n";
+
+// The old terminal row has no hint. A later one survives the journal reader and
+// replay gate. A new admission set can drop, reorder or add TVIDs.
+$previous=monitor_hook_nightly_gate([],START,gmdate('c',START-900),'100')['cycle'];
+$previous['state']='budget_exhausted';
+$stream=fopen('php://memory','w+');
+foreach([['nightly_cycle'=>$previous],['nightly_cycle'=>$previous,'telegram_waiting_ids'=>$carry]] as $line)
+    fwrite($stream,json_encode($line,JSON_THROW_ON_ERROR)."\n");
+$history=monitor_hook_read_history($stream);
+fclose($stream);
+$state=$history['state'];
+check($state['telegram_waiting_ids']===$carry && $history['pin']['lines']===2,'journal dropped tail');
+$repeat=monitor_hook_nightly_gate($state,START,gmdate('c',START-900),'100',$history['attempted_runs']);
+check(!$repeat['due'] && $repeat['reason']==='collector_cycle_already_attempted','replay gate lost');
+$state['nightly_cycle']=monitor_hook_nightly_gate($state,START,gmdate('c',START-800),'101',$history['attempted_runs'])['cycle'];
+$state['nightly_cycle']['native_receipt_sha256']=$sha;
+$nextReceipt=array_replace($receipt,['collector_run_id'=>'101','collection_started_at'=>gmdate('c',START-800)]);
+$case='full';$queueClock=START;
+$visits=$xml=$telegram=$requests=$xmlCalls=[];
+$scope=array_merge(range(101,110),range(1001,1010));
+$selection=array_map(static fn($id)=>['tourvisor_hotel_id'=>$id],$scope);
+$state['telegram_checked']=array_fill_keys(range(101,110),START-100);
+$out=['scanned_pairs'=>0];
+hook_deliver_channels($selection,new DateTimeImmutable('@'.START),$policy,$state,null,'',$nextReceipt,
+    fn()=>throw new LogicException('permit requested'),$out,
+    static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true)));
+check($visits===$scope && $telegram===$scope && $xml===$scope && !isset($state['telegram_waiting_ids']),'tail resume or clearing');
 
 // Exercise the same pass with sparse XML deltas. The Telegram queue must retain
 // every source record, even when no XML publication is due or a writer stops.
@@ -149,7 +179,8 @@ foreach(['unchanged','sparse','tight','slow','blocked','cutoff','full_plus_one',
     foreach(array_diff($scope,$changes) as $tv)$state['xml_confirmed'][$tv]=['record_id'=>hash('sha256','id'.$tv)];
     $selection=array_map(static fn($id)=>['tourvisor_hotel_id'=>$id],$scope);
     hook_deliver_channels($selection,new DateTimeImmutable('@'.START),monitor_hook_pass_policy(true,100,START),
-        $state,null,'',$receipt,fn()=>throw new LogicException('permit requested'),$out);
+        $state,null,'',$receipt,fn()=>throw new LogicException('permit requested'),$out,
+        static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true)));
     $cd=$out['channel_delivery'];
     $expected=match($case){
         'unchanged'=>[],
@@ -223,7 +254,7 @@ function delivery_telegram($row,$snapshot,$price,&$state,$lock,$installed,$recei
     $checked[]=$reload($id)['id'];
 }
 $source=file_get_contents(__DIR__.'/monitor-price-delivery.php');
-foreach(['delivery_reason','delivery_guard','delivery_held','delivery_hotel_ready','delivery_admit_batch','delivery_xml_batches','delivery_order_telegram','delivery_telegram_pacer','hook_deliver_channels'] as $name){
+foreach(['delivery_reason','delivery_guard','delivery_held','delivery_hotel_ready','delivery_admit_batch','delivery_xml_batches','delivery_order_telegram','delivery_telegram_pacer','delivery_route_reader','delivery_select_minima','hook_deliver_channels'] as $name){
     $start=strpos($source,'function '.$name.'(');
     check($start!==false,$name);
     eval('namespace '.__NAMESPACE__.'; use DateTimeImmutable; use RuntimeException; use Throwable; use Closure; '.
@@ -241,7 +272,8 @@ foreach(['ok','fail','timeout','wrong_source'] as $case){
         'collector_run_id'=>'A','state'=>'started']];
     try{
         hook_deliver_channels($rows,new DateTimeImmutable(),$policy,$state,null,'',$receipt,
-            fn()=>throw new LogicException('permit requested'),$out);
+            fn()=>throw new LogicException('permit requested'),$out,
+        static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true)));
         check($case!=='wrong_source','source bypass');
     }catch(RuntimeException $e){
         check($case==='wrong_source' && $e->getMessage()==='hook_native_receipt_changed' && !$requests,'unexpected rejection');
@@ -274,7 +306,8 @@ $state=['nightly_cycle'=>['native_receipt_sha256'=>$sha,'collector_run_id'=>'A',
     'telegram_pending'=>[1=>['operation'=>'old'],2=>['operation'=>'held'],4=>['operation'=>'first']]];
 $subset=[$rows[0],$rows[1],$rows[3],$rows[4]];
 $permit=fn()=>throw new LogicException('permit requested');
-hook_deliver_channels($subset,new DateTimeImmutable(),$policy,$state,null,'',$receipt,$permit,$out);
+hook_deliver_channels($subset,new DateTimeImmutable(),$policy,$state,null,'',$receipt,$permit,$out,
+        static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true)));
 check($visits===[5,4,1,2] && $out['channel_delivery']['telegram_checked_records']===4,
     'an original-only visit must still consume exactly one turn');
 check($state['telegram_pending']===[2=>['operation'=>'held']] && $state['telegram_checked'][2]===1000,
@@ -284,9 +317,11 @@ check($state['telegram_checked'][1]===400 && $state['telegram_checked'][4]===300
 $visits=$requests=[];
 $queueClock=1050;
 $out=['scanned_pairs'=>0];
-hook_deliver_channels($subset,new DateTimeImmutable(),$policy,$state,null,'',$receipt,$permit,$out);
+hook_deliver_channels($subset,new DateTimeImmutable(),$policy,$state,null,'',$receipt,$permit,$out,
+        static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true)));
 check($visits===[4,1,2,5] && $state['telegram_checked'][1]===1050 && $state['telegram_checked'][4]===1050,
     'a current offer did not get its next turn');
 check($state['telegram_pending']===[2=>['operation'=>'held']] && !$out['channel_delivery']['max']['post_writes'],
     'held child or sibling changed');
 echo "Previous Telegram receipts keep the current offer in order\n";
+require __DIR__.'/test-monitor-price-minima.php';
