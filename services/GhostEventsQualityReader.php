@@ -322,31 +322,36 @@ final class GhostEventsQualityReader
             $id=ManagerPreparedReplyService::automaticJobId((int)$row['cid'],(int)$row['incoming_message_id']);
             if($row['trigger_source']==='event')$inputs[$id]['event']??=$row;
             if($row['job_id']===$id||($row['job_id']!==null&&$row['job_id']===self::previousJob((int)$row['cid'],(int)$row['incoming_message_id'])))
-                $inputs[$id]['claim']??=$row;
+                $inputs[$id]['claims'][$row['job_id']]=$row;
             if(in_array($row['stop_stage'],self::STOPS,true))$inputs[$id]['stop']=$row['stop_stage'];
         }
         $q->closeCursor();
         $lanes=array_fill_keys(['mine','waiting','ai'],['registered'=>0,'ready'=>0,'without_verified_draft_by_reason'=>[],'no_draft_by_action'=>[]]);
         $inputs=array_filter($inputs,static fn($input)=>isset($lanes[$input['event']['queue_lane']??'']));
-        $selected=$unclaimed=[];
+        // A rollout can leave two valid job keys for one input. Either may commit before its trace.
+        $selected=$previous=[];
         foreach($inputs as $id=>$input){
-            $selected[]=$input['claim']['job_id']??$id;
-            // The private generation can commit before its optional latency trace.
-            if(!isset($input['claim'])){
-                $event=$input['event'];
-                $selected[]=$unclaimed[$id]=self::previousJob((int)$event['cid'],(int)$event['incoming_message_id']);
-            }
+            $event=$input['event'];
+            $selected[]=$id;
+            $selected[]=$previous[$id]=self::previousJob((int)$event['cid'],(int)$event['incoming_message_id']);
         }
         $jobs=$inputs?$this->generated($period,true,$selected):[];
         $samples=$webhook=$slow=[];
         foreach($inputs as $key=>$input){
             $event=$input['event'];$lane=$event['queue_lane'];++$lanes[$lane]['registered'];
-            $claim=$input['claim']??null;
-            $id=$claim['job_id']??$key;
-            if(isset($unclaimed[$key])&&!isset($jobs[$id]))$id=$unclaimed[$key];
+            $claims=$input['claims']??[];
+            $id=null;
+            foreach([$key,$previous[$key]] as $candidate){
+                if(!isset($jobs[$candidate])||$jobs[$candidate]['cid']!==(int)$event['cid']
+                    ||$jobs[$candidate]['at']<gmdate('Y-m-d H:i:s',(int)$event['recorded']))continue;
+                // Prefer the first verified text. Current key breaks same-second ties.
+                if($id===null||$jobs[$candidate]['at']<$jobs[$id]['at'])$id=$candidate;
+            }
+            // Never attribute another version's clocks to the chosen text.
+            $claim=$id===null?($claims[array_key_first($claims)]??null):($claims[$id]??null);
             $saved=(int)$event['saved_ms'];$ready=(int)($claim['ready_ms']??0);
             $outcome=$claim['has_draft']??null;
-            if(isset($jobs[$id])&&$jobs[$id]['cid']===(int)$event['cid']&&$jobs[$id]['at']>=gmdate('Y-m-d H:i:s',(int)$event['recorded'])){
+            if($id!==null){
                 ++$lanes[$lane]['ready'];
                 if((int)$outcome!==1||$ready<(int)$claim['trigger_attempt_ms']||$ready>=$period['t']*1000
                     ||gmdate('Y-m-d H:i:s',intdiv($ready,1000))<$jobs[$id]['at'])continue;

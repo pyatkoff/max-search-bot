@@ -411,6 +411,28 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
         'ghost_hourly_windows_include_lower_exclude_upper_and_count_ready_within_two_seconds');
     $reject(fn()=>$service->inventory(1,$connection,['cursor'=>'qh.prepared.ghost_events.ready_2h']),'invalid_arguments');
     $reject(fn()=>$service->inventory(2,$connection,['cursor'=>$descriptor['last_hour_cursor']]),'forbidden');
+    // Both automatic keys can occur when an input spans a rollout. Keep its original lane.
+    $inbound($now-120,'PRIVATE_OLD_NEW');
+    $prefix=ManagerPreparedReplyService::AUTOMATIC_JOB_PREFIX;
+    $oldKey=$prefix.substr(hash('sha256',serialize([9001,$inputId,
+        '2cbd19159f37c2aa7d9a804e56e49433ea85aa8f53bf22ae9481f9be93ae0cb9'])),strlen($prefix));
+    $ts=($now-120)*1000;
+    $pdo->prepare("INSERT INTO manager_ghost_trigger_latency(job_id,incoming_message_id,trigger_source,trigger_attempt_ms,
+        queue_lane,saved_ms,worker_enter_ms,claimed_ms) VALUES(?,?,'event',?,'waiting',?,?,?)")
+        ->execute([$oldKey,$inputId,$ts+10,$ts,$ts+100,$ts+150]);
+    $mode->execute([$oldKey,'default',null,'failed',null]);
+    $attempt('mine',$ts-$ms+2000,null,$ts-$ms+6100,1,'cron');
+    $prepare($inputId,$now-114);
+    $mode->execute([$job($inputId),'default',null,'sol',null]);
+    $set->execute([$ts+2200,$ts+2300,$ts+2500,$job($inputId)]);
+    $recovered=$read('ready_last_hour_cursor')['by_lane']['waiting'];
+    $check($recovered['registered']===1&&$recovered['ready']===1&&$recovered[$slow]['by_attempt']['cron']===1
+        &&$recovered[$timing]['max']===6.1&&$recovered[$slow]['event_to_attempt']['max']===1.99,
+        'ghost_prior_failed_contract_cannot_hide_current_cron_recovery');
+    $pdo->prepare('UPDATE manager_ghost_trigger_latency SET job_id=NULL WHERE job_id=?')->execute([$job($inputId)]);
+    $untraced=$read('ready_last_hour_cursor')['by_lane']['waiting'];
+    $check($untraced['ready']===1&&$untraced[$timing]['unmeasured']===1&&$untraced[$slow]['measured']===0,
+        'ghost_ready_untraced_version_never_inherits_a_different_contract_clock');
     $future=new MonthlyReplyQualityReadService($pdo,static fn()=>$now+8*86400,static fn()=>$key);
     $args=['cursor'=>$descriptor[$which]];
     $check($future->inventory(1,$connection,$args)['from_utc']===gmdate(DATE_ATOM,$now+86400),'ghost_trigger_window_clipped_to_week');
