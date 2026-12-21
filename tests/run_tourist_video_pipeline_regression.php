@@ -105,17 +105,52 @@ foreach([$max,$tg] as $idx=>$incoming){
     videoCase(!TouristVideoContext::forGhost($cid,$mid),'edited input cannot borrow stale evidence');
 }
 videoCase($reads===2&&$model===($media?2:0),'one analysis per eligible turn');
+foreach(['max'=>'https://t.me/demo_channel/1234','telegram'=>'https://max.ru/demo_channel/AaE-mekYJW0'] as $channel=>$post){
+    $incoming=IncomingMessage::text($channel,888,$channel==='max'?-888:888,'post.test.1','Из Москвы '.$post);
+    $incoming['source_key']=$channel.':demo';
+    $chat=$incoming['user']['chat_id'];
+    $list=TouristVideoContext::sources(array_replace($incoming,['text'=>$post.' https://cdn.example.org/1.mp4 https://cdn.example.org/2.mp4']));
+    videoCase(array_column($list,'url')===['https://cdn.example.org/1.mp4','https://cdn.example.org/2.mp4'],'unverified post cannot displace known videos');
+    foreach([false,true] as $hasMedia){
+        if($hasMedia&&!$media)continue;
+        $incoming['message_id']='post.test.'.(int)$hasMedia;
+        videoCase(ConversationRecorder::inbound($incoming)&&TouristVideoContext::hasCurrent($chat),$channel.' checks a public post without a video keyword');
+        $row=$pdo->query('SELECT * FROM messages ORDER BY id DESC LIMIT 1')->fetch();
+        $cid=(int)$row['conversation_id'];
+        $mid=(int)$row['id'];
+        $before=$model;
+        videoCase(TouristVideoWorker::run($cid,$mid,static fn()=>$hasMedia?$media:null,$recognize),'public post worker completed');
+        $bot=TouristVideoContext::forBot($chat);
+        $ghost=TouristVideoContext::forGhost($cid,$mid);
+        if(!$hasMedia){
+            videoCase($model===$before&&$ghost===null&&($bot['post_only']??false)&&empty($bot['items']),'ordinary post is not a failed video or a previous clip');
+        }else{
+            videoCase($model===$before+1&&$bot===$ghost&&$bot['items'][0]['screen_text']==='Palm Beach','unlabelled post delivers video evidence');
+        }
+    }
+}
 if($media){
-    foreach([false,true] as $forward){
-        $clip=array_replace($max,['message_id'=>'test.voice.'.(int)$forward,'linked_message'=>$forward?['type'=>'forward']:[]]);
+    foreach([false,true] as $forward)foreach([false,true] as $post){
+        $clip=array_replace($max,['message_id'=>'test.voice.'.(int)$forward.(int)$post,'text'=>$post?'https://t.me/demo_channel/1234':'',
+            'linked_message'=>$forward?['type'=>'forward']:[]]);
         videoCase(ConversationRecorder::inbound($clip),'record new speech');
         $row=$pdo->query('SELECT * FROM messages ORDER BY id DESC LIMIT 1')->fetch();
         $cid=(int)$row['conversation_id'];
         $mid=(int)$row['id'];
-        videoCase(TouristVideoWorker::run($cid,$mid,static fn()=>$media,
-            static fn()=>['speech'=>['text'=>'Пожалуйста, не пишите мне больше.']]),'direct and forwarded speech analyzed');
+        $countReads=0;$deadline=0;
+        videoCase(TouristVideoWorker::run($cid,$mid,static function($source)use($media,&$countReads){
+            ++$countReads;
+            return isset($source['file'])?$media:null;
+        },
+            static function($input,$end)use(&$deadline){
+                $deadline=$end;
+                return ['speech'=>['text'=>'Пожалуйста, не пишите мне больше.']];
+            }),'direct and forwarded speech analyzed');
+        $state=TouristVideoCache::read($cid,$mid);
+        videoCase(abs($deadline-$state['at']-TouristVideoContext::BUDGET)<0.01,'post probe cannot halve the real attachment budget');
         videoCase((TouristVideoContext::forBot(-888)===null)===!$forward
             &&!empty(TouristVideoContext::forGhost($cid,$mid)['spoken_stop'])===!$forward,'only direct speech can suppress contact');
+        videoCase($countReads===($forward&&$post?2:1),'a direct refusal stops remaining downloads, a forward cannot');
     }
 }
 foreach(glob($dir.'/video-v1/*.box') as $path){

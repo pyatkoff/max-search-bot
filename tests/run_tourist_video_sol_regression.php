@@ -28,7 +28,7 @@ class TouristVideoContext {
     public static ?array $context;
     public static bool $fresh = true;
     public static function forBot($chat): ?array { return self::$context; }
-    public static function hasCurrent($chat): bool { return self::$context['current'] ?? false; }
+    public static function hasCurrent($chat): bool { return !empty(self::$context['current'])||!empty(self::$context['post_only']); }
     public static function botCurrent($chat): bool { return self::$fresh; }
     public static function instructions(): string { return 'Synthetic untrusted video policy.'; }
 }
@@ -77,7 +77,7 @@ try {
     preg_match_all("~^require_once __DIR__ \\. '/(?:\\.\\./)?((?:handlers|services)/)?(\\w+\\.php)'~m",$source,$imports,PREG_SET_ORDER);
     foreach ($imports as $parts) touch($tmp.'/'.($parts[1]?:'services/').$parts[2]);
     touch($tmp.'/ai/AiClient.php');
-    foreach (['services/DialogueController.php','services/TouristVideoAdvice.php','services/ManagerAiTextRedactor.php','ai/AiRouter.php'] as $file) {
+    foreach (['services/DialogueController.php','services/TouristVideoAdvice.php','services/TouristVideoFeature.php','services/ManagerAiTextRedactor.php','ai/AiRouter.php'] as $file) {
         if (is_file($root.'/'.$file)) copy($root.'/'.$file,$tmp.'/'.$file);
     }
     require_once $tmp.'/services/DialogueController.php';
@@ -165,6 +165,94 @@ try {
         AiClient::$result=['index'=>0,'source'=>'screen_text','detail'=>$spoof,'topic'=>'name','next'=>'choice'];
         videoSolCheck(!str_contains((string)$run(''),$spoof),'no invented, misattributed or unsafe quote');
     }
+    TouristVideoContext::$context=['current'=>false,'items'=>[],'post_only'=>true];
+    $start=count(AiClient::$calls);
+    videoSolCheck($run('Из Москвы https://t.me/demo_channel/1234?secret')===null
+        && end(AiBudgetHandler::$regular)==='Из Москвы','text with a non-video public post takes ordinary route without URL');
+    videoSolCheck($run('Из Казани','max',true)===null&&end(AiBudgetHandler::$regular)==='Из Казани',
+        'MAX tourist comment survives a forwarded post');
+    videoSolCheck($run('Из Тюмени','telegram',true)!==null&&end(AiBudgetHandler::$regular)==='Из Казани',
+        'Telegram forward is not a tourist comment');
+    $ordinary=$run('https://t.me/demo_channel/1234?secret');
+    videoSolCheck($ordinary!==null&&!str_contains($ordinary,'видео')&&!str_contains($ordinary,'отел')
+        &&count(AiClient::$calls)===$start,'empty caption and unconfirmed post never invent video, hotel or model evidence');
+    TouristVideoContext::$fresh=false;
+    videoSolCheck($run('Из Новороссийска')===null&&end(AiBudgetHandler::$regular)==='Из Казани','late post cannot restart an ordinary conversation');
+    TouristVideoContext::$fresh=true;
+    TouristVideoContext::$context=['current'=>true,'items'=>[array_replace($item,[
+        'speech'=>'В городе Твери я остановился в четырёхместном номере.',
+        'screen_text'=>'ТВЕРЬ','scenes'=>'Скамейки, лежаки во дворе. На окне решётка. Без бассейна.'
+    ])]];
+    $city=['source'=>'screen_text','detail'=>'ТВЕРЬ','topic'=>'name'];
+    $room=['source'=>'speech','detail'=>'четырёхместном номере','topic'=>'feature'];
+    AiClient::$result=['index'=>0,'next'=>'check','also'=>[$city]]+$room;
+    $response=$run('Где и на сколько человек этот номер?');
+    videoSolCheck(str_contains($response,'четырёхместн')&&str_contains($response,'ТВЕРЬ')
+        &&!str_contains($response,'на ваши даты')&&!str_contains($response,'вывеск'),'capacity survives along with the city');
+    AiClient::$result=['index'=>0,'source'=>'speech','topic'=>'feature','detail'=>'четырехместный номер'];
+    videoSolCheck(str_contains($run('Сколько мест?'),'четырёхместн'),'inflected room capacity grounded in original speech');
+    foreach(['В трёхместном номере','Это не четырёхместный номер','Возможно, в четырёхместном номере.',
+        'В четырёхместном номере?','Номер с четырьмя кроватями','Рядом с четырёхместным домом'] as $unsupported){
+        TouristVideoContext::$context['items'][0]['speech']=$unsupported;
+        videoSolCheck(!str_contains($run('На сколько человек номер?'),'местн'),'room type must be confirmed');
+    }
+    TouristVideoContext::$context['items'][0]['speech']='В городе Твери я остановился в четырёхместном номере.';
+    AiClient::$result['source']='scenes';
+    TouristVideoContext::$context['items'][0]['scenes']='Четырёхместный номер';
+    videoSolCheck(!str_contains($run('Сколько человек?'),'местн'),'cannot infer capacity from frames');
+    foreach([
+        ['Двор с рядами кроватей','кровати во дворе','кровати во дворе'],
+        ['На полу лежат матрасы','матрасы на полу','матрасы на полу'],
+        ['Окна с решётками','решётки на окнах','окна с решётками'],
+        ['Дорожка со скамейками','скамейки','скамейки'],
+        ['С двумя кроватями','две кровати','две кровати']
+    ] as [$scene,$detail,$wanted]){
+        TouristVideoContext::$context['items'][0]['scenes']=$scene;
+        AiClient::$result['detail']=$detail;
+        videoSolCheck(str_contains($run('Что видно?'),$wanted),'closed feature variants preserve location, count and object');
+    }
+    TouristVideoContext::$context['items'][0]['scenes']='Во дворе пальмы. В спальне кровати.';
+    AiClient::$result['detail']='кровати во дворе';
+    videoSolCheck(!str_contains($run('Где кровати?'),'во дворе'),'do not join unrelated observations');
+    foreach([
+        ['Вместо двух кроватей стоит диван.','две кровати'],
+        ['Есть ли детский бассейн на территории?','детский бассейн'],
+        ['До аэропорта 20 минут.','аэропорт'],
+        ['Бассейна в этом корпусе нет.','бассейн'],
+        ['Пляж находится в километре отсюда.','пляж'],
+        ['Вряд ли там есть балкон.','балкон'],
+    ] as [$scene,$detail]){
+        TouristVideoContext::$context['items'][0]['scenes']=$scene;
+        AiClient::$result['detail']=$detail;
+        videoSolCheck(!str_contains($run('Что видно?'),'В кадре'),'an uncertain, absent or distant feature is not visible evidence');
+    }
+    TouristVideoContext::$context['items'][0]['scenes']='Скамейки, лежаки во дворе. На окне решётка. Без бассейна.';
+    AiClient::$result=['index'=>0,'next'=>'specific']+$city;
+    videoSolCheck(!str_contains($run('Какой город в титрах?'),'номер'),'no hotel sales pitch after a factual question');
+    TouristVideoContext::$context['items'][0]['speech']='В городе Тест Тестов рассказал об экскурсиях';
+    AiClient::$result['also']=[['source'=>'speech','topic'=>'name','detail'=>'Тест Тестов']];
+    videoSolCheck(!str_contains($run('Какой город?'),'Тест'),'a person speaking about a city cannot become an extra destination');
+    TouristVideoContext::$context['items'][0]['speech']='В городе Твери я остановился в четырёхместном номере.';
+    AiClient::$result=['index'=>0,'next'=>'check','also'=>[
+        ['source'=>'scenes','topic'=>'feature','detail'=>'Скамейки'],
+        ['source'=>'scenes','topic'=>'feature','detail'=>'лежаки']
+    ]]+$city;
+    $park=$run('В каком городе есть места для отдыха?');
+    videoSolCheck(str_contains($park,'ТВЕРЬ')&&str_contains($park,'скамейки')&&str_contains($park,'лежаки'),'several facts support one reply');
+    TouristVideoContext::$context['items'][]=array_replace($item,['screen_text'=>'Другой Отель']);
+    foreach([['index'=>1,'source'=>'screen_text','detail'=>'Другой Отель','topic'=>'name'],
+             ['source'=>'scenes','topic'=>'feature','detail'=>'бассейна'],
+             ['source'=>'scenes','topic'=>'feature','detail'=>'скидка'],
+             ['source'=>'scenes','topic'=>'name','detail'=>'Скамейки'],null] as $bad){
+        AiClient::$result=['index'=>0,'also'=>[$bad]]+$room;
+        $safe=$run('Сколько мест?');
+        videoSolCheck(str_contains($safe,'четырёхместн')&&!preg_match('/Другой|бассейн|скидк|скамей/iu',$safe),'extra facts cannot borrow or invent evidence');
+    }
+    AiClient::$result=['index'=>0,'source'=>'scenes','detail'=>'решётка','topic'=>'feature','next'=>'choice'];
+    videoSolCheck(str_contains($run('Что видно в окне?'),'решётк'),'fixture visible on screen retained');
+    AiClient::$result=[];
+    videoSolCheck(!str_contains((string)$run('Про что эта новость?'),'отел'),'unknown topic is not an unidentified hotel');
+    TouristVideoContext::$context=['current'=>true,'items'=>[$item]];
     ConversationRecorder::$duplicate=true;
     $before=count(AiClient::$calls);
     videoSolCheck($run('')===null && count(AiClient::$calls)===$before,'redelivered input ignored');

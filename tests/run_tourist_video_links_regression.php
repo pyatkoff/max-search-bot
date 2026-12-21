@@ -17,11 +17,37 @@ $pages = [$vk, 'https://vk.com/video-12_34', 'https://rutube.ru/video/abcd/',
     'https://www.tiktok.com/@travel/video/1234', 'https://telesco.pe/demo_channel/1234'];
 $links = TouristVideoLinks::find('Смотрите «'.$direct.'». ' . implode(' ', $pages).' '.$vk.'!');
 videoLinkCheck($links === [$direct,...$pages], 'supported video pages and signed direct file, deduplicated');
-videoLinkCheck(TouristVideoLinks::find('Вот видео https://t.me/demo_channel/1234?single https://max.ru/demo_channel/AaE-mekYJW0')
-    ===['https://t.me/demo_channel/1234?embed=1&mode=tme','https://max.ru/demo_channel/AaE-mekYJW0'],'explicit public video posts');
+$tgPost = 'https://t.me/demo_channel/1234?embed=1&mode=tme';
+$maxPost = 'https://max.ru/demo_channel/AaE-mekYJW0';
+$unconfirmed = [];
+videoLinkCheck(TouristVideoLinks::find('https://t.me/demo_channel/1234',$unconfirmed) === [$tgPost]
+    && $unconfirmed === [$tgPost], 'bare Telegram post is a candidate, not proof of video');
+videoLinkCheck(TouristVideoLinks::find($maxPost,$unconfirmed) === [$maxPost]
+    && $unconfirmed === [$maxPost], 'bare MAX post is a candidate, not proof of video');
+videoLinkCheck(TouristVideoLinks::find('Вот видео https://t.me/demo_channel/1234?single '.$maxPost,$unconfirmed)
+    === [$tgPost,$maxPost] && !$unconfirmed,'explicit public video posts');
+videoLinkCheck(TouristVideoLinks::find("Смотрите https://t.me/s/Demo_Channel/1234?single\n".$direct."\n"
+    .$maxPost.'?utm_source=video '.$tgPost,$unconfirmed) === [$tgPost,$direct,$maxPost]
+    && $unconfirmed === [$tgPost,$maxPost], 'deduplicate, strip tracking, never use video keywords from URLs');
+require_once __DIR__.'/../services/TouristVideoAttachment.php';
+foreach (['telegram','max'] as $platform) {
+    $tg = $platform === 'telegram';
+    $entity = ['type'=>$tg?'text_link':'link','url'=>$tg?$maxPost:$tgPost];
+    $message = $tg?['entities'=>[$entity]]:['body'=>['markup'=>[$entity]]];
+    $hidden = TouristVideoAttachment::linkText(['platform'=>$platform,'text'=>'Посмотрите','raw'=>['message'=>$message]]);
+    videoLinkCheck(TouristVideoLinks::find($hidden,$unconfirmed) === [$entity['url']]
+        && $unconfirmed === [$entity['url']], 'hidden post URL without a video keyword in '.$platform);
+}
 videoLinkCheck(TouristVideoLinks::find('Вот ролик https://t.me/c/12345/1 https://t.me/+aaa https://max.ru/c/-1/AaE-mekYJW0')===[],'never private posts or invitations');
+foreach (['https://t.me/joinchat/123456789','https://t.me/fixture_bot/1234','https://t.me/s/addstickers/12345',
+    'https://t.me/demo_channel/1234?startapp=secret','https://t.me/demo_channel/1234?comment=56',
+    'https://max.ru/join/AaE-mekYJW0','https://max.ru/fixture_bot/AaE-mekYJW0',
+    'https://max.ru/demo_channel/AaE-mekYJW0?start=secret','https://max.ru/demo_channel/AaE-mekYJW0/other'] as $invalidPost) {
+    videoLinkCheck(!TouristVideoLinks::find($invalidPost,$unconfirmed) && !$unconfirmed
+        && !TouristVideoLinks::find('Вот видео '.$invalidPost), 'exclude service routes, threads, apps and bot deep links');
+}
 videoLinkCheck(TouristVideoLinks::find('https://travel.example.org/tours?v=room.mp4 https://vk.com/wall-1_2 '
-    .'https://youtube.com/about https://t.me/album/33 https://fakevk.com/video-1_2') === [], 'ordinary pages ignored');
+    .'https://youtube.com/about https://t.me/album https://fakevk.com/video-1_2') === [], 'ordinary pages ignored');
 
 // Stub the DNS and the wire only. Exercise the production cURL options, header and body callbacks.
 $mp4 = "\x00\x00\x00\x18ftypisom".str_repeat("\x00", 32);
@@ -64,6 +90,17 @@ TouristVideoLinks::fetch($direct,100,microtime(true)-1,$public,$send);
 TouristVideoLinks::fetch('https://www.example.org/x.jpg',100,$end,$public,$send);
 videoLinkCheck(!$requests, 'unsafe syntax, mixed DNS, expired deadline and ordinary links have no HTTP traffic');
 
+foreach ([$tgPost,$maxPost] as $post) {
+    $requests = [];
+    $responses = [[200,['Content-Type: text/html'],'<p>Только текст</p><img src="/poster.jpg">']];
+    videoLinkCheck(TouristVideoLinks::fetch($post,1024,$end,$public,$send) === null && count($requests) === 1,
+        'public text or photo post never becomes video');
+    $requests = [];
+    $responses = [[200,['Content-Type: text/html'],'<video src="https://cdn.example.org/public.mp4"></video>'],[200,[],$mp4]];
+    videoLinkCheck(TouristVideoLinks::fetch($post,1024,$end,$public,$send) === $mp4 && count($requests) === 2,
+        'public post with a video follows its media URL');
+}
+$requests = [];
 $responses = [[200,['Content-Type: application/octet-stream'],$mp4]];
 videoLinkCheck(TouristVideoLinks::fetch($direct,strlen($mp4),$end,$public,$send) === $mp4
     && $requests === [[$direct,['media.example.org:443:93.184.216.34']]], 'direct file, pinned DNS');
@@ -134,7 +171,9 @@ foreach ([
     videoLinkCheck(TouristVideoLinks::fetch($requested,1024,$end,$public,$send) === null && count($requests) === 1,
         'conflicting page or main player identity blocks unrelated video');
 }
-foreach ([[$short,'https://youtu.be/synthetic02'],[$short,$vk],[$vk,'/video-12_35']] as [$requested,$other]) {
+foreach ([[$short,'https://youtu.be/synthetic02'],[$short,$vk],[$vk,'/video-12_35'],
+    [$tgPost,'/joinchat/123456789'],[$maxPost,'/join/AaE-mekYJW0'],[$tgPost,'/demo_channel/1235'],
+    [$maxPost,'/demo_channel/AaE-mekYJW0?startapp=secret']] as [$requested,$other]) {
     $requests = [];
     $responses = [[302,['Location: '.$other],''],[200,[],$mp4]];
     videoLinkCheck(TouristVideoLinks::fetch($requested,1024,$end,$public,$send) === null && count($requests) === 1,

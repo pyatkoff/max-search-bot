@@ -39,21 +39,29 @@ final class TouristVideoWorker
                 usleep(50000);
             }
             $state['results']=[];
+            // sources() puts speculative public posts last. Only spend leftover
+            // time on them, without taking time away from an actual attachment.
+            $known=count($sources)-count(array_column($sources,'unconfirmed_post'));
             foreach($sources as $index=>$source){
                 $result=TouristVideoProvider::result([],false);
+                $decoded=false;
                 if(!$slot)$state['failure']='capacity';
-                $end=microtime(true)+($deadline-microtime(true))/(count($sources)-$index);
+                $remaining=($index<$known?$known:count($sources))-$index;
+                $end=$remaining===1?$deadline:microtime(true)+($deadline-microtime(true))/$remaining;
                 if($slot && microtime(true)<$end){
                     try{
-                        $result=self::analyze($source,$end,$read,$perceive);
+                        $result=self::analyze($source,$end,$read,$perceive,$decoded);
                     }catch(Throwable $ignored){/* A broken clip is not evidence. */}
                 }
+                if(!$decoded&&!empty($source['unconfirmed_post']))continue;
+                $state['probe']=false;
                 $result['origin']=isset($source['url'])?'link':(!empty($source['forwarded'])?'forward':'attachment');
                 $state['results'][]=$result;
-            }
-            if(count($sources)===1&&isset($sources[0]['file'])&&empty($sources[0]['forwarded'])
-                &&preg_match('~\A\s*(?:пожалуйста[, ]+)?(?:(?:больше|мне)\s+){0,2}не\s+(?:пишите|писать|беспокойте|беспокоить)(?:\s+(?:мне|меня|больше)){0,2}[\s,.!]*\z~iu',$state['results'][0]['speech'])){
-                $state['stop']=true;
+                if($result['origin']==='attachment' && isset($source['file'])
+                    &&preg_match('~\A\s*(?:пожалуйста[, ]+)?(?:(?:больше|мне)\s+){0,2}не\s+(?:пишите|писать|беспокойте|беспокоить)(?:\s+(?:мне|меня|больше)){0,2}[\s,.!]*\z~iu',$result['speech'])){
+                    $state['stop']=true;
+                    break;
+                }
             }
             $state['phase']='done';
             if(!TouristVideoContext::matches($cid,$mid,$state))return false;
@@ -65,7 +73,7 @@ final class TouristVideoWorker
         }
     }
 
-    private static function analyze(array $source,float $deadline,?callable $read,?callable $perceive): array
+    private static function analyze(array $source,float $deadline,?callable $read,?callable $perceive,bool &$decoded): array
     {
         $fail=TouristVideoProvider::result([],false);
         $until=min(microtime(true)+3.5,$deadline);
@@ -75,7 +83,8 @@ final class TouristVideoWorker
         if(!is_string($bytes)||$bytes===''||strlen($bytes)>self::LIMIT)return $fail;
         $clip=TouristVideoDecoder::decode($bytes,$deadline);
         unset($bytes);
-        if(!$clip||microtime(true)>=$deadline)return $fail;
+        $decoded=(bool)$clip;
+        if(!$decoded||microtime(true)>=$deadline)return $fail;
         return $perceive ? TouristVideoProvider::result($perceive($clip,$deadline),$clip['audio']!==null)
             :TouristVideoProvider::recognize($clip,$deadline);
     }

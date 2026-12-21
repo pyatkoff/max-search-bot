@@ -12,21 +12,26 @@ final class TouristVideoLinks
     private const PAGE_BYTES = 2097152;
     private const MAX_REDIRECTS = 3;
 
-    /** @return list<string> Only direct video paths and recognized video-sharing pages. */
-    public static function find(string $text): array
+    /**
+     * @param list<string>|null $unconfirmedPosts Public posts without an explicit video hint.
+     * @return list<string> Direct videos, recognized video pages and public post candidates.
+     */
+    public static function find(string $text, ?array &$unconfirmedPosts = null): array
     {
         preg_match_all('~(?<![\pL\pN:/])https://[^\s<>"\'«»“”]+~iu', mb_strcut($text,0,65536,'UTF-8'), $matches);
-        $urls = [];
+        $urls = $unconfirmedPosts = [];
         $caption=preg_replace('~https?://\S+~iu',' ',mb_strcut($text,0,65536,'UTF-8'))??'';
         $postVideo=preg_match('/\b(?:видео(?:ролик[аеу]?)?|ролик[аеу]?|клип[аеу]?|video)\b/iu',$caption);
         foreach ($matches[0] ?? [] as $match) {
             $url = rtrim(explode('#',$match,2)[0], '.,!?;:)]}');
-            if(in_array(self::host($url),['t.me','max.ru'],true)){
-                if(!$postVideo)continue;
+            if(self::postHost(self::host($url))){
                 $identity=TouristVideoSites::identity($url);
                 if(!$identity)continue;
                 // Public post only. Do not fetch a private invite, arbitrary bot deep link or tracking query.
                 $url=$identity[0]==='telegram'?'https://t.me/'.$identity[1].'?embed=1&mode=tme':'https://max.ru/'.$identity[1];
+                if (!$postVideo && !isset($urls[$url])) $unconfirmedPosts[] = $url;
+                $urls[$url] = true;
+                continue;
             }
             if (self::candidate($url)) $urls[$url] = true;
         }
@@ -51,8 +56,14 @@ final class TouristVideoLinks
     {
         $host = self::host($url);
         if ($host === null) return false;
+        if (self::postHost($host)) return TouristVideoSites::identity($url) !== null;
         $path = (string)parse_url($url, PHP_URL_PATH);
         return (bool)preg_match('~\.(?:mp4|mov|webm|m4v|mkv|m3u8)\z~iD',$path) || self::page($host,$url);
+    }
+
+    private static function postHost(?string $host): bool
+    {
+        return $host !== null && preg_match('/\A(?:(?:www|m)\.)?(?:t\.me|max\.ru)\z/D', $host) === 1;
     }
 
     private static function page(string $host, string $url): bool
@@ -104,8 +115,10 @@ final class TouristVideoLinks
             $ms = (int)(($deadline-microtime(true))*1000);
             if ($host === null || $ms < 1 || $remaining<=0 || strlen($media)>=$maxBytes) return null;
             // Bind once, including when a short URL first resolves to a clip. Check every hop before I/O.
-            if ($pageAllowed || $requested !== null) {
+            $post = $allowHls && self::postHost($host);
+            if ($pageAllowed || $requested !== null || $post) {
                 $identity = TouristVideoSites::identity($url);
+                if ($post && $identity === null) return null;
                 if ($identity !== null && $requested !== null && $identity !== $requested) return null;
                 $requested ??= $identity;
             }

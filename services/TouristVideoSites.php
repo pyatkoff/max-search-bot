@@ -84,9 +84,28 @@ final class TouristVideoSites
         if (self::hostMatches($url,['vimeo.com']) && preg_match('~\A/(?:video/)?(\d+)(?:/[\w-]*)?\z~D', $path, $m)) return ['vimeo',$m[1]];
         if (self::hostMatches($url,['dzen.ru']) && preg_match('~\A/(?:video/watch|shorts)/([\w-]+)/?\z~D', $path, $m)) return ['dzen',$m[1]];
         if (self::hostMatches($url,['ok.ru']) && preg_match('~\A/video(?:embed)?/(\d+)/?\z~D', $path, $m)) return ['ok',$m[1]];
-        if (self::hostMatches($url,['telesco.pe','t.me']) && preg_match('~\A/(?:s/)?([a-zA-Z][a-zA-Z0-9_]{3,31}/[1-9]\d{0,14})/?\z~D', $path, $m)) return ['telegram',strtolower($m[1])];
-        if (self::hostMatches($url,['max.ru']) && preg_match('~\A/([a-zA-Z][a-zA-Z0-9_]{3,63}/[\w-]{10,40})/?\z~D',$path,$m)) return ['max',$m[1]];
+        if (self::hostMatches($url,['telesco.pe','t.me']) && preg_match('~\A/(?:s/)?([a-zA-Z][a-zA-Z0-9_]{3,31})/([1-9]\d{0,14})/?\z~D', $path, $m)
+            && self::publicPost($m[1],$query)) return ['telegram',strtolower($m[1]).'/'.$m[2]];
+        if (self::hostMatches($url,['max.ru']) && preg_match('~\A/([a-zA-Z][a-zA-Z0-9_]{3,63})/([\w-]{10,40})/?\z~D',$path,$m)
+            && self::publicPost($m[1],$query)) return ['max',$m[1].'/'.$m[2]];
         return null;
+    }
+
+    /** Service routes and bot apps can have exactly the same shape as a public post. */
+    private static function publicPost(string $channel, string $query): bool
+    {
+        $channel = strtolower($channel);
+        if (str_ends_with($channel,'bot') || in_array($channel,[
+            'join','joinchat','invite','login','auth','share','resolve','proxy','socks','boost','contact',
+            'addstickers','addemoji','addtheme','addlist','setlanguage','confirmphone','giftcode','invoice',
+        ],true)) return false;
+        // Only presentation and attribution options may be stripped without changing the target.
+        foreach (explode('&',$query) as $option) {
+            if ($option === '') continue;
+            $key = explode('=',$option,2)[0];
+            if (!preg_match('/\A(?:single|embed|mode|t|ref|utm_[a-z0-9_]+)\z/iD',$key)) return false;
+        }
+        return true;
     }
 
     /** A player can describe another clip even if the page includes a single video element. */
