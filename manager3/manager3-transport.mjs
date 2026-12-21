@@ -9,7 +9,7 @@ function requireFields(input, keys) {
 }
 
 function request(action, input) {
-  if (action === 'inbox') {
+  if (action === 'inbox' || action === 'ideas') {
     requireFields(input, ['queue','project_key']);
     if (input.queue !== 'all' || input.project_key !== 'anytour') unavailable();
     return {action};
@@ -50,7 +50,7 @@ export function createManager3Transport(options) {
   return manager3ReadAdapter(options, false);
 }
 
-function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDenied}, live) {
+function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDenied}, live, ideas = false) {
   if (typeof currentSession !== 'function' || typeof fetchImpl !== 'function') unavailable();
 
   // One AbortSignal per open conversation, shared only by its bounded follow-ups.
@@ -61,10 +61,11 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
     try {
       const fields = request(action, input);
       const {actorId, generation, csrf, binding} = admission(currentSession());
-      const liveDetail = live && action === 'conversation';
-      if (liveDetail) signal.throwIfAborted();
+      // A late refusal from a cancelled background list must not close a newer view.
+      const liveRead = (live && action === 'conversation') || (ideas && (action === 'inbox' || action === 'ideas'));
+      if (liveRead) signal.throwIfAborted();
       function revalidate() {
-        if (liveDetail) signal.throwIfAborted();
+        if (liveRead) signal.throwIfAborted();
         const now = admission(currentSession());
         if (now.actorId !== actorId || now.generation !== generation
             || now.csrf !== csrf || now.binding !== binding) unavailable();
@@ -79,7 +80,7 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
         headers,
         body:JSON.stringify({...fields, csrf}), signal
       });
-      if (liveDetail && [401,403,404].includes(response.status)) {
+      if (liveRead && [401,403,404].includes(response.status)) {
         revalidate();
         onDenied?.();
         unavailable();
@@ -110,7 +111,7 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
       const result = await response.json();
       revalidate();
       if (result?.ok !== true || result.viewer_id !== actorId) {
-        if (liveDetail && result?.ok === true) onDenied?.();
+        if (liveRead && result?.ok === true) onDenied?.();
         unavailable();
       }
       const digest = detail && response.headers.get(header);
@@ -132,6 +133,7 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
 
   return Object.freeze({
     readInbox: (input, signal) => read('inbox', input, signal),
+    ...(ideas ? {readIdeas: (input, signal) => read('ideas', input, signal)} : {}),
     readConversation: (input, signal, followUp = false) => read('conversation', input, signal, followUp),
     readAttachment: (input, signal) => read('attachment', input, signal)
   });
@@ -269,8 +271,9 @@ export async function connectManager3({signal,fetchImpl=globalThis.fetch,onDenie
     const currentSession=()=>session;
     const options={signal,currentSession,fetchImpl,onDenied};
     const live=response.headers.get('X-Manager3-Ghost-Watch')==='1';
+    const ideas=response.headers.get('X-Manager3-Ideas')==='1';
     const recordGhost=manager3GhostEvents(options);
-    const source={currentSession,recordGhost,...manager3ReadAdapter(options,live)};
+    const source={currentSession,recordGhost,...manager3ReadAdapter(options,live,ideas)};
     if (live) source.readGhostWatch=manager3GhostWatch(options);
     return source;
   } catch {

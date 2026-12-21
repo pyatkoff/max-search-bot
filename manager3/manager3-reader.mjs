@@ -30,7 +30,23 @@ const reasons = new Map([
   ['recent', 'Последняя активность']
 ]);
 
-function inbox(result) {
+// An idea can explain ordering. Only the authenticated transcript supplies Ghost text.
+function ideaSummary(raw) {
+  const {action,reason,ghost} = raw;
+  requireValid(['reply','clarify','check_offer','prepare_selection','check_booking','promise',
+    'task','assign','review'].includes(action));
+  requireValid(['overdue','due','soon','planned','booking','urgent','waiting','incoming',
+    'restricted','review','unassigned'].includes(reason) && typeof ghost === 'boolean');
+  const idea = {action,reason,ghost};
+  for (const key of ['at','since']) {
+    if (!Object.hasOwn(raw,key)) continue;
+    requireValid(parseMessageTime(raw[key]) !== null);
+    idea[key] = raw[key];
+  }
+  return Object.freeze(idea);
+}
+
+function inbox(result, ideas = false) {
   requireValid(result.has_more === undefined || typeof result.has_more === 'boolean');
   requireValid(Array.isArray(result.conversations) && result.conversations.length <= 100);
   const seen = new Set();
@@ -38,6 +54,7 @@ function inbox(result) {
     const item = conversation(row);
     requireValid(!seen.has(item.id));
     seen.add(item.id);
+    if (ideas) item.idea = ideaSummary(row.idea);
     if (parseMessageTime(row.recorded_at)!==null) item.recorded=row.recorded_at;
     if (typeof row.message_day==='string' && /^\d{4}-\d\d-\d\d$/.test(row.message_day)
         && parseMessageTime(row.message_day+'T00:00:00Z')!==null) item.day=row.message_day;
@@ -229,15 +246,20 @@ const followUpDelays = [1500, 2000, 4000, 8000];
  * A fresh generation is required on every session/access change, even for one actor.
  * The host must also call clear() immediately on logout, revocation or pagehide.
  */
-export function createManager3Reader({currentSession, readInbox, readConversation, readGhostWatch, canWatch, present}) {
+export function createManager3Reader({currentSession, readInbox, readIdeas, readConversation, readGhostWatch, canWatch, present}) {
   requireValid([currentSession, readInbox, readConversation, present].every(fn => typeof fn === 'function'));
   let intent = 0;
   let opened = null;
+  let opening = null;
   let expiry = null;
   let followUp = null;
   let controller = null;
+  let background = null;
   function resetSelection() {
+    background?.abort();
+    background = null;
     opened = null;
+    opening = null;
     clearTimeout(followUp);
     followUp = null;
     clearTimeout(expiry);
@@ -267,6 +289,26 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
   // Only the actual rows of the latest accepted list may initiate a read.
   // Weak membership keeps neither conversation contents nor previous lists alive.
   let listed = new WeakSet();
+  let previousPage;
+  const supportsIdeas = () => typeof readIdeas === 'function';
+
+  function admitRows(rows) {
+    listed = new WeakSet(rows);
+    previousPage = supportsIdeas() && typeof WeakRef === 'function' ? new WeakRef(rows) : null;
+  }
+  function pageRows(result, ideas, previous) {
+    const rows = inbox(result, ideas);
+    if (!previous) return rows;
+    // Preserve button identity only for an unchanged, fully projected row.
+    const prior = new Map(previous.map(row => [row.id,row]));
+    return rows.map(row => {
+      const old = prior.get(row.id);
+      if (!old || !listed.has(old) || Object.keys(old).length !== Object.keys(row).length) return row;
+      return Object.keys(row).every(key => key === 'idea'
+        ? JSON.stringify(old.idea) === JSON.stringify(row.idea)
+        : old[key] === row[key]) ? old : row;
+    });
+  }
 
   function scope() {
     const session = currentSession();
@@ -281,6 +323,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
     ++intent;
     resetSelection();
     listed = new WeakSet();
+    previousPage = null;
     inboxScope = null;
     present({state});
   }
@@ -488,8 +531,55 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
     followUp.unref?.();
   }
 
-  async function load(isInbox, input, returningFrom) {
+  // One independently cancellable side-panel read. It must not reset a selected
+  // transcript, interrupt Ghost, or allow a late result to replace a newer list.
+  async function refresh(ideas, apply, signal) {
+    if (!supportsIdeas() || !inboxScope || signal?.aborted || typeof apply !== 'function') return false;
+    background?.abort();
+    const request = background = new AbortController();
+    const cancel = () => request.abort();
+    function current() {
+      if (background !== request || request.signal.aborted) return false;
+      try {
+        if (matches(inboxScope, scope())) return true;
+      } catch {
+        // A missing session is a revocation, never a transient list failure.
+      }
+      clear('unavailable');
+      return false;
+    }
+    try {
+      signal?.addEventListener('abort', cancel, {once:true});
+      if (!current()) return false;
+      const read = ideas ? readIdeas : readInbox;
+      const result = await boundedManagerRead(request, s => read({queue:'all',project_key:'anytour'},s));
+      if (!current()) return false;
+      if (result?.ok !== true || result.viewer_id !== inboxScope.actor) {
+        clear('unavailable');
+        return false;
+      }
+      const rows = Object.freeze(pageRows(result, ideas, previousPage?.deref()));
+      const view = {state:ideas ? 'ideas' : 'inbox', rows, hasMore:result.has_more === true};
+      if (!current() || apply(view) === false || !current()) return false;
+      admitRows(rows);
+      return true;
+    } catch {
+      // Transport failures and invalid projections cannot replace the last
+      // admitted page. HTTP denials revoke via the session owner.
+      current();
+      return false;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+      if (background === request) background = null;
+    }
+  }
+
+  async function load(isInbox, input, returningFrom, ideas = false) {
     const ticket = ++intent;
+    // The open chat may have left the top 100. Its exact row can still be
+    // rechecked or returned from, never reused to switch back after leaving.
+    // The loading panel can also go Back. Its row grants no transcript access.
+    const selected = opened ?? (isInbox ? opening : null);
     resetSelection();
     try {
       const session = scope();
@@ -497,31 +587,37 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         requireValid(queues.includes(input));
         // Reuse only the visible side panel from this exact admission.
         // Withdraw all row capabilities even on return, before starting I/O.
-        if (returningFrom) requireValid(matches(inboxScope, session) && listed.has(returningFrom));
+        if (returningFrom) requireValid(matches(inboxScope, session) &&
+          (listed.has(returningFrom) || returningFrom === selected));
         inboxScope = null;
         listed = new WeakSet();
+        previousPage = null;
       } else {
-        requireValid(matches(inboxScope, session) && listed.has(input));
+        requireValid(matches(inboxScope, session) && (listed.has(input) || (selected && input === selected)));
+        opening = input;
       }
       // Revoke the previous transcript before awaiting any I/O, including A → B → A.
       present({state: isInbox ? 'loading-inbox' : 'loading-conversation'}, returningFrom);
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session));
       controller = new AbortController();
+      const read = ideas ? readIdeas : readInbox;
       const result = isInbox
-        ? await boundedManagerRead(controller, signal => readInbox({queue: input, project_key: 'anytour'}, signal))
+        ? await boundedManagerRead(controller, signal => read({queue: input, project_key: 'anytour'}, signal))
         : await readDetail(input);
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session) && result?.ok === true);
       requireValid(positiveId(result.viewer_id) === session.actor);
       const initial = isInbox ? null : transcript(result, input);
-      const view = isInbox ? {state: 'inbox', rows: inbox(result), hasMore: result.has_more === true} : initial.view;
+      const view = isInbox ? {state: 'inbox', rows: inbox(result, ideas), hasMore: result.has_more === true} : initial.view;
+      if (ideas) view.ideas = true;
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session));
       if (isInbox) {
-        listed = new WeakSet(view.rows);
+        admitRows(view.rows);
         inboxScope = session;
       } else {
+        opening = null;
         opened = input;
         if (view.ghost) scheduleExpiry(view, ticket, session);
         if (typeof readGhostWatch === 'function') watchConversation(input, ticket, session, initial);
@@ -530,7 +626,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
           checkLater(input, ticket, session, initial, parseMessageTime(initial.questionTime));
         }
       }
-      present(view);
+      present(view, returningFrom);
       return true;
     } catch {
       // Late failures must not revoke the newly opened conversation or account.
@@ -538,8 +634,9 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       return false;
     }
   }
-  return Object.freeze({
-    list: (queue, returningFrom) => load(true, queue, returningFrom),
+  const reader = {
+    list: (queue, returningFrom, ideas = false) => load(true, queue, returningFrom,
+      queue === 'all' && ideas === true && supportsIdeas()),
     open: row => load(false, row),
     // Never hand the id to a second application. Local media belongs to the
     // exact selected row and admission, even across a login by the same actor.
@@ -554,7 +651,13 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
       return false;
     },
     clear: () => clear()
-  });
+  };
+  // Keep the original enumerable reader interface for older hosts.
+  return Object.freeze(Object.defineProperties(reader, {
+    supportsIdeas:{value:supportsIdeas},
+    refreshIdeas:{value:(apply, signal) => refresh(true, apply, signal)},
+    refreshInbox:{value:(apply, signal) => refresh(false, apply, signal)}
+  }));
 }
 
 // The session owner dispatches 'change' synchronously on logout, identity or ACL

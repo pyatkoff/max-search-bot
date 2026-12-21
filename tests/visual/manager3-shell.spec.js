@@ -3346,7 +3346,7 @@ function corePage(app,origin) {
   `,app,origin],{cwd:root,encoding:'utf8'}));
 }
 
-async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,release,shellWait,attachments,prepared=false,ghostId,watch=false}={}) {
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,release,shellWait,attachments,prepared=false,ghostId,watch=false,smartIdeas}={}) {
   const origin='https://manager.invalid';
   const {html,assets}=corePage(release?.app??'',origin);
   const files=new Map();
@@ -3396,6 +3396,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
     if(ready && waitForGhost)await waitForGhost;
     if(ready && nextQuestion) messages.at(-1).text=nextQuestion;
     const json=action==='session'?{ok:true,actorId:2,csrf:'a'.repeat(48),binding:'b'.repeat(64)}
+      :action==='ideas' && smartIdeas?{ok:true,viewer_id:2,...smartIdeas}
       :action==='inbox'?{ok:true,viewer_id:2,...(inbox??{conversations:[conversation]})}
       :{ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},messages,
         current_source_id:ready?size:null,ghost_audit:ready?{state:'ready',draft,viewer_id:2,ghost_id:ghostId,
@@ -3403,12 +3404,100 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
           expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}:null};
     const headers={'Cache-Control':'no-store'};
     if(watch && action==='session')headers['X-Manager3-Ghost-Watch']='1';
+    if(smartIdeas && action==='session')headers['X-Manager3-Ideas']='1';
     await route.fulfill({headers,json});
   });
   await page.setViewportSize({width:1080,height:680});
   await page.goto(origin+'/manager3/');
-  await expect(page.locator('.m3in-row')).toHaveCount(inbox?.conversations.filter(row=>row.next_action!=='review').length??1);
+  const count=smartIdeas?.conversations.length??inbox?.conversations.filter(row=>row.next_action!=='review').length??1;
+  await expect(page.locator('.m3in-row')).toHaveCount(count);
   return {calls,errors,size};
+}
+
+// Unlike the original shared page, the ranked feed can include conversations
+// outside the ordinary inbox. Updates originate only from this synthetic API.
+async function openSmartIdeas(page,width) {
+  await page.clock.install();
+  const row=(id,display_name,last_preview_text)=>({id,display_name,last_preview_text,
+    channel:'telegram',project_key:'anytour',priority_reason:'recent',next_action:'reply',latest_message_id:id});
+  const question=row(7,'Гость','Хочу забронировать. Вылет из Казани?');
+  const booking={...question,idea:{action:'check_booking',reason:'booking',ghost:true}};
+  const due='2026-12-15T09:30:00Z';
+  const task={project_key:'anytour',channel:'max',next_action:'task'};
+  const promise={...task,id:8,display_name:'Анна',last_preview_text:'Спасибо',priority_reason:'task_due',
+    task_due_at:due,idea:{action:'promise',reason:'overdue',at:due,ghost:false}};
+  const restricted={...task,id:9,display_name:'Денис',last_preview_text:'Больше не пишите',
+    priority_reason:'recent',idea:{action:'task',reason:'restricted',ghost:false}};
+  const smartIdeas={conversations:[promise,booking,restricted]};
+  const inbox={conversations:[question,row(10,'Лена','Вылет в выходные?')]};
+  const state=await openCoreInbox(page,null,{smartIdeas,inbox,question:question.last_preview_text,
+    size:7,messageAge:180000,prepared:true,draft:'Пример личной подсказки'});
+  await page.setViewportSize({width,height:800});
+  return {...state,rows:page.locator('.m3in-row'),advance:async({sameTurn=false}={})=>{
+    const updated=sameTurn?{...booking,idea:{...booking.idea,since:'2026-12-15T10:00:00Z'}}
+      :{...booking,latest_message_id:12,last_preview_text:'Вылет только утром',
+        idea:{action:'reply',reason:'incoming',ghost:false}};
+    smartIdeas.conversations=[promise,{...row(11,'Катя','Вылет сегодня, нужна помощь'),
+      idea:{action:'reply',reason:'urgent',ghost:false,since:'2026-12-15T09:55:00Z'}},updated,restricted];
+    await page.clock.fastForward(5100);
+  }};
+}
+
+for(const width of [390,430,768,1440]) {
+  base('Manager3 smart Ideas preserves server rank and search, and stops polling in Dialogues at '+width,async({page})=>{
+    const {rows,calls,errors,advance}=await openSmartIdeas(page,width);
+    expect(calls.map(x=>x[0])).toEqual(['session','ideas']);
+    await expect(rows.locator('strong')).toHaveText(['Анна','Гость','Денис']);
+    await expect(rows.first()).toHaveAttribute('data-reason','overdue');
+    for (const text of ['Проверить обещание','Просрочено','12:30']) await expect(rows.first()).toContainText(text);
+    for (const text of ['Проверить условия брони','Сейчас','Ghost готов']) await expect(rows.nth(1)).toContainText(text);
+    await expect(rows.last()).toContainText('Не писать');
+    await expect(page.locator('body')).not.toContainText('Пример личной подсказки');
+    await bounded(page);
+    expect(await page.locator('.m3in-entry,.m3in-row').evaluateAll(nodes=>
+      nodes.every(node=>node.scrollWidth<=node.clientWidth+1))).toBe(true);
+
+    const search=page.locator('.m3in-search');
+    await search.fill('вылет');
+    await expect(rows.locator('strong')).toHaveText(['Гость']);
+    await advance();
+    await expect(rows.locator('strong')).toHaveText(['Катя','Гость']);
+    await expect(rows.last()).toContainText('Вылет только утром');
+    await expect(rows.last()).not.toContainText('Ghost готов');
+    await expect(search).toHaveValue('вылет');
+    await expect(search).toBeFocused();
+    await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+    await expect(rows.locator('strong')).toHaveText(['Гость','Лена']);
+    await expect(page.locator('.m3in-row[data-reason]')).toHaveCount(0);
+    const count=calls.length;
+    await page.clock.fastForward(16000);
+    expect(calls).toHaveLength(count);
+    await page.getByRole('button',{name:'Идеи',exact:true}).click();
+    await expect(rows.locator('strong')).toHaveText(['Катя','Гость']);
+    expect(calls.slice(-2).map(x=>x[0])).toEqual(['inbox','ideas']);
+    expect(errors).toEqual([]);
+  });
+
+  base('Manager3 smart Ideas keeps the active conversation and draft through a reorder at '+width,async({page})=>{
+    const {rows,calls,errors,advance}=await openSmartIdeas(page,width);
+    await rows.nth(1).click();
+    await expect(page.locator('#m3in-ghost-text')).toHaveText('Пример личной подсказки');
+    await page.locator('.m3in-write').click();
+    const field=page.locator('.m3in-compose textarea');
+    await field.fill('Проверю утренние рейсы');
+    await field.evaluate(node=>node.setSelectionRange(8,16));
+    await advance({sameTurn:true});
+    await expect(rows.nth(1)).toContainText('Катя');
+    await expect(rows.nth(2)).toHaveAttribute('aria-pressed','true');
+    await expect(rows.nth(2)).toContainText('13:00');
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('Проверю утренние рейсы');
+    expect(await field.evaluate(node=>[node.selectionStart,node.selectionEnd])).toEqual([8,16]);
+    await page.locator('.m3in-compose').getByText('К диалогу',{exact:true}).click();
+    await expect(page.locator('.m3in-chat')).toContainText('Вылет из Казани?');
+    expect(calls.filter(([action])=>action==='conversation')).toEqual([['conversation',7]]);
+    expect(errors).toEqual([]);
+  });
 }
 
 // Only the synthetic, admitted page is eligible for monitoring. Neither API

@@ -1,0 +1,211 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/Manager3ReadAccess.php';
+require_once __DIR__.'/ManagerPreparedReplyService.php';
+require_once __DIR__.'/ManagerGhostHandoff.php';
+require_once __DIR__.'/SolAssessment.php';
+
+/** Internal ranking inputs only. Never return this map through the Manager3 wire port. */
+final class Manager3IdeaSignals
+{
+    /** Caller passes the admitted rows and rechecks session, routing and messages before publishing. */
+    public static function read(PDO $pdo, int $actor, array $rows): array
+    {
+        if ($actor < 1 || !$rows || $pdo->inTransaction()) return [];
+        $out = [];
+        foreach (array_chunk($rows, 200) as $page) {
+            $allowed = array_column($page, null, 'id');
+            $signals = self::inputs($pdo, $actor, $allowed);
+            if (!$signals) continue;
+            try {
+                self::assessments($pdo, $signals);
+            } catch (PDOException $ignored) {
+                // Optional shadow store, including installations before migration 121.
+            }
+            try {
+                self::receipts($pdo, $actor, $allowed, $signals);
+            } catch (Throwable $ignored) {
+                // Missing preparation storage cannot promote a draft or hide a customer.
+            }
+            $out += $signals;
+        }
+        return $out;
+    }
+
+    private static function slots(array $ids): string
+    {
+        return implode(',', array_fill(0, count($ids), '?'));
+    }
+
+    /** Only the actual tail or the customer immediately before a proven handoff can qualify.
+     *  In particular, never search backwards for a previous turn with a prediction. */
+    private static function inputs(PDO $pdo, int $actor, array $allowed): array
+    {
+        $ids = self::slots($allowed);
+        $open = Manager3ReadAccess::openPredicate($pdo);
+        $customer = ManagerPreparationEligibility::customerSql('m', $pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+        $q = $pdo->prepare("SELECT c.id,c.manager_id,c.status,c.channel,c.project_key,c.source_id,c.customer_id,
+                c.customer_channel_id,t.id latest_message_id,m.id input_id,SUBSTR(m.metadata_json,1,16385) metadata_json,
+                CASE WHEN LENGTH(m.text)<=240 THEN m.text END short_text,
+                CASE WHEN t.id<>m.id THEN SUBSTR(t.metadata_json,1,16385) END ack
+            FROM conversations c
+            JOIN messages t ON t.id=(SELECT l.id FROM messages l WHERE l.conversation_id=c.id ORDER BY l.id DESC LIMIT 1)
+            JOIN messages m ON m.id=CASE WHEN t.direction='inbound' THEN t.id ELSE
+                (SELECT p.id FROM messages p WHERE p.conversation_id=c.id AND p.id<t.id ORDER BY p.id DESC LIMIT 1) END
+            WHERE c.id IN ($ids) AND (c.manager_id=? OR c.manager_id IS NULL) AND $open AND $customer
+                AND m.channel=c.channel AND t.channel=m.channel AND (t.id=m.id OR
+                    (t.direction='outbound' AND t.sender_type='ai' AND t.sender_id IS NULL AND t.channel IN ('telegram','max')))");
+        $q->execute([...array_keys($allowed),$actor]);
+        $signals = $bursts = [];
+        while ($row = $q->fetch(PDO::FETCH_ASSOC)) {
+            $cid = (int)$row['id'];
+            $current = $allowed[$cid];
+            foreach (['manager_id','status','channel','project_key','source_id','customer_id','customer_channel_id','latest_message_id'] as $field) {
+                if ((string)$current[$field] !== (string)$row[$field]) continue 2;
+            }
+            $json = $row['metadata_json'];
+            $meta = json_decode($json ?? '{}', true, 32);
+            $text = (string)$row['short_text'];
+            if (!is_array($meta) || !empty($meta['is_deleted']) || !empty($meta['is_bot'])
+                || preg_match('~\A\s*/start(?:\s+\S+)?\s*\z~iu', $text)) continue;
+            $input = (int)$row['input_id'];
+            $tail = (int)$row['latest_message_id'];
+            if ($tail !== $input) {
+                $target = ManagerGhostHandoff::target($row['ack'], $tail);
+                if ($target === null || $target > $input) continue;
+                if ($target < $input) $bursts[$cid] = $target;
+            }
+            // Same complete courtesy phrases as the legacy Ideas view. A clipped preview
+            // or an attachment must never turn a question into a courtesy.
+            $courtesy = empty($meta['attachments']) && empty($meta['linked_message'])
+                && empty($meta['forwarded']) && empty($meta['forward_origin'])
+                && preg_match('/\A\s*(?:спасибо(?:\s+большое)?|большое\s+спасибо|благодарю|и\s+вам)[!.…\s]*\z/iu', $text) === 1;
+            $signals[$cid] = ['input_id'=>$input,'input_at'=>ConversationRecordClock::read($json),'courtesy'=>$courtesy,
+                'sol'=>null,'ghost_ready'=>false,'next_action'=>null];
+        }
+        if ($bursts) self::verifyBursts($pdo, $allowed, $bursts, $signals);
+        return $signals;
+    }
+
+    /** Delayed greeting after a burst. Require the exact queue boundary and at most
+     *  120 uninterrupted customer messages, as in ManagerGhostHandoff::input(). */
+    private static function verifyBursts(PDO $pdo, array $allowed, array $bursts, array &$signals): void
+    {
+        $ids = self::slots($bursts);
+        $customer = ManagerPreparationEligibility::customerSql('m', $pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+        $q = $pdo->prepare("SELECT a.id,a.conversation_id,a.channel,
+                (SELECT e.payload_json FROM conversation_events e WHERE e.conversation_id=a.conversation_id
+                    AND e.event_type IN ('waiting_manager','ai_resumed','conversation_closed','conversation_reopened')
+                    ORDER BY e.id DESC LIMIT 1) boundary_json,
+                (SELECT m.id FROM messages m WHERE m.conversation_id=a.conversation_id AND m.id>=a.id
+                    AND (m.channel<>a.channel OR NOT ($customer)) ORDER BY m.id LIMIT 1) interrupted,
+                (SELECT m.id FROM messages m WHERE m.conversation_id=a.conversation_id AND m.id>=a.id
+                    ORDER BY m.id LIMIT 1 OFFSET 120) overflow_id
+            FROM messages a WHERE a.id IN ($ids) AND a.conversation_id IN ($ids)");
+        $q->execute([...array_values($bursts), ...array_keys($bursts)]);
+        while ($row = $q->fetch(PDO::FETCH_ASSOC)) {
+            $cid = (int)$row['conversation_id'];
+            $tail = (int)$allowed[$cid]['latest_message_id'];
+            if ((int)$row['id'] === ($bursts[$cid] ?? null) && $row['channel'] === $allowed[$cid]['channel']
+                && (int)$row['interrupted'] === $tail && ($row['overflow_id'] === null || (int)$row['overflow_id'] >= $tail)
+                && ManagerGhostHandoff::dispatched($row['boundary_json'], (int)$row['id'])) unset($bursts[$cid]);
+        }
+        $signals = array_diff_key($signals, $bursts);
+    }
+
+    private static function assessments(PDO $pdo, array &$signals): void
+    {
+        $ids = self::slots($signals);
+        $q = $pdo->prepare("SELECT s.input_message_id,s.conversation_id,s.recorded_at_unix,s.version,s.purchase_30d_pct,
+                s.priority,s.reason_code
+            FROM sol_dialogue_assessments s
+            JOIN messages m ON m.id=s.input_message_id AND m.conversation_id=s.conversation_id
+            WHERE s.input_message_id IN ($ids)");
+        $q->execute(array_column($signals, 'input_id'));
+        $now = time();
+        while ($row = $q->fetch(PDO::FETCH_ASSOC)) {
+            $cid = (int)$row['conversation_id'];
+            $source = $signals[$cid] ?? null;
+            if (!$source || $source['input_id'] !== (int)$row['input_message_id'] || $source['input_at'] === null
+                || (string)$row['version'] !== (string)SolAssessment::VERSION) continue;
+            foreach (['recorded_at_unix','purchase_30d_pct'] as $field) {
+                if ((string)(int)$row[$field] !== (string)$row[$field]) continue 2;
+                $row[$field] = (int)$row[$field];
+            }
+            if ($row['recorded_at_unix'] < $source['input_at'] || $row['recorded_at_unix'] > $now
+                || !SolAssessment::valid($row)) continue;
+            $signals[$cid]['sol'] = array_intersect_key($row, array_flip(['priority','purchase_30d_pct','reason_code']));
+        }
+    }
+
+    /** Owner only. Filter policy and exact waiting takes before fetching any proposal or customer text. */
+    private static function receipts(PDO $pdo, int $actor, array $allowed, array &$signals): void
+    {
+        $jobs = [];
+        foreach ($signals as $cid=>$signal) {
+            if ((int)$allowed[$cid]['manager_id'] === $actor) {
+                $jobs[$cid] = ManagerPreparedReplyService::automaticJobId($cid, $signal['input_id']);
+            }
+        }
+        if (!$jobs) return;
+        $ids = self::slots($jobs);
+        $open = Manager3ReadAccess::openPredicate($pdo);
+        $events = ManagerPreparedReplyService::TAKE_EVENTS_SQL;
+        $q = $pdo->prepare("SELECT j.job_id,j.conversation_id,j.manager_id,j.preparation_policy_revision,
+                e.event_type,e.actor_id,SUBSTR(e.payload_json,1,16385) payload_json
+            FROM manager_prepared_replies j JOIN conversations c ON c.id=j.conversation_id
+            LEFT JOIN conversation_events e ON j.manager_id=0 AND e.id=(
+                SELECT x.id FROM conversation_events x WHERE x.conversation_id=c.id
+                    AND x.event_type IN ($events) ORDER BY x.id DESC LIMIT 1)
+            WHERE j.job_id IN ($ids) AND c.manager_id=? AND j.manager_id IN (0,?) AND $open
+                AND j.project_key='anytour' AND j.status='ready' AND j.purpose='background'");
+        $q->execute([...array_values($jobs),$actor,$actor]);
+        $receipts = $q->fetchAll(PDO::FETCH_ASSOC);
+        if (!$receipts) return;
+        $q = $pdo->prepare("SELECT (SELECT state_json FROM manager_personal_workspace_states WHERE manager_id=?) personal,
+            (SELECT rule_json FROM manager_preparation_queue_policies WHERE project_key='anytour') queue_rule");
+        $q->execute([$actor]);
+        $rules = $q->fetch(PDO::FETCH_ASSOC);
+        $personal = ManagerPreparationPolicy::personalPolicy($rules['personal']);
+        $queue = $rules['queue_rule'] === null ? null : json_decode($rules['queue_rule'],true,32,JSON_THROW_ON_ERROR);
+        $eligible = [];
+        foreach ($receipts as $row) {
+            $cid = (int)$row['conversation_id'];
+            if (($jobs[$cid] ?? null) !== $row['job_id']) continue;
+            $policy = ManagerPreparationPolicy::resolve($personal,$actor,$cid,'anytour');
+            if (!$policy['allowed']) continue;
+            if ((int)$row['manager_id'] === 0) {
+                if (($rules['queue_rule'] !== null && !is_array($queue))
+                    || !ManagerPreparedReplyService::matchesTakeReceipt($row,$actor,$row['job_id'])) continue;
+                $policy = ManagerPreparationPolicy::resolve($queue,0,$cid,'anytour');
+            }
+            if ($policy['allowed'] && $policy['binding'] === $row['preparation_policy_revision']) $eligible[$cid] = $row;
+        }
+        if (!$eligible) return;
+        $ids = self::slots($eligible);
+        $q = $pdo->prepare("SELECT j.job_id,j.conversation_id,j.manager_id,j.preparation_policy_revision,j.project_key,
+                j.context_revision,j.instruction_revision,j.latest_message_id,j.status,j.purpose,j.requested_by_manager_id,
+                j.viewer_access_revision,j.proposal_json,j.proposal_sha256,j.ghost_id,j.created_at,j.prepared_at,j.expires_at,
+                j.customer_input_revision,m.id,m.text,m.created_at input_created_at,m.channel,m.metadata_json,
+                (SELECT l.id FROM messages l WHERE l.conversation_id=c.id ORDER BY l.id DESC LIMIT 1) tail
+            FROM manager_prepared_replies j JOIN conversations c ON c.id=j.conversation_id
+            JOIN messages m ON m.conversation_id=c.id AND m.id IN ($ids)
+            WHERE j.job_id IN ($ids) AND c.manager_id=? AND j.manager_id IN (0,?) AND $open
+                AND COALESCE(LENGTH(m.text),0)<=65536 AND COALESCE(LENGTH(m.metadata_json),0)<=65536");
+        $q->execute([...array_column(array_intersect_key($signals,$eligible),'input_id'), ...array_column($eligible,'job_id'),$actor,$actor]);
+        while ($row = $q->fetch(PDO::FETCH_ASSOC)) {
+            $cid = (int)$row['conversation_id'];
+            $header = $eligible[$cid] ?? null;
+            if (!$header || $row['job_id'] !== $header['job_id'] || $row['manager_id'] !== $header['manager_id']
+                || $row['preparation_policy_revision'] !== $header['preparation_policy_revision']
+                || (int)$row['tail'] !== (int)$allowed[$cid]['latest_message_id'] || (int)$row['id'] !== $signals[$cid]['input_id']
+                || !in_array((int)$row['latest_message_id'], [(int)$row['id'], (int)$row['tail']], true)
+                || $row['customer_input_revision'] !== ManagerPreparationEligibility::inputRevision(
+                    ['created_at'=>$row['input_created_at']] + $row)) continue;
+            $action = ManagerPreparedReplyService::ghostReceiptAction($row);
+            $signals[$cid]['next_action'] = $action;
+            $signals[$cid]['ghost_ready'] = $action !== null && $action !== 'no_contact';
+        }
+    }
+}
