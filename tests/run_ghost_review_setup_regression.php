@@ -61,7 +61,7 @@ $row=static fn():array=>$pdo->query('SELECT * FROM manager_ghost_review_team WHE
 $spent=static fn():bool=>$row()['setup_key']===null&&$row()['setup_sha']===null&&$row()['setup_until']===null;
 
 setupCheck($run('status')===['ok'=>true,'state'=>'status','setup_state'=>'not_prepared','team_size'=>0,
-    'team_revision'=>0,'team_state'=>'pending','active_managers'=>7,'archive_count'=>23,'ready_reviewers'=>0,'distinct_next'=>0]&&$spent(),'aggregate status, seven active accounts');
+    'team_revision'=>0,'team_state'=>'pending','active_managers'=>7,'active_admins'=>0,'archive_count'=>23,'ready_reviewers'=>0,'distinct_next'=>0]&&$spent(),'aggregate status, seven active accounts');
 ProjectConfig::$project='other';
 setupCheck(!$run('prepare')['ok']&&$spent(),'other project denied');
 ProjectConfig::$project='anytour';
@@ -91,13 +91,27 @@ foreach(['plaintext','wrong release','old key','wrong cardinality','duplicate','
     setupCheck($run('apply',$input)===['ok'=>false,'state'=>$case==='unknown'?'team_mismatch':'invalid_envelope']
         &&$spent()&&(int)$row()['revision']===0,'reject and consume key: '.$case);
 }
+// Preserve existing label-only imports and accept an exact mix of roles and staff numbers.
+$pdo->exec("UPDATE managers SET role='admin' WHERE id IN (2,4,7);
+    UPDATE managers SET display_name='fixture-7' WHERE id=1");
+$targets=[['role'=>'admin','name'=>'Fixture-7'],['role'=>'admin','name'=>$labels[2]],
+    ['role'=>'admin','name'=>$labels[4]],['role'=>'manager','id'=>6]];
+$typed=static fn(array $key,array $batch):string=>base64_encode(sodium_crypto_box_seal(
+    json_encode(['sha'=>$sha,'reviewers'=>$batch],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),base64_decode($key['public_key'],true)));
+foreach([['role'=>'admin','id'=>6],['role'=>'manager','id'=>71],['role'=>'admin','id'=>7],
+    ['role'=>'manager','id'=>'6'],['role'=>'manager','id'=>6,'name'=>'other'],['role'=>'other','id'=>6]] as $bad){
+    $key=$run('prepare');
+    $badInput=$typed($key,[...array_slice($targets,0,3),$bad]);
+    setupCheck(!$run('apply',$badInput)['ok']&&$spent()&&(int)$row()['revision']===0,
+        'typed selection rejects wrong roles, unknown or duplicate IDs and ambiguous inputs');
+}
 $key=$run('prepare');
-$box=$seal($key,$names);
+$box=$typed($key,$targets);
 $pdo->lostReceipt=true;
 setupCheck($run('apply',$box."\n")===['ok'=>false,'state'=>'outcome_unknown'],'ambiguous commit has no retry');
 $pdo->lostReceipt=false;
 setupCheck($run('status')===['ok'=>true,'state'=>'status','setup_state'=>'already_configured','team_size'=>4,
-    'team_revision'=>1,'team_state'=>'auto','active_managers'=>7,'archive_count'=>23,'ready_reviewers'=>4,'distinct_next'=>1]&&$spent()
+    'team_revision'=>1,'team_state'=>'auto','active_managers'=>4,'active_admins'=>3,'archive_count'=>23,'ready_reviewers'=>4,'distinct_next'=>1]&&$spent()
     &&array_column(array_filter(ManagerGhostReviewTeam::read($pdo)['roster'],static fn($r)=>$r['selected']),'id')===[2,4,6,7],
     'status recovers the committed selection without disclosing names');
 setupCheck(!$run('apply',$box)['ok']&&!$run('prepare')['ok']&&(int)$row()['revision']===1,'replay cannot overwrite the team');
