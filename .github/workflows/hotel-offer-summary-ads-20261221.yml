@@ -1,0 +1,42 @@
+name: MAX2 public offer reach and campaign totals read only
+on:
+  push:
+    branches: [audit/max2-offer-summary-20261221-ads]
+    paths:
+      - .github/workflows/hotel-offer-summary-ads-20261221.yml
+      - audit/direct-feed-readonly.py
+      - audit/direct-feed-runner.py
+permissions:
+  contents: read
+concurrency:
+  group: direct-max2-offer-summary-20261221
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' && github.ref == 'refs/heads/audit/max2-offer-summary-20261221-ads' && github.run_attempt == 1 && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'aca89d0c3111769674166a1b0a3ed91caa80c5b4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read aggregate Direct and Metrika reports
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: 787090c4cc31d7adf1688ee894464225f714f08eaef6b0233f88dd7b9aea10ce
+          REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUFxbUduYVYxV0ZGQjJFWHJEVXpoTgpqOFZTSCtESmpIMWI2V2l4WWxMWnloUDl0bWVQT2Z6ZEgycGJYYVZJWG5UQ01iVkVhT3ZGMzcrZE40VU5YZ2ttCm4vclV5Y2hGbVhidDgxYWo0Z2pObW9Ia1JDL1VyMkVnL0hnOXdVZXpXZDZaWjJ2Tk1vQWN1eEZYdFNSTlJqN3YKTTJiTVpibFpielFRa1g1YVZlWVNzcmpSWmM5SjRiUnlBNFE1U3NOZzdVa2ZzQ1Vka212TkFUUHpmd00rUG42YwpPOENySVJOdjBrdmxhaS9Hb0tzNGRMejVhaEhMc3BjQnRkemR3N0NRaFgySlBiUUh6QVlqUmhxNWpXc0Z3VnBzCkdmRm1mY2pQRE9SSk5OYkhVYks4bktLYnhpYUNsQVM2MkFzMmFHK3c4cDRGbmhwTFY1WENOZ1oxVXZrSFZ0UmYKenpwa05rL0dOc0wvaDlPUU1sMHExTFgrNFpHbzRHbDJmVU9lWE1KeEEwcWh4Uk1oSlo0ZTZtRittYVJ6SmhYaQpXMVRwWWhmUFhrai9KSjgxQXg0dHF3aGt0bXhhMlZydWRWdTBSWXFuSmRmRUlPWjB0eVlCQm5pUkFGR3dEekppCkVTV09LMXpzUGZFSXRJd0xsYWJXYTdPZ0M5Rnl2U3B0YVRVU0VLdkNHVGVUQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
+        run: |
+          set -eu
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+          echo '34d48edca88de5a56358f9edabfe53d062fd8199eb4d257ae4bdae24d1ae0393  audit/direct-feed-runner.py' | sha256sum -c -
+          python3 -I -B audit/direct-feed-runner.py
+      - name: Retain ciphertext only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: direct-max2-offer-summary-20261221
+          path: encrypted-direct-feed/*.enc.json
+          retention-days: 1
+          if-no-files-found: error
