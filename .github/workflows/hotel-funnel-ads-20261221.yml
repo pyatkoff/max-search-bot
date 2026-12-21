@@ -1,0 +1,42 @@
+name: MAX2 visit totals by campaign read only
+on:
+  push:
+    branches: [audit/max2-hotel-visit-20261221-ads]
+    paths:
+      - .github/workflows/hotel-funnel-ads-20261221.yml
+      - audit/direct-feed-readonly.py
+      - audit/direct-feed-runner.py
+permissions:
+  contents: read
+concurrency:
+  group: direct-max2-hotel-visit-20261221
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' && github.ref == 'refs/heads/audit/max2-hotel-visit-20261221-ads' && github.run_attempt == 1 && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '78ece7f7c0b74d267d08aa7c925a1ed29e53a83b'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read aggregate feed, visit and campaign reports
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: cabd02e4f06771a9a137e057e6fd6597515ca8ef6529465aa219aa52648f7c28
+          REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUF3ME1NNHZycC9YMFpYckZBeXcwTwpNdjdJS2FPMSt3QjQyeGV3b2Q0WHlyUmNqN2I0dTl3Y2I3VENiUnp3K0NsanB5SVVHbFJrL2tHcno5eVh4N3V6ClFSalF3QmQ1Q29YNjhsTlpzV0NzQi9CYWtWVGNxSEpVZkh3UXV6Z21RNm1xRjgrK0YxRDBCemxyZlEreUtubUQKQVcxcVA3OGF4MHVXdTlyN0xvZEFEb1lERG93ZVFXRGplK2ZUNzU2UW9vVUNTcGp5bjE3YkliczlmMzAvTzdzcwoyMTNDYUtmcDVibTlEVFpYc1lvTlUzQXpJa1VOM2FLck01QlBnT3BLWlllM1VhWE91RFdhV21tWXhjN2lHSWVqCmJkUEVGcmpma3l2TDN6cTVIalJaVGxVMURudWFIMHI0WkNhSW11TEZJRThGaGVVKytFanFqYTkvbDl3eVdlM2gKWWhOT2lwakhJV1k4M0xNb2E4cjJHRlozNk5XQzUvVGlUMU55TCt0R3RuM3hXSHFIRWZKcG43MWwyZVU4QjNyeAoyZ2J3WWhZaXptY0F2a2cvdkt6bzJzeUZuK1BvVk9xYXlZSWtCdUliUUxRczJTVFRZSUxlSjlQSWJqY2pGK2pTClIrOGJlVldvejRSa1JtT2VJbHFZUCtkTzFoY1hRdU56b0ZBSG9HU3ZmbEtmQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
+        run: |
+          set -eu
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+          echo '11fab2bc7a16026706e45b528703d8988f5bbbe9e02de2fc46cc2612b7dbeb02  audit/direct-feed-runner.py' | sha256sum -c -
+          python3 -I -B audit/direct-feed-runner.py
+      - name: Retain ciphertext only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: direct-max2-hotel-visit-20261221
+          path: encrypted-direct-feed/*.enc.json
+          retention-days: 1
+          if-no-files-found: error
