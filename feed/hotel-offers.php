@@ -1,0 +1,40 @@
+<?php
+
+declare(strict_types=1);
+
+if (PHP_SAPI === 'cli') return;
+
+header('Cache-Control: no-store, max-age=0');
+header('X-Content-Type-Options: nosniff');
+$method = $_SERVER['REQUEST_METHOD'] ?? '';
+if (!in_array($method, ['GET', 'HEAD'], true)) {
+    header('Allow: GET, HEAD');
+    http_response_code(405);
+    return;
+}
+
+$paths = [
+    '/feed/hotel-posts-max.xml' => 'hotel-posts-max.xml',
+    '/feed/hotel-posts-all.xml' => 'hotel-posts-all.xml',
+];
+$file = $paths[explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0]] ?? null;
+if ($file === null) {
+    http_response_code(404);
+    return;
+}
+
+try {
+    require_once dirname(__DIR__) . '/services/HotelOfferFeed.php';
+    $path = __DIR__ . '/' . $file;
+    if (!is_file($path) || is_link($path)) throw new RuntimeException('template');
+    $template = @file_get_contents($path, false, null, 0, 4000001);
+    if ($template === false || strlen($template) > 4000000) throw new RuntimeException('read');
+    $snapshot = HotelOfferFeed::snapshot();
+    $body = HotelOfferFeed::render($template, $file, $snapshot, time());
+    header('Content-Type: application/xml; charset=UTF-8');
+    header('X-AnyTour-Price-Revision: ' . $snapshot['revision']);
+    if ($method === 'GET') echo $body;
+} catch (Throwable $failure) {
+    http_response_code(503);
+    header('Retry-After: 30');
+}
