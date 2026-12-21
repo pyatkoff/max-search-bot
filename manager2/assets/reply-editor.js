@@ -425,8 +425,7 @@
     if(detail.draft_suggestion||probe.decision&&(probe.decision.id!==question?.id||probe.decision.input!==question?.text))probe.decision=null;
     if(probe.blocked||probe.reading)return;
     const pending=()=>latestId>0&&!probe.decision&&S.detail?.ghost_pending&&!S.detail.draft_suggestion&&!ghostEditorBlocked();
-    const canWait=()=>live&&performance.now()<probe.waitUntil&&probe.emptySnapshot!==S.detail
-      &&(probe.previewState!=='empty'||!reply.value)&&pending();
+    const canWait=()=>live&&performance.now()<probe.waitUntil&&probe.emptySnapshot!==S.detail&&pending();
     const firstFocused=live&&!probe.failures&&foreground&&!foreground.watched;
     let remaining=Infinity;
     if(probe.timer){
@@ -457,7 +456,7 @@
         const askDecision=focused&&latestId>0&&!S.detail.draft_suggestion&&!probe.decision;
         if(askDecision)decisionRequest={detail:S.detail,view:foreground};
         const wait=focused&&canWait();
-        if(wait)included={detail:S.detail,view:foreground,typing:!!reply.value};
+        if(wait)included={detail:S.detail,view:foreground,typing:!!reply.value,input:ghostQuestion(S.detail)?.text};
         const result=await api(action,{conversation_id:scope.conversationId,latest_message_id:latestId,
           ...(watching?{cabinet:'manager2'}:{}),...(focused?{foreground:true}:{}),
           ...(askDecision?{include_decision:true}:{}),
@@ -520,6 +519,15 @@
             probe.failures=0;return;
           }
           if(!watch.ready)probe.emptySnapshot=null;
+          // The server reauthorizes a held response after waking up. Typing can
+          // change its destination to a read-only preview in this same view.
+          // An old hint, an edited input or a different snapshot must recheck.
+          if(included&&!included.typing&&reply.value&&probe.previewState==='empty'&&watch.waited===true
+            &&watch.ready&&included.detail===S.detail&&included.input===ghostQuestion(S.detail)?.text){
+            const draft=watch.ghost_status?.draft_suggestion;
+            if(draft?.latest_message_id===latestId&&draft.last_tourist_message_id===probe.questionId
+              &&typeof draft.ghost_id==='string'&&/^[a-f0-9]{64}$/.test(draft.ghost_id))included.typing=true;
+          }
           if(!watch.ready||!latestId||S.detail.draft_suggestion||probe.emptySnapshot===S.detail||!canApply()){
             probe.failures=0;return;
           }

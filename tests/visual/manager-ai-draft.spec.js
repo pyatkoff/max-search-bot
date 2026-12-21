@@ -589,7 +589,8 @@ test('Native Ghost Text ignores unverified, mixed and unfocused decisions',async
   expect(state.calls.filter(x=>['ghost_text_status','ghost_text_event'].includes(x.action))).toEqual([]);
   clean(state);
 });
-for(const greeting of [false,true])test('Native Ghost Text rechecks after typing begins during generation'+(greeting?' after a handoff':''),async({page})=>{
+for(const greeting of [false,true])for(const mode of ['legacy','held','edited'])
+test('Native Ghost Text handles typing during generation '+mode+(greeting?' after a handoff':''),async({page})=>{
   await page.clock.install();
   let latest=35,release,attempts=0;
   const held=new Promise(resolve=>{release=resolve});
@@ -608,12 +609,20 @@ for(const greeting of [false,true])test('Native Ghost Text rechecks after typing
   await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.messages.at(-1)?.id)).toBe(latest);
   await page.clock.fastForward(460);await expect.poll(()=>attempts).toBe(1);
   await reply.fill('Пишу свой ответ');
+  if(mode==='edited')await page.evaluate(()=>{WorkspaceV2.S.detail.messages.find(m=>m.id===36).text='А на две недели?'});
   const response=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='ghost_watch');
-  release({ok:true,changed:false,ready:true,ghost_status:{ok:true,ghost_pending:false,
-    draft_suggestion:nativeSuggestion(36,{latest_message_id:latest,draft:'Предыдущий снимок'})}});
+  release({ok:true,changed:false,ready:true,...(mode==='legacy'?{}:{waited:true}),ghost_status:{ok:true,ghost_pending:false,
+    draft_suggestion:nativeSuggestion(36,{latest_message_id:latest,draft:mode==='held'?proposal().draft:'Предыдущий снимок'})}});
   await (await response).finished();await page.clock.runFor(100);
-  await expect(preview).toBeHidden();
-  await advanceGhostWatch(page,950);await expect(preview).toHaveText(proposal().draft);
+  if(mode==='held'){
+    await expect(preview).toHaveText(proposal().draft,{timeout:1500});
+    await expect(page.locator('.m2ReplyGhost')).toBeHidden();
+    expect(attempts).toBe(1);
+    expect(state.calls.filter(x=>x.action==='ghost_text_status')).toEqual([]);
+  }else{
+    await expect(preview).toBeHidden();
+    await advanceGhostWatch(page,950);await expect(preview).toHaveText(proposal().draft);
+  }
   await expect(reply).toHaveValue('Пишу свой ответ');
   await page.clock.runFor(100);
   await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>[x.event,x.message_id])).toEqual([['shown',36]]);
