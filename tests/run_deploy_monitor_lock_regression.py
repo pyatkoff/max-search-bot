@@ -310,6 +310,87 @@ class DeployMonitorLockRegression(unittest.TestCase):
                 self.assertEqual(self.journal.read_bytes(), self.original)
 
 
+    def test_feed_checkout_two_steps_preserve_untracked_exports(self):
+        app = self.root / "app"
+        app.mkdir()
+        (self.root / "max-search-bot-private-logs").mkdir()
+        guard = ROOT / "tools/deploy_hotel_catalogue_guard.sh"
+        service, endpoint, rule = "services/HotelOfferFeed.php", "feed/hotel-offers.php", "feed/.htaccess"
+        rule_bytes = (b"# Install last and only in an otherwise unconfigured feed directory.\n"
+                      b"RewriteEngine On\nRewriteRule ^hotel-posts-(?:max|all)\\.xml$ hotel-offers.php [END]\n")
+        if (ROOT / rule).exists():
+            self.assertEqual((ROOT / rule).read_bytes(), rule_bytes)
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=app, text=True).strip()
+
+        def commit():
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "test")
+            return git("rev-parse", "HEAD")
+
+        git("init", "-q", "--object-format=sha1")
+        (app / "services").mkdir()
+        (app / "services/baseline.php").write_bytes(b"baseline")
+        git("add", "services")
+        original = commit()
+        (app / "feed").mkdir()
+        exports = {app / f"feed/hotel-posts-{name}.xml": name.encode() for name in ("max", "all", "telegram")}
+        for path, body in exports.items():
+            path.write_bytes(body)
+        for name in (service, endpoint):
+            (app / name).write_bytes((ROOT / name).read_bytes())
+        git("add", service, endpoint)
+        prepared = commit()
+        (app / rule).write_bytes(rule_bytes)
+        git("add", rule)
+        active = commit()
+        (app / "other").write_bytes(b"unrelated")
+        git("add", "other")
+        next_release = commit()
+        (app / rule).write_bytes(b"unknown\n")
+        git("add", rule)
+        altered = commit()
+        git("checkout", "-q", "--detach", original)
+        script = self.guard() + '\nsource "$1"\ndeploy_hotel_catalogue_guard "$PWD" "$2"\ngit checkout -q --detach "$2"\n'
+
+        def release(target, allow):
+            before = git("rev-parse", "HEAD")
+            result = subprocess.run(["bash", "-c", script, "test", guard, target],
+                                    cwd=app, text=True, capture_output=True, timeout=5)
+            self.assertEqual(result.returncode == 0, allow, result.stdout + result.stderr)
+            if not allow:
+                self.assertIn("hotel_feed_guard=refused", result.stderr)
+            self.assertEqual(git("rev-parse", "HEAD"), target if allow else before)
+            for path, body in exports.items():
+                self.assertEqual(path.read_bytes(), body)
+
+        release(active, False)
+        for name in (endpoint, service, rule):
+            path = app / name
+            path.write_bytes(b"existing file")
+            release(prepared, False)
+            self.assertEqual(path.read_bytes(), b"existing file")
+            path.unlink()
+            path.symlink_to("missing")
+            release(prepared, False)
+            self.assertTrue(path.is_symlink())
+            path.unlink()
+        (app / "feed").rename(app / "original-feed")
+        (app / "feed").symlink_to("original-feed")
+        release(prepared, False)
+        (app / "feed").unlink()
+        (app / "original-feed").rename(app / "feed")
+        release(prepared, True)
+        (app / rule).write_bytes(b"new local rule")
+        release(active, False)
+        (app / rule).unlink()
+        release(active, True)
+        release(next_release, True)
+        release(altered, False)
+        release(original, False)
+        release(prepared, True)
+        release(original, True)
+
     def test_writer_state_seals_exact_installed_bytes(self):
         app = self.root / "app"
         app.mkdir()
