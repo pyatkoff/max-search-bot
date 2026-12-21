@@ -9,6 +9,21 @@ try {
     preparedReplyCheck('the real worker decision counts only claimed jobs and never infers a served tier or output usage',
         $standard['claimed']===1&&$standard['result_kind']===['sol'=>1]
         &&$standard['served_tier']===['unknown'=>1]&&$standard['output_tokens']===['known'=>0,'sum'=>null]);
+    $pdo->exec('SAVEPOINT paired_http');
+    $pdo->prepare('UPDATE manager_ghost_trigger_latency SET sol_request_ms=?,ready_ms=?,has_draft=1 WHERE job_id=?')
+        ->execute([$now,$now+1400,$job]);
+    $pdo->prepare('UPDATE manager_ghost_sol_metrics SET total_ms=1300,input_tokens=2000,cached_tokens=1024,fallback_attempted=0 WHERE job_id=?')->execute([$job]);
+    $paired=ManagerGhostTriggerLatency::stats($pdo,$from,$until)['by_requested_tier']['default']['intervals_ms'];
+    preparedReplyCheck('paired Sol HTTP and remaining time use the same successful draft',
+        $paired['sol_http_cached']['p50']===1300 && $paired['sol_http_uncached']['n']===0
+        && $paired['sol_outside_http']['p50']===100);
+    $pdo->prepare('UPDATE manager_ghost_sol_metrics SET total_ms=1500,cached_tokens=NULL WHERE job_id=?')->execute([$job]);
+    $missing=ManagerGhostTriggerLatency::stats($pdo,$from,$until)['by_requested_tier']['default']['intervals_ms'];
+    preparedReplyCheck('unknown cache and inverted clocks cannot become a miss or zero latency',
+        $missing['sol_http_cached']['n']===0 && $missing['sol_http_uncached']['n']===0
+        && $missing['sol_outside_http']['n']===0);
+    $pdo->exec('ROLLBACK TO SAVEPOINT paired_http');
+    $pdo->exec('RELEASE SAVEPOINT paired_http');
     $pdo->exec('SAVEPOINT missing_decision');
     $pdo->prepare('DELETE FROM manager_ghost_modes WHERE job_id=?')->execute([$job]);
     $legacy=ManagerGhostTriggerLatency::stats($pdo,$from,$until);
