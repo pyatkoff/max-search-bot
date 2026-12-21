@@ -47,9 +47,12 @@ declare(strict_types=1);
     $q->execute([$job]);
     $receipt=ManagerPreparedInputService::read($pdo,$q->fetch(PDO::FETCH_ASSOC));
     preparedReplyCheck('private receipt has the same trip projection, no replay or source edits',
-        ($receipt['prepared_packet']['context']??null)===$seen['context']&&ManagerAutomaticDraftService::request(101,4)===$job
+        ($receipt['prepared_packet']['context']??null)===$seen['context']
+        &&($receipt['prepared_packet']['instructions']??null)===$seen['instructions'].ManagerDraftClient::AUTOMATIC_FAST_SUFFIX
+        &&!str_contains($seen['instructions'],'nine schema fields')
+        &&ManagerAutomaticDraftService::request(101,4)===$job
         &&$pdo->sourceWriteAttempts===0);
-    $base=['instructions'=>ManagerAiDraftService::instructions(),'context'=>array_diff_key($seen['context'],['ghost_trip_state'=>1])];
+    $base=['instructions'=>ManagerAiDraftService::instructions([],true),'context'=>array_diff_key($seen['context'],['ghost_trip_state'=>1])];
     $project=static fn(array $p)=>ManagerGhostTripState::enrich($pdo,$p,4)['context']['ghost_trip_state']??[];
     $max=$base;
     $size=static fn(array $p):int=>strlen(json_encode(ManagerDraftClient::automaticBody(
