@@ -67,9 +67,9 @@ class MaxIncomingAdapter
         $sender=is_array($link['sender']??null)?$link['sender']:[];
         $name=trim((string)($sender['name']??''));
         if($name!=='') $result['sender_name']=mb_substr($name,0,160,'UTF-8');
-        $text=trim((string)($link['message']['body']['text']??$link['body']['text']??$link['text']??''));
+        $text=trim((string)($link['message']['body']['text']??$link['message']['text']??$link['body']['text']??$link['text']??''));
         if($text!=='') $result['text']=mb_substr($text,0,500,'UTF-8');
-        $linkedMessage=is_array($link['message']??null)?$link['message']:[];
+        $linkedMessage=is_array($link['message']??null)?$link['message']:$link;
         $summary=[];
         foreach((array)($linkedMessage['body']['attachments']??$linkedMessage['attachments']??[]) as $a){
             if(!is_array($a))continue;$t=strtolower(trim((string)($a['type']??'')));
@@ -85,9 +85,14 @@ class MaxIncomingAdapter
     public static function mediaAttachments(array $update): array
     {
         $attachments = $update['message']['body']['attachments'] ?? $update['message']['attachments'] ?? [];
-        if(!$attachments){
-            $linked=$update['message']['link']['message']??null;
-            if(is_array($linked)) $attachments=$linked['body']['attachments']??$linked['attachments']??[];
+        $link=$update['message']['link']??null;
+        $linked=$link['message']??$link;
+        $forward=strtolower((string)($link['type']??''))==='forward';
+        $quotedOnly=false;
+        if(is_array($linked) && ($forward || !$attachments)){
+            $extra=$linked['body']['attachments']??$linked['attachments']??[];
+            $quotedOnly=!$forward;
+            $attachments=array_merge((array)$attachments,(array)$extra);
         }
         $out = [];
         foreach ((array)$attachments as $attachment) {
@@ -96,6 +101,7 @@ class MaxIncomingAdapter
             if (!in_array($type, ['image','video','audio','file'], true)) continue;
             $payload = is_array($attachment['payload'] ?? null) ? $attachment['payload'] : [];
             $item = ['type'=>$type,'provider'=>'max'];
+            if ($quotedOnly) $item['quoted_only'] = true;
             foreach (['url','token'] as $key) {
                 $value = trim((string)($payload[$key] ?? ''));
                 if ($value !== '') $item[$key] = $value;
@@ -125,7 +131,7 @@ class MaxIncomingAdapter
             }
             // Keep only usable media. A type-only placeholder cannot be opened or
             // recovered, so surfacing it as successful media would be misleading.
-            if (!empty($item['url']) || !empty($item['token'])) $out[] = $item;
+            if ((!empty($item['url']) || !empty($item['token'])) && (!$forward || !in_array($item,$out,true))) $out[] = $item;
         }
         return $out;
     }

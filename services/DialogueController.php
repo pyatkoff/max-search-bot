@@ -45,7 +45,16 @@ class DialogueController
 
         $text = (string)$message['text'];
         $platform = strtolower(trim((string)($incoming['platform'] ?? '')));
-        if (function_exists('put_log_in')) put_log_in($chatId . '!!!!!!!!!!!' . $text);
+        $video = in_array($platform, ['max','telegram'], true) && class_exists(TouristVideoContext::class, false);
+        $clip = $video && TouristVideoContext::hasCurrent($chatId);
+        if ($clip) {
+            require_once __DIR__.'/TouristVideoAdvice.php';
+            // A forwarded Telegram caption belongs to its original sender. MAX
+            // keeps the forwarded body separately from the tourist's comment.
+            $forward = $platform === 'telegram' && ($incoming['linked_message']['type'] ?? '') === 'forward';
+            $text = $message['text'] = $forward ? '' : TouristVideoAdvice::caption($text);
+        }
+        if (function_exists('put_log_in')) put_log_in($chatId . '!!!!!!!!!!!' . ($clip ? '[video]' : $text));
 
         if (strpos($text, '/start') === 0 && $text !== '/start') {
             $payload = trim(str_replace('/start', '', $text));
@@ -66,6 +75,10 @@ class DialogueController
         if (in_array($platform, ['max','telegram'], true) && $message['message_id'] !== ''
             && method_exists(ConversationRecorder::class, 'solDuplicate')
             && ConversationRecorder::solDuplicate($chatId, $message['message_id'])) return true;
+        if ($video && !V2EarlyActionHandler::isExplicitManagerRequest($plainText)) {
+            require_once __DIR__.'/TouristVideoAdvice.php';
+            if (TouristVideoAdvice::handle($chatId, $plainText, $clip, ($incoming['linked_message']['type'] ?? '') === 'forward')) return true;
+        }
         $objection = self::objectionReply($plainText);
         if ($objection !== null) {
             $handled = self::solAdvice($chatId, $plainText, false);
