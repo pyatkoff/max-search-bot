@@ -210,13 +210,6 @@ final class ManagerAutomaticDraftService
                     default=>'sol',
                 };
                 self::recordMode($jobId,$decidedAt??ManagerGhostTriggerLatency::now(),$focus,$requestAt!==null,$kind,$timing);
-                if($kind==='sol'){
-                    // Generation locks are released and the ready answer is already available.
-                    try {
-                        require_once __DIR__.'/ManagerGhostReviewService.php';
-                        ManagerGhostReviewService::autoAssign($jobId);
-                    }catch(Throwable $ignored){/* Review availability must never affect delivery. */}
-                }
             }
             if($claimed&&in_array($state,['stale','failed'],true)){
                 try {self::resumeNewerInput($cid,$gate['message'],$dispatch??ManagerAutomaticDraftDispatch::dispatch(...));}

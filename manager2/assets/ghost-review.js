@@ -15,7 +15,7 @@
     step: 'Ответ по существу и следующий шаг', style: 'Стиль и ясность', other: 'Другое'
   };
   const speakers = {customer: 'Турист', manager: 'Менеджер', ai: 'Бот'};
-  let identity, epoch = 0, saving = false, tab = 'all';
+  let identity, epoch = 0, saving = false;
 
   function el(tag, text = '', cls = '') {
     const node = document.createElement(tag);
@@ -74,6 +74,10 @@
           comment.setCustomValidity($('status').textContent);
           comment.reportValidity();
           comment.setCustomValidity('');
+        } else if (action === 'save_team' && ['conflict', 'team_changed', 'stale', 'invalid_team', 'invalid_request', 'invalid_reviewers'].includes(response.error)) {
+          stop('Состав не сохранён. Обновите список и проверьте доступных сотрудников.');
+        } else if (action === 'overview' && ['invalid_request', 'stale', 'stale_cursor', 'invalid_cursor'].includes(response.error)) {
+          stop('Страница архива устарела. Обновите список.');
         } else if (['conflict', 'case_changed', 'not_found', 'stale'].includes(response.error)) {
           stop('Задание изменилось или уже выполнено. Обновите список.');
         } else if (['invalid_request', 'invalid_vote'].includes(response.error)) {
@@ -170,7 +174,7 @@
   }
 
   function queue({items, completed, remaining}) {
-    $('progress').textContent = 'Оценено ' + completed + ' · В очереди ' + (remaining ?? items.length);
+    $('progress').textContent = 'Оценено ' + completed + ' · В очереди ' + (remaining ?? items.length) + (remaining === 100 ? '+' : '');
     $('progress').title = 'Задания по доступным диалогам, до 100 за раз. Контекст проверяется при открытии.';
     if (!items.length) {
       work.append(el('p', 'Сейчас нет подсказок для проверки.', 'card'));
@@ -185,9 +189,9 @@
   function results(item) {
     const card = el('section', '', 'card');
     const total = item.pending + item.votes.length;
-    card.append(el('h2', 'Получено оценок ' + item.votes.length + ' из ' + total));
+    card.append(el('h2', total ? 'Получено оценок ' + item.votes.length + ' из ' + total : 'Оценок пока нет'));
     if (item.waiting?.length) card.append(el('p', 'Ожидаем оценки — ' + item.waiting.join(', '), 'hint'));
-    if (item.unavailable > 0) card.append(el('p', 'Нет доступа к диалогу у ' + item.unavailable +
+    if (item.unavailable > 0) card.append(el('p', 'Подсказка недоступна для ' + item.unavailable +
       (item.unavailable === 1 ? ' менеджера' : ' менеджеров'), 'warning'));
     if (item.disputed) card.append(el('p', 'Мнения разошлись', 'warning'));
     for (const vote of item.votes) {
@@ -202,70 +206,150 @@
     }
     return card;
   }
-  function overview(data) {
-    const groups = {
-      all: ['Все', data.cases],
-      pending: ['В работе', data.cases.filter(item => item.pending > 0)],
-      disputes: ['Спорные', data.cases.filter(item => item.disputed)]
-    };
-    const tools = el('div', '', 'tools');
-    const tabs = el('div', '', 'tabs');
-    for (const [key, [title, list]] of Object.entries(groups)) {
-      const b = button(title + ' · ' + list.length, () => {
-        tab = key;
-        overview(data);
-        work.querySelector('[aria-pressed=true]').focus();
-      });
-      b.setAttribute('aria-pressed', String(tab === key));
-      tabs.append(b);
-    }
-    tools.append(tabs, button('Обновить', () => void load()));
-    const complete = data.cases.filter(item => item.votes.length === 3).length;
-    $('progress').textContent = 'Полностью проверено · ' + complete + ' из ' + data.cases.length;
-    work.replaceChildren(tools);
-    if (data.team_size !== 3) {
-      work.append(el('p', 'Для проверки нужны ровно три менеджера. Сейчас в команде ' +
-        data.team_size + '.', 'warning scope'));
-    }
-    const scope = data.team_size === 3 ? ' Задание получают все трое, если каждому доступен диалог.' : '';
-    work.append(el('p', 'До 25 последних подсказок.' + scope, 'hint scope'));
-    const items = groups[tab][1];
-    if (!items.length) {
-      work.append(el('p', 'В этом разделе пока нет подсказок.', 'card'));
-      return;
-    }
-    const nav = el('div', '', 'case-nav');
-    const picker = el('select');
-    picker.setAttribute('aria-label', 'Выбрать подсказку');
-    items.forEach((item, index) => {
-      const prefix = (item.disputed ? 'Спор · ' : '') +
-        item.votes.length + '/' + (item.pending + item.votes.length) + ' · ';
-      picker.add(new Option((index + 1) + '. ' + prefix + item.draft.slice(0, 60), index));
+  const teamWarnings = {
+    unmatched: 'Не удалось автоматически определить четырёх проверяющих. Выберите их в разделе «Проверяющие».',
+    incomplete: 'Состав неполный. Проверьте доступ сотрудников и выберите четверых.',
+    pending: 'Автоматический выбор проверяющих пока не завершён.'
+  };
+
+  function roster(data, dirty) {
+    const panel = el('details', '', 'roster');
+    const heading = el('summary', 'Проверяющие');
+    heading.append(el('span', data.team_size + ' из 4', 'count'));
+    const form = el('form');
+    form.autocomplete = 'off';
+    const group = el('fieldset');
+    group.append(el('legend', 'Кто оценивает подсказки'));
+    const note = data.team_state === 'auto' ? 'Состав подобран автоматически. ' : '';
+    group.append(el('p', note + 'Выберите четырёх сотрудников проекта. Каждую доступную им подсказку они оценивают независимо.', 'hint'));
+    const people = el('div', '', 'people');
+    const boxes = data.roster.map(person => {
+      const row = el('label', '', 'choice');
+      const box = el('input');
+      box.type = 'checkbox';
+      box.name = 'reviewer_ids';
+      box.value = String(person.id);
+      box.defaultChecked = person.selected;
+      row.append(box, el('span', person.name), el('small', '№' + person.id));
+      people.append(row);
+      return box;
     });
-    const grid = el('div', '', 'grid');
-    const previous = button('← Назад', () => show(picker.selectedIndex - 1));
-    const next = button('Далее →', () => show(picker.selectedIndex + 1));
-    function show(i) {
-      const item = items[i];
-      picker.selectedIndex = i;
-      previous.disabled = i === 0;
-      next.disabled = i === items.length - 1;
-      grid.replaceChildren(dialogue(item), results(item));
+    const footer = el('div', '', 'team-actions');
+    const count = el('span', '', 'hint');
+    count.setAttribute('role', 'status');
+    const save = el('button', 'Сохранить состав', 'primary');
+    save.type = 'submit';
+    const selected = () => boxes.filter(box => box.checked).map(box => Number(box.value));
+    function sync() {
+      const n = selected().length;
+      count.textContent = 'Выбрано ' + n + ' из 4';
+      heading.querySelector('.count').textContent = n + ' из 4';
+      save.disabled = n !== 4;
+      for (const box of boxes) box.disabled = n >= 4 && !box.checked;
+      dirty(boxes.some(box => box.checked !== box.defaultChecked));
     }
-    picker.addEventListener('change', () => show(picker.selectedIndex));
-    nav.append(picker, previous, next);
-    work.append(nav, grid);
-    show(0);
+    const cancel = button('Отменить', () => {
+      form.reset();
+      sync();
+      panel.open = false;
+      heading.focus();
+    });
+    group.append(people);
+    if (boxes.length < 4) group.append(el('p', 'Для сохранения нужны четыре активных сотрудника с доступом к проекту.', 'warning'));
+    footer.append(count, cancel, save);
+    form.append(group, footer);
+    panel.append(heading, form);
+    form.addEventListener('change', sync);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const ids = selected();
+      if (saving || new Set(ids).size !== 4 || ids.length !== 4) return;
+      void load('', [], {reviewer_ids: ids, team_revision: data.team_revision});
+    });
+    sync();
+    return panel;
   }
 
-  async function load(notice = '') {
+  function archiveRow(item) {
+    const row = el('details', '', 'archive-entry');
+    const brief = el('summary');
+    const when = item.prepared_at ? window.ManagerTime.format(item.prepared_at, {year:true}) : 'Дата неизвестна';
+    const total = item.pending + item.votes.length;
+    const mark = item.disputed ? 'Спор' : !total ? 'Без оценок' : item.pending ? 'В работе' : 'Готово';
+    const state = el('span', mark + (total ? ' · ' + item.votes.length + '/' + total : ''), item.disputed ? 'count dispute' : 'count');
+    const excerpt = el('span', '', 'excerpt');
+    const tourist = item.messages.slice().reverse().find(message => message.role === 'customer');
+    excerpt.append(el('strong', tourist?.text || 'Текст обращения недоступен'), el('span', item.draft));
+    brief.append(el('span', when, 'hint'), excerpt, state);
+    row.append(brief);
+    row.addEventListener('toggle', () => {
+      if (!row.open || row.childElementCount > 1) return;
+      const grid = el('div', '', 'grid');
+      grid.append(dialogue(item), results(item));
+      row.append(grid);
+    });
+    return row;
+  }
+
+  // Keep only server-issued cursors. Returning to a page rechecks its permissions.
+  function overview(data, cursors) {
+    const previous = () => void load('', cursors.slice(0, -1));
+    const next = () => void load('', [...cursors, data.next_cursor]);
+    const pager = () => {
+      const nav = el('nav', '', 'pager');
+      nav.setAttribute('aria-label', 'Страницы архива');
+      const back = button('← Назад', previous);
+      const forward = button('Далее →', next);
+      back.disabled = !cursors.length;
+      forward.disabled = !data.next_cursor;
+      nav.append(back, el('span', 'Страница ' + (cursors.length + 1), 'hint'), forward);
+      return nav;
+    };
+    $('progress').textContent = 'В архиве · ' + data.total;
+    const tools = el('div', '', 'tools');
+    tools.append(el('h2', 'Архив подсказок'), button('Обновить', () => void load()));
+    const warning = teamWarnings[data.team_state] || (data.team_size !== 4 ? teamWarnings.incomplete : '');
+    if (warning) work.append(el('p', warning, 'warning'));
+    const archive = el('section', '', 'archive');
+    const settings = roster(data, changed => {
+      archive.inert = changed;
+      status(changed ? 'Сохраните состав или отмените изменения, чтобы вернуться в архив.' : '');
+    });
+    work.append(settings, archive);
+    const filters = el('div', '', 'tools');
+    const tabs = el('div', '', 'tabs');
+    const list = el('div', '', 'entries');
+    const groups = [
+      ['Все', data.cases],
+      ['В работе', data.cases.filter(item => item.pending > 0)],
+      ['Спорные', data.cases.filter(item => item.disputed)]
+    ];
+    function display(selected) {
+      const items = groups[selected][1];
+      [...tabs.children].forEach((btn, i) => btn.setAttribute('aria-pressed', String(i === selected)));
+      list.replaceChildren(...items.map(archiveRow));
+      if (!items.length) list.append(el('p', data.total ? 'На этой странице нет подходящих подсказок.' : 'Архив пока пуст.', 'card'));
+    }
+    groups.forEach(([title, items], i) => tabs.append(button(title + ' · ' + items.length, () => display(i))));
+    filters.append(tabs);
+    if (cursors.length || data.next_cursor) filters.append(pager());
+    const details = 'Фильтры действуют на этой странице. Время московское. ' +
+      'Записи без подтверждённого контекста входят в общее число, но скрыты из списка.';
+    archive.append(tools, filters, el('p', details, 'hint scope'), list);
+    if (data.cases.length > 5 && (cursors.length || data.next_cursor)) archive.append(pager());
+    display(0);
+  }
+
+  async function load(notice = '', cursors = [], team = null) {
     const version = ++epoch;
+    const restoreFocus = !!identity;
     work.inert = true;
     work.replaceChildren();
     $('refresh').hidden = true;
     $('progress').textContent = '';
     $('progress').removeAttribute('title');
-    status(notice || 'Загружаем задания…');
+    saving = !!team;
+    status(team ? 'Сохраняем состав…' : notice || 'Загружаем задания…');
     if (!identity) {
       const profile = await request('identity');
       if (!profile || version !== epoch) return;
@@ -276,14 +360,17 @@
       identity = profile;
     }
     $('mode').textContent = identity.owner ? 'Ghost · Оценки команды' : 'Ghost · Мои задания';
-    const data = await request(identity.owner ? 'overview' : 'queue');
+    const cursor = cursors.at(-1);
+    const data = team ? await request('save_team', team) :
+      await request(identity.owner ? 'overview' : 'queue', cursor ? {cursor} : {});
     if (!data || version !== epoch) return;
+    saving = false;
     try {
-      if (identity.owner) overview(data);
+      if (identity.owner) overview(data, cursors);
       else queue(data);
       work.inert = false;
-      status(notice);
-      if (notice) {
+      status(team ? 'Состав проверяющих сохранён.' : notice);
+      if (restoreFocus) {
         window.scrollTo(0, 0);
         document.querySelector('h1').focus({preventScroll: true});
       }
