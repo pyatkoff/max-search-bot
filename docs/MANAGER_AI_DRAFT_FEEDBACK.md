@@ -203,7 +203,7 @@ retain the proposed/current texts for review. Source job identities stay private
 
 ## Independent Ghost ratings in Manager2
 
-The account menu opens `/manager2/ghost-review.php`. The presentation
+The «Ещё» menu opens `/manager2/ghost-review.php`. The presentation
 uses the existing manager session via `/manager/ghost-review-api.php` and
 requires the active AnyTour project. Identity comes from that session.
 Every other POST verifies both its CSRF token and the current viewer.
