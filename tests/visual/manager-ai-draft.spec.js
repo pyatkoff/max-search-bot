@@ -778,10 +778,17 @@ test('Native Ghost Text limits held watches to fresh focused questions and ignor
   expect(watches().at(-1)).toMatchObject({foreground:true,await_ready:true});
   await page.clock.fastForward(400);
   expect(watches()).toHaveLength(1);
-  await page.locator('#replyText').fill('Отвечу сам');
+  // A new input can still get a read-only preview during typing. An
+  // immediate waited=true must not accelerate the next watch or modify text.
+  const reply=page.locator('#replyText');
+  await reply.fill('Отвечу сам');
   await advanceGhostWatch(page,60);
-  expect(watches().at(-1)).not.toHaveProperty('await_ready');
-  await page.locator('#replyText').fill('');
+  expect(watches()).toHaveLength(2);
+  expect(watches().at(-1)).toMatchObject({foreground:true,await_ready:true,include_ghost_status:true});
+  await page.clock.fastForward(350);
+  expect(watches()).toHaveLength(2);
+  await expect(reply).toHaveValue('Отвечу сам');
+  await expect(page.locator('.m2ReplyGhost')).toBeHidden();
   await page.evaluate(()=>{
     Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>false});
     window.dispatchEvent(new Event('blur'));
@@ -789,6 +796,9 @@ test('Native Ghost Text limits held watches to fresh focused questions and ignor
   await advanceGhostWatch(page,950);
   expect(watches().at(-1)).not.toHaveProperty('foreground');
   expect(watches().at(-1)).not.toHaveProperty('await_ready');
+  expect(watches().at(-1)).not.toHaveProperty('include_ghost_status');
+  await expect(reply).toHaveValue('Отвечу сам');
+  await reply.fill('');
   await page.evaluate(()=>{delete document.hasFocus;window.dispatchEvent(new Event('focus'))});
   await advanceGhostWatch(page,500);
   expect(watches().at(-1)).toMatchObject({foreground:true,await_ready:true});
