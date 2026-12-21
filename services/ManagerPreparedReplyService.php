@@ -493,7 +493,9 @@ final class ManagerPreparedReplyService
                 'latest_message_id'=>(int)$row['latest_message_id'],
                 'context'=>$input['context'],'image_inputs'=>$input['images']??[],
                 'company_knowledge'=>['facts'=>$knowledge->facts(),'revision'=>$knowledge->revision()],
-                'instructions'=>ManagerAiDraftService::instructions($input['context']),'instruction_revision'=>$row['instruction_revision']]
+                // The fast wire is a projection of the same job. Reopening must not reissue it.
+                'instructions'=>ManagerAiDraftService::instructions($input['context'], $automatic && $fast),
+                'instruction_revision'=>$row['instruction_revision']]
                 + ($automatic ? ['preflight'=>$input['preflight']] : []);
         } catch (Throwable $ignored) { return self::failure('job_unavailable'); }
     }

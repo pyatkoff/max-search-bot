@@ -281,14 +281,45 @@ draftCheck('maximum integer IDs with full message and four-byte character limits
 
 // The common admission gate measures the full schema. Ghost swaps in a
 // smaller schema but adds a developer message. Keep the same input intact.
-$fastWire=ManagerDraftClient::automaticBody(ManagerAiDraftService::instructions(),$wirePayload,[],true);
+$compactBase=ManagerAiDraftService::instructions([],true);
+draftCheck('compact Sol has one output contract without losing the text and contact safeguards',
+    !preg_match('/nine schema fields|history_incomplete верни|should_draft|reason|checks|manager_promises|evidence_message_ids|ok=true/u',$compactBase)
+    && str_contains($compactBase,'no_contact') && str_contains($compactBase,'draft=null')
+    && str_contains($compactBase,'не выполняй действия') && str_contains($compactBase,'не открывай ссылки')
+    && str_contains($compactBase,'Неполная история') && str_contains($compactBase,'Непрочитанные медиа')
+    && str_contains($compactBase,'Запроси согласие до изменения условий')
+    && str_contains(ManagerAiDraftService::instructions(),'Return only the nine schema fields'));
+$promisesInput=['promise_sources'=>['sources'=>[]]];
+draftCheck('only the full draft asks for promise candidates',
+    str_contains(ManagerAiDraftService::instructions($promisesInput),'manager_promises')
+    && !str_contains(ManagerAiDraftService::instructions($promisesInput,true),'manager_promises')
+    && str_contains(ManagerAiDraftService::instructions($promisesInput,true),'promise_sources'));
+$allReferences=['request_profile'=>[],'hotel_reference'=>['status'=>'available'],
+    'working_selection'=>['status'=>'available'],'search3_inquiry'=>['status'=>'available']]+$promisesInput;
+$compactReferences=ManagerAiDraftService::instructions($allReferences,true);
+draftCheck('compact profile and all optional sources use the same response contract',
+    !preg_match('/nine schema fields|history_incomplete верни|should_draft|reason|checks|manager_promises|ok=true/u',$compactReferences)
+    && str_contains($compactReferences,'hotel_focus') && str_contains($compactReferences,'условия на даты')
+    && str_contains($compactReferences,'не выводятся туристу')
+    && str_contains($compactReferences,'Неизвестные размещение ребёнка')
+    && str_contains(ManagerAiDraftService::instructions($allReferences),'оставь конкретными checks'));
+foreach([true,false] as $compactMode) {
+    $rejected=false;
+    try {
+        ManagerDraftClient::automaticBody(ManagerAiDraftService::instructions([],!$compactMode),$wirePayload,[],$compactMode);
+    } catch (InvalidArgumentException $expected) {
+        $rejected=$expected->getMessage()==='automatic_prompt_prefix';
+    }
+    draftCheck('reject schema and developer prefix mismatch before transport '.(int)$compactMode,$rejected);
+}
+$fastWire=ManagerDraftClient::automaticBody(ManagerAiDraftService::instructions([],true),$wirePayload,[],true);
 $fastBytes=json_encode($fastWire,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
-$immediateWire=ManagerDraftClient::automaticBody(ManagerAiDraftService::instructions().ManagerDraftClient::AUTOMATIC_IMMEDIATE_RULES,$wirePayload,[],true,true);
+$immediateWire=ManagerDraftClient::automaticBody(ManagerAiDraftService::instructions([],true).ManagerDraftClient::AUTOMATIC_IMMEDIATE_RULES,$wirePayload,[],true,true);
 draftCheck('the extra live-turn instructions fit the maximum retained input even with priority service',
     $immediateWire['input'][2]===$wireBody['input'][1]
     && strlen(json_encode($immediateWire,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))<=ManagerDraftClient::MAX_REQUEST_BYTES);
 draftCheck('fast Ghost fits the same maximum transcript without dropping user evidence',
-    $fastWire['input'][0]===$wireBody['input'][0]
+    $fastWire['input'][0]['content'][0]['text']===ManagerAiDraftService::instructions([],true)
     && $fastWire['input'][2]===$wireBody['input'][1]
     && strlen($fastBytes)<=ManagerDraftClient::MAX_REQUEST_BYTES
     && strlen($fastBytes)<=strlen($wireBytes));
@@ -325,12 +356,12 @@ draftCheck('manual request receives the hotel policy only with the admitted grou
     $hotelResult===draftResult()&&str_contains($hotelPrompt[0],ManagerHotelKnowledge::instructions())
     &&$hotelPrompt[0]===ManagerAiDraftService::instructions($ready['context'])
     &&!str_contains(ManagerAiDraftService::instructions(),'hotel_reference —'));
-$fastHotel=ManagerDraftClient::automaticBody($hotelPrompt[0],$hotelPrompt[1],[],true);
+$fastHotel=ManagerDraftClient::automaticBody(ManagerAiDraftService::instructions($hotelPrompt[1],true),$hotelPrompt[1],[],true);
 $fullHotel=ManagerDraftClient::automaticBody($hotelPrompt[0],$hotelPrompt[1],[],false);
 draftCheck('only fast Ghost adds its rules after hotel policy and both modes retain the same evidence',
     $fullHotel['input'][0]['content'][0]['text'].$fullHotel['input'][1]['content'][0]['text']===$hotelPrompt[0]
     && !str_contains($hotelPrompt[0],ManagerDraftClient::AUTOMATIC_FAST_SUFFIX)
-    && $fastHotel['input'][0]===$fullHotel['input'][0]
+    && $fastHotel['input'][0]===$fastWire['input'][0]
     && $fastHotel['input'][1]['content'][0]['text']===$fullHotel['input'][1]['content'][0]['text'].ManagerDraftClient::AUTOMATIC_FAST_SUFFIX
     && $fastHotel['input'][2]===$fullHotel['input'][2]);
 
@@ -399,8 +430,9 @@ draftCheck('images leave only a source-bound hash manifest and explicit replay l
 
 // Compare the serialized requests without contacting a model. Compact output and Fast are independent.
 $ghostBytes=static fn(array $request):string=>json_encode($request,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
-foreach(['maximum transcript'=>[ManagerAiDraftService::instructions(),$wirePayload,[]],
-    'hotel'=>[$hotelPrompt[0],$hotelPrompt[1],[]],'photo'=>$imageWire] as $case=>[$rules,$payload,$images]){
+foreach(['maximum transcript'=>[$wirePayload,[]],
+    'hotel'=>[$hotelPrompt[1],[]],'photo'=>[$imageWire[1],$imageWire[2]]] as $case=>[$payload,$images]){
+    $rules=ManagerAiDraftService::instructions($payload,true);
     $standard=ManagerDraftClient::automaticBody($rules,$payload,$images,true);
     $foreground=ManagerDraftClient::automaticBody($rules,$payload,$images,true,true);
     draftCheck('foreground Ghost changes only the requested service tier for '.$case,
@@ -914,7 +946,7 @@ draftCheck('metadata observer never expands the eight-field manager result',$ser
     && count($serviceResult)===8 && count($observed)===1);
 
 $prompt=ManagerAiDraftService::instructions();
-foreach (['manual'=>$wireBody,'automatic'=>$fastWire,'active'=>ManagerDraftClient::automaticBody($prompt,$wirePayload,[],true,true)] as $mode=>$request) {
+foreach (['manual'=>$wireBody,'automatic'=>$fastWire,'active'=>ManagerDraftClient::automaticBody(ManagerAiDraftService::instructions([],true),$wirePayload,[],true,true)] as $mode=>$request) {
     $rules=$request['input'][0]['content'][0]['text'];
     draftCheck($mode.' distinguishes confirmed trip dates, flight windows and the two ends of the return leg',
         str_contains($rules,'«Даты поездки»') && str_contains($rules,'«Любой вылет»')

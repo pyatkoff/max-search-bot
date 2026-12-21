@@ -289,7 +289,7 @@ PROMPT;
 
     public static function automaticBody(string $instructions, array $context, array $images, bool $fast, bool $foreground=false): array
     {
-        $base=ManagerAiDraftService::instructions();
+        $base=ManagerAiDraftService::instructions([], $fast);
         if(!str_starts_with($instructions,$base))throw new InvalidArgumentException('automatic_prompt_prefix');
         // Compact Ghost prompts are also used in the background. Only a foreground job requests Fast.
         $tier=$fast && $foreground ? 'fast' : 'default';

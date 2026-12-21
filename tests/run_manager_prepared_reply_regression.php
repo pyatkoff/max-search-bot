@@ -1466,11 +1466,12 @@ function preparedReplySolAutomatic(): void
     $auditor=ManagerAiDraftContextService::viewerSnapshot(101,2);
     preparedReplyCheck('audit ignores pending jobs',ManagerAutomaticDraftService::auditSuggestion(101,$auditor)===null);
     $calls=0;
-    $fastInstructions='';
-    $sol=static function(string $instructions,array $context,array $images,bool $fast) use (&$calls,&$fastInstructions):array {
+    $fastInstructions=$fastPayload='';
+    $sol=static function(string $instructions,array $context,array $images,bool $fast) use (&$calls,&$fastInstructions,&$fastPayload):array {
         ++$calls;
         $wire=ManagerDraftClient::automaticBody($instructions,$context,$images,$fast);
         $fastInstructions=$wire['input'][0]['content'][0]['text'].$wire['input'][1]['content'][0]['text'];
+        $fastPayload=$wire['input'][array_key_last($wire['input'])]['content'][0]['text'];
         preparedReplyCheck('fast rules follow the shared and contextual instructions exactly once',
             $wire['input'][1]['role']==='developer'
             &&!str_contains($instructions,ManagerDraftClient::AUTOMATIC_FAST_SUFFIX)
@@ -1478,7 +1479,8 @@ function preparedReplySolAutomatic(): void
         preparedReplyCheck('fast Sol has stable prompt prefix, low reasoning and no rationale schema',
             $fast&&$wire['model']==='gpt-6.2-sol'&&$wire['reasoning']['effort']==='low'
             &&$wire['max_output_tokens']===240
-            &&str_starts_with($wire['input'][0]['content'][0]['text'],ManagerAiDraftService::instructions())
+            &&$wire['input'][0]['content'][0]['text']===ManagerAiDraftService::instructions([],true)
+            &&!str_contains($fastInstructions,'nine schema fields')
             &&array_keys($wire['text']['format']['schema']['properties'])===['draft','next_action']);
         return ['next_action'=>'clarify','draft'=>'Подскажите, из какого города планируете вылет?'];
     };
@@ -1507,6 +1509,12 @@ function preparedReplySolAutomatic(): void
     $receipt=ManagerPreparedInputService::read($pdo,$query->fetch(PDO::FETCH_ASSOC));
     preparedReplyCheck('historical Ghost input retains the exact developer instructions used for this answer',
         ($receipt['prepared_packet']['instructions']??null)===$fastInstructions);
+    $sentContext=json_decode($fastPayload,true,64,JSON_THROW_ON_ERROR);
+    preparedReplyCheck('the compact Sol request, archived packet and evidence retain identical history and ordering',
+        $sentContext===($receipt['prepared_packet']['context']??null)
+        &&$sentContext===($receipt['input_evidence']['context']??null)
+        &&array_slice(array_keys($sentContext),0,3)===['conversation_id','messages','as_of_message_id']
+        &&$sentContext['as_of_message_id']===2);
     $pdo->mutate("UPDATE messages SET text='Другая дата.' WHERE id=2");
     preparedReplyCheck('audit ignores a stale proposal after an edit with the same message id',
         ManagerAutomaticDraftService::auditSuggestion(101,$auditor)===null);
