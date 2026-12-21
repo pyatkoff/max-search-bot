@@ -1516,6 +1516,24 @@ function hook_native_authority(string $resource):array {
     hook_need(in_array($resource,['main','content','feed','handoff'],true),'hook_native_permit_read_stop');
     $request="PRICE_AUTHORITY_REQUEST {$resource}\n";
     hook_need(fwrite(STDOUT,$request)===strlen($request)&&fflush(STDOUT),'hook_native_permit_read_stop');
+    return hook_native_response();
+}
+
+/** The relay already reads main/feed together, then fetches the handoff last.
+ * Queue the same three lines on this SSH session without two extra round trips.
+ * Each permit has a new reader and still consumes three bounded replies in order. */
+function hook_native_standing_reader():Closure {
+    $expected=['main','feed','handoff'];
+    $request='';
+    foreach($expected as $name)$request.="PRICE_AUTHORITY_REQUEST {$name}\n";
+    hook_need(fwrite(STDOUT,$request)===strlen($request)&&fflush(STDOUT),'hook_native_permit_read_stop');
+    return static function(string $resource)use(&$expected):array {
+        hook_need($resource===array_shift($expected),'hook_native_permit_read_stop');
+        return hook_native_response();
+    };
+}
+
+function hook_native_response():array {
     $raw=fgets(STDIN,262145);
     hook_need(is_string($raw)&&str_ends_with($raw,"\n"),'hook_native_permit_read_stop');
     try{$value=json_decode($raw,true,32,JSON_THROW_ON_ERROR);}
@@ -1724,7 +1742,8 @@ try{
             ? ['standing_policy_sha256'=>$argv[4], 'receipt_cutoff'=>$nativeReceipt['deadline'] - 300]
             : ['handoff_updated_at'=>$argv[4]];
         $checkWindow=static function(?array &$permit=null)use($binding,$nativeReceipt,&$feed55Approved):int{
-            $expiry=hook_native_require_window($binding,'hook_native_authority',$permit);
+            $read=isset($binding['standing_policy_sha256']) ? hook_native_standing_reader() : 'hook_native_authority';
+            $expiry=hook_native_require_window($binding,$read,$permit);
             $approved=($permit['feed55_approved']??false)===true;
             hook_need($feed55Approved===null||$feed55Approved===$approved,'hook_feed55_scope_changed_stop');
             $feed55Approved=$approved;
