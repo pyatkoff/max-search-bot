@@ -431,3 +431,9 @@ qwenShadowAssert(
     'the existing live projection retains its current behavior'
 );
 echo "Manager external benchmark redaction: ok\n";
+
+foreach (['trip','review','router'] as $test) {
+    (static function (string $name): void {
+        require __DIR__.'/ghost_lab/'.$name.'.php';
+    })($test);
+}
