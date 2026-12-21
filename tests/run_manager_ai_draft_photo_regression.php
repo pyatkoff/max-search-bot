@@ -86,6 +86,52 @@ $post=['entry_id'=>41,'version_id'=>9,'media_count'=>1,'media_unread'=>true,'una
 $seen=[];$both=ManagerAiDraftPhotoContext::capture($context,7,'anytour','max',$metadata,$post)->read($withPost,static function($source)use(&$seen,$png){$seen[]=$source;return photoFile($png);});
 photoCheck('the immutable source post and tourist photo reach the same request',$seen[0]['kind']==='origin_post'&&$seen[0]['entry_id']===41&&count($both['images'])===2
     &&!$both['context']['origin_posts']['current']['media_unread']&&$both['context']['photo_evidence'][1]['message_id']===501);
+$album=$withPost+['verified_company_facts'=>[],'selections_link_unread'=>false];
+$album['messages'][0]['media_unread']=false;$album['messages'][1]['media_unread']=true;
+$attachments=array_fill(0,4,['type'=>'image','url'=>'PRIVATE_PROVIDER_URL']);
+$latest=[502=>json_encode(['attachments'=>$attachments])];
+$capability=ManagerAiDraftPhotoContext::capture($album,7,'anytour','telegram',$latest,$post);
+$seen=[];
+$openAlbum=static function(array $source)use(&$seen,$png):?array{
+    $seen[]=$source;
+    return $source['kind']==='origin_post'?null:photoFile($png);
+};
+$fast=$capability->read($album,$openAlbum,new ManagerDraftMaterialBudget());
+$summary=ManagerAiDraftService::fastContext($fast['context']);$evidence=$summary['photo_evidence'];
+photoCheck('a Fast full latest album uses all four attempts on the question even with an unread post',
+    count($seen)===4&&array_column($seen,'attachment')===[0,1,2,3]&&count($fast['images'])===4
+    &&array_column($evidence,'message_id')===[502,502,502,502]&&array_column($evidence,'image_index')===[1,2,3,4]);
+photoCheck('the omitted post stays first and unread while the fully read question clears the summary',
+    $evidence[0]===['kind'=>'origin_post','entry_id'=>41,'version_id'=>9,'status'=>'omitted']
+    &&$summary['origin_posts']['current']===$post&&!$summary['media_unread']&&!$fast['context']['messages'][1]['media_unread']);
+$receipt=ManagerAiDraftInputEvidence::capture($summary,'test',$fast['images'])?->json()??'';
+$manifest=json_decode($receipt,true);
+photoCheck('the private receipt keeps exact coverage and image indices without provider metadata or bytes',
+    ($manifest['coverage']??'')==='images_omitted'&&array_column($manifest['images'],'image_index')===[1,2,3,4]
+    &&!str_contains($receipt,'PRIVATE_PROVIDER_URL')&&!str_contains($receipt,base64_encode($png)));
+$seen=[];$manual=$capability->read($album,$openAlbum);
+photoCheck('manual reads still spend the first attempt on the post and mark the fourth photo omitted',
+    count($seen)===4&&$seen[0]['kind']==='origin_post'&&$manual['context']['media_unread']
+    &&array_column($manual['context']['photo_evidence'],'status')===['unavailable','attached','attached','attached','omitted']);
+$seen=[];$older=ManagerAiDraftPhotoContext::capture($withPost,7,'anytour','max',$many,$post)->read($withPost,$openAlbum,new ManagerDraftMaterialBudget());
+photoCheck('Fast does not displace a post for an older album',count($seen)===4&&$seen[0]['kind']==='origin_post'&&$older['context']['media_unread']);
+$split=$album;$split['messages'][0]['media_unread']=true;
+$three=$metadata+[502=>json_encode(['attachments'=>array_slice($attachments,0,3)])];
+$seen=[];$mixedAge=ManagerAiDraftPhotoContext::capture($split,7,'anytour','telegram',$three,$post)->read($split,$openAlbum,new ManagerDraftMaterialBudget());
+photoCheck('three current photos keep the post first and only the older photo is omitted',count($seen)===4&&$seen[0]['kind']==='origin_post'
+    &&array_column($mixedAge['context']['photo_evidence'],'status')===['unavailable','attached','attached','attached','omitted']
+    &&$mixedAge['context']['media_unread']&&!$mixedAge['context']['messages'][1]['media_unread']);
+foreach(['video','unreadable'] as $case){
+    $items=$case==='video'?[['type'=>'video'],...$attachments]:$attachments;
+    $partial=ManagerAiDraftPhotoContext::capture($album,7,'anytour','max',[502=>json_encode(['attachments'=>$items])],$post)
+        ->read($album,static fn($source)=>photoFile($case==='unreadable'&&$source['attachment']===1?'invalid':$png),new ManagerDraftMaterialBudget());
+    $summary=ManagerAiDraftService::fastContext($partial['context']);$evidence=$summary['photo_evidence'];
+    photoCheck('Fast keeps attachment positions and both unread flags for '.$case,
+        $summary['media_unread']&&$summary['messages'][1]['media_unread']
+        &&array_column($evidence,'attachment')===($case==='video'?[1,2,3,4]:[0,1,2,3])
+        &&array_column($evidence,'image_index')===($case==='video'?[1,2,3,4]:[1,2,3])
+        &&$evidence[2]['status']===($case==='video'?'attached':'unavailable'));
+}
 $unknown=$post;$unknown['unavailable']=true;$calls=0;
 $unknownRead=ManagerAiDraftPhotoContext::capture($context,7,'anytour','max',[],$unknown)->read($context,static function()use(&$calls){++$calls;return null;});
 photoCheck('an unavailable latest entry never reads a historical post',$calls===0&&$unknownRead['images']===[]);

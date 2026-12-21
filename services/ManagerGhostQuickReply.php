@@ -26,7 +26,7 @@ final class ManagerGhostQuickReply
     }
 
     /** A verified turn can still support advice independent of the missing company or offer facts. */
-    public static function afterEmptyCheck(array $context,int $inputId): ?array
+    public static function afterEmptyCheck(array $context,int $inputId,bool $safetyOnly=false): ?array
     {
         $rows=$context['messages'];
         $last=array_pop($rows);
@@ -55,7 +55,7 @@ final class ManagerGhostQuickReply
                 :(str_contains($text,'документы')?'Какие документы можно предоставить для проверки, нужно уточнить. ':'');
             $draft.='До отправки документов или оплаты сверьте контакт через официальный канал агентства, который вы нашли самостоятельно. Сравните данные получателя платежа с реквизитами в договоре. При расхождениях ничего не отправляйте и не оплачивайте.';
             $check='Проверить принадлежность контакта и доступные подтверждающие документы.';
-        }elseif(self::missingChildren($context,$rows,trim($last['text']))){
+        }elseif(!$safetyOnly&&self::missingChildren($context,$rows,trim($last['text']))){
             $ids=[$previous['id'],$inputId];
             $draft='С вами поедут дети? Если да, сколько лет будет каждому на дату поездки?';
             $check='Сверить полный состав перед расчётом.';
@@ -104,14 +104,16 @@ final class ManagerGhostQuickReply
     public static function candidate(array $context,int $inputId,?string $action=null,int $imageCount=0): ?array
     {
         if($action!==null&&!in_array($action,['prepare_selection','check_offer'],true))return null;
-        if($inputId<1||($context['history_incomplete']??null)!==false||($context['selections_link_unread']??null)!==false
+        if($inputId<1||($context['history_incomplete']??null)!==false
             ||!is_array($context['messages']??null)||!array_is_list($context['messages'])||count($context['messages'])>120)return null;
+        $sentLink=ManagerGhostOfferChange::linkedTurn($context,$inputId);
+        if(($context['selections_link_unread']??null)!==false&&$sentLink===null)return null;
         $rows=[];$last=0;
         foreach($context['messages'] as $row){
             $id=$row['id']??null;
             if(!is_int($id)||$id<=$last||!is_string($row['text']??null)||($row['event_type']??'message')!=='message'
                 ||!in_array($row['sender_type']??null,['manager','customer','ai','system'],true)
-                ||!empty($row['text_truncated'])||!empty($row['selections_link_unread'])||!empty($row['links_redacted']))return null;
+                ||!empty($row['text_truncated'])||(!empty($row['selections_link_unread'])&&$id!==$sentLink)||!empty($row['links_redacted']))return null;
             $last=$id;
             if(in_array($row['sender_type']??null,['ai','system'],true)&&self::handoff($row['text']))continue;
             if($id>$inputId)return null;
@@ -143,7 +145,7 @@ final class ManagerGhostQuickReply
             }
         }
         if($draft===null){
-            if(($context['media_unread']??null)!==false)return null;
+            if($sentLink!==null||($context['media_unread']??null)!==false)return null;
             if($imageCount===0){
                 $flight=$action===null?self::familyFlights($rows,$context):null;
                 if($flight!==null){
@@ -167,7 +169,7 @@ final class ManagerGhostQuickReply
             'reason'=>'Локальная подсказка по подтверждённым данным диалога.','checks'=>[],
             'evidence_message_ids'=>$ids,'history_incomplete'=>false,'manager_promises'=>[]];
         if(!ManagerAiDraftProposal::valid($proposal,$rows))return null;
-        // An optional question or partial answer cannot shorten the deadline or replace a timeout.
+        // Keep optional follow-ups for an empty decision or exhausted model budget.
         if($afterEmptyOnly&&$action===null)return ['after_empty'=>$proposal];
         return compact('proposal','immediate');
     }
@@ -418,14 +420,15 @@ final class ManagerGhostQuickReply
     }
 
     /** An explicit change can be explained without the old price or any claim of availability. */
-    private static function revisedNights(string $text,?string $previous): ?string
+    private static function revisedNights(string $text,?string $previous,bool $dated): ?string
     {
         if(!preg_match('/\A(?:давайте |тогда )?(?:на )?([1-9]|[12]\d|30)(?: ноч(?:ь|и|ей))? вместо ([1-9]|[12]\d|30)(?: ноч(?:ь|и|ей))?\z/uD',$text,$m)
             ||!str_contains($text,' ноч')||$m[1]===$m[2])return null;
         if($previous!==null&&!preg_match('/\Aна '.$m[2].' ноч(?:ь|и|ей)\z/uD',$previous))return null;
         $n=(int)$m[1];
         $unit=$n%10===1&&$n!==11?'ночь':($n%10>=2&&$n%10<=4&&($n<12||$n>14)?'ночи':'ночей');
-        return "На $n $unit нужно проверить свободные номера на весь срок и заново рассчитать стоимость проживания. Тариф отеля может меняться от одной ночи к другой.";
+        return "Для тура на $n $unit нужно пересчитать проживание и проверить обратный рейс на новую дату."
+            .($dated?'':' Когда планируете вылет?');
     }
 
     /** An earliest departure leaves the end of the search window open. Never assume a fixed date. */
@@ -461,13 +464,19 @@ final class ManagerGhostQuickReply
             $prompts[MissingFieldQuestionService::question($name)]=$key;
         }
         $fields=[];$ids=[];$question=null;$price=false;
+        $from=null;$onlyAirport=null;
         foreach($rows as $id=>$row){
             if(!empty($row['media_unread'])||strlen($row['text'])>1024)return null;
             $text=self::normalize($row['text']);
             if(!$ids&&$text===''&&preg_match('/\A\s*(?:здравствуйте|добрый (?:день|вечер)|доброе утро|привет)[ !.]*\z/iu',$row['text']))continue;
             if(in_array($row['sender_type'],['ai','manager'],true)){
                 if($question!==null)return null;
-                $question=$prompts[trim($row['text'])]??null;
+                $prompt=trim($row['text']);
+                $question=$prompts[$prompt]??null;
+                if($question===null&&preg_match('~\A(?:из какого города|откуда) (?:вы )?'
+                    .'(?:вылетаете|летите|планируете (?:вылет|вылететь|лететь)|будете (?:вылетать|лететь))\?\z~iuD',$prompt)){
+                    $question='city';
+                }
                 if($question===null||isset($fields[$question]))return null;
                 $ids[]=$id;
                 continue;
@@ -489,7 +498,7 @@ final class ManagerGhostQuickReply
                 return [$answer.$check,$ids,'check_offer'];
             }
             if($last&&($question==='duration'||isset($fields['duration']))&&!str_contains($row['text'],'?')){
-                $change=self::revisedNights($text,$fields['duration']??null);
+                $change=self::revisedNights($text,$fields['duration']??null,isset($fields['date']));
                 if($change!==null)return [$change,$ids,'check_offer'];
             }
             if(count($ids)===1){
@@ -497,17 +506,31 @@ final class ManagerGhostQuickReply
                 $price=str_starts_with($request[0],'сколько стоит');
                 if($price)$afterEmptyOnly=true;
                 $text=substr($text,strlen($request[0]));
-            }elseif(str_contains($row['text'],'?'))return null;
+            }elseif(preg_match('/[?？]/u',$row['text']))return null;
 
             if($question==='destination'){
                 $choice=preg_replace('/\A(?:выбираем|давайте|тогда) /u','',$text);
                 $text=mb_strtolower(self::flightDestination($choice)??$choice,'UTF-8');
             }
-            if($question==='city'&&in_array(TravelNames::field($text)['kind']??null,['city','airport'],true)){
-                // Keep the original constraint, including any airport. No city or route inference.
-                $fields['city']=$text;
-                $question=null;
-                continue;
+            if($question==='city'){
+                // Parse both sides separately. A rejected airport is never a second origin.
+                if(preg_match('~\A(?:(?:вылет|вылетаем|летим) )?только из (.+?)(?:,? (?:но )?не из (.+))?\z~uD',$text,$pair)){
+                    $origin=TravelNames::field($pair[1]);
+                    if(($origin['kind']??null)!=='airport')return null;
+                    if(isset($pair[2])){
+                        $excluded=TravelNames::field($pair[2]);
+                        if(($excluded['kind']??null)!=='airport'||$excluded['iata']===$origin['iata'])return null;
+                    }
+                    $onlyAirport=$origin['iata'];
+                }else{
+                    $origin=TravelNames::field(preg_replace('~\A(?:(?:вылет|вылетаем|летим) )?из ~u','',$text));
+                }
+                if(in_array($origin['kind']??null,['city','airport'],true)){
+                    $from=$origin['kind']==='city'?TravelNames::genitive($origin['catalog']):'аэропорта '.$origin['iata'];
+                    $fields['city']=$text;
+                    $question=null;
+                    continue;
+                }
             }
             // An answer to the adults-only prompt may still leave children unknown.
             if($question==='party'&&preg_match('/\A(?:[1-6]|один|двое|два|трое|четверо)(?: взросл(?:ый|ых))?\z/uD',$text))return null;
@@ -540,7 +563,14 @@ final class ManagerGhostQuickReply
             $total=number_format(2*$limit['budget.max'],0,',',' ');
             return ["На двоих ваш общий бюджет — до $total ₽. С этим лимитом стоит сравнивать итоговую стоимость тура с обязательными доплатами.",$ids,'prepare_selection'];
         }
-        return [MissingFieldQuestionService::question($missing),$ids,'clarify'];
+        $next=MissingFieldQuestionService::question($missing);
+        if($onlyAirport!==null){
+            if($missing==='date')$next='Какие даты вам удобны?';
+            $next="Вылет только из $onlyAirport. ".$next;
+        }elseif($missing==='country'&&$from!==null){
+            $next="Куда хотите полететь из $from?";
+        }
+        return [$next,$ids,'clarify'];
     }
 
     private static function fields(string $text,array &$fields): bool

@@ -1223,6 +1223,45 @@ for(const width of [390,1440])test('Native Ghost Text gates transcript freshness
   await refreshGhost(page,state,40,{next_action:'no_contact'});await expect(ghost).toBeHidden();
   clean(state);
 });
+for(const width of [390,430,768,1440])test('Native Ghost Text keeps six lines clear of the accept button '+width,async({page},testInfo)=>{
+  await page.setViewportSize({width,height:800});
+  const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText'),text=page.locator('.m2ReplyGhostText');
+  const booking='По второму варианту сначала нужно проверить наличие и итоговую стоимость. Условия оплаты зависят от туроператора и даты вылета. До оформления договора ничего переводить не нужно.';
+  const six='Второй вариант.\nУточним стоимость.\nПроверим наличие.\nСверим условия оплаты.\nДо оформления договора\nничего переводить не нужно.';
+  const visible=()=>text.evaluate(node=>{
+    const range=document.createRange();range.selectNodeContents(node);
+    const box=node.getBoundingClientRect(),accept=document.querySelector('.m2ReplyGhostAccept').getBoundingClientRect();
+    const lines=[...range.getClientRects()].filter(line=>line.width>0);
+    return {lines:new Set(lines.map(line=>line.top)).size,clipped:Math.max(0,...lines.map(line=>line.bottom-Math.min(box.bottom,accept.top))),
+      overflow:document.documentElement.scrollWidth-innerWidth,history:document.getElementById('messages').clientHeight};
+  });
+  for(const [id,draft] of [[36,booking],[37,six]]){
+    await refreshGhost(page,state,id,{draft});await expect(text).toHaveText(draft);await settled(page);
+    const geometry=await visible();
+    if(id===36)await page.screenshot({path:testInfo.outputPath('booking-'+width+'.png')});
+    if(id===37)expect(geometry.lines).toBe(6);
+    expect(geometry.clipped,JSON.stringify(geometry)).toBeLessThanOrEqual(1);
+    expect(geometry.overflow).toBeLessThanOrEqual(1);expect(geometry.history).toBeGreaterThanOrEqual(159);
+    await expect(page.locator('#messages .msg').last()).toBeInViewport({ratio:0.99});
+    await expect(page.locator('.m2ReplyGhostAccept')).toBeInViewport({ratio:0.99});
+    await expect(page.locator('#sendReply')).toBeInViewport({ratio:0.99});await expect(reply).toHaveValue('');
+  }
+  await refreshGhost(page,state,38,{draft:six+'\n'+six});await settled(page);
+  expect((await visible()).clipped).toBeGreaterThan(1);
+  await page.locator('#m2ReplyExpand').click();await expect(page.locator('#m2ReplyEditor')).toBeVisible();
+  await expect.poll(async()=>(await visible()).clipped).toBeLessThanOrEqual(1);
+  await page.locator('#m2ReplyCollapse').click();await expect(reply).toHaveValue('');
+  if(width<=430){
+    // Simulate reduced space above the keyboard while the long suggestion is still present.
+    await page.evaluate(()=>{Object.defineProperty(visualViewport,'height',{configurable:true,value:360});visualViewport.dispatchEvent(new Event('resize'))});
+    const bottom=()=>page.locator('#sendReply').evaluate(el=>el.getBoundingClientRect().bottom);
+    await expect.poll(bottom).toBeLessThanOrEqual(361);
+    await expect(page.locator('#messages .msg').last()).toBeInViewport({ratio:0.99});
+    await reply.fill('Пишу свой ответ');await expect(text).toBeHidden();await expect(reply).toHaveValue('Пишу свой ответ');
+    await expect.poll(bottom).toBeLessThanOrEqual(361);
+  }
+  clean(state);
+});
 for(const key of ['Tab','ArrowRight'])test('Native Ghost Text accepts '+key+' at 1440',async({page})=>{
   await page.setViewportSize({width:1440,height:900});
   const state=await setup(page,{nativeGhost:true}),reply=page.locator('#replyText'),ghost=page.locator('.m2ReplyGhost');

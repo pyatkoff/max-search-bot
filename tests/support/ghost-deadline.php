@@ -1,0 +1,100 @@
+<?php
+declare(strict_types=1);
+
+// Use the original webhook clock, even when persistence or worker startup was slow.
+(static function():void {
+    $unknown='Какая страховка нужна для поездки с ребёнком 8 лет?';
+    $optional='Подберите тур в Турцию из Москвы в июне на двоих на 7 ночей';
+    $fixture=static function(string $text,int $age):array {
+        $pdo=preparedReplyFixture();
+        $now=ManagerGhostTriggerLatency::now();
+        $meta=ManagerAutomaticDraftDispatch::stampWebhookMessage(['type'=>'message','_ghost_quiet_ms'=>0],$now-1,$now-$age);
+        $pdo->mutate("UPDATE messages SET sender_type='ai',text='Здравствуйте!' WHERE id=1;
+            UPDATE messages SET metadata_json=".$pdo->quote(json_encode($meta,JSON_THROW_ON_ERROR)).",text=".$pdo->quote($text)." WHERE id=2");
+        return [$pdo,ManagerAutomaticDraftService::request(101,2),$now-$age+3500];
+    };
+    foreach([true,false] as $fast){
+        [$pdo,$job]=$fixture($unknown,3600);
+        $calls=0;
+        $unexpected=static function()use(&$calls):?array{++$calls;return null;};
+        $run=ManagerAutomaticDraftService::run($job,$fast,$unexpected,$unexpected);
+        $mode=$pdo->query('SELECT * FROM manager_ghost_modes')->fetch();
+        preparedReplyCheck('expired webhook never starts or counts a model request '.($fast?'compact':'full'),
+            $run===['state'=>'failed','calls'=>0,'fallback'=>0]&&$calls===0
+            &&$mode['requested_tier']==='none'&&$mode['result_kind']==='failed'
+            &&ManagerAutomaticDraftService::suggestion(101,1,2)===null);
+    }
+
+    foreach(['sol','qwen'] as $phase){
+        [$pdo,$job,$deadline]=$fixture($unknown,3100);
+        $cancelled=false;
+        $stall=static function(...$args)use(&$cancelled,$deadline):array{
+            $cancel=end($args);
+            while(ManagerGhostTriggerLatency::now()<=$deadline)usleep(1_000);
+            $cancelled=is_callable($cancel)&&$cancel();
+            return ['_error'=>'provider_timeout'];
+        };
+        $run=ManagerAutomaticDraftService::run($job,true,$phase==='sol'?$stall:static fn()=>null,$stall);
+        preparedReplyCheck($phase.' shares the same webhook deadline and no later model starts',
+            $cancelled&&$run===['state'=>'failed','calls'=>$phase==='sol'?1:2,'fallback'=>(int)($phase==='qwen')]);
+    }
+
+    foreach(['expired','timeout','invalid','check_offer','prepare_selection','no_contact','reply'] as $case){
+        [$pdo,$job]=$fixture($optional,$case==='expired'?3600:5);
+        $sol=static fn()=>$case==='timeout'?['_error'=>'provider_timeout']:null;
+        $qwen=static fn()=>match($case){
+            'reply'=>['next_action'=>'clarify','draft'=>'Уточните пожелания к отелю.','rationale'=>'Пожелания неизвестны.'],
+            'invalid'=>['invalid'=>true],
+            default=>['next_action'=>$case,'draft'=>null,'rationale'=>'Нужна проверка.'],
+        };
+        $before=preparedReplySourceState($pdo);
+        $held=[];
+        try{
+            if($case==='expired'){
+                while(($slot=ManagerPreparedReplyService::tryAutomaticSlot(true,static fn()=>true))!==null)$held[]=$slot;
+                preparedReplyCheck('all automatic model slots are held',count($held)===4);
+            }
+            $run=ManagerAutomaticDraftService::run($job,true,$sol,$qwen);
+        }finally{
+            foreach($held as $slot)ManagerPreparedReplyService::releaseAutomaticSlot($slot);
+        }
+        $draft=ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null;
+        $mode=$pdo->query('SELECT * FROM manager_ghost_modes')->fetch();
+        preparedReplyCheck('verified optional text respects the final provider decision '.$case,
+            $run['state']==='ready'&&$run['calls']===match($case){'expired'=>0,'timeout'=>1,default=>2}
+            &&$run['fallback']===(int)($case!=='expired')&&$before===preparedReplySourceState($pdo)
+            &&ManagerPreparedInputService::linked($pdo,$job)===null
+            &&$mode['result_kind']===match($case){'expired'=>'local','no_contact'=>'no_draft',default=>'fallback'}
+            &&match($case){
+                'reply'=>$draft==='Уточните пожелания к отелю.',
+                'no_contact'=>$draft===null,
+                default=>str_contains($draft??'','примерный бюджет'),
+            });
+    }
+
+    // A silent loopback peer tests the actual wait, independent of the cancel callback.
+    if(function_exists('curl_multi_init')){
+        $listener=stream_socket_server('tcp://127.0.0.1:0');
+        $handle=curl_init('http://'.stream_socket_get_name($listener,false).'/synthetic');
+        try{
+            curl_setopt_array($handle,[CURLOPT_PROXY=>'',CURLOPT_PROTOCOLS=>CURLPROTO_HTTP,
+                CURLOPT_POSTFIELDS=>'test',CURLOPT_TIMEOUT_MS=>1200]);
+            $start=ManagerGhostTriggerLatency::now();
+            $error=(new ReflectionMethod(ManagerDraftClient::class,'automaticTransfer'))->invoke(
+                null,$handle,static fn()=>false,[],4,$start+120);
+            preparedReplyCheck('Sol multi transfer stops at the remaining budget',
+                $error===CURLE_OPERATION_TIMEDOUT&&ManagerGhostTriggerLatency::now()-$start<900);
+        }finally{
+            curl_close($handle);
+            fclose($listener);
+        }
+    }
+
+    // Test the SSH exchange deadline using only a local synthetic PHP process.
+    $exchange=new ReflectionMethod(ManagerQwenSshTransport::class,'exchange');
+    $child=[PHP_BINARY,'-n','-r','stream_get_contents(STDIN); usleep(650000); echo "late";'];
+    $start=ManagerGhostTriggerLatency::now();
+    $late=$exchange->invoke(null,$child,"test\n",25000,null,$start+120);
+    preparedReplyCheck('Qwen exchange gets only the residual webhook budget',
+        $late===null&&ManagerGhostTriggerLatency::now()-$start<600);
+})();

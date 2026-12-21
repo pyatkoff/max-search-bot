@@ -717,7 +717,10 @@
     const extras=details.reduce((sum,el)=>{const rect=el.getBoundingClientRect();if(!rect.height)return sum;const css=getComputedStyle(el);return sum+rect.height+px(css.marginTop)+px(css.marginBottom)},0);
     const chrome=form.getBoundingClientRect().height-surface.getBoundingClientRect().height+top+bottom+surfaceBorder+extras+(multiline?actionHeight+gap:Math.max(0,actionHeight-minimum));
     const reserve=Math.min(160,height*.3),room=height-panels-chrome-reserve;
-    const proportion=Math.max(minimum+line*(height<=540?2:4),height*.38-chrome);
+    // The inline Ghost accept button takes space inside the overlay. Leave up to
+    // six text lines above it when the transcript and visible viewport allow.
+    const preferredRows=height<=540?3:overlay===ghost?6+Math.ceil(ghostFooter/line):5;
+    const proportion=Math.max(minimum+line*(preferredRows-1),height*.38-chrome);
     const rows=Math.max(1,Math.min(12,Math.floor((Math.min(room,proportion)-padding-border)/line)));
     const maximum=rows*line+padding+border;
     reply.style.height=Math.ceil(Math.max(minimum,Math.min(desired,maximum)))+'px';

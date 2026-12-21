@@ -197,7 +197,7 @@ final class ManagerDraftClient
                     $success=curl_exec($handle);
                     $errno=curl_errno($handle);
                 }else{
-                    $errno=self::automaticTransfer($handle,$cancel,$headers,strlen($encoded));
+                    $errno=self::automaticTransfer($handle,$cancel,$headers,strlen($encoded),$deadlineMs);
                     $success=$errno===CURLE_OK;
                 }
                 $status=(int)curl_getinfo($handle,CURLINFO_HTTP_CODE);
@@ -238,7 +238,7 @@ final class ManagerDraftClient
     }
 
     /** One Ghost request. The worker throttles its freshness query independently. */
-    private static function automaticTransfer(CurlHandle $handle,callable $cancel,array $headers,int $length): int
+    private static function automaticTransfer(CurlHandle $handle,callable $cancel,array $headers,int $length,?int $deadlineMs=null): int
     {
         // Avoid HTTP/1.1's wait for 100 Continue on large image inputs.
         if($length>1_048_576&&!curl_setopt($handle,CURLOPT_HTTPHEADER,[...$headers,'Expect:']))return CURLE_FAILED_INIT;
@@ -258,10 +258,13 @@ final class ManagerDraftClient
             if(curl_multi_add_handle($multi,$handle)!==CURLM_OK)return CURLE_FAILED_INIT;
             $attached=true;
             do{
+                if($deadlineMs!==null&&(int)(microtime(true)*1000)>=$deadlineMs)return CURLE_OPERATION_TIMEDOUT;
                 do{$code=curl_multi_exec($multi,$running);}while($code===CURLM_CALL_MULTI_PERFORM);
                 if($code!==CURLM_OK)return CURLE_FAILED_INIT;
                 if(!$running)break;
-                if(curl_multi_select($multi,0.25)===-1)usleep(1000);
+                $wait=$deadlineMs===null?250:min(250,$deadlineMs-(int)(microtime(true)*1000));
+                if($wait<=0)return CURLE_OPERATION_TIMEDOUT;
+                if(curl_multi_select($multi,$wait/1000)===-1)usleep(1000);
                 if($cancel())return CURLE_ABORTED_BY_CALLBACK;
             }while(true);
             $info=curl_multi_info_read($multi);

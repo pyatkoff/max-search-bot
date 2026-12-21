@@ -28,11 +28,11 @@ final class ManagerQwenSshTransport
         return new self($keyPath, $knownHostsPath);
     }
 
-    public function __invoke(string $path, ?string $payload, int $timeoutMs, ?callable $cancel=null): ?string
+    public function __invoke(string $path, ?string $payload, int $timeoutMs, ?callable $cancel=null, ?int $deadlineMs=null): ?string
     {
         $line = self::requestLine($path, $payload, $timeoutMs);
         if ($line === null || !self::validFiles($this->keyPath, $this->knownHostsPath)) return null;
-        return self::exchange(self::arguments($this->keyPath, $this->knownHostsPath), $line, $timeoutMs, $cancel);
+        return self::exchange(self::arguments($this->keyPath, $this->knownHostsPath), $line, $timeoutMs, $cancel, $deadlineMs);
     }
 
     private static function requestLine(string $path, ?string $payload, int $timeoutMs): ?string
@@ -131,8 +131,13 @@ final class ManagerQwenSshTransport
             && $stat['size'] > 0 && $stat['size'] <= $limit;
     }
 
-    private static function exchange(array $arguments, string $line, int $timeoutMs, ?callable $cancel=null): ?string
+    private static function exchange(array $arguments, string $line, int $timeoutMs, ?callable $cancel=null, ?int $deadlineMs=null): ?string
     {
+        // The request and identity checks also consume the automatic webhook budget.
+        if ($deadlineMs !== null) {
+            $timeoutMs = min($timeoutMs, $deadlineMs - (int)(microtime(true) * 1000));
+            if ($timeoutMs <= 0) return null;
+        }
         $deadline = hrtime(true) + $timeoutMs * 1000000;
         $pipes = [];
         $process = @proc_open($arguments, [0=>['pipe', 'r'], 1=>['pipe', 'w'], 2=>['file', '/dev/null', 'ab']],

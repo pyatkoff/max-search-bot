@@ -39,7 +39,7 @@ require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
             };
             $backup=static fn()=>['draft'=>'Что нужно включить в страховку?','next_action'=>'clarify','rationale'=>'Неизвестны условия.'];
             $trigger=null;
-            if($case==='late_local'){
+            if(str_starts_with($case,'late_')){
                 $pdo->mutate('CREATE TABLE manager_ghost_sol_metrics (
                     job_id CHAR(64) PRIMARY KEY,request_started_ms BIGINT,recorded_ms BIGINT,webhook_ms BIGINT,
                     ready_observed_ms BIGINT,ttfb_ms INTEGER,total_ms INTEGER,input_tokens INTEGER,cached_tokens INTEGER,
@@ -47,17 +47,18 @@ require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
                 $pdo->mutate('CREATE TABLE manager_ghost_trigger_latency (
                     incoming_message_id BIGINT,trigger_source VARCHAR(5),trigger_attempt_ms BIGINT,worker_enter_ms BIGINT,
                     saved_ms BIGINT,series_end_ms BIGINT,queue_lane VARCHAR(7),claimed_ms BIGINT,sol_request_ms BIGINT,
-                    ready_ms BIGINT,has_draft INTEGER,job_id CHAR(64) UNIQUE,
+                    ready_ms BIGINT,has_draft INTEGER,job_id CHAR(64) UNIQUE,stop_stage VARCHAR(24),
+                    job_lookup_started_ms BIGINT,job_lookup_finished_ms BIGINT,
                     PRIMARY KEY(incoming_message_id,trigger_source,trigger_attempt_ms))');
                 ManagerGhostTriggerLatency::attempt(2,'event',$stamp,saved:$stamp-1,lane:'mine');
                 $trigger=['event',$stamp];
             }
             $run=ManagerAutomaticDraftService::run($job,true,$sol,$backup,$trigger);
             $mode=$pdo->query('SELECT * FROM manager_ghost_modes')->fetch();
-            $without=in_array($case,['local','late_local','no_contact'],true);
-            $kind=match($case){'local','late_local'=>'local','fallback'=>'fallback','no_contact'=>'no_draft',default=>'sol'};
+            $without=in_array($case,['local','late_local','late_without_local','no_contact'],true);
+            $kind=match($case){'local','late_local'=>'local','late_without_local'=>'failed','fallback'=>'fallback','no_contact'=>'no_draft',default=>'sol'};
             preparedReplyCheck('Ghost mode and single decision '.$case,
-                $run['state']==='ready'&&$calls===($without?0:1)&&$mode&&$mode['job_id']===$job
+                $run['state']===($case==='late_without_local'?'failed':'ready')&&$calls===($without?0:1)&&$mode&&$mode['job_id']===$job
                 &&$mode['requested_tier']===($without?'none':($focused?'fast':'default'))
                 &&$mode['focus_cabinet']===($focused?$cabinet:null)&&$mode['served_tier']===null
                 &&$mode['output_tokens']===null&&$mode['result_kind']===$kind&&(int)$mode['decided_ms']>=$stamp);
@@ -72,6 +73,12 @@ require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
                     &&(int)$trace['claimed_ms']>=$stamp&&(int)$trace['ready_ms']>=(int)$trace['claimed_ms']
                     &&(int)$pdo->query('SELECT COUNT(*) FROM manager_ghost_sol_metrics')->fetchColumn()===0
                     &&(int)$pdo->query('SELECT COUNT(*) FROM manager_prepared_reply_input_links')->fetchColumn()===0);
+            }elseif($case==='late_without_local'){
+                $trace=$pdo->query('SELECT * FROM manager_ghost_trigger_latency')->fetch();
+                preparedReplyCheck('expired worker records the reason without inventing a model decision',
+                    $trace&&$trace['job_id']===$job&&$trace['stop_stage']==='model_deadline_exceeded'
+                    &&$trace['sol_request_ms']===null&&$trace['has_draft']===null&&$trace['ready_ms']===null
+                    &&(int)$pdo->query('SELECT COUNT(*) FROM manager_ghost_sol_metrics')->fetchColumn()===0);
             }
             ManagerGhostFocus::observe(101,1,'manager3');
             $second=ManagerAutomaticDraftService::run($job,true,$sol,$backup);

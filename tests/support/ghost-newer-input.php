@@ -98,7 +98,7 @@ function preparedReplyGhostSlots(): void
             $now=ManagerGhostTriggerLatency::now();
             $meta=['type'=>'message','_ghost_quiet_ms'=>$case==='legacy'?300:0];
             $recorded=$now-($case==='legacy'?500:10);
-            $received=match($case){'old'=>$now-10_000,'full'=>$now-4_000,default=>$recorded-10};
+            $received=match($case){'old'=>$now-10_000,'full'=>$now-3_000,default=>$recorded-10};
             $meta=$case==='no_clock'?ConversationRecordClock::stamp($meta)
                 :ManagerAutomaticDraftDispatch::stampWebhookMessage($meta,$recorded,$received);
             $pdo->mutate("UPDATE messages SET text='Какая страховка нужна для поездки с ребёнком 8 лет?',metadata_json="
@@ -128,14 +128,7 @@ function preparedReplyGhostSlots(): void
                         unset($slots[2]);
                         return;
                     }
-                    if($case==='full'){
-                        // The original receipt ages out during the wait. Only the two base slots stay busy.
-                        if(ManagerGhostTriggerLatency::now()>=$received+5000&&count($slots)===4){
-                            ManagerPreparedReplyService::releaseAutomaticSlot(array_pop($slots));
-                            ManagerPreparedReplyService::releaseAutomaticSlot(array_pop($slots));
-                        }
-                        return;
-                    }
+                    if(in_array($case,['full','old'],true))return;
                     if($reads!==2)return;
                     if($case==='focus_on_retry'){
                         ManagerGhostFocus::observe(101,1,'manager3');
@@ -164,18 +157,17 @@ function preparedReplyGhostSlots(): void
                     preparedReplyCheck('a competing claim is never replayed even without a saved result',
                         $reads===2&&$run['state']==='skipped'&&$run['calls']===0&&$duplicate['state']==='skipped'
                         &&$duplicate['calls']===0&&$calls===0&&ManagerPreparedReplyService::automaticCurrent($job));
-                }elseif(in_array($case,['cron','full','superseded'],true)){
+                }elseif(in_array($case,['full','old'],true)){
+                    $retry=ManagerAutomaticDraftService::run($job,true,$sol,static fn()=>null,['cron',ManagerGhostTriggerLatency::now()]);
+                    preparedReplyCheck('expired receipt never acquires a model slot or restarts via cron '.$case,
+                        $run===['state'=>'failed','calls'=>0,'fallback'=>0]&&$retry['state']==='skipped'&&$calls===0
+                        &&count($slots)===$held&&ManagerGhostTriggerLatency::now()>=$received+3500
+                        &&($case==='old'?$reads===1:$reads>1&&$reads<=5));
+                }elseif(in_array($case,['cron','superseded'],true)){
                     $pending=$pdo->query("SELECT worker_started_at FROM manager_prepared_replies WHERE job_id=".$pdo->quote($job))->fetch();
                     preparedReplyCheck('busy slots never claim or bill blocked work '.$case,
                         $run['state']==='skipped'&&$run['calls']===0&&$calls===0&&$pending&&$pending['worker_started_at']===null
-                        &&match($case){'cron'=>$reads===1,'full'=>$reads>1&&$reads<=15,default=>$reads===2});
-                    if($case==='full'){
-                        preparedReplyCheck('stale webhook cannot use released reserve slots',count($slots)===2);
-                        ManagerPreparedReplyService::releaseAutomaticSlot(array_shift($slots));
-                        $retry=ManagerAutomaticDraftService::run($job,true,$sol,static fn()=>null,['cron',ManagerGhostTriggerLatency::now()]);
-                        preparedReplyCheck('a saturated webhook stays available to cron after release',
-                            $retry['state']==='ready'&&$calls===1);
-                    }
+                        &&$reads===($case==='cron'?1:2));
                 }else{
                     $duplicate=ManagerAutomaticDraftService::run($job,true,$sol,static fn()=>null,$trigger);
                     $immediate=in_array($case,['webhook','manager2','manager3','focused_first'],true);

@@ -359,7 +359,7 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
     $card['ghost_trip_state']['sent_card_message_ids']=[1,5];
     preparedReplyCheck('ambiguous offer references go to the model',ManagerGhostQuickReply::proposal($card,2)===null);
 
-    // Firm facts use the existing deadline. Optional follow-ups never spend the model's time budget.
+    // Both kinds of local text survive an expired budget without another model call.
     foreach(['timeout','late','deferred','sol','quiet','no_contact','edited'] as $test){
         $pdo=preparedReplyFixture();
         $now=ManagerGhostTriggerLatency::now();
@@ -384,9 +384,9 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
         $run=ManagerAutomaticDraftService::run($job,true,$provider,static fn()=>null,dispatch:static function(){});
         $text=ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null;
         $mode=$pdo->query('SELECT result_kind FROM manager_ghost_modes')->fetchColumn();
-        $kind=match($test){'late'=>'local','sol'=>'sol','no_contact','quiet'=>'no_draft','edited'=>'stale',default=>'fallback'};
+        $kind=match($test){'late','deferred'=>'local','sol'=>'sol','no_contact','quiet'=>'no_draft','edited'=>'stale',default=>'fallback'};
         preparedReplyCheck('confirmed and optional Ghost replies keep their deadline, authorship and freshness: '.$test,
-            $mode===$kind&&$run['calls']===($test==='late'?0:1)
+            $mode===$kind&&$run['calls']===($kind==='local'?0:1)
             &&match($test){
                 'timeout','late'=>$text==='Из какого города планируете вылет?',
                 'sol'=>$text===$full,
