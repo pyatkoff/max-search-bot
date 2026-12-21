@@ -1478,7 +1478,8 @@ function preparedReplySolAutomatic(): void
         preparedReplyCheck('fast Sol has stable prompt prefix, low reasoning and no rationale schema',
             $fast&&$wire['model']==='gpt-6.2-sol'&&$wire['reasoning']['effort']==='low'
             &&$wire['max_output_tokens']===240
-            &&str_starts_with($wire['input'][0]['content'][0]['text'],ManagerAiDraftService::instructions())
+            &&$wire['input'][0]['content'][0]['text']===ManagerAiDraftService::instructions([],true)
+            &&!str_contains($fastInstructions,'nine schema fields')
             &&array_keys($wire['text']['format']['schema']['properties'])===['draft','next_action']);
         return ['next_action'=>'clarify','draft'=>'Подскажите, из какого города планируете вылет?'];
     };
