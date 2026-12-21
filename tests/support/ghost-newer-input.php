@@ -160,7 +160,8 @@ function preparedReplyGhostSlots(): void
                 }elseif(in_array($case,['full','old'],true)){
                     $retry=ManagerAutomaticDraftService::run($job,true,$sol,static fn()=>null,['cron',ManagerGhostTriggerLatency::now()]);
                     preparedReplyCheck('expired receipt never acquires a model slot or restarts via cron '.$case,
-                        $run===['state'=>'failed','calls'=>0,'fallback'=>0]&&$retry['state']==='skipped'&&$calls===0
+                        $run===['state'=>'ready','calls'=>0,'fallback'=>0]&&$retry['state']==='skipped'&&$calls===0
+                        &&str_contains(ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??'','ребёнка')
                         &&count($slots)===$held&&ManagerGhostTriggerLatency::now()>=$received+3500
                         &&($case==='old'?$reads===1:$reads>1&&$reads<=5));
                 }elseif(in_array($case,['cron','superseded'],true)){

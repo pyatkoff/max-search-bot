@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 // Use the original webhook clock, even when persistence or worker startup was slow.
 (static function():void {
-    $unknown='Какая страховка нужна для поездки с ребёнком 8 лет?';
+    $unknown='Какие исключения есть в моём договоре страхования?';
     $optional='Подберите тур в Турцию из Москвы в июне на двоих на 7 ночей';
     $fixture=static function(string $text,int $age):array {
         $pdo=preparedReplyFixture();

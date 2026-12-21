@@ -21,6 +21,7 @@ require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
                 'local'=>'Что значит HB?',
                 'late_local'=>'Подберите тур в Турцию на двоих, бюджет 200000 рублей.',
                 'no_contact'=>'Больше не пишите мне.',
+                'late_without_local'=>'Какие исключения есть в моём договоре страхования?',
                 default=>'Какая страховка нужна для поездки с ребёнком 8 лет?'
             };
             $pdo->mutate('UPDATE messages SET text='.$pdo->quote($text).',metadata_json='.$pdo->quote(json_encode($meta,JSON_THROW_ON_ERROR)).' WHERE id=2');

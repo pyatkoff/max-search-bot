@@ -914,6 +914,9 @@ remain limited to 500 ms within that budget. No model starts once time is up.
 An empty selection or offer decision, an exhausted budget, a failed provider
 or a recognized holding phrase can use a grounded local draft. Useful text
 and explicit no-contact decisions take precedence. No manual timeouts change.
+For an initial general travel insurance question, the local draft can
+suggest what to check in a medical policy and ask for the destination.
+It cannot attest to a policy, exclusions or specific entry requirements.
 An exhausted budget without safe text is recorded as a failure. Never count
 an internal decision as a shown reply. No new expiry applies to ready text.
 The remaining 1.5 seconds are a target for persistence and display.

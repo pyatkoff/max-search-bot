@@ -152,6 +152,9 @@ final class ManagerGhostQuickReply
                     [$draft,$ids]=$flight;
                     $immediate=true;
                     $kind='clarify';
+                }elseif(($draft=self::insurance($text,$previous,$context))!==null){
+                    $kind='clarify';
+                    $afterEmptyOnly=true;
                 }elseif(($draft=self::definition($text))!==null){
                     $immediate=$action===null&&self::standalone($previous,$context);
                 }else{
@@ -193,6 +196,20 @@ final class ManagerGhostQuickReply
         return rtrim($text,' .!?');
     }
 
+    /** First enquiry only. No inference about entry rules or an existing policy. */
+    private static function insurance(string $text,array $previous,array $context): ?string
+    {
+        if(!preg_match('/\A(?:какая (?:медицинская )?страховка нужна|какой (?:медицинский )?полис нужен)'
+            .' (?:для поездки|для путешествия|в поездку)( с (?:ребенком(?: (?:[1-9]|1[0-7]) (?:год|года|лет))?|детьми))?\z/uD',$text,$m)
+            ||!empty($context['photo_evidence'])||!empty($context['promise_sources'])||!empty($context['manager_promises'])
+            ||!empty($context['origin_posts']['history_truncated'])||!empty($context['ghost_trip_state']['current_price_verified']))return null;
+        if(!self::standalone($previous,$context))return null;
+        $lead='В какую страну едете? От этого зависят требования к страховке. ';
+        if(empty($m[1]))return $lead.'Важно проверить, что полис покрывает экстренную помощь на весь срок поездки.';
+        $who=str_contains($m[1],'детьми')?'всех детей':'ребёнка';
+        return $lead."При оформлении важно включить $who в медполис и проверить покрытие экстренной помощи на весь срок поездки.";
+    }
+
     /** Full questions only. No raw customer or hotel text is copied into the answer. */
     private static function definition(string $text): ?string
     {
@@ -212,7 +229,7 @@ final class ManagerGhostQuickReply
         return null;
     }
 
-    /** Skip inference only for one self-contained glossary or calendar question. */
+    /** An isolated first enquiry with at most a manager's greeting. */
     private static function standalone(array $previous,array $context): bool
     {
         if(!self::initialEnquiry($context)||!empty($context['reference_coverage']))return false;

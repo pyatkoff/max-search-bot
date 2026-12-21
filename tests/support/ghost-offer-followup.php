@@ -17,7 +17,11 @@ require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
         ['Предложение отправлено.',$transfer,'трансфер'],
         [$departure,$correction,'со 2 января'],
         ['Здравствуйте!','Когда придёт возврат предоплаты за отменённый тур?','возврат'],
-    ] as $i=>[$prev,$input,$part]){
+        ['Здравствуйте!','Какая страховка нужна для поездки с ребёнком 8 лет?','ребёнка','clarify'],
+        ['Здравствуйте!','Подскажите, какой медицинский полис нужен для поездки?','в какую страну','clarify'],
+    ] as $i=>$case){
+        [$prev,$input,$part]=$case;
+        $fallbackAction=$case[3]??'check_offer';
         foreach(['telegram','max'] as $channel)foreach(['empty','timeout'] as $condition){
             $pdo=preparedReplyFixture($channel);
             $now=ManagerGhostTriggerLatency::now();
@@ -36,7 +40,7 @@ require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
             preparedReplyCheck("grounded reply in both readers $channel $i $condition",
                 $run===['state'=>'ready','calls'=>1,'fallback'=>1]&&str_contains(mb_strtolower($draft),$part)
                 &&!preg_match('/₽|паспорт|забронировал|переведите|пришлю|уточню|ожидайте|бюджет|22 февраля/iu',$draft)
-                &&$draft===($m3['draft']??null)&&$m2['ghost_id']===$m3['ghost_id']&&$m2['next_action']==='check_offer'
+                &&$draft===($m3['draft']??null)&&$m2['ghost_id']===$m3['ghost_id']&&$m2['next_action']===($condition==='timeout'?$fallbackAction:'check_offer')
                 &&$pdo->query('SELECT result_kind FROM manager_ghost_modes')->fetchColumn()==='fallback'
                 &&ManagerAutomaticDraftService::suggestion(101,2,2)===null&&$before===preparedReplySourceState($pdo));
         }
@@ -74,6 +78,21 @@ require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
         [$intro,'Не пишите мне.','Как оплатить?'],[$intro,'Нет, не второй.','Как оплатить?']
     ] as $i=>$turn){
         preparedReplyCheck("no assumption or unverified agreement $i",$ask($packet(...$turn))===null);
+    }
+    $insurance='Какая страховка нужна для поездки с детьми?';
+    foreach([
+        ['Здравствуйте!',$insurance,true],
+        ['Вылет в Египет.',$insurance,false],
+        ['Здравствуйте!','Какая страховка нужна для поездки с ребёнком в Китай?',false],
+        ['Здравствуйте!','Какая страховка нужна для поездки с ребёнком? Не пишите мне.',false],
+        ['Здравствуйте!','Какие исключения есть в моём договоре страхования?',false],
+        ['Здравствуйте!','Какая страховка нужна для поездки с ребёнком 8 лет для занятий спортом?',false],
+    ] as $i=>[$opening,$question,$available]){
+        $p=$packet($opening,$question);
+        $p['ghost_trip_state']['crm_stage']='new';
+        $r=ManagerGhostQuickReply::candidate($p,2);
+        preparedReplyCheck("policy terms, known destinations and exclusions require context $i",
+            $available?isset($r['after_empty'])&&str_contains($r['after_empty']['draft'],'всех детей'):$r===null);
     }
     $base=$packet($intro,$booking);
     foreach([['media_unread'=>true],['history_incomplete'=>true],['selections_link_unread'=>true],
