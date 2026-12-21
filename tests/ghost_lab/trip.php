@@ -118,6 +118,34 @@ checkTrip($protected['review']['budget']['previous'] === '220 тысяч'
     && $protected['review']['budget']['previous_source_message_id'] === 10, 'saved source missing');
 $profile['request_profile']['fields']['budget']['value'] = '900 тысяч';
 checkTrip($stream->advance($profile)['status'] === 'rebase', 'profile changed without version');
+$budget = 'Бюджет до 300 тысяч, но только если на 10 ночей';
+foreach ([[$budget,'На 7 ночей'],['На 7 ночей',$budget],[$budget,'На 10 ночей']] as [$a,$b]) {
+    $stream = new GhostLabTripHints();
+    $pair = $ctx;
+    $pair['messages'][3]['text'] = $a;
+    $stream->advance($pair);
+    $pair['messages'][] = turn(24,$b);
+    $pair['as_of_message_id'] = 24;
+    $result = $stream->advance($pair);
+    if ($b === 'На 10 ночей') {
+        checkTrip($result['status'] === 'proposed' && $result['proposals']['budget']['status'] === 'conditional',
+            'matching nights did not retain the budget condition');
+    } else {
+        checkTrip(!$result['proposals'] && isset($result['review']['duration_condition'])
+            && count($result['review']['pending']) === 2, 'incompatible nights offered with conditional budget');
+    }
+}
+foreach (['7 ночей','7–10 ночей','10 дней','10 ночей'] as $duration) {
+    $profile = $ctx;
+    $profile['messages'][3]['text'] = $budget;
+    $profile['request_profile']['fields']['nights'] = ['value'=>$duration,'citation'=>['message_id'=>10]];
+    $result = GhostLabTripHints::inspect($profile);
+    checkTrip($result['status'] === ($duration === '10 ночей' ? 'proposed' : 'review'), 'saved duration '.$duration);
+}
+$profile = $ctx;
+$profile['messages'][3]['text'] = 'На 7 ночей';
+$profile['request_profile']['fields']['budget'] = ['value'=>'300 тысяч','citation'=>['message_id'=>10,'quote'=>$budget]];
+checkTrip(GhostLabTripHints::inspect($profile)['status'] === 'review', 'condition only in saved citation');
 foreach ([4,6,8] as $turns) {
     $stream = new GhostLabTripHints();
     $batch = new GhostLabTripHints();

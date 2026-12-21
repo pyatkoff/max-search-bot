@@ -15,7 +15,7 @@ final class GhostLabTripHints
         if (($this->state['status'] ?? null) === 'rebase') return self::STOP;
         $review = $this->state['review'] ?? [];
         $pending = $review['pending'] ?? $this->state['proposals'] ?? [];
-        unset($review['pending']);
+        unset($review['pending'], $review['duration_condition']);
         $step = self::evaluate($context, $this->state['cursor'] ?? null, $pending, $review);
         // A redelivery emits no delta and cannot clear earlier candidates or unresolved conditions.
         if ($step['status'] !== 'unchanged') {
@@ -99,6 +99,9 @@ final class GhostLabTripHints
             }
         }
         // A later correction or condition can qualify even an earlier, out-of-window suggestion.
+        if (!$review && self::durationConflict($proposals, $p['fields'])) {
+            $review['duration_condition'] = true;
+        }
         if ($review) {
             $review['pending'] = $proposals;
             $proposals = [];
@@ -107,16 +110,32 @@ final class GhostLabTripHints
         return compact('status', 'cursor', 'window', 'proposals', 'review');
     }
 
+    /** A budget conditional on duration cannot be transferred to different or ambiguous nights. */
+    private static function durationConflict(array $proposals, array $fields): bool
+    {
+        $duration = $proposals['nights']['quote'] ?? $fields['nights']['value'] ?? null;
+        if ($duration === null || (!isset($proposals['budget']) && !isset($proposals['nights']))) return false;
+        $nights = is_string($duration) ? self::literal(trim($duration)) : null;
+        foreach ([$proposals['budget']['quote'] ?? null, $fields['budget']['value'] ?? null,
+            $fields['budget']['citation']['quote'] ?? null, $fields['budget']['note'] ?? null] as $text) {
+            if (!is_string($text) || !preg_match('~\b(?:если|ночь|ночи|ночей)\b~iu', $text)) continue;
+            $condition = self::literal(trim($text));
+            if (($condition[1] ?? null) !== 'conditional' || ($nights[0] ?? null) !== 'nights'
+                || $condition[2] !== $nights[2]) return true;
+        }
+        return false;
+    }
+
     /** Keep the complete literal, including the unit, limit and any condition. No inferred dates or totals. */
     private static function literal(string $text): ?array
     {
-        $nights = '(?:[1-9]|[12][0-9]|30)\s+ноч(?:ь|и|ей)';
-        if (preg_match('~\A(?:на\s+)?'.$nights.'[.!]?\z~iu', $text)) return ['nights','tentative'];
+        $nights = '([1-9]|[12][0-9]|30)\s+ноч(?:ь|и|ей)';
+        if (preg_match('~\A(?:на\s+)?'.$nights.'[.!]?\z~iu', $text, $m)) return ['nights','tentative',(int)$m[1]];
         $amount = '(?:[1-9][0-9]{1,2}\s*(?:тыс\.?|тысяч)|[1-9][0-9]{1,2}\s?[0-9]{3})';
         $budget = 'бюджет\s*:?\s*(?:до\s+)?'.$amount.'(?:\s*(?:₽|руб\.?|рублей))?(?:\s+(?:на человека|за двоих))?';
         if (preg_match('~\A'.$budget.'[.!]?\z~iu', $text)) return ['budget','tentative'];
         if (preg_match('~\A(?:'.$budget.'|можно до\s+'.$amount.'),?\s+(?:но\s+)?(?:только\s+)?если на\s+'
-            .$nights.'[.!]?\z~iu', $text)) return ['budget','conditional'];
+            .$nights.'[.!]?\z~iu', $text, $m)) return ['budget','conditional',(int)$m[1]];
         return null;
     }
 }
