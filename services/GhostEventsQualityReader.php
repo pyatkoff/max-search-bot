@@ -265,7 +265,7 @@ final class GhostEventsQualityReader
         return $prefix.substr(hash('sha256',serialize([$cid,$input,self::CONTRACT_2201_2207])),strlen($prefix));
     }
 
-    /** Project only two integer stamps, never metadata or the proposal payload. */
+    /** Project two integer stamps and a finite routing hint, never a payload. */
     private function webhookProjection(): string
     {
         $json="CASE WHEN JSON_VALID(s.metadata_json) THEN s.metadata_json ELSE '{}' END";
@@ -273,8 +273,38 @@ final class GhostEventsQualityReader
         $array=$this->mysql?"JSON_LENGTH($json,'$.$key')=2":"JSON_ARRAY_LENGTH($json,'$.$key')=2";
         $integer=$this->mysql?" IN ('INTEGER','UNSIGNED INTEGER')":"='integer'";
         $valid=$array.' AND '.$this->type($json,$key.'[0]').$integer.' AND '.$this->type($json,$key.'[1]').$integer;
+        $type=$this->field($json,'type');
+        if($this->mysql)$type="CAST($type AS BINARY)";
+        $marker=$this->type($json,'_ghost_before_handoff');
+        $early=$this->mysql?"$marker='BOOLEAN' AND ".$this->field($json,'_ghost_before_handoff')."='true'":"$marker='true'";
+        $native=$this->type($json,'_ghost_quiet_ms').$integer.' AND '.$this->field($json,'_ghost_quiet_ms')
+            .($this->mysql?"='0'":'=0');
         return 'CASE WHEN '.$valid.' THEN '.$this->field($json,$key.'[0]').' END AS received_ms,'
-            .'CASE WHEN '.$valid.' THEN '.$this->field($json,$key.'[1]').' END AS recorded_ms';
+            .'CASE WHEN '.$valid.' THEN '.$this->field($json,$key.'[1]').' END AS recorded_ms,'
+            ."CASE WHEN t.queue_lane='waiting' AND $native THEN CASE
+                WHEN $type='contact' THEN 'contact'
+                WHEN $type='message' AND $early THEN 'handoff_message'
+                WHEN $type='message' AND $marker IS NULL THEN 'waiting_message' END END AS waiting_path";
+    }
+
+    // #2194 sync on APP, run 50672658477. Exclude both boundary seconds from inference.
+    // Only the original event knows the lane. A worker or retry may see a different owner.
+    private static function waitingPath(array $e): string
+    {
+        $attempt=(int)$e['trigger_attempt_ms'];
+        if($attempt<1797797148000)return 'before_2194';
+        $received=(int)$e['received_ms'];$recorded=(int)$e['recorded_ms'];
+        if($received<1797797170000||$received>$recorded||$recorded-$received>120000
+            ||intdiv($recorded,1000)!==(int)$e['recorded']||$recorded>$attempt
+            ||($e['saved_ms']!==null&&($recorded>(int)$e['saved_ms']||(int)$e['saved_ms']>$attempt)))return 'unverified';
+        return $e['waiting_path']??'unverified';
+    }
+
+    private static function dispatchSummary(array $delays,array $slow): array
+    {
+        return ['registered'=>count($delays),'over_5s_ready'=>count($slow),
+            'saved_to_event_seconds'=>self::timing(array_filter($delays,'is_int'),count($delays)),
+            'slow_ready_saved_to_event_seconds'=>self::timing(array_filter($slow,'is_int'),count($slow))];
     }
 
     /** Only explicit false/null outcomes with a known action can explain a missing text. */
@@ -336,7 +366,7 @@ final class GhostEventsQualityReader
             $selected[]=$previous[$id]=self::previousJob((int)$event['cid'],(int)$event['incoming_message_id']);
         }
         $jobs=$inputs?$this->generated($period,true,$selected):[];
-        $samples=$webhook=$slow=[];
+        $samples=$webhook=$slow=$dispatch=$late=$paths=$latePaths=[];
         foreach($inputs as $key=>$input){
             $event=$input['event'];$lane=$event['queue_lane'];++$lanes[$lane]['registered'];
             $claims=$input['claims']??[];
@@ -350,15 +380,26 @@ final class GhostEventsQualityReader
             // Never attribute another version's clocks to the chosen text.
             $claim=$id===null?($claims[array_key_first($claims)]??null):($claims[$id]??null);
             $saved=(int)$event['saved_ms'];$ready=(int)($claim['ready_ms']??0);
+            $attempt=(int)$event['trigger_attempt_ms'];
+            $delay=$saved>=(int)$event['recorded']*1000&&$saved<=$attempt
+                &&($event['recorded_ms']===null||(int)$event['recorded_ms']<=$saved)?$attempt-$saved:null;
+            $dispatch[$lane][]=$delay;
+            if($lane==='waiting'){
+                $path=self::waitingPath($event);
+                $paths[$path][]=$delay;
+            }
             $outcome=$claim['has_draft']??null;
             if($id!==null){
                 ++$lanes[$lane]['ready'];
                 if((int)$outcome!==1||$ready<(int)$claim['trigger_attempt_ms']||$ready>=$period['t']*1000
                     ||gmdate('Y-m-d H:i:s',intdiv($ready,1000))<$jobs[$id]['at'])continue;
-                $attempt=(int)$event['trigger_attempt_ms'];
-                if($saved>=(int)$event['recorded']*1000&&$saved<=$attempt&&$attempt<=$ready){
+                if($delay!==null&&$attempt<=$ready){
                     $samples[$lane][]=$ready-$saved;
-                    if($ready-$saved>5000&&($trace=self::slowTrace($event,$claim))!==null)$slow[$lane][]=$trace;
+                    if($ready-$saved>5000){
+                        $late[$lane][]=$delay;
+                        if($lane==='waiting')$latePaths[$path][]=$delay;
+                        if(($trace=self::slowTrace($event,$claim))!==null)$slow[$lane][]=$trace;
+                    }
                 }
                 $received=(int)$event['received_ms'];$recorded=(int)$event['recorded_ms'];
                 if($received>0&&$received<=$recorded&&$recorded-$received<=120000&&intdiv($recorded,1000)===(int)$event['recorded']
@@ -393,12 +434,17 @@ final class GhostEventsQualityReader
             $over=$timing['measured']-$timing['within_5s'];
             $lanes[$lane]+=['ready_per_registered'=>$counts['registered']?round($counts['ready']/$counts['registered'],4):null,
                 'without_verified_draft'=>$counts['registered']-$counts['ready'],
+                'first_dispatch'=>self::dispatchSummary($dispatch[$lane]??[],$late[$lane]??[]),
                 'input_saved_to_draft_ready_seconds'=>$timing+['over_5s'=>$over],
                 'over_5s_stages_seconds'=>self::slowStages($slow[$lane]??[],$over),
                 'webhook_to_draft_ready_seconds'=>$elapsed+['over_5s'=>$elapsed['measured']-$elapsed['within_5s']]];
         }
+        foreach(['before_2194','waiting_message','handoff_message','contact','unverified'] as $path){
+            $lanes['waiting']['first_dispatch']['waiting_paths'][$path]=self::dispatchSummary($paths[$path]??[],$latePaths[$path]??[]);
+        }
         return ['from_utc'=>gmdate(DATE_ATOM,$period['f']),'until_utc'=>gmdate(DATE_ATOM,$period['t']),'bounds'=>'[from,until)',
             'unit'=>'unique_registered_customer_input','by_lane'=>$lanes,
+            'dispatch_scope'=>'Save to first event for all registered inputs, including no draft. Slow subset uses measured save to ready over 5s. Waiting paths split attempts before #2194 from native receipts after sync. Handoff means input stamped in AI. Contact identifies the input type only. Rollout and missing evidence remain unverified.',
             'slow_scope'=>'Saved to ready over 5s. Complete traces use first event and the attempt that prepared the text. Request to ready includes fallback and saving. Stage percentiles are independent.',
             'coverage'=>'Text inputs with recorded event lanes in this window. Original routing only. Excludes untracked inputs. Reasons can include unfinished work. Readiness is independent of display.',
             'has_more'=>false,'next_cursor'=>null];
