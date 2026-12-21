@@ -1,4 +1,4 @@
-name: MAX2 expiry XML inspect
+name: MAX2 expiry XML apply
 on:
   push:
     branches: ['ops/max2-expiry-ffaa8f0de3baae5b']
@@ -15,7 +15,7 @@ jobs:
     if: >-
       github.repository == 'pyatkoff/max-search-bot' && github.event.repository.id == 1342493152 &&
       github.actor == 'pyatkoff' && github.event.sender.id == 226193297 && github.run_attempt == 1 &&
-      github.event.deleted == false && github.event.created == false && github.event.forced == false && github.event.before == 'c2e5d32ebb7c099b2cb77e7a40903ac1560c2472'
+      github.event.deleted == false && github.event.created == false && github.event.forced == false && github.event.before == '11c1f57af64f188d04c3cc14a3217ebb6c299c98'
     runs-on: ubuntu-24.04
     timeout-minutes: 7
     steps:
@@ -31,17 +31,34 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 'c2e5d32ebb7c099b2cb77e7a40903ac1560c2472'
           test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .body)" = 'PR2209: установлено, выпуск свободен'
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/ops/max2-expiry-ffaa8f0de3baae5b" --jq .object.sha)" = "$GITHUB_SHA"
-          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e '.parents|map(.sha)==["c2e5d32ebb7c099b2cb77e7a40903ac1560c2472"]' >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e '(.files|map(.filename)|sort)==[".github/workflows/publish-max2-expiry.yml","tools/direct_demand/operations/max2-xml-expiry/invoke.php","tools/direct_demand/operations/max2-xml-expiry/manifest.json","tools/direct_demand/operations/max2-xml-expiry/public.py"]' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e '.parents|map(.sha)==["11c1f57af64f188d04c3cc14a3217ebb6c299c98"]' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e '(.files|map(.filename)|sort)==[".github/workflows/publish-max2-expiry.yml","tools/direct_demand/operations/max2-xml-expiry/invoke.php"]' >/dev/null
           gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" | jq -e '.user.id==226193297 and .author_association=="OWNER" and .body=="PR2209: установлено, выпуск свободен" and .updated_at=="2026-12-21T17:17:19Z"' >/dev/null
           gh api "repos/$GITHUB_REPOSITORY/git/commits/c2e5d32ebb7c099b2cb77e7a40903ac1560c2472" | jq -e '.sha=="c2e5d32ebb7c099b2cb77e7a40903ac1560c2472" and .tree.sha=="c699e8257698ccc3d4b7dc75daf85eefe735146f" and (.parents|map(.sha))==["d40ace361a6bcffb796168f0ec488bceb95df702","84b2ec762a8430f1c5d3a9013993f2d62789fece"]' >/dev/null
           test "$(gh api "repos/$GITHUB_REPOSITORY/contents/deploy_status.json?ref=diagnostics" --jq .sha)" = '4f1d1a89abdcb009442cced656af4d1a759a4bce'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/50852699187" | jq -e '.head_sha=="c2e5d32ebb7c099b2cb77e7a40903ac1560c2472" and .head_branch=="main" and .event=="push" and .actor.id==226193297 and .run_attempt==1 and .path==".github/workflows/deploy.yml" and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50863081107" | jq -e '.head_sha=="11c1f57af64f188d04c3cc14a3217ebb6c299c98" and .head_branch=="ops/max2-expiry-ffaa8f0de3baae5b" and .event=="push" and .name=="MAX2 expiry XML inspect" and .actor.id==226193297 and .run_attempt==1 and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/156989806302" | jq -e '.head_sha=="11c1f57af64f188d04c3cc14a3217ebb6c299c98" and .run_id==50863081107 and .run_attempt==1 and .conclusion=="success" and any(.steps[]; .name=="Independent HTTPS readback of all three XML" and .conclusion=="success")' >/dev/null
+          python3 -c 'import sys,re,hashlib,os,urllib.request,urllib.parse
+          class SignedOnly(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,headers,newurl):
+                  u=urllib.parse.urlparse(newurl)
+                  if not (u.scheme=="https" and u.hostname and u.hostname.endswith((".blob.core.windows.net",".actions.githubusercontent.com",".githubusercontent.com")) and u.port in (None,443) and u.username is None and u.password is None and req.get_method()=="GET"):raise SystemExit("log redirect scope")
+                  return urllib.request.Request(newurl,headers={"Accept":"*/*"})
+          request=urllib.request.Request("https://api.github.com/repos/pyatkoff/max-search-bot/actions/jobs/156989806302/logs",headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"})
+          try:
+              with urllib.request.build_opener(SignedOnly()).open(request,timeout=22) as r:
+                  if r.status!=200:raise SystemExit("log status")
+                  data=r.read(8000001)
+          except Exception:raise SystemExit("log unavailable") from None
+          if len(data)>8000000:raise SystemExit("log bound")
+          lines=re.findall(rb"(?m)^(?:[0-9]{4}-[0-9-]+T[0-9:.]+Z +)?MAX_EXPIRY_XML ([^\r\n]*)\r?$",data)
+          if len(lines)!=1 or hashlib.sha256(lines[0]).hexdigest()!="d2cc7ec4d2e11b14e34ba01cc037e32f374d2652533118114a19f985410e6f49":raise SystemExit("inspect receipt missing")'
           mkdir -m 700 expiry
           for name in public.py invoke.php manifest.json; do
             gh api "repos/$GITHUB_REPOSITORY/contents/tools/direct_demand/operations/max2-xml-expiry/$name?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > "expiry/$name"
           done
-          echo '2cca2d87b5174af7bb0cea93651f60201be0a3d15a9ea2e0b2f3a34262a0c758  expiry/invoke.php' | sha256sum -c
+          echo '3a98f0a8a8f364dfe63aeb70fdaa4662769974f3c18e42af93221dd9856e29d2  expiry/invoke.php' | sha256sum -c
           echo '594d0248f2c57d3da1cb2f3a74754d937dd7762afed1148f7f0ea80c0715fc2a  expiry/public.py' | sha256sum -c
           echo '3c3ae80b91b0338a6f96fb89c5635b3da2fdfdc7f5aca46b9a6387ce67c93bf7  expiry/manifest.json' | sha256sum -c
           php -l expiry/invoke.php
@@ -95,16 +112,16 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/ops/max2-expiry-ffaa8f0de3baae5b" --jq .object.sha)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" --jq .updated_at)" = '2026-12-21T17:17:19Z'
           test "$(gh api "repos/$GITHUB_REPOSITORY/contents/deploy_status.json?ref=diagnostics" --jq .sha)" = '4f1d1a89abdcb009442cced656af4d1a759a4bce'
-          test "$(( $(date +%s) + 235 ))" -lt 1797875990
+          test "$(( $(date +%s) + 194 ))" -lt 1797875990
           unset GH_TOKEN
           rc=0
           ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php -d display_errors=0 -d log_errors=0' < expiry/invoke.php > expiry/native.json 2> "$RUNNER_TEMP/feed-stderr" || rc=$?
           printf 'MAX_EXPIRY_XML '
           jq -c '{ok,reason,phase,mode,plan,xml_files_written,state,posts_sent,supplier_searches,telegram_writes}' expiry/native.json
           test "$rc" = 0
-          jq -e '.ok==true and .mode=="inspect" and .xml_files_written==0 and .telegram_writes==0 and .posts_sent==0 and .supplier_searches==0' expiry/native.json >/dev/null
+          jq -e '.ok==true and .mode=="apply" and .xml_files_written==2 and .telegram_writes==0 and .posts_sent==0 and .supplier_searches==0' expiry/native.json >/dev/null
       - name: Independent HTTPS readback of all three XML
-        run: python3 -I -B expiry/public.py inspect
+        run: python3 -I -B expiry/public.py apply
       - name: Clean up
         if: always()
         run: rm -f -- "$RUNNER_TEMP/channel_key" "$RUNNER_TEMP/channel_known_hosts" "$RUNNER_TEMP/feed-stderr"
