@@ -763,7 +763,8 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     foreach($xmlBuffer['rows']??[] as $tv=>$_)$out['channel_delivery']['xml_waiting_ids'][]=$tv;
     // Evaluate the final pair only after fresh XML replacements. Never spend the
     // reserved Telegram window, manufacture a minimum or clear a prior hold.
-    if($xmlReady&&is_resource($lock)&&!isset($out['reconciled_xml_expiry'])){
+    // The live response enforces offer expiry on each read. Never erase its MAX templates.
+    if($xmlReady&&is_resource($lock)&&!isset($out['reconciled_xml_expiry'])&&!monitor_price_live_max()){
         try{
             delivery_expiry_run($roster,$expiryEntries,$state,$lock,$out,$receipt,$installed,$permit,$cutoff);
         }catch(Throwable $error){

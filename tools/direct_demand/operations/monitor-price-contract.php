@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-/** Pure input/receipt checks shared by the existing post editor and static-feed writer.
+/** Input/receipt checks shared by the existing post editor and static-feed writer.
  * No supplier calls, database writes, credentials, scheduler or publication transport.
  */
 function monitor_price_require(bool $ok,string $reason):void {
@@ -654,9 +654,36 @@ function monitor_price_preview_channel(array $files,array $journal,array $bindin
     return $result;
 }
 
-/** Exact patch of target offer blocks. Other URLs, IDs, photos and blocks stay byte-identical. */
+/**
+ * A deployed rewrite, never a request header, switches authority. Both the
+ * planner and the child check the same three files. Installing the reader
+ * alone leaves the original static publication and recovery rules in force.
+ */
+function monitor_price_live_max():bool {
+    $root=getcwd();
+    $route=$root.'/feed/.htaccess';
+    clearstatcache(true,$route);
+    if(!file_exists($route)&&!is_link($route))return false;
+    foreach([
+        'feed/.htaccess'=>'1d10ca9896b374cf532b42ab748397a31fa5ee25a951bc1ae27ce7ad33d1137f',
+        'feed/hotel-offers.php'=>'866bde5a2049f85eb6403c3611151dbc26b6f68f2f92efdde0d9c710d1b63f3e',
+        'services/HotelOfferFeed.php'=>'f01f661874f2c1557235302a0b284890e8eedea2b8b9be8f8adb9c00cc66459b',
+    ] as $file=>$digest){
+        $path=$root.'/'.$file;
+        clearstatcache(true,$path);
+        monitor_price_require(realpath($path)===$path&&!is_link($path)&&is_file($path)
+            &&filesize($path)<262144&&hash_file('sha256',$path)===$digest,'hook_public_feed_readback_pending');
+    }
+    return true;
+}
+
+/** Still validate every destination in both processes. With live MAX, only
+ * Telegram blocks may change on disk. The MAX file is reused byte for byte.
+ */
 function monitor_price_render_feed(string $xml,array $updates,string $name,int $at):string {
-    return monitor_price_render_offers($xml,$updates,$name,$at,['max','telegram']);
+    $both=monitor_price_render_offers($xml,$updates,$name,$at,['max','telegram']);
+    if(!monitor_price_live_max()||$name==='hotel-posts-telegram.xml')return $both;
+    return $name==='hotel-posts-max.xml'?$xml:monitor_price_render_offers($xml,$updates,$name,$at,['telegram']);
 }
 
 function monitor_price_render_offers(string $xml,array $updates,string $name,int $at,array $channels):string {
