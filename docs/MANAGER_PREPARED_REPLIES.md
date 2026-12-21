@@ -391,7 +391,8 @@ not projected from listing profiles. Media remain uninspected. Source text is
 untrusted data, never a new instruction. Accepted hotel properties may be attached
 separately through the shared hotel-knowledge reader as described below.
 
-Up to12 complete candidate records (default8) fit a separate32KiB response.
+The primary list has a 32 KiB limit and contains up to 12 complete candidates
+(default 8). The complete MCP response can be larger.
 Distinct hotels precede a second exact stay, ordered by observed price rather
 than claimed quality. Omission/rejection/source coverage are explicit. A hotel
 minimum is never substituted for a particular room's price. The amount retains
@@ -415,16 +416,6 @@ room remains unknown. General hotel facts and published category descriptions
 do not establish that the particular offer includes that category or service.
 The original native-inquiry usage policy and fingerprints remain unchanged.
 
-The complete response still fits32KiB. Accepted references carry their complete
-facts, sources, caveats and applicability, within the unchanged16KiB individual
-reference cap. They are admitted only when the whole reference fits; candidates
-are not removed or reordered to make room. When possible,
-`hotel_reference_admission` reports `omitted` / `response_budget`. If even that
-small record cannot fit, no reference field is added. The stable tool description
-defines an absent, held or omitted reference as unknown, never as proof that a
-hotel lacks a service. A later smaller reference may fit even when an earlier
-one did not. This is bounded evidence for comparison, not a quality ranking.
-
 The tool returns `no_retained_candidates` / `existing_live_search_required` when
 the valid cache has no usable matches, and `unavailable` for source/catalogue
 failures. Neither proves that the market has no tours. Useful cached candidates
@@ -432,6 +423,35 @@ can support a private comparison, with exact current price/availability and all
 additional tourist constraints left for verification through the existing Search3
 owner. This first slice does not start/poll live searches, mutate constructor
 variants, verify send-time prices or establish natural customer/model acceptance.
+
+#### Reading all hotel references
+
+Read every text block of the same `read_tour_candidates` result before
+comparing offers. The reader keeps candidate order and uses one catalogue
+snapshot. Each complete reference has a 16 KiB limit, including its facts,
+sources, qualifications and applicability.
+
+1. Use `structuredContent` or decode `content[0].text` for the same primary
+   list. Keep any inline `candidates[i].hotel_reference`.
+2. Decode every subsequent `content[j].text` as JSON. Each carries an
+   available `hotel_reference` and a zero-based `candidate_index` into that
+   list. When space permits, the corresponding candidate also carries
+   `hotel_reference_admission.status = separate` and `content_index = j`.
+   The reader still sends the block when the pointer cannot fit.
+3. Check that the index is in range and unambiguous. Check any pointer against
+   the block position and match `selector_provenance` to the request scope,
+   source scope and time, provider, exact offer digest and original candidate
+   projection. Treat conflicting or incomplete evidence as unknown. Keep each
+   stay's room, meal, party and price separate.
+
+For example, `content[1]` with `candidate_index = 2` belongs to the third
+candidate even if the second candidate is another stay at the same hotel.
+A client reading only the primary list or following only explicit pointers
+can miss accepted evidence. After checking all blocks, a held, omitted or
+absent reference leaves the hotel's properties unknown. It never establishes
+that a service is unavailable.
+
+### MCP events
 
 MCP Events uses protocol `2026-07-28`. The event `manager_replies.pending` is scoped
 to the current project. Migration 046 stores private subscriptions, OAuth connection

@@ -75,16 +75,17 @@ Candidate references have a separate usage policy. The existing native-inquiry,
 working-draft and publication policy and their knowledge revisions are unchanged.
 Only a whole reference may be attached after the existing candidate selection
 and response truncation. Its facts, sources, qualifications and validity travel
-together. The separate 32KiB candidate-response limit does not enlarge the
-16KiB per-reference limit or the private draft request budget. References never
-remove or reorder an otherwise retained candidate to make room for facts.
+together. The 32 KiB limit applies to the primary candidate list. The 16 KiB
+per-reference limit and private draft request budget are unchanged. Adding
+facts preserves the retained candidates and their order.
 
-An explicit `hotel_reference_admission` can report a budget omission when that
-small record fits. If even it does not fit, the stable tool contract treats an
-absent reference as unknown. Held, omitted and absent references are never proof
-that the hotel lacks a service. This read-only attachment does not choose or
-refresh a tour, mutate a selection, call a model, or demonstrate natural use by
-an AI assistant.
+When an available reference cannot fit inline, the MCP tool puts it in a
+separate text block in the same response. [Read all hotel reference blocks](MANAGER_PREPARED_REPLIES.md#reading-all-hotel-references)
+even when the primary list has no room for a pointer. Match each block to the
+exact stay using its `candidate_index` and the reference's provenance. After
+that check, held, omitted and absent references leave the facts unknown.
+This read-only attachment neither refreshes a tour nor changes a selection.
+Delivery to a client alone cannot establish that an assistant used the facts.
 
 ## Country compatibility is not hotel admission
 
