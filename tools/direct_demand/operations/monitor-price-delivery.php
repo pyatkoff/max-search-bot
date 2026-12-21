@@ -799,6 +799,24 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     $pace=delivery_telegram_pacer(static fn()=>hrtime(true),static function(int $us)use(&$out){
         hook_measure($out,'telegram_cooldown',static fn()=>usleep($us));
     });
+    $settle=static function(int $tv)use(&$out,&$deferred,&$state,$lock,$receipt,$until,&$xmlReady,&$deferredXml,
+        &$queue,$installed,$permit,$reload,&$groups,$index):void{
+        $lagIndex=count($out['channel_delivery']['telegram']['confirmed_after_lag']??[]);
+        delivery_public_lag($deferred,$state,$lock,$out,$receipt,$until);
+        if(!$xmlReady || !$deferredXml)return;
+        // A confirmed lagging source can belong to a different queued hotel.
+        $late=array_slice($out['channel_delivery']['telegram']['confirmed_after_lag']??[],$lagIndex);
+        foreach(delivery_hotel_ready($deferredXml,$state,$tv,$late) as $id){
+            unset($out['channel_delivery']['xml']['held'][$id]);
+            delivery_guard(function()use($id,$queue,&$state,$lock,$installed,$receipt,$permit,&$out,$until,$reload){
+                [$native,$export,$offer]=$queue[$id];
+                [$export,$offer]=delivery_queue_snapshot($export,$offer,$id,$reload);
+                delivery_xml([$id=>[$native,$export,$offer]],$state,$lock,$installed,$receipt,$permit,$out,$until);
+            },$out,'xml',$id);
+            unset($groups[$index[$id]][$id]);
+            if(isset($state['xml_pending'])){$xmlReady=false;break;}
+        }
+    };
     try{
         foreach($queue as $tv=>[$row,$snapshot,$price]){
             if(time()+15>=$until){$out['bounded_pass_stopped']=true;break;}
@@ -814,23 +832,32 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             // Preserve the export of a HOTEL source until the late read can settle it.
             if(!isset($deferredXml[$tv]))unset($groups[$index[$tv]][$tv]);
             $checked++;
-            $lagIndex=count($out['channel_delivery']['telegram']['confirmed_after_lag']??[]);
-            delivery_public_lag($deferred,$state,$lock,$out,$receipt,$until);
-            if(!$xmlReady || !$deferredXml)continue;
-            // A confirmed lagging source can belong to a different queued hotel.
-            $late=array_slice($out['channel_delivery']['telegram']['confirmed_after_lag']??[],$lagIndex);
-            foreach(delivery_hotel_ready($deferredXml,$state,$tv,$late) as $id){
-                unset($out['channel_delivery']['xml']['held'][$id]);
-                delivery_guard(function()use($id,$queue,&$state,$lock,$installed,$receipt,$permit,&$out,$until,$reload){
-                    [$native,$export,$offer]=$queue[$id];
-                    [$export,$offer]=delivery_queue_snapshot($export,$offer,$id,$reload);
-                    delivery_xml([$id=>[$native,$export,$offer]],$state,$lock,$installed,$receipt,$permit,$out,$until);
-                },$out,'xml',$id);
-                unset($groups[$index[$id]][$id]);
-                if(isset($state['xml_pending'])){$xmlReady=false;break;}
-            }
+            $settle($tv);
         }
     }finally{$pace(false);}
+    // No more edits can drive the last public readbacks. Wait at most once,
+    // only after draining the queue. Do not spend another intent's reserve.
+    if($deferred && $checked===count($queue)){
+        $now=time();
+        $times=[];
+        $limit=$until;
+        foreach($deferred as $id=>[$at]){
+            $pending=$state['telegram_pending'][$id]??null;
+            if(($pending['receipt_sha256']??null)!==$receipt['receipt_sha256'])continue;
+            $end=min($until,$pending['until']??0);
+            if($at+45>=$end)continue;
+            $limit=min($limit,$end);
+            $times[]=$at;
+        }
+        // A shorter permit may still leave time for the front of the tail.
+        $due=$now;
+        foreach($times as $at)if($at+45<$limit && $at<=$now+60)$due=max($due,$at);
+        if($due>$now){
+            hook_measure($out,'telegram_tail_wait',static fn()=>sleep($due-$now));
+        }
+        // No current TVID here. Only verified late originals can release HOTEL XML.
+        if(time()+45<$until)$settle(0);
+    }
     $out['channel_delivery']['source_records']=count($queue);
     $out['channel_delivery']['telegram_checked_records']=$checked;
     $out['channel_delivery']['telegram_waiting_ids']=array_slice(array_keys($queue),$checked);
