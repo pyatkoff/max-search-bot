@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Read status, obtain a temporary public key, or import one encrypted team
+        description: Read status, obtain a temporary public key, or import a sealed team or Astra review batch
         type: choice
-        options: [status, prepare, apply]
+        options: [status, prepare, apply, astra_status, astra_prepare, astra_apply]
         required: true
         default: status
       expected_application_sha:
@@ -14,7 +14,7 @@ on:
         type: string
         required: true
       encrypted_envelope:
-        description: Apply only. Standard base64 of the sodium sealed box. Never enter names or IDs.
+        description: Only for apply or astra_apply. Standard base64 of a sodium sealed box. Never enter plaintext.
         type: string
         required: false
 
@@ -41,7 +41,7 @@ jobs:
           php-version: '8.2'
           extensions: sodium, pdo_sqlite, mbstring
           coverage: none
-      - name: Check the fixed team import on synthetic data
+      - name: Check the separate team and Astra imports on synthetic data
         run: php tests/run_ghost_review_setup_regression.php
 
   setup:
@@ -105,13 +105,14 @@ jobs:
               sha = data['expected_application_sha']
               if not re.fullmatch('[0-9a-f]{40}', sha) or sha != os.environ['APPLICATION_SHA']:
                   raise ValueError()
-              if operation == 'apply':
-                  if not isinstance(raw, str) or not 68 <= len(raw) <= 8192:
+              if operation in ('apply', 'astra_apply'):
+                  limit = 60000 if operation == 'astra_apply' else 8192
+                  if not isinstance(raw, str) or not 68 <= len(raw) <= limit:
                       raise ValueError()
                   box = base64.b64decode(raw, validate=True)
                   if len(box) <= 48 or base64.b64encode(box).decode() != raw:
                       raise ValueError()
-              elif operation not in ('status', 'prepare') or raw != '':
+              elif operation not in ('status', 'prepare', 'astra_status', 'astra_prepare') or raw != '':
                   raise ValueError()
           except Exception:
               sys.exit('ghost_setup=invalid_request')
@@ -147,7 +148,7 @@ jobs:
           python3 -I - "$work" <<'PY'
           import base64, json, os, re, subprocess, sys
 
-          def checked(raw, operation):
+          def checked(raw, operation, astra):
               if len(raw) > 1024:
                   raise ValueError()
               obj = json.loads(raw)
@@ -160,6 +161,22 @@ jobs:
                   if len(key) != 32 or base64.b64encode(key).decode() != obj['public_key']:
                       raise ValueError()
                   if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', obj['setup_until']):
+                      raise ValueError()
+              elif astra:
+                  counts = {'inserted', 'duplicates', 'rejected', 'conflicts'}
+                  fields = {'ok', 'state'}
+                  if operation == 'status':
+                      counts.update(('total', 'shared', 'differing'))
+                      fields.update(('setup_state', 'last_batch'))
+                      if obj['state'] != 'status' or obj['setup_state'] not in (
+                              'not_prepared', 'expired', 'setup_sha_mismatch', 'prepared'):
+                          raise ValueError()
+                      if obj['last_batch'] is not None and not re.fullmatch('[0-9a-f]{32}', obj['last_batch']):
+                          raise ValueError()
+                  elif operation != 'apply' or obj['state'] != 'applied':
+                      raise ValueError()
+                  if set(obj) != fields | counts or any(
+                          type(obj[k]) is not int or not 0 <= obj[k] <= 10000000 for k in counts):
                       raise ValueError()
               elif operation == 'status':
                   bounds = {'team_size':4,'team_revision':4294967295,'active_managers':2**63-1,'active_admins':2**63-1,'archive_count':2**63-1,
@@ -176,16 +193,17 @@ jobs:
                   raise ValueError()
               return json.dumps(obj, separators=(',',':'))
 
-          def invoke(operation, payload=b''):
+          def invoke(operation, astra, payload=b''):
               if operation not in ('status','prepare','apply') or not re.fullmatch('[0-9a-f]{40}', sha):
                   raise ValueError()
               root = '/var/www/anytoour/data/www/app.anytoour.ru'
+              tool = 'tools/import_ghost_astra.php' if astra else 'tools/setup_ghost_review_team.php'
               command = (f'cd {root} && test "$(git rev-parse HEAD)" = {sha} && '
-                         'git diff --quiet HEAD -- tools/setup_ghost_review_team.php services && '
-                         f'exec php tools/setup_ghost_review_team.php {operation} --expected-sha={sha}')
+                         f'git diff --quiet HEAD -- {tool} services && '
+                         f'exec php {tool} {operation} --expected-sha={sha}')
               result = subprocess.run(ssh+[command], input=payload, stdout=subprocess.PIPE,
                                       stderr=subprocess.DEVNULL, timeout=60, check=True)
-              print(checked(result.stdout, operation), flush=True)
+              print(checked(result.stdout, operation, astra), flush=True)
 
           work = sys.argv[1]
           sha = os.environ['APPLICATION_SHA']
@@ -196,15 +214,17 @@ jobs:
           try:
               with open(os.environ['GITHUB_EVENT_PATH']) as event:
                   data = json.load(event)['inputs']
-              operation = data['operation']
+              requested = data['operation']
+              astra = requested in ('astra_status', 'astra_prepare', 'astra_apply')
+              operation = requested.removeprefix('astra_') if astra else requested
               payload = data['encrypted_envelope'].encode('ascii') if operation == 'apply' else b''
-              invoke(operation, payload)
+              invoke(operation, astra, payload)
           except Exception:
               # No remote error text, arguments, or uncontrolled output in the public run.
               # Read the state once after an uncertain change. Never repeat the mutation.
               if operation in ('prepare', 'apply'):
                   try:
-                      invoke('status')
+                      invoke('status', astra)
                   except Exception:
                       print('ghost_setup_status=unavailable')
               sys.exit('ghost_setup=unconfirmed')
