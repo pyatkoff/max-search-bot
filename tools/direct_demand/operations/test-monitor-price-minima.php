@@ -79,6 +79,13 @@ $module=file_get_contents(__DIR__.'/monitor-price-minima.php');
 $module=str_replace(["'/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl'",'__FILE__'],
     [var_export($journal,true),var_export(__FILE__,true)],$module);
 hook_need(!str_contains($module,'/var/www/anytoour/data/channel-post-operations/'),'fixture_path_changed');
+// Advance the clock only in the calculator, without sleeping or changing
+// validation, permit or publication time in the integration fixture.
+function minima_fixture_time():int{return $GLOBALS['minimaClock']??time();}
+$begin=strpos($module,'function price_minima_calculate(');
+$end=strpos($module,'function price_minima_read(',$begin);
+$module=substr_replace($module,preg_replace('/\btime\(\)/','minima_fixture_time()',substr($module,$begin,$end-$begin)),
+    $begin,$end-$begin);
 eval(substr($module,strpos($module,'function price_minima_roster(')));
 define('HOOK_ROSTER_GZIP_B64',base64_encode(file_get_contents(__DIR__.'/monitor-price-expanded-roster-20261111.json.gz')));
 define('HOOK_ROSTER_COUNT',1000);
@@ -115,6 +122,39 @@ try{
         $offer['ageSecondsAtExport']=10;
     }
     unset($offer);
+    // A slow first batch used to consume the remaining window with its
+    // subgroups. The final two healthy batches must be attempted first.
+    $fair=static function(int $count,int $failures,int $budget)use($day,$receipt,$now){
+        global $readBatches,$transport,$minimaClock;
+        $readBatches=[];
+        $minimaClock=$now;
+        $ids=range(120000,120000+$count-1);
+        $rows=array_map(static fn($id)=>['tourvisor_hotel_id'=>$id],$ids);
+        $transport=static function($batch)use($failures){
+            global $minimaClock;
+            if(count($batch)===25 && $batch[0]<120000+25*$failures){
+                $minimaClock+=12;
+                throw new RuntimeException('hook_http_read_failed');
+            }
+            $minimaClock+=11;
+        };
+        $result=price_minima_calculate($rows,['completed'=>[]],$receipt,$day,$now+$budget);
+        hook_need(array_keys($result['entries'])===$ids && $result['offers']===0
+            && count(array_filter($result['entries'],static fn($e)=>$e===null))===$result['unread'],'lost_archive_rows');
+        return $result;
+    };
+    $fairResult=$fair(75,1,49);
+    hook_need($readBatches===array_chunk(range(120000,120074),25) && $fairResult['unread']===25
+        && $fairResult['entries'][120000]===null && $fairResult['entries'][120074]===['deferred'=>'no_fresh_observation']
+        && $minimaClock===$now+34,'first_batch_starved_tail');
+    // Simulated slow reads across the production roster size. 42 primary
+    // requests take 466 s. Only two smaller reads fit the 15 s reserve.
+    $fairResult=$fair(1043,4,498);
+    hook_need($readBatches===[...array_chunk(range(120000,121042),25),range(120000,120004),range(120005,120009)]
+        && $minimaClock===$now+488 && $fairResult['unread']===90 && $fairResult['entries'][120010]===null
+        && $fairResult['entries'][120009]===['deferred'=>'no_fresh_observation']
+        && $fairResult['entries'][121042]===['deferred'=>'no_fresh_observation'],'archive_budget_or_order_changed');
+    unset($minimaClock,$transport);
     // One bad hotel must not strand four neighbours. The last singleton
     // fails on its own and is never retried. A held row is never requested.
     $ids=range($hotelId,$hotelId+25);
@@ -125,7 +165,7 @@ try{
     };
     $readBatches=[];
     $partial=$calculate($now+120);
-    $normal=[array_slice($ids,0,25),...array_chunk(array_slice($ids,0,25),5),[$ids[25]]];
+    $normal=[array_slice($ids,0,25),[$ids[25]],...array_chunk(array_slice($ids,0,25),5)];
     hook_need($readBatches===[...$normal,...array_chunk(array_slice($ids,0,5),1)]
         && array_keys($partial['entries'])===[66860,...$ids] && $partial['unread']===2 && $partial['offers']===1
         && $partial['entries'][$hotelId]['minimum']===monitor_price_observation($sample,$hotelId,$now)
