@@ -201,7 +201,7 @@ $rejectPlan($plan, [$tg + ['button_url_sha256'=>$digest], $max], 'invalid_promot
 $rejectPlan($plan, [$tg, $max + ['unknown_metadata'=>1]], 'invalid_promoted_target');
 
 /** A successful native edit whose public readback was delayed, entirely offline. */
-function promotedPriceReconciliationFixture(string $platform): array
+function promotedPriceReconciliationFixture(string $platform, string $observationAge = '-1 hour'): array
 {
     $pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
@@ -218,7 +218,7 @@ function promotedPriceReconciliationFixture(string $platform): array
     $hotel = 415;
     $mid = $platform === 'telegram' ? '1754' : 'mid.'.str_repeat('a',32);
     $url = $platform === 'telegram' ? 'https://t.me/anytour/1754' : 'https://max.ru/anytour/AaHzN34rD6Q';
-    $observed = new DateTimeImmutable('-1 hour', new DateTimeZone('Europe/Moscow'));
+    $observed = new DateTimeImmutable($observationAge, new DateTimeZone('Europe/Moscow'));
     $block = "💰 От 102 233 ₽ за двоих\n✈️ Вылет из Москвы ".$observed->modify('+30 days')->format('d.m.Y')." · 5 ночей\n"
         ."👥 2 взрослых\n🛏 standard room\n🍽 Всё включено\nЦена найдена мониторингом "
         .$observed->format('d.m.Y, H:i')." МСК. Стоимость и наличие могут измениться.";
@@ -322,9 +322,9 @@ function promotedPriceReconcile(array $fixture, bool $apply, ?Closure $duringRea
     return compact('answer','error','reads');
 }
 
-function promotedPriceReconciliationCase(string $platform, Closure $check): void
+function promotedPriceReconciliationCase(string $platform, Closure $check, string $observationAge = '-1 hour'): void
 {
-    $fixture = promotedPriceReconciliationFixture($platform);
+    $fixture = promotedPriceReconciliationFixture($platform, $observationAge);
     try { $check($fixture); } finally {
         foreach (glob($fixture['directory'].'/*') as $path) unlink($path);
         rmdir($fixture['directory']);
@@ -640,4 +640,68 @@ promotedPriceReconciliationCase('telegram', static function (array $fixture): vo
     promotedPriceReconciliationHeld($fixture,'original_operation_held',null,0);
 });
 require_once __DIR__.'/promoted_hotel_price_scope_cases.php';
+
+promotedPriceReconciliationCase('telegram', static function (array $fixture): void {
+    [$plan, $feedHash] = promotedPriceOfflinePlan($fixture['block']);
+    $hotel = $fixture['hotel'];
+    $postId = $fixture['post']['publication_id'];
+    $expired = $plan;
+    $expired['plans'] = array_values(array_filter($expired['plans'], static fn(array $row): bool => $row['hotel_id'] !== $hotel));
+    $expired['eligible_hotels'] = count($expired['plans']);
+    $expired['held'][] = ['hotel_id'=>$hotel,'reason'=>'observation_outside_36h'];
+
+    $before = promotedPriceJournalIdentity($fixture['path']);
+    $registry = promotedPriceRegistryState($fixture['pdo']);
+    $fixture['pdo']->exec('PRAGMA query_only=ON');
+    $reads = 0;
+    $preview = $fixture['public'];
+    $admitted = true;
+    $revokeDuringRead = false;
+    $reader = static function (string $platform, string $url) use ($fixture, &$preview, &$reads, &$admitted, &$revokeDuringRead): array {
+        promotedPriceCheck($platform === 'telegram' && $url === $fixture['url'], 'expired_receipt_target_changed');
+        $reads++;
+        if ($revokeDuringRead) $admitted = false;
+        return $preview;
+    };
+    $guard = static function () use (&$admitted): void {
+        if (!$admitted) throw new RuntimeException('fixture_window_revoked');
+    };
+    $writer = new PromotedHotelPriceWriter($fixture['pdo'], $fixture['registry'], $fixture['directory'], $reader, $guard);
+    promotedPriceCheck($writer->run($expired, $feedHash, true, null, []) === [] && $reads === 0, 'expired_receipt_escaped_scope');
+    $freshPlanWithExpiredOffer = $writer->run($plan, $feedHash, true, null, [$postId]);
+    promotedPriceCheck(($freshPlanWithExpiredOffer[0]['reason'] ?? null) === 'offer_expired_before_write' && $reads === 0,
+        'fresh_plan_accepted_expired_price');
+
+    $inspect = $writer->run($expired, $feedHash, false, null, [$postId]);
+    promotedPriceCheck(array_column($inspect,'result') === ['previous_edit_pending'] && $reads === 1
+        && promotedPriceJournalIdentity($fixture['path']) === $before, 'expired_receipt_inspection_changed_journal');
+
+    $preview['buttons'][0]['url'] = 'https://t.me/fixture_bot?start=p_foreign';
+    $mismatch = $writer->run($expired, $feedHash, true, null, [$postId]);
+    promotedPriceCheck(array_column($mismatch,'result') === ['provider_verified_public_pending']
+        && ($mismatch[0]['reason'] ?? null) === 'public_telegram_button_unverified'
+        && promotedPriceJournalIdentity($fixture['path']) === $before, 'expired_receipt_closed_with_wrong_button');
+
+    $preview = $fixture['public'];
+    $revokeDuringRead = true;
+    $revoked = $writer->run($expired, $feedHash, true, null, [$postId]);
+    promotedPriceCheck(array_column($revoked,'result') === ['window_closed_before_write']
+        && ($revoked[0]['pending_result'] ?? null) === 'provider_verified_public_pending'
+        && promotedPriceJournalIdentity($fixture['path']) === $before, 'expired_receipt_closed_in_revoked_window');
+
+    $revokeDuringRead = false;
+    $admitted = true;
+    $applied = $writer->run($expired, $feedHash, true, null, [$postId]);
+    $verified = json_decode(file_get_contents($fixture['path']), true, 16, JSON_THROW_ON_ERROR);
+    $after = promotedPriceJournalIdentity($fixture['path']);
+    promotedPriceCheck(array_column($applied,'result') === ['previous_edit_reconciled'] && $reads === 4
+        && $verified === array_replace($fixture['receipt'], ['state'=>'verified']),
+        'expired_receipt_did_not_close_with_original_identity');
+    $admitted = false;
+    promotedPriceCheck($writer->run($expired, $feedHash, true, null, [$postId]) === [] && $reads === 4
+        && promotedPriceJournalIdentity($fixture['path']) === $after && promotedPriceRegistryState($fixture['pdo']) === $registry,
+        'expired_receipt_replayed_or_changed_registry');
+}, '-40 hours');
+
+
 echo "promoted hotel price editor regression passed\n";

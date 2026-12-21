@@ -145,8 +145,10 @@ final class PromotedHotelPriceWriter
     }
 
     /** Validate the entire plan before the first native edit, including hotels held for lack of a price. */
-    public static function jobsForPlan(array $plan, string $feedHash, string $targetBytes, ?int $maxPublicationId = null): array
-    {
+    public static function jobsForPlan(
+        array $plan, string $feedHash, string $targetBytes, ?int $maxPublicationId = null,
+        bool $includeExpiredTelegramReceipts = false,
+    ): array {
         self::need(($plan['targets_sha256'] ?? null) === hash('sha256', $targetBytes)
             && ($plan['feed_sha256'] ?? null) === $feedHash, 'price_plan_mismatch');
         $rows = json_decode($targetBytes, true, 32, JSON_THROW_ON_ERROR);
@@ -195,11 +197,17 @@ final class PromotedHotelPriceWriter
             && is_array($plan['plans'] ?? null) && array_is_list($plan['plans'])
             && is_array($plan['held'] ?? null) && array_is_list($plan['held'])
             && ($plan['eligible_hotels'] ?? null) === count($plan['plans']), 'price_plan_mismatch');
+        $receiptChecks = [];
         foreach ($plan['held'] as $held) {
             $hotel = $held['hotel_id'] ?? null;
             self::need(is_int($hotel) && isset($targets[$hotel]) && is_string($held['reason'] ?? null)
                 && $held['reason'] !== '' && (($targets[$hotel] === []) === ($held['reason'] === 'all_targets_held')),
                 'price_plan_mismatch');
+            $telegram = $targets[$hotel]['telegram'] ?? null;
+            if ($includeExpiredTelegramReceipts && $telegram !== null && $held['reason'] === 'observation_outside_36h') {
+                $receiptChecks[] = ['hotel'=>$hotel, 'platform'=>'telegram', 'publication'=>$telegram['publication_id'],
+                    'url'=>$telegram['url'], 'price_block'=>null];
+            }
             unset($targets[$hotel]);
         }
         $jobs = [];
@@ -227,6 +235,7 @@ final class PromotedHotelPriceWriter
             unset($targets[$hotel]);
         }
         self::need($targets === [], 'price_plan_mismatch');
+        $jobs = array_merge($jobs, $receiptChecks);
         if ($maxPublicationId !== null) {
             $jobs = array_values(array_filter($jobs, static fn(array $job): bool =>
                 $job['platform'] === 'max' && $job['publication'] === $maxPublicationId));
@@ -240,7 +249,7 @@ final class PromotedHotelPriceWriter
     {
         $targetBytes = file_get_contents(self::TARGET_FILE);
         self::need(is_string($targetBytes), 'promoted_targets_unavailable');
-        $jobs = self::jobsForPlan($plan, $feedHash, $targetBytes, $maxPublicationId);
+        $jobs = self::jobsForPlan($plan, $feedHash, $targetBytes, $maxPublicationId, $maxPublicationId === null);
         if ($allowedPublicationIds !== null) {
             self::need(array_is_list($allowedPublicationIds), 'invalid_publication_scope');
             $allowed = [];
@@ -260,9 +269,11 @@ final class PromotedHotelPriceWriter
             $attempted = false;
             $unresolved = null;
             try {
-                if ($apply) $this->checkWindow();
-                $item += $this->update($item['publication'], $item['platform'], $item['url'], $item['hotel'],
+                if ($apply && $block !== null) $this->checkWindow();
+                $result = $this->update($item['publication'], $item['platform'], $item['url'], $item['hotel'],
                     $block, $apply, $attempted, $unresolved, $buttonHash);
+                if ($result === []) continue;
+                $item += $result;
             } catch (PromotedHotelPriceWindowClosed $error) {
                 if ($unresolved !== null) $item['pending_result'] = $unresolved;
                 $out[] = $item + ['result'=>'window_closed_before_write', 'reason'=>$error->getMessage()];
@@ -290,7 +301,7 @@ final class PromotedHotelPriceWriter
         }
     }
 
-    private function update(int $id, string $platform, string $url, int $hotel, string $block, bool $apply,
+    private function update(int $id, string $platform, string $url, int $hotel, ?string $block, bool $apply,
         bool &$attempted, ?string &$unresolved = null, ?string $buttonHash = null): array
     {
         $prior = $this->readJournal($id);
@@ -298,7 +309,12 @@ final class PromotedHotelPriceWriter
             $unresolved = 'unknown_after_write';
             throw new RuntimeException('previous_price_edit_unknown');
         }
-        if (($prior['state'] ?? null) === 'provider_verified') $unresolved = 'provider_verified_public_pending';
+        if (($prior['state'] ?? null) === 'provider_verified') {
+            $unresolved = 'provider_verified_public_pending';
+            if ($block === null && $apply) $this->checkWindow();
+        } elseif ($block === null) {
+            return [];
+        }
         $post = $this->registry->publication($id);
         $channel = $platform === 'max' ? self::MAX_CHANNEL : self::TG_CHANNEL;
         self::need(is_array($post) && $post['project_key'] === 'anytour' && $post['platform'] === $platform
@@ -316,11 +332,11 @@ final class PromotedHotelPriceWriter
         $check->execute([$id]);
         self::need($post['state'] === 'sent' && (int)$check->fetchColumn() === 0, 'original_operation_held');
 
-        $observed = self::observed($block);
-        self::need($observed <= time() && time() - $observed < 129600, 'offer_expired_before_write');
+        $observed = $block === null ? null : self::observed($block);
+        self::need($observed === null || ($observed <= time() && time() - $observed < 129600), 'offer_expired_before_write');
         $published = $this->readPublicPost($platform, $url);
         self::need($published['caption'] === $snapshot['text'], 'public_caption_differs_from_registry');
-        $new = self::revision($snapshot['text'], $block, $platform === 'telegram');
+        $new = $block === null ? null : self::revision($snapshot['text'], $block, $platform === 'telegram');
         // Close the original edit against its own public image before considering a new offer.
         if (($prior['state'] ?? null) === 'provider_verified') {
             self::need(($prior['platform'] ?? null) === $platform && ($prior['hotel'] ?? null) === $hotel
@@ -353,6 +369,7 @@ final class PromotedHotelPriceWriter
                 return ['result'=>$apply ? 'previous_edit_reconciled' : 'previous_edit_pending', 'public_verified'=>true];
             }
         }
+        self::need($new !== null && $observed !== null, 'offer_required_before_write');
         if ($new === $snapshot['text']) return ['result'=>'already_current', 'public_verified'=>true];
         $channelKey = $platform.':'.(int)$post['channel']['config_version'];
         if (!isset($this->channelsVerified[$channelKey])) {
