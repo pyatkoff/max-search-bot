@@ -153,12 +153,12 @@ function monitor_hook_prepare_history($stream,string $path,string $bundleSha,?in
         && monitor_hook_journal_generation($stream,$path)===$generation ? 'prepared' : 'changed';
 }
 
-/** The compiled #2191 prefix includes the complete history validator,
+/** The compiled #2208 prefix includes the complete history validator,
  * replay policy, TV1582 checks and cursor codec. A different prefix must
  * rebuild from the original journal. No reader accepts an old SHA directly. */
 function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,string $installed):?array
 {
-    $previous='a6b081358a5f2b704a05e741406f30305e41ef01148f2251365575299383b39e';
+    $previous='7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e';
     if ($bundleSha===$previous || realpath($installed)!==$installed || !is_file($installed)) return null;
     $source=file_get_contents($installed,false,null,0,2000001);
     if (!is_string($source) || strlen($source)>2000000 || hash('sha256',$source)!==$bundleSha
