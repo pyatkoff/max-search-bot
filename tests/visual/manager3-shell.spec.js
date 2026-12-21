@@ -3420,6 +3420,10 @@ async function openLiveGhost(page,width,hold) {
   const messages=Array.from({length:32},(_,i)=>({id:i+1,conversation_id:7,sender_type:'customer',
     text:'Реплика '+(i+1),created_at:stamp(180000)}));
   const second=[{id:65,conversation_id:8,sender_type:'customer',text:'Другой клиент',created_at:stamp(180000)}];
+  const digest=last=>String(last).padStart(64,'c');
+  const projection=(id,last,draft)=>({ok:true,viewer_id:2,current_source_id:draft?last:null,
+    ghost_audit:draft?{state:'ready',draft,viewer_id:2,conversation_id:id,latest_message_id:last,
+      last_tourist_message_id:last,expires_at:'9999-12-31 23:59:59',ghost_id:last.toString(16).padStart(64,'0')}:null});
   let pending=0,undecided=0;
   const state={errors,reads:[],checks:[],events:[],draft:'Ранний вариант',add(text) {
     messages.push({id:messages.length+1,conversation_id:7,sender_type:'customer',text,created_at:stamp(0)});
@@ -3436,10 +3440,8 @@ async function openLiveGhost(page,width,hold) {
     const last=active.at(-1).id,draft=id===7 ? state.draft : state.other;
     pending=id===7&&!draft ? last : 0;
     undecided=draft?0:last;
-    return route.fulfill({headers,json:{ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},
-      messages:active,current_source_id:draft?last:null,ghost_audit:draft?{state:'ready',draft,
-        viewer_id:2,conversation_id:id,latest_message_id:last,last_tourist_message_id:last,
-        expires_at:'9999-12-31 23:59:59',ghost_id:last.toString(16).padStart(64,'0')}:null}});
+    return route.fulfill({headers:state.compact?{...headers,'X-Manager3-Transcript':digest(last)}:headers,
+      json:{...projection(id,last,draft),conversation,history:{mode:'latest',has_more:false},messages:active}});
   });
   await page.route('https://manager.invalid/manager/api.php',async route=>{
     const request=route.request(),body=request.postDataJSON();
@@ -3453,6 +3455,7 @@ async function openLiveGhost(page,width,hold) {
     const waiting=id===7&&last===pending;
     expect(body).toEqual({action:'ghost_watch',cabinet:'manager3',csrf:'a'.repeat(48),foreground:true,
       ...(last===undecided?{include_decision:true}:{}),
+      ...(waiting&&state.compact?{transcript_digest:digest(last)}:{}),
       conversation_id:id,latest_message_id:last,...(waiting?{await_ready:true,deadline_hint:true}:{})});
     expect([7,8]).toContain(id);
     state.checks.push([id,last]);
@@ -3461,8 +3464,10 @@ async function openLiveGhost(page,width,hold) {
     if(waited)await state.onWait();
     const changed=last!==(id===7?messages.at(-1).id:65);
     const decision=!changed && id===7 && body.include_decision && state.decision;
-    if(decision)pending=undecided=0;
+    const compact=waiting && state.compact && !changed && !!state.draft;
+    if(decision || compact)pending=undecided=0;
     return route.fulfill({headers,json:{ok:true,changed,ready:!changed && !!(id===7?state.draft:state.other),
+      ...(compact?{ghost_read:{digest:digest(last),result:{...projection(id,last,state.draft),same_transcript:true}}}:{}),
       ...(waited?{waited:true}:{}),...(decision?{decision}:{})}});
   });
   await page.setViewportSize({width,height:800});
@@ -3490,6 +3495,7 @@ for(const width of [390,430,768,1440]) {
 
   base('Manager3 live Ghost shows the new text alongside a focused manual answer at '+width,async({page})=>{
     const state=await openLiveGhost(page,width);
+    state.compact=width===390 || width===1440;
     await page.locator('.m3in-write').click();
     const dialog=page.locator('.m3in-compose'),field=dialog.getByRole('textbox',{name:'Ответ туристу'});
     const idea=dialog.locator('.m3in-idea'),toggle=dialog.locator('.m3in-compare');
@@ -3517,7 +3523,7 @@ for(const width of [390,430,768,1440]) {
     await toggle.click();
     await expect(idea).toBeHidden();
     await expect(field).toHaveValue(manual);
-    expect(state.reads).toEqual([7,7,7,7]);
+    expect(state.reads).toEqual(state.compact?[7,7,7]:[7,7,7,7]);
     expect(state.errors).toEqual([]);
   });
 }
