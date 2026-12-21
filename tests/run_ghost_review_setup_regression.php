@@ -121,3 +121,5 @@ $pdo->commit();
 $before=$row();
 setupCheck(!$run('prepare')['ok']&&!$run('apply',$box)['ok']&&$run('status')['team_state']==='manual'
     &&$row()===$before,'administrator selection remains authoritative');
+
+require_once __DIR__.'/support/ghost-astra-import.php';

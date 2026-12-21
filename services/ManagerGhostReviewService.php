@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/ManagerGhostReviewSource.php';
 require_once __DIR__.'/ManagerGhostReviewTeam.php';
+require_once __DIR__.'/ManagerGhostAstraService.php';
 require_once __DIR__.'/ManagerConversationAccessPolicy.php';
 
 /** This service writes only the review roster and verdicts. Never wake a draft worker. */
@@ -113,9 +114,20 @@ final class ManagerGhostReviewService
             AND p.ghost_id IS NOT NULL AND p.status='ready'
             AND p.purpose='background' AND (c.source_id IS NULL OR c.source_id=0 OR s.id IS NOT NULL) ";
 
-    private static function archive(): string
+    public static function archive(): string
     {
         return self::ARCHIVE.' AND NOT '.InternalOwnerDialogueScope::conversationSql('c');
+    }
+
+    /** Bind imports to the same validated, redacted version that humans see. */
+    public static function retained(PDO $pdo,string $job): ?array
+    {
+        if(PHP_SAPI!=='cli'||!$pdo->inTransaction())return null;
+        $service=new self($pdo,0,false);
+        $row=$service->rows(self::FIELDS.',p.proposal_sha256 '.self::archive().' AND p.job_id=?',[$job])[0]??null;
+        $item=$row?$service->view($row):null;
+        return $item?['revision'=>$item['revision']]+array_intersect_key($row,
+            array_flip(['proposal_sha256','packet_sha256','instruction_revision','source_id','channel'])):null;
     }
 
     /** Metadata only. Packet integrity and redaction are checked on display. */
@@ -266,6 +278,9 @@ final class ManagerGhostReviewService
 
     private function overview(array $input,bool $reviewer): array
     {
+        $filter=$input['filter']??'';
+        if(!in_array($filter,['','astra_diff'],true))return self::error('invalid_request');
+        $differences=$filter==='astra_diff';
         $result=['ok'=>true,'reviewer'=>$reviewer,'cases'=>[],'next_cursor'=>null]+ManagerGhostReviewTeam::read($this->pdo);
         $where='';
         $args=[];
@@ -277,6 +292,10 @@ final class ManagerGhostReviewService
             if(count($prev)!==1)return self::error('case_changed');
             $where=' AND (p.prepared_at,p.latest_message_id,p.job_id)<(?,?,?)';
             $args=array_values($prev[0]);
+        }
+        if($differences){
+            $where.=ManagerGhostAstraService::differences($reviewer);
+            if($reviewer)$args[]=$this->actor;
         }
         $result['total']=self::archiveCount($this->pdo);
         $rows=$this->rows(self::FIELDS.self::archive().$where.'
@@ -315,6 +334,11 @@ final class ManagerGhostReviewService
             r.participant,m.display_name FROM manager_ghost_reviews r JOIN managers m ON m.id=r.reviewer_id
             WHERE r.job_id IN ($marks) ORDER BY r.reviewer_id",array_column($rows,'job_id'));
         foreach($ratings as $rating)$assigned[$rating['job_id']][]=$rating;
+        $grades=[];
+        foreach($this->rows("SELECT job_id,case_revision,verdict,reason,model,graded_at FROM manager_ghost_astra_reviews
+            WHERE job_id IN ($marks) AND model='gpt-6.3-astra' AND rubric='ghost-v1'",array_column($rows,'job_id')) as $grade){
+            $grades[$grade['job_id']][$grade['case_revision']]=$grade;
+        }
         foreach($rows as $row){
             $item=$this->view($row);
             if(!$item)continue;
@@ -330,11 +354,14 @@ final class ManagerGhostReviewService
             }
             $item['blind']=$blind;
             if($blind){
+                if($differences)continue;
                 $result['cases'][]=$item+['votes'=>[],'waiting'=>[],'unavailable'=>0,'pending'=>4,'disputed'=>false];
                 continue;
             }
-            $result['cases'][]=$item+$this->summary($ratings,$item['revision'],
+            $summary=$this->summary($ratings,$item['revision'],
                 $reviewers,$visible,$job,$result['team_state']==='incomplete');
+            $summary=ManagerGhostAstraService::compare($summary,$grades[$job][$item['revision']]??null);
+            if(!$differences||($summary['astra']['different']??0)>0)$result['cases'][]=$item+$summary;
         }
         return $result;
     }
