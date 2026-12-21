@@ -73,6 +73,68 @@ $many['as_of_message_id'] = 30;
 $pass2 = GhostLabTripHints::inspect($many, $pass['cursor']);
 checkTrip(array_column($pass2['window'], 'id') === [24,25,26,27,28,30], 'five prior turns');
 checkTrip(!GhostLabTripHints::inspect($many, $cursor)['proposals'], 'two competing deltas');
+// Splitting the replay across turns must not turn a conflict into an unconditional new fact.
+$stream = new GhostLabTripHints();
+$stream->advance($ctx);
+$combined = $stream->advance($next);
+$revisions = $combined['review']['budget']['candidates'] ?? [];
+checkTrip($combined['status'] === 'review' && !$combined['proposals']
+    && array_column($revisions, 'source_message_id') === [20,24]
+    && array_column($revisions, 'status') === ['tentative','conditional']
+    && array_column($revisions,'quote') === [$ctx['messages'][3]['text'],$next['messages'][4]['text']], 'cross-turn correction');
+checkTrip($stream->advance($next)['status'] === 'unchanged', 'duplicate inserted during review');
+$long = $next;
+foreach (range(25,30) as $id) $long['messages'][] = turn($id, 'Уточняю', 'manager');
+$long['messages'][] = turn(31, 'На 7 ночей');
+$long['as_of_message_id'] = 31;
+$pending = $stream->advance($long);
+checkTrip($pending['status'] === 'review' && $pending['review']['budget']['candidates'] === $revisions
+    && $pending['review']['pending']['nights']['source_message_id'] === 31 && !$pending['proposals'], 'lost review');
+$long['messages'][] = turn(32, 'Нет, бюджет прежний');
+$long['as_of_message_id'] = 32;
+$more = $stream->advance($long);
+checkTrip(!in_array(20,array_column($more['window'],'id'),true) && $more['review']['unresolved'] === [32]
+    && $more['review']['budget']['candidates'] === $revisions, 'older source fell out of state');
+$long['messages'][3]['text'] = 'Бюджет до 500 тыс';
+checkTrip($stream->advance($long)['status'] === 'rebase' && $stream->advance($next)['cursor'] === null, 'stale reuse');
+$stream = new GhostLabTripHints();
+$stream->advance($ctx);
+$condition = $next;
+$condition['messages'][4]['text'] = 'Только если на 10 ночей';
+$held = $stream->advance($condition);
+checkTrip($held['status'] === 'review' && !$held['proposals'] && $held['review']['unresolved'] === [24]
+    && $held['review']['pending']['budget']['source_message_id'] === 20, 'split condition lost');
+$stream = new GhostLabTripHints();
+$stream->advance($ctx);
+$stream->advance(array_replace($many,['messages'=>array_slice($many['messages'],0,-1),'as_of_message_id'=>28]));
+$split = $stream->advance($many);
+checkTrip(array_column($split['review']['nights']['candidates'],'source_message_id') === [28,30]
+    && $split['review']['pending']['budget']['source_message_id'] === 20, 'incremental conflict');
+$profile = $ctx;
+$profile['request_profile']['fields']['budget'] = ['value'=>'220 тысяч','citation'=>['message_id'=>10]];
+$stream = new GhostLabTripHints();
+$protected = $stream->advance($profile);
+checkTrip($protected['review']['budget']['previous'] === '220 тысяч'
+    && $protected['review']['budget']['previous_source_message_id'] === 10, 'saved source missing');
+$profile['request_profile']['fields']['budget']['value'] = '900 тысяч';
+checkTrip($stream->advance($profile)['status'] === 'rebase', 'profile changed without version');
+foreach ([4,6,8] as $turns) {
+    $stream = new GhostLabTripHints();
+    $batch = new GhostLabTripHints();
+    $stream->advance($ctx);
+    $batch->advance($ctx);
+    $seq = $ctx;
+    for ($i=1; $i<$turns; ++$i) {
+        $seq['messages'][] = turn(20+2*$i-1, 'Уточните условие', 'manager');
+        $seq['messages'][] = turn(20+2*$i, ['10 ночей','Бюджет до 300 тысяч','Только если на 10 ночей'][$i%3]);
+        $seq['as_of_message_id'] = 20+2*$i;
+        $step = $stream->advance($seq);
+        checkTrip($stream->advance($seq)['status'] === 'unchanged', 'duplicate step '.$i);
+    }
+    $all = $batch->advance($seq);
+    checkTrip($step['review'] === $all['review'] && $step['cursor'] === $all['cursor']
+        && !$step['proposals'] && $step['status'] === 'review', 'different state at '.$turns.' turns');
+}
 foreach (['text_truncated'=>true, 'media_unread'=>true, 'sender_type'=>'manager', 'id'=>20, 'text'=>'/start'] as $key=>$value) {
     $bad = $next;
     $bad['messages'][4][$key] = $value;

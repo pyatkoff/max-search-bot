@@ -7,6 +7,22 @@ if (PHP_SAPI !== 'cli') exit;
 final class GhostLabTripHints
 {
     private const STOP = ['status'=>'rebase', 'cursor'=>null, 'window'=>[], 'proposals'=>[], 'review'=>[]];
+    private ?array $state = null;
+
+    /** One instance per authorized replay. After a scope change only an independently checked new replay may start. */
+    public function advance(array $context): array
+    {
+        if (($this->state['status'] ?? null) === 'rebase') return self::STOP;
+        $review = $this->state['review'] ?? [];
+        $pending = $review['pending'] ?? $this->state['proposals'] ?? [];
+        unset($review['pending']);
+        $step = self::evaluate($context, $this->state['cursor'] ?? null, $pending, $review);
+        // A redelivery emits no delta and cannot clear earlier candidates or unresolved conditions.
+        if ($step['status'] !== 'unchanged') {
+            $this->state = array_intersect_key($step, array_flip(['status','cursor','proposals','review']));
+        }
+        return $step;
+    }
 
     /**
      * First call considers only the focal message. A cursor binds a replay to the same
@@ -14,6 +30,11 @@ final class GhostLabTripHints
      * On rebase, recheck trip membership and the complete source before starting again.
      */
     public static function inspect(array $context, ?array $previous = null): array
+    {
+        return self::evaluate($context, $previous, [], []);
+    }
+
+    private static function evaluate(array $context, ?array $previous, array $proposals, array $review): array
     {
         $p = $context['request_profile'] ?? null;
         $messages = $context['messages'] ?? null;
@@ -29,7 +50,7 @@ final class GhostLabTripHints
             || count($messages) > 120 || ($context['ghost_trip_state']['boundary_message_id'] ?? $boundary) !== $boundary
         ) return self::STOP;
 
-        $scope = [$cid, $p['trip_id'], $p['version'], $boundary, $p['profile_sha256']];
+        $scope = [$cid, $p['trip_id'], $p['version'], $boundary, $p['profile_sha256'], $p['fields']];
         $digest = hash('sha256', serialize($scope));
         $rows = [];
         $last = 0;
@@ -58,7 +79,6 @@ final class GhostLabTripHints
         $cursor = ['id'=>$last, 'digest'=>$digest];
         if ($start === count($rows)) return ['status'=>'unchanged', 'cursor'=>$cursor] + self::STOP;
         $window = array_slice($rows, max(0, $start - 5));
-        $proposals = $review = [];
         foreach (array_slice($rows, $start) as $row) {
             if ($row['sender_type'] !== 'customer') continue;
             $hint = self::literal(trim($row['text']));
@@ -70,6 +90,7 @@ final class GhostLabTripHints
             $entry = ['status'=>$status, 'source_message_id'=>$row['id'], 'quote'=>trim($row['text'])];
             if (array_key_exists($key, $p['fields']) || isset($proposals[$key]) || isset($review[$key])) {
                 $review[$key] ??= ['previous'=>$p['fields'][$key]['value'] ?? null,
+                    'previous_source_message_id'=>$p['fields'][$key]['citation']['message_id'] ?? null,
                     'candidates'=>isset($proposals[$key]) ? [$proposals[$key]] : []];
                 $review[$key]['candidates'][] = $entry;
                 unset($proposals[$key]);
@@ -77,7 +98,7 @@ final class GhostLabTripHints
                 $proposals[$key] = $entry;
             }
         }
-        // A later correction or condition can qualify any earlier suggestion in this batch.
+        // A later correction or condition can qualify even an earlier, out-of-window suggestion.
         if ($review) {
             $review['pending'] = $proposals;
             $proposals = [];

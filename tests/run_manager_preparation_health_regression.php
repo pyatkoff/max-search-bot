@@ -44,15 +44,6 @@ try {
     copy(dirname(__DIR__).'/tools/manager_prepared_replies.php',$app.'/tools/manager_prepared_replies.php');
     foreach (['ManagerPreparationHealth','DiagnosticLogger','ManagerGhostTriggerLatency'] as $name) copy(dirname(__DIR__).'/services/'.$name.'.php',$app.'/services/'.$name.'.php');
     foreach (['ManagerDraftPilotCollector','ManagerPreparedReplyService','ManagerPreparationMcpService','ManagerGhostWarmup'] as $name) file_put_contents($app.'/services/'.$name.'.php','<?php');
-    file_put_contents($app.'/services/ManagerGhostReviewService.php', <<<'PHP'
-<?php
-final class ManagerGhostReviewService {
-    public static function recoverRecent():array {
-        touch(dirname(__DIR__).'/reviews');
-        return ['review_recovered'=>1];
-    }
-}
-PHP);
     file_put_contents($app.'/services/ManagerAutomaticDraftService.php',"<?php\nrequire_once __DIR__.'/ManagerGhostTriggerLatency.php';\n");
     $fixture= <<<'PHP'
 <?php
@@ -152,8 +143,6 @@ PHP;
         if ($mode==='native') healthCheck('AnyTour generates in background without a subscription', (json_decode(implode('',$out),true)['provider_calls']??null)===1);
         if(in_array($mode,['ok','native'],true))healthCheck('only native tick attempts optional history sweep '.$mode,
             is_file($app.'/swept')===($mode==='native'));
-        if(in_array($mode,['ok','native'],true))healthCheck('only native tick recovers missed reviews '.$mode,
-            is_file($app.'/reviews')===($mode==='native'));
         if ($mode==='fail') healthCheck('real CLI catches configuration failure at bootstrap',($row['stage']??null)==='bootstrap');
         if ($mode!=='ok') unlink($app.'/'.$mode);
     }

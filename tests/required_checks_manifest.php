@@ -182,6 +182,7 @@ return [
         'php tests/run_virtual_reply_control_cli_regression.php',
         'php tests/run_virtual_reply_mcp_regression.php',
         'php tests/run_manager_draft_pilot_collector_regression.php',
+        'php tests/run_ghost_review_setup_regression.php',
         'php tests/run_manager_prepared_reply_regression.php',
         'php tests/run_manager_assistant_regression.php',
         'node tests/run_manager_assistant_behavior_regression.js',

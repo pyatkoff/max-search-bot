@@ -1,0 +1,211 @@
+name: Set up Ghost review team
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Read status, obtain a temporary public key, or import one encrypted team
+        type: choice
+        options: [status, prepare, apply]
+        required: true
+        default: status
+      expected_application_sha:
+        description: Full accepted application SHA
+        type: string
+        required: true
+      encrypted_envelope:
+        description: Apply only. Standard base64 of the sodium sealed box. Never enter names or IDs.
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.repository == 'pyatkoff/max-search-bot' && github.repository_id == '1342493152' &&
+      github.actor == 'pyatkoff' && github.actor_id == '226193297' &&
+      github.repository_owner_id == github.actor_id &&
+      github.triggering_actor == github.actor && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: sodium, pdo_sqlite, mbstring
+          coverage: none
+      - name: Check the fixed team import on synthetic data
+        run: php tests/run_ghost_review_setup_regression.php
+
+  setup:
+    needs: regression
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.repository == 'pyatkoff/max-search-bot' && github.repository_id == '1342493152' &&
+      github.actor == 'pyatkoff' && github.actor_id == '226193297' &&
+      github.repository_owner_id == github.actor_id &&
+      github.triggering_actor == github.actor && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the exact checkout against current main
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash tools/verify_deploy_main_provenance.sh
+
+      - name: Resolve accepted repository and application
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/deployment_release.js resolve-consumer >> "$GITHUB_OUTPUT"
+
+      - name: Require accepted installed source and bounded sealed input before credentials
+        env:
+          REPOSITORY_SHA: ${{ steps.release.outputs.repository_sha }}
+          APPLICATION_SHA: ${{ steps.release.outputs.application_sha }}
+          READY: ${{ steps.release.outputs.ready }}
+          PERFORM_ACTIONS: ${{ steps.release.outputs.perform_actions }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$READY" = true
+          test "$PERFORM_ACTIONS" = true
+          test "$GITHUB_SHA" = "$REPOSITORY_SHA"
+          python3 -I - <<'PY'
+          import base64, json, os, re, sys
+          # Never interpolate a dispatch input in shell source or render it in step logs.
+          try:
+              with open(os.environ['GITHUB_EVENT_PATH']) as event:
+                  data = json.load(event)['inputs']
+              operation = data['operation']
+              raw = data.get('encrypted_envelope', '')
+              sha = data['expected_application_sha']
+              if not re.fullmatch('[0-9a-f]{40}', sha) or sha != os.environ['APPLICATION_SHA']:
+                  raise ValueError()
+              if operation == 'apply':
+                  if not isinstance(raw, str) or not 68 <= len(raw) <= 8192:
+                      raise ValueError()
+                  box = base64.b64decode(raw, validate=True)
+                  if len(box) <= 48 or base64.b64encode(box).decode() != raw:
+                      raise ValueError()
+              elif operation not in ('status', 'prepare') or raw != '':
+                  raise ValueError()
+          except Exception:
+              sys.exit('ghost_setup=invalid_request')
+          PY
+
+      - name: Run the fixed command once and publish only verified metadata
+        env:
+          APPLICATION_SHA: ${{ steps.release.outputs.application_sha }}
+          DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && "$DEPLOY_USER" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          work="$(mktemp -d "$RUNNER_TEMP/ghost-setup.XXXXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          if [[ "$KEY_VALUE" == *'PRIVATE KEY'* ]]; then
+            printf '%s\n' "$KEY_VALUE" | sed 's/\\n/\n/g' | tr -d '\r' > "$work/key"
+          else
+            printf '%s' "$KEY_VALUE" | base64 --decode > "$work/key"
+          fi
+          unset KEY_VALUE
+          ssh-keygen -y -f "$work/key" </dev/null >/dev/null 2>&1
+          # Same STANDBY application host pin as manager2-ui-package.yml.
+          ssh-keyscan -T 8 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [[ "$fingerprint" == 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]]; then printf '%s\n' "$line"; fi
+            done > "$work/known_hosts"
+          test -s "$work/known_hosts"
+          python3 -I - "$work" <<'PY'
+          import base64, json, os, re, subprocess, sys
+
+          def checked(raw, operation):
+              if len(raw) > 1024:
+                  raise ValueError()
+              obj = json.loads(raw)
+              if obj.get('ok') is not True:
+                  raise ValueError()
+              if operation == 'prepare':
+                  if set(obj) != {'ok','state','public_key','setup_until'} or obj['state'] != 'prepared':
+                      raise ValueError()
+                  key = base64.b64decode(obj['public_key'], validate=True)
+                  if len(key) != 32 or base64.b64encode(key).decode() != obj['public_key']:
+                      raise ValueError()
+                  if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', obj['setup_until']):
+                      raise ValueError()
+              elif operation == 'status':
+                  bounds = {'team_size':4,'team_revision':4294967295,'active_managers':2**63-1,'archive_count':2**63-1,
+                            'ready_reviewers':4,'distinct_next':4}
+                  if set(obj) != {'ok','state','setup_state','team_state',*bounds} or obj['state'] != 'status':
+                      raise ValueError()
+                  if obj['team_state'] not in ('pending','auto','manual','incomplete'):
+                      raise ValueError()
+                  if obj['setup_state'] not in ('not_prepared','already_configured','expired','setup_sha_mismatch','prepared'):
+                      raise ValueError()
+                  if any(type(obj[k]) is not int or not 0 <= obj[k] <= limit for k,limit in bounds.items()):
+                      raise ValueError()
+              elif operation != 'apply' or obj != {'ok':True,'state':'applied'}:
+                  raise ValueError()
+              return json.dumps(obj, separators=(',',':'))
+
+          def invoke(operation, payload=b''):
+              if operation not in ('status','prepare','apply') or not re.fullmatch('[0-9a-f]{40}', sha):
+                  raise ValueError()
+              root = '/var/www/anytoour/data/www/app.anytoour.ru'
+              command = (f'cd {root} && test "$(git rev-parse HEAD)" = {sha} && '
+                         'git diff --quiet HEAD -- tools/setup_ghost_review_team.php services && '
+                         f'exec php tools/setup_ghost_review_team.php {operation} --expected-sha={sha}')
+              result = subprocess.run(ssh+[command], input=payload, stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, timeout=60, check=True)
+              print(checked(result.stdout, operation), flush=True)
+
+          work = sys.argv[1]
+          sha = os.environ['APPLICATION_SHA']
+          ssh = ['ssh','-T','-F','/dev/null','-i',work+'/key','-o','BatchMode=yes','-o','IdentitiesOnly=yes',
+                 '-o','ConnectTimeout=10','-o','StrictHostKeyChecking=yes','-o','GlobalKnownHostsFile=/dev/null',
+                 '-o','UserKnownHostsFile='+work+'/known_hosts','--',os.environ['DEPLOY_USER']+'@'+os.environ['DEPLOY_HOST']]
+          operation = None
+          try:
+              with open(os.environ['GITHUB_EVENT_PATH']) as event:
+                  data = json.load(event)['inputs']
+              operation = data['operation']
+              payload = data['encrypted_envelope'].encode('ascii') if operation == 'apply' else b''
+              invoke(operation, payload)
+          except Exception:
+              # No remote error text, arguments, or uncontrolled output in the public run.
+              # Read the state once after an uncertain change. Never repeat the mutation.
+              if operation in ('prepare', 'apply'):
+                  try:
+                      invoke('status')
+                  except Exception:
+                      print('ghost_setup_status=unavailable')
+              sys.exit('ghost_setup=unconfirmed')
+          PY
