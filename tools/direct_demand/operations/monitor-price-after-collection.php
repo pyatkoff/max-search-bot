@@ -26,7 +26,10 @@ function hook_runtime():string {
     $pins=json_decode(base64_decode(HOOK_RUNTIME_PINS_B64,true),true,32,JSON_THROW_ON_ERROR);
     hook_need(is_array($pins)&&count($pins)===23,'hook_publishing_surface_changed');
     $hashes=explode("\n",hook_git(array_merge(['hash-object','--'],array_keys($pins)),'hook_publishing_surface_changed'));
-    hook_need($hashes===array_values($pins),'hook_publishing_surface_changed');
+    hook_need(count($hashes)===count($pins),'hook_publishing_surface_changed');
+    foreach(array_keys($pins) as $index=>$path){
+        hook_need(monitor_price_surface_blob(true,$path,$pins[$path],$hashes[$index]),'hook_publishing_surface_changed');
+    }
     return $head;
 }
 /** Aggregate elapsed stage time, including a stage that fails. No extra I/O. */
@@ -278,7 +281,7 @@ function hook_preload_context(array $rows,PDO $db,ChannelPostRegistryService $re
     return ['proofs'=>$proofs,'publications'=>$publications,'errors'=>$errors];
 }
 
-function hook_context(array $row,ChannelPostRegistryService $registry,?array $preloaded=null,bool $telegram=false):array {
+function hook_context(array $row,ChannelPostRegistryService $registry,?array $preloaded=null,bool $telegram=false,?array &$telegramJournal=null):array {
     $tv=$row['tourvisor_hotel_id'];
     if(isset($preloaded['errors'][$tv]))throw $preloaded['errors'][$tv];
     $cached=isset($preloaded['proofs'][$tv]);
@@ -299,6 +302,7 @@ function hook_context(array $row,ChannelPostRegistryService $registry,?array $pr
             $prior=$priorJournals[$record];
         }
         hook_need(monitor_hook_telegram_caption_allowed($p,$row,$platform,$prior),'hook_manual_caption_changed_hold');
+        if($telegram && $platform==='telegram')$telegramJournal=$prior;
         $result[$platform]=$p;
     }return $result;
 }
@@ -824,7 +828,7 @@ function hook_attempt_telegram_caption(string $html, string $channel, string $mi
 
 /** No provider edits, registry writes or feed publishing may be reachable from this reader. */
 function hook_attempt_post_readback(ChannelPostRegistryService $registry, string $platform, array $plan, string $record,
-    ?int $editedVersion = null): string {
+    ?int $editedVersion = null, ?int $routeUntil = null): string {
     $p=$registry->publication($plan['publication_id']);
     $snapshot=$p['snapshot']??[];
     hook_need(($p['project_key']??null)==='anytour' && ($p['platform']??null)===$platform && ($p['state']??null)==='sent'
@@ -848,7 +852,12 @@ function hook_attempt_post_readback(ChannelPostRegistryService $registry, string
         hook_need(preg_match('~\Ahttps://t\.me/(any_toour|anytour)/([1-9][0-9]{0,9})\z~D',$plan['url'],$match)===1
             && $match[2]===(string)$plan['mid'],'hook_attempt_post_identity_changed');
         hook_load_telegram_reader();
+        if($routeUntil!==null)hook_need($platform==='telegram' && $editedVersion===null && time()+15<$routeUntil,
+            'hook_route_deadline');
         $html=PromotedHotelPriceWriter::publicBytes('https://t.me/s/'.$match[1].'/'.$match[2]);
+        if($routeUntil!==null){
+            hook_route_check('telegram','provider',$plan['url'],hook_route_telegram_url($html,$match[1],$match[2]));
+        }
         $caption=hook_attempt_telegram_caption($html,$match[1],$match[2],$plan['button']);
     }
     if ($caption!==$snapshot['text']) {

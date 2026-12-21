@@ -1,0 +1,258 @@
+<?php
+declare(strict_types=1);
+// Exercise the production pass in memory. Only the two channel boundaries and the
+// local export are fixtures. No journal, credentials, subprocess or live endpoint.
+namespace PriceQueueIntegration;
+use DateTimeImmutable;
+use LogicException;
+use RuntimeException;
+if(PHP_SAPI!=='cli')exit(1);
+require_once __DIR__.'/monitor-price-hook-contract.php';
+
+function check(bool $ok,string $why):void{if(!$ok)throw new LogicException($why);}
+function hook_need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+function time():int{return $GLOBALS['queueClock'];}
+function hook_measure(&$out,$name,$fn):mixed{
+    check($name==='monitor_read','unexpected I/O');
+    return $fn();
+}
+function hook_snapshots($rows,$today,$read,$defer):array{
+    global $requests,$case,$visits;
+    $ids=array_column($rows,'tourvisor_hotel_id');
+    check($defer && count($ids)>0 && count($ids)<=25,'unexpected export size');
+    $requests[]=$ids;
+    if(count($requests)===2){
+        if($case==='slow')$GLOBALS['queueClock']+=30;
+        if($case==='cutoff')$GLOBALS['queueClock']+=750;
+        if($case==='elapsed')$GLOBALS['queueClock']+=620;
+    }
+    $reload=!empty($visits);
+    if($reload && $case==='failed' && $ids[0]===20)throw new RuntimeException('hook_http_read_failed');
+    $base=['departureId'=>1,'adults'=>2,'childrenCount'=>0,'currency'=>'RUB'];
+    $scope=$base+['tourvisorHotelIds'=>$ids,'nightsFrom'=>5,'nightsTo'=>14,'dateFrom'=>'2026-12-21','dateTo'=>'2027-01-31'];
+    $snapshots=[];
+    foreach($ids as $tv){
+        if($case==='partial' && $tv===2){
+            $snapshots[$tv]=['item'=>['state'=>'no_fresh_observation']];
+            continue;
+        }
+        // Only these five exports lose the 15-second reserve before the queue reaches them.
+        $ttl=!$reload && in_array($tv,[20,22,25,26,27],true)?20:900;
+        $offer=$base+['tourvisorHotelId'=>$tv,'price'=>100000+$tv,'tourId'=>'t'.$tv,'recordId'=>hash('sha256','id'.$tv),
+            'nights'=>7,'roomType'=>'standard','mealId'=>2,'departureDate'=>'2027-01-15','source'=>'scheduled_monitor',
+            'currentPriceVerified'=>false,'fullPackagePriceVerified'=>false,'availabilityVerified'=>false,
+            'fuelIncluded'=>null,'priceKind'=>'listing_observation','ageSecondsAtExport'=>time()-START+60,
+            'expiresAt'=>gmdate('c',time()+$ttl)];
+        if($reload && $case==='changed' && $tv===22)$offer['price']++;
+        $snapshots[$tv]=['format'=>'anytour-hotel-monitor-prices-v1','identityNamespace'=>'tourvisor',
+            'observationWindowHours'=>36,'supplierRequests'=>0,'writes'=>0,'source'=>'scheduled_monitor',
+            'timeBasis'=>'database-relative; stored observation timezone is not asserted',
+            'sourceUrl'=>'https://anytoour.ru/data/hotel-monitor-prices-read-v1.php','scope'=>$scope,
+            'generatedAt'=>gmdate('c',time()),'item'=>['tourvisorHotelId'=>$tv,'state'=>'observed','offers'=>[$offer]]];
+    }
+    return $snapshots;
+}
+// Synthetic 1..1043 IDs have no HOTEL mapping. The independent HOTEL suite
+// exercises the pinned routes in the generated bundle.
+function delivery_hotel_xml_scope():array{return [];}
+function delivery_xml($batch):void{
+    global $xml,$xmlCalls,$case;
+    $xmlCalls[]=array_keys($batch);
+    if($case==='blocked')throw new RuntimeException('xml_unavailable');
+    check(count($batch)<=25,'oversized XML batch');
+    foreach($batch as $tv=>[$row,$snapshot,$price]){
+        check($row['tourvisor_hotel_id']===$tv && $price===monitor_price_observation($snapshot,$tv,time()),'XML identity');
+        $xml[]=$tv;
+    }
+}
+function delivery_telegram($row,$snapshot,$price,&$state,$lock,$installed,$receipt,$permit,&$out,$until,$reload):void{
+    global $visits,$case,$telegram,$queueClock;
+    $tv=$row['tourvisor_hotel_id'];
+    $visits[]=$tv;
+    if($tv===20)$queueClock=START+6;
+    if($case==='deadline' && $tv===20)$queueClock=$until-15;
+    [$fresh,$current]=delivery_queue_snapshot($snapshot,$price,$tv,$reload);
+    check($current['tourvisor_hotel_id']===$tv && $current['record_id']===$price['record_id'],'Telegram identity');
+    $telegram[]=$tv;
+    if($case==='budget' && count($visits)===27)$queueClock=$until-15;
+}
+
+// Load the actual functions in this namespace so the pass cannot reach a real writer.
+$driver=file_get_contents(__DIR__.'/monitor-price-delivery.php');
+foreach(['delivery_reason','delivery_guard','delivery_held','delivery_newer','delivery_public_lag',
+    'delivery_queue_observation','delivery_queue_snapshot','delivery_order_telegram','delivery_telegram_pacer','delivery_admit_batch','delivery_xml_batches',
+    'hook_deliver_channels'] as $name){
+    $start=strpos($driver,'function '.$name.'(');
+    check($start!==false,$name);
+    $end=strpos($driver,"\n}",$start);
+    check($end!==false,'incomplete function');
+    eval('namespace '.__NAMESPACE__.'; use Closure; use DateTimeImmutable; use Throwable; use RuntimeException; use TypeError; '.
+        substr($driver,$start,$end-$start+2));
+}
+const START=1797787200;
+$ids=range(1,1043);
+$rows=array_map(static fn($id)=>['tourvisor_hotel_id'=>$id],array_reverse($ids));
+$policy=monitor_hook_pass_policy(true,count($rows),START);
+check($policy['pair_limit']===1000,'normal write limit changed');
+$sha=str_repeat('a',64);
+$receipt=['receipt_sha256'=>$sha,'collector_run_id'=>'A','deadline'=>START+1800,'collection_started_at'=>gmdate('c',START-900)];
+foreach(['full','partial','budget','deadline','failed','changed'] as $case){
+    $visits=$xml=$telegram=$requests=$xmlCalls=[];
+    $queueClock=START;
+    $state=['nightly_cycle'=>['state'=>'started','collector_run_id'=>'A','native_receipt_sha256'=>$sha]];
+    $out=['scanned_pairs'=>0,'feed55_admitted_pairs'=>43];
+    hook_deliver_channels($rows,new DateTimeImmutable('@'.START),$policy,$state,null,'',$receipt,
+        fn()=>throw new LogicException('permit requested'),$out);
+    $cd=$out['channel_delivery'];
+    $fresh=$case==='partial'?array_values(array_diff($ids,[2])):$ids;
+    $admitted=array_slice($fresh,0,1000);
+    $excess=array_slice($fresh,1000);
+    $limited=array_filter($out['deferred'],static fn($r)=>$r['reason']==='delivery_pair_limit');
+    check($out['scanned_pairs']===1043 && array_slice($requests,0,42)===array_chunk($ids,25),'scan gaps or duplicates');
+    check($xml===$admitted && $cd['source_records']===1000,'XML write ceiling or queue membership');
+    check($out['bounded_pass_stopped'] && array_column($limited,'tourvisor_hotel_id')===$excess,'overflow accounting');
+    check(array_keys($state['delivery_scanned'])===array_values(array_diff($ids,$excess)),'incorrect rotation marks');
+    $next=monitor_hook_order($rows,$state['delivery_scanned']);
+    check(array_column(array_slice($next,0,count($excess)),'tourvisor_hotel_id')===$excess,'overflow starved');
+    $count=match($case){'budget'=>27,'deadline'=>20,default=>1000};
+    $expected=array_slice($admitted,0,$count);
+    check($visits===$expected && array_keys($state['telegram_checked'])===$expected,'duplicate or missing Telegram visit');
+    check($cd['telegram_checked_records']===$count && $cd['telegram_waiting_ids']===array_slice($admitted,$count),
+        'waiting IDs contain checked or unadmitted pairs');
+    $blocked=match($case){'failed'=>[20,22,25],'changed'=>[22],'deadline'=>[20],default=>[]};
+    check(array_keys($cd['telegram']['held']??[])===$blocked,'incorrect refresh failure accounting');
+    check($telegram===array_values(array_diff($expected,$blocked)) && !$cd['max']['post_writes'],'unsafe admission');
+    $tail=match($case){
+        'deadline'=>[],
+        'partial'=>[range(20,26),range(27,51)],
+        default=>[range(20,25),range(26,50)]
+    };
+    check(array_slice($requests,42)===$tail && $out['snapshot_reads']===42+count($tail),
+        'reloaded a consumed row, repeated a failed group or read past cutoff');
+}
+echo "Queue integration passed (1043 scanned, 1000 ceiling, waiting IDs, suffix, expiry and failure, no writes)\n";
+
+// Exercise the same pass with sparse XML deltas. The Telegram queue must retain
+// every source record, even when no XML publication is due or a writer stops.
+foreach(['unchanged','sparse','tight','slow','blocked','cutoff','full_plus_one','elapsed'] as $case){
+    $visits=$xml=$telegram=$requests=$xmlCalls=[];
+    $queueClock=START;
+    $state=['nightly_cycle'=>['state'=>'started','collector_run_id'=>'A','native_receipt_sha256'=>$sha]];
+    $out=['scanned_pairs'=>0];
+    $changes=match($case){
+        'unchanged'=>[],
+        'tight'=>[20,30,51,76],
+        'full_plus_one'=>array_merge(range(101,114),range(126,137),[151,176]),
+        default=>[101,126,151,176]
+    };
+    $scope=$case==='tight'?range(1,100):range(101,200);
+    foreach(array_diff($scope,$changes) as $tv)$state['xml_confirmed'][$tv]=['record_id'=>hash('sha256','id'.$tv)];
+    $selection=array_map(static fn($id)=>['tourvisor_hotel_id'=>$id],$scope);
+    hook_deliver_channels($selection,new DateTimeImmutable('@'.START),monitor_hook_pass_policy(true,100,START),
+        $state,null,'',$receipt,fn()=>throw new LogicException('permit requested'),$out);
+    $cd=$out['channel_delivery'];
+    $expected=match($case){
+        'unchanged'=>[],
+        'tight'=>[[20],[30,51,76]],
+        'slow'=>[[101],[126,151,176]],
+        'blocked'=>[[101,126,151]],
+        'cutoff'=>[],
+        'elapsed'=>[[101],[126],[151],[176]],
+        'full_plus_one'=>[range(101,114),array_merge(range(126,137),[151,176])],
+        default=>[[101,126,151],[176]]
+    };
+    check($xmlCalls===$expected,'unexpected XML grouping '.$case);
+    $waiting=match($case){'cutoff'=>[101,126],'blocked'=>[176],default=>[]};
+    check(($cd['xml_waiting_ids']??[])===$waiting,'incorrect XML backlog '.$case);
+    check(($cd['xml']['held']??[])===($case==='blocked'?[101=>'xml_unavailable']:[]),'incorrect XML hold');
+    $seen=$case==='cutoff'?array_slice($scope,0,50):$scope;
+    check($visits===$seen && $telegram===$seen && !$cd['max']['post_writes'],'sibling changed '.$case);
+    check($out['scanned_pairs']===count($seen) && !empty($out['bounded_pass_stopped'])===($case==='cutoff'),'wrong status');
+}
+echo "XML sparse groups passed (newer only, TTL, capacity, cutoff, failure and Telegram independence)\n";
+
+// Drive the actual locked-pass queue with a local snapshot fixture and no editor.
+namespace ExportTailTest;
+use RuntimeException;
+use LogicException;
+use DateTimeImmutable;
+if(PHP_SAPI!=='cli')exit(1);
+function check(bool $value,string $error):void{if(!$value)throw new LogicException($error);}
+function hook_need(bool $value,string $error):void{if(!$value)throw new RuntimeException($error);}
+function time():int{return $GLOBALS['queueClock'];}
+function hook_measure(&$out,$name,$fn):mixed{check($name==='monitor_read','unexpected operation');return $fn();}
+function monitor_hook_fixed_child_error(string $message):string{return $message;}
+function monitor_price_time($v):int{return $v;}
+function monitor_hook_preflight_utc_time($v):?int{return null;}
+function monitor_hook_order($rows,$state):array{return $rows;}
+function delivery_hotel_xml_scope():array{return [3=>['blocked'=>false]];}
+function monitor_hook_known_failure($row,$price):?string{return null;}
+function monitor_price_observation($snapshot,$tv,$now):array{return ['record_id'=>'r'.$tv];}
+function delivery_newer($mark,$price):bool{return true;}
+function hook_snapshots($rows,$date,$read,$defer):array{
+    global $requests,$case;
+    $ids=array_column($rows,'tourvisor_hotel_id');
+    $requests[]=$ids;
+    if(count($requests)===3 && $case==='fail')throw new RuntimeException('hook_http_read_failed');
+    return array_combine($ids,array_map(static fn($id)=>['id'=>$id,'item'=>['offers'=>[['expiresAt'=>2000]]]],$ids));
+}
+function delivery_queue_snapshot($export,$offer,$tv,$reload):array{
+    return [$reload($tv),$offer];
+}
+function delivery_xml($batch):void{
+    global $xmlChecks;
+    if(isset($batch[3]))$xmlChecks[]=$batch[3][1]['id'];
+}
+function delivery_public_lag(&$deferred,&$state,$lock,&$out):void{
+    if(count($GLOBALS['visits'])!==24)return;
+    $state['telegram_confirmed'][3]=['record_id'=>'r3'];
+    $out['channel_delivery']['telegram']['confirmed_after_lag'][]=3;
+}
+function delivery_telegram($row,$snapshot,$price,&$state,$lock,$installed,$receipt,$permit,&$out,$until,$reload):void{
+    global $visits,$case,$checked,$queueClock;
+    $id=$row['tourvisor_hotel_id'];
+    $visits[]=$id;
+    if(!in_array($id,[20,22,25,26,27],true))return;
+    if($case==='timeout' && $id===20)$queueClock=$until-15;
+    $checked[]=$reload($id)['id'];
+}
+$source=file_get_contents(__DIR__.'/monitor-price-delivery.php');
+foreach(['delivery_reason','delivery_guard','delivery_held','delivery_hotel_ready','delivery_admit_batch','delivery_xml_batches','delivery_order_telegram','delivery_telegram_pacer','hook_deliver_channels'] as $name){
+    $start=strpos($source,'function '.$name.'(');
+    check($start!==false,$name);
+    eval('namespace '.__NAMESPACE__.'; use DateTimeImmutable; use RuntimeException; use Throwable; use Closure; '.
+        substr($source,$start,strpos($source,"\n}",$start)-$start+2));
+}
+$rows=array_map(static fn(int $id)=>['tourvisor_hotel_id'=>$id],range(1,27));
+$policy=['pair_limit'=>27,'admit_until'=>1200];
+$sha=str_repeat('b',64);
+$receipt=['receipt_sha256'=>$sha,'collector_run_id'=>'A','deadline'=>1500];
+foreach(['ok','fail','timeout','wrong_source'] as $case){
+    $visits=$requests=$xmlChecks=$checked=[];
+    $queueClock=1000;
+    $out=['scanned_pairs'=>0];
+    $state=['nightly_cycle'=>['native_receipt_sha256'=>$case==='wrong_source'?'changed':$sha,
+        'collector_run_id'=>'A','state'=>'started']];
+    try{
+        hook_deliver_channels($rows,new DateTimeImmutable(),$policy,$state,null,'',$receipt,
+            fn()=>throw new LogicException('permit requested'),$out);
+        check($case!=='wrong_source','source bypass');
+    }catch(RuntimeException $e){
+        check($case==='wrong_source' && $e->getMessage()==='hook_native_receipt_changed' && !$requests,'unexpected rejection');
+        continue;
+    }
+    check(array_slice($requests,0,2)===[range(1,25),[26,27]],'initial scan changed');
+    if($case==='timeout'){
+        check(count($requests)===2 && !$checked && !empty($out['bounded_pass_stopped']),'deadline bypass');
+        continue;
+    }
+    check($visits===range(1,27),'queue changed');
+    check(array_slice($requests,2)===[[3,20,21,22,23,24,25],[26,27]],'refresh repeated consumed rows');
+    check($out['snapshot_reads']===4,'group reloaded');
+    if($case==='fail'){
+        check($checked===[26,27] && !$xmlChecks && isset($out['channel_delivery']['xml']['held'][3]),'failed read reused');
+    }else{
+        check($checked===[20,22,25,26,27] && $xmlChecks===[3],'late XML lost');
+    }
+}
+echo "Queue suffix checks passed (no attempts, one refresh per group, late XML preserved)\n";

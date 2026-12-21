@@ -54,6 +54,44 @@ foreach($input['files'] as $file){
     hook_need(substr_count($body,'<price>'.monitor_price_amount($price['price']).'</price>')===$file['rows']
         && !str_contains($body,'<description>old') && hash('sha256',$body)===$file['sha256'],'xml_price_changed');
 }
+// Independent snapshots in one permitted group must render exactly the same offers
+// and source destinations in all three files as consecutive individual publications.
+(function()use($rows,$hash,$now){
+    $roster=array_column($rows,null,'tourvisor_hotel_id');
+    $items=json_decode(file_get_contents(__DIR__.'/monitor-price-six-20261111-handoff.json'),true)['hotels'];
+    $files=['hotel-posts-max.xml'=>'','hotel-posts-telegram.xml'=>'','hotel-posts-all.xml'=>''];
+    $proofs=[];
+    foreach($items as $item){
+        $id=(int)$item['tourvisorHotelId'];
+        $hotel=$roster[$id];
+        $price=monitor_price_observation($item['source'],$id,$now);
+        $binding=$hotel['feed_binding'];$texts=[];
+        foreach(['max','telegram'] as $side){
+            $texts[$side]=monitor_hook_draft($hotel['templates'][$side],$price);
+            $block='<offer id="'.$binding['offer_ids'][$side].'"><url>'.htmlspecialchars($binding['destinations'][$side],ENT_XML1)
+                .'</url><description>old</description></offer>';
+            $files['hotel-posts-'.$side.'.xml'].=$block;
+            $files['hotel-posts-all.xml'].=$block;
+        }
+        $proofs[]=['binding'=>$binding,'receipt_sha256'=>$hash,'operation'=>monitor_price_operation($price),
+            'snapshot'=>$item['source'],'descriptions'=>$texts];
+    }
+    foreach($files as $name=>$body)$files[$name]='<yml_catalog date="old">'.$body.'</yml_catalog>';
+    $combined=delivery_xml_input($proofs,$hash,$files,$now);
+    $serial=$files;
+    foreach($proofs as $proof){
+        foreach(delivery_xml_input([$proof],$hash,$serial,$now)['files'] as $file){
+            $serial[$file['name']]=base64_decode($file['content_base64'],true);
+        }
+    }
+    hook_need(count($combined['price_updates'])===6 && count($combined['files'])===3,'xml_incomplete');
+    foreach($combined['files'] as $file){
+        hook_need($file['sha256']===hash('sha256',$serial[$file['name']])
+            && $file['expected_previous_sha256']===hash('sha256',$files[$file['name']]),'xml_group_drift');
+    }
+    $proofs[3]['receipt_sha256']=str_repeat('c',64);
+    reject_delivery(fn()=>delivery_xml_input($proofs,$hash,$files,$now));
+})();
 reject_delivery(fn()=>delivery_xml_input([$proof],'',$xml,$now));
 reject_delivery(fn()=>delivery_xml_input([$proof],str_repeat('c',64),$xml,$now));
 reject_delivery(fn()=>delivery_xml_input([$proof],$hash,$xml,$now+901));
@@ -62,6 +100,42 @@ $bad=$proof;$bad['binding']['destinations']['telegram'].='x';
 reject_delivery(fn()=>delivery_xml_input([$bad],$hash,$xml,$now));
 $bad=$proof;$bad['operation'].='x';
 reject_delivery(fn()=>delivery_xml_input([$bad],$hash,$xml,$now));
+
+// A newer timestamp alone should not consume a Telegram edit. Keep the old
+// timestamp and confirmation, never pretend a new observation was delivered.
+(function()use($price,$texts,$row){
+    $observed=monitor_price_time($price['observed_at']);
+    $old=delivery_mark($price);
+    $p=['version_id'=>1,'snapshot'=>['text'=>$texts['telegram'],'metadata'=>['monitor_price_record_id'=>$old['record_id']]]];
+    $next=array_replace($price,['record_id'=>hash('sha256','next'),'observed_at'=>gmdate('c',$observed+60)]);
+    $journal=['monitor_snapshot'=>['observationWindowHours'=>36],'posts'=>[['state'=>'confirmed','receipt'=>['platform'=>'telegram','version_id'=>1,
+        'price_link_verified'=>true,'price_link_url'=>'button','monitor_price'=>$price]]]];
+    $same=static fn($mark,$post,$candidate,$at)=>delivery_same_telegram_offer($row,$post,$mark,$candidate,$at,$journal);
+    foreach(['price_link_verified'=>false,'price_link_url'=>'other','version_id'=>2,'monitor_price'=>[]] as $key=>$value){
+        $bad=$journal;
+        $bad['posts'][0]['receipt'][$key]=$value;
+        hook_need(!delivery_same_telegram_offer($row,$p,$old,$next,$observed+100,$bad),'unsafe_skip_'.$key);
+    }
+    $short=$journal;$short['monitor_snapshot']['observationWindowHours']=24;
+    hook_need(!delivery_same_telegram_offer($row,$p,$old,$next,$observed+86399,$short),'old_window');
+    hook_need($same($old,$p,$next,$observed+86399),'timestamp_only_edit');
+    hook_need(!$same($old,$p,$next,$observed+86400),'timestamp_refresh_starved');
+    hook_need(!$same(null,$p,$next,$observed+100),'missing_prior_confirmation');
+    $bad=$p;
+    $bad['snapshot']['metadata']['monitor_price_record_id']=$next['record_id'];
+    hook_need(!$same($old,$bad,$next,$observed+100),'different_registry_record');
+    $bad=$p;
+    $bad['snapshot']['text'].='!';
+    hook_need(!$same($old,$bad,$next,$observed+100),'different_caption');
+    foreach(['price'=>$price['price']+1,'nights'=>$price['offer']['nights']===7?8:7,
+        'roomType'=>'a different room','departureDate'=>'2027-10-19','mealId'=>$price['offer']['mealId']===2?3:2] as $key=>$value){
+        $candidate=$next;
+        $candidate['offer'][$key]=$value;
+        if($key==='price')$candidate['price']=$value;
+        hook_need(!$same($old,$p,$candidate,$observed+100),'change_lost_'.$key);
+    }
+})();
+
 $mark=delivery_mark($price);
 hook_need(!delivery_newer($mark,$price),'replay');
 $events=[];$out=[];
@@ -365,3 +439,4 @@ hook_need($permits===1 && count($calls)===1 && $reloads===[$tv] && !$appends && 
 echo "Telegram expiry reserve and no-intent checks passed\n";
 
 require __DIR__.'/test-monitor-price-stale-public.php';
+require __DIR__.'/test-monitor-price-telegram-preflight.php';

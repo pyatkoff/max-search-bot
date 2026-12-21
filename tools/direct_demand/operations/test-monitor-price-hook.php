@@ -1182,6 +1182,38 @@ $runtimeSource=str_replace(['function hook_runtime','hook_git(','hook_need(','HO
 eval($runtimeSource);
 $runtimeFixturePins=$monitorPins;
 hook_test_check(hook_test_runtime()===str_repeat('a',40),'reviewed_surface_rejected');
+// Run both real gates against the same 23 blobs, with Git as the only stub.
+$registryPath='services/ChannelPostRegistryService.php';
+$app2197=array_replace($monitorPins,[$registryPath=>'2e27216ae957b206d57094fbbc66a00a626e5ba1']);
+$runtimeFixturePins=$app2197;
+hook_test_check(hook_test_runtime()===str_repeat('a',40),'manager_read_rejected');
+$editorEnd=strpos($editorSource,'    ob_start();',$pinEnd);
+hook_test_check($editorEnd!==false,'editor_pin_loop_missing');
+$pinLoop=substr($editorSource,$pinEnd,$editorEnd-$pinEnd);
+$pinLoop=str_replace("shell_exec('git hash-object -- '.escapeshellarg(\$path))",'($fixture[$path]??null)',$pinLoop,$replaced);
+hook_test_check($replaced===1&&!str_contains($pinLoop,'shell_exec'),'unexpected_editor_git');
+$checkEditor=static function(bool $monitorMode,array $fixture)use($pinSelection,$pinLoop):bool {
+    eval($pinSelection.$pinLoop);
+    return true;
+};
+hook_test_check($checkEditor(true,$monitorPins)&&$checkEditor(true,$app2197)&&$checkEditor(false,$legacyPins),'editor_reviewed_pins_rejected');
+foreach([$monitorPins[$registryPath],$app2197[$registryPath]] as $blob){
+    hook_test_reject(static fn()=>$checkEditor(false,array_replace($legacyPins,[$registryPath=>$blob])),'legacy_registry_widened');
+}
+foreach($app2197 as $path=>$blob){
+    $runtimeFixturePins=$app2197;
+    $runtimeFixturePins[$path]=$path===$registryPath?str_repeat('0',40):$app2197[$registryPath];
+    hook_test_reject(static fn()=>hook_test_runtime(),'changed_manager_surface_accepted_'.$path);
+    hook_test_reject(static fn()=>$checkEditor(true,$runtimeFixturePins),'changed_editor_surface_accepted_'.$path);
+}
+$runtimeFixturePins=$app2197;
+unset($runtimeFixturePins[$registryPath]);
+hook_test_reject(static fn()=>hook_test_runtime(),'missing_registry_accepted');
+hook_test_reject(static fn()=>$checkEditor(true,$runtimeFixturePins),'editor_missing_registry_accepted');
+$runtimeFixturePins=array_merge($app2197,['extra.php'=>$app2197[$registryPath]]);
+hook_test_reject(static fn()=>hook_test_runtime(),'extra_runtime_blob_accepted');
+$runtimeFixturePins=$monitorPins;
+
 foreach(array_keys($monitorPins) as $path){
     $runtimeFixturePins=$monitorPins;$runtimeFixturePins[$path]=str_repeat('0',40);
     hook_test_reject(static fn()=>hook_test_runtime(),'changed_surface_accepted_'.$path);

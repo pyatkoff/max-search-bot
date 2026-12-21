@@ -120,7 +120,13 @@ foreach(delivery_hotel_xml_scope() as $tv=>$route){
     };
     $before=$writes;$state=$initial;
     if($tv===1589){
-        reject_hotel(fn()=>$read($row,$feeds,$price,$until));
+        try {
+            $read($row,$feeds,$price,$until);
+            throw new LogicException('TV1589 must fail before registry read');
+        } catch (RuntimeException $error) {
+            hook_need($error->getMessage()==='hotel_xml_map_missing','unrelated_refusal');
+            $rejected++;
+        }
         $out=$run($state,$until);
         hook_need($writes===$before && $out['channel_delivery']['xml']['held'][$tv]==='hotel_xml_map_missing','unmapped_route_accepted');
         continue;
@@ -168,6 +174,14 @@ foreach(delivery_hotel_xml_scope() as $tv=>$route){
         reject_hotel(fn()=>$read($row,$feeds,$bad,$until));
     }
     $journal['complete']=false;reject_hotel(fn()=>$read($row,$feeds,$price,$until));$journal['complete']=true;
+    foreach(['price'=>$price['price']+1,'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',strtotime($price['observed_at'])-1)] as $key=>$bad){
+        $state=$initial;
+        $state['telegram_confirmed'][$tv][$key]=$bad;
+        $out=$run($state,$until);
+        hook_need($writes===$before && !isset($state['xml_pending']) && !isset($state['xml_confirmed'][$tv])
+            && ($out['channel_delivery']['xml']['held'][$tv]??null)==='hotel_xml_source_pending','changed_source_accepted');
+        $rejected++;
+    }
     $state=$initial;unset($state['telegram_confirmed']);$run($state,$until);
     $state=$initial;$run($state,$now-1);
     hook_need($writes===$before && !isset($state['xml_pending']),'write_without_grant');
