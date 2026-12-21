@@ -13,6 +13,28 @@ $tv=(int)$hotel['tourvisorHotelId'];
 $row=array_column($rows,null,'tourvisor_hotel_id')[$tv];
 $snapshot=$hotel['source'];$now=strtotime($snapshot['generatedAt']);
 $price=monitor_price_observation($snapshot,$tv,$now);
+// MAX2 and the publisher must agree on calendar days in every runtime zone.
+$zone=date_default_timezone_get();
+try {
+    foreach(['UTC','Europe/Moscow','Europe/Kaliningrad','America/New_York'] as $tz){
+        date_default_timezone_set($tz);
+        hook_need(monitor_price_observation($snapshot,$tv,$now)===$price,'calendar_drift');
+        foreach(['2027-02-29','2026-12-00','2026-12-29Z'] as $invalid){
+            $bad=$snapshot;
+            $bad['item']['offers'][0]['departureDate']=$invalid;
+            reject_delivery(fn()=>monitor_price_observation($bad,$tv,$now));
+        }
+    }
+}finally{date_default_timezone_set($zone);}
+$edge=$snapshot;
+$edge['observationWindowHours']=36;
+foreach($edge['item']['offers'] as &$offer){
+    $offer['ageSecondsAtExport']=36*3600-1;
+    $offer['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',$now+1);
+}
+unset($offer);
+hook_need(monitor_price_observation($edge,$tv,$now)['record_id']===$price['record_id'],'early_expiry');
+reject_delivery(fn()=>monitor_price_observation($edge,$tv,$now+1,false));
 $hash=str_repeat('b',64);
 $binding=$row['feed_binding'];$blocks=[];
 foreach(['max','telegram'] as $channel){
@@ -32,6 +54,44 @@ foreach($input['files'] as $file){
     hook_need(substr_count($body,'<price>'.monitor_price_amount($price['price']).'</price>')===$file['rows']
         && !str_contains($body,'<description>old') && hash('sha256',$body)===$file['sha256'],'xml_price_changed');
 }
+// Independent snapshots in one permitted group must render exactly the same offers
+// and source destinations in all three files as consecutive individual publications.
+(function()use($rows,$hash,$now){
+    $roster=array_column($rows,null,'tourvisor_hotel_id');
+    $items=json_decode(file_get_contents(__DIR__.'/monitor-price-six-20261111-handoff.json'),true)['hotels'];
+    $files=['hotel-posts-max.xml'=>'','hotel-posts-telegram.xml'=>'','hotel-posts-all.xml'=>''];
+    $proofs=[];
+    foreach($items as $item){
+        $id=(int)$item['tourvisorHotelId'];
+        $hotel=$roster[$id];
+        $price=monitor_price_observation($item['source'],$id,$now);
+        $binding=$hotel['feed_binding'];$texts=[];
+        foreach(['max','telegram'] as $side){
+            $texts[$side]=monitor_hook_draft($hotel['templates'][$side],$price);
+            $block='<offer id="'.$binding['offer_ids'][$side].'"><url>'.htmlspecialchars($binding['destinations'][$side],ENT_XML1)
+                .'</url><description>old</description></offer>';
+            $files['hotel-posts-'.$side.'.xml'].=$block;
+            $files['hotel-posts-all.xml'].=$block;
+        }
+        $proofs[]=['binding'=>$binding,'receipt_sha256'=>$hash,'operation'=>monitor_price_operation($price),
+            'snapshot'=>$item['source'],'descriptions'=>$texts];
+    }
+    foreach($files as $name=>$body)$files[$name]='<yml_catalog date="old">'.$body.'</yml_catalog>';
+    $combined=delivery_xml_input($proofs,$hash,$files,$now);
+    $serial=$files;
+    foreach($proofs as $proof){
+        foreach(delivery_xml_input([$proof],$hash,$serial,$now)['files'] as $file){
+            $serial[$file['name']]=base64_decode($file['content_base64'],true);
+        }
+    }
+    hook_need(count($combined['price_updates'])===6 && count($combined['files'])===3,'xml_incomplete');
+    foreach($combined['files'] as $file){
+        hook_need($file['sha256']===hash('sha256',$serial[$file['name']])
+            && $file['expected_previous_sha256']===hash('sha256',$files[$file['name']]),'xml_group_drift');
+    }
+    $proofs[3]['receipt_sha256']=str_repeat('c',64);
+    reject_delivery(fn()=>delivery_xml_input($proofs,$hash,$files,$now));
+})();
 reject_delivery(fn()=>delivery_xml_input([$proof],'',$xml,$now));
 reject_delivery(fn()=>delivery_xml_input([$proof],str_repeat('c',64),$xml,$now));
 reject_delivery(fn()=>delivery_xml_input([$proof],$hash,$xml,$now+901));
@@ -40,6 +100,42 @@ $bad=$proof;$bad['binding']['destinations']['telegram'].='x';
 reject_delivery(fn()=>delivery_xml_input([$bad],$hash,$xml,$now));
 $bad=$proof;$bad['operation'].='x';
 reject_delivery(fn()=>delivery_xml_input([$bad],$hash,$xml,$now));
+
+// A newer timestamp alone should not consume a Telegram edit. Keep the old
+// timestamp and confirmation, never pretend a new observation was delivered.
+(function()use($price,$texts,$row){
+    $observed=monitor_price_time($price['observed_at']);
+    $old=delivery_mark($price);
+    $p=['version_id'=>1,'snapshot'=>['text'=>$texts['telegram'],'metadata'=>['monitor_price_record_id'=>$old['record_id']]]];
+    $next=array_replace($price,['record_id'=>hash('sha256','next'),'observed_at'=>gmdate('c',$observed+60)]);
+    $journal=['monitor_snapshot'=>['observationWindowHours'=>36],'posts'=>[['state'=>'confirmed','receipt'=>['platform'=>'telegram','version_id'=>1,
+        'price_link_verified'=>true,'price_link_url'=>'button','monitor_price'=>$price]]]];
+    $same=static fn($mark,$post,$candidate,$at)=>delivery_same_telegram_offer($row,$post,$mark,$candidate,$at,$journal);
+    foreach(['price_link_verified'=>false,'price_link_url'=>'other','version_id'=>2,'monitor_price'=>[]] as $key=>$value){
+        $bad=$journal;
+        $bad['posts'][0]['receipt'][$key]=$value;
+        hook_need(!delivery_same_telegram_offer($row,$p,$old,$next,$observed+100,$bad),'unsafe_skip_'.$key);
+    }
+    $short=$journal;$short['monitor_snapshot']['observationWindowHours']=24;
+    hook_need(!delivery_same_telegram_offer($row,$p,$old,$next,$observed+86399,$short),'old_window');
+    hook_need($same($old,$p,$next,$observed+86399),'timestamp_only_edit');
+    hook_need(!$same($old,$p,$next,$observed+86400),'timestamp_refresh_starved');
+    hook_need(!$same(null,$p,$next,$observed+100),'missing_prior_confirmation');
+    $bad=$p;
+    $bad['snapshot']['metadata']['monitor_price_record_id']=$next['record_id'];
+    hook_need(!$same($old,$bad,$next,$observed+100),'different_registry_record');
+    $bad=$p;
+    $bad['snapshot']['text'].='!';
+    hook_need(!$same($old,$bad,$next,$observed+100),'different_caption');
+    foreach(['price'=>$price['price']+1,'nights'=>$price['offer']['nights']===7?8:7,
+        'roomType'=>'a different room','departureDate'=>'2027-10-19','mealId'=>$price['offer']['mealId']===2?3:2] as $key=>$value){
+        $candidate=$next;
+        $candidate['offer'][$key]=$value;
+        if($key==='price')$candidate['price']=$value;
+        hook_need(!$same($old,$p,$candidate,$observed+100),'change_lost_'.$key);
+    }
+})();
+
 $mark=delivery_mark($price);
 hook_need(!delivery_newer($mark,$price),'replay');
 $events=[];$out=[];
@@ -53,7 +149,8 @@ hook_need($events===['telegram','xml'],'sibling_stopped');
 reject_delivery(fn()=>delivery_guard(fn()=>throw new RuntimeException('hook_journal_write_failed'),$out,'telegram',1));
 $state=['nightly_cycle'=>['state'=>'started','collector_run_id'=>'A','native_receipt_sha256'=>$hash]];
 foreach([[],['collector_run_id'=>'B','receipt_sha256'=>$hash]] as $receipt){
-    reject_delivery(fn()=>hook_deliver_channels([],new DateTimeImmutable(),[],$state,null,'',$receipt,fn()=>throw new LogicException(),$out));
+    reject_delivery(fn()=>hook_deliver_channels([],new DateTimeImmutable(),[],$state,null,'',$receipt,fn()=>throw new LogicException(),$out,
+        static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true))));
 }
 echo "Independent XML, channel isolation and receipt checks passed\n";
 
@@ -74,7 +171,8 @@ $run=static function(array $ids,int $limit)use(&$state,$receipt):array{
     $out=['scanned_pairs'=>0,'held_pairs'=>0,'held_ids'=>[]];
     $policy=['pair_limit'=>$limit,'admit_until'=>time()+300];
     hook_deliver_channels(array_map(fn($id)=>['tourvisor_hotel_id'=>$id],$ids),
-        new DateTimeImmutable(),$policy,$state,null,'',$receipt,fn()=>throw new LogicException(),$out);
+        new DateTimeImmutable(),$policy,$state,null,'',$receipt,fn()=>throw new LogicException(),$out,
+        static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true)));
     return $out;
 };
 $out=$run([129,132,630,1582,66860,68661,99999],6);
@@ -123,7 +221,8 @@ foreach(['other','wrong_url','wrong_hash','same_source','wrong_tv','same_operati
     $out=['scanned_pairs'=>0,'held_pairs'=>0,'held_ids'=>[]];
     hook_deliver_channels([['tourvisor_hotel_id'=>1031,'posts'=>['telegram'=>$case==='wrong_url'?'other':$url]]],
         new DateTimeImmutable(),['pair_limit'=>1,'admit_until'=>time()+($case==='expired'?-1:300)],
-        $state,null,'',$receipt,fn()=>throw new LogicException('unexpected grant'),$out);
+        $state,null,'',$receipt,fn()=>throw new LogicException('unexpected grant'),$out,
+        static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true)));
     hook_need($reads===[] && $initial['holds']===$state['holds'] && $out['channel_delivery']['telegram']===[]
         && $out['channel_delivery']['max']['post_writes']===0,'replayed');
     if($case==='target'){
@@ -138,7 +237,10 @@ foreach(['other','wrong_url','wrong_hash','same_source','wrong_tv','same_operati
 
 // The queued export can expire while other posts are being read. No provider
 // context or fresh permit is needed to reject it. Prior receipts still win.
-function hook_context(...$args):array {throw new LogicException('unexpected_provider_context');}
+function hook_context(...$args):array {
+    global $testContext;
+    return $testContext??throw new LogicException('unexpected_provider_context');
+}
 $original=null;
 $state=$out=$appends=$lookups=$calls=[];
 $noPermit=fn()=>throw new LogicException('unexpected_permit');
@@ -177,6 +279,39 @@ $original=['complete'=>true,'manifest_hash'=>$hash,'posts'=>[['state'=>'confirme
 $url=$row['posts']['telegram'];
 $pending['plan']['url']=$url;
 $operation=$pending['operation']='commercial-monitor-price-h'.$tv.'-'.$record;
+// Simulate failure after the editor exited. No second provider write is allowed.
+$complete=$original;
+foreach(['ok','timeout','bad_output','missing','partial','drift','wrong_hash','deadline','authority'] as $fault){
+    $state=$initial=['telegram_pending'=>[$tv=>$pending]];
+    $out=$calls=$lookups=$appends=[];
+    $writes=0;
+    $original=$complete;
+    if($fault==='missing')$original=null;
+    if($fault==='partial')$original['complete']=false;
+    if($fault==='wrong_hash')$original['manifest_hash']=str_repeat('c',64);
+    $status=$fault==='drift'?'other':'target';
+    $accepted=in_array($fault,['ok','timeout','bad_output'],true);
+    try{
+        delivery_edit_once($tv,null,$state,null,$out,time()+($fault==='deadline'?0:90),
+            static function()use(&$writes,$fault){
+                ++$writes;
+                if($fault==='ok')return;
+                throw new RuntimeException(match($fault){
+                    'authority'=>'hook_native_permit_changed_stop',
+                    'bad_output'=>'hook_child_output_invalid',
+                    default=>'hook_child_failed_read_original_journal'
+                });
+            });
+        if(!$accepted)throw new LogicException('unsafe recovery');
+        hook_need(count($appends)===1 && !$state['telegram_pending']
+            && isset($out['channel_delivery']['telegram']['verified_at'][$tv])
+            && ($out['channel_delivery']['telegram']['recovered_after_exit']??[])===($fault==='ok'?[]:[$tv]),'missing confirmation');
+    }catch(RuntimeException $e){
+        hook_need(!$accepted && $state===$initial && !$appends,'unexpected settlement');
+    }
+    hook_need($writes===1 && $lookups===(in_array($fault,['authority','deadline'],true)?[]:[$operation]),'repeated edit');
+}
+$original=$complete;
 foreach(['other','target'] as $status){
     $state=$initial=['telegram_pending'=>[$tv=>$pending]];
     $out=$calls=$lookups=$appends=[];
@@ -191,6 +326,28 @@ foreach(['other','target'] as $status){
     }
     hook_need($lookups===[$operation] && $calls===[['telegram',$url,$record]],'duplicate_readback');
 }
+
+hook_need($out['channel_delivery']['prior_telegram']['confirmed']===[$tv]
+    && $out['channel_delivery']['telegram']['held'][$tv]==='telegram_prior_only'
+    && !isset($out['channel_delivery']['telegram']['confirmed']),'prior_counted_as_new');
+foreach(['operation','receipt_sha256','plan'] as $field){
+    $state=$initial;
+    unset($state['telegram_pending'][$tv][$field]);
+    $saved=$state;
+    $calls=$appends=$out=$lookups=[];
+    try{
+        delivery_telegram($row,$fresh,$freshPrice,$state,null,'',$receipt,$noPermit,$out,time()+300);
+        throw new LogicException('bad_prior_accepted');
+    }catch(RuntimeException $e){
+        hook_need($e->getMessage()==='telegram_prior_binding_changed' && $state===$saved
+            && !$appends && !$calls && !$lookups,'bad_prior_effect');
+    }
+}
+$state=$initial;
+delivery_telegram($row,$fresh,$freshPrice,$state,null,'',$receipt,$noPermit,$out,time()+300);
+hook_need($out['channel_delivery']['prior_telegram']['confirmed']===[$tv]
+    && !isset($out['channel_delivery']['telegram']['confirmed']) && count($appends)===1
+    && $lookups===[$operation] && $calls===[['telegram',$url,$record]],'fresh_prior_replayed');
 
 // A local re-export may change its export time, never its observation.
 $again=$expired;
@@ -218,3 +375,71 @@ foreach(['ageSecondsAtExport','roomType','price','recordId'] as $field){
 }
 reject_delivery(fn()=>delivery_queue_snapshot($expired,$expiredPrice,$tv,fn()=>$expired));
 reject_delivery(fn()=>delivery_queue_snapshot($expired,$expiredPrice,$tv,fn()=>[]));
+
+// TV1512 had just one second left when the parent committed its intent.
+// Respect every offer's deadline, including an earlier secondary deadline.
+foreach([0,1] as $idx){
+    foreach([1,15,16] as $left){
+        $short=$again;
+        $short['item']['offers'][$idx]['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',$exported+$left);
+        $shortPrice=monitor_price_observation($short,$tv,$exported);
+        if($left===16){
+            hook_need(delivery_queue_observation($short,$tv,$exported)===$shortPrice,'reserve_too_large');
+            reject_delivery(fn()=>delivery_queue_observation($short,$tv,$exported+1));
+        }else{
+            try{
+                delivery_queue_observation($short,$tv,$exported);
+                throw new LogicException('insufficient_reserve');
+            }catch(RuntimeException $error){
+                hook_need(delivery_reason($error)==='monitor_price_expiring','wrong_reserve_error');
+            }
+        }
+    }
+}
+$skew=$again;
+$skew['generatedAt']=gmdate('Y-m-d\TH:i:s\Z',$exported+61);
+reject_delivery(fn()=>delivery_queue_observation($skew,$tv,$exported));
+$short=$again;
+$short['item']['offers'][0]['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',$exported+10);
+$shortPrice=monitor_price_observation($short,$tv,$exported);
+$reloads=[];
+hook_need(delivery_queue_snapshot($short,$shortPrice,$tv,$reload)===[$again,$againPrice]
+    && $reloads===[$tv],'reserve_reload');
+$changed=$again;
+$changed['item']['offers'][0]['roomType'].=' changed';
+reject_delivery(fn()=>delivery_queue_snapshot($short,$shortPrice,$tv,fn()=>$changed));
+$original=null;
+$state=$out=$appends=$calls=$lookups=$reloads=[];
+$sameShort=static function(int $id)use(&$reloads,$short){$reloads[]=$id;return $short;};
+try{
+    delivery_telegram($row,$short,$shortPrice,$state,null,'',$receipt,$noPermit,$out,time()+300,$sameShort);
+    throw new LogicException('short_reload_accepted');
+}catch(RuntimeException $error){
+    hook_need($error->getMessage()==='monitor_price_expiring','unexpected_reload_failure');
+}
+hook_need($reloads===[$tv] && !$calls && !$appends && !$state && count($lookups)===1,'short_reload_replayed');
+
+// A permit may be tighter than the route. No new intent after provider readback.
+function hook_runtime():string{return 'runtime';}
+function hook_route_provider_url(string $platform,array $p):string{return $p['url'];}
+function hook_route_check(string $platform,string $source,string $expected,?string $actual):void{
+    hook_need($expected===$actual,'unexpected_route');
+}
+function hook_attempt_photo(array $snapshot):array{return ['photo'];}
+class ChannelPostButtonTransport {public static function buttonUrl(array $p):string{return 'button';}}
+$testContext=['telegram'=>['url'=>$row['posts']['telegram'],'snapshot'=>['text'=>'old'],
+    'version_id'=>1,'publication_id'=>1,'external_message_id'=>'123']];
+$status='old';
+$permits=0;
+$narrow=static function()use(&$permits){++$permits;return time()+15;};
+try{
+    delivery_telegram($row,$again,$againPrice,$state,null,'runtime',$receipt,$narrow,$out,time()+300,$reload);
+    throw new LogicException('short_permit_accepted');
+}catch(RuntimeException $error){
+    hook_need($error->getMessage()==='telegram_permit_expired','unexpected_permit_failure');
+}
+hook_need($permits===1 && count($calls)===1 && $reloads===[$tv] && !$appends && !$state,'short_permit_replayed');
+echo "Telegram expiry reserve and no-intent checks passed\n";
+
+require __DIR__.'/test-monitor-price-stale-public.php';
+require __DIR__.'/test-monitor-price-telegram-preflight.php';

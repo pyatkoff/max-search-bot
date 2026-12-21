@@ -283,13 +283,16 @@ try {
         'services/ConversationRecordClock.php'=>'8f1d5b9a4888174a0867408594a164fc776ddbe4',
         'services/ChannelPostButtonTransport.php'=>'96732057da765a833df339e41a2c470eaedcec0a',
         'services/ChannelPostMediaService.php'=>'c9e63c252ae819121def5fada285a14283144de7',
-        'services/ChannelPostRegistryService.php'=>'50ee427b7fb22b49b6277681a6d7edba427cde72',
+        'services/ChannelPostRegistryService.php'=>'7a157f6226baa43d030d6bda65dd2c83bcab24a3',
         'services/ChannelPostReconciliationService.php'=>'9ab5eb8af649a7dd1079071bd086f515f1ffb775',
         'services/MaxTransport.php'=>'9401ae0787779997fe2fa399837e18789d17ca0e',
         'services/ProjectConfig.php'=>'63c17c8103412f8cff8cdcc4bbb062e744106af9',
         'services/ProjectConfiguration.php'=>'07019d473c588e3386ace42977db93092e8112e3',
     ]);
-    foreach($accepted as $path=>$blob)if(trim((string)shell_exec('git hash-object -- '.escapeshellarg($path)))!==$blob)throw new RuntimeException('publishing_surface_changed');
+    foreach($accepted as $path=>$blob){
+        $actualBlob=trim((string)shell_exec('git hash-object -- '.escapeshellarg($path)));
+        if(!monitor_price_surface_blob($monitorMode,$path,$blob,$actualBlob))throw new RuntimeException('publishing_surface_changed');
+    }
     ob_start();try {
         require getcwd().'/config.php';
         require_once getcwd().'/services/ChannelPostRuntime.php';
@@ -495,9 +498,11 @@ try {
         }
         $out['price_block_updates']++;
         echo json_encode(['progress'=>'existing_post_updated','platform'=>$platform,'logical_id'=>$plan['logical_id'],'post_url'=>$plan['post_url'],'content_updated'=>$plan['update_text']],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),PHP_EOL;flush();
-        // Monitor mode edits one MAX then Telegram pair. A final cooldown keeps
-        // at least 3.2 seconds between same-channel edits in successive pairs.
-        if(!$monitorMode||$platform==='telegram')usleep(3200000);
+        // Only a single Telegram edit under the matching native parent can
+        // share its cooldown with the parent's readback. Other callers wait here.
+        $parentPaces=defined('APPROVED_PRICE_PARENT_PACING') && $telegramDelivery
+            && $platform==='telegram' && APPROVED_PRICE_PARENT_PACING===APPROVED_MANIFEST_SHA256;
+        if(!$parentPaces && (!$monitorMode||$platform==='telegram'))usleep(3200000);
     }
     $out['ok']=true;$out['new_posts_created']=0;
     $editedPosts=$tv1582Recovery?array_filter($out['posts'],static fn($p)=>$p['platform']==='telegram'):$out['posts'];

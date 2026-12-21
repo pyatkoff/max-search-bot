@@ -1154,7 +1154,7 @@ hook_test_check(count($monitorPins)===23
     &&$monitorPins['services/ChannelPostAutomationService.php']==='9f131fb514cc0261a1e85febba0a516be3eafb91'
     &&$monitorPins['services/ChannelPostButtonTransport.php']==='96732057da765a833df339e41a2c470eaedcec0a'
     &&$monitorPins['services/ChannelPostMediaService.php']==='c9e63c252ae819121def5fada285a14283144de7'
-    &&$monitorPins['services/ChannelPostRegistryService.php']==='50ee427b7fb22b49b6277681a6d7edba427cde72'
+    &&$monitorPins['services/ChannelPostRegistryService.php']==='7a157f6226baa43d030d6bda65dd2c83bcab24a3'
     &&$monitorPins['services/ChannelPostReconciliationService.php']==='9ab5eb8af649a7dd1079071bd086f515f1ffb775'
     &&$monitorPins['services/MaxTransport.php']==='9401ae0787779997fe2fa399837e18789d17ca0e','reviewed_monitor_pins_missing');
 $bundlePath=tempnam(sys_get_temp_dir(),'monitor-pin-test-');
@@ -1182,6 +1182,38 @@ $runtimeSource=str_replace(['function hook_runtime','hook_git(','hook_need(','HO
 eval($runtimeSource);
 $runtimeFixturePins=$monitorPins;
 hook_test_check(hook_test_runtime()===str_repeat('a',40),'reviewed_surface_rejected');
+// Run both real gates against the same 23 blobs, with Git as the only stub.
+$registryPath='services/ChannelPostRegistryService.php';
+$app2197=array_replace($monitorPins,[$registryPath=>'2e27216ae957b206d57094fbbc66a00a626e5ba1']);
+$runtimeFixturePins=$app2197;
+hook_test_check(hook_test_runtime()===str_repeat('a',40),'manager_read_rejected');
+$editorEnd=strpos($editorSource,'    ob_start();',$pinEnd);
+hook_test_check($editorEnd!==false,'editor_pin_loop_missing');
+$pinLoop=substr($editorSource,$pinEnd,$editorEnd-$pinEnd);
+$pinLoop=str_replace("shell_exec('git hash-object -- '.escapeshellarg(\$path))",'($fixture[$path]??null)',$pinLoop,$replaced);
+hook_test_check($replaced===1&&!str_contains($pinLoop,'shell_exec'),'unexpected_editor_git');
+$checkEditor=static function(bool $monitorMode,array $fixture)use($pinSelection,$pinLoop):bool {
+    eval($pinSelection.$pinLoop);
+    return true;
+};
+hook_test_check($checkEditor(true,$monitorPins)&&$checkEditor(true,$app2197)&&$checkEditor(false,$legacyPins),'editor_reviewed_pins_rejected');
+foreach([$monitorPins[$registryPath],$app2197[$registryPath]] as $blob){
+    hook_test_reject(static fn()=>$checkEditor(false,array_replace($legacyPins,[$registryPath=>$blob])),'legacy_registry_widened');
+}
+foreach($app2197 as $path=>$blob){
+    $runtimeFixturePins=$app2197;
+    $runtimeFixturePins[$path]=$path===$registryPath?str_repeat('0',40):$app2197[$registryPath];
+    hook_test_reject(static fn()=>hook_test_runtime(),'changed_manager_surface_accepted_'.$path);
+    hook_test_reject(static fn()=>$checkEditor(true,$runtimeFixturePins),'changed_editor_surface_accepted_'.$path);
+}
+$runtimeFixturePins=$app2197;
+unset($runtimeFixturePins[$registryPath]);
+hook_test_reject(static fn()=>hook_test_runtime(),'missing_registry_accepted');
+hook_test_reject(static fn()=>$checkEditor(true,$runtimeFixturePins),'editor_missing_registry_accepted');
+$runtimeFixturePins=array_merge($app2197,['extra.php'=>$app2197[$registryPath]]);
+hook_test_reject(static fn()=>hook_test_runtime(),'extra_runtime_blob_accepted');
+$runtimeFixturePins=$monitorPins;
+
 foreach(array_keys($monitorPins) as $path){
     $runtimeFixturePins=$monitorPins;$runtimeFixturePins[$path]=str_repeat('0',40);
     hook_test_reject(static fn()=>hook_test_runtime(),'changed_surface_accepted_'.$path);
@@ -1225,6 +1257,11 @@ foreach([
     $runtimeFixturePins=$monitorPins;$runtimeFixturePins[$path]=$previousPin;
     hook_test_reject(static fn()=>hook_test_runtime(),'pre_pr1745_surface_accepted_'.$path);
 }
+
+// The scheduled package must reject the registry from before APP #2168.
+$runtimeFixturePins=$monitorPins;
+$runtimeFixturePins['services/ChannelPostRegistryService.php']='50ee427b7fb22b49b6277681a6d7edba427cde72';
+hook_test_reject(static fn()=>hook_test_runtime(),'pre_pr2168_registry_accepted');
 
 // Preserve the older pre-PR1612 Registry rejection as a separate historical case.
 $runtimeFixturePins=$monitorPins;$runtimeFixturePins['services/ChannelPostRegistryService.php']='7304af19cc19666f00ca4ead1b04c2bdce719646';
@@ -1311,10 +1348,25 @@ if (PHP_OS_FAMILY === 'Linux') {
         monitor_price_require(monitor_hook_prepare_history($stream,$path,$bundle,0)==='partial','cursor_slice');
         monitor_price_require(monitor_hook_prepared_history($stream,$path,$bundle,$cursor)===null
             && $cursor['bytes']===strlen($first),'cursor_partial_not_publishable');
-        $out=[];
-        $resumed=MonitorJournalWriter::read($stream,$path,$bundle,$out);
+        $miss=static function(string $sha,int $offset)use($stream,$path,$cache):void {
+            $out=[];$error=null;
+            $prior=is_file($cache)?hash_file('sha256',$cache):null;
+            $journal=hash_file('sha256',$path);
+            rewind($stream);
+            try { MonitorJournalWriter::read($stream,$path,$sha,$out); }
+            catch (RuntimeException $e) { $error=$e->getMessage(); }
+            MonitorJournalWriter::finish($stream);
+            monitor_price_require($error==='hook_journal_preparation_required'
+                && $out['journal_preparation']==='miss' && $out['journal_resume_bytes']===$offset
+                && ftell($stream)===0 && !isset($out['timings_ms']['journal_read'])
+                && hash_file('sha256',$path)===$journal
+                && (is_file($cache)?hash_file('sha256',$cache):null)===$prior,'unexpected_cold_publication');
+        };
+        $miss($bundle,strlen($first));
+        monitor_price_require(monitor_hook_prepare_history($stream,$path,$bundle)==='prepared','cursor_resume');
+        $out=[];$resumed=MonitorJournalWriter::read($stream,$path,$bundle,$out);
         monitor_price_require($resumed===monitor_hook_read_history($stream)
-            && $out['journal_resume_bytes']===strlen($first),'cursor_resume');
+            && $out['journal_resume_bytes']===strlen($first.$second),'cursor_complete_only');
         $third=json_encode(['nightly_cycle'=>['collector_run_id'=>'732','state'=>'completed']])."\n";
         MonitorJournalWriter::beforeAppend($stream);
         fseek($stream,0,SEEK_END);
@@ -1342,10 +1394,48 @@ if (PHP_OS_FAMILY === 'Linux') {
         $corrupt=str_replace('run:733','run:734',file_get_contents($cache));
         file_put_contents($cache,$corrupt);
         monitor_price_require(monitor_hook_prepared_history($stream,$path,$bundle)===null,'cursor_changed_runs');
-        $cases+=10;
+        $miss($bundle,0);
+        unlink($cache);
+        $miss($bundle,0);
+        $publisher=$dir.'/hook.php';
+        file_put_contents($publisher,$bundleSource);
+        $new=hash('sha256',$bundleSource);
+        $old='7a5d6b34efe6f8a2ba12ccc6bfb472dcb5acdd742aa08922578f5af4ca8b372e';
+        monitor_price_require(monitor_hook_prepare_history($stream,$path,$old)==='prepared','prepare_previous');
+        $miss($new,0);
+        $full=monitor_hook_read_history($stream);
+        $previous=file_get_contents($cache);
+        rewind($stream);
+        monitor_price_require(monitor_hook_prepare_history($stream,$path,$new,0,$publisher)==='prepared'
+            && ftell($stream)===0 && monitor_hook_prepared_history($stream,$path,$new)===$full
+            && monitor_hook_prepared_history($stream,$path,$old)===null,'prepare_verified_handoff');
+        $out=[];$resumed=MonitorJournalWriter::read($stream,$path,$new,$out);
+        monitor_price_require($resumed===$full && $out['journal_preparation']==='hit'
+            && $resumed['attempted_runs']===['run:733'=>true,'run:732'=>true]
+            && ftell($stream)===0,'handoff_lost_replay_protection');
+        MonitorJournalWriter::finish($stream);
+        $different=str_replace('function monitor_hook_record_attempt(', 'function monitor_hook_changed_attempt(', $bundleSource);
+        foreach (['code','sha','partial','other','damaged','generation'] as $case) {
+            file_put_contents($cache,$previous);
+            file_put_contents($publisher,$case==='code'?$different:$bundleSource);
+            $sha=$case==='sha'?str_repeat('c',64):hash_file('sha256',$publisher);
+            if ($case==='partial' || $case==='other') {
+                unlink($cache);
+                monitor_hook_prepare_history($stream,$path,$case==='partial'?$old:$bundle,$case==='partial'?0:null);
+            }
+            if ($case==='damaged') file_put_contents($cache,'bad');
+            if ($case==='generation') {
+                usleep(2000);
+                file_put_contents($path,str_replace('733','734',$first).$second.$third);
+            }
+            monitor_price_require(monitor_hook_prepare_history($stream,$path,$sha,0,$publisher)==='partial',
+                'unexpected_cursor_handoff_'.$case);
+            $miss($sha,strlen($first));
+        }
+        $cases+=30;
     } finally {
         if (is_resource($stream)) fclose($stream);
-        foreach ([$path,$cache,$dir.'/old'] as $file) {
+        foreach ([$path,$cache,$dir.'/old',$dir.'/hook.php'] as $file) {
             if (is_file($file)) unlink($file);
         }
         rmdir($dir);

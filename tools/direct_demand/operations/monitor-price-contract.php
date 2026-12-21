@@ -7,6 +7,14 @@ declare(strict_types=1);
 function monitor_price_require(bool $ok,string $reason):void {
     if(!$ok)throw new RuntimeException($reason);
 }
+/** The sole alternate reviewed blob is APP #2197's managerContext read.
+ * Legacy editors and all other monitored inputs keep their exact pins.
+ */
+function monitor_price_surface_blob(bool $monitor,string $path,string $pin,string $actual):bool {
+    if(!$monitor || $path!=='services/ChannelPostRegistryService.php')return $actual===$pin;
+    return $pin==='7a157f6226baa43d030d6bda65dd2c83bcab24a3'
+        && ($actual===$pin || $actual==='2e27216ae957b206d57094fbbc66a00a626e5ba1');
+}
 /** Preserve only bounded transport diagnostics. A failed PUT never authorizes replay. */
 function monitor_price_max_failure(?array $failure): array {
     $status=$failure['http_code']??null;
@@ -397,7 +405,7 @@ function monitor_price_observation(array $snapshot,int $tourvisorId,int $now,boo
             &&isset(monitor_price_meals()[$offer['mealId']??0]),'monitor_terms_invalid');
         $day=$offer['departureDate']??'';
         monitor_price_require(is_string($day)&&preg_match('/\A\d{4}-\d{2}-\d{2}\z/D',$day)===1
-            &&gmdate('Y-m-d',strtotime($day)?:0)===$day&&$day>=($scope['dateFrom']??'9999')&&$day<=($scope['dateTo']??''),'monitor_departure_invalid');
+            &&checkdate((int)substr($day,5,2),(int)substr($day,8,2),(int)substr($day,0,4))&&$day>=($scope['dateFrom']??'9999')&&$day<=($scope['dateTo']??''),'monitor_departure_invalid');
         foreach(['currentPriceVerified','fullPackagePriceVerified','availabilityVerified'] as $flag)monitor_price_require(($offer[$flag]??null)===false,'monitor_verification_claim_invalid');
         monitor_price_require(array_key_exists('fuelIncluded',$offer)&&$offer['fuelIncluded']===null
             &&($offer['source']??null)==='scheduled_monitor'&&($offer['priceKind']??null)==='listing_observation','monitor_price_basis_invalid');

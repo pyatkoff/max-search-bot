@@ -6,6 +6,7 @@ if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 ini_set('display_errors','0');ini_set('log_errors','0');
 require_once __DIR__.'/monitor-price-hook-contract.php';
 require_once __DIR__.'/monitor-price-delivery.php';
+require_once __DIR__.'/monitor-price-minima.php';
 require_once __DIR__.'/monitor-price-native-policy.php';
 require_once __DIR__.'/monitor-price-journal-preparation.php';
 require_once __DIR__.'/monitor-price-tv1582-manifest.php';
@@ -26,7 +27,10 @@ function hook_runtime():string {
     $pins=json_decode(base64_decode(HOOK_RUNTIME_PINS_B64,true),true,32,JSON_THROW_ON_ERROR);
     hook_need(is_array($pins)&&count($pins)===23,'hook_publishing_surface_changed');
     $hashes=explode("\n",hook_git(array_merge(['hash-object','--'],array_keys($pins)),'hook_publishing_surface_changed'));
-    hook_need($hashes===array_values($pins),'hook_publishing_surface_changed');
+    hook_need(count($hashes)===count($pins),'hook_publishing_surface_changed');
+    foreach(array_keys($pins) as $index=>$path){
+        hook_need(monitor_price_surface_blob(true,$path,$pins[$path],$hashes[$index]),'hook_publishing_surface_changed');
+    }
     return $head;
 }
 /** Aggregate elapsed stage time, including a stage that fails. No extra I/O. */
@@ -278,7 +282,7 @@ function hook_preload_context(array $rows,PDO $db,ChannelPostRegistryService $re
     return ['proofs'=>$proofs,'publications'=>$publications,'errors'=>$errors];
 }
 
-function hook_context(array $row,ChannelPostRegistryService $registry,?array $preloaded=null,bool $telegram=false):array {
+function hook_context(array $row,ChannelPostRegistryService $registry,?array $preloaded=null,bool $telegram=false,?array &$telegramJournal=null):array {
     $tv=$row['tourvisor_hotel_id'];
     if(isset($preloaded['errors'][$tv]))throw $preloaded['errors'][$tv];
     $cached=isset($preloaded['proofs'][$tv]);
@@ -299,6 +303,7 @@ function hook_context(array $row,ChannelPostRegistryService $registry,?array $pr
             $prior=$priorJournals[$record];
         }
         hook_need(monitor_hook_telegram_caption_allowed($p,$row,$platform,$prior),'hook_manual_caption_changed_hold');
+        if($telegram && $platform==='telegram')$telegramJournal=$prior;
         $result[$platform]=$p;
     }return $result;
 }
@@ -802,7 +807,8 @@ function hook_attempt_verified_feed_hashes(string $xml,string $file,array $bindi
 }
 
 /** Telegram GET from the public copy. Match the exact message and its existing keyboard. */
-function hook_attempt_telegram_caption(string $html, string $channel, string $mid, string $button): string {
+function hook_attempt_telegram_caption(string $html, string $channel, string $mid, string $button,
+    string $label='✈️ Узнать стоимость тура'): string {
     $dom=new DOMDocument();
     hook_need(@$dom->loadHTML('<?xml encoding="UTF-8">'.$html,LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING),'hook_attempt_telegram_read_invalid');
     $xpath=new DOMXPath($dom);
@@ -815,14 +821,15 @@ function hook_attempt_telegram_caption(string $html, string $channel, string $mi
     $buttons=$xpath->query($withClass('tgme_widget_message_inline_button'),$root);
     hook_need($texts->length===1 && $photos->length===1 && $buttons->length===1
         && $buttons->item(0)->getAttribute('href')===$button
-        && trim($buttons->item(0)->textContent)==='✈️ Узнать стоимость тура','hook_attempt_telegram_read_invalid');
+        && trim($buttons->item(0)->textContent)===$label,'hook_attempt_telegram_read_invalid');
     $caption='';
     foreach ($texts->item(0)->childNodes as $node) $caption.=$dom->saveHTML($node);
     return html_entity_decode(strip_tags(preg_replace('~<br\s*/?>~i',"\n",$caption)),ENT_QUOTES | ENT_HTML5,'UTF-8');
 }
 
 /** No provider edits, registry writes or feed publishing may be reachable from this reader. */
-function hook_attempt_post_readback(ChannelPostRegistryService $registry, string $platform, array $plan, string $record): string {
+function hook_attempt_post_readback(ChannelPostRegistryService $registry, string $platform, array $plan, string $record,
+    ?int $editedVersion = null, ?int $routeUntil = null): string {
     $p=$registry->publication($plan['publication_id']);
     $snapshot=$p['snapshot']??[];
     hook_need(($p['project_key']??null)==='anytour' && ($p['platform']??null)===$platform && ($p['state']??null)==='sent'
@@ -846,12 +853,29 @@ function hook_attempt_post_readback(ChannelPostRegistryService $registry, string
         hook_need(preg_match('~\Ahttps://t\.me/(any_toour|anytour)/([1-9][0-9]{0,9})\z~D',$plan['url'],$match)===1
             && $match[2]===(string)$plan['mid'],'hook_attempt_post_identity_changed');
         hook_load_telegram_reader();
+        if($routeUntil!==null)hook_need($platform==='telegram' && $editedVersion===null && time()+15<$routeUntil,
+            'hook_route_deadline');
         $html=PromotedHotelPriceWriter::publicBytes('https://t.me/s/'.$match[1].'/'.$match[2]);
+        if($routeUntil!==null){
+            hook_route_check('telegram','provider',$plan['url'],hook_route_telegram_url($html,$match[1],$match[2]));
+        }
         $caption=hook_attempt_telegram_caption($html,$match[1],$match[2],$plan['button']);
     }
-    if ($caption!==$snapshot['text']) return 'other';
+    if ($caption!==$snapshot['text']) {
+        // Only a completed Telegram edit can identify a lagging public copy.
+        // Never classify it as 'old': that status also authorizes preflight.
+        if ($platform==='telegram' && $editedVersion!==null && $editedVersion>($plan['version_id']??PHP_INT_MAX)
+            && (int)($p['version_id']??0)===$editedVersion
+            && ($snapshot['metadata']['monitor_price_record_id']??null)===$record
+            && hash('sha256',$snapshot['text'])===$plan['target'] && hash('sha256',$caption)===$plan['old']) {
+            return 'stale_public';
+        }
+        return 'other';
+    }
     $hash=hash('sha256',$caption);
-    if ($hash===$plan['target'] && ($snapshot['metadata']['monitor_price_record_id']??null)===$record) return 'target';
+    if ($hash===$plan['target'] && ($snapshot['metadata']['monitor_price_record_id']??null)===$record) {
+        return $editedVersion===null || ($p['version_id']??null)===$editedVersion ? 'target' : 'other';
+    }
     return $hash===$plan['old'] && (int)$p['version_id']===$plan['version_id']?'old':'other';
 }
 
@@ -1492,6 +1516,24 @@ function hook_native_authority(string $resource):array {
     hook_need(in_array($resource,['main','content','feed','handoff'],true),'hook_native_permit_read_stop');
     $request="PRICE_AUTHORITY_REQUEST {$resource}\n";
     hook_need(fwrite(STDOUT,$request)===strlen($request)&&fflush(STDOUT),'hook_native_permit_read_stop');
+    return hook_native_response();
+}
+
+/** The relay already reads main/feed together, then fetches the handoff last.
+ * Queue the same three lines on this SSH session without two extra round trips.
+ * Each permit has a new reader and still consumes three bounded replies in order. */
+function hook_native_standing_reader():Closure {
+    $expected=['main','feed','handoff'];
+    $request='';
+    foreach($expected as $name)$request.="PRICE_AUTHORITY_REQUEST {$name}\n";
+    hook_need(fwrite(STDOUT,$request)===strlen($request)&&fflush(STDOUT),'hook_native_permit_read_stop');
+    return static function(string $resource)use(&$expected):array {
+        hook_need($resource===array_shift($expected),'hook_native_permit_read_stop');
+        return hook_native_response();
+    };
+}
+
+function hook_native_response():array {
     $raw=fgets(STDIN,262145);
     hook_need(is_string($raw)&&str_ends_with($raw,"\n"),'hook_native_permit_read_stop');
     try{$value=json_decode($raw,true,32,JSON_THROW_ON_ERROR);}
@@ -1622,6 +1664,18 @@ $startedAt=time();$native=($argv[1]??'')==='--native-receipt';$nightly=($argv[1]
 $nativeReceipt=null;$collectionStartedAt=getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null;
 $collectorRunId=getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null;
 $out=['ok'=>false,'mode'=>$inspect?'read_only_hook_inspection':'existing_monitor_post_feed_hook','new_posts'=>0,'supplier_calls'=>0,'site_writes'=>0,'updated_pairs'=>0,'unchanged_pairs'=>0,'eligible_pairs'=>0,'held_pairs'=>0,'verified_ids'=>[],'eligible_ids'=>[],'unchanged_ids'=>[],'held_ids'=>[],'updates'=>[],'deferred'=>[],'scanned_pairs'=>0];
+if(($argv[1]??'')==='--prepare-minima'){
+    try{
+        $minima=price_minima_prepare($argv,$startedAt);
+        echo 'PRICE_MINIMA_READY '.json_encode($minima,JSON_THROW_ON_ERROR)."\n";
+        exit(0);
+    }catch(Throwable $error){
+        $reason=$error->getMessage();
+        if(preg_match('/^(hook_|price_minima_|monitor_)[a-z0-9_]{1,72}$/D',$reason)!==1)$reason='price_minima_unavailable';
+        fwrite(STDERR,"PRICE_MINIMA_STOP $reason\n");
+        exit(2);
+    }
+}
 try{
     if($prepareJournal){
         hook_need(count($argv)===2&&!$inspect&&defined('HOOK_ROSTER_GZIP_B64'),'hook_argument_invalid');
@@ -1630,15 +1684,17 @@ try{
         $lock=fopen($path,'rb');
         hook_need(is_resource($lock)&&flock($lock,LOCK_SH|LOCK_NB),'hook_already_running');
         umask(0077);
-        $prepared=hook_measure($out,'journal_prepare',fn()=>monitor_hook_prepare_history($lock,$path,hash_file('sha256',__FILE__)));
+        $prepared=hook_measure($out,'journal_prepare',fn()=>monitor_hook_prepare_history($lock,$path,hash_file('sha256',__FILE__),null,__FILE__));
         $out['ok']=true;$out['journal_preparation']=$prepared;
         hook_output_and_exit($out,$lock);
     }
-    hook_need($native?count($argv)===5:(count($argv)===1||(($inspect||$nightly)&&count($argv)===2)),'hook_argument_invalid');
+    hook_need($native?in_array(count($argv),[5,6],true):(count($argv)===1||(($inspect||$nightly)&&count($argv)===2)),'hook_argument_invalid');
     hook_need(!($inspect&&$nightly),'hook_argument_invalid');
     if($native){
         hook_need($collectionStartedAt===null&&$collectorRunId===null,'hook_native_conflicting_identity');
         $standing = preg_match('/\A[a-f0-9]{64}\z/D', $argv[4]) === 1;
+        hook_need($standing ? (count($argv)===6 && preg_match('/^[a-f0-9]{64}$/D',$argv[5])===1) : count($argv)===5,
+            'price_minima_argument_invalid');
         hook_need(preg_match('/\A[a-f0-9]{40}\z/D',$argv[3])===1 && ($standing
             || preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z/D',$argv[4])===1),
             'hook_native_permit_input_invalid');
@@ -1661,7 +1717,8 @@ try{
     $path=$private.'/monitor-price-after-collection-v1.jsonl';hook_need(!is_link($path),'hook_journal_symlink');$existed=is_file($path);umask(0077);
     $history=['state'=>null,'attempted_runs'=>[],'pin'=>['sha256'=>hash('sha256',''),'bytes'=>0,'lines'=>0],'trailing_blank_lines'=>0];
     if(!$inspect||$existed){
-        $lock=fopen($path,$inspect?'rb':'c+');hook_need(is_resource($lock)&&flock($lock,($inspect?LOCK_SH:LOCK_EX)|LOCK_NB),'hook_already_running');
+        hook_need(!$native || $existed,'hook_journal_preparation_required');
+        $lock=fopen($path,$inspect?'rb':($native?'r+b':'c+'));hook_need(is_resource($lock)&&flock($lock,($inspect?LOCK_SH:LOCK_EX)|LOCK_NB),'hook_already_running');
         clearstatcache(true,$path);$opened=fstat($lock);$named=lstat($path);
         hook_need(!is_link($path)&&is_array($opened)&&is_array($named)&&$opened['dev']===$named['dev']&&$opened['ino']===$named['ino'],'hook_journal_identity_changed_stop');
         // A deploy may have completed between the first check and our lock. No state is appended until this check passes.
@@ -1685,7 +1742,8 @@ try{
             ? ['standing_policy_sha256'=>$argv[4], 'receipt_cutoff'=>$nativeReceipt['deadline'] - 300]
             : ['handoff_updated_at'=>$argv[4]];
         $checkWindow=static function(?array &$permit=null)use($binding,$nativeReceipt,&$feed55Approved):int{
-            $expiry=hook_native_require_window($binding,'hook_native_authority',$permit);
+            $read=isset($binding['standing_policy_sha256']) ? hook_native_standing_reader() : 'hook_native_authority';
+            $expiry=hook_native_require_window($binding,$read,$permit);
             $approved=($permit['feed55_approved']??false)===true;
             hook_need($feed55Approved===null||$feed55Approved===$approved,'hook_feed55_scope_changed_stop');
             $feed55Approved=$approved;
@@ -1693,6 +1751,11 @@ try{
             return $expiry;
         };
         $permitExpiry=hook_measure($out,'writer_permit', $checkWindow);
+        if($standing){
+            $preparedMinima=hook_measure($out,'minima_read',fn()=>price_minima_open(
+                $path,$lock,$history,$binding,$nativeReceipt,$feed55Approved,$argv[5]));
+            $out['minima_sha256']=$argv[5];
+        }
     }
     if(!$nightly && !$inspect)hook_need(($state['nightly_cycle']['collector_run_id']??null)!==MONITOR_TV1582_RUN
         || ($state['nightly_cycle']['state']??null)!=='started','tv1582_regular_collector_required');
@@ -1736,6 +1799,10 @@ try{
         $pending=$state['pending']??[];
         $newNativeReceipt=$native&&!isset($attemptedRuns['run:'.$collectorRunId])
             &&($state['nightly_cycle']['collector_run_id']??null)!==$collectorRunId;
+        if(($state['xml_pending']['kind']??null)==='max_expiry'){
+            hook_need($newNativeReceipt&&$standing&&!$inspect&&$feed55Approved===true,'expiry_new_receipt_required');
+            delivery_expiry_resume($state,$lock,$out,$nativeReceipt,$attemptedRuns,$installed,$checkWindow);
+        }
         if($newNativeReceipt&&($pending['defer_feed']??false)===true&&!isset($pending['child_failure'])){
             $child=hook_journal($pending['operation']);
             if(($child['complete']??false)===true){
@@ -1783,7 +1850,26 @@ try{
             if($nightGate['blocked'])$out['error']=$nightGate['reason'];
             hook_output_and_exit($out,$lock);
         }
-        $state['nightly_cycle']=$nightGate['cycle'];hook_append($lock,$state);
+        $recover=false;
+        if($native && $standing && !$inspect){
+            $proof=priceOriginalBatchProof();
+            $marker=$state['price_original_settlement']??null;
+            $matches=0;
+            foreach($proof['prior_telegram_children'] as $tv=>$child){
+                $prior=$state['telegram_pending'][$tv]??null;
+                if($prior!==null && hash('sha256',json_encode($prior,JSON_THROW_ON_ERROR))===$child['plan']['pending_sha256'])$matches++;
+            }
+            if($matches>0){
+                hook_need($matches===3 && $marker===null && $history['state']===$state,'inspect_original_batch');
+                $state=priceRecoverNativeBatch($lock,$private,$history,$standingRaw,$nativeReceipt,
+                    $startedAt,$checkWindow,$nightGate['cycle']);
+                $recover=true;
+                $out['original_recovery']=['registry_verified'=>[949,64914],'expired_without_write'=>[1255],'provider_writes'=>0];
+            }
+        }
+        if(!$recover){
+            $state['nightly_cycle']=$nightGate['cycle'];hook_append($lock,$state);
+        }
     }
     if($state['pending']!==null){
         hook_need(!$inspect,'hook_pending_operation_inspect_journal');
@@ -1801,20 +1887,8 @@ try{
     ob_start();try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';}finally{ob_end_clean();}
     $split=$native && $standing && !$inspect;
     if(!$split){$db=ConversationDb::connection();$registry=new ChannelPostRegistryService($db);}
-    $roster=json_decode(gzdecode(base64_decode(HOOK_ROSTER_GZIP_B64,true)),true,64,JSON_THROW_ON_ERROR)['rows'];
-    $feed55Ids=[];
-    hook_need(count($roster)===HOOK_ROSTER_COUNT&&count(array_unique(array_column($roster,'tourvisor_hotel_id')))===HOOK_ROSTER_COUNT,'hook_roster_scope_changed');
-    if($feed55Approved===true){
-        $packed=base64_decode(HOOK_FEED55_SCOPE_B64,true);
-        $scope=is_string($packed)?gzdecode($packed,1048576):false;
-        hook_need(is_string($scope)&&hash_equals(HOOK_FEED55_SCOPE_SHA256,hash('sha256',$scope)),'hook_feed55_source_changed_stop');
-        $extra=json_decode($scope,true,64,JSON_THROW_ON_ERROR)['rows'];
-        $feed55Ids=array_fill_keys(array_column($extra,'tourvisor_hotel_id'),true);
-        $roster=array_merge($roster,$extra);
-        hook_need(count($extra)===43&&count(array_unique(array_column($roster,'tourvisor_hotel_id')))===HOOK_ROSTER_COUNT+43,
-            'hook_feed55_roster_changed_stop');
-        $out['feed55_admitted_pairs']=count($extra);
-    }
+    [$roster,$feed55Ids]=price_minima_roster($feed55Approved===true);
+    if($feed55Approved===true)$out['feed55_admitted_pairs']=count($feed55Ids);
     $today=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));
     $roster=monitor_hook_order($roster,$state['completed']);
     if(!$split)$roster=hook_measure($out,'publication_order_read',static function () use ($roster,$today) {
@@ -1828,7 +1902,7 @@ try{
     $out['budget_seconds']=$policy['budget_seconds'];$out['finish_reserve_seconds']=$policy['finish_reserve_seconds'];
     $out['roster_pairs']=count($roster);
     if($split){
-        hook_deliver_channels($roster,$today,$policy,$state,$lock,$installed,$nativeReceipt,$checkWindow,$out);
+        hook_deliver_channels($roster,$today,$policy,$state,$lock,$installed,$nativeReceipt,$checkWindow,$out,$preparedMinima);
     }else{
     $preloaded=$native?hook_measure($out,'preflight_batch',fn()=>hook_preload_context($roster,$db,$registry)):null;
     // Keep at least 90 seconds for each stage when the native window allows it.
@@ -2074,7 +2148,7 @@ try{
         $out['installed_sha'] = $installed;
         $out['promoted_posts'] = ['status'=>'deferred_at_primary_cutoff'];
         $now = time();
-        $reservedTime = $promotedCutoff !== null && ($now >= $promotedCutoff || !empty($out['primary_stopped_for_feed_flush']))
+        $reservedTime = !$split && $promotedCutoff !== null && ($now >= $promotedCutoff || !empty($out['primary_stopped_for_feed_flush']))
             && $now+30 < $policy['admit_until']
             && empty($out['admission_stop_reason']);
         if($split)$out['promoted_posts']=['status'=>'outside_independent_delivery'];

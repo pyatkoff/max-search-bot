@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, review/price-telegram-button-reads-20261219, review/price-queue-fresh-20261219, review/price-verified-transfers-20261218, review/price-verified-channel-scope-20261218, review/price-max-68661-original-20261215, review/price-max-attempt-status-20261216, review/price-max-ack-20261216, review/price-channel-receipts-20261216, review/price-max-seven-days-20261216, review/price-writer-clock-20261216, review/price-clock-proof-20261216, review/price-telegram-readback-20261216, review/price-independent-delivery-20261216, review/price-cold-telegram-20261217, review/price-journal-single-decode-20261217, review/price-skip-held-20261218, review/price-legacy-max-proof-20261218, review/price-prior-telegram-20261218]
+    branches: [main, review/price-telegram-priority-20261221, review/price-expiry-cutoff-20261221, review/max-xml-expiry-20261221, review/price-archive-coverage-20261221, review/price-final-read-20261221, review/price-minima-20261221, review/price-hotel-xml-20261220, review/price-queue-1043-20261220, review/price-telegram-queue-20261220, review/price-reconcile-child-20261220, review/price-prior-outcome-20261219, review/price-telegram-button-reads-20261219, review/price-queue-fresh-20261219, review/price-verified-transfers-20261218, review/price-verified-channel-scope-20261218, review/price-max-68661-original-20261215, review/price-max-attempt-status-20261216, review/price-max-ack-20261216, review/price-channel-receipts-20261216, review/price-max-seven-days-20261216, review/price-writer-clock-20261216, review/price-clock-proof-20261216, review/price-telegram-readback-20261216, review/price-independent-delivery-20261216, review/price-cold-telegram-20261217, review/price-journal-single-decode-20261217, review/price-skip-held-20261218, review/price-legacy-max-proof-20261218, review/price-prior-telegram-20261218]
 
 permissions:
   contents: read
@@ -26,7 +26,7 @@ jobs:
           echo 'RETIRED_DOMAIN_REFERENCES=0'
 
   price-receipts:
-    if: github.ref == 'refs/heads/review/price-telegram-button-reads-20261219' || github.ref == 'refs/heads/review/price-queue-fresh-20261219' || github.ref == 'refs/heads/review/price-verified-transfers-20261218' || github.ref == 'refs/heads/review/price-verified-channel-scope-20261218' || github.ref == 'refs/heads/review/price-prior-telegram-20261218' || github.ref == 'refs/heads/review/price-legacy-max-proof-20261218' || github.ref == 'refs/heads/review/price-skip-held-20261218' || github.ref == 'refs/heads/review/price-journal-single-decode-20261217' || github.ref == 'refs/heads/review/price-max-attempt-status-20261216' || github.ref == 'refs/heads/review/price-max-ack-20261216' || github.ref == 'refs/heads/review/price-channel-receipts-20261216' || github.ref == 'refs/heads/review/price-max-seven-days-20261216' || github.ref == 'refs/heads/review/price-writer-clock-20261216' || github.ref == 'refs/heads/review/price-clock-proof-20261216' || github.ref == 'refs/heads/review/price-telegram-readback-20261216' || github.ref == 'refs/heads/review/price-independent-delivery-20261216'
+    if: github.ref == 'refs/heads/review/price-telegram-priority-20261221' || github.ref == 'refs/heads/review/price-expiry-cutoff-20261221' || github.ref == 'refs/heads/review/max-xml-expiry-20261221' || github.ref == 'refs/heads/review/price-archive-coverage-20261221' || github.ref == 'refs/heads/review/price-final-read-20261221' || github.ref == 'refs/heads/review/price-minima-20261221' || github.ref == 'refs/heads/review/price-hotel-xml-20261220' || github.ref == 'refs/heads/review/price-queue-1043-20261220' || github.ref == 'refs/heads/review/price-telegram-queue-20261220' || github.ref == 'refs/heads/review/price-reconcile-child-20261220' || github.ref == 'refs/heads/review/price-prior-outcome-20261219' || github.ref == 'refs/heads/review/price-telegram-button-reads-20261219' || github.ref == 'refs/heads/review/price-queue-fresh-20261219' || github.ref == 'refs/heads/review/price-verified-transfers-20261218' || github.ref == 'refs/heads/review/price-verified-channel-scope-20261218' || github.ref == 'refs/heads/review/price-prior-telegram-20261218' || github.ref == 'refs/heads/review/price-legacy-max-proof-20261218' || github.ref == 'refs/heads/review/price-skip-held-20261218' || github.ref == 'refs/heads/review/price-journal-single-decode-20261217' || github.ref == 'refs/heads/review/price-max-attempt-status-20261216' || github.ref == 'refs/heads/review/price-max-ack-20261216' || github.ref == 'refs/heads/review/price-channel-receipts-20261216' || github.ref == 'refs/heads/review/price-max-seven-days-20261216' || github.ref == 'refs/heads/review/price-writer-clock-20261216' || github.ref == 'refs/heads/review/price-clock-proof-20261216' || github.ref == 'refs/heads/review/price-telegram-readback-20261216' || github.ref == 'refs/heads/review/price-independent-delivery-20261216'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,6 +44,13 @@ jobs:
           php test-monitor-price-contract.php
           php test-monitor-price-hook.php
           php test-monitor-price-delivery.php
+          php test-monitor-price-queue.php
+          php test-monitor-price-queue-integration.php
+          php test-monitor-price-minima.php
+          php test-monitor-price-expiry-plan.php
+          php test-monitor-price-expiry-transaction.php
+          php test-monitor-price-expiry.php
+          python3 test-monitor-price-original-recovery.py "$RUNNER_TEMP/price.php"
           php test-monitor-price-reliability.php
           php test-monitor-price-link.php
           php test-monitor-price-tv1582-editor.php
