@@ -1,35 +1,21 @@
 <?php
 
 require_once __DIR__ . '/TravelDirectoryRepository.php';
+require_once __DIR__ . '/TravelNames.php';
 require_once __DIR__ . '/NeedApplicationService.php';
 require_once __DIR__ . '/DepartureCityValueContract.php';
 
 class DepartureCityResolver
 {
-    // Alternate spellings identify a directory row, never a fixed departure ID.
-    private const PETERSBURG_FORMS = [
-        'С.Петербург', 'С.Петербурга', 'С. Петербург', 'С. Петербурга',
-        'Санкт-Петербург', 'Санкт-Петербурга', 'Санкт Петербург', 'Санкт Петербурга',
-        'Санкт‑Петербург', 'Санкт‑Петербурга', 'СПб', 'Петербург', 'Петербурга', 'Питер', 'Питера',
-    ];
-
-    private static function isPetersburg(string $name): bool
-    {
-        static $pattern;
-        $pattern ??= '/\A(?:'.implode('|', array_map('preg_quote', self::PETERSBURG_FORMS)).')\z/ui';
-        return preg_match($pattern, $name) === 1;
-    }
-
     private static function directoryEntries(array $rows): Generator
     {
         foreach ($rows as $row) {
             $id = DepartureCityValueContract::fromDirectoryId($row['id'] ?? null);
             $canonical = trim((string)($row['name'] ?? ''));
             if ($id === null || (string)(int)$id !== $id || $canonical === '') continue;
-            $petersburg = self::isPetersburg($canonical);
-            if ($petersburg && (int)$id === DepartureCityValueContract::NO_FLIGHT_ID) continue;
+            if ((int)$id === DepartureCityValueContract::NO_FLIGHT_ID && !preg_match('/^без перел[её]та$/ui', $canonical)) continue;
             $forms = array_unique(array_filter([$canonical, trim((string)($row['name_genitive'] ?? ''))]));
-            yield [(int)$id, $canonical, $forms, $petersburg];
+            yield [(int)$id, $canonical, $forms];
         }
     }
 
@@ -37,7 +23,8 @@ class DepartureCityResolver
     // fixed IDs. Refuse a stale mapping before any write, even on a retry.
     private static function matchesStorageId(array $departure): bool
     {
-        if (!self::isPetersburg($departure['city'])) return true;
+        if (TravelNames::catalogLabel($departure['city']) !== 'С.Петербург'
+            && !TravelNames::isAlias($departure['matched'])) return true;
         $normalized = AiSearchContextService::normalizeParameters(
             ['city'=>$departure['city']], static fn()=>$departure['city_id'], static fn()=>null
         );
@@ -49,14 +36,13 @@ class DepartureCityResolver
         $text = trim((string)$text);
         if ($text === '') return false;
 
-        $lower = function_exists('mb_strtolower') ? mb_strtolower($text, 'UTF-8') : strtolower($text);
-        $hasDepartureMarker = (bool)preg_match('/(?:^|\s)(?:с\s+вылетом\s+из|вылет(?:ом)?\s+из|из)\s+/ui', $text);
+        $hasDepartureMarker = (bool)preg_match('/(?:^|\s)(?:из|вылет(?:аем|ом|ать)?\s+с)\s+/ui', $text);
         if (!$hasDepartureMarker && (!$allowFieldAnswer || preg_match('/[?？]/u', $text))) return false;
 
         try {
             $departures = TravelDirectoryRepository::activeDepartures();
             $best = $hasDepartureMarker
-                ? self::bestMatch($lower, $departures)
+                ? self::bestMatch($text, $departures)
                 : self::bestFieldMatch($text, $departures);
             if (!$best && !$hasDepartureMarker) {
                 $best = self::bestCompoundFieldMatch($text, $departures);
@@ -123,7 +109,7 @@ class DepartureCityResolver
         $text = trim($text);
         if ($text === '' || strlen($text) > 96 || preg_match('/[0-9?？\/@]/u', $text)) return false;
         $bare = preg_replace('/\A(?:с\s+вылетом\s+из|вылет(?:ом)?\s+из|из)\s+/ui', '', $text);
-        if (self::isPetersburg(rtrim($bare, '.!,'))) return true;
+        if (TravelNames::field($bare) !== null) return true;
         if (preg_match('/\A(?:привет|здравствуйте|здрасьте|добрый\s+(?:день|вечер|утро)|не\s+знаю|пока\s+не\s+знаю|да|нет|хочу(?:\s+.*)?|надо(?:\s+.*)?|нужно(?:\s+.*)?|подберите(?:\s+.*)?|ищу(?:\s+.*)?|можно(?:\s+.*)?)\s*[.!]?\z/ui', $text)) return false;
         if (preg_match('/\A(?:январ[ья]|феврал[ья]|март[а]?|апрел[ья]|ма[йя]|июн[ья]|июл[ья]|август[а]?|сентябр[ья]|октябр[ья]|ноябр[ья]|декабр[ья])\s*[.!]?\z/ui', $text)) return false;
         return preg_match('/\A(?:(?:с\s+вылетом\s+из|вылет(?:ом)?\s+из|из)\s+)?[\p{L}][\p{L}-]*[.!]?\z/ui', $text) === 1
@@ -146,25 +132,59 @@ class DepartureCityResolver
         return array_values($matches);
     }
 
+    /** An airport can inform the model without becoming a city-only search. */
+    public static function airportCity(array $lookup, array $rows)
+    {
+        if (($lookup['kind'] ?? '') !== 'airport' || !is_string($lookup['iata'] ?? null)) return false;
+        $airport = TravelNames::field($lookup['iata']);
+        if (count($airport['catalog_candidates'] ?? []) !== 1) return false;
+        $city = self::activeCity($airport['catalog_candidates'][0], $rows);
+        return $city ? $city + ['iata'=>$airport['iata']] : false;
+    }
+
+    /** Offer an explicit choice without broadening the customer's airport restriction. */
+    public static function clarificationOptions(string $text): array
+    {
+        $fallback = ['unresolved_city'=>true];
+        $hit = TravelNames::lookup($text, true);
+        if (($hit['kind'] ?? '') === 'review' && count($hit['options'] ?? []) === 2) {
+            return $fallback + ['city_choices'=>$hit['options']];
+        }
+        if (($hit['kind'] ?? '') !== 'airport') return $fallback;
+        try {
+            $city = self::airportCity($hit, TravelDirectoryRepository::activeDepartures());
+            if ($city) return $fallback + ['airport_code'=>$city['iata'], 'airport_city'=>$city['city']];
+        } catch (Throwable $ignored) { /* Leave an unavailable directory unresolved. */ }
+        return $fallback + ['airport_code'=>$hit['iata']];
+    }
+
+    private static function activeCity(string $catalog, array $rows)
+    {
+        $matches = [];
+        foreach (self::directoryEntries($rows) as [$id, $canonical]) {
+            if (TravelNames::catalogLabel($canonical) === $catalog) {
+                $matches[$id] = ['city'=>$canonical,'city_id'=>$id];
+            }
+        }
+        return count($matches) === 1 ? reset($matches) : false;
+    }
+
     public static function bestMatch(string $lowerText, array $rows)
     {
-        // Availability questions and alternatives do not choose a departure.
-        if (preg_match('/[?？]|(?:^|[^\p{L}])(?:если|или|либо|ли|например)(?!\p{L})/ui', $lowerText)) return false;
+        $origin = TravelNames::origin($lowerText);
+        if (!$origin) return false;
+        if ($origin['kind'] === 'city') {
+            $city = self::activeCity($origin['catalog'], $rows);
+            return $city ? $city + ['matched'=>$origin['matched']] : false;
+        }
+        if ($origin['kind'] !== 'unlisted') return false;
 
+        // A new directory entry can still be resolved without a dictionary update.
         $matches = [];
-        foreach (self::directoryEntries($rows) as [$depId, $canonical, $forms, $petersburg]) {
-            if ($petersburg) $forms = array_unique(array_merge($forms, self::PETERSBURG_FORMS));
+        foreach (self::directoryEntries($rows) as [$id, $canonical, $forms]) {
             foreach ($forms as $form) {
-                $formLower = function_exists('mb_strtolower') ? mb_strtolower($form, 'UTF-8') : strtolower($form);
-                if ($formLower === '') continue;
-                $quoted = preg_quote($formLower, '/');
-                if (!preg_match_all('/(?:^|\s)(?:с\s+вылетом\s+из|вылет(?:ом)?\s+из|из)\s+'.$quoted.'(?=$|[\s,.;!?])/ui', $lowerText, $occurrences, PREG_OFFSET_CAPTURE)) continue;
-                foreach ($occurrences[0] as [$match, $offset]) {
-                    // Bind negation to this exact departure occurrence, rather
-                    // than rejecting the positive half of "не из X, а из Y".
-                    $prefix = substr($lowerText, 0, $offset);
-                    if (preg_match('/(?:^|[^\p{L}])не\s*$/ui', $prefix)) continue;
-                    $matches[$depId] = ['city' => $canonical, 'city_id' => $depId, 'matched' => $form];
+                if (preg_match('/^'.preg_quote($form, '/').'(?=$|[\s,.;!])/ui', $origin['text'])) {
+                    $matches[$id] = ['city'=>$canonical,'city_id'=>$id,'matched'=>$form];
                 }
             }
         }
@@ -180,16 +200,16 @@ class DepartureCityResolver
      */
     public static function bestFieldMatch(string $text, array $rows)
     {
+        if (preg_match('/[?？\/@]/u', $text) !== 0) return false;
         $inputTokens = self::tokens($text);
         if (!$inputTokens) return false;
 
         $matches = [];
-        $answer = rtrim(trim($text), '.!,');
-        $petersburgAnswer = self::isPetersburg($answer);
-        foreach (self::directoryEntries($rows) as [$depId, $canonical, $forms, $petersburg]) {
-            if ($petersburg && $petersburgAnswer) {
-                $matches[$depId] = ['city'=>$canonical, 'city_id'=>$depId, 'matched'=>$answer];
-                continue;
+        $hint = TravelNames::field($text);
+        if ($hint && $hint['kind'] !== 'city') return false;
+        foreach (self::directoryEntries($rows) as [$depId, $canonical, $forms]) {
+            if ($hint && TravelNames::catalogLabel($canonical) === $hint['catalog']) {
+                $matches[$depId] = ['city'=>$canonical, 'city_id'=>$depId, 'matched'=>rtrim(trim($text), '.!,')];
             }
             foreach ($forms as $form) {
                 $formTokens = self::tokens($form);
@@ -210,7 +230,10 @@ class DepartureCityResolver
             }
         }
 
-        return count($matches) === 1 ? reset($matches) : false;
+        if (count($matches) !== 1) return false;
+        $match = reset($matches);
+        if ($hint && TravelNames::catalogLabel($match['city']) !== $hint['catalog']) return false;
+        return $match;
     }
 
     /**

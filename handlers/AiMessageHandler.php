@@ -232,7 +232,7 @@ class AiMessageHandler
                                 return;
                             }
                         }
-                        MissingFieldQuestionService::send($chat_id, 'city', ['unresolved_city'=>true]);
+                        MissingFieldQuestionService::send($chat_id, 'city', DepartureCityResolver::clarificationOptions($userText));
                         return;
                     }
                 }

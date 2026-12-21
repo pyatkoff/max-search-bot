@@ -108,6 +108,81 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
         'Подберите тур в Турцию из Москвы в июне на двоих на 7 ночей'] as $index=>$message){
         preparedReplyCheck('no filler, unsupported claim or unsolicited follow-up #'.$index,$ask($message)===null);
     }
+    // A first enquiry can be split by bot questions. The entire turn must parse, including the departure.
+    foreach(['из Мск','из Екб','из Нск','из Минвод','из Питера','из Сочи','из SVO','из Шереметьево'] as $origin){
+        preparedReplyCheck('verified departure keeps the next question on dates: '.$origin,
+            ($ask('Подберите тур '.$origin.' в Турцию')['draft']??null)==='Какая ориентировочная дата вылета?');
+    }
+    $dialogue=static function(array $turns)use($context):array {
+        $current=$context;
+        $current['messages']=[];
+        foreach($turns as $i=>[$sender,$text]){
+            $current['messages'][]=['id'=>$i+1,'sender_type'=>$sender,'event_type'=>'message','text'=>$text];
+        }
+        $current['as_of_message_id']=count($turns);
+        return $current;
+    };
+    $prior=['customer','Подберите тур в Турцию на двоих, бюджет 200000 рублей.'];
+    foreach([
+        'Вылет из Мск в Турцию, можно с 15 июня на 9 ночей?'=>'из Москвы',
+        'Летим из Екб с 2 июля на 11 ночей'=>'из Екатеринбурга',
+        'Вылет из SVO с 15 мая на 7 ночей'=>'SVO',
+        'Вылет из Мск в Египет с 14 июня на 9 ночей?'=>null,
+        'Вылет из Екб в Турцию с 31 июня на 7 ночей?'=>null,
+        'Вылет из Екб в Турцию с 5 по 9 июня на 7 ночей?'=>null,
+        'Вылет из Мск или Екб с 2 мая на 7 ночей?'=>null,
+        'Вылет из Мск с 2 мая на 7 ночей, уже забронировали'=>null,
+    ] as $query=>$origin){
+        $packet=$dialogue([['manager','Здравствуйте!'],$prior,['customer',$query]]);
+        $alternative=ManagerGhostQuickReply::candidate($packet,3);
+        preparedReplyCheck('only an open-ended flight window on this trip gets a bounded fallback: '.$query,
+            $origin===null?$alternative===null:
+                (($alternative['immediate']??null)===false&&str_contains($alternative['proposal']['draft'],$origin)
+                &&str_contains($alternative['proposal']['draft'],'какого числа')
+                &&!preg_match('/бюджет|200|места есть|взросл/iu',$alternative['proposal']['draft'])));
+    }
+    $cityPrompt='Из какого города планируете вылет?';
+    $start=[['customer','Подберите тур в Турцию в июне, едем вдвоём.'],['ai',$cityPrompt]];
+    foreach(['Екб','из Мск','С.Петербург','SVO','Из Шереметьево'] as $city){
+        $packet=$dialogue([...$start,['customer',$city]]);
+        $beforeTurn=$packet;
+        $choice=ManagerGhostQuickReply::candidate($packet,3);
+        preparedReplyCheck('one grounded question after '.$city.' without repeating the party or airport',
+            ($choice['immediate']??null)===false&&($choice['proposal']['draft']??null)==='На сколько ночей планируете поездку?'
+            &&$choice['proposal']['evidence_message_ids']===[1,2,3]&&$packet===$beforeTurn);
+    }
+    foreach(['МСК +3','по мск','из Мск в 14:00 МСК','через Мск','Мск или Екб','Владик','Шарик','MСК',
+        'Екб?','из Владивостока через Мск','из SVO, DME','из Мск только SVO','из Нур Султана',
+        'не из Мск','из Мск и Екб','Екб, ребёнок 8 лет?','Мск, тур уже купили','Мск, не пишите'] as $city){
+        $packet=$dialogue([...$start,['customer',$city]]);
+        preparedReplyCheck('unresolved or mixed departure cannot trigger a local follow-up: '.$city,
+            ManagerGhostQuickReply::candidate($packet,3)===null);
+    }
+    $late='Подберите тур в Турцию из Москвы в июне на двоих на 7 ночей';
+    foreach(['check_offer','prepare_selection'] as $action){
+        $glossary=$ask('Что значит HB? И есть ли места?',$action)['draft']??'';
+        preparedReplyCheck('keep independent meaning and ask only for missing dates on '.$action,
+            str_contains($glossary,'полупансион')&&str_contains($glossary,'даты')&&!str_contains($glossary,'есть места'));
+        preparedReplyCheck('only an empty '.$action.' allows an optional question on the total for two',
+            $ask($late)===null&&str_contains($ask($late,$action)['draft']??'','примерный бюджет')
+            &&$ask($late.', бюджет до 200000 рублей',$action)===null
+            &&$ask($late.', бюджет обсуждать не будем',$action)===null
+            &&$ask('Сколько стоит тур в Турцию из Москвы в июне на двоих на 7 ночей?',$action)===null);
+    }
+    foreach([
+        [['manager','Проверю цены и пришлю варианты.'],['customer',$late]],
+        [['manager','Подготовлю подборку.'],['customer','Хорошо, жду.']],
+        [['customer','Не пишите мне больше.'],['ai',$cityPrompt],['customer','Екб']],
+        [['customer','Подберите тур в Турцию на 7 ночей'],['customer','На 10 вместо 8 ночей']],
+        [['ai','На сколько ночей планируете поездку?'],['customer','На 10 вместо 7 ночей, но не дороже']],
+        [['ai','Куда хотите поехать?'],['customer','Турция или Египет']],
+        [['customer','Едем вдвоём']],
+        [['customer','Что значит HB? И есть ли места? Не пишите!']],
+    ] as $i=>$turns){
+        $packet=$dialogue($turns);
+        preparedReplyCheck('do not manufacture a deferred answer from a promise, conflict or refusal #'.$i,
+            ManagerGhostQuickReply::candidate($packet,count($turns))===null);
+    }
     foreach(['history_incomplete','media_unread','selections_link_unread'] as $flag){
         $unsafe=$context;
         $unsafe[$flag]=true;
@@ -257,6 +332,16 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
     preparedReplyCheck('the confirmed card states the duration',str_contains(ManagerGhostQuickReply::proposal($card,2)['draft']??'','7 ночей'));
     $changed=$card;
     $changed['ghost_trip_state']['crm_stage']='offer_sent';
+    foreach(['А из Мск?'=>'из Москвы','А если из SVO?'=>'SVO','Из Екб?'=>'Екатеринбурга',
+        'Из Казани?'=>null,'Из Владика?'=>null,'А из Мск или Екб?'=>null,'Из Мск, с ребёнком?'=>null,
+        'А из Мск? Не пишите'=>null,'Из SVO, DME?'=>null,'Из Мск, только Шереметьево'=>null] as $input=>$expect){
+        $changed['messages'][1]['text']=$input;
+        $changedFlight=ManagerGhostQuickReply::proposal($changed,2);
+        preparedReplyCheck('new departure only for an unambiguous change to the delivered card: '.$input,
+            $expect===null?$changedFlight===null:
+                (($changedFlight['next_action']??null)==='check_offer'&&str_contains($changedFlight['draft'],$expect)
+                 &&!preg_match('/150|₽|есть места|бюджет|какого города/iu',$changedFlight['draft'])));
+    }
     $changed['messages'][1]['text']='А на 10 ночей сколько будет?';
     $changed['promise_sources']=['sources'=>[]];
     $changed['request_profile']=['status'=>'fresh'];
@@ -273,6 +358,42 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
     preparedReplyCheck('card text without matching delivery cannot ground a requote',ManagerGhostQuickReply::proposal($changed,2)===null);
     $card['ghost_trip_state']['sent_card_message_ids']=[1,5];
     preparedReplyCheck('ambiguous offer references go to the model',ManagerGhostQuickReply::proposal($card,2)===null);
+
+    // Firm facts use the existing deadline. Optional follow-ups never spend the model's time budget.
+    foreach(['timeout','late','deferred','sol','quiet','no_contact','edited'] as $test){
+        $pdo=preparedReplyFixture();
+        $now=ManagerGhostTriggerLatency::now();
+        $received=$now-(in_array($test,['late','deferred','quiet'],true)?3600:20);
+        $stamp=ManagerAutomaticDraftDispatch::stampWebhookMessage(
+            ['type'=>'message','_ghost_quiet_ms'=>$test==='quiet'?300:0],$received+5,$received);
+        $input=in_array($test,['deferred','sol','quiet','no_contact','edited'],true)?$late:'Выбираем Египет.';
+        $prompt=$input===$late?'Здравствуйте!':'Куда хотите поехать?';
+        $pdo->mutate("UPDATE messages SET sender_type='ai',text=".$pdo->quote($prompt)." WHERE id=1;
+            UPDATE messages SET metadata_json=".$pdo->quote(json_encode($stamp,JSON_THROW_ON_ERROR)).",text=".$pdo->quote($input)." WHERE id=2");
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $full='Какие пожелания у вас есть к отелю в Турции?';
+        $provider=static function()use($test,$full,$pdo):array{
+            if($test==='edited')$pdo->mutate("UPDATE messages SET text='Не пишите мне больше' WHERE id=2");
+            return match($test){
+                'timeout'=>['_error'=>'provider_timeout'],
+                'no_contact'=>['next_action'=>'no_contact','draft'=>null],
+                'sol'=>['next_action'=>'prepare_selection','draft'=>$full],
+                default=>['next_action'=>'prepare_selection','draft'=>null],
+            };
+        };
+        $run=ManagerAutomaticDraftService::run($job,true,$provider,static fn()=>null,dispatch:static function(){});
+        $text=ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null;
+        $mode=$pdo->query('SELECT result_kind FROM manager_ghost_modes')->fetchColumn();
+        $kind=match($test){'late'=>'local','sol'=>'sol','no_contact','quiet'=>'no_draft','edited'=>'stale',default=>'fallback'};
+        preparedReplyCheck('confirmed and optional Ghost replies keep their deadline, authorship and freshness: '.$test,
+            $mode===$kind&&$run['calls']===($test==='late'?0:1)
+            &&match($test){
+                'timeout','late'=>$text==='Из какого города планируете вылет?',
+                'sol'=>$text===$full,
+                'deferred'=>str_contains($text??'','примерный бюджет'),
+                default=>$text===null,
+            });
+    }
 
     foreach(['primary','fallback'] as $phase){
         $pdo=preparedReplyFixture();

@@ -6,10 +6,12 @@ require_once __DIR__.'/ManagerRequestService.php';
 require_once __DIR__.'/BudgetParser.php';
 require_once __DIR__.'/MealParser.php';
 require_once __DIR__.'/ManagerGhostOfferChange.php';
+require_once __DIR__.'/TravelNames.php';
 
 /** Pure, optional local draft. The worker owns preflight, ACL, freshness and the single durable completion. */
 final class ManagerGhostQuickReply
 {
+    private const MONTHS='января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря';
     private const MEALS=[
         'bb'=>'BB — завтрак',
         'hb'=>'HB — полупансион, два приёма пищи в день',
@@ -124,6 +126,7 @@ final class ManagerGhostQuickReply
         $kind='answer_question';
         $draft=null;
         $immediate=false;
+        $afterEmptyOnly=false;
         $previous=$rows;
         unset($previous[$inputId]);
         $card=end($previous);
@@ -156,14 +159,17 @@ final class ManagerGhostQuickReply
         }
         if($draft===null){
             $selection=self::familyOffer($rows,$context,$imageCount);
-            if($selection===null&&$imageCount===0)$selection=self::newSelection($rows,$context);
+            if($selection===null&&$imageCount===0)$selection=self::newSelection($rows,$context,$afterEmptyOnly);
             if($selection===null)return null;
             [$draft,$ids,$kind]=$selection;
         }
         $proposal=['ok'=>true,'should_draft'=>true,'draft'=>$draft,'next_action'=>$action??$kind,
             'reason'=>'Локальная подсказка по подтверждённым данным диалога.','checks'=>[],
             'evidence_message_ids'=>$ids,'history_incomplete'=>false,'manager_promises'=>[]];
-        return ManagerAiDraftProposal::valid($proposal,$rows)?compact('proposal','immediate'):null;
+        if(!ManagerAiDraftProposal::valid($proposal,$rows))return null;
+        // An optional question or partial answer cannot shorten the deadline or replace a timeout.
+        if($afterEmptyOnly&&$action===null)return ['after_empty'=>$proposal];
+        return compact('proposal','immediate');
     }
 
     private static function handoff(string $text): bool
@@ -356,10 +362,9 @@ final class ManagerGhostQuickReply
             if($text==='')return null;
             if($text===$city){
                 $field='city';
-            }elseif(!isset($seen['city'])&&!in_array($text,['нет','без','или'],true)&&preg_match('/\A[а-я]{3}\z/u',$text)){
-                // A short code never establishes the airport. Require the full city name too.
-                $letters=preg_split('//u',$text,-1,PREG_SPLIT_NO_EMPTY);
-                if(!preg_match('/\A'.implode('.*',$letters).'/u',$city))return null;
+            }elseif(!isset($seen['city'])&&($alias=TravelNames::field($text))!==null){
+                // An alias must match the later full city. Never discard an airport restriction.
+                if($alias['kind']!=='city'||$alias['catalog']!==TravelNames::catalogLabel($city))return null;
                 $field='code';
             }elseif(preg_match('/\bгде\b/u',$text)&&preg_match('/\bтепл(?:о|ое|ый|ая)\b/u',$text)){
                 $weather='/\b(?:а|где|точно|гарантированно|гарантировано|наверняка|будет|тепло|теплое|теплый|теплая|море|вода|или|и|океан)\b/u';
@@ -397,7 +402,7 @@ final class ManagerGhostQuickReply
     private static function familyIntake(string $text): bool
     {
         $day='(?:0?[1-9]|[12]\d|3[01])';
-        $months='января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря';
+        $months=self::MONTHS;
         $fields=[
             "/\b(?:с )?($day) *(?:[-–—,]|по|или) *($day) ($months)\b/u",
             '/\b(?:на )?([1-9]|[1-5]\d|60)(?: *[-–—] *([1-9]|[1-5]\d|60))? ноч(?:ь|и|ей)\b/u',
@@ -412,22 +417,102 @@ final class ManagerGhostQuickReply
         return preg_match('/\A[ ,.]*(?:(?:хотим )?(?:к теплому морю|теплое море))?[ ,.]*\z/u',$text)===1;
     }
 
-    /** Only a fully parsed first enquiry. Unknown words, corrections and duplicate fields defer to the model. */
-    private static function newSelection(array $rows,array $context): ?array
+    /** An explicit change can be explained without the old price or any claim of availability. */
+    private static function revisedNights(string $text,?string $previous): ?string
     {
-        if(!self::initialEnquiry($context))return null;
-        $fields=[];$ids=[];
+        if(!preg_match('/\A(?:давайте |тогда )?(?:на )?([1-9]|[12]\d|30)(?: ноч(?:ь|и|ей))? вместо ([1-9]|[12]\d|30)(?: ноч(?:ь|и|ей))?\z/uD',$text,$m)
+            ||!str_contains($text,' ноч')||$m[1]===$m[2])return null;
+        if($previous!==null&&!preg_match('/\Aна '.$m[2].' ноч(?:ь|и|ей)\z/uD',$previous))return null;
+        $n=(int)$m[1];
+        $unit=$n%10===1&&$n!==11?'ночь':($n%10>=2&&$n%10<=4&&($n<12||$n>14)?'ночи':'ночей');
+        return "На $n $unit нужно проверить свободные номера на весь срок и заново рассчитать стоимость проживания. Тариф отеля может меняться от одной ночи к другой.";
+    }
+
+    /** An earliest departure leaves the end of the search window open. Never assume a fixed date. */
+    private static function flightWindow(string $text,array $known): ?string
+    {
+        if(isset($known['date'])||isset($known['city'])||isset($known['duration'])
+            ||!isset($known['destination'],$known['party'])
+            ||!preg_match('/\A(?:вылет|летим|хотим вылететь) (из .+?),? (?:можно )?с(?:о)? ([1-9]|[12]\d|3[01]) ('.self::MONTHS.') на ([1-9]|[12]\d|30) (ночь|ночи|ночей)\z/uD',$text,$m))return null;
+        if(!checkdate(array_search($m[3],explode('|',self::MONTHS),true)+1,(int)$m[2],2001))return null;
+        $route=[];
+        if(!self::fields($m[1],$route)||!isset($route['city'])||array_diff_key($route,['city'=>1,'destination'=>1])
+            ||($route['destination']??$known['destination'])!==$known['destination'])return null;
+        $origin=TravelNames::origin($route['city']);
+        $from=match($origin['kind']??null){
+            'city'=>TravelNames::genitive($origin['catalog']),
+            'airport'=>'аэропорта '.$origin['iata'],
+            default=>null,
+        };
+        if(!$from)return null;
+        $n=(int)$m[4];
+        $unit=$n%10===1&&$n!==11?'ночь':($n%10>=2&&$n%10<=4&&($n<12||$n>14)?'ночи':'ночей');
+        return "До какого числа вам удобно вылететь? Тогда можно будет сравнить цены на $n $unit с вылетом из $from начиная с $m[2] $m[3].";
+    }
+
+    /** Admit the complete intake, including known bot prompts. Never infer a field from the prompt itself. */
+    private static function newSelection(array $rows,array $context,bool &$afterEmptyOnly): ?array
+    {
+        if(!self::initialEnquiry($context)||!empty($context['reference_coverage'])||!empty($context['promise_sources'])
+            ||!empty($context['photo_evidence'])||!empty($context['origin_posts']['history_truncated'])||count($rows)>12)return null;
+        require_once __DIR__.'/MissingFieldQuestionService.php';
+        $prompts=[];
+        foreach(['country'=>'destination','city'=>'city','date'=>'date','adults'=>'party','nights'=>'duration','meal'=>'meal'] as $name=>$key){
+            $prompts[MissingFieldQuestionService::question($name)]=$key;
+        }
+        $fields=[];$ids=[];$question=null;$price=false;
         foreach($rows as $id=>$row){
             if(!empty($row['media_unread'])||strlen($row['text'])>1024)return null;
             $text=self::normalize($row['text']);
-            if($text===''&&preg_match('/\A\s*(?:здравствуйте|добрый (?:день|вечер)|доброе утро|привет)[ !.]*\z/iu',$row['text']))continue;
-            if($row['sender_type']!=='customer'||count($ids)>=5)return null;
-            if(!$ids){
-                if(!preg_match('/\A(?:подберите|помогите подобрать|посоветуйте|хочу|хотим|ищем|ищу|интересует|нужен)(?:,? пожалуйста,?)? (?:тур|отдых|путевку)(?=[ ,]|\z)/u',$text,$request))return null;
-                $text=substr($text,strlen($request[0]));
+            if(!$ids&&$text===''&&preg_match('/\A\s*(?:здравствуйте|добрый (?:день|вечер)|доброе утро|привет)[ !.]*\z/iu',$row['text']))continue;
+            if(in_array($row['sender_type'],['ai','manager'],true)){
+                if($question!==null)return null;
+                $question=$prompts[trim($row['text'])]??null;
+                if($question===null||isset($fields[$question]))return null;
+                $ids[]=$id;
+                continue;
             }
-            if(!self::fields($text,$fields))return null;
+            if($row['sender_type']!=='customer'||$text==='')return null;
             $ids[]=$id;
+            $last=$id===array_key_last($rows);
+            if($last&&$question===null&&$fields){
+                $window=self::flightWindow($text,$fields);
+                if($window!==null)return [$window,$ids,'clarify'];
+            }
+            // A glossary question can be answered independently of the unverified live availability.
+            if($last&&preg_match('/\A(.+?)\? (?:и |а )?есть ли (?:свободные )?места\z/uD',$text,$parts)){
+                $answer=self::definition($parts[1]);
+                if($answer===null||($question!==null&&$question!=='meal'))return null;
+                if($question===null)$afterEmptyOnly=true;
+                $check=isset($fields['date'])?' Наличие мест на выбранные даты нужно проверить отдельно.'
+                    :' На какие даты нужно проверить наличие мест?';
+                return [$answer.$check,$ids,'check_offer'];
+            }
+            if($last&&($question==='duration'||isset($fields['duration']))&&!str_contains($row['text'],'?')){
+                $change=self::revisedNights($text,$fields['duration']??null);
+                if($change!==null)return [$change,$ids,'check_offer'];
+            }
+            if(count($ids)===1){
+                if(!preg_match('/\A(?:подберите|помогите подобрать|посоветуйте|хочу|хотим|ищем|ищу|интересует|нужен|сколько стоит)(?:,? пожалуйста,?)? (?:тур|отдых|путевку)(?=[ ,]|\z)/u',$text,$request))return null;
+                $price=str_starts_with($request[0],'сколько стоит');
+                if($price)$afterEmptyOnly=true;
+                $text=substr($text,strlen($request[0]));
+            }elseif(str_contains($row['text'],'?'))return null;
+
+            if($question==='destination'){
+                $choice=preg_replace('/\A(?:выбираем|давайте|тогда) /u','',$text);
+                $text=mb_strtolower(self::flightDestination($choice)??$choice,'UTF-8');
+            }
+            if($question==='city'&&in_array(TravelNames::field($text)['kind']??null,['city','airport'],true)){
+                // Keep the original constraint, including any airport. No city or route inference.
+                $fields['city']=$text;
+                $question=null;
+                continue;
+            }
+            // An answer to the adults-only prompt may still leave children unknown.
+            if($question==='party'&&preg_match('/\A(?:[1-6]|один|двое|два|трое|четверо)(?: взросл(?:ый|ых))?\z/uD',$text))return null;
+            if(!self::fields($text,$fields)||($question!==null&&!isset($fields[$question])))return null;
+            $question=null;
         }
         if(!$ids)return null;
         if(str_ends_with($fields['budget']??'',' за двоих')){
@@ -442,8 +527,12 @@ final class ManagerGhostQuickReply
         elseif(isset($fields['child'])&&!preg_match('/[0-9]/',$fields['child'])){
             return ['Сколько лет будет ребёнку на момент поездки?',$ids,'clarify'];
         }else{
+            if($price||isset($fields['child'])||!in_array($fields['party']??null,['на двоих','двое взрослых','2 взрослых','два взрослых'],true))return null;
+            if(!isset($fields['budget'])&&str_contains($fields['duration'],'ноч')){
+                $afterEmptyOnly=true;
+                return ['На какой примерный бюджет за тур на двоих ориентироваться?',$ids,'clarify'];
+            }
             // Only explicit per-adult caps in a party of two. This is arithmetic on the customer's limit.
-            if(isset($fields['child'])||!in_array($fields['party']??null,['на двоих','двое взрослых','2 взрослых','два взрослых'],true))return null;
             $budget=BudgetParser::parse($fields['budget']??'');
             $limit=$budget['changes']??[];
             if(empty($budget['only_budget'])||($limit['budget.basis']??null)!=='per_person'||($limit['budget.currency']??null)!=='RUB'
@@ -451,7 +540,6 @@ final class ManagerGhostQuickReply
             $total=number_format(2*$limit['budget.max'],0,',',' ');
             return ["На двоих ваш общий бюджет — до $total ₽. С этим лимитом стоит сравнивать итоговую стоимость тура с обязательными доплатами.",$ids,'prepare_selection'];
         }
-        require_once __DIR__.'/MissingFieldQuestionService.php';
         return [MissingFieldQuestionService::question($missing),$ids,'clarify'];
     }
 
@@ -459,20 +547,29 @@ final class ManagerGhostQuickReply
     {
         $tokens=[
             'destination'=>'в (?:турцию|египет|оаэ|тайланд|таиланд|китай|грецию|абхазию|сочи|тунис|индию|дубай|анталью)|во вьетнам|на (?:мальдивы|кубу|пхукет|бали|море)',
-            'city'=>'(?:(?:с вылетом|вылет) )?из (?:москвы|казани|уфы|санкт-петербурга|петербурга|спб|питера|новосибирска|минеральных вод|екатеринбурга|самары|перми|челябинска|тюмени|сочи|краснодара|красноярска|нижнего новгорода)',
-            'party'=>'на (?:одного|двоих|троих|четверых)|(?:[1-6]|двое|трое|четверо|два) взросл(?:ых|ый|ого)',
+            'party'=>'(?:едем |летим |поедем )?вдвоем|на (?:одного|двоих|троих|четверых)|(?:[1-6]|двое|трое|четверо|два) взросл(?:ых|ый|ого)',
             'child'=>'(?:и |с )?ребен(?:ок|ком)(?: (?:[0-9]|1[0-7]) (?:год|года|лет))?',
-            'date'=>'в (?:январе|феврале|марте|апреле|мае|июне|июле|августе|сентябре|октябре|ноябре|декабре)|(?:с |вылет )?(?:[1-9]|[12][0-9]|3[01]) (?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)',
+            'date'=>'в (?:январе|феврале|марте|апреле|мае|июне|июле|августе|сентябре|октябре|ноябре|декабре)|(?:с |вылет )?(?:[1-9]|[12][0-9]|3[01]) (?:'.self::MONTHS.')',
             'duration'=>'на (?:неделю|(?:[1-9]|[1-5][0-9]|60) (?:ночь|ночи|ночей|день|дня|дней))',
             'meal'=>'все включено|с завтраками',
             'budget'=>'(?:бюджет (?:до )?|до )[1-9][0-9]{0,2}(?: ?[0-9]{3})?(?: (?:тыс|тысяч))?(?: (?:рублей|руб|₽))?(?: на человека| за двоих)?',
         ];
         $text=trim($text,' ,');
         while($text!==''){
+            if(preg_match('/\A(?:(?:с вылетом|вылет) )?из /u',$text,$prefix)){
+                if(isset($fields['city']))return false;
+                $origin=TravelNames::origin($text);
+                if(!in_array($origin['kind']??null,['city','airport'],true)||empty($origin['matched']))return false;
+                $city=$prefix[0].str_replace('ё','е',mb_strtolower($origin['matched'],'UTF-8'));
+                if(!str_starts_with($text,$city)||!in_array($text[strlen($city)]??'',['',',',' '],true))return false;
+                $fields['city']=$city;
+                $text=ltrim(substr($text,strlen($city)),' ,');
+                continue;
+            }
             foreach($tokens as $name=>$pattern){
                 if(!preg_match('~\A(?:'.$pattern.')(?=[ ,]|\z)~u',$text,$match))continue;
                 if(isset($fields[$name]))return false;
-                $fields[$name]=$match[0];
+                $fields[$name]=$name==='party'&&str_ends_with($match[0],'вдвоем')?'на двоих':$match[0];
                 $text=ltrim(substr($text,strlen($match[0])),' ,');
                 continue 2;
             }

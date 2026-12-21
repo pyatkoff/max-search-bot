@@ -60,6 +60,128 @@ foreach ([0, -5, '5x', '05', '99', 5.3, true, str_repeat('5', 30)] as $id) {
     rcheck('invalid departure ID cannot select a marked city: '.json_encode($id), DepartureCityResolver::bestMatch('из С.Петербург', $directory), false);
 }
 
+$geoRows = array_merge($rows, [
+    ['id'=>'871','name'=>'Екатеринбург'],
+    ['id'=>872,'name'=>'Новосибирск'],
+    ['id'=>873,'name'=>'Н.Новгород'],
+    ['id'=>874,'name'=>'Нижнекамск'],
+    ['id'=>875,'name'=>'Ростов-на-Дону','name_genitive'=>'Ростова-на-Дону'],
+]);
+foreach ([
+    'Вылет из Мск в Турцию'=>1, 'из мск в 14:00 МСК'=>1, 'из MOW'=>1, 'в DXB из Мск'=>1,
+    'из Екб в 12:00 МСК'=>871, 'не из МСК, а из Екб'=>871, 'из Нск в Мск'=>872,
+    'Вылет из Москвы не раньше 10 июля'=>1, 'Вылет из Москвы, не менее 7 ночей'=>1,
+    'из Москвы с ребёнком, бюджет не больше 180 тысяч'=>1, 'из Екатеринбурга в 10:00 (МСК)'=>871,
+    'из НН'=>873, 'из Минвод'=>4, 'из Кёнига'=>3, 'из Ростова-на-Дону'=>875,
+] as $text=>$id) {
+    rcheck('origin resolves to one active ID: '.$text, DepartureCityResolver::bestMatch($text, $geoRows)['city_id'] ?? null, $id);
+}
+rcheck('retain departure spelling for destination exclusion',
+    DepartureCityResolver::bestMatch('из Мск в Сочи', $geoRows)['matched'] ?? null, 'МСК');
+rcheck('retain ё for destination exclusion', DepartureCityResolver::bestMatch('из Кёнига', $geoRows)['matched'] ?? null, 'Кёнига');
+rcheck('legacy Petersburg directory spelling stays valid',
+    DepartureCityResolver::bestMatch('из Питера', [['id'=>5,'name'=>'Санкт Петербург']])['city_id'] ?? null, 5);
+rcheck('matching an unrelated short directory label cannot replace an inactive city',
+    DepartureCityResolver::bestFieldMatch('Мск', [['id'=>991,'name'=>'Мск']]), false);
+rcheck('field alias binds the actual row', DepartureCityResolver::bestFieldMatch('Екб', $geoRows)['city_id'] ?? null, 871);
+rcheck('field alias keeps trip facts', DepartureCityResolver::bestCompoundFieldMatch('Нск на 7 ночей', $geoRows)['remaining_text'] ?? null, 'на 7 ночей');
+rcheck('aliases can be clarified without selecting either',
+    array_column(DepartureCityResolver::bestFieldAlternatives('МСК или Екб', $geoRows), 'city_id'), [1,871]);
+foreach (['SVO','ШРМ','Шереметьево','Бегишево','Шарик','Владик','NSK','MSK','EKB','MСК','МСК+3','МСК?','из Мск в Египет'] as $text) {
+    rcheck('no scalar city: '.$text, DepartureCityResolver::bestFieldMatch($text, $geoRows), false);
+}
+foreach ([
+    'по МСК','из МСК +3','в Мск','до Мск','через Мск','из мск через Стамбул','из Москвы через Стамбул',
+    'из Мск или Екб','из Москвы, Екб','из Москвы/Екб','из Москвы, из Неизвестного','из Москвы и Екб',
+    'из Москвы, только SVO','только SVO, вылет из Москвы','из Москвы аэропорт Шереметьево','из Мск ДМД','из SVO','из Шереметьево',
+    'из Владика','из NSK','из MSK','из МCК','я родом из Москвы','мы сами из Москвы','не из Мск',
+    'трансфер из Москвы','такси из Мск','обратно из Москвы','из Ростова-на-Дону и Екб','из Ростова-на-Дону только SVO','из Мск плюс 3','из МСК минус 2',
+    'из Москвы, нет, из МСК','можно ли из Екб','из Мск?','из Мск-2','из МСКТ','из Москвы https://example.test/Екб',
+] as $text) {
+    rcheck('no automatic departure: '.$text, DepartureCityResolver::bestMatch($text, $geoRows), false);
+}
+foreach ([[], [['id'=>99,'name'=>'Москва']], [['id'=>'002','name'=>'Москва']],
+    [['id'=>1,'name'=>'Москва'],['id'=>299,'name'=>'Москва']]] as $invalidRows) {
+    rcheck('no unique active city for Мск', DepartureCityResolver::bestFieldMatch('Мск', $invalidRows), false);
+    rcheck('no unique active origin for Мск', DepartureCityResolver::bestMatch('из Мск', $invalidRows), false);
+}
+
+rcheck('no conversation context for Мск', TravelNames::lookup('Мск'), null);
+rcheck('field mode is explicit', TravelNames::lookup('Мск', true), ['kind'=>'city','catalog'=>'Москва','name'=>'Москва']);
+rcheck('a scalar airport field retains the specific airfield', TravelNames::field('Аэропорт Шереметьево'),
+    ['kind'=>'airport','iata'=>'SVO','catalog_candidates'=>['Москва']]);
+rcheck('a transfer from an airport is not a departure', TravelNames::lookup('Трансфер из аэропорта Шереметьево'), null);
+rcheck('airport constraint stays separate', TravelNames::lookup('из SVO'),
+    ['kind'=>'airport','iata'=>'SVO','catalog_candidates'=>['Москва']]);
+rcheck('origin preserves the actual airport spelling for exclusion', TravelNames::origin('Вылет из SVO в Турцию')['matched'] ?? null, 'SVO');
+rcheck('a route can contain otherwise ambiguous codes', TravelNames::airportHints('SVO-LED'),
+    ['SVO — Шереметьево (Москва)','LED — Пулково (Санкт-Петербург)']);
+rcheck('a code next to the city is retained even without an airport marker', TravelNames::airportHints('Из Мск, ДМД'),
+    ['DME — Домодедово (Москва)']);
+rcheck('airport city is a read-only hint with its code',
+    DepartureCityResolver::airportCity(TravelNames::lookup('из Шереметьево'), $geoRows),
+    ['city'=>'Москва','city_id'=>1,'iata'=>'SVO']);
+rcheck('airport cannot select an inactive city',
+    DepartureCityResolver::airportCity(TravelNames::lookup('из SVO'), array_slice($geoRows, 1)), false);
+rcheck('a shared airport stays ambiguous even with one active row',
+    DepartureCityResolver::airportCity(TravelNames::lookup('из Бегишево'), $geoRows), false);
+rcheck('airport outside local catalogue', TravelNames::lookup('из DXB'),
+    ['kind'=>'airport','iata'=>'DXB','catalog_candidates'=>[]]);
+rcheck('route hints keep both airports', TravelNames::airportHints('Из SVO в DXB, вылет из Шереметьево'),
+    ['SVO — Шереметьево (Москва)','DXB — Дубай']);
+rcheck('airport names in context', TravelNames::airportHints('Прилёт в аэропорт Сабиха Гёкчен'),
+    ['SAW — Сабиха Гёкчен (Стамбул)']);
+rcheck('distinctive international name in flight context', TravelNames::airportHints('Прилетаем в Хитроу'),
+    ['LHR — Хитроу (Лондон)']);
+rcheck('no airport inferred from a destination name', TravelNames::airportHints('В Дубай через Стамбул'), []);
+rcheck('ambiguous name is for review only', TravelNames::lookup('из Владика'),
+    ['kind'=>'review','options'=>['Владивосток','Владикавказ']]);
+rcheck('nicknames need flight context', TravelNames::lookup('Вылет из Шарика'), ['kind'=>'review','options'=>['SVO']]);
+foreach (['по МСК','МСК − 2','14:00 MSK','дедушка с внучкой','из домика к пляжу','из Нур Султана',
+    'через Мск','до Москвы','прилёт в аэропорт Пулково','из Мск только SVO','из SVO/DME','из SVO, DME',
+    'из Мск и Екб','из Мск через Стамбул','из Мск в 12 или в 13','из MСК','из Мск-2','из Мск?','из МСК +3',
+    'из Мск '.str_repeat('а',2100), 'из Мск'.chr(255)] as $case=>$text) {
+    rcheck('lookup abstains: '.$case, TravelNames::lookup($text,true), null);
+}
+foreach (['из МСК и обратно','из МСК через неделю','из МСК через 2 недели'] as $text) {
+    rcheck('time interval is not a connection: '.$text, TravelNames::lookup($text)['catalog'] ?? null, 'Москва');
+}
+foreach (['Летим с внучкой','домик на пляже','Жук в номере','требуется полис ОМС','LED телевизор','из Нур Султана','из аэропорта Нур Султана',
+    'рейс №SVO777','https://example.test/SVO','svo@example.test','SVO123','дом в Уфе'] as $text) {
+    rcheck('no airport hint: '.$text, TravelNames::airportHints($text), []);
+}
+
+// Exercise the whole offline dictionary, including overlaps such as Уфа.
+$names = json_decode(file_get_contents(__DIR__.'/../resources/travel_names.json'), true, 64, JSON_THROW_ON_ERROR);
+$snapshot = json_decode(file_get_contents(__DIR__.'/../resources/regional_departure_rules.json'), true, 64, JSON_THROW_ON_ERROR);
+rcheck('city keys match the reference snapshot', array_keys($names['cities']), $snapshot['active_catalog']['departure_names']);
+rcheck('domestic, foreign, review and collision entries',
+    [count(array_column($names['airports'], 'catalog_candidates')), count(array_column($names['airports'], 'iso')),
+        count($names['review_only']), count($names['latin_collisions'])], [67,73,30,4]);
+$failures = [];
+foreach ($names['cities'] as $catalog=>$row) {
+    foreach ([$catalog, $row['name'], $row['genitive'], ...($row['forms'] ?? [])] as $form) {
+        if ((TravelNames::lookup($form, true)['catalog'] ?? null) !== $catalog
+            || (TravelNames::lookup('Вылет из '.mb_strtolower($form).' в Египет')['catalog'] ?? null) !== $catalog) {
+            $failures[] = $form;
+        }
+    }
+}
+foreach ($names['airports'] as $iata=>$row) {
+    $expected = ['kind'=>'airport','iata'=>$iata,'catalog_candidates'=>$row['catalog_candidates'] ?? []];
+    foreach (array_filter([$iata, $row['ru_code'] ?? null, ...($row['forms'] ?? [])]) as $form) {
+        if (TravelNames::lookup('из аэропорта '.$form) !== $expected) $failures[] = $form;
+    }
+    if (!str_starts_with(TravelNames::airportHints($iata)[0] ?? '', $iata.' — '.$row['name'])) $failures[] = $iata;
+}
+foreach ($names['review_only'] as $form=>$options) {
+    if (TravelNames::lookup('вылет из '.$form) !== ['kind'=>'review','options'=>$options]) $failures[] = $form;
+}
+foreach ($names['latin_collisions'] as $form=>$note) {
+    if (TravelNames::lookup('вылет из '.$form) !== ['kind'=>'review','note'=>$note]) $failures[] = $form;
+}
+rcheck('all city, airport and review forms: '.implode(', ', $failures), $failures, []);
+
 $compoundCases = [
     ['Самара с 12 декабря на 10 ночей', 'Самара', 5, 'Самара', 'с 12 декабря на 10 ночей'],
     ['Самара, на 10 ночей с 12.12.2026', 'Самара', 5, 'Самара', 'на 10 ночей с 12.12.2026'],

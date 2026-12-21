@@ -150,6 +150,8 @@ final class ManagerAutomaticDraftService
                 if($emptyAnswer&&$fast&&$gate['immediate']&&$quick===null&&$proposal['next_action']==='check_offer'){
                     $quick=ManagerGhostQuickReply::afterEmptyCheck($context,$gate['message']);
                 }
+                // Preserve the full Sol budget for optional questions and partial answers.
+                if($emptyAnswer&&$quick===null)$quick=$candidate['after_empty']??null;
                 $transportError=!$valid&&in_array($result['_error']??null,['provider_timeout','provider_unavailable'],true);
                 if($quick!==null&&($emptyAnswer||$transportError)){
                     // A local text must not be attributed to the model or override no_contact.

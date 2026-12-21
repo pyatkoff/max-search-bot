@@ -830,6 +830,25 @@ of a recent message when scheduling the next check. A new customer input
 can reveal the new suggestion alongside a manual reply. Editing, selection
 and insertion stay under the manager's control.
 
+The offline directory in `resources/travel_names.json` supplies the same city
+and airport meanings to intake, trip state, Sol and both Ghost readers.
+Intake checks a unique active catalogue row before saving a departure.
+A specific airport stays a separate condition. Time zones, destinations,
+alternatives and ambiguous aliases cannot silently select a departure.
+Sol receives evidence for its current input. The private draft keeps up
+to three customer turns from the last sixteen messages, bounded by the
+request and entry, in `request_state.geography`. Route references do not
+establish flight or price availability.
+
+For an unambiguous initial enquiry or a correction to one confirmed offer,
+a validated local draft can use the existing 3.5-second deadline. An optional
+budget question or a partial reply can only follow an explicit empty
+`check_offer` or `prepare_selection`. Neither overrides a substantive Sol
+reply or `no_contact`. The two readers share the authorized draft.
+Five seconds is a target for the first visible frame in an already open
+chat. Wait time for assignment and model calls without a safe alternative
+can exceed it. Measure the actual display separately from generation.
+
 The ordinary watch returns change and readiness flags. A changed chat
 requires a fresh authorized read. A foreground wait can include Manager2's
 verified status or Manager3's conditional read for the same transcript.

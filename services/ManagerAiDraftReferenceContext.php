@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+require_once __DIR__.'/TravelRequestGeography.php';
 require_once __DIR__.'/ChannelPostRegistryService.php';
 require_once __DIR__.'/TravelDirectoryRepository.php';
 require_once __DIR__.'/ManagerAiTextRedactor.php';
@@ -26,6 +27,9 @@ final class ManagerAiDraftReferenceContext
     {
         $posts = ['status'=>'unavailable','current'=>null,'history'=>[]];
         $travel = ['status'=>'unavailable','current_price_verified'=>false,'coverage_complete'=>false,'departures'=>[]];
+        $focusReference=null;
+        $profile=ManagerRequestProfileService::forContext($pdo,$conversation,$context,$focusReference);
+        $geography=[];
         if (($conversation['project_key'] ?? '') === 'anytour') {
             try {
                 $rows = (new ChannelPostRegistryService($pdo))->managerContext((int)$conversation['id'], 'anytour', 3);
@@ -35,9 +39,19 @@ final class ManagerAiDraftReferenceContext
                 $posts = ['status'=>$current === null ? 'none' : ($current['unavailable'] ? 'unavailable' : 'available'),
                     'current'=>$current,'history'=>$history,'history_truncated'=>count($rows['history'] ?? [])>1];
             } catch (Throwable $ignored) { /* Optional evidence never repairs storage. */ }
+            $geography=TravelRequestGeography::history($context['messages'],(int)($profile['boundary_message_id']??0));
             $texts = [];
             foreach (array_reverse($context['messages']) as $row) {
-                if (($row['sender_type'] ?? '') === 'customer') $texts[] = (string)$row['text'];
+                if (($row['sender_type'] ?? '') !== 'customer') continue;
+                $place=$geography[$row['id']]??[];
+                // Look up an existing catalogue row only. The original turn and airport constraint stay intact.
+                if (isset($place['departure_city'])) {
+                    $texts[]=$place['catalog'];
+                    if ($place['catalog']!==$place['departure_city']) $texts[]=$place['departure_city'];
+                } elseif (count($place['catalog_candidates']??[])===1) {
+                    $texts[]=$place['catalog_candidates'][0];
+                }
+                $texts[]=(string)$row['text'];
             }
             // Earlier posts must not become current after an unknown new entry.
             if (!empty($posts['current']) && !$posts['current']['unavailable']) {
@@ -50,8 +64,7 @@ final class ManagerAiDraftReferenceContext
         $data=['origin_posts'=>$posts,'travel_reference'=>$travel,'hotel_reference'=>$hotel];
         $working=ManagerTourSelectionReferenceContext::capture($pdo,$conversation,$context);
         if($working!==null)$data['working_selection']=$working;
-        $focusReference=null;
-        $profile=ManagerRequestProfileService::forContext($pdo,$conversation,$context,$focusReference);
+        if($geography)$data['request_state']=['geography'=>array_values($geography)];
         if($focusReference!==null&&($hotel['status']??null)!=='available')$data['hotel_reference']=$focusReference;
         if($profile!==null)$data['request_profile']=$profile;
         $promises=ManagerPromiseCandidates::capture($pdo,$conversation,$context,$profile);

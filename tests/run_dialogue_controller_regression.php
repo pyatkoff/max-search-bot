@@ -38,6 +38,7 @@ if ($jointOnly || in_array('--start-parity-fixture', $argv ?? [], true)) {
             copy($root . '/' . $name, $tmp . '/' . $name);
         }
         mkdir($tmp . '/resources', 0700);
+        copy($root . '/resources/travel_names.json', $tmp . '/resources/travel_names.json');
         copy($root . '/resources/yandex_regions.json', $tmp . '/resources/yandex_regions.json');
         if (is_file($root . '/resources/regional_departure_rules.json')) {
             copy($root . '/resources/regional_departure_rules.json', $tmp . '/resources/regional_departure_rules.json');
@@ -2214,6 +2215,24 @@ PHP
             $check($failure . ' does not advance the field question', $result['messages'], []);
             $check($failure . ' retains the ordinary AI route', $result['ai_text'], 'Казань');
         }
+        TravelDirectoryRepository::$overrideDepartures = [['id'=>1,'name'=>'Москва','name_genitive'=>'Москвы']];
+        try {
+            foreach (['max','telegram'] as $index=>$platform) {
+                $chat=($index ? 1 : -1)*($chatBase + 1220 + $index);
+                $alias=$cityTurn($chat,$platform,'Мск',['country'=>'Турция'],['city','date'],MaxSearchApi::$statusAi);
+                $check($platform.' Moscow alias advances without another city question or model call',
+                    [$alias['writes'],array_column($alias['messages'],'text'),$alias['ai_text']],
+                    [[[$chat,['city'=>'Москва']]],[MissingFieldQuestionService::question('date')],null]);
+                foreach (['SVO'=>['SVO','Москва','Позвать менеджера'],'Владик'=>['Владивосток','Владикавказ']] as $text=>$expected) {
+                    $turn=$cityTurn($chat,$platform,$text,['country'=>'Турция'],['city','date'],MaxSearchApi::$statusAi,false);
+                    $answer=$turn['messages'][0]['text']??'';
+                    $check($platform.' clarifies '.$text.' without choosing a departure',
+                        [$turn['writes'],$turn['model_calls'],count($turn['messages']),
+                            array_values(array_filter($expected,static fn($word)=>!str_contains($answer,$word)))],
+                        [[],[],1,[]]);
+                }
+            }
+        } finally { TravelDirectoryRepository::$overrideDepartures=null; }
         $check('bare departure remains disabled for existing callers', DepartureCityResolver::resolveAndStore($chat, 'Казань'), false);
 
         $paidChat = -($chatBase + 10); $seed($paidChat);

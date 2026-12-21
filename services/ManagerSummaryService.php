@@ -10,6 +10,10 @@ class ManagerSummaryService
         $unknown = [];
 
         $from = trim((string)($state['departure']['city'] ?? ''));
+        $airport = $state['departure']['airport_iata'] ?? null;
+        if (is_string($airport) && preg_match('/^[A-Z]{3}$/D', $airport)) {
+            $from = $from === '' ? $airport : "$from ($airport)";
+        }
         $to = trim((string)($state['destination']['country'] ?? ''));
         if ($from !== '' || $to !== '') $lines[] = 'Маршрут: ' . ($from !== '' ? $from : 'не указан') . ' → ' . ($to !== '' ? $to : 'не указано');
         if ($from === '') $unknown[] = 'город вылета';

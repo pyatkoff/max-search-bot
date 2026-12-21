@@ -234,7 +234,24 @@ class AiRuntimeLogger {
 }
 PHP
     );
+    foreach (['TravelNames','TravelRequestGeography'] as $helper) {
+        $path = dirname(__DIR__).'/services/'.$helper.'.php';
+        copy($path, $tmp.'/services/'.$helper.'.php');
+    }
+    mkdir($tmp.'/resources',0700);
+    copy(dirname(__DIR__).'/resources/travel_names.json',$tmp.'/resources/travel_names.json');
     require $tmp . '/services/AiInvocationService.php';
+
+    AiRouter::parseTourRequest('МСК', ['_missing_needs'=>['city','date']], true);
+    AiRouter::parseTourRequest('Вылет из SVO', [], true);
+    AiRouter::parseTourRequest('В 14:00 мск', ['_missing_needs'=>['city']], true);
+    $solGeo = AiClient::$payloads;
+    aiInvocationCheck('Sol receives scoped city and airport evidence without replacing the input',
+        ($solGeo[0]['current']['request_state']['geography'][0]['departure_city']??null)==='Москва'
+        && $solGeo[0]['message']==='МСК'
+        && ($solGeo[1]['current']['request_state']['geography'][0]['departure_airport']??null)==='SVO'
+        && !isset($solGeo[2]['current']['request_state']));
+    AiClient::reset();
 
     // D2: distinguish outcomes of the same real getter while preserving its
     // business values and exact original connection/prepare/execute/fetch path.

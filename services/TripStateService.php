@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/ChildAgeValueContract.php';
+require_once __DIR__ . '/TravelRequestGeography.php';
 
 class TripStateService
 {
@@ -47,11 +48,20 @@ class TripStateService
     public static function fromLegacyAiContext(array $current, ?callable $resolveCity = null, ?callable $resolveCountry = null): array
     {
         $city = self::stringOrNull($current['city'] ?? null);
+        $departure = $city === null ? [] : TravelRequestGeography::departure($city);
+        $city = $departure['city'] ?? null;
+        if (!isset($departure['airport_iata']) && is_string($current['departure_airport'] ?? null)) {
+            $airport = TravelNames::field($current['departure_airport']);
+            if (($airport['kind'] ?? '') === 'airport') {
+                $departure['airport_iata'] = $airport['iata'];
+                if (!in_array($city, $airport['catalog_candidates'], true)) $city = null;
+            }
+        }
         $country = self::stringOrNull($current['country'] ?? null);
         $cityId = null;
         $countryId = null;
 
-        if ($city && $resolveCity) {
+        if ($city && $resolveCity && !isset($departure['airport_iata'])) {
             try {
                 $row = $resolveCity($city);
                 if (is_array($row) && !empty($row['ID'])) $cityId = (int)$row['ID'];
@@ -79,6 +89,7 @@ class TripStateService
             'budget'=>is_array($current['budget'] ?? null) ? $current['budget'] : null,
             'preferences'=>$current['preferences'] ?? [],
             'negative_preferences'=>$current['negative_preferences'] ?? [],
+            'airport_iata'=>$departure['airport_iata'] ?? null,
             'storage'=>'legacy_ai_context',
         ]);
     }
@@ -95,7 +106,8 @@ class TripStateService
             $childAges = self::parseAges($v['child_ages'] ?? null);
         }
         return [
-            'departure'=>['city_id'=>$v['city_id'] ?? null,'city'=>$v['city'] ?? null],
+            'departure'=>['city_id'=>$v['city_id'] ?? null,'city'=>$v['city'] ?? null]
+                + (isset($v['airport_iata']) ? ['airport_iata'=>$v['airport_iata']] : []),
             'destination'=>['country_id'=>$v['country_id'] ?? null,'country'=>$v['country'] ?? null,'region'=>null,'resort'=>null],
             'dates'=>['from'=>$date,'to'=>$date,'month'=>self::monthFromDate($date),'flexible_days'=>null],
             'nights'=>['min'=>$nights['min'],'max'=>$nights['max']],
@@ -116,6 +128,7 @@ class TripStateService
     {
         $out = [];
         if (!empty($state['departure']['city'])) $out['city'] = $state['departure']['city'];
+        if (!empty($state['departure']['airport_iata'])) $out['departure_airport'] = $state['departure']['airport_iata'];
         if (!empty($state['destination']['country'])) $out['country'] = $state['destination']['country'];
         if ($state['tourists']['adults'] !== null) $out['adults'] = (int)$state['tourists']['adults'];
         if ($state['tourists']['children'] !== null) $out['children'] = (int)$state['tourists']['children'];

@@ -128,6 +128,13 @@ $pdo->exec('UPDATE catalog_departures SET is_active=0 WHERE id=5');
 suggestionCheck('inactive departure alias is not accepted', DepartureCityResolver::resolveAndStore(501, 'СПб', true), false);
 suggestionCheck('inactive departure alias makes no write', MaxSearchApi::$applies, []);
 $pdo->exec('UPDATE catalog_departures SET is_active=1 WHERE id=5');
+$pdo->exec('UPDATE catalog_departures SET id=411 WHERE id=1');
+suggestionCheck('an alias cannot write a stale storage ID',DepartureCityResolver::resolveAndStore(501,'из Мск'),false);
+$pdo->exec('UPDATE catalog_departures SET id=1 WHERE id=411');
+foreach (['из SVO','из Москвы, только ШРМ','из Мск или Калининграда','из Владика','по МСК'] as $uncertain) {
+    suggestionCheck('do not write a city for '.$uncertain,DepartureCityResolver::resolveAndStore(501,$uncertain,true),false);
+}
+suggestionCheck('airport, ambiguity and stale ID make no write',MaxSearchApi::$applies,[]);
 DepartureCityResolver::resolveAndStore(501,'Туры из Калининграда в Турцию');
 suggestionCheck('explicit city in the first rich message is saved before suggestion',MaxSearchApi::$current['city']??null,'Калининград');
 suggestionCheck('explicit first message does not receive a regional question',DepartureSuggestionService::forChat(501),[]);

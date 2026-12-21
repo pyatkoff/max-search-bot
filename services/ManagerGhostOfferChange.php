@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/TravelNames.php';
+
 /** A new term can be acknowledged without knowing the operator's current price. */
 final class ManagerGhostOfferChange
 {
@@ -28,6 +30,19 @@ final class ManagerGhostOfferChange
             .'(?:,? (?:стоимость|цена|за)| [—–-]) [\d ]+ (?:₽|рублей|руб)\.?\z/uD',$prior,$quote);
         $priced=$card||$quoted;
         $ids=[$prev['id'],$last['id']];
+        // A single, delivered card and one exact replacement origin. Never quote a fare for the new route.
+        if($card && preg_match('/^✈️? ([^·\n]+) · /mu',$prior,$flight)
+            && preg_match('/\A(?:а )?(?:если )?из (.+)\z/uD',$text,$change)){
+            $old=TravelNames::field($flight[1]);
+            $new=TravelNames::field($change[1]);
+            if(($old['kind']??null)!=='city')return null;
+            if(($new['kind']??null)==='city'&&$old['catalog']!==$new['catalog']){
+                $from=TravelNames::genitive($new['catalog']);
+            }elseif(($new['kind']??null)==='airport'){
+                $from='аэропорта '.$new['iata'];
+            }
+            if(!empty($from))return ["Для вылета из $from на те же даты нужно проверить рейсы и пересчитать тур. Из-за расписания может измениться число ночей в отеле.",$ids];
+        }
         if($priced){
             if(preg_match('/\A(?:а )?(?:если )?(?:на )?([1-9]|[12][0-9]|30) (ночь|ночи|ночей)(?: сколько (?:будет|стоит|получится))?\z/uD',$text,$m)){
                 $n=(int)$m[1];

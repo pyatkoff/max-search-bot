@@ -20,6 +20,16 @@ class MissingFieldQuestionService
 
     public static function question(string $field, array $options = []): string
     {
+        if ($field === 'city' && !empty($options['unresolved_city'])) {
+            if (isset($options['city_choices'])) {
+                return 'Подскажите, какой город вылета вы имели в виду — '.implode(' или ', $options['city_choices']).'?';
+            }
+            if (isset($options['airport_code'])) {
+                $city = $options['airport_city'] ?? null;
+                $broader = $city ? ' Если подойдёт любой аэропорт города, напишите «'.$city.'».' : '';
+                return 'Для проверки вылета именно из аэропорта '.$options['airport_code'].' напишите «Позвать менеджера».'.$broader;
+            }
+        }
         $countryQuestion = !empty($options['country_explicit'])
             ? 'В какую страну хотите поехать?'
             : 'Куда хотите поехать?';

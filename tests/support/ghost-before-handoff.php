@@ -145,14 +145,53 @@ if(PHP_SAPI!=='cli')exit(1);
         }
     }
 
-    foreach(['ready','in_flight','answered','paused','personal_stop'] as $case){
-        $pdo=$setup();
+    $directTakeFixture=static function(string $channel='max')use($setup):PreparedReplyPdo{
+        $pdo=$setup($channel);
         $pdo->mutate("ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40) DEFAULT NULL;
             CREATE TABLE manager_assignments(conversation_id INTEGER,manager_id INTEGER,assignment_type VARCHAR(32))");
         if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
             $pdo->mutate("ALTER TABLE conversation_events MODIFY id INTEGER NOT NULL AUTO_INCREMENT;
                 CREATE TEMPORARY TABLE manager_groups(id INTEGER PRIMARY KEY,project_id INTEGER)");
         }
+        return $pdo;
+    };
+
+    // A validated empty action on a new bot turn must retain useful, grounded text across an authorized take.
+    foreach([
+        ['telegram','Куда хотите поехать?','Выбираем Египет.','prepare_selection','Из какого города'],
+        ['max','Здравствуйте!','Подберите тур в Турцию из Казани в июне, едем вдвоём, на 7 ночей.','check_offer','бюджет'],
+        ['telegram','Какое питание предпочитаете?','Что значит HB? И есть ли места?','check_offer','полупансион'],
+        ['max','На сколько ночей планируете поездку?','На 10 вместо 7 ночей.','check_offer','10 ночей'],
+        ['telegram','Здравствуйте!','Сколько стоит тур из Мск в Турцию?','prepare_selection','дата вылета'],
+    ] as [$channel,$prompt,$text,$action,$expected]){
+        $pdo=$directTakeFixture($channel);
+        $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
+            ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32);
+            UPDATE messages SET text=".$pdo->quote($prompt)." WHERE id=1;
+            UPDATE messages SET text=".$pdo->quote($text)." WHERE id=2");
+        $before=preparedReplySourceState($pdo);
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $run=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>$action,'draft'=>null],$noBackup);
+        preparedReplyCheck($channel.' pre-handoff '.$action.' uses one Sol call and attributes the local answer to fallback',
+            $run===['state'=>'ready','calls'=>1,'fallback'=>1]&&$before===preparedReplySourceState($pdo)
+            &&ManagerAutomaticDraftService::suggestion(101,1,2)===null
+            &&$pdo->query('SELECT result_kind FROM manager_ghost_modes')->fetchColumn()==='fallback'
+            &&(int)$pdo->query('SELECT COUNT(*) FROM manager_prepared_reply_input_links')->fetchColumn()===0);
+        $pdo->guard=false;
+        try{
+            preparedReplyCheck('authorized direct take after empty Sol action',!empty(ManagerConversationService::takeResult(101,1)['ok']));
+        }finally{$pdo->guard=true;}
+        $m2=ManagerAutomaticDraftService::suggestion(101,1,2);
+        $m3=Manager3ConversationSnapshot::read(101,static fn():int=>1)['ghost_audit']??null;
+        preparedReplyCheck($channel.' both cabinets display the same grounded answer to '.$action,
+            str_contains($m2['draft']??'',$expected)&&$m2['next_action']===$action
+            &&$m2['draft']===($m3['draft']??null)&&$m2['ghost_id']===$m3['ghost_id']
+            &&!preg_match('/дети|реб[её]н|уточню|проверю|подберу|забронирую|места есть/iu',$m2['draft'])
+            &&ManagerAutomaticDraftService::run($job,true,$answer,$noBackup)['calls']===0);
+    }
+
+    foreach(['ready','in_flight','answered','paused','personal_stop'] as $case){
+        $pdo=$directTakeFixture();
         $job=ManagerAutomaticDraftService::request(101,2);
         $take=static function()use($pdo,$case):void{
             $pdo->guard=false;
