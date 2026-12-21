@@ -6,6 +6,7 @@ if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 ini_set('display_errors','0');ini_set('log_errors','0');
 require_once __DIR__.'/monitor-price-hook-contract.php';
 require_once __DIR__.'/monitor-price-delivery.php';
+require_once __DIR__.'/monitor-price-minima.php';
 require_once __DIR__.'/monitor-price-native-policy.php';
 require_once __DIR__.'/monitor-price-journal-preparation.php';
 require_once __DIR__.'/monitor-price-tv1582-manifest.php';
@@ -1645,6 +1646,18 @@ $startedAt=time();$native=($argv[1]??'')==='--native-receipt';$nightly=($argv[1]
 $nativeReceipt=null;$collectionStartedAt=getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')?:null;
 $collectorRunId=getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')?:null;
 $out=['ok'=>false,'mode'=>$inspect?'read_only_hook_inspection':'existing_monitor_post_feed_hook','new_posts'=>0,'supplier_calls'=>0,'site_writes'=>0,'updated_pairs'=>0,'unchanged_pairs'=>0,'eligible_pairs'=>0,'held_pairs'=>0,'verified_ids'=>[],'eligible_ids'=>[],'unchanged_ids'=>[],'held_ids'=>[],'updates'=>[],'deferred'=>[],'scanned_pairs'=>0];
+if(($argv[1]??'')==='--prepare-minima'){
+    try{
+        $minima=price_minima_prepare($argv,$startedAt);
+        echo 'PRICE_MINIMA_READY '.json_encode($minima,JSON_THROW_ON_ERROR)."\n";
+        exit(0);
+    }catch(Throwable $error){
+        $reason=$error->getMessage();
+        if(preg_match('/^(hook_|price_minima_|monitor_)[a-z0-9_]{1,72}$/D',$reason)!==1)$reason='price_minima_unavailable';
+        fwrite(STDERR,"PRICE_MINIMA_STOP $reason\n");
+        exit(2);
+    }
+}
 try{
     if($prepareJournal){
         hook_need(count($argv)===2&&!$inspect&&defined('HOOK_ROSTER_GZIP_B64'),'hook_argument_invalid');
@@ -1653,15 +1666,17 @@ try{
         $lock=fopen($path,'rb');
         hook_need(is_resource($lock)&&flock($lock,LOCK_SH|LOCK_NB),'hook_already_running');
         umask(0077);
-        $prepared=hook_measure($out,'journal_prepare',fn()=>monitor_hook_prepare_history($lock,$path,hash_file('sha256',__FILE__)));
+        $prepared=hook_measure($out,'journal_prepare',fn()=>monitor_hook_prepare_history($lock,$path,hash_file('sha256',__FILE__),null,__FILE__));
         $out['ok']=true;$out['journal_preparation']=$prepared;
         hook_output_and_exit($out,$lock);
     }
-    hook_need($native?count($argv)===5:(count($argv)===1||(($inspect||$nightly)&&count($argv)===2)),'hook_argument_invalid');
+    hook_need($native?in_array(count($argv),[5,6],true):(count($argv)===1||(($inspect||$nightly)&&count($argv)===2)),'hook_argument_invalid');
     hook_need(!($inspect&&$nightly),'hook_argument_invalid');
     if($native){
         hook_need($collectionStartedAt===null&&$collectorRunId===null,'hook_native_conflicting_identity');
         $standing = preg_match('/\A[a-f0-9]{64}\z/D', $argv[4]) === 1;
+        hook_need($standing ? (count($argv)===6 && preg_match('/^[a-f0-9]{64}$/D',$argv[5])===1) : count($argv)===5,
+            'price_minima_argument_invalid');
         hook_need(preg_match('/\A[a-f0-9]{40}\z/D',$argv[3])===1 && ($standing
             || preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z/D',$argv[4])===1),
             'hook_native_permit_input_invalid');
@@ -1684,7 +1699,8 @@ try{
     $path=$private.'/monitor-price-after-collection-v1.jsonl';hook_need(!is_link($path),'hook_journal_symlink');$existed=is_file($path);umask(0077);
     $history=['state'=>null,'attempted_runs'=>[],'pin'=>['sha256'=>hash('sha256',''),'bytes'=>0,'lines'=>0],'trailing_blank_lines'=>0];
     if(!$inspect||$existed){
-        $lock=fopen($path,$inspect?'rb':'c+');hook_need(is_resource($lock)&&flock($lock,($inspect?LOCK_SH:LOCK_EX)|LOCK_NB),'hook_already_running');
+        hook_need(!$native || $existed,'hook_journal_preparation_required');
+        $lock=fopen($path,$inspect?'rb':($native?'r+b':'c+'));hook_need(is_resource($lock)&&flock($lock,($inspect?LOCK_SH:LOCK_EX)|LOCK_NB),'hook_already_running');
         clearstatcache(true,$path);$opened=fstat($lock);$named=lstat($path);
         hook_need(!is_link($path)&&is_array($opened)&&is_array($named)&&$opened['dev']===$named['dev']&&$opened['ino']===$named['ino'],'hook_journal_identity_changed_stop');
         // A deploy may have completed between the first check and our lock. No state is appended until this check passes.
@@ -1716,6 +1732,11 @@ try{
             return $expiry;
         };
         $permitExpiry=hook_measure($out,'writer_permit', $checkWindow);
+        if($standing){
+            $preparedMinima=hook_measure($out,'minima_read',fn()=>price_minima_open(
+                $path,$lock,$history,$binding,$nativeReceipt,$feed55Approved,$argv[5]));
+            $out['minima_sha256']=$argv[5];
+        }
     }
     if(!$nightly && !$inspect)hook_need(($state['nightly_cycle']['collector_run_id']??null)!==MONITOR_TV1582_RUN
         || ($state['nightly_cycle']['state']??null)!=='started','tv1582_regular_collector_required');
@@ -1843,20 +1864,8 @@ try{
     ob_start();try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';}finally{ob_end_clean();}
     $split=$native && $standing && !$inspect;
     if(!$split){$db=ConversationDb::connection();$registry=new ChannelPostRegistryService($db);}
-    $roster=json_decode(gzdecode(base64_decode(HOOK_ROSTER_GZIP_B64,true)),true,64,JSON_THROW_ON_ERROR)['rows'];
-    $feed55Ids=[];
-    hook_need(count($roster)===HOOK_ROSTER_COUNT&&count(array_unique(array_column($roster,'tourvisor_hotel_id')))===HOOK_ROSTER_COUNT,'hook_roster_scope_changed');
-    if($feed55Approved===true){
-        $packed=base64_decode(HOOK_FEED55_SCOPE_B64,true);
-        $scope=is_string($packed)?gzdecode($packed,1048576):false;
-        hook_need(is_string($scope)&&hash_equals(HOOK_FEED55_SCOPE_SHA256,hash('sha256',$scope)),'hook_feed55_source_changed_stop');
-        $extra=json_decode($scope,true,64,JSON_THROW_ON_ERROR)['rows'];
-        $feed55Ids=array_fill_keys(array_column($extra,'tourvisor_hotel_id'),true);
-        $roster=array_merge($roster,$extra);
-        hook_need(count($extra)===43&&count(array_unique(array_column($roster,'tourvisor_hotel_id')))===HOOK_ROSTER_COUNT+43,
-            'hook_feed55_roster_changed_stop');
-        $out['feed55_admitted_pairs']=count($extra);
-    }
+    [$roster,$feed55Ids]=price_minima_roster($feed55Approved===true);
+    if($feed55Approved===true)$out['feed55_admitted_pairs']=count($feed55Ids);
     $today=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));
     $roster=monitor_hook_order($roster,$state['completed']);
     if(!$split)$roster=hook_measure($out,'publication_order_read',static function () use ($roster,$today) {
@@ -1870,7 +1879,7 @@ try{
     $out['budget_seconds']=$policy['budget_seconds'];$out['finish_reserve_seconds']=$policy['finish_reserve_seconds'];
     $out['roster_pairs']=count($roster);
     if($split){
-        hook_deliver_channels($roster,$today,$policy,$state,$lock,$installed,$nativeReceipt,$checkWindow,$out);
+        hook_deliver_channels($roster,$today,$policy,$state,$lock,$installed,$nativeReceipt,$checkWindow,$out,$preparedMinima);
     }else{
     $preloaded=$native?hook_measure($out,'preflight_batch',fn()=>hook_preload_context($roster,$db,$registry)):null;
     // Keep at least 90 seconds for each stage when the native window allows it.
@@ -2116,7 +2125,7 @@ try{
         $out['installed_sha'] = $installed;
         $out['promoted_posts'] = ['status'=>'deferred_at_primary_cutoff'];
         $now = time();
-        $reservedTime = $promotedCutoff !== null && ($now >= $promotedCutoff || !empty($out['primary_stopped_for_feed_flush']))
+        $reservedTime = !$split && $promotedCutoff !== null && ($now >= $promotedCutoff || !empty($out['primary_stopped_for_feed_flush']))
             && $now+30 < $policy['admit_until']
             && empty($out['admission_stop_reason']);
         if($split)$out['promoted_posts']=['status'=>'outside_independent_delivery'];

@@ -13,6 +13,7 @@ editor = source('update-commercial-price-20261104-remaining1.php').replace("requ
 writer = source('publish-commercial-channel-hotel-feeds-20261103-1.php').replace("require_once __DIR__.'/monitor-price-contract.php';", '')
 driver = source('monitor-price-after-collection.php').replace("require_once __DIR__.'/monitor-price-hook-contract.php';", '')
 driver = driver.replace("require_once __DIR__.'/monitor-price-delivery.php';", source('monitor-price-delivery.php'))
+driver = driver.replace("require_once __DIR__.'/monitor-price-minima.php';", source('monitor-price-minima.php'))
 journal_preparation = source('monitor-price-journal-preparation.php')
 native_policy = source('monitor-price-native-policy.php')
 driver = driver.replace("require_once __DIR__.'/monitor-price-native-policy.php';", '')

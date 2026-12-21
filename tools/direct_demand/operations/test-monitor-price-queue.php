@@ -37,7 +37,8 @@ foreach(['full','baseline','held','unknown_extension','cutoff','changed_receipt'
     if($case==='changed_receipt')$state['nightly_cycle']['native_receipt_sha256']=str_repeat('c',64);
     try{
         hook_deliver_channels($rows,new DateTimeImmutable(),$policy,$state,null,'',$receipt,
-            fn()=>throw new LogicException('permit requested'),$out);
+            fn()=>throw new LogicException('permit requested'),$out,
+        static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true)));
         queue_check(!in_array($case,['changed_receipt','unknown_extension'],true),'unexpected admission');
     }catch(RuntimeException $e){
         queue_check(!$reads && $e->getMessage()===match($case){
@@ -104,6 +105,23 @@ foreach([null,'bad',$receipt['receipt_sha256']] as $source){
     queue_check(array_keys(delivery_order_telegram($queue,$bad,$receipt))[0]===4095,'unverified prior promoted');
 }
 queue_check(array_keys(delivery_order_telegram($queue,$state,[]))===$ids,'invalid cycle changed rank');
+$resume=$state;
+$resume['telegram_pending'][12]=['receipt_sha256'=>str_repeat('c',64)];
+$resume['telegram_pending'][15]=['receipt_sha256'=>'invalid'];
+$baseline=delivery_order_telegram($queue,$resume,$receipt);
+$resume['telegram_waiting_ids']=[19,18,55721,4078,99999999,15];
+$ranked=delivery_order_telegram($queue,$resume,$receipt);
+$pending=array_keys($resume['telegram_pending']);
+foreach($pending as $tv)queue_check(array_search($tv,array_keys($ranked),true)===array_search($tv,array_keys($baseline),true),'moved pending slot');
+$free=array_values(array_diff(array_keys($baseline),$pending));
+$expected=array_merge([55721,18,19],array_diff($free,[55721,18,19]));
+queue_check(array_values(array_diff(array_keys($ranked),$pending))===$expected,'tail rank or ordinary rotation');
+foreach($entries as $tv=>$data)queue_check($ranked[$tv]===$data,'tail changed current binding');
+queue_check(count($ranked)===count($entries),'tail admitted a missing ID');
+foreach([null,[],[19,19],[19,0],[19,'18'],[19,[]],['a'=>19],range(1,1001),'19'] as $badTail){
+    $resume['telegram_waiting_ids']=$badTail;
+    queue_check(delivery_order_telegram($queue,$resume,$receipt)===$baseline,'malformed tail changed order');
+}
 $state['telegram_pending'][4095]=['receipt_sha256'=>str_repeat('c',64)];
 queue_check(array_slice(array_keys(delivery_order_telegram($queue,$state,$receipt)),0,4)===[4078,55721,11,4095],'same ID in two queues');
 echo "Price queue ordering passed, prior-only turns, exact XML, oldest-first rotation, zero writes\n";
