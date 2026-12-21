@@ -19,7 +19,7 @@ try {
     }
     ManagerHttp::requireCsrf($input);
     if(($input['viewer_id']??null)!==$actor)ManagerHttp::respond(['ok'=>false,'error'=>'forbidden'],403);
-    if($action==='overview')ManagerHttp::requireAdmin($manager);
+    if(in_array($action,['overview','save_team'],true))ManagerHttp::requireAdmin($manager);
     $read=in_array($action,['queue','overview'],true);
     if($read)session_write_close();
     $result=ManagerGhostReviewService::handle($actor,$input);

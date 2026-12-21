@@ -35,7 +35,7 @@ final class PreparedReplyStatement extends PDOStatement
 
 final class PreparedReplyPdo extends PDO
 {
-    public const TABLES = ['manager_ghost_reviews','manager_ghost_history','manager_ghost_modes','manager_ghost_trigger_latency','manager_ghost_sol_metrics','manager_ghost_audit_pairs','manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
+    public const TABLES = ['manager_ghost_review_team','manager_ghost_reviews','manager_ghost_history','manager_ghost_modes','manager_ghost_trigger_latency','manager_ghost_sol_metrics','manager_ghost_audit_pairs','manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
     public static bool $mysqlFixture = false;
     public bool $guard = false;
     public bool $supervisorWrites = false;
@@ -1466,11 +1466,12 @@ function preparedReplySolAutomatic(): void
     $auditor=ManagerAiDraftContextService::viewerSnapshot(101,2);
     preparedReplyCheck('audit ignores pending jobs',ManagerAutomaticDraftService::auditSuggestion(101,$auditor)===null);
     $calls=0;
-    $fastInstructions='';
-    $sol=static function(string $instructions,array $context,array $images,bool $fast) use (&$calls,&$fastInstructions):array {
+    $fastInstructions=$fastPayload='';
+    $sol=static function(string $instructions,array $context,array $images,bool $fast) use (&$calls,&$fastInstructions,&$fastPayload):array {
         ++$calls;
         $wire=ManagerDraftClient::automaticBody($instructions,$context,$images,$fast);
         $fastInstructions=$wire['input'][0]['content'][0]['text'].$wire['input'][1]['content'][0]['text'];
+        $fastPayload=$wire['input'][array_key_last($wire['input'])]['content'][0]['text'];
         preparedReplyCheck('fast rules follow the shared and contextual instructions exactly once',
             $wire['input'][1]['role']==='developer'
             &&!str_contains($instructions,ManagerDraftClient::AUTOMATIC_FAST_SUFFIX)
@@ -1508,6 +1509,12 @@ function preparedReplySolAutomatic(): void
     $receipt=ManagerPreparedInputService::read($pdo,$query->fetch(PDO::FETCH_ASSOC));
     preparedReplyCheck('historical Ghost input retains the exact developer instructions used for this answer',
         ($receipt['prepared_packet']['instructions']??null)===$fastInstructions);
+    $sentContext=json_decode($fastPayload,true,64,JSON_THROW_ON_ERROR);
+    preparedReplyCheck('the compact Sol request, archived packet and evidence retain identical history and ordering',
+        $sentContext===($receipt['prepared_packet']['context']??null)
+        &&$sentContext===($receipt['input_evidence']['context']??null)
+        &&array_slice(array_keys($sentContext),0,3)===['conversation_id','messages','as_of_message_id']
+        &&$sentContext['as_of_message_id']===2);
     $pdo->mutate("UPDATE messages SET text='Другая дата.' WHERE id=2");
     preparedReplyCheck('audit ignores a stale proposal after an edit with the same message id',
         ManagerAutomaticDraftService::auditSuggestion(101,$auditor)===null);
