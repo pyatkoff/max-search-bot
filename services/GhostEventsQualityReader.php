@@ -6,6 +6,9 @@ final class GhostEventsQualityReader
 {
     private const WEEK='qh.prepared.ghost_events.start';
     private const SHORT='qh.prepared.ghost_events.3d';
+    private const SOL_RECENT='qh.prepared.ghost_events.sol_since2222';
+    private const SOL_DAY='qh.prepared.ghost_events.sol_day';
+    private const SOL_WEEK='qh.prepared.ghost_events.sol_week';
     private const HOUR='qh.prepared.ghost_events.1h';
     private const READY_HOUR='qh.prepared.ghost_events.ready_1h';
     private const SINCE='qh.prepared.ghost_events.since2175';
@@ -27,6 +30,7 @@ final class GhostEventsQualityReader
     public static function descriptor(): array
     {
         return ['start_cursor'=>self::WEEK,'three_days_cursor'=>self::SHORT,'since_2175_cursor'=>self::SINCE,
+            'sol_since_2222_cursor'=>self::SOL_RECENT,'sol_day_cursor'=>self::SOL_DAY,'sol_week_cursor'=>self::SOL_WEEK,
             'last_hour_cursor'=>self::HOUR,'ready_last_hour_cursor'=>self::READY_HOUR,
             'generation_marked_cursor'=>self::MARKED,'operation'=>'quality_history_ghost_events','window_seconds'=>7*86400,
             'since_2175_utc'=>gmdate(DATE_ATOM,self::RELEASE),'since_2175_clipped_to_window'=>true,
@@ -38,7 +42,9 @@ final class GhostEventsQualityReader
     {
         $week=$until-7*86400;
         $from=match($cursor){
-            self::WEEK,self::MARKED=>$week,
+            self::WEEK,self::MARKED,self::SOL_WEEK=>$week,
+            self::SOL_DAY=>$until-86400,
+            self::SOL_RECENT=>max($week,1797887136), // #2222 terminal receipt in UTC
             self::SHORT=>$until-3*86400,
             self::HOUR,self::READY_HOUR=>$until-3600,
             self::SINCE=>max($week,self::RELEASE),
@@ -53,6 +59,8 @@ final class GhostEventsQualityReader
     {
         require_once __DIR__.'/ManagerPreparedReplyService.php';
         if($cursor===self::READY||$cursor===self::READY_HOUR)return $this->registered($period);
+        if($cursor===self::SOL_RECENT||$cursor===self::SOL_DAY||$cursor===self::SOL_WEEK)
+            return self::solReport($this->generated($period,false,[],true),$period);
         $markedOnly=$cursor===self::MARKED;
         [$inbound,$attempted]=$this->inbound($period);
         $jobs=$this->generated($period,$markedOnly);
@@ -473,7 +481,66 @@ final class GhostEventsQualityReader
         return $summary;
     }
 
-    private function generated(array $period,bool $markedOnly,array $selected=[]): array
+    /** Aggregate only verified Sol drafts. Provider time is HTTP wall time, not token latency. */
+    private static function solReport(array $jobs,array $period): array
+    {
+        $tiers=['fast'=>[],'default'=>[]];
+        foreach($jobs as $job){
+            $tier=$job['requested_tier'];
+            if(!isset($tiers[$tier])||$job['result_kind']!=='sol')continue;
+            $tiers[$tier][]=$job;
+        }
+        foreach($tiers as &$rows){
+            $groups=[];$served=[];$n=count($rows);
+            $known=$tokens=$cached=0;
+            foreach($rows as $job){
+                $m=$job['transport'];
+                $actual=in_array($job['served_tier'],['fast','priority','default','ultrafast','flex','scale'],true)
+                    ?$job['served_tier']:'unknown';
+                $served[$actual]=($served[$actual]??0)+1;
+                if($m['fallback_attempted']===null||(int)$m['fallback_attempted']!==0)continue;
+                $input=$m['input_tokens'];$hit=$m['cached_tokens'];$output=$m['output_tokens'];
+                $cache='unknown';
+                if($input!==null&&$hit!==null&&(int)$hit>=0&&(int)$input>0&&(int)$hit<=(int)$input){
+                    ++$known;$tokens+=(int)$input;$cached+=(int)$hit;
+                    $cache=(int)$hit===0?'miss':((int)$hit*2>=(int)$input?'at_least_half':'under_half');
+                }
+                if($m['total_ms']===null||(int)$m['total_ms']<0)continue;
+                $http=(int)$m['total_ms'];
+                $groups['http'][]=$http;
+                $groups['cache_'.$cache][]=$http;
+                $groups['served_'.$actual][]=$http;
+                if($m['ttfb_ms']!==null&&(int)$m['ttfb_ms']>=0&&(int)$m['ttfb_ms']<=$http)
+                    $groups['http_first_byte'][]=(int)$m['ttfb_ms'];
+                if(isset($job['stages'])&&$job['stages'][3]>=$http
+                    &&(int)$m['request_started_ms']===(int)$m['sol_request_ms'])
+                    $groups['outside_http'][]=$job['stages'][3]-$http;
+                if($input===null||(int)$input<=0||$output===null||(int)$output<0)continue;
+                $in=(int)$input<=4096?'le4096':((int)$input<=8192?'4097_8192':'gt8192');
+                $out=(int)$output<=64?'le64':((int)$output<=128?'65_128':'gt128');
+                $groups['input_'.$in][]=$http;
+                $groups['output_'.$out][]=$http;
+                $groups['matched_'.$actual.'_'.$in.'_'.$out.'_'.$cache][]=$http;
+            }
+            $summary=[];
+            foreach($groups as $key=>$values){
+                $summary[$key]=array_intersect_key(self::timing($values,count($values),true),
+                    array_flip(['measured','p50','p90','within_2s']));
+            }
+            $rows=['generated'=>$n,'served_tier'=>$served,'cache_known'=>$known,
+                'input_tokens_with_known_cache'=>$tokens,'cached_tokens'=>$cached,
+                'ready_seconds'=>self::timing(array_column($rows,'duration_ms'),$n,true),
+                'seconds'=>$summary];
+        }
+        unset($rows);
+        return ['from_utc'=>gmdate(DATE_ATOM,$period['f']),'until_utc'=>gmdate(DATE_ATOM,$period['t']),
+            'bounds'=>'[from,until)','by_requested_tier'=>$tiers,
+            'unit'=>'unique_verified_sol_draft_by_prepared_at_utc',
+            'coverage'=>'Ready from saved input. HTTP only without fallback. First byte is not first token. Outside HTTP requires paired event clocks. Matched groups use served tier, input tokens, output tokens and cached input share. Missing groups have no samples.',
+            'has_more'=>false,'next_cursor'=>null];
+    }
+
+    private function generated(array $period,bool $markedOnly,array $selected=[],bool $sol=false): array
     {
         // The proposal is VARBINARY in production. Project only eligibility in
         // SQL, never proposal bytes. Dates here were explicitly written in UTC.
@@ -486,13 +553,16 @@ final class GhostEventsQualityReader
         $string=$this->mysql?"'STRING'":"'text'";
         $filter=$markedOnly?' AND r.ghost_id IS NOT NULL':'';
         if($selected)$filter.=' AND r.job_id IN ('.implode(',',array_fill(0,count($selected),'?')).')';
+        $columns=$sol?',g.output_tokens,s.input_tokens,s.cached_tokens,s.fallback_attempted,s.ttfb_ms,s.total_ms,s.request_started_ms':'';
+        $metrics=$sol?'LEFT JOIN manager_ghost_sol_metrics s ON s.job_id=r.job_id':'';
         $q=($this->query)("SELECT r.job_id,r.ghost_id,r.proposal_sha256,r.conversation_id,r.manager_id,r.prepared_at,
                 r.latest_message_id,t.incoming_message_id,t.saved_ms,t.ready_ms,
                 t.trigger_source,t.trigger_attempt_ms,t.worker_enter_ms,t.sol_request_ms,
-                g.job_id IS NOT NULL AS has_mode,g.requested_tier,g.served_tier,g.result_kind,g.focus_cabinet
+                g.job_id IS NOT NULL AS has_mode,g.requested_tier,g.served_tier,g.result_kind,g.focus_cabinet $columns
             FROM manager_prepared_replies r JOIN conversations c ON c.id=r.conversation_id AND c.project_key=r.project_key
             LEFT JOIN manager_ghost_trigger_latency t ON t.job_id=r.job_id AND t.has_draft=1
             LEFT JOIN manager_ghost_modes g ON g.job_id=r.job_id
+            $metrics
             JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                 AND cc.project_key=c.project_key AND cc.channel=c.channel
             JOIN projects p ON p.project_key=c.project_key
@@ -518,6 +588,7 @@ final class GhostEventsQualityReader
                 'has_mode'=>(bool)$row['has_mode'],'at'=>$row['prepared_at'],'cohort'=>$cohort,'shown'=>[],'accepted'=>[],'sent'=>null,
                 'requested_tier'=>$row['requested_tier'],'served_tier'=>$row['served_tier'],
                 'result_kind'=>$row['result_kind'],'focus_cabinet'=>$row['focus_cabinet']];
+            if($sol)$jobs[$id]['transport']=$row;
             // A handoff greeting can be the latest message. Require a verified input binding in that case.
             $input=(int)$row['incoming_message_id'];
             $saved=(int)$row['saved_ms'];$ready=(int)$row['ready_ms'];

@@ -208,7 +208,7 @@ The active AnyTour session identifies the viewer. Every POST to
 `/manager/ghost-review-api.php` after identity verifies CSRF and the current
 viewer. The administrator can open the archive even before choosing reviewers.
 
-* Apply migrations 123 and 124 in order. The private roster contains four
+* Apply migrations 123 through 125 in order. The private roster contains four
   active project accounts with role `manager` or `admin`. Neither shift nor
   project size determines eligibility. «Проверяющие» saves a complete selection with an expected revision.
   Changes take effect for all retained and new work. Deactivation or loss of
@@ -272,6 +272,46 @@ the write or any uncertain response. Never replay an uncertain write. A
 shared first card gives four ready reviewers and one distinct next version.
 Different progress or routing can change both counts. Later roster changes
 use the authenticated admin page.
+
+### Compare Astra with individual reviewers
+
+Open «Архив и проверяющие» and choose «Расхождения с Астрой». The filter
+applies before pagination across the full archive. A case qualifies when at
+least one comparable human verdict differs from Astra's verdict for that
+exact revision. Reasons and comments are shown separately. A missing grade
+or an `insufficient` verdict on either side contributes to neither count.
+The existing «Спорные» tab still compares humans. An invited administrator
+must submit their own grade first for each version, including in the filter.
+There is no peer or Astra result in a personal queue.
+
+The private quality task reads `quality_history.lanes.prepared.ghost_pending`
+through the existing, time-limited monthly history grant. Follow the supplied
+cursors, including empty pages. The pending lane returns only candidates,
+without human votes or model grades. Reuse an independent review only for
+the exact job and both matching projection digests. Recheck old aggregate
+reports from retained evidence. Never infer a grade from a counter, later
+conversation, identical wording, delivery or acceptance.
+
+For each reviewed candidate pass a five-element list to the pinned
+`tools/submit_ghost_astra.js` adapter in the private task. Use the job,
+answer projection SHA-256, input projection SHA-256, verdict and reason in
+that order. Use `ok/none`, `insufficient/evidence`, or a severity with
+one issue code. The adapter accepts 1–175 rows. It seals them locally to
+the installed APP's short-lived key. Only the repository owner can run
+`astra_prepare`, `astra_apply` and `astra_status` on accepted main via
+`setup-ghost-review-team.yml`. These operations use a separate singleton
+and never edit the roster. Never place plaintext rows in workflow inputs,
+logs, repository files or reports.
+
+The APP recomputes both quality projections and the human case revision
+before accepting a sealed grade. The displayed time is its UTC registration
+time. A duplicate cannot change a grade. Conflicts and invalid bindings are
+counted separately. Verify the random batch receipt and counters through
+`astra_status` before advancing. After uncertain delivery check the receipt
+and pending lane before further imports. `total`, `shared` and `differing`
+count distinct retained graded cases, cases with a comparable human vote
+and cases with at least one differing vote. They never count individual
+votes. Removal of the underlying job also removes its Astra grade.
 
 ### Measuring the benefit of a change
 
