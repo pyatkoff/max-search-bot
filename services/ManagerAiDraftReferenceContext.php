@@ -117,6 +117,23 @@ final class ManagerAiDraftReferenceContext
             return $result;
         }
         if (!$raw) { $result['reason']='catalog_empty'; return $result; }
+        // Always read the current catalogue. Reuse only the pure matrix conversion,
+        // never the caller's texts, selected cities, authorizations or draft state.
+        static $previous = null;
+        if ($previous === null || $previous[0] !== $now || $previous[1] !== $raw) {
+            $previous = null;
+            $matrix = self::catalogMatrix($raw, $now);
+            if ($matrix === null) { $result['reason']='catalog_empty'; return $result; }
+            $previous = [$now, $raw, $matrix];
+        }
+        [$summary, $rows, $forms] = $previous[2];
+        $projected = self::projectRoutes($rows, $texts, $forms);
+        return array_replace($result, $summary, ['departures'=>$projected['departures'],
+            'departures_truncated'=>$projected['truncated']]);
+    }
+
+    private static function catalogMatrix(array $raw, int $now): ?array
+    {
         $truncated = count($raw)>8192;
         $counts = ['all'=>0,'direct'=>0,'charter'=>0,'direct_charter'=>0];
         $rows = []; $forms = []; $flags = []; $oldest = $now; $stale = false;
@@ -138,7 +155,7 @@ final class ManagerAiDraftReferenceContext
                 if ($genitive!==null) $forms[self::lower($departure)]=[$genitive];
             } else $flags[$did][$cid][$kind]=true;
         }
-        if (!$counts['all']) { $result['reason']='catalog_empty'; return $result; }
+        if (!$counts['all']) return null;
         foreach ($rows as $did=>&$departure) {
             foreach ($departure['countries'] as $cid=>&$country) {
                 foreach (['direct','charter','direct_charter'] as $kind) {
@@ -150,13 +167,11 @@ final class ManagerAiDraftReferenceContext
             $departure['countries']=array_values($departure['countries']);
         }
         unset($departure);
-        $projected=self::projectRoutes(array_values($rows),$texts,$forms);
-        return array_replace($result, ['status'=>'available','reason'=>'catalog_readable',
+        return [['status'=>'available','reason'=>'catalog_readable',
             'catalog_synced_at'=>$oldest>0 ? gmdate('Y-m-d\TH:i:s\Z',$oldest) : null,
             'catalog_stale'=>$stale, 'catalog_rows_truncated'=>$truncated,
             'matrix_coverage_complete'=>!$truncated && !in_array(0,$counts,true),
-            'matrix_pair_counts'=>$counts, 'departure_count'=>count($rows),
-            'departures'=>$projected['departures'], 'departures_truncated'=>$projected['truncated']]);
+            'matrix_pair_counts'=>$counts, 'departure_count'=>count($rows)], array_values($rows), $forms];
     }
 
     private static function binding(array $context): string
