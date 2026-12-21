@@ -112,7 +112,7 @@ $history['messages'][]=['id'=>4,'sender_type'=>'customer','text'=>'А в это�
 $previous=static fn($cid,$input,$text)=>$cid===101&&$input===4&&str_contains($text,'ролике')
     ?['current'=>false,'items'=>[$video,...array_map(static fn($id)=>['message_id'=>$id]+$video,[1,3,5,8])]]:null;
 $apply=static function(array $history,callable $read,string $extra=''):array{
-    return ManagerAiDraftVideoContext::enrich($history,ManagerAiDraftService::instructions($history).$extra,[],true,$read)[0];
+    return ManagerAiDraftVideoContext::enrich($history,ManagerAiDraftService::instructions($history,true).$extra,[],true,$read)[0];
 };
 $enriched=$apply($history,$previous);
 preparedReplyCheck('an explicit follow-up can refer only to visible customer video',

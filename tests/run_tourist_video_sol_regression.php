@@ -205,6 +205,10 @@ try {
         ['На полу лежат матрасы','матрасы на полу','матрасы на полу'],
         ['Окна с решётками','решётки на окнах','окна с решётками'],
         ['Дорожка со скамейками','скамейки','скамейки'],
+        ['Посетители на цепочной карусели','цепочная карусель','цепочная карусель'],
+        ['Рельсы американских горок','американские горки','американские горки'],
+        ['Площадка с водными горками','водные горки','водные горки'],
+        ['Рядом с колесом обозрения','колесо обозрения','колесо обозрения'],
         ['С двумя кроватями','две кровати','две кровати']
     ] as [$scene,$detail,$wanted]){
         TouristVideoContext::$context['items'][0]['scenes']=$scene;
@@ -221,6 +225,9 @@ try {
         ['Бассейна в этом корпусе нет.','бассейн'],
         ['Пляж находится в километре отсюда.','пляж'],
         ['Вряд ли там есть балкон.','балкон'],
+        ['Детские горки и бассейн.','американские горки'],
+        ['Водные горки закрыты.','водные горки'],
+        ['Вместо карусели поставили качели.','карусель'],
     ] as [$scene,$detail]){
         TouristVideoContext::$context['items'][0]['scenes']=$scene;
         AiClient::$result['detail']=$detail;
@@ -239,6 +246,7 @@ try {
     ]]+$city;
     $park=$run('В каком городе есть места для отдыха?');
     videoSolCheck(str_contains($park,'ТВЕРЬ')&&str_contains($park,'скамейки')&&str_contains($park,'лежаки'),'several facts support one reply');
+    videoSolCheck(substr_count($park,'В кадре')<=1,'combine caption and scene without repeating the same introduction');
     TouristVideoContext::$context['items'][]=array_replace($item,['screen_text'=>'Другой Отель']);
     foreach([['index'=>1,'source'=>'screen_text','detail'=>'Другой Отель','topic'=>'name'],
              ['source'=>'scenes','topic'=>'feature','detail'=>'бассейна'],

@@ -140,7 +140,7 @@ final class TouristVideoAdvice
             $list=$labels?implode(', ',$labels).' и '.$last:$last;
             $sentences[]=match($kind){
                 'visible'=>'В кадре '.$list.'.',
-                'text'=>($labels?'В кадре видны надписи ':'В кадре есть надпись ').$list.'.',
+                'text'=>($labels?'На видео видны надписи ':'На видео есть надпись ').$list.'.',
                 'speech'=>($labels?'В ролике упоминаются ':'В ролике упоминается ').$list.'.',
             };
         }
