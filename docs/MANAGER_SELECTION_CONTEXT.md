@@ -67,8 +67,37 @@ Observations are returned in worker context or retained during manual generation
 never stored by the prepared-reply queue. The existing
 fingerprint still fences source-message edits/ownership/access/company knowledge,
 not later changes to the remote page. Pre-insert validation does not make a price
-fresh. Durable send-time snapshots and own-brand selection design are separate
-future work; this feature does not archive or modify messages or offers.
+fresh. The draft reader does not archive or modify messages or offers.
+
+## Separate sent-message observation for the private study
+
+The selective study hook in `ConversationRecorder::outboundForConversation`
+runs only after recording an AnyTour manager send over MAX or Telegram. It
+registers one best-effort attempt on web request shutdown. The dedicated CLI
+worker needs PHP exec, /usr/bin/php, /usr/bin/timeout, proc_open for pinned DNS,
+cURL and the applied `manager_sent_selection_snapshots` migration. It never
+reads an older backlog. A missing migration, busy slot, access change, test
+conversation or delivery older than 60 seconds causes a miss. An unsuccessful
+observation cannot block, resend or modify the original message.
+
+The worker requires exactly one supported URL in the message under the URL
+and network rules above, with a 1500 ms page budget. Parameters, fragments,
+multiple links and unsupported paths are excluded before any request. Only
+complete pages of up to 12 unambiguous options are eligible. The first
+observation is permanently bound to the exact original message, author, receipt,
+conversation and recording time. The stored projection contains selected
+typed fields without URLs, raw HTML or conversation text. Deleting the message
+also deletes its projection.
+
+Authorized read-only consumers call `ManagerSentSelectionSnapshot::forMessage`
+with the original stored text, message clock and forecast cutoff. Missing or
+conflicting evidence is unknown. A bare amount in rubles is recorded separately
+as `display_rub` for coverage diagnostics. Only an explicit whole-party amount
+with a known party is eligible as `amount`. Use `comparableTotals` for complete
+sets with a common departure city and composition. Use `chosenTotal` only
+with an admitted subsequent customer reply to that selection in that trip.
+A later page read must never replace a missing earlier observation. The study
+does not alter stored conversion values or send advertising events.
 
 ## Verification
 
