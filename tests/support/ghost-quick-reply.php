@@ -336,6 +336,7 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
         &&$candidate['proposal']['evidence_message_ids']===[2,4,6,7]&&$candidate['proposal']['manager_promises']===[]
         &&str_contains($draft,'Таиланд')&&str_contains($draft,'прям')&&str_contains($draft,'трансфер')
         &&str_contains($draft,'бюджет')&&str_contains($draft,'семь')&&substr_count($draft,'?')===1
+        &&str_contains($draft,'примерн')&&!preg_match('/максим|предел|потолок/iu',$draft)
         &&!preg_match('/есть рейс|гарант|обеща|найду|брониру|цена|\\d/u',$draft));
 
     $discussion=$sample;

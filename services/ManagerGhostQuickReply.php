@@ -374,7 +374,7 @@ final class ManagerGhostQuickReply
             }
             if(!$answered)return null;
         }
-        return ["Какой бюджет вы планируете на тур $destination для всей семьи с прямым перелётом туда и обратно? С ребёнком стоит учесть и время трансфера от аэропорта до отеля.",$ids];
+        return ["Какой примерно бюджет вы планируете на тур $destination для всей семьи с прямым перелётом туда и обратно? С ребёнком стоит учесть и время трансфера от аэропорта до отеля.",$ids];
     }
 
     private static function flightDestination(string $choice): ?string

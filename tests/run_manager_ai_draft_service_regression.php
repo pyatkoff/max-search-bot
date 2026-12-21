@@ -923,6 +923,9 @@ foreach (['manual'=>$wireBody,'automatic'=>$fastWire,'active'=>ManagerDraftClien
     draftCheck($mode.' separates party size from an adults-only answer and allows a useful budget question',
         str_contains($rules,'ответ на вопрос только о взрослых')
         && str_contains($rules,'примерный общий бюджет') && str_contains($rules,'после отказа'));
+    draftCheck($mode.' asks for a budget estimate without soliciting a maximum and respects stated limits',
+        str_contains($rules,'Максимум не спрашивай') && str_contains($rules,'Явное «до» соблюдай')
+        && !str_contains($rules,'диапазона/потолка'));
     draftCheck($mode.' gives independent safety advice without certifying a payment recipient',
         str_contains($rules,'независимо найденный официальный канал')
         && str_contains($rules,'не подтверждай личность'));

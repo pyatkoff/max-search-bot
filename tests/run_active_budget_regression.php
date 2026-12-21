@@ -181,6 +181,24 @@ foreach (['max','telegram'] as $index=>$platform) {
     MaxSearchApi::saveLastValue($clarificationChat,MaxSearchApi::$statusCheck,'1234abcd');
     abCheck('new budget fixture has complete canonical needs: '.$platform,MaxSearchApi::getAiMissingFields($clarificationChat),[]);
     abCheck('real optional prompt precedes clarification: '.$platform,OptionalBudgetPromptService::sendIfMissing($clarificationChat),true);
+    $prompt=end($messenger->sent)[1];
+    abCheck('ask for an optional estimate, never a ceiling: '.$platform,
+        str_contains($prompt,'примерно ориентироваться') && str_contains($prompt,'на всех')
+        && str_contains($prompt,'на человека') && !preg_match('/максим|предел|потолок|до \d/iu',$prompt),true);
+    preg_match_all('/«([^»]+)»/u',$prompt,$examples);
+    abCheck('show both examples for an estimate: '.$platform,count($examples[1]),2);
+    foreach ([...$examples[1],'Примерно 250 тысяч','приблизительно 90 тыс. на человека','Бюджет около 250 000 ₽'] as $estimate) {
+        $before=$rows($clarificationChat);$sentBefore=count($messenger->sent);
+        $controller->handleIncomingMessage(IncomingMessage::text($platform,abs($clarificationChat),$clarificationChat,'synthetic-estimate-'.$sentBefore,$estimate));
+        $reply=end($messenger->sent)[1];
+        abCheck('rough amount stays in chat without a hard cap or another question: '.$platform.' '.$estimate,
+            [$rows($clarificationChat),count($messenger->sent),str_contains($reply,'ориентир'),preg_match('/\?|сохранён|до \d|максим/iu',$reply)],
+            [$before,$sentBefore+1,true,0]);
+    }
+    foreach (['Примерно 7 ночей','около 250 тыс.?','примерно 90 тыс. на человека, только прямой рейс','примерно 200 тысяч за ночь'] as $otherText) {
+        abCheck('do not consume other requests as budget estimates: '.$platform.' '.$otherText,
+            AiBudgetHandler::handleCheck($clarificationChat,$otherText),false);
+    }
     foreach ([''=>'До73','menu'=>'до 64'] as $mode=>$text) {
         MaxSearchApi::setEditMode($clarificationChat,$mode);
         if ($useMysql) {
@@ -200,6 +218,8 @@ foreach (['max','telegram'] as $index=>$platform) {
         abCheck('original budget parser still rejects unitless ceiling: '.$platform.'/'.$mode,NeedValueResolver::resolve('budget',$text)['recognized'],false);
     }
     MaxSearchApi::setEditMode($clarificationChat,'');
+    abCheck('an estimate does not answer a pending unit question: '.$platform,
+        AiBudgetHandler::handleCheck($clarificationChat,'примерно 250 тысяч'),false);
     // These inputs must remain available to their existing owner, with no
     // reply or write from AiBudgetHandler. Do not partially consume any clause.
     if ($index===0) foreach (['73','до 14.08.2030','до 14 августа','до 2030','До73?','Хватит до 73?','Не хочу до 73','До73, 2 взрослых','Турция, до73','До73 на 8 ночей',"\xFF"] as $text) {
@@ -229,6 +249,8 @@ foreach (['max','telegram'] as $index=>$platform) {
             isset(ConversationStateRepository::contextMetadataSnapshot($clarificationChat)['context']['pending_budget'])],
         [['max'=>150000,'currency'=>'RUB','basis'=>'total','basis_source'=>'extracted'],true,true,true,false]);
     $say('до 180 тысяч рублей на человека');
+    abCheck('an estimate does not overwrite a known limit: '.$platform,
+        AiBudgetHandler::handleCheck($clarificationChat,'около 200 тысяч'),false);
     abCheck('per-person amount explicit: '.$platform,MaxSearchApi::getAiSearchContext($clarificationChat)['budget']??null,
         ['max'=>180000,'currency'=>'RUB','basis'=>'per_person','basis_source'=>'extracted']);
     $reply=$say('до 260 тысяч рублей на всех');
@@ -399,7 +421,7 @@ $sentBefore=count($messenger->sent);
 abCheck('unknown budget gets one optional clarification',OptionalBudgetPromptService::sendIfMissing($chat),true);
 abCheck('optional clarification sends exactly one message',count($messenger->sent),$sentBefore+1);
 abCheck('optional clarification says it is not required',str_contains(end($messenger->sent)[1],'Бюджет — необязательно'),true);
-abCheck('optional clarification shows personal wording without asking basis',str_contains(end($messenger->sent)[1],'до 90 тыс. на человека'),true);
+abCheck('optional clarification shows personal wording without asking basis',str_contains(end($messenger->sent)[1],'90 тыс. на человека'),true);
 abCheck('optional clarification does not change dialogue status',MaxSearchApi::getCurentStatus($chat),$statusBefore);
 $progressionSource=(string)file_get_contents($root.'/services/NeedProgressionService.php');
 abCheck('AI completion sends optional clarification only after successful check',
