@@ -108,7 +108,7 @@ $after=[TX_TG=>$before[TX_TG],TX_MAX=>'max-clean',TX_ALL=>'combined-clean'];
 $base=['pending'=>null,'completed'=>[],'xml_confirmed'=>[7=>['record_id'=>'keep']],'telegram_pending'=>[8=>['mark'=>'keep']]];
 $receipt=hash('sha256','test-expiry-receipt');
 $origin=getcwd();
-$cases=['second_before','second_mixed','second_after','success','intent','first_rename','post_install','final_append','reverse_split','permit_denied',
+$cases=['slow_preflight','short_authority','second_before','second_mixed','second_after','success','intent','first_rename','post_install','final_append','reverse_split','permit_denied',
     'readback_before','readback_after','readback_restored','foreign_max','foreign_all','foreign_telegram',
     'lost_backup','bad_backup','no_intent','other_intent','tampered_intent','symlink_backup',
     'busy_editor','busy_batch','altered_telegram','unpaired','stale_input','permit_expired','wrong_lock','linked_feed'];
@@ -143,13 +143,17 @@ foreach($cases as $case){
         if($case==='busy_editor')$state['pending']=['operation'=>'editor'];
         if($case==='busy_batch')$state['feed_batch']=['pairs'=>[1]];
         tx_journal($journal,$state);
-        $until=time()+300;
+        // Simulate arriving at the last public read with only 29 seconds
+        // of the XML half-window remaining. The shared writer is still valid.
+        $until=time()+($case==='slow_preflight'?29:300);
         $checks=$out=[];
         $target=$after;
         if($case==='altered_telegram')$target[TX_TG]='foreign';
         if($case==='unpaired')$target[TX_ALL]=$before[TX_ALL];
         $permit=static function()use($until,$before,$after,$case):int{
             if($case==='permit_expired')return time()-1;
+            if($case==='short_authority')return time()+20;
+            if($case==='slow_preflight')throw new LogicException('no permit request after local cutoff');
             $files=tx_read();
             if($files[TX_MAX]===$after[TX_MAX]&&$files[TX_ALL]===$before[TX_ALL])tx_stop('first_rename');
             tx_stop('deny');
@@ -171,7 +175,8 @@ foreach($cases as $case){
         $blocked=match($case){
             'busy_editor','busy_batch'=>'expiry_context',
             'altered_telegram','unpaired'=>'expiry_targets',
-            'permit_expired'=>'xml_permit_expired',
+            'permit_expired','short_authority'=>'xml_permit_expired',
+            'slow_preflight'=>'expiry_cutoff',
             'wrong_lock'=>'expiry_lock_changed',
             'linked_feed'=>'expiry_file_identity',
             'stale_input'=>'expiry_preimage',
@@ -184,6 +189,9 @@ foreach($cases as $case){
             $old=$state;$bytes=tx_read();
             tx_failure($commit,null,$blocked);
             tx_check($bytes===tx_read()&&tx_inodes()===$initial&&$state===$old&&count(file($path))===1,'wrote despite blocker');
+            if($case==='slow_preflight'){
+                tx_check(count($checks)===3&&glob('private/max-xml-expiry-*')===[],'cutoff left a partial stage');
+            }
             continue;
         }
         $outcome='confirmed';
