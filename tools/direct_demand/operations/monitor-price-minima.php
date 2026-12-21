@@ -70,26 +70,31 @@ function price_minima_calculate(array $rows,array $state,array $receipt,DateTime
         if(time()+15>=$cutoff)throw new RuntimeException('hook_http_read_failed');
         return hook_retained_source($url);
     };
-    $offers=$unread=0;
+    // Try all full batches before spending the same budget on smaller
+    // groups. Each failed full batch has 25 IDs except possibly the last,
+    // so chunks of five never cross an original batch boundary.
     $retry=[];
-    foreach(array_chunk($wanted,25) as $batch){
-        $snapshots=time()+15<$cutoff ? hook_snapshots($batch,$day,$read,true):[];
-        // hook_snapshots explicitly returns null for a transport failure of a
-        // group of up to five. Never retry a singleton, an unvisited row, a
-        // missing observation or a rejected observation.
-        foreach(array_chunk($batch,5) as $group){
-            if(count($group)<2)continue;
-            foreach($group as $row){
-                $tv=$row['tourvisor_hotel_id'];
-                if(array_key_exists($tv,$snapshots) && $snapshots[$tv]===null)$retry[$tv]=$row;
+    $pending=$wanted;
+    foreach([25,5] as $size){
+        $split=[];
+        foreach(array_chunk($pending,$size) as $batch){
+            $ids=array_column($batch,'tourvisor_hotel_id');
+            $snapshots=time()+15<$cutoff ? hook_snapshot_batch($ids,$day,$read,true):[];
+            // Only a transport failure produces an explicit all-null batch.
+            // Never split skipped, rejected or successfully read observations.
+            if($snapshots===array_fill_keys($ids,null)){
+                if(count($batch)>5)array_push($split,...$batch);
+                elseif(count($batch)>1)foreach($batch as $row)$retry[$row['tourvisor_hotel_id']]=$row;
             }
+            // Replace failed slots in place, preserving the original roster order.
+            foreach(delivery_select_minima($batch,$snapshots) as $tv=>$entry)$entries[$tv]=$entry;
         }
-        $part=delivery_select_minima($batch,$snapshots);
-        foreach($part as $entry){
-            if($entry===null)$unread++;
-            if(isset($entry['minimum']))$offers++;
-        }
-        $entries+=$part;
+        $pending=$split;
+    }
+    $offers=$unread=0;
+    foreach($entries as $entry){
+        if($entry===null)$unread++;
+        if(isset($entry['minimum']))$offers++;
     }
     hook_need(count($entries)===count($rows) && $unread<count($wanted),'price_minima_no_source');
     // Finish the normal pass first. Isolate at most ten IDs in the retained
