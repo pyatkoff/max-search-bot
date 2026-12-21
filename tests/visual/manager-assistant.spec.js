@@ -493,7 +493,7 @@ for(const viewport of [{width:390,height:844},{width:430,height:844},{width:768,
     }else throw Error('Unexpected write '+d.action);
     return route.fulfill({status,contentType:'application/json',body:JSON.stringify(result)});
   });
-  await page.evaluate(()=>WorkspaceV2Conversation.open(11));await page.locator('#replyText').fill('Мой ответ остаётся в черновике');await page.locator('#replyFile').setInputFiles({name:'retained.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic retained file')});
+  await openConversationForAssistantTest(page,11);await page.locator('#replyText').fill('Мой ответ остаётся в черновике');await page.locator('#replyFile').setInputFiles({name:'retained.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic retained file')});
   const selection=await settledMediaSelectionText(page);
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   await page.locator('#messages').hover();const beforeWheel=await page.locator('#messages').evaluate(box=>box.scrollTop);

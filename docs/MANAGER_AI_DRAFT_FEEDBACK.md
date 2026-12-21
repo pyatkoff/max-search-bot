@@ -201,6 +201,73 @@ The summary separately counts prepared proposals and linked prepared messages
 (unchanged or changed). Private samples label `prepared` versus `generated` and
 retain the proposed/current texts for review. Source job identities stay private.
 
+## Independent Ghost ratings in Manager2
+
+The «Ещё» menu opens `/manager2/ghost-review.php`. The presentation
+uses the existing manager session via `/manager/ghost-review-api.php` and
+requires the active AnyTour project. Identity comes from that session.
+Every other POST verifies both its CSRF token and the current viewer.
+
+After a new Sol answer is saved and its mode recorded, the automatic CLI
+worker assigns the same frozen draft and pre-answer conversation to all three
+active AnyTour accounts with role `manager`. This runs after the ready reply
+has been committed and the generation locks released. Neither sign-in nor a
+manual assignment is needed. The administrator has a read-only report. There
+is no picker, replacement action, additional model call, chat acknowledgement,
+change of customer ownership or customer delivery.
+
+* Install migration 123 before enabling the code. Keep the review table
+  private. A single transaction inserts three rows for the same revision.
+  Repeated attempts preserve existing votes. Removing a source job cascades
+  to its assignments and votes. The automatic minute tick retries up to 25
+  recent, unassigned Sol jobs from the last five minutes, including after a
+  transient write failure. Only aggregate counts go to cron output.
+* Shift status does not determine the team. Administrators, deactivated
+  accounts and other projects are excluded. If there are fewer or more than
+  three eligible accounts the report shows the team size and assignment
+  pauses. All three must independently pass conversation access checks,
+  including source and regional restrictions. Access is checked again
+  when opening a card and saving a vote. A review never grants chat access.
+* The source requires a checksummed APP receipt linked to a ready Sol text,
+  a matching Ghost version and mode, and a still accessible native MAX or
+  Telegram conversation. A display or subsequent send is unnecessary.
+  Missing receipts, fallback or local text, decisions with no draft and test
+  traffic are outside this review. A source change invalidates pending work.
+  The redacted view includes recognizable button labels, relevant post text
+  when available and a warning for incomplete evidence.
+* A manager sees one answer at a time in input order. Follow-ups appear
+  after the earlier available answer is graded. The queue count includes pending
+  assignments with access in the current page of up to 100 entries.
+  Packet validation runs when the card reaches the front and repeats
+  before returning it. Later transcripts stay unopened until their turn.
+  Peer votes, subsequent messages and the automated verdict are hidden.
+  The administrator sees up to 25 recent assigned cases. Votes from the
+  conversation owner, preparation manager, prior senders or managers with
+  recorded Ghost exposure are marked at vote time for separate analysis.
+* A completed verdict cannot be replaced. The choices are `ok`, `minor`,
+  `major`, `critical` and `insufficient`. A reason and comment are required
+  for all except `ok`. An alternative reply is optional. Different verdicts
+  flag a dispute. No majority automatically changes the prompt or certifies
+  a fact.
+
+### Measuring the benefit of a change
+
+Keep the existing automated review independent. This endpoint neither reads
+nor stores Astra verdicts. For a future comparison, match the exact retained
+answer and input version, record rubric and model versions and distinguish
+unmatched reviews. Never join by dialogue alone. Count human agreement,
+material errors missed by the model reviewer, and false alarms separately.
+Report missing evidence and disagreements alongside every denominator.
+
+For a reproducible offline trial, reserve whole conversations before reading
+them, including continuations. Compare the current and candidate versions on
+the same frozen inputs with answer order hidden. Include a correction of a
+travel constraint, two simultaneous requests, an unsupported price, a request
+to stop contact and a legitimate decision to prepare a selection without text.
+Use confirmed failures to develop paired regressions. Use fresh conversations
+for the next measurement. A provider stub tests plumbing only. Manual case
+selection and insertion counts cannot estimate the population error rate.
+
 ## Owner review of real applications
 
 `/manager2/ai-usage.php` (also linked from team Analytics for the existing owner
