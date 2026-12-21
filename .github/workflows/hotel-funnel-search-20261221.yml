@@ -1,0 +1,41 @@
+name: MAX2 exact receipt linkage read only search
+on:
+  push:
+    branches: [audit/max2-hotel-proof-20261221-search]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: anytour-max2-observation-search
+  cancel-in-progress: false
+jobs:
+  observe:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' && github.run_attempt == 1 && github.event.created && !github.event.deleted && !github.event.forced
+    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    env:
+      EXACT_PROGRAM: d116f9d7965645adfe4791216c65194ead7ad18f70fc9d6cf63cd63ff4abf82b
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Validate source and read scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo 'e18b1ed135ea22c62aa0a5a92cff04b593876a8f82097d824347efddda157510  audit/anytour-shadow-search/read.py' | sha256sum -c -
+          python3 -I -B audit/anytour-shadow-search/read.py admit
+      - name: Receive sealed snapshot
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+        run: python3 -I -B audit/anytour-shadow-search/read.py read
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: shadow-search-${{ github.run_id }}-${{ github.run_attempt }}
+          path: sealed/search.enc.json
+          retention-days: 1
+          if-no-files-found: error
