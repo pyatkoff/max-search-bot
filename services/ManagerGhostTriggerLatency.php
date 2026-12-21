@@ -152,7 +152,9 @@ final class ManagerGhostTriggerLatency
         $tier=in_array($row['requested_tier'],['fast','default','none'],true)?$row['requested_tier']:'unknown';
         $mode=&$modes[$tier];
         $mode??=['claimed'=>0,'fallback_observed'=>0,'fallback_attempted'=>0,
-            'intervals_ms'=>['ttfb'=>[],'total'=>[],'webhook_to_draft_ready'=>[],'webhook_to_shown'=>[]]];
+            'intervals_ms'=>['ttfb'=>[],'total'=>[],
+                'sol_http_cached'=>[],'sol_http_uncached'=>[],'sol_outside_http'=>[],
+                'sol_ready_to_shown'=>[],'webhook_to_draft_ready'=>[],'webhook_to_shown'=>[]]];
         ++$mode['claimed'];
         $mode['fallback_observed']+=(int)($row['fallback_attempted']!==null);
         $mode['fallback_attempted']+=(int)((int)$row['fallback_attempted']===1);
@@ -173,6 +175,24 @@ final class ManagerGhostTriggerLatency
         foreach(['ttfb','total'] as $name){
             $value=$row[$name.'_ms'];
             if($value!==null&&(int)$value>=0)$mode['intervals_ms'][$name][]=(int)$value;
+        }
+        // Non-streaming HTTP. TTFB is not time to first token. Subtract paired
+        // durations per successful draft, never aggregate percentiles.
+        if($row['result_kind']==='sol' && $row['draft_ready_ms']!==null
+            && $row['fallback_attempted']!==null && (int)$row['fallback_attempted']===0){
+            $ready=(int)$row['draft_ready_ms'];
+            if($row['shown_ms']!==null && (int)$row['shown_ms']>=$ready)
+                $mode['intervals_ms']['sol_ready_to_shown'][]=(int)$row['shown_ms']-$ready;
+            if($row['total_ms']!==null && (int)$row['total_ms']>=0){
+                $http=(int)$row['total_ms'];
+                if($row['sol_request_ms']!==null && $ready-(int)$row['sol_request_ms']>=$http)
+                    $mode['intervals_ms']['sol_outside_http'][]=$ready-(int)$row['sol_request_ms']-$http;
+                if($row['input_tokens']!==null && $row['cached_tokens']!==null
+                    && (int)$row['cached_tokens']>=0 && (int)$row['cached_tokens']<=(int)$row['input_tokens']){
+                    $key=(int)$row['cached_tokens']>0?'sol_http_cached':'sol_http_uncached';
+                    $mode['intervals_ms'][$key][]=$http;
+                }
+            }
         }
         foreach(['draft_ready','shown'] as $stage){
             $end=$row[$stage.'_ms'];
@@ -285,8 +305,11 @@ final class ManagerGhostTriggerLatency
             // Confirmed successes over all claims, including missing timestamps, failures and unshown drafts.
             foreach(['draft_ready','shown'] as $stage){
                 $values=$mode['intervals_ms']['webhook_to_'.$stage];
-                $hits=count(array_filter($values,static fn(int $ms):bool=>$ms<=5000));
-                $mode['within_5s'][$stage]=['confirmed'=>$hits,'claimed'=>$mode['claimed'],'share'=>$hits/$mode['claimed']];
+                foreach([1500,2000,3000,5000] as $limit){
+                    $hits=count(array_filter($values,static fn(int $ms):bool=>$ms<=$limit));
+                    $key=$limit===1500?'within_1500ms':'within_'.intdiv($limit,1000).'s';
+                    $mode[$key][$stage]=['confirmed'=>$hits,'claimed'=>$mode['claimed'],'share'=>$hits/$mode['claimed']];
+                }
             }
             $mode['intervals_ms']=array_map(self::percentiles(...),$mode['intervals_ms']);
         }

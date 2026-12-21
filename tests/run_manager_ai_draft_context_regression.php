@@ -824,6 +824,14 @@ INSERT INTO catalog_countries VALUES(1,'Египет',1),(4,'Турция',1),(9
             && !$reference['coverage_complete'] && !$reference['current_price_verified']
             && $reference['matrix_pair_counts']===['all'=>3,'direct'=>2,'charter'=>2,'direct_charter'=>1]);
         $catalogReader=new ReflectionMethod(ManagerAiDraftReferenceContext::class,'catalogRoutes');
+        $sameSecond=time();
+        $firstCity=$catalogReader->invoke(null,['из Краснодара'],$sameSecond);
+        $otherCity=$catalogReader->invoke(null,['из Москвы'],$sameSecond);
+        draftContextCheck('same catalogue and second still project each conversation independently',
+            array_column($firstCity['departures'],'departure_id')===[11]
+            && array_column($otherCity['departures'],'departure_id')===[1]
+            && $catalogReader->invoke(null,[],$sameSecond)['departures']===[]
+            && $catalogReader->invoke(null,['из Краснодара'],$sameSecond)===$firstCity);
         $staleCatalog=$catalogReader->invoke(null,['из Краснодара'],time()+86401);
         draftContextCheck('a readable old catalogue is explicitly stale',
             $staleCatalog['status']==='available' && $staleCatalog['catalog_stale']);
@@ -835,7 +843,10 @@ INSERT INTO catalog_countries VALUES(1,'Египет',1),(4,'Турция',1),(9
             $catalog->inTransaction() && $catalog->commits===0 && $catalog->writeAttempts===0);
         $catalog->rollBack();
         $beforeRevision=$databaseSnapshot['reference_context']->revision();
+        $beforeChange=$catalogReader->invoke(null,['из Краснодара'],$sameSecond);
         $catalog->exec('UPDATE catalog_departure_countries_charter SET is_active=0 WHERE departure_id=11');
+        draftContextCheck('a same-second matrix edit is visible on the next read',
+            $beforeChange!==$catalogReader->invoke(null,['из Краснодара'],$sameSecond));
         $changed=draftContextCapture($pdo);
         draftContextCheck('a matrix change invalidates the reply context without a new customer message',
             $beforeRevision!==$changed['reference_context']->revision());
