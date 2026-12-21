@@ -6,6 +6,7 @@ require_once dirname(__DIR__).'/services/ManagerPreparationMcpService.php';
 require_once dirname(__DIR__).'/services/ManagerPreparationMcpDiagnostics.php';
 require_once __DIR__.'/hotel_demand_inventory_checks.php';
 require_once __DIR__.'/hotel_candidate_reference_checks.php';
+require_once __DIR__.'/hotel_from_price_checks.php';
 
 $passed=0;
 function preparationMcpCheck(string $name,bool $ok): void
@@ -806,6 +807,7 @@ try {
     hotelDemandInventoryChecks();
     preparationMcpConnectionChecks();
     preparationCandidateChecks();
+    hotelFromPriceChecks();
     hotelCandidateReferenceChecks();
     hotelCandidateReferenceMcpChecks();
     preparationHotelSupplementChecks();
@@ -865,7 +867,7 @@ try {
             $wire->result->capabilities->tools instanceof stdClass && !isset($wire->result->capabilities->events));
         $available=$service->handle(preparationMcpRpc('tools/list'),1);
         preparationMcpCheck('handshake client can discover the preparation tools '.$version,
-            array_column($available['result']['tools']??[],'name')===array_merge(['list_pending_replies','get_reply_context','save_prepared_reply',ManagerSearch3CandidateReader::TOOL,ManagerSearch3CandidateReader::MEAL_TOOL],VirtualReplyMcpAdapter::NAMES,[ManagerHotelKnowledgeMcpAdapter::NAME],HotelWorkMcpAdapter::NAMES,ArchiveResearchMcpAdapter::NAMES,DevelopmentWorkMcpAdapter::NAMES,[ModeledConversionStatusMcpAdapter::NAME],DialogueReviewMcpAdapter::NAMES,ManagerTourSelectionMcpAdapter::NAMES));
+            array_column($available['result']['tools']??[],'name')===array_merge(['list_pending_replies','get_reply_context','save_prepared_reply',ManagerSearch3CandidateReader::TOOL,ManagerSearch3CandidateReader::MEAL_TOOL,ManagerHotelFromPrices::TOOL],VirtualReplyMcpAdapter::NAMES,[ManagerHotelKnowledgeMcpAdapter::NAME],HotelWorkMcpAdapter::NAMES,ArchiveResearchMcpAdapter::NAMES,DevelopmentWorkMcpAdapter::NAMES,[ModeledConversionStatusMcpAdapter::NAME],DialogueReviewMcpAdapter::NAMES,ManagerTourSelectionMcpAdapter::NAMES));
     }
     foreach (['2099-01-01','2026-07-28'] as $version) {
         $initialized=$service->handle(preparationMcpRpc('initialize',['protocolVersion'=>$version]),1);
@@ -887,7 +889,7 @@ try {
     preparationMcpCheck('invalid JSON-RPC envelope is rejected',($service->handle(['method'=>'tools/list'],1)['error']['code']??0)===-32600);
     preparationMcpCheck('unknown method is rejected',($service->handle(preparationMcpRpc('customers/send'),1)['error']['code']??0)===-32601);
     $tools=$service->handle(preparationMcpRpc('tools/list'),1)['result']['tools'];
-    preparationMcpCheck('existing tools plus explicit capability step-up metadata are exposed',array_column($tools,'name')===array_merge(['list_pending_replies','get_reply_context','save_prepared_reply',ManagerSearch3CandidateReader::TOOL,ManagerSearch3CandidateReader::MEAL_TOOL],VirtualReplyMcpAdapter::NAMES,[ManagerHotelKnowledgeMcpAdapter::NAME],HotelWorkMcpAdapter::NAMES,ArchiveResearchMcpAdapter::NAMES,DevelopmentWorkMcpAdapter::NAMES,[ModeledConversionStatusMcpAdapter::NAME],DialogueReviewMcpAdapter::NAMES,ManagerTourSelectionMcpAdapter::NAMES));
+    preparationMcpCheck('existing tools plus explicit capability step-up metadata are exposed',array_column($tools,'name')===array_merge(['list_pending_replies','get_reply_context','save_prepared_reply',ManagerSearch3CandidateReader::TOOL,ManagerSearch3CandidateReader::MEAL_TOOL,ManagerHotelFromPrices::TOOL],VirtualReplyMcpAdapter::NAMES,[ManagerHotelKnowledgeMcpAdapter::NAME],HotelWorkMcpAdapter::NAMES,ArchiveResearchMcpAdapter::NAMES,DevelopmentWorkMcpAdapter::NAMES,[ModeledConversionStatusMcpAdapter::NAME],DialogueReviewMcpAdapter::NAMES,ManagerTourSelectionMcpAdapter::NAMES));
     preparationMcpCheck('tools advertise matching OAuth scope metadata',$tools[0]['securitySchemes']===[['type'=>'oauth2','scopes'=>['queue:read','prepared:write']]] && $tools[0]['_meta']['securitySchemes']===$tools[0]['securitySchemes']);
     $protocolMeta=['io.modelcontextprotocol/protocolVersion'=>'2026-07-28',
         'io.modelcontextprotocol/clientInfo'=>['name'=>'Synthetic client','version'=>'1'],

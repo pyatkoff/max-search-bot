@@ -76,6 +76,40 @@ deploy_lock_manager2_release() {
   [[ -f "$lock" && ! -L "$lock" && "$named_inode" == "$open_inode" ]]
 }
 
+# A hard reset can overwrite untracked files. Only the reviewed reader pair may
+# precede activation. The XML exports remain untracked and are never replaced.
+deploy_hotel_feed_guard() (
+  local candidate="$1" before after path pin actual
+  local service=services/HotelOfferFeed.php endpoint=feed/hotel-offers.php rule=feed/.htaccess
+  # The catalogue lock is shared with non-checkout consumers.
+  [[ -e .git || -L .git || -e feed || -L feed || -L services || -e "$service" || -L "$service" ]] || return 0
+  local reader=$'100644 blob 57ef1220ab3d95b93057940b913cbe73dead14e4\tfeed/hotel-offers.php\n100644 blob 613de1409612b98fafdfa66cb14029ee8d633786\tservices/HotelOfferFeed.php'
+  local active=$'100644 blob 318b3c4f9b8a3ac3d977577580304ed05f212e7e\tfeed/.htaccess\n'"$reader"
+  before="$(git ls-tree -r --full-tree HEAD -- feed "$service")" || return 1
+  after="$(git ls-tree -r --full-tree "$candidate" -- feed "$service")" || return 1
+  [[ -n "$before$after" ]] || return 0
+  case "$before:$after" in
+    ":$reader"|"$reader:"|"$reader:$reader"|"$reader:$active"|"$active:$active"|"$active:$reader") ;;
+    *) return 1 ;;
+  esac
+  [[ -d feed && ! -L feed && -d services && ! -L services ]] || return 1
+  for path in "$service" "$endpoint" "$rule"; do
+    if [[ -z "$before" || ( "$path" == "$rule" && "$before" != "$active" ) ]]; then
+      [[ ! -e "$path" && ! -L "$path" ]] || return 1
+    else
+      [[ -f "$path" && ! -L "$path" ]] || return 1
+      pin="$(git rev-parse --verify "HEAD:$path")" || return 1
+      actual="$(git hash-object --no-filters -- "$path")" || return 1
+      [[ "$actual" == "$pin" ]] || return 1
+    fi
+  done
+  if [[ "$before" != "$after" ]]; then
+    for path in feed/hotel-posts-{max,all}.xml; do
+      [[ -f "$path" && ! -L "$path" && -r "$path" && -s "$path" ]] || return 1
+    done
+  fi
+)
+
 deploy_hotel_catalogue_guard() {
   local app="$1" candidate="$2"
   local private_root="${app%/*}/max-search-bot-private-logs"
@@ -104,6 +138,8 @@ deploy_hotel_catalogue_guard() {
   [[ -f "$lock" && ! -L "$lock" && "$named_inode" == "$open_inode" ]] ||
     { printf '%s\n' 'hotel_catalogue_guard=lock_replaced' >&2; return 1; }
 
+  deploy_hotel_feed_guard "$candidate" ||
+    { printf '%s\n' 'hotel_feed_guard=refused' >&2; return 1; }
   deploy_appleservice39_catalogue_guard "$private_root/appleservice39-catalogue-releases" "$candidate" ||
     { printf '%s\n' 'appleservice39_catalogue_guard=refused' >&2; return 1; }
   deploy_lock_manager2_release "$private_root/manager2-style-releases" ||

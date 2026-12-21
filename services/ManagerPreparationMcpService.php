@@ -51,7 +51,7 @@ final class ManagerPreparationMcpService
         if (($rpc['jsonrpc'] ?? '') !== '2.0' || !is_string($rpc['method'] ?? null)
             || (!is_int($id) && !is_string($id) && $id !== null)) return self::error(null,-32600,'Invalid Request');
         // Bound the ID before authorization and complete-wire budget checks.
-        $candidateRead=$rpc['method']==='tools/call'&&($rpc['params']['name']??null)===ManagerSearch3CandidateReader::TOOL;
+        $candidateRead=$rpc['method']==='tools/call'&&in_array($rpc['params']['name']??null,[ManagerSearch3CandidateReader::TOOL,ManagerHotelFromPrices::TOOL],true);
         if(($candidateRead||($rpc['method']==='tools/call'&&($rpc['params']['name']??null)===ManagerHotelKnowledgeMcpAdapter::NAME))
             &&is_string($id)&&strlen($id)>4096)return self::error(null,-32600,'Invalid Request');
         try {
@@ -86,7 +86,7 @@ final class ManagerPreparationMcpService
             // A context read may wait for public selection pages. Recheck the
             // requesting administrator/connection before exposing its result.
             if ($rpc['method'] === 'tools/call' && (in_array($params['name']??null,['list_pending_replies','get_reply_context'],true)
-                || in_array($params['name']??null,[ManagerSearch3CandidateReader::TOOL,ManagerSearch3CandidateReader::MEAL_TOOL],true)
+                || in_array($params['name']??null,[ManagerSearch3CandidateReader::TOOL,ManagerSearch3CandidateReader::MEAL_TOOL,ManagerHotelFromPrices::TOOL],true)
                 || in_array($params['name']??null,VirtualReplyMcpAdapter::NAMES,true)
                 || in_array($params['name']??null,HotelWorkMcpAdapter::NAMES,true)
                 || in_array($params['name']??null,ArchiveResearchMcpAdapter::NAMES,true)
@@ -191,7 +191,7 @@ final class ManagerPreparationMcpService
                     'required'=>['job_id','revision','proposal'],'additionalProperties'=>false],
                 'annotations'=>['readOnlyHint'=>false,'destructiveHint'=>false,'idempotentHint'=>true,'openWorldHint'=>false]],
         ];
-        $tools=array_merge($tools,[ManagerSearch3CandidateReader::tool(),ManagerSearch3CandidateReader::mealTool()],VirtualReplyMcpAdapter::tools());
+        $tools=array_merge($tools,[ManagerSearch3CandidateReader::tool(),ManagerSearch3CandidateReader::mealTool(),ManagerHotelFromPrices::tool()],VirtualReplyMcpAdapter::tools());
         foreach ($tools as &$tool) {
             $tool['securitySchemes']=[['type'=>'oauth2','scopes'=>['queue:read','prepared:write']]];
             $tool['_meta']=['securitySchemes'=>$tool['securitySchemes']];
@@ -321,11 +321,15 @@ final class ManagerPreparationMcpService
         } elseif ($name===ManagerHotelKnowledgeMcpAdapter::NAME) {
             if ($connection===null||!$this->activeConnection($connection,$admin)) throw new DomainException();
             $data=(new ManagerHotelKnowledgeMcpAdapter($this->pdo,$this->clock))->call($name,$args);
-        } elseif (in_array($name,[ManagerSearch3CandidateReader::TOOL,ManagerSearch3CandidateReader::MEAL_TOOL],true)) {
+        } elseif (in_array($name,[ManagerSearch3CandidateReader::TOOL,ManagerSearch3CandidateReader::MEAL_TOOL,ManagerHotelFromPrices::TOOL],true)) {
             if ($connection===null||!$this->activeConnection($connection,$admin)) throw new DomainException();
             $reader=$this->searchCandidates??new ManagerSearch3CandidateReader();
             $supplements=[];
-            $data=$name===ManagerSearch3CandidateReader::MEAL_TOOL?$reader->readMealCatalog($args):$reader->read($args,$supplements);
+            $data=match($name) {
+                ManagerSearch3CandidateReader::MEAL_TOOL=>$reader->readMealCatalog($args),
+                ManagerHotelFromPrices::TOOL=>$reader->readHotelPrices($args),
+                default=>$reader->read($args,$supplements),
+            };
         } elseif (in_array($name,VirtualReplyMcpAdapter::NAMES,true)) {
             if ($connection===null||!$this->activeConnection($connection,$admin)) throw new DomainException();
             $data=(new VirtualReplyMcpAdapter($this->pdo,$this->virtualStore,$this->clock))->call($name,$args,$admin);

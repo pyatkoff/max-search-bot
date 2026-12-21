@@ -302,6 +302,33 @@ customer-edit or supplier-search tool.
 The worker is deliberately an administrator-scoped capability for assigned-manager
 contexts; ordinary manager HTTP draft permissions remain strict reply ownership.
 
+### Shared hotel starting prices
+
+For an explicit Tourvisor hotel ID, use `read_hotel_from_prices` with
+`{"tourvisor_hotel_ids":[1589,1712]}`. The tool accepts 1–12 distinct integer
+IDs in the 1,330-property roster and returns rows in ascending TVID order.
+A post, AnyTour ID, guessed name match or property dossier is unnecessary.
+The authenticated read sends only TVIDs to the fixed
+`https://anytoour.ru/data/hotel-offers-v1.php` endpoint. Every request reads
+the same revisioned projection as XML and MAX. No local prices are stored.
+
+`price_from` is the minimum observed whole-party RUB amount for two adults
+from Moscow, no children, 5–14 nights. Its scope begins tomorrow and ends
+on the last day of the eleventh following month in Moscow. Keep the revision,
+record ID, expiry and scope together. A missing, invalid or expired observation
+means unknown. Never reuse an earlier amount or infer availability.
+
+`read_tour_candidates` also requests this context after selecting exact stays.
+Tourvisor rows need Search3's accepted identity and a matching native hotel
+digest. For other offers an available HOTEL reference can supply a typed
+Tourvisor identity when its binding revision matches a bundled approved
+chain. Ambiguous identities are omitted. Match the separate `hotel_from_prices`
+object by request scope, candidate index and exact offer digest, including a
+possible final extra JSON block after the whole hotel references. The extra GET
+shares the original transfer budget, capped at 1.25 seconds. If it fails, keep
+the filtered offers. Use their own prices for the requested dates and party.
+The hotel minimum does not determine eligibility, rank, budget fit or selection.
+
 ### Retained Search3 candidates
 
 `read_tour_candidates` is the first bounded consumer bridge for task #1141. It
@@ -415,8 +442,8 @@ room remains unknown. General hotel facts and published category descriptions
 do not establish that the particular offer includes that category or service.
 The original native-inquiry usage policy and fingerprints remain unchanged.
 
-The complete response still fits32KiB. Accepted references carry their complete
-facts, sources, caveats and applicability, within the unchanged16KiB individual
+The primary response still fits 32 KiB. Accepted references carry their complete
+facts, sources, caveats and applicability, within the unchanged 16 KiB individual
 reference cap. They are admitted only when the whole reference fits; candidates
 are not removed or reordered to make room. When possible,
 `hotel_reference_admission` reports `omitted` / `response_budget`. If even that
