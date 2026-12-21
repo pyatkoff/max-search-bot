@@ -22,6 +22,81 @@ final class ManagerGhostQuickReply
         return self::candidate($context,$inputId,$action,$imageCount)['proposal']??null;
     }
 
+    /** A verified turn can still support advice independent of the missing company or offer facts. */
+    public static function afterEmptyCheck(array $context,int $inputId): ?array
+    {
+        $rows=$context['messages'];
+        $last=array_pop($rows);
+        if(($last['id']??null)!==$inputId||$context['as_of_message_id']!==$inputId
+            ||$last['sender_type']!=='customer'||($last['event_type']??'message')!=='message'
+            ||!empty($last['text_truncated'])||!empty($last['media_unread'])||strlen($last['text'])>512)return null;
+        $text=self::normalize($last['text']);
+        $previous=end($rows);
+        $ids=[$inputId];
+        $draft=null;
+        $check=null;
+        // Never follow, repeat or authenticate a link. A short "is this you?"
+        // must immediately follow the customer's own masked contact.
+        $question=str_contains($last['text'],'?');
+        $link=$question&&($previous['sender_type']??null)==='customer'&&($previous['event_type']??'message')==='message'
+            &&empty($previous['text_truncated'])&&empty($previous['media_unread'])
+            &&preg_match('/\A(?:(?:контакт|менеджер|аккаунт|профиль)[:\s]+)?\[ссылка не прочитана\]\z/iuD',trim($previous['text']))
+            &&preg_match('/\Aэто (?:же |точно |действительно )?(?:вы|ваш (?:менеджер|аккаунт|контакт))\z/uD',rtrim($text,'?!) '));
+        $identity=$question&&preg_match('/\A(?:(?:как (?:мне |нам )?(?:убедиться|проверить|узнать)'
+            .'|какие (?:есть )?(?:гарантии|доказательства)'
+            .'|(?:а )?(?:у вас )?есть (?:какие[ -]*то )?(?:гарантии или )?(?:подтверждающие )?документы)'
+            .'[?,. ]+что )?вы (?:точно )?не мошенники\z/uD',$text);
+        if($link||$identity){
+            if($link)$ids=[$previous['id'],$inputId];
+            $draft=$link?'По одной ссылке я не могу подтвердить, что это наш аккаунт. '
+                :(str_contains($text,'документы')?'Какие документы можно предоставить для проверки, нужно уточнить. ':'');
+            $draft.='До отправки документов или оплаты сверьте контакт через официальный канал агентства, который вы нашли самостоятельно. Сравните данные получателя платежа с реквизитами в договоре. При расхождениях ничего не отправляйте и не оплачивайте.';
+            $check='Проверить принадлежность контакта и доступные подтверждающие документы.';
+        }elseif(self::missingChildren($context,$rows,trim($last['text']))){
+            $ids=[$previous['id'],$inputId];
+            $draft='С вами поедут дети? Если да, сколько лет будет каждому на дату поездки?';
+            $check='Сверить полный состав перед расчётом.';
+        }
+        if($draft===null)return null;
+        $proposal=['ok'=>true,'should_draft'=>true,'draft'=>$draft,'next_action'=>'check_offer',
+            'reason'=>'Дополнительная подсказка без подтверждения непроверенных сведений.','checks'=>[$check],
+            'evidence_message_ids'=>$ids,'history_incomplete'=>$context['history_incomplete'],'manager_promises'=>[]];
+        return ManagerAiDraftProposal::valid($proposal,array_fill_keys(array_column($context['messages'],'id'),true))?$proposal:null;
+    }
+
+    /** Only the first bot intake. Never interpret a standalone party of two as an open question. */
+    private static function missingChildren(array $context,array $rows,string $text): bool
+    {
+        if(!preg_match('/\A(?:[12]|один|двое|два)(?: взросл(?:ый|ых))?[.!]?\z/iuD',$text)
+            ||$context['history_incomplete']||$context['media_unread']||$context['selections_link_unread']
+            ||($context['ghost_trip_state']['crm_stage']??null)!=='new'||!empty($context['request_profile'])
+            ||!empty($context['working_selection'])||!empty($context['selection_snapshots']))return false;
+        require_once __DIR__.'/MissingFieldQuestionService.php';
+        $ask=array_pop($rows);
+        if(($ask['sender_type']??null)!=='ai'||($ask['event_type']??'message')!=='message'
+            ||$ask['text']!==MissingFieldQuestionService::question('adults'))return false;
+        $cities=array_column($context['travel_reference']['departures']??[],'departure');
+        foreach($rows as $i=>$row){
+            if($row['sender_type']==='ai'){
+                if(in_array($row['text'],[$ask['text'],MissingFieldQuestionService::question('children'),
+                    MissingFieldQuestionService::question('child_ages')],true))return false;
+                continue;
+            }
+            if($row['sender_type']!=='customer')return false;
+            if(($row['event_type']??'message')==='callback'){
+                if(!preg_match('/\AНажата кнопка «(?:В этот отель|Даты поездки|Любой вылет)»/u',$row['text']))return false;
+                continue;
+            }
+            // Free-form history may already specify the party or a refusal.
+            $value=trim($row['text']);
+            if($i===0&&($row['event_type']??'message')==='message'
+                &&preg_match('~\A/start(?:@[A-Za-z0-9_]+)?\s+p_[A-Za-z0-9_-]{1,62}\z~D',$value))continue;
+            if(($row['event_type']??'message')!=='message'||(!in_array($value,$cities,true)
+                &&!preg_match('/\A\d{1,2}\.\d{1,2}(?:[. ]\d{2,4})?(?: г(?:ода)?\.?)?(?:,? \d{1,2} ноч(?:ь|и|ей))?\z/uD',$value)))return false;
+        }
+        return true;
+    }
+
     /** Keep the delivery decision outside the validated and persisted proposal. */
     public static function candidate(array $context,int $inputId,?string $action=null,int $imageCount=0): ?array
     {
@@ -200,14 +275,16 @@ final class ManagerGhostQuickReply
         require_once __DIR__.'/MissingFieldQuestionService.php';
         $fields=['adults','children','child_ages'];
         $all=array_values($rows);
-        if($all[count($all)-2]['text']===MissingFieldQuestionService::question('nights')){
+        $lastQuestion=$all[count($all)-2]['text'];
+        if(in_array($lastQuestion,[MissingFieldQuestionService::question('nights'),
+            MissingFieldQuestionService::question('nights',['trip_dates'=>true])],true)){
             if(count($all)<8||!preg_match('/\A([1-9]|[1-5][0-9]|60)(?:\h*[-–]\h*([1-9]|[1-5][0-9]|60))?\z/u',
                 trim(end($all)['text']),$nights)||(isset($nights[2])&&(int)$nights[1]>(int)$nights[2]))return null;
             $fields[]='nights';
         }
         $tail=array_slice($all,-2*count($fields));
         foreach($fields as $i=>$field){
-            if($tail[2*$i]['sender_type']!=='ai'||$tail[2*$i]['text']!==MissingFieldQuestionService::question($field)
+            if($tail[2*$i]['sender_type']!=='ai'||($field!=='nights'&&$tail[2*$i]['text']!==MissingFieldQuestionService::question($field))
                 ||$tail[2*$i+1]['sender_type']!=='customer')return null;
         }
         if(!preg_match('/\A[1-6]\z/u',trim($tail[1]['text'])))return null;

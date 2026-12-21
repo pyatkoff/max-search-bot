@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/ManagerAiTextRedactor.php';
 require_once __DIR__.'/ManagerSelectionLinks.php';
 require_once __DIR__.'/CallbackGeneration.php';
+require_once __DIR__.'/ManagerCallbackPresentationService.php';
 require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/SourceHotelIntentService.php';
 
@@ -14,7 +15,7 @@ final class ManagerGhostHistory
     public const MAX_TEXT_CHARACTERS = 40000;
     private const MAX_BYTES = 262144;
     // Bump when changing the redactor, receipt, callback or row projection.
-    public const VERSION = 1;
+    public const VERSION = 2;
     private static ?array $generation=null;
 
     /** Reuse one projection only inside a single automatic call, including its final validation. */
@@ -62,6 +63,8 @@ final class ManagerGhostHistory
         $cache=$useCache?self::cached($pdo,$conversationId):[];
         $latest=$window['latest'];
         $source=$metadata=$projected=$selectionSources=$keys=[];
+        $periodHash=null;
+        $staleClicks=[];
         $metadataIncomplete=false;
         $reused=0;
         foreach($window['rows'] as $row){
@@ -83,6 +86,20 @@ final class ManagerGhostHistory
                 $keys[$id]=hash('sha256',serialize([self::VERSION,$conversationId,$entry,$message]));
             }
             $projected[]=$message;
+            // A callback is recorded before the controller accepts or rejects it.
+            // Re-evaluate the surrounding keyboard even for cached rows. Older
+            // prompts have no fingerprint and can only establish a labelled tap.
+            if($row['direction']==='outbound'&&$row['sender_type']==='ai'&&str_contains($raw,'"period_button_hash"')){
+                $meta=json_decode($raw,true,32);
+                if(($meta['has_buttons']??false)===true)$periodHash=$meta['period_button_hash']??'';
+            }
+            if($periodHash!==null&&$message['event_type']==='callback'&&$row['direction']==='inbound'&&$row['sender_type']==='customer'){
+                $base=CallbackGeneration::base($text);
+                if(ManagerCallbackPresentationService::dateChoiceLabel($base)!==null){
+                    if(!is_string($periodHash)||!hash_equals($periodHash,hash('sha256',substr($base,-32))))$staleClicks[$id]=true;
+                    else $periodHash=''; // The same keyboard cannot change the confirmed choice.
+                }
+            }
             if($message['event_type']==='message'&&stripos($text,'qui-quo.ru')!==false){
                 $selectionSources[$id]=ManagerSelectionLinks::inMessage($text,$id,$message['sender_type'],$message['created_at']);
             }
@@ -122,6 +139,10 @@ final class ManagerGhostHistory
             // contact_phone can be a short local number. Never persist contact or unknown events.
             if(empty($message['text_truncated'])&&$message['event_type']!=='unknown')
                 $records[$message['id']]=[$keys[$message['id']],$message];
+        }
+        // Cache only row-local facts. This shorter label depends on adjacent rows.
+        if($staleClicks)foreach($context['messages'] as $i=>$message){
+            if(isset($staleClicks[$message['id']]))$context['messages'][$i]['text']='Старая кнопка периода';
         }
         $result=compact('context','source','metadata','selectionLinks','records','reused');
         if($useCache&&self::$generation!==null)self::$generation=compact('pdo','conversationId','window','result');
@@ -163,7 +184,7 @@ final class ManagerGhostHistory
         if (!in_array($sender, ['customer','manager','ai','system'], true)) $sender = 'system';
         $linkUnread = false;
         $linksRedacted = false;
-        if ($type === 'callback') $text = self::callbackText($text);
+        if ($type === 'callback') $text = self::callbackText($row);
         else $text = ManagerAiTextRedactor::redact($text, $linkUnread, $linksRedacted);
         $attachments = is_array($meta['attachments'] ?? null) ? $meta['attachments'] : [];
         // Reply/forward content is not silently substituted for the
@@ -175,9 +196,13 @@ final class ManagerGhostHistory
             'selections_link_unread'=>$linkUnread];
     }
 
-    private static function callbackText(string $text): string
+    private static function callbackText(array $row): string
     {
-        $base = CallbackGeneration::base($text);
+        $unknown = 'Нажата кнопка; действие не распознано';
+        if ($row['direction'] !== 'inbound' || $row['sender_type'] !== 'customer') return $unknown;
+        $base = CallbackGeneration::base((string)$row['text']);
+        $dateChoice = ManagerCallbackPresentationService::dateChoiceLabel($base);
+        if ($dateChoice !== null) return $dateChoice;
         $hotelChoice = SourceHotelIntentService::callback($base);
         if ($hotelChoice) return 'Нажата кнопка «'.($hotelChoice['choice']==='same'?'В этот отель':'Подобрать другой').'»; применение выбора проверяется по hotel_request_intent';
         $known = in_array($base, ['ai_start','search_options','start_search','manager_request',
@@ -185,7 +210,7 @@ final class ManagerGhostHistory
             'edit_params','restart','back_phone','back_check','pick_city_other','pick_country_other',
             'nights_other','back_pick_city','back_pick_country','finish'], true)
             || preg_match('/\A(?:pick_(?:city|country)_[1-9][0-9]{0,8}|adults_[1-6]|child_[0-3]|star_[1-5]|meal_(?:3|4|5|7|999)|nights_[0-9]{1,2}(?:_[0-9]{1,2})?|(?:edit|back)_(?:city|country|tourists|stars|meal|nights|date)|pick_date_[0-9]{2}\.[0-9]{2}\.[0-9]{4}|month_change_[0-9]{2}\.[0-9]{4})\z/D', $base) === 1;
-        return $known ? 'Нажата кнопка: '.$base : 'Нажата кнопка; действие не распознано';
+        return $known ? 'Нажата кнопка: '.$base : $unknown;
     }
 
     private static function length(string $text): int

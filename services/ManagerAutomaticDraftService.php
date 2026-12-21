@@ -117,7 +117,7 @@ final class ManagerAutomaticDraftService
                 }else{
                     // This instruction follows the new input stamp only. Do not replay older decisions.
                     if($fast && $gate['immediate']){
-                        $packet['instructions'].="\n\nНа новую реплику подготовь короткий ответ по сути. При check_offer и prepare_selection дай подтверждённую часть ответа или задай один необходимый вопрос, если данных для этого хватает. Не повторяй известное и не обещай проверку. Сохрани запреты на контакт и неподтверждённые сведения.";
+                        $packet['instructions'].=ManagerDraftClient::AUTOMATIC_IMMEDIATE_RULES;
                         $packet=ManagerGhostTripState::enrich(ConversationDb::connection(),$packet,$gate['message']);
                         $context=$packet['context'];
                         try{
@@ -145,6 +145,11 @@ final class ManagerAutomaticDraftService
                 }
                 $valid=self::valid($proposal,$context);
                 $emptyAnswer=$valid&&!$proposal['should_draft']&&in_array($proposal['next_action'],['prepare_selection','check_offer'],true);
+                // Only after Sol has opted for a check. No shorter deadline, extra
+                // provider call, or substitution for an actual reply / no_contact.
+                if($emptyAnswer&&$fast&&$gate['immediate']&&$quick===null&&$proposal['next_action']==='check_offer'){
+                    $quick=ManagerGhostQuickReply::afterEmptyCheck($context,$gate['message']);
+                }
                 $transportError=!$valid&&in_array($result['_error']??null,['provider_timeout','provider_unavailable'],true);
                 if($quick!==null&&($emptyAnswer||$transportError)){
                     // A local text must not be attributed to the model or override no_contact.

@@ -37,6 +37,25 @@ function mfqCheck(string $name,$actual,$expected):void{global$passed,$failed;if(
 $m = new MissingQuestionTestMessenger();
 IntegrationRegistry::resetForTests($m,null,null);
 
+$period=['from'=>'05.07.2030','to'=>'15.07.2030'];
+$key=str_repeat('fe',16);
+mfqCheck('period keyboard still works without a local metadata recorder',
+    MissingFieldQuestionService::sendPeriodButtons(1,$period,$key),true);
+$mirror=new class extends MissingQuestionTestMessenger implements OutboundMetadataMessengerInterface {
+    public function sendWithButtonsAndMetadata($chatId,string $text,array $buttons,array $metadata): bool {
+        $this->sent[]=[$buttons,$metadata];
+        return true;
+    }
+};
+IntegrationRegistry::resetForTests($mirror,null,null);
+MissingFieldQuestionService::sendPeriodButtons(1,$period,$key);
+mfqCheck('period key fingerprint goes only to the local recorder with the one original keyboard', $mirror->sent,[[[
+    [['text'=>'Даты поездки','callback_data'=>'hotel_intent_trip:'.$key]],
+    [['text'=>'Любой вылет','callback_data'=>'hotel_intent_window:'.$key]],
+    [['text'=>'Позвать менеджера','callback_data'=>'source_choice_manager']],
+],['period_button_hash'=>hash('sha256',$key)]]]);
+IntegrationRegistry::resetForTests($m,null,null);
+
 mfqCheck('city question', MissingFieldQuestionService::question('city'), 'Из какого города планируете вылет?');
 $cityRecovery = MissingFieldQuestionService::question('city', ['unresolved_city'=>true]);
 mfqCheck('unresolved departure explains the failed selection', str_contains($cityRecovery, 'Не удалось проверить вылет из этого города онлайн'), true);

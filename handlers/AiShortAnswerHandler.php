@@ -35,6 +35,13 @@ class AiShortAnswerHandler
         $params = [];
         $appliedField = false;
 
+        // A split such as "10+1" does not say which nights are spent in transit.
+        if ($field === 'nights' && preg_match('/\A\d{1,2}\h*\+\h*\d{1,2}[.!]?\z/uD', $text)
+            && MissingFieldQuestionService::hasTripDates($chat_id)) {
+            MissingFieldQuestionService::send($chat_id, $field, ['split_nights'=>true]);
+            return true;
+        }
+
         if ($field === 'adults' || $field === 'stars' || $field === 'meal' || $field === 'nights') {
             $result = NeedApplicationService::resolveAndApply($chat_id, $field, $lower);
             if (empty($result['recognized']) || empty($result['applied'])) return false;
