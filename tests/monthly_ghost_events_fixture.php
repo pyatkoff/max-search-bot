@@ -433,6 +433,65 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $untraced=$read('ready_last_hour_cursor')['by_lane']['waiting'];
     $check($untraced['ready']===1&&$untraced[$timing]['unmeasured']===1&&$untraced[$slow]['measured']===0,
         'ghost_ready_untraced_version_never_inherits_a_different_contract_clock');
+    // Work started during #2194 cannot be assigned to either side of the rollout.
+    // Include missing drafts and a later attempt, which must not replace the first.
+    $dispatch='first_dispatch';$groups='waiting_paths';
+    $prior=$read($which)['by_lane']['waiting'];
+    $check(isset($prior[$dispatch][$groups]),'ghost_first_dispatch_path_breakdown');
+    $paths=$prior[$dispatch][$groups];
+    $check($paths['before_2194']['registered']===7&&$paths['before_2194']['over_5s_ready']===1
+        &&$paths['unverified']['registered']===1&&$paths['unverified']['over_5s_ready']===0
+        &&$paths['unverified']['saved_to_event_seconds']['max']===0.01,
+        'ghost_old_queue_samples_and_missing_clock_proof_remain_separate');
+    $after=1797797170;
+    $cases=[
+        [-1,[],200], [0,[],30], [1,['_ghost_before_handoff'=>true],10452],
+        [2,['type'=>'contact'],1000], [3,['_ghost_before_handoff'=>'true'],60],
+        [4,['_ghost_quiet_ms'=>'0'],10], [5,['type'=>'PRIVATE_TYPE'],1],
+        [6,[],null], [7,[],0], [8,['_webhook_clock_ms'=>[0,0]],50],
+    ];
+    foreach($cases as [$delta,$metadata,$delay]){
+        $at=$after+$delta;$saved=$at*1000;
+        $inbound($at,'PRIVATE_WAIT',$metadata+['type'=>'message','_ghost_quiet_ms'=>0,
+            '_webhook_clock_ms'=>[$saved,$saved]]);
+        $offset=$saved-$ms;$full=$delay===10452;
+        $attempt('waiting',$offset+($delay??1),null,$full?$offset+13000:null,$full?1:null);
+        $pdo->prepare('UPDATE manager_ghost_trigger_latency SET saved_ms=? WHERE incoming_message_id=?')
+            ->execute([$delay===null?null:$saved,$inputId]);
+        if($full){
+            $prepare($inputId,$at+13);
+            $attempt('mine',$offset+12000,'generation_lock_busy');
+        }
+    }
+    $recheck=$read($which)['by_lane']['waiting'];$info=$recheck[$dispatch];$paths=$info[$groups];
+    $check($paths['before_2194']['registered']===7&&$paths['unverified']['registered']===6
+        &&$paths['contact']['registered']===1&&$paths['contact']['saved_to_event_seconds']['max']===1
+        &&$paths['waiting_message']['registered']===3&&$paths['waiting_message']['saved_to_event_seconds']['measured']===2
+        &&$paths['waiting_message']['saved_to_event_seconds']['max']===0.03
+        &&$paths['waiting_message']['saved_to_event_seconds']['p50']===0,
+        'ghost_dispatch_strict_native_route_evidence_rollout_invalid_types_and_missing_stamps');
+    $handoff=$paths['handoff_message'];
+    $check($handoff['registered']===1&&$handoff['over_5s_ready']===1
+        &&$handoff['saved_to_event_seconds']['max']===10.452&&$handoff['slow_ready_saved_to_event_seconds']['p50']===10.452
+        &&array_sum(array_column($paths,'registered'))===$recheck['registered']
+        &&array_sum(array_column($paths,'over_5s_ready'))===$recheck[$timing]['over_5s']
+        &&$info['saved_to_event_seconds']['unmeasured']===1
+        &&!str_contains(json_encode($info,JSON_THROW_ON_ERROR),'PRIVATE_'),
+        'ghost_slow_first_event_ignores_retry_and_does_not_require_a_complete_model_trace');
+    $check($read('ready_last_hour_cursor')['by_lane']['waiting'][$dispatch]['saved_to_event_seconds']['measured']===1,
+        'ghost_dispatch_analysis_respects_existing_hour_boundary');
+    $stamp=$after*1000;
+    $inbound($after,'PRIVATE_INVERTED',['type'=>'message','_ghost_quiet_ms'=>0,
+        '_webhook_clock_ms'=>[$stamp,$stamp+900]]);
+    $attempt('waiting',$stamp-$ms+1200,null,$stamp-$ms+6200,1);
+    $pdo->prepare('UPDATE manager_ghost_trigger_latency SET saved_ms=? WHERE incoming_message_id=?')
+        ->execute([$stamp+100,$inputId]);
+    $prepare($inputId,$after+6);
+    $inverted=$read($which)['by_lane']['waiting'];
+    $check($inverted[$timing]['over_5s']===$recheck[$timing]['over_5s']
+        &&$inverted[$timing]['unmeasured']===$recheck[$timing]['unmeasured']+1
+        &&$inverted[$dispatch][$groups]['unverified']['saved_to_event_seconds']['unmeasured']===1,
+        'ghost_subsecond_save_before_recording_does_not_inflate_slow_dispatch');
     $future=new MonthlyReplyQualityReadService($pdo,static fn()=>$now+8*86400,static fn()=>$key);
     $args=['cursor'=>$descriptor[$which]];
     $check($future->inventory(1,$connection,$args)['from_utc']===gmdate(DATE_ATOM,$now+86400),'ghost_trigger_window_clipped_to_week');
