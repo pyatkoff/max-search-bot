@@ -405,6 +405,252 @@ async function advanceGhostWatch(page,ms){
   await page.clock.fastForward(ms);
   await (await watch).finished();
 }
+async function liveGhostFixture(page){
+  let latest=35;
+  const state=await setup(page,{nativeGhost:true,
+    ghostWatch:data=>data.latest_message_id!==latest?{ok:true,changed:true,ready:false}
+      :latest===35?{ok:true,changed:false,ready:false}
+      :{ok:true,changed:false,ready:true,ghost_status:{ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(36,{latest_message_id:36})}},
+    ghostProbe:()=>({ok:true,ghost_pending:true,draft_suggestion:null})
+  });
+  async function incoming(){
+    const saved=await page.evaluate(()=>Date.now());
+    latest=36;state.messages.get(11).push({id:latest,sender_type:'customer',text:'А на неделю?',created_at:new Date(saved).toISOString()});
+    await advanceGhostWatch(page,950);
+    return saved;
+  }
+  return {state,incoming};
+}
+for(const width of [390,430,768,1440]){
+  test('Native Ghost Text signals a newly focused chat while preserving manual input '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});await page.clock.install();
+    let ready=false;
+    const state=await setup(page,{nativeGhost:true,ghostWatch:()=>({ok:true,changed:false,ready})});
+    await openClient(page,12,'Алексей Иванов');
+    await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+    const watches=()=>state.calls.filter(x=>x.action==='ghost_watch'&&x.conversation_id===11);
+    const before=watches().length;
+    await openClient(page,11,'Анна Морозова');
+    const reply=page.locator('#replyText');
+    await reply.fill('Пишу свой ответ');await reply.evaluate(n=>n.setSelectionRange(1,5,'backward'));ready=true;
+    await advanceGhostWatch(page,180);
+    expect(watches().at(-1)).toMatchObject({foreground:true});
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>false});
+      window.dispatchEvent(new Event('blur'));
+    });
+    await advanceGhostWatch(page,2000);
+    expect(watches().at(-1)).not.toHaveProperty('foreground');
+    const detail=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='detail');
+    await page.evaluate(()=>{delete document.hasFocus;window.dispatchEvent(new Event('focus'))});
+    await (await detail).finished();
+    await advanceGhostWatch(page,180);
+    expect(watches().at(-1)).toMatchObject({foreground:true});
+    await page.clock.fastForward(700);
+    expect(watches()).toHaveLength(before+3);
+    await expect(reply).toHaveValue('Пишу свой ответ');
+    expect(await reply.evaluate(n=>[n.selectionStart,n.selectionEnd,n.selectionDirection,document.activeElement===n])).toEqual([1,5,'backward',true]);
+    await expect(page.locator('.m2ReplyGhost')).toBeHidden();
+    expect(state.calls.filter(x=>['ghost_text_status','ghost_text_event'].includes(x.action))).toEqual([]);
+    clean(state);
+  });
+  test('Native Ghost Text shows a ready reply within five seconds after a delayed live detail '+width,async({page})=>{
+    await page.setViewportSize({width,height:900});await page.clock.install();
+    const {state,incoming}=await liveGhostFixture(page);
+    await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+    await advanceGhostWatch(page,2000);
+    // Let the normal watch discover the message. Hold just the transcript
+    // response so its pending snapshot reaches the open chat at 4.65 seconds.
+    let release,started;
+    const held=new Promise(resolve=>{release=resolve}),reading=new Promise(resolve=>{started=resolve});
+    await page.route('**/manager/api.php',async route=>{
+      if(route.request().postDataJSON().action==='detail'){started();await held}
+      await route.fallback();
+    });
+    const saved=await incoming();await reading;
+    await page.clock.fastForward(3700);release();
+    await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.messages.at(-1)?.id)).toBe(36);
+    await advanceGhostWatch(page,180);
+    const ghost=page.locator('.m2ReplyGhostText');
+    await expect(ghost).toHaveText(proposal().draft);await expect(ghost).toBeVisible();
+    await page.clock.runFor(100);
+    await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>[x.event,x.message_id])).toEqual([['shown',36]]);
+    expect(await page.evaluate(()=>Date.now())-saved).toBeLessThanOrEqual(5000);
+    expect(state.calls.filter(x=>x.action==='ghost_text_status')).toEqual([]);
+    await expect(page.locator('#replyText')).toHaveValue('');
+    clean(state);
+  });
+  test('Native Ghost Text shows a live suggestion above an existing reply without accepting it '+width,async({page})=>{
+    await page.setViewportSize({width,height:width===390?420:900});await page.clock.install();
+    const {state,incoming}=await liveGhostFixture(page);
+    const reply=page.locator('#replyText'),preview=page.locator('.m2ReplyGhostPreview .aiSuggestionText');
+    const events=()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>[x.event,x.message_id]);
+    await reply.fill('Пишу свой ответ');await reply.evaluate(n=>n.setSelectionRange(1,5,'backward'));
+    await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+    await advanceGhostWatch(page,2000);
+    await incoming();
+    await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.messages.at(-1)?.id)).toBe(36);
+    await advanceGhostWatch(page,460);
+    await page.clock.runFor(100);
+    await expect(preview).toHaveText(proposal().draft);await expect(preview).toBeInViewport({ratio:1});
+    await expect(page.locator('.m2ReplyGhost')).toBeHidden();
+    await expect.poll(events).toEqual([['shown',36]]);
+    await expect(reply).toHaveValue('Пишу свой ответ');
+    expect(await reply.evaluate(n=>{
+      const box=n.getBoundingClientRect();
+      return [n.selectionStart,n.selectionEnd,n.selectionDirection,document.activeElement===n,
+        document.elementFromPoint(box.left+8,box.top+8)===n,document.querySelector('.m2ReplyGhostPreview').getBoundingClientRect().bottom<=box.top];
+    })).toEqual([1,5,'backward',true,true,true]);
+    await reply.press('ArrowRight');await reply.press('Tab');
+    await expect(reply).toHaveValue('Пишу свой ответ');
+    await reply.press('End');await reply.press('Space');
+    await expect(reply).toHaveValue('Пишу свой ответ ');
+    await expect(preview).toBeHidden();
+    await advanceGhostWatch(page,950);
+    await expect(preview).toBeHidden();
+    expect(events()).toEqual([['shown',36]]);
+    clean(state);
+  });
+}
+for(const [width,decision,label] of [
+  [390,'check_offer','Сверьте условия предложения перед ответом'],
+  [430,'prepare_selection','Подготовьте подборку по условиям клиента'],
+  [768,'no_contact','Сейчас писать клиенту не нужно'],
+  [1440,'review','Проверьте запрос перед ответом']
+])test('Native Ghost Text keeps a verified decision outside the reply '+decision,async({page})=>{
+  await page.setViewportSize({width,height:width===390?420:900});await page.clock.install();
+  let latest=35;
+  const state=await setup(page,{nativeGhost:true,
+    ghostWatch:data=>data.latest_message_id!==latest?{ok:true,changed:true,ready:false}
+      :{ok:true,changed:false,ready:false,...(latest===36&&data.include_decision?{decision,waited:true}:{})},
+    ghostProbe:()=>({ok:true,ghost_pending:true,draft_suggestion:null})
+  });
+  const reply=page.locator('#replyText'),notice=page.locator('.m2ReplyGhostDecision'),text=width===768?'':'Пишу свой ответ';
+  await reply.fill(text);await reply.focus();if(text)await reply.evaluate(n=>n.setSelectionRange(1,5,'backward'));
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+  const watch=()=>state.calls.filter(x=>x.action==='ghost_watch').at(-1);
+  const next=async id=>{
+    latest=id;state.messages.get(11).push({id,sender_type:'customer',text:'А на неделю?',created_at:await page.evaluate(()=>new Date().toISOString())});
+    await advanceGhostWatch(page,950);
+    await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.messages.at(-1)?.id)).toBe(id);
+  };
+  await advanceGhostWatch(page,2000);await expect(notice).toBeHidden();
+  await next(36);await advanceGhostWatch(page,460);
+  const base={path:'/manager/api.php',action:'ghost_watch',csrf:'fixture-csrf',cabinet:'manager2',conversation_id:11,latest_message_id:36,foreground:true};
+  expect(watch()).toEqual({...base,include_decision:true,await_ready:true,include_ghost_status:true});
+  await expect(notice).toHaveText('Ghost · '+label);await expect(notice).toBeInViewport({ratio:1});
+  await expect(reply).toHaveValue(text);await expect(reply).toBeFocused();
+  if(text)expect(await reply.evaluate(n=>[n.selectionStart,n.selectionEnd,n.selectionDirection])).toEqual([1,5,'backward']);
+  await expect(page.locator('.m2ReplyGhost')).toBeHidden();await expect(page.locator('.m2ReplyGhostPreview')).toBeHidden();
+  await reply.press('ArrowRight');await reply.press('Tab');await expect(reply).toHaveValue(text);
+  await advanceGhostWatch(page,950);expect(watch()).toEqual(base);
+  await expect(notice).toHaveText('Ghost · '+label);
+  await next(37);await expect(notice).toHaveText('');await expect(notice).toBeHidden();
+  expect(state.calls.filter(x=>['ghost_text_status','ghost_text_event'].includes(x.action))).toEqual([]);
+  clean(state);
+});
+test('Native Ghost Text drops a decision on a same-ID edit and a chat switch',async({page})=>{
+  await page.clock.install();
+  let decision='check_offer';
+  const state=await setup(page,{nativeGhost:true,ghostWatch:data=>({ok:true,changed:false,ready:false,
+    ...(data.conversation_id===11&&data.include_decision?{decision}:{})})});
+  const notice=page.locator('.m2ReplyGhostDecision');
+  await expect(notice).toContainText('Сверьте условия предложения');
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+  await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+  await expect(notice).toContainText('Сверьте условия предложения');
+  state.messages.get(11).at(-1).text='Изменённый вопрос';decision='no_contact';
+  await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+  await expect(notice).toBeHidden();
+  await advanceGhostWatch(page,950);
+  await expect(notice).toContainText('Сейчас писать клиенту не нужно');
+  await openClient(page,12,'Алексей Иванов');
+  await expect(notice).toHaveText('');await expect(notice).toBeHidden();
+  expect(state.calls.filter(x=>['ghost_text_status','ghost_text_event'].includes(x.action))).toEqual([]);
+  clean(state);
+});
+test('Native Ghost Text ignores unverified, mixed and unfocused decisions',async({page})=>{
+  await page.clock.install();
+  let extra={};
+  const state=await setup(page,{nativeGhost:true,ghostWatch:()=>({ok:true,changed:false,ready:false,...extra})});
+  const notice=page.locator('.m2ReplyGhostDecision'),watch=()=>state.calls.filter(x=>x.action==='ghost_watch').at(-1);
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+  for(extra of [{},{decision:'unknown'},{decision:'no_contact',ghost_status:null},{decision:'review',ready:true}]){
+    await advanceGhostWatch(page,950);
+    expect(watch()).toMatchObject({foreground:true,include_decision:true});
+    await expect(notice).toBeHidden();
+  }
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>false});
+    window.dispatchEvent(new Event('blur'));
+  });
+  extra={decision:'no_contact'};await advanceGhostWatch(page,950);
+  expect(watch()).not.toHaveProperty('include_decision');await expect(notice).toBeHidden();
+  expect(state.calls.filter(x=>['ghost_text_status','ghost_text_event'].includes(x.action))).toEqual([]);
+  clean(state);
+});
+for(const greeting of [false,true])for(const mode of ['legacy','held','edited'])
+test('Native Ghost Text handles typing during generation '+mode+(greeting?' after a handoff':''),async({page})=>{
+  await page.clock.install();
+  let latest=35,release,attempts=0;
+  const held=new Promise(resolve=>{release=resolve});
+  const state=await setup(page,{nativeGhost:true,
+    ghostWatch:data=>data.latest_message_id!==latest?{ok:true,changed:true,ready:false}
+      :latest===35?{ok:true,changed:false,ready:false}:++attempts===1?held:{ok:true,changed:false,ready:true},
+    ghostProbe:()=>({ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(36,{latest_message_id:latest})})
+  });
+  const reply=page.locator('#replyText'),preview=page.locator('.m2ReplyGhostPreview .aiSuggestionText');
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+  await advanceGhostWatch(page,2000);
+  const created_at=await page.evaluate(()=>new Date().toISOString());
+  latest=greeting?37:36;state.messages.get(11).push({id:36,sender_type:'customer',text:'А на неделю?',created_at});
+  if(greeting)state.messages.get(11).push({id:37,sender_type:'ai',text:'Заявка передана менеджеру.',created_at});
+  await advanceGhostWatch(page,950);
+  await expect.poll(()=>page.evaluate(()=>WorkspaceV2.S.detail.messages.at(-1)?.id)).toBe(latest);
+  await page.clock.fastForward(460);await expect.poll(()=>attempts).toBe(1);
+  await reply.fill('Пишу свой ответ');
+  if(mode==='edited')await page.evaluate(()=>{WorkspaceV2.S.detail.messages.find(m=>m.id===36).text='А на две недели?'});
+  const response=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='ghost_watch');
+  release({ok:true,changed:false,ready:true,...(mode==='legacy'?{}:{waited:true}),ghost_status:{ok:true,ghost_pending:false,
+    draft_suggestion:nativeSuggestion(36,{latest_message_id:latest,draft:mode==='held'?proposal().draft:'Предыдущий снимок'})}});
+  await (await response).finished();await page.clock.runFor(100);
+  if(mode==='held'){
+    await expect(preview).toHaveText(proposal().draft,{timeout:1500});
+    await expect(page.locator('.m2ReplyGhost')).toBeHidden();
+    expect(attempts).toBe(1);
+    expect(state.calls.filter(x=>x.action==='ghost_text_status')).toEqual([]);
+  }else{
+    await expect(preview).toBeHidden();
+    await advanceGhostWatch(page,950);await expect(preview).toHaveText(proposal().draft);
+  }
+  await expect(reply).toHaveValue('Пишу свой ответ');
+  await page.clock.runFor(100);
+  await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>[x.event,x.message_id])).toEqual([['shown',36]]);
+  clean(state);
+});
+test('Native Ghost Text reports a read-only live preview only after it becomes visible',async({page})=>{
+  await page.setViewportSize({width:430,height:900});
+  let latest=35;
+  const state=await setup(page,{nativeGhost:true,ghostWatch:data=>({ok:true,changed:data.latest_message_id!==latest,ready:false})});
+  const reply=page.locator('#replyText'),preview=page.locator('.m2ReplyGhostPreview .aiSuggestionText');
+  const events=()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>[x.event,x.message_id]);
+  await reply.fill('Пишу свой ответ');
+  await page.evaluate(()=>document.body.appendChild(document.createElement('dialog')).showModal());
+  latest=36;state.messages.get(11).push({id:latest,sender_type:'customer',text:'А на неделю?'});
+  state.suggestions.set(11,nativeSuggestion(36,{latest_message_id:36}));
+  await expect(preview).toHaveText(proposal().draft);await settled(page);
+  expect(events()).toEqual([]);
+  await reply.dispatchEvent('compositionstart');
+  await page.locator('dialog:modal').evaluate(node=>node.remove());await settled(page);
+  await expect(preview).toBeHidden();expect(events()).toEqual([]);
+  await reply.dispatchEvent('compositionend');
+  await expect(preview).toBeInViewport();await expect.poll(events).toEqual([['shown',36]]);
+  await page.locator('#replyFile').setInputFiles({name:'ticket.txt',mimeType:'text/plain',buffer:Buffer.from('fixture')});
+  await expect(preview).toBeHidden();await expect(reply).toHaveValue('Пишу свой ответ');
+  await openClient(page,12,'Алексей Иванов');
+  await expect(preview).toHaveText('');expect(events()).toEqual([['shown',36]]);
+  clean(state);
+});
 for(const width of [390,1440])test('Native Ghost Text watches a quiet chat and replaces a shown draft without push '+width,async({page})=>{
   await page.setViewportSize({width,height:900});await page.clock.install();
   let latest=35,ready=false;
@@ -532,10 +778,17 @@ test('Native Ghost Text limits held watches to fresh focused questions and ignor
   expect(watches().at(-1)).toMatchObject({foreground:true,await_ready:true});
   await page.clock.fastForward(400);
   expect(watches()).toHaveLength(1);
-  await page.locator('#replyText').fill('Отвечу сам');
+  // A new input can still get a read-only preview during typing. An
+  // immediate waited=true must not accelerate the next watch or modify text.
+  const reply=page.locator('#replyText');
+  await reply.fill('Отвечу сам');
   await advanceGhostWatch(page,60);
-  expect(watches().at(-1)).not.toHaveProperty('await_ready');
-  await page.locator('#replyText').fill('');
+  expect(watches()).toHaveLength(2);
+  expect(watches().at(-1)).toMatchObject({foreground:true,await_ready:true,include_ghost_status:true});
+  await page.clock.fastForward(350);
+  expect(watches()).toHaveLength(2);
+  await expect(reply).toHaveValue('Отвечу сам');
+  await expect(page.locator('.m2ReplyGhost')).toBeHidden();
   await page.evaluate(()=>{
     Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>false});
     window.dispatchEvent(new Event('blur'));
@@ -543,6 +796,9 @@ test('Native Ghost Text limits held watches to fresh focused questions and ignor
   await advanceGhostWatch(page,950);
   expect(watches().at(-1)).not.toHaveProperty('foreground');
   expect(watches().at(-1)).not.toHaveProperty('await_ready');
+  expect(watches().at(-1)).not.toHaveProperty('include_ghost_status');
+  await expect(reply).toHaveValue('Отвечу сам');
+  await reply.fill('');
   await page.evaluate(()=>{delete document.hasFocus;window.dispatchEvent(new Event('focus'))});
   await advanceGhostWatch(page,500);
   expect(watches().at(-1)).toMatchObject({foreground:true,await_ready:true});
@@ -560,8 +816,9 @@ test('Native Ghost Text limits held watches to fresh focused questions and ignor
   await page.clock.resume();
   clean(state);
 });
-for(const handoff of [false,true])test('Native Ghost Text accelerates a pending question when opening during generation'
-    +(handoff?' after the AI handoff greeting':''),async({page})=>{
+for(const handoff of [false,true])for(const typing of [false,true])
+test('Native Ghost Text accelerates a pending question when opening during generation'
+    +(handoff?' after the AI handoff greeting':'')+(typing?' with typing':''),async({page})=>{
   await page.clock.install();
   const latest=handoff?36:35;
   let ready=false;
@@ -581,9 +838,13 @@ for(const handoff of [false,true])test('Native Ghost Text accelerates a pending 
   await advanceGhostWatch(page,180);
   expect(watchCount()).toBe(before+1);
   expect(state.calls.filter(x=>x.action==='ghost_watch').at(-1)).toMatchObject({latest_message_id:latest,foreground:true,await_ready:true,include_ghost_status:true});
+  const reply=page.locator('#replyText');
+  if(typing)await reply.fill('Пишу свой ответ');
   ready=true;
   await advanceGhostWatch(page,180);
-  await expect(page.locator('.m2ReplyGhostText')).toHaveText(proposal().draft);
+  await expect(page.locator(typing?'.m2ReplyGhostPreview .aiSuggestionText':'.m2ReplyGhostText')).toHaveText(proposal().draft,{timeout:1500});
+  await expect(reply).toHaveValue(typing?'Пишу свой ответ':'');
+  if(typing)await expect(page.locator('.m2ReplyGhost')).toBeHidden();
   expect(state.calls.filter(x=>x.action==='ghost_text_status').map(x=>x.latest_message_id)).toEqual([latest]);
   // A server without inline status still gets one ordinary authorized request.
   expect(state.calls.find(x=>x.action==='ghost_text_status')).not.toHaveProperty('include_ghost_status');
@@ -864,8 +1125,11 @@ test('Native Ghost Text waits for a visible tab and uncovered text before report
 test('Native Ghost Text stays visible across hours until a new message changes the context',async({page})=>{
   await page.clock.install();
   const state=await setup(page,{nativeGhost:true}),ghost=page.locator('.m2ReplyGhost');
+  const shown=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.event==='shown');
   await refreshGhost(page,state,35);
   await expect(ghost).toBeVisible();
+  // Don't fire the receipt's 3-second abort while simulating two hours of idle time.
+  await (await shown).finished();
   await page.clock.fastForward(2*60*60*1000);
   await expect(ghost).toBeVisible();
   await page.locator('#replyText').press('Tab');

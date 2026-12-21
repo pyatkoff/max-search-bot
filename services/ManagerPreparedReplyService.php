@@ -716,11 +716,12 @@ final class ManagerPreparedReplyService
             $fresh=self::load($pdo,$jobId);$result=$fresh?self::completed($fresh,$hash):self::failure('queue_unavailable');
             if(empty($result['ok']))return $result;
             $pdo->commit();$started=false;$result['idempotent']=false;
-            if($generation!==''){
+            // Wake the owner for a verified decision too. Only actual text gets a ghost_id.
+            if($automatic&&$row['project_key']==='anytour'&&$row['purpose']==='background'){
                 try {
                     require_once __DIR__.'/ManagerGhostSignal.php';
                     ManagerGhostSignal::notify((int)$row['conversation_id']);
-                } catch(Throwable $ignored){/* Committed text remains available to a normal read. */}
+                } catch(Throwable $ignored){/* Committed result remains available to a normal read. */}
             }
             return $result+['input_provenance'=>$inputReceipt===null?'not_captured':'server_issued_context'];
         }catch(DomainException $error){throw $error;}

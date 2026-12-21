@@ -797,8 +797,26 @@ For a new question detected while watching the same active conversation,
 both clients can check every 160 ms between 2 and 4.8 seconds after
 detection. This is limited to 18 short intervals with at least 70 ms
 after a completed read. Reads never overlap. Failure backoff still applies.
-The lightweight read returns only two flags. A change requires a fresh
-authorized conversation read. Stale responses cannot replace manual input.
+The first foreground watch starts on the next tick in Manager3 and within
+the short interval in Manager2. A late detail read uses the recorded time
+of a recent message when scheduling the next check. A new customer input
+can reveal the new suggestion alongside a manual reply. Editing, selection
+and insertion stay under the manager's control.
+
+The ordinary watch returns change and readiness flags. A changed chat
+requires a fresh authorized read. A foreground wait can include Manager2's
+verified status or Manager3's conditional read for the same transcript.
+Manager3 sends the active transcript digest. Only the normal admitted v1
+read can produce the compact answer. The server verifies the binding,
+profile, viewer, message and digest. A changed transcript invalidates the
+old view. A missing digest or a full profile keeps the separate read.
+
+A focused owner can also ask for `include_decision`. A terminal non-text
+result wakes a held watch. The service revalidates the session, ownership,
+policy and original context before returning a fixed action code. Both
+editors show a private note to check an offer, prepare options, review
+the request, or avoid outreach. No note may be accepted, sent as a draft
+or counted as a generation or impression. Missing data implies no decision.
 An active old tab needs the new assets once. There is no hourly expiry for
 the current Ghost. Previously issued private previews retain their own expiry.
 No background entry point delivers a reply.
@@ -834,7 +852,11 @@ a model request timestamp or a provider input receipt.
 For other requests with a verified local answer, the fast model gets up to
 3.5 seconds from webhook receipt. A transport
 timeout or an empty selection/offer decision can use that local answer.
-No-contact decisions remain final. No safe local answer means the usual
+A verified correction to a recent quote can explain why a new calculation
+is needed. No amount is extrapolated from an older offer. A usable Sol text
+or a no-contact decision takes precedence. If the time budget is already
+spent and a local answer is available, no model request is counted.
+No safe local answer means the usual
 provider fallback can finish later. Delivery, congestion and browser scheduling
 can also extend the interval. Use `by_cabinet.*.input_saved_to_first_shown_seconds`
 in the private Ghost events report to count measured first impressions within
@@ -855,8 +877,13 @@ a routed webhook attempt since #2187. It groups by the original assigned
 or waiting lane, counts each input once and verifies a saved draft before
 counting it as ready. It reports durations up to and including five seconds,
 later results, missing clocks and observed reasons for missing drafts.
-Inputs without a recorded event, earlier job contracts and media without
-text may lack evidence. Opening a chat or a clockless recovery can produce
+For each lane `no_draft_by_action` breaks down the existing `no_draft`
+count by saved action, with `unknown` for missing evidence. The separate
+`webhook_to_draft_ready_seconds` uses verified receipt timestamps only.
+Both readiness clocks end at preparation. Use first impressions to measure
+the screen. Statistics recognize the earlier #2201/#2207 contract for
+historical reads. Inputs without a recorded event, other earlier contracts
+and media without text may lack evidence. Opening a chat or a clockless recovery can produce
 a verified text without an attributable duration.
 
 Migration 118 adds a single routing receipt per claimed job in

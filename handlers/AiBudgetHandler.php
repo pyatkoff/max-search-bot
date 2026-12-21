@@ -63,6 +63,11 @@ final class AiBudgetHandler
         $pending=$snapshot['pending_budget'] ?? [];
         $known=!empty($snapshot['budget']['max']);
         $changes=$resolved['value'] ?? null;
+        if ($snapshot && !$known && !$pending && !$changes && OptionalBudgetPromptService::isEstimateText($text)
+            && MaxSearchApi::getEditMode($chatId) === '') {
+            OptionalBudgetPromptService::sendEstimateConfirmation($chatId);
+            return true;
+        }
         if ($amount !== null) {
             // A bare number cannot displace an existing confirmed budget.
             if ($known && !isset($amount['basis']) && !$pending) return false;

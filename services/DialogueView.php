@@ -115,6 +115,7 @@ class DialogueView
         // Delivery failure must not leave the next real reply on an old check
         // surface. This changes mode, never resets or replaces the collected trip.
         MaxSearchApi::setStatus($chatId,MaxSearchApi::$statusAi);
+        $tripDates = in_array('nights', $missing, true) && MissingFieldQuestionService::hasTripDates($chatId);
         if (!empty($hotelChoice['miniapp_return'])) {
             if ($hotelChoice['choice'] === 'same' && in_array('date', $missing, true)) {
                 require_once __DIR__.'/PendingMonthStore.php';
@@ -128,7 +129,7 @@ class DialogueView
             $buttons = SourceHotelIntentService::buttons($hotelChoice);
             $buttons[] = [['text'=>'Позвать менеджера','callback_data'=>'source_choice_manager']];
             return (bool)IntegrationRegistry::messenger()->sendWithButtons($chatId,
-                SourceQualificationPrompt::returnText($missing, $hotelName, $hotelChoice['choice'], $hotelChoice['saved_needs'] ?? []), $buttons);
+                SourceQualificationPrompt::returnText($missing, $hotelName, $hotelChoice['choice'], $hotelChoice['saved_needs'] ?? [], $tripDates), $buttons);
         }
         if (($hotelChoice['choice'] ?? '') === 'pending') {
             require_once __DIR__.'/SourceHotelIntentService.php';
@@ -137,7 +138,7 @@ class DialogueView
                 SourceHotelIntentService::buttons($hotelChoice));
         }
         $text = ($hotelChoice['choice'] ?? '') === 'other' && in_array('country', $missing, true)
-            ? 'Куда хотите поехать?' : SourceQualificationPrompt::text($missing,$hotelName,$greet);
+            ? 'Куда хотите поехать?' : SourceQualificationPrompt::text($missing,$hotelName,$greet,$tripDates);
         if (!empty($hotelChoice['changed_hotel'])) $text = 'Подберём другой отель. '.$text;
         return(bool)IntegrationRegistry::messenger()->sendWithButtons($chatId, $text,
             [[['text'=>'Позвать менеджера','callback_data'=>'source_choice_manager']]]

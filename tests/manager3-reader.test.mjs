@@ -508,6 +508,31 @@ test('live watch sees a new message beyond two minutes and follows its late Ghos
   assert.equal(probes.length,5);
 });
 
+test('live watch signals focus on the first turn after presentation and only for the current chat',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const checks=[];
+  let active=true;
+  const f=fixture({canWatch:()=>active,conversation:({conversation_id:id})=>recent(id,true),
+    watch:({conversation_id:id})=>{
+      checks.push([id,f.views.at(-1).header.id]);
+      return {ok:true,changed:false,ready:true};
+    }});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  await f.reader.open(f.rows[1]);
+  await advance(t,0);
+  assert.deepEqual(checks,[[12,12]]);
+  await advance(t,899);
+  assert.equal(checks.length,1);
+  await advance(t,1);
+  assert.equal(checks.length,2);
+  await f.reader.open(f.rows[0]);
+  active=false;
+  await advance(t,0);
+  assert.equal(checks.length,2);
+  assert.equal(f.views.at(-1).state,'cleared');
+});
+
 async function timedWatch(t, openingStamp, canWatch) {
   t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
   t.mock.method(performance,'now',()=>Date.now()-startTime);
@@ -518,10 +543,11 @@ async function timedWatch(t, openingStamp, canWatch) {
     last_tourist_message_id:47,latest_message_id:47,draft:'Проверю вылет'}};
   const probes=[];
   let transcript=openingStamp?next:recent(), readyAt=Infinity;
-  const f=fixture({conversation:()=>transcript,canWatch,watch:(_input,signal,awaitReady)=>{
+  const f=fixture({conversation:()=>transcript,canWatch,watch:(_input,signal,awaitReady,includeDecision)=>{
     const request=delayed();
     request.signal=signal;
     request.awaitReady=awaitReady===true;
+    request.includeDecision=includeDecision;
     probes.push(request);
     return request.promise;
   }});
@@ -540,8 +566,77 @@ async function timedWatch(t, openingStamp, canWatch) {
   }
   await f.reader.list('all');
   await f.reader.open(f.rows[0]);
+  // Complete the initial focus signal at t=0. Measure subsequent intervals
+  // independently of this one immediate, unchanged response.
+  await advance(t,0);
+  assert.equal(probes.length,1);
+  probes.pop().resolve({ok:true,changed:false,ready:false});
+  await advance(t,0);
   return {f,probe,probes,next,ready,setTranscript(value) { transcript=value; },readyAfter(ms) { readyAt=Date.now()+ms; }};
 }
+
+test('a manager decision ends only this wait and disappears before a changed transcript arrives',async t=>{
+  const {f,probe,probes,next,setTranscript}=await timedWatch(t,'2026-12-12T12:00:00Z');
+  await probe(450,700,{waited:true,probe_in_ms:200});
+  assert.equal(probes.at(-1).includeDecision,true);
+  assert.equal(f.views.at(-1).managerAdvice,undefined);
+  await probe(25,0,{waited:true,decision:'no_contact'});
+  assert.equal(f.views.at(-1).managerAdvice,'Ghost · Сейчас писать клиенту не нужно');
+  assert.equal(f.views.at(-1).ghost,undefined);
+  await probe(900,0);
+  assert.equal(probes.at(-1).includeDecision,false);
+  assert.equal(probes.at(-1).awaitReady,false);
+  assert.equal(f.calls.length,2);
+  const pending=delayed();
+  setTranscript(pending.promise);
+  await probe(900,0,{changed:true});
+  assert.equal(f.views.at(-1).changed,true);
+  assert.equal(f.views.at(-1).managerAdvice,undefined);
+  pending.resolve({...next,messages:[...next.messages,
+    {id:48,conversation_id:11,sender_type:'customer',text:'А завтра?',created_at:'2026-12-12T12:00:02Z'}]});
+  await advance(t,0);
+  await probe(70,0,{decision:'review'});
+  assert.equal(probes.at(-1).includeDecision,true);
+  assert.equal(f.views.at(-1).managerAdvice,'Ghost · Проверьте запрос перед ответом');
+  f.reader.clear();
+});
+
+test('a late manager decision cannot follow a switch or attach to a chat already answered',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const pending=delayed(), requests=[];
+  const f=fixture({conversation:({conversation_id:id})=>id===11?recent(id):detail(id),
+    watch:({conversation_id:id},signal,wait,includeDecision)=>{
+      requests.push([id,includeDecision]);
+      return id===11?pending.promise:{ok:true,changed:false,ready:false};
+    }});
+  await f.reader.list('all');
+  await f.reader.open(f.rows[0]);
+  await advance(t,0);
+  await f.reader.open(f.rows[1]);
+  pending.resolve({ok:true,changed:false,ready:false,decision:'no_contact'});
+  await advance(t,0);
+  assert.deepEqual(requests,[[11,true],[12,false]]);
+  assert.equal(f.views.at(-1).header.id,12);
+  assert.equal(f.views.some(view=>view.managerAdvice),false);
+  f.reader.clear();
+});
+
+test('a fresh question discovered at 4.65 s starts its wait before the five second deadline',async t=>{
+  const {f,probe,probes,next,setTranscript,readyAfter}=await timedWatch(t);
+  for(let i=0;i<9;i++)await probe(450,0);
+  next.messages.at(-1).created_at='2026-12-12T12:00:00Z';
+  setTranscript(next);
+  await probe(450,150,{changed:true});
+  assert.equal(Date.now()-startTime,4650);
+  readyAfter(70);
+  await probe(70,80);
+  assert.equal(probes.at(-1).awaitReady,true);
+  assert.equal(Date.now()-startTime,4800);
+  assert.equal(f.views.at(-1).ghost?.text,'Проверю вылет');
+  await probe(900,0);
+  assert.equal(f.calls.length,4);
+  f.reader.clear();
+});
 
 test('a late watch is cancelled at the earliest deadline before a single authorized conversation read',async t=>{
   const {f,probe,probes,ready,setTranscript}=await timedWatch(t,'2026-12-12T12:00:00Z');
@@ -611,6 +706,30 @@ test('a normal watch timeout before the deadline cannot defer the authorized che
   f.reader.clear();
 });
 
+for (const outcome of ['ready','expired','other source']) {
+  test('a compact wake checks the current input and expiry before retiring the deadline: '+outcome,async t=>{
+    const {f,probe,ready}=await timedWatch(t,'2026-12-12T12:00:00Z');
+    await probe(450,700,{waited:true,probe_in_ms:1100});
+    const messages=f.messages;
+    const audit={...ready.ghost_audit,expires_at:'2026-12-12 12:00:03'};
+    if(outcome==='expired')audit.expires_at='2026-12-12 12:00:01';
+    if(outcome==='other source')audit.last_tourist_message_id=44;
+    const result={ok:true,viewer_id:7,same_transcript:true,
+      current_source_id:audit.last_tourist_message_id,ghost_audit:audit};
+    await probe(25,60,{ready:true,waited:true,ghost_read:{digest:'a'.repeat(64),result}});
+    assert.equal(f.messages,messages);
+    assert.equal(f.views.at(-1).ghost?.text,outcome==='ready'?'Проверю вылет':undefined);
+    // Missing or stale text uses the ordinary authorized read. A valid
+    // response needs no follow-up, including at the former deadline.
+    const expected=outcome==='ready'?2:3;
+    assert.equal(f.calls.length,expected);
+    await advance(t,1765);
+    assert.equal(f.calls.length,expected);
+    assert.equal(f.views.at(-1).ghost,undefined);
+    f.reader.clear();
+  });
+}
+
 test('a real wake supersedes the pending deadline without a second read',async t=>{
   const {f,probe,probes,ready,setTranscript}=await timedWatch(t,'2026-12-12T12:00:00Z');
   await probe(450,700,{waited:true,probe_in_ms:1100});
@@ -630,10 +749,11 @@ test('a new question drops the old deadline and can use a zero delay of its own'
   setTranscript({...next,messages:[...next.messages,
     {id:48,conversation_id:11,sender_type:'customer',text:'Сегодня',created_at:'2026-12-12T12:00:01Z'}]});
   await probe(25,0,{changed:true});
-  await advance(t,75);
+  await probe(70,0);
+  await advance(t,5);
   assert.equal(f.calls.length,3);
-  assert.equal(probes.length,2);
-  await probe(375,0,{waited:true,probe_in_ms:0});
+  assert.equal(probes.length,3);
+  await probe(445,0,{waited:true,probe_in_ms:0});
   assert.equal(f.calls.length,4);
   await probe(25,0,{waited:true,probe_in_ms:0});
   assert.equal(f.calls.length,4);
@@ -705,11 +825,11 @@ test('only a fresh unanswered input can arm a bounded wait, including a new arri
     {id:48,conversation_id:11,sender_type:'customer',text:'Завтра',created_at:'2026-12-12T11:59:55Z'}]};
   setTranscript(fresh);
   await ask(450,false,{changed:true});
-  await ask(450,false);
+  await ask(70,true);
   setTranscript({...fresh,messages:[...fresh.messages,
     {id:49,conversation_id:11,sender_type:'customer',text:'Или позже',created_at:'2026-12-12T12:00:01Z'}]});
   await ask(450,false,{changed:true});
-  await ask(450,true,{ready:true});
+  await ask(70,true,{ready:true});
   // A withheld read has its own cooldown even if a candidate is still pending.
   await ask(450,false);
   f.reader.clear();
@@ -889,12 +1009,20 @@ for(const change of ['switch','session','background']) {
     const deferred=delayed();
     let active=true,signal;
     const f=fixture({conversation:({conversation_id})=>recent(conversation_id),canWatch:()=>active,
-      watch:(_,requestSignal)=>{signal=requestSignal;return deferred.promise}});
+      watch:({conversation_id},requestSignal)=>{
+        // The second chat has its own immediate check, independent of the late first one.
+        if(conversation_id===12)return {ok:true,changed:false,ready:false};
+        signal=requestSignal;
+        return deferred.promise;
+      }});
     await f.reader.list('all');
     await f.reader.open(f.rows[0]);
     await advance(t,500);
     assert.ok(signal);
-    if(change==='switch')await f.reader.open(f.rows[1]);
+    if(change==='switch') {
+      await f.reader.open(f.rows[1]);
+      assert.equal(signal.aborted,true);
+    }
     if(change==='session')f.session.generation++;
     if(change==='background')active=false;
     deferred.resolve({ok:true,changed:true,ready:true});

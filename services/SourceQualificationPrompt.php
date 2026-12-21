@@ -47,7 +47,7 @@ final class SourceQualificationPrompt
             .'Вас интересует тур в '.$name.' или подобрать другой отель?';
     }
 
-    public static function returnText(array $missing, string $hotelName, string $choice, array $needs): string
+    public static function returnText(array $missing, string $hotelName, string $choice, array $needs, bool $tripDates=false): string
     {
         $hotel = htmlspecialchars(trim(str_replace(["\r","\n"],' ',$hotelName)), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         if ($choice === 'pending') return 'Рассчитать тур в '.$hotel.'? Можно сохранить ваши условия или написать новые.';
@@ -60,12 +60,12 @@ final class SourceQualificationPrompt
         if (!in_array('adults',$missing,true) && preg_match('/\A[1-6]\z/D',(string)($needs['adults'] ?? ''))) $facts[] = $needs['adults'].' взр.';
         if (!in_array('children',$missing,true) && preg_match('/\A[1-3]\z/D',(string)($needs['children'] ?? ''))) $facts[] = $needs['children'].' реб.';
         if (!in_array('nights',$missing,true) && preg_match('/\A\d{1,2}(?:[-–]\d{1,2})?\z/uD',(string)($needs['nights'] ?? ''))) $facts[] = $needs['nights'].' ноч.';
-        $question = !$missing ? 'Что хотите уточнить?' : self::text($missing, '', false);
+        $question = !$missing ? 'Что хотите уточнить?' : self::text($missing, '', false, $tripDates);
         return 'Продолжим подбор тура в '.$hotel.($facts ? ' ('.implode(', ', $facts).')' : '').".\n".$question
             .(in_array('date',$missing,true) ? '' : ' Если даты изменились, напишите новые.');
     }
 
-    public static function text(array $missing, string $hotelName = '', bool $greet = true): string
+    public static function text(array $missing, string $hotelName = '', bool $greet = true, bool $tripDates=false): string
     {
         $missing = array_fill_keys(array_intersect(
             ['date','adults','children','child_ages','nights','city','country'], $missing
@@ -89,7 +89,7 @@ final class SourceQualificationPrompt
         }
         foreach (['child_ages','nights','city','country'] as $field) {
             if (isset($missing[$field])) $questions[] = $field === 'country' && $hotelName !== ''
-                ? 'Уточните страну поездки, пожалуйста.' : MissingFieldQuestionService::question($field);
+                ? 'Уточните страну поездки, пожалуйста.' : MissingFieldQuestionService::question($field, ['trip_dates'=>$tripDates]);
         }
         $hotelName = trim(str_replace(["\r", "\n"], ' ', $hotelName));
         $hotel = $hotelName === '' ? '' : htmlspecialchars($hotelName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');

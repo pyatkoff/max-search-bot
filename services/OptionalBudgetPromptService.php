@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/IntegrationRegistry.php';
 require_once __DIR__ . '/TripBudgetPolicy.php';
+require_once __DIR__ . '/BudgetParser.php';
 
 /**
  * Optional post-qualification budget UX.
@@ -25,7 +26,23 @@ final class OptionalBudgetPromptService
 
         return (bool)IntegrationRegistry::messenger()->send(
             $chatId,
-            "💰 Бюджет — необязательно.\n\nЕсли знаете предел, напишите, например: «до 250 тыс.» или «до 90 тыс. на человека». Если не определились, можно сразу открыть туры или обратиться к менеджеру кнопками выше."
+            "💰 Бюджет — необязательно.\n\nНа какой бюджет примерно ориентироваться? Можно написать «примерно 250 тыс. на всех» или «около 90 тыс. на человека». Если пока не решили, можно сразу посмотреть туры или обратиться к менеджеру кнопками выше."
+        );
+    }
+
+    /** A standalone estimate in the optional check is not an instruction to set budget.max. */
+    public static function isEstimateText(string $text): bool
+    {
+        if (strlen($text)>256 || !preg_match('/\A(?:бюджет\s*:?\s*)?(?:примерно|приблизительно|ориентировочно|около)\s+([1-9].*)\z/iuD', trim($text), $m)) return false;
+        $amount = BudgetParser::parse($m[1]);
+        return !empty($amount['only_budget']) && isset($amount['changes']['budget.max']);
+    }
+
+    public static function sendEstimateConfirmation($chatId): bool
+    {
+        return (bool)IntegrationRegistry::messenger()->send(
+            $chatId,
+            'Спасибо! Сумма останется в переписке как ориентир. На сайте фильтр цены можно задать отдельно.'
         );
     }
 

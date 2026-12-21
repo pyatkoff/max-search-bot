@@ -1,3 +1,10 @@
+import {manager3DecisionLabel} from './manager3-reader.mjs';
+
+// The watch and ordinary read adapter share receipts only inside one admitted
+// connection. Never look up a transcript by conversation ID alone.
+const manager3LiveReceipts = new WeakMap();
+const compactReadKeys = ['ok','viewer_id','same_transcript','current_source_id','ghost_audit'];
+
 // Passive adapter for createManager3Reader. Row selection, projection, and the
 // lifetime of the visible view belong to the reader. Admission stays server-side.
 function unavailable() {
@@ -56,6 +63,8 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
   // One AbortSignal per open conversation, shared only by its bounded follow-ups.
   // Keep a receipt, never a second copy of the conversation.
   const receipts = new WeakMap();
+  // A live watch uses the signal of the exact full read accepted on screen.
+  if (live) manager3LiveReceipts.set(currentSession,receipts);
   const header = 'X-Manager3-Transcript';
   async function read(action, input, signal, followUp) {
     try {
@@ -115,12 +124,13 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
       }
       const digest = detail && response.headers.get(header);
       if (Object.hasOwn(result, 'same_transcript')) {
-        requireFields(result, ['ok','viewer_id','same_transcript','current_source_id','ghost_audit']);
+        requireFields(result,compactReadKeys);
         if (result.same_transcript !== true || !headers[header] || headers[header] !== digest) unavailable();
       } else if (detail && !followUp) {
         receipts.delete(signal);
         if (/^[a-f0-9]{64}$/.test(digest)) {
-          receipts.set(signal, {digest, id:fields.conversation_id, actorId, generation, binding});
+          const tail=live && Array.isArray(result.messages) ? Number(result.messages.at(-1)?.id) : null;
+          receipts.set(signal, {digest, id:fields.conversation_id, actorId, generation, binding, tail});
         }
       }
       return result;
@@ -140,31 +150,45 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
 // Only an admitted server advertising this version can enable the lightweight
 // probe. All text, including a ready suggestion, still requires a transcript read.
 function manager3GhostWatch({currentSession,fetchImpl,onDenied,signal:lifetime}) {
-  return async (input,signal,awaitReady=false)=>{
+  const receipts=manager3LiveReceipts.get(currentSession);
+  const focused=doc=>doc?.visibilityState==='visible' && !doc.hidden && doc.hasFocus?.()===true;
+  function digestFor(input,readSignal) {
+    const receipt=receipts.get(readSignal), session=currentSession();
+    return session && receipt && !readSignal.aborted && receipt.id===input.conversation_id &&
+      receipt.tail===input.latest_message_id && receipt.actorId===session.actorId &&
+      receipt.generation===session.generation && receipt.binding===session.binding && receipt.digest;
+  }
+  async function watch(input,signal,awaitReady=false,includeDecision=false,readSignal) {
     try {
       requireFields(input,['conversation_id','latest_message_id']);
       const {conversation_id,latest_message_id}=input;
       if (!Number.isSafeInteger(conversation_id) || conversation_id<1 ||
           !Number.isSafeInteger(latest_message_id) || latest_message_id<0 ||
-          typeof awaitReady!=='boolean' || (awaitReady && !latest_message_id)) unavailable();
+          typeof awaitReady!=='boolean' || typeof includeDecision!=='boolean' ||
+          ((awaitReady || includeDecision) && !latest_message_id)) unavailable();
       // connectManager3 freezes the admission and only ever revokes it.
       const session=currentSession();
-      const {binding,csrf}=admission(session);
+      const {actorId,binding,csrf}=admission(session);
+      const receipt=receipts.get(readSignal);
       function revalidate() {
         signal.throwIfAborted();
         lifetime.throwIfAborted();
-        if (currentSession()!==session) unavailable();
+        readSignal?.throwIfAborted();
+        if (currentSession()!==session || receipts.get(readSignal)!==receipt) unavailable();
       }
       revalidate();
       // The reader has checked its selected row. Sample focus again for this request.
       const doc=globalThis.document;
-      const focused=doc?.visibilityState==='visible' && !doc.hidden && doc.hasFocus?.()===true;
-      const wait=focused && awaitReady;
+      const foreground=focused(doc);
+      const wait=foreground && awaitReady;
+      const requestDecision=foreground && includeDecision;
+      const digest=wait && digestFor(input,readSignal);
       const response=await fetchImpl('/manager/api.php',{
         method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
         headers:{'Content-Type':'application/json','X-Manager3-Binding':binding},
         body:JSON.stringify({action:'ghost_watch',csrf,cabinet:'manager3',conversation_id,latest_message_id,
-          ...(focused?{foreground:true}:{}),...(wait?{await_ready:true,deadline_hint:true}:{})}),
+          ...(foreground?{foreground:true}:{}),...(wait?{await_ready:true,deadline_hint:true}:{}),
+          ...(requestDecision?{include_decision:true}:{}),...(digest?{transcript_digest:digest}:{})}),
         signal:AbortSignal.any ? AbortSignal.any([lifetime,signal]) : signal
       });
       revalidate();
@@ -175,7 +199,36 @@ function manager3GhostWatch({currentSession,fetchImpl,onDenied,signal:lifetime})
       requirePrivateJson(response);
       const result=await response.json();
       revalidate();
-      if (Object.hasOwn(result,'waited')) {
+      if (Object.hasOwn(result,'ghost_read')) {
+        const waited=Object.hasOwn(result,'waited');
+        requireFields(result,['ok','changed','ready','ghost_read',...(waited?['waited']:[])]);
+        if (!digest || result.ok!==true || result.changed!==false || result.ready!==true ||
+            (waited && result.waited!==true) || !focused(doc)) unavailable();
+        const read=result.ghost_read;
+        requireFields(read,['digest','result']);
+        if (read.digest!==digest) unavailable();
+        const detail=read.result;
+        requireFields(detail,compactReadKeys);
+        if (detail.ok!==true || detail.same_transcript!==true) unavailable();
+        if (detail.viewer_id!==actorId) {
+          onDenied?.();
+          unavailable();
+        }
+        const audit=detail.ghost_audit;
+        const versioned=Object.hasOwn(audit,'ghost_id');
+        requireFields(audit,['state','draft','viewer_id','conversation_id','latest_message_id',
+          'last_tourist_message_id','expires_at',...(versioned?['ghost_id']:[])]);
+        if (audit.state!=='ready' || typeof audit.draft!=='string' || !audit.draft.trim() ||
+            audit.viewer_id!==actorId || audit.conversation_id!==conversation_id ||
+            audit.latest_message_id!==latest_message_id || !Number.isSafeInteger(detail.current_source_id) ||
+            detail.current_source_id<1 || audit.last_tourist_message_id!==detail.current_source_id ||
+            (versioned && (typeof audit.ghost_id!=='string' || !/^[a-f0-9]{64}$/.test(audit.ghost_id)))) unavailable();
+      } else if (Object.hasOwn(result,'decision')) {
+        const waited=Object.hasOwn(result,'waited');
+        requireFields(result,['ok','changed','ready','decision',...(waited?['waited']:[])]);
+        if (!requestDecision || result.changed!==false || result.ready!==false ||
+            (waited && (!wait || result.waited!==true)) || !manager3DecisionLabel(result.decision)) unavailable();
+      } else if (Object.hasOwn(result,'waited')) {
         if (!wait || result.waited!==true) unavailable();
         if (Object.hasOwn(result,'probe_in_ms')) {
           requireFields(result,['ok','changed','ready','waited','probe_in_ms']);
@@ -188,7 +241,9 @@ function manager3GhostWatch({currentSession,fetchImpl,onDenied,signal:lifetime})
     } catch {
       throw new Error('manager3_watch_unavailable');
     }
-  };
+  }
+  watch.canCompact=(input,readSignal)=>focused(globalThis.document) && !!digestFor(input,readSignal);
+  return watch;
 }
 
 // Admission-only telemetry, separate from the passive read adapter. No

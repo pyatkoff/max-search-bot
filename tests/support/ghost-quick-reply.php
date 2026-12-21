@@ -2,6 +2,78 @@
 declare(strict_types=1);
 require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
 
+// Only an empty check_offer may use this advice. Exercise the worker, not a model.
+(static function():void {
+    foreach([
+        ['telegram','manager','Могу прислать договор.','Как убедиться, что вы не мошенники?', 'check_offer',null,'получателя платежа'],
+        ['max','manager','Договор в работе.',"У вас есть подтверждающие документы?\nЧто вы не мошенники", 'check_offer',null,'Какие документы можно предоставить'],
+        ['max','manager','Договор в работе.','Вы не мошенники.', 'check_offer',null,null],
+        ['max','customer','Контакт https://example.invalid/account','Это точно ваш менеджер?', 'check_offer',null,'официальный канал'],
+        ['telegram','customer','Контакт https://example.invalid/test','Это же вы?)', 'check_offer',null,'не могу подтвердить'],
+        ['telegram','customer','Контакт https://example.invalid/account','Это вы?', 'no_contact',null,null],
+        ['max','manager','Вышлю документы.','Это вы?', 'check_offer',null,null],
+        ['max','customer','Видео пляжа https://example.invalid/video','Это вы?', 'check_offer',null,null],
+        ['max','customer','Контакт https://example.invalid/test','Это вы?', 'check_offer',null,null,'legacy'],
+        ['telegram','manager','Нужен ответ?','Как проверить туроператора?', 'check_offer',null,null],
+        ['max','manager','Обсудим договор?','Вы не мошенники? Не пишите мне.', 'check_offer',null,null],
+        ['max','manager','Обсудим договор?','Как убедиться, что вы не мошенники?', 'check_offer','Сверьте реквизиты до оплаты.','Сверьте реквизиты до оплаты.'],
+        ['max','ai','Сколько будет взрослых туристов?','2 взрослых','check_offer',null,'дети'],
+        ['max','ai','Сколько будет взрослых туристов?','Подскажите, 2 взрослых?','check_offer',null,null],
+        ['max','ai','Сколько будет взрослых туристов?','2 взрослых без детей','check_offer',null,null],
+        ['max','ai','Сколько будет взрослых туристов?','3 взрослых','check_offer',null,null],
+        ['max','ai','Кто поедет?','Двое','check_offer',null,null],
+    ] as $i=>$case){
+        [$channel,$sender,$prev,$text,$action,$model,$expected]=$case;
+        $pdo=preparedReplyFixture($channel);
+        $now=(int)(microtime(true)*1000);
+        $stamp=json_encode(ManagerAutomaticDraftDispatch::stampWebhookMessage(
+            ['type'=>'message','_ghost_quiet_ms'=>isset($case[7])?300:0],$now-1000,$now-1010),JSON_THROW_ON_ERROR);
+        $direction=$sender==='customer'?'inbound':'outbound';
+        $pdo->mutate("UPDATE messages SET sender_type='$sender',direction='$direction',text=".$pdo->quote($prev)." WHERE id=1");
+        $pdo->mutate("UPDATE messages SET metadata_json='$stamp',text=".$pdo->quote($text)." WHERE id=2");
+        $before=preparedReplySourceState($pdo);
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $run=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>$action,'draft'=>$model],static fn()=>null);
+        $shown=ManagerAutomaticDraftService::suggestion(101,1,2);
+        $draft=$shown['draft']??null;
+        $local=$expected!==null&&$model===null;
+        preparedReplyCheck('bounded check_offer advice and attribution #'.$i,
+            $run['state']==='ready'&&$run['calls']===1&&$run['fallback']===(int)$local
+            &&($expected===null?$shown===null:($local?str_contains($draft??'',$expected):$draft===$model))
+            &&!preg_match('~https?://|example\.invalid|подтверждаю|гарантируем~iu',$draft??'')
+            &&$before===preparedReplySourceState($pdo));
+    }
+
+    $intake=['as_of_message_id'=>8,'history_incomplete'=>false,'media_unread'=>false,'selections_link_unread'=>false,
+        'ghost_trip_state'=>['crm_stage'=>'new'],'travel_reference'=>['departures'=>[['departure'=>'Казань']]],'messages'=>[]];
+    foreach(['Вас интересует этот отель?','Нажата кнопка «В этот отель»','Когда планируете отдых?',
+        '14.05 2027 г., 8 ночей','Из какого города планируете вылет?','Казань','Сколько будет взрослых туристов?','2'] as $i=>$text){
+        $intake['messages'][]=['id'=>$i+1,'sender_type'=>$i%2?'customer':'ai','event_type'=>$i===1?'callback':'message','text'=>$text];
+    }
+    $party=ManagerGhostQuickReply::afterEmptyCheck($intake,8);
+    preparedReplyCheck('only a new adult count in an unambiguous intake can raise a missing child question',
+        ($party['evidence_message_ids']??null)===[7,8]&&str_contains($party['draft'],'лет')
+        &&ManagerGhostQuickReply::afterEmptyCheck($intake,6)===null);
+    foreach(['Вдвоём','Без детей','Нас только двое','2+1','Не пишите','Казань и ребёнок 8 лет'] as $earlier){
+        $known=$intake;
+        $known['messages'][5]['text']=$earlier;
+        preparedReplyCheck('free-form evidence is not discarded by child clarification',ManagerGhostQuickReply::afterEmptyCheck($known,8)===null);
+    }
+    $known=$intake;
+    $known['history_incomplete']=true;
+    preparedReplyCheck('partial party history stays with the model',ManagerGhostQuickReply::afterEmptyCheck($known,8)===null);
+    $start=$intake;
+    foreach($start['messages'] as &$row)++$row['id'];
+    unset($row);
+    $start['as_of_message_id']=9;
+    array_unshift($start['messages'],['id'=>1,'event_type'=>'message','sender_type'=>'customer','text'=>'/start p_demo_post']);
+    preparedReplyCheck('an initial post command does not hide a missing child count',
+        ManagerGhostQuickReply::afterEmptyCheck($start,9)!==null);
+    $start['messages'][0]['text'].=' без детей';
+    preparedReplyCheck('a command mixed with free text cannot discard earlier conditions',
+        ManagerGhostQuickReply::afterEmptyCheck($start,9)===null);
+})();
+
 (static function():void {
     $pdo=preparedReplyFixture();
     $before=preparedReplySourceState($pdo);
@@ -106,6 +178,10 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
     $party['origin_posts']['current']['media_unread']=false;
     $party['photo_evidence']=[['kind'=>'origin_post','entry_id'=>81,'version_id'=>93,'status'=>'attached','image_index'=>1]];
     $answer=ManagerGhostQuickReply::proposal($party,18,'prepare_selection',1);
+    $hotelNights=$party;
+    $hotelNights['messages'][6]['text']='Сколько ночей вы хотите провести в отеле? Ночи в дороге не учитывайте.';
+    preparedReplyCheck('hotel nights and legacy duration questions preserve the same confirmed family comparison',
+        $answer!==null&&ManagerGhostQuickReply::proposal($hotelNights,18,'prepare_selection',1)===$answer);
     preparedReplyCheck('two children and nights after ages can use the current post text alongside its own photo',
         str_contains($answer['draft']??'','двумя детьми')&&!preg_match('/\d|₽|\?/u',$answer['draft'])
         &&$answer['evidence_message_ids']===range(11,18));
@@ -179,6 +255,22 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
         str_contains(ManagerGhostQuickReply::proposal($card,2)['draft']??'','полупансион'));
     $card['messages'][1]['text']='На сколько ночей?';
     preparedReplyCheck('the confirmed card states the duration',str_contains(ManagerGhostQuickReply::proposal($card,2)['draft']??'','7 ночей'));
+    $changed=$card;
+    $changed['ghost_trip_state']['crm_stage']='offer_sent';
+    $changed['messages'][1]['text']='А на 10 ночей сколько будет?';
+    $changed['promise_sources']=['sources'=>[]];
+    $changed['request_profile']=['status'=>'fresh'];
+    $priceChange=ManagerGhostQuickReply::proposal($changed,2);
+    preparedReplyCheck('a single delivered offer supports a new night count, never a new amount',
+        ($priceChange['evidence_message_ids']??null)===[1,2]&&str_contains($priceChange['draft'],'10 ночей')
+        &&!str_contains($priceChange['draft'],'150')&&!str_contains($priceChange['draft'],'₽'));
+    foreach(['booking','lost','won','unknown'] as $inactive){
+        $closed=$changed;
+        $closed['ghost_trip_state']['crm_stage']=$inactive;
+        preparedReplyCheck('do not assume a requote at stage '.$inactive,ManagerGhostQuickReply::proposal($closed,2)===null);
+    }
+    $changed['ghost_trip_state']['sent_card_message_ids']=[];
+    preparedReplyCheck('card text without matching delivery cannot ground a requote',ManagerGhostQuickReply::proposal($changed,2)===null);
     $card['ghost_trip_state']['sent_card_message_ids']=[1,5];
     preparedReplyCheck('ambiguous offer references go to the model',ManagerGhostQuickReply::proposal($card,2)===null);
 
@@ -260,6 +352,7 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
         &&$candidate['proposal']['evidence_message_ids']===[2,4,6,7]&&$candidate['proposal']['manager_promises']===[]
         &&str_contains($draft,'Таиланд')&&str_contains($draft,'прям')&&str_contains($draft,'трансфер')
         &&str_contains($draft,'бюджет')&&str_contains($draft,'семь')&&substr_count($draft,'?')===1
+        &&str_contains($draft,'примерн')&&!preg_match('/максим|предел|потолок/iu',$draft)
         &&!preg_match('/есть рейс|гарант|обеща|найду|брониру|цена|\\d/u',$draft));
 
     $discussion=$sample;

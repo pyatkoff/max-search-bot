@@ -283,6 +283,10 @@ draftCheck('maximum integer IDs with full message and four-byte character limits
 // smaller schema but adds a developer message. Keep the same input intact.
 $fastWire=ManagerDraftClient::automaticBody(ManagerAiDraftService::instructions(),$wirePayload,[],true);
 $fastBytes=json_encode($fastWire,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+$immediateWire=ManagerDraftClient::automaticBody(ManagerAiDraftService::instructions().ManagerDraftClient::AUTOMATIC_IMMEDIATE_RULES,$wirePayload,[],true,true);
+draftCheck('the extra live-turn instructions fit the maximum retained input even with priority service',
+    $immediateWire['input'][2]===$wireBody['input'][1]
+    && strlen(json_encode($immediateWire,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))<=ManagerDraftClient::MAX_REQUEST_BYTES);
 draftCheck('fast Ghost fits the same maximum transcript without dropping user evidence',
     $fastWire['input'][0]===$wireBody['input'][0]
     && $fastWire['input'][2]===$wireBody['input'][1]
@@ -910,6 +914,22 @@ draftCheck('metadata observer never expands the eight-field manager result',$ser
     && count($serviceResult)===8 && count($observed)===1);
 
 $prompt=ManagerAiDraftService::instructions();
+foreach (['manual'=>$wireBody,'automatic'=>$fastWire,'active'=>ManagerDraftClient::automaticBody($prompt,$wirePayload,[],true,true)] as $mode=>$request) {
+    $rules=$request['input'][0]['content'][0]['text'];
+    draftCheck($mode.' distinguishes confirmed trip dates, flight windows and the two ends of the return leg',
+        str_contains($rules,'«Даты поездки»') && str_contains($rules,'«Любой вылет»')
+        && str_contains($rules,'день обратного вылета или прилёта домой')
+        && str_contains($rules,'ночи в отеле без дороги'));
+    draftCheck($mode.' separates party size from an adults-only answer and allows a useful budget question',
+        str_contains($rules,'ответ на вопрос только о взрослых')
+        && str_contains($rules,'примерный общий бюджет') && str_contains($rules,'после отказа'));
+    draftCheck($mode.' asks for a budget estimate without soliciting a maximum and respects stated limits',
+        str_contains($rules,'Максимум не спрашивай') && str_contains($rules,'Явное «до» соблюдай')
+        && !str_contains($rules,'диапазона/потолка'));
+    draftCheck($mode.' gives independent safety advice without certifying a payment recipient',
+        str_contains($rules,'независимо найденный официальный канал')
+        && str_contains($rules,'не подтверждай личность'));
+}
 draftCheck('actual provider receives current shared policy once',substr_count($captured[0],TourConsultationPolicy::instructions())===1 && substr_count($prompt,TourConsultationPolicy::instructions())===1);
 // Check the actual fast instructions, not whether a model follows them.
 $ghostRules=$fastWire['input'][1]['content'][0]['text']??'';

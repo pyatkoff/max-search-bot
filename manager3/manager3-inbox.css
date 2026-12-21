@@ -67,6 +67,9 @@
 .m3in-ghost{margin:0 clamp(12px,3vw,36px);background:var(--paper);padding:0 18px;max-height:33%;overflow:auto;
   border:1px solid var(--rule);border-left:4px solid var(--green);border-radius:12px}
 .m3in-ghost p{padding-bottom:12px}
+.m3in .m3in-decision{padding:10px 12px;border-radius:12px;color:var(--highlight);background:var(--sand);
+  overflow-wrap:anywhere;-webkit-user-select:none;user-select:none}
+.m3in-chat>.m3in-decision{margin:0 clamp(12px,3vw,36px);max-height:33%;overflow:auto}
 .m3in-ghost-controls{display:flex;align-items:center;gap:8px}
 .m3in .m3in-ghost-source{flex:none;min-height:44px;color:var(--green);font-size:13px;font-weight:600;padding:0 4px}
 .m3in-files{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;max-width:100%}

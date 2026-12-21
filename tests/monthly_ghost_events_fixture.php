@@ -23,7 +23,13 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $empty=$read();
     $check($empty['counts']['generated']===0&&$empty['counts']['shown_per_generated']===null
         &&$empty['counts']['accepted_per_shown']===null,'empty_ghost_events_has_no_invented_rates');
-    $job=static fn(int $i):string=>ManagerPreparedReplyService::automaticJobId(9001,$i);
+    // Frozen automatic keys for this synthetic conversation, from #2201 and #2207.
+    $job=static fn(int $i):string=>match($i){
+        16000001=>'a620d2af8afefced6e7b7a88d13ad83206b9a6b504e6ad7fceaa2f6b412666ed',
+        16000002=>'a620d2af8afef92cfcb3de3bbcdc78839c5d19a4a2ae1cd76c7c47074b70df44',
+        16000003=>'a620d2af8afe'.str_repeat('f',52), // Wrong job ID, same reserved prefix.
+        16000004=>'a620d2af8afe4831db377670950338ba4c08384c488fc67f2555588a987967ac',
+        default=>ManagerPreparedReplyService::automaticJobId(9001,$i)};
     $versions=[];
     $prepare=static function(int $i,int $at,int $manager=2,bool $marked=true,int $cid=9001,array $patch=[],
         string $purpose='background',string $status='ready')use($pdo,$job,&$versions):void{
@@ -283,6 +289,48 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $bad=$read($which)['by_lane']['mine'];
     $check($bad['ready']===3&&$bad[$timing]['unmeasured']===2&&$bad[$timing]['within_5s']===1,
         'ghost_saved_before_inbound_is_never_counted_as_a_timed_success');
+    $actions='no_draft_by_action';$webhook='webhook_to_draft_ready_seconds';
+    $check(($mine[$actions]??[])===['no_contact'=>1]&&$waiting[$actions]===[]&&$ai[$actions]===[],
+        'ghost_no_text_decisions_are_separate_from_failures_and_unverified_drafts');
+    $empty=['draft'=>null,'should_draft'=>false];
+    foreach(['prepare_selection','check_offer','answer_question','clarify','PRIVATE_ACTION'] as $action){
+        $inbound($cut,'PRIVATE_IN');$attempt('waiting',1,null,3300,0,'cron');$attempt('ai',0);
+        $prepare($inputId,$cut+3,0,false,9001,['next_action'=>$action]+$empty);
+    }
+    foreach(['premature','late','other_chat','wrong_purpose','pending','text','number','marked'] as $case){
+        $inbound($cut+1,'PRIVATE_IN');$attempt('ai',1200,null,2500,0);
+        $patch=match($case){'text'=>['draft'=>'PRIVATE_DRAFT'],'number'=>['should_draft'=>0],default=>[]};
+        $prepare($inputId,$cut+match($case){'premature'=>0,'late'=>3,default=>2},0,$case==='marked',
+            $case==='other_chat'?9002:9001,$patch+$empty,$case==='wrong_purpose'?'open_chat':'background',$case==='pending'?'pending':'ready');
+    }
+    $outcome=$read($which)['by_lane']['ai'];
+    $check(($outcome['without_verified_draft_by_reason']['no_draft']??0)===13
+        &&$outcome[$actions]===['prepare_selection'=>1,'check_offer'=>1,'answer_question'=>1,'clarify'=>1,'unknown'=>9]
+        &&!str_contains(json_encode($outcome,JSON_THROW_ON_ERROR),'PRIVATE_'),'ghost_action_allowlist_requires_bound_private_completed_decision');
+    $inputId=16000000;
+    foreach([1,0] as $hasText){
+        $inbound($cut+1,'PRIVATE_OLD',['_webhook_clock_ms'=>[$ms+500,$ms+1000]]);
+        $attempt('waiting',1100,null,5501,$hasText);$prepare($inputId,$cut+5,0,(bool)$hasText,9001,$hasText?[]:$empty);
+        $pdo->prepare('UPDATE manager_ghost_trigger_latency SET saved_ms=? WHERE job_id=?')->execute([$ms+1050,$job($inputId)]);
+        $pdo->prepare('UPDATE manager_prepared_replies SET latest_message_id=? WHERE job_id=?')->execute([$inputId+100,$job($inputId)]);
+    }
+    $inbound($cut,'PRIVATE_WRONG_ID');$attempt('waiting',1,null,1000,0);$prepare($inputId,$cut+1,0,false,9001,$empty);
+    $inbound($cut,'PRIVATE_MISSING_TRACE');$attempt('waiting',1);$prepare($inputId,$cut+1);
+    $legacyLane=$read($which)['by_lane']['waiting'];
+    $check($legacyLane['ready']===3&&$legacyLane[$actions]===['clarify'=>1]&&$legacyLane[$timing]['within_5s']===1
+        &&$legacyLane[$timing]['unmeasured']===1&&$legacyLane[$webhook]['unmeasured']===2
+        &&$legacyLane[$webhook]['measured']===1&&$legacyLane[$webhook]['max']===5.001&&$legacyLane[$webhook]['over_5s']===1,
+        'ghost_previous_contract_resolves_handoff_and_rejects_wrong_keys_and_distinguishes_webhook_from_saved');
+    foreach([[$ms+1000,$ms+1005],[$ms+1001,$ms+1000],[$ms+1000,$ms+2000],
+        [(string)($ms+1000),$ms+1000],[$ms+1000,$ms+1000,1],[$ms-121000,$ms+1000],[$ms+1000,$ms+1200]] as $clock){
+        $inbound($cut+1,'PRIVATE_CLOCK',['_webhook_clock_ms'=>$clock]);$attempt('ai',1100,null,6000,1);
+        $pdo->prepare('UPDATE manager_ghost_trigger_latency SET saved_ms=NULL WHERE job_id=?')->execute([$job($inputId)]);
+        $prepare($inputId,$cut+6);
+    }
+    $clocks=$read($which)['by_lane']['ai'];
+    $check($clocks[$timing]['measured']===0&&$clocks[$webhook]['measured']===1&&$clocks[$webhook]['unmeasured']===6
+        &&$clocks[$webhook]['max']===5&&$clocks[$webhook]['within_5s']===1&&$clocks[$webhook]['over_5s']===0,
+        'ghost_webhook_uses_strict_independent_clock_and_inclusive_five_seconds');
     $future=new MonthlyReplyQualityReadService($pdo,static fn()=>$now+8*86400,static fn()=>$key);
     $args=['cursor'=>$descriptor[$which]];
     $check($future->inventory(1,$connection,$args)['from_utc']===gmdate(DATE_ATOM,$now+86400),'ghost_trigger_window_clipped_to_week');
