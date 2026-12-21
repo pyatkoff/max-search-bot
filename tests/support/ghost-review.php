@@ -13,8 +13,9 @@ if(!function_exists('ghostReviewTeam')){
             INSERT INTO managers VALUES (4,'four','А','manager','',1,1),(5,'five','Б','manager','',1,0),
                 (6,'six','В','manager','',1,1),(7,'seven','Г','manager','',0,1),
                 (8,'eight','Д','manager','',1,1),(9,'nine','Е','manager','',1,1),
-                (10,'ten','Ж','manager','',1,1),(11,'eleven','З','manager','',1,1);
-            INSERT INTO manager_projects VALUES(4,1),(5,1),(6,2),(7,1),(8,1),(9,1),(10,1),(11,1);
+                (10,'ten','Ж','manager','',1,1),(11,'eleven','З','manager','',1,1),
+                (12,'twelve','И','admin','',1,1),(13,'thirteen','К','admin','',1,1);
+            INSERT INTO manager_projects VALUES(4,1),(5,1),(6,2),(7,1),(8,1),(9,1),(10,1),(11,1),(12,1),(13,1);
             INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,actor_id,payload_json)
                 VALUES(1,101,'manager_ghost_shown','manager','1','{}')");
         $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
@@ -57,6 +58,19 @@ if(!function_exists('ghostReviewTeam')){
         }
     };
     $pdo=ghostReviewTeam();
+    $pdo->exec("UPDATE managers SET display_name=' FOUR ' WHERE id=12;
+        UPDATE managers SET display_name=' Twelve ' WHERE id=9");
+    $targets=[['role'=>'manager','name'=>'four'],['role'=>'admin','name'=>'TWELVE'],
+        ['role'=>'admin','id'=>2],['role'=>'admin','name'=>' к ']];
+    foreach([[0=>'four'],[1=>'twelve'],[0=>['role'=>'admin','name'=>'four']],
+        [2=>['role'=>'manager','id'=>2]],[2=>['role'=>'admin','id'=>3]],[2=>['role'=>'admin','id'=>'2']]] as $invalid){
+        preparedReplyCheck('cross-role login and display name collisions, duplicates and invalid typed IDs fail closed',
+            !$bootstrap($pdo,array_replace($targets,$invalid))&&$call(2,'overview')['team_revision']===0);
+    }
+    preparedReplyCheck('explicit roles resolve a manager login and an admin login shadowed by display names',
+        $bootstrap($pdo,$targets)&&$rosterIds($call(2,'overview'),true)===[2,4,12,13]&&!$count());
+
+    $pdo=ghostReviewTeam();
     $names=[' OWNER ','Four',' б ','д'];
     foreach([['owner','four','five'],['owner','four','five','eight','nine'],['owner','four','five','б'],
         ['owner','four','five','siX'],['owner','four','five','seven'],['owner','four','five','eig']] as $invalid){
@@ -95,9 +109,12 @@ if(!function_exists('ghostReviewTeam')){
     preparedReplyCheck('owner can inspect retained replies before selecting reviewers',
         $report['ok']&&$report['team_size']===0&&$report['team_revision']===0&&$report['team_state']==='pending'
         &&$report['total']===1&&count($report['cases'])===1&&$report['next_cursor']===null
-        &&$report['cases'][0]['votes']===[]&&!$count());
-    preparedReplyCheck('roster contains exactly seven active project managers, including off-shift',
-        $rosterIds($report)===[1,4,5,8,9,10,11]&&$rosterIds($report,true)===[]
+        &&$report['reviewer']===false&&$report['cases'][0]['blind']===false&&$report['cases'][0]['votes']===[]&&!$count());
+    $roles=array_column($report['roster'],'role','id');
+    ksort($roles);
+    preparedReplyCheck('roster contains seven active project managers including off-shift and three project admins',
+        $rosterIds($report)===[1,2,4,5,8,9,10,11,12,13]&&$rosterIds($report,true)===[]
+        &&array_keys($roles,'manager',true)===[1,4,5,8,9,10,11]&&array_keys($roles,'admin',true)===[2,12,13]
         &&array_column($report['roster'],'name','id')[5]==='Б'
         &&array_unique(array_column($report['roster'],'selected'))===[false]);
     $case=$key($report['cases'][0]);
@@ -105,18 +122,19 @@ if(!function_exists('ghostReviewTeam')){
     $ok=$accept($case);
     preparedReplyCheck('without a selection even an active participant cannot read or vote',
         !$call(1,'queue')['ok']&&!$call(1,'vote',$ok)['ok']);
-    preparedReplyCheck('only project admins can inspect or save the team and admins cannot vote',
+    preparedReplyCheck('only project admins can inspect or save the team and unselected admins cannot vote',
         !$call(4,'overview')['ok']&&!$call(3,'overview')['ok']&&!$save($team,0,4)['ok']&&!$save($team,0,3)['ok']
         &&!$call(2,'queue')['ok']&&!$call(2,'vote',$ok)['ok']&&!$call(2,'assign',$case+['reviewer_ids'=>$team])['ok']);
-    foreach([[1,4,5],[1,4,5,8,9],[1,4,5,5],[1,4,5,6],[1,4,5,7],[1,4,5,2],[1,4,5,99],[1,4,5,'8']] as $invalid){
-        preparedReplyCheck('selection requires exactly four distinct eligible manager IDs',!$save($invalid,0)['ok']);
+    foreach([[1,4,5],[1,4,5,8,9],[1,4,5,5],[1,4,5,6],[1,4,5,7],[1,4,5,3],[1,4,5,99],[1,4,5,'8']] as $invalid){
+        preparedReplyCheck('selection requires exactly four distinct eligible account IDs',!$save($invalid,0)['ok']);
     }
     preparedReplyCheck('invalid saves leave the initial team unchanged',
         !$call(2,'save_team',['reviewer_ids'=>$team])['ok']&&$call(2,'overview')===$report&&!$count());
     $saved=$save($team,0);
     preparedReplyCheck('saving the team exposes the existing archive without inserting review rows',
         $saved['ok']&&$saved['team_size']===4&&$saved['team_revision']===1&&$saved['team_state']==='manual'
-        &&$rosterIds($saved,true)===$team&&$saved['cases'][0]['pending']===4&&$saved===$call(2,'overview')&&!$count());
+        &&$rosterIds($saved,true)===$team&&$saved['reviewer']===false&&$saved['cases'][0]['blind']===false
+        &&$saved['cases'][0]['pending']===4&&$saved===$call(2,'overview')&&!$count());
     preparedReplyCheck('stale admin cannot overwrite a newer selection',
         !$save([1,4,5,9],0)['ok']&&$saved===$call(2,'overview'));
 
@@ -129,7 +147,7 @@ if(!function_exists('ghostReviewTeam')){
         count($a['items']??[])===1&&$a===$call(5,'queue')&&$a===$call(1,'queue')&&$a===$call(8,'queue')
         &&!str_contains(json_encode($a),'PRIVATE')&&!isset($a['roster'])&&!isset($a['votes'])&&$key($a['items'][0])===$case
         &&array_keys($a['items'][0])===['id','revision','draft','messages','incomplete','post']);
-    foreach([6,7,9,10,11] as $id){
+    foreach([2,3,6,7,9,10,11,12,13] as $id){
         preparedReplyCheck('non-member cannot read or vote even with a valid revision',!$call($id,'queue')['ok']&&!$call($id,'vote',$ok)['ok']);
     }
     foreach([['comment'=>' '],['reason'=>'none'],['verdict'=>'nice'],['comment'=>str_repeat('я',1001)],
@@ -274,6 +292,52 @@ if(!function_exists('ghostReviewTeam')){
     preparedReplyCheck('restored earlier card is unavailable for users who graded the follow-up',
         !$call(4,'vote',$accept($prior))['ok']&&$call(4,'queue')['items']===[]
         &&$restored['unavailable']===1&&count($restored['waiting'])===3);
+
+    // An administrator can also be a reviewer. Disclosure follows their vote on each individual case.
+    $pdo=ghostReviewTeam();
+    $generate(3);
+    $mixed=[1,2,12,13];
+    $blind=static fn(array $item)=>$item['blind']===true&&$item['votes']===[]&&$item['waiting']===[]
+        &&$item['disputed']===false&&$item['unavailable']===0&&$item['pending']===4;
+    $saved=$save($mixed,0);
+    preparedReplyCheck('three administrators and one manager can review the same archive',
+        $saved['ok']&&$saved['reviewer']===true&&$rosterIds($saved,true)===$mixed&&$saved['total']===2
+        &&$blind($saved['cases'][0])&&$blind($saved['cases'][1])&&!$call(1,'overview')['ok']&&!$save($team,1,1)['ok']);
+    $pdo->beginTransaction();
+    preparedReplyCheck('all four mixed-role reviewers have the same next revision',
+        ManagerGhostReviewService::readiness($pdo)===['ready_reviewers'=>4,'distinct_next'=>1]);
+    $pdo->rollBack();
+    $queue=$call(1,'queue');
+    $first=$queue['items'][0];
+    preparedReplyCheck('selected administrators get the same blind ballot as the manager',
+        $queue===$call(2,'queue')&&$queue===$call(12,'queue')&&$queue===$call(13,'queue')&&!$count());
+    preparedReplyCheck('a manager and a selected administrator can cast independent votes',
+        $call(1,'vote',$key($first)+$major)['ok']&&$call(12,'vote',$accept($first))['ok']&&$count()===2);
+    $after=$call(12,'overview');
+    $visible=$after['cases'][1];
+    preparedReplyCheck('voting opens only the graded case to that administrator',
+        $after['reviewer']===true&&$blind($after['cases'][0])&&$visible['blind']===false&&$visible['disputed']
+        &&$visible['pending']===2&&array_column($visible['votes'],'verdict')===['major','ok']
+        &&$visible['votes'][0]['comment']===$major['comment']);
+    preparedReplyCheck('no change in other administrators’ reports or queues reveals votes or disagreement',
+        $call(2,'overview')===$saved&&$call(13,'overview')===$saved&&$call(2,'queue')===$queue&&$call(13,'queue')===$queue);
+    preparedReplyCheck('remaining administrators can vote once and then inspect all four judgements',
+        $call(2,'vote',$accept($first))['ok']&&$call(13,'vote',$accept($first))['ok']&&!$call(2,'vote',$accept($first))['ok']
+        &&count($call(2,'overview')['cases'][1]['votes'])===4&&$count()===4);
+    $second=$call(2,'queue')['items'][0];
+    preparedReplyCheck('a new ballot stays blind after a prior case was disclosed',
+        $call(1,'vote',$key($second)+$major)['ok']&&$blind($call(2,'overview')['cases'][0]));
+    $changed=$save([1,4,12,13],1,12);
+    preparedReplyCheck('save response preserves per-case blindness for the selected administrator',
+        $changed['reviewer']===true&&$blind($changed['cases'][0])&&$changed['cases'][1]['blind']===false);
+    $former=$call(2,'overview');
+    preparedReplyCheck('replaced administrator keeps report access but loses queue and an already open ballot',
+        $former['reviewer']===false&&$former['cases'][0]['blind']===false&&$former['cases'][0]['votes'][0]['comment']===$major['comment']
+        &&!$call(2,'queue')['ok']&&!$call(2,'vote',$accept($second))['ok']&&$count()===5);
+    $pdo->exec('UPDATE manager_projects SET project_id=2 WHERE manager_id=13');
+    preparedReplyCheck('losing project access revokes both selected reviewer and administrator capabilities',
+        !$call(13,'overview')['ok']&&!$save($team,2,13)['ok']&&!$call(13,'queue')['ok']
+        &&!$call(13,'vote',$accept($second))['ok']&&$count()===5);
 
     $pdo=ghostReviewTeam('fallback');
     $save($team,0);

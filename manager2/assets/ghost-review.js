@@ -15,7 +15,7 @@
     step: 'Ответ по существу и следующий шаг', style: 'Стиль и ясность', other: 'Другое'
   };
   const speakers = {customer: 'Турист', manager: 'Менеджер', ai: 'Бот'};
-  let identity, epoch = 0, saving = false;
+  let identity, epoch = 0, saving = false, inArchive = false;
 
   function el(tag, text = '', cls = '') {
     const node = document.createElement(tag);
@@ -36,6 +36,7 @@
   function clear() {
     epoch++;
     identity = null;
+    inArchive = false;
     saving = false;
     work.replaceChildren();
     work.inert = false;
@@ -173,6 +174,31 @@
     return form;
   }
 
+  function switchView(archive) {
+    if (archive === inArchive || saving || !identity?.owner || !identity.reviewer) return;
+    const changed = [...work.querySelectorAll('input, textarea, select')].some(control => {
+      if (control.type === 'checkbox' || control.type === 'radio') return control.checked !== control.defaultChecked;
+      return control.value !== (control.defaultValue || '');
+    });
+    if (changed && !window.confirm('Изменения не сохранены. Перейти в другой раздел и сбросить их?')) return;
+    inArchive = archive;
+    void load();
+  }
+
+  function viewNavigation() {
+    if (!identity.owner || !identity.reviewer) return;
+    const nav = el('nav', '', 'tabs review-views');
+    nav.setAttribute('aria-label', 'Разделы оценки');
+    for (const [view, title] of [['queue', 'Мои задания'], ['overview', 'Архив и проверяющие']]) {
+      const archive = view === 'overview';
+      const control = button(title, () => switchView(archive));
+      control.dataset.view = view;
+      control.setAttribute('aria-pressed', String(inArchive === archive));
+      nav.append(control);
+    }
+    work.append(nav);
+  }
+
   function queue({items, completed, remaining}) {
     $('progress').textContent = 'Оценено ' + completed + ' · В очереди ' + (remaining ?? items.length) + (remaining === 100 ? '+' : '');
     $('progress').title = 'Задания по доступным диалогам, до 100 за раз. Контекст проверяется при открытии.';
@@ -188,11 +214,18 @@
 
   function results(item) {
     const card = el('section', '', 'card');
+    if (item.blind) {
+      card.classList.add('blind-review');
+      card.append(el('h2', 'Сначала оцените'),
+        el('p', 'После вашей оценки здесь появятся мнения и комментарии коллег.', 'hint'));
+      if (identity.reviewer) card.append(button('Перейти к моим заданиям', () => switchView(false)));
+      return card;
+    }
     const total = item.pending + item.votes.length;
     card.append(el('h2', total ? 'Получено оценок ' + item.votes.length + ' из ' + total : 'Оценок пока нет'));
     if (item.waiting?.length) card.append(el('p', 'Ожидаем оценки — ' + item.waiting.join(', '), 'hint'));
     if (item.unavailable > 0) card.append(el('p', 'Подсказка недоступна для ' + item.unavailable +
-      (item.unavailable === 1 ? ' менеджера' : ' менеджеров'), 'warning'));
+      (item.unavailable === 1 ? ' проверяющего' : ' проверяющих'), 'warning'));
     if (item.disputed) card.append(el('p', 'Мнения разошлись', 'warning'));
     for (const vote of item.votes) {
       const block = el('div', '', 'vote');
@@ -230,7 +263,10 @@
       box.name = 'reviewer_ids';
       box.value = String(person.id);
       box.defaultChecked = person.selected;
-      row.append(box, el('span', person.name), el('small', '№' + person.id));
+      const role = person.role === 'admin' ? 'Администратор' : 'Менеджер';
+      const label = el('span', person.name);
+      label.append(el('small', role + ' · №' + person.id));
+      row.append(box, label);
       people.append(row);
       return box;
     });
@@ -276,7 +312,8 @@
     const when = item.prepared_at ? window.ManagerTime.format(item.prepared_at, {year:true}) : 'Дата неизвестна';
     const total = item.pending + item.votes.length;
     const mark = item.disputed ? 'Спор' : !total ? 'Без оценок' : item.pending ? 'В работе' : 'Готово';
-    const state = el('span', mark + (total ? ' · ' + item.votes.length + '/' + total : ''), item.disputed ? 'count dispute' : 'count');
+    const state = item.blind ? el('span', 'Сначала оцените', 'count blind') :
+      el('span', mark + (total ? ' · ' + item.votes.length + '/' + total : ''), item.disputed ? 'count dispute' : 'count');
     const excerpt = el('span', '', 'excerpt');
     const tourist = item.messages.slice().reverse().find(message => message.role === 'customer');
     excerpt.append(el('strong', tourist?.text || 'Текст обращения недоступен'), el('span', item.draft));
@@ -321,8 +358,8 @@
     const list = el('div', '', 'entries');
     const groups = [
       ['Все', data.cases],
-      ['В работе', data.cases.filter(item => item.pending > 0)],
-      ['Спорные', data.cases.filter(item => item.disputed)]
+      ['В работе', data.cases.filter(item => item.blind || item.pending > 0)],
+      ['Спорные', data.cases.filter(item => !item.blind && item.disputed)]
     ];
     function display(selected) {
       const items = groups[selected][1];
@@ -358,15 +395,18 @@
         return;
       }
       identity = profile;
+      inArchive = profile.owner && !profile.reviewer;
     }
-    $('mode').textContent = identity.owner ? 'Ghost · Оценки команды' : 'Ghost · Мои задания';
+    $('mode').textContent = inArchive ? 'Ghost · Оценки команды' : 'Ghost · Мои задания';
     const cursor = cursors.at(-1);
     const data = team ? await request('save_team', team) :
-      await request(identity.owner ? 'overview' : 'queue', cursor ? {cursor} : {});
+      await request(inArchive ? 'overview' : 'queue', cursor ? {cursor} : {});
     if (!data || version !== epoch) return;
     saving = false;
     try {
-      if (identity.owner) overview(data, cursors);
+      if (inArchive) identity.reviewer = data.reviewer === true;
+      viewNavigation();
+      if (inArchive) overview(data, cursors);
       else queue(data);
       work.inert = false;
       status(team ? 'Состав проверяющих сохранён.' : notice);

@@ -15,7 +15,8 @@ try {
     $action=$input['action']??'';
     if($action==='identity'){
         if(!ManagerGhostReviewService::member($manager))ManagerHttp::respond(['ok'=>false,'error'=>'forbidden'],403);
-        ManagerHttp::respond(['ok'=>true,'viewer_id'=>$actor,'owner'=>ManagerHttp::isAdmin($manager),'csrf'=>ManagerHttp::csrf(true)]);
+        ManagerHttp::respond(['ok'=>true,'viewer_id'=>$actor,'owner'=>ManagerHttp::isAdmin($manager),
+            'reviewer'=>ManagerGhostReviewTeam::selected(ConversationDb::connection(),$actor),'csrf'=>ManagerHttp::csrf(true)]);
     }
     ManagerHttp::requireCsrf($input);
     if(($input['viewer_id']??null)!==$actor)ManagerHttp::respond(['ok'=>false,'error'=>'forbidden'],403);

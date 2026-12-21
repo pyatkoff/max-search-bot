@@ -46,7 +46,10 @@ final class ManagerGhostReviewService
             $manager=ManagerAuthService::byId($actor,$write);
             if(!self::member($manager,$write))return self::error('forbidden');
             $owner=ManagerAuthService::isAdmin($manager);
-            if(!in_array($action,$owner?self::OWNER_ACTIONS:self::REVIEWER_ACTIONS,true))return self::error('forbidden');
+            // Report access and an invitation to grade are separate capabilities.
+            $reviewer=!$owner||ManagerGhostReviewTeam::selected($pdo,$actor,$action==='vote');
+            if(!($owner&&in_array($action,self::OWNER_ACTIONS,true))
+                &&!($reviewer&&in_array($action,self::REVIEWER_ACTIONS,true)))return self::error('forbidden');
             $service=new self($pdo,$actor,$write);
             if($action==='save_team'){
                 $error=ManagerGhostReviewTeam::save($pdo,$actor,$input);
@@ -58,7 +61,7 @@ final class ManagerGhostReviewService
             }
             $result=match($action){
                 'vote'=>$service->submit($input),
-                'overview'=>$service->overview($input),
+                'overview'=>$service->overview($input,$reviewer),
                 'queue'=>$service->queue(),
             };
             if(!$result['ok'])return $result;
@@ -67,7 +70,8 @@ final class ManagerGhostReviewService
             if(!$write){
                 $fresh=ManagerAuthService::byId($actor);
                 if(!self::member($fresh)||ManagerAuthService::isAdmin($fresh)!==$owner)return self::error('forbidden');
-                if(!$owner&&!$service->stillVisible($result['items']))return self::error('case_changed');
+                if($owner&&ManagerGhostReviewTeam::selected($pdo,$actor)!==$reviewer)return self::error('case_changed');
+                if($action==='queue'&&!$service->stillVisible($result['items']))return self::error('case_changed');
             }
             return $result;
         }catch(Throwable $ignored){
@@ -260,9 +264,9 @@ final class ManagerGhostReviewService
         return ['ok'=>true,'items'=>$items,'remaining'=>$remaining,'completed'=>(int)$counts[0]['n']];
     }
 
-    private function overview(array $input): array
+    private function overview(array $input,bool $reviewer): array
     {
-        $result=['ok'=>true,'cases'=>[],'next_cursor'=>null]+ManagerGhostReviewTeam::read($this->pdo);
+        $result=['ok'=>true,'reviewer'=>$reviewer,'cases'=>[],'next_cursor'=>null]+ManagerGhostReviewTeam::read($this->pdo);
         $where='';
         $args=[];
         if(isset($input['cursor'])){
@@ -316,7 +320,20 @@ final class ManagerGhostReviewService
             if(!$item)continue;
             $job=$row['job_id'];
             $item['prepared_at']=$row['prepared_at'];
-            $result['cases'][]=$item+$this->summary($assigned[$job]??[],$item['revision'],
+            $ratings=$assigned[$job]??[];
+            // An invited administrator may manage the team without seeing
+            // even aggregate results for a version they haven't graded.
+            $blind=$reviewer;
+            foreach($ratings as $rating){
+                if((int)$rating['reviewer_id']===$this->actor&&$rating['verdict']!==null
+                    &&$rating['case_revision']===$item['revision'])$blind=false;
+            }
+            $item['blind']=$blind;
+            if($blind){
+                $result['cases'][]=$item+['votes'=>[],'waiting'=>[],'unavailable'=>0,'pending'=>4,'disputed'=>false];
+                continue;
+            }
+            $result['cases'][]=$item+$this->summary($ratings,$item['revision'],
                 $reviewers,$visible,$job,$result['team_state']==='incomplete');
         }
         return $result;
