@@ -1090,7 +1090,29 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const open=button('m3in-write','Черновик',()=>show());
     open.setAttribute('aria-haspopup','dialog');
     footer.append(open);
-    return {resumeTrip:show,refresh(view,footer) {
+    // Both surfaces describe the same current question. These private notes
+    // stay outside the transcript, the editable journey and Ghost telemetry.
+    const notice=el('p','m3in-decision');
+    notice.setAttribute('role','status');
+    const inline=notice.cloneNode();
+    function advise(message) {
+      if (!message && !inline.parentNode) return;
+      const history=chat.querySelector('.m3in-history');
+      resizeGhost(history,()=>{
+        notice.remove();
+        inline.remove();
+        notice.textContent=inline.textContent=message || '';
+        if (message) {
+          history.after(notice);
+          body.before(inline);
+        }
+      });
+      if (message && active() && body.contains(doc.activeElement)) {
+        doc.activeElement.scrollIntoView({block:'nearest'});
+      }
+    }
+    return {resumeTrip:show,advise,refresh(view,footer) {
+      advise();
       // The recipient is unchanged. Keep the actual controls, selection and
       // unfinished trip inputs, but no link or confirmation from the old turn.
       messages=view.messages;
@@ -1103,7 +1125,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       ghost=view.ghost;
       showQuestion();
       showLink();
-      editor?.sync(scopedGhost());
+      editor?.sync(scopedGhost(),false,true);
       footer.append(open);
     },sync(next,stale=false,live=false) {
       ghost=next;
@@ -1244,14 +1266,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       review=!!field.value;
       update();
     });
-    // Comparison is read-only. A late or replaced suggestion must never
-    // open itself or enter the manager's answer.
+    // A live suggestion may appear alongside an active answer. Comparison
+    // is read-only and never inserts text or changes the selection.
     let comparing=false;
     // Keep the admitted object for identity checks. Match only the line
     // endings of its text to the textarea's normalized value.
     const ghostText=()=>suggestion?.text.replace(/\r\n?/g,'\n');
     const canCompare=()=>preview.hidden && !partial && trip.panel.hidden && valid() && !!item.draft &&
-      !!field.value && field.value!==ghostText();
+      !!field.value && (comparing || field.value!==ghostText());
     const compare=button('m3in-compare','Сверить с Ghost',event=>{
       if (!active() || compare.hidden || event.detail>1) return;
       if (canCompare()) comparing=!comparing;
@@ -1259,7 +1281,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (comparing) idea.querySelector('mark').scrollIntoView({block:'nearest'});
     });
     const difference=button('m3in-difference','К первому отличию',event=>{
-      if (!active() || !comparing || event.detail>1) return;
+      if (!active() || !comparing || difference.hidden || event.detail>1) return;
       if (!canCompare()) return update();
       const {start,end}=firstDifference(field.value,ghostText());
       // The manager may have scrolled the hint independently. Reveal its
@@ -1317,8 +1339,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (compare.textContent!==label) compare.textContent=label;
       idea.hidden=!available && !comparing;
       const hint=idea.hidden?'':ghostText();
-      difference.hidden=!comparing;
-      if (comparing) {
+      // An incoming suggestion can already match an independent manual
+      // answer. Show the text without inventing a difference or an insertion.
+      difference.hidden=!comparing || field.value===hint;
+      if (!difference.hidden) {
         const {start,proposed}=firstDifference(field.value,hint);
         const change=el('mark','',proposed);
         if (!proposed.trim()) {
@@ -1484,6 +1508,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         field.value=item.draft?.text ?? '';
         return sync(null);
       }
+      if (comparing && field.value===ghostText()) comparing=false;
       if (ghostHistory && field.value===ghostText()) {
         inserted=true;
         // Undo back to the exact proposal is not a personal edit.
@@ -1508,7 +1533,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     function sync(next,stale=false,live=false) {
       if (suggestion!==next || stale) {
         version++;
-        comparing=false;
+        comparing=!!(live && next && !stale && active());
       }
       suggestion=next;
       changed=stale;
@@ -1525,7 +1550,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         edit();
         clearGhostHistory();
       }
-      if (active()) update();
+      if (!active()) return;
+      update();
+      // A long question and hint can push the focused answer out of the
+      // editor viewport. Keep the native caret, selection and undo stack.
+      if (live && !idea.hidden && doc.activeElement===field) field.scrollIntoView({block:'nearest'});
     }
     return {sync,restore,leave,destroy() {
       if (active()) leave();
@@ -2532,11 +2561,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       check();
     }};
   }
-  function updateGhost(suggestion,history) {
+  function updateGhost(suggestion,history,live=false) {
     exposure?.stop();
     exposure=null;
     if (!layout?.paused) layout?.finish();
-    composer?.sync(suggestion);
+    composer?.sync(suggestion,false,live);
     // Expiry can clamp the viewport twice if the reader already folded
     // the draft. Keep the original offset unless they moved in between.
     let readingTop;
@@ -2921,6 +2950,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function showChat(view) {
     // Keep the transcript, selection and keyboard focus on arrival and expiry.
     if (rendered===view.messages) {
+      composer?.advise(view.managerAdvice);
+      if (view.managerAdvice) return;
       if (view.changed) {
         exposure?.stop();
         exposure=null;
@@ -2930,7 +2961,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         chat.querySelector('.m3in-footer [role="status"]').textContent='Диалог изменился';
         return;
       }
-      updateGhost(view.ghost,chat.querySelector('.m3in-history'));
+      updateGhost(view.ghost,chat.querySelector('.m3in-history'),view.live);
       return;
     }
     // Replacing the loading panel removes its focused back button.

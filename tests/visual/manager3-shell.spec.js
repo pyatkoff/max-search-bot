@@ -3420,10 +3420,11 @@ async function openLiveGhost(page,width,hold) {
   const messages=Array.from({length:32},(_,i)=>({id:i+1,conversation_id:7,sender_type:'customer',
     text:'Реплика '+(i+1),created_at:stamp(180000)}));
   const second=[{id:65,conversation_id:8,sender_type:'customer',text:'Другой клиент',created_at:stamp(180000)}];
-  let pending=0;
+  let pending=0,undecided=0;
   const state={errors,reads:[],checks:[],events:[],draft:'Ранний вариант',add(text) {
     messages.push({id:messages.length+1,conversation_id:7,sender_type:'customer',text,created_at:stamp(0)});
     state.draft=null;
+    state.decision=null;
   }};
   const headers={'Cache-Control':'no-store'};
   await page.route('https://manager.invalid/manager/manager3-read.php',route=>{
@@ -3434,6 +3435,7 @@ async function openLiveGhost(page,width,hold) {
     const active=id===7?messages:second;
     const last=active.at(-1).id,draft=id===7 ? state.draft : state.other;
     pending=id===7&&!draft ? last : 0;
+    undecided=draft?0:last;
     return route.fulfill({headers,json:{ok:true,viewer_id:2,conversation,history:{mode:'latest',has_more:false},
       messages:active,current_source_id:draft?last:null,ghost_audit:draft?{state:'ready',draft,
         viewer_id:2,conversation_id:id,latest_message_id:last,last_tourist_message_id:last,
@@ -3450,6 +3452,7 @@ async function openLiveGhost(page,width,hold) {
     const {conversation_id:id,latest_message_id:last}=body;
     const waiting=id===7&&last===pending;
     expect(body).toEqual({action:'ghost_watch',cabinet:'manager3',csrf:'a'.repeat(48),foreground:true,
+      ...(last===undecided?{include_decision:true}:{}),
       conversation_id:id,latest_message_id:last,...(waiting?{await_ready:true,deadline_hint:true}:{})});
     expect([7,8]).toContain(id);
     state.checks.push([id,last]);
@@ -3457,8 +3460,10 @@ async function openLiveGhost(page,width,hold) {
     const waited=waiting && !!state.onWait;
     if(waited)await state.onWait();
     const changed=last!==(id===7?messages.at(-1).id:65);
+    const decision=!changed && id===7 && body.include_decision && state.decision;
+    if(decision)pending=undecided=0;
     return route.fulfill({headers,json:{ok:true,changed,ready:!changed && !!(id===7?state.draft:state.other),
-      ...(waited?{waited:true}:{})}});
+      ...(waited?{waited:true}:{}),...(decision?{decision}:{})}});
   });
   await page.setViewportSize({width,height:800});
   await page.locator('.m3in-row').first().click();
@@ -3477,8 +3482,93 @@ for(const width of [390,430,768,1440]) {
     };
     state.add('Есть вылет завтра?');
     await expect(page.locator('#m3in-ghost-text')).toHaveText('Новый ответ по датам.',{timeout:5000});
+    await expect.poll(()=>state.events.filter(event=>event.message_id===33).map(event=>event.event)).toEqual(['shown']);
     expect(waits).toBe(1);
     expect(state.reads).toEqual([7,7,7]);
+    expect(state.errors).toEqual([]);
+  });
+
+  base('Manager3 live Ghost shows the new text alongside a focused manual answer at '+width,async({page})=>{
+    const state=await openLiveGhost(page,width);
+    await page.locator('.m3in-write').click();
+    const dialog=page.locator('.m3in-compose'),field=dialog.getByRole('textbox',{name:'Ответ туристу'});
+    const idea=dialog.locator('.m3in-idea'),toggle=dialog.locator('.m3in-compare');
+    const manual='Проверю цены завтра';
+    await field.fill(manual);
+    await field.evaluate(node=>node.setSelectionRange(3,8,'backward'));
+    await expect(idea).toBeHidden();
+    const receipts=()=>state.events.filter(event=>event.message_id>32).map(event=>[event.message_id,event.event]);
+    // Cover a suggestion arriving after its question and one already in the fresh transcript.
+    for (const id of [33,34]) {
+      const answer=id===33?'Проверю рейс на завтра. '.repeat(24).trim():manual;
+      state.add(id===33?'Можно завтра? '.repeat(24):'А в выходные?');
+      if(id===33)state.onWait=async()=>{state.draft=answer};
+      else state.draft=answer;
+      await expect.poll(receipts,{timeout:5000}).toEqual(id===33?[[33,'shown']]:[[33,'shown'],[34,'shown']]);
+      await expect(idea).toHaveText(answer);
+      await expect(idea).toBeInViewport();
+      await expect(field).toBeFocused();
+      await expect(field).toBeInViewport({ratio:0.98});
+      await expect(field).toHaveValue(manual);
+      expect(await field.evaluate(node=>[node.selectionStart,node.selectionEnd,node.selectionDirection])).toEqual([3,8,'backward']);
+      await expect(dialog.getByText('Вставить Ghost')).toBeHidden();
+      if(answer===manual)await expect(dialog.locator('.m3in-difference')).toBeHidden();
+    }
+    await toggle.click();
+    await expect(idea).toBeHidden();
+    await expect(field).toHaveValue(manual);
+    expect(state.reads).toEqual([7,7,7,7]);
+    expect(state.errors).toEqual([]);
+  });
+}
+
+for(const [width,decision,text] of [
+  [390,'check_offer','Сверьте условия предложения перед ответом'],
+  [430,'prepare_selection','Подготовьте подборку по условиям клиента'],
+  [768,'no_contact','Сейчас писать клиенту не нужно'],
+  [1440,'review','Проверьте запрос перед ответом']
+]) {
+  base('Manager3 live Ghost keeps a manager decision separate from replies at '+width,async({page})=>{
+    const state=await openLiveGhost(page,width);
+    const dialog=page.locator('.m3in-compose'),field=dialog.getByRole('textbox',{name:'Ответ туристу'});
+    const advice=page.locator('.m3in-chat > .m3in-decision'),inline=dialog.locator('.m3in-decision');
+    const manual=width<700?'Собственный текст':'';
+    if(manual){
+      await page.locator('.m3in-write').click();
+      await field.fill(manual);
+      await field.evaluate(node=>node.setSelectionRange(3,8));
+    }
+    state.add('Есть подтверждение?');
+    state.decision=decision;
+    if(manual)state.onWait=async()=>{};
+    await expect(manual?inline:advice).toHaveText('Ghost · '+text,{timeout:5000});
+    await expect(manual?inline:advice).toBeInViewport();
+    if(!manual)await page.locator('.m3in-write').click();
+    await expect(inline).toHaveText('Ghost · '+text);
+    await expect(inline).toHaveCSS('user-select','none');
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue(manual);
+    if(manual)expect(await field.evaluate(node=>[node.selectionStart,node.selectionEnd])).toEqual([3,8]);
+    await expect(dialog.getByText('Вставить Ghost')).toBeHidden();
+    await expect(dialog.locator('.m3in-idea')).toBeEmpty();
+    await expect(page.locator('.m3in-ghost')).toHaveCount(0);
+    await expect.poll(()=>state.checks.filter(([,id])=>id===33).length).toBeGreaterThan(1);
+    expect(state.events.filter(event=>event.message_id===33)).toEqual([]);
+    expect(state.reads).toEqual([7,7]);
+    if(width===1440){
+      await dialog.getByText('К диалогу',{exact:true}).click();
+      await page.locator('.m3in-row').last().click();
+      await expect(page.locator('.m3in-history')).toContainText('Другой клиент');
+      await expect(page.locator('.m3in-decision')).toHaveCount(0);
+      expect(state.errors).toEqual([]);
+      return;
+    }
+    state.add('И ещё один вопрос');
+    await expect(dialog.locator('.m3in-question')).toHaveText('И ещё один вопрос');
+    await expect(inline).toHaveCount(0);
+    await expect(advice).toHaveCount(0);
+    await expect(field).toHaveValue(manual);
+    await expect(field).toBeFocused();
     expect(state.errors).toEqual([]);
   });
 }
