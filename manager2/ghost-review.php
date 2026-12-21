@@ -11,6 +11,7 @@ header("Content-Security-Policy: default-src 'self'; base-uri 'none'; frame-ance
   <title>Оценка подсказок · AnyTour</title>
   <link rel="stylesheet" href="assets/ghost-review.css?v=<?=filemtime(__DIR__.'/assets/ghost-review.css')?>">
   <script defer src="../manager/assets/manager-http-client.js"></script>
+  <script defer src="../manager/assets/manager-time.js"></script>
   <script defer src="assets/ghost-review.js?v=<?=filemtime(__DIR__.'/assets/ghost-review.js')?>"></script>
 </head>
 <body>

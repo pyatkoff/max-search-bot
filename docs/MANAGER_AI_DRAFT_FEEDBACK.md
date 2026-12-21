@@ -203,52 +203,66 @@ retain the proposed/current texts for review. Source job identities stay private
 
 ## Independent Ghost ratings in Manager2
 
-The «Ещё» menu opens `/manager2/ghost-review.php`. The presentation
-uses the existing manager session via `/manager/ghost-review-api.php` and
-requires the active AnyTour project. Identity comes from that session.
-Every other POST verifies both its CSRF token and the current viewer.
+Open «Оценка подсказок» from «Ещё» or the Manager2 admin page.
+The active AnyTour session identifies the viewer. Every POST to
+`/manager/ghost-review-api.php` after identity verifies CSRF and the current
+viewer. The administrator can open the archive even before choosing reviewers.
 
-After a new Sol answer is saved and its mode recorded, the automatic CLI
-worker assigns the same frozen draft and pre-answer conversation to all three
-active AnyTour accounts with role `manager`. This runs after the ready reply
-has been committed and the generation locks released. Neither sign-in nor a
-manual assignment is needed. The administrator has a read-only report. There
-is no picker, replacement action, additional model call, chat acknowledgement,
-change of customer ownership or customer delivery.
+* Apply migrations 123 and 124 in order. The private roster contains four
+  existing active AnyTour managers, independent of shifts and project size.
+  «Проверяющие» saves a complete selection with an expected revision.
+  Changes take effect for all retained and new work. Deactivation or loss of
+  project access leaves a vacancy. A removed reviewer loses access even with
+  an open ballot. Existing votes remain with the original reviewers.
+* The queue is the intersection of retained replies and current individual
+  conversation access, minus completed reviews. It requires no assignment
+  batch, worker hook, sign-in by an administrator or change to chat routing.
+  A selected reviewer must still pass source and regional checks on opening
+  and voting. The review does not send messages, acknowledge conversations,
+  execute models or change ownership. Existing pending rows remain pinned
+  to their original versions. New rows are written on a successful vote.
+* Only ready automatic Sol texts with their original checksummed input,
+  matching Ghost version and accessible native MAX or Telegram conversation
+  qualify. Test traffic, owner-internal conversations, local replies, fallback,
+  missing receipts and no-draft decisions are excluded. Suggestion expiry,
+  display and actual delivery do not determine historical eligibility.
+  Removing the source job cascades to its votes. A changed version cannot
+  inherit an earlier grade.
+* Reviewers see one redacted card in input order, including recognizable
+  button labels, relevant post text and evidence warnings. Later messages,
+  automated verdicts and peer grades stay hidden. The queue count covers
+  one page of up to 100 candidates with access. Context is checked when
+  opening the card and again on return. A later vote excludes earlier work
+  from that conversation. Viewing a card alone does not write progress.
+* The administrator can page through the full archive in batches of 25.
+  The total counts source records before packet validation. A broken or
+  withdrawn context is omitted. Votes by the conversation owner, original
+  preparation manager, prior senders or users with recorded Ghost exposure
+  are flagged. Disagreement means at least two verdicts differ.
+* Verdicts are final. Choices are `ok`, `minor`, `major`, `critical` and
+  `insufficient`. Except for `ok`, require a reason and a comment. A suggested
+  reply is optional. No majority changes prompts or certifies facts.
 
-* Install migration 123 before enabling the code. Keep the review table
-  private. A single transaction inserts three rows for the same revision.
-  Repeated attempts preserve existing votes. Removing a source job cascades
-  to its assignments and votes. The automatic minute tick retries up to 25
-  recent, unassigned Sol jobs from the last five minutes, including after a
-  transient write failure. Only aggregate counts go to cron output.
-* Shift status does not determine the team. Administrators, deactivated
-  accounts and other projects are excluded. If there are fewer or more than
-  three eligible accounts the report shows the team size and assignment
-  pauses. All three must independently pass conversation access checks,
-  including source and regional restrictions. Access is checked again
-  when opening a card and saving a vote. A review never grants chat access.
-* The source requires a checksummed APP receipt linked to a ready Sol text,
-  a matching Ghost version and mode, and a still accessible native MAX or
-  Telegram conversation. A display or subsequent send is unnecessary.
-  Missing receipts, fallback or local text, decisions with no draft and test
-  traffic are outside this review. A source change invalidates pending work.
-  The redacted view includes recognizable button labels, relevant post text
-  when available and a warning for incomplete evidence.
-* A manager sees one answer at a time in input order. Follow-ups appear
-  after the earlier available answer is graded. The queue count includes pending
-  assignments with access in the current page of up to 100 entries.
-  Packet validation runs when the card reaches the front and repeats
-  before returning it. Later transcripts stay unopened until their turn.
-  Peer votes, subsequent messages and the automated verdict are hidden.
-  The administrator sees up to 25 recent assigned cases. Votes from the
-  conversation owner, preparation manager, prior senders or managers with
-  recorded Ghost exposure are marked at vote time for separate analysis.
-* A completed verdict cannot be replaced. The choices are `ok`, `minor`,
-  `major`, `critical` and `insufficient`. A reason and comment are required
-  for all except `ok`. An alternative reply is optional. Different verdicts
-  flag a dispute. No majority automatically changes the prompt or certifies
-  a fact.
+### Optional private first selection
+
+The repository owner can initialize an empty selection once with the
+`Set up Ghost review team` workflow on accepted main. Use only a verified
+installed application SHA, after release closure. Run `status` to check the
+revision and aggregate availability. If revision is zero, `prepare` returns
+a 15-minute public key. Locally seal a UTF-8 JSON object with fields `sha`
+and `names` (four exact account labels) using libsodium
+`sodium_crypto_box_seal`. Pass only the standard base64 ciphertext to
+`apply`. Never place labels, staff IDs, keys other than the ephemeral public
+key, or transcripts in repository files, workflow inputs or output.
+
+The server resolves each label against active project logins and display
+names after trimming and case normalization. Ambiguous matches, repeated
+accounts, stale bindings and overrides of an existing selection fail closed.
+A completed selection clears temporary key material. Inspect `status` after
+the write or any uncertain response. Never replay an uncertain write. A
+shared first card gives four ready reviewers and one distinct next version.
+Different progress or routing can change both counts. Later roster changes
+use the authenticated admin page.
 
 ### Measuring the benefit of a change
 

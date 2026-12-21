@@ -12,7 +12,7 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $pdo->exec('ALTER TABLE manager_prepared_replies ADD COLUMN ghost_id CHAR(64)');
     $pdo->exec('CREATE TEMPORARY TABLE manager_ghost_trigger_latency(job_id CHAR(64) UNIQUE,incoming_message_id BIGINT,
         has_draft INTEGER,saved_ms BIGINT,ready_ms BIGINT,trigger_source VARCHAR(5),trigger_attempt_ms BIGINT,
-        queue_lane VARCHAR(7),stop_stage VARCHAR(24),worker_enter_ms BIGINT,sol_request_ms BIGINT)');
+        queue_lane VARCHAR(7),stop_stage VARCHAR(24),worker_enter_ms BIGINT,sol_request_ms BIGINT,claimed_ms BIGINT)');
     $pdo->exec('CREATE INDEX manager_ghost_trigger_window ON manager_ghost_trigger_latency(trigger_attempt_ms)');
     $pdo->exec('CREATE TEMPORARY TABLE manager_ghost_modes(job_id CHAR(64) PRIMARY KEY,
         requested_tier VARCHAR(7),served_tier VARCHAR(12),result_kind VARCHAR(12),focus_cabinet VARCHAR(8))');
@@ -276,7 +276,7 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $check(isset($descriptor[$which])&&$read($which)['by_lane']['mine']['ready_per_registered']===null,'ghost_ready_window_descriptor');
     $attempt=static function(?string $lane,int $delay,?string $stop=null,?int $ready=null,?int $draft=null,string $source='event')
         use($pdo,$job,&$inputId,$ms):void{
-        $pdo->prepare('INSERT INTO manager_ghost_trigger_latency VALUES (?,?,?,?,?,?,?,?,?,?,NULL)')->execute([
+        $pdo->prepare('INSERT INTO manager_ghost_trigger_latency VALUES (?,?,?,?,?,?,?,?,?,?,NULL,NULL)')->execute([
             $draft===null?null:$job($inputId),$inputId,$draft,$source==='event'?$ms:null,$ready===null?null:$ms+$ready,
             $source,$ms+$delay,$lane,$stop,$ms+$delay]);
     };
@@ -368,6 +368,49 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $check($clocks[$timing]['measured']===0&&$clocks[$webhook]['measured']===1&&$clocks[$webhook]['unmeasured']===6
         &&$clocks[$webhook]['max']===5&&$clocks[$webhook]['within_5s']===1&&$clocks[$webhook]['over_5s']===0,
         'ghost_webhook_uses_strict_independent_clock_and_inclusive_five_seconds');
+    $slow='over_5s_stages_seconds';
+    $check(($mine[$slow]['measured']??null)===0&&$mine[$slow]['unmeasured']===0
+        &&$mine[$slow]['request_to_ready']['p50']===null&&$waiting[$slow]['unmeasured']===1,
+        'ghost_exactly_five_seconds_is_not_slow_or_an_incomplete_trace');
+    $set=$pdo->prepare('UPDATE manager_ghost_trigger_latency SET worker_enter_ms=?,claimed_ms=?,sol_request_ms=? WHERE job_id=?');
+    foreach(['cron','retry','direct','late_claim','early_worker','early_trigger','late_request','local'] as $path){
+        $inbound($cut,'PRIVATE_SLOW');
+        if(in_array($path,['cron','retry','early_trigger'],true))$attempt('ai',100,'model_slot_busy');
+        $cron=in_array($path,['cron','early_trigger'],true);
+        $attempt($cron?'mine':'ai',match($path){'early_trigger'=>50,'cron'=>3100,'retry'=>1100,default=>100},null,6100,1,$cron?'cron':'event');
+        $prepare($inputId,$cut+6);
+        $set->execute([$ms+($path==='early_worker'?50:3200),$ms+($path==='late_claim'?4300:3300),
+            $path==='local'?null:$ms+($path==='late_request'?7000:3600),$job($inputId)]);
+        if($path==='local')$mode->execute([$job($inputId),'none',null,'local',null]);
+    }
+    $lane=$read($which)['by_lane']['ai'];$stages=$lane[$slow];
+    $check($lane[$timing]['over_5s']===8&&$stages['measured']===3&&$stages['unmeasured']===5
+        &&$stages['by_attempt']===['first_event'=>1,'retry_event'=>1,'cron'=>1],
+        'ghost_recovered_slow_drafts_keep_original_lane_and_do_not_mix_attempt_clocks');
+    $check($stages['saved_to_event']['p50']===0.1&&$stages['event_to_attempt']['p50']===1
+        &&$stages['event_to_attempt']['max']===3&&$stages['attempt_to_worker']['p50']===2.1
+        &&$stages['worker_to_request']['p50']===0.4&&$stages['request_to_ready']['max']===2.5
+        &&!str_contains(json_encode($stages,JSON_THROW_ON_ERROR),'PRIVATE_'),
+        'ghost_slow_stages_separate_retry_delay_from_request_and_storage');
+    foreach(['last_hour_cursor'=>'counts','ready_last_hour_cursor'=>'by_lane'] as $name=>$field){
+        $hour=$read($name);
+        $check($hour['from_utc']===gmdate(DATE_ATOM,$now-3600)&&$hour['until_utc']===gmdate(DATE_ATOM,$now)
+            &&isset($hour[$field])&&($field==='counts'?$hour[$field]['generated']===0:$hour[$field]['ai']['registered']===0),
+            'ghost_fixed_hour_excludes_older_jobs_and_attempts_'.$field);
+    }
+    foreach([$now-3601,$now-3600,$now-2,$now] as $at){
+        $inbound($at,'PRIVATE_BOUNDARY');
+        $attempt('mine',($at-$cut)*1000,null,($at-$cut)*1000+1000,1);
+        $pdo->prepare('UPDATE manager_ghost_trigger_latency SET saved_ms=? WHERE job_id=?')->execute([$at*1000,$job($inputId)]);
+        $prepare($inputId,$at);
+    }
+    $hour=$read('last_hour_cursor');$queue=$read('ready_last_hour_cursor')['by_lane']['mine'];
+    // The full window also includes the earlier photo fixture at now - 1.
+    $check($hour['counts']['generated']===2&&$hour['inbound_customer_messages']===3
+        &&$queue['registered']===2&&$queue['ready']===2&&$queue[$timing]['within_2s']===2,
+        'ghost_hourly_windows_include_lower_exclude_upper_and_count_ready_within_two_seconds');
+    $reject(fn()=>$service->inventory(1,$connection,['cursor'=>'qh.prepared.ghost_events.ready_2h']),'invalid_arguments');
+    $reject(fn()=>$service->inventory(2,$connection,['cursor'=>$descriptor['last_hour_cursor']]),'forbidden');
     $future=new MonthlyReplyQualityReadService($pdo,static fn()=>$now+8*86400,static fn()=>$key);
     $args=['cursor'=>$descriptor[$which]];
     $check($future->inventory(1,$connection,$args)['from_utc']===gmdate(DATE_ATOM,$now+86400),'ghost_trigger_window_clipped_to_week');

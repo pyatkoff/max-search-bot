@@ -6,6 +6,8 @@ final class GhostEventsQualityReader
 {
     private const WEEK='qh.prepared.ghost_events.start';
     private const SHORT='qh.prepared.ghost_events.3d';
+    private const HOUR='qh.prepared.ghost_events.1h';
+    private const READY_HOUR='qh.prepared.ghost_events.ready_1h';
     private const SINCE='qh.prepared.ghost_events.since2175';
     private const MARKED='qh.prepared.ghost_events.generation_marked';
     private const RELEASE=1797723041; // #2175, 2026-12-19 23:30:41 UTC
@@ -25,6 +27,7 @@ final class GhostEventsQualityReader
     public static function descriptor(): array
     {
         return ['start_cursor'=>self::WEEK,'three_days_cursor'=>self::SHORT,'since_2175_cursor'=>self::SINCE,
+            'last_hour_cursor'=>self::HOUR,'ready_last_hour_cursor'=>self::READY_HOUR,
             'generation_marked_cursor'=>self::MARKED,'operation'=>'quality_history_ghost_events','window_seconds'=>7*86400,
             'since_2175_utc'=>gmdate(DATE_ATOM,self::RELEASE),'since_2175_clipped_to_window'=>true,
             'ready_since_2187_cursor'=>self::READY,'ready_since_2187_utc'=>gmdate(DATE_ATOM,self::READY_FROM),
@@ -37,6 +40,7 @@ final class GhostEventsQualityReader
         $from=match($cursor){
             self::WEEK,self::MARKED=>$week,
             self::SHORT=>$until-3*86400,
+            self::HOUR,self::READY_HOUR=>$until-3600,
             self::SINCE=>max($week,self::RELEASE),
             self::READY=>max($week,self::READY_FROM),
             default=>throw new DialogueReviewReadException('invalid_arguments')
@@ -48,7 +52,7 @@ final class GhostEventsQualityReader
     public function read(string $cursor,array $period): array
     {
         require_once __DIR__.'/ManagerPreparedReplyService.php';
-        if($cursor===self::READY)return $this->registered($period);
+        if($cursor===self::READY||$cursor===self::READY_HOUR)return $this->registered($period);
         $markedOnly=$cursor===self::MARKED;
         [$inbound,$attempted]=$this->inbound($period);
         $jobs=$this->generated($period,$markedOnly);
@@ -295,7 +299,8 @@ final class GhostEventsQualityReader
         // Drive this read from the indexed attempt window and fetch messages only by primary key.
         $join=$this->mysql?'FORCE INDEX (manager_ghost_trigger_window) STRAIGHT_JOIN':'CROSS JOIN';
         $q=($this->query)("SELECT t.incoming_message_id,t.trigger_source,t.trigger_attempt_ms,t.queue_lane,t.stop_stage,
-                t.job_id,t.has_draft,t.saved_ms,t.ready_ms,t.worker_enter_ms,g.result_kind,c.id AS cid,$clock AS recorded,
+                t.job_id,t.has_draft,t.saved_ms,t.ready_ms,t.worker_enter_ms,t.claimed_ms,t.sol_request_ms,
+                g.result_kind,c.id AS cid,$clock AS recorded,
                 r.prepared_at,".$this->actionProjection().",".$this->webhookProjection()."
             FROM manager_ghost_trigger_latency t $join messages s ON s.id=t.incoming_message_id
             LEFT JOIN manager_ghost_modes g ON g.job_id=t.job_id
@@ -333,7 +338,7 @@ final class GhostEventsQualityReader
             }
         }
         $jobs=$inputs?$this->generated($period,true,$selected):[];
-        $samples=$webhook=[];
+        $samples=$webhook=$slow=[];
         foreach($inputs as $key=>$input){
             $event=$input['event'];$lane=$event['queue_lane'];++$lanes[$lane]['registered'];
             $claim=$input['claim']??null;
@@ -346,7 +351,10 @@ final class GhostEventsQualityReader
                 if((int)$outcome!==1||$ready<(int)$claim['trigger_attempt_ms']||$ready>=$period['t']*1000
                     ||gmdate('Y-m-d H:i:s',intdiv($ready,1000))<$jobs[$id]['at'])continue;
                 $attempt=(int)$event['trigger_attempt_ms'];
-                if($saved>=(int)$event['recorded']*1000&&$saved<=$attempt&&$ready>=$saved)$samples[$lane][]=$ready-$saved;
+                if($saved>=(int)$event['recorded']*1000&&$saved<=$attempt&&$attempt<=$ready){
+                    $samples[$lane][]=$ready-$saved;
+                    if($ready-$saved>5000&&($trace=self::slowTrace($event,$claim))!==null)$slow[$lane][]=$trace;
+                }
                 $received=(int)$event['received_ms'];$recorded=(int)$event['recorded_ms'];
                 if($received>0&&$received<=$recorded&&$recorded-$received<=120000&&intdiv($recorded,1000)===(int)$event['recorded']
                     &&$recorded<=$attempt&&$attempt<=(int)$claim['trigger_attempt_ms']
@@ -375,17 +383,43 @@ final class GhostEventsQualityReader
             }
         }
         foreach($lanes as $lane=>$counts){
-            $timing=self::timing($samples[$lane]??[],$counts['ready']);
+            $timing=self::timing($samples[$lane]??[],$counts['ready'],true);
             $elapsed=self::timing($webhook[$lane]??[],$counts['ready']);
+            $over=$timing['measured']-$timing['within_5s'];
             $lanes[$lane]+=['ready_per_registered'=>$counts['registered']?round($counts['ready']/$counts['registered'],4):null,
                 'without_verified_draft'=>$counts['registered']-$counts['ready'],
-                'input_saved_to_draft_ready_seconds'=>$timing+['over_5s'=>$timing['measured']-$timing['within_5s']],
+                'input_saved_to_draft_ready_seconds'=>$timing+['over_5s'=>$over],
+                'over_5s_stages_seconds'=>self::slowStages($slow[$lane]??[],$over),
                 'webhook_to_draft_ready_seconds'=>$elapsed+['over_5s'=>$elapsed['measured']-$elapsed['within_5s']]];
         }
         return ['from_utc'=>gmdate(DATE_ATOM,$period['f']),'until_utc'=>gmdate(DATE_ATOM,$period['t']),'bounds'=>'[from,until)',
             'unit'=>'unique_registered_customer_input','by_lane'=>$lanes,
+            'slow_scope'=>'Saved to ready over 5s. Complete traces use first event and the attempt that prepared the text. Request to ready includes fallback and saving. Stage percentiles are independent.',
             'coverage'=>'Text inputs with recorded event lanes in this window. Original routing only. Excludes untracked inputs. Reasons can include unfinished work. Readiness is independent of display.',
             'has_more'=>false,'next_cursor'=>null];
+    }
+
+    // Keep the original event clock even after a retry. Only the successful attempt owns the remaining stamps.
+    private static function slowTrace(array $event,array $claim): ?array
+    {
+        $first=(int)$event['trigger_attempt_ms'];$attempt=(int)$claim['trigger_attempt_ms'];
+        $worker=(int)$claim['worker_enter_ms'];$claimed=(int)$claim['claimed_ms'];
+        $request=(int)$claim['sol_request_ms'];$ready=(int)$claim['ready_ms'];
+        if($claim['result_kind']==='local'||$attempt<$first||$worker<$attempt||$claimed<$worker
+            ||$request<$claimed||$ready<$request)return null;
+        $path=$claim['trigger_source']==='cron'?'cron':($event['job_id']===$claim['job_id']?'first_event':'retry_event');
+        return [$first-(int)$event['saved_ms'],$attempt-$first,$worker-$attempt,$request-$worker,$ready-$request,$path];
+    }
+
+    private static function slowStages(array $rows,int $over): array
+    {
+        $paths=['first_event'=>0,'retry_event'=>0,'cron'=>0];
+        foreach($rows as $row)++$paths[$row[5]];
+        $summary=['measured'=>count($rows),'unmeasured'=>$over-count($rows),'by_attempt'=>$paths];
+        foreach(['saved_to_event','event_to_attempt','attempt_to_worker','worker_to_request','request_to_ready'] as $i=>$name){
+            $summary[$name]=array_intersect_key(self::timing(array_column($rows,$i),count($rows)),array_flip(['p50','p90','max']));
+        }
+        return $summary;
     }
 
     private function generated(array $period,bool $markedOnly,array $selected=[]): array

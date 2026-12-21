@@ -2,170 +2,281 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__,2).'/services/ManagerGhostReviewService.php';
+require_once dirname(__DIR__,2).'/services/ManagerGhostReviewTeam.php';
 
 if(!function_exists('ghostReviewTeam')){
-    function ghostReviewTeam(string $mode='sol'): PDO
+    function ghostReviewTeam(string $mode='sol'): PreparedReplyPdo
     {
         [$pdo]=ghostReviewSourceFixture($mode);
         $pdo->guard=false;
         $pdo->exec("ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40) DEFAULT NULL;
             INSERT INTO managers VALUES (4,'four','А','manager','',1,1),(5,'five','Б','manager','',1,0),
-                (6,'six','В','manager','',1,1),(7,'seven','Г','manager','',0,1);
-            INSERT INTO manager_projects VALUES(4,1),(5,1),(7,1);
+                (6,'six','В','manager','',1,1),(7,'seven','Г','manager','',0,1),
+                (8,'eight','Д','manager','',1,1),(9,'nine','Е','manager','',1,1),
+                (10,'ten','Ж','manager','',1,1),(11,'eleven','З','manager','',1,1);
+            INSERT INTO manager_projects VALUES(4,1),(5,1),(6,2),(7,1),(8,1),(9,1),(10,1),(11,1);
             INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,actor_id,payload_json)
                 VALUES(1,101,'manager_ghost_shown','manager','1','{}')");
-        $sql=file_get_contents(dirname(__DIR__,2).'/migrations/123_manager_ghost_reviews.sql');
-        if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'){
-            $pdo->exec('ALTER TABLE managers MODIFY id BIGINT UNSIGNED NOT NULL');
-        }else{
-            $pdo->exec('PRAGMA foreign_keys=ON');
-            $sql=str_replace([' CHARACTER SET ascii COLLATE ascii_bin',' UNSIGNED',') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;'],['','',');'],$sql);
-            $sql=preg_replace('/^    KEY idx_.*$/m','',$sql);
+        $sqlite=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite';
+        if($sqlite)$pdo->exec('PRAGMA foreign_keys=ON');
+        else $pdo->exec('ALTER TABLE managers MODIFY id BIGINT UNSIGNED NOT NULL');
+        foreach(['123_manager_ghost_reviews','124_manager_ghost_review_team'] as $migration){
+            $sql=file_get_contents(dirname(__DIR__,2).'/migrations/'.$migration.'.sql');
+            if($sqlite){
+                $sql=str_replace([' CHARACTER SET ascii COLLATE ascii_bin',' UNSIGNED',') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;'],['','',');'],$sql);
+                $sql=preg_replace('/^    KEY idx_.*$/m','',$sql);
+            }
+            $pdo->exec($sql);
+            $pdo->exec($sql);
         }
-        $pdo->exec($sql);
-        $pdo->exec($sql);
         return $pdo;
     }
 }
 
 (static function():void {
-    $pdo=ghostReviewTeam();
     $call=static fn(int $id,string $action,array $fields=[])=>ManagerGhostReviewService::handle($id,['action'=>$action]+$fields);
-    $job=$pdo->query('SELECT job_id FROM manager_prepared_replies')->fetchColumn();
-    $assign=static fn()=>ManagerGhostReviewService::autoAssign($job);
+    $team=[1,4,5,8];
+    $save=static fn(array $ids,int $revision,int $actor=2)=>$call($actor,'save_team',['reviewer_ids'=>$ids,'team_revision'=>$revision]);
     $count=static fn()=>(int)ConversationDb::connection()->query('SELECT COUNT(*) FROM manager_ghost_reviews')->fetchColumn();
+    $rosterIds=static function(array $report,bool $selectedOnly=false): array {
+        $ids=array_column(array_filter($report['roster'],static fn(array $r)=>!$selectedOnly||$r['selected']),'id');
+        sort($ids);
+        return $ids;
+    };
+    $key=static fn(array $item)=>['id'=>$item['id'],'revision'=>$item['revision']];
+    $accept=static fn(array $item)=>$key($item)+['verdict'=>'ok','reason'=>'none'];
+
+    $bootstrap=static function(PreparedReplyPdo $pdo,array $names): bool {
+        $pdo->beginTransaction();
+        try {
+            $initialized=ManagerGhostReviewTeam::initialize($pdo,$names);
+            $pdo->commit();
+            return $initialized;
+        }finally{
+            if($pdo->inTransaction())$pdo->rollBack();
+        }
+    };
+    $pdo=ghostReviewTeam();
+    $names=[' OWNER ','Four',' б ','д'];
+    foreach([['owner','four','five'],['owner','four','five','eight','nine'],['owner','four','five','б'],
+        ['owner','four','five','siX'],['owner','four','five','seven'],['owner','four','five','eig']] as $invalid){
+        preparedReplyCheck('initial matching needs exactly four unique active project accounts and full labels',
+            !$bootstrap($pdo,$invalid)&&$call(2,'overview')['team_revision']===0&&!$call(4,'queue')['ok']);
+    }
+    $pdo->exec("UPDATE managers SET display_name=' Д ' WHERE id=9");
+    preparedReplyCheck('ambiguous display name never selects a manager by order',
+        !$bootstrap($pdo,$names)&&$call(2,'overview')['team_revision']===0&&!$call(8,'queue')['ok']);
+    $pdo->exec("UPDATE managers SET display_name='Е' WHERE id=9");
+    preparedReplyCheck('initial team selected by exact trimmed case-insensitive logins and display names',
+        $bootstrap($pdo,$names)&&!$count());
+    $auto=$call(2,'overview');
+    preparedReplyCheck('automatic selection persisted once and grants access to retained cases',
+        $auto['team_revision']===1&&$auto['team_state']==='auto'&&$rosterIds($auto,true)===$team
+        &&count($call(5,'queue')['items'])===1&&!$bootstrap($pdo,['four','five','eight','nine'])&&$call(2,'overview')===$auto);
+    $manual=$save([4,5,8,9],1);
+    preparedReplyCheck('admin selection supersedes initial matching permanently',
+        $manual['team_state']==='manual'&&!$bootstrap($pdo,$names)&&$call(2,'overview')===$manual&&!$call(1,'queue')['ok']);
+    // Legacy pending assignments are not grants. A matching one is reused only when voting.
+    $prior=$manual['cases'][0];
+    $legacy=$pdo->prepare("INSERT INTO manager_ghost_reviews(job_id,reviewer_id,case_revision,assigned_at)
+        SELECT job_id,?,?,'2025-01-01 00:00:00' FROM manager_prepared_replies");
+    foreach([1,4,5] as $actor)$legacy->execute([$actor,$actor===5?str_repeat('f',64):$prior['revision']]);
+    $legacy->closeCursor();
+    preparedReplyCheck('old assignment grants no access outside the team and cannot transfer between revisions',
+        !$call(1,'queue')['ok']&&!$call(1,'vote',$accept($prior))['ok']
+        &&$call(5,'queue')['items']===[]&&!$call(5,'vote',$accept($prior))['ok']&&$count()===3);
+    preparedReplyCheck('a matching legacy assignment can be graded once without inserting another row',
+        $call(4,'queue')['items'][0]['id']===$prior['id']&&$call(4,'vote',$accept($prior))['ok']
+        &&!$call(4,'vote',$accept($prior))['ok']&&$count()===3&&count($call(2,'overview')['cases'][0]['votes'])===1);
+
+    $pdo=ghostReviewTeam();
     $initial=preparedReplySourceState($pdo);
-    preparedReplyCheck('auto-assign once before owner sign-in, including original manager and off-shift reviewer',
-        $assign()&&$assign()&&$count()===3&&array_map('intval',$pdo->query(
-            'SELECT reviewer_id FROM manager_ghost_reviews ORDER BY reviewer_id')->fetchAll(PDO::FETCH_COLUMN))===[1,4,5]);
-    $a=$call(4,'queue');
-    preparedReplyCheck('all three get the same frozen conversation, with no future, identity or votes',
-        count($a['items']??[])===1&&$a===$call(5,'queue')&&$a===$call(1,'queue')&&!str_contains(json_encode($a),'PRIVATE')
-        &&array_keys($a['items'][0])===['id','revision','draft','messages','incomplete','post']);
-    $case=array_intersect_key($a['items'][0],['id'=>true,'revision'=>true]);
+    $report=$call(2,'overview');
+    preparedReplyCheck('owner can inspect retained replies before selecting reviewers',
+        $report['ok']&&$report['team_size']===0&&$report['team_revision']===0&&$report['team_state']==='pending'
+        &&$report['total']===1&&count($report['cases'])===1&&$report['next_cursor']===null
+        &&$report['cases'][0]['votes']===[]&&!$count());
+    preparedReplyCheck('roster contains exactly seven active project managers, including off-shift',
+        $rosterIds($report)===[1,4,5,8,9,10,11]&&$rosterIds($report,true)===[]
+        &&array_column($report['roster'],'name','id')[5]==='Б'
+        &&array_unique(array_column($report['roster'],'selected'))===[false]);
+    $case=$key($report['cases'][0]);
     $major=$case+['verdict'=>'major','reason'=>'step','comment'=>'Нет ответа о страховке.','improvement'=>'Уточните даты поездки.'];
-    $ok=$case+['verdict'=>'ok','reason'=>'none'];
-    preparedReplyCheck('reviewers and foreign admins cannot see results, no manual assignment API',
-        !$call(4,'overview')['ok']&&!$call(3,'overview')['ok']&&!$call(2,'queue')['ok']&&!$call(2,'vote',$ok)['ok']
-        &&!$call(2,'assign',$case+['reviewer_ids'=>[1,4,5]])['ok']&&!$call(4,'assign',$case)['ok']);
-    foreach([6,7] as $id){
-        preparedReplyCheck('unassigned cannot vote even with a valid revision',!$call($id,'queue')['ok']&&!$call($id,'vote',$ok)['ok']);
+    $ok=$accept($case);
+    preparedReplyCheck('without a selection even an active participant cannot read or vote',
+        !$call(1,'queue')['ok']&&!$call(1,'vote',$ok)['ok']);
+    preparedReplyCheck('only project admins can inspect or save the team and admins cannot vote',
+        !$call(4,'overview')['ok']&&!$call(3,'overview')['ok']&&!$save($team,0,4)['ok']&&!$save($team,0,3)['ok']
+        &&!$call(2,'queue')['ok']&&!$call(2,'vote',$ok)['ok']&&!$call(2,'assign',$case+['reviewer_ids'=>$team])['ok']);
+    foreach([[1,4,5],[1,4,5,8,9],[1,4,5,5],[1,4,5,6],[1,4,5,7],[1,4,5,2],[1,4,5,99],[1,4,5,'8']] as $invalid){
+        preparedReplyCheck('selection requires exactly four distinct eligible manager IDs',!$save($invalid,0)['ok']);
+    }
+    preparedReplyCheck('invalid saves leave the initial team unchanged',
+        !$call(2,'save_team',['reviewer_ids'=>$team])['ok']&&$call(2,'overview')===$report&&!$count());
+    $saved=$save($team,0);
+    preparedReplyCheck('saving the team exposes the existing archive without inserting review rows',
+        $saved['ok']&&$saved['team_size']===4&&$saved['team_revision']===1&&$saved['team_state']==='manual'
+        &&$rosterIds($saved,true)===$team&&$saved['cases'][0]['pending']===4&&$saved===$call(2,'overview')&&!$count());
+    preparedReplyCheck('stale admin cannot overwrite a newer selection',
+        !$save([1,4,5,9],0)['ok']&&$saved===$call(2,'overview'));
+
+    $pdo->beginTransaction();
+    preparedReplyCheck('installed status discloses only aggregate readiness and confirms a shared revision',
+        ManagerGhostReviewService::readiness($pdo)===['ready_reviewers'=>4,'distinct_next'=>1]);
+    $pdo->rollBack();
+    $a=$call(4,'queue');
+    preparedReplyCheck('four reviewers get the same frozen conversation, with no identity, votes or team details',
+        count($a['items']??[])===1&&$a===$call(5,'queue')&&$a===$call(1,'queue')&&$a===$call(8,'queue')
+        &&!str_contains(json_encode($a),'PRIVATE')&&!isset($a['roster'])&&!isset($a['votes'])&&$key($a['items'][0])===$case
+        &&array_keys($a['items'][0])===['id','revision','draft','messages','incomplete','post']);
+    foreach([6,7,9,10,11] as $id){
+        preparedReplyCheck('non-member cannot read or vote even with a valid revision',!$call($id,'queue')['ok']&&!$call($id,'vote',$ok)['ok']);
     }
     foreach([['comment'=>' '],['reason'=>'none'],['verdict'=>'nice'],['comment'=>str_repeat('я',1001)],
         ['improvement'=>'example@example.org'],['revision'=>str_repeat('1',64)]] as $invalid){
-        preparedReplyCheck('invalid verdict or revision blocked',!$call(4,'vote',$invalid+$major)['ok']);
+        preparedReplyCheck('invalid verdict or revision blocked',!$call(4,'vote',$invalid+$major)['ok']&&!$count());
     }
-    preparedReplyCheck('valid review saved once with no peer disclosure, retry leaves vote intact',
-        $call(4,'vote',$major)['ok']&&$assign()&&$count()===3&&!$call(4,'vote',$ok)['ok']&&$call(4,'queue')['completed']===1
+    preparedReplyCheck('one vote creates one row, retries leave it intact and other reviewers stay blind',
+        $call(4,'vote',$major)['ok']&&!$call(4,'vote',$ok)['ok']&&$count()===1&&$call(4,'queue')['completed']===1
         &&$call(4,'queue')['items']===[]&&$call(5,'queue')===$a&&$call(1,'queue')===$a);
-    preparedReplyCheck('second review followed by disagreement',$call(5,'vote',$ok)['ok']);
-    $report=$call(2,'overview');
-    $r=$report['cases'][0];
-    preparedReplyCheck('owner reads judgements, comments and correction while third vote stays blind',
-        $report['team_size']===3&&!isset($report['candidates'])&&!isset($r['reviewers'])&&$r['disputed']&&$r['pending']===1
-        &&array_column($r['votes'],'verdict')===['major','ok']&&$r['votes'][0]['comment']===$major['comment']
-        &&$r['votes'][0]['improvement']===$major['improvement']&&$call(1,'queue')===$a);
-    preparedReplyCheck('original manager can also review',$call(1,'vote',$ok)['ok']);
+    preparedReplyCheck('second review followed by disagreement',$call(5,'vote',$ok)['ok']&&$count()===2);
+    $r=$call(2,'overview')['cases'][0];
+    preparedReplyCheck('owner sees comments, disagreement and correction while remaining reviewers stay blind',
+        $r['disputed']&&$r['pending']===2&&array_column($r['votes'],'verdict')===['major','ok']
+        &&$r['votes'][0]['comment']===$major['comment']&&$r['votes'][0]['improvement']===$major['improvement']
+        &&$call(1,'queue')===$a&&$call(8,'queue')===$a);
+
+    $changed=$save([1,5,9,10],1);
+    $r=$changed['cases'][0];
+    preparedReplyCheck('team change retains prior votes but only current reviewers can be pending',
+        $changed['team_revision']===2&&$r['pending']===3&&count($r['waiting'])===3
+        &&array_column($r['votes'],'verdict')===['major','ok']&&$count()===2&&$call(9,'queue')===$a&&$call(10,'queue')===$a);
+    preparedReplyCheck('replacement immediately revokes both completed and pending readers, including an open ballot',
+        !$call(4,'queue')['ok']&&!$call(8,'queue')['ok']&&!$call(8,'vote',$ok)['ok']&&$count()===2);
+    $restored=$save($team,2);
+    preparedReplyCheck('returning reviewers keep their own progress and cannot vote twice',
+        $restored['cases'][0]['pending']===2&&$call(4,'queue')['completed']===1&&$call(4,'queue')['items']===[]
+        &&!$call(4,'vote',$ok)['ok']&&$call(8,'queue')===$a&&!$call(9,'vote',$ok)['ok']&&$count()===2);
+    preparedReplyCheck('original manager and fourth reviewer can both review',$call(1,'vote',$ok)['ok']&&$call(8,'vote',$ok)['ok']);
     $final=$call(2,'overview')['cases'][0];
-    preparedReplyCheck('three votes with participation marked and no pending tasks',
-        $final['disputed']&&!$final['pending']&&$final['waiting']===[]&&array_column($final['votes'],'participant')===[true,false,false]);
+    preparedReplyCheck('four votes with participation marked and no pending tasks',
+        $count()===4&&$final['disputed']&&!$final['pending']&&$final['waiting']===[]
+        &&array_column($final['votes'],'participant')===[true,false,false,false]);
     preparedReplyCheck('no customer, assignment owner, read marker or event mutations',
         preparedReplySourceState($pdo)===$initial&&!$pdo->inTransaction());
     $pdo->exec("UPDATE manager_ghost_modes SET result_kind='fallback'");
-    preparedReplyCheck('source no longer confirmed prevents replay of verdicts',!$assign()&&$call(2,'overview')['cases']===[]);
+    $withdrawn=$call(2,'overview');
+    preparedReplyCheck('withdrawn Sol provenance removes the case and its verdicts from the report',
+        $withdrawn['ok']&&$withdrawn['cases']===[]&&$withdrawn['total']===0&&$count()===4);
 
     $pdo=ghostReviewTeam();
-    $job=$pdo->query('SELECT job_id FROM manager_prepared_replies')->fetchColumn();
-    $pdo->exec("UPDATE managers SET is_active=0 WHERE id=5");
-    preparedReplyCheck('incomplete team cannot cause a partial assignment',
-        !ManagerGhostReviewService::autoAssign($job)&&!$count()&&$call(2,'overview')['team_size']===2);
-    $pdo->exec("UPDATE managers SET is_active=1 WHERE id=5; INSERT INTO manager_projects VALUES(6,1)");
-    preparedReplyCheck('extra account is never silently selected or dropped',
-        !ManagerGhostReviewService::autoAssign($job)&&!$count()&&$call(2,'overview')['team_size']===4);
-    $pdo->exec('DELETE FROM manager_projects WHERE manager_id=6');
-    if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'){
-        $pdo->exec("CREATE TRIGGER reject_second BEFORE INSERT ON manager_ghost_reviews WHEN NEW.reviewer_id=4
-            BEGIN SELECT RAISE(FAIL,'simulate unavailable review store'); END");
-        $failed=false;
-        try {ManagerGhostReviewService::autoAssign($job);}catch(PDOException $e){$failed=true;}
-        preparedReplyCheck('failed second assignment rolls back the first',$failed&&!$count()&&!$pdo->inTransaction());
-        $pdo->exec('DROP TRIGGER reject_second');
-    }
-    $old=gmdate('Y-m-d H:i:s',time()-600);
-    $pdo->exec("UPDATE manager_prepared_replies SET prepared_at='$old'");
-    preparedReplyCheck('scheduled repair never imports old conversations',
-        ManagerGhostReviewService::recoverRecent()['review_recovered']===0&&!$count());
-    $now=gmdate('Y-m-d H:i:s');
-    $pdo->exec("UPDATE manager_prepared_replies SET prepared_at='$now'");
-    preparedReplyCheck('next tick retries a recent missing assignment once for the complete team',
-        ManagerGhostReviewService::recoverRecent()===['review_recovered'=>1,'review_skipped'=>0,'review_errors'=>0]
-        &&$count()===3&&ManagerGhostReviewService::recoverRecent()['review_recovered']===0);
-    $case=array_intersect_key($call(4,'queue')['items'][0],$case);
-    $pdo->exec("DELETE FROM manager_projects WHERE manager_id=4;
-        UPDATE managers SET is_active=0 WHERE id=5");
+    $old=$save($team,0)['cases'][0];
+    $pdo->exec("DELETE FROM manager_projects WHERE manager_id=4; UPDATE managers SET is_active=0 WHERE id=5");
     foreach([4,5] as $actor){
         preparedReplyCheck('account and project rechecked before displaying and voting',
-            empty($call($actor,'queue')['items'])&&!$call($actor,'vote',$case+$ok)['ok']);
+            !$call($actor,'queue')['ok']&&!$call($actor,'vote',$accept($old))['ok']);
     }
-    $pending=$call(2,'overview')['cases'][0];
-    preparedReplyCheck('owner sees inaccessible assignments',$pending['unavailable']===2&&count($pending['waiting'])===1&&$pending['pending']===3);
+    $incomplete=$call(2,'overview');
+    preparedReplyCheck('incomplete team retains access for remaining reviewers without silently selecting replacements',
+        $incomplete['team_state']==='incomplete'&&count($incomplete['cases'])===1&&!$call(9,'queue')['ok']
+        &&$incomplete['cases'][0]['pending']===4&&$incomplete['cases'][0]['unavailable']===2
+        &&$call(1,'vote',$accept($old))['ok']&&$call(8,'queue')['items'][0]['id']===$old['id']);
     $pdo->exec("INSERT INTO manager_projects VALUES(4,1); UPDATE managers SET is_active=1 WHERE id=5;
         INSERT INTO conversation_sources(id,project_id,display_name,is_active,primary_group_id,fallback_mode)
             VALUES(40,1,'Закрытая группа',1,17,'none');
+        INSERT INTO manager_group_members VALUES(1,17),(8,17);
         UPDATE conversations SET source_id=40");
-    preparedReplyCheck('changed source and restricted group refuse old review',
-        empty($call(4,'queue')['items'])&&!$call(4,'vote',$case+$ok)['ok']&&$call(2,'overview')['cases']===[]);
-    $pdo->exec("DELETE FROM manager_ghost_reviews");
-    preparedReplyCheck('no assignment when routing denies a reviewer',!ManagerGhostReviewService::autoAssign($job)&&!$count());
+    $updated=$call(2,'overview')['cases'][0];
+    preparedReplyCheck('changed source hides old votes while the owner still sees the updated case',
+        $updated['id']===$old['id']&&$updated['revision']!==$old['revision']&&$updated['votes']===[]&&$count()===1);
+    preparedReplyCheck('a changed revision does not let the same reviewer grade the job twice',
+        $call(1,'queue')['items']===[]&&!$call(1,'vote',$accept($updated))['ok']&&$count()===1);
+    preparedReplyCheck('restricted group blocks unauthorized readers and stale ballots even with project access',
+        $call(4,'queue')['items']===[]&&!$call(4,'vote',$accept($updated))['ok']
+        &&!$call(8,'vote',$accept($old))['ok']&&$call(8,'queue')['items'][0]['revision']===$updated['revision']);
+    $pdo->exec("DELETE FROM manager_group_members WHERE manager_id=8");
+    preparedReplyCheck('routing access is checked again on vote and owner access remains independent',
+        !$call(8,'vote',$accept($updated))['ok']&&$call(8,'queue')['items']===[]&&count($call(2,'overview')['cases'])===1);
 
     $pdo=ghostReviewTeam();
-    $job=$pdo->query('SELECT job_id FROM manager_prepared_replies')->fetchColumn();
-    ManagerGhostReviewService::autoAssign($job);
+    $pdo->exec("UPDATE manager_prepared_replies SET prepared_at='2024-01-01 10:00:00',expires_at='2024-01-02 10:00:00'");
+    $save($team,0);
     $first=$call(1,'queue')['items'][0];
-    $pdo->exec("INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
-        SELECT 3,101,'inbound','customer','А если нужна страховка для спорта?',created_at,channel,metadata_json FROM messages WHERE id=2");
-    $newJob=ManagerAutomaticDraftService::request(101,3);
-    $run=ManagerAutomaticDraftService::run($newJob,true,static fn()=>['next_action'=>'clarify','draft'=>'Какие занятия запланированы?']);
-    preparedReplyCheck('worker automatically assigns a new Sol answer to all three before owner opens report',
-        $run['state']==='ready'&&$count()===6&&$call(4,'queue')['items']===[$first]);
+    $generate=static function(int $id)use(&$pdo): array {
+        $pdo->exec("INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
+            SELECT $id,101,'inbound','customer','А если нужна страховка для спорта $id?',created_at,channel,metadata_json FROM messages WHERE id=2");
+        $job=ManagerAutomaticDraftService::request(101,$id);
+        return ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>'Какие занятия запланированы?']);
+    };
+    $run=$generate(3);
+    preparedReplyCheck('both expired and new Sol replies appear without preallocating votes or opening the report',
+        $run['state']==='ready'&&!$count()&&$call(4,'queue')['items']===[$first]&&$call(4,'queue')['remaining']===2);
     $pdo->executed=[];
+    $writes=$pdo->cacheWrites;
     $pdo->guard=true;
     $queue=$call(4,'queue');
-    $pdo->guard=false;
     $packets=array_filter($pdo->executed,static fn(string $sql)=>str_contains($sql,'CAST(i.packet_json AS'));
+    $report=$call(2,'overview');
+    $pdo->guard=false;
+    preparedReplyCheck('queue and report reads leave source, team, cache and review storage untouched',
+        $queue['ok']&&$report['ok']&&$report['total']===2&&$writes===$pdo->cacheWrites
+        &&$pdo->sourceWriteAttempts===0&&!$count()&&!$pdo->inTransaction());
     preparedReplyCheck('only the head packet is opened and revalidated, never the follow-up just to count it',
         $queue['remaining']===2&&$queue['items']===[$first]&&count($packets)===2);
-    preparedReplyCheck('revalidation resolves the assigned job before locking a draft',
-        (bool)array_filter($pdo->executed,static fn(string $sql)=>str_contains($sql,'p.job_id=? AND p.ghost_id=?')));
-    $next=$call(2,'overview')['cases'][0];
+    $next=$report['cases'][0];
     preparedReplyCheck('later generation cannot be voted ahead of its predecessor',
-        $next['id']!==$first['id']&&!$call(1,'vote',array_intersect_key($next,$case)+$ok)['ok']);
-    $pdo->exec("UPDATE manager_ghost_modes SET result_kind='fallback' WHERE job_id='$job'");
+        $next['id']!==$first['id']&&!$call(1,'vote',$accept($next))['ok']&&!$count());
+    $pdo->exec("UPDATE manager_ghost_modes SET result_kind='fallback' WHERE job_id IN
+        (SELECT job_id FROM manager_prepared_replies WHERE latest_message_id=2)");
     preparedReplyCheck('a withdrawn earlier result does not permanently block later valid replies',
         $call(4,'queue')['items'][0]['id']===$next['id']);
-    $pdo->exec("UPDATE manager_ghost_modes SET result_kind='sol' WHERE job_id='$job'");
-    foreach([1,4,5] as $id){
+    $pdo->exec("UPDATE manager_ghost_modes SET result_kind='sol'");
+    foreach($team as $id){
         preparedReplyCheck('same follow-up unlocks independently after the earlier vote',
-            $call($id,'vote',array_intersect_key($first,$case)+$ok)['ok']&&$call($id,'queue')['items'][0]['id']===$next['id']);
+            $call($id,'vote',$accept($first))['ok']&&$call($id,'queue')['items'][0]['id']===$next['id']);
     }
-    preparedReplyCheck('matching votes do not cause a dispute',!$call(2,'overview')['cases'][1]['disputed']);
+    preparedReplyCheck('matching votes do not cause a dispute',!$call(2,'overview')['cases'][1]['disputed']&&$count()===4);
     if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'){
-        $pdo->exec("CREATE TRIGGER reject_review BEFORE INSERT ON manager_ghost_reviews
-            BEGIN SELECT RAISE(FAIL,'simulate unavailable review store'); END;
-            INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
-            SELECT 4,101,'inbound','customer','Только плавание с инструктором.',created_at,channel,metadata_json FROM messages WHERE id=3");
-        $latest=ManagerAutomaticDraftService::request(101,4);
-        $run=ManagerAutomaticDraftService::run($latest,true,static fn()=>['next_action'=>'clarify','draft'=>'В какой стране планируете плавать?']);
-        preparedReplyCheck('review outage cannot suppress a completed reply',
-            $run['state']==='ready'&&$count()===6&&ManagerGhostReviewService::recoverRecent()['review_errors']===1);
+        $pdo->exec("CREATE TRIGGER reject_review AFTER INSERT ON manager_ghost_reviews
+            BEGIN SELECT RAISE(FAIL,'simulate unavailable review store'); END");
+        $run=$generate(4);
+        preparedReplyCheck('vote outage cannot suppress a completed reply or mark an unsuccessful vote complete',
+            $run['state']==='ready'&&$call(2,'overview')['total']===3&&!$call(4,'vote',$accept($next))['ok']
+            &&!$pdo->inTransaction()&&$count()===4&&$call(4,'queue')['items'][0]['id']===$next['id']);
         $pdo->exec('DROP TRIGGER reject_review');
-        preparedReplyCheck('tick restores the group without a new model call',
-            ManagerGhostReviewService::recoverRecent()['review_recovered']===1&&$count()===9);
+        preparedReplyCheck('retry after storage recovery advances the queue exactly once',
+            $call(4,'vote',$accept($next))['ok']&&$count()===5&&$call(4,'queue')['remaining']===1);
     }
 
-    // An empty Sol decision can now yield a local, visible check_offer answer.
-    // The automatic worker and the repair tick must agree on who wrote it.
+    // Exercise pagination across tied timestamps using real synthetic worker receipts.
+    for($i=5;$i<=29;++$i)$generate($i);
+    $pdo->exec("UPDATE manager_prepared_replies SET prepared_at='2025-01-01 00:00:00'");
+    $all=$pdo->query('SELECT ghost_id FROM manager_prepared_replies ORDER BY latest_message_id DESC')->fetchAll(PDO::FETCH_COLUMN);
+    $page=$call(2,'overview');
+    preparedReplyCheck('archive report exposes the first 25 cases and a continuation cursor',
+        $page['total']===count($all)&&count($page['cases'])===25&&is_string($page['next_cursor'])&&$page['next_cursor']!=='');
+    $last=$call(2,'overview',['cursor'=>$page['next_cursor']]);
+    preparedReplyCheck('paging by cursor preserves all tied cases in order, including the oldest',
+        $last['total']===count($all)&&$last['next_cursor']===null
+        &&array_column([...$page['cases'],...$last['cases']],'id')===$all);
+    preparedReplyCheck('invalid report cursor rejected',!$call(2,'overview',['cursor'=>'invalid!'])['ok']);
+
+    $pdo=ghostReviewTeam();
+    $save($team,0);
+    $prior=$call(4,'queue')['items'][0];
+    $generate(3);
+    $pdo->exec("UPDATE manager_ghost_modes SET result_kind='fallback' WHERE job_id IN
+        (SELECT job_id FROM manager_prepared_replies WHERE latest_message_id=2)");
+    $later=$call(4,'queue')['items'][0];
+    preparedReplyCheck('review a follow-up when its predecessor was withdrawn',$call(4,'vote',$accept($later))['ok']);
+    $pdo->exec("UPDATE manager_ghost_modes SET result_kind='sol'");
+    $restored=$call(2,'overview')['cases'][1];
+    preparedReplyCheck('restored earlier card is unavailable for users who graded the follow-up',
+        !$call(4,'vote',$accept($prior))['ok']&&$call(4,'queue')['items']===[]
+        &&$restored['unavailable']===1&&count($restored['waiting'])===3);
+
     $pdo=ghostReviewTeam('fallback');
+    $save($team,0);
     $pdo->exec("INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
         SELECT 3,101,'inbound','customer','Как убедиться, что вы не мошенники?',created_at,channel,metadata_json FROM messages WHERE id=2");
     $check=ManagerAutomaticDraftService::request(101,3);
@@ -173,5 +284,5 @@ if(!function_exists('ghostReviewTeam')){
     $shown=ManagerAutomaticDraftService::suggestion(101,1,3);
     preparedReplyCheck('local advice after empty Sol check remains visible but never enters human Sol review',
         $run['state']==='ready'&&$run['fallback']===1&&!empty($shown['draft'])&&!$count()
-        &&ManagerGhostReviewService::recoverRecent()['review_recovered']===0&&!$count()&&$call(4,'queue')['items']===[]);
+        &&$call(2,'overview')['total']===0&&$call(4,'queue')['items']===[]);
 })();
