@@ -101,7 +101,7 @@ final class GhostEventsQualityReader
                 $tiers[$tier][$key]+=$value;
             }
             foreach(['served_tier','result_kind','focus_cabinet'] as $field){
-                $label=$job[$field]??'unknown';
+                $label=$field==='result_kind'?$kind:($job[$field]??'unknown');
                 if($field==='served_tier'&&$tier==='none')$label='none';
                 if(!isset($tiers[$tier][$field][$label]))$label='unknown';
                 ++$tiers[$tier][$field][$label];

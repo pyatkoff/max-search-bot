@@ -103,7 +103,7 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $mode->execute([$job(4),'default','default','sol',null]);
     $mode->execute([$job(5),'fast',null,'fallback','manager2']);
     $mode->execute([$job(6),'none',null,'local','manager3']);
-    $mode->execute([$job(7),'invalid','PRIVATE_TIER','PRIVATE_KIND','PRIVATE_']);
+    $mode->execute([$job(7),'invalid','PRIVATE_TIER','sol','PRIVATE_']);
     $mode->execute([$job(11),'fast','fast','no_draft','manager3']);
     foreach([1,2,14,15,16,17,18,19] as $cid)$prepare(20+$cid,$t,2,true,$cid);
     $inputId=15000000;
@@ -159,6 +159,8 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
         &&$marked['by_requested_tier']['unknown']['generated']===1
         &&$empty['by_requested_tier']['fast'][$ready]['within_5s_rate']===null,
         'ghost_modes_only_verified_drafts_separate_untracked_from_local');
+    $check($tiers['unknown']['result_kind']['sol']===0&&$tiers['unknown']['result_kind']['unknown']===4,
+        'ghost_invalid_mode_uses_same_unknown_outcome_in_both_breakdowns');
     $fast=$tiers['fast'];$normal=$tiers['default'];$none=$tiers['none'];
     $stages=$fast['stages_seconds']??[];
     $check(($stages['measured']??null)===1&&$stages['unmeasured']===1
