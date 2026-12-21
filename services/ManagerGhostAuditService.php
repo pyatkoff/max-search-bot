@@ -168,7 +168,7 @@ final class ManagerGhostAuditService
         return ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark($text);
     }
 
-    private static function context(array $input): array
+    public static function context(array $input): array
     {
         $context=['messages'=>[],'history_incomplete'=>($input['history_incomplete']??false)===true,
             'media_unread'=>($input['media_unread']??false)===true,'origin_post'=>null];
