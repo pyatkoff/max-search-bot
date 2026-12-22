@@ -40,11 +40,8 @@ header("Content-Security-Policy: default-src 'self'; base-uri 'none'; frame-ance
         <p class="hint">Оцените подсказку по диалогу до ответа Сола. Коллеги проверят её независимо.</p>
         <div class="choices"></div>
       </fieldset>
-      <label id="reason-field" hidden>Основная причина
-        <select name="reason"><option value="">Выберите причину</option></select>
-      </label>
       <label>Комментарий <span class="optional">(необязательно)</span>
-        <textarea name="comment" rows="3" maxlength="1000" placeholder="Что получилось или что стоит исправить?"></textarea>
+        <textarea name="comment" rows="2" maxlength="1000" placeholder="Что хотите отметить?"></textarea>
       </label>
       <details>
         <summary>Предложить свой вариант</summary>
@@ -52,7 +49,7 @@ header("Content-Security-Policy: default-src 'self'; base-uri 'none'; frame-ance
           <textarea name="improvement" rows="3" maxlength="1000"></textarea>
         </label>
       </details>
-      <p class="hint">Без имён и контактов. Оценку увидит владелец, турист ничего не получит.</p>
+      <p class="hint">Без имён и контактов. Оценку увидят администраторы проекта. Турист ничего не получит.</p>
       <button class="primary" type="submit">Сохранить оценку</button>
     </form>
   </template>

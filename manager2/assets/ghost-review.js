@@ -9,7 +9,8 @@
     critical: ['Отправлять опасно', 'Риск для туриста, денег или приватности.'],
     insufficient: ['Не хватает данных', 'По этому фрагменту нельзя оценить ответ.']
   };
-  const reasons = {
+  // Previously submitted votes may include a category.
+  const legacyReasons = {
     context: 'Контекст и условия поездки', question: 'Лишний или повторный вопрос',
     facts: 'Факты, цена или наличие', promise: 'Обещание без оснований',
     step: 'Ответ по существу и следующий шаг', style: 'Стиль и ясность', other: 'Другое'
@@ -152,38 +153,42 @@
   }
   function evaluation(item) {
     const form = $('vote-template').content.firstElementChild.cloneNode(true);
-    const {reason, comment, improvement} = form.elements;
+    const {comment, improvement} = form.elements;
+    const prompts = {
+      ok: comment.placeholder,
+      minor: 'Что стоит поправить?',
+      major: 'Что упустил Сол?',
+      critical: 'Чем опасен такой ответ?',
+      insufficient: 'Каких данных не хватает?'
+    };
     for (const [value, [title, hint]] of Object.entries(verdicts)) {
       const node = choice(value, title, hint);
       const input = node.querySelector('input');
       input.addEventListener('change', () => {
-        const needed = value !== 'ok';
-        reason.required = comment.required = needed;
-        form.querySelector('#reason-field').hidden = !needed;
-        form.querySelector('.optional').hidden = needed;
+        comment.required = value !== 'ok';
+        comment.placeholder = prompts[value];
+        form.querySelector('.optional').textContent = comment.required ? '(обязательно)' : '(необязательно)';
         comment.setCustomValidity('');
       });
       form.querySelector('.choices').append(node);
     }
-    for (const [value, label] of Object.entries(reasons)) reason.add(new Option(label, value));
     comment.addEventListener('input', () => comment.setCustomValidity(''));
     form.addEventListener('submit', event => {
       event.preventDefault();
       const verdict = form.elements.verdict.value;
-      if (verdict !== 'ok' && !comment.value.trim()) {
+      if (verdict !== 'ok' && !/[\p{L}\p{N}]/u.test(comment.value)) {
         comment.setCustomValidity('Объясните, почему выбрали эту оценку.');
         comment.reportValidity();
         return;
       }
-      void submitVote(item, {verdict, reason: verdict === 'ok' ? 'none' : reason.value,
-        comment: comment.value.trim(), improvement: improvement.value.trim()});
+      void submitVote(item, {verdict, comment: comment.value.trim(), improvement: improvement.value.trim()});
     });
     return form;
   }
 
   function switchView(archive) {
     if (archive === inArchive || saving || !identity?.owner || !identity.reviewer) return;
-    const changed = [...work.querySelectorAll('input, textarea, select')].some(control => {
+    const changed = [...work.querySelectorAll('input, textarea')].some(control => {
       if (control.type === 'checkbox' || control.type === 'radio') return control.checked !== control.defaultChecked;
       return control.value !== (control.defaultValue || '');
     });
@@ -269,7 +274,7 @@
       block.append(heading);
       if (vote.participant) block.append(el('p', 'Участник переписки или уже видел подсказку', 'hint'));
       block.append(el('p', verdicts[vote.verdict][0]));
-      if (vote.reason !== 'none') block.append(el('p', reasons[vote.reason], 'hint'));
+      if (legacyReasons[vote.reason]) block.append(el('p', legacyReasons[vote.reason], 'hint'));
       if (vote.comment) block.append(el('p', vote.comment, 'text'));
       if (vote.improvement) block.append(el('b', 'Вариант ответа'), el('p', vote.improvement, 'text'));
       card.append(block);
