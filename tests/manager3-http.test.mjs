@@ -94,6 +94,12 @@ if (isset($_SERVER['HTTP_X_TEST_MEDIA'])) {
 }
 if (isset($_SERVER['HTTP_X_TEST_OTHER_OWNER'])) $pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=101");
 if (isset($_SERVER['HTTP_X_TEST_DEMOTED'])) $pdo->mutate("UPDATE managers SET role='manager' WHERE id IN (2,3)");
+if ((json_decode(file_get_contents('php://input'),true)['action']??null)==='ideas') {
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome TEXT;
+        ALTER TABLE conversation_events ADD COLUMN actor_id TEXT;
+        CREATE TABLE manager_task_promises(task_id INTEGER UNIQUE,conversation_id INTEGER,kind TEXT)");
+    if (!isset($_SERVER['HTTP_X_TEST_RACE'])) $pdo->mutate('PRAGMA query_only=ON');
+}
 register_shutdown_function(static function()use($pdo,$writes){
     if ($pdo->sourceWriteAttempts || $pdo->cacheWrites!==$writes) error_log('UNEXPECTED_WRITE');
 });
@@ -492,6 +498,7 @@ test('session admission discloses only the existing credentials to an active sam
     assert.equal(r.status,status);
     assert.equal(r.headers.get('X-Manager3-Read'),r.ok?'1':null);
     assert.equal(r.headers.get('X-Manager3-Ghost-Watch'),r.ok?'1':null);
+    assert.equal(r.headers.get('X-Manager3-Ideas'),r.ok?'1':null);
     assert.equal(r.headers.get('cache-control'),'no-store');
     assert.equal(r.headers.get('X-Manager3-Transcript'),null);
     assert.equal(r.headers.get('set-cookie'),null);
@@ -521,6 +528,45 @@ test('session admission discloses only the existing credentials to an active sam
   assert.deepEqual(await check(200),{ok:true,...owner});
   await login(99);
   await check(403);
+});
+
+test('Manager3 Ideas uses the admitted owner, never returns draft text, and rechecks access', async t=>{
+  const base=await fixture(t);
+  const login=await fetch(base+'/manager/test-login',{method:'POST',body:JSON.stringify({id:1})});
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  const headers={Cookie:cookie,'Content-Type':'application/json','X-Manager3-Read':'1','Sec-Fetch-Site':'same-origin'};
+  const read=async (body,status=200,extra={})=>{
+    const r=await fetch(base+'/manager/manager3-read.php',{method:'POST',headers:{...headers,...extra},
+      body:JSON.stringify(body)});
+    assert.equal(r.status,status);
+    assert.equal(r.headers.get('X-Manager3-Ideas'),r.ok&&body.action==='session'?'1':null);
+    assert.equal(r.headers.get('cache-control'),'no-store');
+    assert.equal(r.headers.get('set-cookie'),null);
+    assert.equal(r.headers.get('X-Manager3-Transcript'),null);
+    const data=await r.json();
+    if(!r.ok) assert.deepEqual(data,{ok:false,error:'unavailable'});
+    return data;
+  };
+  const {csrf,binding}=await read({action:'session'});
+  const ideas={action:'ideas',csrf};
+  await read(ideas,403);
+  headers['X-Manager3-Binding']=binding;
+  await read({...ideas,viewer_id:2},400);
+  await read({...ideas,csrf:'invalid'},403);
+  await read(ideas,403,{'X-Manager3-Binding':'0'.repeat(64)});
+  const pending=await read(ideas,200,{'X-Test-Pending':'1'});
+  assert.deepEqual(pending.conversations.map(row=>[row.id,row.idea]),[
+    [101,{action:'reply',reason:'incoming',ghost:false}]
+  ]);
+  const ready=await read(ideas);
+  assert.deepEqual(ready.conversations.map(row=>[row.id,row.idea]),[
+    [101,{action:'clarify',reason:'incoming',ghost:true}]
+  ]);
+  assert.doesNotMatch(JSON.stringify(ready),/Когда хотите вылететь|ghost_id|draft|purchase_30d_pct/);
+  assert.equal((await read({action:'inbox',csrf})).conversations[0].idea,undefined);
+  assert.deepEqual((await read(ideas,200,{'X-Test-Other-Owner':'1'})).conversations,[]);
+  await read(ideas,403,{'X-Test-Race':'moved'});
+  for (const race of ['button','edit']) await read(ideas,503,{'X-Test-Race':race});
 });
 
 // Only the small shared read layer is present. Add each projection to the
@@ -865,8 +911,11 @@ Manager3ReadHttp::serve(new TestHost());
     return response;
   };
   await request({action:'session',actor:7},400,'new');
-  const session=await (await request({action:'session'},200,'connected')).json();
+  const response=await request({action:'session'},200,'connected');
+  assert.equal(response.headers.get('X-Manager3-Ideas'),null);
+  const session=await response.json();
   assert.equal(session.actorId,7);
+  await request({action:'ideas',csrf:session.csrf},400,'connected');
   const inbox={action:'inbox',csrf:session.csrf};
   assert.deepEqual(await (await request(inbox,200,'read')).json(),{ok:true,viewer_id:7,has_more:false,conversations:[]});
   const conversation={...inbox,action:'conversation',conversation_id:9};

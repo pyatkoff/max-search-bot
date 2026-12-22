@@ -35,15 +35,16 @@ function fixture(options = {}) {
   let rows = [], messages = [];
   const reader = createManager3Reader({
     currentSession: () => ({...session}),
+    readIdeas: options.ideas,
     readGhostWatch: options.watch,
     canWatch: options.canWatch,
     readInbox(input) {
       calls.push(['list', input]);
       return options.inbox ? options.inbox(input) : list(11, 12);
     },
-    readConversation(input) {
+    readConversation(input, signal) {
       calls.push(['detail', input]);
-      return options.conversation ? options.conversation(input) : freeze(detail(input.conversation_id));
+      return options.conversation ? options.conversation(input, signal) : freeze(detail(input.conversation_id));
     },
     present(view) {
       views.push(view);
@@ -448,6 +449,229 @@ test('same actor and generation cannot reuse a row after the login binding chang
   assert.equal(f.calls.length, 1);
 });
 
+const idea = {action:'promise',reason:'soon',ghost:true,at:'2026-12-21T17:30:00Z',since:'2026-12-21T16:25:00Z'};
+function ideasPage(...ids) {
+  return freeze({...list(),has_more:true,conversations:ids.map(id=>({...row(id),next_action:'reply',
+    priority_reason:'recent',idea:{...idea,raw_score:99,draft:'PRIVATE'}}))});
+}
+
+test('Ideas admission is opt-in. The first read asks only for the selected server page', async () => {
+  const legacy=fixture();
+  assert.equal(legacy.reader.supportsIdeas(),false);
+  assert.equal(await legacy.reader.list('all',undefined,true),true);
+  assert.equal(await legacy.reader.refreshIdeas(assert.fail),false);
+  assert.deepEqual(legacy.calls,[['list',{queue:'all',project_key:'anytour'}]]);
+  const calls=[];
+  const f=fixture({ideas:(input,signal)=>{
+    calls.push(input);
+    assert.ok(signal instanceof AbortSignal);
+    return ideasPage(12,11);
+  }});
+  assert.equal(f.reader.supportsIdeas(),true);
+  assert.equal(await f.reader.refreshIdeas(assert.fail),false);
+  assert.equal(await f.reader.list('all',undefined,true),true);
+  assert.deepEqual(calls,[{queue:'all',project_key:'anytour'}]);
+  assert.deepEqual(f.calls,[]);
+  assert.deepEqual(f.views.map(v=>v.state),['loading-inbox','inbox']);
+  assert.equal(f.views.at(-1).ideas,true);
+  assert.deepEqual(f.rows.map(r=>r.id),[12,11]);
+  assert.deepEqual(f.rows[0].idea,idea);
+  assert.ok(Object.isFrozen(f.rows[0].idea));
+  assert.doesNotMatch(JSON.stringify(f.views),/PRIVATE|raw_score/);
+  assert.equal(await f.reader.list('all'),true);
+  assert.equal(calls.length,1);
+  assert.deepEqual(f.rows.map(r=>r.id),[11,12]);
+  assert.equal(Object.hasOwn(f.rows[0],'idea'),false);
+});
+
+test('invalid actions, reasons, Ghost flags and noncanonical deadlines cannot replace any of the page', async () => {
+  let value;
+  const f=fixture({ideas:()=>({...list(),conversations:[...ideasPage(11).conversations,{...row(13),idea:value}]})});
+  await f.reader.list('all');
+  const original=f.rows[0];
+  let applied=0;
+  for (value of [undefined,null,{}, {...idea,action:'send'}, {...idea,reason:'PRIVATE'}, {...idea,ghost:1},
+    {...idea,ghost:'true'}, {...idea,at:'2026-02-31T00:00:00Z'}, {...idea,since:'2026-12-21T10:00:00+03:00'}]) {
+    assert.equal(await f.reader.refreshIdeas(()=>applied++),false);
+  }
+  assert.equal(applied,0);
+  assert.equal(await f.reader.open(original),true);
+  assert.equal(await f.reader.list('all',original,true),false);
+  assert.deepEqual(f.views.at(-1),{state:'unavailable'});
+});
+
+test('trip Ideas preserve a Moscow calendar day and reject mismatched actions, clocks and Ghost flags', async () => {
+  const day='2028-02-29', valid=[], invalid=[];
+  for (const action of ['reply','clarify','check_offer','prepare_selection','check_booking','promise','task','assign','review']) {
+    const current={...idea,action,reason:'new_request'};
+    valid.push(current);
+    invalid.push({...current,day});
+  }
+  const pairs={reprice:['near_departure','later_departure'],ask_review:['returned'],
+    early_booking:['early_interest','past_early'],new_year:['holiday_interest']};
+  for (const [action,allowed] of Object.entries(pairs)) {
+    const dated=['reprice','ask_review'].includes(action);
+    for (const reason of ['waiting','new_request',...Object.values(pairs).flat()]) {
+      const summary={action,reason,ghost:false};
+      const current=dated?{...summary,day}:summary;
+      if (!allowed.includes(reason)) {
+        invalid.push(current);
+        continue;
+      }
+      valid.push(current);
+      invalid.push({...summary,action:'reply'},dated?summary:{...summary,day},
+        {...current,ghost:true},{...current,ghost:0},{...current,at:idea.at},{...current,since:idea.since},
+        {...current,at:null},{...current,since:null});
+      if (dated) for (const badDay of [null,20280229,'0000-01-01','2100-02-29','2028-04-31','2028-2-29',
+        '2028-13-01',day+'T00:00:00Z',day+'\n']) invalid.push({...summary,day:badDay});
+    }
+  }
+  let page=valid;
+  const f=fixture({ideas:()=>({...list(),conversations:page.map((summary,i)=>({...row(i+1),
+    message_day:'2027-12-30',idea:{...summary,draft:'PRIVATE',score:100}}))})});
+  assert.equal(await f.reader.list('all',undefined,true),true);
+  assert.deepEqual(f.rows.map(r=>r.idea),valid);
+  assert.ok(f.rows.every(r=>r.day==='2027-12-30' && Object.isFrozen(r.idea)));
+  let applied=0;
+  for (const bad of invalid) {
+    page=[valid[0],bad];
+    assert.equal(await f.reader.refreshIdeas(()=>applied++),false,JSON.stringify(bad));
+  }
+  assert.equal(applied,0);
+});
+
+test('a ranked refresh preserves the active transcript and accepts only current list rows', async () => {
+  let page=ideasPage(12,11);
+  const signals=[];
+  const f=fixture({ideas:()=>page,conversation:({conversation_id:id},signal)=>{
+    signals.push(signal);
+    return detail(id);
+  }});
+  await f.reader.list('all',undefined,true);
+  const [a,b]=f.rows;
+  await f.reader.open(a);
+  const transcript=f.views.at(-1);
+  let side;
+  page=ideasPage(11,14);
+  assert.equal(await f.reader.refreshIdeas(v=>{side=v}),true);
+  assert.equal(side.state,'ideas');
+  assert.equal(side.hasMore,true);
+  assert.deepEqual(side.rows.map(r=>r.id),[11,14]);
+  assert.equal(side.rows[0],b);
+  assert.equal(f.views.at(-1),transcript);
+  assert.deepEqual(signals.map(signal=>signal.aborted),[false]);
+  assert.equal(f.reader.isCurrent(a),true);
+  assert.equal(await f.reader.open(a),true);
+  assert.equal(await f.reader.open(side.rows[1]),true);
+  assert.equal(await f.reader.open(a),false);
+  assert.equal(signals.length,3);
+});
+
+test('changes to Ghost or the deadline replace old rows. Returning to Dialogues keeps the open selection', async () => {
+  let page=ideasPage(21);
+  const f=fixture({ideas:()=>page});
+  await f.reader.list('all',undefined,true);
+  const [selected]=f.rows;
+  await f.reader.open(selected);
+  let previous=selected;
+  for (const summary of [{...idea,ghost:false},{...idea,ghost:false,at:'2026-12-21T18:35:00Z'}]) {
+    page={...page,conversations:[{...page.conversations[0],idea:summary}]};
+    let updated;
+    assert.equal(await f.reader.refreshIdeas(v=>{updated=v.rows[0]}),true);
+    assert.notEqual(updated,previous);
+    assert.deepEqual(updated.idea,summary);
+    previous=updated;
+  }
+  let ordinary;
+  assert.equal(await f.reader.refreshInbox(v=>{ordinary=v}),true);
+  assert.equal(ordinary.state,'inbox');
+  assert.deepEqual(ordinary.rows.map(r=>r.id),[11,12]);
+  assert.equal(f.reader.isCurrent(selected),true);
+  assert.equal(await f.reader.list('all',selected,true),true);
+  assert.equal(f.reader.isCurrent(selected),false);
+  assert.equal(f.rows[0].id,21);
+});
+
+test('Back during a transcript reload still accepts its exact row after the list replaced it', async () => {
+  const pending=delayed(), details=[detail(11),pending.promise];
+  const f=fixture({ideas:()=>ideasPage(11),conversation:()=>details.shift()});
+  await f.reader.list('all');
+  const [selected]=f.rows;
+  await f.reader.open(selected);
+  let replacement;
+  assert.equal(await f.reader.refreshIdeas(v=>{replacement=v.rows[0]}),true);
+  assert.equal(replacement.id,selected.id);
+  assert.notEqual(replacement,selected);
+  const reload=f.reader.open(selected);
+  assert.equal(f.views.at(-1).state,'loading-conversation');
+  assert.equal(f.reader.isCurrent(selected),false);
+  assert.equal(await f.reader.list('all',selected,true),true);
+  assert.equal(await reload,false);
+  pending.resolve(detail(11));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.views.at(-1).state,'inbox');
+  assert.equal(f.views.at(-1).ideas,true);
+  assert.equal(f.views.some(v=>v.state==='unavailable'),false);
+  assert.equal(await f.reader.open(selected),false);
+});
+
+test('a rejected or failed refresh grants no new row capability and preserves active content', async () => {
+  for (const failure of [true,false]) {
+    const f=fixture({ideas:()=> {
+      if (failure) throw new Error('PRIVATE');
+      return ideasPage(13);
+    }});
+    await f.reader.list('all');
+    const [a,b]=f.rows;
+    await f.reader.open(a);
+    let proposed;
+    assert.equal(await f.reader.refreshIdeas(v=>{proposed=v.rows[0];return false}),false);
+    assert.ok(f.reader.isCurrent(a));
+    assert.equal(await f.reader.open(b),true);
+    if (!failure) assert.equal(await f.reader.open(proposed),false);
+    assert.deepEqual(f.calls.map(([kind])=>kind),['list','detail','detail']);
+  }
+});
+
+test('manual navigation, newer refreshes, caller cancellation and revocation suppress even a late refusal', async () => {
+  for (const operation of ['open','list','clear','refresh','abort']) {
+    const pending=delayed(), caller=new AbortController();
+    let signal, applied=0;
+    const f=fixture({ideas:(input,s)=>{signal=s;return pending.promise}});
+    await f.reader.list('all');
+    const task=f.reader.refreshIdeas(()=>applied++,caller.signal);
+    if (operation==='open') await f.reader.open(f.rows[0]);
+    if (operation==='list') await f.reader.list('all');
+    if (operation==='clear') f.reader.clear();
+    if (operation==='refresh') assert.equal(await f.reader.refreshInbox(()=>true),true);
+    if (operation==='abort') caller.abort();
+    assert.ok(signal.aborted,operation);
+    assert.equal(await task,false);
+    const view=f.views.at(-1);
+    pending.resolve({...ideasPage(11),viewer_id:8});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(applied,0);
+    assert.equal(f.views.at(-1),view);
+  }
+});
+
+test('background reads revoke access on a different viewer or login even after a network error', async () => {
+  for (const phase of ['viewer','binding','failure']) {
+    const pending=delayed();
+    const f=fixture({ideas:()=>pending.promise});
+    await f.reader.list('all');
+    const [selected]=f.rows;
+    await f.reader.open(selected);
+    const task=f.reader.refreshIdeas(assert.fail);
+    if (phase!=='viewer') f.session.binding='c'.repeat(64);
+    if (phase==='failure') pending.reject(new Error('PRIVATE'));
+    else pending.resolve({...ideasPage(11),viewer_id:phase==='viewer'?8:7});
+    assert.equal(await task,false);
+    assert.deepEqual(f.views.at(-1),{state:'unavailable'});
+    assert.equal(f.reader.isCurrent(selected),false);
+  }
+});
+
 const startTime = Date.UTC(2026,11,12,12,0,0);
 function recent(id=11, ready=false) {
   const data=detail(id);
@@ -464,6 +688,30 @@ async function advance(t,ms) {
   t.mock.timers.tick(ms);
   await new Promise(resolve=>setImmediate(resolve));
 }
+
+test('the selected Ghost watch can finish during a pending Ideas read and outlive a reorder',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  const pending=delayed(), probes=[], reads=[recent(),recent(11,true)];
+  const f=fixture({ideas:()=>pending.promise,conversation:()=>reads.shift(),watch:input=>{
+    probes.push(input.conversation_id);
+    return {ok:true,changed:false,ready:true};
+  }});
+  await f.reader.list('all');
+  const [selected]=f.rows;
+  await f.reader.open(selected);
+  const reading=f.reader.refreshIdeas(()=>true);
+  await advance(t,500);
+  const latest=f.views.at(-1);
+  assert.equal(latest.ghost.text,'Даты?');
+  pending.resolve(ideasPage(12));
+  assert.equal(await reading,true);
+  assert.equal(f.reader.isCurrent(selected),true);
+  await advance(t,900);
+  assert.deepEqual(probes,[11,11]);
+  assert.equal(f.views.at(-1),latest);
+  assert.deepEqual(f.calls.map(([kind])=>kind),['list','detail','detail']);
+  f.reader.clear();
+});
 
 test('live watch sees a new message beyond two minutes and follows its late Ghost without another open',async t=>{
   t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});

@@ -892,6 +892,18 @@ final class ManagerPreparedReplyService
         ]);
     }
 
+    /** Shared with the read-only batch lookup. A later reassignment invalidates this take. */
+    public const TAKE_EVENTS_SQL = "'manager_waiting_ghost_at_take','manager_taken','manager_reassigned','manager_released',
+        'manager_selection_referral','waiting_manager','ai_resumed','conversation_closed','conversation_reopened'";
+
+    public static function matchesTakeReceipt(array $take,int $owner,string $job): bool
+    {
+        if($take['event_type']!=='manager_waiting_ghost_at_take'||(int)$take['actor_id']!==$owner
+            ||ConversationRecordClock::read($take['payload_json'])===null)return false;
+        $payload=json_decode($take['payload_json'],true,16);
+        return ($payload['job_id']??null)===$job;
+    }
+
     /** The last lifecycle transition must still be the exact manual take of this input. */
     private static function waitingTakeOwner(PDO $pdo,array $row,bool $lock=false): ?int
     {
@@ -904,14 +916,9 @@ final class ManagerPreparedReplyService
         if($owner<=0)return null;
 
         $q=$pdo->prepare("SELECT event_type,actor_id,payload_json FROM conversation_events WHERE conversation_id=?
-            AND event_type IN ('manager_waiting_ghost_at_take','manager_taken','manager_reassigned','manager_released',
-                'manager_selection_referral','waiting_manager','ai_resumed','conversation_closed','conversation_reopened')
-            ORDER BY id DESC LIMIT 1".$suffix);
+            AND event_type IN (".self::TAKE_EVENTS_SQL.") ORDER BY id DESC LIMIT 1".$suffix);
         $q->execute([$cid]);$take=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
-        if(!$take||$take['event_type']!=='manager_waiting_ghost_at_take'||(int)$take['actor_id']!==$owner
-            ||ConversationRecordClock::read($take['payload_json'])===null)return null;
-        $payload=json_decode($take['payload_json'],true,16);
-        if(($payload['job_id']??null)!==$row['job_id']||!ManagerPreparationPolicy::matchesWaitingBinding($pdo,$row)
+        if(!$take||!self::matchesTakeReceipt($take,$owner,$row['job_id'])||!ManagerPreparationPolicy::matchesWaitingBinding($pdo,$row)
             ||!ManagerPreparationPolicy::effective($pdo,$owner,$cid,'anytour')['allowed'])return null;
         return $owner;
     }
@@ -1181,6 +1188,19 @@ final class ManagerPreparedReplyService
     private static function readyTimes(array $row): bool
     {
         return self::validReadyClocks($row) && $row['expires_at'] > self::utc(time());
+    }
+
+    /** Receipt metadata for ranking only. Caller verifies access, policy and current input.
+     *  Never return a draft here. Display still requires prepared() and its full context check. */
+    public static function ghostReceiptAction(array $row): ?string
+    {
+        $json=$row['proposal_json']??null;
+        if(!self::validRow($row)||!self::validGhostReceipt($row)||!is_string($json)||strlen($json)>self::MAX_PROPOSAL_BYTES
+            ||!self::revision($row['proposal_sha256']??null)||!hash_equals($row['proposal_sha256'],hash('sha256',$json))
+            ||(isset($row['ghost_id'])&&!hash_equals(self::ghostId($row['job_id'],$row['proposal_sha256']),$row['ghost_id'])))return null;
+        $proposal=json_decode($json,true,16);
+        if(!ManagerAiDraftProposal::valid($proposal)||ManagerAiDraftProposal::json($proposal)!==$json)return null;
+        return $proposal['should_draft']||$proposal['next_action']==='no_contact'?$proposal['next_action']:null;
     }
 
     /** The original one-hour preview receipt is immutable. It is not a Ghost display deadline. */
