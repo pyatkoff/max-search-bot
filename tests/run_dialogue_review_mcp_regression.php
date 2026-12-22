@@ -260,6 +260,13 @@ try{
     dialogueMcpCheck('a dialogue grant alone never discloses Ghost usage',
         str_contains(dialogueMcpChallenge($ghostStepUp),'scope="'.$dialogueScope.' '.$qualityScope.'"')
         &&count($calls)===$historyCalls+1&&dialogueMcpCredentialRows($pdo)===$before);
+    $diff=$inventory['result']['structuredContent']['quality_history']['lanes']['prepared']['ghost_differences'];
+    $diffChallenge=$invoke('list_current_dialogues',['cursor'=>$diff['start_cursor']]);
+    dialogueMcpCheck('a dialogue grant cannot read reviewer feedback or infer which cases differ',
+        $diff['required_scopes']===[$qualityScope]&&$diff['text_materialized']===true
+        &&!array_intersect(['votes','astra','records'],array_keys($diff))
+        &&str_contains(dialogueMcpChallenge($diffChallenge),'scope="'.$dialogueScope.' '.$qualityScope.'"')
+        &&count($calls)===$historyCalls+1&&dialogueMcpCredentialRows($pdo)===$before);
     $identityDescriptor=$inventory['result']['structuredContent']['quality_history']['lanes']['archive']['business_identity']??[];
     $identityArgs=['cursor'=>$identityDescriptor['start_cursor']??''];
     dialogueMcpCheck('finite Business overlap descriptor fixes the cohort and three independent grants',
