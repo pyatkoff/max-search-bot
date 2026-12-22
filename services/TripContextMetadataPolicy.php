@@ -40,7 +40,8 @@ final class TripContextMetadataPolicy
     {
         $normalized = self::normalizeContext($context);
         if ($normalized === null) throw new InvalidArgumentException('invalid_trip_context');
-        if (!isset($normalized['pending_budget']) && $normalized['preferences'] === [] && $normalized['negative_preferences'] === []) {
+        if (!isset($normalized['pending_budget']) && !isset($normalized['pending_party_total'])
+            && $normalized['preferences'] === [] && $normalized['negative_preferences'] === []) {
             if ($normalized['budget'] === []) return '';
             return TripBudgetPolicy::toStartValue($normalized['budget']);
         }
@@ -94,13 +95,18 @@ final class TripContextMetadataPolicy
 
     private static function normalizeContext(array $context): ?array
     {
-        if (array_diff(array_keys($context), ['budget','preferences','negative_preferences','pending_budget']) !== []) return null;
+        if (array_diff(array_keys($context), ['budget','preferences','negative_preferences','pending_budget','pending_party_total']) !== []) return null;
         $budget = $context['budget'] ?? [];
         if (!is_array($budget) || !self::validBudget($budget)) return null;
         $preferences = self::normalizeList($context['preferences'] ?? []);
         $negative = self::normalizeList($context['negative_preferences'] ?? []);
         if ($preferences === null || $negative === null || self::listsOverlap($preferences, $negative)) return null;
         $normalized = ['budget'=>$budget,'preferences'=>$preferences,'negative_preferences'=>$negative];
+        if (array_key_exists('pending_party_total', $context)) {
+            $total = $context['pending_party_total'];
+            if (!is_int($total) || $total < 1 || $total > 9) return null;
+            $normalized['pending_party_total'] = $total;
+        }
         // Never expose a unitless figure as a saved budget to AI, handoff or search.
         if (array_key_exists('pending_budget', $context)) {
             $pending = $context['pending_budget'];

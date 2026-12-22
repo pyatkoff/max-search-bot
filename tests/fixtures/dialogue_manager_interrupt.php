@@ -53,7 +53,10 @@ class MaxSearchApi {
 }
 class AiShadowObserver { public static $calls=[],$result,$before; public static function observe($chat,$text){self::$calls[]=[$chat,$text];$before=self::$before;self::$before=null;if($before)$before();return self::$result;} }
 class AiBudgetHandler { public static function handle(...$args){return false;} public static function handleCheck(...$args){return false;} }
-class AiShortAnswerHandler { public static function handle(...$args){return false;} }
+class AiShortAnswerHandler {
+    public static function handle(...$args){return false;}
+    public static function handlePartyCorrection(...$args): bool {return false;}
+}
 class AiMessageHandler {
     public static $calls=[];
     public static function handleDepartureChoice(...$args): bool { return false; }

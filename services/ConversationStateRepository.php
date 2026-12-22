@@ -167,9 +167,9 @@ class ConversationStateRepository
         return $rowId > 0 && ($startRowId <= 0 || $rowId > $startRowId);
     }
 
-    public static function savedData($hlId, $chatId, $statusStart, $statusCheck)
+    public static function savedData($hlId, $chatId, $statusStart, $statusCheck, ?int $ageStatus = null)
     {
-        if (RuntimeStorage::usesMysql()) return MysqlDialogueStateRepository::savedData($chatId, $statusStart, $statusCheck);
+        if (RuntimeStorage::usesMysql()) return MysqlDialogueStateRepository::savedData($chatId, $statusStart, $statusCheck, $ageStatus);
         $class = self::dataClass($hlId);
         $rows = $class::getList([
             'order'=>['ID'=>'desc'],
@@ -182,7 +182,7 @@ class ConversationStateRepository
     }
 
     /** Pure helper used by regression tests; rows must be newest first. */
-    public static function savedDataFromRows(array $rows, $statusStart, $statusCheck)
+    public static function savedDataFromRows(array $rows, $statusStart, $statusCheck, ?int $ageStatus = null)
     {
         $result = [];
         foreach ($rows as $row) {
@@ -193,9 +193,13 @@ class ConversationStateRepository
                     if (!empty($context['budget']['max'])) $result['_budget'] = $context['budget'];
                     if (!empty($context['preferences'])) $result['_preferences'] = $context['preferences'];
                     if (!empty($context['negative_preferences'])) $result['_negative_preferences'] = $context['negative_preferences'];
+                    if (isset($context['pending_party_total'])) $result['_pending_party_total'] = $context['pending_party_total'];
                 }
                 break;
             }
+            // A new MySQL prompt has NULL. An explicitly cleared age is an
+            // empty string and must not resurrect an earlier child's ages.
+            if ($ageStatus !== null && (int)$status === $ageStatus && ($result[$status] ?? null) === '') continue;
             if ($status != $statusCheck
                 && (!array_key_exists($status, $result) || $result[$status] === null || $result[$status] === '')) {
                 $result[$status] = $row['UF_VALUE'] ?? null;
@@ -220,6 +224,30 @@ class ConversationStateRepository
         $context = TripContextMetadataPolicy::fromStartValue($row['UF_VALUE'] ?? null);
         if ($context === null) return [];
         return ['start_id'=>(int)$row['ID'], 'raw'=>$row['UF_VALUE'] ?? null, 'context'=>$context];
+    }
+
+    /** A correction belongs to this exact start and cannot erase a concurrent metadata update. */
+    public static function changePartyTotal($chatId, int $startStatus, ?int $expected, ?int $total, ?callable $confirm = null): bool
+    {
+        $snapshot = self::contextMetadataSnapshot($chatId, $startStatus);
+        if (!$snapshot || ($snapshot['context']['pending_party_total'] ?? null) !== $expected) return false;
+        $context = $snapshot['context'];
+        if ($total === null) unset($context['pending_party_total']);
+        else $context['pending_party_total'] = $total;
+        $raw = TripContextMetadataPolicy::toStartValue($context);
+        if ($raw === (string)$snapshot['raw']) return true;
+        // A failed or partial need write must keep the previous composition
+        // suspended. No I/O outside the state repository during confirmation.
+        $pdo = RuntimeStorage::connection();
+        if ($pdo->inTransaction()) return false;
+        $pdo->beginTransaction();
+        try {
+            if (!MysqlDialogueStateRepository::compareStartValue($chatId, $startStatus, $snapshot['start_id'], $snapshot['raw'], $raw)
+                || ($confirm && !$confirm())) return false;
+            return $pdo->commit();
+        } finally {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+        }
     }
 
     /** Optional budget is attached to the existing start, not a wizard status. */

@@ -101,9 +101,38 @@ class NeedApplicationService
         return !empty($applied['preferences']);
     }
 
+    /** Keep the superseded composition unavailable until the complete answer is visible. */
+    public static function changePartyTotal($chatId, ?int $expected, ?int $total, ?array $party = null): bool
+    {
+        $confirm = null;
+        if ($party !== null) {
+            if ($total !== null || $party['adults'] + $party['children'] !== $expected) return false;
+            $confirm = static function() use ($chatId, $party): bool {
+                $before = MaxSearchApi::getSavedData($chatId);
+                $clearAges = !isset($party['child_ages']) && ($before[MaxSearchApi::$statusAge] ?? '') !== ''
+                    && ($party['children'] === 0 || (int)($before[MaxSearchApi::$statusChild] ?? -1) !== $party['children']);
+                if ($clearAges && !ExistingWizardStepApplicationService::apply($chatId, MaxSearchApi::$statusAge, '')) return false;
+                $applied = self::applyParameters($chatId, $party);
+                $saved = MaxSearchApi::getSavedData($chatId);
+                return !array_diff_key($party, array_filter($applied))
+                    && (!$clearAges || ($saved[MaxSearchApi::$statusAge] ?? '') === '')
+                    && (int)($saved[MaxSearchApi::$statusAdults] ?? -1) === $party['adults']
+                    && (int)($saved[MaxSearchApi::$statusChild] ?? -1) === $party['children']
+                    && (!isset($party['child_ages']) || $party['child_ages'] === ChildAgeValueContract::fromStorage(
+                        $saved[MaxSearchApi::$statusAge] ?? null, $party['children']));
+            };
+        }
+        return ConversationStateRepository::changePartyTotal($chatId, (int)MaxSearchApi::$statusStart, $expected, $total, $confirm);
+    }
+
     public static function applyParameters($chatId, array $params): array
     {
         if (empty($params) || !class_exists('MaxSearchApi')) return [];
+        // A model reply to another question cannot confirm a suspended party.
+        if (RuntimeStorage::usesMysql() && array_intersect_key($params, ['adults'=>1,'children'=>1,'child_ages'=>1])
+            && isset(MaxSearchApi::getSavedData($chatId)['_pending_party_total'])) {
+            unset($params['adults'], $params['children'], $params['child_ages']);
+        }
         $metadataApplied = [];
         if (array_key_exists('budget_update', $params)) {
             if (is_array($params['budget_update']) && ConversationStateRepository::applyBudget($chatId, $params['budget_update'], (int)MaxSearchApi::$statusStart)) {

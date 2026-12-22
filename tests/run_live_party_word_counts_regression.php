@@ -43,5 +43,31 @@ foreach (['2ч.','2 чел.'] as $phrase) {
 livePartyCheck('adult shorthand is not a night duration',
     NeedValueResolver::resolve('nights','2ч.')['recognized'],false);
 
+foreach ([
+    'на 4 х'=>4, 'на 5-х'=>5, 'На 4х!'=>4, 'на 3 x'=>3, 'нас 6'=>6,
+    'Нас четверо'=>4, 'на пятерых'=>5, '7 человек'=>7, 'на 8 туристов'=>8, '9 чел.'=>9,
+] as $text=>$total) {
+    livePartyCheck('unambiguous party total '.$text,
+        NeedValueResolver::resolve('party_total', $text)['value'], $total);
+}
+foreach (['4', 'на 4', '4 взрослых', '4 детей', '4 года', '4★', 'от 4 звезд', 'на 4 х звёздочный отель',
+    'на 4 ночи', 'на 4-5 ночей', 'на 4 дня', 'на 4 декабря', 'на 4-е', 'на 4.12', '4 х 5',
+    'на 4 х?', 'а если нас пятеро', 'не на 4-х', 'на 3-х или 4-х', 'на 10-х', 'нас 0', '4 часа'] as $text) {
+    livePartyCheck('not a complete party correction '.$text,
+        NeedValueResolver::resolve('party_total', $text)['recognized'], false);
+}
+foreach ([
+    ['4',4,['adults'=>4,'children'=>0]],
+    ['Двое',4,['adults'=>2,'children'=>2]],
+    ['3 взрослых и 1 ребёнок 8 лет',4,['adults'=>3,'children'=>1,'child_ages'=>[8]]],
+    ['2 взрослых, 2 детей 7 и 11 лет',4,['adults'=>2,'children'=>2,'child_ages'=>[7,11]]],
+    ['6 взрослых',9,['adults'=>6,'children'=>3]],
+    ['3 взрослых и 2 детей',4,null],['3 взрослых без детей',4,null],['4 взрослых?',4,null],
+    ['вс взрослые',4,null],['все взрослые',7,null],['2',6,null],['5 ноября',5,null],
+    ['5 ночей',5,null],['4 звезды',5,null],['4 взрослых и 1 ребёнок 19 лет',5,null],
+] as [$text,$total,$party]) {
+    livePartyCheck("breakdown for $total travellers $text",NeedValueResolver::partyBreakdown($text,$total),$party);
+}
+
 echo "\n--------------------------\nTOTAL ".($passed+$failed)." | PASS {$passed} | FAIL {$failed}\n";
 exit($failed?1:0);

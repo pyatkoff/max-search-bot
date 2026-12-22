@@ -108,6 +108,8 @@ class DialogueController
             && MaxSearchApi::getLastClaimForChat($chatId)) {
             return DialogueView::tourLinkHelp($chatId);
         }
+        if ($status == MaxSearchApi::$statusCheck && MaxSearchApi::getEditMode($chatId) === ''
+            && AiShortAnswerHandler::handlePartyCorrection($chatId, $plainText)) return true;
         // Keep explicit window corrections on the same path after a preview.
         // The budget handler also admits an explicit amount with a bounded date pair.
         if ($status == MaxSearchApi::$statusCheck && MaxSearchApi::getEditMode($chatId) === ''
@@ -204,6 +206,10 @@ class DialogueController
             return true;
         }
 
+        if (in_array((int)$status, [MaxSearchApi::$statusChild, MaxSearchApi::$statusAge, MaxSearchApi::$statusStars,
+                MaxSearchApi::$statusMeal, MaxSearchApi::$statusNights, MaxSearchApi::$statusDate], true)
+            && MaxSearchApi::getEditMode($chatId) === ''
+            && AiShortAnswerHandler::handlePartyCorrection($chatId, $plainText)) return true;
         StateMessageHandler::handle($message, $chatId, $status);
         return true;
     }

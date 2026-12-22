@@ -83,11 +83,11 @@ final class MysqlDialogueStateRepository
         return 'inserted';
     }
 
-    public static function savedData($chatId, $statusStart, $statusCheck): array
+    public static function savedData($chatId, $statusStart, $statusCheck, ?int $ageStatus = null): array
     {
         $stmt = self::pdo()->prepare('SELECT id AS ID, status_id AS UF_STATUS, value_text AS UF_VALUE, message_id AS UF_MESSID FROM runtime_dialogue_state WHERE project_key = ? AND chat_id = ? ORDER BY id DESC');
         $stmt->execute([self::projectKey(), (string)$chatId]);
-        return ConversationStateRepository::savedDataFromRows($stmt->fetchAll(PDO::FETCH_ASSOC), $statusStart, $statusCheck);
+        return ConversationStateRepository::savedDataFromRows($stmt->fetchAll(PDO::FETCH_ASSOC), $statusStart, $statusCheck, $ageStatus);
     }
 
     private static function latestStatusRow($chatId, $statusId)

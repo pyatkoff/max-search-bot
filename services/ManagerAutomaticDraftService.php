@@ -184,6 +184,10 @@ final class ManagerAutomaticDraftService
                     if($emptyAnswer)$quick['next_action']=$proposal['next_action'];
                     $proposal=$quick;
                     if($calls>0)$fallback=1;
+                }elseif($valid&&$fast&&$gate['immediate']&&!$images&&$calls>0
+                    &&($adjusted=self::partyClarification($context,$gate['message'],$proposal))!==null){
+                    $proposal=$adjusted;
+                    $fallback=1;
                 }elseif($valid&&$calls===1){
                     unset($packet['image_inputs'],$packet['preflight']);
                     if($fast)$packet['instructions'].=ManagerDraftClient::AUTOMATIC_FAST_SUFFIX;
@@ -369,6 +373,16 @@ final class ManagerAutomaticDraftService
             .'(?:\s+и\s+(?:отвечу|напишу|сообщу|вернусь(?: к вам)?))?'
             .'|(?:одну )?минут(?:у|ку)|секунду|(?:подождите|ожидайте)(?: немного)?)'
             .'(?:,?\s+пожалуйста)?[.!…\s]*\z~iuD',$text)===1;
+    }
+
+    private static function partyClarification(array $context,int $input,array $proposal): ?array
+    {
+        if($proposal['next_action']!=='clarify'||!$proposal['should_draft'])return null;
+        try{
+            require_once __DIR__.'/ManagerGhostPartyClarification.php';
+            $adjusted=ManagerGhostPartyClarification::correct($context,$input,$proposal);
+            return self::valid($adjusted,$context)?$adjusted:null;
+        }catch(Throwable $ignored){return null;}
     }
 
     private static function valid(?array $proposal, array $context): bool

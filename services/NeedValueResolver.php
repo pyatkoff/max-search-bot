@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/AdultsParser.php';
+require_once __DIR__ . '/PartySizeParser.php';
 require_once __DIR__ . '/ChildrenParser.php';
 require_once __DIR__ . '/ChildAgesParser.php';
 require_once __DIR__ . '/StarsParser.php';
@@ -31,6 +32,11 @@ class NeedValueResolver
             return array_merge(self::result($parsed !== null, $parsed['changes'] ?? null, 'deterministic:budget_parser'),
                 ['only_budget'=>$parsed['only_budget'] ?? false],
                 isset($parsed['remaining_text']) ? ['remaining_text'=>$parsed['remaining_text']] : []);
+        }
+
+        if ($field === 'party_total') {
+            $value = PartySizeParser::parse($text);
+            return self::result($value !== null, $value, 'deterministic:party_size_parser');
         }
 
         if ($field === 'adults') {
@@ -73,6 +79,34 @@ class NeedValueResolver
         }
 
         return self::result(false, null, 'unsupported');
+    }
+
+    /** Answer to "how many of these travellers are adults?" only. */
+    public static function partyBreakdown(string $text, int $total): ?array
+    {
+        $text = trim($text);
+        $ages = null;
+        if (preg_match('/\A(?:все\h+взрослые|без\h+детей|детей\h+нет)[.!]?\z/ui', $text)) {
+            $adults = $total;
+        } elseif (preg_match('/\A([1-6]|один|одна|два|двое|три|трое|четыре|четверо|пять|пятеро|шесть|шестеро)'
+            .'(?:\h*взросл(?:ых|ый|ая|ые|ого))?'
+            .'(?:(?:\h*[, +]\h*|\h+и\h+)(без\h+детей|[0-3]\h*(?:реб[её]н(?:ок|ка)|детей))'
+            .'(?:[,\h]+([\d,\hи]+)\h*(?:лет|год[а]?))?)?[.!]?\z/ui', $text, $m)) {
+            $adults = self::resolve('adults', $m[1])['value'];
+            if ($adults === null) return null;
+            if (isset($m[2]) && self::resolve('children', $m[2])['value'] !== $total - $adults) return null;
+            if (isset($m[3])) {
+                $ages = self::resolve('child_ages', $m[3], ['children'=>$total-$adults])['value'];
+                if ($ages === null) return null;
+            }
+        } else {
+            return null;
+        }
+        $children = $total - $adults;
+        if ($adults < 1 || $adults > 6 || $children < 0 || $children > 3) return null;
+        $party = ['adults'=>$adults, 'children'=>$children];
+        if ($ages !== null) $party['child_ages'] = $ages;
+        return $party;
     }
 
     private static function result(bool $recognized, $value, string $source): array

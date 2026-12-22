@@ -11,6 +11,7 @@ class AiShortAnswerHandler
         if ($text === '') return false;
 
         $missing = MaxSearchApi::getAiMissingFields($chat_id);
+        if (self::handlePartyCorrection($chat_id, $text, in_array('adults', $missing, true))) return true;
         if (empty($missing)) return false;
 
         $field = (string)$missing[0];
@@ -95,6 +96,47 @@ class AiShortAnswerHandler
         ]);
 
         NeedProgressionService::advance($chat_id);
+        return true;
+    }
+
+    /** A total can replace a saved party while a completely different field is current. */
+    public static function handlePartyCorrection($chatId, string $text, bool $mayBePending = false): bool
+    {
+        $total = NeedValueResolver::resolve('party_total', $text)['value'];
+        if ($total === null && (!$mayBePending || !RuntimeStorage::usesMysql())) return false;
+        $saved = MaxSearchApi::getSavedData($chatId);
+        $pending = $saved['_pending_party_total'] ?? null;
+        $party = null;
+        if ($total !== null) {
+            if ($pending === null && empty($saved[MaxSearchApi::$statusAdults])) return false;
+            if ($pending === null && isset($saved[MaxSearchApi::$statusChild]) && $saved[MaxSearchApi::$statusChild] !== ''
+                && $total === (int)$saved[MaxSearchApi::$statusAdults] + (int)$saved[MaxSearchApi::$statusChild]) {
+                NeedProgressionService::advance($chatId);
+                return true;
+            }
+        } elseif ($pending === null) {
+            return false;
+        } elseif (!preg_match('/\A(?:оставить как было|отменить изменение состава|отмена)[.!]?\z/ui', $text)) {
+            $party = NeedValueResolver::partyBreakdown($text, $pending);
+            if ($party === null) {
+                // A named day or another independent fact still belongs to
+                // its normal collector. Never take a contradictory count.
+                if (!preg_match('/\A\d{1,2}[.!]?\z|\b(?:взросл\w*|детей|реб[её]н(?:ок|ка))\b/ui', $text)) return false;
+                MissingFieldQuestionService::send($chatId, 'adults', ['party_limits'=>true]);
+                return true;
+            }
+        }
+
+        if (!NeedApplicationService::changePartyTotal($chatId, $pending, $total, $party)) {
+            // Legacy sessions without writable start metadata still need the
+            // original adults/children wizard instead of continuing on a date.
+            if ($pending === null) DialogueView::adults($chatId);
+            else MissingFieldQuestionService::sendText($chatId, 'Не удалось сохранить изменение. Укажите состав поездки ещё раз.');
+        } elseif ($total !== null) {
+            MissingFieldQuestionService::send($chatId, 'adults');
+        } else {
+            NeedProgressionService::advance($chatId);
+        }
         return true;
     }
 

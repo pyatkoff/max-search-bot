@@ -182,6 +182,19 @@ class AiMessageHandler
                 // anchoring and remote inference, but retain independent facts
                 // before asking for the one unresolved date.
                 $dateContext = AiDateContextService::resolveLocal($chat_id, $userText);
+                $pendingMonth = in_array('date', $missingNow, true) && !empty($dateContext['pending_month']);
+                if ($pendingMonth && $firstMissing === 'date') {
+                    // The controller has already resolved a bare country. Neither
+                    // a destination correction nor a deferral selects a day.
+                    $country = (string)($current['country'] ?? '');
+                    $countryAnswer = $country !== '' && preg_match('/\A'.preg_quote($country,'/').'[.!]?\z/ui', $userText);
+                    if ($countryAnswer || preg_match('/\A(?:(?:точн(?:о|ее)|пока|ещ[её])\s+){0,2}не\s+зна(?:ю|ем)[.!…]*\z/ui', $userText)) {
+                        $options = $countryAnswer ? ['confirmed_country'=>$country] : ['date_later'=>true];
+                        if ($solInput !== null) $options['sol_input'] = $solInput;
+                        MissingFieldQuestionService::send($chat_id, 'date', $options);
+                        return;
+                    }
+                }
                 if (!empty($dateContext['ambiguous_months']) || !empty($dateContext['ambiguous_range'])) {
                     $explicitParams = LocalAiFallbackService::parameters($userText, $current);
                     // Departure has its own explicit resolver. Never seed the
@@ -395,12 +408,13 @@ class AiMessageHandler
                             'Сейчас не получилось ответить. Попробуйте, пожалуйста, ещё раз.');
                         return;
                     }
-                    MissingFieldQuestionService::sendForMissing($chat_id, $missingAfterError, $durationOptions);
+                    MissingFieldQuestionService::sendForMissing($chat_id, $missingAfterError,
+                        ['month_only'=>!empty($dateContext['month_only'])] + $durationOptions);
                     return;
                 }
 
                 $params = is_array($ai['parameters'] ?? null) ? $ai['parameters'] : [];
-                $params = AiDateContextService::applyAiGuard($chat_id, $userText, $params);
+                $params = AiDateContextService::applyAiGuard($chat_id, $userText, $params, $pendingMonth);
                 // These explicit values were applied and read back in this
                 // turn. Do not let model defaults overwrite them or write them
                 // again merely because the remaining request needed inference.
@@ -411,7 +425,7 @@ class AiMessageHandler
                 // Keep interpretation in the same router and mutations in Need*.
                 if (($sourceQualification || $sol) && in_array($ai['intent'] ?? '', ['question','stop'], true)) {
                     $stopped=($ai['intent']??'')==='stop';
-                    $questionParams=AiDateContextService::applyAiGuard($chat_id,$userText,$sourceRawParams);
+                    $questionParams=AiDateContextService::applyAiGuard($chat_id,$userText,$sourceRawParams,$pendingMonth);
                     $questionParams=array_diff_key($questionParams,$confirmedFacts);
                     if(!$stopped&&$questionParams)NeedApplicationService::applyParameters($chat_id,$questionParams);
                     // The last need may arrive together with a request for
@@ -437,6 +451,7 @@ class AiMessageHandler
 
                 AiRuntimeLogger::debug("ROUTE AFTER AI: APPLY_PARAMETERS\n");
                 $questionOptions=['country_explicit'=>true] + $durationOptions;
+                if (!empty($dateContext['month_only'])) $questionOptions['month_only'] = true;
                 // If the named departure cannot be applied, explain that result
                 // instead of asking the same initial question. Progression still
                 // decides whether city remains missing after canonical application.

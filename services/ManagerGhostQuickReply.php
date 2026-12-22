@@ -491,7 +491,7 @@ final class ManagerGhostQuickReply
         return ["Какой примерно бюджет вы планируете на тур $destination для всей семьи с прямым перелётом туда и обратно? С ребёнком стоит учесть и время трансфера от аэропорта до отеля.",$ids];
     }
 
-    private static function flightDestination(string $choice): ?string
+    public static function flightDestination(string $choice): ?string
     {
         return match(preg_replace('/\A(?:в|во|на) /u','',$choice)){
             'таиланд','тайланд'=>'в Таиланд','турция','турцию'=>'в Турцию','оаэ'=>'в ОАЭ',

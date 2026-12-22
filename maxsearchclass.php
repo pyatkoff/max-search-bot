@@ -105,7 +105,10 @@ class MaxSearchApi extends MaxSearchBase
         ConversationStateRepository::saveLastValue(static::$HL,$chatID,$status,$value);
     }
     public static function getLastValue($chatID,$status){ return ConversationStateRepository::lastValue(static::$HL,$chatID,$status); }
-    public static function getSavedData($chatID){ return ConversationStateRepository::savedData(static::$HL,$chatID,static::$statusStart,static::$statusCheck); }
+    public static function getSavedData($chatID){
+        $saved = ConversationStateRepository::savedData(static::$HL,$chatID,static::$statusStart,static::$statusCheck,static::$statusAge);
+        return AiSearchContextService::activeSavedData($saved,static::statusMap());
+    }
     public static function upsertStatusValue($chatID,$status,$value){ return ConversationStateRepository::upsertValue(static::$HL,$chatID,$status,$value); }
 
     public static function getAiSearchContext($chatID){
