@@ -37,7 +37,7 @@ header("Content-Security-Policy: default-src 'self'; base-uri 'none'; frame-ance
     <form class="card" autocomplete="off">
       <fieldset>
         <legend>Как бы вы поступили?</legend>
-        <p class="hint">Оцените подсказку по диалогу до ответа Сола. Коллеги проверят её независимо.</p>
+        <p class="hint">Оцените подсказку по диалогу до ответа Сола. Здесь не видны оценки коллег и Астры.</p>
         <div class="choices"></div>
       </fieldset>
       <label>Комментарий <span class="optional">(необязательно)</span>

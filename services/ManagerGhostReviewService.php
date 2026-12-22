@@ -305,10 +305,7 @@ final class ManagerGhostReviewService
             $where=' AND (p.prepared_at,p.latest_message_id,p.job_id)<(?,?,?)';
             $args=array_values($prev[0]);
         }
-        if($differences){
-            $where.=ManagerGhostAstraService::differences($reviewer);
-            if($reviewer)$args[]=$this->actor;
-        }
+        if($differences)$where.=ManagerGhostAstraService::differences();
         $result['total']=self::archiveCount($this->pdo);
         $rows=$this->rows(self::FIELDS.self::archive().$where.'
             ORDER BY p.prepared_at DESC,p.latest_message_id DESC,p.job_id DESC LIMIT 26',$args);
@@ -357,19 +354,8 @@ final class ManagerGhostReviewService
             $job=$row['job_id'];
             $item['prepared_at']=$row['prepared_at'];
             $ratings=$assigned[$job]??[];
-            // An invited administrator may manage the team without seeing
-            // even aggregate results for a version they haven't graded.
-            $blind=$reviewer;
-            foreach($ratings as $rating){
-                if((int)$rating['reviewer_id']===$this->actor&&$rating['verdict']!==null
-                    &&$rating['case_revision']===$item['revision'])$blind=false;
-            }
-            $item['blind']=$blind;
-            if($blind){
-                if($differences)continue;
-                $result['cases'][]=$item+['votes'=>[],'waiting'=>[],'unavailable'=>0,'pending'=>4,'disputed'=>false];
-                continue;
-            }
+            // Only administrators can open this report. Selection controls voting, not report access.
+            $item['blind']=false;
             $summary=$this->summary($ratings,$item['revision'],
                 $reviewers,$visible,$job,$result['team_state']==='incomplete');
             $summary=ManagerGhostAstraService::compare($summary,$grades[$job][$item['revision']]??null);

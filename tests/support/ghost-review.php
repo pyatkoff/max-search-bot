@@ -400,18 +400,18 @@ if(!function_exists('ghostReviewTeam')){
         !$call(4,'vote',$accept($prior))['ok']&&$call(4,'queue')['items']===[]
         &&$restored['unavailable']===1&&count($restored['waiting'])===3);
 
-    // An administrator can also be a reviewer. Disclosure follows their vote on each individual case.
+    // An invited administrator has a report independent of their own ballot.
     $pdo=ghostReviewTeam();
     $generate(3);
     $pdo->exec('ALTER TABLE customer_channels ADD COLUMN external_chat_id VARCHAR(50) NULL');
     $quality=new MonthlyReplyQualityReadService($pdo,null,static fn()=>str_repeat('k',32));
     $mixed=[1,2,12,13];
-    $blind=static fn(array $item)=>$item['blind']===true&&$item['votes']===[]&&$item['waiting']===[]
-        &&$item['disputed']===false&&$item['unavailable']===0&&$item['pending']===4&&!array_key_exists('astra',$item);
+    $emptyReport=static fn(array $item)=>$item['blind']===false&&$item['votes']===[]&&count($item['waiting'])===4
+        &&$item['disputed']===false&&$item['unavailable']===0&&$item['pending']===4&&$item['astra']===null;
     $saved=$save($mixed,0);
     preparedReplyCheck('three administrators and one manager can review the same archive',
         $saved['ok']&&$saved['reviewer']===true&&$rosterIds($saved,true)===$mixed&&$saved['total']===2
-        &&$blind($saved['cases'][0])&&$blind($saved['cases'][1])&&!$call(1,'overview')['ok']&&!$save($team,1,1)['ok']);
+        &&$emptyReport($saved['cases'][0])&&$emptyReport($saved['cases'][1])&&!$call(1,'overview')['ok']&&!$save($team,1,1)['ok']);
     $pdo->beginTransaction();
     preparedReplyCheck('all four mixed-role reviewers have the same next revision',
         ManagerGhostReviewService::readiness($pdo)===['ready_reviewers'=>4,'distinct_next'=>1]);
@@ -432,8 +432,12 @@ if(!function_exists('ghostReviewTeam')){
         &&$astra([$match,$unknown])===['inserted'=>0,'duplicates'=>2,'rejected'=>0,'conflicts'=>0]
         &&$astra([array_replace($match,[3=>'critical',4=>'facts'])])===['inserted'=>0,'duplicates'=>0,'rejected'=>0,'conflicts'=>1]
         &&$astra()===['total'=>2,'shared'=>0,'differing'=>0]&&preparedReplySourceState($pdo)===$before&&!$count());
-    preparedReplyCheck('Astra ingestion leaves blind ballots and the pre-vote administrator report unchanged',
-        $call(1,'queue')===$queue&&$call(2,'overview')===$saved&&!$call(1,'overview',$filter)['ok']);
+    $unvoted=$call(2,'overview');
+    preparedReplyCheck('an invited administrator can see both Astra grades before anyone votes',
+        $unvoted['reviewer']===true&&array_column($unvoted['cases'],'blind')===[false,false]
+        &&array_column(array_column($unvoted['cases'],'astra'),'verdict')===['insufficient','ok']
+        &&$call(2,'overview',$filter)['cases']===[]&&!$call(1,'overview',$filter)['ok']
+        &&$call(1,'queue')===$queue&&!$count());
     preparedReplyCheck('selected administrators get the same blind ballot as the manager',
         $queue===$call(2,'queue')&&$queue===$call(12,'queue')&&$queue===$call(13,'queue')&&!$count());
     foreach(['minor','major','critical'] as $verdict){
@@ -444,8 +448,13 @@ if(!function_exists('ghostReviewTeam')){
         }
     }
     $correction=$key($first)+['verdict'=>'major','comment'=>$major['comment'],'improvement'=>$major['improvement']];
+    preparedReplyCheck('one manager vote is sufficient for an administrator to inspect a disagreement',
+        $call(1,'vote',$correction)['ok']&&$count()===1
+        &&$call(2,'overview',$filter)['cases'][0]['votes'][0]['comment']===$major['comment']
+        &&$differences(2)['records'][0]['votes'][0]['agrees_astra']===false
+        &&$call(2,'queue')===$queue&&$count()===1);
     preparedReplyCheck('reviewers can save a single verdict with a comment only when needed',
-        $call(1,'vote',$correction)['ok']&&$call(12,'vote',$key($first)+['verdict'=>'ok'])['ok']&&$count()===2);
+        $call(12,'vote',$key($first)+['verdict'=>'ok'])['ok']&&$count()===2);
     $after=$call(12,'overview');
     $visible=$after['cases'][1];
     $model=$visible['astra'];
@@ -456,14 +465,16 @@ if(!function_exists('ghostReviewTeam')){
         &&$model['graded_at']>=$start&&$model['graded_at']<=gmdate('Y-m-d H:i:s')
         &&$model['compared']===2&&$model['different']===1&&$model['insufficient']===0
         &&array_column($visible['votes'],'agrees_astra')===[false,true]);
-    preparedReplyCheck('disagreement filter cannot reveal an ungraded case to an invited administrator',
-        $call(2,'overview',$filter)['cases']===[]&&$call(12,'overview',$filter)['cases']===[$visible]);
-    $hidden=$differences(2);
-    preparedReplyCheck('an unanswered ballot hides even the presence of a difference in the private quality report',
-        $hidden['records']===[]&&!$hidden['has_more']&&$hidden['next_cursor']===null&&$hidden['examined_records']===0);
+    preparedReplyCheck('the same disagreement is visible with or without a personal vote',
+        $call(2,'overview',$filter)['cases']===[$visible]&&$call(12,'overview',$filter)['cases']===[$visible]);
+    $unvoted=$differences(2);
     $shared=$differences(12);
     $card=$shared['records'][0];
     $votes=$card['votes'];
+    preparedReplyCheck('the private admin report includes matching votes and comments without a personal vote',
+        $unvoted['returned']===1&&!$unvoted['has_more']&&$unvoted['next_cursor']===null
+        &&$unvoted['records'][0]['record_id']===$card['record_id']
+        &&$unvoted['records'][0]['votes']===$votes&&$unvoted['records'][0]['astra']===$card['astra']);
     preparedReplyCheck('private quality returns dated, anonymous comments for the matching version only',
         $shared['returned']===1&&!$shared['has_more']&&$card['record_id']===$jobs[0]
         &&$card['astra']['verdict']==='ok'&&$card['astra']['reason']==='none'&&$card['astra']['graded_at']===$model['graded_at']
@@ -479,12 +490,13 @@ if(!function_exists('ghostReviewTeam')){
         [$answer['record_id'],$answer['content']['projection_sha256'],$packet['content']['projection_sha256']]===array_slice($match,0,3)
         &&!array_intersect(['votes','astra'],array_keys($answer+$packet+array_merge(...$ordinary['records'])))
         &&$count()===2&&!$pdo->inTransaction());
-    preparedReplyCheck('voting opens only the graded case to that administrator',
-        $after['reviewer']===true&&$blind($after['cases'][0])&&$visible['blind']===false&&$visible['disputed']
+    preparedReplyCheck('the regular archive includes both voted and unvoted cases',
+        $after['reviewer']===true&&$after['cases'][0]['blind']===false&&$visible['blind']===false&&$visible['disputed']
         &&$visible['pending']===2&&array_column($visible['votes'],'verdict')===['major','ok']
         &&$visible['votes'][0]['comment']===$major['comment']);
-    preparedReplyCheck('no change in other administrators’ reports or queues reveals votes or disagreement',
-        $call(2,'overview')===$saved&&$call(13,'overview')===$saved&&$call(2,'queue')===$queue&&$call(13,'queue')===$queue);
+    preparedReplyCheck('reading a full report does not disclose votes or disagreements in pending ballots',
+        $call(2,'overview')===$after&&$call(13,'overview')===$after
+        &&$call(2,'queue')===$queue&&$call(13,'queue')===$queue&&$count()===2);
     $uncertain=['verdict'=>'insufficient'];
     preparedReplyCheck('optional feedback about missing data still protects private information',
         !$call(13,'vote',$key($first)+$uncertain+['comment'=>'example@example.org'])['ok']&&$count()===2);
@@ -496,11 +508,15 @@ if(!function_exists('ghostReviewTeam')){
         $reviewed['astra']['compared']===3&&$reviewed['astra']['different']===1&&$reviewed['astra']['insufficient']===1
         &&array_column($reviewed['votes'],'agrees_astra')===[false,true,true,null]);
     $second=$call(2,'queue')['items'][0];
-    preparedReplyCheck('a new ballot stays blind after a prior case was disclosed',
-        $call(1,'vote',$key($second)+$major)['ok']&&$blind($call(2,'overview')['cases'][0]));
+    preparedReplyCheck('only the report reveals the next vote, not the next ballot',
+        $call(1,'vote',$key($second)+$major)['ok']
+        &&$call(2,'overview')['cases'][0]['votes'][0]['comment']===$major['comment']
+        &&$call(2,'queue')['items']===[$second]);
     $changed=$save([1,4,12,13],1,12);
-    preparedReplyCheck('save response preserves per-case blindness for the selected administrator',
-        $changed['reviewer']===true&&$blind($changed['cases'][0])&&$changed['cases'][1]['blind']===false);
+    preparedReplyCheck('saving the team returns the same full report to a selected administrator',
+        $changed['reviewer']===true&&array_column($changed['cases'],'blind')===[false,false]
+        &&$changed['cases'][0]['votes'][0]['comment']===$major['comment']
+        &&$changed===$call(12,'overview')&&$call(12,'queue')['items']===[$second]);
     $former=$call(2,'overview');
     $inconclusive=$former['cases'][0];
     preparedReplyCheck('team changes preserve prior comparisons and Astra insufficient never counts as disagreement',
