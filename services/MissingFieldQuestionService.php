@@ -20,6 +20,10 @@ class MissingFieldQuestionService
 
     public static function question(string $field, array $options = []): string
     {
+        if ($field === 'date' && !empty($options['day_only'])) {
+            $day = (int)$options['day_only'];
+            return "К какому месяцу относится число $day? Напишите дату вылета в формате ДД.ММ.";
+        }
         if ($field === 'date' && !empty($options['departure_month'])) {
             $month = $options['departure_month'];
             if (!empty($options['month_only'])) {

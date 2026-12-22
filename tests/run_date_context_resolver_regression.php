@@ -20,6 +20,27 @@ DateContextResolver::clear($chatId);
 // parser below still serves wizard and compatibility callers.
 $turn = static fn(string $text, string $field='date', string $previous='') =>
     DateContextResolver::departureTurn($chatId, $text, $previous, $field);
+foreach (['11–12 сентября 2031 вылет','Вылет с 11 по 12 сентября 2031','11.09–12.09.2031 вылет'] as $marked) {
+    DateContextResolver::clear($chatId);
+    dcrCheck('outbound label identifies the window: '.$marked,
+        ($turn($marked)['ask']??null) === false
+        && PendingMonthStore::get($chatId)['departure_choice'] === ['from'=>'11.09.2031','to'=>'12.09.2031','kind'=>'window']);
+}
+DateContextResolver::clear($chatId);
+dcrCheck('unlabelled pair still needs clarification', !empty($turn('11–12 сентября 2031')['ask']));
+$turn('Даты поездки');
+$fixed = PendingMonthStore::get($chatId);
+dcrCheck('a new outbound range cannot erase a confirmed return',
+    !empty($turn('7–9 сентября 2031 вылет')['ask']) && PendingMonthStore::get($chatId)===$fixed);
+dcrCheck('outbound alternatives cannot erase a confirmed return',
+    !empty($turn('7 или 9 сентября 2031 вылет')['ask']) && PendingMonthStore::get($chatId)===$fixed);
+dcrCheck('invalid outbound days cannot erase a confirmed return',
+    !empty($turn('31–32 сентября 2031 вылет')['invalid']) && PendingMonthStore::get($chatId)===$fixed);
+DateContextResolver::clear($chatId);
+dcrCheck('a return or a question does not assert an outbound window',
+    (DateParser::departurePair('Вылет 11 сентября 2031, обратно 18 сентября 2031')['kind']??null)==='trip'
+    && DateParser::departurePair('11–12 сентября 2031 вылет?')===null
+    && DateParser::departurePair('11–12 сентября 2031 не вылет')===null);
 foreach (['Вылет и обратно','Вылет и прилёт','Вылет 5, возврат 9','Даты поездки'] as $reply) {
     $turn('с 5 по 9 июля 2030');
     dcrCheck('clarifies exact return without creating a departure preview: '.$reply,

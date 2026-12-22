@@ -162,6 +162,14 @@ class AiMessageHandler
                 if ($solInput !== null && !ConversationRecorder::solTurnCurrent($chat_id, $solInput)) return;
                 if ($solInput !== null) require_once __DIR__.'/../services/SolDialogueText.php';
 
+                // The day is meaningful only in the date slot. Never infer a month
+                // or let the fallback reinterpret a small day as an adult count.
+                if ($firstMissing === 'date' && ($missingBeforeTurn[0] ?? '') === 'date'
+                    && ($day = DateContextResolver::dayWithoutMonth($chat_id, $userText)) !== null) {
+                    MissingFieldQuestionService::send($chat_id, 'date', ['day_only'=>$day, 'sol_input'=>$solInput]);
+                    return;
+                }
+
                 // Only an answer to the adults question gives meaning to a bare leading count.
                 // Keep all three facts together even when a model would return counts alone.
                 if (!$compoundFieldAnswer && $firstMissing === 'adults' && ($missingBeforeTurn[0] ?? '') === 'adults'

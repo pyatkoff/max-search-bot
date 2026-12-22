@@ -232,7 +232,7 @@ PHP
                 if (self::$canonicalStorage) {
                     $normalized=AiSearchContextService::normalizeParameters($params,
                         static fn($name)=>$name==='Самара'?4:($name==='Минск' && TravelDirectoryRepository::$includeMinsk?100:null),
-                        static fn($name)=>['Россия'=>47,'Индонезия'=>991][$name] ?? null,
+                        static fn($name)=>['Россия'=>47,'Индонезия'=>991,'Турция'=>4][$name] ?? null,
                         static fn($date)=>NativeDateService::isTodayOrFuture($date));
                     $partyFailure = array_key_exists('adults',$normalized) ? self::$nextPartyFailure : null;
                     if ($partyFailure !== null) self::$nextPartyFailure = null;
@@ -589,6 +589,38 @@ PHP
                 $native($platform,$user,970020+$index*100,'Точнее пока не знаю');
                 $check($platform.' a deferral without a month cannot confirm a previous month',
                     array_column(array_slice($sent,$before),'text'),[MissingFieldQuestionService::question('date')]);
+
+                // A number in the departure slot is incomplete, not a new party size.
+                foreach (['17','3','3.','3?'] as $day) {
+                    $before=count($sent);
+                    AiInvocationService::$calls=[];
+                    $native($platform,$user,++$mid,$day);
+                    $reply=end($sent)['text'];
+                    $check($platform.' narrow a day without month instead of repeating the date question '.$day,
+                        [count($sent)-$before,str_contains($reply,rtrim($day,'.?')),str_contains($reply,'месяц'),
+                         MaxSearchApi::getSavedData($chat),PendingMonthStore::get($chat),AiInvocationService::$calls],
+                        [1,true,true,$seed,[],[]]);
+                }
+                $native($platform,$user,++$mid,"03.06.$year");
+                $check($platform.' explicit departure completes the incomplete date',
+                    MaxSearchApi::getAiSearchContext($chat)['date']??null,"03.06.$year");
+
+                MaxSearchApi::$needs[$chat]=$seed;
+                unset(MaxSearchApi::$needs[$chat][72]);
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                AiInvocationService::$calls=[];
+                $before=count($sent);
+                $native($platform,$user,++$mid,"11–13 сентября $year вылет");
+                $native($platform,$user,++$mid,'8');
+                $sequence=implode(' ',array_column(array_slice($sent,$before),'text'));
+                $check($platform.' an explicit departure window survives the nights answer without asking about return',
+                    [PendingMonthStore::get($chat)['departure_choice']??null,
+                     MaxSearchApi::getAiSearchContext($chat)['nights']??null,
+                     str_contains($sequence,'вернуться'),str_contains($sequence,'первого просмотра'),AiInvocationService::$calls],
+                    [['from'=>"11.09.$year",'to'=>"13.09.$year",'kind'=>'window'],'8',false,true,[]]);
+                $native($platform,$user,++$mid,'12');
+                $check($platform.' first search can use an interior day',
+                    MaxSearchApi::getAiSearchContext($chat)['date']??null,"12.09.$year");
 
                 MaxSearchApi::$needs[$chat]=$seed;
                 MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
@@ -1073,6 +1105,46 @@ PHP
             define('MAX_SEARCH_RUNTIME_STORAGE','mysql');
             $pdo->exec('CREATE TABLE runtime_dialogue_state(id INTEGER PRIMARY KEY AUTOINCREMENT,
                 project_key TEXT, chat_id TEXT, status_id INTEGER, value_text TEXT, message_id TEXT)');
+            foreach (['max','telegram'] as $index=>$platform) {
+                $user=$chatBase+1140+$index;
+                $chat=$platform==='max'?-$user:$user;
+                $chats[]=$chat;
+                $enter($platform,$user);
+                ConversationStateRepository::addStatus(0,$chat,MaxSearchApi::$statusStart);
+                MaxSearchApi::$needs[$chat]=[65=>'4',67=>'3',68=>'0',70=>'4',71=>'7',72=>'8'];
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                $previousAnswer=AiInvocationService::$answer;
+                AiInvocationService::$answer=['intent'=>'search','parameters'=>['country'=>'Турция']];
+                $native($platform,$user,++$mid,'Белек');
+                AiInvocationService::$answer=$previousAnswer;
+                $before=count($sent);
+                $native($platform,$user,++$mid,"07.06.$year");
+                $text=implode(' ',array_column(array_slice($sent,$before),'text'));
+                $check($platform.' summary preserves a standalone resort as a preference outside the site filters',
+                    [str_contains($text,'Турция'),str_contains($text,'Белек'),str_contains($text,'на сайте'),
+                     MaxSearchApi::getAiSearchContext($chat)['country']??null],[true,true,true,'Турция']);
+                $check($platform.' no resort from an alternative, departure or hotel mention',
+                    array_map(static fn($message)=>DestinationHintService::countryFromText($message,true),
+                        ['Кемер или Белек','из Белека','отель Белек','не Белек']),['','','','']);
+                if ($platform==='telegram') {
+                    foreach (['1','4'] as $id) {
+                        EditFlowService::begin($chat,'country');
+                        ConversationStateRepository::upsertValue(0,$chat,66,$id);
+                        EditFlowService::finishIfNeeded($chat,'country');
+                        $check('country edit cannot revive the old resort '.$id,str_contains(end($sent)['text'],'Белек'),false);
+                    }
+                }
+                ConversationStateRepository::addStatus(0,$chat,MaxSearchApi::$statusStart);
+                MaxSearchApi::$needs[$chat]+=[66=>'4',73=>"07.06.$year"];
+                DialogueView::check($chat);
+                $check($platform.' new trip to the same country cannot inherit a resort',
+                    str_contains(end($sent)['text'],'Белек'),false);
+                DestinationResolver::resolveAndStore($chat,'Белек',null,true);
+                $check($platform.' explicit resort is bound to this start',DestinationResolver::summaryResort($chat,4),'Белек');
+                DestinationResolver::resolveAndStore($chat,$platform==='max'?'Кемер':'не Белек');
+                $check($platform.' replaced or excluded preference disappears without a region match',
+                    DestinationResolver::summaryResort($chat,4),'');
+            }
             foreach (['max','telegram'] as $index=>$platform) {
                 $user=$chatBase+1104+$index;
                 $chat=$platform==='max'?-$user:$user;

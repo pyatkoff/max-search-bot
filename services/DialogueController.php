@@ -202,7 +202,9 @@ class DialogueController
                     ) ?? $text;
                 }
                 DestinationAreaResolver::resolveAndStore($chatId, $destinationText);
-                DestinationResolver::resolveAndStore($chatId, $destinationText);
+                DestinationResolver::resolveAndStore($chatId, $destinationText,
+                    destinationAnswer: ($missing[0] ?? '') === 'country' && $destinationText === $text
+                    && ProjectConfig::projectId() === 'anytour');
             }
 
             // Freeze the source before the independent extraction can wait on its provider.

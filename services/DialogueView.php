@@ -284,6 +284,13 @@ class DialogueView
         $summaryData[MaxSearchApi::$statusDate] = null;
         $summary = MaxSearchApi::formatSavedData($summaryData);
         $summary = SearchDateSummary::replaceDateLine($summary, $selectedDate);
+        if (isset(MaxSearchApi::$statusContryChoose, $savedData[MaxSearchApi::$statusContryChoose])
+            && is_callable([DestinationResolver::class, 'summaryResort'])) {
+            $resort = DestinationResolver::summaryResort($chatId, (int)$savedData[MaxSearchApi::$statusContryChoose]);
+            if ($resort !== '') {
+                $summary[] = "Пожелание по курорту — $resort. В поиске на сайте выберите курорт отдельно.";
+            }
+        }
         $choice = class_exists('PendingMonthStore', false) ? PendingMonthStore::currentChoice($chatId, $selectedDate) : null;
         if (isset($choice['preview'])) {
             $dates = $choice['kind'] === 'either'

@@ -23,12 +23,15 @@ class DateContextResolver
             ?? DateParser::departurePair($text)
             ?? DateParser::additionalDeparture($text, $previous, $missing === 'children');
         if ($choice !== null) {
+            $fixedReturn = (PendingMonthStore::currentChoice($chatId, $previous)['kind'] ?? '') === 'trip';
             if (!$choice || !NativeDateService::isTodayOrFuture($choice['from'])
                 || !NativeDateService::isTodayOrFuture($choice['to'])) {
                 // A failed correction must not leave the previous search ready.
-                PendingMonthStore::set($chatId, 0, 0, true);
+                if (!$fixedReturn) PendingMonthStore::set($chatId, 0, 0, true);
                 return ['invalid'=>true];
             }
+            // An outbound-only update cannot cancel an agreed return.
+            if ($fixedReturn && in_array($choice['kind'], ['window','either'], true)) return ['ask'=>true];
             $noChildren = $choice['no_children'] ?? false;
             unset($choice['no_children']);
             $newPeriod = $choice['kind'] === 'undecided'
@@ -172,6 +175,14 @@ class DateContextResolver
     public static function rememberMonth($chatId, int $month, int $year): void
     {
         PendingMonthStore::set($chatId, $month, $year, PendingMonthStore::requiresClarification($chatId));
+    }
+
+    public static function dayWithoutMonth($chatId, string $text): ?int
+    {
+        if (!preg_match('/\A([0-9]{1,2})[.!?]*\z/', $text, $number)) return null;
+        $pending = PendingMonthStore::get($chatId);
+        if (!empty($pending['month']) || !empty($pending['departure_choice'])) return null;
+        return DateParser::parseShortDay($number[1]) ?: null;
     }
 
     public static function resolvePendingShortDate($chatId, string $text): string
