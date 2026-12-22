@@ -123,6 +123,18 @@ final class ManagerGhostReviewService
     public static function retained(PDO $pdo,string $job): ?array
     {
         if(PHP_SAPI!=='cli'||!$pdo->inTransaction())return null;
+        return self::validatedVersion($pdo,$job);
+    }
+
+    /** Only the revision is needed for a read-only comparison. */
+    public static function reviewRevision(PDO $pdo,string $job): ?string
+    {
+        if(!$pdo->inTransaction())return null;
+        return self::validatedVersion($pdo,$job)['revision']??null;
+    }
+
+    private static function validatedVersion(PDO $pdo,string $job): ?array
+    {
         $service=new self($pdo,0,false);
         $row=$service->rows(self::FIELDS.',p.proposal_sha256 '.self::archive().' AND p.job_id=?',[$job])[0]??null;
         $item=$row?$service->view($row):null;
