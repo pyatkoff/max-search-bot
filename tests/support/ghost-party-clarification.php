@@ -136,6 +136,13 @@ if(PHP_SAPI!=='cli')exit(1);
     ],$intro['messages']);
     preparedReplyCheck('date and destination intake keeps only the two confirmed party exchanges',
         (ManagerGhostQuickReply::candidate($intro,8,imageCount:1)['after_selection']['evidence_message_ids']??[])===[5,6,7,8]);
+    $period=$intro;
+    $period['messages'][1]['text']='Из Казани с 27 апр. до 4 мая';
+    preparedReplyCheck('a short month after a day does not hide the confirmed ages',
+        ManagerGhostQuickReply::candidate($period,8,imageCount:1)===ManagerGhostQuickReply::candidate($intro,8,imageCount:1));
+    $period['messages'][1]['text'].=', удалите мой номер';
+    preparedReplyCheck('a short month does not mask a refusal',
+        ManagerGhostQuickReply::candidate($period,8,imageCount:1)===null);
     foreach([1=>'Удалите мой номер из рассылки',2=>'Вас четверо, младшим 6 и 9 лет, верно?'] as $index=>$text){
         $old=$intro;
         $old['messages'][$index]['text']=$text;

@@ -454,6 +454,7 @@ final class ManagerGhostQuickReply
             }
             // Earlier replies may name the departure, dates or a country and resort, never a free-form request.
             if(preg_match('~отмен|отказ|стоп|неактуал|звон|пиш|связ|удал|рассыл|отпи|хватит|\bне\b~u',$text))return null;
+            $text=preg_replace('~\b(?:0?[1-9]|[12]\d|3[01])\h+(?:янв|фев|февр|мар|апр|май|июн|июл|авг|сен|сент|окт|ноя|дек)\b~u',' ',$text);
             $place=trim(preg_replace('~\b(?:с|по|до|из|вылет|'.self::MONTHS.'|\d{1,4})\b|[,.–—]~u',' ',$text),' -');
             $place=preg_replace('/\h+/u',' ',$place);
             if($place===''||TravelNames::field($place)!==null)continue;
