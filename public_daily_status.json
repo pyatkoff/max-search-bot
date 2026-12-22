@@ -1,31 +1,31 @@
 {
     "ok": true,
-    "generated_at": "2026-12-22T20:32:30+00:00",
+    "generated_at": "2026-12-22T21:31:50+00:00",
     "window_type": "calendar_day",
     "window_hours": null,
     "timezone": "Europe/Kaliningrad",
     "channel": "max",
     "summary": {
-        "sessions": 40,
-        "raw_sessions": 40,
+        "sessions": 41,
+        "raw_sessions": 41,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 40,
+            "resolved": 41,
             "unresolved": 0
         },
-        "started": 27,
+        "started": 28,
         "needs_collected": 9,
         "tours_opened": 7,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 1,
-        "manager_requested": 25,
+        "manager_requested": 26,
         "manager_replied": 21,
         "customer_replied_after_manager": 12,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 1,
             "answered_after_90s": 20,
-            "still_unanswered": 1,
+            "still_unanswered": 2,
             "measured_responses": 21,
             "avg_seconds": 243368,
             "max_seconds": 4281345
@@ -34,13 +34,13 @@
             "customer_replied_after_manager": 12,
             "started_only": 12,
             "manager_replied": 9,
-            "manager_requested": 4,
+            "manager_requested": 5,
             "collecting_needs": 2,
             "tours_opened": 1
         },
         "flags": {
-            "repeated_callback_input": 1,
-            "manager_requested_no_reply": 1
+            "manager_requested_no_reply": 2,
+            "repeated_callback_input": 1
         },
         "calendar_day": {
             "conversations_started": 29,
@@ -54,24 +54,24 @@
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-22T20:32:30Z",
+        "sampled_at": "2026-12-22T21:31:50Z",
         "available": true,
         "error": null,
         "mode": "send",
         "activated": true,
         "queue_counts": {
-            "pending": 74,
-            "ready": 1,
+            "pending": 76,
+            "ready": 0,
             "uploading": 0,
-            "accepted": 1,
-            "processed": 31,
+            "accepted": 2,
+            "processed": 32,
             "unknown": 0,
             "unmatched": 0,
             "failed": 0,
             "expired": 111,
             "retired": 0
         },
-        "queue_total": 218
+        "queue_total": 221
     },
     "local_date": "2026-12-22",
     "local_day_started_at": "2026-12-22T00:00:00+02:00",
