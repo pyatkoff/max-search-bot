@@ -351,6 +351,34 @@ if(!function_exists('ghostReviewTeam')){
     preparedReplyCheck('unknown filters and foreign admins cannot query Astra disagreements',
         !$call(2,'overview',['filter'=>'unknown'])['ok']&&!$call(3,'overview',$filter)['ok']);
 
+    $lane=MonthlyReplyQualityReadService::descriptor()['lanes']['prepared']['ghost_differences']??[];
+    preparedReplyCheck('private Ghost differences are opt-in under the quality grant',
+        is_string($lane['start_cursor']??null)&&$lane['required_scopes']===['quality:read']);
+    $differences=static function(int $admin,?string $cursor=null)use(&$quality,$connection,$lane): array {
+        return $quality->inventory($admin,$connection,['cursor'=>$cursor??$lane['start_cursor'],'limit'=>1]);
+    };
+    $chunk=$differences(2);
+    try{
+        $differences(12,$chunk['next_cursor']);
+        throw new RuntimeException('FAIL shared Ghost difference cursor');
+    }catch(DialogueReviewReadException $e){
+        preparedReplyCheck('difference continuation belongs to the requesting administrator',$e->reason==='stale_cursor');
+    }
+    $collected=[];
+    while(true){
+        $cursor=$chunk['next_cursor'];
+        if($chunk['has_more']!==is_string($cursor)||count($chunk['records'])!==1||count($collected)>=count($jobs))
+            throw new RuntimeException('FAIL inconsistent Ghost difference pagination');
+        $collected[]=$chunk['records'][0]['record_id'];
+        if($cursor===null)break;
+        $chunk=$differences(2,$cursor);
+    }
+    $expected=array_slice($jobs,1);
+    sort($expected);
+    sort($collected);
+    preparedReplyCheck('quality report includes every differing reply exactly once across tied pages, skipping agreement',
+        $collected===$expected&&!$pdo->inTransaction());
+
     $pdo=ghostReviewTeam();
     $save($team,0);
     $prior=$call(4,'queue')['items'][0];
@@ -368,6 +396,8 @@ if(!function_exists('ghostReviewTeam')){
     // An administrator can also be a reviewer. Disclosure follows their vote on each individual case.
     $pdo=ghostReviewTeam();
     $generate(3);
+    $pdo->exec('ALTER TABLE customer_channels ADD COLUMN external_chat_id VARCHAR(50) NULL');
+    $quality=new MonthlyReplyQualityReadService($pdo,null,static fn()=>str_repeat('k',32));
     $mixed=[1,2,12,13];
     $blind=static fn(array $item)=>$item['blind']===true&&$item['votes']===[]&&$item['waiting']===[]
         &&$item['disputed']===false&&$item['unavailable']===0&&$item['pending']===4&&!array_key_exists('astra',$item);
@@ -421,6 +451,27 @@ if(!function_exists('ghostReviewTeam')){
         &&array_column($visible['votes'],'agrees_astra')===[false,true]);
     preparedReplyCheck('disagreement filter cannot reveal an ungraded case to an invited administrator',
         $call(2,'overview',$filter)['cases']===[]&&$call(12,'overview',$filter)['cases']===[$visible]);
+    $hidden=$differences(2);
+    preparedReplyCheck('an unanswered ballot hides even the presence of a difference in the private quality report',
+        $hidden['records']===[]&&!$hidden['has_more']&&$hidden['next_cursor']===null&&$hidden['examined_records']===0);
+    $shared=$differences(12);
+    $card=$shared['records'][0];
+    $votes=$card['votes'];
+    preparedReplyCheck('private quality returns dated, anonymous comments for the matching version only',
+        $shared['returned']===1&&!$shared['has_more']&&$card['record_id']===$jobs[0]
+        &&$card['astra']['verdict']==='ok'&&$card['astra']['reason']==='none'&&$card['astra']['graded_at']===$model['graded_at']
+        &&array_column($votes,'verdict')===['major','ok']&&$votes[0]['comment']===$major['comment']
+        &&$votes[0]['improvement']===$major['improvement']&&$votes[0]['participant']===true
+        &&array_column($votes,'reason')===[null,'none']&&count(array_column($votes,'reviewed_at'))===2
+        &&array_column($votes,'agrees_astra')===[false,true]
+        &&!array_diff(array_keys($votes[0]+$votes[1]),['verdict','reason','comment','improvement','participant','reviewed_at','agrees_astra']));
+    $answer=$quality->context(12,$connection,['dialogue_ref'=>$card['record_ref']]);
+    $packet=$quality->context(12,$connection,['dialogue_ref'=>$answer['input_ref']]);
+    $ordinary=$quality->inventory(12,$connection,['cursor'=>'qh.prepared.start']);
+    preparedReplyCheck('difference references open the same stored answer and input with no rating leakage to normal history',
+        [$answer['record_id'],$answer['content']['projection_sha256'],$packet['content']['projection_sha256']]===array_slice($match,0,3)
+        &&!array_intersect(['votes','astra'],array_keys($answer+$packet+array_merge(...$ordinary['records'])))
+        &&$count()===2&&!$pdo->inTransaction());
     preparedReplyCheck('voting opens only the graded case to that administrator',
         $after['reviewer']===true&&$blind($after['cases'][0])&&$visible['blind']===false&&$visible['disputed']
         &&$visible['pending']===2&&array_column($visible['votes'],'verdict')===['major','ok']
@@ -448,6 +499,9 @@ if(!function_exists('ghostReviewTeam')){
         &&$inconclusive['astra']['compared']===0&&$inconclusive['astra']['different']===0
         &&array_column($inconclusive['votes'],'agrees_astra')===[null]&&$astra()===['total'=>2,'shared'=>1,'differing'=>1]
         &&$call(2,'overview',$filter)['cases']===[$former['cases'][1]]);
+    $shared=$differences(2);
+    preparedReplyCheck('insufficient ratings alone never create a second private disagreement',
+        !$shared['has_more']&&array_column($shared['records'],'record_id')===[$jobs[0]]&&count($shared['records'][0]['votes'])===4);
     preparedReplyCheck('replaced administrator keeps report access but loses queue and an already open ballot',
         $former['reviewer']===false&&$former['cases'][0]['blind']===false&&$former['cases'][0]['votes'][0]['comment']===$major['comment']
         &&!$call(2,'queue')['ok']&&!$call(2,'vote',$accept($second))['ok']&&$count()===5);
@@ -461,6 +515,24 @@ if(!function_exists('ghostReviewTeam')){
     preparedReplyCheck('two insufficient verdicts yield no agreement, only the human one is counted',
         $both['astra']['insufficient']===1&&$both['astra']['compared']===0&&$both['astra']['different']===0
         &&array_column($both['votes'],'agrees_astra')===[null,null]);
+    foreach([1,13] as $actor){
+        try{
+            $differences($actor);
+            throw new RuntimeException('FAIL unauthorized Ghost differences');
+        }catch(DialogueReviewReadException $e){
+            preparedReplyCheck('a manager or revoked administrator cannot read comparisons',$e->reason==='forbidden');
+        }
+    }
+    $pdo->exec("UPDATE manager_ghost_astra_reviews SET case_revision='".str_repeat('f',64)."'");
+    preparedReplyCheck('a stale version cannot lend its verdict to another answer',$differences(2)['records']===[]);
+    $pdo->prepare('UPDATE manager_prepared_reply_inputs SET packet_sha256=? WHERE job_id=?')
+        ->execute([str_repeat('f',64),$card['record_id']]);
+    try{
+        $quality->context(12,$connection,['dialogue_ref'=>$answer['input_ref']]);
+        throw new RuntimeException('FAIL accepted a changed Ghost input');
+    }catch(DialogueReviewReadException $e){
+        preparedReplyCheck('an existing comparison reference cannot follow a replaced input',$e->reason==='source_changed');
+    }
 
     $pdo=ghostReviewTeam('fallback');
     $save($team,0);
