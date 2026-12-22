@@ -171,6 +171,16 @@ class DialogueController
                 MissingFieldQuestionService::send($chatId, 'city', ['departure_alternatives'=>true]);
                 return true;
             }
+            // Ask before either geographic resolver or model defaults can commit one of the two places.
+            if (in_array('country', $missing, true) && DestinationResolver::isDestinationPair($plainText)
+                && MaxSearchApi::getEditMode($chatId) === '' && ProjectConfig::projectId() === 'anytour'
+                && (($missing[0] ?? '') === 'country'
+                    || (($missing[0] ?? '') === 'city' && SourceHandlingService::wantsAnotherHotel($chatId)))) {
+                $input = is_callable([ConversationRecorder::class, 'solInputId']) ? ConversationRecorder::solInputId($chatId) : null;
+                if ($input !== null && !ConversationRecorder::solTurnCurrent($chatId, $input)) return true;
+                MissingFieldQuestionService::send($chatId, 'country', ['destination_alternatives'=>true, 'sol_input'=>$input]);
+                return true;
+            }
             $departure = DepartureCityResolver::resolveAndStore($chatId, $text, ($missing[0] ?? '') === 'city');
             if (!empty($departure['field_answer'])) {
                 NeedProgressionService::advance($chatId);

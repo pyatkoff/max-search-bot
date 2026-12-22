@@ -1663,8 +1663,17 @@ PHP
         } elseif ($clarificationOnly) {
             require_once $tmp . '/tests/fixtures/channel_post_entry_fixture.php';
             [$pdo, $registry, $publications] = createChannelPostEntryFixture();
+            $pdo->exec('ALTER TABLE conversations ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0');
             MaxSearchApi::$canonicalStorage = true;
             $countryHelp = 'Если пока не выбрали страну, можем обсудить варианты. Можно рассказать, какой отдых вам хочется, или написать «Позвать менеджера» — он поможет с выбором направления.';
+            $choiceQuestion = 'Какое из двух направлений проверить первым? Напишите название.';
+            foreach (['Где дешевле, Пхукет или Турция?', 'Пхукет или Турция?', 'Пхукет или Турция на 8 ночей',
+                'Не Пхукет, а Турция', 'Пхукет или Турция, позовите менеджера', 'Пхукет или отель в Турции',
+                'Пхукет или Турция или Индонезия', 'Пхукет или пхукет', 'Неизвестно или Турция',
+                'Самара или Минск', 'Пхукет или Турция, не пишите', 'Бали или на Бали', 'Као-Лак либо Каолак'] as $notPair) {
+                $check('only a complete destination pair can trigger a choice: '.$notPair,
+                    DestinationResolver::isDestinationPair($notPair), false);
+            }
             $tourHelp = 'Посмотреть варианты по вашим условиям можно кнопкой «Показать туры» в сообщении с итогами. Если нужна помощь с выбором, нажмите «Подобрать с менеджером» там же.';
             $native = static function (string $platform, int $user, int $mid, string $text) use ($maxMessenger, $telegramMessenger): void {
                 IntegrationRegistry::useMessenger($platform === 'max' ? $maxMessenger : $telegramMessenger);
@@ -1680,6 +1689,24 @@ PHP
                 }
             };
             $mid = 930000;
+            foreach (['max','telegram'] as $index=>$platform) {
+                $user = $chatBase + 8000 + $index;
+                $chat = $platform === 'max' ? -$user : $user;
+                $chats[] = $chat;
+                $enter($platform, $user);
+                MaxSearchApi::$needs[$chat] = [65=>'4'];
+                MaxSearchApi::$statuses[$chat] = MaxSearchApi::$statusAi;
+                AiInvocationService::$calls = [];
+                $sentBefore = count($sent);
+                $native($platform, $user, ++$mid, 'Пхукет или Индонезия');
+                $check($platform.' ordinary country turn keeps the departure and asks which destination first',
+                    [array_column(array_slice($sent,$sentBefore),'text'), MaxSearchApi::getAiSearchContext($chat), AiInvocationService::$calls],
+                    [[$choiceQuestion], ['city'=>'Самара'], []]);
+                $native($platform, $user, ++$mid, 'Индонезия');
+                $check($platform.' explicit destination after the pair advances to party size',
+                    [MaxSearchApi::getAiSearchContext($chat), end($sent)['text'] ?? null],
+                    [['city'=>'Самара','country'=>'Индонезия'], MissingFieldQuestionService::question('adults')]);
+            }
             // A second, distinct button click can replace the source hotel after
             // the date question. Use the actual keyboard and both native adapters.
             foreach (['max','telegram'] as $index=>$platform) {
@@ -1753,6 +1780,17 @@ PHP
                     'callback_data'=>'hotel_intent_other:'.($intent['token'] ?? ''), 'callback_id'=>'country-help.'.$user,
                     'user'=>['chat_id'=>$chat, 'external_user_id'=>$user]]);
                 $check($platform.' other hotel asks for a destination before departure', end($sent)['text'] ?? null, 'Куда хотите поехать?');
+                $savedSol = AiInvocationService::$sol;
+                AiInvocationService::$sol = true;
+                AiInvocationService::$answer = ['sol_dialogue'=>true, 'intent'=>'question', 'parameters'=>[], 'reply'=>'Цена 90000 рублей.'];
+                AiInvocationService::$calls = []; MaxSearchApi::$parameterWrites = [];
+                $sentBefore = count($sent);
+                $native($platform, $user, ++$mid, 'Пхукет или Турция');
+                $check($platform.' two holiday options after another hotel clarify the destination, not the departure',
+                    [array_column(array_slice($sent,$sentBefore),'text'), MaxSearchApi::getAiSearchContext($chat),
+                     DestinationResolver::getStored($chat), MaxSearchApi::$parameterWrites, count(AiInvocationService::$calls)],
+                    [[$choiceQuestion], [], [], [], 0]);
+                AiInvocationService::$sol = $savedSol;
                 $sentBefore = count($sent); AiInvocationService::$calls = []; MaxSearchApi::$parameterWrites = [];
                 DestinationCatalogRepository::$queries = [];
                 AiInvocationService::$answer = ['intent'=>'search', 'parameters'=>['city'=>'Москва']];
@@ -1792,6 +1830,23 @@ PHP
                 MaxSearchApi::$needs[$chat] = [65=>'4', 67=>'2', 68=>'1', 69=>'6', 70=>'4', 71=>'7', 72=>'8'];
                 MaxSearchApi::$statuses[$chat] = MaxSearchApi::$statusAi;
                 $before = MaxSearchApi::getAiSearchContext($chat);
+                AiInvocationService::$sol = true;
+                AiInvocationService::$answer = ['sol_dialogue'=>true, 'intent'=>'question', 'parameters'=>[], 'reply'=>'Цена 90000 рублей.'];
+                foreach (['Пхукет или Турция', 'Турция либо Пхукет.', 'Индонезия или Турция', 'Као Лак или Бали'] as $pair) {
+                    $sentBefore = count($sent); AiInvocationService::$calls = []; MaxSearchApi::$parameterWrites = [];
+                    $native($platform, $user, ++$mid, $pair);
+                    $check($platform.' a pair of destinations keeps both choices open: '.$pair,
+                        [array_column(array_slice($sent,$sentBefore),'text'), MaxSearchApi::getAiSearchContext($chat),
+                         DestinationResolver::getStored($chat), MaxSearchApi::$parameterWrites, count(AiInvocationService::$calls)],
+                        [[$choiceQuestion], $before, [], [], 0]);
+                }
+                $sentBefore = count($sent);
+                AiInvocationService::$answer = ['sol_dialogue'=>true, 'intent'=>'question', 'parameters'=>[], 'reply'=>'Сравним условия поездки.'];
+                $native($platform, $user, ++$mid, 'Где дешевле, Пхукет или Турция?');
+                $check($platform.' price comparison keeps its question route',
+                    [count(AiInvocationService::$calls), count($sent)-$sentBefore, end($sent)['text'] !== $choiceQuestion,
+                     MaxSearchApi::getAiSearchContext($chat)], [1, 1, true, $before]);
+                AiInvocationService::$sol = $savedSol;
                 AiInvocationService::$answer = ['intent'=>'search', 'parameters'=>[]];
                 foreach (['Не знаю', 'Пока не знаю.'] as $text) {
                     $sentBefore = count($sent); AiInvocationService::$calls = []; MaxSearchApi::$parameterWrites = [];

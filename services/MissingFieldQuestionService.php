@@ -42,6 +42,9 @@ class MissingFieldQuestionService
                 return 'Для проверки вылета именно из аэропорта '.$options['airport_code'].' напишите «Позвать менеджера».'.$broader;
             }
         }
+        if ($field === 'country' && !empty($options['destination_alternatives'])) {
+            return 'Какое из двух направлений проверить первым? Напишите название.';
+        }
         $countryQuestion = !empty($options['country_explicit'])
             ? 'В какую страну хотите поехать?'
             : 'Куда хотите поехать?';

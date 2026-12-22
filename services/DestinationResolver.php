@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/DestinationCatalogRepository.php';
+require_once __DIR__ . '/DestinationHintService.php';
 require_once __DIR__ . '/NeedApplicationService.php';
 
 class DestinationResolver
@@ -14,6 +15,27 @@ class DestinationResolver
     {
         return preg_match('/\A(?:на\h+)?(?:бали|bali)[.!]?\z/iu', trim($text)) === 1
             ? ['country'=>'Индонезия', 'region'=>'Бали'] : null;
+    }
+
+    /** Recognition for a clarification only. Never reduce two alternatives to one search value. */
+    public static function isDestinationPair(string $text): bool
+    {
+        if (strlen($text) > 256) return false;
+        $parts = preg_split('/\h+(?:или|либо)\h+/iu', rtrim(trim($text), '.!'), 3);
+        if (!$parts || count($parts) !== 2) return false;
+        $countries = null;
+        $names = [];
+        foreach ($parts as $part) {
+            if (!preg_match('/\A[а-яёa-z]+(?:[-\h][а-яёa-z]+){0,3}\z/iuD', $part)) return false;
+            $resort = self::resortAnswer($part);
+            $names[] = str_replace(' ', '', self::norm($resort['region'] ?? $part));
+            // The free-text hint can match a single word inside a longer clause.
+            if ($resort !== null || DestinationHintService::isStandaloneCompoundResort($part)
+                || (preg_match('/\A\p{L}+\z/uD', $part) && DestinationHintService::countryFromText($part) !== '')) continue;
+            $countries ??= array_map([self::class,'norm'], array_column(self::allRows(self::$countryHL, ['UF_CID','UF_NAME']), 'UF_NAME'));
+            if (!in_array(self::norm($part), $countries, true)) return false;
+        }
+        return $names[0] !== $names[1];
     }
 
     /** A scalar answer already resolved by the catalog in this turn. */
