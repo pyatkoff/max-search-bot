@@ -1,63 +1,66 @@
 {
     "ok": true,
-    "generated_at": "2026-12-22T12:34:10+00:00",
+    "generated_at": "2026-12-22T17:00:02+00:00",
     "window_type": "rolling_hours",
     "window_hours": 1,
     "timezone": "UTC",
     "channel": "max",
     "summary": {
-        "sessions": 8,
-        "raw_sessions": 8,
+        "sessions": 19,
+        "raw_sessions": 19,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 8,
+            "resolved": 19,
             "unresolved": 0
         },
-        "started": 8,
-        "needs_collected": 4,
-        "tours_opened": 4,
+        "started": 11,
+        "needs_collected": 3,
+        "tours_opened": 3,
         "site_opened": 0,
-        "post_tour_manager_cta_shown": 0,
-        "manager_requested": 7,
-        "manager_replied": 6,
-        "customer_replied_after_manager": 4,
+        "post_tour_manager_cta_shown": 1,
+        "manager_requested": 9,
+        "manager_replied": 9,
+        "customer_replied_after_manager": 7,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
-            "answered_after_90s": 6,
+            "answered_after_90s": 9,
             "still_unanswered": 0,
-            "measured_responses": 6,
-            "avg_seconds": 109209,
-            "max_seconds": 518022
+            "measured_responses": 9,
+            "avg_seconds": 12813,
+            "max_seconds": 61287
         },
         "drop_points": {
-            "customer_replied_after_manager": 4,
+            "started_only": 8,
+            "customer_replied_after_manager": 7,
             "manager_replied": 2,
-            "collecting_needs": 1,
-            "manager_requested": 1
+            "tours_opened": 1,
+            "collecting_needs": 1
         },
-        "flags": []
+        "flags": {
+            "repeated_callback_input": 1
+        }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-22T12:34:10Z",
+        "sampled_at": "2026-12-22T17:00:02Z",
         "available": true,
         "error": null,
         "mode": "send",
         "activated": true,
         "queue_counts": {
-            "pending": 72,
-            "ready": 1,
+            "pending": 71,
+            "ready": 0,
             "uploading": 0,
-            "accepted": 0,
+            "accepted": 2,
             "processed": 28,
             "unknown": 0,
             "unmatched": 0,
             "failed": 0,
-            "expired": 109,
+            "expired": 111,
             "retired": 0
         },
-        "queue_total": 210
+        "queue_total": 212
     },
-    "since_utc": "2026-12-22 11:34:10",
+    "since_utc": "2026-12-22 16:00:02",
     "public_redacted": true
 }
