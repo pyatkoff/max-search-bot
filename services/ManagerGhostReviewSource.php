@@ -7,7 +7,7 @@ require_once __DIR__.'/ManagerCallbackPresentationService.php';
 /** Private blind projection. The caller owns authorization, assignment and transaction. */
 final class ManagerGhostReviewSource
 {
-    public static function read(PDO $pdo,string $job): ?array
+    public static function read(PDO $pdo,string $job,bool $display=false): ?array
     {
         if(ProjectConfig::projectId()!=='anytour'||!preg_match('/\A[a-f0-9]{64}\z/D',$job)
             ||!ManagerPreparedReplyService::isAutomaticJob($job))return null;
@@ -87,6 +87,14 @@ final class ManagerGhostReviewSource
             'incomplete'=>$incomplete,'post'=>$post===''?null:$post];
         $revision=hash('sha256',json_encode(['ghost_review_v1',$row['packet_sha256'],$row['proposal_sha256'],
             $row['instruction_revision'],$view],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+        // Keep v1 bound to the exact original packet and proposal. A change to
+        // the display of that same evidence must not detach earlier ratings.
+        if($display){
+            require_once __DIR__.'/ManagerGhostReviewDisplay.php';
+            $rendered=ManagerGhostReviewDisplay::format($view,$evidence['context'],$evidence['coverage']);
+            if($rendered['messages']!==$view['messages']||$rendered['post']!==$view['post'])$rendered['restored']=true;
+            $view=$rendered;
+        }
         return ['revision'=>$revision]+$view;
     }
 }

@@ -429,7 +429,7 @@ if(!function_exists('ghostReviewTeam')){
         $call(1,'queue')===$queue&&$call(2,'overview')===$saved&&!$call(1,'overview',$filter)['ok']);
     preparedReplyCheck('selected administrators get the same blind ballot as the manager',
         $queue===$call(2,'queue')&&$queue===$call(12,'queue')&&$queue===$call(13,'queue')&&!$count());
-    foreach(['minor','major','critical','insufficient'] as $verdict){
+    foreach(['minor','major','critical'] as $verdict){
         foreach(['','  ','...','example@example.org'] as $comment){
             $bad=$key($first)+['verdict'=>$verdict,'comment'=>$comment];
             preparedReplyCheck('one choice still requires a private explanation for '.$verdict,
@@ -478,8 +478,10 @@ if(!function_exists('ghostReviewTeam')){
         &&$visible['votes'][0]['comment']===$major['comment']);
     preparedReplyCheck('no change in other administrators’ reports or queues reveals votes or disagreement',
         $call(2,'overview')===$saved&&$call(13,'overview')===$saved&&$call(2,'queue')===$queue&&$call(13,'queue')===$queue);
-    $uncertain=['verdict'=>'insufficient','comment'=>'Недостаточно данных о запросе.'];
-    preparedReplyCheck('remaining administrators can vote once and then inspect all four judgements',
+    $uncertain=['verdict'=>'insufficient'];
+    preparedReplyCheck('optional feedback about missing data still protects private information',
+        !$call(13,'vote',$key($first)+$uncertain+['comment'=>'example@example.org'])['ok']&&$count()===2);
+    preparedReplyCheck('a reviewer may mark missing data without another choice or a comment',
         $call(2,'vote',$accept($first))['ok']&&$call(13,'vote',$key($first)+$uncertain)['ok']&&!$call(2,'vote',$accept($first))['ok']
         &&count($call(2,'overview')['cases'][1]['votes'])===4&&$count()===4);
     $reviewed=$call(2,'overview')['cases'][1];
@@ -509,11 +511,13 @@ if(!function_exists('ghostReviewTeam')){
     preparedReplyCheck('losing project access revokes both selected reviewer and administrator capabilities',
         !$call(13,'overview')['ok']&&!$save($team,2,13)['ok']&&!$call(13,'queue')['ok']
         &&!$call(13,'vote',$accept($second))['ok']&&$count()===5);
-    preparedReplyCheck('an administrator can mark an ungradable case as insufficient independently',
-        $call(12,'vote',$key($second)+$uncertain)['ok']);
+    $explanation='Недостаточно данных о запросе.';
+    preparedReplyCheck('a reviewer may explain which evidence is missing',
+        $call(12,'vote',$key($second)+$uncertain+['comment'=>$explanation])['ok']);
     $both=$call(12,'overview')['cases'][0];
     preparedReplyCheck('two insufficient verdicts yield no agreement, only the human one is counted',
-        $both['astra']['insufficient']===1&&$both['astra']['compared']===0&&$both['astra']['different']===0
+        $both['votes'][1]['comment']===$explanation
+        &&$both['astra']['insufficient']===1&&$both['astra']['compared']===0&&$both['astra']['different']===0
         &&array_column($both['votes'],'agrees_astra')===[null,null]);
     foreach([1,13] as $actor){
         try{

@@ -38,10 +38,18 @@ h3 { font-size: 15px }
 .grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(340px, 1fr); align-items: start; gap: 20px }
 .card { background: white; border-radius: 17px; border: 1px solid var(--line); padding: 22px; min-width: 0 }
 .card > * + * { margin-top: 16px }
-.messages { display: flex; flex-direction: column; gap: 10px; max-height: min(49vh, 500px); overflow: auto; padding: 1px 5px 1px 0 }
+.gaps ul { margin: 4px 0 0; padding-left: 18px }
+.publication { background: var(--paper); border-radius: 12px; padding: 0 14px; font-size: 14px }
+.publication > summary { padding: 12px 0 }
+.publication[open] > summary { margin-bottom: 0 }
+.publication > p { padding-bottom: 12px }
+.messages { display: flex; flex-direction: column; gap: 10px; padding: 1px 5px 1px 0 }
+.messages.long { max-height: min(60vh, 600px); overflow: auto }
 .message { padding: 10px 14px; align-self: start; background: var(--paper); border-radius: 4px 14px 14px; max-width: 89% }
 .message.staff { align-self: end; border-radius: 14px 4px 14px 14px; background: var(--wash) }
 .message b { display: block; color: var(--muted); font-size: 12px; margin-bottom: 3px }
+.message.bot { background: #e6f0f8 }
+.message.bot b { color: #244b66 }
 .text { white-space: pre-wrap; unicode-bidi: plaintext }
 .draft { background: var(--forest); color: white; border-radius: 13px; padding: 16px }
 .draft h3 { color: #deefbb; margin-bottom: 7px; font-size: 13px }
@@ -141,5 +149,4 @@ details[open].roster > summary::after, details[open].archive-entry > summary::af
   .tabs button { flex: 1; padding: 6px; font-size: 13px }
   .review-views button { flex: 1 auto }
   textarea { font-size: 16px }
-  .messages { max-height: 42vh }
 }
