@@ -137,7 +137,7 @@ final class ManagerGhostReviewService
     {
         $service=new self($pdo,0,false);
         $row=$service->rows(self::FIELDS.',p.proposal_sha256 '.self::archive().' AND p.job_id=?',[$job])[0]??null;
-        $item=$row?$service->view($row):null;
+        $item=$row?$service->view($row,false):null;
         return $item?['revision'=>$item['revision']]+array_intersect_key($row,
             array_flip(['proposal_sha256','packet_sha256','instruction_revision','source_id','channel'])):null;
     }
@@ -171,9 +171,9 @@ final class ManagerGhostReviewService
             [$jobs[0]['job_id'],$id])[0]??null;
     }
 
-    private function view(array $row): ?array
+    private function view(array $row,bool $display=true): ?array
     {
-        $data=ManagerGhostReviewSource::read($this->pdo,$row['job_id']);
+        $data=ManagerGhostReviewSource::read($this->pdo,$row['job_id'],$display);
         if(!$data||$data['ghost_id']!==$row['ghost_id'])return null;
         // Reassignment to another source invalidates an outstanding review.
         $revision=hash('sha256',$data['revision'].'|'.(int)$row['source_id'].'|'.$row['channel']);
@@ -411,7 +411,7 @@ final class ManagerGhostReviewService
                 return self::error('invalid_vote');
             $input[$key]=$value;
         }
-        if($verdict!=='ok'&&!preg_match('/[\p{L}\p{N}]/u',$input['comment']))return self::error('invalid_vote');
+        if(!in_array($verdict,['ok','insufficient'],true)&&!preg_match('/[\p{L}\p{N}]/u',$input['comment']))return self::error('invalid_vote');
         // An implicit assignment becomes durable only when the reviewer votes.
         $key=[$row['job_id'],$this->actor];
         if(!$this->rows('SELECT 1 FROM manager_ghost_reviews WHERE job_id=? AND reviewer_id=?'.$this->lock(),$key)){

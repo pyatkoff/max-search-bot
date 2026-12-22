@@ -69,12 +69,15 @@ if(!function_exists('ghostReviewSourceFixture')){
         }finally{$pdo->rollBack();}
     }
     $packet=json_decode($pdo->query('SELECT packet_json FROM manager_prepared_reply_inputs')->fetchColumn(),true,64,JSON_THROW_ON_ERROR);
+    $store=static function()use($pdo,&$packet): void {
+        $encoded=json_encode($packet,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+        $pdo->prepare('UPDATE manager_prepared_reply_inputs SET packet_json=?,packet_sha256=?')->execute([$encoded,hash('sha256',$encoded)]);
+    };
     $context=&$packet['packet']['context'];
     $context['messages'][0]['text']='Мой телефон +7 999 555 44 33';
     $context['media_unread']=true;
     $context['origin_posts']['current']=['title'=>'Публикация','text'=>'Маршрут https://private.example.test/PRIVATE'];
-    $encoded=json_encode($packet,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
-    $pdo->prepare('UPDATE manager_prepared_reply_inputs SET packet_json=?,packet_sha256=?')->execute([$encoded,hash('sha256',$encoded)]);
+    $store();
     $masked=$read();
     preparedReplyCheck('private details are masked, missing media is explicit and the revision follows the new input',
         $masked!==null&&$masked['incomplete']&&$masked['revision']!==$view['revision']
@@ -84,11 +87,67 @@ if(!function_exists('ghostReviewSourceFixture')){
     $context['messages'][0]['sender_type']='customer';
     foreach(['Нажата кнопка: child_2'=>'Нажата кнопка «2 ребёнка»','PRIVATE_TOKEN'=>'Клиент нажал кнопку'] as $raw=>$label){
         $context['messages'][0]['text']=$raw;
-        $encoded=json_encode($packet,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
-        $pdo->prepare('UPDATE manager_prepared_reply_inputs SET packet_json=?,packet_sha256=?')->execute([$encoded,hash('sha256',$encoded)]);
+        $store();
         $click=$read();
         preparedReplyCheck('blind review keeps the button choice without the callback token',
             $click['messages'][0]===['role'=>'customer','text'=>$label]&&!str_contains(json_encode($click),$raw));
+    }
+    // Frozen hotel entry messages and the normalized callback, without consulting the later transcript.
+    $context['messages'][0]['event_type']='message';
+    $context['messages'][0]['sender_type']='ai';
+    $context['messages'][1]['event_type']='callback';
+    $context['messages'][1]['text']='Нажата кнопка «В этот отель»; применение выбора проверяется по hotel_request_intent';
+    $questions=[
+        "Здравствуйте! 👋\n\nВас интересует тур в SAMPLE BEACH RESORT &amp; CLUB или подобрать другой отель?"=>'Вас интересует',
+        "Помогу подобрать тур в SAMPLE BEACH RESORT &amp; CLUB.\n\nКогда планируете отдых? Можно указать примерные даты."=>'Когда планируете отдых?',
+    ];
+    foreach($questions as $prompt=>$question){
+        $context['messages'][0]['text']=$prompt;
+        $store();
+        $old=$read();
+        $card=ManagerGhostReviewSource::read($pdo,$job,true);
+        preparedReplyCheck('a clearer presentation retains the exact ballot and Astra revision',
+            $old!==null&&$card['revision']===$old['revision']&&$card['ghost_id']===$old['ghost_id']&&$card['draft']===$old['draft']);
+        preparedReplyCheck('an unread attachment remains visible as a specific evidence gap',
+            $card['incomplete']&&!empty($card['gaps']));
+        preparedReplyCheck('reviewers see the bot question followed by the hotel choice without the internal hint',
+            array_column($card['messages'],'role')===['ai','customer']&&str_contains($card['messages'][0]['text'],$question)
+            &&$card['messages'][1]['text']==='Нажата кнопка «В этот отель»'
+            &&!str_contains(json_encode($card),'hotel_request_intent'));
+    }
+    $context['messages'][1]['text']='Нажата кнопка «Подобрать другой»; применение выбора проверяется по hotel_request_intent';
+    $store();
+    $other=ManagerGhostReviewSource::read($pdo,$job,true);
+    preparedReplyCheck('the alternate hotel choice stays distinct and changes the underlying revision',
+        $other['messages'][1]['text']==='Нажата кнопка «Подобрать другой»'&&$other['revision']!==$card['revision']);
+    $context['origin_posts']['current']=['entry_id'=>81,'version_id'=>93,'title'=>'Публикация',
+        'text'=>"✈️ Туры в SAMPLE BEACH RESORT & CLUB\nВылет из Москвы."];
+    foreach(['entry_id','version_id'] as $required){
+        $id=$context['origin_posts']['current'][$required];
+        unset($context['origin_posts']['current'][$required]);
+        $store();
+        $unverified=ManagerGhostReviewSource::read($pdo,$job,true);
+        preparedReplyCheck('an unverified post never authorizes a hotel name in the question',
+            $unverified!==null&&!str_contains($unverified['messages'][0]['text'],'SAMPLE BEACH RESORT'));
+        $context['origin_posts']['current'][$required]=$id;
+    }
+    foreach(array_keys($questions) as $prompt){
+        $context['messages'][0]['text']=$prompt;
+        $store();
+        $hotel=ManagerGhostReviewSource::read($pdo,$job,true);
+        preparedReplyCheck('a matching versioned post restores the hotel in both the question and the publication',
+            $hotel['messages'][0]['text']===str_replace('&amp;','&',$prompt)
+            &&str_contains($hotel['post'],"Туры в SAMPLE BEACH RESORT & CLUB\nВылет из Москвы."));
+    }
+    $context['origin_posts']['current']['title']='Иванов Иван Иванович';
+    $context['origin_posts']['current']['text'].="\nТелефон +7 999 555 44 33";
+    $context['messages'][1]['text']='PRIVATE_CALLBACK_TOKEN';
+    foreach(['Иванов Иван Иванович','+7 999 555 44 33','https://private.example.test/PRIVATE'] as $sensitive){
+        $context['messages'][0]['text']=str_replace('SAMPLE BEACH RESORT &amp; CLUB',$sensitive,array_key_first($questions));
+        $store();
+        $private=ManagerGhostReviewSource::read($pdo,$job,true);
+        preparedReplyCheck('hotel question substitutions, callback codes and private links stay masked',
+            $private!==null&&!preg_match('/Иван|999 555|PRIVATE|private\.example/u',json_encode($private,JSON_UNESCAPED_UNICODE)));
     }
     foreach(['local','fallback','max'] as $case){
         [$pdo,$job]=ghostReviewSourceFixture($case);

@@ -7,7 +7,7 @@
     minor: ['Слегка поправить', 'Смысл верный, мешает формулировка.'],
     major: ['Переписать по существу', 'Потерян вопрос, условие или важный шаг.'],
     critical: ['Отправлять опасно', 'Риск для туриста, денег или приватности.'],
-    insufficient: ['Не хватает данных', 'По этому фрагменту нельзя оценить ответ.']
+    insufficient: ['Не хватает данных', 'Эта отметка не считается ошибкой Сола. Комментарий необязателен.']
   };
   // Previously submitted votes may include a category.
   const legacyReasons = {
@@ -107,28 +107,50 @@
     }
   }
 
+  function messageText(text) {
+    return !text?.trim() || text.trim() === '[фрагмент скрыт]' ? 'Текст сообщения скрыт.' : text;
+  }
+
   function dialogue(item) {
     const card = el('section', '', 'card');
     card.append(el('h2', 'Диалог до подсказки'));
-    if (item.incomplete) card.append(el('p', 'Часть переписки или вложений недоступна.', 'warning'));
+    if (item.restored && item.votes?.length) {
+      card.append(el('p', 'Контекст восстановлен по сохранённой переписке. При ранних оценках часть текста могла быть скрыта.', 'hint'));
+    }
+    if (item.gaps?.length) {
+      const notice = el('div', '', 'warning gaps');
+      const list = el('ul');
+      for (const gap of item.gaps) list.append(el('li', gap));
+      notice.append(el('b', 'Контекст неполный'), list);
+      card.append(notice);
+    } else if (item.incomplete) {
+      card.append(el('p', 'Часть переписки или вложений недоступна.', 'warning'));
+    }
     if (item.post) {
-      const post = el('details');
+      const post = el('details', '', 'publication');
+      post.open = true;
       post.append(el('summary', 'Публикация'), el('p', item.post, 'text'));
       card.append(post);
     }
     const messages = el('div', '', 'messages');
-    messages.tabIndex = 0;
+    const long = item.messages.length > 6 || item.messages.reduce((n, m) => n + (m.text?.length || 0), 0) > 2800;
+    if (long) {
+      messages.classList.add('long');
+      messages.tabIndex = 0;
+      card.append(el('p', 'Длинная переписка. Прокрутите сообщения вверх, чтобы увидеть начало.', 'hint'));
+    }
     messages.setAttribute('role', 'region');
     messages.setAttribute('aria-label', 'Переписка');
     for (const {role, text} of item.messages) {
       const bubble = el('div', '', role === 'customer' ? 'message' : 'message staff');
-      bubble.append(el('b', speakers[role] || 'Сообщение'), el('p', text, 'text'));
+      if (role === 'ai') bubble.classList.add('bot');
+      bubble.append(el('b', speakers[role] || 'Сообщение'), el('p', messageText(text), 'text'));
       messages.append(bubble);
     }
     const draft = el('div', '', 'draft');
     draft.append(el('h3', 'Подсказка Сола'), el('p', item.draft, 'text'));
     card.append(messages, draft);
-    requestAnimationFrame(() => { messages.scrollTop = messages.scrollHeight; });
+    if (long) requestAnimationFrame(() => { messages.scrollTop = messages.scrollHeight; });
     return card;
   }
   function choice(value, title, hint) {
@@ -165,7 +187,7 @@
       const node = choice(value, title, hint);
       const input = node.querySelector('input');
       input.addEventListener('change', () => {
-        comment.required = value !== 'ok';
+        comment.required = value !== 'ok' && value !== 'insufficient';
         comment.placeholder = prompts[value];
         form.querySelector('.optional').textContent = comment.required ? '(обязательно)' : '(необязательно)';
         comment.setCustomValidity('');
@@ -176,7 +198,7 @@
     form.addEventListener('submit', event => {
       event.preventDefault();
       const verdict = form.elements.verdict.value;
-      if (verdict !== 'ok' && !/[\p{L}\p{N}]/u.test(comment.value)) {
+      if (comment.required && !/[\p{L}\p{N}]/u.test(comment.value)) {
         comment.setCustomValidity('Объясните, почему выбрали эту оценку.');
         comment.reportValidity();
         return;
@@ -358,7 +380,7 @@
       el('span', mark + (total ? ' · ' + item.votes.length + '/' + total : ''), item.disputed ? 'count dispute' : 'count');
     const excerpt = el('span', '', 'excerpt');
     const tourist = item.messages.slice().reverse().find(message => message.role === 'customer');
-    excerpt.append(el('strong', tourist?.text || 'Текст обращения недоступен'), el('span', item.draft));
+    excerpt.append(el('strong', tourist ? messageText(tourist.text) : 'Текст обращения недоступен'), el('span', item.draft));
     if (!item.blind && item.astra?.different > 0) excerpt.append(el('small', 'Есть расхождения с Астрой', 'diff-note'));
     brief.append(el('span', when, 'hint'), excerpt, state);
     row.append(brief);
