@@ -25,9 +25,23 @@ final class ManagerGhostAstraService
     }
 }
 
+final class ManagerGhostAnalysisService
+{
+    public static array $received=[];
+
+    public static function ingest(PDO $pdo,array $analyses): array
+    {
+        if(!$pdo->inTransaction())throw new LogicException('missing transaction');
+        self::$received=$analyses;
+        $pdo->exec('INSERT INTO fixture_analyses DEFAULT VALUES');
+        return ['inserted'=>1,'duplicates'=>count($analyses)-1,'rejected'=>0,'conflicts'=>0,'private'=>'PRIVATE'];
+    }
+}
+
 (static function(): void {
     $pdo=new SetupFixture('sqlite::memory:');
     $pdo->exec('CREATE TABLE fixture_ratings(id INTEGER PRIMARY KEY);
+        CREATE TABLE fixture_analyses(id INTEGER PRIMARY KEY);
         CREATE TABLE manager_ghost_astra_import(id INTEGER PRIMARY KEY,setup_key TEXT,setup_until TEXT,setup_sha TEXT,
             last_batch TEXT,last_inserted INTEGER DEFAULT 0,last_duplicates INTEGER DEFAULT 0,
             last_rejected INTEGER DEFAULT 0,last_conflicts INTEGER DEFAULT 0);
@@ -100,4 +114,36 @@ final class ManagerGhostAstraService
     $pdo->lostReceipt=false;
     setupCheck($spent()&&$run('status')===array_replace($receipt,['total'=>2,'last_batch'=>$payload['batch'],'duplicates'=>172])
         &&ManagerGhostAstraService::$received===$payload['ratings'],'Astra readback confirms all 175 items without repeating the batch');
+
+    $previous=$run('status');
+    $record=[...array_slice($ratings[0],0,3),str_repeat('f',64),'minor','Клиент уже указал город.','Уточнить только даты.'];
+    $analysis=['sha'=>$sha,'batch'=>str_repeat('9',32),'kind'=>'ghost-analysis-v1','analyses'=>[$record]];
+    foreach([
+        'unknown kind'=>['kind'=>'ghost-analysis-v2']+$analysis,
+        'mixed envelopes'=>$analysis+$payload,
+        'wrong collection'=>['sha'=>$sha,'batch'=>$analysis['batch'],'kind'=>$analysis['kind'],'ratings'=>[$record]],
+        'extra field'=>['extra'=>1]+$analysis,
+        'not a list'=>['analyses'=>['record'=>$record]]+$analysis,
+        'empty'=>['analyses'=>[]]+$analysis,
+        'over limit'=>['analyses'=>array_fill(0,26,$record)]+$analysis,
+        'wrong release'=>['sha'=>$other]+$analysis,
+    ] as $name=>$invalid){
+        setupCheck($run('apply',$seal($run('prepare'),$invalid))===['ok'=>false,'state'=>'invalid_envelope']&&$spent()
+            &&!ManagerGhostAnalysisService::$received&&$run('status')===$previous,'Analysis rejects '.$name);
+    }
+    $outcome=['inserted'=>1,'duplicates'=>0,'rejected'=>0,'conflicts'=>0];
+    $receipt=array_replace($previous,['last_batch'=>$analysis['batch']],$outcome);
+    setupCheck($run('apply',$seal($run('prepare'),$analysis))===['ok'=>true,'state'=>'applied']+$outcome
+        &&ManagerGhostAnalysisService::$received===[$record]&&ManagerGhostAstraService::$received===$payload['ratings']
+        &&$spent()&&$run('status')===$receipt,'Analysis uses only its own writer and returns only aggregate counters');
+    setupCheck($run('apply',$seal($run('prepare'),$analysis))===['ok'=>false,'state'=>'batch_replayed']
+        &&$spent()&&$run('status')===$receipt,'Analysis rejects replay without losing the receipt');
+    $analysis['batch']=str_repeat('2',32);
+    $analysis['analyses']=array_fill(0,25,$record);
+    $box=$seal($run('prepare'),$analysis);
+    $pdo->lostReceipt=true;
+    setupCheck($run('apply',$box)===['ok'=>false,'state'=>'outcome_unknown']
+        &&$spent()&&$run('status')===array_replace($receipt,['last_batch'=>$analysis['batch'],'duplicates'=>24])
+        &&(int)$pdo->query('SELECT COUNT(*) FROM fixture_analyses')->fetchColumn()===2,
+        'Analysis confirms a full batch after a lost response without replaying it');
 })();

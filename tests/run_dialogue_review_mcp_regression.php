@@ -267,6 +267,13 @@ try{
         &&!array_intersect(['votes','astra','records'],array_keys($diff))
         &&str_contains(dialogueMcpChallenge($diffChallenge),'scope="'.$dialogueScope.' '.$qualityScope.'"')
         &&count($calls)===$historyCalls+1&&dialogueMcpCredentialRows($pdo)===$before);
+    $pendingAnalysis=$inventory['result']['structuredContent']['quality_history']['lanes']['prepared']['ghost_analysis_pending'];
+    $pendingChallenge=$invoke('list_current_dialogues',['cursor'=>$pendingAnalysis['start_cursor']]);
+    dialogueMcpCheck('the analysis backlog requires separate quality consent and has no inline results',
+        $pendingAnalysis['required_scopes']===[$qualityScope]&&$pendingAnalysis['text_materialized']===true
+        &&!array_intersect(['votes','astra','records','analysis'],array_keys($pendingAnalysis))
+        &&str_contains(dialogueMcpChallenge($pendingChallenge),'scope="'.$dialogueScope.' '.$qualityScope.'"')
+        &&count($calls)===$historyCalls+1&&dialogueMcpCredentialRows($pdo)===$before);
     $identityDescriptor=$inventory['result']['structuredContent']['quality_history']['lanes']['archive']['business_identity']??[];
     $identityArgs=['cursor'=>$identityDescriptor['start_cursor']??''];
     dialogueMcpCheck('finite Business overlap descriptor fixes the cohort and three independent grants',
