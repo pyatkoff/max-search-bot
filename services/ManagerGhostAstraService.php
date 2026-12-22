@@ -84,12 +84,10 @@ final class ManagerGhostAstraService
     private const PAIR="r.job_id=a.job_id AND r.case_revision=a.case_revision AND r.reviewed_at IS NOT NULL
         AND r.verdict<>'insufficient' AND a.verdict<>'insufficient'";
 
-    public static function differences(bool $blind): string
+    public static function differences(): string
     {
-        $own=$blind?' AND EXISTS (SELECT 1 FROM manager_ghost_reviews mine WHERE mine.job_id=a.job_id
-            AND mine.case_revision=a.case_revision AND mine.reviewer_id=? AND mine.reviewed_at IS NOT NULL AND mine.verdict IS NOT NULL)':'';
         return ' AND EXISTS (SELECT 1 FROM manager_ghost_astra_reviews a JOIN manager_ghost_reviews r ON '.self::PAIR
-            .' WHERE '.self::CURRENT.' AND r.verdict<>a.verdict'.$own.')';
+            .' WHERE '.self::CURRENT.' AND r.verdict<>a.verdict)';
     }
 
     public static function counts(PDO $pdo): array
