@@ -47,13 +47,21 @@ class DestinationResolver
         return in_array(self::norm($text), [self::norm($country), self::norm($place['region'] ?? '')], true);
     }
 
+    /** Only a complete resort name can support a display preference. */
+    public static function standaloneResortCountry(string $name): string
+    {
+        if (strlen($name) > 128 || (!preg_match('/\A\p{L}+\z/u', $name)
+            && !DestinationHintService::isStandaloneCompoundResort($name))) return '';
+        return DestinationHintService::countryFromText($name);
+    }
+
     /** A requested resort is a display preference, never a site filter or a guessed catalog match. */
     public static function summaryResort($chatId, int $countryId): string
     {
         if ($countryId <= 0 || ProjectConfig::projectId() !== 'anytour') return '';
         $saved = self::getStored($chatId)['requested_resort'] ?? null;
         if (!is_array($saved) || empty($saved['start_id']) || !is_string($saved['name'] ?? null)) return '';
-        $country = DestinationHintService::countryFromText($saved['name'], true);
+        $country = self::standaloneResortCountry($saved['name']);
         if ($country === '' || $country !== MaxSearchApi::getCountryByID($countryId)) return '';
         $start = ConversationStateRepository::contextMetadataSnapshot($chatId)['start_id'] ?? null;
         return $start === $saved['start_id'] ? $saved['name'] : '';
@@ -189,12 +197,12 @@ class DestinationResolver
         $requested = null;
         if ($destinationAnswer) {
             $name = rtrim($text, '.!');
-            if (DestinationHintService::countryFromText($name, true) !== '') {
+            if (self::standaloneResortCountry($name) !== '') {
                 $start = ConversationStateRepository::contextMetadataSnapshot($chatId)['start_id'] ?? null;
                 if ($start) $requested = ['start_id'=>$start, 'name'=>$name];
             }
         } elseif (isset($old['requested_resort']) && !$countryChanged && !$regionChanged && !$mentioned && !$region && !$hotel
-            && DestinationHintService::countryFromText(rtrim($text, '.!'), true) === '') {
+            && self::standaloneResortCountry(rtrim($text, '.!')) === '') {
             $requested = $old['requested_resort'];
         }
         $display = $requested ? ['requested_resort'=>$requested] : [];

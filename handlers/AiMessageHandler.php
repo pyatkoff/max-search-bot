@@ -162,14 +162,6 @@ class AiMessageHandler
                 if ($solInput !== null && !ConversationRecorder::solTurnCurrent($chat_id, $solInput)) return;
                 if ($solInput !== null) require_once __DIR__.'/../services/SolDialogueText.php';
 
-                // The day is meaningful only in the date slot. Never infer a month
-                // or let the fallback reinterpret a small day as an adult count.
-                if ($firstMissing === 'date' && ($missingBeforeTurn[0] ?? '') === 'date'
-                    && ($day = DateContextResolver::dayWithoutMonth($chat_id, $userText)) !== null) {
-                    MissingFieldQuestionService::send($chat_id, 'date', ['day_only'=>$day, 'sol_input'=>$solInput]);
-                    return;
-                }
-
                 // Only an answer to the adults question gives meaning to a bare leading count.
                 // Keep all three facts together even when a model would return counts alone.
                 if (!$compoundFieldAnswer && $firstMissing === 'adults' && ($missingBeforeTurn[0] ?? '') === 'adults'
@@ -203,6 +195,11 @@ class AiMessageHandler
                 // anchoring and remote inference, but retain independent facts
                 // before asking for the one unresolved date.
                 $dateContext = AiDateContextService::resolveLocal($chat_id, $userText);
+                // A day in the date slot must not become an adult count or a guessed date.
+                if ($firstMissing === 'date' && ($missingBeforeTurn[0] ?? '') === 'date' && !empty($dateContext['day_only'])) {
+                    MissingFieldQuestionService::send($chat_id, 'date', ['day_only'=>$dateContext['day_only'], 'sol_input'=>$solInput]);
+                    return;
+                }
                 $pendingMonth = in_array('date', $missingNow, true) && !empty($dateContext['pending_month']);
                 if ($pendingMonth && $firstMissing === 'date') {
                     // The controller has already resolved a bare country. Neither

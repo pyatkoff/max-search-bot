@@ -25,13 +25,12 @@ class DestinationHintService
         'Таиланд' => ['пхукет', 'паттай[яе]', ['[-\s]?', ['као', 'лак']]],
     ];
 
-    public static function countryFromText(string $text, bool $wholeAnswer = false): string
+    public static function countryFromText(string $text): string
     {
         foreach (self::RESORTS as $country => $names) {
             foreach ($names as $name) {
                 $pattern = is_array($name) ? implode($name[0], $name[1]) : $name;
-                $rule = $wholeAnswer ? '~\A'.$pattern.'\z~iu' : '~\b'.$pattern.'\b~iu';
-                if (preg_match($rule, $text)) {
+                if (preg_match('~\b'.$pattern.'\b~iu', $text)) {
                     return $country;
                 }
             }

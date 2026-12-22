@@ -177,14 +177,6 @@ class DateContextResolver
         PendingMonthStore::set($chatId, $month, $year, PendingMonthStore::requiresClarification($chatId));
     }
 
-    public static function dayWithoutMonth($chatId, string $text): ?int
-    {
-        if (!preg_match('/\A([0-9]{1,2})[.!?]*\z/', $text, $number)) return null;
-        $pending = PendingMonthStore::get($chatId);
-        if (!empty($pending['month']) || !empty($pending['departure_choice'])) return null;
-        return DateParser::parseShortDay($number[1]) ?: null;
-    }
-
     public static function resolvePendingShortDate($chatId, string $text): string
     {
         $pending = PendingMonthStore::get($chatId);

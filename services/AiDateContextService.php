@@ -34,8 +34,12 @@ class AiDateContextService
     {
         $resolved = AiDateHandler::rememberMonthFromText($chatId, $text);
         $pending = !$resolved ? PendingMonthStore::get($chatId) : [];
+        $dayOnly = !$resolved && empty($pending['month']) && empty($pending['departure_choice'])
+            && preg_match('/\A([0-9]{1,2})[.!?]*\z/', $text, $number)
+            ? DateParser::parseShortDay($number[1]) : 0;
 
         return [
+            'day_only' => $dayOnly,
             'date' => !empty($resolved['date']) ? (string)$resolved['date'] : '',
             'month_only' => !empty($resolved['month']) && empty($resolved['date']),
             'pending_month' => !empty($pending['month']) && empty($pending['requires_clarification']),

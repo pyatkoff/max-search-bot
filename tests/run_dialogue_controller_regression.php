@@ -1124,7 +1124,7 @@ PHP
                     [str_contains($text,'Турция'),str_contains($text,'Белек'),str_contains($text,'на сайте'),
                      MaxSearchApi::getAiSearchContext($chat)['country']??null],[true,true,true,'Турция']);
                 $check($platform.' no resort from an alternative, departure or hotel mention',
-                    array_map(static fn($message)=>DestinationHintService::countryFromText($message,true),
+                    array_map([DestinationResolver::class,'standaloneResortCountry'],
                         ['Кемер или Белек','из Белека','отель Белек','не Белек']),['','','','']);
                 if ($platform==='telegram') {
                     foreach (['1','4'] as $id) {
