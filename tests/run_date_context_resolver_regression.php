@@ -26,22 +26,28 @@ foreach (['Вылет и обратно','Вылет и прилёт','Выле�
         ($turn($reply)['ask']??null)===false
         && PendingMonthStore::get($chatId)['departure_choice']===['from'=>'05.07.2030','to'=>'09.07.2030','kind'=>'trip']);
 }
-foreach (['Можно в любой день','Мне без разницы','Любой вылет','В любой день в этом интервале'] as $reply) {
+foreach (['Можно в любой день','Мне без разницы','Любой вылет','В любой день в этом интервале',
+    'Вылет с 5 до 9', 'Вылет с 05 по 09.'] as $reply) {
     $turn('с 5 по 9 июля 2030');
     dcrCheck('clarifies window without narrowing to a single date: '.$reply,
         ($turn($reply)['ask']??null)===false
         && PendingMonthStore::get($chatId)['departure_choice']===['from'=>'05.07.2030','to'=>'09.07.2030','kind'=>'window']);
 }
 $turn('с 5 по 9 июля 2030');
-foreach (['Не в любой день','Мне без разницы какой отель','Вылет 5, возврат 4','Вылет и прилёт?','Любой день, но только до 7'] as $reply) {
+foreach (['Не в любой день','Мне без разницы какой отель','Вылет 5, возврат 4','Вылет и прилёт?','Любой день, но только до 7',
+    'Вылет с 6 до 9','Вылет с 9 до 5','Вылет с 5 по 9?','С 5 до 9','Вылет с 5 до 9 утра'] as $reply) {
     $turn($reply);
     dcrCheck('ambiguous replies cannot silently confirm the original endpoints: '.$reply,
         (PendingMonthStore::get($chatId)['departure_choice']['kind']??null)==='undecided');
 }
 DateContextResolver::clear($chatId);
+dcrCheck('bare departure bounds need a pending period', $turn('Вылет с 5 до 9') === null);
 dcrCheck('two valid dates split over the new year need clarification',
     !empty($turn('28.12.2030 – 06.01')['ask']) &&
     PendingMonthStore::get($chatId)['departure_choice']['to'] === '06.01.2031');
+dcrCheck('unqualified day numbers do not establish a cross-year window',
+    !empty($turn('Вылет с 28 до 6')['ask'])
+    && PendingMonthStore::get($chatId)['departure_choice']['kind'] === 'undecided');
 dcrCheck('a flexible answer clarifies what those dates mean', empty($turn('Второй вариант')['ask'])
     && PendingMonthStore::get($chatId)['departure_choice']['kind'] === 'window');
 dcrCheck('cross-year selection needs a month and inherits its year',
@@ -61,6 +67,7 @@ $turn('10.02.2030 - 25.02.2030');
 $turn('Вылет и возвращение');
 dcrCheck('a return deadline is retained, not used as another possible departure',
     PendingMonthStore::get($chatId)['departure_choice'] === ['from'=>'10.02.2030','to'=>'25.02.2030','kind'=>'trip']
+    && $turn('Вылет с 10 до 25') === null
     && $turn('25 февраля') === ['ask'=>true]);
 DateContextResolver::clear($chatId);
 dcrCheck('a replacement is not an additional date',

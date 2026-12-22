@@ -615,6 +615,24 @@ PHP
                 $check($platform.' range does not invoke the model or invent a manager handoff',
                     count(AiInvocationService::$calls),0);
 
+                // The day numbers refer to the pending endpoints, not a new month or a preview.
+                MaxSearchApi::$needs[$chat]=$seed;
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                PendingMonthStore::clear($chat);
+                $native($platform,$user,++$mid,"03.09.$year — 08.09.$year");
+                $interval=['from'=>"03.09.$year",'to'=>"08.09.$year"];
+                $native($platform,$user,++$mid,'Вылет с 3 до 9');
+                $check($platform.' a changed day cannot confirm the old departure window',
+                    [PendingMonthStore::get($chat)['departure_choice']??null,MaxSearchApi::getSavedData($chat)],
+                    [$interval+['kind'=>'undecided'],$seed]);
+                $before=count($sent);
+                $native($platform,$user,++$mid,$platform==='max'?'Вылет с 3 до 8':'Вылет с 03 по 08.');
+                $check($platform.' matching short departure bounds advance to preview without a guessed date',
+                    [PendingMonthStore::get($chat)['departure_choice']??null,MaxSearchApi::getSavedData($chat),
+                     count($sent)-$before,str_contains(end($sent)['text'],'первого просмотра'),
+                     str_contains(end($sent)['text'],'Даты поездки'),AiInvocationService::$calls],
+                    [$interval+['kind'=>'window'],$seed,1,true,false,[]]);
+
                 // A bare number could be a day or duration. Explain how to
                 // choose instead of replaying the question for every reply.
                 MaxSearchApi::$needs[$chat]=$seed;
