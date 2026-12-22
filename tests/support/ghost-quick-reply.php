@@ -706,6 +706,19 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
         'working_selection'=>['status'=>'available'],'request_profile'=>['status'=>'fresh']] as $key=>$v){
         preparedReplyCheck("no automatic period question with $key",ManagerGhostQuickReply::candidate([$key=>$v]+$other,9)===null);
     }
+    foreach(['Любой вылет','Даты поездки'] as $label){
+        foreach(['callback','message'] as $event){
+            $known=$other;
+            $known['messages'][2]['text']="С 14.06.$year по 18.06.$year — это даты поездки или можно вылететь в любой день этого периода?";
+            $known['messages'][3]['event_type']=$event;
+            $known['messages'][3]['text']=$event==='callback'?"Нажата кнопка «{$label}»":$label;
+            preparedReplyCheck("a previously clarified range stays with the model ($label, $event)",
+                ManagerGhostQuickReply::candidate($known,9)===null);
+            $known['messages'][2]['text']=str_replace('14.06','15.06',$known['messages'][2]['text']);
+            preparedReplyCheck("a different range cannot inherit an old answer ($label, $event)",
+                !empty(ManagerGhostQuickReply::candidate($known,9)['ambiguous_period']));
+        }
+    }
     $other['messages'][5]['text']='3 или 8';
     preparedReplyCheck('never resolve an ambiguous earlier night count',ManagerGhostQuickReply::candidate($other,9)===null);
 })();

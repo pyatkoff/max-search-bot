@@ -245,6 +245,15 @@ final class ManagerGhostQuickReply
         $n=(int)$duration;
         $days=(new DateTimeImmutable($range['from']))->diff(new DateTimeImmutable($range['to']))->days;
         if($days===$n||$days>31)return null;
+        // A prior period prompt can be followed by a button, even before the
+        // current entry boundary. Leave repeated ranges to contextual review.
+        foreach([...$messages,$manager] as $prior){
+            preg_match_all('~(?<![\d./])\d[\d./]{2,10}\s*(?:по|[-–—])\s*\d[\d./]{2,10}(?!\d)~iu',
+                $prior['text']??'',$pairs);
+            foreach($pairs[0] as $pair){
+                if(DateParser::numericPeriod($pair)===$range)return null;
+            }
+        }
         $unit=self::nightUnit($n);
         $draft="Уточните, пожалуйста, $m[2] — это даты всей поездки $destination или в любой из этих дней можно вылететь на $n $unit?";
         $proposal=['ok'=>true,'should_draft'=>true,'draft'=>$draft,'next_action'=>'clarify',
