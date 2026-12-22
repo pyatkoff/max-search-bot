@@ -17,6 +17,7 @@ final class MonthlyReplyQualityReadService
     private const GHOST_USAGE_CURSOR='qh.prepared.ghost_usage.start';
     private const GHOST_PENDING_CURSOR='qh.prepared.ghost_pending.start';
     private const GHOST_DIFFERENCES_CURSOR='qh.prepared.ghost_differences.start';
+    private const GHOST_ANALYSIS_CURSOR='qh.prepared.ghost_analysis_pending.start';
     private const GHOST_USAGE_SECONDS=7*86400;
     private const GHOST_EVENT_LIMIT=2000;
     private float $deadline=0;
@@ -43,6 +44,9 @@ final class MonthlyReplyQualityReadService
             'text_materialized'=>false,'required_scopes'=>['quality:read']];
         $lanes['prepared']['ghost_differences']=['start_cursor'=>self::GHOST_DIFFERENCES_CURSOR,
             'meaning'=>'Only for requested administrator review of disagreements between Astra and at least one reviewer. No personal vote required. Includes private feedback, never use for independent grading.',
+            'max_inventory_limit'=>1,'text_materialized'=>true,'required_scopes'=>['quality:read']];
+        $lanes['prepared']['ghost_analysis_pending']=['start_cursor'=>self::GHOST_ANALYSIS_CURSOR,
+            'meaning'=>'Disagreements awaiting private analysis. Read all pages including empty ones. Never use for independent grading.',
             'max_inventory_limit'=>1,'text_materialized'=>true,'required_scopes'=>['quality:read']];
         $lanes['archive']['newest_retained']=['start_cursor'=>'qh.archive.recent.start','operation'=>'recent_business_message_inventory',
             'order'=>'archive_record_id_desc','clock_basis'=>'stored_record_order_not_receipt_time',
@@ -93,7 +97,7 @@ final class MonthlyReplyQualityReadService
             }
             $directRecent=$cursor==='qh.archive.recent.start';
             $pending=$cursor===self::GHOST_PENDING_CURSOR;
-            $differences=$cursor===self::GHOST_DIFFERENCES_CURSOR;
+            $differences=$cursor===self::GHOST_DIFFERENCES_CURSOR||$cursor===self::GHOST_ANALYSIS_CURSOR;
             if($directRecent||$pending||$differences||preg_match('/\Aqh\.(native|archive|manual|prepared|virtual)\.start\z/D',$cursor,$m)){
                 $until=$this->now();$date=(new DateTimeImmutable('@'.$until))->setTimezone(new DateTimeZone('Europe/Moscow'));
                 $previous=$date->modify('first day of last month')->setTime(0,0);
@@ -101,6 +105,7 @@ final class MonthlyReplyQualityReadService
                 $s=['k'=>'inventory','l'=>$directRecent?'archive':($pending||$differences?'prepared':$m[1]),'f'=>$from,'t'=>$until];
                 if($pending)$s['pending']=true;
                 if($differences)$s['differences']=true;
+                if($cursor===self::GHOST_ANALYSIS_CURSOR)$s['analysis_pending']=true;
             }else{$s=$this->decode($cursor,$key,$admin,$connection);if($s['k']!=='inventory')self::fail('stale_cursor');}
             $lane=$s['l'];if($this->forecastReview&&$lane!=='native')self::fail('invalid_arguments');$limit=min($limit,25);
             if(in_array($lane,['native','archive'],true)){
@@ -126,8 +131,14 @@ final class MonthlyReplyQualityReadService
                 require_once __DIR__.'/ManagerGhostReviewService.php';
                 $limit=1;
             }
-            $rows=$this->readOnly(fn():array=>$this->metadataRows($lane,$s,null,$limit+1));
-            $more=count($rows)>$limit;$rows=array_slice($rows,0,$limit);$records=[];$skipped=0;$proofs=[];
+            $analysisPending=$differences&&!empty($s['analysis_pending']);
+            if($analysisPending){
+                [$rows,$more,$last]=$this->readOnly(fn():array=>$this->pendingAnalysis($s));
+            }else{
+                $rows=$this->readOnly(fn():array=>$this->metadataRows($lane,$s,null,$limit+1));
+                $more=count($rows)>$limit;$rows=array_slice($rows,0,$limit);$last=$rows?end($rows):null;
+            }
+            $records=[];$skipped=0;$proofs=[];
             foreach($rows as $row){
                 $proof=$this->sourceProof($lane,$row);
                 if($proof===null){$skipped++;continue;}
@@ -136,6 +147,7 @@ final class MonthlyReplyQualityReadService
                 if($differences){
                     $feedback=$this->readOnly(fn()=>$this->ghostDifference($row,$s));
                     if(!$feedback){++$skipped;continue;}
+                    if($analysisPending&&$feedback['analysis_ready'])continue;
                 }
                 $reference=['k'=>'record','l'=>$lane,'f'=>$s['f'],'t'=>$s['t'],'id'=>(string)$row['id'],'rev'=>$revision,'proof'=>$proof,'section'=>'answer'];
                 if($differences){
@@ -152,11 +164,11 @@ final class MonthlyReplyQualityReadService
             }
             foreach($proofs as [$row,$proof])if($this->sourceProof($lane,$row)!==$proof)self::fail('source_changed');
             $next=null;
-            if($more&&$rows){
-                $last=$rows[count($rows)-1];
+            if($more&&$last){
                 $page=['k'=>'inventory','l'=>$lane,'f'=>$s['f'],'t'=>$s['t'],'at'=>$last['at'],'after'=>(string)$last['id']];
                 if(!empty($s['pending']))$page['pending']=true;
                 if($differences)$page['differences']=true;
+                if($analysisPending)$page['analysis_pending']=true;
                 $next=$this->encode($page,$key,$admin,$connection);
             }
             return $this->base('inventory',$s)+['records'=>$records,'returned'=>count($records),'examined_records'=>count($rows),
@@ -271,6 +283,22 @@ final class MonthlyReplyQualityReadService
             'has_more'=>false,'next_cursor'=>null];
     }
 
+    /** Skip completed versions in batches without sending their feedback to the scheduled task. */
+    private function pendingAnalysis(array $s): array
+    {
+        $rows=$this->metadataRows('prepared',$s,null,26);
+        if(!$rows)return [[],false,null];
+        $more=count($rows)>25;
+        if($more)array_pop($rows);
+        $reports=ManagerGhostAnalysisService::read($this->pdo,array_column($rows,'id'));
+        foreach($rows as $i=>$row){
+            $cases=$reports[$row['id']]['cases']??[];
+            if(count($cases)===1&&reset($cases)['analysis']!==null)continue;
+            return [[$row],$more||$i+1<count($rows),$row];
+        }
+        return [[],$more,end($rows)];
+    }
+
     /** Read reviews for the same retained input and answer as the normal prepared reference. */
     private function ghostDifference(array $row,array $s): array
     {
@@ -279,18 +307,14 @@ final class MonthlyReplyQualityReadService
         if(!$fresh||$fresh!==$row)self::fail('source_changed');
         $revision=ManagerGhostReviewService::reviewRevision($this->pdo,$job);
         if(!$revision)return [];
-        $grade=$this->q("SELECT verdict,reason,model,graded_at FROM manager_ghost_astra_reviews
-            WHERE job_id=? AND case_revision=? AND model='gpt-6.3-astra' AND rubric='ghost-v1'",[$job,$revision])->fetch(PDO::FETCH_ASSOC);
-        if(!$grade)return [];
-        $votes=$this->q('SELECT verdict,reason,comment_text AS comment,improvement,participant,reviewed_at
-            FROM manager_ghost_reviews WHERE job_id=? AND case_revision=? AND reviewed_at IS NOT NULL AND verdict IS NOT NULL
-            ORDER BY reviewed_at,reviewer_id',[$job,$revision])->fetchAll(PDO::FETCH_ASSOC);
-        foreach($votes as $i=>$vote){
-            $votes[$i]['participant']=(bool)$vote['participant'];
-            foreach(['comment','improvement'] as $field)$votes[$i][$field]=$this->minimize($vote[$field]);
+        $case=ManagerGhostAnalysisService::read($this->pdo,[$job])[$job]['cases'][$revision]??null;
+        if(!$case||$case['version']===null)return [];
+        $report=$case['report'];
+        foreach($report['votes'] as $i=>$vote){
+            foreach(['comment','improvement'] as $field)$report['votes'][$i][$field]=$this->minimize($vote[$field]);
         }
-        $report=ManagerGhostAstraService::compare(['votes'=>$votes],$grade);
-        return ($report['astra']['different']??0)>0?['case_revision'=>$revision]+$report:[];
+        return ['case_revision'=>$revision,'analysis_version'=>$case['version'],
+            'analysis_ready'=>$case['analysis']!==null]+$report;
     }
 
     private function metadataRows(string $lane,array $s,?string $id,int $limit): array

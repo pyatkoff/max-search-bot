@@ -24,6 +24,7 @@ final class GhostAstraImport
         require_once dirname(__DIR__).'/config.php';
         require_once dirname(__DIR__).'/services/ManagerGhostReviewService.php';
         require_once dirname(__DIR__).'/services/ManagerGhostAstraService.php';
+        require_once dirname(__DIR__).'/services/ManagerGhostAnalysisService.php';
         ProjectAccessService::initializeReadOnly();
         return self::run(ConversationDb::connection(),$argv[1],$match[1],$input);
     }
@@ -107,16 +108,24 @@ final class GhostAstraImport
         if($plain===false)return $bad;
         $body=json_decode($plain,false,5);
         sodium_memzero($plain);
-        if(!is_object($body)||count((array)$body)!==5||($body->sha??null)!==$sha
-            ||!is_string($body->batch??null)||!preg_match('/\A[a-f0-9]{32}\z/D',$body->batch)
-            ||($body->model??null)!=='gpt-6.3-astra'||($body->rubric??null)!=='ghost-v1'
-            ||!is_array($body->ratings??null)||!$body->ratings||count($body->ratings)>175)return $bad;
+        if(!is_object($body)||($body->sha??null)!==$sha
+            ||!is_string($body->batch??null)||!preg_match('/\A[a-f0-9]{32}\z/D',$body->batch))return $bad;
+        $analysis=($body->kind??null)==='ghost-analysis-v1';
+        if($analysis){
+            if(count((array)$body)!==4||!is_array($body->analyses??null)||!$body->analyses||count($body->analyses)>25)return $bad;
+            $rows=$body->analyses;
+        }else{
+            if(count((array)$body)!==5||($body->model??null)!=='gpt-6.3-astra'||($body->rubric??null)!=='ghost-v1'
+                ||!is_array($body->ratings??null)||!$body->ratings||count($body->ratings)>175)return $bad;
+            $rows=$body->ratings;
+        }
         if($body->batch===$row['last_batch'])return self::error('batch_replayed');
 
         $pdo->exec('SAVEPOINT before_ratings');
         try {
-            $counts=self::counters(ManagerGhostAstraService::ingest($pdo,$body->ratings),self::OUTCOMES);
-            if(array_sum($counts)!==count($body->ratings))throw new RuntimeException('incomplete_receipt');
+            $counts=self::counters($analysis?ManagerGhostAnalysisService::ingest($pdo,$rows)
+                :ManagerGhostAstraService::ingest($pdo,$rows),self::OUTCOMES);
+            if(array_sum($counts)!==count($rows))throw new RuntimeException('incomplete_receipt');
             $q=$pdo->prepare('UPDATE manager_ghost_astra_import SET last_batch=?,last_inserted=?,last_duplicates=?,
                 last_rejected=?,last_conflicts=? WHERE id=1');
             $q->execute([$body->batch,...array_values($counts)]);
