@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/ManagerGhostReviewSource.php';
 require_once __DIR__.'/ManagerGhostReviewTeam.php';
 require_once __DIR__.'/ManagerGhostAstraService.php';
+require_once __DIR__.'/ManagerGhostAnalysisService.php';
 require_once __DIR__.'/ManagerConversationAccessPolicy.php';
 
 /** This service writes only the review roster and verdicts. Never wake a draft worker. */
@@ -337,28 +338,20 @@ final class ManagerGhostReviewService
                 if($last>$row['latest_message_id'])unset($visible[$id][$row['job_id']]);
             }
         }
-        $assigned=[];
-        $marks=implode(',',array_fill(0,count($rows),'?'));
-        $ratings=$this->rows("SELECT r.job_id,r.reviewer_id,r.case_revision,r.verdict,r.reason,r.comment_text,r.improvement,
-            r.participant,m.display_name FROM manager_ghost_reviews r JOIN managers m ON m.id=r.reviewer_id
-            WHERE r.job_id IN ($marks) ORDER BY r.reviewer_id",array_column($rows,'job_id'));
-        foreach($ratings as $rating)$assigned[$rating['job_id']][]=$rating;
-        $grades=[];
-        foreach($this->rows("SELECT job_id,case_revision,verdict,reason,model,graded_at FROM manager_ghost_astra_reviews
-            WHERE job_id IN ($marks) AND model='gpt-6.3-astra' AND rubric='ghost-v1'",array_column($rows,'job_id')) as $grade){
-            $grades[$grade['job_id']][$grade['case_revision']]=$grade;
-        }
+        $reports=ManagerGhostAnalysisService::read($this->pdo,array_column($rows,'job_id'),true);
         foreach($rows as $row){
             $item=$this->view($row);
             if(!$item)continue;
             $job=$row['job_id'];
             $item['prepared_at']=$row['prepared_at'];
-            $ratings=$assigned[$job]??[];
+            $ratings=$reports[$job]['ratings']??[];
+            $case=$reports[$job]['cases'][$item['revision']]??null;
             // Only administrators can open this report. Selection controls voting, not report access.
             $item['blind']=false;
             $summary=$this->summary($ratings,$item['revision'],
                 $reviewers,$visible,$job,$result['team_state']==='incomplete');
-            $summary=ManagerGhostAstraService::compare($summary,$grades[$job][$item['revision']]??null);
+            $summary=ManagerGhostAstraService::compare($summary,$case['report']['astra']??null);
+            $summary['analysis']=$case['analysis']??null;
             if(!$differences||($summary['astra']['different']??0)>0)$result['cases'][]=$item+$summary;
         }
         return $result;

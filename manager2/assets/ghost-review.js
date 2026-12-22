@@ -269,6 +269,34 @@
     return report;
   }
 
+  function analysisConclusion({analysis, votes}, showNames = false) {
+    if (analysis.side === 'astra') return 'Точнее Астра';
+    if (analysis.side === 'insufficient') return 'Не хватает данных';
+    if (analysis.side === 'neither') return 'Другая оценка';
+    const names = votes.filter(vote => vote.verdict === analysis.verdict).map(vote => vote.name);
+    if (!showNames) {
+      if (analysis.side === 'both') return 'Точнее Астра и часть команды';
+      return names.length === 1 ? 'Точнее менеджер' : 'Точнее менеджеры';
+    }
+    if (analysis.side === 'both') names.unshift('Астра');
+    const list = typeof Intl.ListFormat === 'function' ? new Intl.ListFormat('ru').format(names) : names.join(', ');
+    return 'Точнее ' + list;
+  }
+
+  function analysisReport(item) {
+    const {analysis} = item;
+    if (!analysis) {
+      return el('p', 'Разбор ИИ ещё не готов. Позже нажмите «Обновить» в архиве.', 'hint');
+    }
+    const report = el('section', '', 'analysis-report');
+    const when = window.ManagerTime.format(analysis.analyzed_at, {year:true});
+    report.append(el('small', 'Разбор ИИ · ' + when), el('h3', analysisConclusion(item, true)));
+    if (analysis.side !== 'insufficient') report.append(el('strong', verdicts[analysis.verdict][0]));
+    report.append(el('b', 'Почему'), el('p', analysis.explanation, 'text'),
+      el('b', 'Как лучше поступить'), el('p', analysis.advice, 'text'));
+    return report;
+  }
+
   function results(item) {
     const card = el('section', '', 'card');
     if (item.blind) {
@@ -284,6 +312,7 @@
     if (item.unavailable > 0) card.append(el('p', 'Подсказка недоступна для ' + item.unavailable +
       (item.unavailable === 1 ? ' проверяющего' : ' проверяющих'), 'warning'));
     if (item.disputed) card.append(el('p', 'Мнения проверяющих разошлись', 'warning'));
+    if (item.astra?.different > 0) card.append(analysisReport(item));
     card.append(astraReport(item.astra));
     for (const vote of item.votes) {
       const block = el('div', '', 'vote');
@@ -381,7 +410,11 @@
     const excerpt = el('span', '', 'excerpt');
     const tourist = item.messages.slice().reverse().find(message => message.role === 'customer');
     excerpt.append(el('strong', tourist ? messageText(tourist.text) : 'Текст обращения недоступен'), el('span', item.draft));
-    if (!item.blind && item.astra?.different > 0) excerpt.append(el('small', 'Есть расхождения с Астрой', 'diff-note'));
+    if (!item.blind && item.astra?.different > 0) {
+      excerpt.append(item.analysis
+        ? el('small', 'Разбор ИИ · ' + analysisConclusion(item), 'diff-note analyzed')
+        : el('small', 'Расхождение с Астрой · Ожидается разбор ИИ', 'diff-note'));
+    }
     brief.append(el('span', when, 'hint'), excerpt, state);
     row.append(brief);
     row.addEventListener('toggle', () => {
@@ -413,7 +446,7 @@
     diff.className = 'astra-filter';
     diff.setAttribute('aria-label', diff.textContent);
     diff.setAttribute('aria-pressed', String(astraDiff));
-    tools.append(el('h2', 'Архив подсказок'), button('Обновить', () => void load({astraDiff})), diff);
+    tools.append(el('h2', 'Архив подсказок'), button('Обновить', () => void load({astraDiff, cursors})), diff);
     const warning = teamWarnings[data.team_state] || (data.team_size !== 4 ? teamWarnings.incomplete : '');
     if (warning) work.append(el('p', warning, 'warning'));
     const archive = el('section', '', 'archive');
@@ -439,7 +472,11 @@
     groups.forEach(([title, items], i) => tabs.append(button(title + ' · ' + items.length, () => display(i))));
     filters.append(tabs);
     if (cursors.length || data.next_cursor) filters.append(pager());
-    const details = 'Расхождения с Астрой ищем по всему архиву. «Все», «В работе» и «Спорные» действуют на этой странице. Время московское. ' +
+    const disputes = data.cases.filter(item => !item.blind && item.astra?.different > 0);
+    const progress = disputes.length
+      ? 'Разбор ИИ на этой странице · готово ' + disputes.filter(item => item.analysis).length + ' из ' + disputes.length + '. '
+      : '';
+    const details = progress + 'Расхождения с Астрой ищем по всему архиву. «Все», «В работе» и «Спорные» действуют на этой странице. Время московское. ' +
       'Записи без подтверждённого контекста входят в общее число, но скрыты из списка.';
     archive.append(tools, filters, el('p', details, 'hint scope'), list);
     if (data.cases.length > 5 && (cursors.length || data.next_cursor)) archive.append(pager());
