@@ -664,9 +664,14 @@ for(const width of [390,1440])test('Native Ghost Text watches a quiet chat and r
   await expect(ghost).toBeVisible();
   await expect.poll(()=>calls('ghost_text_event').length).toBe(1);
   await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+  const previousDetail=await page.evaluateHandle(()=>WorkspaceV2.S.detail);
   const poll=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.action==='detail');
   await advanceGhostWatch(page,10*60*1000);
   await (await poll).finished();
+  // The network can finish before the quiet refresh applies its snapshot
+  // and releases the in-flight guard. Start the next watch from an idle chat.
+  await expect.poll(()=>previousDetail.evaluate(previous=>WorkspaceV2.S.detail!==previous)).toBe(true);
+  await previousDetail.dispose();
   const before=calls('detail').length;
   // Only the simulated server changes. No push, selection or manual refresh.
   latest=36;state.suggestions.delete(11);
