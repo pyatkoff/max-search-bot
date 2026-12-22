@@ -246,9 +246,15 @@ viewer. The administrator can open the archive even before choosing reviewers.
   withdrawn context is omitted. Votes by the conversation owner, original
   preparation manager, prior senders or users with recorded Ghost exposure
   are flagged. Disagreement means at least two verdicts differ.
+* The card can show canonical bot questions and recognized button labels
+  from the frozen packet. A matching versioned publication can supply the
+  hotel heading for those questions. No later messages are read. The original
+  packet, proposal and v1 review revision still identify the rated answer.
+  The archive flags restored context because older reviewers may have seen
+  less. Remaining gaps are listed separately on the card.
 * Verdicts are final. Choices are `ok`, `minor`, `major`, `critical` and
-  `insufficient`. Select one verdict and explain it in a short comment unless
-  the answer is ready to send. A suggested reply is optional. The archive
+  `insufficient`. Comments are optional for ready answers and for missing
+  evidence. Other verdicts require a short explanation. The archive
   preserves explicit categories from earlier forms. A new review with a
   comment needs no category. No majority changes prompts or certifies facts.
 
