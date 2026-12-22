@@ -61,12 +61,25 @@ foreach ([
     ['Двое',4,['adults'=>2,'children'=>2]],
     ['3 взрослых и 1 ребёнок 8 лет',4,['adults'=>3,'children'=>1,'child_ages'=>[8]]],
     ['2 взрослых, 2 детей 7 и 11 лет',4,['adults'=>2,'children'=>2,'child_ages'=>[7,11]]],
+    ['2 и двое детей 5 и 8 лет',4,['adults'=>2,'children'=>2,'child_ages'=>[5,8]]],
+    ['2 взрослых и 2 детей 5, и 8 лет',4,['adults'=>2,'children'=>2,'child_ages'=>[5,8]]],
+    ['2 и двое детей 5 и 8 лет',3,null],
     ['6 взрослых',9,['adults'=>6,'children'=>3]],
     ['3 взрослых и 2 детей',4,null],['3 взрослых без детей',4,null],['4 взрослых?',4,null],
     ['вс взрослые',4,null],['все взрослые',7,null],['2',6,null],['5 ноября',5,null],
     ['5 ночей',5,null],['4 звезды',5,null],['4 взрослых и 1 ребёнок 19 лет',5,null],
 ] as [$text,$total,$party]) {
     livePartyCheck("breakdown for $total travellers $text",NeedValueResolver::partyBreakdown($text,$total),$party);
+}
+foreach ([
+    ['3 и два ребёнка 6 и 9 лет',['adults'=>3,'children'=>2,'child_ages'=>[6,9]]],
+    ['2 и трое детей 4, 8 и 11 лет',['adults'=>2,'children'=>3,'child_ages'=>[4,8,11]]],
+    ['2',null], ['все взрослые',null], ['2 и двое детей',null],
+    ['2 и двое детей 8 лет',null], ['2 и двое детей 6 и 18 лет',null],
+    ['2 и двое детей 5-8 лет',null], ['2 и двое детей 05.08',null],
+    ['2 и двое детей 5 и 8 ночей',null], ['не 2 и двое детей 5 и 8 лет',null],
+] as [$text,$party]) {
+    livePartyCheck('adult step without a prior total: '.$text,NeedValueResolver::partyBreakdown($text,null),$party);
 }
 
 echo "\n--------------------------\nTOTAL ".($passed+$failed)." | PASS {$passed} | FAIL {$failed}\n";

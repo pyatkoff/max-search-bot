@@ -1072,6 +1072,23 @@ PHP
                     $native($platform,$user,++$mid,$text);
                     return array_column(array_slice($sent,$before),'text');
                 };
+                // Simulate a partial extraction that returned counts but omitted the ages.
+                unset(MaxSearchApi::$needs[$chat][67], MaxSearchApi::$needs[$chat][68], MaxSearchApi::$needs[$chat][72]);
+                MaxSearchApi::$needs[$chat][73] = "18.09.$year";
+                $previousAnswer = AiInvocationService::$answer;
+                AiInvocationService::$sol = true;
+                AiInvocationService::$answer = ['intent'=>'search','parameters'=>['adults'=>2,'children'=>2],
+                    'sol_dialogue'=>true,'dialogue_style'=>'clarification','question_field'=>'child_ages',
+                    'question'=>MissingFieldQuestionService::question('child_ages')];
+                $reply = $say('2 и двое детей 5 и 8 лет');
+                $party = MaxSearchApi::getAiSearchContext($chat);
+                $check($platform.' adult answer preserves both ages and advances once',
+                    [$party['adults']??null,$party['children']??null,$party['child_ages']??null,
+                     MaxSearchApi::getAiMissingFields($chat,true),$reply],
+                    [2,2,'5, 8',['nights'],[MissingFieldQuestionService::question('nights')]]);
+                AiInvocationService::$sol = false;
+                AiInvocationService::$answer = $previousAnswer;
+                $start();
                 MaxSearchApi::saveLastValue($chat, MaxSearchApi::$statusCheck, CallbackGeneration::token());
                 $oldButton=CallbackGeneration::wrap('show_tours',MaxSearchApi::getLastValue($chat,MaxSearchApi::$statusCheck));
                 AiDateHandler::rememberMonth($chat,11,$year);

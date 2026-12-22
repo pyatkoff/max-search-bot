@@ -162,6 +162,19 @@ class AiMessageHandler
                 if ($solInput !== null && !ConversationRecorder::solTurnCurrent($chat_id, $solInput)) return;
                 if ($solInput !== null) require_once __DIR__.'/../services/SolDialogueText.php';
 
+                // Only an answer to the adults question gives meaning to a bare leading count.
+                // Keep all three facts together even when a model would return counts alone.
+                if (!$compoundFieldAnswer && $firstMissing === 'adults' && ($missingBeforeTurn[0] ?? '') === 'adults'
+                    && ($party = NeedValueResolver::partyBreakdown($userText, null)) !== null) {
+                    $applied = NeedApplicationService::applyParameters($chat_id, $party);
+                    $current = MaxSearchApi::getAiSearchContext($chat_id);
+                    $confirmedFacts += self::confirmedLocalFacts($party, $applied, $current);
+                    if (!array_diff_key($party, $confirmedFacts)) {
+                        NeedProgressionService::advance($chat_id, ['sol_input'=>$solInput,'source_need_applied'=>true]);
+                        return;
+                    }
+                }
+
                 // Если сейчас не хватает возраста детей, короткий ответ проходит через
                 // общий deterministic resolver/application/progression pipeline.
                 if (!$compoundFieldAnswer && in_array('child_ages', $missingNow, true)
