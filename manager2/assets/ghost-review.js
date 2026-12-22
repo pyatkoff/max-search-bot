@@ -318,7 +318,7 @@
     const group = el('fieldset');
     group.append(el('legend', 'Кто оценивает подсказки'));
     const note = data.team_state === 'auto' ? 'Состав подобран автоматически. ' : '';
-    group.append(el('p', note + 'Выберите четырёх сотрудников проекта. Каждую доступную им подсказку они оценивают независимо.', 'hint'));
+    group.append(el('p', note + 'Выберите четырёх сотрудников проекта. В заданиях чужие оценки скрыты. В архиве администратор сразу видит результаты.', 'hint'));
     const people = el('div', '', 'people');
     const boxes = data.roster.map(person => {
       const row = el('label', '', 'choice');

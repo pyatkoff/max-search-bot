@@ -42,7 +42,7 @@ final class MonthlyReplyQualityReadService
             'meaning'=>'retained Sol Ghost candidates missing a grade; server revalidates the original input and answer',
             'text_materialized'=>false,'required_scopes'=>['quality:read']];
         $lanes['prepared']['ghost_differences']=['start_cursor'=>self::GHOST_DIFFERENCES_CURSOR,
-            'meaning'=>'Only for explicitly requested review of disagreements after grading. Includes private feedback, never use for independent grading.',
+            'meaning'=>'Only for requested administrator review of disagreements between Astra and at least one reviewer. No personal vote required. Includes private feedback, never use for independent grading.',
             'max_inventory_limit'=>1,'text_materialized'=>true,'required_scopes'=>['quality:read']];
         $lanes['archive']['newest_retained']=['start_cursor'=>'qh.archive.recent.start','operation'=>'recent_business_message_inventory',
             'order'=>'archive_record_id_desc','clock_basis'=>'stored_record_order_not_receipt_time',
@@ -121,14 +121,12 @@ final class MonthlyReplyQualityReadService
                 return$r;
             }
             $differences=$lane==='prepared'&&!empty($s['differences']);
-            $reviewer=null;
             if($differences){
                 // One full set of comments per page, within the private response budget.
                 require_once __DIR__.'/ManagerGhostReviewService.php';
                 $limit=1;
-                if(ManagerGhostReviewTeam::selected($this->pdo,$admin))$reviewer=$admin;
             }
-            $rows=$this->readOnly(fn():array=>$this->metadataRows($lane,$s,null,$limit+1,$reviewer));
+            $rows=$this->readOnly(fn():array=>$this->metadataRows($lane,$s,null,$limit+1));
             $more=count($rows)>$limit;$rows=array_slice($rows,0,$limit);$records=[];$skipped=0;$proofs=[];
             foreach($rows as $row){
                 $proof=$this->sourceProof($lane,$row);
@@ -136,7 +134,7 @@ final class MonthlyReplyQualityReadService
                 $revision=$this->revision($lane,$row);
                 $feedback=[];
                 if($differences){
-                    $feedback=$this->readOnly(fn()=>$this->ghostDifference($row,$s,$reviewer));
+                    $feedback=$this->readOnly(fn()=>$this->ghostDifference($row,$s));
                     if(!$feedback){++$skipped;continue;}
                 }
                 $reference=['k'=>'record','l'=>$lane,'f'=>$s['f'],'t'=>$s['t'],'id'=>(string)$row['id'],'rev'=>$revision,'proof'=>$proof,'section'=>'answer'];
@@ -153,7 +151,6 @@ final class MonthlyReplyQualityReadService
                 $proofs[]=[$row,$proof];
             }
             foreach($proofs as [$row,$proof])if($this->sourceProof($lane,$row)!==$proof)self::fail('source_changed');
-            if($differences&&ManagerGhostReviewTeam::selected($this->pdo,$admin)!==($reviewer!==null))self::fail('permission_changed');
             $next=null;
             if($more&&$rows){
                 $last=$rows[count($rows)-1];
@@ -275,10 +272,10 @@ final class MonthlyReplyQualityReadService
     }
 
     /** Read reviews for the same retained input and answer as the normal prepared reference. */
-    private function ghostDifference(array $row,array $s,?int $reviewer): array
+    private function ghostDifference(array $row,array $s): array
     {
         $job=$row['id'];
-        $fresh=$this->metadataRows('prepared',$s,$job,1,$reviewer)[0]??null;
+        $fresh=$this->metadataRows('prepared',$s,$job,1)[0]??null;
         if(!$fresh||$fresh!==$row)self::fail('source_changed');
         $revision=ManagerGhostReviewService::reviewRevision($this->pdo,$job);
         if(!$revision)return [];
@@ -296,7 +293,7 @@ final class MonthlyReplyQualityReadService
         return ($report['astra']['different']??0)>0?['case_revision'=>$revision]+$report:[];
     }
 
-    private function metadataRows(string $lane,array $s,?string $id,int $limit,?int $reviewer=null): array
+    private function metadataRows(string $lane,array $s,?string $id,int $limit): array
     {
         if(!in_array($lane,['manual','prepared','virtual'],true))self::fail('invalid_arguments');
         if($lane==='virtual'){
@@ -326,10 +323,9 @@ final class MonthlyReplyQualityReadService
                 AND NOT EXISTS (SELECT 1 FROM manager_ghost_astra_reviews a WHERE '.ManagerGhostAstraService::CURRENT.'))';
         }
         if($lane==='prepared'&&!empty($s['differences'])){
-            // Apply the same blind filter as Manager2 before LIMIT and pagination.
+            // Match the administrator archive before pagination, including admins who also vote.
             $where.=' AND EXISTS (SELECT 1 '.ManagerGhostReviewService::archive().' AND p.job_id=r.job_id'
-                .ManagerGhostAstraService::differences($reviewer!==null).')';
-            if($reviewer!==null)$bindings[]=$reviewer;
+                .ManagerGhostAstraService::differences().')';
         }
         if($id!==null){
             if(preg_match($lane==='manual'?'/\A[a-f0-9]{32}\z/D':'/\A[a-f0-9]{64}\z/D',$id)!==1)self::fail('stale_cursor');

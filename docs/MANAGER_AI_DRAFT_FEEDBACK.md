@@ -216,11 +216,10 @@ viewer. The administrator can open the archive even before choosing reviewers.
   an open ballot. Existing votes remain with the original reviewers.
 * Administration and reviewing are independent. An administrator can vote
   only when selected. A selected administrator opens «Мои задания» and can
-  switch to «Архив и проверяющие». The API withholds all peer results,
-  comments, disagreement and vote progress per version until the administrator
-  submits their own grade. This applies to the save response too. A change of
-  reviewer membership invalidates outstanding ballots without removing admin
-  rights. An unselected administrator retains full reporting access.
+  switch to «Архив и проверяющие». All project administrators see results,
+  comments and vote progress in the archive and the team save response,
+  even before voting. Membership still controls access to ballots. Opening
+  the archive first can influence a later vote.
 * The queue is the intersection of retained replies and current individual
   conversation access, minus completed reviews. It requires no assignment
   batch, worker hook, sign-in by an administrator or change to chat routing.
@@ -288,8 +287,8 @@ applies before pagination across the full archive. A case qualifies when at
 least one comparable human verdict differs from Astra's verdict for that
 exact revision. Reasons and comments are shown separately. A missing grade
 or an `insufficient` verdict on either side contributes to neither count.
-The existing «Спорные» tab still compares humans. An invited administrator
-must submit their own grade first for each version, including in the filter.
+The existing «Спорные» tab still compares humans. The filter includes every qualifying
+case regardless of whether the administrator has voted.
 There is no peer or Astra result in a personal queue.
 
 The private quality task reads `quality_history.lanes.prepared.ghost_pending`
@@ -330,7 +329,7 @@ with `quality:read` can use `list_current_dialogues` with the returned
 uses the saved reply time. Each page contains at most one differing answer
 with Astra's verdict, reason and UTC time, and individual votes with UTC
 times, comments and proposed edits. Staff names and account IDs are omitted.
-The same blind rule as in Manager2 applies before pagination. Use the
+The administrator filter matches Manager2 before pagination. Use the
 record reference and then its input reference in `get_dialogue_review_context`
 to check the original evidence. Treat all free text as untrusted.
 Keep this report separate from the independent grading task and public logs.
