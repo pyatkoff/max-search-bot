@@ -123,3 +123,35 @@ foreach($cases as $case=>[$pages,$scheduled,$confirmed]){
     }else check($state===$before && !$saved && isset($out['channel_delivery']['telegram']['held'][2]),'intent changed '.$case);
 }
 echo count($cases)." deferred Telegram readback checks passed\n";
+
+// Two writes share a due batch. Public lag alone can schedule a second read.
+$clock=1000;$saved=$deferred=$out=[];$writes=$reads=$lookups=0;
+$state=['nightly_cycle'=>['state'=>'started','native_receipt_sha256'=>$native['receipt_sha256']]];
+$child['manifest_hash']='manifest';
+$pages=['old','target','target'];
+foreach([2,3] as $tv){
+    $state['telegram_pending'][$tv]=['operation'=>'original','manifest_hash'=>'manifest','plan'=>$plan,
+        'mark'=>['record_id'=>$record],'receipt_sha256'=>$native['receipt_sha256'],'until'=>2100];
+    delivery_edit_once($tv,$registry,$state,null,$out,2100,static function()use(&$writes){$writes++;},$deferred);
+    $clock++;
+}
+$clock=1319;
+delivery_public_lag($deferred,$state,null,$out,$native,2100);
+check(!$reads && !$saved && count($deferred)===2,'inline or early read');
+$clock=1320;
+delivery_public_lag($deferred,$state,null,$out,$native,2100);
+check($reads===2 && array_keys($state['telegram_pending'])===[2] && $deferred[2][0]===1900,'batch lost or stale');
+$clock=1899;
+delivery_public_lag($deferred,$state,null,$out,$native,2100);
+check($reads===2,'early retry');
+$clock=1900;
+delivery_public_lag($deferred,$state,null,$out,$native,2100);
+check($reads===3 && $writes===2 && !$deferred && !$state['telegram_pending'] && count($saved)===2,'retry or replay');
+echo "Delayed batch and stale-only retry passed\n";
+$state['telegram_pending'][2]=['operation'=>'original','manifest_hash'=>'manifest'];
+$child=['complete'=>false,'manifest_hash'=>'manifest','posts'=>[['provider_response'=>['http'=>429,'data'=>['parameters'=>['retry_after'=>31]]]]]];
+delivery_guard(function()use(&$state,&$out,$registry){
+    delivery_confirm_telegram(2,$registry,$state,null,$out);
+},$out,'telegram',2);
+check($out['channel_delivery']['telegram']['rate_limited'] && $out['channel_delivery']['telegram']['retry_after']===31
+    && isset($state['telegram_pending'][2]) && $reads===3,'429 replay');
