@@ -3,6 +3,76 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
 
+// A valid check_offer can still miss a direct question after a plain-text quote.
+(static function():void {
+    $offer="Лазурный мыс 4* — 7 ночей, 94 000 ₽\nСосновый сад 5* — 8 ночей, 105 000 ₽";
+    $dates='Для Лазурного мыса вылет 12 мая, для Соснового сада — 14 мая.';
+    $ask='Пришлите, пожалуйста, ссылки на эти отели.';
+    $answered='Ссылки на отели нужно сверить по курорту. '.$dates;
+    foreach(['max','telegram'] as $channel)foreach([
+        [$ask,$dates,true],
+        ['Ссылки на отэли можно, пожалуйста?',$dates,true],
+        ['Можете прислать ссылки на отели?','Лазурный мыс — 12 мая, Сосновый сад — 14 мая.',true],
+        [$ask,$answered,false],
+        ['Можно ссылку на оплату?',$dates,false],
+        [$ask,null,false],
+    ] as $i=>[$input,$reply,$correct]){
+        $pdo=preparedReplyFixture($channel);
+        $now=ManagerGhostTriggerLatency::now();
+        $meta=ManagerAutomaticDraftDispatch::stampWebhookMessage(['type'=>'message','_ghost_quiet_ms'=>0],$now-1,$now-2);
+        $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
+            ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32);
+            UPDATE conversations SET lead_stage_key='new' WHERE id=101;
+            UPDATE messages SET text=".$pdo->quote($offer)." WHERE id=1;
+            UPDATE messages SET text=".$pdo->quote($input).",metadata_json=".$pdo->quote(json_encode($meta,JSON_THROW_ON_ERROR))." WHERE id=2");
+        $before=preparedReplySourceState($pdo);
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $run=ManagerAutomaticDraftService::run($job,true,static fn()=>[
+            'next_action'=>$reply===null?'no_contact':'check_offer','draft'=>$reply,
+        ],static fn()=>null);
+        $draft=ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null;
+        $other=Manager3ConversationSnapshot::read(101,static fn():int=>1)['ghost_audit']['draft']??null;
+        preparedReplyCheck("Ghost links after text offers in both readers $channel $i",
+            $run===['state'=>'ready','calls'=>1,'fallback'=>(int)$correct]&&$draft===$other
+            &&($correct?preg_match('/ссылк.*курорт/iu',$draft??'')&&str_ends_with($draft,$reply)
+                &&!preg_match('~https?://|пришлю|отправлю~iu',$draft):$draft===$reply)
+            &&$pdo->query('SELECT result_kind FROM manager_ghost_modes')->fetchColumn()===($reply===null?'no_draft':($correct?'fallback':'sol'))
+            &&$before===preparedReplySourceState($pdo));
+    }
+
+    $context=['messages'=>[
+        ['id'=>1,'sender_type'=>'customer','text'=>'/start','event_type'=>'start'],
+        ['id'=>3,'sender_type'=>'manager','text'=>$offer],
+        ['id'=>4,'sender_type'=>'customer','text'=>'Можно ссылку на отель?'],
+    ],'as_of_message_id'=>4,'history_incomplete'=>false,'media_unread'=>false,'selections_link_unread'=>false,
+        'ghost_trip_state'=>['crm_stage'=>'new','boundary_message_id'=>1,'sent_card_message_ids'=>[],'sent_link_message_ids'=>[]],
+        'origin_posts'=>['status'=>'available','current'=>['entry_id'=>61,'version_id'=>62,'text'=>'Весенние туры',
+            'unavailable'=>false,'text_truncated'=>false,'media_count'=>1,'media_unread'=>false]],
+        'photo_evidence'=>[['kind'=>'origin_post','status'=>'attached','entry_id'=>61,'version_id'=>62,'image_index'=>1]]];
+    $adjust=static fn(array $c)=>ManagerGhostQuickReply::hotelLinks($c,4,preparedReplyProposal([
+        'next_action'=>'check_offer','draft'=>$dates,'checks'=>[],'evidence_message_ids'=>[4],
+    ]),1);
+    $fixed=$adjust($context);
+    preparedReplyCheck('Ghost links use the text pair only alongside the matching entry photo',
+        ($fixed['evidence_message_ids']??[])===[3,4]&&str_contains($fixed['checks'][0]??'','проверенные ссылки')
+        &&str_ends_with($fixed['draft'],$dates)&&ManagerAiDraftProposal::valid($fixed,[3=>true,4=>true]));
+    foreach([
+        ['photo_evidence'=>[['version_id'=>63]]],
+        ['photo_evidence'=>[['kind'=>'message']]],
+        ['ghost_trip_state'=>['boundary_message_id'=>3]],
+        ['ghost_trip_state'=>['sent_link_message_ids'=>[3]]],
+        ['messages'=>[1=>['text_truncated'=>true]]],
+        ['messages'=>[1=>['text'=>'Обычное приветствие']]],
+        ['messages'=>[1=>['text'=>'Возврат за отель 4* за 2 ночи — 5500 ₽']]],
+        ['messages'=>[1=>['text'=>$offer.' hotel2.example']]],
+        ['messages'=>[1=>['text'=>$offer.' https://hotel.example']]],
+        ['messages'=>[2=>['text'=>'Ссылки на отели не присылайте.']]],
+        ['history_incomplete'=>true],['as_of_message_id'=>5],
+    ] as $i=>$change){
+        preparedReplyCheck("Ghost links leave ambiguous or stale evidence alone $i",$adjust(array_replace_recursive($context,$change))===null);
+    }
+})();
+
 // Drive real private completion and both authorized readers from the same inbound receipt.
 (static function():void {
     $intro='Как вам подборка?';

@@ -360,16 +360,58 @@ final class ManagerGhostQuickReply
         return null;
     }
 
+    /** Only the last text exchange establishes the request. An entry photo is not a hotel page. */
+    public static function hotelLinks(array $context,int $input,array $proposal,int $imageCount): ?array
+    {
+        $draft=$proposal['draft'];
+        $address='~ссылк|https?://|www\.|[\p{L}\d-]\.\p{L}{2,}\b~iu';
+        if(preg_match($address,$draft)||preg_match('/сайт|страниц|адрес|прикреп|найти|поиск/iu',$draft))return null;
+        $date='/\b\d{1,2}(?:\.\d{2}|\s+(?:'.self::MONTHS.'))\b/iu';
+        if(!preg_match('/\b(?:вылет|прил[её]т|дат[ауы]|обратн|период)/iu',$draft)&&preg_match_all($date,$draft)<2)return null;
+        $rows=$context['messages'];
+        $question=array_pop($rows);
+        $offer=array_pop($rows);
+        $state=$context['ghost_trip_state']??null;
+        if(!$state||($context['as_of_message_id']??null)!==$input||($question['id']??null)!==$input
+            ||($question['sender_type']??null)!=='customer'||($offer['sender_type']??null)!=='manager'
+            ||$offer['id']<=($state['boundary_message_id']??0)||$offer['id']>=$input
+            ||($context['history_incomplete']??null)!==false||($context['media_unread']??null)!==false
+            ||($context['selections_link_unread']??null)!==false||!empty($context['selection_snapshots'])
+            ||!empty($state['sent_card_message_ids'])||!empty($state['sent_link_message_ids'])
+            ||($imageCount===0?!empty($context['photo_evidence']):self::currentPost($context,$imageCount)===null))return null;
+        foreach([$offer,$question] as $row){
+            if(($row['event_type']??'message')!=='message'||!empty($row['text_truncated'])||!empty($row['media_unread'])
+                ||!empty($row['selections_link_unread'])||!empty($row['links_redacted']))return null;
+        }
+        $text=self::normalize($question['text']);
+        $request='(?:можно|пришлите|дайте|отправьте|скиньте|можете (?:прислать|отправить|скинуть))(?:,? пожалуйста)?';
+        $links='ссылк[уи] на (?:(?:эти|предложенные) )?от[еэ]л[ьи]';
+        if(!preg_match('/\A(?:'.$request.',? )?'.$links.'(?:,? (?:'.$request.'|пожалуйста))?\z/uD',$text)
+            ||!preg_match('/[1-5]\s*\*/u',$offer['text'])||!preg_match('/₽|руб|\bRUB\b/iu',$offer['text'])
+            ||preg_match('/возврат|отмен|оплат/iu',$offer['text'])||preg_match($address,$offer['text']))return null;
+
+        $proposal['draft']='Прямые ссылки на отели нужно сверить. Пока можно найти каждый отель по полному названию и курорту. '.$draft;
+        $proposal['reason']='Вопрос о ссылках на предложенные отели.';
+        $proposal['checks'][]='Сверить названия и курорты, приложить проверенные ссылки на отели перед отправкой.';
+        $proposal['evidence_message_ids']=[$offer['id'],$input];
+        return $proposal;
+    }
+
     private static function currentFamilyPost(array $context,int $imageCount): ?array
     {
         $state=$context['ghost_trip_state']??[];
-        $posts=$context['origin_posts']??[];
-        $post=$posts['current']??null;
         if(($state['crm_stage']??null)!=='new'||!empty($state['boundary_message_id'])
             ||!empty($state['priced_draft_variants'])||!empty($state['sent_card_message_ids'])
             ||!empty($state['sent_link_message_ids'])||!empty($context['working_selection'])
-            ||!empty($context['selection_snapshots'])||!empty($context['request_profile'])
-            ||($posts['status']??null)!=='available'||($post['unavailable']??null)!==false
+            ||!empty($context['selection_snapshots'])||!empty($context['request_profile']))return null;
+        return self::currentPost($context,$imageCount);
+    }
+
+    private static function currentPost(array $context,int $imageCount): ?array
+    {
+        $posts=$context['origin_posts']??[];
+        $post=$posts['current']??null;
+        if(($posts['status']??null)!=='available'||($post['unavailable']??null)!==false
             ||($post['text_truncated']??null)!==false||empty($post['entry_id'])||empty($post['version_id'])
             ||!is_string($post['text']??null))return null;
 

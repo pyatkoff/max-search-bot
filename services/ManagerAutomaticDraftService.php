@@ -187,8 +187,8 @@ final class ManagerAutomaticDraftService
                     if($emptyAnswer)$quick['next_action']=$proposal['next_action'];
                     $proposal=$quick;
                     if($calls>0)$fallback=1;
-                }elseif($valid&&$fast&&$gate['immediate']&&!$images&&$calls>0
-                    &&($adjusted=self::partyClarification($context,$gate['message'],$proposal))!==null){
+                }elseif($valid&&$fast&&$gate['immediate']&&$calls>0
+                    &&($adjusted=self::adjustedReply($context,$gate['message'],$proposal,count($images)))!==null){
                     $proposal=$adjusted;
                     $fallback=1;
                 }elseif($valid&&$calls===1){
@@ -378,12 +378,16 @@ final class ManagerAutomaticDraftService
             .'(?:,?\s+пожалуйста)?[.!…\s]*\z~iuD',$text)===1;
     }
 
-    private static function partyClarification(array $context,int $input,array $proposal): ?array
+    private static function adjustedReply(array $context,int $input,array $proposal,int $imageCount): ?array
     {
-        if($proposal['next_action']!=='clarify'||!$proposal['should_draft'])return null;
+        if(!$proposal['should_draft'])return null;
         try{
-            require_once __DIR__.'/ManagerGhostPartyClarification.php';
-            $adjusted=ManagerGhostPartyClarification::correct($context,$input,$proposal);
+            if($proposal['next_action']==='clarify'&&$imageCount===0){
+                require_once __DIR__.'/ManagerGhostPartyClarification.php';
+                $adjusted=ManagerGhostPartyClarification::correct($context,$input,$proposal);
+            }elseif($proposal['next_action']==='check_offer'){
+                $adjusted=ManagerGhostQuickReply::hotelLinks($context,$input,$proposal,$imageCount);
+            }else return null;
             return self::valid($adjusted,$context)?$adjusted:null;
         }catch(Throwable $ignored){return null;}
     }

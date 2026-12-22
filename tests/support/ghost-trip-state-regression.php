@@ -41,6 +41,7 @@ declare(strict_types=1);
         &&$state['priced_draft_variants']===[1]&&$state['sent_card_message_ids']===[3]
         &&$state['sent_link_message_ids']===[]&&$state['current_price_verified']===false
         &&str_contains($seen['instructions'],'ghost_trip_state')&&str_contains($seen['instructions'],'бюджет')
+        &&str_contains($seen['instructions'],'ссылки на предложенные отели')&&str_contains($seen['instructions'],'Не выдумывай ссылки')
         &&str_contains($seen['instructions'],'новое условие')&&str_contains($seen['instructions'],'не повод для пустого draft')
         &&!str_contains(json_encode($seen),'chat123')&&!str_contains(json_encode($seen),$publication));
     $q=$pdo->prepare('SELECT job_id AS preparation_job_id,project_key,conversation_id,latest_message_id,instruction_revision,proposal_json FROM manager_prepared_replies WHERE job_id=?');
