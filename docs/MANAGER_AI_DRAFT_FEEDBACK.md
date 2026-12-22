@@ -247,8 +247,10 @@ viewer. The administrator can open the archive even before choosing reviewers.
   preparation manager, prior senders or users with recorded Ghost exposure
   are flagged. Disagreement means at least two verdicts differ.
 * Verdicts are final. Choices are `ok`, `minor`, `major`, `critical` and
-  `insufficient`. Except for `ok`, require a reason and a comment. A suggested
-  reply is optional. No majority changes prompts or certifies facts.
+  `insufficient`. Select one verdict and explain it in a short comment unless
+  the answer is ready to send. A suggested reply is optional. The archive
+  preserves explicit categories from earlier forms. A new review with a
+  comment needs no category. No majority changes prompts or certifies facts.
 
 ### Optional private first selection
 

@@ -171,7 +171,8 @@ if(!function_exists('ghostReviewTeam')){
     foreach([2,3,6,7,9,10,11,12,13] as $id){
         preparedReplyCheck('non-member cannot read or vote even with a valid revision',!$call($id,'queue')['ok']&&!$call($id,'vote',$ok)['ok']);
     }
-    foreach([['comment'=>' '],['reason'=>'none'],['verdict'=>'nice'],['comment'=>str_repeat('я',1001)],
+    foreach([['comment'=>' '],['reason'=>'none'],['reason'=>''],['reason'=>null],['reason'=>['step']],
+        ['verdict'=>'nice'],['comment'=>str_repeat('я',1001)],
         ['improvement'=>'example@example.org'],['revision'=>str_repeat('1',64)]] as $invalid){
         preparedReplyCheck('invalid verdict or revision blocked',!$call(4,'vote',$invalid+$major)['ok']&&!$count());
     }
@@ -185,6 +186,7 @@ if(!function_exists('ghostReviewTeam')){
         &&$call(2,'overview',$filter)['cases']===[]&&$astra()===['total'=>0,'shared'=>0,'differing'=>0]);
     preparedReplyCheck('owner sees comments, disagreement and correction while remaining reviewers stay blind',
         $r['disputed']&&$r['pending']===2&&array_column($r['votes'],'verdict')===['major','ok']
+        &&array_column($r['votes'],'reason')===['step','none']
         &&$r['votes'][0]['comment']===$major['comment']&&$r['votes'][0]['improvement']===$major['improvement']
         &&$call(1,'queue')===$a&&$call(8,'queue')===$a);
 
@@ -397,11 +399,21 @@ if(!function_exists('ghostReviewTeam')){
         $call(1,'queue')===$queue&&$call(2,'overview')===$saved&&!$call(1,'overview',$filter)['ok']);
     preparedReplyCheck('selected administrators get the same blind ballot as the manager',
         $queue===$call(2,'queue')&&$queue===$call(12,'queue')&&$queue===$call(13,'queue')&&!$count());
-    preparedReplyCheck('a manager and a selected administrator can cast independent votes',
-        $call(1,'vote',$key($first)+$major)['ok']&&$call(12,'vote',$accept($first))['ok']&&$count()===2);
+    foreach(['minor','major','critical','insufficient'] as $verdict){
+        foreach(['','  ','...','example@example.org'] as $comment){
+            $bad=$key($first)+['verdict'=>$verdict,'comment'=>$comment];
+            preparedReplyCheck('one choice still requires a private explanation for '.$verdict,
+                ($call(1,'vote',$bad)['error']??'')==='invalid_vote'&&!$count());
+        }
+    }
+    $correction=$key($first)+['verdict'=>'major','comment'=>$major['comment'],'improvement'=>$major['improvement']];
+    preparedReplyCheck('reviewers can save a single verdict with a comment only when needed',
+        $call(1,'vote',$correction)['ok']&&$call(12,'vote',$key($first)+['verdict'=>'ok'])['ok']&&$count()===2);
     $after=$call(12,'overview');
     $visible=$after['cases'][1];
     $model=$visible['astra'];
+    preparedReplyCheck('no invented category on a new vote and the suggested correction is retained',
+        array_column($visible['votes'],'reason')===[null,'none']&&$visible['votes'][0]['improvement']===$major['improvement']);
     preparedReplyCheck('only matching human votes are compared to the exact imported model result',
         $model['model']==='gpt-6.3-astra'&&$model['verdict']==='ok'&&$model['reason']==='none'
         &&$model['graded_at']>=$start&&$model['graded_at']<=gmdate('Y-m-d H:i:s')
@@ -415,7 +427,7 @@ if(!function_exists('ghostReviewTeam')){
         &&$visible['votes'][0]['comment']===$major['comment']);
     preparedReplyCheck('no change in other administrators’ reports or queues reveals votes or disagreement',
         $call(2,'overview')===$saved&&$call(13,'overview')===$saved&&$call(2,'queue')===$queue&&$call(13,'queue')===$queue);
-    $uncertain=['verdict'=>'insufficient','reason'=>'context','comment'=>'Недостаточно данных о запросе.'];
+    $uncertain=['verdict'=>'insufficient','comment'=>'Недостаточно данных о запросе.'];
     preparedReplyCheck('remaining administrators can vote once and then inspect all four judgements',
         $call(2,'vote',$accept($first))['ok']&&$call(13,'vote',$key($first)+$uncertain)['ok']&&!$call(2,'vote',$accept($first))['ok']
         &&count($call(2,'overview')['cases'][1]['votes'])===4&&$count()===4);

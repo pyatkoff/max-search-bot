@@ -382,10 +382,14 @@ final class ManagerGhostReviewService
     private function vote(array $row,array $input): array
     {
         $verdict=$input['verdict']??null;
-        $reason=$input['reason']??null;
-        if(!in_array($verdict,['ok','minor','major','critical','insufficient'],true)
-            ||!in_array($reason,$verdict==='ok'?['none']:['context','question','facts','promise','step','style','other'],true))
-            return self::error('invalid_vote');
+        if(!in_array($verdict,['ok','minor','major','critical','insufficient'],true))return self::error('invalid_vote');
+        // Keep explicit categories from older forms. Never infer one from a new vote.
+        $reason=$verdict==='ok'?'none':null;
+        if(array_key_exists('reason',$input)){
+            $reason=$input['reason'];
+            if(!in_array($reason,$verdict==='ok'?['none']:['context','question','facts','promise','step','style','other'],true))
+                return self::error('invalid_vote');
+        }
         foreach(['comment','improvement'] as $key){
             $value=$input[$key]??'';
             if(!is_string($value)||mb_strlen($value,'UTF-8')>1000||preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F]/u',$value))
