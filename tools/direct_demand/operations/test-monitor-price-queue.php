@@ -149,6 +149,18 @@ queue_check(count($sleeps)===2,'redundant pause after slow checks');
 $pace(true);
 $pace(false);
 queue_check($sleeps===[2000000,1900000,3200000],'last edit lost cooldown');
+$pace(true,$clockNs-1100000000);
+$pace(false);
+queue_check(end($sleeps)===2100000,'successful API time not credited');
+$n=count($sleeps);
+$pace(true,$clockNs-4000000000);
+$pace(false);
+queue_check(count($sleeps)===$n,'extra sleep after long edit');
+foreach([null,0,-1,$clockNs+99999999999] as $bad){
+    $pace(true,$bad);
+    $pace(false);
+    queue_check(end($sleeps)===3200000,'failure or invalid stamp reduced cooldown');
+}
 echo "Telegram pacing passed (residual wait, interrupted sleep, slow checks, final release)\n";
 
 // Exercise the actual editor branch with an intercepted sleep. The normal

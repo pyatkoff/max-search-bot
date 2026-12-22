@@ -176,9 +176,21 @@ function delivery_xml(array $batch,array &$state,$lock,string $installed,array $
 }
 
 function delivery_confirm_telegram(int $tv,$registry,array &$state,$lock,array &$out,bool $prior=false,
-    ?array &$deferred=null,?string $retryPin=null):void {
+    ?array &$deferred=null,?string $retryPin=null,?string &$readStatus=null,bool $batchAllowed=false):void {
     $pending=$state['telegram_pending'][$tv];
     $child=hook_journal($pending['operation']);
+    // A provider refusal belongs to this edit. Never replay it, and leave
+    // unvisited IDs for the next eligible receipt instead of flooding the chat.
+    if(!$prior && $retryPin===null && ($child['manifest_hash']??null)===$pending['manifest_hash']
+        && is_array($child['posts']??null) && count($child['posts'])===1){
+        $reply=array_values($child['posts'])[0]['provider_response']??[];
+        if(($reply['http']??null)===429 || ($reply['data']['error_code']??null)===429){
+            $delay=$reply['data']['parameters']['retry_after']??null;
+            $out['channel_delivery']['telegram']['rate_limited']=true;
+            if(is_int($delay) && $delay>0)$out['channel_delivery']['telegram']['retry_after']=$delay;
+            throw new RuntimeException('telegram_child_unresolved');
+        }
+    }
     hook_need(($child['complete']??false)===true && $child['manifest_hash']===$pending['manifest_hash']
         && count($child['posts'])===1,'telegram_child_unresolved');
     $post=array_values($child['posts'])[0];
@@ -195,8 +207,18 @@ function delivery_confirm_telegram(int $tv,$registry,array &$state,$lock,array &
         ? $r['version_id'] : null;
     $pin=static fn()=>hash('sha256',json_encode([$pending,$child],JSON_THROW_ON_ERROR));
     if($retryPin!==null)hook_need($version!==null && hash_equals($retryPin,$pin()),'telegram_receipt_changed');
+    // Batch only complete, version-bound receipts. Pending remains durable
+    // until the public page AND current registry match the original child.
+    $now=time();
+    $batch=intdiv($now+329,30)*30;
+    if($batchAllowed && !$prior && $version!==null && $retryPin===null && $deferred!==null
+        && $batch+45<($pending['until']??0)){
+        $deferred[$tv]=[$batch,$pin(),$now+900];
+        $out['channel_delivery']['telegram']['held'][$tv]='telegram_readback_pending';
+        return;
+    }
     $read=static fn()=>hook_attempt_post_readback($registry,'telegram',$plan,$pending['mark']['record_id'],$version);
-    $status=hook_measure($out,'telegram_readback',$read);
+    $readStatus=$status=hook_measure($out,'telegram_readback',$read);
     if(!$prior && $retryPin===null && $status!=='target'){
         $out['channel_delivery']['telegram']['first_read'][$tv]=$status;
         if($status==='stale_public' && $version!==null && $deferred!==null){
@@ -229,12 +251,16 @@ function delivery_queue_observation(array $snapshot,int $tv,int $now):array {
     return $candidate;
 }
 
-// Revisit a proven lagging public copy once under this same lock. No editor,
+// Read due batches under the original lock. No editor,
 // collection, permit renewal or sleep. A later pass still owns any unresolved intent.
 function delivery_public_lag(array &$deferred,array &$state,$lock,array &$out,array $receipt,int $until):void {
+    if(!$deferred)return;
+    // A retry can have a later deadline than subsequent first reads.
+    uasort($deferred,static fn($a,$b)=>$a[0]<=>$b[0]);
     while($deferred && time()+45<$until){
         $tv=array_key_first($deferred);
         [$due,$pin]=$deferred[$tv];
+        $retry=$deferred[$tv][2]??null;
         if(time()<$due)return;
         unset($deferred[$tv]);
         $pending=$state['telegram_pending'][$tv]??null;
@@ -242,14 +268,19 @@ function delivery_public_lag(array &$deferred,array &$state,$lock,array &$out,ar
         if(!is_array($pending) || !is_string($source) || ($pending['receipt_sha256']??null)!==$source
             || ($state['nightly_cycle']['native_receipt_sha256']??null)!==$source
             || ($state['nightly_cycle']['state']??null)!=='started'
-            || ($out['channel_delivery']['telegram']['held'][$tv]??null)!=='telegram_readback_changed'
+            || ($out['channel_delivery']['telegram']['held'][$tv]??null)!==($retry===null?'telegram_readback_changed':'telegram_readback_pending')
             || time()+45>=($pending['until']??0))continue;
-        if(delivery_guard(function()use($tv,&$state,$lock,&$out,$pin){
+        $status=null;
+        if(delivery_guard(function()use($tv,&$state,$lock,&$out,$pin,&$status){
             $registry=new ChannelPostRegistryService(ConversationDb::connection());
-            delivery_confirm_telegram($tv,$registry,$state,$lock,$out,false,retryPin:$pin);
+            delivery_confirm_telegram($tv,$registry,$state,$lock,$out,false,retryPin:$pin,readStatus:$status);
         },$out,'telegram',$tv)){
             unset($out['channel_delivery']['telegram']['held'][$tv]);
             $out['channel_delivery']['telegram']['confirmed_after_lag'][]=$tv;
+        }elseif($retry!==null && $status==='stale_public'
+            && time()<$retry && $retry+45<min($until,$pending['until'])
+            && ($out['channel_delivery']['telegram']['held'][$tv]??null)==='telegram_readback_changed'){
+            $deferred[$tv]=[$retry,$pin];
         }
     }
 }
@@ -297,13 +328,14 @@ function delivery_same_telegram_offer(array $row,array $post,?array $confirmed,a
     return false;
 }
 
-// One lock, one editor. Count the public readback and subsequent preparation
+// One lock, one editor. Count the confirmed transport, readback and preparation
 // towards the 3.2s cooldown. Always drain the remainder before releasing the lock.
 function delivery_telegram_pacer(Closure $clock,Closure $wait):Closure {
     $due=0;
-    return static function(bool $finished)use(&$due,$clock,$wait):void {
+    return static function(bool $finished,?int $started=null)use(&$due,$clock,$wait):void {
         if($finished){
-            $due=$clock()+3200000000;
+            $now=$clock();
+            $due=(($started!==null && $started>0 && $started<=$now)?$started:$now)+3200000000;
             return;
         }
         while($due && ($ns=$due-$clock())>0)$wait(intdiv($ns+999,1000));
@@ -384,8 +416,17 @@ function delivery_telegram(array $row,array $snapshot,array $price,array &$state
         'APPROVED_PRICE_PREFLIGHT_RETRY_UNTIL'=>$until];
     if($pace!==null)$constants['APPROVED_PRICE_PARENT_PACING']=$hash;
     delivery_edit_once($tv,$registry,$state,$lock,$out,$until,static function()use($constants,$pace){
-        try{return hook_child(base64_decode(HOOK_EDITOR_B64,true),$constants);}
-        finally{if($pace!==null)$pace(true);}
+        // Only a successful child can supply timing credit. Failures (including
+        // HTTP 429), missing or stale timestamps always retain the full pause.
+        $before=hrtime(true);
+        $started=null;
+        try{
+            $result=hook_child(base64_decode(HOOK_EDITOR_B64,true),$constants);
+            $stamp=$result['telegram_edit_start_ns']??null;
+            unset($result['telegram_edit_start_ns']);
+            if(is_int($stamp) && $stamp>=$before)$started=$stamp;
+            return $result;
+        }finally{if($pace!==null)$pace(true,$started);}
     },$deferred);
 }
 
@@ -401,7 +442,7 @@ function delivery_edit_once(int $tv,$registry,array &$state,$lock,array &$out,in
             || time()+15 >= $until)throw $error;
         $lost=true;
     }
-    delivery_confirm_telegram($tv,$registry,$state,$lock,$out,false,$deferred);
+    delivery_confirm_telegram($tv,$registry,$state,$lock,$out,false,$deferred,batchAllowed:!$lost);
     if($lost)$out['channel_delivery']['telegram']['recovered_after_exit'][]=$tv;
 }
 
@@ -852,6 +893,10 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             if(!isset($deferredXml[$tv]))unset($groups[$index[$tv]][$tv]);
             $checked++;
             $settle($tv);
+            if(!empty($out['channel_delivery']['telegram']['rate_limited'])){
+                $out['bounded_pass_stopped']=true;
+                break;
+            }
         }
     }finally{$pace(false);}
     // No more edits can drive the last public readbacks. Wait at most once,
