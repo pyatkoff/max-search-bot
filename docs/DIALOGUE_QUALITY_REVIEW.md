@@ -230,6 +230,33 @@ The archive lane additionally requires `archive:read` and approved current
 account/bot/connection permissions; its separate history mode includes
 business-only chats without changing the normal archive study inventory.
 
+### Native review evidence
+
+Only the private native quality transcript can include per-message
+`review_evidence`. Keep the source message revision for deduplication. Recheck
+previously inconclusive cases if a new projection adds evidence to that
+revision. The returned context revision includes the evidence on that page.
+
+* A recorded click identifies the requested action. The fixed country buttons
+  have public names. An edit menu, a click and successful application are
+  distinct events. Unknown payloads stay minimized.
+* A source start receipt records the handler's actual trigger and the missing
+  fields at that point. A prompt may ask about only one of them. A greeting
+  alone cannot prove how the conversation began.
+* A trip summary is a proposal for review. Where available, the country in
+  the displayed route matches a recorded wizard step (button or text) or a
+  normalized parameter from the same turn. The latter can come from local
+  logic or a model. Neither a parameter nor a summary proves intent or
+  approval of the itinerary.
+* Preserve the tense of the search notification. Preparation is in progress.
+  An exact result template alone leaves the search button unknown. A positive
+  flag requires a matching button in the successfully sent screen. No
+  website is fetched or verified.
+
+These receipts travel in the existing local outbound mirror, with no start
+payload, target URL or extra message. They cannot reconstruct missing
+historical receipts. Never infer them from later messages or timestamps.
+
 Each lane fixes its rolling month on its first request: the same day of the
 previous calendar month, clamped at month end, at00:00 Europe/Moscow, through
 that request. Preserve the explicit returned period. Native legacy DATETIME

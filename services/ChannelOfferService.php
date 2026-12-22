@@ -92,9 +92,10 @@ class ChannelOfferService
 
     public static function sendPreparing($chatId): bool
     {
+        require_once __DIR__.'/TourResultsService.php';
         return (bool)IntegrationRegistry::messenger()->sendWithButtons(
             $chatId,
-            "🔎 Готовлю ссылку на поиск по вашим параметрам…",
+            TourResultsService::PREPARING_TEXT,
             []
         );
     }

@@ -158,7 +158,7 @@ class ConversationRecorder
             if ($legacy && $projectKey === 'anytour' && in_array($platform, ['max','telegram'], true)
                 && in_array($type, ['message','callback'], true) && $text !== ''
                 && ($linked['type'] ?? '') !== 'forward' && ctype_digit($inputId) && (int)$inputId > 0) {
-                self::$wizardInput = ['conversation_id'=>$conversationId, 'chat_id'=>$chatId,
+                self::$wizardInput = ['conversation_id'=>$conversationId, 'chat_id'=>$chatId, 'channel'=>$platform,
                     'input_message_id'=>$inputId, 'input_kind'=>$type, 'input_text_sha256'=>hash('sha256',$text)];
                 self::$wizardReceiptReason = 'ready';
                 // Reuse the server's pre-handoff routing check, never a draft,
@@ -303,6 +303,9 @@ class ConversationRecorder
             $stmt = ConversationDb::connection()->prepare('INSERT INTO conversation_events (conversation_id,event_type,actor_type,payload_json) VALUES (?,?,?,?)');
             $stmt->execute([$input['conversation_id'],'wizard_value_applied','system',self::json(ConversationRecordClock::stamp($payload))]);
             self::$wizardReceipts[$key] = true;
+            if ($field==='country') {
+                self::$wizardInput['country'] = [$value,$input['input_kind']==='callback'?'wizard_button':'wizard_text'];
+            }
             self::$wizardReceiptReason = 'recorded';
             return true;
         } catch (Throwable $ignored) {
@@ -318,6 +321,14 @@ class ConversationRecorder
         return self::$wizardReceiptReason;
     }
 
+    /** Request-local only. Resolution can be local or model-assisted. */
+    public static function observeCountryParameter($chatId, int $country): void
+    {
+        if ((self::$wizardInput['input_kind']??null)==='message' && self::$wizardInput['chat_id']===(string)$chatId && $country>0) {
+            self::$wizardInput['country'] = [(string)$country,'parsed_parameter'];
+        }
+    }
+
     public static function outbound(string $platform, $chatId, string $text, string $senderType = 'ai', array $metadata = []): bool
     {
         try {
@@ -327,6 +338,17 @@ class ConversationRecorder
             if ($platform === '' || $chatId === '') return false;
             $conversationId = self::findConversationByChat($platform, $chatId);
             if (!$conversationId) return false;
+            $country = $metadata['_review_summary_country']??null;
+            unset($metadata['_review_summary_country']);
+            $input = self::$wizardInput;
+            if ($senderType!=='ai' || ProjectConfig::projectId()!=='anytour' || !in_array($platform,['max','telegram'],true)) {
+                unset($metadata['quality_reply']);
+            } elseif (isset($metadata['trip_summary'],$input['country'])
+                && $input['conversation_id']===$conversationId && $input['chat_id']===$chatId && $input['channel']===$platform
+                && (is_int($country)||is_string($country)) && (string)$country===$input['country'][0]) {
+                require_once __DIR__.'/NativeReviewEvidence.php';
+                $metadata+=NativeReviewEvidence::tripSummary($text,$input['country'][1]);
+            }
             return self::outboundForConversation($conversationId,$platform,$text,$senderType,null,$metadata);
         } catch (Throwable $e) {
             self::logFailure('outbound', $e);

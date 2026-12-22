@@ -232,7 +232,32 @@ if ($backend === 'legacy') {
     unset($input['linked_message']); $input['message_id']='synthetic-4'; $input['type']='contact'; ConversationRecorder::inbound($input);
     ExistingWizardStepApplicationService::apply(42,68,'0',true);
     existingStepCheck('contact or unknown incoming kind has no wizard context',(int)$pdo->query('SELECT COUNT(*) FROM conversation_events')->fetchColumn(),1,$failed);
+    require_once __DIR__.'/../services/NativeReviewEvidence.php';
+    require_once __DIR__.'/../services/TripSummaryProjection.php';
+    $summaryText='Проверьте параметры поездки';
+    $readSummary=static function(string $country) use ($pdo,$summaryText): array {
+        $metadata=TripSummaryProjection::metadata(['Страна поездки'])+['has_buttons'=>true,'_review_summary_country'=>$country];
+        ConversationRecorder::outbound('telegram',42,$summaryText,'ai',$metadata);
+        $stored=json_decode($pdo->query("SELECT metadata_json FROM messages WHERE direction='outbound' ORDER BY id DESC LIMIT 1")->fetchColumn(),true);
+        if (isset($stored['_review_summary_country'])) throw new RuntimeException('transient country escaped');
+        return NativeReviewEvidence::reply('telegram',$summaryText,$stored)??[];
+    };
+    $input['message_id']='country-step'; $input['type']='callback'; $input['callback_data']='pick_country_4';
+    ConversationRecorder::inbound($input);
+    ConversationRecorder::wizardValueApplied(42,'country','4');
+    $summary=$readSummary('4');
+    existingStepCheck('same-turn applied country click is distinct from merely displaying a summary',
+        [$summary['country_basis']??null,$summary['customer_confirmed']??null],['wizard_button',null],$failed);
+    existingStepCheck('a different summary country cannot inherit the click',isset($readSummary('9')['country_basis']),false,$failed);
+    $input['message_id']='country-text'; $input['type']='message'; $input['text']='Курорт у моря';
+    ConversationRecorder::inbound($input);
+    ConversationRecorder::observeCountryParameter(43,4);
+    existingStepCheck('parsed country cannot cross chats',isset($readSummary('4')['country_basis']),false,$failed);
+    ConversationRecorder::observeCountryParameter(42,4);
+    existingStepCheck('parsed country matching summary does not establish explicit intent',
+        $readSummary('4')['country_basis']??null,'parsed_parameter',$failed);
     $input['message_id']='synthetic-5'; $input['type']='message'; $input['text']='0'; ConversationRecorder::inbound($input);
+    existingStepCheck('a later turn does not inherit the previous country basis',isset($readSummary('4')['country_basis']),false,$failed);
     $pdo->exec('DROP TABLE conversation_events');
     existingStepCheck('observer storage failure cannot reject successful application',ExistingWizardStepApplicationService::apply(42,68,'0',true),true,$failed);
     existingStepCheck('observer failure keeps exact business state',$pdo->query("SELECT value_text FROM runtime_dialogue_state WHERE chat_id='42' AND status_id=68")->fetchColumn(),'0',$failed);

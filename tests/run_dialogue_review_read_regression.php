@@ -429,6 +429,93 @@ function dialogueReviewReadRegression(PDO $pdo):int
         $check(!array_filter(DialogueReviewTraceStatement::$queries,static fn(string $sql):bool=>!str_starts_with($sql,'SELECT '))
             &&$finalBefore===$fingerprint(),'all_service_data_queries_select_only_and_sources_unchanged');
 
+        // Native audit evidence travels with its own message, even on one-row pages.
+        $auditRefs=array_column($historicalInventory['dialogues'],'dialogue_ref','dialogue_id');
+        $click=['type'=>'callback'];
+        $message(880001,11,'source_choice_manager',$click);
+        $message(880002,11,'edit_country',$click);
+        $message(880003,11,'g1_abcdf012_pick_country_8',$click);
+        $message(880004,11,'pick_country_4',$click);
+        $message(880005,11,'pick_country_4_PRIVATE_SUFFIX',$click);
+        $message(880006,11,'source_choice_manager',['type'=>'message']);
+        $message(880007,11,'pick_country_9',$click,'manager','outbound');
+        $message(880008,11,'pick_country_991991',$click);
+        $message(880009,11,'source_choice_ai',$click);
+        $args=['dialogue_ref'=>$auditRefs[11],'limit'=>1];$seen=[];
+        do {
+            $part=$historical->context(1,$connection,$args);
+            $one=$part['messages'][0];$seen[$one['message_id']]=$one;
+            $args['cursor']=$part['next_cursor'];
+        }while($part['has_more']&&(int)$one['message_id']>880001);
+        $check(($seen[880001]['review_evidence']['action']??null)==='request_manager'
+            &&($seen[880009]['review_evidence']['action']??null)==='self_service',
+            'source_choice_is_an_explicit_click_not_a_generic_action');
+        $check(($seen[880002]['review_evidence']['action']??null)==='edit_country'
+            &&!isset($seen[880002]['review_evidence']['country'])
+            &&($seen[880003]['review_evidence']['country']??null)==='Мальдивы'
+            &&($seen[880004]['review_evidence']['country']??null)==='Турция'
+            &&($seen[880004]['review_evidence']['basis']??null)==='recorded_click'
+            &&str_contains($seen[880004]['text'],'Турция'),
+            'country_menu_and_consecutive_choices_are_distinct_not_proof_of_application');
+        $check(!isset($seen[880005]['review_evidence'])&&!isset($seen[880006]['review_evidence'])
+            &&!isset($seen[880007]['review_evidence'])&&!isset($seen[880008]['review_evidence']['country'])
+            &&!preg_match('/abcdf012|PRIVATE_SUFFIX|991991/',json_encode(array_values(array_map(
+                static fn($m)=>[$m['text'],$m['review_evidence']??null],$seen)))),
+            'unknown_buttons_remain_minimized_and_text_cannot_simulate_a_click');
+        $ordinary=$service->context(1,$connection,['dialogue_ref'=>$refs['11'],'limit'=>9]);
+        $check(!array_column($ordinary['messages'],'review_evidence'),'ordinary_read_does_not_acquire_audit_fields');
+        $pdo->exec('DELETE FROM messages WHERE id BETWEEN 880001 AND 880009');
+        require_once dirname(__DIR__).'/services/SourceQualificationPrompt.php';
+        require_once dirname(__DIR__).'/services/TourResultsService.php';
+        $question=SourceQualificationPrompt::text(['date']);
+        $result=TourResultsService::messageText();
+        $receipt=static fn(string $text,array $facts)=>ConversationRecordClock::stamp(['has_buttons'=>true,
+            'quality_reply'=>['version'=>1,'text_sha256'=>hash('sha256',$text)]+$facts]);
+        $start=$receipt($question,['kind'=>'source_start','trigger'=>'bot_started','missing'=>['date']]);
+        $sent=$receipt($result,['kind'=>'search_results','search_button'=>true]);
+        $message(880011,10,$question,$start,'ai','outbound');
+        $message(880012,10,$question,['has_buttons'=>true],'ai','outbound');
+        $message(880013,10,'Подменённый текст',$start,'ai','outbound');
+        $message(880014,10,$question,$start,'customer','inbound');
+        $message(880015,10,$result,$sent,'manager','outbound');
+        $message(880016,10,$result,['has_buttons'=>true],'ai','outbound');
+        $message(880017,10,$result,$sent,'ai','outbound');
+        $message(880018,10,$result,array_replace($sent,['has_buttons'=>false]),'ai','outbound');
+        $message(880019,10,$question,$receipt($question,['kind'=>'source_start','trigger'=>'bot_started',
+            'missing'=>['PRIVATE_FIELD']]),'ai','outbound');
+        $message(880020,10,TourResultsService::PREPARING_TEXT,[],'ai','outbound');
+        $message(880021,11,$question,$start,'ai','outbound');
+        $page=$historical->context(1,$connection,['dialogue_ref'=>$auditRefs[10],'limit'=>10]);
+        $items=array_column($page['messages'],null,'message_id');
+        $check(($items[880011]['review_evidence']['trigger']??null)==='bot_started'
+            &&($items[880011]['review_evidence']['missing']??null)===['date']
+            &&!isset($items[880012]['review_evidence']['trigger'])&&!isset($items[880013]['review_evidence'])
+            &&!isset($items[880014]['review_evidence'])&&!isset($items[880015]['review_evidence'])
+            &&!isset($items[880019]['review_evidence']['trigger'])
+            &&!str_contains(json_encode($page),'PRIVATE_FIELD'),'only_bound_start_receipts_show_the_recorded_trigger');
+        $wrongChannel=$historical->context(1,$connection,['dialogue_ref'=>$auditRefs[11],'limit'=>1]);
+        $check(!isset($wrongChannel['messages'][0]['review_evidence']['trigger']),'max_start_never_belongs_to_telegram');
+        $check(($items[880020]['review_evidence']['kind']??null)==='search_preparing'
+            &&($items[880017]['review_evidence']['kind']??null)==='search_results'
+            &&($items[880017]['review_evidence']['search_button']??null)===true
+            &&($items[880017]['review_evidence']['page_fetched']??null)===false
+            &&!isset($items[880016]['review_evidence']['search_button'])
+            &&!isset($items[880018]['review_evidence']['search_button']),'preparation_and_screen_and_sent_search_button_are_distinct');
+        $check($page['database_writes']===0&&$page['model_calls']===0&&$page['external_fetches']===0
+            &&$page['customer_sends']===0&&$page['read_markers_changed']===0,'evidence_projection_is_local_and_read_only');
+        $pdo->exec('DELETE FROM messages WHERE id BETWEEN 880011 AND 880021');
+        $summaryText='Проверка маршрута';
+        $summaryReceipt=$receipt($summaryText,['kind'=>'trip_summary','country_basis'=>'parsed_parameter'])
+            +['trip_summary'=>['version'=>1,'text'=>'Сводка']];
+        $message(880022,10,$summaryText,$summaryReceipt,'ai','outbound');
+        $message(880023,10,'Обновлённая сводка',$summaryReceipt,'ai','outbound');
+        $summaryPage=$historical->context(1,$connection,['dialogue_ref'=>$auditRefs[10],'limit'=>2]);
+        $facts=array_column($summaryPage['messages'],'review_evidence');
+        $check(($facts[0]['country_basis']??null)==='parsed_parameter'
+            &&array_key_exists('customer_confirmed',$facts[0])&&$facts[0]['customer_confirmed']===null
+            &&!isset($facts[1]['country_basis']),'summary_retains_parameter_basis_without_implying_consent_or_reusing_stale_evidence');
+        $pdo->exec('DELETE FROM messages WHERE id BETWEEN 880022 AND 880023');
+
         // The ordinary transcript remains unchanged. Only the separately verified
         // constructor purpose can receive strict public-share references.
         $sourceAuthorizations=0;

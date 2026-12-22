@@ -145,7 +145,7 @@ final class DialogueReviewReadService
                 $raw=$payload[(string)$meta['id']]??null;
                 if($meta['read_status']==='available'&&($raw===null
                     ||strlen((string)$raw['text'])!==(int)$meta['text_bytes']||strlen((string)$raw['metadata_json'])!==(int)$meta['metadata_bytes']))self::fail('source_changed');
-                $messages[]=$this->projectMessage($meta,$raw,$selectionSources);
+                $messages[]=$this->projectMessage($meta,$raw,$selectionSources,$row['channel']);
             }
             $this->sourceBytes+=$payloadBytes;
             if($this->forecastReview)$messages=$this->withSolAssessments($messages,(string)$row['id'],$started);
@@ -156,6 +156,7 @@ final class DialogueReviewReadService
                 $next=$hasMore&&$page?$this->encode(['v'=>1,'k'=>'context','d'=>$ref['d'],'r'=>$identity,'m'=>$fence,'b'=>$last,
                     'p'=>$profileId,'t'=>$started,'e'=>$now+self::CURSOR_TTL],$key,$admin,$connection):null;
                 $ordered=array_reverse($page);$revisions=array_map(static fn(array$m):array=>[$m['message_id'],$m['revision'],$m['read_status']],$ordered);
+                foreach($ordered as $i=>$message)if(isset($message['review_evidence']))$revisions[$i][]=$message['review_evidence'];
                 if($eventDiagnostics!==null)$revisions[]=array_column($ordered,'sol_assessment');
                 return $this->base('context',$now)+[
                     'dialogue_id'=>(string)$row['id'],'dialogue_ref'=>$this->dialogueRef($row,$key,$admin,$connection),
@@ -183,6 +184,7 @@ final class DialogueReviewReadService
             }
             if(strlen(self::json($result))>self::MAX_OUTPUT_BYTES&&$returned){
                 $returned[0]['text']=null;$returned[0]['read_status']='response_record_limit';
+                unset($returned[0]['review_evidence']);
                 if(isset($returned[0]['sol_assessment']))$returned[0]['sol_assessment']=null;
                 if($selectionSources)$returned[0]['selection_sources']=self::unavailableSelectionSources('response_record_limit');
                 $result=$make($returned,$more,$profile);
@@ -400,7 +402,7 @@ final class DialogueReviewReadService
             'complete_within_bound'=>!$more,'events'=>$out,'payloads_copied'=>false];
     }
 
-    private function projectMessage(array $meta,?array $raw,bool $selectionSources=false):array
+    private function projectMessage(array $meta,?array $raw,bool $selectionSources,string $channel):array
     {
         $direction=in_array($meta['direction'],['inbound','outbound'],true)?$meta['direction']:'unknown';
         $sender=in_array($meta['sender_type'],['customer','manager','ai','bot','system'],true)?$meta['sender_type']:'unknown';
@@ -423,10 +425,20 @@ final class DialogueReviewReadService
         if(!in_array($type,['message','callback','start','bot_started','contact'],true))$type='unknown';
         $item['event_type']=$type;$item['metadata_complete']=$valid;
         $item['clock']=$this->recordedClock(ConversationRecordClock::read($json),$meta['created_at']);
+        if($this->historyAudit&&!$this->forecastReview&&$valid){
+            require_once __DIR__.'/NativeReviewEvidence.php';
+            $evidence=match(true){
+                $role==='customer'&&$type==='callback'=>NativeReviewEvidence::click($text),
+                $role==='bot'&&$type==='message'=>NativeReviewEvidence::reply($channel,$text,$metadata),
+                default=>null,
+            };
+            if($evidence!==null)$item['review_evidence']=$evidence;
+        }
         if($sender==='manager')$text=html_entity_decode($text,ENT_QUOTES|ENT_HTML5,'UTF-8');
         if($type==='callback'){
             $action=ManagerCallbackPresentationService::fromMessage(['direction'=>$direction,'sender_type'=>$sender,'text'=>$text],['type'=>'callback']);
             $text=$action['label']??'[действие клиента]';
+            if(isset($item['review_evidence']))$text=NativeReviewEvidence::label($item['review_evidence'],$text);
         }
         $selection=false;$links=false;$item['text']=ManagerAiTextRedactor::redact($text,$selection,$links);
         $item['text_minimized']=true;$item['links_redacted']=$links;$item['selection_links_unread']=$selection;

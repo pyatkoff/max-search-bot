@@ -122,6 +122,12 @@ class MaxSearchApi extends MaxSearchBase
         $normalized=AiSearchContextService::normalizeParameters($params,function($name){$r=static::getCityByName($name);return $r?($r['ID']??null):null;},function($name){$r=static::getCountryByName($name);return $r?($r['ID']??null):null;},function($date){return NativeDateService::isTodayOrFuture((string)$date);});
         $storageMap=AiSearchContextService::storageMap(static::statusMap()); $applied=[];
         foreach($normalized as $field=>$value){ if(!isset($storageMap[$field]))continue; static::upsertStatusValue($chatID,$storageMap[$field],$value); $applied[$field]=true; }
+        // A normalized parameter is not a customer confirmation. The recorder
+        // checks it against the actual saved snapshot if a summary is sent.
+        if (isset($applied['country']) && class_exists('ConversationRecorder',false)
+            && method_exists('ConversationRecorder','observeCountryParameter')) {
+            ConversationRecorder::observeCountryParameter($chatID,$normalized['country']);
+        }
         return $applied;
     }
 
