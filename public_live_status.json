@@ -1,51 +1,51 @@
 {
     "ok": true,
-    "generated_at": "2026-12-22T09:11:45+00:00",
+    "generated_at": "2026-12-22T09:58:27+00:00",
     "window_type": "rolling_hours",
     "window_hours": 1,
     "timezone": "UTC",
     "channel": "max",
     "summary": {
-        "sessions": 9,
-        "raw_sessions": 9,
+        "sessions": 10,
+        "raw_sessions": 10,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 9,
+            "resolved": 10,
             "unresolved": 0
         },
-        "started": 7,
-        "needs_collected": 1,
-        "tours_opened": 0,
+        "started": 8,
+        "needs_collected": 2,
+        "tours_opened": 1,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 0,
-        "manager_requested": 6,
-        "manager_replied": 6,
-        "customer_replied_after_manager": 1,
+        "manager_requested": 7,
+        "manager_replied": 7,
+        "customer_replied_after_manager": 2,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
-            "answered_after_90s": 6,
+            "answered_after_90s": 7,
             "still_unanswered": 0,
-            "measured_responses": 6,
-            "avg_seconds": 742011,
+            "measured_responses": 7,
+            "avg_seconds": 643282,
             "max_seconds": 4281345
         },
         "drop_points": {
             "manager_replied": 5,
             "collecting_needs": 2,
-            "started_only": 1,
-            "customer_replied_after_manager": 1
+            "customer_replied_after_manager": 2,
+            "started_only": 1
         },
         "flags": []
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-22T09:11:45Z",
+        "sampled_at": "2026-12-22T09:58:27Z",
         "available": true,
         "error": null,
         "mode": "send",
         "activated": true,
         "queue_counts": {
-            "pending": 71,
+            "pending": 72,
             "ready": 1,
             "uploading": 0,
             "accepted": 0,
@@ -56,8 +56,8 @@
             "expired": 109,
             "retired": 0
         },
-        "queue_total": 209
+        "queue_total": 210
     },
-    "since_utc": "2026-12-22 08:11:45",
+    "since_utc": "2026-12-22 08:58:27",
     "public_redacted": true
 }
