@@ -77,7 +77,7 @@ final class ManagerGhostReviewSource
         $origin=$context['origin_posts']['current']??[];
         $incomplete=$safe['history_incomplete']||$safe['media_unread']||$context['selections_link_unread']
             ||$evidence['coverage']!=='text_only'||!empty($origin['unavailable'])||!empty($origin['text_truncated'])
-            ||!empty($origin['media_unread'])||!empty($context['selection_snapshots'])
+            ||!empty($origin['media_unread'])||!empty($context['selection_snapshots'])||!empty($context['video_context'])
             ||str_contains($post,'[фрагмент скрыт]')||in_array('[фрагмент скрыт]',array_column($safe['messages'],'text'),true);
         foreach($context['messages'] as $message){
             if(!empty($message['text_truncated'])||!empty($message['media_unread'])||!empty($message['selections_link_unread']))

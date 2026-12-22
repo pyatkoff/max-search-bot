@@ -8,6 +8,7 @@ require_once __DIR__.'/ManagerSelectionSnapshot.php';
 require_once __DIR__.'/ManagerAiDraftReferenceContext.php';
 require_once __DIR__.'/TourConsultationPolicy.php';
 require_once __DIR__.'/ManagerAiDraftInputEvidence.php';
+require_once __DIR__.'/ManagerAiDraftVideoContext.php';
 require_once __DIR__.'/ManagerRequestProfile.php';
 require_once __DIR__.'/ManagerAiDraftProposal.php';
 
@@ -38,13 +39,17 @@ final class ManagerAiDraftService
         return $context;
     }
 
-    public static function generate(array $context, ?callable $provider = null, ?ManagerCompanyKnowledge $knowledge = null, ?callable $selectionReader = null, ?ManagerAiDraftReferenceContext $references = null, ?callable $photoReader = null, ?callable $inputObserver = null): array
+    public static function generate(array $context, ?callable $provider = null, ?ManagerCompanyKnowledge $knowledge = null, ?callable $selectionReader = null, ?ManagerAiDraftReferenceContext $references = null, ?callable $photoReader = null, ?callable $inputObserver = null, ?callable $videoReader = null): array
     {
         $input = self::prepareInput($context, $knowledge, $selectionReader, $references, $photoReader);
         if (isset($input['error'])) return ['ok'=>false,'error'=>$input['error']];
         if ($input['preflight'] !== null) return $input['preflight'];
         $normalized = $input['context'];
         $instructions = self::instructions($normalized);
+        if ($videoReader !== null) {
+            [$normalized,$instructions] = ManagerAiDraftVideoContext::enrich($normalized,$instructions,$input['images']??[],null,$videoReader);
+            if($stop=ManagerAiDraftVideoContext::stop($normalized))return $stop;
+        }
         // Seal the actual provider arguments before the call. Observation is
         // optional provenance, and never changes generation or its result.
         $evidence = $inputObserver === null ? null

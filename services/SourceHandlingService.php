@@ -655,7 +655,7 @@ class SourceHandlingService
         $text = trim((string)($row['text'] ?? ''));
         $meta = json_decode((string)($row['metadata_json'] ?? ''), true);
         if ($role === '' || !is_array($meta) || $text === '' || strlen($text) > 2000
-            || !empty($meta['attachments']) || (!$allowVerifiedReply && !empty($meta['linked_message']))
+            || !empty($meta['attachments']) || !empty($meta['_tourist_video']) || (!$allowVerifiedReply && !empty($meta['linked_message']))
             || ($role === 'customer' && ($meta['type'] ?? '') !== 'message')
             || preg_match('~\A/~u', $text) === 1) return null;
         return ['role'=>$role, 'text'=>$text];

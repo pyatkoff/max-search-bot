@@ -65,13 +65,13 @@ final class ManagerAutomaticDraftService
     }
 
     public static function run(string $jobId, bool $fast, ?callable $sol=null, ?callable $qwen=null, ?array $trigger=null,
-        ?callable $dispatch=null): array
+        ?callable $dispatch=null,?callable $videoReader=null): array
     {
         return ManagerGhostHistory::duringGeneration(static fn():array=>
-            self::generate($jobId,$fast,$sol,$qwen,$trigger,$dispatch));
+            self::generate($jobId,$fast,$sol,$qwen,$trigger,$dispatch,$videoReader));
     }
 
-    private static function generate(string $jobId,bool $fast,?callable $sol,?callable $qwen,?array $trigger,?callable $dispatch): array
+    private static function generate(string $jobId,bool $fast,?callable $sol,?callable $qwen,?array $trigger,?callable $dispatch,?callable $videoReader): array
     {
         $runnerEntered=$trigger===null?null:ManagerGhostTriggerLatency::now();
         $calls=0;
@@ -118,7 +118,19 @@ final class ManagerAutomaticDraftService
                     // This instruction follows the new input stamp only. Do not replay older decisions.
                     if($fast && $gate['immediate']){
                         $packet=ManagerGhostTripState::enrich(ConversationDb::connection(),$packet,$gate['message']);
-                        $context=$packet['context'];
+                    }
+                    $videoStarted=hrtime(true);
+                    [$context,$packet['instructions']]=ManagerAiDraftVideoContext::enrich($packet['context'],$packet['instructions'],
+                        $images,$fast,$videoReader??ManagerAiDraftVideoContext::read(...));
+                    $packet['context']=$context;
+                    $proposal=ManagerAiDraftVideoContext::stop($context);
+                    // The bounded recognition wait may overlap a handoff, edit or new message.
+                    if((isset($context['video_context'])||hrtime(true)-$videoStarted>=30_000_000)
+                        &&!ManagerPreparedReplyService::automaticCurrent($jobId)){
+                        $state='stale';
+                        return compact('state','calls','fallback');
+                    }
+                    if($fast&&$gate['immediate']&&!isset($context['video_context'])){
                         try{
                             $candidate=ManagerGhostQuickReply::candidate($context,$gate['message'],imageCount:count($images));
                             $quick=$candidate['proposal']??null;
@@ -147,7 +159,7 @@ final class ManagerAutomaticDraftService
                 $emptyAnswer=$valid&&!$proposal['should_draft']&&in_array($proposal['next_action'],['prepare_selection','check_offer'],true);
                 // Only after Sol has opted for a check. No shorter deadline, extra
                 // provider call, or substitution for an actual reply / no_contact.
-                if($emptyAnswer&&$fast&&$gate['immediate']&&$quick===null&&$proposal['next_action']==='check_offer'){
+                if($emptyAnswer&&$fast&&$gate['immediate']&&!isset($context['video_context'])&&$quick===null&&$proposal['next_action']==='check_offer'){
                     $quick=ManagerGhostQuickReply::afterEmptyCheck($context,$gate['message']);
                 }
                 $transportError=!$valid&&in_array($result['_error']??null,['provider_timeout','provider_unavailable'],true);
@@ -170,6 +182,7 @@ final class ManagerAutomaticDraftService
                     }
                     ++$calls;
                     ++$fallback;
+                    unset($context['video_context']); // Private to Sol and its authorized input receipt.
                     $proposal=self::projectCompact(self::invoke($qwen,[$context,$images,$cancel]),$context,true);
                     if($superseded){
                         $state='stale';
@@ -240,6 +253,15 @@ final class ManagerAutomaticDraftService
         for($retry=0;;++$retry){
             $gate=ManagerPreparedReplyService::automaticQuietRemaining($jobId);
             if($gate===null)return null;
+            if($retry===0&&$gate['remaining_ms']===0){
+                // No generation lock, global model slot or claim during video recognition.
+                $wait=ManagerAiDraftVideoContext::awaitGhost($gate['conversation'],$gate['message'],$source==='cron');
+                if($wait===false)return null;
+                if($wait===true){
+                    $gate=ManagerPreparedReplyService::automaticQuietRemaining($jobId);
+                    if($gate===null)return null;
+                }
+            }
             if($retry===0&&$source!=='cron'&&$gate['immediate']){
                 // Detached recovery and chat-open workers have no webhook timestamp.
                 // Give them the same bounded chance without stalling a cron batch.

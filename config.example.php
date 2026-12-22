@@ -7,6 +7,8 @@
 
 define('OPENAI_API_KEY', '');
 define('OPENAI_MODEL', 'gpt-6.2-sol');
+// Optional private MAX/Telegram clip processing. See docs/TOURIST_VIDEO.md before enabling.
+define('ANYTOUR_VIDEO_ENABLED', false);
 define('MANAGER_AI_DRAFT_MODEL', 'gpt-6.2-sol');
 define('MANAGER_AI_DRAFT_REASONING', 'medium');
 define('MANAGER_AI_DRAFT_SERVICE_TIER', 'default');

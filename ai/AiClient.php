@@ -1,20 +1,20 @@
 <?php
 class AiClient
 {
-    public static function requestJson(string $instructions, array $payload)
+    public static function requestJson(string $instructions, array $payload, bool $videoAdvice = false)
     {
         if (!defined('OPENAI_API_KEY') || OPENAI_API_KEY === '' || OPENAI_API_KEY === 'PASTE_OPENAI_API_KEY_HERE') {
             return ['_error' => 'OPENAI_API_KEY_NOT_SET'];
         }
 
-        $body = self::requestBody($instructions, $payload);
+        $body = self::requestBody($instructions, $payload, $videoAdvice);
 
         $ch = curl_init('https://api.openai.com/v1/responses');
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         // Webhook MAX не должен ждать AI десятки секунд:
         // иначе MAX считает доставку неуспешной и повторяет update.
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 3);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 12);
+        curl_setopt($ch, CURLOPT_TIMEOUT, $videoAdvice ? 4 : 12);
         curl_setopt($ch, CURLOPT_POST, true);
         curl_setopt($ch, CURLOPT_HTTPHEADER, [
             'Authorization: Bearer ' . OPENAI_API_KEY,
@@ -50,9 +50,10 @@ class AiClient
     }
 
     /** Pure projection used by the transport and production profile smoke; no API call. */
-    public static function requestBody(string $instructions, array $payload): array
+    public static function requestBody(string $instructions, array $payload, bool $videoAdvice = false): array
     {
         return [
+            ...($videoAdvice ? ['store'=>false] : []),
             'model' => defined('OPENAI_MODEL') ? OPENAI_MODEL : 'gpt-6.2-sol',
             'reasoning' => ['effort' => 'medium'],
             'service_tier' => 'default',

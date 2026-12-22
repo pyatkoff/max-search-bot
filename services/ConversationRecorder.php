@@ -56,6 +56,7 @@ class ConversationRecorder
 
     private static function recordInbound(array $incoming, string $projectKey, bool $legacy, ?int &$conversationId, ?bool &$duplicate): bool
     {
+        if(class_exists(TouristVideoContext::class,false))TouristVideoContext::reset();
         $conversationId = null;
         $duplicate = false;
         self::$wizardInput = null;
@@ -127,6 +128,21 @@ class ConversationRecorder
             $bot=$projectKey==='anytour'&&(($user['is_bot']??false)===true
                 ||($native['from']['is_bot']??false)===true||($native['sender']['is_bot']??false)===true);
             if($bot)$metadata['is_bot']=true;
+            $video=false;
+            $sources=[];
+            if($legacy && defined('ANYTOUR_VIDEO_ENABLED') && ANYTOUR_VIDEO_ENABLED===true
+                && $projectKey==='anytour' && !$bot && $type==='message'
+                && in_array($platform,['max','telegram'],true) && !$pdo->inTransaction()){
+                try{
+                    require_once __DIR__.'/TouristVideoContext.php';
+                    $video=TouristVideoCache::enabled();
+                    $sources=TouristVideoContext::sources($incoming);
+                    if($sources){
+                        $metadata['_tourist_video']=true;
+                        if(trim($text)==='')$text='📎 Видео';
+                    }
+                }catch(Throwable $ignored){$video=false;}
+            }
             $automatic = $projectKey==='anytour' && in_array($platform,['max','telegram'],true)
                 && !$bot && in_array($type,['message','contact'],true) && trim($text)!=='' && !$pdo->inTransaction();
             if($automatic){
@@ -170,6 +186,12 @@ class ConversationRecorder
                 }
             }
             if($automatic && ctype_digit($inputId) && (int)$inputId>0){
+                if($video){
+                    try{
+                        TouristVideoContext::recorded($conversationId,(int)$inputId,$chatId,$platform,$text,$sources,
+                            !empty($metadata['_ghost_before_handoff']));
+                    }catch(Throwable $ignored){/* Optional media analysis cannot suppress the Ghost trigger. */}
+                }
                 try {
                     ManagerAutomaticDraftDispatch::rememberInbound($conversationId,(int)$inputId,$savedMs,$routing['status'],
                         $routing['manager_id']===null?null:(int)$routing['manager_id'],!empty($metadata['_ghost_before_handoff'])&&$receivedMs>0);

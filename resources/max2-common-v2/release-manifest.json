@@ -54,7 +54,7 @@
     "tests/max2_common_v2/worker/tests/state.php": "2b5ebe79e909dba6d444a3cf9c35746c4edab596d55c1a8eb259b2137d115652",
     "tests/max2_common_v2/worker/tests/support.php": "19c82e0f357fa67b362660497c6eedfeb3cf765a02901d458d0e3afa0a759f3e",
     "tests/max2_common_v2/worker/tests/worker.php": "6cf9476d2ed0ff5b969e7bda32ffc6803bcbc8ca48bbccd33925c305cbbd5e62",
-    "tests/required_checks_manifest.php": "6f35bbafc8682742a0773ebe1c37a7f92ffae1a8d5cb7232ff01f57bd13ed96b",
+    "tests/required_checks_manifest.php": "fe9263804820d5870ccc3731c732c34100dd1af09ab8caa5f9ac183602d0e642",
     "tests/run_deployment_release_regression.js": "88b8b881110276258a5365f5b5cc6db0fd6e6fe90fd055e33ed9518a68f13d0b",
     "tests/run_max2_common_value_state_operation_v2_regression.py": "bb54847d4cef8cb5f601d255701d06aa341de4a0cdbf4f1ab34e9760d2713c7b",
     "tests/run_max2_common_value_v2_regression.php": "d241826042456df3b036b7cb20f58b3a8856139a86fc144ca69c04800787c35d",
