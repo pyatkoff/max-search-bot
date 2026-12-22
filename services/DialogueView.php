@@ -108,7 +108,7 @@ class DialogueView
     }
 
     /** Start only the source-specific qualification; retain all saved needs. */
-    public static function sourceQualificationStart($chatId,array $missing,bool $greet=true,string $hotelName='',array $hotelChoice=[]): bool
+    public static function sourceQualificationStart($chatId,array $missing,bool $greet=true,string $hotelName='',array $hotelChoice=[],string $trigger=''): bool
     {
         require_once __DIR__.'/SourceQualificationPrompt.php';
         self::prepareSourceTrip($chatId);
@@ -116,6 +116,10 @@ class DialogueView
         // surface. This changes mode, never resets or replaces the collected trip.
         MaxSearchApi::setStatus($chatId,MaxSearchApi::$statusAi);
         $tripDates = in_array('nights', $missing, true) && MissingFieldQuestionService::hasTripDates($chatId);
+        $send = static function(string $text, array $buttons) use ($chatId, $trigger, $missing): bool {
+            require_once __DIR__.'/NativeReviewEvidence.php';
+            return self::sendButtons($chatId,$text,$buttons,NativeReviewEvidence::sourceStart($text,$trigger,$missing));
+        };
         if (!empty($hotelChoice['miniapp_return'])) {
             if ($hotelChoice['choice'] === 'same' && in_array('date', $missing, true)) {
                 require_once __DIR__.'/PendingMonthStore.php';
@@ -128,19 +132,19 @@ class DialogueView
             }
             $buttons = SourceHotelIntentService::buttons($hotelChoice);
             $buttons[] = [['text'=>'Позвать менеджера','callback_data'=>'source_choice_manager']];
-            return (bool)IntegrationRegistry::messenger()->sendWithButtons($chatId,
+            return $send(
                 SourceQualificationPrompt::returnText($missing, $hotelName, $hotelChoice['choice'], $hotelChoice['saved_needs'] ?? [], $tripDates), $buttons);
         }
         if (($hotelChoice['choice'] ?? '') === 'pending') {
             require_once __DIR__.'/SourceHotelIntentService.php';
-            return (bool)IntegrationRegistry::messenger()->sendWithButtons($chatId,
+            return $send(
                 SourceQualificationPrompt::choiceText($hotelName, $greet),
                 SourceHotelIntentService::buttons($hotelChoice));
         }
         $text = ($hotelChoice['choice'] ?? '') === 'other' && in_array('country', $missing, true)
             ? 'Куда хотите поехать?' : SourceQualificationPrompt::text($missing,$hotelName,$greet,$tripDates);
         if (!empty($hotelChoice['changed_hotel'])) $text = 'Подберём другой отель. '.$text;
-        return(bool)IntegrationRegistry::messenger()->sendWithButtons($chatId, $text,
+        return $send($text,
             [[['text'=>'Позвать менеджера','callback_data'=>'source_choice_manager']]]
         );
     }
@@ -280,6 +284,13 @@ class DialogueView
         $summaryData[MaxSearchApi::$statusDate] = null;
         $summary = MaxSearchApi::formatSavedData($summaryData);
         $summary = SearchDateSummary::replaceDateLine($summary, $selectedDate);
+        if (isset(MaxSearchApi::$statusContryChoose, $savedData[MaxSearchApi::$statusContryChoose])
+            && is_callable([DestinationResolver::class, 'summaryResort'])) {
+            $resort = DestinationResolver::summaryResort($chatId, (int)$savedData[MaxSearchApi::$statusContryChoose]);
+            if ($resort !== '') {
+                $summary[] = "Пожелание по курорту — $resort. В поиске на сайте выберите курорт отдельно.";
+            }
+        }
         $choice = class_exists('PendingMonthStore', false) ? PendingMonthStore::currentChoice($chatId, $selectedDate) : null;
         if (isset($choice['preview'])) {
             $dates = $choice['kind'] === 'either'
@@ -294,7 +305,12 @@ class DialogueView
             ButtonFactory::row(ButtonFactory::callback('✏️ Изменить параметры',CallbackGeneration::wrap('edit_params',$generation)))
         );
         $text = "✅ <b>Готово! Проверьте параметры</b>\n\n" . implode("\n", $summary) . "\n\nЧто удобнее дальше?";
-        $ok = self::sendAndStatus($chatId,$text,$buttons,MaxSearchApi::$statusCheck,false,TripSummaryProjection::metadata($summary));
+        $metadata = TripSummaryProjection::metadata($summary);
+        if (isset(MaxSearchApi::$statusContryChoose,$savedData[MaxSearchApi::$statusContryChoose])
+            && preg_match('/\A✈️ .+ → \S/u',$summary[0]??'')===1) {
+            $metadata['_review_summary_country'] = $savedData[MaxSearchApi::$statusContryChoose];
+        }
+        $ok = self::sendAndStatus($chatId,$text,$buttons,MaxSearchApi::$statusCheck,false,$metadata);
         if ($ok) {
             MaxSearchApi::saveLastValue($chatId, MaxSearchApi::$statusCheck, $generation);
             if ((string)MaxSearchApi::getEditMode($chatId) === 'menu') MaxSearchApi::setEditMode($chatId, '');
@@ -343,11 +359,9 @@ class DialogueView
     public static function tourResults($chatId, array $model): bool
     {
         MaxSearchApi::deletePrevMessage($chatId);
-        return (bool)IntegrationRegistry::messenger()->sendWithButtons(
-            $chatId,
-            (string)($model['text'] ?? ''),
-            (array)($model['buttons'] ?? [])
-        );
+        require_once __DIR__.'/NativeReviewEvidence.php';
+        return self::sendButtons($chatId,(string)($model['text'] ?? ''),(array)($model['buttons'] ?? []),
+            NativeReviewEvidence::searchResults($model));
     }
 
     public static function managerRequest($chatId, string $name = '', bool $fromTours = false, bool $outsideHours = false): bool
@@ -434,11 +448,16 @@ class DialogueView
     private static function sendAndStatus($chatId, string $text, array $buttons, $status, bool $deletePrevious = false, array $metadata = []): bool
     {
         if ($deletePrevious) MaxSearchApi::deletePrevMessage($chatId);
-        $messenger = IntegrationRegistry::messenger();
-        $ok = $metadata && $messenger instanceof OutboundMetadataMessengerInterface
-            ? $messenger->sendWithButtonsAndMetadata($chatId,$text,$buttons,$metadata)
-            : $messenger->sendWithButtons($chatId,$text,$buttons);
+        $ok = self::sendButtons($chatId,$text,$buttons,$metadata);
         if ($ok) MaxSearchApi::setStatus($chatId,$status);
-        return (bool)$ok;
+        return $ok;
+    }
+
+    private static function sendButtons($chatId, string $text, array $buttons, array $metadata): bool
+    {
+        $messenger = IntegrationRegistry::messenger();
+        return $metadata && $messenger instanceof OutboundMetadataMessengerInterface
+            ? $messenger->sendWithButtonsAndMetadata($chatId,$text,$buttons,$metadata)
+            : (bool)$messenger->sendWithButtons($chatId,$text,$buttons);
     }
 }

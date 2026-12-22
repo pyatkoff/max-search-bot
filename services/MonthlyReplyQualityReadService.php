@@ -35,6 +35,7 @@ final class MonthlyReplyQualityReadService
         $lanes=[];
         foreach(['native','archive','manual','prepared','virtual'] as $lane)
             $lanes[$lane]=['start_cursor'=>'qh.'.$lane.'.start','required_scopes'=>$lane==='archive'?['quality:read','archive:read']:['quality:read']];
+        $lanes['native']['review_evidence']='Optional per message. Clicks do not prove application, summaries do not prove confirmation, search preparation is not a result or website check.';
         $lanes['prepared']['ghost_usage']=['start_cursor'=>self::GHOST_USAGE_CURSOR,
             'operation'=>'quality_history_ghost_usage','window_seconds'=>self::GHOST_USAGE_SECONDS,
             'text_materialized'=>false,'required_scopes'=>['quality:read']];

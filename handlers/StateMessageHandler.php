@@ -366,6 +366,7 @@ class StateMessageHandler
     {
         $text = trim((string)$text);
         if ($text === '') return false;
+        if (NeedValueResolver::partyBreakdown($text, null) !== null) return true;
 
         $adult = NeedValueResolver::resolve('adults', $text);
         if (empty($adult['recognized'])) return false;

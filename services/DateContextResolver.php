@@ -23,12 +23,15 @@ class DateContextResolver
             ?? DateParser::departurePair($text)
             ?? DateParser::additionalDeparture($text, $previous, $missing === 'children');
         if ($choice !== null) {
+            $fixedReturn = (PendingMonthStore::currentChoice($chatId, $previous)['kind'] ?? '') === 'trip';
             if (!$choice || !NativeDateService::isTodayOrFuture($choice['from'])
                 || !NativeDateService::isTodayOrFuture($choice['to'])) {
                 // A failed correction must not leave the previous search ready.
-                PendingMonthStore::set($chatId, 0, 0, true);
+                if (!$fixedReturn) PendingMonthStore::set($chatId, 0, 0, true);
                 return ['invalid'=>true];
             }
+            // An outbound-only update cannot cancel an agreed return.
+            if ($fixedReturn && in_array($choice['kind'], ['window','either'], true)) return ['ask'=>true];
             $noChildren = $choice['no_children'] ?? false;
             unset($choice['no_children']);
             $newPeriod = $choice['kind'] === 'undecided'
@@ -81,13 +84,17 @@ class DateContextResolver
             }
             $undecided = $choice['kind'] === 'undecided';
             $answer = DateParser::periodAnswer($text);
-            if ($undecided && preg_match('/\Aвылет\s+(\d{1,2})\s*,?\s+(?:возврат|возвращение|обратно|прил[её]т)\s+(\d{1,2})[.!]?\z/ui', $text, $days)) {
-                // A short confirmation must name the actual pair. A different
-                // or reversed pair needs full dates, not the old month by guess.
-                if ((int)$days[1] !== (int)$choice['from'] || (int)$days[2] !== (int)$choice['to']) {
-                    return ['ask'=>true, 'invalid'=>true];
+            if ($undecided) {
+                $window = preg_match('/\Aвылет\s+с\s+(\d{1,2})\s+(?:до|по)\s+(\d{1,2})[.!]?\z/ui', $text, $days);
+                if ($window || preg_match('/\Aвылет\s+(\d{1,2})\s*,?\s+(?:возврат|возвращение|обратно|прил[её]т)\s+(\d{1,2})[.!]?\z/ui', $text, $days)) {
+                    // Only confirm the pending pair. Without months, a window
+                    // spanning two months could refer to different dates.
+                    if ((int)$days[1] !== (int)$choice['from'] || (int)$days[2] !== (int)$choice['to']
+                        || ($window && substr($choice['from'], 3) !== substr($choice['to'], 3))) {
+                        return ['ask'=>true, 'invalid'=>true];
+                    }
+                    $answer = $window ? 'window' : 'trip';
                 }
-                $answer = 'trip';
             }
             if (($answer === 'trip' && ($undecided || $choice['kind'] === 'window'))
                 || ($undecided && preg_match('/\Aпервый вариант[.!]?\z/ui', $text))) {

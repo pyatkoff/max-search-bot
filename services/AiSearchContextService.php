@@ -5,9 +5,19 @@ require_once __DIR__ . '/NativeDateService.php';
 
 class AiSearchContextService
 {
+    /** Claims and search must see the same effective trip while the split is unknown. */
+    public static function activeSavedData(array $saved, array $status): array
+    {
+        if (isset($saved['_pending_party_total'])) {
+            unset($saved[$status['adults']], $saved[$status['children']], $saved[$status['child_ages']]);
+        }
+        return $saved;
+    }
+
     public static function contextFromSaved(array $saved, array $status, callable $cityById, callable $countryById, bool $dateNeedsClarification = false): array
     {
         $out = [];
+        $saved = self::activeSavedData($saved, $status);
 
         if (!empty($saved[$status['city']])) {
             $city = $cityById($saved[$status['city']]);
@@ -60,6 +70,7 @@ class AiSearchContextService
     public static function missingFromSaved(array $saved, array $status): array
     {
         $missing = [];
+        $saved = self::activeSavedData($saved, $status);
         if (empty($saved[$status['city']])) $missing[] = 'city';
         if (empty($saved[$status['country']])) $missing[] = 'country';
         if (empty($saved[$status['adults']])) $missing[] = 'adults';

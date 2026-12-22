@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/AdultsParser.php';
+require_once __DIR__ . '/PartySizeParser.php';
 require_once __DIR__ . '/ChildrenParser.php';
 require_once __DIR__ . '/ChildAgesParser.php';
 require_once __DIR__ . '/StarsParser.php';
@@ -31,6 +32,11 @@ class NeedValueResolver
             return array_merge(self::result($parsed !== null, $parsed['changes'] ?? null, 'deterministic:budget_parser'),
                 ['only_budget'=>$parsed['only_budget'] ?? false],
                 isset($parsed['remaining_text']) ? ['remaining_text'=>$parsed['remaining_text']] : []);
+        }
+
+        if ($field === 'party_total') {
+            $value = PartySizeParser::parse($text);
+            return self::result($value !== null, $value, 'deterministic:party_size_parser');
         }
 
         if ($field === 'adults') {
@@ -73,6 +79,41 @@ class NeedValueResolver
         }
 
         return self::result(false, null, 'unsupported');
+    }
+
+    /** At the adults step, require a complete labelled child count and ages unless a total is pending. */
+    public static function partyBreakdown(string $text, ?int $total): ?array
+    {
+        $text = trim($text);
+        $ages = null;
+        if (preg_match('/\A(?:все\h+взрослые|без\h+детей|детей\h+нет)[.!]?\z/ui', $text)) {
+            if ($total === null) return null;
+            $adults = $total;
+        } elseif (preg_match('/\A([1-6]|один|одна|два|двое|три|трое|четыре|четверо|пять|пятеро|шесть|шестеро)'
+            .'(?:\h*взросл(?:ых|ый|ая|ые|ого))?'
+            .'(?:(?:\h*[, +]\h*|\h+и\h+)(без\h+детей|(?:[0-3]\h*|(?:один|два|двое|три|трое)\h+)(?:реб[её]н(?:ок|ка)|детей))'
+            .'(?:[,\h]+(\d{1,2}(?:(?:\h*,\h*(?:и\h+)?|\h+и\h+|\h+)\d{1,2}){0,2})\h*(?:лет|года?))?)?[.!]?\z/ui', $text, $m)) {
+            $adults = self::resolve('adults', $m[1])['value'];
+            if ($adults === null) return null;
+            if ($total === null && !isset($m[3])) return null;
+            if (isset($m[2])) {
+                $count = self::resolve('children', $m[2])['value'];
+                if ($count === null) return null;
+                $total ??= $adults + $count;
+                if ($count !== $total - $adults) return null;
+            }
+            if (isset($m[3])) {
+                $ages = self::resolve('child_ages', $m[3], ['children'=>$total-$adults])['value'];
+                if ($ages === null) return null;
+            }
+        } else {
+            return null;
+        }
+        $children = $total - $adults;
+        if ($adults < 1 || $adults > 6 || $children < 0 || $children > 3) return null;
+        $party = ['adults'=>$adults, 'children'=>$children];
+        if ($ages !== null) $party['child_ages'] = $ages;
+        return $party;
     }
 
     private static function result(bool $recognized, $value, string $source): array

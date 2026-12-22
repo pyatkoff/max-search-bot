@@ -91,6 +91,11 @@ final class ManagerAiDraftService
             $normalized += $extra;
             try {
                 $encoded = json_encode(ManagerDraftClient::requestBody(self::instructions($normalized),$normalized),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+                // Optional geography must never displace the existing request profile or origin.
+                if (strlen($encoded)>ManagerDraftClient::MAX_REQUEST_BYTES && isset($normalized['request_state'])) {
+                    unset($normalized['request_state']);
+                    $encoded = json_encode(ManagerDraftClient::requestBody(self::instructions($normalized),$normalized),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+                }
                 if (strlen($encoded)>ManagerDraftClient::MAX_REQUEST_BYTES) {
                     $normalized = $plain;
                     $normalized['reference_coverage'] = ['payload_omitted'=>true];
@@ -284,7 +289,7 @@ final class ManagerAiDraftService
             ? 'оставь draft=null.'
             : 'should_draft=false, draft=null; в reason/checks укажи проверку менеджеру. history_incomplete верни точно как во входе.';
         $format=$ghost
-            ? 'Верни только next_action и draft. Для уточнения выбери clarify, для ответа answer_question, для проверки условий check_offer, для подбора prepare_selection. При no_contact всегда draft=null. Иначе дай короткий полезный текст или null. Не используй Markdown и технические ID.'
+            ? 'Верни только next_action и draft. При no_contact всегда draft=null. Уточнение — clarify, ответ — answer_question. При проверке условий (check_offer) и подборе (prepare_selection) дай подтверждённую часть или один нужный вопрос, даже если цена неизвестна. При поправке объясни, что она меняет в расчёте. Без безопасной пользы оставь null. Без Markdown и технических ID.'
             : 'Return only the nine schema fields. next_action: clarify=material clarification; answer_question=answer the current question; check_offer=manager checks offer/conditions; prepare_selection=options without invented cards; no_contact=no outgoing text. no_contact requires should_draft=false,draft=null. For other actions: should_draft=true => draft 1-3000 chars, false => null. reason:1-1000 chars; checks:0-10 nonempty strings of <=400 chars. evidence_message_ids:1-20 unique positive IDs from messages supporting the decision. Without promise_sources return manager_promises=[]. Candidates never create tasks or prove completion. No Markdown; no technical IDs in draft.';
         $conflict=$ghost?'сохраняй до явной поправки туриста':'сохраняй в reason/checks до явной поправки туриста';
         $unseen=$ghost?'не утверждай':'не утверждай даже в reason';
@@ -326,7 +331,8 @@ history_incomplete, text_truncated, media_unread и selections_link_unread — �
 4. Прочитай приложенные фото и сопоставь их с текущим постом и поправками туриста. При status=attached не поручай менеджеру прочитать то же фото. Неразборчивые детали не угадывай. При unavailable/omitted, непрочитанном документе, цитате или подборке укажи конкретный источник для проверки менеджером. До просмотра {$unseen}, что внутри есть отель, паспорт или чек. Не проси туриста повторить сведения из непроверенного вложения. Старое непрочитанное вложение не блокирует независимый ответ; возможный ответ внутри не доказывает закрытие вопроса.
 5. Слова об оплате, файл, договор, заявка и подтверждение оператора различай; это не выполненные тобой действия. При жалобе признай неудобство без выдуманной причины, гарантий, возврата или контакта с поставщиком.
 PROMPT;
-        return $instructions . (isset($context['request_profile']) ? ManagerRequestProfile::instructions($ghost) : '')
+        return $instructions . (isset($context['request_state']['geography']) ? "\n\n".TravelRequestGeography::RULES : '')
+            . (isset($context['request_profile']) ? ManagerRequestProfile::instructions($ghost) : '')
             . (($context['hotel_reference']['status'] ?? null) === 'available'
             ? "\n\n".ManagerHotelKnowledge::instructions() : '')
             . (($context['working_selection']['status'] ?? null) === 'available'

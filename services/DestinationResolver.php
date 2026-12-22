@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/DestinationCatalogRepository.php';
+require_once __DIR__ . '/DestinationHintService.php';
 require_once __DIR__ . '/NeedApplicationService.php';
 
 class DestinationResolver
@@ -16,6 +17,27 @@ class DestinationResolver
             ? ['country'=>'Индонезия', 'region'=>'Бали'] : null;
     }
 
+    /** Recognition for a clarification only. Never reduce two alternatives to one search value. */
+    public static function isDestinationPair(string $text): bool
+    {
+        if (strlen($text) > 256) return false;
+        $parts = preg_split('/\h+(?:или|либо)\h+/iu', rtrim(trim($text), '.!'), 3);
+        if (!$parts || count($parts) !== 2) return false;
+        $countries = null;
+        $names = [];
+        foreach ($parts as $part) {
+            if (!preg_match('/\A[а-яёa-z]+(?:[-\h][а-яёa-z]+){0,3}\z/iuD', $part)) return false;
+            $resort = self::resortAnswer($part);
+            $names[] = str_replace(' ', '', self::norm($resort['region'] ?? $part));
+            // The free-text hint can match a single word inside a longer clause.
+            if ($resort !== null || DestinationHintService::isStandaloneCompoundResort($part)
+                || (preg_match('/\A\p{L}+\z/uD', $part) && DestinationHintService::countryFromText($part) !== '')) continue;
+            $countries ??= array_map([self::class,'norm'], array_column(self::allRows(self::$countryHL, ['UF_CID','UF_NAME']), 'UF_NAME'));
+            if (!in_array(self::norm($part), $countries, true)) return false;
+        }
+        return $names[0] !== $names[1];
+    }
+
     /** A scalar answer already resolved by the catalog in this turn. */
     public static function matchesStoredPlace($chatId, string $text, string $country): bool
     {
@@ -25,7 +47,36 @@ class DestinationResolver
         return in_array(self::norm($text), [self::norm($country), self::norm($place['region'] ?? '')], true);
     }
 
-    public static function resolveAndStore($chatId, $text, ?array $resort = null)
+    /** Only a complete resort name can support a display preference. */
+    public static function standaloneResortCountry(string $name): string
+    {
+        if (strlen($name) > 128 || (!preg_match('/\A\p{L}+\z/u', $name)
+            && !DestinationHintService::isStandaloneCompoundResort($name))) return '';
+        return DestinationHintService::countryFromText($name);
+    }
+
+    /** A requested resort is a display preference, never a site filter or a guessed catalog match. */
+    public static function summaryResort($chatId, int $countryId): string
+    {
+        if ($countryId <= 0 || ProjectConfig::projectId() !== 'anytour') return '';
+        $saved = self::getStored($chatId)['requested_resort'] ?? null;
+        if (!is_array($saved) || empty($saved['start_id']) || !is_string($saved['name'] ?? null)) return '';
+        $country = self::standaloneResortCountry($saved['name']);
+        if ($country === '' || $country !== MaxSearchApi::getCountryByID($countryId)) return '';
+        $start = ConversationStateRepository::contextMetadataSnapshot($chatId)['start_id'] ?? null;
+        return $start === $saved['start_id'] ? $saved['name'] : '';
+    }
+
+    public static function forgetRequestedResort($chatId): void
+    {
+        if (ProjectConfig::projectId() !== 'anytour') return;
+        $data = self::getStored($chatId);
+        if (!isset($data['requested_resort'])) return;
+        unset($data['requested_resort']);
+        self::store($chatId, $data);
+    }
+
+    public static function resolveAndStore($chatId, $text, ?array $resort = null, bool $destinationAnswer = false)
     {
         $text = trim((string)$text);
         if ($text === '' || ($resort !== null && $resort !== self::resortAnswer($text))) return [];
@@ -40,7 +91,14 @@ class DestinationResolver
         $country = !empty($current['country']) ? self::findCountryByName($current['country']) : null;
         $explicitReplacement = (bool)preg_match('/^\s*не\s+.+?\s*,?\s+а\s+(.+?)\s*$/ui', $destinationText);
         $choiceText = self::countryChoiceText($destinationText);
-        if ($choiceText === null) return []; // question/exclusion/alternative: no state mutation
+        if ($choiceText === null) {
+            // An exclusion is not a new destination. Do not keep displaying a rejected preference.
+            if (is_string($old['requested_resort']['name'] ?? null)
+                && preg_match('/\Aне\h+'.preg_quote($old['requested_resort']['name'],'/').'[.!]?\z/iu', $destinationText)) {
+                self::forgetRequestedResort($chatId);
+            }
+            return [];
+        }
         if ($resort !== null) {
             // The name is a hint, not a catalog ID. Do not revive the source
             // hotel or overwrite another turn that has already chosen a country.
@@ -136,11 +194,26 @@ class DestinationResolver
             $data['hotel'] = (string)($old['hotel'] ?? '');
         }
 
+        $requested = null;
+        if ($destinationAnswer) {
+            $name = rtrim($text, '.!');
+            if (self::standaloneResortCountry($name) !== '') {
+                $start = ConversationStateRepository::contextMetadataSnapshot($chatId)['start_id'] ?? null;
+                if ($start) $requested = ['start_id'=>$start, 'name'=>$name];
+            }
+        } elseif (isset($old['requested_resort']) && !$countryChanged && !$regionChanged && !$mentioned && !$region && !$hotel
+            && self::standaloneResortCountry(rtrim($text, '.!')) === '') {
+            $requested = $old['requested_resort'];
+        }
+        $display = $requested ? ['requested_resort'=>$requested] : [];
         if ($data['country_id'] || $data['region_id'] || $data['hotel_id'] || $data['hotel_ambiguous']) {
-            self::store($chatId,$data);
+            self::store($chatId,$data + $display);
             // A country alone does not confirm the requested island.
             if ($resort !== null && self::getStored($chatId) !== $data) return [];
             MaxSearchApi::funnelLog($chatId,'destination_resolved',$data);
+        } elseif ($display || isset($old['requested_resort'])) {
+            // The country can be applied later in this turn by the parameter collector.
+            self::store($chatId,$display);
         }
         return $data;
     }

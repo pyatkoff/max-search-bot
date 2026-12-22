@@ -16,12 +16,8 @@ final class ManagerAutomaticDraftService
     // Both deployed readers require a UTC DATETIME. Its upper bound means no time-based expiry.
     public const UNTIL_NEXT_INPUT = '9999-12-31 23:59:59';
     // Leave time for the transaction, foreground probe and authorized conversation read.
-    private const QUICK_DEADLINE_MS = 3500;
-    // Keep at most fourteen retries. Back off under sustained global contention.
-    private const SLOT_RETRY_MS = [150,150,150,250,300,400,500,600,600,600,600,600,800,800];
-    private const LIVE_SLOT_MS = 5000;
-    // A six-second Sol timeout can release a base slot just after the live window.
-    private const SLOT_WAIT_MS = 6500;
+    private const MODEL_BUDGET_MS = 3500;
+    private const SLOT_RETRY_MS = [150,150,150,250,300,400,500,600,600,600];
 
     /** Use the owner and canonical preparation snapshot, never a webhook or browser supplied role. */
     public static function request(int $conversationId, int $expectedTouristId = 0): ?string
@@ -73,15 +69,19 @@ final class ManagerAutomaticDraftService
 
     private static function generate(string $jobId,bool $fast,?callable $sol,?callable $qwen,?array $trigger,?callable $dispatch): array
     {
-        $runnerEntered=$trigger===null?null:ManagerGhostTriggerLatency::now();
+        $runnerEntered=ManagerGhostTriggerLatency::now();
+        $started=hrtime(true);
+        // A backwards wall-clock adjustment cannot grant a second inference budget.
+        $now=static fn():int=>max(ManagerGhostTriggerLatency::now(),$runnerEntered+intdiv(hrtime(true)-$started,1_000_000));
         $calls=0;
         $fallback=0;
         $state='skipped';
-        $lease=self::acquireAutomaticLease($jobId,$trigger,$runnerEntered);
+        $lease=self::acquireAutomaticLease($jobId,$trigger,$runnerEntered,$now);
         if($lease===null){
             return compact('state','calls','fallback');
         }
-        [$gate,$slot]=$lease;
+        [$gate,$slot,$deadline]=$lease;
+        $expired=static fn():bool=>$slot===null||($deadline!==null&&$now()>=$deadline);
         [$source,$attempt]=$trigger??[null,null];
         $cid=$gate['conversation'];
         $requestAt=$readyAt=$completedAt=null;
@@ -93,7 +93,7 @@ final class ManagerAutomaticDraftService
             $claimed=ManagerPreparedReplyService::claimAutomatic($jobId);
             if(!$claimed){$stop='claim_not_acquired';return compact('state','calls','fallback');}
             if($trigger!==null)ManagerGhostTriggerLatency::claimed($jobId,$gate,$source,$attempt,ManagerGhostTriggerLatency::now());
-            $packet=ManagerPreparedReplyService::context($jobId,automatic:true,fast:$fast);
+            $packet=ManagerPreparedReplyService::context($jobId,automatic:true,fast:$fast,deadlineMs:$deadline);
             if(empty($packet['ok'])){
                 $state=$packet['error']==='stale_context'?'stale':'failed';
                 return compact('state','calls','fallback');
@@ -107,28 +107,30 @@ final class ManagerAutomaticDraftService
             if($proposal===null){
                 $context=$packet['context'];
                 $images=$packet['image_inputs'];
-                $quick=null;
+                $candidate=$result=null;
                 $superseded=false;
                 $cancel=$fast?self::watchInput($cid,$gate['message'],$superseded):null;
-                $qwen ??= [self::class,'qwen'];
+                if($deadline!==null){
+                    $watch=$cancel;
+                    $cancel=static fn():bool=>$expired()||($watch!==null&&$watch());
+                }
                 if(self::explicitStop($context)){
                     $result=['next_action'=>'no_contact','draft'=>null];
                     $proposal=self::projectCompact($result,$context,false);
                 }else{
                     // This instruction follows the new input stamp only. Do not replay older decisions.
-                    if($fast && $gate['immediate']){
-                        $packet=ManagerGhostTripState::enrich(ConversationDb::connection(),$packet,$gate['message']);
-                        $context=$packet['context'];
+                    if($gate['immediate']){
+                        $enriched=ManagerGhostTripState::enrich(ConversationDb::connection(),$packet,$gate['message']);
+                        if($fast){
+                            $packet=$enriched;
+                            $context=$packet['context'];
+                        }
                         try{
-                            $candidate=ManagerGhostQuickReply::candidate($context,$gate['message'],imageCount:count($images));
-                            $quick=$candidate['proposal']??null;
-                            if(!empty($candidate['immediate']))$proposal=$quick;
+                            $candidate=ManagerGhostQuickReply::candidate($enriched['context'],$gate['message'],imageCount:count($images));
+                            if($fast&&!empty($candidate['immediate']))$proposal=$candidate['proposal'];
                         }catch(Throwable $ignored){/* Optional local answer must never block generation. */}
                     }
-                    // A validated answer can outlive its model budget. Do not start or count an expired request.
-                    $deadline=$quick===null?null:($gate['clock']['received_ms']??ManagerGhostTriggerLatency::now())+self::QUICK_DEADLINE_MS;
-                    if($deadline!==null&&$deadline<=ManagerGhostTriggerLatency::now())$proposal=$quick;
-                    if($proposal===null){
+                    if($proposal===null&&!$expired()){
                         $sol ??= static function(string $instructions,array $context,array $images,bool $fast,?callable $cancel)use(&$timing,$deadline,$focus): array {
                             return ManagerDraftClient::requestAutomatic($instructions,$context,$images,$fast,
                                 static function(array $metadata) use (&$timing):void{$timing+=$metadata;},$deadline,$cancel,foreground:$focus!==null);
@@ -144,40 +146,59 @@ final class ManagerAutomaticDraftService
                     }
                 }
                 $valid=self::valid($proposal,$context);
-                $emptyAnswer=$valid&&!$proposal['should_draft']&&in_array($proposal['next_action'],['prepare_selection','check_offer'],true);
-                // Only after Sol has opted for a check. No shorter deadline, extra
-                // provider call, or substitution for an actual reply / no_contact.
-                if($emptyAnswer&&$fast&&$gate['immediate']&&$quick===null&&$proposal['next_action']==='check_offer'){
-                    $quick=ManagerGhostQuickReply::afterEmptyCheck($context,$gate['message']);
+                $quick=$candidate['proposal']??$candidate['after_empty']??null;
+                $holding=$valid&&$gate['immediate']&&self::holdingReply($proposal,$candidate);
+                if($holding)$valid=false;
+                if($quick===null&&$gate['immediate']&&!$valid&&!$images&&empty($context['history_incomplete'])){
+                    try{
+                        $quick=ManagerGhostQuickReply::afterEmptyCheck($context,$gate['message'],safetyOnly:true);
+                    }catch(Throwable $ignored){/* Optional advice cannot prevent the backup. */}
                 }
-                $transportError=!$valid&&in_array($result['_error']??null,['provider_timeout','provider_unavailable'],true);
-                if($quick!==null&&($emptyAnswer||$transportError)){
-                    // A local text must not be attributed to the model or override no_contact.
-                    $proposal=$quick;
-                    if($emptyAnswer)$proposal['next_action']=$result['next_action'];
-                    ++$fallback;
-                }elseif($valid){
-                    if($calls>0){
-                        unset($packet['image_inputs'],$packet['preflight']);
-                        if($fast)$packet['instructions'].=ManagerDraftClient::AUTOMATIC_FAST_SUFFIX;
-                        $evidence=ManagerPreparedInputEvidence::capture($packet,$images);
-                    }
-                }else{
+                $transportError=in_array($result['_error']??null,['provider_timeout','provider_unavailable'],true);
+                if(!$valid&&!$expired()&&!($quick!==null&&($transportError||$holding))){
                     // A more recent input needs its own job, never another inference for stale work.
                     if(!ManagerPreparedReplyService::automaticCurrent($jobId)){
                         $state='stale';
                         return compact('state','calls','fallback');
                     }
-                    ++$calls;
-                    ++$fallback;
-                    $proposal=self::projectCompact(self::invoke($qwen,[$context,$images,$cancel]),$context,true);
-                    if($superseded){
-                        $state='stale';
-                        return compact('state','calls','fallback');
+                    if(!$expired()){
+                        $qwen??=static fn($context,$images,$cancel)=>self::qwen($context,$images,$cancel,$deadline);
+                        ++$calls;
+                        ++$fallback;
+                        $result=self::invoke($qwen,[$context,$images,$cancel]);
+                        if($superseded){
+                            $state='stale';
+                            return compact('state','calls','fallback');
+                        }
+                        $proposal=self::projectCompact($result,$context,true);
+                        $valid=self::valid($proposal,$context)&&(!$gate['immediate']||!self::holdingReply($proposal,$candidate));
                     }
                 }
-                if(!self::valid($proposal,$context)){
+                // A verified local answer survives the deadline and a failed backup.
+                // An explicit no_contact or usable reply from either provider always wins.
+                $emptyAnswer=$valid&&!$proposal['should_draft']&&in_array($proposal['next_action'],['prepare_selection','check_offer'],true);
+                if($emptyAnswer&&$fast&&$gate['immediate']&&$proposal['next_action']==='prepare_selection'){
+                    $quick=$candidate['after_selection']??$quick;
+                }
+                if($emptyAnswer&&$fast&&$gate['immediate']&&!isset($candidate['proposal'])&&$proposal['next_action']==='check_offer'){
+                    $quick=ManagerGhostQuickReply::afterEmptyCheck($context,$gate['message'])??$quick;
+                }
+                if($quick!==null&&($emptyAnswer||!$valid)){
+                    if($emptyAnswer)$quick['next_action']=$proposal['next_action'];
+                    $proposal=$quick;
+                    if($calls>0)$fallback=1;
+                }elseif($valid&&$fast&&$gate['immediate']&&$calls>0
+                    &&($adjusted=self::adjustedReply($context,$gate['message'],$proposal,count($images)))!==null){
+                    $proposal=$adjusted;
+                    $fallback=1;
+                }elseif($valid&&$calls===1){
+                    unset($packet['image_inputs'],$packet['preflight']);
+                    if($fast)$packet['instructions'].=ManagerDraftClient::AUTOMATIC_FAST_SUFFIX;
+                    $evidence=ManagerPreparedInputEvidence::capture($packet,$images);
+                }
+                if(!self::valid($proposal,$context)||($gate['immediate']&&self::holdingReply($proposal))){
                     $state='failed';
+                    if($expired())$stop='model_deadline_exceeded';
                     return compact('state','calls','fallback');
                 }
             }
@@ -195,7 +216,7 @@ final class ManagerAutomaticDraftService
             try {
                 if($claimed&&$state!=='ready')ManagerPreparedReplyService::retireAutomatic($jobId);
             } finally {
-                try {ManagerPreparedReplyService::releaseAutomaticSlot($slot);}
+                try {if($slot!==null)ManagerPreparedReplyService::releaseAutomaticSlot($slot);}
                 finally {ManagerPreparedReplyService::releaseGeneration($cid);}
             }
             if($stop!==null&&$trigger!==null)ManagerGhostTriggerLatency::decision($gate['message'],$source,$attempt,$stop);
@@ -229,24 +250,21 @@ final class ManagerAutomaticDraftService
             $dispatch($cid,$next['id']);
     }
 
-    private static function acquireAutomaticLease(string $jobId, ?array $trigger, ?int $runnerEntered): ?array
+    private static function acquireAutomaticLease(string $jobId, ?array $trigger, int $runnerEntered, Closure $now): ?array
     {
         [$source,$attempt]=$trigger??[null,null];
         $retryDelays=$source==='event'?[100_000,250_000,500_000]:[];
         $waitStarted=hrtime(true);
-        $liveClock=null;
-        // Anchor to the original receipt even if the wall clock moves backwards during a wait.
-        $now=static fn():int=>max(ManagerGhostTriggerLatency::now(),$runnerEntered+intdiv(hrtime(true)-$waitStarted,1_000_000));
+        $liveClock=$deadline=null;
         for($retry=0;;++$retry){
             $gate=ManagerPreparedReplyService::automaticQuietRemaining($jobId);
             if($gate===null)return null;
-            if($retry===0&&$source!=='cron'&&$gate['immediate']){
-                // Detached recovery and chat-open workers have no webhook timestamp.
-                // Give them the same bounded chance without stalling a cron batch.
-                $retryDelays=array_fill(0,14,150_000);
+            if($retry===0&&$gate['immediate']){
+                // Old records missing the native clock get one budget from worker entry.
                 $clock=$gate['clock'];
-                if($source==='event'&&$clock!==null&&$clock['recorded_ms']<=$attempt&&$attempt<=$runnerEntered
-                    &&$clock['received_ms']>$now()-self::LIVE_SLOT_MS)$liveClock=$clock;
+                $deadline=min($clock['received_ms']??$runnerEntered,$runnerEntered)+self::MODEL_BUDGET_MS;
+                if($source!=='cron')$retryDelays=array_fill(0,14,150_000);
+                if($source==='event'&&$clock!==null&&$clock['recorded_ms']<=$attempt&&$attempt<=$runnerEntered)$liveClock=$clock;
             }
             $live=$liveClock!==null&&$gate['immediate']&&$gate['clock']===$liveClock;
             if($retry===0&&$source!==null){
@@ -258,23 +276,26 @@ final class ManagerAutomaticDraftService
             }elseif(!ManagerPreparedReplyService::tryGeneration($gate['conversation'])){
                 $stop='generation_lock_busy';
             }else{
+                // Only model work needs a slot. Keep the conversation lock and the
+                // ordinary claim/snapshot checks for local answers even at capacity.
+                if($deadline!==null&&$now()>=$deadline)return [$gate,null,$deadline];
                 $slot=null;
                 try{
-                    // The five-second window applies only to extra capacity, never to the job or its draft.
-                    $fresh=$live&&$liveClock['received_ms']>$now()-self::LIVE_SLOT_MS;
-                    $slot=ManagerPreparedReplyService::tryAutomaticSlot($fresh,
+                    $slot=ManagerPreparedReplyService::tryAutomaticSlot($live,
                         static fn():bool=>ManagerGhostFocus::cabinet($gate['conversation'],$gate['owner'])!==null);
-                    if($slot!==null)return [$gate,$slot];
+                    if($slot!==null)return [$gate,$slot,$deadline];
                 }finally{
                     if($slot===null)ManagerPreparedReplyService::releaseGeneration($gate['conversation']);
                 }
                 $stop='model_slot_busy';
             }
             $delay=$retryDelays[$retry]??0;
-            if($stop==='model_slot_busy'&&$live){
-                $remaining=$liveClock['received_ms']+self::SLOT_WAIT_MS-$now();
-                $delay=min(self::SLOT_RETRY_MS[$retry]??0,$remaining)*1000;
+            $remaining=$deadline===null?null:max(0,$deadline-$now());
+            if($stop==='model_slot_busy'&&$remaining!==null&&$source!=='cron'){
+                if($remaining===0)continue;
+                $delay=(self::SLOT_RETRY_MS[$retry]??0)*1000;
             }elseif(hrtime(true)-$waitStarted>=2_000_000_000)$delay=0;
+            if($remaining!==null)$delay=min($delay,$remaining*1000);
             if($stop==='quiet_window_open'||$delay<=0){
                 if($source!==null)ManagerGhostTriggerLatency::decision($gate['message'],$source,$attempt,$stop);
                 return null;
@@ -342,6 +363,35 @@ final class ManagerAutomaticDraftService
         }catch(Throwable $ignored){return null;}
     }
 
+    /** Only full holding phrases. A reply containing facts or a useful
+     * follow-up is never suppressed just because it starts the same way. */
+    private static function holdingReply(array $proposal,?array $candidate=null): bool
+    {
+        if(!$proposal['should_draft'])return false;
+        if(!empty($candidate['ambiguous_period'])&&ManagerGhostQuickReply::priceRecap($proposal))return true;
+        $text=trim($proposal['draft']);
+        return preg_match('~\A(?:(?:понял[аи]?|хорошо|конечно|спасибо)[\s,!.]+)?(?:'
+            .'(?:(?:сейчас|уже)\s+)?(?:проверю|уточню|посмотрю|проверяю|уточняю|смотрю)'
+            .'(?:\s+(?:информацию|наличие|стоимость|цену|варианты|детали))?'
+            .'(?:\s+и\s+(?:отвечу|напишу|сообщу|вернусь(?: к вам)?))?'
+            .'|(?:одну )?минут(?:у|ку)|секунду|(?:подождите|ожидайте)(?: немного)?)'
+            .'(?:,?\s+пожалуйста)?[.!…\s]*\z~iuD',$text)===1;
+    }
+
+    private static function adjustedReply(array $context,int $input,array $proposal,int $imageCount): ?array
+    {
+        if(!$proposal['should_draft'])return null;
+        try{
+            if($proposal['next_action']==='clarify'&&$imageCount===0){
+                require_once __DIR__.'/ManagerGhostPartyClarification.php';
+                $adjusted=ManagerGhostPartyClarification::correct($context,$input,$proposal);
+            }elseif($proposal['next_action']==='check_offer'){
+                $adjusted=ManagerGhostQuickReply::hotelLinks($context,$input,$proposal,$imageCount);
+            }else return null;
+            return self::valid($adjusted,$context)?$adjusted:null;
+        }catch(Throwable $ignored){return null;}
+    }
+
     private static function valid(?array $proposal, array $context): bool
     {
         return ManagerAiDraftProposal::valid($proposal,array_fill_keys(array_column($context['messages'],'id'),true))
@@ -394,7 +444,7 @@ final class ManagerAutomaticDraftService
         };
     }
 
-    private static function qwen(array $context, array $images, ?callable $cancel): ?array
+    private static function qwen(array $context, array $images, ?callable $cancel, ?int $deadline): ?array
     {
         // The approved EPYC transport is text only and has its own strict payload bound.
         $payload=ManagerQwenShadowService::automaticFallbackPayload($context,$images!==[]);
@@ -402,7 +452,7 @@ final class ManagerAutomaticDraftService
         $path=dirname(__DIR__,3).'/private/manager-qwen-shadow';
         $transport=ManagerQwenSshTransport::fromFiles($path.'/bridge_ed25519',$path.'/bridge_known_hosts');
         if($transport===null)return null;
-        $raw=$transport('/v1/chat/completions',$payload,25000,$cancel);
+        $raw=$transport('/v1/chat/completions',$payload,25000,$cancel,$deadline);
         return is_string($raw)?ManagerQwenShadowService::proposal($raw,'qwen4-anytour'):null;
     }
 

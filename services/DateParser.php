@@ -106,13 +106,15 @@ class DateParser
         $suffix = '(?:[.\/]\d{1,2}(?:[.\/](?:20\d{2}|\d{2}))?|\s+'.$month.'(?:\s+20\d{2})?)';
         $pattern = '/\A\s*(?:вылет\s+)?(?:с\s+)?(\d{1,2})('.$suffix.')?'
             .'\s*(или|либо|[-–—]|по|,?\s*(?:возврат|возвращение|вернуться(?:\s+нужно)?|обратно))\s*'
-            .'(\d{1,2})('.$suffix.')[.!]?\s*\z/ui';
+            .'(\d{1,2})('.$suffix.')(?:\s+(вылет))?[.!]?\s*\z/ui';
         if (!preg_match($pattern, $text, $m)) return null;
+        $outbound = isset($m[6]) || preg_match('/\A\s*вылет\s/iu', $text);
         $kind = match (self::lower(trim($m[3]))) {
             'или', 'либо' => 'either',
-            '-', '–', '—', 'по' => 'undecided',
+            '-', '–', '—', 'по' => $outbound ? 'window' : 'undecided',
             default => 'trip',
         };
+        if ($kind === 'trip' && isset($m[6])) return null;
         [$m1, $y1] = self::monthAndYear($m[2] ?: $m[5]);
         [$m2, $y2] = self::monthAndYear($m[5]);
         return self::twoDates((int)$m[1], $m1, $y1, (int)$m[4], $m2, $y2, $kind);

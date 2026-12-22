@@ -39,8 +39,9 @@ class MaxSearchApi {
     public static function setStatus($chatId,$status,$mess=false){self::$statuses[]=[(int)$chatId,(int)$status];self::$currentStatus=(int)$status;}
     public static function saveLastValue($chatId,$status,$value){self::$statusValues[(int)$status]=(string)$value;}
     public static function getLastClaimForChat($chatId){return ['ID'=>1];}
-    public static function getSavedData($chatId){return [self::$statusDate=>'05.10.2026'];}
-    public static function formatSavedData($saved){return ['👥 Туристы: 2 взрослых','🌙 Ночей: 7'];}
+    public static string $route='';
+    public static function getSavedData($chatId){return [self::$statusDate=>'05.10.2026']+(self::$route!==''?[66=>4]:[]);}
+    public static function formatSavedData($saved){return array_merge(self::$route!==''?[self::$route]:[],['👥 Туристы: 2 взрослых','🌙 Ночей: 7']);}
     public static function funnelLog($chatId,$event,$details=[]){
         self::$events[]=$event;
         // Stop at the real AI handler's entry, before any external AI call.
@@ -74,6 +75,14 @@ dvCheck('start status',MaxSearchApi::$statuses[0],[10,64]);
 DialogueView::country(11);
 dvCheck('country deletes previous',MaxSearchApi::$deletes,1);
 dvCheck('country turkey payload',$m->sent[1]['buttons'][0][0]['callback_data'],'pick_country_4');
+require_once __DIR__.'/../services/NativeReviewEvidence.php';
+$countryChoices=0;
+foreach ($m->sent[1]['buttons'] as $row) foreach ($row as $button) {
+    if (!CountryValueContract::fromCallbackPayload($button['callback_data'])) continue;
+    $click=NativeReviewEvidence::click($button['callback_data']);
+    if (isset($click['country']) && str_ends_with($button['text'],' '.$click['country'])) ++$countryChoices;
+}
+dvCheck('all fixed country clicks match their actual labels',$countryChoices,6);
 dvCheck('country status',MaxSearchApi::$statuses[1],[11,66]);
 
 DialogueView::childAges(12,2);
@@ -248,6 +257,21 @@ dvCheck('multi-month clarification does not claim one known month',
     MissingFieldQuestionService::question('date', ['ambiguous_months'=>true]),
     'Поняла, подходят разные месяцы. Для первого поиска на сайте напишите, с какого месяца начать, или «Позвать менеджера», чтобы сравнить варианты.');
 
+$probe=new class(null,null,'ai',null,false) extends MaxMessengerAdapter {
+    public array $metadata=[];
+    public function sendWithButtonsAndMetadata($chatId,string $text,array $buttons,array $metadata): bool {
+        $this->metadata=$metadata;
+        return true;
+    }
+};
+IntegrationRegistry::useMessenger($probe);
+MaxSearchApi::$missing=[];
+foreach (['✈️ Казань → Турция'=>4,'✈️ Казань → '=>null] as $route=>$expected) {
+    MaxSearchApi::$route=$route;
+    DialogueView::check(16);
+    dvCheck('only a rendered country can support attribution',[$probe->metadata['trip_summary']['version']??null,
+        $probe->metadata['_review_summary_country']??null],[1,$expected]);
+}
 IntegrationRegistry::resetForTests();
 ProjectConfig::resetForTests(null);
 $dialogueViewSource=(string)file_get_contents(__DIR__.'/../services/DialogueView.php');

@@ -271,11 +271,33 @@ final class ManagerPreparedReplyService
                     }
                     $q = $pdo->prepare("SELECT COUNT(*) FROM manager_prepared_replies WHERE project_key=? AND status='pending' AND expires_at>?");
                     $q->execute([$project,self::utc($now)]);
-                    if ((int)$q->fetchColumn() >= self::MAX_PENDING) { ++$out['skipped']; continue; }
+                    $full=(int)$q->fetchColumn()>=self::MAX_PENDING;
+                    if($full){
+                        // Only the single fresh automatic request can replace obsolete
+                        // work. Keep the keys and publish the replacement atomically.
+                        if(!$captureCurrent){++$out['skipped'];continue;}
+                        $q->closeCursor();
+                        $pdo->beginTransaction();
+                        $retire=$pdo->prepare("UPDATE manager_prepared_replies SET expires_at=?
+                            WHERE conversation_id=? AND manager_id=? AND project_key=? AND purpose='background'
+                            AND requested_by_manager_id IS NULL AND viewer_access_revision IS NULL
+                            AND job_id LIKE ? AND status='pending' AND worker_started_at IS NULL
+                            AND created_at<=? AND expires_at>? AND latest_message_id>0 AND latest_message_id<? AND customer_input_revision<>?
+                            AND instruction_revision=? AND (preparation_policy_revision=? OR (preparation_policy_revision IS NULL AND ? IS NULL))");
+                        $retire->execute([self::utc($now),$cid,$actor,$project,self::AUTOMATIC_JOB_PREFIX.'%',
+                            self::utc($now),self::utc($now),$source['id'],$input,$instruction,$policy['binding'],$policy['binding']]);
+                        $q->execute([$project,self::utc($now)]);
+                        if((int)$q->fetchColumn()>=self::MAX_PENDING||ManagerPreparationEligibility::source($pdo,$cid)!==$source
+                            ||self::projectFor($pdo,$cid,$actor,early:$early)!==$project||$policyForInput()!==$policy){
+                            $pdo->rollBack();++$out['skipped'];continue;
+                        }
+                    }
                     $q = $pdo->prepare("INSERT INTO manager_prepared_replies (job_id,conversation_id,manager_id,project_key,context_revision,instruction_revision,latest_message_id,status,created_at,expires_at,customer_input_revision,preparation_policy_revision) VALUES (?,?,?,?,?,?,?,'pending',?,?,?,?)");
                     $q->execute([$id,$cid,$actor,$project,$revision,$instruction,$latest,self::utc($now),self::utc($now+self::TTL_SECONDS),$input,$policy['binding']]);
+                    if($full)$pdo->commit();
                     ++$out['inserted']; $out['job_ids'][] = $id;
                 } catch (Throwable $ignored) {
+                    if($pdo->inTransaction())$pdo->rollBack();
                     // A concurrent enqueue of the deterministic job is the same work item.
                     if (self::load($pdo, $id) !== null) { ++$out['existing']; $out['job_ids'][] = $id; }
                     else return self::failure('queue_unavailable');
@@ -464,7 +486,8 @@ final class ManagerPreparedReplyService
     }
 
     /** Canonical authorization is repeated before exposing each private context. */
-    public static function context(string $jobId, ?callable $selectionTransport = null, bool $automatic = false, bool $fast = false): array
+    public static function context(string $jobId, ?callable $selectionTransport = null, bool $automatic = false, bool $fast = false,
+        ?int $deadlineMs = null): array
     {
         try {
             $pdo = ConversationDb::connection();
@@ -476,7 +499,11 @@ final class ManagerPreparedReplyService
             $knowledge = $snapshot['company_knowledge'];
             // Only this explicit context read may fetch supported public cards.
             // snapshotFor has already committed its short read-only transaction.
-            $budget = $automatic && $fast ? new ManagerDraftMaterialBudget() : null;
+            $budget=null;
+            if($automatic&&($fast||$deadlineMs!==null)){
+                $available=$deadlineMs===null?500:max(0,min(500,$deadlineMs-ManagerGhostTriggerLatency::now()));
+                $budget=new ManagerDraftMaterialBudget($available);
+            }
             $input = ManagerAiDraftService::prepareInput($snapshot['context'], $knowledge,
                 static fn(): ManagerSelectionSnapshot => ManagerSelectionSnapshot::read($snapshot, $selectionTransport, $budget),
                 $snapshot['reference_context'] ?? null,

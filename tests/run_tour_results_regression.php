@@ -220,6 +220,33 @@ foreach (['max'=>$maxMessenger, 'telegram'=>$telegramMessenger] as $transport=>$
             [$expected,$expected,"$year-04-$day","$year-04-$day",1]);
     }
 }
+$capturing=new class(null,null,'ai',null,false) extends MaxMessengerAdapter {
+    public array $mirror=[];
+    public function sendWithButtonsAndMetadata($chatId,string $text,array $buttons,array $metadata): bool {
+        $this->mirror=$metadata;
+        return true;
+    }
+};
+IntegrationRegistry::useMessenger($capturing);
+DialogueView::tourResults(-123,$productionModel);
+trCheck('search receipt contains no address or parameters',$capturing->mirror,[
+    'quality_reply'=>['version'=>1,'text_sha256'=>hash('sha256',$productionModel['text']),
+        'kind'=>'search_results','search_button'=>true],
+]);
+foreach (['wrong_target','missing_url','callback','null_callback','empty_label','contact','wrong_screen'] as $case) {
+    $model=$productionModel;
+    switch ($case) {
+        case 'wrong_target': $model['buttons'][0][0]['url'].='-changed'; break;
+        case 'missing_url': unset($model['buttons'][0][0]['url']); break;
+        case 'callback': $model['buttons'][0][0]['callback_data']='start'; break;
+        case 'null_callback': $model['buttons'][0][0]['callback_data']=null; break;
+        case 'empty_label': $model['buttons'][0][0]['text']='0'; break;
+        case 'contact': $model['buttons'][]=[['text'=>'Телефон','request_contact'=>true]]; break;
+        case 'wrong_screen': $model['text']=TourResultsService::PREPARING_TEXT; break;
+    }
+    DialogueView::tourResults(-123,$model);
+    trCheck('no receipt when search button is not verified: '.$case,$capturing->mirror,[]);
+}
 IntegrationRegistry::resetForTests();
 
 $total=$passed+$failed;echo "\n--------------------------\nTOTAL {$total} | PASS {$passed} | FAIL {$failed}\n";exit($failed>0?1:0);

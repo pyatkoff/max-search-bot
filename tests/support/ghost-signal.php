@@ -3,6 +3,65 @@ declare(strict_types=1);
 require_once dirname(__DIR__,2).'/services/ManagerGhostWatch.php';
 
 (static function():void {
+    // The automatic key belongs to the question. The job must have captured
+    // the click in its original snapshot, never inherit a later click.
+    $idle=['changed'=>false,'ready'=>false];
+    $ready=['changed'=>false,'ready'=>true];
+    $draft=static fn()=>['next_action'=>'clarify','draft'=>'Откуда вылет?'];
+    foreach(['tour_like_PRIVATE','g1_1234abcd_manager_request',null] as $button){
+        $pdo=preparedReplyFixture();
+        $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
+            ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32)");
+        ProjectAccessService::initializeReadOnly();
+        $click=static fn(string $text)=>$pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
+            SELECT 3,101,'inbound','customer',".$pdo->quote($text).",created_at,channel,'{\"type\":\"callback\"}' FROM messages WHERE id=2");
+        if($button!==null)$click($button);
+        $job=ManagerAutomaticDraftService::request(101,2);
+        $watch=static fn(string $cabinet,int $tip=3)=>ManagerGhostWatch::read(101,1,$tip,$cabinet);
+        if($button===null){
+            $run=ManagerAutomaticDraftService::run($job,true,$draft,$draft);
+            $start=count($pdo->executed);
+            preparedReplyCheck('an ordinary question needs no preceding-message read',
+                $run['state']==='ready'&&$watch('manager2',2)===$ready&&!array_filter(array_slice($pdo->executed,$start),
+                    static fn($sql)=>str_contains($sql,'JOIN messages p')));
+            $click('manager_request');
+            preparedReplyCheck('a later click cannot reuse a previously completed draft',
+                $watch('manager2')===$idle&&$watch('manager3')===$idle&&ManagerAutomaticDraftService::suggestion(101,1,3)===null);
+            continue;
+        }
+        preparedReplyCheck('pending click-bound Ghost does not announce a reply',
+            $job!==null&&$watch('manager2')===$idle&&$watch('manager3')===$idle);
+        $run=ManagerAutomaticDraftService::run($job,true,$draft,$draft);
+        $reply=ManagerAutomaticDraftService::suggestion(101,1,3);
+        preparedReplyCheck('canonical status binds a captured click to its distinct question',
+            $run['state']==='ready'&&$reply['last_tourist_message_id']===2&&$reply['latest_message_id']===3);
+        $writes=$pdo->cacheWrites;
+        foreach(['manager2','manager3'] as $cabinet){
+            $start=count($pdo->executed);
+            preparedReplyCheck($cabinet.' wakes for a captured click without reading the full draft',
+                $watch($cabinet)===$ready&&!array_filter(array_slice($pdo->executed,$start),
+                    static fn($sql)=>str_contains($sql,'proposal_json')||str_contains($sql,'FROM manager_ghost_history')));
+        }
+        preparedReplyCheck('a click cannot authorize an outside viewer or change the job',
+            ManagerGhostWatch::read(101,2,3,'manager2')===null&&ManagerGhostWatch::read(101,3,3,'manager3')===null
+            &&$writes===$pdo->cacheWrites&&$pdo->sourceWriteAttempts===0);
+        foreach(['restart'=>"text='g1_1234abcd_restart'",'start'=>"metadata_json='{\"type\":\"start\"}'",
+            'bot'=>"metadata_json='{\"type\":\"callback\",\"is_bot\":true}'",'new request'=>"text='start_search'"] as $case=>$set){
+            $pdo->mutate("UPDATE messages SET $set WHERE id=3");
+            preparedReplyCheck($case.' cannot revive the previous question',
+                $watch('manager2')===$idle&&$watch('manager3')===$idle&&ManagerAutomaticDraftService::suggestion(101,1,3)===null);
+            $pdo->mutate("UPDATE messages SET text='$button', metadata_json='{\"type\":\"callback\"}' WHERE id=3");
+        }
+        $pdo->mutate("
+            INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
+            SELECT 4,101,'inbound','customer','',created_at,channel,'{\"type\":\"message\",\"attachments\":[{\"type\":\"video\"}]}' FROM messages WHERE id=2");
+        preparedReplyCheck('a newer attachment supersedes the reply to the captured click',
+            $watch('manager2')===['changed'=>true,'ready'=>false]&&$watch('manager3',4)===$idle
+            &&ManagerAutomaticDraftService::suggestion(101,1,4)===null);
+    }
+})();
+
+(static function():void {
     $dir=sys_get_temp_dir().'/ghost-signal-'.bin2hex(random_bytes(10));
     if(!mkdir($dir,0700))throw new RuntimeException('fixture_signal_dir');
     $previous=(new ReflectionProperty(DiagnosticLogger::class,'file'))->getValue();
@@ -46,6 +105,16 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostWatch.php';
         },true);
         preparedReplyCheck('a late pending job gets only one checkpoint and no expired deadline hint',
             $hint===$idle+['waited'=>true]&&$checks===1&&$jobReads($sql)===3);
+        // With a lost signal, a pending checkpoint must not consume
+        // another full wait window before the final authorized read.
+        foreach([-4600,-4760] as $offset){
+            $stamp($offset);
+            $sql=count($pdo->executed);
+            $start=hrtime(true);
+            $hint=ManagerGhostWatch::read(101,1,2,'manager2',true,true,static fn()=>true);
+            preparedReplyCheck('final read before five seconds when notification is lost '.$offset,
+                (hrtime(true)-$start)<500_000_000&&$jobReads($sql)<=3&&empty($hint['ready']));
+        }
         $stamp(-800,400);
         $clock=ManagerAutomaticDraftDispatch::webhookMilliseconds($pdo->query('SELECT metadata_json FROM messages WHERE id=2')->fetchColumn());
         $rechecked=0;

@@ -38,6 +38,7 @@ if ($jointOnly || in_array('--start-parity-fixture', $argv ?? [], true)) {
             copy($root . '/' . $name, $tmp . '/' . $name);
         }
         mkdir($tmp . '/resources', 0700);
+        copy($root . '/resources/travel_names.json', $tmp . '/resources/travel_names.json');
         copy($root . '/resources/yandex_regions.json', $tmp . '/resources/yandex_regions.json');
         if (is_file($root . '/resources/regional_departure_rules.json')) {
             copy($root . '/resources/regional_departure_rules.json', $tmp . '/resources/regional_departure_rules.json');
@@ -200,7 +201,12 @@ PHP
             }
             public static function setEditMode($chat, $field=''): void { self::$edits[$chat] = $field; }
             public static function getEditMode($chat): string { return self::$edits[$chat] ?? ''; }
-            public static function getSavedData($chat): array { return self::$needs[$chat] ?? []; }
+            public static function getSavedData($chat): array {
+                $needs = self::$needs[$chat] ?? [];
+                if (!RuntimeStorage::usesMysql()) return $needs;
+                $saved=ConversationStateRepository::savedData(0, $chat, self::$statusStart, self::$statusCheck, self::$statusAge);
+                return AiSearchContextService::activeSavedData($saved + $needs, self::statusMap());
+            }
             public static function getCurentStatus($chat) { return self::$statuses[$chat] ?? 0; }
             public static function setStatus($chat, $status, $message=false): void {
                 self::$writes[] = [$chat, $status]; self::$statuses[$chat] = $status;
@@ -226,7 +232,7 @@ PHP
                 if (self::$canonicalStorage) {
                     $normalized=AiSearchContextService::normalizeParameters($params,
                         static fn($name)=>$name==='Самара'?4:($name==='Минск' && TravelDirectoryRepository::$includeMinsk?100:null),
-                        static fn($name)=>['Россия'=>47,'Индонезия'=>991][$name] ?? null,
+                        static fn($name)=>['Россия'=>47,'Индонезия'=>991,'Турция'=>4][$name] ?? null,
                         static fn($date)=>NativeDateService::isTodayOrFuture($date));
                     $partyFailure = array_key_exists('adults',$normalized) ? self::$nextPartyFailure : null;
                     if ($partyFailure !== null) self::$nextPartyFailure = null;
@@ -240,6 +246,9 @@ PHP
                                     self::$statuses[$chat]=$status;
                                 }
                                 if (self::$exposeInsertedNeedStatus) self::$lastValues[$chat][$status]=$writeValues[$field];
+                                if (RuntimeStorage::usesMysql()) {
+                                    ConversationStateRepository::upsertValue(0,$chat,$status,$writeValues[$field]);
+                                }
                                 self::$needs[$chat][$status]=$writeValues[$field];
                             }
                         }
@@ -393,6 +402,7 @@ PHP
         if ($dateCityOnly) {
             require_once $tmp . '/tests/fixtures/channel_post_entry_fixture.php';
             [$pdo, $registry, $publications] = createChannelPostEntryFixture();
+            $pdo->exec('ALTER TABLE conversations ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0');
             MaxSearchApi::$canonicalStorage = true;
             $year = (int)date('Y') + 2;
             $help = 'Вы указали два города вылета. Какой из них взять для первого подбора?';
@@ -505,6 +515,113 @@ PHP
                     MaxSearchApi::getAiSearchContext($chat)['date']??null,'15.02.2030');
                 $check($platform.' accepted approximate date clears pending month',
                     PendingMonthStore::get($chat),[]);
+
+                // A month can be the only known preference. A correction to
+                // another field does not consent to a model-selected first day.
+                MaxSearchApi::$needs[$chat]=$seed;
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                AiInvocationService::$sol=true;
+                AiInvocationService::$answer=['_error'=>'synthetic timeout'];
+                $before=count($sent);
+                $native($platform,$user,970003+$index*100,'Сентябрь');
+                $check($platform.' a bare month narrows the question even on timeout',
+                    [count($sent)-$before,preg_match('/сентябр/iu',end($sent)['text']),
+                        PendingMonthStore::get($chat)['month']??null,MaxSearchApi::getSavedData($chat)],
+                    [1,1,9,$seed]);
+                AiInvocationService::$calls=[];
+                AiInvocationService::$answer=['intent'=>'search','parameters'=>['date'=>"01.08.$year"],
+                    'sol_dialogue'=>true,'dialogue_style'=>'clarification','question_field'=>'date',
+                    'question'=>MissingFieldQuestionService::question('date')];
+                $before=count($sent);
+                $native($platform,$user,970004+$index*100,"В августе $year");
+                $text=end($sent)['text'];
+                $check($platform.' named month narrows the question even with a generic model suggestion',
+                    [count(AiInvocationService::$calls),count($sent)-$before,preg_match('/август/iu',$text),str_contains($text,'начало'),
+                        str_contains($text,'середина'),str_contains($text,'конец'),MaxSearchApi::getSavedData($chat)],
+                    [1,1,1,true,true,true,$seed]);
+                AiInvocationService::$calls=[];
+                $before=count($sent);
+                $native($platform,$user,970005+$index*100,'Точнее пока не знаю');
+                $check($platform.' not knowing a day neither means any date nor requires an immediate answer',
+                    [count($sent)-$before,str_contains(end($sent)['text'],'позже'),str_contains(end($sent)['text'],'?'),
+                        MaxSearchApi::getSavedData($chat),AiInvocationService::$calls],[1,true,false,$seed,[]]);
+                $before=count($sent);
+                $native($platform,$user,970006+$index*100,'Россия');
+                $text=end($sent)['text'];
+                $check($platform.' changing only the destination keeps the month and allows a later day',
+                    [count($sent)-$before,str_contains($text,'Россия'),preg_match('/август/iu',$text),
+                        str_contains($text,'?'),MaxSearchApi::getAiSearchContext($chat)['country'],
+                        PendingMonthStore::get($chat),MaxSearchApi::getAiMissingFields($chat)],
+                    [1,true,1,false,'Россия',['month'=>8,'year'=>$year],['date']]);
+                AiInvocationService::$calls=[];
+                $native($platform,$user,970007+$index*100,'11 ночей');
+                $check($platform.' a model guess during a duration correction cannot select a day',
+                    [count(AiInvocationService::$calls),MaxSearchApi::getAiSearchContext($chat)['nights'],
+                        PendingMonthStore::get($chat),MaxSearchApi::getAiMissingFields($chat)],
+                    [1,'11',['month'=>8,'year'=>$year],['date']]);
+                // A missing breakdown can come before date in the same trip.
+                $beforeParty=MaxSearchApi::$needs[$chat];
+                unset(MaxSearchApi::$needs[$chat][67],MaxSearchApi::$needs[$chat][68]);
+                AiInvocationService::$calls=[];
+                $native($platform,$user,970021+$index*100,'12 ночей');
+                $check($platform.' an earlier missing field does not let the model choose a day',
+                    [count(AiInvocationService::$calls),MaxSearchApi::getAiSearchContext($chat)['nights'],
+                        PendingMonthStore::get($chat),MaxSearchApi::getAiMissingFields($chat)],
+                    [1,'12',['month'=>8,'year'=>$year],['adults','children','date']]);
+                MaxSearchApi::$needs[$chat]=$beforeParty;
+                AiDateHandler::rememberMonth($chat,8,$year);
+                AiInvocationService::$sol=false;
+                AiInvocationService::$answer=['intent'=>'search','parameters'=>[]];
+                $before=count($sent);
+                $native($platform,$user,970008+$index*100,'4 взрослых');
+                $check($platform.' party correction does not reopen the initial date question',
+                    [count($sent)-$before,preg_match('/август/iu',end($sent)['text']),str_contains(end($sent)['text'],'?'),
+                        MaxSearchApi::getAiSearchContext($chat)['adults'],MaxSearchApi::getAiMissingFields($chat)],
+                    [1,1,false,4,['date']]);
+                $native($platform,$user,970009+$index*100,'18');
+                $check($platform.' a later short day completes the remembered month and corrected trip',
+                    [MaxSearchApi::getAiSearchContext($chat)['date']??null,PendingMonthStore::get($chat),
+                        MaxSearchApi::getAiSearchContext($chat)['country'],MaxSearchApi::getAiSearchContext($chat)['adults']],
+                    ["18.08.$year",[],'Россия',4]);
+                MaxSearchApi::$needs[$chat]=$seed;
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                $before=count($sent);
+                $native($platform,$user,970020+$index*100,'Точнее пока не знаю');
+                $check($platform.' a deferral without a month cannot confirm a previous month',
+                    array_column(array_slice($sent,$before),'text'),[MissingFieldQuestionService::question('date')]);
+
+                // A number in the departure slot is incomplete, not a new party size.
+                foreach (['17','3','3.','3?'] as $day) {
+                    $before=count($sent);
+                    AiInvocationService::$calls=[];
+                    $native($platform,$user,++$mid,$day);
+                    $reply=end($sent)['text'];
+                    $check($platform.' narrow a day without month instead of repeating the date question '.$day,
+                        [count($sent)-$before,str_contains($reply,rtrim($day,'.?')),str_contains($reply,'месяц'),
+                         MaxSearchApi::getSavedData($chat),PendingMonthStore::get($chat),AiInvocationService::$calls],
+                        [1,true,true,$seed,[],[]]);
+                }
+                $native($platform,$user,++$mid,"03.06.$year");
+                $check($platform.' explicit departure completes the incomplete date',
+                    MaxSearchApi::getAiSearchContext($chat)['date']??null,"03.06.$year");
+
+                MaxSearchApi::$needs[$chat]=$seed;
+                unset(MaxSearchApi::$needs[$chat][72]);
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                AiInvocationService::$calls=[];
+                $before=count($sent);
+                $native($platform,$user,++$mid,"11–13 сентября $year вылет");
+                $native($platform,$user,++$mid,'8');
+                $sequence=implode(' ',array_column(array_slice($sent,$before),'text'));
+                $check($platform.' an explicit departure window survives the nights answer without asking about return',
+                    [PendingMonthStore::get($chat)['departure_choice']??null,
+                     MaxSearchApi::getAiSearchContext($chat)['nights']??null,
+                     str_contains($sequence,'вернуться'),str_contains($sequence,'первого просмотра'),AiInvocationService::$calls],
+                    [['from'=>"11.09.$year",'to'=>"13.09.$year",'kind'=>'window'],'8',false,true,[]]);
+                $native($platform,$user,++$mid,'12');
+                $check($platform.' first search can use an interior day',
+                    MaxSearchApi::getAiSearchContext($chat)['date']??null,"12.09.$year");
+
                 MaxSearchApi::$needs[$chat]=$seed;
                 MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
                 PendingMonthStore::clear($chat);
@@ -529,6 +646,24 @@ PHP
                     MaxSearchApi::getAiSearchContext($chat)['date']??null,'06.07.2030');
                 $check($platform.' range does not invoke the model or invent a manager handoff',
                     count(AiInvocationService::$calls),0);
+
+                // The day numbers refer to the pending endpoints, not a new month or a preview.
+                MaxSearchApi::$needs[$chat]=$seed;
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                PendingMonthStore::clear($chat);
+                $native($platform,$user,++$mid,"03.09.$year — 08.09.$year");
+                $interval=['from'=>"03.09.$year",'to'=>"08.09.$year"];
+                $native($platform,$user,++$mid,'Вылет с 3 до 9');
+                $check($platform.' a changed day cannot confirm the old departure window',
+                    [PendingMonthStore::get($chat)['departure_choice']??null,MaxSearchApi::getSavedData($chat)],
+                    [$interval+['kind'=>'undecided'],$seed]);
+                $before=count($sent);
+                $native($platform,$user,++$mid,$platform==='max'?'Вылет с 3 до 8':'Вылет с 03 по 08.');
+                $check($platform.' matching short departure bounds advance to preview without a guessed date',
+                    [PendingMonthStore::get($chat)['departure_choice']??null,MaxSearchApi::getSavedData($chat),
+                     count($sent)-$before,str_contains(end($sent)['text'],'первого просмотра'),
+                     str_contains(end($sent)['text'],'Даты поездки'),AiInvocationService::$calls],
+                    [$interval+['kind'=>'window'],$seed,1,true,false,[]]);
 
                 // A bare number could be a day or duration. Explain how to
                 // choose instead of replaying the question for every reply.
@@ -964,6 +1099,184 @@ PHP
                     [str_contains($brief,"Вылет: 10.02.$year, возврат: 25.02.$year"),
                      str_contains($brief,'Для первого просмотра'), MaxSearchApi::getAiMissingFields($chat,true)],
                     [true,false,['date']]);
+            }
+            // Exercise the real session metadata and both native adapters. Keep
+            // simulated need writes so an acknowledged but lost write is testable.
+            define('MAX_SEARCH_RUNTIME_STORAGE','mysql');
+            $pdo->exec('CREATE TABLE runtime_dialogue_state(id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_key TEXT, chat_id TEXT, status_id INTEGER, value_text TEXT, message_id TEXT)');
+            foreach (['max','telegram'] as $index=>$platform) {
+                $user=$chatBase+1140+$index;
+                $chat=$platform==='max'?-$user:$user;
+                $chats[]=$chat;
+                $enter($platform,$user);
+                ConversationStateRepository::addStatus(0,$chat,MaxSearchApi::$statusStart);
+                MaxSearchApi::$needs[$chat]=[65=>'4',67=>'3',68=>'0',70=>'4',71=>'7',72=>'8'];
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                $previousAnswer=AiInvocationService::$answer;
+                AiInvocationService::$answer=['intent'=>'search','parameters'=>['country'=>'Турция']];
+                $native($platform,$user,++$mid,'Белек');
+                AiInvocationService::$answer=$previousAnswer;
+                $before=count($sent);
+                $native($platform,$user,++$mid,"07.06.$year");
+                $text=implode(' ',array_column(array_slice($sent,$before),'text'));
+                $check($platform.' summary preserves a standalone resort as a preference outside the site filters',
+                    [str_contains($text,'Турция'),str_contains($text,'Белек'),str_contains($text,'на сайте'),
+                     MaxSearchApi::getAiSearchContext($chat)['country']??null],[true,true,true,'Турция']);
+                $check($platform.' no resort from an alternative, departure or hotel mention',
+                    array_map([DestinationResolver::class,'standaloneResortCountry'],
+                        ['Кемер или Белек','из Белека','отель Белек','не Белек']),['','','','']);
+                if ($platform==='telegram') {
+                    foreach (['1','4'] as $id) {
+                        EditFlowService::begin($chat,'country');
+                        ConversationStateRepository::upsertValue(0,$chat,66,$id);
+                        EditFlowService::finishIfNeeded($chat,'country');
+                        $check('country edit cannot revive the old resort '.$id,str_contains(end($sent)['text'],'Белек'),false);
+                    }
+                }
+                ConversationStateRepository::addStatus(0,$chat,MaxSearchApi::$statusStart);
+                MaxSearchApi::$needs[$chat]+=[66=>'4',73=>"07.06.$year"];
+                DialogueView::check($chat);
+                $check($platform.' new trip to the same country cannot inherit a resort',
+                    str_contains(end($sent)['text'],'Белек'),false);
+                DestinationResolver::resolveAndStore($chat,'Белек',null,true);
+                $check($platform.' explicit resort is bound to this start',DestinationResolver::summaryResort($chat,4),'Белек');
+                DestinationResolver::resolveAndStore($chat,$platform==='max'?'Кемер':'не Белек');
+                $check($platform.' replaced or excluded preference disappears without a region match',
+                    DestinationResolver::summaryResort($chat,4),'');
+            }
+            foreach (['max','telegram'] as $index=>$platform) {
+                $user=$chatBase+1104+$index;
+                $chat=$platform==='max'?-$user:$user;
+                $chats[]=$chat;
+                $enter($platform,$user);
+                $start=static function()use($chat):void{
+                    ConversationStateRepository::addStatus(0,$chat,MaxSearchApi::$statusStart);
+                    MaxSearchApi::$needs[$chat]=[65=>'4',66=>'1',67=>'2',68=>'0',70=>'4',71=>'7',72=>'9'];
+                    MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                    AiInvocationService::$calls=[];
+                };
+                $start();
+                $say=static function(string $text)use($native,$platform,$user,&$mid,&$sent):array{
+                    $before=count($sent);
+                    $native($platform,$user,++$mid,$text);
+                    return array_column(array_slice($sent,$before),'text');
+                };
+                // Simulate a partial extraction that returned counts but omitted the ages.
+                unset(MaxSearchApi::$needs[$chat][67], MaxSearchApi::$needs[$chat][68], MaxSearchApi::$needs[$chat][72]);
+                MaxSearchApi::$needs[$chat][73] = "18.09.$year";
+                $previousAnswer = AiInvocationService::$answer;
+                AiInvocationService::$sol = true;
+                AiInvocationService::$answer = ['intent'=>'search','parameters'=>['adults'=>2,'children'=>2],
+                    'sol_dialogue'=>true,'dialogue_style'=>'clarification','question_field'=>'child_ages',
+                    'question'=>MissingFieldQuestionService::question('child_ages')];
+                $reply = $say('2 и двое детей 5 и 8 лет');
+                $party = MaxSearchApi::getAiSearchContext($chat);
+                $check($platform.' adult answer preserves both ages and advances once',
+                    [$party['adults']??null,$party['children']??null,$party['child_ages']??null,
+                     MaxSearchApi::getAiMissingFields($chat,true),$reply],
+                    [2,2,'5, 8',['nights'],[MissingFieldQuestionService::question('nights')]]);
+                AiInvocationService::$sol = false;
+                AiInvocationService::$answer = $previousAnswer;
+                $start();
+                MaxSearchApi::saveLastValue($chat, MaxSearchApi::$statusCheck, CallbackGeneration::token());
+                $oldButton=CallbackGeneration::wrap('show_tours',MaxSearchApi::getLastValue($chat,MaxSearchApi::$statusCheck));
+                AiDateHandler::rememberMonth($chat,11,$year);
+                $reply=$say('на 5 х');
+                $check($platform.' a revised total needs a breakdown and preserves the month',
+                    [count($reply),str_contains($reply[0]??'','5'),str_contains($reply[0]??'','взросл'),
+                     MaxSearchApi::getAiSearchContext($chat)['adults']??null,
+                     PendingMonthStore::get($chat),MaxSearchApi::getAiMissingFields($chat,true)],
+                    [1,true,true,null,['month'=>11,'year'=>$year],['adults','children','date']]);
+                $reply=$say("17 ноября $year");
+                $check($platform.' the next date is saved without admitting the superseded party',
+                    [MaxSearchApi::getAiSearchContext($chat)['date']??null,MaxSearchApi::getAiMissingFields($chat,true),
+                     count($reply),str_contains($reply[0]??'','взросл'),str_contains($reply[0]??'','Проверьте параметры')],
+                    ["17.11.$year",['adults','children'],1,true,false]);
+                $before=count($sent);
+                (new IncomingUpdateDispatcher())->dispatch(['platform'=>$platform,'type'=>'callback',
+                    'callback_data'=>$oldButton,'callback_id'=>'old.party.'.(++$mid),'user'=>['chat_id'=>$chat,'external_user_id'=>$user]]);
+                $check($platform.' a valid old button only asks about the revised party, without preparing a link',
+                    [count($sent)-$before,str_contains(end($sent)['text'],'взросл'),end($sent)['buttons'],
+                     MaxSearchApi::getAiMissingFields($chat,true)], [1,true,[],['adults','children']]);
+                MaxSearchApi::$nextPartyFailure='stale';
+                $say('5 взрослых');
+                MaxSearchApi::$nextPartyFailure=null;
+                $check($platform.' false acknowledgement cannot release the old search',
+                    MaxSearchApi::getAiMissingFields($chat,true),['adults','children']);
+                $say('4 взрослых и 1 ребёнок');
+                $check($platform.' five travellers can include a child',
+                    [MaxSearchApi::getAiMissingFields($chat,true),MaxSearchApi::getAiSearchContext($chat)['children']??null],
+                    [['child_ages'],1]);
+                $reply=$say('8 лет');
+                $check($platform.' only confirmed composition admits the summary',
+                    [MaxSearchApi::getAiMissingFields($chat,true),MaxSearchApi::getAiSearchContext($chat)['child_ages']??null,
+                     str_contains($reply[0]??'','4 взр. + 1 реб.'),AiInvocationService::$calls],
+                    [[],'8',true,[]]);
+                // A former wizard edit may have left more than one age row.
+                ConversationStateRepository::addStatus(0,$chat,MaxSearchApi::$statusAge);
+                ConversationStateRepository::saveLastValue(0,$chat,MaxSearchApi::$statusAge,'8');
+                $reply=$say('на 6-х');
+                $check($platform.' a change on the summary hides the whole previous party from claim creation',
+                    [array_intersect_key(MaxSearchApi::getSavedData($chat),array_flip([67,68,69])),
+                     MaxSearchApi::getAiMissingFields($chat,true),str_contains($reply[0]??'','взросл')],
+                    [[],['adults','children'],true]);
+                $reply=$say('2 взрослых');
+                $check($platform.' four children need an explicit manager option without an automatic handoff',
+                    [str_contains($reply[0]??'','Позвать менеджера'),MaxSearchApi::getAiMissingFields($chat,true),
+                     ConversationControlService::statusByChat($platform,$chat)['status']],[true,['adults','children'],'ai']);
+                $say('на 7-х');
+                $reply=$say('все взрослые');
+                $check($platform.' seven adults cannot silently enter the online search',
+                    [str_contains($reply[0]??'','Позвать менеджера'),MaxSearchApi::getAiMissingFields($chat,true)],
+                    [true,['adults','children']]);
+                $say('на 3-х');
+                $say('без детей');
+                $check($platform.' confirmed child-free composition clears the former age',
+                    [MaxSearchApi::getSavedData($chat)[69]??'',MaxSearchApi::getAiMissingFields($chat,true)],['',[]]);
+                $say('на 5-х');
+                $say('4 взрослых');
+                $check($platform.' a new child does not inherit the previous child age',
+                    [MaxSearchApi::getAiSearchContext($chat)['child_ages']??null,MaxSearchApi::getAiMissingFields($chat,true)],
+                    [null,['child_ages']]);
+                $start();
+                $say('на 4-х');
+                $say('все взрослые');
+                $check($platform.' explicit confirmation applies adults only and keeps nights',
+                    [MaxSearchApi::getAiSearchContext($chat)['adults']??null,MaxSearchApi::getAiSearchContext($chat)['children']??null,
+                     MaxSearchApi::getAiSearchContext($chat)['nights']??null,MaxSearchApi::getAiMissingFields($chat,true)],
+                    [4,0,'9',['date']]);
+                $say('нас пятеро');
+                $say('оставить как было');
+                $check($platform.' cancel returns to the confirmed composition',
+                    [MaxSearchApi::getAiSearchContext($chat)['adults']??null,MaxSearchApi::getAiMissingFields($chat,true)],[4,['date']]);
+                $say('на 3-х');
+                $start();
+                $check($platform.' a new start leaves the pending total behind',
+                    MaxSearchApi::getAiMissingFields($chat,true),['date']);
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusNights;
+                unset(MaxSearchApi::$needs[$chat][72]);
+                MaxSearchApi::$needs[$chat][68]='1';
+                MaxSearchApi::$needs[$chat][69]='11';
+                $say('на 6-х');
+                $check($platform.' a wizard correction does not change nights or expose the previous child age',
+                    [MaxSearchApi::getAiMissingFields($chat,true),MaxSearchApi::getAiSearchContext($chat)['child_ages']??null],
+                    [['adults','children','nights','date'],null]);
+                $say('4 взрослых и 1 ребёнок');
+                $check($platform.' a contradictory breakdown does not release the pending total',
+                    MaxSearchApi::getAiMissingFields($chat,true),['adults','children','nights','date']);
+                $say('5');
+                $check($platform.' scalar adult confirmation keeps the known age for the same child count',
+                    [MaxSearchApi::getAiMissingFields($chat,true),MaxSearchApi::getAiSearchContext($chat)['adults']??null,
+                     MaxSearchApi::getAiSearchContext($chat)['child_ages']??null],[['nights','date'],5,'11']);
+                $say('на 4 ночи');
+                $check($platform.' ordinary night correction retains the confirmed party',
+                    [MaxSearchApi::getAiSearchContext($chat)['nights']??null, MaxSearchApi::getAiMissingFields($chat,true),
+                     AiInvocationService::$calls],['4',['date'],[]]);
+                ConversationStateRepository::deleteAll(0,$chat);
+                $say('на 3-х');
+                $check($platform.' sessions without a start row return to the adults wizard',
+                    MaxSearchApi::getCurentStatus($chat),MaxSearchApi::$statusAdults);
             }
         } elseif ($redundantOverlapOnly) {
             require_once $tmp . '/tests/fixtures/channel_post_entry_fixture.php';
@@ -1440,8 +1753,17 @@ PHP
         } elseif ($clarificationOnly) {
             require_once $tmp . '/tests/fixtures/channel_post_entry_fixture.php';
             [$pdo, $registry, $publications] = createChannelPostEntryFixture();
+            $pdo->exec('ALTER TABLE conversations ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0');
             MaxSearchApi::$canonicalStorage = true;
             $countryHelp = 'Если пока не выбрали страну, можем обсудить варианты. Можно рассказать, какой отдых вам хочется, или написать «Позвать менеджера» — он поможет с выбором направления.';
+            $choiceQuestion = 'Какое из двух направлений проверить первым? Напишите название.';
+            foreach (['Где дешевле, Пхукет или Турция?', 'Пхукет или Турция?', 'Пхукет или Турция на 8 ночей',
+                'Не Пхукет, а Турция', 'Пхукет или Турция, позовите менеджера', 'Пхукет или отель в Турции',
+                'Пхукет или Турция или Индонезия', 'Пхукет или пхукет', 'Неизвестно или Турция',
+                'Самара или Минск', 'Пхукет или Турция, не пишите', 'Бали или на Бали', 'Као-Лак либо Каолак'] as $notPair) {
+                $check('only a complete destination pair can trigger a choice: '.$notPair,
+                    DestinationResolver::isDestinationPair($notPair), false);
+            }
             $tourHelp = 'Посмотреть варианты по вашим условиям можно кнопкой «Показать туры» в сообщении с итогами. Если нужна помощь с выбором, нажмите «Подобрать с менеджером» там же.';
             $native = static function (string $platform, int $user, int $mid, string $text) use ($maxMessenger, $telegramMessenger): void {
                 IntegrationRegistry::useMessenger($platform === 'max' ? $maxMessenger : $telegramMessenger);
@@ -1457,6 +1779,24 @@ PHP
                 }
             };
             $mid = 930000;
+            foreach (['max','telegram'] as $index=>$platform) {
+                $user = $chatBase + 8000 + $index;
+                $chat = $platform === 'max' ? -$user : $user;
+                $chats[] = $chat;
+                $enter($platform, $user);
+                MaxSearchApi::$needs[$chat] = [65=>'4'];
+                MaxSearchApi::$statuses[$chat] = MaxSearchApi::$statusAi;
+                AiInvocationService::$calls = [];
+                $sentBefore = count($sent);
+                $native($platform, $user, ++$mid, 'Пхукет или Индонезия');
+                $check($platform.' ordinary country turn keeps the departure and asks which destination first',
+                    [array_column(array_slice($sent,$sentBefore),'text'), MaxSearchApi::getAiSearchContext($chat), AiInvocationService::$calls],
+                    [[$choiceQuestion], ['city'=>'Самара'], []]);
+                $native($platform, $user, ++$mid, 'Индонезия');
+                $check($platform.' explicit destination after the pair advances to party size',
+                    [MaxSearchApi::getAiSearchContext($chat), end($sent)['text'] ?? null],
+                    [['city'=>'Самара','country'=>'Индонезия'], MissingFieldQuestionService::question('adults')]);
+            }
             // A second, distinct button click can replace the source hotel after
             // the date question. Use the actual keyboard and both native adapters.
             foreach (['max','telegram'] as $index=>$platform) {
@@ -1530,6 +1870,17 @@ PHP
                     'callback_data'=>'hotel_intent_other:'.($intent['token'] ?? ''), 'callback_id'=>'country-help.'.$user,
                     'user'=>['chat_id'=>$chat, 'external_user_id'=>$user]]);
                 $check($platform.' other hotel asks for a destination before departure', end($sent)['text'] ?? null, 'Куда хотите поехать?');
+                $savedSol = AiInvocationService::$sol;
+                AiInvocationService::$sol = true;
+                AiInvocationService::$answer = ['sol_dialogue'=>true, 'intent'=>'question', 'parameters'=>[], 'reply'=>'Цена 90000 рублей.'];
+                AiInvocationService::$calls = []; MaxSearchApi::$parameterWrites = [];
+                $sentBefore = count($sent);
+                $native($platform, $user, ++$mid, 'Пхукет или Турция');
+                $check($platform.' two holiday options after another hotel clarify the destination, not the departure',
+                    [array_column(array_slice($sent,$sentBefore),'text'), MaxSearchApi::getAiSearchContext($chat),
+                     DestinationResolver::getStored($chat), MaxSearchApi::$parameterWrites, count(AiInvocationService::$calls)],
+                    [[$choiceQuestion], [], [], [], 0]);
+                AiInvocationService::$sol = $savedSol;
                 $sentBefore = count($sent); AiInvocationService::$calls = []; MaxSearchApi::$parameterWrites = [];
                 DestinationCatalogRepository::$queries = [];
                 AiInvocationService::$answer = ['intent'=>'search', 'parameters'=>['city'=>'Москва']];
@@ -1569,6 +1920,23 @@ PHP
                 MaxSearchApi::$needs[$chat] = [65=>'4', 67=>'2', 68=>'1', 69=>'6', 70=>'4', 71=>'7', 72=>'8'];
                 MaxSearchApi::$statuses[$chat] = MaxSearchApi::$statusAi;
                 $before = MaxSearchApi::getAiSearchContext($chat);
+                AiInvocationService::$sol = true;
+                AiInvocationService::$answer = ['sol_dialogue'=>true, 'intent'=>'question', 'parameters'=>[], 'reply'=>'Цена 90000 рублей.'];
+                foreach (['Пхукет или Турция', 'Турция либо Пхукет.', 'Индонезия или Турция', 'Као Лак или Бали'] as $pair) {
+                    $sentBefore = count($sent); AiInvocationService::$calls = []; MaxSearchApi::$parameterWrites = [];
+                    $native($platform, $user, ++$mid, $pair);
+                    $check($platform.' a pair of destinations keeps both choices open: '.$pair,
+                        [array_column(array_slice($sent,$sentBefore),'text'), MaxSearchApi::getAiSearchContext($chat),
+                         DestinationResolver::getStored($chat), MaxSearchApi::$parameterWrites, count(AiInvocationService::$calls)],
+                        [[$choiceQuestion], $before, [], [], 0]);
+                }
+                $sentBefore = count($sent);
+                AiInvocationService::$answer = ['sol_dialogue'=>true, 'intent'=>'question', 'parameters'=>[], 'reply'=>'Сравним условия поездки.'];
+                $native($platform, $user, ++$mid, 'Где дешевле, Пхукет или Турция?');
+                $check($platform.' price comparison keeps its question route',
+                    [count(AiInvocationService::$calls), count($sent)-$sentBefore, end($sent)['text'] !== $choiceQuestion,
+                     MaxSearchApi::getAiSearchContext($chat)], [1, 1, true, $before]);
+                AiInvocationService::$sol = $savedSol;
                 AiInvocationService::$answer = ['intent'=>'search', 'parameters'=>[]];
                 foreach (['Не знаю', 'Пока не знаю.'] as $text) {
                     $sentBefore = count($sent); AiInvocationService::$calls = []; MaxSearchApi::$parameterWrites = [];
@@ -2214,6 +2582,24 @@ PHP
             $check($failure . ' does not advance the field question', $result['messages'], []);
             $check($failure . ' retains the ordinary AI route', $result['ai_text'], 'Казань');
         }
+        TravelDirectoryRepository::$overrideDepartures = [['id'=>1,'name'=>'Москва','name_genitive'=>'Москвы']];
+        try {
+            foreach (['max','telegram'] as $index=>$platform) {
+                $chat=($index ? 1 : -1)*($chatBase + 1220 + $index);
+                $alias=$cityTurn($chat,$platform,'Мск',['country'=>'Турция'],['city','date'],MaxSearchApi::$statusAi);
+                $check($platform.' Moscow alias advances without another city question or model call',
+                    [$alias['writes'],array_column($alias['messages'],'text'),$alias['ai_text']],
+                    [[[$chat,['city'=>'Москва']]],[MissingFieldQuestionService::question('date')],null]);
+                foreach (['SVO'=>['SVO','Москва','Позвать менеджера'],'Владик'=>['Владивосток','Владикавказ']] as $text=>$expected) {
+                    $turn=$cityTurn($chat,$platform,$text,['country'=>'Турция'],['city','date'],MaxSearchApi::$statusAi,false);
+                    $answer=$turn['messages'][0]['text']??'';
+                    $check($platform.' clarifies '.$text.' without choosing a departure',
+                        [$turn['writes'],$turn['model_calls'],count($turn['messages']),
+                            array_values(array_filter($expected,static fn($word)=>!str_contains($answer,$word)))],
+                        [[],[],1,[]]);
+                }
+            }
+        } finally { TravelDirectoryRepository::$overrideDepartures=null; }
         $check('bare departure remains disabled for existing callers', DepartureCityResolver::resolveAndStore($chat, 'Казань'), false);
 
         $paidChat = -($chatBase + 10); $seed($paidChat);

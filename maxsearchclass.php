@@ -105,7 +105,10 @@ class MaxSearchApi extends MaxSearchBase
         ConversationStateRepository::saveLastValue(static::$HL,$chatID,$status,$value);
     }
     public static function getLastValue($chatID,$status){ return ConversationStateRepository::lastValue(static::$HL,$chatID,$status); }
-    public static function getSavedData($chatID){ return ConversationStateRepository::savedData(static::$HL,$chatID,static::$statusStart,static::$statusCheck); }
+    public static function getSavedData($chatID){
+        $saved = ConversationStateRepository::savedData(static::$HL,$chatID,static::$statusStart,static::$statusCheck,static::$statusAge);
+        return AiSearchContextService::activeSavedData($saved,static::statusMap());
+    }
     public static function upsertStatusValue($chatID,$status,$value){ return ConversationStateRepository::upsertValue(static::$HL,$chatID,$status,$value); }
 
     public static function getAiSearchContext($chatID){
@@ -119,6 +122,12 @@ class MaxSearchApi extends MaxSearchBase
         $normalized=AiSearchContextService::normalizeParameters($params,function($name){$r=static::getCityByName($name);return $r?($r['ID']??null):null;},function($name){$r=static::getCountryByName($name);return $r?($r['ID']??null):null;},function($date){return NativeDateService::isTodayOrFuture((string)$date);});
         $storageMap=AiSearchContextService::storageMap(static::statusMap()); $applied=[];
         foreach($normalized as $field=>$value){ if(!isset($storageMap[$field]))continue; static::upsertStatusValue($chatID,$storageMap[$field],$value); $applied[$field]=true; }
+        // A normalized parameter is not a customer confirmation. The recorder
+        // checks it against the actual saved snapshot if a summary is sent.
+        if (isset($applied['country']) && class_exists('ConversationRecorder',false)
+            && method_exists('ConversationRecorder','observeCountryParameter')) {
+            ConversationRecorder::observeCountryParameter($chatID,$normalized['country']);
+        }
         return $applied;
     }
 

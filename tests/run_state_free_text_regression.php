@@ -34,6 +34,8 @@ foreach ($tests as [$text, $expected, $label]) {
 // must be handed to the existing full-request collector instead of committing
 // only the adults fragment and immediately asking for children again.
 $partyCompositionRoutingTests = [
+    ['2 и двое детей 5 и 8 лет', true, 'adult answer with word child count and ages reaches whole-turn collector'],
+    ['2 и двое детей 5-8 лет', false, 'a range does not establish two ages'],
     ['2 взрослых и ребёнок 7 лет', true, 'adult answer with child and age routes full party composition'],
     ['2 взрослых без детей', true, 'adult answer with explicit no-children routes full party composition'],
     ['двое взрослых и детей нет', true, 'word adult count with explicit no children routes full composition'],

@@ -33,22 +33,28 @@ class AiDateContextService
     public static function resolveLocal($chatId, string $text): array
     {
         $resolved = AiDateHandler::rememberMonthFromText($chatId, $text);
+        $pending = !$resolved ? PendingMonthStore::get($chatId) : [];
+        $dayOnly = !$resolved && empty($pending['month']) && empty($pending['departure_choice'])
+            && preg_match('/\A([0-9]{1,2})[.!?]*\z/', $text, $number)
+            ? DateParser::parseShortDay($number[1]) : 0;
 
         return [
+            'day_only' => $dayOnly,
             'date' => !empty($resolved['date']) ? (string)$resolved['date'] : '',
             'month_only' => !empty($resolved['month']) && empty($resolved['date']),
+            'pending_month' => !empty($pending['month']) && empty($pending['requires_clarification']),
             'ambiguous_months' => !empty($resolved['ambiguous_months']),
             'ambiguous_range' => !empty($resolved['ambiguous_range']),
         ];
     }
 
-    public static function applyAiGuard($chatId, string $text, array $params): array
+    public static function applyAiGuard($chatId, string $text, array $params, bool $pendingMonth = false): array
     {
         $resolved = AiDateHandler::rememberMonthFromText($chatId, $text);
 
         if (!empty($resolved['date'])) {
             $params['date'] = $resolved['date'];
-        } elseif (!empty($resolved['month']) || !empty($resolved['ambiguous_months']) || PendingMonthStore::requiresClarification($chatId)
+        } elseif ($pendingMonth || !empty($resolved['month']) || !empty($resolved['ambiguous_months']) || PendingMonthStore::requiresClarification($chatId)
             || isset(PendingMonthStore::get($chatId)['departure_choice']['preview'])) {
             $params['date'] = null;
         } elseif (!empty($params['date'])) {

@@ -31,8 +31,14 @@ class ToursCallbackAction
 
     public static function handle(int $chatId, string $q, array $query): bool
     {
-        // The last check token can still be valid while a new pair of dates
-        // awaits clarification. Do not start the pre-results flow on that token.
+        // The last check token can still be valid while the party or dates
+        // await clarification. Do not start the pre-results flow on that token.
+        if (($q === 'show_tours' || strpos($q, 'finish') === 0)
+            && class_exists('RuntimeStorage', false) && RuntimeStorage::usesMysql()
+            && isset(MaxSearchApi::getSavedData($chatId)['_pending_party_total'])) {
+            MissingFieldQuestionService::send($chatId, 'adults');
+            return true;
+        }
         if (($q === 'show_tours' || strpos($q, 'finish') === 0)
             && class_exists('PendingMonthStore', false) && PendingMonthStore::requiresClarification($chatId)) {
             MissingFieldQuestionService::send($chatId, 'date');

@@ -48,6 +48,10 @@ class EditFlowService
 
         $snapshot = self::readSnapshot($chatId);
         $current = (array)MaxSearchApi::getSavedData($chatId);
+        if ($field === 'country' && is_callable([DestinationResolver::class, 'forgetRequestedResort'])
+            && (string)($snapshot[MaxSearchApi::$statusContryChoose] ?? '') !== (string)($current[MaxSearchApi::$statusContryChoose] ?? '')) {
+            DestinationResolver::forgetRequestedResort($chatId);
+        }
         $editedStatuses = self::editedStatuses($field);
         foreach (self::missingSnapshotValues($current, $snapshot, $editedStatuses) as $status => $value) {
             MaxSearchApi::setStatus($chatId, $status);

@@ -20,6 +20,35 @@ class MissingFieldQuestionService
 
     public static function question(string $field, array $options = []): string
     {
+        if ($field === 'date' && !empty($options['day_only'])) {
+            $day = (int)$options['day_only'];
+            return "К какому месяцу относится число $day? Напишите дату вылета в формате ДД.ММ.";
+        }
+        if ($field === 'date' && !empty($options['departure_month'])) {
+            $month = $options['departure_month'];
+            if (!empty($options['month_only'])) {
+                return "Поняла, вылет в $month. Когда удобнее — начало, середина или конец месяца?";
+            }
+            if (!empty($options['date_later'])) {
+                return "Оставим вылет в $month. Число можно уточнить позже. Для сравнения дат напишите «Позвать менеджера».";
+            }
+            $country = !empty($options['confirmed_country'])
+                ? 'Направление — '.htmlspecialchars($options['confirmed_country'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'. ' : '';
+            return $country."Вылет в $month. Когда определитесь с днём, напишите число для поиска на сайте.";
+        }
+        if ($field === 'city' && !empty($options['unresolved_city'])) {
+            if (isset($options['city_choices'])) {
+                return 'Подскажите, какой город вылета вы имели в виду — '.implode(' или ', $options['city_choices']).'?';
+            }
+            if (isset($options['airport_code'])) {
+                $city = $options['airport_city'] ?? null;
+                $broader = $city ? ' Если подойдёт любой аэропорт города, напишите «'.$city.'».' : '';
+                return 'Для проверки вылета именно из аэропорта '.$options['airport_code'].' напишите «Позвать менеджера».'.$broader;
+            }
+        }
+        if ($field === 'country' && !empty($options['destination_alternatives'])) {
+            return 'Какое из двух направлений проверить первым? Напишите название.';
+        }
         $countryQuestion = !empty($options['country_explicit'])
             ? 'В какую страну хотите поехать?'
             : 'Куда хотите поехать?';
@@ -68,11 +97,18 @@ class MissingFieldQuestionService
         if (class_exists('MaxSearchApi')) {
             MaxSearchApi::setStatus($chatId, MaxSearchApi::$statusAi);
         }
+        if ($field === 'adults' && class_exists('RuntimeStorage', false) && RuntimeStorage::usesMysql()
+            && ($total = MaxSearchApi::getSavedData($chatId)['_pending_party_total'] ?? null)) {
+            if (isset($options['sol_input']) && !ConversationRecorder::solTurnCurrent($chatId,$options['sol_input'])) return false;
+            $limits = !empty($options['party_limits'])
+                ? 'Онлайн можно искать для 1–6 взрослых и до 3 детей. Для другого состава напишите «Позвать менеджера». ' : '';
+            return self::sendText($chatId, $limits."Всего туристов — $total. Сколько из них взрослых?");
+        }
         if ($field === 'date' && !empty($options['invalid_period'])) {
             return self::sendText($chatId, 'Уточните, пожалуйста, даты поездки. Напишите обе даты с годом.');
         }
-        if ($field === 'date' && class_exists('PendingMonthStore', false)
-            && ($choice = PendingMonthStore::get($chatId)['departure_choice'] ?? null)) {
+        $pending = $field === 'date' && class_exists('PendingMonthStore', false) ? PendingMonthStore::get($chatId) : [];
+        if ($choice = $pending['departure_choice'] ?? null) {
             $from = $choice['from'];
             $to = $choice['to'];
             if ($choice['kind'] === 'undecided') {
@@ -95,6 +131,13 @@ class MissingFieldQuestionService
             }
             $dates = $choice['kind'] === 'either' ? "$from или $to" : "с $from по $to";
             return self::sendText($chatId, "Вылет $dates. Какую дату выберем для первого просмотра на сайте? Если хотите сравнить даты с менеджером, напишите «Позвать менеджера».");
+        }
+        if (!empty($pending['month']) && empty($pending['requires_clarification'])
+            && empty($options['flexible_month']) && empty($options['ambiguous_range']) && empty($options['ambiguous_months'])
+            && $pending['year'] * 100 + $pending['month'] >= (int)date('Ym')) {
+            $months = [1=>'январе','феврале','марте','апреле','мае','июне','июле','августе','сентябре','октябре','ноябре','декабре'];
+            $options['departure_month'] = $months[$pending['month']];
+            unset($options['sol_question']);
         }
         if ($field === 'city' && empty($options['suppress_departure_suggestion']) && empty($options['unresolved_city']) && empty($options['departure_alternatives'])) {
             require_once __DIR__ . '/DepartureSuggestionService.php';

@@ -9,6 +9,24 @@ require_once __DIR__ . '/DialogueStateMachine.php';
  */
 class TourResultsService
 {
+    public const PREPARING_TEXT = '🔎 Готовлю ссылку на поиск по вашим параметрам…';
+
+    /** A search button on the outgoing screen, never a claim about the website. */
+    public static function hasSearchButton(array $model): bool
+    {
+        $url = $model['claim_url'] ?? null;
+        $button = $model['buttons'][0][0] ?? null;
+        if (($model['text'] ?? null) !== self::messageText() || !is_string($url)
+            || !filter_var($url, FILTER_VALIDATE_URL) || !str_starts_with($url, ProjectConfig::searchUrl().'?')
+            || !is_array($button) || empty($button['text']) || !is_string($button['text']) || trim($button['text']) === ''
+            || ($button['url'] ?? null) !== $url || array_key_exists('callback_data',$button)) return false;
+        // A contact keyboard replaces the inline keyboard in Telegram.
+        foreach ($model['buttons'] as $row) foreach ((array)$row as $item) {
+            if (!empty($item['request_contact'])) return false;
+        }
+        return true;
+    }
+
     public static function build($chatId, string $name = ''): array
     {
         $savedData = (array)MaxSearchApi::getSavedData($chatId);

@@ -70,16 +70,21 @@ final class ManagerGhostSignal
         $slept=false;
         try{
             $check=null;
+            $end=$this->deadline;
             if($receivedMs!==null&&$stillPending!==null){
                 $until=$receivedMs+self::CHECK_AT_MS-(int)floor(microtime(true)*1000);
+                // A notification can be lost between the one indexed probe and
+                // the authorized final read. Leave 160 ms for the browser.
+                $untilFinal=$until+100;
+                if($untilFinal>0)$end=min($end,hrtime(true)+$untilFinal*1000000);
                 if($until>0&&$until<=intdiv(self::WINDOW_NS,1000000)){
                     $target=hrtime(true)+$until*1000000;
-                    if($target+self::FINAL_READ_US*1000<$this->deadline)$check=$target;
+                    if($target+self::FINAL_READ_US*1000<$end)$check=$target;
                 }
             }
             while(!connection_aborted()&&session_status()!==PHP_SESSION_ACTIVE){
                 $now=hrtime(true);
-                $remaining=intdiv($this->deadline-$now,1000);
+                $remaining=intdiv($end-$now,1000);
                 if($remaining<=0||(@fstat($this->slot)['size']??null)!==self::TOPIC_BYTES)break;
                 if($check!==null){
                     if($now>=$check){

@@ -32,9 +32,9 @@ function cpeMessages(int $conversation): array {
 function cpeEventCount(int $conversation, string $type): int {
     global $pdo; $q = $pdo->prepare('SELECT COUNT(*) FROM conversation_events WHERE conversation_id=? AND event_type=?'); $q->execute([$conversation, $type]); return (int)$q->fetchColumn();
 }
-function cpeStartMax(int $user, string $payload, int $event = 1): void {
+function cpeStartMax(int $user, string $payload, int $event = 1, ?MaxMessengerAdapter $adapter = null): void {
     global $trafficFiles, $maxMessenger;
-    IntegrationRegistry::useMessenger($maxMessenger);
+    IntegrationRegistry::useMessenger($adapter??$maxMessenger);
     $trafficFiles[TrafficAttributionService::file(dirname(__DIR__), -$user)] = true;
     MaxUpdateHandler::handleStarted(['update_type' => 'bot_started', 'timestamp' => 1791960000000 + $event, 'payload' => $payload, 'user' => ['user_id' => $user, 'name' => 'Fixture Tourist']]);
 }
@@ -56,6 +56,45 @@ $application = new DialogueApplication(static function ($message, $incoming) use
 $dispatcher = new CpeDispatcher($application);
 
 try {
+    $entryConfig=ProjectConfig::all();
+    ProjectConfig::resetForTests(array_replace($entryConfig,['search'=>['base_domain'=>'https://review.example.test']]));
+    $reviewMax=new MaxMessengerAdapter(null,static function($chat,$text,$buttons) use (&$sent): bool {
+        $sent[]=['method'=>'max.sendWithButtons','payload'=>compact('chat','text','buttons')];
+        return true;
+    });
+    $reviewTelegram=new TelegramMessengerAdapter(static function($method,$payload) use (&$sent): bool {
+        $sent[]=compact('method','payload');
+        return true;
+    });
+    foreach (['max','telegram'] as $index=>$platform) {
+        $user=98910000+$index; $chat=$platform==='max'?-$user:$user;
+        MaxSearchApi::$missingNeeds[$chat]=['date'];
+        if ($platform==='max') cpeStartMax($user,$publications[$platform]['start_payload'],820+$index,$reviewMax);
+        else cpeStartTelegram($user,$publications[$platform]['start_payload'],$dispatcher,$reviewTelegram,820+$index);
+        $id=(int)cpeConversation($platform,$user)['id'];
+        $initial=array_values(array_filter(cpeMessages($id),static fn($m)=>$m['direction']==='outbound'));
+        $initialMeta=json_decode($initial[0]['metadata_json']??'{}',true);
+        $proof=NativeReviewEvidence::reply($platform,$initial[0]['text']??'',$initialMeta);
+        cpeCheck('source greeting keeps the actual trigger in its own mirror: '.$platform,
+            [$proof['trigger']??null,$proof['missing']??null],[$platform==='max'?'bot_started':'start',['date']]);
+        cpeCheck('no audit receipt on the wire: '.$platform,str_contains(json_encode(end($sent)),'quality_reply'),false);
+        IntegrationRegistry::useMessenger($platform==='max'?$reviewMax:$reviewTelegram);
+        $url=ProjectConfig::searchUrl(['country'=>4,'from'=>5]);
+        $model=['text'=>TourResultsService::messageText(),'claim_url'=>$url,'buttons'=>[[ButtonFactory::url('Варианты',$url)]]];
+        DialogueView::tourResults($chat,$model);
+        $rows=cpeMessages($id);
+        $last=end($rows);
+        $meta=json_decode($last['metadata_json'],true);
+        cpeCheck('successful result receipt omits the target: '.$platform,
+            [NativeReviewEvidence::reply($platform,$last['text'],$meta)['search_button']??null,
+                str_contains($last['metadata_json'],'review.example.test'),str_contains(json_encode(end($sent)),'quality_reply')],[true,false,false]);
+        IntegrationRegistry::useMessenger($platform==='max'
+            ?new MaxMessengerAdapter(null,static fn()=>false):new TelegramMessengerAdapter(static fn()=>false));
+        cpeCheck('failed transmission has no success evidence: '.$platform,
+            [DialogueView::tourResults($chat,$model),count(cpeMessages($id))],[false,count($rows)]);
+    }
+    ProjectConfig::resetForTests($entryConfig);
+    IntegrationRegistry::useMessenger($messenger);
     // Synthetic reference resolution: a follow-up comparison must receive the
     // immediately preceding choice, without importing another source entry.
     foreach (['max', 'telegram'] as $index=>$platform) {
@@ -242,9 +281,14 @@ try {
                 ['text'=>$caption,'format'=>'native','post_url'=>$url]);
         }
         $beforeSent=count($sent);$beforeResets=count(MaxSearchApi::$resets);$beforeApplied=count(MaxSearchApi::$needApplications);
-        if($platform==='max')cpeStartMax($user,$named[0]['start_payload'],8800+$index);
-        else cpeStartTelegram($user,$named[0]['start_payload'],$dispatcher,$messenger,8800+$index);
+        if($platform==='max')cpeStartMax($user,$named[0]['start_payload'],8800+$index,$reviewMax);
+        else cpeStartTelegram($user,$named[0]['start_payload'],$dispatcher,$reviewTelegram,8800+$index);
         $text=$sent[$beforeSent]['payload']['text']??'';
+        $rows=cpeMessages((int)cpeConversation($platform,$user)['id']);
+        $stored=end($rows);
+        $proof=NativeReviewEvidence::reply($platform,$text,json_decode($stored['metadata_json'],true));
+        cpeCheck('hotel choice screen keeps its own start evidence: '.$platform,
+            $proof['trigger']??null,$platform==='max'?'bot_started':'start');
         cpeCheck('actual current post names hotel before entry ledger write: '.$platform,str_contains($text,'Rixos Premium Seagate'),true);
         cpeCheck('current hotel entry asks intent before trip details: '.$platform,str_contains($text,'или подобрать другой отель?')&&!str_contains($text,'Когда планируете')&&!str_contains($text,'взросл'),true);
         cpeCheck('post dates and party do not mutate tourist needs: '.$platform,[MaxSearchApi::$needContexts[$chat],count(MaxSearchApi::$needApplications),count(MaxSearchApi::$resets)],[$known,$beforeApplied,$beforeResets]);

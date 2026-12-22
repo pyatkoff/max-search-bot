@@ -832,6 +832,38 @@ INSERT INTO catalog_countries VALUES(1,'Египет',1),(4,'Турция',1),(9
             && array_column($otherCity['departures'],'departure_id')===[1]
             && $catalogReader->invoke(null,[],$sameSecond)['departures']===[]
             && $catalogReader->invoke(null,['из Краснодара'],$sameSecond)===$firstCity);
+        $geoPdo=draftContextFixture();
+        $geoPdo->exec("UPDATE messages SET sender_type='ai',direction='outbound',text='Из какого города планируете вылет?' WHERE id=1");
+        foreach (['Мск','Из Мск в 14:00 МСК','из SVO','в 10:00 МСК','летим с внучкой','из Владика','Вылет из Мск в Турцию?', 'из МСК, вдвоём'] as $i=>$text) {
+            $geoPdo->prepare('UPDATE messages SET text=? WHERE id=2')->execute([$text]);
+            $geoSnapshot=draftContextCapture($geoPdo);
+            $geoRefs=$geoSnapshot['reference_context']->forContext($geoSnapshot['context']);
+            $fact=$geoRefs['request_state']['geography'][0]??[];
+            $selected=array_column($geoRefs['travel_reference']['departures'],'departure_id');
+            $compact=ManagerAiDraftService::fastContext(draftWorkingInput($geoSnapshot)['context']);
+            draftContextCheck('geography survives fast context projection '.$i,
+                ($compact['request_state']??null)===($geoRefs['request_state']??null));
+            draftContextCheck('geography in authorized draft snapshot '.$i, match($i){
+                0,1,6,7=>(bool)($fact['question']??false)===($i===6)&&($fact['departure_city']??null)==='Москва'&&$selected===[1]&&$fact['message_id']===2,
+                2=>($fact['departure_airport']??null)==='SVO'&&$selected===[1]&&!isset($fact['departure_city']),
+                3,4=>!isset($geoRefs['request_state'])&&$selected===[],
+                5=>count($fact['clarify']??[])===2&&$selected===[],
+            });
+        }
+        $turns=[
+            ['id'=>1,'sender_type'=>'customer','text'=>'Летим из Мск'],
+            ['id'=>2,'sender_type'=>'customer','text'=>'/start'],
+            ['id'=>3,'sender_type'=>'customer','text'=>'Хочу в Египет'],
+        ];
+        draftContextCheck('prior departure stays behind the new entry',TravelRequestGeography::history($turns,0)===[]);
+        unset($turns[1]);
+        draftContextCheck('prior departure stays behind a new request',TravelRequestGeography::history(array_values($turns),3)===[]);
+        $geoPdo->exec("UPDATE messages SET text='Куда хотите поехать?' WHERE id=1");
+        $geoPdo->exec("UPDATE messages SET text='Мск' WHERE id=2");
+        $geoSnapshot=draftContextCapture($geoPdo);
+        draftContextCheck('a bare destination answer cannot select Moscow departure',
+            !isset($geoSnapshot['reference_context']->forContext($geoSnapshot['context'])['request_state']));
+        (new ReflectionProperty(ConversationDb::class,'pdo'))->setValue(null,$pdo);
         $staleCatalog=$catalogReader->invoke(null,['из Краснодара'],time()+86401);
         draftContextCheck('a readable old catalogue is explicitly stale',
             $staleCatalog['status']==='available' && $staleCatalog['catalog_stale']);

@@ -127,6 +127,16 @@ reason_code — один главный наблюдаемый сигнал: bro
 DIALOGUE;
         }
 
+        if ($solDialogue) {
+            require_once dirname(__DIR__).'/services/TravelRequestGeography.php';
+            unset($current['request_state']);
+            $geo = TravelRequestGeography::turn($message, ($current['_missing_needs'][0] ?? '') === 'city');
+            if ($geo) {
+                $current['request_state'] = ['geography'=>[$geo]];
+                $instructions .= "\n\n".TravelRequestGeography::RULES;
+            }
+        }
+
         return AiClient::requestJson($instructions, [
             'message' => $message,
             'current' => $current,

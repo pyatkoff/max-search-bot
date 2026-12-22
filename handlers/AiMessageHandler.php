@@ -162,6 +162,19 @@ class AiMessageHandler
                 if ($solInput !== null && !ConversationRecorder::solTurnCurrent($chat_id, $solInput)) return;
                 if ($solInput !== null) require_once __DIR__.'/../services/SolDialogueText.php';
 
+                // Only an answer to the adults question gives meaning to a bare leading count.
+                // Keep all three facts together even when a model would return counts alone.
+                if (!$compoundFieldAnswer && $firstMissing === 'adults' && ($missingBeforeTurn[0] ?? '') === 'adults'
+                    && ($party = NeedValueResolver::partyBreakdown($userText, null)) !== null) {
+                    $applied = NeedApplicationService::applyParameters($chat_id, $party);
+                    $current = MaxSearchApi::getAiSearchContext($chat_id);
+                    $confirmedFacts += self::confirmedLocalFacts($party, $applied, $current);
+                    if (!array_diff_key($party, $confirmedFacts)) {
+                        NeedProgressionService::advance($chat_id, ['sol_input'=>$solInput,'source_need_applied'=>true]);
+                        return;
+                    }
+                }
+
                 // Если сейчас не хватает возраста детей, короткий ответ проходит через
                 // общий deterministic resolver/application/progression pipeline.
                 if (!$compoundFieldAnswer && in_array('child_ages', $missingNow, true)
@@ -182,6 +195,24 @@ class AiMessageHandler
                 // anchoring and remote inference, but retain independent facts
                 // before asking for the one unresolved date.
                 $dateContext = AiDateContextService::resolveLocal($chat_id, $userText);
+                // A day in the date slot must not become an adult count or a guessed date.
+                if ($firstMissing === 'date' && ($missingBeforeTurn[0] ?? '') === 'date' && !empty($dateContext['day_only'])) {
+                    MissingFieldQuestionService::send($chat_id, 'date', ['day_only'=>$dateContext['day_only'], 'sol_input'=>$solInput]);
+                    return;
+                }
+                $pendingMonth = in_array('date', $missingNow, true) && !empty($dateContext['pending_month']);
+                if ($pendingMonth && $firstMissing === 'date') {
+                    // The controller has already resolved a bare country. Neither
+                    // a destination correction nor a deferral selects a day.
+                    $country = (string)($current['country'] ?? '');
+                    $countryAnswer = $country !== '' && preg_match('/\A'.preg_quote($country,'/').'[.!]?\z/ui', $userText);
+                    if ($countryAnswer || preg_match('/\A(?:(?:точн(?:о|ее)|пока|ещ[её])\s+){0,2}не\s+зна(?:ю|ем)[.!…]*\z/ui', $userText)) {
+                        $options = $countryAnswer ? ['confirmed_country'=>$country] : ['date_later'=>true];
+                        if ($solInput !== null) $options['sol_input'] = $solInput;
+                        MissingFieldQuestionService::send($chat_id, 'date', $options);
+                        return;
+                    }
+                }
                 if (!empty($dateContext['ambiguous_months']) || !empty($dateContext['ambiguous_range'])) {
                     $explicitParams = LocalAiFallbackService::parameters($userText, $current);
                     // Departure has its own explicit resolver. Never seed the
@@ -232,7 +263,7 @@ class AiMessageHandler
                                 return;
                             }
                         }
-                        MissingFieldQuestionService::send($chat_id, 'city', ['unresolved_city'=>true]);
+                        MissingFieldQuestionService::send($chat_id, 'city', DepartureCityResolver::clarificationOptions($userText));
                         return;
                     }
                 }
@@ -395,12 +426,13 @@ class AiMessageHandler
                             'Сейчас не получилось ответить. Попробуйте, пожалуйста, ещё раз.');
                         return;
                     }
-                    MissingFieldQuestionService::sendForMissing($chat_id, $missingAfterError, $durationOptions);
+                    MissingFieldQuestionService::sendForMissing($chat_id, $missingAfterError,
+                        ['month_only'=>!empty($dateContext['month_only'])] + $durationOptions);
                     return;
                 }
 
                 $params = is_array($ai['parameters'] ?? null) ? $ai['parameters'] : [];
-                $params = AiDateContextService::applyAiGuard($chat_id, $userText, $params);
+                $params = AiDateContextService::applyAiGuard($chat_id, $userText, $params, $pendingMonth);
                 // These explicit values were applied and read back in this
                 // turn. Do not let model defaults overwrite them or write them
                 // again merely because the remaining request needed inference.
@@ -411,7 +443,7 @@ class AiMessageHandler
                 // Keep interpretation in the same router and mutations in Need*.
                 if (($sourceQualification || $sol) && in_array($ai['intent'] ?? '', ['question','stop'], true)) {
                     $stopped=($ai['intent']??'')==='stop';
-                    $questionParams=AiDateContextService::applyAiGuard($chat_id,$userText,$sourceRawParams);
+                    $questionParams=AiDateContextService::applyAiGuard($chat_id,$userText,$sourceRawParams,$pendingMonth);
                     $questionParams=array_diff_key($questionParams,$confirmedFacts);
                     if(!$stopped&&$questionParams)NeedApplicationService::applyParameters($chat_id,$questionParams);
                     // The last need may arrive together with a request for
@@ -437,6 +469,7 @@ class AiMessageHandler
 
                 AiRuntimeLogger::debug("ROUTE AFTER AI: APPLY_PARAMETERS\n");
                 $questionOptions=['country_explicit'=>true] + $durationOptions;
+                if (!empty($dateContext['month_only'])) $questionOptions['month_only'] = true;
                 // If the named departure cannot be applied, explain that result
                 // instead of asking the same initial question. Progression still
                 // decides whether city remains missing after canonical application.

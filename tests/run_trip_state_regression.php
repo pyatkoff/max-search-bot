@@ -38,6 +38,28 @@ $status = [
     'date'=>73,
 ];
 
+$geo = TripStateService::fromLegacyAiContext(['city'=>'Мск'], static fn($c)=>$c==='Москва'?['ID'=>37]:false);
+tsCheck('current departure alias resolves through the supplied directory', $geo['departure'], ['city_id'=>37,'city'=>'Москва']);
+$geo = TripStateMerger::merge($geo, ['departure.city'=>'Екб']);
+tsCheck('correction resolves the name without inheriting the old id', $geo['departure'], ['city_id'=>null,'city'=>'Екатеринбург']);
+$geo = TripStateMerger::merge($geo, ['departure.city'=>'SVO']);
+tsCheck('explicit airport survives a field change without enabling a whole-city search', $geo['departure']['airport_iata']??null, 'SVO');
+tsCheck('airport does not reuse departure id', $geo['departure']['city_id'], null);
+$flat = TripStateService::toLegacyAiContext($geo);
+tsCheck('airport is never written as a city', [$flat['city']??null,$flat['departure_airport']??null], [null,'SVO']);
+$together = TripStateService::fromLegacyAiContext(['city'=>'Мск','departure_airport'=>'SVO'],static fn()=>['ID'=>1]);
+tsCheck('even with a matching city an airport limit cannot turn into a general city search',
+    $together['departure'], ['city_id'=>null,'city'=>'Москва','airport_iata'=>'SVO']);
+tsCheck('directory-only update does not release airport restriction',
+    TripStateMerger::merge($together,['departure.city_id'=>1])['departure'],$together['departure']);
+$back = TripStateService::fromLegacyAiContext($flat);
+tsCheck('airport round trip survives an unrelated correction',
+    TripStateMerger::merge($back,['adults'=>2])['departure'],$geo['departure']);
+require_once __DIR__.'/../services/ManagerSummaryService.php';
+tsCheck('manager sees the airport restriction',str_contains(ManagerSummaryService::build($geo),'SVO'),true);
+$geo = TripStateMerger::merge($geo, ['city'=>'Казань']);
+tsCheck('city correction drops obsolete airport', array_key_exists('airport_iata',$geo['departure']), false);
+
 $saved = [
     65=>17,
     66=>4,

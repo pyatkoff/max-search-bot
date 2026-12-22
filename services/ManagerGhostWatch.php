@@ -57,7 +57,14 @@ final class ManagerGhostWatch
         $signal=$awaitReady&&$foreground&&$displayed>0&&$owner===$actor&&$canPreview
             ?ManagerGhostSignal::listen($cid,$owner):null;
         $binding=$owner>0?"c.status='manager' AND c.manager_id=?":"c.status='waiting_manager' AND c.manager_id IS NULL";
-        $q=$pdo->prepare("SELECT m.id,m.sender_type FROM conversations c
+        $driver=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $customer=ManagerPreparationEligibility::customerSql('m',$driver);
+        // Check for small service events in the ordinary indexed read.
+        // Skip JSON parsing on large attachments during polling.
+        $q=$pdo->prepare("SELECT m.id,m.sender_type,
+                CASE WHEN m.sender_type='customer' AND m.direction='inbound' AND m.channel=c.channel AND LENGTH(m.metadata_json)<=4096
+                    THEN CASE WHEN $customer THEN 0 ELSE 1 END END AS service_event
+            FROM conversations c
             LEFT JOIN messages m ON m.id=(SELECT MAX(t.id) FROM messages t WHERE t.conversation_id=c.id)
             WHERE c.id=? AND c.project_key='anytour' AND c.is_test=0 AND $binding");
         $q->execute($owner>0?[$cid,$owner]:[$cid]);
@@ -75,8 +82,13 @@ final class ManagerGhostWatch
             require_once __DIR__.'/ManagerPreparedReplyService.php';
             $receipt=$latest['sender_type']==='ai'?ManagerGhostHandoff::input($pdo,$cid,$displayed):null;
             $input=$receipt??$displayed;
-            if($receipt===null&&$latest['sender_type']!=='customer'){
-                $q=$pdo->prepare('SELECT '.ManagerPreparationEligibility::latestSql('?',$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)));
+            if($latest['service_event']){
+                // Match the source question, keeping latest_message_id bound
+                // to the click that was already in the generation snapshot.
+                $input=self::questionBeforeClick($pdo,$cid,$displayed,$driver);
+                if(!$input)return compact('changed','ready');
+            }elseif($receipt===null&&$latest['sender_type']!=='customer'){
+                $q=$pdo->prepare('SELECT '.ManagerPreparationEligibility::latestSql('?',$driver));
                 $q->execute([$cid]);
                 $input=(int)$q->fetchColumn();
                 $q->closeCursor();
@@ -129,6 +141,26 @@ final class ManagerGhostWatch
             }
         }
         return compact('changed','ready');
+    }
+
+    /** Only an adjacent, same-channel click about the current selection can wake a read. */
+    private static function questionBeforeClick(PDO $pdo,int $cid,int $tip,string $driver): ?int
+    {
+        $customer=ManagerPreparationEligibility::customerSql('p',$driver);
+        $q=$pdo->prepare("SELECT p.id,m.text,m.metadata_json FROM messages m
+            JOIN messages p ON p.id=(SELECT MAX(t.id) FROM messages t WHERE t.conversation_id=m.conversation_id AND t.id<m.id)
+            WHERE m.id=? AND m.conversation_id=? AND m.direction='inbound' AND m.sender_type='customer'
+            AND LENGTH(m.text)<=256 AND LENGTH(m.metadata_json)<=4096 AND p.channel=m.channel AND $customer");
+        $q->execute([$tip,$cid]);
+        $row=$q->fetch(PDO::FETCH_ASSOC);
+        $q->closeCursor();
+        if(!$row)return null;
+        $meta=json_decode($row['metadata_json'],true,32);
+        if(($meta['type']??null)!=='callback'||!empty($meta['is_bot']))return null;
+        require_once __DIR__.'/CallbackGeneration.php';
+        $button=CallbackGeneration::base($row['text']);
+        return str_starts_with($button,'tour_like_')||in_array($button,['manager_request','manager_after_tours','tours_checked','tours_found'],true)
+            ?(int)$row['id']:null;
     }
 
     /** Recording gates admission. Only a verified webhook clock starts the delivery deadline. */

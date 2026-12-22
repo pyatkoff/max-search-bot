@@ -40,9 +40,15 @@ final class ManagerAiDraftPhotoContext
         // A missing photo transport must never disable the canonical text path.
         if (!in_array($this->channel,['max','telegram'],true)) return ['context'=>$context,'images'=>[]];
         $images=[];$evidence=[];$read=[];$bytes=0;$started=microtime(true);
+        // Keep post-first evidence order. Only Fast may reserve every attempt for
+        // a full album on the current question, without probing the post first.
+        $first=0;
+        if ($budget!==null && isset($context['as_of_message_id']) && ($this->sources[0]['kind']??null)==='origin_post'
+            && array_column(array_slice($this->sources,1,self::MAX_IMAGES),'message_id')
+                ===array_fill(0,self::MAX_IMAGES,$context['as_of_message_id'])) $first=1;
         foreach ($this->sources as $position=>$source) {
             $row=$source;unset($row['media_count']);$row['status']='unavailable';
-            if ($position>=self::MAX_IMAGES || microtime(true)-$started>=18 || $budget?->remainingMilliseconds()===0) {
+            if ($position<$first || $position>=$first+self::MAX_IMAGES || microtime(true)-$started>=18 || $budget?->remainingMilliseconds()===0) {
                 $row['status']='omitted';$evidence[]=$row;continue;
             }
             $file=null;

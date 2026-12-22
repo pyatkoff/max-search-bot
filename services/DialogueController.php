@@ -108,6 +108,8 @@ class DialogueController
             && MaxSearchApi::getLastClaimForChat($chatId)) {
             return DialogueView::tourLinkHelp($chatId);
         }
+        if ($status == MaxSearchApi::$statusCheck && MaxSearchApi::getEditMode($chatId) === ''
+            && AiShortAnswerHandler::handlePartyCorrection($chatId, $plainText)) return true;
         // Keep explicit window corrections on the same path after a preview.
         // The budget handler also admits an explicit amount with a bounded date pair.
         if ($status == MaxSearchApi::$statusCheck && MaxSearchApi::getEditMode($chatId) === ''
@@ -169,6 +171,16 @@ class DialogueController
                 MissingFieldQuestionService::send($chatId, 'city', ['departure_alternatives'=>true]);
                 return true;
             }
+            // Ask before either geographic resolver or model defaults can commit one of the two places.
+            if (in_array('country', $missing, true) && DestinationResolver::isDestinationPair($plainText)
+                && MaxSearchApi::getEditMode($chatId) === '' && ProjectConfig::projectId() === 'anytour'
+                && (($missing[0] ?? '') === 'country'
+                    || (($missing[0] ?? '') === 'city' && SourceHandlingService::wantsAnotherHotel($chatId)))) {
+                $input = is_callable([ConversationRecorder::class, 'solInputId']) ? ConversationRecorder::solInputId($chatId) : null;
+                if ($input !== null && !ConversationRecorder::solTurnCurrent($chatId, $input)) return true;
+                MissingFieldQuestionService::send($chatId, 'country', ['destination_alternatives'=>true, 'sol_input'=>$input]);
+                return true;
+            }
             $departure = DepartureCityResolver::resolveAndStore($chatId, $text, ($missing[0] ?? '') === 'city');
             if (!empty($departure['field_answer'])) {
                 NeedProgressionService::advance($chatId);
@@ -190,7 +202,9 @@ class DialogueController
                     ) ?? $text;
                 }
                 DestinationAreaResolver::resolveAndStore($chatId, $destinationText);
-                DestinationResolver::resolveAndStore($chatId, $destinationText);
+                DestinationResolver::resolveAndStore($chatId, $destinationText,
+                    destinationAnswer: ($missing[0] ?? '') === 'country' && $destinationText === $text
+                    && ProjectConfig::projectId() === 'anytour');
             }
 
             // Freeze the source before the independent extraction can wait on its provider.
@@ -204,6 +218,10 @@ class DialogueController
             return true;
         }
 
+        if (in_array((int)$status, [MaxSearchApi::$statusChild, MaxSearchApi::$statusAge, MaxSearchApi::$statusStars,
+                MaxSearchApi::$statusMeal, MaxSearchApi::$statusNights, MaxSearchApi::$statusDate], true)
+            && MaxSearchApi::getEditMode($chatId) === ''
+            && AiShortAnswerHandler::handlePartyCorrection($chatId, $plainText)) return true;
         StateMessageHandler::handle($message, $chatId, $status);
         return true;
     }

@@ -661,9 +661,15 @@ function preparedReplyRun(): void
     require_once __DIR__.'/support/ghost-newer-input.php';
     preparedReplyGhostRecovery();
     require __DIR__.'/support/ghost-before-handoff.php';
+    require __DIR__.'/support/ghost-deadline.php';
+    require __DIR__.'/support/ghost-capacity.php';
     require __DIR__.'/support/ghost-quick-reply.php';
+    require __DIR__.'/support/ghost-party-clarification.php';
     require __DIR__.'/support/ghost-direct-reply.php';
     require __DIR__.'/support/ghost-offer-change.php';
+    require __DIR__.'/support/ghost-offer-followup.php';
+    require_once __DIR__.'/support/ghost-departure-followup.php';
+    ghostDepartureFollowupChecks();
     require_once __DIR__.'/support/ghost-focus.php';
     preparedReplyGhostFocus();
     require __DIR__.'/support/ghost-signal.php';

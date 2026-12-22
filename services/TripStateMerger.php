@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/TripBudgetPolicy.php';
+require_once __DIR__ . '/TravelRequestGeography.php';
 
 class TripStateMerger
 {
@@ -16,6 +17,19 @@ class TripStateMerger
             if ($path === null) continue;
             $normalizedChanges[$path] = $value;
         }
+
+        if (array_key_exists('departure.city', $normalizedChanges)) {
+            unset($state['departure']['airport_iata']);
+            if (is_string($normalizedChanges['departure.city'])) {
+                $departure = TravelRequestGeography::departure($normalizedChanges['departure.city']);
+                $normalizedChanges['departure.city'] = $departure['city'];
+                if (isset($departure['airport_iata'])) {
+                    $state['departure']['airport_iata'] = $departure['airport_iata'];
+                }
+            }
+        }
+        // A directory refresh alone cannot lift a specific airport restriction.
+        if (isset($state['departure']['airport_iata'])) $normalizedChanges['departure.city_id'] = null;
 
         // A changed directory name must never keep an id that belonged to the
         // previous city/country. If the resolver supplied a fresh id in the same
