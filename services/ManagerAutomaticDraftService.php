@@ -147,7 +147,7 @@ final class ManagerAutomaticDraftService
                 }
                 $valid=self::valid($proposal,$context);
                 $quick=$candidate['proposal']??$candidate['after_empty']??null;
-                $holding=$valid&&$gate['immediate']&&self::holdingReply($proposal);
+                $holding=$valid&&$gate['immediate']&&self::holdingReply($proposal,$candidate);
                 if($holding)$valid=false;
                 if($quick===null&&$gate['immediate']&&!$valid&&!$images&&empty($context['history_incomplete'])){
                     try{
@@ -171,7 +171,7 @@ final class ManagerAutomaticDraftService
                             return compact('state','calls','fallback');
                         }
                         $proposal=self::projectCompact($result,$context,true);
-                        $valid=self::valid($proposal,$context)&&(!$gate['immediate']||!self::holdingReply($proposal));
+                        $valid=self::valid($proposal,$context)&&(!$gate['immediate']||!self::holdingReply($proposal,$candidate));
                     }
                 }
                 // A verified local answer survives the deadline and a failed backup.
@@ -358,9 +358,10 @@ final class ManagerAutomaticDraftService
 
     /** Only full holding phrases. A reply containing facts or a useful
      * follow-up is never suppressed just because it starts the same way. */
-    private static function holdingReply(array $proposal): bool
+    private static function holdingReply(array $proposal,?array $candidate=null): bool
     {
         if(!$proposal['should_draft'])return false;
+        if(!empty($candidate['ambiguous_period'])&&ManagerGhostQuickReply::priceRecap($proposal))return true;
         $text=trim($proposal['draft']);
         return preg_match('~\A(?:(?:понял[аи]?|хорошо|конечно|спасибо)[\s,!.]+)?(?:'
             .'(?:(?:сейчас|уже)\s+)?(?:проверю|уточню|посмотрю|проверяю|уточняю|смотрю)'

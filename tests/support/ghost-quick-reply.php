@@ -616,3 +616,96 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
         }
     }finally{HotelDatabase::resetForTests();}
 })();
+
+// A new quote after a manager's route suggestion. The first button is outside the active exchange.
+(static function():void {
+    require_once dirname(__DIR__,2).'/services/MissingFieldQuestionService.php';
+    $year=(int)date('Y')+1;
+    $turns=[
+        ['customer','Нажата кнопка «В этот отель»'],
+        ['customer','Вылет из Казани, отдых в Египте'],
+        ['ai','Сколько лет детям?'],['customer','8 лет'],
+        ['ai',MissingFieldQuestionService::question('nights')],['customer','9'],
+        ['ai',ManagerRequestService::onlineMessageText()],
+        ['manager','Из Казани в Египет рейсов нет. Из Самары вылет рассматриваете?'],
+        ['customer',"Рассчитайте стоимость тура в Таиланд с 26.12.$year по 02.01\n2 взрослых\n1 ребёнок"],
+    ];
+    $recap='Для расчёта тура в Таиланд из Казани с 26.12 по 02.01 на двоих взрослых и ребёнка нужно проверить рейсы, размещение и стоимость.';
+    $useful='Хотите вернуться из Таиланда 2 января или это последний день для вылета?';
+    foreach(['max','telegram'] as $channel){
+        foreach(['recap','useful','empty','timeout','stop','backup_recap','backup_useful','backup_stop'] as $case){
+            $pdo=preparedReplyFixture($channel);
+            $pdo->mutate("UPDATE conversations SET lead_stage_key='clarifying' WHERE id=101");
+            $pdo->mutate('DELETE FROM messages');
+            $now=ManagerGhostTriggerLatency::now();
+            $stamp=ManagerAutomaticDraftDispatch::stampWebhookMessage(['type'=>'message','_ghost_quiet_ms'=>0],$now-10,$now-20);
+            foreach($turns as $i=>[$sender,$text]){
+                $id=$i+1;
+                $direction=$sender==='customer'?'inbound':'outbound';
+                $meta=match($id){1=>['type'=>'callback'],9=>$stamp,default=>['type'=>'message']};
+                $pdo->mutate("INSERT INTO messages VALUES($id,101,'$direction','$sender',".$pdo->quote($text).",'".gmdate('Y-m-d H:i:s')."','$channel',".$pdo->quote(json_encode($meta,JSON_THROW_ON_ERROR)).",NULL,'synthetic$id')");
+            }
+            $before=preparedReplySourceState($pdo);
+            $job=ManagerAutomaticDraftService::request(101,9);
+            $model=match($case){'recap','backup_recap'=>$recap,'useful','backup_useful'=>$useful,default=>null};
+            $stop=in_array($case,['stop','backup_stop'],true);
+            $backup=str_starts_with($case,'backup_');
+            $reply=['next_action'=>$stop?'no_contact':'prepare_selection','draft'=>$model];
+            $sol=static function($rules,$context)use(&$input,&$instructions,$case,$backup,$reply){
+                $input=$context;
+                $instructions=$rules;
+                return $backup?[]:($case==='timeout'?['_error'=>'provider_timeout']:$reply);
+            };
+            $run=ManagerAutomaticDraftService::run($job,true,$sol,static fn()=>$reply+['rationale'=>'Сверка условий вылета.']);
+            $m2=ManagerAutomaticDraftService::suggestion(101,1,9);
+            $m3=Manager3ConversationSnapshot::read(101,static fn():int=>1)['ghost_audit']??null;
+            $local=!$stop&&$model!==$useful;
+            $draft=$m2['draft']??null;
+            $kind=$pdo->query('SELECT result_kind FROM manager_ghost_modes')->fetchColumn();
+            preparedReplyCheck("new quote $channel $case resolves a conflicting range in both cabinets",
+                $run['state']==='ready'&&$run['calls']===($backup?2:1)&&$run['fallback']===(int)($local||$backup)
+                &&$kind===($stop?'no_draft':($local||$backup?'fallback':'sol'))
+                &&($local?str_contains($draft??'','9 ночей')&&str_contains($draft,'26.12')&&str_contains($draft,'02.01')
+                    &&str_contains($draft,'вылет')&&str_contains($draft,'?')&&!preg_match('/Казани|Самары|возраст|бюджет/ui',$draft)
+                    :$draft===($stop?null:$useful))
+                &&($m3['draft']??null)===$draft&&$before===preparedReplySourceState($pdo));
+        }
+    }
+    preparedReplyCheck('the active Sol prompt distinguishes a new range from the earlier duration',
+        str_contains($instructions,'числом ночей из анкеты')&&str_contains($instructions,'Предложенный город требует согласия'));
+    $change=static function(string $request)use($input):array{
+        $changed=$input;
+        $changed['messages'][8]['text']=$request;
+        return $changed;
+    };
+    $period="с 14.06.$year по 18.06";
+    $request="Рассчитать стоимость тура во Вьетнам $period\n4 взрослых\n1 детей";
+    $other=$change($request);
+    $other['messages'][6]['text']=ManagerRequestService::outsideHoursMessageText();
+    $other['messages'][5]['text']='на 3 ночи';
+    $other['photo_evidence']=[['status'=>'unavailable']];
+    $result=ManagerGhostQuickReply::candidate($other,9);
+    preparedReplyCheck('a different route and night count work after an off-hours handoff and earlier button',
+        str_contains($result['after_empty']['draft']??'','во Вьетнам')
+        &&str_contains($result['after_empty']['draft'],'на 3 ночи?')
+        &&$result['after_empty']['evidence_message_ids']===[5,6,7,8,9]);
+    $plain=['next_action'=>'check_offer','draft'=>'Для расчёта тура во Вьетнам из Уфы с 14.06 по 18.06 на четверых взрослых и ребёнка нужно проверить рейсы, доступное размещение и общую стоимость.'];
+    preparedReplyCheck('an isolated list of checks is a recap but additions, promises and questions survive',
+        ManagerGhostQuickReply::priceRecap($plain)
+        &&!ManagerGhostQuickReply::priceRecap(['draft'=>$plain['draft'].' Вам важен прямой рейс?']+$plain)
+        &&!ManagerGhostQuickReply::priceRecap(['draft'=>$plain['draft'].' Обратный рейс будет на другую дату.']+$plain)
+        &&!ManagerGhostQuickReply::priceRecap(['manager_promises'=>[1]]+$plain));
+    foreach(["с 14.06.$year по 23.06","с 31.06.$year по 02.07",'с 12.02.2001 по 14.02',
+        "с вылетом в любой день $period","$period на 6 ночей","$period с возвратом 18.06",
+        "$period, не пишите","$period, готов бронировать","$period, бюджет до 200 тысяч"] as $i=>$value){
+        preparedReplyCheck("no automatic period question for clear, invalid or qualified dates $i",
+            ManagerGhostQuickReply::candidate($change(str_replace($period,$value,$request)),9)===null);
+    }
+    foreach(['history_incomplete'=>true,'media_unread'=>true,'selections_link_unread'=>true,
+        'ghost_trip_state'=>['crm_stage'=>'clarifying','boundary_message_id'=>6],
+        'working_selection'=>['status'=>'available'],'request_profile'=>['status'=>'fresh']] as $key=>$v){
+        preparedReplyCheck("no automatic period question with $key",ManagerGhostQuickReply::candidate([$key=>$v]+$other,9)===null);
+    }
+    $other['messages'][5]['text']='3 или 8';
+    preparedReplyCheck('never resolve an ambiguous earlier night count',ManagerGhostQuickReply::candidate($other,9)===null);
+})();

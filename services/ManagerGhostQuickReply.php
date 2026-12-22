@@ -108,6 +108,10 @@ final class ManagerGhostQuickReply
             ||!is_array($context['messages']??null)||!array_is_list($context['messages'])||count($context['messages'])>120)return null;
         $sentLink=ManagerGhostOfferChange::linkedTurn($context,$inputId);
         if(($context['selections_link_unread']??null)!==false&&$sentLink===null)return null;
+        if($action===null&&$imageCount===0&&$sentLink===null){
+            $period=self::periodQuestion($context,$inputId);
+            if($period!==null)return ['after_empty'=>$period,'ambiguous_period'=>true];
+        }
         $rows=[];$last=0;
         foreach($context['messages'] as $row){
             $id=$row['id']??null;
@@ -194,6 +198,75 @@ final class ManagerGhostQuickReply
         $text=preg_replace('/\A(?:здравствуйте|добрый (?:день|вечер)|доброе утро|привет)(?:[,.! ]+|\z)/u','',$text);
         $text=preg_replace('/\A(?:подскажите|скажите)(?:,? пожалуйста)?[, ]+/u','',$text);
         return rtrim($text,' .!?');
+    }
+
+    /** Only the uninterrupted exchange after the nights question is evidence here.
+     * Earlier entry buttons cannot decide the meaning of a new range. */
+    private static function periodQuestion(array $context,int $inputId): ?array
+    {
+        $state=$context['ghost_trip_state']??[];
+        if(($context['as_of_message_id']??null)!==$inputId||($context['media_unread']??null)!==false
+            ||!in_array($state['crm_stage']??null,['new','clarifying','working'],true)
+            ||!empty($state['sent_card_message_ids'])||!empty($state['sent_link_message_ids'])
+            ||!empty($state['priced_draft_variants'])||!empty($context['working_selection'])
+            ||!empty($context['selection_snapshots'])||!empty($context['request_profile']))return null;
+        $messages=$context['messages'];
+        $input=array_pop($messages);
+        $manager=array_pop($messages);
+        if(($input['id']??null)!==$inputId||($input['sender_type']??null)!=='customer'
+            ||($manager['sender_type']??null)!=='manager'||strlen($input['text'])>512)return null;
+        $text=self::normalize($input['text']);
+        if(!preg_match('~\A(?:рассчитать|рассчитайте|посчитайте|посчитать|сколько стоит) (?:стоимость )?тур[а]? '
+            .'((?:в|во|на) [а-я]+) (с [\d./]+ по [\d./]+)'
+            .'(?:,? (?:на )?[1-9] взросл(?:ый|ых|ого)(?:,? (?:и )?[1-9] (?:детей|ребенка|ребенок))?)?\z~uD',$text,$m)
+            ||($destination=self::flightDestination($m[1]))===null)return null;
+        $handoff=end($messages);
+        if(in_array($handoff['sender_type']??null,['ai','system'],true)&&self::handoff($handoff['text']))array_pop($messages);
+        $duration=array_pop($messages);
+        $ask=array_pop($messages);
+        require_once __DIR__.'/MissingFieldQuestionService.php';
+        if(($duration['sender_type']??null)!=='customer'||($ask['sender_type']??null)!=='ai'
+            ||trim($ask['text'])!==MissingFieldQuestionService::question('nights'))return null;
+        $ids=[];
+        $last=$state['boundary_message_id']??0;
+        foreach(array_slice($context['messages'],count($messages)) as $row){
+            if(!is_int($row['id'])||$row['id']<=$last||($row['event_type']??'message')!=='message'
+                ||!empty($row['text_truncated'])||!empty($row['media_unread'])||!empty($row['links_redacted'])
+                ||!empty($row['selections_link_unread']))return null;
+            $ids[]=$last=$row['id'];
+        }
+        require_once __DIR__.'/DateParser.php';
+        require_once __DIR__.'/NativeDateService.php';
+        require_once __DIR__.'/NightsParser.php';
+        $range=DateParser::numericPeriod($m[2]);
+        $duration=NightsParser::parse($duration['text']);
+        if(($range['kind']??null)!=='undecided'||!NativeDateService::isTodayOrFuture($range['from'])
+            ||!ctype_digit($duration))return null;
+        $n=(int)$duration;
+        $days=(new DateTimeImmutable($range['from']))->diff(new DateTimeImmutable($range['to']))->days;
+        if($days===$n||$days>31)return null;
+        $unit=self::nightUnit($n);
+        $draft="Уточните, пожалуйста, $m[2] — это даты всей поездки $destination или в любой из этих дней можно вылететь на $n $unit?";
+        $proposal=['ok'=>true,'should_draft'=>true,'draft'=>$draft,'next_action'=>'clarify',
+            'reason'=>'Новый период расходится с ранее указанной длительностью.','checks'=>[],
+            'evidence_message_ids'=>$ids,'history_incomplete'=>false,'manager_promises'=>[]];
+        return ManagerAiDraftProposal::valid($proposal,array_fill_keys($ids,true))?$proposal:null;
+    }
+
+    /** Do not replace a question, a useful fact or a different decision. */
+    public static function priceRecap(array $proposal): bool
+    {
+        if(!in_array($proposal['next_action'],['prepare_selection','check_offer'],true)
+            ||!empty($proposal['manager_promises'])||str_contains($proposal['draft'],'?'))return false;
+        return preg_match('~\A(?:для расчета тура (?:в|во|на) [а-я-]+(?: из [а-я-]+(?: [а-я-]+)?)?'
+            .' с [\d./]+ по [\d./]+(?: на (?:\d|двоих|троих|четверых) взрослых(?: и ребенка)?)? )?'
+            .'(?:нужно|надо|необходимо) проверить рейсы, (?:доступное )?размещение и (?:общую )?стоимость\z~uD',
+            self::normalize($proposal['draft']))===1;
+    }
+
+    private static function nightUnit(int $n): string
+    {
+        return $n%10===1&&$n!==11?'ночь':($n%10>=2&&$n%10<=4&&($n<12||$n>14)?'ночи':'ночей');
     }
 
     /** First enquiry only. No inference about entry rules or an existing policy. */
@@ -443,7 +516,7 @@ final class ManagerGhostQuickReply
             ||!str_contains($text,' ноч')||$m[1]===$m[2])return null;
         if($previous!==null&&!preg_match('/\Aна '.$m[2].' ноч(?:ь|и|ей)\z/uD',$previous))return null;
         $n=(int)$m[1];
-        $unit=$n%10===1&&$n!==11?'ночь':($n%10>=2&&$n%10<=4&&($n<12||$n>14)?'ночи':'ночей');
+        $unit=self::nightUnit($n);
         return "Для тура на $n $unit нужно пересчитать проживание и проверить обратный рейс на новую дату."
             .($dated?'':' Когда планируете вылет?');
     }
@@ -466,7 +539,7 @@ final class ManagerGhostQuickReply
         };
         if(!$from)return null;
         $n=(int)$m[4];
-        $unit=$n%10===1&&$n!==11?'ночь':($n%10>=2&&$n%10<=4&&($n<12||$n>14)?'ночи':'ночей');
+        $unit=self::nightUnit($n);
         return "До какого числа вам удобно вылететь? Тогда можно будет сравнить цены на $n $unit с вылетом из $from начиная с $m[2] $m[3].";
     }
 
