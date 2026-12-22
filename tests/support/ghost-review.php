@@ -254,10 +254,17 @@ if(!function_exists('ghostReviewTeam')){
     $save($team,0);
     $first=$call(1,'queue')['items'][0];
     $generate=static function(int $id)use(&$pdo): array {
-        $pdo->exec("INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
-            SELECT $id,101,'inbound','customer','А если нужна страховка для спорта $id?',created_at,channel,metadata_json FROM messages WHERE id=2");
+        // Each input has its own webhook clock. Only prepared_at is tied for pagination.
+        $now=ManagerGhostTriggerLatency::now();
+        $meta=ManagerAutomaticDraftDispatch::stampWebhookMessage(['type'=>'message','_ghost_quiet_ms'=>0],$now-1,$now-2);
+        $pdo->prepare("INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
+            SELECT $id,101,'inbound','customer','А если нужна страховка для спорта $id?',created_at,channel,? FROM messages WHERE id=2")
+            ->execute([json_encode($meta,JSON_THROW_ON_ERROR)]);
         $job=ManagerAutomaticDraftService::request(101,$id);
-        return ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>'Какие занятия запланированы?']);
+        $run=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>'Какие занятия запланированы?']);
+        preparedReplyCheck("archive input $id completes its own primary generation",
+            $run===['state'=>'ready','calls'=>1,'fallback'=>0]);
+        return $run;
     };
     $run=$generate(3);
     preparedReplyCheck('both expired and new Sol replies appear without preallocating votes or opening the report',
