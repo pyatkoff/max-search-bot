@@ -177,6 +177,9 @@ final class ManagerAutomaticDraftService
                 // A verified local answer survives the deadline and a failed backup.
                 // An explicit no_contact or usable reply from either provider always wins.
                 $emptyAnswer=$valid&&!$proposal['should_draft']&&in_array($proposal['next_action'],['prepare_selection','check_offer'],true);
+                if($emptyAnswer&&$fast&&$gate['immediate']&&$proposal['next_action']==='prepare_selection'){
+                    $quick=$candidate['after_selection']??$quick;
+                }
                 if($emptyAnswer&&$fast&&$gate['immediate']&&!isset($candidate['proposal'])&&$proposal['next_action']==='check_offer'){
                     $quick=ManagerGhostQuickReply::afterEmptyCheck($context,$gate['message'])??$quick;
                 }

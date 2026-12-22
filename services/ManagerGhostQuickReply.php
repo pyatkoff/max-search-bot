@@ -166,8 +166,13 @@ final class ManagerGhostQuickReply
                 }
             }
         }
+        $selectionOnly=false;
         if($draft===null){
             $selection=self::familyOffer($rows,$context,$imageCount);
+            if($selection===null&&$action===null&&count($rows)===count($context['messages'])){
+                $selection=self::repeatedAges($rows,$context,$imageCount);
+                $selectionOnly=$selection!==null;
+            }
             if($selection===null&&$imageCount===0)$selection=self::newSelection($rows,$context,$afterEmptyOnly);
             if($selection===null)return null;
             [$draft,$ids,$kind]=$selection;
@@ -176,6 +181,7 @@ final class ManagerGhostQuickReply
             'reason'=>'Локальная подсказка по подтверждённым данным диалога.','checks'=>[],
             'evidence_message_ids'=>$ids,'history_incomplete'=>false,'manager_promises'=>[]];
         if(!ManagerAiDraftProposal::valid($proposal,$rows))return null;
+        if($selectionOnly)return ['after_selection'=>$proposal];
         // Keep optional follow-ups for an empty decision or exhausted model budget.
         if($afterEmptyOnly&&$action===null)return ['after_empty'=>$proposal];
         return compact('proposal','immediate');
@@ -354,8 +360,7 @@ final class ManagerGhostQuickReply
         return null;
     }
 
-    /** A completed intake can already establish why the advertised amount does not cover this family. */
-    private static function familyOffer(array $rows,array $context,int $imageCount): ?array
+    private static function currentFamilyPost(array $context,int $imageCount): ?array
     {
         $state=$context['ghost_trip_state']??[];
         $posts=$context['origin_posts']??[];
@@ -366,7 +371,7 @@ final class ManagerGhostQuickReply
             ||!empty($context['selection_snapshots'])||!empty($context['request_profile'])
             ||($posts['status']??null)!=='available'||($post['unavailable']??null)!==false
             ||($post['text_truncated']??null)!==false||empty($post['entry_id'])||empty($post['version_id'])
-            ||!is_string($post['text']??null)||count($rows)<6)return null;
+            ||!is_string($post['text']??null))return null;
 
         if($imageCount!==0){
             $photos=$context['photo_evidence']??[];
@@ -376,6 +381,13 @@ final class ManagerGhostQuickReply
                 ||($photo['status']??null)!=='attached'||($photo['image_index']??null)!==1
                 ||($photo['entry_id']??null)!==$post['entry_id']||($photo['version_id']??null)!==$post['version_id'])return null;
         }
+        return $post;
+    }
+
+    /** A completed intake can already establish why the advertised amount does not cover this family. */
+    private static function familyOffer(array $rows,array $context,int $imageCount): ?array
+    {
+        if(count($rows)<6||($post=self::currentFamilyPost($context,$imageCount))===null)return null;
         // Only the explicit text in the current publication. Never quote a price, infer
         // terms from its photo or reuse the historical post when the current one is absent.
         $offer=mb_strtolower($post['text'],'UTF-8');
@@ -411,6 +423,57 @@ final class ManagerGhostQuickReply
             $draft='В публикации цены указаны на двоих взрослых. Для поездки с двумя детьми стоимость зависит от возраста каждого ребёнка и размещения в номере. Нужен расчёт на всю семью.';
         }else return null;
         return [$draft,array_column($tail,'id'),'prepare_selection'];
+    }
+
+    /** Confirm only a repeated, unchanged answer to the bot in the first intake.
+     * The post can explain an attached image but supplies no facts about this party. */
+    private static function repeatedAges(array $rows,array $context,int $imageCount): ?array
+    {
+        if(count($rows)<4||!empty($context['hotel_request_intent'])||!empty($context['search3_inquiry'])
+            ||($context['ghost_trip_state']['crm_stage']??null)!=='new'
+            ||!empty($context['manager_promises'])||!empty($context['promise_sources'])
+            ||!empty($context['origin_posts']['history'])||!empty($context['origin_posts']['history_truncated'])
+            ||!empty($context['selections_link_unread']))return null;
+        [$adults,$party,$ages,$repeat]=array_slice($rows,-4);
+        if($adults['sender_type']!=='ai'||$party['sender_type']!=='customer'
+            ||$ages['sender_type']!=='ai'||$repeat['sender_type']!=='customer'
+            ||!preg_match('~\A\d{1,2}(?:(?:\h*,\h*|\h+и\h+)\d{1,2}){0,2}\h*(?:лет|года?)?[.!]?\z~iu',trim($repeat['text'])))return null;
+        if(!empty($context['origin_posts']['current'])){
+            $post=self::currentFamilyPost($context,$imageCount);
+            if(!$post||!empty($post['media_unread'])||($post['media_count']??0)!==$imageCount)return null;
+        }elseif($imageCount||!self::initialEnquiry($context))return null;
+        if(!$imageCount&&!empty($context['photo_evidence']))return null;
+        foreach($rows as $row){
+            if(!in_array($row['sender_type'],['customer','ai'],true)||!empty($row['media_unread']))return null;
+            if($row['id']>=$adults['id'])continue;
+            $text=self::normalize($row['text']);
+            if($row['sender_type']==='ai'){
+                if(preg_match('~\d|взросл|дет(?:и|ей|ям)|ребен|состав|менеджер|семь[яию]|турист|младш|старш~u',$text)
+                    ||!preg_match('~когда|дат[аыуе]|числ|период|откуда|город|куда|стран|направлен~u',$text))return null;
+                continue;
+            }
+            // Earlier replies may name the departure, dates or a country and resort, never a free-form request.
+            if(preg_match('~отмен|отказ|стоп|неактуал|звон|пиш|связ|удал|рассыл|отпи|хватит|\bне\b~u',$text))return null;
+            $place=trim(preg_replace('~\b(?:с|по|до|из|вылет|'.self::MONTHS.'|\d{1,4})\b|[,.–—]~u',' ',$text),' -');
+            $place=preg_replace('/\h+/u',' ',$place);
+            if($place===''||TravelNames::field($place)!==null)continue;
+            if(!preg_match('~\A((?:(?:в|во|на) )?[а-я-]+)(?: [а-я-]+)?\z~u',$place,$parts)
+                ||self::flightDestination($parts[1])===null)return null;
+        }
+        require_once __DIR__.'/SolDialogueText.php';
+        require_once __DIR__.'/NeedValueResolver.php';
+        foreach(['adults'=>$adults,'child_ages'=>$ages] as $field=>$ask){
+            if(SolDialogueText::question($field,['sol_field'=>$field,'sol_question'=>$ask['text']])===null)return null;
+        }
+        $family=NeedValueResolver::partyBreakdown($party['text'],null);
+        if(empty($family['child_ages'])||ChildAgesParser::parse($repeat['text'],$family['children'])!==$family['child_ages'])return null;
+        $values=$family['child_ages'];
+        $last=array_pop($values);
+        $years=($values?implode(', ',$values).' и ':'').$last.' '.match($last){1=>'год',2,3,4=>'года',default=>'лет'};
+        $who=$family['adults']===1?'один взрослый':$family['adults'].' взрослых';
+        $kids=$family['children']===1?'ребёнок':'дети';
+        return ["Спасибо за уточнение! В поездке $who и $kids $years. Стоимость нужно проверить на всю семью.",
+            [$adults['id'],$party['id'],$ages['id'],$repeat['id']],'prepare_selection'];
     }
 
     private static function initialEnquiry(array $context): bool
