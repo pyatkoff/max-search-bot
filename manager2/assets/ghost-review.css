@@ -46,9 +46,9 @@ h3 { font-size: 15px }
 .draft { background: var(--forest); color: white; border-radius: 13px; padding: 16px }
 .draft h3 { color: #deefbb; margin-bottom: 7px; font-size: 13px }
 .warning { color: #854407; background: #fff3da; padding: 8px 12px; border-radius: 10px; font-size: 13px }
-button, input, select, textarea { font: inherit; color: inherit; accent-color: var(--forest) }
-button, summary, select, input, .choice { cursor: pointer }
-button, select, textarea { background: #fff; border: 1px solid #cbd9ce; border-radius: 10px; padding: 9px 13px; min-height: 44px }
+button, input, textarea { font: inherit; color: inherit; accent-color: var(--forest) }
+button, summary, input, .choice { cursor: pointer }
+button, textarea { background: #fff; border: 1px solid #cbd9ce; border-radius: 10px; padding: 9px 13px; min-height: 44px }
 button { font-size: 14px; font-weight: 600; color: var(--forest) }
 button:disabled { opacity: .48; cursor: default }
 button:enabled:hover, .choice:hover { background-color: var(--wash) }
@@ -63,8 +63,7 @@ label { display: block; font-size: 14px; font-weight: 600 }
 .choice:has(input:checked) { background: var(--wash); border-color: #42775e }
 .choice input { margin: 0; width: 17px; height: 17px; flex-shrink: 0 }
 small { font-size: 12px; color: var(--muted); display: block; font-weight: 400; margin-top: 3px }
-select, textarea { display: block; width: 100%; margin-top: 6px; font-size: 15px; font-weight: 400 }
-textarea { resize: vertical }
+textarea { display: block; width: 100%; margin-top: 6px; font-size: 15px; font-weight: 400; resize: vertical }
 summary { color: var(--forest); font-size: 14px; font-weight: 600; padding: 5px 0 }
 details[open] summary { margin-bottom: 8px }
 .tools { margin-bottom: 15px }
@@ -141,6 +140,6 @@ details[open].roster > summary::after, details[open].archive-entry > summary::af
   .tabs { width: 100% }
   .tabs button { flex: 1; padding: 6px; font-size: 13px }
   .review-views button { flex: 1 auto }
-  select, textarea { font-size: 16px }
+  textarea { font-size: 16px }
   .messages { max-height: 42vh }
 }

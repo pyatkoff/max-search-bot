@@ -1,0 +1,3 @@
+# Install last and only in an otherwise unconfigured feed directory.
+RewriteEngine On
+RewriteRule ^hotel-posts-(?:max|all)\.xml$ hotel-offers.php [END]
