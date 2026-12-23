@@ -458,8 +458,117 @@ function modeledObservationalEventAssertions(callable $check):void
         $p['semantic_prediction']['status']==='access_denied'&&$p['semantic_prediction']['current_request_anchor']===null);
 }
 
+/** Ghost receipts describe manager UI activity and carry no customer evidence. */
+function modeledGhostAssertions(callable $check):void
+{
+    $job=['job_id'=>'a620d2af8afe'.str_repeat('b',52)];
+    $version=['cabinet'=>'manager2','ghost_id'=>str_repeat('a',64)];
+    $ms=modeledServiceEventFixture()[0]['rows'][0]['snapshot']['source_created_at_unix']*1000;
+    $observed=['cabinet'=>'manager3','stage_ms'=>$ms,'foreground_ms'=>0];
+    $diff=['ghost_id'=>$version['ghost_id'],'cabinet'=>'manager2','message_id'=>42,'result'=>'replaced','accepted'=>false];
+    $valid=[
+        'manager_waiting_ghost_at_take'=>['ready'=>false],
+        'manager_ghost_observed'=>$observed,
+        'manager_ghost_received'=>$version+['stage_ms'=>$ms-1,'foreground_ms'=>60000],
+        'manager_ghost_blocked'=>$version+['stage_ms'=>$ms,'reason'=>'typing'],
+        'manager_ghost_visible'=>$version+['stage_ms'=>$ms,'render_ms'=>3600000],
+        'manager_ghost_shown'=>$version+['shown_ms'=>$ms,'foreground_ms'=>0,'render_ms'=>0],
+        'manager_ghost_accepted'=>$version,
+        'manager_ghost_edited'=>$version,
+        'manager_ghost_sent_diff'=>$diff,
+    ];
+    $run=static fn(array $parts):array=>ModeledConversionEarlyForecast::freeze(
+        ...[...$parts,null,strtotime($parts[2]['requested_at']),null,true]);
+    $fixture=static function(string $type,array $meta,string $platform='telegram')use($job):array{
+        $parts=modeledServiceEventFixture($type,'manager',array_replace($job,$meta));
+        $parts[0]['subject']['platform']=$parts[1]['subject']['platform']=$platform;
+        $parts[1]['profile']['observation_input']['subject']['platform']=$platform;
+        $parts[1]['profile']['observation_input']['evidence'][0]['subject']['platform']=$platform;
+        foreach($parts[0]['rows']as&$row){
+            $row['snapshot']['platform']=$platform;
+            $row['snapshot']['source_clock']='database_persistence_not_provider_occurrence';
+        }
+        unset($row);return $parts;
+    };
+    foreach(['telegram','max']as$platform){
+        $base=$fixture('manager_ghost_observed',$observed,$platform);array_shift($base[0]['rows']);
+        $before=$run($base);
+        foreach($valid as$type=>$meta){
+            $after=$run($fixture($type,$meta,$platform));
+            $check($platform.' preserves the same request and probability through '.$type,
+                $before['semantic_prediction']['stage']==='concrete_request'
+                &&$before['semantic_prediction']===$after['semantic_prediction']
+                &&($after['contextual_signals']['preserved_ghost']['journal_id']??null)==='2'
+                &&$before['contextual_signals']['events']===$after['contextual_signals']['events']);
+        }
+        foreach(['shown'=>['shown_ms'=>$ms],'accepted'=>[],'edited'=>[]]as$suffix=>$meta){
+            $after=$run($fixture('manager_ghost_'.$suffix,$meta,$platform));
+            $check($platform.' unversioned manager receipt preserves the same request '.$suffix,
+                $before['semantic_prediction']===$after['semantic_prediction']);
+        }
+    }
+    $later=$run(modeledServiceEventFixture('manager_waiting_ghost_at_take','manager',$job+['ready'=>false],
+        [['text'=>'Другая поездка. Подберите тур в Египет на 8 ночей.']]));
+    $check('an earlier receipt cannot authorize a different request',
+        $later['semantic_prediction']['current_request_anchor']==='journal:3'&&!isset($later['contextual_signals']['preserved_ghost']));
+    $parts=modeledQuestionContextFixture();
+    $parts[0]['rows'][0]['snapshot']['source_clock']='database_persistence_not_provider_occurrence';
+    $parts[0]['rows'][0]['snapshot']['payload']=['event_type'=>'manager_waiting_ghost_at_take','actor_type'=>'manager',
+        'payload_json'=>json_encode(ConversationRecordClock::stamp($job+['ready'=>true],
+            $parts[0]['rows'][0]['snapshot']['source_created_at_unix']),JSON_THROW_ON_ERROR)];
+    $prediction=$run($parts)['semantic_prediction'];
+    $check('taking a chat retains the customer questionnaire even without a free-text request',
+        $prediction['stage']==='concrete_request'&&$prediction['current_request_anchor']==='journal:2'
+        &&$prediction['features']['criteria_families']===['dates','party']&&$prediction['features']['meaningful_customer_turns']===0);
+
+    $invalid=[
+        ['unknown event','new_event',$version],
+        ['unexpected text','observed',$observed+['text'=>'Оплатил тур']],
+        ['explicit null','observed',$observed+['ghost_id'=>null]],
+        ['manual job','accepted',$version+['job_id'=>str_repeat('a',64)]],
+        ['foreign cabinet','observed',['cabinet'=>'manager1']+$observed],
+        ['unexpected version','observed',$observed+$version],
+        ['invalid version','received',['ghost_id'=>'bad','stage_ms'=>$ms]+$version],
+        ['missing timestamp','visible',$version],
+        ['future timestamp','observed',['stage_ms'=>$ms+1000]+$observed],
+        ['stale timestamp','shown',$version+['shown_ms'=>$ms-2000]],
+        ['excess focus','observed',['foreground_ms'=>60001]+$observed],
+        ['string focus','observed',['foreground_ms'=>'0']+$observed],
+        ['negative delay','visible',$version+['stage_ms'=>$ms,'render_ms'=>-1]],
+        ['unknown obstacle','blocked',$version+['stage_ms'=>$ms,'reason'=>'new']],
+        ['wrong cabinet for edit','edited',['cabinet'=>'manager3']+$version],
+        ['invalid comparison','sent_diff',['result'=>'draft']+$diff],
+        ['nonboolean accepted','sent_diff',['accepted'=>1]+$diff],
+        ['invalid sent message','sent_diff',['message_id'=>0]+$diff],
+    ];
+    $blocked=static function(string $name,array $parts)use($run,$check):void{
+        $p=$run($parts)['semantic_prediction'];
+        $check('Ghost receipt remains a barrier for '.$name,$p['status']==='insufficient_context'
+            &&$p['current_request_anchor']===null&&$p['estimated_probability']===null);
+    };
+    foreach($invalid as[$name,$suffix,$meta])$blocked($name,$fixture('manager_ghost_'.$suffix,$meta));
+    $blocked('nonboolean ready',$fixture('manager_waiting_ghost_at_take',['ready'=>1]));
+    foreach(['actor','subject','revision','clock','duplicate key']as$name){
+        $parts=$fixture('manager_ghost_observed',$observed);$row=&$parts[0]['rows'][0];
+        $raw=&$row['snapshot']['payload']['payload_json'];
+        if($name==='actor')$row['snapshot']['payload']['actor_type']='customer';
+        elseif($name==='subject')$row['snapshot']['conversation_id']='99';
+        elseif($name==='revision')$row['source_version_no']=2;
+        elseif($name==='clock')$row['snapshot']['source_timestamp_basis']='database_session_timezone_to_unix';
+        else$raw='{"cabinet":"other",'.substr($raw,1);
+        unset($row,$raw);$blocked($name,$parts);
+    }
+    $parts=$fixture('manager_ghost_observed',$observed);
+    $parts[0]['rows'][1]['snapshot']['payload']['text']='Здравствуйте';
+    $blocked('missing customer request',$parts);
+    $parts=modeledServiceEventFixture('manager_waiting_ghost_at_take','manager',$job+['ready'=>true],delay:86401);
+    $parts[0]['rows'][0]['snapshot']['source_clock']='database_persistence_not_provider_occurrence';
+    $blocked('expired customer request',$parts);
+}
+
 function modeledEarlyAssertions(callable $check):void
 {
+    modeledGhostAssertions($check);
     modeledObservationalEventAssertions($check);
     modeledWizardAssertions($check);
     $p=modeledEarlyRun([['text'=>'Подберите тур для семьи.'],

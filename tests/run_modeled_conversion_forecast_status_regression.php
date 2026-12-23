@@ -180,7 +180,11 @@ function forecastValueDeliveryAssertions(PDO $p,callable $check):void
     $p->exec('CREATE TEMPORARY TABLE customers(id BIGINT PRIMARY KEY)');
     $p->exec('CREATE TEMPORARY TABLE customer_channels(id BIGINT,customer_id BIGINT,project_key VARCHAR(40),channel VARCHAR(16),external_user_id VARCHAR(40),external_chat_id VARCHAR(40))');
     $p->exec('CREATE TEMPORARY TABLE conversations(id BIGINT,customer_id BIGINT,customer_channel_id BIGINT,project_key VARCHAR(40),channel VARCHAR(16),external_chat_id VARCHAR(40),is_test INT)');
-    try{$brief=(new ModeledConversionValueDeliveryReader($p,static function():void{},new ModeledConversionStatusBudget()))->read($now,false);}
+    try{
+        $brief=(new ModeledConversionValueDeliveryReader($p,static function():void{},new ModeledConversionStatusBudget()))->read($now,false);
+        ForecastV1ObservedStatement::$observePredictive=false;
+        $operational=(new ModeledConversionForecastStatusReader($p,static function():void{},new ModeledConversionStatusBudget()))->readOperational($now);
+    }
     finally{
         ForecastV1ObservedStatement::$observePredictive=false;$p->setAttribute(PDO::ATTR_STATEMENT_CLASS,$oldSummaryClass);
         foreach(['conversations','customer_channels','customers']as$table)
@@ -194,6 +198,12 @@ function forecastValueDeliveryAssertions(PDO $p,callable $check):void
         &&$brief['predictive_v1']===['available'=>false,'reason'=>'not_requested_operational_view']
         &&$brief['historical_review']===['available'=>false,'reason'=>'not_requested_operational_view']
         &&count($briefQueries)===2&&!preg_match('/modeled_conversion_profile_versions|native_identity_point|retained_click_|retained_app_/i',implode(' ',$briefQueries)));
+    $summary=$operational['value_delivery']['current_repair_summary']??[];
+    $check('operational repair totals are independent of the recent ledger and never count ordinary live profile rows',
+        ($summary['available']??false)&&$summary['reassessed_profiles']===0&&$summary['new_increment_events']===0
+        &&$operational['value_delivery']['repair_assessments']===$brief['repair_assessments']
+        &&$operational['value_delivery']['by_state']===$brief['by_state']
+        &&strlen(json_encode($operational,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))<=28000);
     $coreBudget=new ModeledConversionStatusBudget();$coreBudget->consumeBytes(52000);
     $coreReader=new ModeledConversionForecastStatusReader($p,static function():void{},$coreBudget);
     $partialCore=$coreReader->read(false);
@@ -1023,6 +1033,7 @@ function forecastV1Assertions(PDO $p,callable $check):void
     forecastProcessingFrontierAssertions($p,$check,$retainedPositive,$knownPositive);
     forecastInputDiagnosisAssertions($p,$check);
     forecastPredictiveValueAssertions($p,$check);
+    modeledGhostRepairAssertions($p,$check);
     forecastRetainedTrackerTickAssertions($p,$check);
     forecastPrimarySourceAssertions($p,$check);
 }
@@ -1856,6 +1867,55 @@ function forecastRepairAssessmentAssertions(PDO $p,callable $check):void
         &&!str_contains($sql.$caseSql,'snapshot_json')&&!str_contains($copy,'PRIVATE_')
         &&!str_contains($json,'"700001"')&&!str_contains($json,'"710001"')&&!str_contains($json,'"900001"')&&!str_contains($json,'"81001"')
         &&!str_contains($json,'conversation_id')&&!str_contains($json,'value_profile_id')&&$before===$snapshot());
+    // A repaired value may belong to an earlier event day than its new assessment.
+    $p->prepare('UPDATE max_channel_conversion_outbox SET event_unix=? WHERE id=1')->execute([$now-2*86400]);
+    $summaryBefore=$snapshot();$summaryBudget=new ModeledConversionStatusBudget();$summaryBudget->consumeBytes(65536-6144);
+    $p->setAttribute(PDO::ATTR_STATEMENT_CLASS,[ForecastV1ObservedStatement::class]);
+    ForecastV1ObservedStatement::$observePredictive=true;ForecastV1ObservedStatement::$predictiveStatements=[];
+    ForecastV1ObservedStatement::$predictiveCopies=[];
+    try{$summary=(new ModeledConversionValueDeliveryReader($p,static function():void{},$summaryBudget))->repairAssessments($now,summaryOnly:true);}
+    finally{ForecastV1ObservedStatement::$observePredictive=false;$p->setAttribute(PDO::ATTR_STATEMENT_CLASS,$oldClass);}
+    $sql=implode(' ',array_column(ForecastV1ObservedStatement::$predictiveStatements,'sql'));
+    $wire=json_encode($summary,JSON_THROW_ON_ERROR);
+    $check('operational repairs include earlier event days with exact current generation and original prediction target only',
+        $summary['available']&&$summary['assessment_namespace']===$namespace&&$summary['reassessed_profiles']===12
+        &&$summary['profiles_without_new_increment']===9&&$summary['new_increment_events']===3
+        &&$summary['new_increment_value_rub']===2100.0&&$summary['api_receipts']===$r['api_receipts']
+        &&$summary['processed_upload_rows']===$r['processed_upload_rows']&&$summary['by_state']===$r['by_state']
+        &&$summary['by_platform']===$r['by_platform']&&$summary['per_event_visit_linkage']==='not_checked'
+        &&$summary['coverage']['first_increment_at']===gmdate('Y-m-d\TH:i:s\Z',$now-2*86400)
+        &&$summary['coverage']['first_assessed_at']===gmdate('Y-m-d\TH:i:s\Z',$now-40));
+    $check('one small repair aggregate copies no customer text, individual receipts, historical prefixes or visit data',
+        count(ForecastV1ObservedStatement::$predictiveStatements)===1&&count(ForecastV1ObservedStatement::$predictiveCopies[0])===1
+        &&!preg_match('/profile_json|snapshot_json|initial_api_receipt|native_identity|retained_click|ap_pn|frontier/i',$sql)
+        &&!preg_match('/PRIVATE_|"(?:81001|900001|710001|700001)"|exact_cases|event_ref|visit_recovery|accepted_prefix/',$wire)
+        &&strlen($wire)<1800&&$summaryBudget->remainingBytes()>=4096&&$snapshot()===$summaryBefore);
+    $appendSummary=new ReflectionMethod(ModeledConversionForecastStatusReader::class,'withCurrentRepairSummary');
+    $base=['value_delivery'=>['available'=>true,'recent_receipts'=>['rows'=>[['state'=>'accepted']]]],
+        'backlog'=>['available'=>true],'daily_reconciliation'=>['available'=>true]];
+    $pressure=new ModeledConversionStatusBudget();$pressure->consumeBytes(65536-8192-6144);
+    $authCalls=0;$reader=new ModeledConversionForecastStatusReader($p,static function()use(&$authCalls,$pressure):void{
+        if($pressure->remainingBytes()<4096)throw new ModeledConversionStatusLimit('byte_limit');
+        $pressure->consumeBytes(512);$authCalls++;
+    },$pressure);
+    $full=$base+['padding'=>str_repeat('x',27800)];
+    $limited=$appendSummary->invoke($reader,$full,$now);
+    $check('repair summary never removes ordinary status sources to fit the response ceiling',
+        $authCalls===0&&($limited['value_delivery']['current_repair_summary']['reason']??'response_budget')==='response_budget'
+        &&strlen(json_encode($limited,JSON_THROW_ON_ERROR))<=28000);
+    $compact=$pressure->withReservedBytes(8192,static fn()=>$appendSummary->invoke($reader,$base,$now));
+    $check('repair counts fit a small remaining slice with both real authorization floors and the original release reserve',
+        $compact['value_delivery']['current_repair_summary']===$summary&&$pressure->remainingBytes()>=8192&&$authCalls===2);
+    $noRoom=$pressure->withReservedBytes($pressure->remainingBytes()-4095,static fn()=>$appendSummary->invoke($reader,$base,$now));
+    $check('insufficient read budget returns an unknown repair count with the full ordinary packet',
+        $noRoom['value_delivery']['current_repair_summary']===['available'=>false,'reason'=>'budget_headroom']
+        &&$authCalls===2&&$noRoom['backlog']===$base['backlog']&&$noRoom['daily_reconciliation']===$base['daily_reconciliation']);
+    $revoked=false;$calls=0;
+    try{$appendSummary->invoke(new ModeledConversionForecastStatusReader($p,static function()use(&$calls):void{
+        if(++$calls===2)throw new DomainException();
+    },new ModeledConversionStatusBudget()),$base,$now);}catch(DomainException $e){$revoked=true;}
+    $check('authorization revoked after the repair aggregate prevents disclosure of the entire result',$revoked&&$calls===2);
+    $p->prepare('UPDATE max_channel_conversion_outbox SET event_unix=? WHERE id=1')->execute([$now-30]);
     $read=static fn(mixed $saved=null):array=>(new ModeledConversionValueDeliveryReader($p,static function():void{},new ModeledConversionStatusBudget()))->repairAssessments($now,$saved);
     $unknown=$read();
     $legacy=$audit;$legacy['n']=str_repeat('0',64);$legacy=$read($legacy);
@@ -4364,6 +4424,82 @@ function forecastProcessingFrontierAssertions(PDO $p,callable $check,array $reta
 }
 
 
+
+/** Prior days use the actual assessment time, including when a partial reservation already exists. */
+function modeledGhostRepairAssertions(PDO $p,callable $check):void
+{
+    $from=strtotime('2026-12-14T00:00:00+03:00');$until=strtotime('2026-12-24T00:00:00+03:00');
+    $now=$until+60;$old='fff52120c0a44bf473e1a6c3325aa98f25db29be1f0e54de6517af37cbaf3f3c';
+    $ns=ModeledConversionProfiles::assessmentNamespace();
+    $gate=static fn(string $chat):bool=>true;
+    $control=new ModeledConversionValueExport($p);
+    $collect=static fn():int=>$control->collect(ModeledConversionValueExport::settings($p),$now,$gate);
+    $test=static function(string $case,int $when,int $request,string $platform='max')use($p,$old,$ns,$now,$from,$check,$collect,$control,$gate):void{
+        modeledValueSchema($p);
+        $p->exec('ALTER TABLE modeled_conversion_profile_versions ADD COLUMN assessment_namespace CHAR(64)');
+        $p->exec('ALTER TABLE modeled_conversion_profile_versions ADD COLUMN journal_cursor BIGINT DEFAULT 102');
+        $scope=modeledValueBinding($p,757,$platform);
+        $wire=new ModeledValueTestWire($when-60);$api=$wire->api();
+        $control->configure('create-goal',$api,$from-3600);$control->configure('enable',$api,$from-3600);
+        $before=modeledUnknownPriceWrapper(modeledExpertWrapper($scope,$when,200000),true);
+        $before['contextual_signals']['adapter_sha256']='2d0135423e2034c41aa693ff1a01a2c2821943bef7d5b450993c4599bc088cdf';
+        if($case==='denied')$before['access_status']='denied';
+        modeledValueSave($p,$before);
+        $p->prepare('UPDATE modeled_conversion_profile_versions SET assessment_namespace=?,observed_at_unix=?')->execute([
+            $case==='unrelated'?str_repeat('0',64):$old,$when]);
+        $reserved=0;
+        if(in_array($case,['pending','unknown','processed','collision'],true)){
+            $count=$collect();
+            $reserved=(int)$p->query('SELECT SUM(value_rub) FROM max_channel_conversion_outbox')->fetchColumn();
+            $check('pre-Ghost producer is still collectable '.$case,$count===1&&$reserved>0);
+            $p->prepare('UPDATE max_channel_conversion_outbox SET state=?')->execute([$case==='collision'?'unknown':$case]);
+            if($case==='collision')$p->exec("UPDATE max_channel_conversion_outbox SET client_id='88000070757',attempts=1");
+        }else $p->exec('UPDATE modeled_conversion_value_export_settings SET profile_cursor=1');
+        $parts=modeledServiceEventFixture('manager_waiting_ghost_at_take','manager',
+            ['job_id'=>'a620d2af8afe'.str_repeat('a',52),'ready'=>false]);
+        $parts[1]['offer_journey']['offers']=[];
+        $shift=$request-$parts[0]['rows'][1]['snapshot']['source_created_at_unix'];
+        [$input,$w,$doc]=modeledOfferMoveTimes($parts,[1=>$shift,2=>$shift]);
+        $input['subject']=$w['subject']=$w['profile']['observation_input']['subject']=$scope;
+        $w['profile']['observation_input']['evidence'][0]['subject']=$scope;
+        foreach($input['rows']as&$source)$source['snapshot']=$scope+$source['snapshot'];
+        unset($source);
+        $w['profile']['prediction_at']=$w['profile']['observation_input']['prediction_at']=$doc['requested_at']=gmdate('Y-m-d\TH:i:s\Z',$now);
+        $w+=ModeledConversionEarlyForecast::freeze($input,$w,$doc,null,$now,null,true);
+        $w['deal_value_prediction']=ModeledConversionDealValue::freeze($w,$input);
+        $w['processing']=$before['processing']+['assessment_kind'=>'repair','assessment_namespace'=>$ns];
+        if($case==='absent')unset($w['contextual_signals']['preserved_ghost']);
+        if($case==='stale')$w['contextual_signals']['preserved_ghost']['at']=$request-1;
+        if($case==='future')$w['contextual_signals']['preserved_ghost']['at']=$when+1;
+        if($case==='outside_cursor')$w['contextual_signals']['preserved_ghost']['journal_id']='103';
+        if($case==='late')$w['contextual_signals']['preserved_ghost']['available_at']=$when+1;
+        $total=$w['deal_value_prediction']['value_rub'];
+        modeledValueSave($p,$w);$created=$collect();
+        $row=$p->query('SELECT event_unix,value_rub FROM max_channel_conversion_outbox WHERE value_profile_id=2')->fetch(PDO::FETCH_ASSOC);
+        $valid=in_array($case,['first','last','pending','unknown','processed','collision'],true);
+        $check('bounded Ghost assessment '.$case,$valid
+            ?$created===1&&(int)$row['event_unix']===$when&&(int)$row['value_rub']===$total-$reserved&&$total>$reserved
+            :$created===0&&$row===false);
+        if($valid){
+            $p->exec('UPDATE modeled_conversion_value_export_settings SET profile_cursor=1');
+            $check('re-reading a repair never reserves twice '.$case,$collect()===0
+                &&(int)$p->query('SELECT SUM(value_rub) FROM max_channel_conversion_outbox')->fetchColumn()===$total);
+        }
+        if(in_array($case,['last','collision'],true)){
+            $lookup=new ModeledValueTestLookup();$lookup->observedAt=$when-60;
+            foreach([0,300,600]as$offset)ModeledConversionValueExport::tick($p,$lookup,$api,$now+$offset,$gate);
+            $result=$p->query('SELECT state,last_error,attempts FROM max_channel_conversion_outbox WHERE value_profile_id=2')->fetch(PDO::FETCH_ASSOC);
+            $check('repair uses original time and respects provider key '.$case,$case==='last'
+                ?$wire->posts===1&&str_contains($wire->csv[0],','.$when.','.$total.',RUB')&&$result['state']==='processed'
+                :$wire->posts===0&&(int)$result['attempts']===0&&$result['last_error']==='wire_key_collision');
+        }
+    };
+    $test('first',$from+200,$from,'telegram');$test('last',$until-1,$until-201);
+    $test('too_early',$from+199,$from-1);$test('too_late',$until,$until-200);
+    $test('collision',$until-1,$until-201);
+    foreach(['absent','stale','future','outside_cursor','late','denied','unrelated','pending','unknown','processed']as$case)
+        $test($case,$from+3600,$from+3400);
+}
 
 /** A real sender tick with counted transports; source candidates never duplicate a subject lookup in that tick. */
 function forecastRetainedTrackerTickAssertions(PDO $p,callable $check):void

@@ -42,7 +42,7 @@ final class ModeledConversionForecastStatusReader
         if($now<946684800||$now>time())return $this->unavailable('invalid_clock');
         if($this->pdo->inTransaction())return $this->unavailable('outer_transaction');
         try{
-            return $this->budget->withReservedBytes(self::RELEASE_RESERVE,function()use($now,$entryRemaining):array{
+            $result=$this->budget->withReservedBytes(self::RELEASE_RESERVE,function()use($now,$entryRemaining):array{
                 $out=['available'=>true,'reader_version'=>self::VERSION,'view'=>'operational_delivery_v1',
                     'checked_at'=>gmdate('Y-m-d\TH:i:s\Z',$now),'timezone'=>'Europe/Moscow',
                     'model_version'=>ModeledConversionSemanticPrediction::VERSION,
@@ -89,11 +89,34 @@ final class ModeledConversionForecastStatusReader
                     (new ModeledConversionTelegramLinkageReader($this->pdo,$this->authorize,$this->budget))->read($now));
                 $out['visit_delivery_check']=$this->optionalRead(fn():array=>ModeledConversionVisitProof::privateSummary($now,$this->budget));
                 $out['read_budget']['remaining_ms']['optional_views']=$this->budget->remainingMilliseconds();
-                $out=$this->boundedOperationalResponse($out);$this->auth();return$out;
+                return $this->withCurrentRepairSummary($this->boundedOperationalResponse($out),$now);
             });
+            $this->auth();return $result;
         }catch(ModeledConversionStatusLimit|DomainException $error){throw$error;}
         catch(PDOException $ignored){return$this->unavailable('storage_unavailable');}
     }
+    /** A single optional aggregate comes last. Never trim ordinary evidence to fit it. */
+    private function withCurrentRepairSummary(array $out,int $now):array
+    {
+        if(($out['value_delivery']['available']??false)!==true)return $out;
+        $bytes=static fn(array $v):int=>strlen(json_encode($v,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+        $room=28000-$bytes($out)-strlen(',"current_repair_summary":');
+        if($room<64)return $out;
+        $summary=['available'=>false,'reason'=>'response_budget'];
+        if($room>=1024){
+            try{
+                $summary=(new ModeledConversionValueDeliveryReader($this->pdo,$this->authorize,$this->budget))
+                    ->repairAssessments($now,summaryOnly:true);
+            }catch(ModeledConversionStatusLimit $error){
+                if($error->reason!=='byte_limit')throw $error;
+                $this->budget->check();
+                $summary=['available'=>false,'reason'=>'budget_headroom'];
+            }
+        }
+        $out['value_delivery']['current_repair_summary']=$bytes($summary)<=$room?$summary:['available'=>false,'reason'=>'response_budget'];
+        return $out;
+    }
+
     /** A budget-omitted core is unknown, not a successful zero-profile observation. */
     private function operationalCorePresentation(array $core):array
     {

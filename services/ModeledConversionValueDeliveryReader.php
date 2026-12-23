@@ -263,10 +263,11 @@ final class ModeledConversionValueDeliveryReader
 
 
     /** All saved current-namespace repairs and their own new increments; no reclassification or provider call. */
-    public function repairAssessments(int $now,mixed $identityAudit=null,mixed $visitFrame=null,mixed $recoveryJournal=null,mixed $pollAudit=null,mixed $pairAudit=null,int $lastTick=0,mixed $counterScopeAudit=null,mixed $retainedAppAudit=null,mixed $retainedTrackerAudit=null,mixed $knownTrackerAudits=null):array
+    public function repairAssessments(int $now,mixed $identityAudit=null,mixed $visitFrame=null,mixed $recoveryJournal=null,mixed $pollAudit=null,mixed $pairAudit=null,int $lastTick=0,mixed $counterScopeAudit=null,mixed $retainedAppAudit=null,mixed $retainedTrackerAudit=null,mixed $knownTrackerAudits=null,bool $summaryOnly=false):array
     {
         $this->budget->check();
-        if($this->budget->remainingBytes()<16384)return ['available'=>false,'reason'=>'budget_headroom'];
+        if($this->budget->remainingBytes()<($summaryOnly?4096:16384))return ['available'=>false,'reason'=>'budget_headroom'];
+        if($summaryOnly&&$this->budget->remainingMilliseconds()<750)return ['available'=>false,'reason'=>'time_headroom'];
         if(!is_callable([ModeledConversionProfiles::class,'assessmentNamespace']))return ['available'=>false,'reason'=>'namespace_unavailable'];
         try{$namespace=ModeledConversionProfiles::assessmentNamespace();}
         catch(RuntimeException $ignored){return ['available'=>false,'reason'=>'namespace_unavailable'];}
@@ -282,22 +283,27 @@ final class ModeledConversionValueDeliveryReader
                 "COALESCE(SUM(CASE WHEN o.state='processed' AND o.upload_status='PROCESSED' THEN 1 ELSE 0 END),0) AS processed_events",
                 "COALESCE(SUM(CASE WHEN o.state='processed' AND o.upload_status='PROCESSED' THEN o.value_rub ELSE 0 END),0) AS processed_rub",
                 'MIN(p.observed_at_unix) AS first_at','MAX(p.observed_at_unix) AS last_at'];
-            $apiPresent="(o.upload_id IS NOT NULL AND o.upload_id<>'')";
-            $apiClock="(COALESCE((o.value_api_accepted_at_unix>=946684800 AND o.value_api_accepted_at_unix<=".$now
-                ." AND o.value_api_accepted_at_unix>=o.event_unix".($mysql?'':" AND typeof(o.value_api_accepted_at_unix)='integer'")."),0)=1)";
-            $prefix="(".$apiPresent." AND ".$apiClock." AND o.value_api_accepted_at_unix<=".self::ACCEPTED_PREFIX_CUTOFF.")";
-            $prefixProcessed="(".$prefix." AND o.state='processed' AND o.upload_status='PROCESSED')";
-            $processedClock="(o.value_processed_at_unix>=o.value_api_accepted_at_unix AND o.value_processed_at_unix<=".$now
-                .($mysql?'':" AND typeof(o.value_processed_at_unix)='integer'").")";
-            foreach(['ap_n'=>$prefix,'ap_pn'=>$prefixProcessed,'ac_valid'=>"( ".$apiPresent." AND ".$apiClock.")",
-                'ac_bad'=>"(".$apiPresent." AND (o.value_api_accepted_at_unix IS NULL OR NOT ".$apiClock."))",
-                'ap_pc'=>"(".$prefixProcessed." AND ".$processedClock.")"]as$alias=>$condition)
-                $columns[]="COALESCE(SUM(CASE WHEN ".$condition." THEN 1 ELSE 0 END),0) AS ".$alias;
-            $columns[]="COALESCE(SUM(CASE WHEN ".$prefix." THEN o.value_rub ELSE 0 END),0) AS ap_v";
-            $columns[]="COALESCE(SUM(CASE WHEN ".$prefixProcessed." THEN o.value_rub ELSE 0 END),0) AS ap_pv";
-            foreach(self::STATES as$j=>$state){
-                $columns[]="COALESCE(SUM(CASE WHEN ".$prefix." AND o.state='".$state."' THEN 1 ELSE 0 END),0) AS ap_n".$j;
-                $columns[]="COALESCE(SUM(CASE WHEN ".$prefix." AND o.state='".$state."' THEN o.value_rub ELSE 0 END),0) AS ap_v".$j;
+            if($summaryOnly){
+                $columns[]='MIN(o.event_unix) AS first_increment';
+                $columns[]='MAX(o.event_unix) AS last_increment';
+            }else{
+                $apiPresent="(o.upload_id IS NOT NULL AND o.upload_id<>'')";
+                $apiClock="(COALESCE((o.value_api_accepted_at_unix>=946684800 AND o.value_api_accepted_at_unix<=".$now
+                    ." AND o.value_api_accepted_at_unix>=o.event_unix".($mysql?'':" AND typeof(o.value_api_accepted_at_unix)='integer'")."),0)=1)";
+                $prefix="(".$apiPresent." AND ".$apiClock." AND o.value_api_accepted_at_unix<=".self::ACCEPTED_PREFIX_CUTOFF.")";
+                $prefixProcessed="(".$prefix." AND o.state='processed' AND o.upload_status='PROCESSED')";
+                $processedClock="(o.value_processed_at_unix>=o.value_api_accepted_at_unix AND o.value_processed_at_unix<=".$now
+                    .($mysql?'':" AND typeof(o.value_processed_at_unix)='integer'").")";
+                foreach(['ap_n'=>$prefix,'ap_pn'=>$prefixProcessed,'ac_valid'=>"( ".$apiPresent." AND ".$apiClock.")",
+                    'ac_bad'=>"(".$apiPresent." AND (o.value_api_accepted_at_unix IS NULL OR NOT ".$apiClock."))",
+                    'ap_pc'=>"(".$prefixProcessed." AND ".$processedClock.")"]as$alias=>$condition)
+                    $columns[]="COALESCE(SUM(CASE WHEN ".$condition." THEN 1 ELSE 0 END),0) AS ".$alias;
+                $columns[]="COALESCE(SUM(CASE WHEN ".$prefix." THEN o.value_rub ELSE 0 END),0) AS ap_v";
+                $columns[]="COALESCE(SUM(CASE WHEN ".$prefixProcessed." THEN o.value_rub ELSE 0 END),0) AS ap_pv";
+                foreach(self::STATES as$j=>$state){
+                    $columns[]="COALESCE(SUM(CASE WHEN ".$prefix." AND o.state='".$state."' THEN 1 ELSE 0 END),0) AS ap_n".$j;
+                    $columns[]="COALESCE(SUM(CASE WHEN ".$prefix." AND o.state='".$state."' THEN o.value_rub ELSE 0 END),0) AS ap_v".$j;
+                }
             }
             foreach(self::STATES as$i=>$state){
                 $columns[]="COALESCE(SUM(CASE WHEN o.state='".$state."' THEN 1 ELSE 0 END),0) AS state_n".$i;
@@ -319,9 +325,12 @@ final class ModeledConversionValueDeliveryReader
                 ." WHERE p.project_key='anytour' AND HEX(p.project_key)=HEX('anytour') AND p.assessment_namespace=? AND p.assessment_kind='repair' AND HEX(p.assessment_kind)=HEX('repair')"
                 ." AND p.platform IN ('max','telegram') AND HEX(p.platform) IN (HEX('max'),HEX('telegram'))";
             $sql='SELECT '.implode(',',$columns).$from;
-            $frontier=$this->frontierQuery($columns,$from,$mysql,$now);
+            // The operational summary reads one scalar row for this generation. An original
+            // event may predate the repair, so neither clock restricts the cohort.
+            $frontier=$summaryOnly?null:$this->frontierQuery($columns,$from,$mysql,$now);
             if($frontier!==null)$sql=$frontier;
-            $r=$this->query($sql,[ModeledConversionValueContract::TARGET,ModeledConversionValueContract::VERSION,$namespace],$frontier===null?null:24576)[0];
+            $r=$this->query($sql,[ModeledConversionValueContract::TARGET,ModeledConversionValueContract::VERSION,$namespace],
+                $frontier===null?null:24576,$summaryOnly?250:null)[0];
             // Whole-cohort scalar bounds are independent of the older 201-row delivery suffix.
             $number=static function(mixed $v,bool $money):int|float{
                 if(!is_int($v)&&!is_float($v)&&!(is_string($v)&&preg_match('/\A[0-9]+(?:\.[0-9]{1,2})?\z/D',$v)===1))throw new UnexpectedValueException();
@@ -349,6 +358,12 @@ final class ModeledConversionValueDeliveryReader
             foreach(['max','telegram']as$platform)$out['by_platform'][$platform]=[
                 'reassessed_profiles'=>$number($r[$platform.'_profiles'],false),
                 'events'=>$number($r[$platform.'_events'],false),'value_rub'=>$number($r[$platform.'_rub'],true)];
+            if($summaryOnly){
+                $out['coverage']['first_increment_at']=$at($r['first_increment']);
+                $out['coverage']['last_increment_at']=$at($r['last_increment']);
+                $this->budget->check();($this->authorize)();$this->budget->check();
+                return $out;
+            }
             $prefixN=$number($r['ap_n'],false);$validClockN=$number($r['ac_valid'],false);$badClockN=$number($r['ac_bad'],false);
             $prefixProcessedN=$number($r['ap_pn'],false);$processedClockN=$number($r['ap_pc'],false);
             if($validClockN+$badClockN!==$out['api_receipts']['events']||$prefixN>$validClockN||$prefixProcessedN>$prefixN||$processedClockN>$prefixProcessedN)
