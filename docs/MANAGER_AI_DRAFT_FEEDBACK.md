@@ -208,7 +208,7 @@ The active AnyTour session identifies the viewer. Every POST to
 `/manager/ghost-review-api.php` after identity verifies CSRF and the current
 viewer. The administrator can open the archive even before choosing reviewers.
 
-* Apply migrations 123 through 125 in order. The private roster contains four
+* Apply migrations 123 through 126 in order. The private roster contains four
   active project accounts with role `manager` or `admin`. Neither shift nor
   project size determines eligibility. «Проверяющие» saves a complete selection with an expected revision.
   Changes take effect for all retained and new work. Deactivation or loss of
@@ -220,13 +220,22 @@ viewer. The administrator can open the archive even before choosing reviewers.
   comments and vote progress in the archive and the team save response,
   even before voting. Membership still controls access to ballots. Opening
   the archive first can influence a later vote.
-* The queue is the intersection of retained replies and current individual
-  conversation access, minus completed reviews. It requires no assignment
-  batch, worker hook, sign-in by an administrator or change to chat routing.
-  A selected reviewer must still pass source and regional checks on opening
-  and voting. The review does not send messages, acknowledge conversations,
-  execute models or change ownership. Existing pending rows remain pinned
-  to their original versions. New rows are written on a successful vote.
+* The roster is a pool of reviewers. A current Astra grade activates selection.
+  Critical and major answers need two independent reviews. Any comparable
+  disagreement with Astra also calls for a second reviewer, even for an older
+  first vote outside the sample. Minor edits need one review. About one in ten
+  approved replies gets one control review, selected by the first six hex
+  digits of the stable Ghost ID modulo ten. An insufficient Astra grade stays
+  in the archive. Every completed human review on this version fills one slot.
+  Historical votes remain visible even if they exceed the new target.
+* Assignment is computed on read and checked again at submission. The same
+  rule supplies the list of expected reviewers in the administrator report.
+  Rank reviewers with access by a stable hash of the reply and reviewer,
+  preferring someone other than the conversation owner or original preparation
+  manager. A reviewer who has voted on a later turn cannot review an older one.
+  Existing pending rows remain pinned to their original versions. Only voting
+  writes a new row. The service never sends messages, acknowledges chats,
+  runs a model or changes routing, shifts or conversation ownership.
 * Only ready automatic Sol texts with their original checksummed input,
   matching Ghost version and accessible native MAX or Telegram conversation
   qualify. Test traffic, owner-internal conversations, local replies, fallback,
@@ -234,12 +243,15 @@ viewer. The administrator can open the archive even before choosing reviewers.
   display and actual delivery do not determine historical eligibility.
   Removing the source job cascades to its votes. A changed version cannot
   inherit an earlier grade.
-* Reviewers see one redacted card in input order, including recognizable
-  button labels, relevant post text and evidence warnings. Later messages,
-  automated verdicts and peer grades stay hidden. The queue count covers
-  one page of up to 100 candidates with access. Context is checked when
-  opening the card and again on return. A later vote excludes earlier work
-  from that conversation. Viewing a card alone does not write progress.
+* Order conversations by the highest priority assigned turn, starting with
+  critical issues, then disagreement, major edits, minor edits and controls.
+  Prefer more recent turns to break priority ties across conversations.
+  Inside a conversation, show assigned turns in chronological order.
+  Reviewers see only one redacted card with button labels, relevant post
+  text and evidence warnings. Later messages, selection reasons, automated
+  verdicts and peer grades stay hidden. The queue counts assigned candidates
+  before full context validation. Check the context on opening, before
+  returning the card and at submission. Skip unusable earlier turns.
 * The administrator can page through the full archive in batches of 25.
   The total counts source records before packet validation. A broken or
   withdrawn context is omitted. Votes by the conversation owner, original
@@ -275,9 +287,9 @@ The server resolves each label against active project logins and display
 names after trimming and case normalization. Ambiguous matches, repeated
 accounts, stale bindings and overrides of an existing selection fail closed.
 A completed selection clears temporary key material. Inspect `status` after
-the write or any uncertain response. Never replay an uncertain write. A
-shared first card gives four ready reviewers and one distinct next version.
-Different progress or routing can change both counts. Later roster changes
+the write or any uncertain response. Never replay an uncertain write. The read-only status
+counts reviewers with an available next assignment and the number of distinct
+next versions. Both depend on selection, progress and current access. Later roster changes
 use the authenticated admin page.
 
 ### Compare Astra with individual reviewers
