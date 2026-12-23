@@ -351,6 +351,28 @@ final class AnyTourPublisherBotConnection
         return $this->publisherLease($actor, $version, $operation, true, $check, $transport);
     }
 
+    public function withPublisherPriceCaption(int $actor, int $version, array $exactBody,
+        callable $operation): array
+    {
+        if (!TelegramPriceCaption::allows($exactBody)) {
+            throw new RuntimeException('publisher_operation_forbidden');
+        }
+        $exactBody = json_decode(json_encode($exactBody, JSON_THROW_ON_ERROR), true, 16, JSON_THROW_ON_ERROR);
+        $check = static function (string $platform, string $method, string $path, array $query, ?array $body,
+            string $botId) use ($exactBody): bool {
+            if ($path === 'editMessageCaption' && $platform === 'telegram' && $method === 'POST'
+                && $query === [] && $body === $exactBody) return true;
+            if (!in_array($path, ['getMe', 'getChat', 'getChatMember'], true)) {
+                throw new RuntimeException('publisher_operation_forbidden');
+            }
+            return self::publisherWrite($platform, $method, $path, $query, $body, $botId);
+        };
+        $transport = static fn(#[\SensitiveParameter] string $token, string $method, string $path,
+            array $query, ?array $body): array
+            => ChannelPostApiTransport::publisherPriceCaptionRequest($token, $method, $path, $query, $body);
+        return $this->publisherLease($actor, $version, $operation, true, $check, $transport);
+    }
+
     /** Separate media stage for the existing publisher; it sends the audited keyboard unchanged. */
     public function withPublisherV36Photo(int $actor, int $version, string $digest, array $exactBody,
         callable $operation): array
