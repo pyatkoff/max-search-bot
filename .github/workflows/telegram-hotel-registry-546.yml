@@ -1,4 +1,4 @@
-name: "Telegram hotel registry · 218 destination checks without writes"
+name: "Telegram hotel registry · 756 history and price checks without writes"
 on:
   push:
     branches: [audit/1566-final-telegram-route-roster-20261210]
@@ -20,15 +20,15 @@ jobs:
       github.event.sender.login == 'pyatkoff' && github.run_attempt == 1 &&
       github.event.created == false && github.event.deleted == false &&
       github.event.forced == false &&
-      github.event.before == '65bb7c4464fe2128414a775e08526d2544476d85'
+      github.event.before == '286d12871388e037f4ccd8eb34b72d88c426291e'
     runs-on: ubuntu-latest
     timeout-minutes: 7
     env:
-      PIN_APP: 'a21695dbe7449a5042a558f8f9c22fd4bbcd97b5'
-      PIN_RUN: '51322974898'
-      PIN_DIAGNOSTICS: 'ba1cbea4dc1add4247271ae6ae6511775b0ef3a94f34f8529fdf1a52c0feffab'
-      PIN_READER: '6b185fb6ca253447f0be2e96c0e250e25d1ccdbaf86219e3a31f6becaeac0078'
-      PIN_SCOPE: '9e31e581684b618d9309a4da2cb68561590528651c3de87f58bdd320b5df4376'
+      PIN_APP: '70bf9cdc73b47cc187a41ed52357de0212a9acce'
+      PIN_RUN: '51343230407'
+      PIN_DIAGNOSTICS: 'f1b82e59f6c08c7567f44c001644c1c40535d0ce47370f8fc889f7ab04f3d338'
+      PIN_READER: 'a8eb8b9c26b539f8b089f3199d03c32df48b334ff1047d6948763ba9a149d480'
+      PIN_SCOPE: 'caec48a502d2a62cf13dccb2d3fe488896265597d4f446a3d8dc4c0ab8b5b615'
     steps:
       - name: Confirm the original inventory, exact parent, changed files and installed release
         env:
@@ -52,23 +52,23 @@ jobs:
               obj=get('contents/'+path+'?ref='+ref)
               need(obj['type']=='file' and obj['path']==path and obj['encoding']=='base64')
               raw=base64.b64decode(obj['content'].replace('\n',''),validate=True)
-              need(len(raw)==obj['size'] and len(raw)<60000)
+              need(len(raw)==obj['size'] and len(raw)<300000)
               return raw
           def main():
               env=os.environ
               head=env['GITHUB_SHA']
-              parent='65bb7c4464fe2128414a775e08526d2544476d85'
+              parent='286d12871388e037f4ccd8eb34b72d88c426291e'
               app=env['PIN_APP']
               run=env['PIN_RUN']
               need(re.fullmatch('[a-f0-9]{40}',head) and re.fullmatch('[a-f0-9]{40}',app))
               need(get('git/ref/heads/audit/1566-final-telegram-route-roster-20261210')['object']['sha']==head)
               meta=get('commits/'+head)
               need(meta['sha']==head and [x['sha'] for x in meta['parents']]==[parent])
-              script='tools/direct_demand/operations/verify-telegram-destinations-218.php'
+              script='tools/direct_demand/operations/preview-telegram-routes-756.php'
               files={v['filename']:v['status'] for v in meta['files']}
               need(len(meta['files'])==2 and files=={script:'added','.github/workflows/telegram-hotel-registry-546.yml':'modified'})
-              original=get('actions/jobs/158594859954')
-              need(original['id']==158594859954 and original['run_id']==51335974694 and original['run_attempt']==1
+              original=get('actions/jobs/158607497198')
+              need(original['id']==158607497198 and original['run_id']==51339698537 and original['run_attempt']==1
                    and original['head_sha']==parent and original['name']=='inventory'
                    and original['status']=='completed' and original['conclusion']=='success')
               need(get('git/ref/heads/main')['object']['sha']==app)
@@ -85,7 +85,7 @@ jobs:
                    and release['kind']=='installed' and release['release']['run_attempt']==1
                    and all(v['result']=='success' for v in release['stages'].values()))
               slot=get('issues/comments/6930365076')
-              need(slot['user']['id']==226193297 and slot['updated_at']=='2026-12-23T12:04:32Z' and slot['body']=='PR2234: установлено, выпуск свободен')
+              need(slot['user']['id']==226193297 and slot['updated_at']=='2026-12-23T13:59:31Z' and slot['body']=='PR2238: установлено, выпуск свободен')
               need(get('issues/1566')['updated_at']=='2026-12-10T01:42:15Z')
               need(get('issues/comments/7570766350')['updated_at']=='2026-12-10T00:39:53Z')
               need(hashlib.sha256(get('issues/comments/7336465222')['body'].encode()).hexdigest()=='579cb7989ccd1fe3647a9fcf31b8dfc08f2b9fc33b34454748d47d6dc120c1bb')
@@ -95,7 +95,7 @@ jobs:
           try:
               main()
           except Exception:
-              sys.exit('TG_DESTINATION_SOURCE_STOP')
+              sys.exit('TG_ROUTE_SOURCE_STOP')
           PY
           python3 -I -B check.py
           php -l read.php >/dev/null
@@ -134,7 +134,7 @@ jobs:
           try:
               setup()
           except Exception:
-              sys.exit('TG_DESTINATION_HOST_STOP')
+              sys.exit('TG_ROUTE_HOST_STOP')
           PY
           unset KEY_VALUE
           chmod 600 channel_key
@@ -144,7 +144,7 @@ jobs:
                 -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                 -o UserKnownHostsFile="$RUNNER_TEMP/registry546/channel_known_hosts" -o ForwardAgent=no)
           if ! timeout 150 ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php -d display_errors=0 -d log_errors=0 -d opcache.enable_cli=0' < read.php > report.json 2>/dev/null; then
-            echo TG_DESTINATION_READ_STOP
+            echo TG_ROUTE_READ_STOP
             exit 1
           fi
           python3 -I -B - <<'PY'
@@ -160,22 +160,25 @@ jobs:
               p=Path('report.json')
               check(0<p.stat().st_size<=4800)
               d=json.loads(p.read_bytes(),object_pairs_hook=unique)
-              check(set(d)==set('app scope_sha256 observed_at groups production_writes provider_calls write_authority'.split()))
+              if set(d)=={'stop'} and type(d['stop']) is int and 0<=d['stop']<=5000:
+                  raise SystemExit('TG_ROUTE_READ_STOP line '+str(d['stop']))
+              check(set(d)==set('app scope_sha256 revision observed_at groups plans_sha256 priced production_writes provider_calls write_authority'.split()))
               check(d['app']==os.environ['PIN_APP'] and d['scope_sha256']==os.environ['PIN_SCOPE'])
-              check(re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00',d['observed_at']))
+              check(re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z',d['observed_at']))
               check(d['production_writes']==d['provider_calls']==0 and d['write_authority'] is False)
-              n=dict(moved=199,xml=7,legacy=6,unavailable=6,alternative=6,original=6)
+              check(all(re.fullmatch('[a-f0-9]{64}',d[k]) for k in ('revision','plans_sha256')))
+              check(type(d['priced']) is int and 0<=d['priced']<=1581)
+              n=dict(moved=199,xml=7,legacy=6,unavailable=6,fastfill279=279,step3_227=227,wave1_20=20,xml12=12)
               check(set(d['groups'])==set(n))
-              allowed=set('missing duplicate publication_conflict pending_or_claimed source_or_channel_hold url_conflict identity_conflict logical_conflict unproven_tvid version_changed missing_caption caption_changed media_hold context_hold button_changed button_unverified check_existing_price_journal registry_match_needs_editor_check'.split())
+              allowed=set('first revision missing hold_media hold_xml hold_unavailable history_binding roster_hold native_telegram_pending native_telegram_verify native_holds native_hold native_history_unexpected prior_missing prior_unknown prior_public_pending prior_mismatch history_closed history_unreadable'.split())
               for k,g in d['groups'].items():
-                  check(set(g)==set('states registry_digest text buttons identities bound'.split()))
-                  check(re.fullmatch('[a-f0-9]{64}',g['registry_digest']))
-                  check(set(g['states'])<=allowed and sum(g['states'].values())==n[k])
-                  for v in [g['text'],g['buttons'],g['identities'],g['bound'],*g['states'].values()]:
-                      check(type(v) is int and 0<=v<=n[k])
+                  check(sum(g.values())==n[k])
+                  for r,v in g.items():
+                      check(r in allowed or re.fullmatch(r'(?:tg(?:259|279)_[a-z0-9_]{1,36}|blocked_[0-9]{1,4})',r))
+                      check(type(v) is int and 0<v<=n[k])
               return d
           try:
-              print('TG_DESTINATION_OK '+json.dumps(summary(),sort_keys=True,separators=(',',':')))
+              print('TG_ROUTE_OK '+json.dumps(summary(),sort_keys=True,separators=(',',':')))
           except Exception:
-              raise SystemExit('TG_DESTINATION_REPORT_STOP')
+              raise SystemExit('TG_ROUTE_REPORT_STOP')
           PY
