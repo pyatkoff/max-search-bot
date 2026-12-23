@@ -909,8 +909,12 @@ ambiguous. The normal preflight, opt-out, final revision check and private
 completion still apply. The job records readiness and its Ghost ID without
 a model request timestamp or a provider input receipt.
 
-For fresh immediate jobs, queue waits, optional materials, Sol and the
-backup provider share 3.5 seconds from webhook receipt in both tiers.
+For fresh immediate jobs, admission, queue waits, optional materials, Fast
+and backup calls share 3.5 seconds from webhook receipt. Only a Standard
+Sol request admitted within that window on a live event with a verified
+webhook clock can finish up to six seconds from receipt. This does not
+give the backup provider additional time or restart Sol. A newer input
+still cancels the request. The foreground slot stays reserved.
 Without a trusted receipt the worker uses its entry time. Optional materials
 remain limited to 500 ms within that budget. No model starts once time is up.
 An empty selection or offer decision, an exhausted budget, a failed provider
@@ -921,7 +925,7 @@ suggest what to check in a medical policy and ask for the destination.
 It cannot attest to a policy, exclusions or specific entry requirements.
 An exhausted budget without safe text is recorded as a failure. Never count
 an internal decision as a shown reply. No new expiry applies to ready text.
-The remaining 1.5 seconds are a target for persistence and display.
+In the foreground the remaining 1.5 seconds are a target for persistence and display.
 Congestion, network delays and browser suspension can still cause overruns.
 Use `by_cabinet.*.input_saved_to_first_shown_seconds`
 in the private Ghost events report to count measured first impressions within
@@ -975,9 +979,16 @@ message text, read acknowledgements or generation requests are needed.
 For readiness use `quality_history.lanes.prepared.ghost_events.ready_since_2187_cursor`.
 This private aggregate covers up to seven days of recorded text inputs with
 a routed webhook attempt since #2187. It groups by the original assigned
-or waiting lane, counts each input once and verifies a saved draft before
+or waiting lane or bot stage, counts each input once and verifies a saved draft before
 counting it as ready. It reports durations up to and including five seconds,
 later results, missing clocks and observed reasons for missing drafts.
+The private inbound report groups missing event receipts by channel in
+`inbound_without_event_attempt_by_channel`. A stamped input carries the
+recorder's immediate-preparation flag. Text includes attachment previews.
+An empty unstamped message does not establish a lost worker launch.
+For failed attempts `failed_by_stage_and_tier` uses only the claimed job's
+recorded stage and requested tier. A deadline after the first request does
+not identify a provider outage. Unclassified failures remain unknown.
 For each lane `no_draft_by_action` breaks down the existing `no_draft`
 count by saved action, with `unknown` for missing evidence. The separate
 `webhook_to_draft_ready_seconds` uses verified receipt timestamps only.

@@ -210,10 +210,10 @@ PROMPT;
     /** Reuse the approved text projection and its fail-closed attachment rules. */
     public static function automaticFallbackPayload(array $context, bool $imagesOmitted): ?string
     {
-        return self::payload(['context'=>['context'=>$context]],'qwen4-anytour',$imagesOmitted);
+        return self::payload(['context'=>['context'=>$context]],'qwen4-anytour',$imagesOmitted,true);
     }
 
-    private static function payload(array $candidate, string $modelId, bool $imagesOmitted): ?string
+    private static function payload(array $candidate, string $modelId, bool $imagesOmitted, bool $automatic=false): ?string
     {
         $envelope = $candidate['context'] ?? [];
         $context = $envelope['context'] ?? [];
@@ -232,9 +232,17 @@ PROMPT;
                 return null;
             }
             $selectionUnread = $linksRedacted = false;
-            $value = ManagerAiTextRedactor::redact($row['text'], $selectionUnread, $linksRedacted);
+            $text = $row['text'];
+            if ($automatic && $row['sender_type']==='customer' && ($row['event_type']??null)==='callback'
+                && preg_match('~\AНажата кнопка: (pick_country_[1-9][0-9]{0,8})\z~u', $text, $button)) {
+                require_once __DIR__.'/NativeReviewEvidence.php';
+                $click = NativeReviewEvidence::click($button[1]);
+                if ($click) $text = NativeReviewEvidence::label($click, $text);
+            }
+            $value = ManagerAiTextRedactor::redact($text, $selectionUnread, $linksRedacted);
             if ($selectionUnread || $linksRedacted) return null;
             $message = ['role'=>$row['sender_type'], 'text'=>$value];
+            if ($automatic && isset($row['requires_explicit_reuse_for_message_id'])) $message['requires_explicit_reuse']=true;
             $event = $row['event_type'] ?? null;
             if (is_string($event) && preg_match('/\A[a-z0-9_-]{1,40}\z/Di', $event) === 1) $message['event_type'] = $event;
             $messages[] = $message;
@@ -258,6 +266,7 @@ PROMPT;
                 'caption'=>ManagerAiTextRedactor::redact($origin['text'], $selectionUnread, $linksRedacted),
                 'current_offer_verified'=>false,
             ];
+            if ($automatic && isset($origin['requires_explicit_reuse_for_message_id'])) $post['requires_explicit_reuse']=true;
         }
         if ($imagesOmitted && $post === null) return null;
         $observable = ['messages'=>$messages, 'verified_company_facts'=>$facts,

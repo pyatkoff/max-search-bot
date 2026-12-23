@@ -113,7 +113,7 @@ class DestinationCatalogRepository {
         if (MaxSearchApi::$canonicalStorage) {
             $rows = $id === 2 ? [
                 ['UF_CID'=>1,'UF_NAME'=>'Египет'],['UF_CID'=>4,'UF_NAME'=>'Турция'],['UF_CID'=>47,'UF_NAME'=>'Россия'],
-                ['UF_CID'=>991,'UF_NAME'=>'Индонезия'],
+                ['UF_CID'=>991,'UF_NAME'=>'Индонезия'],['UF_CID'=>993,'UF_NAME'=>'Шри-Ланка'],
             ] : ($id === 3 ? [
                 ['UF_TID'=>100,'UF_CID'=>47,'UF_NAME'=>'Самара','UF_PARENT_TID'=>0],
                 ['UF_TID'=>992,'UF_CID'=>991,'UF_NAME'=>'о. Бали','UF_PARENT_TID'=>0],
@@ -406,6 +406,13 @@ PHP
             MaxSearchApi::$canonicalStorage = true;
             $year = (int)date('Y') + 2;
             $help = 'Вы указали два города вылета. Какой из них взять для первого подбора?';
+            foreach (['Самара или Нет', 'Самара или май', 'Самара либо неизвестно', 'казь или Москвв',
+                'не казь, а Самара', 'не Самара или казь', 'казь или Самара?', 'казь или Самара на неделю',
+                'казь или Самара или Москва', 'казь или Самара, позовите менеджера', '/start или Самара',
+                'SVO или Самара', 'Владик или Самара'] as $other) {
+                $check('only a partial departure pair can prompt for a full city: '.$other,
+                    DepartureCityResolver::resolveFieldAlternatives($other), []);
+            }
             $native = static function (string $platform, int $user, int $mid, string $text) use ($maxMessenger, $telegramMessenger): void {
                 IntegrationRegistry::useMessenger($platform === 'max' ? $maxMessenger : $telegramMessenger);
                 if ($platform === 'max') {
@@ -431,12 +438,16 @@ PHP
                     'user'=>['chat_id'=>$chat,'external_user_id'=>$user]]);
                 $cityNeeds=[66=>'4',70=>'4',71=>'7',72=>'8',73=>'17.12.'.$year];
                 MaxSearchApi::$needs[$chat]=$cityNeeds; MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
-                foreach (['Самара или Минеральные Воды','из Самары либо из Минеральных Вод'] as $text) {
+                AiInvocationService::$answer=['intent'=>'search','parameters'=>[]];
+                $partialHelp = 'Какой город вылета проверить первым? Напишите «Самара» или полное название другого города.';
+                foreach (['Самара или Минеральные Воды'=>$help, 'из Самары либо из Минеральных Вод'=>$help,
+                    'казь или Самара'=>$partialHelp, 'из Самары либо из Москвв'=>$partialHelp,
+                    'Самара или КАЗЬ.'=>$partialHelp] as $text=>$expected) {
                     $sentBefore=count($sent); MaxSearchApi::$parameterWrites=[]; AiInvocationService::$calls=[];
                     DestinationCatalogRepository::$queries=[];
                     $native($platform,$user,++$mid,$text);
-                    $check($platform.' alternate departures ask one clear choice',
-                        array_column(array_slice($sent,$sentBefore),'text'),[$help]);
+                    $check($platform.' alternate departures ask one clear choice: '.$text,
+                        array_column(array_slice($sent,$sentBefore),'text'),[$expected]);
                     $check($platform.' alternatives do not alter any trip need',MaxSearchApi::getSavedData($chat),$cityNeeds);
                     $check($platform.' alternatives do not infer a destination or invoke the model',
                         [DestinationCatalogRepository::$queries,AiInvocationService::$calls,MaxSearchApi::$parameterWrites],[[],[],[]]);
@@ -1760,7 +1771,11 @@ PHP
             foreach (['Где дешевле, Пхукет или Турция?', 'Пхукет или Турция?', 'Пхукет или Турция на 8 ночей',
                 'Не Пхукет, а Турция', 'Пхукет или Турция, позовите менеджера', 'Пхукет или отель в Турции',
                 'Пхукет или Турция или Индонезия', 'Пхукет или пхукет', 'Неизвестно или Турция',
-                'Самара или Минск', 'Пхукет или Турция, не пишите', 'Бали или на Бали', 'Као-Лак либо Каолак'] as $notPair) {
+                'Самара или Минск', 'Пхукет или Турция, не пишите', 'Бали или на Бали', 'Као-Лак либо Каолак',
+                'Египет, не Турция', 'Не Египет, а Турция', 'Египет и Турция, позовите менеджера',
+                'Египет и Турция?', 'Турция, Египет, Индонезия', 'Шри-Ланка и Шри Ланка',
+                'Египет, /start', 'вылет из Египта и Турция', 'Египет и Турция на неделю',
+                'Шри Ланка', 'Турция, Белек', 'Египет и Хургада'] as $notPair) {
                 $check('only a complete destination pair can trigger a choice: '.$notPair,
                     DestinationResolver::isDestinationPair($notPair), false);
             }
@@ -1922,7 +1937,9 @@ PHP
                 $before = MaxSearchApi::getAiSearchContext($chat);
                 AiInvocationService::$sol = true;
                 AiInvocationService::$answer = ['sol_dialogue'=>true, 'intent'=>'question', 'parameters'=>[], 'reply'=>'Цена 90000 рублей.'];
-                foreach (['Пхукет или Турция', 'Турция либо Пхукет.', 'Индонезия или Турция', 'Као Лак или Бали'] as $pair) {
+                foreach (['Пхукет или Турция', 'Турция либо Пхукет.', 'Индонезия или Турция', 'Као Лак или Бали',
+                    'Египет, Шри-Ланка', 'Шри Ланка и Турция', 'Египет/Индонезия', 'Египет Турция',
+                    "Индонезия\nЕгипет", 'Шри Ланка Египет'] as $pair) {
                     $sentBefore = count($sent); AiInvocationService::$calls = []; MaxSearchApi::$parameterWrites = [];
                     $native($platform, $user, ++$mid, $pair);
                     $check($platform.' a pair of destinations keeps both choices open: '.$pair,
@@ -2497,6 +2514,12 @@ PHP
             $check($label . ' asks the next missing field once', array_column($result['messages'], 'text'),
                 [MissingFieldQuestionService::question('date')]);
         }
+        $chat = -($chatBase + 109);
+        MaxSearchApi::setEditMode($chat, 'city');
+        $edit = $cityTurn($chat, 'max', 'казь или Самара', ['country'=>'Турция'], ['city','date'], MaxSearchApi::$statusAi);
+        $check('a partial pair leaves explicit departure editing with its existing owner',
+            [MaxSearchApi::getEditMode($chat), $edit['ai_text'], $edit['writes']], ['city', 'казь или Самара', []]);
+        MaxSearchApi::setEditMode($chat, '');
         foreach ([
             ['unknown city', 'Неизвестноград', [], ['city', 'date']],
             ['ambiguous abbreviation', 'Сан. Город', [], ['city', 'date']],

@@ -154,6 +154,18 @@ class ConversationRecorder
             $stmt->execute([$conversationId,'inbound','customer',$externalUserId,$platform,$messageId !== '' ? $messageId : null,$text,$meta]);
             $savedMs = $automatic ? (int)(microtime(true)*1000) : null;
             $inputId = (string)$pdo->lastInsertId();
+            // The input is already committed. Remember it for the webhook's finalizer
+            // before a separate conversation timestamp update can fail.
+            if($automatic && ctype_digit($inputId) && (int)$inputId>0){
+                try {
+                    ManagerAutomaticDraftDispatch::rememberInbound($conversationId,(int)$inputId,$savedMs,$routing['status'],
+                        $routing['manager_id']===null?null:(int)$routing['manager_id'],!empty($metadata['_ghost_before_handoff'])&&$receivedMs>0);
+                    require_once __DIR__.'/ManagerGhostSignal.php';
+                    ManagerGhostSignal::notify($conversationId);
+                } catch (Throwable $ignored) {
+                    self::logFailure('ghost_dispatch',new RuntimeException('automatic_dispatch_unavailable'));
+                }
+            }
             self::touch($conversationId);
             if ($legacy && $projectKey === 'anytour' && in_array($platform, ['max','telegram'], true)
                 && in_array($type, ['message','callback'], true) && $text !== ''
@@ -167,16 +179,6 @@ class ConversationRecorder
                     && trim((string)($incoming['text']??''))!=='' && !str_starts_with(ltrim($text),'/')) {
                     self::$solInput = ['conversation_id'=>$conversationId, 'chat_id'=>$chatId,
                         'input_message_id'=>$inputId, 'channel'=>$platform];
-                }
-            }
-            if($automatic && ctype_digit($inputId) && (int)$inputId>0){
-                try {
-                    ManagerAutomaticDraftDispatch::rememberInbound($conversationId,(int)$inputId,$savedMs,$routing['status'],
-                        $routing['manager_id']===null?null:(int)$routing['manager_id'],!empty($metadata['_ghost_before_handoff'])&&$receivedMs>0);
-                    require_once __DIR__.'/ManagerGhostSignal.php';
-                    ManagerGhostSignal::notify($conversationId);
-                } catch (Throwable $ignored) {
-                    self::logFailure('ghost_dispatch',new RuntimeException('automatic_dispatch_unavailable'));
                 }
             }
             return true;

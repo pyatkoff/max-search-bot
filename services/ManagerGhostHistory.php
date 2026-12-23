@@ -7,6 +7,7 @@ require_once __DIR__.'/CallbackGeneration.php';
 require_once __DIR__.'/ManagerCallbackPresentationService.php';
 require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/SourceHotelIntentService.php';
+require_once __DIR__.'/NativeReviewEvidence.php';
 
 /** Stable part of the private draft context. Call only inside the authorized scope. */
 final class ManagerGhostHistory
@@ -15,7 +16,7 @@ final class ManagerGhostHistory
     public const MAX_TEXT_CHARACTERS = 40000;
     private const MAX_BYTES = 262144;
     // Bump when changing the redactor, receipt, callback or row projection.
-    public const VERSION = 2;
+    public const VERSION = 3;
     private static ?array $generation=null;
 
     /** Reuse one projection only inside a single automatic call, including its final validation. */
@@ -201,6 +202,10 @@ final class ManagerGhostHistory
         $unknown = 'Нажата кнопка; действие не распознано';
         if ($row['direction'] !== 'inbound' || $row['sender_type'] !== 'customer') return $unknown;
         $base = CallbackGeneration::base((string)$row['text']);
+        // Validate the original wrapper before dropping its token. Only fixed country buttons have labels.
+        if (CountryValueContract::fromCallbackPayload($base) !== null) {
+            return NativeReviewEvidence::click((string)$row['text']) ? 'Нажата кнопка: '.$base : $unknown;
+        }
         $dateChoice = ManagerCallbackPresentationService::dateChoiceLabel($base);
         if ($dateChoice !== null) return $dateChoice;
         $hotelChoice = SourceHotelIntentService::callback($base);
@@ -209,7 +214,7 @@ final class ManagerGhostHistory
             'manager_after_tours','phone_manual','show_tours','tours_checked','tours_found',
             'edit_params','restart','back_phone','back_check','pick_city_other','pick_country_other',
             'nights_other','back_pick_city','back_pick_country','finish'], true)
-            || preg_match('/\A(?:pick_(?:city|country)_[1-9][0-9]{0,8}|adults_[1-6]|child_[0-3]|star_[1-5]|meal_(?:3|4|5|7|999)|nights_[0-9]{1,2}(?:_[0-9]{1,2})?|(?:edit|back)_(?:city|country|tourists|stars|meal|nights|date)|pick_date_[0-9]{2}\.[0-9]{2}\.[0-9]{4}|month_change_[0-9]{2}\.[0-9]{4})\z/D', $base) === 1;
+            || preg_match('/\A(?:pick_city_[1-9][0-9]{0,8}|adults_[1-6]|child_[0-3]|star_[1-5]|meal_(?:3|4|5|7|999)|nights_[0-9]{1,2}(?:_[0-9]{1,2})?|(?:edit|back)_(?:city|country|tourists|stars|meal|nights|date)|pick_date_[0-9]{2}\.[0-9]{2}\.[0-9]{4}|month_change_[0-9]{2}\.[0-9]{4})\z/D', $base) === 1;
         return $known ? 'Нажата кнопка: '.$base : $unknown;
     }
 

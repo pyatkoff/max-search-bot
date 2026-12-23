@@ -22,6 +22,7 @@ class DestinationResolver
     {
         if (strlen($text) > 256) return false;
         $parts = preg_split('/\h+(?:или|либо)\h+/iu', rtrim(trim($text), '.!'), 3);
+        if ($parts && count($parts) === 1) return self::isCountryList($parts[0]);
         if (!$parts || count($parts) !== 2) return false;
         $countries = null;
         $names = [];
@@ -32,10 +33,30 @@ class DestinationResolver
             // The free-text hint can match a single word inside a longer clause.
             if ($resort !== null || DestinationHintService::isStandaloneCompoundResort($part)
                 || (preg_match('/\A\p{L}+\z/uD', $part) && DestinationHintService::countryFromText($part) !== '')) continue;
-            $countries ??= array_map([self::class,'norm'], array_column(self::allRows(self::$countryHL, ['UF_CID','UF_NAME']), 'UF_NAME'));
+            $countries ??= self::countryNames();
             if (!in_array(self::norm($part), $countries, true)) return false;
         }
         return $names[0] !== $names[1];
+    }
+
+    private static function countryNames(): array
+    {
+        return array_map([self::class,'norm'], array_column(self::allRows(self::$countryHL, ['UF_CID','UF_NAME']), 'UF_NAME'));
+    }
+
+    /** Without an explicit "or", a resort next to its country can describe a single trip. */
+    private static function isCountryList(string $text): bool
+    {
+        if (!preg_match('~\A[а-яёa-z]+(?:[-\s,;/]+[а-яёa-z]+){1,7}\z~iu', $text)) return false;
+        $countries = self::countryNames();
+        $answer = self::norm($text);
+        if (in_array($answer, $countries, true)) return false;
+        foreach ($countries as $first) {
+            if ($first === '' || !str_starts_with($answer, $first.' ')) continue;
+            $second = preg_replace('/\Aи /u', '', substr($answer, strlen($first)+1));
+            if ($second !== $first && in_array($second, $countries, true)) return true;
+        }
+        return false;
     }
 
     /** A scalar answer already resolved by the catalog in this turn. */

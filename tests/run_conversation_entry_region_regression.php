@@ -21,9 +21,13 @@ final class MaxSearchApi
 final class EntryRegionFixturePdo extends PDO
 {
     public bool $failGhostRouting = false;
+    public bool $failTouch = false;
 
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
+        if ($this->failTouch && str_starts_with($query, 'UPDATE conversations SET last_message_at=NOW()')) {
+            throw new PDOException('fixture-touch-unavailable');
+        }
         if ($this->failGhostRouting && str_starts_with($query, 'SELECT status,manager_id FROM conversations')) {
             throw new PDOException('fixture-ghost-routing-unavailable');
         }
@@ -155,6 +159,18 @@ foreach ([['ai',null,'93','ai'],['waiting_manager',null,'94','waiting'],['manage
         && ConversationRecorder::solInputId(9001002)===null);
     $dispatch->setValue(null,null);
 }
+// The inbound insert commits independently. A later bookkeeping failure cannot erase its dispatch.
+$pdo->failTouch=true;
+$failedTouch=array_replace($ordinary,['message_id'=>'post-insert']);
+$ok=ConversationRecorder::inbound($failedTouch);
+$pdo->failTouch=false;
+$savedId=(int)$pdo->query("SELECT id FROM messages WHERE external_message_id='post-insert'")->fetchColumn();
+$pending=$dispatch->getValue();
+erCheck('committed input retains its private dispatch on a failed conversation touch',
+    !$ok && $savedId>0 && ($pending[1]??null)===$savedId && $pending[3]==='mine');
+$dispatch->setValue(null,null);
+erCheck('retry after a touch error cannot schedule a second worker',
+    ConversationRecorder::inbound($failedTouch) && $dispatch->getValue()===null);
 $photo=MaxIncomingAdapter::fromUpdate(['update_type'=>'message_created','message'=>['sender'=>['user_id'=>9001001],
     'body'=>['mid'=>'photo-only','attachments'=>[['type'=>'image','payload'=>['token'=>'fixture']]]]]]);
 $photo['source_key']='max:fixture';
