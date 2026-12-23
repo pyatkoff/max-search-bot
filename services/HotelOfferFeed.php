@@ -2,14 +2,22 @@
 
 declare(strict_types=1);
 
-/** Read-only projection of one catalogue revision onto the two existing YML templates. */
+/** Read-only projection of one catalogue revision onto the existing YML templates. */
 final class HotelOfferFeed
 {
     private const SOURCE = 'https://anytoour.ru/data/hotel-offers-v1.php?ids=all';
+    private const TELEGRAM_SOURCE = 'https://anytoour.ru/data/hotel-offers-v1.php?ids=telegram';
     private const LIMIT = 4000000;
     // Sorted newline-terminated list of tab-separated offer IDs and decoded tracking URLs.
     private const ROUTES_SHA256 = '8632379137d0f13cd7c8273e818d2c08fd08a82414a1275fabcd34c58a977543';
     private const IDS_SHA256 = '5b84ee86e689d780af568b99b3ae4caa88af9f5346b37498c68d351b2adabae4';
+    private const TELEGRAM_ROUTES_SHA256 = '4885049294f053f92e7d29f9f0934d043a5bee65656bdc8dc0b3ba602bd2c473';
+    private const TELEGRAM_IDS_SHA256 = 'c4c8a38b690a5a6b139505c5d3c35fa852b1edb1f51dd9f7b26f6b32fe93647b';
+    // The pinned Telegram templates reused publisher IDs as TVIDs for these eight posts.
+    // The legacy5/remaining23 receipts identify other hotels. Never alter the valid MAX rows.
+    private const TELEGRAM_PRICE_HOLDS = [
+        'tg_228', 'tg_516', 'tg_877', 'tg_1554', 'tg_1654', 'tg_2077', 'tg_3726', 'tg_3737',
+    ];
     private const MEALS = [2 => 'Без питания', 3 => 'Завтраки', 4 => 'Завтрак и ужин',
         5 => 'Полный пансион', 7 => 'Всё включено', 9 => 'Ультра всё включено'];
     private const CATALOG = '~<yml_catalog date="(\d{4}-\d\d-\d\d \d\d:\d\d)">~';
@@ -25,12 +33,12 @@ final class HotelOfferFeed
     }
 
     /** Fixed endpoint only. No request-derived headers, query, credentials, proxy or redirects. */
-    public static function snapshot(?int $timeoutSeconds = null): array
+    public static function snapshot(?int $timeoutSeconds = null, bool $telegram = false): array
     {
         $timeout = min(12, $timeoutSeconds ?? 12);
         self::ensure($timeout > 0, 'timeout');
         $body = '';
-        $ch = curl_init(self::SOURCE);
+        $ch = curl_init($telegram ? self::TELEGRAM_SOURCE : self::SOURCE);
         self::ensure($ch !== false && curl_setopt_array($ch, [
             CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS, CURLOPT_PROXY => '',
             CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
@@ -46,7 +54,7 @@ final class HotelOfferFeed
             && preg_match('~^application/json(?:;|$)~i', (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE)) === 1, 'source');
         $snapshot = json_decode($body, true, 16, JSON_THROW_ON_ERROR);
         self::ensure(is_array($snapshot), 'json');
-        self::prices($snapshot, time());
+        self::prices($snapshot, time(), $telegram);
         return $snapshot;
     }
 
@@ -70,10 +78,11 @@ final class HotelOfferFeed
     }
 
     /** An explicit no_fresh_observation erases both price and terms. A partial response fails the whole read. */
-    private static function prices(array $snapshot, int $now): array
+    private static function prices(array $snapshot, int $now, bool $telegram): array
     {
         self::exact($snapshot, [
-            'ok' => true, 'format' => 'anytour-hotel-monitor-prices-v1', 'catalogueVersion' => 'hotel-1330-v1',
+            'ok' => true, 'format' => 'anytour-hotel-monitor-prices-v1',
+            'catalogueVersion' => $telegram ? 'hotel-1589-v1' : 'hotel-1330-v1',
             'identityNamespace' => 'tourvisor', 'source' => 'scheduled_monitor', 'observationWindowHours' => 36,
             'timeBasis' => 'database-relative; stored observation timezone is not asserted',
             'supplierRequests' => 0, 'writes' => 0, 'automaticDispatch' => false, 'missingSemantics' => 'unknown_not_no_tours',
@@ -84,8 +93,13 @@ final class HotelOfferFeed
         $scope = $snapshot['scope'] ?? null;
         $ids = $scope['tourvisorHotelIds'] ?? null;
         $items = $snapshot['items'] ?? null;
-        self::ensure(is_array($scope) && is_array($ids) && is_array($items) && count($items) === 1330
-            && hash('sha256', json_encode($ids, JSON_THROW_ON_ERROR) . "\n") === self::IDS_SHA256, 'catalogue');
+        self::ensure(is_array($scope) && is_array($ids) && is_array($items) && count($items) === ($telegram ? 1589 : 1330)
+            && hash('sha256', json_encode($ids, JSON_THROW_ON_ERROR) . "\n") === ($telegram ? self::TELEGRAM_IDS_SHA256 : self::IDS_SHA256),
+            'catalogue');
+        if ($telegram) {
+            self::ensure(is_string($snapshot['maxRevision'] ?? null)
+                && preg_match('~^[0-9a-f]{64}$~D', $snapshot['maxRevision']) === 1, 'max_revision');
+        }
         self::exact($scope, ['departureId' => 1, 'adults' => 2, 'childrenCount' => 0, 'currency' => 'RUB',
             'nightsFrom' => 5, 'nightsTo' => 14, 'dateFrom' => $clock->modify('+1 day')->format('Y-m-d'),
             'dateTo' => $clock->modify('first day of this month')->modify('+12 months -1 day')->format('Y-m-d')]);
@@ -97,7 +111,7 @@ final class HotelOfferFeed
                 && ($item['state'] ?? null) === ($offers ? 'observed' : 'no_fresh_observation'), 'item');
             self::ensure(!$offers || is_array($offers[0] ?? null), 'minimum');
             $rows[] = [$id, $offers[0]['recordId'] ?? null];
-            $prices['max_' . $id] = $offers ? self::terms($offers[0], $id, $scope, $generated, $now) : ['', ''];
+            $prices[$id] = $offers ? self::terms($offers[0], $id, $scope, $generated, $now) : ['', ''];
         }
         self::ensure(is_string($snapshot['revision'] ?? null)
             && hash('sha256', json_encode([$scope['dateFrom'], $scope['dateTo'], $rows], JSON_THROW_ON_ERROR))
@@ -148,49 +162,74 @@ final class HotelOfferFeed
         ];
     }
 
+    /** The combined document has one source snapshot. Derive and verify the MAX-only revision
+     * from the independently pinned MAX routes before exposing it to existing MAX consumers. */
+    private static function maxRevision(array $snapshot, array $routes): void
+    {
+        $rows = [];
+        foreach ($snapshot['items'] as $item) {
+            $id = $item['tourvisorHotelId'];
+            if (isset($routes['max_' . $id])) $rows[] = [$id, $item['offers'][0]['recordId'] ?? null];
+        }
+        $scope = $snapshot['scope'];
+        self::ensure(count($rows) === 1330
+            && hash('sha256', json_encode([$scope['dateFrom'], $scope['dateTo'], $rows], JSON_THROW_ON_ERROR))
+                === $snapshot['maxRevision'], 'max_revision');
+    }
+
     /** Bind replacements to the complete set of approved IDs/links and plain XML elements. */
     private static function routes(string $xml, string $file): array
     {
-        self::ensure(in_array($file, ['hotel-posts-max.xml', 'hotel-posts-all.xml'], true)
+        self::ensure(in_array($file, ['hotel-posts-max.xml', 'hotel-posts-telegram.xml', 'hotel-posts-all.xml'], true)
             && strlen($xml) <= self::LIMIT && str_starts_with($xml, '<?xml version="1.0" encoding="UTF-8"?>')
             && substr_count($xml, '<?') === 1 && preg_match('~<!(?!\[CDATA\[)~', $xml) === 0
             && !str_contains($xml, 'available=') && !str_contains($xml, 'xmlns'), 'template');
         $doc = new DOMDocument();
         self::ensure($doc->loadXML($xml, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING), 'xml');
         $offers = (new DOMXPath($doc))->query('/yml_catalog/shop/offers/offer');
-        $total = $file === 'hotel-posts-max.xml' ? 1330 : 2919;
+        $total = match ($file) {
+            'hotel-posts-max.xml' => 1330, 'hotel-posts-telegram.xml' => 1589, 'hotel-posts-all.xml' => 2919,
+        };
         self::ensure($offers !== false && $offers->length === $total && $doc->getElementsByTagName('offer')->length === $total, 'count');
-        $routes = $seen = [];
+        $routes = [];
         foreach ($offers as $offer) {
             $id = $offer->getAttribute('id');
-            self::ensure(!isset($seen[$id]) && $offer->attributes->length === 1 && preg_match('~^(max|tg)_[1-9]\d*$~D', $id) === 1, 'id');
-            $seen[$id] = true;
-            if (str_starts_with($id, 'tg_')) {
-                self::ensure($file === 'hotel-posts-all.xml'
-                    && $offer->getElementsByTagName('custom_label_0')->item(0)?->textContent === 'telegram', 'telegram');
-                continue;
-            }
+            self::ensure(!isset($routes[$id]) && $offer->attributes->length === 1 && preg_match('~^(max|tg)_[1-9]\d*$~D', $id) === 1, 'id');
+            $telegram = str_starts_with($id, 'tg_');
+            self::ensure($file === 'hotel-posts-all.xml' || $telegram === ($file === 'hotel-posts-telegram.xml'), 'channel');
             $fields = [];
             foreach ($offer->childNodes as $child) {
                 if ($child instanceof DOMText && trim($child->textContent) === '') continue;
                 $tag = $child->nodeName;
-                self::ensure($child instanceof DOMElement && !$child->hasAttributes() && !isset($fields[$tag])
+                // The two Telegram templates have different Catalog ID coverage. Preserve it exactly.
+                $catalogId = $telegram && $tag === 'param';
+                self::ensure($child instanceof DOMElement && !isset($fields[$tag])
+                    && ($catalogId ? $child->attributes->length === 1 && $child->getAttribute('name') === 'Catalog ID'
+                        && preg_match('~^[1-9][0-9]*$~D', $child->textContent) === 1 : !$child->hasAttributes())
                     && $child->childNodes->length === 1 && ($child->firstChild->nodeType === XML_TEXT_NODE
                         || ($tag === 'url' && $child->firstChild->nodeType === XML_CDATA_SECTION_NODE)), 'element');
                 $fields[$tag] = $child->textContent;
+            }
+            if (isset($fields['param'])) {
+                self::ensure($telegram && array_key_last($fields) === 'param', 'catalog_id');
+                unset($fields['param']);
             }
             self::ensure(in_array(implode(',', array_diff(array_keys($fields), ['picture'])), [
                 'url,price,currencyId,description,categoryId,name,custom_label_0,custom_label_1',
                 'url,price,currencyId,categoryId,name,description,custom_label_0,custom_label_1',
                 'url,description,categoryId,name,custom_label_0,custom_label_1',
                 'url,categoryId,name,description,custom_label_0,custom_label_1',
-            ], true) && $fields['custom_label_0'] === 'max', 'fields');
+            ], true) && $fields['custom_label_0'] === ($telegram ? 'telegram' : 'max'), 'fields');
             $routes[$id] = $fields['url'];
         }
         ksort($routes, SORT_STRING);
-        $pins = '';
-        foreach ($routes as $id => $url) $pins .= "$id\t$url\n";
-        self::ensure(hash('sha256', $pins) === self::ROUTES_SHA256, 'routes');
+        $max = $tg = '';
+        foreach ($routes as $id => $url) {
+            if (str_starts_with($id, 'tg_')) $tg .= "$id\t$url\n";
+            else $max .= "$id\t$url\n";
+        }
+        if ($file !== 'hotel-posts-telegram.xml') self::ensure(hash('sha256', $max) === self::ROUTES_SHA256, 'routes');
+        if ($file !== 'hotel-posts-max.xml') self::ensure(hash('sha256', $tg) === self::TELEGRAM_ROUTES_SHA256, 'tg_routes');
         return $routes;
     }
 
@@ -212,13 +251,15 @@ final class HotelOfferFeed
 
     public static function render(string $xml, string $file, array $snapshot, int $now): string
     {
-        $prices = self::prices($snapshot, $now);
+        $prices = self::prices($snapshot, $now, $file !== 'hotel-posts-max.xml');
         $routes = self::routes($xml, $file);
-        $output = preg_replace_callback('~<offer id="(max_[1-9]\d*)">.*?</offer>~s', static function (array $match) use (&$routes, $prices) {
-            $id = $match[1];
-            self::ensure(isset($routes[$id], $prices[$id]), 'target');
-            unset($routes[$id]);
-            return self::replace($match[0], ...$prices[$id]);
+        if ($file === 'hotel-posts-all.xml') self::maxRevision($snapshot, $routes);
+        $output = preg_replace_callback('~<offer id="((?:max|tg)_([1-9]\d*))">.*?</offer>~s', static function (array $match) use (&$routes, $prices) {
+            [$block, $key, $id] = $match;
+            self::ensure(isset($routes[$key], $prices[$id]), 'target');
+            unset($routes[$key]);
+            if (in_array($key, self::TELEGRAM_PRICE_HOLDS, true)) return self::replace($block, '', '');
+            return self::replace($block, ...$prices[$id]);
         }, $xml);
         self::ensure(is_string($output) && !$routes && strlen($output) <= self::LIMIT, 'projection');
         $date = self::moscow(self::epoch($snapshot['generatedAt']))->format('Y-m-d H:i');

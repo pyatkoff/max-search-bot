@@ -76,8 +76,9 @@ deploy_lock_manager2_release() {
   [[ -f "$lock" && ! -L "$lock" && "$named_inode" == "$open_inode" ]]
 }
 
-# A hard reset can overwrite untracked files. Only the reviewed reader pair may
-# precede activation. The XML exports remain untracked and are never replaced.
+# A hard reset can overwrite untracked files. Admit complete, reviewed releases
+# only. The XML exports remain untracked and are never replaced. A rollback of
+# Telegram must retain this guard and restore the whole prior MAX/all trio.
 deploy_hotel_feed_guard() (
   local candidate="$1" before after path pin actual
   local service=services/HotelOfferFeed.php endpoint=feed/hotel-offers.php rule=feed/.htaccess
@@ -85,16 +86,18 @@ deploy_hotel_feed_guard() (
   [[ -e .git || -L .git || -e feed || -L feed || -L services || -e "$service" || -L "$service" ]] || return 0
   local reader=$'100644 blob 57ef1220ab3d95b93057940b913cbe73dead14e4\tfeed/hotel-offers.php\n100644 blob 613de1409612b98fafdfa66cb14029ee8d633786\tservices/HotelOfferFeed.php'
   local active=$'100644 blob 318b3c4f9b8a3ac3d977577580304ed05f212e7e\tfeed/.htaccess\n'"$reader"
+  local telegram=$'100644 blob 98dcca6b6ea90fc326e024b9e0215c52ebe9fde2\tfeed/.htaccess\n100644 blob 5d85635a6143c1a47e000275c25b0b1816e2d948\tfeed/hotel-offers.php\n100644 blob ffd0b089e450994bdda968f471bdb9b669135b14\tservices/HotelOfferFeed.php'
   before="$(git ls-tree -r --full-tree HEAD -- feed "$service")" || return 1
   after="$(git ls-tree -r --full-tree "$candidate" -- feed "$service")" || return 1
   [[ -n "$before$after" ]] || return 0
   case "$before:$after" in
     ":$reader"|"$reader:"|"$reader:$reader"|"$reader:$active"|"$active:$active"|"$active:$reader") ;;
+    "$active:$telegram"|"$telegram:$telegram"|"$telegram:$active") ;;
     *) return 1 ;;
   esac
   [[ -d feed && ! -L feed && -d services && ! -L services ]] || return 1
   for path in "$service" "$endpoint" "$rule"; do
-    if [[ -z "$before" || ( "$path" == "$rule" && "$before" != "$active" ) ]]; then
+    if [[ -z "$before" || ( "$path" == "$rule" && "$before" == "$reader" ) ]]; then
       [[ ! -e "$path" && ! -L "$path" ]] || return 1
     else
       [[ -f "$path" && ! -L "$path" ]] || return 1
@@ -104,7 +107,11 @@ deploy_hotel_feed_guard() (
     fi
   done
   if [[ "$before" != "$after" ]]; then
-    for path in feed/hotel-posts-{max,all}.xml; do
+    local -a exports=(feed/hotel-posts-{max,all}.xml)
+    if [[ "$after" == "$telegram" || "$before" == "$telegram" ]]; then
+      exports+=(feed/hotel-posts-telegram.xml)
+    fi
+    for path in "${exports[@]}"; do
       [[ -f "$path" && ! -L "$path" && -r "$path" && -s "$path" ]] || return 1
     done
   fi
