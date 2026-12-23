@@ -101,6 +101,33 @@ telegram_editor = '\n'.join([
 ])
 for symbol in ('need', 'durable', 'tg', 'photoSignature', 'snapshotMatches', 'safeResult', 'priceObservationMetadata'):
     telegram_editor = re.sub(r'\b' + symbol + r'(?=\()', 'price_editor_' + symbol, telegram_editor)
+# All manifests travel in the same pinned CLI. No server path may replace the reviewed lists.
+def tg_packed(name, digest):
+    raw = (root / name).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError('unexpected Telegram registry: ' + name)
+    packed = io.BytesIO()
+    with gzip.GzipFile(fileobj=packed, mode='wb', mtime=0) as archive:
+        archive.write(raw)
+    return json.dumps(base64.b64encode(packed.getvalue()).decode())
+
+tg_sources = []
+for unit in ('roster','fastfill','anytour','copy','price-history','price-preview',
+             'delivery-routes','delivery-journal','delivery-store','delivery'):
+    part = source('telegram-' + unit + '.php')
+    part = re.sub(r"^require_once __DIR__\.'/telegram-[a-z-]+\.php';\n", '', part, flags=re.MULTILINE)
+    tg_sources.append(part)
+tg_code = '\n'.join(tg_sources)
+for file, digest in [('telegram-538.json','d0b2e770fa646e8f4e96e042e3bd360c50c4ee7fd7a098b138527ffd9351f1fd'),
+                     ('telegram-218.json','7e71df459a0f768e40d765afa2307a51883b6120b84b8600b452c6267f8ccc1d'),
+                     ('telegram-1589-routes.json','0a65b3f998c90c2edfab188575af65ecf02f667979211cec356382d0b22c8eb5')]:
+    needle = "file_get_contents(__DIR__.'/" + file + "')"
+    if tg_code.count(needle) != 1:
+        raise ValueError('unexpected manifest reader')
+    tg_code = tg_code.replace(needle, 'gzdecode(base64_decode('+tg_packed(file,digest)+',true),400000)')
+if '__DIR__' in tg_code or 'require_once ' in tg_code:
+    raise ValueError('unbundled dependency')
+driver = driver.replace("require_once __DIR__.'/telegram-delivery.php';", tg_code)
 result += '\n'.join([contract, hook_contract, redirect_contract, *recovery_sources, journal_preparation, native_policy, telegram_editor, source('monitor-price-original-plan.php'), source('monitor-price-original-recovery.php'), source('monitor-price-original-native.php'), driver])
 dest = pathlib.Path(sys.argv[1]); dest.write_text(result)
 print(json.dumps({'bytes': len(result.encode()), 'sha256': hashlib.sha256(result.encode()).hexdigest(), 'pairs': len(rows), 'supplier_calls': 0}))

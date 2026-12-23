@@ -46,13 +46,29 @@ final class TelegramPricePreview
     private static function pin(array $records,array $roster,array $digests):array
     {
         tg279Need(count($records)===count($roster),'incomplete_baseline');
-        $pins=$groups=[];
+        $pins=[];
         foreach($roster as $tv=>$s){
             tg279Need(array_keys($records[$tv]??[])===[0],'ambiguous');
             $row=$records[$tv][0];
             $hash=self::identity($s,$row);
-            $groups[$s['group']][$tv]=$hash;
             $pins[$tv]=$hash;
+        }
+        self::checkPins($pins,$roster,$digests);
+        return $pins;
+    }
+
+    public static function verifyPins(array $pins):void
+    {
+        self::checkPins($pins,TelegramPriceRoster::all()+TelegramCopyRoster::all(),self::FIRST+self::COPIES);
+    }
+
+    private static function checkPins(array $pins,array $roster,array $digests):void
+    {
+        tg279Need(count($pins)===count($roster),'incomplete_baseline');
+        $groups=[];
+        foreach($roster as $tv=>$s){
+            tg279Need(is_string($pins[$tv]??null) && preg_match('/\A[a-f0-9]{64}\z/D',$pins[$tv])===1,'pin_invalid');
+            $groups[$s['group']][$tv]=$pins[$tv];
         }
         foreach($digests as $group=>$expected){
             $bytes='';
@@ -60,7 +76,6 @@ final class TelegramPricePreview
             foreach($groups[$group] as $tv=>$hash)$bytes.=$tv."\t".$hash."\n";
             tg279Need(hash('sha256',$bytes)===$expected,'baseline_changed');
         }
-        return $pins;
     }
 
     /** Resolve the nine editorial version advances only after the entire baseline

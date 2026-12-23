@@ -2,8 +2,8 @@
 declare(strict_types=1);
 
 /**
- * Offline planner only. Caller owns the existing parent rb handle and shared
- * lock for the entire snapshot and discards all output if Finish fails.
+ * The planner keeps its rb reader locked. The native publisher must already
+ * own the original exclusive r+b handle. Discard all results if Finish fails.
  * A native confirmation by TV is NOT proof for a different publication.
  */
 function tgHistoryOpen($journal): void { TelegramPriceHistory::open($journal); }
@@ -18,6 +18,7 @@ final class TelegramPriceHistory
     private static ?self $current=null;
     private array $state,$entries,$parentPin,$dirPin,$seen=[];
     private string $digest;
+    private string $mode='rb';
 
     private static function need(bool $ok,string $why): void
     {
@@ -35,9 +36,9 @@ final class TelegramPriceHistory
         return array_intersect_key($s,array_flip(['dev','ino','size','mtime','ctime','mode','nlink','uid','gid']));
     }
 
-    private static function check($fp,string $path,array $pin): void
+    private static function check($fp,string $path,array $pin,string $mode='rb'): void
     {
-        self::need(is_resource($fp) && stream_get_meta_data($fp)['mode']==='rb'
+        self::need(is_resource($fp) && stream_get_meta_data($fp)['mode']===$mode
             && self::pin($path)===$pin,'changed');
         $actual=fstat($fp);
         self::need(is_array($actual) && array_intersect_key($actual,$pin)===$pin,'handle');
@@ -46,7 +47,7 @@ final class TelegramPriceHistory
     private function tail(): string
     {
         $fp=$this->journal;
-        self::check($fp,self::PARENT,$this->parentPin);
+        self::check($fp,self::PARENT,$this->parentPin,$this->mode);
         $pos=ftell($fp);
         self::need(is_int($pos),'position');
         try {
@@ -57,22 +58,25 @@ final class TelegramPriceHistory
             self::need(is_string($bytes) && strlen($bytes)===$size-$offset && str_ends_with($bytes,"\n"),'tail');
             $last=strrpos($bytes,"\n",-2);
             self::need(!$offset || $last!==false,'tail_long');
-            self::check($fp,self::PARENT,$this->parentPin);
+            self::check($fp,self::PARENT,$this->parentPin,$this->mode);
             return substr($bytes,$last===false ? 0 : $last+1);
         } finally {
             self::need(fseek($fp,$pos)===0,'restore');
         }
     }
 
-    private function __construct(private $journal)
+    private function __construct(private $journal,?array $writerState=null)
     {
         self::need(PHP_SAPI==='cli' && PHP_INT_SIZE===8,'cli');
         $this->parentPin=self::pin(self::PARENT);
-        self::check($journal,self::PARENT,$this->parentPin);
-        self::need(flock($journal,LOCK_SH|LOCK_NB),'busy');
+        if($writerState!==null)$this->mode='r+b';
+        self::check($journal,self::PARENT,$this->parentPin,$this->mode);
+        if($writerState===null)self::need(flock($journal,LOCK_SH|LOCK_NB),'busy');
+        else $this->checkWriter();
         $tail=$this->tail();
         $this->digest=hash('sha256',$tail);
         $state=json_decode($tail,true,64,JSON_THROW_ON_ERROR);
+        self::need($writerState===null || $state===$writerState,'state_changed');
         $cycle=$state['nightly_cycle']??null;
         $at=$cycle['finished_at']??null;
         self::need(($state['schema']??null)===1 && array_key_exists('pending',$state)
@@ -93,6 +97,43 @@ final class TelegramPriceHistory
     {
         self::need(self::$current===null,'already_open');
         self::$current=new self($journal);
+    }
+
+    // A second read handle must be blocked by the caller's existing lock.
+    // Reassert EX on the original descriptor only. Never downgrade or unlock it.
+    private function checkWriter(): void
+    {
+        $probe=fopen(self::PARENT,'rb');
+        self::need(is_resource($probe),'probe');
+        try {
+            self::check($probe,self::PARENT,$this->parentPin);
+            self::need(!flock($probe,LOCK_SH|LOCK_NB,$blocked) && $blocked===1
+                && flock($this->journal,LOCK_EX|LOCK_NB),'writer_lock');
+        } finally { fclose($probe); }
+    }
+
+    public static function openWriter($journal,array $state): void
+    {
+        self::need(self::$current===null,'already_open');
+        self::$current=new self($journal,$state);
+    }
+
+    // A later advert edit does not replace the per-publication legacy file.
+    // Check that file against its original pinned caption, never as the new proof.
+    public static function afterConfirmed(array $spec,int $publication,int $version,bool $copyJournal=false): array
+    {
+        $ctx=self::$current;
+        self::need($ctx!==null && $ctx->mode==='r+b' && $publication>0 && $version>0,'writer');
+        if(!empty($spec['previous_price'])){
+            $prev=$ctx->revision($publication);
+            $base=$prev['new_version']??null;
+            if(!is_int($base) || $base<1 || $base>=$version)return self::held('prior_mismatch');
+            $version=$base;
+        }
+        $spec['version']=$version;
+        $spec['version_id']=$version;
+        $spec['publication_id']=$publication;
+        return $ctx->lookup($spec,$copyJournal);
     }
 
     private function revision(int $pub): ?array
@@ -129,7 +170,7 @@ final class TelegramPriceHistory
         return ['status'=>'held','prior'=>null,'reason'=>$reason];
     }
 
-    private function lookup(array $s): array
+    private function lookup(array $s,bool $copyJournal=false): array
     {
         $tv=$s['tv']??null;
         $mid=$s['mid']??null;
@@ -141,8 +182,19 @@ final class TelegramPriceHistory
             || ($s['publication']??$pub)!==$pub || ($s['version']??$ver)!==$ver)
             return self::held('history_binding');
         if (isset($s['hold'])) return self::held('roster_hold');
-        foreach (['telegram_pending','telegram_verify','holds'] as $field)
-            if (array_key_exists($tv,$this->state[$field]??[])) return self::held('native_'.$field);
+        foreach (['telegram_pending','telegram_verify','holds'] as $field) {
+            if (!array_key_exists($tv,$this->state[$field]??[])) continue;
+            // Under the exclusive writer lock inspect the copy's own revision even
+            // when the original is held. This is not a release of the original.
+            if ($field==='holds' && $copyJournal && $this->mode==='r+b' && isset($s['previous_price'])
+                && ($this->state['holds'][$tv]['reason']??null)==='unconfirmed_provider_attempt_unchanged') {
+                $copy=TelegramCopyRoster::all()[$tv]??null;
+                if ($copy && !isset($copy['hold']) && $copy['publication']===$pub && $copy['mid']===$mid
+                    && $copy['url']===$s['url'] && $copy['text']===$s['text']
+                    && $copy['previous_price']===$s['previous_price']) continue;
+            }
+            return self::held('native_'.$field);
+        }
         if (array_key_exists('tv'.$tv.'_hold',$this->state)) return self::held('native_hold');
         // Original Telegram confirmations and completed pairs bind to the original post.
         // Never translate them into a prior for a moved destination or a new roster.
@@ -187,11 +239,11 @@ final class TelegramPriceHistory
         return ['status'=>'verified','prior'=>$r];
     }
 
-    public static function read(array $spec): array
+    public static function read(array $spec,bool $copyJournal=false): array
     {
         $ctx=self::$current;
         if ($ctx===null || !is_resource($ctx->journal)) return self::held('history_closed');
-        try { return $ctx->lookup($spec); }
+        try { return $ctx->lookup($spec,$copyJournal); }
         catch (Throwable) { return self::held('history_unreadable'); }
     }
 
@@ -200,6 +252,7 @@ final class TelegramPriceHistory
         $ctx=self::$current;
         self::$current=null;
         self::need($ctx!==null,'closed');
+        if($ctx->mode==='r+b')$ctx->checkWriter();
         $seen=$ctx->seen;
         foreach ($seen as $pub=>$proof) {
             if ($proof===null) {

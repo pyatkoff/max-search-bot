@@ -50,6 +50,13 @@ jobs:
           php -d error_reporting=-1 test-telegram-price-history.php
           php -d error_reporting=-1 test-telegram-price-preview.php
           php -d error_reporting=-1 test-telegram-destination.php
+          php -d error_reporting=-1 test-telegram-delivery-journal.php
+          php -d error_reporting=-1 test-telegram-delivery-adapter.php
+          php -d error_reporting=-1 test-telegram-delivery-routes.php
+          php -d error_reporting=-1 test-telegram-delivery-race.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-delivery-max-only.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-delivery-faults.php
+          php -d error_reporting=-1 test-telegram-recovery14.php
           php test-monitor-price-fifo.php
           php test-monitor-price-verify-batch.php
           php test-monitor-price-stale-public.php

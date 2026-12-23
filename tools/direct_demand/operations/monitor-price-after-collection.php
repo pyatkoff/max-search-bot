@@ -5,6 +5,7 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 ini_set('display_errors','0');ini_set('log_errors','0');
 require_once __DIR__.'/monitor-price-hook-contract.php';
+require_once __DIR__.'/telegram-delivery.php';
 require_once __DIR__.'/monitor-price-delivery.php';
 require_once __DIR__.'/monitor-price-minima.php';
 require_once __DIR__.'/monitor-price-native-policy.php';
@@ -1631,6 +1632,7 @@ function hook_native_require_window(array $binding,callable $read,?array &$permi
         $handoff = $read('handoff');
         $expiry = monitor_hook_native_standing_permit($handoff, $feed, $main, $binding, time());
         $permit = monitor_hook_feed55_approved($handoff) ? ['feed55_approved'=>true] : [];
+        if(TelegramDeliveryRoutes::granted($handoff))$permit['telegram_ads']=true;
         return $expiry;
     }
     // Read the lease last so a handoff changed during the other reads also stops the writer.
@@ -1832,11 +1834,13 @@ try{
         ob_start();try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';
             require_once $root.'/services/ChannelPostAdminService.php';}finally{ob_end_clean();}
         [$scope]=price_minima_roster(($last['feed55_admitted']??false)===true);
-        delivery_verify_batch($scope,$state,$lock,$out,$startedAt+300,1043);
+        $verifyAds=!empty($state['telegram_ads']['pending']);
+        delivery_verify_batch($scope,$state,$lock,$out,$startedAt+($verifyAds?200:300),1043);
+        if($verifyAds)TelegramDelivery::verify($state,$lock,$out,$startedAt+300);
         $out['ok']=true;
         hook_output_and_exit($out,$lock);
     }
-    $feed55Approved=null;
+    $feed55Approved=$telegramAdsApproved=null;
     if($native){
         hook_need(is_resource($lock)&&time()+300<$nativeReceipt['deadline'],'hook_native_deadline_elapsed');
         $binding=['receipt_sha256'=>$nativeReceipt['receipt_sha256'],'workflow_sha'=>$argv[3],
@@ -1844,11 +1848,14 @@ try{
         $binding += $standing
             ? ['standing_policy_sha256'=>$argv[4], 'receipt_cutoff'=>$nativeReceipt['deadline'] - 300]
             : ['handoff_updated_at'=>$argv[4]];
-        $checkWindow=static function(?array &$permit=null)use($binding,$nativeReceipt,&$feed55Approved):int{
+        $checkWindow=static function(?array &$permit=null)use($binding,$nativeReceipt,&$feed55Approved,&$telegramAdsApproved):int{
             $expiry=hook_native_require_window($binding,'hook_native_authority',$permit);
             $approved=($permit['feed55_approved']??false)===true;
             hook_need($feed55Approved===null||$feed55Approved===$approved,'hook_feed55_scope_changed_stop');
             $feed55Approved=$approved;
+            $ads=($permit['telegram_ads']??false)===true;
+            hook_need($telegramAdsApproved===null||$telegramAdsApproved===$ads,'telegram_scope_changed_stop');
+            $telegramAdsApproved=$ads;
             hook_need(time()+300<$nativeReceipt['deadline'],'hook_native_deadline_elapsed');
             return $expiry;
         };
@@ -1970,6 +1977,15 @@ try{
             }
         }
         if(!$recover){
+            if($native && $standing && $telegramAdsApproved){
+                hook_need($feed55Approved && !$inspect && monitor_price_live_mode()==='both'
+                    && $history['state']===$state,'telegram_scope_changed_stop');
+                ob_start();
+                try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';
+                    require_once $root.'/services/ChannelPostAdminService.php';}finally{ob_end_clean();}
+                TelegramDelivery::prepare($lock,$state);
+                define('PRICE_TG_ADS_ENABLED',true);
+            }
             $state['nightly_cycle']=$nightGate['cycle'];hook_append($lock,$state);
         }
     }

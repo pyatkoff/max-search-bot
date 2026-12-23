@@ -1,0 +1,172 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/telegram-price-preview.php';
+
+/**
+ * An approval always names the URL map and both reviewed lists.
+ * It cannot be inferred from FEED55, an old receipt, a TVID or a MAX transfer.
+ */
+final class TelegramDeliveryRoutes
+{
+    private const MAP='0a65b3f998c90c2edfab188575af65ecf02f667979211cec356382d0b22c8eb5';
+    public static function digest():string
+    {
+        return hash('sha256',implode("\n",['telegram:existing:caption:v1',self::MAP,
+            TelegramPriceRoster::DIGEST,TelegramCopyRoster::DIGEST]));
+    }
+    public static function granted(array $handoff):bool
+    {
+        $prefix='PRICE_NATIVE_TELEGRAM ';
+        $grants=array_values(array_filter(explode("\n",$handoff['body']??''),
+            static fn($line)=>str_starts_with($line,$prefix)));
+        if(!$grants)return false;
+        tg279Need(($handoff['user']['login']??null)==='pyatkoff' && ($handoff['user']['id']??null)===226193297
+            && $grants===[$prefix.self::digest()],'telegram_scope_changed_stop');
+        return true;
+    }
+    public static function all():array
+    {
+        static $map=null;
+        if($map!==null)return $map;
+        $raw=defined('HOOK_TG_ROUTES')?gzdecode(base64_decode(HOOK_TG_ROUTES,true),150000)
+            :file_get_contents(__DIR__.'/telegram-1589-routes.json');
+        tg279Need(is_string($raw)&&hash('sha256',$raw)===self::MAP,'telegram_routes');
+        $list=json_decode($raw,true,8,JSON_THROW_ON_ERROR);
+        $scope=self::additional();
+        $destinations=[];
+        foreach($list as $tv=>$url){
+            if(in_array($tv,TelegramPriceRoster::CONFLICTS,true))continue;
+            tg279Need(is_int($tv)&&preg_match('~^https://t[.]me/(anytour|any_toour)/[1-9][0-9]*$~D',$url)===1
+                && !isset($destinations[$url]) && (!isset($scope[$tv])||$scope[$tv]['url']===$url),'telegram_collision');
+            $destinations[$url]=true;
+        }
+        tg279Need(count($list)===1589 && count($destinations)===1581 && array_diff_key($scope,$list)===[],'telegram_catalogue');
+        return $map=$list;
+    }
+    public static function additional():array
+    {
+        $x=TelegramPriceRoster::all()+TelegramCopyRoster::all();
+        tg279Need(count($x)===756 && !array_intersect_key($x,array_flip(TelegramPriceRoster::CONFLICTS)),'telegram_overlap');
+        return $x;
+    }
+    /** The driver has already verified the full body and header against the live renderer. */
+    public static function projection(string $raw,string $revision):array
+    {
+        tg279Need(preg_match('/^[0-9a-f]{64}$/D',$revision)===1 && strlen($raw)<4000001
+            && !preg_match('~<!\s*(?:DOCTYPE|ENTITY)\b~i',$raw),'telegram_document');
+        $doc=new DOMDocument();
+        tg279Need($doc->loadXML($raw,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING) && !$doc->doctype,'telegram_document');
+        $out=[];$map=self::all();
+        foreach($doc->getElementsByTagName('offer') as $o){
+            $id=$o->getAttribute('id');
+            if(str_starts_with($id,'max_'))continue;
+            tg279Need(preg_match('/^tg_([1-9][0-9]*)$/D',$id,$match)===1,'telegram_row');
+            $tv=(int)$match[1];
+            $links=$o->getElementsByTagName('url');
+            $amt=$o->getElementsByTagName('price');
+            $ds=$o->getElementsByTagName('description');
+            tg279Need(!isset($out[$tv]) && $links->length===1 && $ds->length===1 && $amt->length<2,'telegram_duplicate');
+            $block=TelegramPricePreview::terms($ds->item(0)->textContent,$amt->length===1);
+            $url=$links->item(0)->textContent;
+            tg279Need(($map[$tv]??null)===$url,'telegram_destination_changed');
+            $price=null;
+            if($amt->length){
+                $number=$amt->item(0)->textContent;
+                tg279Need(!in_array($tv,TelegramPriceRoster::CONFLICTS,true)
+                    && preg_match('/^[1-9][0-9]*(?:\.[0-9]{1,2})?$/D',$number)===1,'telegram_amount');
+                $price=str_contains($number,'.')?(float)$number:(int)$number;
+            }
+            $out[$tv]=compact('id','url','revision','price','block');
+        }
+        ksort($out,SORT_NUMERIC);
+        tg279Need(count($out)===count($map),'telegram_incomplete');
+        return $out;
+    }
+
+    /** Rotate through the oldest, largest change and active posts. No extra eligibility. */
+    public static function order(array $queue,array $activity,array $deltas=[]):array
+    {
+        $rank=array_intersect_key($activity,$queue);
+        $moves=array_intersect_key($deltas,$queue);
+        arsort($moves,SORT_NUMERIC);
+        $out=[];
+        foreach($queue as $tv=>$v){
+            if(isset($out[$tv]))continue;
+            $out[$tv]=$v;
+            foreach(['moves','rank'] as $name){
+                if($name==='moves')$list=&$moves;
+                else $list=&$rank;
+                while(($take=key($list))!==null){
+                    next($list);
+                    if(isset($out[$take]))continue;
+                    $out[$take]=$queue[$take];break;
+                }
+                unset($list);
+            }
+        }
+        return $out;
+    }
+
+    /** Ephemeral evidence from delivery_legacy_scope, never a saved Telegram receipt. */
+    public static function maxOnlyMatches(array $s,array $state,array $proof,array $price):bool
+    {
+        $tv=$s['tv'];$h=$state['holds'][$tv]??null;$p=$proof['minimum']??null;
+        $digest=$state['nightly_cycle']['native_receipt_sha256']??null;
+        return defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED===true
+            && (TelegramCopyRoster::all()[$tv]??null)===$s && !isset($s['hold'])
+            && !in_array($tv,[630,1582,66860,68661],true) && is_array($h) && is_array($p)
+            && !isset($state['pending']) && !isset($state['feed_batch']) && !isset($state['xml_pending'])
+            && !isset($state['tv'.$tv.'_hold']) && !isset($state['telegram_pending'][$tv]) && !isset($state['telegram_verify'][$tv])
+            && ($state['nightly_cycle']['state']??null)==='started' && is_string($digest)
+            && preg_match('/^[a-f0-9]{64}$/D',$digest)===1 && ($proof['receipt']??null)===$digest
+            && ($h['reason']??null)==='unconfirmed_provider_attempt_unchanged'
+            && is_string($h['operation']??null) && ($state['completed'][$tv]['operation']??null)!==$h['operation']
+            && ($proof['hold_hash']??null)===tg279Hash($h) && is_int($proof['at']??null) && $proof['at']>0
+            && is_string($proof['origin']??null) && monitor_hook_telegram_redirect($tv)===[$proof['origin'],$s['url']]
+            && $proof['origin']!==$s['url'] && ($p['tourvisor_hotel_id']??null)===$tv
+            && isset($p['price'],$p['record_id'],$p['observed_at'])
+            && $p['price']===($price['price']??null) && $p['record_id']===($price['record_id']??null)
+            && $p['observed_at']===($price['observed_at']??null) && delivery_distinct_observation($h,$proof['at'],$p);
+    }
+
+    /** Retain only destination IDs. The next pass *must* load a new, matched pair of XMLs. */
+    public static function reconcile(array $snapshot,array $telegram,array $all,array $ads,array $state,int $now,array $maxOnly=[]):array
+    {
+        $items=array_column($snapshot['items'],'tourvisorHotelId');
+        tg279Need(count($items)===1589 && count($snapshot['items'])===1589 && count($telegram)===1589
+            && $telegram===$all && !array_diff_key(self::all(),array_flip($items)),'telegram_catalogue');
+        $scope=self::additional();
+        $fresh=$held=$pending=$done=$empty=[];
+        $old=$ads['waiting']??[];
+        tg279Need(is_array($old)&&array_is_list($old)&&count(array_unique($old))===count($old),'telegram_waiting');
+        foreach($old as $tv)tg279Need(is_int($tv)&&isset($scope[$tv]),'telegram_queue_scope');
+        $lookup=array_column($snapshot['items'],null,'tourvisorHotelId');
+        foreach($scope as $tv=>$s){
+            if(isset($ads['pending'][$tv])){$pending[]=$tv;continue;}
+            if(isset($s['hold'])||array_key_exists($tv,$ads['held'])||isset($state['tv'.$tv.'_hold'])
+                || isset($state['telegram_pending'][$tv]) || isset($state['telegram_verify'][$tv])
+                || (array_key_exists($tv,$state['holds']??[]) && !isset($maxOnly[$tv]))){$held[]=$tv;continue;}
+            $prior=$ads['confirmed'][$tv]??$ads['previous'][$tv]??null;
+            try{
+                $o=TelegramPricePreview::checkFeeds($s,$lookup[$tv],$telegram[$tv],$all[$tv],
+                    $snapshot['revision'],$snapshot['generatedAt'],$now);
+                if(!$o){$empty[]=$tv;continue;}
+                tg279PlainRoom($o['roomType']);
+                if(array_key_exists($tv,$state['holds']??[])){
+                    $price=tg279Price($tv,$o,$snapshot['generatedAt'],$now)+['price'=>$o['price']];
+                    tg279Need(self::maxOnlyMatches($s,$state,$maxOnly[$tv],$price),'legacy_copy');
+                }
+                if(($prior['record_id']??null)===$o['recordId']){
+                    tg279Need(($prior['tv']??null)===$tv && ($prior['mid']??null)===$s['mid']
+                        && ($prior['state']??null)===($s['cid']===10?'confirmed':'verified')
+                        && ($prior['terms_sha256']??null)===hash('sha256',$telegram[$tv]['block']),'telegram_mark');
+                    $done[]=$tv;continue;
+                }
+                $fresh[$tv]=$lookup[$tv];
+            }catch(RuntimeException|TypeError $e){$held[]=$tv;}
+        }
+        $waiting=array_keys(array_intersect_key(array_flip($old),$fresh)+$fresh);
+        tg279Need(count($waiting)+count($pending)+count($held)+count($done)+count($empty)===756,'telegram_count');
+        return compact('waiting','pending','held','done','empty','fresh');
+    }
+}
