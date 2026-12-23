@@ -151,10 +151,10 @@ SQL);
         $q=$db->prepare("SELECT DISTINCT m.id,m.login FROM managers m JOIN manager_projects mp ON mp.manager_id=m.id
             JOIN projects p ON p.id=mp.project_id WHERE m.login=? AND m.role='admin' AND m.is_active=1
             AND p.project_key='anytour' AND p.is_active=1 ORDER BY m.id LIMIT 2");
-        $q->execute(['manager']);
+        $q->execute(['Manager']);
         $actors=$q->fetchAll(PDO::FETCH_ASSOC);
         $q->closeCursor();
-        tg279Need(count($actors)===1 && $actors[0]['login']==='manager' && (int)$actors[0]['id']>0,'telegram_publisher_acl');
+        tg279Need(count($actors)===1 && $actors[0]['login']==='Manager' && (int)$actors[0]['id']===2,'telegram_publisher_acl');
         $actor=(int)$actors[0]['id'];
         $status=$connection->status($actor);
         tg279Need($status['configured']===true && $status['username']==='ANYTOURBOT_bot'

@@ -12,9 +12,10 @@ function price_editor_tg(...$args):array{throw new LogicException('entry bot fal
 
 final class FixtureStatement extends PDOStatement{
     private bool $read=false;
+    public static array $owners=[['id'=>2,'login'=>'Manager']];
     public function __construct(){}
     public function execute(?array $params=null):bool{return true;}
-    public function fetchAll(int $mode=PDO::FETCH_DEFAULT,mixed ...$args):array{return [['id'=>99,'login'=>'manager']];}
+    public function fetchAll(int $mode=PDO::FETCH_DEFAULT,mixed ...$args):array{return self::$owners;}
     public function closeCursor():bool{return true;}
     public function fetch(int $mode=PDO::FETCH_DEFAULT,int $cursorOrientation=PDO::FETCH_ORI_NEXT,int $cursorOffset=0):mixed{
         if($this->read)return false;
@@ -51,7 +52,7 @@ final class AnyTourPublisherBotConnection{
     public static int $version=1;
     public static array $calls=[];
     public function status(int $actor):array{
-        checkPublisher($actor===99);
+        checkPublisher($actor===2);
         return ['configured'=>true,'username'=>'ANYTOURBOT_bot','version'=>self::$version,'bot_id'=>'1234567'];
     }
     private function binding():array{return ['username'=>'ANYTOURBOT_bot','bot_id'=>'1234567','credential_version'=>self::$version];}
@@ -59,7 +60,7 @@ final class AnyTourPublisherBotConnection{
         return $read($this->binding(),static function(){throw new LogicException('unexpected write');});
     }
     public function withPublisherPriceCaption(int $actor,int $version,array $exact,callable $edit):array{
-        checkPublisher($actor===99&&$version===1);
+        checkPublisher($actor===2&&$version===1);
         return $edit($this->binding(),static function(...$args)use($exact){
             checkPublisher($args===['telegram','POST','editMessageCaption',[],$exact]);
             self::$calls[]=$exact;
@@ -83,6 +84,13 @@ foreach([8892,102203] as $tv){
     $plan['hash']=tg279Hash($plan);
     $deadline=time()+490;
     $pre=fn()=>TelegramDeliveryStore::checkChannel($registry,$s,$row);
+    $one=FixtureStatement::$owners;
+    foreach([[],array_merge($one,$one),[['id'=>2,'login'=>'manager']],[['id'=>2,'login'=>'MANAGER']],
+        [['id'=>99,'login'=>'Manager']]] as $wrong){
+        FixtureStatement::$owners=$wrong;
+        rejectedPublisher($pre);
+    }
+    FixtureStatement::$owners=$one;
     ChannelPostButtonTransport::$rights=false;
     rejectedPublisher($pre);
     ChannelPostButtonTransport::$rights=true;
