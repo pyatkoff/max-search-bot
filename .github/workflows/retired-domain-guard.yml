@@ -47,6 +47,7 @@ jobs:
           php test-monitor-price-queue.php
           php test-monitor-price-queue-integration.php
           php -d error_reporting=-1 test-telegram-price-preview.php
+          php -d error_reporting=-1 test-telegram-destination.php
           php test-monitor-price-fifo.php
           php test-monitor-price-verify-batch.php
           php test-monitor-price-stale-public.php
