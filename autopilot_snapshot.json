@@ -1,16 +1,44 @@
 {
     "ok": true,
     "schema_version": 1,
-    "generated_at": "2026-12-23T11:12:46+00:00",
+    "generated_at": "2026-12-23T12:03:57+00:00",
     "production": {
-        "sha": "cc3a66854a93f9e7cbe2b9e2fb2acbb9acbab021",
+        "sha": "a21695dbe7449a5042a558f8f9c22fd4bbcd97b5",
         "branch": "main"
     },
     "manager_mcp_discovery": {
         "sampled_count": 20,
         "recent_attempts": [
             {
-                "at": "2026-12-23T14:11:00+03:00",
+                "at": "2026-12-23T15:00:15+03:00",
+                "surface": "legacy",
+                "http_method": "POST",
+                "credential_header": "bearer",
+                "client_kind": "other",
+                "rpc_method": "tools/call",
+                "event_name": "absent",
+                "requested_version": "absent",
+                "header_version": "2026-07-28",
+                "http_status": 200,
+                "stage": "complete",
+                "rpc_error": null
+            },
+            {
+                "at": "2026-12-23T15:00:12+03:00",
+                "surface": "legacy",
+                "http_method": "POST",
+                "credential_header": "bearer",
+                "client_kind": "other",
+                "rpc_method": "tools/call",
+                "event_name": "absent",
+                "requested_version": "absent",
+                "header_version": "2026-07-28",
+                "http_status": 200,
+                "stage": "complete",
+                "rpc_error": null
+            },
+            {
+                "at": "2026-12-23T14:57:56+03:00",
                 "surface": "hotels",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -24,7 +52,7 @@
                 "rpc_error": -32001
             },
             {
-                "at": "2026-12-23T14:10:59+03:00",
+                "at": "2026-12-23T14:57:56+03:00",
                 "surface": "replies",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -38,7 +66,7 @@
                 "rpc_error": -32001
             },
             {
-                "at": "2026-12-23T14:10:59+03:00",
+                "at": "2026-12-23T14:57:55+03:00",
                 "surface": "development",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -52,7 +80,7 @@
                 "rpc_error": -32001
             },
             {
-                "at": "2026-12-23T14:10:59+03:00",
+                "at": "2026-12-23T14:57:55+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -66,7 +94,7 @@
                 "rpc_error": -32001
             },
             {
-                "at": "2026-12-23T13:29:48+03:00",
+                "at": "2026-12-23T14:36:56+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -80,7 +108,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-23T13:29:46+03:00",
+                "at": "2026-12-23T14:36:54+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -94,7 +122,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-23T13:03:13+03:00",
+                "at": "2026-12-23T14:36:50+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -108,7 +136,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-23T13:03:11+03:00",
+                "at": "2026-12-23T14:34:42+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -122,7 +150,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-23T12:53:36+03:00",
+                "at": "2026-12-23T14:34:41+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -136,7 +164,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-23T12:53:35+03:00",
+                "at": "2026-12-23T14:34:41+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -150,7 +178,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-23T12:53:35+03:00",
+                "at": "2026-12-23T14:34:21+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -164,7 +192,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-23T12:53:35+03:00",
+                "at": "2026-12-23T14:30:59+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -178,7 +206,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-23T12:53:35+03:00",
+                "at": "2026-12-23T14:30:59+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -192,7 +220,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-23T12:53:35+03:00",
+                "at": "2026-12-23T14:30:57+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -206,7 +234,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-23T12:53:35+03:00",
+                "at": "2026-12-23T14:30:56+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -220,7 +248,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-23T12:53:34+03:00",
+                "at": "2026-12-23T14:30:54+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -234,7 +262,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-23T12:53:34+03:00",
+                "at": "2026-12-23T14:30:54+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -248,35 +276,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-23T12:53:34+03:00",
-                "surface": "legacy",
-                "http_method": "POST",
-                "credential_header": "bearer",
-                "client_kind": "other",
-                "rpc_method": "tools/call",
-                "event_name": "absent",
-                "requested_version": "absent",
-                "header_version": "2026-07-28",
-                "http_status": 200,
-                "stage": "complete",
-                "rpc_error": null
-            },
-            {
-                "at": "2026-12-23T12:53:33+03:00",
-                "surface": "legacy",
-                "http_method": "POST",
-                "credential_header": "bearer",
-                "client_kind": "other",
-                "rpc_method": "tools/call",
-                "event_name": "absent",
-                "requested_version": "absent",
-                "header_version": "2026-07-28",
-                "http_status": 200,
-                "stage": "complete",
-                "rpc_error": null
-            },
-            {
-                "at": "2026-12-23T12:53:33+03:00",
+                "at": "2026-12-23T14:30:52+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -295,16 +295,16 @@
         "tick": {
             "available": true,
             "stale": false,
-            "age_seconds": 11,
+            "age_seconds": 31,
             "state": "ok",
             "stage": "complete",
-            "last_started_at": "2026-12-23T11:12:01Z",
-            "last_finished_at": "2026-12-23T11:12:03Z",
-            "last_success_at": "2026-12-23T11:12:03Z",
+            "last_started_at": "2026-12-23T12:03:01Z",
+            "last_finished_at": "2026-12-23T12:03:02Z",
+            "last_success_at": "2026-12-23T12:03:02Z",
             "last_error_at": "2026-10-21T16:39:01Z",
             "last_error_stage": "bootstrap",
             "counts": {
-                "candidates": 11,
+                "candidates": 10,
                 "captured": 0,
                 "inserted": 0,
                 "existing": 0,
@@ -371,10 +371,10 @@
             "ok": false,
             "warning_after_seconds": 90,
             "stuck_after_seconds": 600,
-            "pending_count": 24,
-            "overdue_count": 24,
-            "stuck_count": 24,
-            "oldest_wait_seconds": 6166214,
+            "pending_count": 23,
+            "overdue_count": 23,
+            "stuck_count": 23,
+            "oldest_wait_seconds": 6169285,
             "routing_blocked_count": 0
         },
         "push": {
@@ -403,18 +403,18 @@
                 "is_working": true,
                 "all": 200,
                 "mine": 4,
-                "waiting": 2,
-                "assigned_to_others": 96,
+                "waiting": 1,
+                "assigned_to_others": 100,
                 "load_ms": {
-                    "all": 1019.3,
-                    "mine": 64.1,
-                    "waiting": 75.4
+                    "all": 228,
+                    "mine": 19.2,
+                    "waiting": 16.9
                 },
                 "sample_check": {
                     "ok": true,
                     "reason": null,
-                    "unassigned_waiting_count": 1,
-                    "seen_in_all_count": 1,
+                    "unassigned_waiting_count": 0,
+                    "seen_in_all_count": 0,
                     "outside_page_count": 0,
                     "missing_in_window_count": 0,
                     "all_not_in_mine_count": 200
@@ -425,18 +425,18 @@
                 "is_working": true,
                 "all": 200,
                 "mine": 1,
-                "waiting": 2,
-                "assigned_to_others": 96,
+                "waiting": 1,
+                "assigned_to_others": 100,
                 "load_ms": {
-                    "all": 631.7,
-                    "mine": 62.8,
-                    "waiting": 64.2
+                    "all": 204.7,
+                    "mine": 10.4,
+                    "waiting": 9.7
                 },
                 "sample_check": {
                     "ok": true,
                     "reason": null,
-                    "unassigned_waiting_count": 1,
-                    "seen_in_all_count": 1,
+                    "unassigned_waiting_count": 0,
+                    "seen_in_all_count": 0,
                     "outside_page_count": 0,
                     "missing_in_window_count": 0,
                     "all_not_in_mine_count": 200
@@ -450,9 +450,9 @@
                 "waiting": 3,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 395.4,
-                    "mine": 119.2,
-                    "waiting": 117.6
+                    "all": 74.6,
+                    "mine": 37.2,
+                    "waiting": 42
                 },
                 "sample_check": {
                     "ok": true,
@@ -472,9 +472,9 @@
                 "waiting": 1,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 396.7,
-                    "mine": 1244.7,
-                    "waiting": 3607.9
+                    "all": 163.9,
+                    "mine": 560.8,
+                    "waiting": 864.1
                 },
                 "sample_check": {
                     "ok": true,
@@ -490,13 +490,13 @@
                 "role": "manager",
                 "is_working": true,
                 "all": 200,
-                "mine": 82,
+                "mine": 83,
                 "waiting": 0,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 339.7,
-                    "mine": 274.2,
-                    "waiting": 125.8
+                    "all": 115.6,
+                    "mine": 85.4,
+                    "waiting": 45.9
                 },
                 "sample_check": {
                     "ok": true,
@@ -505,7 +505,7 @@
                     "seen_in_all_count": 0,
                     "outside_page_count": 0,
                     "missing_in_window_count": 0,
-                    "all_not_in_mine_count": 192
+                    "all_not_in_mine_count": 191
                 }
             },
             {
@@ -516,9 +516,9 @@
                 "waiting": 4,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 137.9,
-                    "mine": 45.6,
-                    "waiting": 85.5
+                    "all": 68.4,
+                    "mine": 20.7,
+                    "waiting": 30.4
                 },
                 "sample_check": {
                     "ok": true,
@@ -535,12 +535,12 @@
                 "is_working": true,
                 "all": 200,
                 "mine": 200,
-                "waiting": 4,
+                "waiting": 3,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 340.2,
-                    "mine": 495.1,
-                    "waiting": 384.9
+                    "all": 160,
+                    "mine": 424.8,
+                    "waiting": 343.5
                 },
                 "sample_check": {
                     "ok": true,
@@ -549,7 +549,7 @@
                     "seen_in_all_count": 0,
                     "outside_page_count": 0,
                     "missing_in_window_count": 0,
-                    "all_not_in_mine_count": 127
+                    "all_not_in_mine_count": 128
                 }
             },
             {
@@ -557,18 +557,18 @@
                 "is_working": false,
                 "all": 200,
                 "mine": 1,
-                "waiting": 1,
-                "assigned_to_others": 96,
+                "waiting": 0,
+                "assigned_to_others": 100,
                 "load_ms": {
-                    "all": 201,
-                    "mine": 7.9,
-                    "waiting": 8
+                    "all": 189.2,
+                    "mine": 8,
+                    "waiting": 6.1
                 },
                 "sample_check": {
                     "ok": true,
                     "reason": null,
-                    "unassigned_waiting_count": 1,
-                    "seen_in_all_count": 1,
+                    "unassigned_waiting_count": 0,
+                    "seen_in_all_count": 0,
                     "outside_page_count": 0,
                     "missing_in_window_count": 0,
                     "all_not_in_mine_count": 200
@@ -582,9 +582,9 @@
                 "waiting": 0,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 337.9,
-                    "mine": 6.2,
-                    "waiting": 7.2
+                    "all": 291.6,
+                    "mine": 6.3,
+                    "waiting": 6.9
                 },
                 "sample_check": {
                     "ok": true,
@@ -604,9 +604,9 @@
                 "waiting": 0,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 491.1,
-                    "mine": 6.3,
-                    "waiting": 7.6
+                    "all": 366.2,
+                    "mine": 5.6,
+                    "waiting": 6.6
                 },
                 "sample_check": {
                     "ok": true,
@@ -622,22 +622,22 @@
                 "role": "manager",
                 "is_working": true,
                 "all": 48,
-                "mine": 46,
-                "waiting": 1,
+                "mine": 47,
+                "waiting": 0,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 85.5,
-                    "mine": 35.9,
-                    "waiting": 38.5
+                    "all": 66.2,
+                    "mine": 28.1,
+                    "waiting": 28.3
                 },
                 "sample_check": {
                     "ok": true,
                     "reason": null,
-                    "unassigned_waiting_count": 1,
-                    "seen_in_all_count": 1,
+                    "unassigned_waiting_count": 0,
+                    "seen_in_all_count": 0,
                     "outside_page_count": 0,
                     "missing_in_window_count": 0,
-                    "all_not_in_mine_count": 2
+                    "all_not_in_mine_count": 1
                 }
             },
             {
@@ -645,18 +645,18 @@
                 "is_working": false,
                 "all": 200,
                 "mine": 0,
-                "waiting": 1,
-                "assigned_to_others": 96,
+                "waiting": 0,
+                "assigned_to_others": 100,
                 "load_ms": {
-                    "all": 202.8,
+                    "all": 175.2,
                     "mine": 4.8,
-                    "waiting": 8.3
+                    "waiting": 5.7
                 },
                 "sample_check": {
                     "ok": true,
                     "reason": null,
-                    "unassigned_waiting_count": 1,
-                    "seen_in_all_count": 1,
+                    "unassigned_waiting_count": 0,
+                    "seen_in_all_count": 0,
                     "outside_page_count": 0,
                     "missing_in_window_count": 0,
                     "all_not_in_mine_count": 200
@@ -675,7 +675,7 @@
     },
     "live": {
         "window_hours": 1,
-        "since_utc": "2026-12-23 10:12:30",
+        "since_utc": "2026-12-23 11:03:41",
         "summary": {
             "sessions": 18,
             "raw_sessions": 18,
@@ -685,34 +685,30 @@
                 "unresolved": 0
             },
             "started": 15,
-            "needs_collected": 2,
-            "tours_opened": 2,
+            "needs_collected": 4,
+            "tours_opened": 3,
             "site_opened": 0,
             "post_tour_manager_cta_shown": 1,
             "manager_requested": 14,
-            "manager_replied": 12,
+            "manager_replied": 13,
             "customer_replied_after_manager": 7,
             "phone_received": 0,
             "manager_response": {
                 "answered_in_90s": 1,
-                "answered_after_90s": 11,
-                "still_unanswered": 1,
-                "measured_responses": 12,
-                "avg_seconds": 11771,
+                "answered_after_90s": 12,
+                "still_unanswered": 0,
+                "measured_responses": 13,
+                "avg_seconds": 9059,
                 "max_seconds": 55428
             },
             "drop_points": {
                 "customer_replied_after_manager": 7,
-                "manager_replied": 5,
+                "manager_replied": 6,
                 "started_only": 3,
-                "manager_requested": 2,
-                "collecting_needs": 1
+                "collecting_needs": 1,
+                "manager_requested": 1
             },
-            "flags": {
-                "manager_requested_no_reply": 1,
-                "left_waiting_queue_without_manager_reply": 1,
-                "manager_taken_no_reply": 1
-            }
+            "flags": []
         }
     },
     "website": {
@@ -720,7 +716,7 @@
         "summary": []
     },
     "ops": {
-        "sha": "cc3a66854a93f9e7cbe2b9e2fb2acbb9acbab021",
+        "sha": "a21695dbe7449a5042a558f8f9c22fd4bbcd97b5",
         "migration": "success",
         "snapshot": "success",
         "live_sessions": "success",
@@ -729,7 +725,7 @@
         "architecture_inventory": "success",
         "website_smoke": "success",
         "health": "success",
-        "reported_at": "2026-12-23T11:12:46Z"
+        "reported_at": "2026-12-23T12:03:57Z"
     },
     "artifacts": {
         "ops": "ops_status.json",
@@ -737,7 +733,7 @@
     },
     "paid_daily": {
         "ok": true,
-        "generated_at": "2026-12-23T11:12:16+00:00",
+        "generated_at": "2026-12-23T12:03:34+00:00",
         "timezone": "Europe/Kaliningrad",
         "channel": "max",
         "attribution_basis": "current_saved_traffic_yclid",
@@ -826,13 +822,13 @@
                 "tours_opened": 0,
                 "site_opened": 0,
                 "manager_requested": 1,
-                "manager_replied": 0
+                "manager_replied": 1
             }
         ]
     },
     "channel_daily": {
         "ok": true,
-        "generated_at": "2026-12-23T11:12:14+00:00",
+        "generated_at": "2026-12-23T12:03:33+00:00",
         "timezone": "Europe/Kaliningrad",
         "basis": "recorded_conversation_activity",
         "reply_basis": "any_recorded_outbound_manager_message_in_day",
@@ -1130,23 +1126,23 @@
                 "date": "2026-12-23",
                 "partial": true,
                 "since_utc": "2026-12-22 22:00:00",
-                "until_utc": "2026-12-23 11:12:14",
+                "until_utc": "2026-12-23 12:03:33",
                 "channels": [
                     {
                         "channel": "max",
-                        "active_conversations": 28,
+                        "active_conversations": 29,
                         "new_conversations": 7,
-                        "continued_conversations": 21,
-                        "inbound_conversations": 8,
-                        "manager_requested_conversations": 6,
-                        "manager_replied_conversations": 2,
+                        "continued_conversations": 22,
+                        "inbound_conversations": 9,
+                        "manager_requested_conversations": 7,
+                        "manager_replied_conversations": 5,
                         "missing_source_conversations": 0
                     },
                     {
                         "channel": "telegram",
-                        "active_conversations": 11,
+                        "active_conversations": 12,
                         "new_conversations": 5,
-                        "continued_conversations": 6,
+                        "continued_conversations": 7,
                         "inbound_conversations": 6,
                         "manager_requested_conversations": 4,
                         "manager_replied_conversations": 4,
@@ -1182,10 +1178,10 @@
         "draft_limit_reached": false,
         "message_limit_reached": false,
         "error": null,
-        "generated_at": "2026-12-23T11:12:14Z",
+        "generated_at": "2026-12-23T12:03:33Z",
         "window": {
-            "since": "2026-12-16 11:12:14",
-            "until": "2026-12-23 11:12:14",
+            "since": "2026-12-16 12:03:33",
+            "until": "2026-12-23 12:03:33",
             "timezone": "UTC",
             "days": 7,
             "basis": "persisted_generation_cohort"
@@ -1225,58 +1221,58 @@
         "window_hours": null,
         "since_utc": "2026-12-22 22:00:00",
         "summary": {
-            "sessions": 25,
-            "raw_sessions": 25,
+            "sessions": 27,
+            "raw_sessions": 27,
             "explicit_test_sessions": 0,
             "source_resolution": {
-                "resolved": 25,
+                "resolved": 27,
                 "unresolved": 0
             },
-            "started": 20,
-            "needs_collected": 6,
-            "tours_opened": 5,
+            "started": 22,
+            "needs_collected": 7,
+            "tours_opened": 6,
             "site_opened": 0,
             "post_tour_manager_cta_shown": 2,
-            "manager_requested": 17,
-            "manager_replied": 12,
-            "customer_replied_after_manager": 7,
+            "manager_requested": 19,
+            "manager_replied": 15,
+            "customer_replied_after_manager": 8,
             "phone_received": 0,
             "manager_response": {
                 "answered_in_90s": 1,
-                "answered_after_90s": 11,
-                "still_unanswered": 2,
-                "measured_responses": 12,
-                "avg_seconds": 11771,
+                "answered_after_90s": 14,
+                "still_unanswered": 1,
+                "measured_responses": 15,
+                "avg_seconds": 10576,
                 "max_seconds": 55428
             },
             "drop_points": {
-                "customer_replied_after_manager": 7,
+                "customer_replied_after_manager": 8,
+                "manager_replied": 7,
                 "started_only": 5,
-                "manager_requested": 5,
-                "manager_replied": 5,
+                "manager_requested": 4,
                 "tours_opened": 2,
                 "collecting_needs": 1
             },
             "flags": {
                 "repeated_callback_input": 2,
-                "manager_requested_no_reply": 2,
+                "manager_requested_no_reply": 1,
                 "left_waiting_queue_without_manager_reply": 1,
                 "manager_taken_no_reply": 1
             },
             "calendar_day": {
-                "conversations_started": 15,
+                "conversations_started": 16,
                 "needs_collected_from_started": 2,
-                "tours_opened_from_started": 1,
+                "tours_opened_from_started": 2,
                 "site_opened": 0,
                 "post_tour_manager_cta_shown": 0,
-                "manager_requested": 14,
-                "manager_replied": 10,
-                "customer_replied_after_manager": 5
+                "manager_requested": 15,
+                "manager_replied": 13,
+                "customer_replied_after_manager": 6
             }
         }
     },
     "architecture": {
-        "generated_at": "2026-12-23T11:12:42+00:00",
+        "generated_at": "2026-12-23T12:03:54+00:00",
         "areas": {
             "handlers": {
                 "files": 11,
@@ -1289,9 +1285,9 @@
                 "code_lines": 739
             },
             "services": {
-                "files": 555,
-                "bytes": 7526128,
-                "code_lines": 108076
+                "files": 556,
+                "bytes": 7538224,
+                "code_lines": 108254
             },
             "integrations": {
                 "files": 19,
@@ -1300,8 +1296,8 @@
             },
             "manager": {
                 "files": 172,
-                "bytes": 2218780,
-                "code_lines": 17584
+                "bytes": 2219375,
+                "code_lines": 17622
             },
             "website": {
                 "files": 4,
@@ -1320,20 +1316,20 @@
             },
             "tests": {
                 "files": 848,
-                "bytes": 18243695,
-                "code_lines": 182442
+                "bytes": 18281275,
+                "code_lines": 182896
             },
             "tools": {
                 "files": 249,
-                "bytes": 3168323,
+                "bytes": 3168703,
                 "code_lines": 32763
             }
         },
         "hotspots": [
             {
                 "path": "tests/visual/manager3-shell.spec.js",
-                "lines": 8163,
-                "bytes": 442206,
+                "lines": 8269,
+                "bytes": 448201,
                 "severity": "high"
             },
             {
@@ -1395,7 +1391,7 @@
             "runtime_ddl": 0,
             "schema_infrastructure_ddl": 1,
             "direct_sql_writes": 105,
-            "authorization_mentions": 223,
+            "authorization_mentions": 225,
             "validation_mentions": 98
         },
         "signals": {
@@ -1580,6 +1576,7 @@
                 "services/DiagnosticLogger.php",
                 "services/DialogueController.php",
                 "services/DialogueReviewReadService.php",
+                "services/GhostDelivery.php",
                 "services/HotelRetainedBaseline.php",
                 "services/HotelRetirementServerOps.php",
                 "services/HotelServerAiProvider.php",
@@ -1629,6 +1626,7 @@
                 "services/ManagerGhostReviewSource.php",
                 "services/ManagerGhostReviewTeam.php",
                 "services/ManagerGhostSignal.php",
+                "services/ManagerGhostTextTelemetry.php",
                 "services/ManagerGhostWarmup.php",
                 "services/ManagerGhostWatch.php",
                 "services/ManagerHotelKnowledge.php",
