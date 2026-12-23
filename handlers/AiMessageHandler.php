@@ -25,6 +25,7 @@ class AiMessageHandler
                 'invalid_period'=>!empty($choice['invalid']),
                 'new_period'=>!empty($choice['new_period']),
                 'ambiguous_day'=>$choice['ambiguous_day'] ?? null,
+                'possible_option'=>$choice['possible_option'] ?? null,
             ]);
             return true;
         }

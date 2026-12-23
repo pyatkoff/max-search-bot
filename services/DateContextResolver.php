@@ -85,6 +85,10 @@ class DateContextResolver
             $undecided = $choice['kind'] === 'undecided';
             $answer = DateParser::periodAnswer($text);
             if ($undecided) {
+                // Only an explicit option names the meaning of this unresolved pair.
+                if (preg_match('/\A(?:вариант\h+([12])|([12])(?:[-‑]?й)?\h+вариант)[.!]?\z/ui', $text, $option)) {
+                    $answer = ($option[1] ?: $option[2]) === '1' ? 'trip' : 'window';
+                }
                 $window = preg_match('/\Aвылет\s+с\s+(\d{1,2})\s+(?:до|по)\s+(\d{1,2})[.!]?\z/ui', $text, $days);
                 if ($window || preg_match('/\Aвылет\s+(\d{1,2})\s*,?\s+(?:возврат|возвращение|обратно|прил[её]т)\s+(\d{1,2})[.!]?\z/ui', $text, $days)) {
                     // Only confirm the pending pair. Without months, a window
@@ -107,6 +111,15 @@ class DateContextResolver
                 $choice['kind'] = 'window';
             } else {
                 if ($missing !== 'date') return null;
+                // A lone digit is not consent. If that day cannot be in the period,
+                // explain how to choose instead of asking the same question again.
+                if ($undecided && preg_match('/\A[12][.!]?\z/u', $text)
+                    && NativeDateService::isTodayOrFuture($choice['from'])) {
+                    $from = new DateTimeImmutable($choice['from']);
+                    $month = (int)$text < (int)$from->format('j') ? 'first day of next month' : 'first day of this month';
+                    $day = $from->modify($month)->modify('+'.((int)$text-1).' days');
+                    if ($day > new DateTimeImmutable($choice['to'])) return ['ask'=>true, 'possible_option'=>(int)$text];
+                }
                 $date = DateParser::choiceDay($text, $choice['from'], $choice['to']);
                 if ($date === null) return null;
                 if (!NativeDateService::isTodayOrFuture($date)) return ['ask'=>true];

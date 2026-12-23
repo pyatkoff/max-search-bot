@@ -26,7 +26,7 @@ final class OptionalBudgetPromptService
 
         return (bool)IntegrationRegistry::messenger()->send(
             $chatId,
-            "💰 Бюджет — необязательно.\n\nНа какой бюджет примерно ориентироваться? Можно написать «примерно 250 тыс. на всех» или «около 90 тыс. на человека». Если пока не решили, можно сразу посмотреть туры или обратиться к менеджеру кнопками выше."
+            "💰 Бюджет — необязательно.\n\nНа какой бюджет примерно ориентироваться? Укажите валюту и на кого рассчитана сумма. Например, «примерно 250 тыс. ₽ на всех» или «около 90 тыс. ₽ на человека». Можно сразу посмотреть туры или обратиться к менеджеру кнопками выше."
         );
     }
 
@@ -134,7 +134,8 @@ final class OptionalBudgetPromptService
         $precision = floor((float)$amount) == $amount ? 0 : 2;
         $basisLabel = $basis === 'per_person' ? 'на человека' : 'на всех';
 
-        return '💰 Бюджет сохранён: до '
+        $defaultTotal = $basis === 'total' && ($budget['basis_source'] ?? 'product_default') === 'product_default';
+        return ($defaultTotal ? '💰 Для подбора по умолчанию считаю до ' : '💰 Бюджет сохранён: до ')
             . number_format((float)$amount, $precision, '.', ' ')
             . ' ' . $currency . ' ' . $basisLabel;
     }

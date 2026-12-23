@@ -118,6 +118,10 @@ class MissingFieldQuestionService
             if ($choice['kind'] === 'undecided') {
                 $key = class_exists('SourceHandlingService', false) ? SourceHandlingService::dateChoiceKey($chatId, $choice) : '';
                 if ($key !== '') return self::sendPeriodButtons($chatId,$choice,$key,$options);
+                if (!empty($options['possible_option'])) {
+                    return self::sendText($chatId, self::periodHint($choice,$options['possible_option'],'напишите')
+                        .' Для помощи напишите «Позвать менеджера».');
+                }
                 if (!empty($options['ambiguous_day'])) {
                     $day = (int)$options['ambiguous_day'];
                     return self::sendText($chatId, "Если подходит вылет только {$day}-го, напишите «Только {$day}». Если это срок поездки, укажите число ночей.\nМожно также написать «Даты поездки», «Любой вылет» или «Позвать менеджера».");
@@ -163,6 +167,13 @@ class MissingFieldQuestionService
         return IntegrationRegistry::messenger()->send($chatId, $text);
     }
 
+    private static function periodHint(array $period, int $option, string $action): string
+    {
+        return $option === 1
+            ? "Если нужно вылететь {$period['from']} и вернуться {$period['to']}, вместо цифры $action «Даты поездки»."
+            : "Если можно вылететь в любой день с {$period['from']} по {$period['to']}, вместо цифры $action «Любой вылет».";
+    }
+
     public static function sendPeriodButtons($chatId, array $period, string $key, array $options=[]): bool
     {
         $from = $period['from'];
@@ -171,7 +182,9 @@ class MissingFieldQuestionService
         $duration = !empty($options['duration_answer']) ? (MaxSearchApi::getAiSearchContext($chatId)['nights'] ?? '') : '';
         $intro = $day ? "Если вылет только {$day}-го, напишите «Только {$day}». Если это длительность, укажите число ночей.\n"
             : ($duration !== '' ? "Ночей в отеле — {$duration}.\n" : '');
-        $text=$intro."С $from по $to — это даты поездки или можно вылететь в любой день этого периода?";
+        $text=!empty($options['possible_option'])
+            ? self::periodHint($period,$options['possible_option'],'нажмите')
+            : $intro."С $from по $to — это даты поездки или можно вылететь в любой день этого периода?";
         $buttons=[
             [['text'=>'Даты поездки','callback_data'=>'hotel_intent_trip:'.$key]],
             [['text'=>'Любой вылет','callback_data'=>'hotel_intent_window:'.$key]],

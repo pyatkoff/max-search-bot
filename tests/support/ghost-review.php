@@ -678,9 +678,11 @@ if(!function_exists('ghostReviewTeam')){
     $shared=$differences($secondId);
     $card=$shared['records'][0];
     $votes=$card['votes'];
+    // The second voter varies with the reply revision. Reader 12 keeps access through the stale-input test.
+    $readerCard=$differences(12,$pendingStart)['records'][0];
     preparedReplyCheck('a later vote hides outdated advice and reopens only that version for analysis',
         $visible['analysis']===null&&$card['analysis_ready']===false&&$card['analysis_version']!==$row[3]
-        &&$differences(12,$pendingStart)['records'][0]['analysis_version']===$card['analysis_version']
+        &&$readerCard['record_id']===$card['record_id']&&$readerCard['analysis_version']===$card['analysis_version']
         &&$analyze([$row])['rejected']===1);
     preparedReplyCheck('the private admin report includes matching votes and comments without a personal vote',
         $unvoted['returned']===1&&!$unvoted['has_more']&&$unvoted['next_cursor']===null
@@ -694,7 +696,13 @@ if(!function_exists('ghostReviewTeam')){
         &&array_column($votes,'reason')===[null,'none']&&count(array_column($votes,'reviewed_at'))===2
         &&array_column($votes,'agrees_astra')===[false,true]
         &&!array_diff(array_keys($votes[0]+$votes[1]),['verdict','reason','comment','improvement','participant','reviewed_at','agrees_astra']));
-    $answer=$quality->context(12,$connection,['dialogue_ref'=>$card['record_ref']]);
+    try{
+        $quality->context(2,$connection,['dialogue_ref'=>$readerCard['record_ref']]);
+        throw new RuntimeException('FAIL accepted a comparison reference issued to another administrator');
+    }catch(DialogueReviewReadException $e){
+        preparedReplyCheck('comparison references stay bound to the requesting administrator',$e->reason==='stale_cursor');
+    }
+    $answer=$quality->context(12,$connection,['dialogue_ref'=>$readerCard['record_ref']]);
     $packet=$quality->context(12,$connection,['dialogue_ref'=>$answer['input_ref']]);
     $ordinary=$quality->inventory(12,$connection,['cursor'=>'qh.prepared.start']);
     preparedReplyCheck('difference references open the same stored answer and input with no rating leakage to normal history',

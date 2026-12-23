@@ -187,6 +187,9 @@ foreach (['max','telegram'] as $index=>$platform) {
         && str_contains($prompt,'на человека') && !preg_match('/максим|предел|потолок|до \d/iu',$prompt),true);
     preg_match_all('/«([^»]+)»/u',$prompt,$examples);
     abCheck('show both examples for an estimate: '.$platform,count($examples[1]),2);
+    abCheck('ask for currency and show it in both usable examples: '.$platform,
+        str_contains($prompt,'валют') && count(array_filter($examples[1],
+            static fn(string $text):bool=>str_contains($text,'₽')))===2,true);
     foreach ([...$examples[1],'Примерно 250 тысяч','приблизительно 90 тыс. на человека','Бюджет около 250 000 ₽'] as $estimate) {
         $before=$rows($clarificationChat);$sentBefore=count($messenger->sent);
         $controller->handleIncomingMessage(IncomingMessage::text($platform,abs($clarificationChat),$clarificationChat,'synthetic-estimate-'.$sentBefore,$estimate));
@@ -421,7 +424,7 @@ $sentBefore=count($messenger->sent);
 abCheck('unknown budget gets one optional clarification',OptionalBudgetPromptService::sendIfMissing($chat),true);
 abCheck('optional clarification sends exactly one message',count($messenger->sent),$sentBefore+1);
 abCheck('optional clarification says it is not required',str_contains(end($messenger->sent)[1],'Бюджет — необязательно'),true);
-abCheck('optional clarification shows personal wording without asking basis',str_contains(end($messenger->sent)[1],'90 тыс. на человека'),true);
+abCheck('optional clarification shows personal wording without asking basis',str_contains(end($messenger->sent)[1],'90 тыс. ₽ на человека'),true);
 abCheck('optional clarification does not change dialogue status',MaxSearchApi::getCurentStatus($chat),$statusBefore);
 $progressionSource=(string)file_get_contents($root.'/services/NeedProgressionService.php');
 abCheck('AI completion sends optional clarification only after successful check',
@@ -440,11 +443,14 @@ abCheck('check keeps default total basis',MaxSearchApi::getAiSearchContext($chat
 abCheck('check budget clarification keeps check status',MaxSearchApi::getCurentStatus($chat),MaxSearchApi::$statusCheck);
 abCheck('check budget confirmation sends one message',count($messenger->sent),$sentBefore+1);
 abCheck('check budget confirmation says whole party',str_contains(end($messenger->sent)[1],'280 000 RUB на всех'),true);
+abCheck('confirmation identifies the search default without an extra mandatory question',
+    str_contains(end($messenger->sent)[1],'по умолчанию') && !str_contains(end($messenger->sent)[1],'?'), true);
 $checkPersonal=IncomingMessage::text('max',42003,$chat,'check-budget-personal','до 90 тыс на человека');
 abCheck('check accepts explicit personal budget',$controller->handleIncomingMessage($checkPersonal),true);
 abCheck('check stores personal amount without multiplication',MaxSearchApi::getAiSearchContext($chat)['budget']['max']??null,90000);
 abCheck('check stores explicit personal basis',MaxSearchApi::getAiSearchContext($chat)['budget']['basis']??null,'per_person');
 abCheck('personal confirmation is explicit',str_contains(end($messenger->sent)[1],'90 000 RUB на человека'),true);
+abCheck('a personal budget is not described as an automatic total',!str_contains(end($messenger->sent)[1],'по умолчанию'),true);
 $beforeMixed=MaxSearchApi::getAiSearchContext($chat)['budget'];
 $sentBefore=count($messenger->sent);
 $mixed=IncomingMessage::text('max',42004,$chat,'check-budget-mixed','Бюджет 300 тыс, первая линия');

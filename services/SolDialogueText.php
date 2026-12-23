@@ -13,6 +13,18 @@ final class SolDialogueText
     public static function asksForOffer(string $text): bool
     {
         if (preg_match('/\b(?:не надо|не нужно|не хочу|не хотим|не подбирайте|не предлагайте|не считайте|отмена)\b/iu',$text)) return false;
+        // A whole request for a low-cost package, optionally completing the
+        // nights question. "Что есть" alone could be about the hotel buffet.
+        $meal = '(?:вс[её]\s+включено|«вс[её]\s+включено»)';
+        if (preg_match('/\A(?:(.{1,56}\s+ноч(?:ь|и|ей))[,.]?\s+)?(?:а\s+)?(?:'
+            .'что\s+есть\s+из\s+(?:недорогих|бюджетных)\s+туров(?:\s+на\s+'.$meal.')?'
+            .'|что\s+есть\s+не\s?дорого\s+на\s+'.$meal
+            .'|не\s?дорого\s+и\s+'.$meal.',?\s+есть\s+что'
+            .')\s*[?？!.]?\z/iu', trim($text), $ask)) {
+            if (!isset($ask[1])) return true;
+            require_once __DIR__.'/NightsParser.php';
+            return NightsParser::parse($ask[1]) !== '';
+        }
         return preg_match('/\b(?:(?:какие|есть|предложите|покажите|пришлите)\s+(?:есть\s+|ли\s+)?варианты\b(?=\s*(?:[?!.]|$|туров\b))'
             .'|(?:подберите|предложите|покажите|рассчитайте|посчитайте)\s+(?:(?:нам|мне)\s+)?(?:тур(?:ы)?|стоимость)'
             .'|какие\s+(?:есть\s+)?туры|что\s+(?:можете\s+)?предложи(?:те|ть)|сколько\s+(?:будет\s+стоить|стоит|выйдет)\s+тур)\b/iu',$text) === 1;
