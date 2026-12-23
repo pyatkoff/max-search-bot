@@ -1,0 +1,42 @@
+name: Visit coverage read only
+on:
+  push:
+    branches: [audit/visit-coverage-20261224]
+    paths:
+      - .github/workflows/visit-coverage-20261224.yml
+      - audit/visit-coverage.php
+      - audit/visit-coverage.py
+permissions:
+  contents: read
+concurrency:
+  group: visit-coverage-20261224
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' && github.ref == 'refs/heads/audit/visit-coverage-20261224' && github.run_attempt == 1 && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '958426eff492d103ead48848656fa7ced90bdd34'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read fixed anonymous visit counts
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: 6d18b127fb0e138187c24733f5fb00c48db5432d7a601ad07b63b2dfef3642b8
+          REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUF2bmtWMjkrUVQwTVU1T0t6Y09EZApIdE41cGlIQlBLV05uNkNNb1JZWURKSFNLUGt5bVE0ZDRZcU5IcXNPT3dtZ2E2enVVRDFsKzNDQ0xxb0dPakNzClEya2Zvd1FOYXpJWmpHekNNcVhVVmFPTHpXdXJ0UVdoMUpHYy9LUUVrU3BVTTR6ajA1aVF2VUFJT2hES2lmcUMKYVBOeVdYTHlJcnl4ZURqc21hUDdYZ05Vd2ZySU1FZ1QvcUZxMmdrVlBNbThlbmhOVUZSeDRteEpMeVBpQUp2NQp3K2t0SmRpUWlQM0JTVkI0Rm5QL1NpcXltaEtSOEdYYy9uNmFrb1ZMbHVvaSsrNW8vTVJkT0NvRCtWSjdjNGF4CnpOZVlvWDdkWUk4NitsU21tME5vY0VMN3FTbjJKdkZ2citnbktmZ29IU0M3VDZlZGlmZ3VFZU5QOGVEdUlQZmEKdGhwV21uV1ZuRkYyRE5LN3EvVUZ4Mk5Xd3BwUkFLZTZUR2FpRE5GT0x5bG9vU011Y3NwU0E1OVVxdWhMZElBOAp3WmtOb2NTWXdVOHdyWnpXV0hEWUxrdWVNMVhYV2ZLQkRsMmJYRG9FalZGc1pFUHpaZkNWN0VKWkczZkJQQlkvCnZkZ1lQNERRcjBIMEZBNkNPelA0RlJXTlpOaW5laGh4N01MMldDK3R6bVM3QWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
+        run: |
+          set -eu
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+          echo 'd15d631ed32291948345c336084df2dfef4ebac8e986cd214b52324f3e41e7c5  audit/visit-coverage.py' | sha256sum -c -
+          python3 -I -B audit/visit-coverage.py
+      - name: Retain ciphertext only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: visit-coverage-20261224
+          path: encrypted-visit/*.enc.json
+          retention-days: 1
+          if-no-files-found: error
