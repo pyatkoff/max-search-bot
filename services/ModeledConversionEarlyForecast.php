@@ -6,6 +6,7 @@ require_once __DIR__.'/ManagerAiTextRedactor.php';
 require_once __DIR__.'/ModeledConversionOfferReaction.php';
 require_once __DIR__.'/ModeledConversionSemanticPrediction.php';
 require_once __DIR__.'/ConversationRecordClock.php';
+require_once __DIR__.'/GhostDelivery.php';
 
 /**
  * Pure projection of the already admitted profile prefix.
@@ -73,6 +74,7 @@ final class ModeledConversionEarlyForecast
         if(($case['window_limited']??null)!==false)$flags['window_limited']=true;
         $counts=array_fill_keys(ArchiveResearchSemanticExtractor::goalIds(),0);
         $turns=['customer'=>0,'manager'=>0];$replySeconds=[];$previous=null;$barriers=0;$matched=0;$semanticOmissions=[];
+        $lastGhost=null;
         $predictionContinuity=array_fill_keys(['preserved_ai_replies','preserved_handoff_receipts','unresolved_clock_barriers',
             'long_gap_barriers','unavailable_message_barriers','unavailable_event_barriers','other_source_barriers'],0);
         foreach($rows as$item){
@@ -104,7 +106,7 @@ final class ModeledConversionEarlyForecast
                 $predictive->knownOperationalOutcome($ref,(int)$item['at'],(int)$row['observed_at_unix'],(int)$row['source_version_no']);
             if($permit===null||$clockUnresolved){
                 $longGap=ArchiveResearchSemanticExtractor::hasLongObservationGap($state['last'],$item['at']);
-                $serviceKind=null;$observationalBridge=false;$subscriptionBridge=false;$applicationBridge=false;$questionBridge=false;$navigationBridge=false;$entryBridge=false;
+                $serviceKind=null;$ghostBridge=false;$observationalBridge=false;$subscriptionBridge=false;$applicationBridge=false;$questionBridge=false;$navigationBridge=false;$entryBridge=false;
                 if(!$denied&&!$clockUnresolved){
                     if(self::knownServiceReply($row,$subject,$requested)){
                         $serviceKind='preserved_ai_replies';
@@ -120,6 +122,9 @@ final class ModeledConversionEarlyForecast
                             &&$predictive->preserveNavigationContext((int)$item['at']);
                         $observationalBridge=self::knownObservationalEvent($row,$subject,$requested)
                             &&$predictive->canPreserveCustomerContext((int)$item['at']);
+                        $ghostBridge=self::knownGhostReceipt($row,$subject,$requested)
+                            &&$predictive->canPreserveCustomerContext((int)$item['at']);
+                        if($ghostBridge)$lastGhost=['journal_id'=>$row['journal_id'],'at'=>$item['at'],'available_at'=>$row['observed_at_unix']];
                         $subscriptionBridge=self::knownSubscriptionObservation($row,$wrapper,$subject,$requested)
                             &&$predictive->canPreserveSubscriptionContext((int)$item['at']);
                         $entryBridge=isset($preservedEntries[$ref])&&$predictive->canPreserveEntryContext((int)$item['at']);
@@ -130,8 +135,8 @@ final class ModeledConversionEarlyForecast
                 }
                 $serviceBridge=$serviceKind!==null&&($questionBridge
                     ||(!$longGap&&$predictive->canPreserveCustomerContext((int)$item['at'])));
-                if($clockUnresolved||(!$operationalKnown&&!$serviceBridge&&!$observationalBridge&&!$subscriptionBridge&&!$applicationBridge&&!$navigationBridge&&!$entryBridge&&!$offerReaction->bridgesUnavailable($ref,$longGap))){
-                    $predictive->barrier();
+                if($clockUnresolved||(!$operationalKnown&&!$serviceBridge&&!$ghostBridge&&!$observationalBridge&&!$subscriptionBridge&&!$applicationBridge&&!$navigationBridge&&!$entryBridge&&!$offerReaction->bridgesUnavailable($ref,$longGap))){
+                    $predictive->barrier();$lastGhost=null;
                     $reason=$clockUnresolved?'unresolved_clock_barriers':($longGap?'long_gap_barriers':
                         match($row['source_kind']??null){'message'=>'unavailable_message_barriers','event'=>'unavailable_event_barriers',default=>'other_source_barriers'});
                     $predictionContinuity[$reason]++;
@@ -264,6 +269,9 @@ final class ModeledConversionEarlyForecast
                 'export_allowed'=>false,'conversion_uploads'=>0,'model_calls'=>0],
         ];
         $packet['semantic_prediction']=$predictive->finish($packet);
+        $anchor=$packet['semantic_prediction']['current_request_anchor']??null;
+        if($lastGhost!==null&&($admitted[$anchor]['at']??PHP_INT_MAX)<=$lastGhost['at'])
+            $packet['contextual_signals']['preserved_ghost']=$lastGhost;
         return $packet;
     }
 
@@ -454,6 +462,46 @@ final class ModeledConversionEarlyForecast
         $available=$row['observed_at_unix']??null;
         return is_int($at)&&is_int($available)&&$at>=946684800&&$at<=$available&&$available<=$cutoff
             &&($s['source_created_at_unix']??null)===$at;
+    }
+
+    /** A manager UI receipt can preserve an existing request, never create or refresh one. */
+    private static function knownGhostReceipt(array $row,array $subject,int $cutoff):bool
+    {
+        $s=$row['snapshot']??null;$payload=$s['payload']??null;
+        if(($row['source_kind']??null)!=='event'||($row['source_version_no']??null)!==1
+            ||($s['source_kind']??null)!=='event'||($s['source_status']??null)!=='present'
+            ||($s['payload_status']??null)!=='copied'||!self::sameSubject($s,$subject)
+            ||!self::decimal($row['source_id']??null)||$row['source_id']==='0'||($s['source_id']??null)!==$row['source_id']
+            ||($s['source_timestamp_basis']??null)!=='canonical_recording_unix_v1'
+            ||!is_array($payload)||count($payload)!==3||($payload['actor_type']??null)!=='manager')return false;
+        $type=$payload['event_type']??null;$raw=$payload['payload_json']??null;
+        if(!is_string($type)||($type!=='manager_waiting_ghost_at_take'&&!str_starts_with($type,'manager_ghost_'))
+            ||!is_string($raw)||strlen($raw)>1024)return false;
+        $at=ConversationRecordClock::read($raw);$available=$row['observed_at_unix']??null;
+        if(!is_int($at)||!is_int($available)||$at>$available||$available>$cutoff||($s['source_created_at_unix']??null)!==$at)return false;
+        $p=json_decode($raw,true,32);
+        // ConversationControlService writes compact JSON. Reject ambiguous duplicate keys.
+        if(json_encode($p,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)!==$raw||in_array(null,$p,true)
+            ||!is_string($p['job_id']??null)||!preg_match('/\Aa620d2af8afe[a-f0-9]{52}\z/D',$p['job_id']))return false;
+        unset($p['_recorded_clock'],$p['job_id']);ksort($p);
+        if($type==='manager_waiting_ghost_at_take')return array_keys($p)===['ready']&&is_bool($p['ready']);
+        $event=substr($type,strlen('manager_ghost_'));
+        if($event==='sent_diff')return array_keys($p)===['accepted','cabinet','ghost_id','message_id','result']
+            &&is_string($p['ghost_id'])&&is_string($p['cabinet'])&&is_bool($p['accepted'])&&is_int($p['message_id'])&&$p['message_id']>0
+            &&in_array($p['result'],['exact','edited','replaced'],true)
+            &&GhostDelivery::valid('accepted',$p['ghost_id'],$p['cabinet'],null,null,null);
+        if(!in_array($event,['observed','received','blocked','visible','shown','accepted','edited'],true))return false;
+        $clock=match($event){'shown'=>'shown_ms','accepted','edited'=>null,default=>'stage_ms'};
+        if($clock!==null){
+            if(!is_int($p[$clock]??null)||!in_array(intdiv($p[$clock],1000),[$at-1,$at],true))return false;
+            unset($p[$clock]);
+        }
+        foreach($p as$key=>$v){
+            if(in_array($key,['ghost_id','cabinet','reason'],true)?!is_string($v):
+                (!in_array($key,['foreground_ms','render_ms'],true)||!is_int($v)))return false;
+        }
+        return GhostDelivery::valid($event,$p['ghost_id']??null,$p['cabinet']??null,$p['foreground_ms']??null,
+            $p['reason']??null,$p['render_ms']??null);
     }
 
     /** Typed canonical delivery/handoff receipts contain no new customer meaning. */

@@ -69,7 +69,10 @@ final class ModeledConversionValueContract
             $stageModel=$preDeparture?self::PRE_DEPARTURE_MODEL_SHA256:$model;
             if($adapter===self::PRE_RESORT_ADAPTER_SHA256&&($p['model_sha256']??null)===ModeledConversionSemanticPrediction::PRE_RESORT_MODEL_SHA256)
                 $stageModel=ModeledConversionSemanticPrediction::PRE_RESORT_MODEL_SHA256;
-            $previousProducer=!$preDeparture&&$adapter!==hash_file('sha256',__DIR__.'/ModeledConversionEarlyForecast.php');
+            // Profiles already frozen before the Ghost adapter rollout can still be queued.
+            $preGhost=$adapter===self::PRE_RESORT_ADAPTER_SHA256&&in_array($p['model_sha256']??null,
+                ['a56051d3d4baa941db78d75afb613fe30e6620cea3074cf96bea2bd6219347f0',ModeledConversionSemanticPrediction::PRE_RESORT_MODEL_SHA256],true);
+            $previousProducer=!$preDeparture&&!$preGhost&&$adapter!==hash_file('sha256',__DIR__.'/ModeledConversionEarlyForecast.php');
             if($previousProducer){
                 if(($s['adapter_sha256']??null)!==self::PREVIOUS_ADAPTER_SHA256
                     ||$s['extractor_sha256']!==self::PREVIOUS_EXTRACTOR_SHA256

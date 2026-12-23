@@ -976,6 +976,50 @@ final class ModeledConversionValueExport
         }catch(Throwable $error){if($this->pdo->inTransaction())$this->pdo->rollBack();throw $error;}
     }
 
+    // Bind this finite correction to one assessment generation. Future upgrades have their own policy.
+    private const GHOST_REPAIR_NAMESPACE='37a83be5b3199736873cf43839cdc50b5d5cdf5a7349dc0faf80e9987a1842d7';
+    private const BEFORE_GHOST_FIX='fff52120c0a44bf473e1a6c3325aa98f25db29be1f0e54de6517af37cbaf3f3c';
+
+    /** Keep the original assessment clock. Never redate an old conversion to the repair/visit time. */
+    private function ghostRepairTime(array $row,array $w,array $candidate):?int
+    {
+        $from=1797195600;$until=1798059600; // 14–23 December 2026 inclusive, Europe/Moscow
+        $receipt=$w['contextual_signals']['preserved_ghost']??null;
+        $ghost=$receipt['at']??null;
+        $prediction=$w['semantic_prediction']??null;
+        if(!is_int($ghost)||$ghost>=$until||$candidate['evidence_at']<$from||$candidate['evidence_at']>$ghost
+            ||!is_int($receipt['available_at']??null)||$receipt['available_at']<$ghost
+            ||empty($candidate['prediction_value'])||($prediction['status']??null)!=='predicted'
+            ||$candidate['source_ref']!==($prediction['current_request_anchor']??null)
+            ||($w['deal_value_prediction']['status']??null)!=='estimated')return null;
+
+        // Read only the immediate predecessor, including any intervening denial or change of model.
+        $safe="CASE WHEN JSON_VALID(profile_json) THEN profile_json ELSE '{}' END";
+        $field=function(string $path)use($safe):string{
+            $expression="JSON_EXTRACT($safe,'$.".$path."')";
+            return $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?'JSON_UNQUOTE('.$expression.')':$expression;
+        };
+        $q=$this->pdo->prepare("SELECT observed_at_unix,journal_cursor,assessment_namespace,".$field('access_status').' AS access_value,'
+            .$field('contextual_signals.frozen_at').' AS frozen_at FROM modeled_conversion_profile_versions'
+            ." WHERE project_key='anytour' AND platform=? AND customer_key=? AND conversation_id=? AND id<? ORDER BY id DESC LIMIT 1");
+        $q->execute([$row['platform'],$row['customer_key'],$row['conversation_id'],$row['id']]);
+        $prior=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
+        if(!$prior||$prior['assessment_namespace']!==self::BEFORE_GHOST_FIX||$prior['access_value']!=='allowed')return null;
+        $cursor=(string)$prior['journal_cursor'];
+        foreach([$receipt['journal_id']??null,substr($candidate['source_ref'],8)]as$id){
+            if(!is_string($id)||!preg_match('/\A[1-9][0-9]{0,19}\z/D',$id)||strlen($id)>strlen($cursor)
+                ||(strlen($id)===strlen($cursor)&&strcmp($id,$cursor)>0))return null;
+        }
+        // Same-second records use the forecast's chronological tie-break. A later request
+        // cannot inherit authorization from a receipt for the preceding request.
+        if($candidate['evidence_at']===$ghost&&strcmp($candidate['source_ref'],'journal:'.$receipt['journal_id'])>=0)return null;
+        $original=ModeledConversionValueContract::moment($prior['frozen_at']);
+        $observed=(int)$prior['observed_at_unix'];
+        if($original===null||$observed<max($receipt['available_at'],$candidate['evidence_available_at'])||$observed>$original
+            ||$original>=$until||$original>$candidate['event_unix'])return null;
+        return $original;
+    }
+
     public function collect(array $s,int $now,callable $gate,?string $profileFence=null):int
     {
         if($this->pdo->inTransaction())throw new RuntimeException('value_outer_transaction');
@@ -993,6 +1037,12 @@ final class ModeledConversionValueExport
                 if(($w['processing']['source_sha256']??null)!==hash_file('sha256',__DIR__.'/ModeledConversionProfiles.php'))continue;
                 $candidate=ModeledConversionValueContract::candidate($w,$subject,(int)$s['activated_at_unix'],$now);
                 if(!$candidate)continue;
+                if(($w['processing']['assessment_kind']??null)==='repair'
+                    &&($w['processing']['assessment_namespace']??null)===self::GHOST_REPAIR_NAMESPACE){
+                    $original=$this->ghostRepairTime($r,$w,$candidate);
+                    if($original===null)continue;
+                    $candidate['event_unix']=$original;
+                }
                 $binding=$this->binding($r['conversation_id'],$r['platform']);
                 if(!$binding||(string)$binding['customer_id']!==(string)$r['customer_key']||!$gate($binding['external_chat_id']))continue;
                 $q=$this->pdo->prepare("SELECT COALESCE(SUM(value_rub),0) FROM max_channel_conversion_outbox WHERE project_key='anytour' AND conversation_id=? AND transport_target=? AND value_contract=?");

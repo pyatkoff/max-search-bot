@@ -61,6 +61,12 @@ try {
     $good = diagTestWrapper($subject, $start - 1, $floor + 10);
     $cases = [];
     $cases['valid_positive'] = [$good, 'CANDIDATE_AVAILABLE'];
+    $w = $good;
+    $w['contextual_signals']['adapter_sha256'] = '2d0135423e2034c41aa693ff1a01a2c2821943bef7d5b450993c4599bc088cdf';
+    $w['semantic_prediction']['model_sha256'] = Max2HoldCandidateDiagnosis::SOURCE_HASHES['ModeledConversionSemanticPrediction.php'];
+    $cases['before_ghost_fix'] = [$w, 'CANDIDATE_AVAILABLE'];
+    $w['semantic_prediction']['model_sha256'] = str_repeat('f', 64);
+    $cases['before_ghost_unknown_model'] = [$w, 'LEGACY_PRODUCER_TUPLE'];
     $w = $good; $w['contextual_signals']['events'] = [];
     $cases['no_saved_signal'] = [$w, 'NO_ELIGIBLE_SIGNAL'];
     $w = $good; $w['contextual_signals']['extractor_sha256'] = str_repeat('f', 64);
