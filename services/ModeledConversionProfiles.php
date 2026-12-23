@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/ModeledConversionEarlyForecast.php';
+require_once __DIR__.'/ModeledConversionGhostRepair.php';
 require_once __DIR__.'/ModeledConversionAssignedValue.php';
 require_once __DIR__.'/ModeledConversionPredictionFollowup.php';
 require_once __DIR__.'/ModeledConversionDealValue.php';
@@ -102,7 +103,7 @@ final class ModeledConversionProfiles
             // Sources above the ordinary cursor have not all been indexed yet. Never rebuild
             // an apparently early prefix while captured later outcomes are still pending.
             if($cursor===$fence&&count($cases)<self::MAX_SCOPES){
-                foreach($this->reassessmentScopes($now,$namespace,$fence)as$scope){
+                foreach($this->reassessmentScopes($now,$namespace)as$scope){
                     if(count($cases)>=self::MAX_SCOPES)break;
                     $key=$this->scopeKey($scope);
                     if(isset($assessmentKinds[$key]))continue;
@@ -183,43 +184,45 @@ final class ModeledConversionProfiles
     }
 
     /** Latest immutable old-model profiles only; no customer text or historical rewrite. */
-    private function reassessmentScopes(int $now,string $namespace,string $fence):array
+    private function reassessmentScopes(int $now,string $namespace):Generator
     {
+        $exclude=ModeledConversionGhostRepair::generations($namespace);
+        $since=$now-self::REASSESSMENT_SECONDS;
+        // Keep the first calendar day eligible if the finite December pass crosses midnight.
+        if($namespace===ModeledConversionGhostRepair::CURRENT&&$now>=ModeledConversionGhostRepair::UNTIL-86400
+            &&$now<ModeledConversionGhostRepair::UNTIL+86400)$since=ModeledConversionGhostRepair::FROM;
         $safe="CASE WHEN JSON_VALID(p.profile_json) THEN p.profile_json ELSE '{}' END";
         $extract=function(string $path)use($safe):string{
             $v="JSON_EXTRACT(".$safe.",'$.semantic_prediction.".$path."')";
             return $this->mysql?'JSON_UNQUOTE('.$v.')':$v;
         };
-        $model=$extract('model_sha256');
-        $validModel=$this->mysql?$model." REGEXP '^[a-f0-9]{64}$'":'LENGTH('.$model.")=64 AND ".$model." NOT GLOB '*[^a-f0-9]*'";
-        $same='s.project_key=p.project_key AND s.platform=p.platform AND s.customer_key=p.customer_key AND s.conversation_id=p.conversation_id';
-        $latestBytes='(SELECT '.$this->length().' FROM modeled_conversion_stream_versions v WHERE v.project_key=s.project_key AND v.source_kind=s.source_kind AND v.source_id=s.source_id AND v.id<='.$fence.' ORDER BY v.id DESC LIMIT 1)';
-        // Resource admission uses the same latest-50 window as buildCase, never
-        // a new whole-history eligibility rule. Older exclusions remain checked there.
-        $boundary=' FROM modeled_conversion_profile_sources b WHERE b.project_key=p.project_key AND b.platform=p.platform'
-            .' AND b.customer_key=p.customer_key AND b.conversation_id=p.conversation_id'
-            ." ORDER BY (b.source_status='scope_excluded') DESC,b.journal_id DESC LIMIT 1 OFFSET 49";
-        $priority="(SELECT (b.source_status='scope_excluded')".$boundary.')';
-        $journal='(SELECT b.journal_id'.$boundary.')';
-        $selected=$same." AND ((s.source_status='scope_excluded'),s.journal_id)>=(COALESCE(".$priority.',0),COALESCE('.$journal.',0))';
-        $sourceCount='(SELECT COUNT(*) FROM modeled_conversion_profile_sources s WHERE '.$selected.')';
-        $sourceBytes='(SELECT COALESCE(SUM('.$latestBytes.'),0) FROM modeled_conversion_profile_sources s WHERE '.$selected.')';
-        $sql='SELECT p.project_key,p.platform,p.customer_key,p.conversation_id,'.$extract('model_sha256').' AS model_sha256'
-            .' FROM modeled_conversion_profile_versions p WHERE p.project_key=? AND p.platform IN (\'max\',\'telegram\')'
-            .' AND p.observed_at_unix>=? AND p.observed_at_unix<=? AND p.assessment_namespace<>?'
-            .' AND '.$extract('version').'=? AND '.$validModel
-            .' AND NOT EXISTS(SELECT 1 FROM modeled_conversion_profile_versions newer WHERE newer.project_key=p.project_key'
-            .' AND newer.platform=p.platform AND newer.customer_key=p.customer_key AND newer.conversation_id=p.conversation_id AND newer.id>p.id)'
-            .' AND '.$sourceCount.' BETWEEN 1 AND '.min(50,max(0,498-$this->rowsRead)).' AND '.$sourceBytes.'<='.max(0,1048576-$this->bytesRead)
-            .' ORDER BY p.id DESC LIMIT '.self::REASSESSMENT_CANDIDATES;
-        $rows=$this->q($sql,['anytour',$now-self::REASSESSMENT_SECONDS,$now,$namespace,
-            ModeledConversionSemanticPrediction::VERSION])->fetchAll(PDO::FETCH_ASSOC);
-        $scopes=[];
-        foreach($rows as$row){
-            if(!is_string($row['model_sha256'])||preg_match('/\\A[a-f0-9]{64}\\z/D',$row['model_sha256'])!==1)continue;
-            $scopes[]=$this->scope($row);
-        }
-        return $scopes;
+        // Select latest IDs first. Defer JSON to this small page, and account for
+        // the latest 50 journal rows only once, in reassessmentFits() at admission.
+        $after=null;
+        do{
+            $page="SELECT v.id FROM modeled_conversion_profile_versions v"
+                .($this->mysql?' FORCE INDEX (ix_profile_assessment_time)':'')
+                ." WHERE v.project_key=? AND v.platform IN ('max','telegram')"
+                ." AND v.observed_at_unix>=? AND v.observed_at_unix<=?"
+                ." AND v.assessment_namespace NOT IN (".implode(',',array_fill(0,count($exclude),'?')).")"
+                .($after===null?'':' AND v.id<?')
+                ." AND NOT EXISTS(SELECT 1 FROM modeled_conversion_profile_versions newer WHERE newer.project_key=v.project_key"
+                ." AND newer.platform=v.platform AND newer.customer_key=v.customer_key AND newer.conversation_id=v.conversation_id AND newer.id>v.id)"
+                ." ORDER BY v.id DESC LIMIT ".self::REASSESSMENT_CANDIDATES;
+            $sql="SELECT p.id,p.project_key,p.platform,p.customer_key,p.conversation_id,"
+                .$extract('version').' AS model_version,'.$extract('model_sha256').' AS model_sha256'
+                ." FROM (".$page.") batch JOIN modeled_conversion_profile_versions p ON p.id=batch.id ORDER BY p.id DESC";
+            $args=['anytour',$since,$now,...$exclude];
+            if($after!==null)$args[]=$after;
+            $rows=$this->q($sql,$args)->fetchAll(PDO::FETCH_ASSOC);
+            foreach($rows as$row){
+                $after=(string)$row['id'];
+                if($row['model_version']!==ModeledConversionSemanticPrediction::VERSION
+                    ||!is_string($row['model_sha256'])||!preg_match('/\A[a-f0-9]{64}\z/D',$row['model_sha256']))continue;
+                yield $this->scope($row);
+            }
+            // Oversized or invalid profiles may fill a whole page. Never starve older scopes.
+        }while(count($rows)===self::REASSESSMENT_CANDIDATES);
     }
 
     /** Bounded scalar size preflight; deferred work remains eligible on a later natural tick. */

@@ -976,14 +976,29 @@ final class ModeledConversionValueExport
         }catch(Throwable $error){if($this->pdo->inTransaction())$this->pdo->rollBack();throw $error;}
     }
 
-    // Bind this finite correction to one assessment generation. Future upgrades have their own policy.
-    private const GHOST_REPAIR_NAMESPACE='37a83be5b3199736873cf43839cdc50b5d5cdf5a7349dc0faf80e9987a1842d7';
-    private const BEFORE_GHOST_FIX='fff52120c0a44bf473e1a6c3325aa98f25db29be1f0e54de6517af37cbaf3f3c';
+    /** Do not strand queued profiles across the selection-only change. */
+    private static function acceptsProcessor(array $wrapper):bool
+    {
+        $processing=$wrapper['processing']??null;
+        if(!is_array($processing))return false;
+        $current=hash_file('sha256',__DIR__.'/ModeledConversionProfiles.php');
+        $source=$processing['source_sha256']??null;
+        if(is_string($current)&&$source===$current)return true;
+        if($current!==ModeledConversionGhostRepair::PROCESSOR||$source!==ModeledConversionGhostRepair::BEFORE_PROCESSOR)return false;
+        // A signed pre-resort stage (no deal estimate) has only the producer hash.
+        // The value contract still validates its original model, digest and evidence.
+        if(count($processing)===1)return !array_key_exists('deal_value_prediction',$wrapper)
+            &&($wrapper['contextual_signals']['adapter_sha256']??null)==='2d0135423e2034c41aa693ff1a01a2c2821943bef7d5b450993c4599bc088cdf'
+            &&($wrapper['semantic_prediction']['model_sha256']??null)===ModeledConversionSemanticPrediction::PRE_RESORT_MODEL_SHA256;
+        return ($processing['version']??null)===ModeledConversionProfiles::VERSION
+            &&in_array($processing['assessment_namespace']??null,[ModeledConversionGhostRepair::PREVIOUS,ModeledConversionGhostRepair::FIRST],true)
+            &&in_array($processing['assessment_kind']??null,['live','repair'],true);
+    }
 
     /** Keep the original assessment clock. Never redate an old conversion to the repair/visit time. */
     private function ghostRepairTime(array $row,array $w,array $candidate):?int
     {
-        $from=1797195600;$until=1798059600; // 14–23 December 2026 inclusive, Europe/Moscow
+        $from=ModeledConversionGhostRepair::FROM;$until=ModeledConversionGhostRepair::UNTIL; // 14–23 December 2026 inclusive, Europe/Moscow
         $receipt=$w['contextual_signals']['preserved_ghost']??null;
         $ghost=$receipt['at']??null;
         $prediction=$w['semantic_prediction']??null;
@@ -1004,7 +1019,7 @@ final class ModeledConversionValueExport
             ." WHERE project_key='anytour' AND platform=? AND customer_key=? AND conversation_id=? AND id<? ORDER BY id DESC LIMIT 1");
         $q->execute([$row['platform'],$row['customer_key'],$row['conversation_id'],$row['id']]);
         $prior=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
-        if(!$prior||$prior['assessment_namespace']!==self::BEFORE_GHOST_FIX||$prior['access_value']!=='allowed')return null;
+        if(!$prior||$prior['assessment_namespace']!==ModeledConversionGhostRepair::PREVIOUS||$prior['access_value']!=='allowed')return null;
         $cursor=(string)$prior['journal_cursor'];
         foreach([$receipt['journal_id']??null,substr($candidate['source_ref'],8)]as$id){
             if(!is_string($id)||!preg_match('/\A[1-9][0-9]{0,19}\z/D',$id)||strlen($id)>strlen($cursor)
@@ -1034,11 +1049,11 @@ final class ModeledConversionValueExport
                 $after=(string)$r['id'];if(!is_string($r['profile_json']))continue;
                 try{$w=json_decode($r['profile_json'],true,64,JSON_THROW_ON_ERROR);}catch(Throwable $ignored){continue;}
                 $subject=['project_key'=>'anytour','platform'=>$r['platform'],'customer_key'=>(string)$r['customer_key'],'conversation_id'=>(string)$r['conversation_id']];
-                if(($w['processing']['source_sha256']??null)!==hash_file('sha256',__DIR__.'/ModeledConversionProfiles.php'))continue;
+                if(!is_array($w)||!self::acceptsProcessor($w))continue;
                 $candidate=ModeledConversionValueContract::candidate($w,$subject,(int)$s['activated_at_unix'],$now);
                 if(!$candidate)continue;
                 if(($w['processing']['assessment_kind']??null)==='repair'
-                    &&($w['processing']['assessment_namespace']??null)===self::GHOST_REPAIR_NAMESPACE){
+                    &&in_array($w['processing']['assessment_namespace']??null,[ModeledConversionGhostRepair::FIRST,ModeledConversionGhostRepair::CURRENT],true)){
                     $original=$this->ghostRepairTime($r,$w,$candidate);
                     if($original===null)continue;
                     $candidate['event_unix']=$original;

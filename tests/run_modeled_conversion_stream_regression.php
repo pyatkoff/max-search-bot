@@ -787,6 +787,36 @@ function modeledProfileReassessmentCatchUpAssertions(PDO $p,callable $check):voi
     $check('the next ordinary phase completes rollback and deadline work without replaying committed repairs',
         count($rows())===80&&$repairs()===40&&$clockCalls===3
         &&$committed===array_slice($rows(),0,64)&&$sourceRows===$journal());
+
+    [$profiles]=$setup(3);
+    $ns=ModeledConversionProfiles::assessmentNamespace();
+    $check('the bounded selector uses the declared transition producer and assessment generation',
+        $ns===ModeledConversionGhostRepair::CURRENT
+        &&hash_file('sha256',__DIR__.'/../services/ModeledConversionProfiles.php')===ModeledConversionGhostRepair::PROCESSOR);
+    $mark=$p->prepare('UPDATE modeled_conversion_profile_versions SET assessment_namespace=?,assessment_kind=? WHERE conversation_id=?');
+    $mark->execute([ModeledConversionGhostRepair::FIRST,'live','11']);
+    $mark->execute([ModeledConversionGhostRepair::FIRST,'repair','7000']);
+    // A whole page without admitted sources must not hide an older eligible conversation.
+    $copy=$p->prepare('INSERT INTO modeled_conversion_profile_versions(project_key,platform,customer_key,conversation_id,journal_cursor,observed_at_unix,input_sha256,profile_json,assessment_namespace,assessment_kind)'
+        .' SELECT project_key,platform,?,?,journal_cursor,observed_at_unix,input_sha256,profile_json,assessment_namespace,assessment_kind'
+        ." FROM modeled_conversion_profile_versions WHERE conversation_id='7001' LIMIT 1");
+    for($i=0;$i<64;$i++)$copy->execute([(string)(900000+$i),(string)(900000+$i)]);
+    $r=$profiles->tick($now+5);
+    $check('selection pages past unbuildable scopes without repeating either kind from the first fixed generation',
+        $r['reassessment']['written']===1&&$r['reassessment']['deferred_budget']===64
+        &&$repairs()===2&&count($rows())===68
+        &&modeledProfileLatest($p,'7001')['processing']['assessment_namespace']===$ns);
+    $complete=$rows();$r=$profiles->tick($now+6);
+    $check('both fixed generations stay out of subsequent repair passes',
+        $r['reassessment']['written']===0&&$rows()===$complete);
+
+    [$profiles]=$setup(2);
+    $p->prepare("UPDATE modeled_conversion_profile_versions SET observed_at_unix=CASE WHEN conversation_id='11' THEN ? ELSE ? END")
+        ->execute([ModeledConversionGhostRepair::FROM,ModeledConversionGhostRepair::FROM-1]);
+    $select=new ReflectionMethod(ModeledConversionProfiles::class,'reassessmentScopes');
+    $scopes=iterator_to_array($select->invoke($profiles,ModeledConversionGhostRepair::UNTIL+3600,$ns));
+    $check('a pass crossing midnight keeps the first Moscow day eligible but excludes the preceding second',
+        count($scopes)===1&&(string)$scopes[0]['conversation_id']==='11');
 }
 
 /** The actual admitted PHP/Python writer must retain a genuine request across canonical AI output. */
