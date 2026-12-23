@@ -1768,7 +1768,7 @@ function reportDestinations():array {
                 if($history['status']==='held'){
                     $status=$history['reason'];
                     if(isset($b[$tv]) && in_array($status,['native_telegram_pending','native_telegram_verify','native_holds'],true)){
-                        $held=TelegramPriceHistory::explain($spec,'originalScope');
+                        $held=TelegramPriceHistory::explain($spec,originalScope(...));
                         demand($held['status']==='held');
                         $status=$held['origin'].'__'.$held['destination'];
                     }

@@ -20,14 +20,14 @@ jobs:
       github.event.sender.login == 'pyatkoff' && github.run_attempt == 1 &&
       github.event.created == false && github.event.deleted == false &&
       github.event.forced == false &&
-      github.event.before == '2d97c75886df7eba91da8d3f7886ab24e45733c1'
+      github.event.before == '45348f44806499dc95823b9877ae3475bf78a9f3'
     runs-on: ubuntu-latest
     timeout-minutes: 7
     env:
       PIN_APP: '70bf9cdc73b47cc187a41ed52357de0212a9acce'
       PIN_RUN: '51343230407'
       PIN_DIAGNOSTICS: 'f1b82e59f6c08c7567f44c001644c1c40535d0ce47370f8fc889f7ab04f3d338'
-      PIN_READER: 'ab32c567de0e0f2454b0624e5ebd048a5c8d47d0927e1db5a9d8eeaea22a5e1d'
+      PIN_READER: '98c017c754ae5c9924ba4568d612cf57889d9d43a92e6c7e347d4069d5929afe'
       PIN_SCOPE: 'caec48a502d2a62cf13dccb2d3fe488896265597d4f446a3d8dc4c0ab8b5b615'
     steps:
       - name: Confirm the original inventory, exact parent, changed files and installed release
@@ -57,7 +57,7 @@ jobs:
           def main():
               env=os.environ
               head=env['GITHUB_SHA']
-              parent='2d97c75886df7eba91da8d3f7886ab24e45733c1'
+              parent='45348f44806499dc95823b9877ae3475bf78a9f3'
               app=env['PIN_APP']
               run=env['PIN_RUN']
               need(re.fullmatch('[a-f0-9]{40}',head) and re.fullmatch('[a-f0-9]{40}',app))
@@ -66,11 +66,16 @@ jobs:
               need(meta['sha']==head and [x['sha'] for x in meta['parents']]==[parent])
               script='tools/direct_demand/operations/explain-telegram-history-756.php'
               files={v['filename']:v['status'] for v in meta['files']}
-              need(len(meta['files'])==2 and files=={script:'added','.github/workflows/telegram-hotel-registry-546.yml':'modified'})
+              need(len(meta['files'])==2 and files=={script:'modified','.github/workflows/telegram-hotel-registry-546.yml':'modified'})
               original=get('actions/jobs/158674088347')
               need(original['id']==158674088347 and original['run_id']==51359023669 and original['run_attempt']==1
-                   and original['head_sha']==parent and original['name']=='inventory'
+                   and original['head_sha']=='2d97c75886df7eba91da8d3f7886ab24e45733c1' and original['name']=='inventory'
                    and original['status']=='completed' and original['conclusion']=='success')
+              previous=get('actions/jobs/158680067654')
+              need(previous['run_id']==51360744682 and previous['run_attempt']==1
+                   and previous['head_sha']==parent and previous['name']=='inventory'
+                   and previous['status']=='completed' and previous['conclusion']=='failure')
+              need(hashlib.sha256(blob(script,parent)).hexdigest()=='ab32c567de0e0f2454b0624e5ebd048a5c8d47d0927e1db5a9d8eeaea22a5e1d')
               need(get('git/ref/heads/main')['object']['sha']==app)
               deploy=get('actions/runs/'+run)
               need(deploy['status']=='completed' and deploy['conclusion']=='success' and str(deploy['id'])==run
