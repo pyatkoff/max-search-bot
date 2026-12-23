@@ -16,6 +16,7 @@ if (!in_array($method, ['GET', 'HEAD'], true)) {
 $paths = [
     '/feed/hotel-posts-max.xml' => 'hotel-posts-max.xml',
     '/feed/hotel-posts-all.xml' => 'hotel-posts-all.xml',
+    '/feed/hotel-posts-telegram.xml' => 'hotel-posts-telegram.xml',
 ];
 $file = $paths[explode('?', $_SERVER['REQUEST_URI'] ?? '', 2)[0]] ?? null;
 if ($file === null) {
@@ -29,10 +30,14 @@ try {
     if (!is_file($path) || is_link($path)) throw new RuntimeException('template');
     $template = @file_get_contents($path, false, null, 0, 4000001);
     if ($template === false || strlen($template) > 4000000) throw new RuntimeException('read');
-    $snapshot = HotelOfferFeed::snapshot();
+    $telegram = $file !== 'hotel-posts-max.xml';
+    $snapshot = HotelOfferFeed::snapshot(null, $telegram);
     $body = HotelOfferFeed::render($template, $file, $snapshot, time());
     header('Content-Type: application/xml; charset=UTF-8');
-    header('X-AnyTour-Price-Revision: ' . $snapshot['revision']);
+    if ($telegram) header('X-AnyTour-Telegram-Revision: ' . $snapshot['revision']);
+    if ($file !== 'hotel-posts-telegram.xml') {
+        header('X-AnyTour-Price-Revision: ' . ($telegram ? $snapshot['maxRevision'] : $snapshot['revision']));
+    }
     if ($method === 'GET') echo $body;
 } catch (Throwable $failure) {
     http_response_code(503);

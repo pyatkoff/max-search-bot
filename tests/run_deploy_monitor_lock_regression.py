@@ -310,7 +310,7 @@ class DeployMonitorLockRegression(unittest.TestCase):
                 self.assertEqual(self.journal.read_bytes(), self.original)
 
 
-    def test_feed_checkout_two_steps_preserve_untracked_exports(self):
+    def test_feed_checkout_and_telegram_rollback_preserve_untracked_exports(self):
         app = self.root / "app"
         app.mkdir()
         (self.root / "max-search-bot-private-logs").mkdir()
@@ -318,8 +318,9 @@ class DeployMonitorLockRegression(unittest.TestCase):
         service, endpoint, rule = "services/HotelOfferFeed.php", "feed/hotel-offers.php", "feed/.htaccess"
         rule_bytes = (b"# Install last and only in an otherwise unconfigured feed directory.\n"
                       b"RewriteEngine On\nRewriteRule ^hotel-posts-(?:max|all)\\.xml$ hotel-offers.php [END]\n")
-        if (ROOT / rule).exists():
-            self.assertEqual((ROOT / rule).read_bytes(), rule_bytes)
+        telegram_rule = rule_bytes.replace(b"max|all", b"max|all|telegram")
+        installed_rule = (ROOT / rule).read_bytes()
+        self.assertIn(installed_rule, (rule_bytes, telegram_rule))
 
         def git(*args):
             return subprocess.check_output(["git", *args], cwd=app, text=True).strip()
@@ -337,20 +338,54 @@ class DeployMonitorLockRegression(unittest.TestCase):
         exports = {app / f"feed/hotel-posts-{name}.xml": name.encode() for name in ("max", "all", "telegram")}
         for path, body in exports.items():
             path.write_bytes(body)
-        for name in (service, endpoint):
-            (app / name).write_bytes((ROOT / name).read_bytes())
+        # A shallow CI checkout only contains one release. Keep its actual
+        # files and exact guard pins. Substitute fixture hashes solely for
+        # the unavailable historical pair (or the next pair on rollback).
+        code = guard.read_text()
+        guard = self.root / "catalogue-guard.sh"
+        releases = {
+            rule_bytes: {endpoint: "57ef1220ab3d95b93057940b913cbe73dead14e4",
+                         service: "613de1409612b98fafdfa66cb14029ee8d633786"},
+            telegram_rule: {endpoint: "5d85635a6143c1a47e000275c25b0b1816e2d948",
+                            service: "ffd0b089e450994bdda968f471bdb9b669135b14"},
+        }
+
+        def pair(version):
+            nonlocal code
+            for name, pin in releases[version].items():
+                self.assertEqual(code.count(pin), 1)
+                if installed_rule == version:
+                    (app / name).write_bytes((ROOT / name).read_bytes())
+                    self.assertEqual(git("hash-object", name), pin)
+                else:
+                    (app / name).write_bytes(b"fixture " + name.encode())
+                    code = code.replace(pin, git("hash-object", name))
+
+        pair(rule_bytes)
         git("add", service, endpoint)
         prepared = commit()
         (app / rule).write_bytes(rule_bytes)
         git("add", rule)
         active = commit()
+        pair(telegram_rule)
+        guard.write_text(code)
+        git("add", service, endpoint)
+        mixed = commit()
+        (app / rule).write_bytes(telegram_rule)
+        git("add", rule)
+        telegram = commit()
         (app / "other").write_bytes(b"unrelated")
         git("add", "other")
         next_release = commit()
         (app / rule).write_bytes(b"unknown\n")
         git("add", rule)
         altered = commit()
+        git("checkout", "-q", "--detach", telegram)
+        git("add", "-f", "feed/hotel-posts-telegram.xml")
+        tracked = commit()
         git("checkout", "-q", "--detach", original)
+        for path, body in exports.items():
+            path.write_bytes(body)
         script = self.guard() + '\nsource "$1"\ndeploy_hotel_catalogue_guard "$PWD" "$2"\ngit checkout -q --detach "$2"\n'
 
         def release(target, allow):
@@ -365,6 +400,7 @@ class DeployMonitorLockRegression(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), body)
 
         release(active, False)
+        release(telegram, False)
         for name in (endpoint, service, rule):
             path = app / name
             path.write_bytes(b"existing file")
@@ -384,9 +420,34 @@ class DeployMonitorLockRegression(unittest.TestCase):
         (app / rule).write_bytes(b"new local rule")
         release(active, False)
         (app / rule).unlink()
+        release(telegram, False)
         release(active, True)
+        release(mixed, False)
+        release(tracked, False)
+        tg = app / "feed/hotel-posts-telegram.xml"
+        body = exports.pop(tg)
+        tg.unlink()
+        release(telegram, False)
+        tg.symlink_to("hotel-posts-max.xml")
+        release(telegram, False)
+        self.assertTrue(tg.is_symlink())
+        tg.unlink()
+        tg.touch()
+        release(telegram, False)
+        tg.write_bytes(body)
+        exports[tg] = body
+        release(telegram, True)
         release(next_release, True)
-        release(altered, False)
+        for target in (tracked, mixed, altered, original, prepared):
+            release(target, False)
+        for name in (service, endpoint, rule):
+            path = app / name
+            original_bytes = path.read_bytes()
+            path.write_bytes(b"uncommitted change")
+            release(active, False)
+            self.assertEqual(path.read_bytes(), b"uncommitted change")
+            path.write_bytes(original_bytes)
+        release(active, True)
         release(original, False)
         release(prepared, True)
         release(original, True)
