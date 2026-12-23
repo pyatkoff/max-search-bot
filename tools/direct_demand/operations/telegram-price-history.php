@@ -1,0 +1,217 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Offline planner only. Caller owns the existing parent rb handle and shared
+ * lock for the entire snapshot and discards all output if Finish fails.
+ * A native confirmation by TV is NOT proof for a different publication.
+ */
+function tgHistoryOpen($journal): void { TelegramPriceHistory::open($journal); }
+function tgHistory(array $spec): array { return TelegramPriceHistory::read($spec); }
+function tgHistoryFinish(): void { TelegramPriceHistory::finish(); }
+
+final class TelegramPriceHistory
+{
+    private const ROOT='/var/www/anytoour/data/channel-post-operations';
+    private const PARENT=self::ROOT.'/monitor-price-after-collection-v1.jsonl';
+    private const REVISIONS=self::ROOT.'/promoted-hotel-price-revisions-v1';
+    private static ?self $current=null;
+    private array $state,$entries,$parentPin,$dirPin,$seen=[];
+    private string $digest;
+
+    private static function need(bool $ok,string $why): void
+    {
+        if (!$ok) throw new RuntimeException('tg_history_'.$why);
+    }
+
+    private static function pin(string $path,bool $directory=false): array
+    {
+        clearstatcache(true);
+        self::need(realpath($path)===$path && !is_link($path) && is_readable($path),'path');
+        $s=lstat($path);
+        self::need(is_array($s) && ($directory
+            ? (($s['mode'] & 0170077)===0040000 && is_executable($path))
+            : (($s['mode'] & 0170000)===0100000 && $s['nlink']===1 && $s['size']>=3)), 'stat');
+        return array_intersect_key($s,array_flip(['dev','ino','size','mtime','ctime','mode','nlink','uid','gid']));
+    }
+
+    private static function check($fp,string $path,array $pin): void
+    {
+        self::need(is_resource($fp) && stream_get_meta_data($fp)['mode']==='rb'
+            && self::pin($path)===$pin,'changed');
+        $actual=fstat($fp);
+        self::need(is_array($actual) && array_intersect_key($actual,$pin)===$pin,'handle');
+    }
+
+    private function tail(): string
+    {
+        $fp=$this->journal;
+        self::check($fp,self::PARENT,$this->parentPin);
+        $pos=ftell($fp);
+        self::need(is_int($pos),'position');
+        try {
+            $size=$this->parentPin['size'];
+            $offset=max(0,$size-4194304);
+            self::need(fseek($fp,$offset)===0,'seek');
+            $bytes=stream_get_contents($fp,4194305);
+            self::need(is_string($bytes) && strlen($bytes)===$size-$offset && str_ends_with($bytes,"\n"),'tail');
+            $last=strrpos($bytes,"\n",-2);
+            self::need(!$offset || $last!==false,'tail_long');
+            self::check($fp,self::PARENT,$this->parentPin);
+            return substr($bytes,$last===false ? 0 : $last+1);
+        } finally {
+            self::need(fseek($fp,$pos)===0,'restore');
+        }
+    }
+
+    private function __construct(private $journal)
+    {
+        self::need(PHP_SAPI==='cli' && PHP_INT_SIZE===8,'cli');
+        $this->parentPin=self::pin(self::PARENT);
+        self::check($journal,self::PARENT,$this->parentPin);
+        self::need(flock($journal,LOCK_SH|LOCK_NB),'busy');
+        $tail=$this->tail();
+        $this->digest=hash('sha256',$tail);
+        $state=json_decode($tail,true,64,JSON_THROW_ON_ERROR);
+        $cycle=$state['nightly_cycle']??null;
+        $at=$cycle['finished_at']??null;
+        self::need(($state['schema']??null)===1 && array_key_exists('pending',$state)
+            && $state['pending']===null && !isset($state['xml_pending']) && !isset($state['feed_batch'])
+            && in_array($cycle['state']??null,['completed','budget_exhausted'],true)
+            && is_string($at) && ($t=strtotime($at))!==false && gmdate('c',$t)===$at && $t<=time(),'cycle');
+        foreach (['completed','telegram_pending','telegram_confirmed','holds'] as $name)
+            self::need(is_array($state[$name]??null),'state');
+        self::need(!array_key_exists('telegram_verify',$state)||is_array($state['telegram_verify']),'verify');
+        $this->state=$state;
+        $this->dirPin=self::pin(self::REVISIONS,true);
+        $names=scandir(self::REVISIONS,SCANDIR_SORT_NONE);
+        self::need(is_array($names) && self::pin(self::REVISIONS,true)===$this->dirPin,'directory');
+        $this->entries=array_fill_keys($names,true);
+    }
+
+    public static function open($journal): void
+    {
+        self::need(self::$current===null,'already_open');
+        self::$current=new self($journal);
+    }
+
+    private function revision(int $pub): ?array
+    {
+        $name=$pub.'.json';
+        $path=self::REVISIONS.'/'.$name;
+        clearstatcache(true);
+        if (!isset($this->entries[$name])) {
+            self::need(!is_link($path) && !file_exists($path) && self::pin(self::REVISIONS,true)===$this->dirPin,'appeared');
+            $this->seen[$pub]=null;
+            return null;
+        }
+        $pin=self::pin($path);
+        self::need($pin['size']<=4096,'length');
+        $fp=fopen($path,'rb');
+        self::need(is_resource($fp),'open');
+        try {
+            self::need(flock($fp,LOCK_SH|LOCK_NB),'child_busy');
+            self::check($fp,$path,$pin);
+            $raw=stream_get_contents($fp,4097);
+            self::need(is_string($raw) && strlen($raw)===$pin['size'],'short');
+            self::check($fp,$path,$pin);
+            $this->seen[$pub]=[$pin,hash('sha256',$raw)];
+            $r=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+            self::need(is_array($r),'record');
+            return $r;
+        } finally {
+            fclose($fp);
+        }
+    }
+
+    private static function held(string $reason): array
+    {
+        return ['status'=>'held','prior'=>null,'reason'=>$reason];
+    }
+
+    private function lookup(array $s): array
+    {
+        $tv=$s['tv']??null;
+        $mid=$s['mid']??null;
+        $pub=$s['publication_id']??$s['publication']??null;
+        $ver=$s['version_id']??$s['version']??null;
+        $channel=match($s['cid']??null){6=>'anytour',10=>'any_toour',default=>null};
+        if (!is_int($tv) || $tv<1 || !is_int($mid) || $mid<1 || !is_int($pub) || $pub<1
+            || !is_int($ver) || $ver<1 || $channel===null || ($s['url']??null)!=='https://t.me/'.$channel.'/'.$mid
+            || ($s['publication']??$pub)!==$pub || ($s['version']??$ver)!==$ver)
+            return self::held('history_binding');
+        if (isset($s['hold'])) return self::held('roster_hold');
+        foreach (['telegram_pending','telegram_verify','holds'] as $field)
+            if (array_key_exists($tv,$this->state[$field]??[])) return self::held('native_'.$field);
+        if (array_key_exists('tv'.$tv.'_hold',$this->state)) return self::held('native_hold');
+        // Original Telegram confirmations and completed pairs bind to the original post.
+        // Never translate them into a prior for a moved destination or a new roster.
+        if (!isset($s['previous_price']) && (array_key_exists($tv,$this->state['telegram_confirmed'])
+            || array_key_exists($tv,$this->state['completed']))) return self::held('native_history_unexpected');
+        return $this->prior($s,$pub,$tv,$ver);
+    }
+
+    /** Explain a hold independently of the ad copy journal. Always retain the
+     * hold and never expose the prior proof in this diagnostic result. */
+    public static function explain(array $s,Closure $classify):array
+    {
+        $ctx=self::$current;
+        $result=self::read($s);
+        self::need($ctx!==null && ($result['status']??null)==='held'
+            && in_array($result['reason'],['native_telegram_pending','native_telegram_verify','native_holds'],true),
+            'diagnostic_scope');
+        $tv=$s['tv']; $pub=$s['publication_id']; $ver=$s['version_id'];
+        $original=$result['reason'];
+        if($original==='native_holds'){
+            $original=$classify($s,$ctx->state['holds'][$tv]);
+            self::need(in_array($original,['max_refused','max_rechecked','original_other','original_unresolved'],true),'classification');
+        }
+        $r=$ctx->prior($s,$pub,$tv,$ver);
+        return ['status'=>'held','origin'=>$original,'destination'=>$r['reason']??$r['status']];
+    }
+
+    private function prior(array $s,int $pub,int $tv,int $ver):array
+    {
+        $r=$this->revision($pub);
+        if ($r===null) return !empty($s['previous_price']) ? self::held('prior_missing') : ['status'=>'clear','prior'=>null];
+        if (($r['state']??null)==='started') return self::held('prior_unknown');
+        if (($r['state']??null)==='provider_verified') return self::held('prior_public_pending');
+        $keys=['state','platform','hotel','url','version','at','next_hash','new_version'];
+        if (count($r)!==count($keys) || array_diff($keys,array_keys($r))
+            || $r['state']!=='verified' || $r['platform']!=='telegram' || $r['hotel']!==$tv || $r['url']!==$s['url']
+            || $r['new_version']!==$ver || !is_int($r['version']) || $r['version']<1 || $r['version']>=$ver
+            || !is_int($r['at']) || $r['at']<1 || intdiv($r['at'],1000)>time()
+            || ($s['previous_price']??null)!==true || !is_string($r['next_hash'])
+            || !preg_match('/\A[a-f0-9]{64}\z/D',$r['next_hash']) || ($s['text']??null)!==$r['next_hash'])
+            return self::held('prior_mismatch');
+        return ['status'=>'verified','prior'=>$r];
+    }
+
+    public static function read(array $spec): array
+    {
+        $ctx=self::$current;
+        if ($ctx===null || !is_resource($ctx->journal)) return self::held('history_closed');
+        try { return $ctx->lookup($spec); }
+        catch (Throwable) { return self::held('history_unreadable'); }
+    }
+
+    public static function finish(): void
+    {
+        $ctx=self::$current;
+        self::$current=null;
+        self::need($ctx!==null,'closed');
+        $seen=$ctx->seen;
+        foreach ($seen as $pub=>$proof) {
+            if ($proof===null) {
+                $path=self::REVISIONS.'/'.$pub.'.json';
+                clearstatcache(true);
+                self::need(!is_link($path) && !file_exists($path),'appeared');
+            } else {
+                $ctx->revision($pub);
+                self::need($ctx->seen[$pub]===$proof,'child_changed');
+            }
+        }
+        self::need(self::pin(self::REVISIONS,true)===$ctx->dirPin
+            && hash('sha256',$ctx->tail())===$ctx->digest,'changed');
+    }
+}

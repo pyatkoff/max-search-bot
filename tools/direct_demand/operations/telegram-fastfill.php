@@ -67,11 +67,16 @@ final class TelegramFastfillPublic
         $photo = $one('photo_wrap');
         self::check($photo->tagName === 'a' && $photo->getAttribute('href') === 'https://t.me/any_toour/'.$mid
             && preg_match('~(?:^|\s)([0-9]{5,22}) [0-9]+_[0-9]+(?:$|\s)~D', $photo->getAttribute('class'), $m) === 1);
+        return self::caption($one('text')) + ['photo'=>$m[1]];
+    }
+
+    public static function caption(DOMElement $node): array
+    {
         $text = '';
         $entities = [];
-        foreach ($one('text')->childNodes as $child) self::append($child, $text, $entities);
+        foreach ($node->childNodes as $child) self::append($child, $text, $entities);
         self::check($text !== '' && self::units($text) <= 1024);
-        return ['caption'=>$text, 'caption_entities'=>$entities, 'photo'=>$m[1]];
+        return ['caption'=>$text, 'caption_entities'=>$entities];
     }
 }
 
@@ -233,6 +238,13 @@ function tg279Price(int $tv, array $o, string $generatedAt, int $now): array
         'block'=>$block,'amount'=>$amount];
 }
 
+/** Never change feed wording to evade Telegram entities. Wait for a plain room
+ * or a reviewed renderer. For example, "#nrf" is publicly rendered as a link. */
+function tg279PlainRoom(string $room): void
+{
+    tg279Need(preg_match('~[#@]|(?:^|\s)(?:/|\$)[A-Za-z0-9_]+|(?:https?://|www\.)|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b|\d(?:[ ()+-]*\d){6}~iu',$room)===0,'automatic_room_markup');
+}
+
 /** Object key order can differ between Telegram and PHP. Never coerce offset, length or URL. */
 function tg279Canonical(array $list): array
 {
@@ -320,6 +332,7 @@ function tg279Plan(array $spec, array $row, array $offer, ?array $prior=null): a
     $generated=$row['generatedAt'];
     if (is_int($generated)) $generated=gmdate('Y-m-d\TH:i:s\Z',$generated);
     $price=tg279Price($tv,$offer,$generated,$row['now']);
+    tg279PlainRoom($offer['roomType']);
     $current=tg279Current($spec,$row,$prior);
     if ($prior!==null) {
         tg279Need($prior['record_id']!==$price['record_id'],'already_confirmed');
