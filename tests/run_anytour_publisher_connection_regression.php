@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(1);
+require_once dirname(__DIR__).'/integrations/TelegramPriceCaptionTransport.php';
 ob_start();
 require_once __DIR__.'/fixtures/client_onboarding_fixture.php';
 require_once dirname(__DIR__).'/services/AnyTourPublisherBotConnection.php';
@@ -987,6 +988,18 @@ try {
         && !AnyTourPublisherV36WavePlan::isIntermediatePhotoObservation(['edited_channel_post'=>array_replace($stageNative,
             ['edit_date'=>1750000031])], $tmp));
 
+    $terms = "От 154 985 ₽ за двоих\n✈️ Вылет из Москвы 14.01.2027 · 5 ночей\n👥 2 взрослых\n🛏 standard room\n🍽 Всё включено\nЦена найдена мониторингом 23.12.2026, 21:05 МСК. Стоимость и наличие могут измениться.";
+    publisherCheck('PRICE accepts the isolated six-line offer', TelegramPriceCaption::validPrice($terms));
+    foreach (['https://example.org','@user','standard room'."\n".'another line'] as $badRoom) {
+        publisherCheck('PRICE rejects extra content', !TelegramPriceCaption::validPrice(str_replace('standard room',$badRoom,$terms)));
+    }
+    $wrongPost = ['chat_id'=>'-1001845835645','message_id'=>1593,'caption'=>"Changed\n\n💰 ".$terms,
+        'caption_entities'=>[],'reply_markup'=>['inline_keyboard'=>[]]];
+    publisherCheck('PRICE rejects an editorial or button mutation', !TelegramPriceCaption::allows($wrongPost));
+    foreach (['sendMessage','forwardMessage','copyMessage','editMessageMedia','editMessageCaption'] as $method) {
+        $blocked = TelegramPriceCaptionTransport::publisherPriceCaptionRequest('', 'POST', $method, [], $wrongPost);
+        publisherCheck('PRICE keeps an invalid operation offline', $blocked['http'] === 0 && $blocked['transport_error']);
+    }
     echo "AnyTour publisher connection regressions passed\n";
 } finally {
     foreach ($workers as [$process, $output]) {
