@@ -1,0 +1,42 @@
+name: Daily campaign coverage read only
+on:
+  push:
+    branches: [audit/daily-coverage-20261223]
+    paths:
+      - .github/workflows/daily-coverage-20261223.yml
+      - audit/direct-feed-readonly.py
+      - audit/direct-feed-runner.py
+permissions:
+  contents: read
+concurrency:
+  group: direct-daily-coverage-20261223
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' && github.ref == 'refs/heads/audit/daily-coverage-20261223' && github.run_attempt == 1 && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '958426eff492d103ead48848656fa7ced90bdd34'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read fixed aggregate campaign reports
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: 5fe93b6046440044c11441aed8252722339bcb66fc525f62f2093f0f7d4dbb99
+          REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUEyMlQ4QWNHdEVsaXZnWWxnZHEyZwpGMFVaQVhzRy9kYi9yMnNJa292YkM2MmhJYWgxRE4zdktxaytSMWRwckoxVlJDMjVjQ0VyQ3NNekZwUjVNQ2lJCmk4N3BRWHgwN2pvR0RFVlgrZHo4TEVwcnJSYldMQzVyMWFtZmNQRUtWUXdrc09jajYxdjdwTVRyaXRVWDk2MjgKUHRRd3BkbHdJKzg3aDhpeHhKOURnbXdQY3gxQUtxcVRocWozc28zU3BtVE50SS9OcGRrUk1vY0tLdFNqeGJTbwprRFcvY2ZSa2k4V2p6ZWtYS1haV1JVZW1GTit6dTZKUFM0TUc0aFZ0TXI2cmQvOFVtSjM3WHlKcmFrVUZjRGp2CnNpN2NDOUNRdVI5YlNDdUlCbXEzVnVtQUt6TU1CTk1SSzlrNVZjS3RFSnlIOUdhNTZ4dW9udDZRamhUTnNjYjQKQVBkT20xUEx4azhNalRHdnlnZXJ1ME9CaDE5WFZNRGFBR2VTSFFQVVNpWXNPM2d4WXRFTnBSRnFJNERXNU9uQQpMSTBpc2NHU1VqSDJDZGpLSEJDQ3dwR2oxMk85ZE1qTXV2L3RPeGFRVmhnTFgzRDNxcEJXZHROakhxWTRIWGJ0ClA1YUF3KzJTb1JpeG03VlRVbWgxVVBjOTdHc09FVHdRa292OHZkbXVwUjE1QWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
+        run: |
+          set -eu
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+          echo '8be04040c9d814cc42cdf16149d8297524c3ffb10135ea332ae7e5e2f346afd5  audit/direct-feed-runner.py' | sha256sum -c -
+          python3 -I -B audit/direct-feed-runner.py
+      - name: Retain ciphertext only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: direct-daily-coverage-20261223
+          path: encrypted-direct-feed/*.enc.json
+          retention-days: 1
+          if-no-files-found: error
