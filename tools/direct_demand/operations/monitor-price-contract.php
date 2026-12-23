@@ -659,22 +659,39 @@ function monitor_price_preview_channel(array $files,array $journal,array $bindin
  * planner and the child check the same three files. Installing the reader
  * alone leaves the original static publication and recovery rules in force.
  */
-function monitor_price_live_max():bool {
+function monitor_price_live_mode():string {
     $root=getcwd();
     $route=$root.'/feed/.htaccess';
     clearstatcache(true,$route);
-    if(!file_exists($route)&&!is_link($route))return false;
-    foreach([
+    if(!file_exists($route)&&!is_link($route))return 'static';
+    // Match complete releases. A mix is unsafe even if every file is known.
+    $max=[
         'feed/.htaccess'=>'1d10ca9896b374cf532b42ab748397a31fa5ee25a951bc1ae27ce7ad33d1137f',
         'feed/hotel-offers.php'=>'866bde5a2049f85eb6403c3611151dbc26b6f68f2f92efdde0d9c710d1b63f3e',
         'services/HotelOfferFeed.php'=>'f01f661874f2c1557235302a0b284890e8eedea2b8b9be8f8adb9c00cc66459b',
-    ] as $file=>$digest){
+    ];
+    $both=[
+        'feed/.htaccess'=>'35701adf209d24a330a2691e2c68898b0cad87b7308894b16d1519bbd57c14c6',
+        'feed/hotel-offers.php'=>'4f299d0f633546daf44769ddd2019a518aab98fac6276f0a5962fa0a5cf91fa5',
+        'services/HotelOfferFeed.php'=>'41c74c4cd1ffedfbf88cd5f3ac71c8a90b339810b710fdcc5862beca8528b907',
+    ];
+    $deployed=[];
+    foreach(array_keys($max) as $file){
         $path=$root.'/'.$file;
         clearstatcache(true,$path);
         monitor_price_require(realpath($path)===$path&&!is_link($path)&&is_file($path)
-            &&filesize($path)<262144&&hash_file('sha256',$path)===$digest,'hook_public_feed_readback_pending');
+            &&filesize($path)<262144,'hook_public_feed_readback_pending');
+        $deployed[$file]=hash_file('sha256',$path);
     }
-    return true;
+    monitor_price_require($deployed===$max||$deployed===$both,'hook_public_feed_readback_pending');
+    return $deployed===$max?'max':'both';
+}
+function monitor_price_live_max():bool {
+    return monitor_price_live_mode()!=='static';
+}
+function monitor_price_live_feed(string $file):bool {
+    $mode=monitor_price_live_mode();
+    return $mode!=='static'&&($file!=='hotel-posts-telegram.xml'||$mode==='both');
 }
 
 /** Still validate every destination in both processes. With live MAX, only

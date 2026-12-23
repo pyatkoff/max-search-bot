@@ -158,12 +158,12 @@ function monitor_hook_prepare_history($stream,string $path,string $bundleSha,?in
  * rebuild from the original journal. No reader accepts an old SHA directly. */
 function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,string $installed):?array
 {
-    $previous='5945663087e91e56938a0638a1aededcc6095f221b977ae9f112ac3593d22858';
+    $previous='004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76';
     if ($bundleSha===$previous || realpath($installed)!==$installed || !is_file($installed)) return null;
     $source=file_get_contents($installed,false,null,0,2000001);
     if (!is_string($source) || strlen($source)>2000000 || hash('sha256',$source)!==$bundleSha
-        || strpos($source,'function monitor_hook_prepare_history(')!==956007
-        || hash('sha256',substr($source,0,956007))!=='966715a0d4b74c2690f31ad89b95785b02aa1298dcbecb824a767ab46ea93c6e') return null;
+        || strpos($source,'function monitor_hook_prepare_history(')!==957987
+        || hash('sha256',substr($source,0,957987))!=='5076d2ebd408dc5fb10c354f9e7b0b03bb5ccd2ff040b297225f5ef8569a1359') return null;
     $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);
     if ($history===null || $history['pin']['lines']<1 || $history['trailing_blank_lines']!==0) return null;
     return $prior;

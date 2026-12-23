@@ -63,13 +63,16 @@ function hook_append($lock,array $state):void {
     if(function_exists('fsync'))hook_need(fsync($lock),'hook_journal_sync_failed');
     MonitorJournalWriter::appended($lock,$raw);
 }
-function hook_get(string $url,int $max=4000000,int $timeout=40,?string &$revision=null):string {
+function hook_get(string $url,int $max=4000000,int $timeout=40,?string &$revision=null,?string &$telegramRevision=null):string {
     $u=parse_url($url);hook_need(($u['scheme']??'')==='https'&&in_array($u['host']??'',['anytoour.ru','app.anytoour.ru'],true),'hook_read_host_invalid');
     $raw='';$c=curl_init($url);curl_setopt_array($c,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>min(10,$timeout),CURLOPT_TIMEOUT=>$timeout,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_HTTPHEADER=>['Cache-Control: no-cache'],CURLOPT_WRITEFUNCTION=>static function($c,string $chunk)use(&$raw,$max):int{if(strlen($raw)+strlen($chunk)>$max)return 0;$raw.=$chunk;return strlen($chunk);}]);
-    if(func_num_args()===4){
-        $revision=null;
-        curl_setopt($c,CURLOPT_HEADERFUNCTION,static function($c,string $line)use(&$revision):int{
-            if(str_starts_with($line,'HTTP/'))$revision=null;
+    if(func_num_args()>=4){
+        $revision=$telegramRevision=null;
+        curl_setopt($c,CURLOPT_HEADERFUNCTION,static function($c,string $line)use(&$revision,&$telegramRevision):int{
+            if(str_starts_with($line,'HTTP/'))$revision=$telegramRevision=null;
+            if(stripos($line,'X-AnyTour-Telegram-Revision:')===0){
+                $telegramRevision=$telegramRevision===null?trim(explode(':',$line,2)[1]):'';
+            }
             if(stripos($line,'X-AnyTour-Price-Revision:')===0){
                 $revision=$revision===null?trim(explode(':',$line,2)[1]):'';
             }
@@ -81,7 +84,8 @@ function hook_get(string $url,int $max=4000000,int $timeout=40,?string &$revisio
 /** A transient public read may be retried without invoking the feed writer again. */
 function hook_verify_public_feed(string $url,string $expected,?int $deadline):void {
     if(in_array($url,['https://app.anytoour.ru/feed/hotel-posts-max.xml',
-        'https://app.anytoour.ru/feed/hotel-posts-all.xml'],true)&&monitor_price_live_max()){
+        'https://app.anytoour.ru/feed/hotel-posts-telegram.xml',
+        'https://app.anytoour.ru/feed/hotel-posts-all.xml'],true)&&monitor_price_live_feed(basename($url))){
         hook_verify_live_feed($url,$expected,$deadline??time()+40);
         return;
     }
@@ -120,23 +124,34 @@ function hook_verify_live_feed(string $url,string $expected,int $deadline):strin
         return $limit;
     };
     $reader=getcwd().'/services/HotelOfferFeed.php';
-    hook_need(monitor_price_live_max(),$pending);
+    $mode=monitor_price_live_mode();
+    $telegram=$mode==='both'&&$file!=='hotel-posts-max.xml';
+    $max=$file!=='hotel-posts-telegram.xml';
+    // A long-running CLI cannot reload a new release of an already loaded class.
+    static $loaded=null;
+    hook_need($mode!=='static'&&($telegram||$max)&&($loaded===null||$loaded===$mode),$pending);
     require_once $reader;
+    $loaded=$mode;
     hook_need((new \ReflectionClass(HotelOfferFeed::class))->getFileName()===$reader,$pending);
     for($attempt=1;$attempt<=3;$attempt++){
         clearstatcache(true,$path);
         $original=hook_read($path,4000000);
-        hook_need(hash('sha256',$original)===$expected&&monitor_price_live_max(),$pending);
-        $revision=null;
+        hook_need(hash('sha256',$original)===$expected&&monitor_price_live_mode()===$mode,$pending);
+        $revision=$telegramRevision=null;
         try{
-            $public=hook_get($url,4000000,$timeout(),$revision);
-            hook_need(is_string($revision)&&preg_match('/^[a-f0-9]{64}$/D',$revision)===1,$pending);
-            $snapshot=HotelOfferFeed::snapshot($timeout());
-            hook_need(is_string($snapshot['revision']??null)&&preg_match('/^[a-f0-9]{64}$/D',$snapshot['revision'])===1,$pending);
-            if($revision!==$snapshot['revision'])throw new RuntimeException('hook_public_revision_changed');
+            $public=hook_get($url,4000000,$timeout(),$revision,$telegramRevision);
+            $valid=static fn($value):bool=>is_string($value)&&preg_match('/^[a-f0-9]{64}$/D',$value)===1;
+            hook_need(($max?$valid($revision):$revision===null)
+                &&($telegram?$valid($telegramRevision):$telegramRevision===null),$pending);
+            $snapshot=$telegram?HotelOfferFeed::snapshot($timeout(),true):HotelOfferFeed::snapshot($timeout());
+            hook_need($valid($snapshot['revision']??null)&&(!$telegram||$valid($snapshot['maxRevision']??null)),$pending);
+            if(($telegram&&$telegramRevision!==$snapshot['revision'])
+                ||($max&&$revision!==$snapshot[$telegram?'maxRevision':'revision'])){
+                throw new RuntimeException('hook_public_revision_changed');
+            }
             hook_need(HotelOfferFeed::verify($original,$public,$file,$snapshot,time()),$pending);
             clearstatcache(true,$path);
-            hook_need($original===hook_read($path,4000000)&&monitor_price_live_max()&&time()<$deadline,$pending);
+            hook_need($original===hook_read($path,4000000)&&monitor_price_live_mode()===$mode&&time()<$deadline,$pending);
             return $public;
         }catch(Throwable $error){
             if(!in_array($error->getMessage(),['hook_http_read_failed','hook_public_revision_changed','hotel_feed_source'],true)
@@ -694,7 +709,7 @@ function hook_route_feeds(array &$cache,?int $deadline):array {
         try{
             $local=hook_read(getcwd().'/feed/'.$file,4000000);
             $url='https://app.anytoour.ru/feed/'.$file;
-            $public=$file!=='hotel-posts-telegram.xml'&&monitor_price_live_max()
+            $public=monitor_price_live_feed($file)
                 ? hook_verify_live_feed($url,hash('sha256',$local),time()+$timeout+1)
                 : hook_get($url,4000000,$timeout);
         }catch(RuntimeException $e){
@@ -964,7 +979,7 @@ function hook_attempt_readback(array $artifact, string $operation, ?int $deadlin
             $original=hook_read($root.'/feed/'.$file,4000000);
             $local=hook_attempt_verified_feed_hashes($original,$file,$artifact['binding']);
             $url='https://app.anytoour.ru/feed/'.$file;
-            if($file!=='hotel-posts-telegram.xml'&&monitor_price_live_max()){
+            if(monitor_price_live_feed($file)){
                 // The old artifact identifies the on-disk XML. Compare only after
                 // verifying the entire live projection of precisely those bytes.
                 hook_verify_live_feed($url,hash('sha256',$original),time()+$timeout+1);
