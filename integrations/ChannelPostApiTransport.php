@@ -1,7 +1,6 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../services/MaxTlsConfig.php';
-require_once __DIR__ . '/../config/TelegramPriceCaption.php';
 
 /** Provider credentials and HTTP details stay inside the integration boundary. */
 final class ChannelPostApiTransport
@@ -147,21 +146,6 @@ final class ChannelPostApiTransport
             || self::publisherHotelButtonPayload(array_intersect_key($body,
                 array_flip(['chat_id', 'message_id', 'reply_markup'])), $digest) === null) return null;
         return $body;
-    }
-
-    /** Rights reads plus the caption and reply markup for one approved PRICE caption. */
-    public static function publisherPriceCaptionRequest(#[\SensitiveParameter] string $token, string $method,
-        string $path, array $query, ?array $body): array
-    {
-        if (in_array($path, ['getMe', 'getChat', 'getChatMember'], true)) {
-            return self::publisherButtonRequest($token, $method, $path, $query, $body);
-        }
-        if ($path !== 'editMessageCaption' || $method !== 'POST' || $query !== [] || !is_array($body)
-            || !preg_match('/\A[1-9][0-9]{4,18}:[A-Za-z0-9_-]{20,200}\z/D', $token)
-            || !TelegramPriceCaption::allows($body)) {
-            return ['http'=>0, 'data'=>null, 'transport_error'=>true];
-        }
-        return self::postRequest('telegram', $method, $path, $query, $body, true, $token);
     }
 
     /** Rights reads plus the caption and reply markup for one exact v36 video. */

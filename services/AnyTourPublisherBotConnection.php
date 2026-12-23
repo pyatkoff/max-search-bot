@@ -354,6 +354,7 @@ final class AnyTourPublisherBotConnection
     public function withPublisherPriceCaption(int $actor, int $version, array $exactBody,
         callable $operation): array
     {
+        require_once __DIR__."/../integrations/TelegramPriceCaptionTransport.php";
         if (!TelegramPriceCaption::allows($exactBody)) {
             throw new RuntimeException('publisher_operation_forbidden');
         }
@@ -369,7 +370,7 @@ final class AnyTourPublisherBotConnection
         };
         $transport = static fn(#[\SensitiveParameter] string $token, string $method, string $path,
             array $query, ?array $body): array
-            => ChannelPostApiTransport::publisherPriceCaptionRequest($token, $method, $path, $query, $body);
+            => TelegramPriceCaptionTransport::publisherPriceCaptionRequest($token, $method, $path, $query, $body);
         return $this->publisherLease($actor, $version, $operation, true, $check, $transport);
     }
 

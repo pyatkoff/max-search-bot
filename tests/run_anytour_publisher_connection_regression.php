@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(1);
+require_once dirname(__DIR__).'/integrations/TelegramPriceCaptionTransport.php';
 ob_start();
 require_once __DIR__.'/fixtures/client_onboarding_fixture.php';
 require_once dirname(__DIR__).'/services/AnyTourPublisherBotConnection.php';
@@ -996,7 +997,7 @@ try {
         'caption_entities'=>[],'reply_markup'=>['inline_keyboard'=>[]]];
     publisherCheck('PRICE rejects an editorial or button mutation', !TelegramPriceCaption::allows($wrongPost));
     foreach (['sendMessage','forwardMessage','copyMessage','editMessageMedia','editMessageCaption'] as $method) {
-        $blocked = ChannelPostApiTransport::publisherPriceCaptionRequest('', 'POST', $method, [], $wrongPost);
+        $blocked = TelegramPriceCaptionTransport::publisherPriceCaptionRequest('', 'POST', $method, [], $wrongPost);
         publisherCheck('PRICE keeps an invalid operation offline', $blocked['http'] === 0 && $blocked['transport_error']);
     }
     echo "AnyTour publisher connection regressions passed\n";
