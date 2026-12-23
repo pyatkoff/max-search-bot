@@ -57,9 +57,9 @@ $fixture=[
 namespace PriceLiveFeedFixture;
 final class HotelOfferFeed {
     public static function snapshot(?int $timeoutSeconds=null,bool $telegram=false):array {
-        check($telegram===$GLOBALS['expectTelegram'],'snapshot_scope');
+        check(($GLOBALS['bulk']??false)||$telegram===$GLOBALS['expectTelegram'],'snapshot_scope');
         check($timeoutSeconds>0&&$timeoutSeconds<=12,'snapshot_deadline');
-        return $telegram?['revision'=>$GLOBALS['tgStable'],'maxRevision'=>$GLOBALS['stable']]:['revision'=>$GLOBALS['stable']];
+        return $telegram?['revision'=>$GLOBALS['tgStable'],'maxRevision'=>$GLOBALS['stable']]+($GLOBALS['catalogue']??[]):['revision'=>$GLOBALS['stable']];
     }
     public static function verify(string $original,string $public,string $file,array $snapshot,int $now):bool {
         $telegram=$GLOBALS['combined']&&$file!=='hotel-posts-max.xml';
@@ -166,6 +166,66 @@ try{
         $reads=[];rejects(fn()=>$verify($i));
         check($reads===[],'physical_drift_before_read');
         file_put_contents('feed/'.$names[$i],$files[$i]);
+    }
+    if($combined){
+        // Use the real three-file transport, route index and receipt path.
+        // No child, publisher or post editor is defined in this process.
+        $delivery=file_get_contents(__DIR__.'/monitor-price-delivery.php');
+        foreach(['hook_route_index','hook_route_feeds','delivery_held','delivery_live_catalogue','delivery_live_match'] as $fn){
+            $unit=str_starts_with($fn,'hook_')?$source:$delivery;
+            $begin=strpos($unit,'function '.$fn.'(');
+            $last=strpos($unit,"\n}",$begin);
+            eval('namespace '.__NAMESPACE__.'; use DOMDocument; use RuntimeException; '.substr($unit,$begin,$last-$begin+2));
+        }
+        function delivery_hotel_xml_scope():array{return $GLOBALS['hotel'];}
+        function hook_route_row(array $row,array $view,callable $publication):array{
+            check($view['public']['hotel-posts-all.xml']['tg_17']==='https://t.me/test/1','route_read');
+            return $row;
+        }
+        $hotel=[];$bulk=true;
+        $offer=['recordId'=>str_repeat('d',64),'price'=>90210,'ageSecondsAtExport'=>90,'expiresAt'=>gmdate('c',time()+600),
+            'tourvisorHotelId'=>17,'departureDate'=>'2027-04-03','departureId'=>1,'adults'=>2,'childrenCount'=>0,
+            'currency'=>'RUB','tourId'=>'abc','nights'=>7,'mealId'=>5,'roomType'=>'sea','observedAtRaw'=>'2026-12-22 12:00:00'];
+        $catalogue=['generatedAt'=>gmdate('c',time()),'items'=>[['tourvisorHotelId'=>17,'offers'=>[$offer]]]];
+        $reads=[];$replies=[];
+        foreach([2,0,1] as $i)$replies[]=[str_replace(['MAX-template','TG-template'],['MAX-live','TG-live'],$files[$i]),
+            $i===2?[]:[$stable],$i===0?[]:[$tgStable]];
+        $feeds=$evidence=$out=[];
+        hook_route_feeds($feeds,time()+60,$evidence);
+        check(count($reads)===3&&count($evidence)===3,'one_pass');
+        $receipt=['receipt_sha256'=>str_repeat('f',64)];
+        $run=static function(array $proof)use(&$out,$receipt){return delivery_live_catalogue($proof,$receipt,$out,time()+60);};
+        $offers=$run($evidence);
+        $price=['tourvisor_hotel_id'=>17,'price'=>$offer['price'],'record_id'=>$offer['recordId'],'offer'=>$offer,
+            'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-90)];
+        $match=static function(array $price,array $state=[])use(&$out,$offers,$feeds){
+            delivery_live_match(17,['tourvisor_hotel_id'=>17],$price,$offers,$feeds,$state,$out,time()+60);
+        };
+        $match($price);
+        foreach(['departureDate','roomType','nights','mealId','observedAtRaw'] as $field){
+            $change=$price;$change['offer'][$field]='wrong';
+            rejects(fn()=>$match($change),'xml_record_changed');
+        }
+        foreach(['observed_at','price','record_id'] as $field){
+            $change=$price;$change[$field]='wrong';
+            rejects(fn()=>$match($change),'xml_record_changed');
+        }
+        foreach($names as $i=>$name){
+            $bad=$evidence;$bad[$name][$i===2?'telegram':'max']=$stale;
+            rejects(fn()=>$run($bad));
+            $bad=$evidence;unset($bad[$name]);rejects(fn()=>$run($bad));
+            $bad=$evidence;$bad[$name]['template']=$stale;rejects(fn()=>$run($bad));
+            check(file_get_contents('feed/'.$name)===$files[$i],'no_template_write');
+        }
+        $hotel=[17=>['blocked'=>true]];
+        rejects(fn()=>$match($price),'hotel_xml_map_missing');
+        $hotel[17]['blocked']=false;
+        rejects(fn()=>$match($price),'hotel_xml_source_pending');
+        $pending=['telegram_pending'=>[17=>['operation'=>'unknown']],'telegram_confirmed'=>[17=>$price]];
+        rejects(fn()=>$match($price,$pending),'hotel_xml_source_pending');
+        check(count($reads)===3&&count($out['channel_delivery']['xml']['batches'])===1
+            &&$out['channel_delivery']['xml']['confirmed']===[17],'unexpected_read_or_confirmation');
+        $bulk=false;
     }
     if(!$combined){
         $replies=[[$files[2],[]]];$verify(2);

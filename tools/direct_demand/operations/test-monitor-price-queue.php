@@ -163,6 +163,26 @@ foreach([null,0,-1,$clockNs+99999999999] as $bad){
 }
 echo "Telegram pacing passed (residual wait, interrupted sleep, slow checks, final release)\n";
 
+// Test the real parent pacer under load. A stable run may gain at most
+// 150 ms, never a burst. A failed edit restarts the conservative ramp.
+$starts=[];
+for($i=1;$i<=50;$i++){
+    $start=$starts[]=$clockNs;
+    $clockNs+=170000000;
+    $pace(true,$start);
+    $pace(false);
+    queue_check($clockNs-$start===3200000000-50000000*min(3,intdiv($i,5)),'adaptive spacing');
+}
+foreach(array_slice($starts,20) as $i=>$at)
+    queue_check($at-$starts[$i]>60000000000,'too many edits per minute');
+$pace(true,null);
+$pace(false);
+queue_check(end($sleeps)===3200000,'failure must reset cooldown');
+$pace(true,$clockNs);
+$pace(false);
+queue_check(end($sleeps)===3200000,'error must reset success streak');
+echo "Adaptive Telegram cooldown passed (50 edits, rate cap, failure reset)\n";
+
 // Exercise the actual editor branch with an intercepted sleep. The normal
 // editor and the legacy paired monitor must retain their own cooldown.
 (function(){
