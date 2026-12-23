@@ -568,6 +568,21 @@ try{
     dialogueMcpCheck('oversized Ghost events breakdowns fail closed without partial counts',
         ($tooLarge['result']['structuredContent']['reason']??null)==='response_limit'
         &&!isset($tooLarge['result']['structuredContent']['counts']));
+    $args=['cursor'=>$eventsDescriptor['delivery_cursor']];
+    $deniedDelivery=$nativeCall($native,$pairContext,'list_current_dialogues',$args);
+    dialogueMcpCheck('private delivery stages require quality consent',
+        str_contains(dialogueMcpChallenge($deniedDelivery),$qualityScope)&&!isset($deniedDelivery['result']['structuredContent']['by_cabinet']));
+    $beforeDelivery=(int)$pdo->query('SELECT total_changes()')->fetchColumn();
+    $result=$nativeCall($native,$contexts[$qualityScope],'list_current_dialogues',$args);
+    $delivery=$result['result']['structuredContent']??[];
+    $wire=json_encode($result,JSON_THROW_ON_ERROR);
+    $effects=['database_writes','read_markers_changed','customer_sends','model_calls','external_fetches'];
+    dialogueMcpCheck('bounded delivery summary survives a large manager cohort without leaking identities or writing',
+        ($delivery['generated']??null)===360&&$delivery['generated_without_ui_evidence']===359
+        &&$delivery['by_cabinet']['manager3']['visible']===0&&$delivery['by_cabinet']['manager2']['received']===0
+        &&!array_filter($effects,static fn($k)=>($delivery[$k]??null)!==0)
+        &&!str_contains($wire,'PRIVATE_')&&!str_contains($wire,$ghostJob)&&!str_contains($wire,'manager_id')
+        &&(int)$pdo->query('SELECT total_changes()')->fetchColumn()===$beforeDelivery);
     $sourceRef=$nativeInventory['result']['structuredContent']['dialogues'][0]['dialogue_ref']??null;
     dialogueMcpCheck('actual dual grant reaches a canonical current source reference',is_string($sourceRef));
     DialogueSelectionGrantStatement::$payloadRead=false;

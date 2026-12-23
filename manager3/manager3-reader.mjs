@@ -71,7 +71,7 @@ function inbox(result) {
 
 // A trailing button or system event does not replace the question. Treat
 // unmarked customer input, including an attachment without text, as a new turn.
-function latestQuestion(messages) {
+export function latestQuestion(messages) {
   for (let i = messages.length - 1; i >= 0; --i) {
     const m = messages[i];
     if (m.sender_type === 'manager') break;
@@ -241,13 +241,22 @@ const followUpDelays = [1500, 2000, 4000, 8000];
  * A fresh generation is required on every session/access change, even for one actor.
  * The host must also call clear() immediately on logout, revocation or pagehide.
  */
-export function createManager3Reader({currentSession, readInbox, readConversation, readGhostWatch, canWatch, present}) {
+export function createManager3Reader({currentSession, readInbox, readConversation, readGhostWatch, canWatch, present, ghostObservation}) {
   requireValid([currentSession, readInbox, readConversation, present].every(fn => typeof fn === 'function'));
   let intent = 0;
   let opened = null;
   let expiry = null;
   let followUp = null;
   let controller = null;
+  // Only fresh full projections can establish a newly observed question.
+  // Never reuse this permission for advice, expiry or a superseded view.
+  function presentConversation(view, result) {
+    if (ghostObservation && !view.ghost && view.questionIndex !== undefined) {
+      const observation = ghostObservation(result, view.messages[view.questionIndex].id);
+      if (observation) return present({...view, observation});
+    }
+    present(view);
+  }
   function resetSelection() {
     opened = null;
     clearTimeout(followUp);
@@ -485,7 +494,7 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
         if (next.view.ghost) scheduleExpiry(next.view, ticket, session);
         if (replace || next.view.ghost) {
           managerAdvice = undefined;
-          present({...next.view, live:true});
+          presentConversation({...next.view, live:true}, result);
         }
         // A candidate can be ineligible for this viewer. Throttle only the
         // large reread of the same version, never detection of new messages.
@@ -591,7 +600,8 @@ export function createManager3Reader({currentSession, readInbox, readConversatio
           checkLater(input, ticket, session, initial, parseMessageTime(initial.questionTime));
         }
       }
-      present(view);
+      if (isInbox) present(view);
+      else presentConversation(view, result);
       return true;
     } catch {
       // Late failures must not revoke the newly opened conversation or account.

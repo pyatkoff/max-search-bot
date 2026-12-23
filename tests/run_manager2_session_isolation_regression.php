@@ -36,7 +36,7 @@ if($path==='/manager/api.php'){
     }
     ManagerHttp::respond(['ok'=>true,'manager_id'=>ManagerHttp::managerId(),'csrf'=>ManagerHttp::csrf(true)]);
 }
-if(in_array($path,['/manager2/','/manager2/index.php','/manager/','/manager/index.php','/manager2/admin.php','/manager/admin.php'],true)){
+if(in_array($path,['/manager2/','/manager2/index.php','/manager','/manager/','/manager/index.php','/max-search/manager/','/max-search/manager/index.php','/manager2/admin.php','/manager/admin.php'],true)){
     $entry=str_ends_with($path,'admin.php')?$path:(str_starts_with($path,'/manager2')?'/manager2/index.php':'/manager/index.php');
     $_SERVER['SCRIPT_NAME']=$entry;
     require $root.$entry;
@@ -50,12 +50,12 @@ $address=stream_socket_get_name($socket,false);fclose($socket);
 $server=proc_open([PHP_BINARY,'-d','session.save_path='.$tmp.'/sessions','-S',$address,$router],[0=>['pipe','r'],1=>['file',$tmp.'/server.log','a'],2=>['file',$tmp.'/server.log','a']],$pipes,$root);
 if(!is_resource($server))throw new RuntimeException('Cannot start fixture HTTP server');
 $base='http://'.$address;$cookies=[];$passed=0;$failed=0;
-function requestCookieFixture(string $path,string $action='',array $data=[]):array{
+function requestCookieFixture(string $path,string $action='',array $data=[],bool $head=false):array{
     global $base,$cookies;
     $headers=['Content-Type: application/json'];$sent=[];
     foreach($cookies as $cookie)if(str_starts_with($path,$cookie['path']))$sent[]=$cookie['name'].'='.$cookie['value'];
     if($sent)$headers[]='Cookie: '.implode('; ',$sent);
-    $context=stream_context_create(['http'=>['method'=>$action===''?'GET':'POST','header'=>implode("\r\n",$headers),'content'=>$action===''?'':json_encode(['action'=>$action]+$data),'ignore_errors'=>true,'timeout'=>3]]);
+    $context=stream_context_create(['http'=>['follow_location'=>0,'method'=>$head?'HEAD':($action===''?'GET':'POST'),'header'=>implode("\r\n",$headers),'content'=>$action===''?'':json_encode(['action'=>$action]+$data),'ignore_errors'=>true,'timeout'=>3]]);
     $body=@file_get_contents($base.$path,false,$context);$response=$http_response_header??[];$set=[];
     foreach($response as $line){
         if(!preg_match('/^Set-Cookie:\s*([^=;]+)=([^;]*)(.*)$/i',$line,$m))continue;
@@ -71,6 +71,18 @@ try{
     $ready=false;
     for($i=0;$i<30;$i++){if($probe=@stream_socket_client('tcp://'.$address,$e,$s,.1)){fclose($probe);$ready=true;break;}usleep(20000);}
     if(!$ready)throw new RuntimeException('Fixture HTTP server did not start');
+    $query='?selection=11&collector_actor=7&raw=a%2Bb+z&raw=%23&next=//external.invalid/%0D%0A';
+    foreach(['/manager','/manager/','/manager/index.php','/max-search/manager/','/max-search/manager/index.php'] as $entry){
+        $target=(str_starts_with($entry,'/max-search/')?'https://app.anytoour.ru':'').'/manager2/';
+        foreach(['GET','HEAD'] as $method){
+            $redirect=requestCookieFixture($entry.$query,head:$method==='HEAD');
+            cookieCheck($method.' '.$entry.' redirects to the fixed Manager2 shell with the original query',
+                $redirect['status']===302&&in_array('Location: '.$target.$query,$redirect['headers'],true)
+                &&in_array('Cache-Control: no-store',$redirect['headers'],true)&&$redirect['body']===''
+                &&$redirect['set_cookie']===[]&&$cookies===[]);
+        }
+    }
+    cookieCheck('old HTML endpoint never forwards a POST body',requestCookieFixture('/manager/index.php','fixture_login')['status']===405);
     $login=requestCookieFixture('/manager/api.php','fixture_login');
     cookieCheck('synthetic login uses the canonical session context',($login['json']['manager_id']??0)===7);
     $header=implode("\n",$login['set_cookie']);
@@ -89,6 +101,11 @@ try{
     cookieCheck('canonical CSRF token is issued by protected API',strlen($csrf)===48);
     foreach(['/manager2/','/manager2/index.php','/manager2/admin.php','/manager2/admin.php','/manager/admin.php','/manager2/','/manager/'] as $path){
         $page=requestCookieFixture($path);
+        if($path==='/manager/'){
+            cookieCheck('authenticated entry redirects without changing the existing login',
+                $page['status']===302&&in_array('Location: /manager2/',$page['headers'],true)&&$page['set_cookie']===[]&&$cookies===$sessionCookies);
+            $page=requestCookieFixture('/manager2/');
+        }
         $admin=str_ends_with($path,'admin.php');
         cookieCheck('real shell renders '.$path,$page['status']===200&&str_contains($page['body'],$admin?'id="adminSection-managers"':'id="workspaceRoot"'));
         $me=requestCookieFixture('/manager/api.php','me');

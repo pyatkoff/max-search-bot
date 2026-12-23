@@ -13,7 +13,7 @@ const visualPreparedAt=new Date().toISOString();
 const prepared=(changes={})=>proposal({prepared:true,prepared_at:visualPreparedAt,expires_at:new Date(Date.now()+3600000).toISOString(),source:'chatgpt',draft_id:null,...changes});
 // Render the actual PHP shell and canonical assets. Every identity, message,
 // proposal and HTTP response in this fixture is synthetic and stays in loopback.
-async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hideNotice=false,supervisor=false,owner=false,ownerState='manager',previewHandler=null,blocked=false,manualTask=false,profilePanel=false,preparationControls=false,unsupportedProject=false,nativeGhost=false,ghostProbe=null,ghostAudit=null,ghostEvent=null,ghostWatch=null}={}){
+async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hideNotice=false,snapshotWait=null,supervisor=false,owner=false,ownerState='manager',previewHandler=null,blocked=false,manualTask=false,profilePanel=false,preparationControls=false,unsupportedProject=false,nativeGhost=false,ghostDiagnostics=false,ghostProbe=null,ghostAudit=null,ghostEvent=null,ghostWatch=null}={}){
   const calls=[],unexpected=[],errors=[],messages=new Map(),suggestions=new Map();
   let preparationHandler=null;const personal=require('./fixtures/personal-workspace-default').emptyPersonalWorkspaceSnapshot();
   let profileHandler=null,profileRevision='1'.repeat(64);const profiles=new Map(),handoffContexts=new Map();
@@ -54,7 +54,7 @@ async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hi
     }
     if(url.pathname==='/manager/api.php'){
       if(['me','login'].includes(data.action))return reply({ok:true,manager,csrf:'fixture-csrf',projects:[]});
-      if(data.action==='detail')return reply({ok:true,conversation:conversation(data.conversation_id),messages:messages.get(data.conversation_id),...(nativeGhost?{draft_suggestion:suggestions.get(data.conversation_id)||null,ghost_pending:!!ghostProbe&&data.conversation_id===11&&!suggestions.get(data.conversation_id)}:{}),...(ghostWatch?{ghost_watch:true}:{}),...(handoffContexts.has(Number(data.conversation_id))?{handoff_context:handoffContexts.get(Number(data.conversation_id))}:{}),delivery_failure:deliveryBlocked&&data.conversation_id===11?{category:'suspended',message:'Клиент недоступен в MAX'}:null,supervisor_read:(supervisor||owner)&&data.conversation_id===11,owner_read:owner&&data.conversation_id===11});
+      if(data.action==='detail')return reply({ok:true,conversation:conversation(data.conversation_id),messages:messages.get(data.conversation_id),...(nativeGhost?{draft_suggestion:suggestions.get(data.conversation_id)||null,ghost_pending:!!ghostProbe&&data.conversation_id===11&&!suggestions.get(data.conversation_id)}:{}),...(ghostDiagnostics?{ghost_diagnostics:true}:{}),...(ghostWatch?{ghost_watch:true}:{}),...(handoffContexts.has(Number(data.conversation_id))?{handoff_context:handoffContexts.get(Number(data.conversation_id))}:{}),delivery_failure:deliveryBlocked&&data.conversation_id===11?{category:'suspended',message:'Клиент недоступен в MAX'}:null,supervisor_read:(supervisor||owner)&&data.conversation_id===11,owner_read:owner&&data.conversation_id===11});
       if(data.action==='ghost_watch'&&ghostWatch)return reply(await ghostWatch(data));
       if(data.action==='ghost_text_status'&&ghostProbe)return reply(await ghostProbe(data));
       if(data.action==='ghost_text_event'&&nativeGhost)return reply(ghostEvent?await ghostEvent(data):{ok:true,recorded:true});
@@ -69,7 +69,7 @@ async function setup(page,{readiness=false,automatic=false,ensureHandler=null,hi
     }
     if(url.pathname==='/manager/quick-replies-api.php'&&data.action==='toolbar')return reply({ok:true,project_key:data.project_key,replies:[],version:'1'.repeat(64),max_replies:100});
     if(url.pathname==='/manager/personal-workspace-api.php'){
-      if(data.action==='snapshot'){const snapshot=preparationControls?personal:require('./fixtures/personal-workspace-default').emptyPersonalWorkspaceSnapshot();snapshot.state.settings.ai_ready_notice=hideNotice?'hide':'show';return reply(snapshot);}
+      if(data.action==='snapshot'){if(snapshotWait)await snapshotWait;const snapshot=preparationControls?personal:require('./fixtures/personal-workspace-default').emptyPersonalWorkspaceSnapshot();snapshot.state.settings.ai_ready_notice=hideNotice?'hide':'show';return reply(snapshot);}
       if(preparationControls&&preparationHandler){const result=await preparationHandler(data);if(result?.abort)return route.abort('failed');if(result)return reply(result.body,result.status||200);}
     }
     if(url.pathname==='/manager/post-context-api.php'&&data.action==='detail')return reply({ok:true,conversation_id:data.conversation_id,context:{current:null,history:[]}});
@@ -208,7 +208,7 @@ for(const width of [390,1440])for(const ownerState of ['manager','waiting_manage
   await openAi(page,{owner:true});await expect(page.locator('.aiDraftText')).toHaveText(proposal().draft);await expect(page.locator('#aiDraftInsert')).toBeHidden();await expect(page.locator('#replyText')).toHaveValue('');await readAssistantSection(page,'.aiDraftText');expect(state.aiCalls()).toEqual([]);clean(state);
 });
 for(const width of [390,1440])for(const owner of [false,true])test('Automatic preparation keeps the native editor without opening AI '+owner+' '+width,async({page,browserName})=>{
-  await page.setViewportSize({width,height:900});const state=await setup(page,{automatic:true,owner}),reply=page.locator('#replyText');await expect.poll(()=>state.ensureCalls().length).toBe(1);await expect(page.locator('#aiDraftPanel')).toBeHidden();await expect(page.locator('#aiPreparationNotice')).toBeHidden();
+  await page.setViewportSize({width,height:900});const state=await setup(page,{automatic:true,owner,hideNotice:width===390}),reply=page.locator('#replyText');await expect.poll(()=>state.ensureCalls().length).toBe(1);await expect(page.locator('#aiDraftPanel')).toBeHidden();await expect(page.locator('#aiPreparationNotice')).toBeHidden();
   if(!owner){await page.locator('#replyFile').setInputFiles({name:'automatic.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic File')});await reply.focus()}
   state.completePreparation();await expect.poll(()=>state.previewCalls().length,{timeout:20000}).toBe(1);
   if(owner){await expect(reply).toHaveValue('');await expect(page.locator('#composer')).toBeHidden()}else{await expect(reply).toHaveValue(proposal().draft);await expect(reply).toBeFocused();await expect(page.locator('#mediaSelection')).toContainText('automatic.txt');await replyFitsAssistant(page)}
@@ -310,7 +310,7 @@ test('Manager2 Ghost audit picks up a new result promptly and stops rapid reads 
 });
 for(const width of [390,430,768,1440])test('Manager2 Ghost audit shows only the current read-only text '+width,async({page},testInfo)=>{
   await page.setViewportSize({width,height:900});
-  const state=await setup(page,{owner:true,profilePanel:true,ghostAudit:auditSuggestion});
+  const state=await setup(page,{owner:true,profilePanel:true,hideNotice:width===390,ghostAudit:auditSuggestion});
   const audit=page.locator('#m2Assistant .m2GhostAudit');
   await expect(audit).toContainText(proposal().draft);
   await settled(page);
@@ -1025,6 +1025,203 @@ for(const width of [390,1440])test('Native Ghost Text checks readiness without r
   }]);
   clean(state);
 });
+for(const width of [390,430,768,1440])test('Native Ghost Text ignores the old hidden notice in live chats '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const status={ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(35,{latest_message_id:35})};
+  const state=await setup(page,{nativeGhost:true,hideNotice:true,ghostProbe:()=>status,
+    ghostWatch:()=>({ok:true,changed:false,ready:true,ghost_status:status})});
+  const reply=page.locator('#replyText');
+  await expect(page.locator('.m2ReplyGhost')).toBeVisible();
+  expect(state.calls.some(x=>x.action==='ghost_watch')).toBe(true);
+  await expect(reply).toHaveValue('');
+  await reply.fill('Пишу свой ответ');
+  await expect(page.locator('.m2ReplyGhost')).toBeHidden();
+  await page.evaluate(()=>WorkspaceV2PersonalWorkspace.open());
+  await expect(page.locator('#pwSettingsForm')).toBeVisible();
+  await expect(page.locator('#aiReadyNotice,#pwHideAiReadyNotice')).toHaveCount(0);
+  await expect(page.locator('#pwSettingsForm')).not.toContainText('AI — Ответ готов');
+  await expect(reply).toHaveValue('Пишу свой ответ');
+  clean(state);
+});
+test('Native Ghost Text diagnostics observe a focused question once even with notices off and no ready draft',async({page})=>{
+  const state=await setup(page,{nativeGhost:true,ghostDiagnostics:true,hideNotice:true,
+    ghostEvent:data=>({ok:true,recorded:data.event==='shown'})});
+  const events=()=>state.calls.filter(x=>x.action==='ghost_text_event');
+  const observed={path:'/manager/api.php',action:'ghost_text_event',csrf:'fixture-csrf',event:'observed',
+    cabinet:'manager2',conversation_id:11,message_id:35,foreground_ms:expect.any(Number)};
+  await expect.poll(events).toEqual([observed]);
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>false});
+    window.dispatchEvent(new Event('blur'));
+  });
+  state.messages.get(11).push({id:36,sender_type:'customer',text:'А на неделю?'},{id:37,sender_type:'ai',text:'Приветствие'});
+  await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+  await settled(page);expect(events()).toHaveLength(1);
+  await page.evaluate(()=>{
+    delete document.hasFocus;
+    for(let i=0;i<5;i++)WorkspaceV2ReplyEditor.syncGhost();
+  });
+  await expect.poll(events).toEqual([observed,{...observed,message_id:36}]);
+  expect(events().every(x=>Number.isInteger(x.foreground_ms)&&x.foreground_ms>=0&&x.foreground_ms<=60000)).toBe(true);
+  state.messages.get(11).push({id:38,sender_type:'customer',text:'А на две?'},{id:39,sender_type:'customer',service_action:{type:'callback'}});
+  await page.evaluate(()=>WorkspaceV2Conversation.refreshVisible());
+  await expect.poll(events).toEqual([observed,{...observed,message_id:36},{...observed,message_id:38}]);
+  await refreshGhost(page,state,40);
+  await settled(page);
+  await expect.poll(()=>events().slice(3).map(x=>x.reason||x.event)).toEqual(['received','shown']);
+  expect(state.calls.filter(x=>['ghost_text_status','ghost_watch','ack_read'].includes(x.action))).toEqual([]);
+  clean(state);
+});
+test('Native Ghost Text shows a ready reply even before the old notice preference loads',async({page})=>{
+  let release;
+  const snapshotWait=new Promise(resolve=>{release=resolve});
+  const state=await setup(page,{nativeGhost:true,ghostDiagnostics:true,hideNotice:true,snapshotWait});
+  const events=()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.reason||x.event);
+  try{
+    await refreshGhost(page,state,35);
+    await expect.poll(events).toEqual(['observed','received','shown']);
+    await expect(page.locator('.m2ReplyGhost')).toBeVisible();
+  }finally{release()}
+  await expect.poll(()=>page.evaluate(()=>WorkspaceV2PersonalWorkspace.supportsAiReadiness())).toBe(true);
+  await expect(page.locator('.m2ReplyGhost')).toBeVisible();
+  expect(events()).toEqual(['observed','received','shown']);
+  clean(state);
+});
+for(const width of [390,1440])test('Native Ghost Text diagnostics ignore the previous chat while opening a ready version '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const state=await setup(page,{nativeGhost:true,ghostDiagnostics:true});
+  await page.locator('#replyText').fill('Из другого диалога');
+  state.suggestions.set(12,nativeSuggestion(35));
+  await openClient(page,12,'Алексей Иванов');
+  const events=()=>state.calls.filter(x=>x.action==='ghost_text_event'&&x.conversation_id===12).map(x=>x.reason||x.event);
+  await expect.poll(events).toEqual(['received','shown']);
+  await expect(page.locator('#replyText')).toHaveValue('');
+  clean(state);
+});
+test('Native Ghost Text diagnostics ignore invalid or unauthorized drafts and record a valid one once',async({page})=>{
+  const state=await setup(page,{nativeGhost:true,ghostDiagnostics:true,hideNotice:true});
+  const events=()=>state.calls.filter(x=>x.action==='ghost_text_event'&&x.event!=='observed');
+  for(const changes of [{ghost_id:'invalid'},{ghost_id:undefined},{draft:' '},{next_action:'no_contact'},{latest_message_id:33}]){
+    await refreshGhost(page,state,35,changes);
+  }
+  await page.evaluate(draft=>{
+    const d=WorkspaceV2.S.detail;
+    d.draft_suggestion=draft;
+    for(const key of ['owner_read','supervisor_read']){
+      d[key]=true;WorkspaceV2ReplyEditor.syncGhost();d[key]=false;
+    }
+    const original=WorkspaceV2Conversation.hasReadAccess;
+    WorkspaceV2Conversation.hasReadAccess=()=>false;
+    WorkspaceV2ReplyEditor.syncGhost();
+    WorkspaceV2Conversation.hasReadAccess=original;
+    d.draft_suggestion=null;
+  },nativeSuggestion(35));
+  await settled(page);expect(events()).toEqual([]);
+  await refreshGhost(page,state,35);
+  await refreshGhost(page,state,35);
+  const base={path:'/manager/api.php',action:'ghost_text_event',csrf:'fixture-csrf',
+    cabinet:'manager2',conversation_id:11,message_id:35,ghost_id:nativeSuggestion(35).ghost_id};
+  await expect.poll(events).toEqual([{...base,event:'received',foreground_ms:expect.any(Number)},
+    {...base,event:'shown',foreground_ms:expect.any(Number),render_ms:expect.any(Number)}]);
+  await expect(page.locator('.m2ReplyGhost')).toBeVisible();
+  expect(state.calls.filter(x=>['ghost_text_status','ghost_watch','ack_read'].includes(x.action))).toEqual([]);
+  clean(state);
+});
+test('Native Ghost Text diagnostics keep first visibility time through lost receipts and report visible only once',async({page})=>{
+  await page.clock.install();
+  let release,attempts=0;
+  const held=new Promise(resolve=>{release=resolve});
+  const state=await setup(page,{nativeGhost:true,ghostDiagnostics:true,
+    ghostEvent:data=>data.event==='shown'&&++attempts===1?held:{ok:true,recorded:false}});
+  const events=()=>state.calls.filter(x=>x.action==='ghost_text_event'&&x.event!=='observed'),names=()=>events().map(x=>x.event);
+  await page.evaluate(()=>document.body.appendChild(document.createElement('dialog')).showModal());
+  await refreshGhost(page,state,35);
+  await expect.poll(names).toEqual(['received','blocked']);
+  expect(events()[1].reason).toBe('covered');
+  await page.clock.fastForward(1100);
+  await page.locator('dialog:modal').evaluate(node=>node.remove());
+  try{
+    await expect.poll(names).toEqual(['received','blocked','shown']);
+    await page.clock.fastForward(900);
+  }finally{release({ok:true,recorded:false})}
+  await expect.poll(names).toEqual(['received','blocked','shown','shown','visible']);
+  const [,,first,retry,visible]=events();
+  expect(first.render_ms).toBeGreaterThanOrEqual(1100);
+  expect(Number.isInteger(first.render_ms)).toBe(true);
+  expect(retry).toEqual(first);
+  const {foreground_ms,...rest}=first;
+  expect(visible).toEqual({...rest,event:'visible'});
+  await page.locator('#replyText').fill('Свой ответ');
+  await page.locator('#replyText').fill('');
+  await expect.poll(()=>attempts).toBe(4);
+  await settled(page);
+  expect(names()).toEqual(['received','blocked','shown','shown','visible','shown','shown']);
+  clean(state);
+});
+test('Native Ghost Text diagnostics discard replaced receipts and cap the wait across a hidden tab',async({page})=>{
+  await page.clock.install();
+  let release;
+  const held=new Promise(resolve=>{release=resolve}),first='a'.repeat(64),next='b'.repeat(64);
+  const state=await setup(page,{nativeGhost:true,ghostDiagnostics:true,
+    ghostEvent:data=>data.event==='shown'&&data.ghost_id===first?held:{ok:true,recorded:true}});
+  const events=()=>state.calls.filter(x=>x.action==='ghost_text_event'&&x.event!=='observed');
+  await refreshGhost(page,state,35,{ghost_id:first});
+  await expect.poll(()=>events().length).toBe(2);
+  await page.evaluate(()=>Object.defineProperty(document,'hidden',{configurable:true,value:true}));
+  await refreshGhost(page,state,35,{ghost_id:next});
+  await expect.poll(()=>events().length).toBe(4);
+  expect(events()[2]).not.toHaveProperty('foreground_ms');
+  const late=page.waitForResponse(r=>r.url().endsWith('/manager/api.php')&&r.request().postDataJSON()?.event==='shown');
+  release({ok:true,recorded:false});await (await late).finished();
+  await page.clock.fastForward(2*60*60*1000);
+  await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))});
+  await expect.poll(()=>events().map(x=>[x.reason||x.event,x.ghost_id])).toEqual([
+    ['received',first],['shown',first],['received',next],['hidden',next],['shown',next]]);
+  expect(events()[4].render_ms).toBe(3600000);
+  clean(state);
+});
+test('Native Ghost Text diagnostics do not hold receipts behind a blocked manual reply or attachment',async({page})=>{
+  let release;
+  const held=new Promise(resolve=>{release=resolve});
+  const state=await setup(page,{nativeGhost:true,ghostDiagnostics:true,
+    ghostEvent:data=>data.event==='received'?held:{ok:true,recorded:true}});
+  const reply=page.locator('#replyText'),events=()=>state.calls.filter(x=>x.action==='ghost_text_event'&&x.event!=='observed');
+  const stages=()=>events().map(x=>[x.event,x.reason,x.message_id]);
+  try{
+    await reply.fill('Пишу сам');
+    await refreshGhost(page,state,35);
+    await expect(reply).toHaveValue('Пишу сам');
+    await page.locator('#replyFile').setInputFiles({name:'ghost-test.txt',mimeType:'text/plain',buffer:Buffer.from('fixture')});
+    await reply.fill('');
+    await refreshGhost(page,state,36);
+    await expect.poll(stages).toEqual([['received',undefined,35],['blocked','typing',35],
+      ['received',undefined,36],['blocked','media',36]]);
+    await page.locator('#mediaSelection .mediaRemove').click();
+    await expect(page.locator('.m2ReplyGhost')).toBeVisible();
+    await reply.press('Tab');
+    await expect(reply).toHaveValue(proposal().draft);
+    await reply.press('End');await reply.press('!');
+    await expect.poll(()=>events().slice(4).map(x=>x.event)).toEqual(['shown','accepted','edited']);
+    expect(events()[4].render_ms).toBeGreaterThanOrEqual(0);
+    expect(events().slice(5).every(x=>!('render_ms' in x)&&!('foreground_ms' in x))).toBe(true);
+  }finally{release({ok:true,recorded:false})}
+  await settled(page);
+  expect(events()).toHaveLength(7);
+  clean(state);
+});
+test('Native Ghost Text diagnostics record a ready status blocked in flight without another read',async({page})=>{
+  let release;
+  const state=await setup(page,{nativeGhost:true,ghostDiagnostics:true,ghostWatch:()=>({ok:true,changed:false,ready:true}),
+    ghostProbe:()=>new Promise(resolve=>{release=resolve})});
+  await expect.poll(()=>!!release).toBe(true);
+  await page.locator('#replyText').fill('Мой ответ');
+  release({ok:true,ghost_pending:false,draft_suggestion:nativeSuggestion(35,{latest_message_id:35})});
+  await expect.poll(()=>state.calls.filter(x=>x.action==='ghost_text_event').map(x=>x.reason||x.event)).toEqual(['observed','received','typing']);
+  expect(state.calls.filter(x=>x.action==='ghost_text_status')).toHaveLength(1);
+  await expect(page.locator('#replyText')).toHaveValue('Мой ответ');
+  expect(await page.evaluate(()=>WorkspaceV2.S.detail.draft_suggestion)).toBeNull();
+  clean(state);
+});
 test('Native Ghost Text measures continuous foreground time at first paint and preserves it on retry',async({page})=>{
   await page.clock.install();
   let release,attempts=0;
@@ -1332,8 +1529,8 @@ for(const width of [390,1440])test('Prepared registration retry appends newer ty
 test('Late preview401 cannot expire a new dialogue while current401 retains canonical recovery',async({page})=>{
   let release;const state=await setup(page,{previewHandler:async()=>{await new Promise(r=>{release=r});return {body:{ok:false,error:'unauthorized'},status:401}}});await page.evaluate(()=>{AbortController.prototype.abort=function(){}});await openAi(page);await expect.poll(()=>!!release).toBe(true);await openClient(page,12,'Алексей Иванов');await page.locator('#replyText').fill('Новый диалог');const late=page.waitForResponse(r=>r.url().endsWith('/manager/ai-draft.php')&&r.status()===401&&r.request().postDataJSON()?.conversation_id===11);release();await (await late).finished();await expect(page.locator('#managerAuthRecovery')).toBeHidden();await expect(page.locator('#replyText')).toHaveValue('Новый диалог');state.setPreview(async()=>({body:{ok:false,error:'unauthorized'},status:401}));await page.locator('#aiDraftOpen').click();await expect(page.locator('#managerAuthRecovery')).toBeVisible();await expect(page.locator('#replyText')).toHaveValue('Новый диалог');clean(state);
 });
-for(const width of [390,1440])for(const mode of ['hidden preference','policy off','ordinary supervisor'])test('Automatic editable preview respects '+mode+' '+width,async({page})=>{
-  await page.setViewportSize({width,height:900});let release;const state=await setup(page,{readiness:true,hideNotice:mode==='hidden preference',supervisor:mode==='ordinary supervisor',previewHandler:async()=>{await new Promise(r=>{release=r});return {body:prepared()}}});
+for(const width of [390,1440])for(const mode of ['policy off','ordinary supervisor'])test('Automatic editable preview respects '+mode+' '+width,async({page})=>{
+  await page.setViewportSize({width,height:900});let release;const state=await setup(page,{readiness:true,hideNotice:true,supervisor:mode==='ordinary supervisor',previewHandler:async()=>{await new Promise(r=>{release=r});return {body:prepared()}}});
   if(mode==='ordinary supervisor'){expect(state.previewCalls()).toEqual([]);await expect(page.locator('#composer')).toBeHidden()}
   else{await expect.poll(()=>!!release).toBe(true);if(mode==='policy off')await page.evaluate(()=>{WorkspaceV2PersonalWorkspace.preparationPermission=()=>({allowed:false,token:'fixture-off'});WorkspaceV2AiDraft.sync()});release();await expect(page.locator('#replyText')).toHaveValue('');await expect(page.locator('#aiDraftPanel')).toBeHidden()}
   expect(state.aiCalls()).toEqual([]);clean(state);

@@ -170,15 +170,35 @@ test('Ghost impressions through the actual API require the session, CSRF, versio
   const read=await fetch(base+'/manager/manager3-read.php',{method:'POST',headers:{...headers,
     'X-Manager3-Read':'1','X-Manager3-Binding':binding,'Sec-Fetch-Site':'same-origin'},
     body:JSON.stringify({action:'conversation',conversation_id:101,csrf})});
+  assert.equal(read.headers.get('X-Manager3-Ghost-Owner'),'1');
   const {ghost_id}= (await read.json()).ghost_audit;
   const input={action:'ghost_text_event',conversation_id:101,message_id:2,event:'shown',cabinet:'manager3',ghost_id,csrf};
+  const anonymous=await fetch(base+'/manager/api.php',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({...input,event:'observed',ghost_id:undefined,foreground_ms:0})});
+  assert.equal(anonymous.status,401);
+  assert.equal(anonymous.headers.has('set-cookie'),false);
   const post=async(fields={},proof=binding)=>{
     const r=await fetch(base+'/manager/api.php',{method:'POST',headers:{...headers,...(proof?{'X-Manager3-Binding':proof}:{})},
       body:JSON.stringify({...input,...fields})});
     assert.equal(r.headers.get('cache-control'),'no-store');
     return [r.status,(await r.json()).recorded];
   };
-  assert.deepEqual(await post({foreground_ms:60000}),[200,true]);
+  const observation={event:'observed',ghost_id:undefined,foreground_ms:5};
+  assert.deepEqual(await post(observation),[200,true]);
+  assert.equal((await post({...observation,reason:'disabled'}))[0],422);
+  assert.equal((await post({...observation,reason:'disabled',cabinet:'manager2'},null))[0],422);
+  assert.deepEqual(await post({...observation,cabinet:'manager2'},null),[200,true]);
+  assert.equal((await post(observation,null))[0],403);
+  assert.deepEqual(await post({...observation,message_id:1}),[200,false]);
+  assert.deepEqual(await post({event:'received',foreground_ms:200}),[200,true]);
+  assert.deepEqual(await post({event:'blocked',reason:'covered'}),[200,true]);
+  assert.deepEqual(await post({event:'visible',render_ms:120}),[200,true]);
+  for(const fields of [{event:'observed',foreground_ms:1},{event:'received',ghost_id:undefined},
+    {event:'blocked',reason:'PRIVATE'},{event:'blocked',reason:null},{event:'shown',render_ms:-1},
+    {event:'visible',render_ms:'300'},{event:'visible',render_ms:3600001},{event:'accepted',render_ms:20}]){
+    assert.equal((await post(fields))[0],422);
+  }
+  assert.deepEqual(await post({foreground_ms:60000,render_ms:120}),[200,true]);
   assert.deepEqual(await post(),[200,true]);
   for (const foreground_ms of [null,1.5,-1,60001,'3000',true]) {
     assert.equal((await post({foreground_ms}))[0],422);
@@ -392,13 +412,14 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
       body:JSON.stringify({...detail,csrf:session.csrf})});
     assert.equal(r.status,200);
     const raw=await r.text();
-    return {digest:r.headers.get(header),data:JSON.parse(raw),bytes:Buffer.byteLength(raw)};
+    return {digest:r.headers.get(header),owner:r.headers.get('X-Manager3-Ghost-Owner'),data:JSON.parse(raw),bytes:Buffer.byteLength(raw)};
   };
   const initial=await read({'X-Test-Pending':'1'});
   assert.match(initial.digest,/^[0-9a-f]{64}$/);
   assert.equal(initial.data.messages.length,2);
   const repeat={[header]:initial.digest};
   const pending=await read({...repeat,'X-Test-Pending':'1'});
+  assert.equal(pending.owner,null);
   assert.equal(pending.digest,initial.digest);
   assert.deepEqual(pending.data,{ok:true,viewer_id:2,same_transcript:true,current_source_id:null,ghost_audit:null});
   const ready=await read(repeat);
@@ -459,6 +480,8 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   const owner=await read({});
   assert.match(owner.data.ghost_audit.ghost_id,/^[a-f0-9]{64}$/);
   const next=await read({[header]:owner.digest});
+  assert.equal(owner.owner,'1');
+  assert.equal(next.owner,'1');
   assert.equal(next.data.same_transcript,true);
   assert.equal(next.data.ghost_audit.ghost_id,owner.data.ghost_audit.ghost_id);
   const other={'X-Test-Other-Owner':'1'};
@@ -492,6 +515,8 @@ test('session admission discloses only the existing credentials to an active sam
     assert.equal(r.status,status);
     assert.equal(r.headers.get('X-Manager3-Read'),r.ok?'1':null);
     assert.equal(r.headers.get('X-Manager3-Ghost-Watch'),r.ok?'1':null);
+    assert.equal(r.headers.get('X-Manager3-Ghost-Diagnostics'),r.ok?'1':null);
+    assert.equal(r.headers.get('X-Manager3-Ghost-Owner'),null);
     assert.equal(r.headers.get('cache-control'),'no-store');
     assert.equal(r.headers.get('X-Manager3-Transcript'),null);
     assert.equal(r.headers.get('set-cookie'),null);

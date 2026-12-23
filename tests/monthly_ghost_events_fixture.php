@@ -49,7 +49,10 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $event=static function(int $i,string $kind,int $ts,?string $cabinet='manager2',int $manager=2,array $extra=[],int $cid=9001)
         use(&$id,$pdo,$job,&$versions):void{
         $payload=$extra+['job_id'=>$job($i),'extra'=>'PRIVATE_EVENT_CANARY'];
-        if($cabinet!==null)$payload+=['cabinet'=>$cabinet,'ghost_id'=>$versions[$i]];
+        if($cabinet!==null){
+            $payload+=['cabinet'=>$cabinet];
+            if($kind!=='observed')$payload+=['ghost_id'=>$versions[$i]];
+        }
         if($ts)$payload=ConversationRecordClock::stamp($payload,$ts);
         $type=$kind==='take'?'manager_waiting_ghost_at_take':'manager_ghost_'.$kind;
         $pdo->prepare("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,actor_id)
@@ -71,7 +74,7 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $pdo->exec("UPDATE manager_ghost_trigger_latency SET trigger_source='event',trigger_attempt_ms=saved_ms+30,
         worker_enter_ms=saved_ms+50,sol_request_ms=saved_ms+150");
     $pdo->exec('UPDATE manager_ghost_trigger_latency SET sol_request_ms=worker_enter_ms-1 WHERE incoming_message_id=5');
-    $event(3,'shown',$t,'manager2',2,['shown_ms'=>$t*1000+225,'foreground_ms'=>2374]);
+    $event(3,'shown',$t,'manager2',2,['shown_ms'=>$t*1000+225,'foreground_ms'=>2374,'render_ms'=>25]);
     $event(3,'shown',$t+1,'manager2',2,['shown_ms'=>$t*1000+1150]);
     $event(3,'accepted',$t+1,'manager3'); // Not yet shown there.
     $event(3,'shown',$t+2,'manager3',2,['shown_ms'=>$t*1000+2850,'foreground_ms'=>5000]);
@@ -265,6 +268,48 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     });
     $reject(fn()=>$revoked->inventory(1,$connection,$args),'forbidden');
     $check(!$pdo->inTransaction()&&$before===$fingerprint(),'ghost_events_authorization_rechecked_without_writes');
+    $check(isset($descriptor['delivery_cursor'],$descriptor['delivery_last_hour_cursor']),'ghost_delivery_cursors');
+    foreach([5,15] as $minutes){
+        $recent=$read("delivery_last_{$minutes}m_cursor");
+        $check(strtotime($recent['from_utc'])===$now-$minutes*60&&strtotime($recent['until_utc'])===$now
+            &&$recent['by_cabinet']['manager2']['shown']===0,'short_delivery_window_excludes_old_shows_'.$minutes);
+    }
+    // Independent requests can arrive in either order. A lost response can coexist with a saved impression.
+    $event(3,'received',$t,'manager2',2,['stage_ms'=>$t*1000+270,'foreground_ms'=>2419]);
+    $event(3,'received',$t+1,'manager2',2,['stage_ms'=>$t*1000+1200,'foreground_ms'=>4000]);
+    $event(3,'visible',$t+1,'manager2',2,['render_ms'=>999]);
+    $event(3,'blocked',$t,'manager2',2,['reason'=>'covered']);
+    $event(5,'observed',$t-5,'manager2',2,['stage_ms'=>$t*1000-5000,'foreground_ms'=>4550]);
+    $event(5,'observed',$t-5,'manager3',2,['stage_ms'=>$t*1000-5000,'foreground_ms'=>4550]);
+    $event(5,'received',$t+2,'manager2',2,['stage_ms'=>$t*1000+2005]);
+    $event(5,'blocked',$t+2,'manager2',2,['reason'=>'typing']);
+    $event(5,'blocked',$t+2,'manager2',2,['reason'=>'covered']);
+    $event(7,'received',$t+1,'manager3',2,['stage_ms'=>$t*1000+1000]);
+    $event(7,'visible',$t+1,'manager3',2,['render_ms'=>31]);
+    $event(7,'blocked',$t+1,'manager2',2,['reason'=>'PRIVATE_REASON']);
+    $event(7,'received',$t,'manager2',3);
+    $event(7,'received',$t,'manager2',2,['ghost_id'=>$versions[5]]);
+    $event(7,'received',$now,'manager2');
+    $event(7,'received',$t-1,'manager2');
+    $before=$fingerprint();DialogueReviewTraceStatement::$payloadBytes=0;
+    $delivery=$read('delivery_cursor');$m2=$delivery['by_cabinet']['manager2'];$m3=$delivery['by_cabinet']['manager3'];
+    $check($delivery['generated']===8&&$m2['received']===2&&$m2['shown']===3&&$m2['visible']===3
+        &&$m2['visible_without_shown']===0&&$m2['shown_with_unacknowledged_report']===1&&$m2['received_without_visible']===1
+        &&$m2['first_obstacle_without_visible']===['typing'=>1]
+        &&$m2['by_requested_tier']['fast']['received']===2,'ghost_delivery_deduplicates_distinct_stages_and_suppresses_resolved_obstacles');
+    $check($m2['already_open_at_save']===2&&$m2['already_open_without_visible']===1&&$m2['observed']===1
+        &&$m3['already_open_without_receipt_or_visibility']===1&&$m3['observed']===1
+        &&$m2['received_to_visible_seconds']['p50']===0.025&&$m2['ready_to_receipt_logged_seconds']['p50']===0.27
+        &&$m3['received']===1&&$m3['visible']===3&&$m3['shown']===2&&$m3['visible_without_shown']===1
+        &&$m3['by_requested_tier']['fast'][$active]['within_5s']===1
+        &&$m2['by_requested_tier']['fast'][$active]['measured']===0
+        &&$m3['received_to_visible_seconds']['p50']===0.031,'ghost_delivery_preserves_first_clocks_and_evidence_before_generation');
+    $wire=json_encode($delivery,JSON_THROW_ON_ERROR);
+    $check(!str_contains($wire,'PRIVATE_')&&!str_contains($wire,$job(3))&&!str_contains($wire,$versions[3])
+        &&DialogueReviewTraceStatement::$payloadBytes===0&&$read('delivery_last_hour_cursor')['generated']===0
+        &&$read('delivery_day_cursor')['from_utc']===gmdate(DATE_ATOM,$now-86400)
+        &&$before===$fingerprint()&&$read()['counts']===$counts,'ghost_delivery_read_only_private_and_does_not_change_original_funnel');
+    $reject(fn()=>$service->inventory(2,$connection,['cursor'=>$descriptor['delivery_cursor']]),'forbidden');
     // No implicit attribution even at the #2192 migration boundary. Test nearest-rank p95.
     $boundary=1797788478;
     for($i=1;$i<=20;$i++){

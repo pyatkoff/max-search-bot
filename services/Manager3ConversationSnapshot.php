@@ -107,6 +107,7 @@ final class Manager3ConversationSnapshot
             if ($pdo->inTransaction() || self::visible($pdo, $cid, $actor) !== $header || Manager3ReadAccess::role($actor) !== $header['role']) return null;
             if ($ghost && $ghost['expires_at'] <= gmdate('Y-m-d H:i:s')) $ghost = null;
             return ['ok'=>true, 'viewer_id'=>$actor, 'conversation'=>$header['conversation'],
+                '_ghost_owner'=>$owner===$actor&&$header['status']==='manager',
                 'current_source_id'=>$ghost['last_tourist_message_id'] ?? null, 'ghost_audit'=>$ghost] + $history;
         } catch (Throwable $ignored) {
             return null;

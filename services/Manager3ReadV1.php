@@ -8,8 +8,9 @@ final class Manager3ReadV1
 
     /** A profile changes only representation, never authorization or the transcript identity. */
     public static function read(Manager3ReadPortV1 $app, string $csrf, string $binding,
-        ?int $conversation, ?string $profile, string $previous): array
+        ?int $conversation, ?string $profile, string $previous, ?bool &$ghostOwner=null): array
     {
+        $ghostOwner=false;
         if (self::VERSION !== Manager3ReadPortV1::VERSION) throw new LogicException('manager3_contract');
         if ($conversation === null && $profile === null) {
             return self::project('inbox', $app->inbox($csrf, $binding), $binding, '');
@@ -21,7 +22,10 @@ final class Manager3ReadV1
         if (($data['conversation']['id'] ?? null) !== $conversation) {
             throw new UnexpectedValueException('manager3_conversation');
         }
-        return self::project('conversation', $data, $binding, $profile === 'conditional' ? $previous : '');
+        $projection=self::project('conversation', $data, $binding, $profile === 'conditional' ? $previous : '');
+        // Authorization may change independently of the transcript and its digest.
+        $ghostOwner=($data['_ghost_owner']??false)===true;
+        return $projection;
     }
 
     /** Keep source order for existing hashes. An object in a scalar slot is not a v1 value. */

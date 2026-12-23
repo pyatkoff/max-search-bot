@@ -639,7 +639,7 @@ test('current shell puts ready text in the native editor and keeps checks behind
 
 test('current shell does not fill from metadata alone or show a transcript card',async()=>{
   const pending=deferred(),h=await harness(data=>data.action==='prepared_preview'?pending.promise:response(readiness()),{manager2:true,hosted:true});await tick();
-  assert.equal(h.ids.get('aiReadyNotice').hidden,true);assert.equal(h.ids.get('aiPreparationNotice').hidden,true);assert.equal(h.ids.get('aiDraftPanel').hidden,true);
+  assert.equal(h.ids.has('aiReadyNotice'),false);assert.equal(h.ids.get('aiPreparationNotice').hidden,true);assert.equal(h.ids.get('aiDraftPanel').hidden,true);
   assert.equal(h.ids.get('replyText').value,'');pending.resolve(response(prepared()));await tick();assert.equal(h.ids.get('replyText').value,generated().draft);assertNoMutations(h);
 });
 
@@ -802,7 +802,13 @@ test('Escape rejects only untouched AI text and does not turn Enter or Tab into 
   event=await pressInline(h,{key:'Escape'});assert.equal(event.prevented,true);assert.equal(reply.value,'');assert.equal(h.getFile(),file);
   await pollAi(h);assert.equal(reply.value,'');assert.equal(h.aiCalls().some(c=>['prepared','validate','generate'].includes(c.action)),false);assertNoMutations(h);
 });
-for(const change of ['new message','edited customer message','project','source','owner','policy off','hidden preference','TTL'])test('untouched editable AI clears on '+change+' while its File survives',async()=>{
+test('the legacy notice preference cannot clear a current editable preview',async()=>{
+  const h=await harness(inlineHandler,{manager2:true,hosted:true});await tick();
+  h.window.WorkspaceV2PersonalWorkspace={showAiReadyNotice:()=>false};h.ai.sync();
+  assert.equal(h.ids.get('replyText').value,generated().draft);
+  assert.equal(h.ids.has('aiReadyNotice'),false);assertNoMutations(h);
+});
+for(const change of ['new message','edited customer message','project','source','owner','policy off','TTL'])test('untouched editable AI clears on '+change+' while its File survives',async()=>{
   const h=await harness(inlineHandler,{manager2:true,hosted:true});await tick();const file={name:'unchanged.txt'};h.setFile(file);assert.equal(h.ids.get('replyText').value,generated().draft);
   if(change==='new message')h.W.S.detail.messages.push({id:9,sender_type:'customer',text:'New question'});
   if(change==='edited customer message')h.W.S.detail.messages[1].text='Edited question';
@@ -810,7 +816,6 @@ for(const change of ['new message','edited customer message','project','source',
   if(change==='source')h.W.S.detail.conversation.source_id=37;
   if(change==='owner'){h.W.S.detail.conversation.manager_id=9;h.ids.get('composer').classList.add('hidden')}
   if(change==='policy off')h.window.WorkspaceV2PersonalWorkspace={preparationPermission:()=>({allowed:false,token:'off'})};
-  if(change==='hidden preference')h.window.WorkspaceV2PersonalWorkspace={showAiReadyNotice:()=>false};
   if(change==='TTL')h.advanceAiClock(7200000);
   h.ai.sync();assert.equal(h.ids.get('replyText').value,'');assert.equal(h.ids.get('replyText').classList.contains('aiDraftPreview'),false);assert.equal(h.getFile(),file);assertNoMutations(h);
 });

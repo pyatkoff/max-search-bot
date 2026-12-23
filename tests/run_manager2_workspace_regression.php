@@ -18,6 +18,7 @@ $checks=0;
 function checkManager2(string $name,bool $ok):void{global $checks;if(!$ok){fwrite(STDERR,'FAIL '.$name."\n");exit(1);}echo 'PASS '.$name."\n";$checks++;}
 checkManager2('canonical entrypoint renders without modern presentation',str_contains($legacy,'<title>AnyTour — кабинет менеджера</title>')&&!str_contains($legacy,'class="manager2"')&&!str_contains($legacy,'<base '));
 checkManager2('alternate entrypoint opts into the real canonical shell',str_contains($modern,'<body class="manager2">')&&str_contains($modern,'id="workspaceRoot"')&&str_contains($modern,'<base href="/manager/">'));
+checkManager2('account menu does not offer a redirect back to itself',!str_contains($modern,'href="/manager/">Прежний кабинет')&&!str_contains($modern,'class="m2Legacy"'));
 checkManager2('each workspace links to its matching admin presentation',preg_match('~id="adminLink"[^>]*href="admin\.php"~',$legacy)===1&&preg_match('~id="adminLink"[^>]*href="/manager2/admin\.php"~',$modern)===1);
 checkManager2('alternate admin renders its modern shell with canonical base',str_contains($modernAdmin,'<body class="manager2Admin">')&&str_contains($modernAdmin,'<base href="/manager/">')&&!str_contains($legacyAdmin,'<base '));
 preg_match_all('/\bid="([^"]+)"/',$legacyAdmin,$legacyAdminIds);preg_match_all('/\bid="([^"]+)"/',$modernAdmin,$modernAdminIds);
