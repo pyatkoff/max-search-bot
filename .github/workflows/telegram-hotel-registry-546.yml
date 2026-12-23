@@ -1,4 +1,4 @@
-name: "Telegram hotel registry · 9 changed versions"
+name: "Telegram hotel registry · 538 existing post checks"
 on:
   push:
     branches: [audit/1566-final-telegram-route-roster-20261210]
@@ -6,6 +6,7 @@ on:
 permissions:
   contents: read
   actions: read
+  issues: read
 concurrency:
   group: anytour-issue-1566-registry-read
   cancel-in-progress: false
@@ -19,14 +20,14 @@ jobs:
       github.event.sender.login == 'pyatkoff' && github.run_attempt == 1 &&
       github.event.created == false && github.event.deleted == false &&
       github.event.forced == false &&
-      github.event.before == '1b0fd9aaf231043043d93d0d2f998b773009a3da'
+      github.event.before == 'b1cc0708d8bde7ec69861fb073ee482b61494805'
     runs-on: ubuntu-latest
     timeout-minutes: 7
     env:
-      PIN_APP: 'ca1258435fc8dbcb647b36bec1120f7e983918c3'
-      PIN_RUN: '51202309113'
-      PIN_DIAGNOSTICS: '071b179854da5501480a655ec56394126b415526b108521fe14832dfa6385464'
-      PIN_READER: 'b9c1bdcd1f7cedc0223e29df2c1475050a733b882072067dc4a9aec6c920ddd1'
+      PIN_APP: 'a21695dbe7449a5042a558f8f9c22fd4bbcd97b5'
+      PIN_RUN: '51322974898'
+      PIN_DIAGNOSTICS: 'ba1cbea4dc1add4247271ae6ae6511775b0ef3a94f34f8529fdf1a52c0feffab'
+      PIN_READER: '98e3357eb5c7a0e8e600d26ad1619af54dfecdd137713277e8b69d5fecf8d020'
       PIN_SCOPE: '06ccd959102c188c255b64d0a83bfc7fb286894f47079052d447603b0bdb6ef3'
     steps:
       - name: Confirm the original inventory, exact parent, changed files and installed release
@@ -56,18 +57,18 @@ jobs:
           def main():
               env=os.environ
               head=env['GITHUB_SHA']
-              parent='1b0fd9aaf231043043d93d0d2f998b773009a3da'
+              parent='b1cc0708d8bde7ec69861fb073ee482b61494805'
               app=env['PIN_APP']
               run=env['PIN_RUN']
               need(re.fullmatch('[a-f0-9]{40}',head) and re.fullmatch('[a-f0-9]{40}',app))
               need(get('git/ref/heads/audit/1566-final-telegram-route-roster-20261210')['object']['sha']==head)
               meta=get('commits/'+head)
               need(meta['sha']==head and [x['sha'] for x in meta['parents']]==[parent])
-              script='tools/direct_demand/operations/read-telegram-hotel-versions-9.php'
+              script='tools/direct_demand/operations/read-telegram-eligibility-538.php'
               files={v['filename']:v['status'] for v in meta['files']}
               need(len(meta['files'])==2 and files=={script:'added','.github/workflows/telegram-hotel-registry-546.yml':'modified'})
-              original=get('actions/jobs/158498433265')
-              need(original['id']==158498433265 and original['run_id']==51307674797 and original['run_attempt']==1
+              original=get('actions/jobs/158505215790')
+              need(original['id']==158505215790 and original['run_id']==51309646469 and original['run_attempt']==1
                    and original['head_sha']==parent and original['name']=='inventory'
                    and original['status']=='completed' and original['conclusion']=='success')
               need(get('git/ref/heads/main')['object']['sha']==app)
@@ -83,13 +84,18 @@ jobs:
                    and str(receipt['run_id'])==str(release['release']['run_id'])==run
                    and release['kind']=='installed' and release['release']['run_attempt']==1
                    and all(v['result']=='success' for v in release['stages'].values()))
+              slot=get('issues/comments/6930365076')
+              need(slot['user']['id']==226193297 and slot['updated_at']=='2026-12-23T12:04:32Z' and slot['body']=='PR2234: установлено, выпуск свободен')
+              need(get('issues/1566')['updated_at']=='2026-12-10T01:42:15Z')
+              need(get('issues/comments/7570766350')['updated_at']=='2026-12-10T00:39:53Z')
+              need(hashlib.sha256(get('issues/comments/7336465222')['body'].encode()).hexdigest()=='579cb7989ccd1fe3647a9fcf31b8dfc08f2b9fc33b34454748d47d6dc120c1bb')
               raw=blob(script,head)
               need(hashlib.sha256(raw).hexdigest()==env['PIN_READER'])
               with Path('read.php').open('xb') as dest: dest.write(raw)
           try:
               main()
           except Exception:
-              sys.exit('TG_REGISTRY_9_SOURCE_STOP')
+              sys.exit('TG_CAPABILITY_SOURCE_STOP')
           PY
           python3 -I -B check.py
           php -l read.php >/dev/null
@@ -128,7 +134,7 @@ jobs:
           try:
               setup()
           except Exception:
-              sys.exit('TG_REGISTRY_9_HOST_STOP')
+              sys.exit('TG_CAPABILITY_HOST_STOP')
           PY
           unset KEY_VALUE
           chmod 600 channel_key
@@ -138,48 +144,43 @@ jobs:
                 -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                 -o UserKnownHostsFile="$RUNNER_TEMP/registry546/channel_known_hosts" -o ForwardAgent=no)
           if ! timeout 150 ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php -d display_errors=0 -d log_errors=0 -d opcache.enable_cli=0' < read.php > report.json 2>/dev/null; then
-            echo TG_REGISTRY_9_READ_STOP
+            echo TG_CAPABILITY_READ_STOP
             exit 1
           fi
           python3 -I -B - <<'PY'
-          import json,os,re,sys
+          import os,json,re
           from pathlib import Path
           def check(ok):
               if not ok: raise ValueError()
-          def as_map(pairs):
-              result=dict(pairs)
-              check(len(result)==len(pairs))
-              return result
+          def unique(pairs):
+              x=dict(pairs)
+              check(len(x)==len(pairs))
+              return x
           def summary():
-              path=Path('report.json')
-              check(0<path.stat().st_size<=4096)
-              data=json.loads(path.read_bytes(),object_pairs_hook=as_map)
-              check(set(data)=={'mode','app','scope_sha256','observed_at','checked_versions','detailed','outcomes',
-                    'matching_attributes','historical_sample_at','historical_sample_priced9',
-                    'historical_sample_priced270','production_writes','provider_calls','write_authority'})
-              check(data['mode']=='version_diff_only' and data['app']==os.environ['PIN_APP']
-                    and data['scope_sha256']==os.environ['PIN_SCOPE'] and data['checked_versions']==279
-                    and data['detailed']==9 and data['provider_calls']==data['production_writes']==0
-                    and data['write_authority'] is False
-                    and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\+00:00',data['observed_at']))
-              allowed=set('caption_changed photo_changed_or_absent button_changed_or_unconfirmed format_changed same_caption_photo_button_needs_version_review not_same_scope original_not_verified'.split())
-              outcomes=data['outcomes']
-              check(isinstance(outcomes,dict) and set(outcomes)<=allowed
-                    and all(type(v) is int and v>0 for v in outcomes.values()) and sum(outcomes.values())==9)
-              valid=9-outcomes.get('not_same_scope',0)-outcomes.get('original_not_verified',0)
-              attributes=data['matching_attributes']
-              if not valid and attributes==[]: attributes={}
-              expected=set('caption_same photo_same markup_same button_confirmed button_embedded tvid_in_current_metadata monitor_marked has_price_text'.split()) if valid else set()
-              check(isinstance(attributes,dict) and set(attributes)==expected
-                    and all(type(v) is int and 0<=v<=valid for v in attributes.values()))
-              priced9,priced270=data['historical_sample_priced9'],data['historical_sample_priced270']
-              check(data['historical_sample_at']=='2026-12-23T10:23:15Z' and type(priced9) is int
-                    and type(priced270) is int and 0<=priced9<=9 and priced9+priced270==221)
-              return dict(observed_at=data['observed_at'],outcomes=outcomes,matching_attributes=attributes,
-                          historical_sample_at=data['historical_sample_at'],historical_sample_priced9=priced9,
-                          historical_sample_priced270=priced270,provider_calls=0,production_writes=0,write_authority=False)
+              p=Path('report.json')
+              check(0<p.stat().st_size<=6200)
+              d=json.loads(p.read_bytes(),object_pairs_hook=unique)
+              check(set(d)==set('mode app scope_sha256 observed_at total groups rights production_writes write_authority'.split()))
+              check(d['mode']=='capability_only' and d['app']==os.environ['PIN_APP'] and d['scope_sha256']==os.environ['PIN_SCOPE'])
+              check(re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00',d['observed_at']))
+              check(d['production_writes']==0 and d['write_authority'] is False and d['total']==538)
+              check(set(d['rights'])=={'anytour','any_toour'})
+              for r in d['rights'].values():
+                  check(set(r)=={'queries','edit_verified'} and type(r['queries']) is int and 0<=r['queries']<=3)
+                  check(type(r['edit_verified']) is bool and (not r['edit_verified'] or r['queries']==3))
+              n={'fastfill279':279,'step3_227':227,'wave1_20':20,'xml12':12}
+              check(set(d['groups'])==set(n))
+              for k,g in d['groups'].items():
+                  check(set(g)=={'states','checks','text_digest','registry_digest'})
+                  for h in ('text_digest','registry_digest'):check(re.fullmatch('[a-f0-9]{64}',g[h]))
+                  states=set(('ok verified_receipt_only version_changed identity unavailable channel owner caption terms markup photo button raw' if k=='fastfill279' else
+                     'ok scope channel claimed binding version identity snapshot manual_hold media markup caption prior_price button receipt_only').split())
+                  check(set(g['states'])<=states and sum(g['states'].values())==n[k])
+                  check(set(g['checks'])==set('native plain raw raw_caption markup_equal keyboard raw_keyboard no_terms version_changed channel_v2 known_label explicit_tv single_image'.split()))
+                  for v in [*g['checks'].values(),*g['states'].values()]:check(type(v) is int and 0<=v<=n[k])
+              return d
           try:
-              print('TG_REGISTRY_9_OK '+json.dumps(summary(),sort_keys=True,separators=(',',':')))
+              print('TG_CAPABILITY_OK '+json.dumps(summary(),sort_keys=True,separators=(',',':')))
           except Exception:
-              sys.exit('TG_REGISTRY_9_REPORT_STOP')
+              raise SystemExit('TG_CAPABILITY_REPORT_STOP')
           PY
