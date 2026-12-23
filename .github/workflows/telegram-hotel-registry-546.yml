@@ -1,4 +1,4 @@
-name: "Telegram hotel registry · 538 existing post checks"
+name: "Telegram hotel registry · 538 price previews without writes"
 on:
   push:
     branches: [audit/1566-final-telegram-route-roster-20261210]
@@ -20,14 +20,14 @@ jobs:
       github.event.sender.login == 'pyatkoff' && github.run_attempt == 1 &&
       github.event.created == false && github.event.deleted == false &&
       github.event.forced == false &&
-      github.event.before == 'b1cc0708d8bde7ec69861fb073ee482b61494805'
+      github.event.before == 'aab641377ea0cc38473e555e3a6f78e23a23ad2d'
     runs-on: ubuntu-latest
     timeout-minutes: 7
     env:
       PIN_APP: 'a21695dbe7449a5042a558f8f9c22fd4bbcd97b5'
       PIN_RUN: '51322974898'
       PIN_DIAGNOSTICS: 'ba1cbea4dc1add4247271ae6ae6511775b0ef3a94f34f8529fdf1a52c0feffab'
-      PIN_READER: '98e3357eb5c7a0e8e600d26ad1619af54dfecdd137713277e8b69d5fecf8d020'
+      PIN_READER: '29d34e36dd2e445085be2759cb0b4f9f9ef3783fcf10e61ed40d17cd0c0cdad0'
       PIN_SCOPE: '06ccd959102c188c255b64d0a83bfc7fb286894f47079052d447603b0bdb6ef3'
     steps:
       - name: Confirm the original inventory, exact parent, changed files and installed release
@@ -52,23 +52,23 @@ jobs:
               obj=get('contents/'+path+'?ref='+ref)
               need(obj['type']=='file' and obj['path']==path and obj['encoding']=='base64')
               raw=base64.b64decode(obj['content'].replace('\n',''),validate=True)
-              need(len(raw)==obj['size'] and len(raw)<100000)
+              need(len(raw)==obj['size'] and len(raw)<145000)
               return raw
           def main():
               env=os.environ
               head=env['GITHUB_SHA']
-              parent='b1cc0708d8bde7ec69861fb073ee482b61494805'
+              parent='aab641377ea0cc38473e555e3a6f78e23a23ad2d'
               app=env['PIN_APP']
               run=env['PIN_RUN']
               need(re.fullmatch('[a-f0-9]{40}',head) and re.fullmatch('[a-f0-9]{40}',app))
               need(get('git/ref/heads/audit/1566-final-telegram-route-roster-20261210')['object']['sha']==head)
               meta=get('commits/'+head)
               need(meta['sha']==head and [x['sha'] for x in meta['parents']]==[parent])
-              script='tools/direct_demand/operations/read-telegram-eligibility-538.php'
+              script='tools/direct_demand/operations/preview-telegram-prices-538.php'
               files={v['filename']:v['status'] for v in meta['files']}
               need(len(meta['files'])==2 and files=={script:'added','.github/workflows/telegram-hotel-registry-546.yml':'modified'})
-              original=get('actions/jobs/158505215790')
-              need(original['id']==158505215790 and original['run_id']==51309646469 and original['run_attempt']==1
+              original=get('actions/jobs/158587253440')
+              need(original['id']==158587253440 and original['run_id']==51333743272 and original['run_attempt']==1
                    and original['head_sha']==parent and original['name']=='inventory'
                    and original['status']=='completed' and original['conclusion']=='success')
               need(get('git/ref/heads/main')['object']['sha']==app)
@@ -95,7 +95,7 @@ jobs:
           try:
               main()
           except Exception:
-              sys.exit('TG_CAPABILITY_SOURCE_STOP')
+              sys.exit('TG_PREVIEW_SOURCE_STOP')
           PY
           python3 -I -B check.py
           php -l read.php >/dev/null
@@ -134,7 +134,7 @@ jobs:
           try:
               setup()
           except Exception:
-              sys.exit('TG_CAPABILITY_HOST_STOP')
+              sys.exit('TG_PREVIEW_HOST_STOP')
           PY
           unset KEY_VALUE
           chmod 600 channel_key
@@ -144,7 +144,7 @@ jobs:
                 -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
                 -o UserKnownHostsFile="$RUNNER_TEMP/registry546/channel_known_hosts" -o ForwardAgent=no)
           if ! timeout 150 ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php -d display_errors=0 -d log_errors=0 -d opcache.enable_cli=0' < read.php > report.json 2>/dev/null; then
-            echo TG_CAPABILITY_READ_STOP
+            echo TG_PREVIEW_READ_STOP
             exit 1
           fi
           python3 -I -B - <<'PY'
@@ -158,29 +158,35 @@ jobs:
               return x
           def summary():
               p=Path('report.json')
-              check(0<p.stat().st_size<=6200)
+              check(0<p.stat().st_size<=4800)
               d=json.loads(p.read_bytes(),object_pairs_hook=unique)
-              check(set(d)==set('mode app scope_sha256 observed_at total groups rights production_writes write_authority'.split()))
-              check(d['mode']=='capability_only' and d['app']==os.environ['PIN_APP'] and d['scope_sha256']==os.environ['PIN_SCOPE'])
-              check(re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00',d['observed_at']))
-              check(d['production_writes']==0 and d['write_authority'] is False and d['total']==538)
-              check(set(d['rights'])=={'anytour','any_toour'})
-              for r in d['rights'].values():
-                  check(set(r)=={'queries','edit_verified'} and type(r['queries']) is int and 0<=r['queries']<=3)
-                  check(type(r['edit_verified']) is bool and (not r['edit_verified'] or r['queries']==3))
+              check(set(d)==set('mode app scope_sha256 observed_at total public_sha256 revision priced pending summary failures plans_hash production_writes provider_calls write_authority'.split()))
+              check(d['mode']=='preview_only' and d['app']==os.environ['PIN_APP'] and d['scope_sha256']==os.environ['PIN_SCOPE'])
+              check(re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z',d['observed_at']))
+              check(d['production_writes']==d['provider_calls']==0 and d['write_authority'] is False and d['total']==538)
+              check(d['public_sha256']=='1a5a02a0f737026fb9addc560277fd6bd7ae6642a2753f97a5798a8fd3ab3fe1')
+              for h in ('revision','plans_hash'):check(re.fullmatch('[a-f0-9]{64}',d[h]))
+              check(type(d['priced']) is int and 0<=d['priced']<=1581)
               n={'fastfill279':279,'step3_227':227,'wave1_20':20,'xml12':12}
-              check(set(d['groups'])==set(n))
-              for k,g in d['groups'].items():
-                  check(set(g)=={'states','checks','text_digest','registry_digest'})
-                  for h in ('text_digest','registry_digest'):check(re.fullmatch('[a-f0-9]{64}',g[h]))
-                  states=set(('ok verified_receipt_only version_changed identity unavailable channel owner caption terms markup photo button raw' if k=='fastfill279' else
-                     'ok scope channel claimed binding version identity snapshot manual_hold media markup caption prior_price button receipt_only').split())
-                  check(set(g['states'])<=states and sum(g['states'].values())==n[k])
-                  check(set(g['checks'])==set('native plain raw raw_caption markup_equal keyboard raw_keyboard no_terms version_changed channel_v2 known_label explicit_tv single_image'.split()))
-                  for v in [*g['checks'].values(),*g['states'].values()]:check(type(v) is int and 0<=v<=n[k])
+              check(set(d['summary'])==set(n))
+              count=0
+              for k,g in d['summary'].items():
+                  check(set(g)<={'matched','blocked','missing'} and sum(g.values())==n[k])
+                  for v in g.values():check(type(v) is int and 0<=v<=n[k])
+                  count+=g.get('blocked',0)
+              check(isinstance(d['failures'],dict) and sum(d['failures'].values())==count)
+              for k,v in d['failures'].items():
+                  check(re.fullmatch(r'tg(259|279)_[a-z0-9_]{1,34}|guard_[0-9]{1,5}',k) and type(v) is int and 0<v<=538)
+              f=d['pending']
+              if set(f)=={'unavailable'}:
+                  check(type(f['unavailable']) is int and 0<=f['unavailable']<=5000)
+              else:
+                  check(set(f)=={'817','1530','13853','82212'})
+                  for a,b,c in f.values():
+                      check(a in ('initial_only','missing_child_unknown') and b in ('duplicate','missing','invalid_snapshot','tvid_conflict','changed_or_unproven','old_in_registry') and type(c) is bool)
               return d
           try:
-              print('TG_CAPABILITY_OK '+json.dumps(summary(),sort_keys=True,separators=(',',':')))
+              print('TG_PREVIEW_OK '+json.dumps(summary(),sort_keys=True,separators=(',',':')))
           except Exception:
-              raise SystemExit('TG_CAPABILITY_REPORT_STOP')
+              raise SystemExit('TG_PREVIEW_REPORT_STOP')
           PY
