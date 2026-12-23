@@ -1,0 +1,174 @@
+name: "Telegram hotel registry · 546 aggregate checks"
+on:
+  push:
+    branches: [audit/1566-final-telegram-route-roster-20261210]
+    paths: [.github/workflows/telegram-hotel-registry-546.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: anytour-issue-1566-registry-read
+  cancel-in-progress: false
+
+jobs:
+  inventory:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.ref == 'refs/heads/audit/1566-final-telegram-route-roster-20261210' &&
+      github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
+      github.event.sender.login == 'pyatkoff' && github.run_attempt == 1 &&
+      github.event.created == false && github.event.deleted == false &&
+      github.event.forced == false &&
+      github.event.before == 'b83675e8947c61e3894601eed224e76a1b207756'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    env:
+      PIN_APP: 'ca1258435fc8dbcb647b36bec1120f7e983918c3'
+      PIN_RUN: '51202309113'
+      PIN_DIAGNOSTICS: '071b179854da5501480a655ec56394126b415526b108521fe14832dfa6385464'
+      PIN_READER: 'a41daa011b36f5c1ba5b45b7e8dccc01fc0ec645b8b8496e91e880897233c90a'
+      PIN_SCOPE: '06ccd959102c188c255b64d0a83bfc7fb286894f47079052d447603b0bdb6ef3'
+    steps:
+      - name: Confirm the exact parent, two new files and installed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m 700 "$RUNNER_TEMP/registry546"
+          cd "$RUNNER_TEMP/registry546"
+          cat > check.py <<'PY'
+          import base64, hashlib, json, os, re, subprocess, sys
+          from pathlib import Path
+          def need(condition):
+              if not condition: raise ValueError()
+          def get(path):
+              return json.loads(subprocess.check_output(
+                  ['gh','api','--method','GET','repos/pyatkoff/max-search-bot/'+path],
+                  stderr=subprocess.DEVNULL,timeout=20))
+          def blob(path,ref):
+              obj=get('contents/'+path+'?ref='+ref)
+              need(obj['type']=='file' and obj['path']==path and obj['encoding']=='base64')
+              raw=base64.b64decode(obj['content'].replace('\n',''),validate=True)
+              need(len(raw)==obj['size'] and len(raw)<100000)
+              return raw
+          def main():
+              env=os.environ
+              head=env['GITHUB_SHA']
+              parent='b83675e8947c61e3894601eed224e76a1b207756'
+              app=env['PIN_APP']
+              run=env['PIN_RUN']
+              need(re.fullmatch('[a-f0-9]{40}',head) and re.fullmatch('[a-f0-9]{40}',app))
+              need(get('git/ref/heads/audit/1566-final-telegram-route-roster-20261210')['object']['sha']==head)
+              meta=get('commits/'+head)
+              need(meta['sha']==head and [x['sha'] for x in meta['parents']]==[parent])
+              script='tools/direct_demand/operations/read-telegram-hotel-registry-546.php'
+              files={v['filename']:v['status'] for v in meta['files']}
+              need(len(meta['files'])==2 and files=={script:'added','.github/workflows/telegram-hotel-registry-546.yml':'added'})
+              need(get('git/ref/heads/main')['object']['sha']==app)
+              deploy=get('actions/runs/'+run)
+              need(deploy['status']=='completed' and deploy['conclusion']=='success' and str(deploy['id'])==run
+                   and deploy['run_attempt']==1 and deploy['event']=='push' and deploy['head_branch']=='main'
+                   and deploy['head_sha']==app and deploy['path']=='.github/workflows/deploy.yml')
+              raw=blob('deploy_status.json','diagnostics')
+              need(hashlib.sha256(raw).hexdigest()==env['PIN_DIAGNOSTICS'])
+              receipt=json.loads(raw)
+              release=receipt['repository_release']
+              need(receipt['sha']==release['application_sha']==release['repository_sha']==app
+                   and str(receipt['run_id'])==str(release['release']['run_id'])==run
+                   and release['kind']=='installed' and release['release']['run_attempt']==1
+                   and all(v['result']=='success' for v in release['stages'].values()))
+              raw=blob(script,head)
+              need(hashlib.sha256(raw).hexdigest()==env['PIN_READER'])
+              with Path('read.php').open('xb') as dest: dest.write(raw)
+          try:
+              main()
+          except Exception:
+              sys.exit('TG_REGISTRY_546_SOURCE_STOP')
+          PY
+          python3 -I -B check.py
+          php -l read.php >/dev/null
+      - name: Read the fixed aggregate report through the pinned application host
+        env:
+          HOST_VALUE: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          USER_VALUE: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/registry546"
+          trap 'rm -f -- channel_key channel_known_hosts report.json' EXIT
+          python3 -I -B - <<'PY'
+          import base64,hashlib,os,re,subprocess,sys
+          from pathlib import Path
+          def setup():
+              host=os.environ['HOST_VALUE']
+              user=os.environ['USER_VALUE']
+              if not (re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]*',host) and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]*',user)):
+                  raise ValueError()
+              raw=os.environ.pop('KEY_VALUE').replace('\\n','\n').replace('\r','')
+              key=raw.encode() if 'PRIVATE KEY' in raw else base64.b64decode(raw)
+              with Path('channel_key').open('xb') as out: out.write(key)
+              scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],
+                  capture_output=True,text=True,timeout=35)
+              found=[]
+              for line in scan.stdout.splitlines():
+                  parts=line.split()
+                  if len(parts)!=3: continue
+                  fp='SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(parts[2])).digest()).decode().rstrip('=')
+                  if fp=='SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0': found.append(line)
+              if not found: raise ValueError()
+              with Path('channel_known_hosts').open('x') as out: out.write('\n'.join(found)+'\n')
+          try:
+              setup()
+          except Exception:
+              sys.exit('TG_REGISTRY_546_HOST_STOP')
+          PY
+          unset KEY_VALUE
+          chmod 600 channel_key
+          ssh-keygen -y -f channel_key >/dev/null 2>&1
+          printf '%s  read.php\n' "$PIN_READER" | sha256sum --check --quiet -
+          opts=(-T -i channel_key -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
+                -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
+                -o UserKnownHostsFile="$RUNNER_TEMP/registry546/channel_known_hosts" -o ForwardAgent=no)
+          if ! timeout 150 ssh "${opts[@]}" "$USER_VALUE@$HOST_VALUE" 'set -eu; unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT; cd /var/www/anytoour/data/www/app.anytoour.ru; php -d display_errors=0 -d log_errors=0 -d opcache.enable_cli=0' < read.php > report.json 2>/dev/null; then
+            echo TG_REGISTRY_546_READ_STOP
+            exit 1
+          fi
+          python3 -I -B - <<'PY'
+          import json,os,re,sys
+          from pathlib import Path
+          def check(ok):
+              if not ok: raise ValueError()
+          def as_map(pairs):
+              result=dict(pairs)
+              check(len(result)==len(pairs))
+              return result
+          def summary():
+              path=Path('report.json')
+              check(0<path.stat().st_size<=4096)
+              data=json.loads(path.read_bytes(),object_pairs_hook=as_map)
+              check(set(data)=={'mode','app','scope_sha256','observed_at','total','groups',
+                    'other_tvid_hints_for_8','production_writes','provider_calls','write_authority'})
+              check(data['mode']=='registry_only' and data['app']==os.environ['PIN_APP']
+                    and data['scope_sha256']==os.environ['PIN_SCOPE'] and data['total']==546
+                    and data['provider_calls']==data['production_writes']==0 and data['write_authority'] is False
+                    and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\+00:00',data['observed_at']))
+              allowed=set('hold_wrong_id missing duplicate publication_conflict pending_or_claimed source_or_channel_hold url_conflict identity_conflict logical_conflict unproven_tvid version_changed missing_caption caption_changed media_hold context_hold button_changed button_unverified check_existing_price_journal historical_match_needs_editor_check registry_match_needs_editor_check'.split())
+              sizes={'fastfill279':279,'wrong_id8':8,'step3_227':227,'wave1_20':20,'xml12':12}
+              groups=data['groups']
+              check(set(groups)==set(sizes) and groups['wrong_id8']=={'hold_wrong_id':8})
+              for key,n in sizes.items():
+                  counts=groups[key]
+                  check(set(counts)<=allowed and all(type(v) is int and v>0 for v in counts.values()) and sum(counts.values())==n)
+              extra=data['other_tvid_hints_for_8']
+              check(set(extra)=={'none','one_unverified','multiple'} and all(type(v) is int and v>=0 for v in extra.values()) and sum(extra.values())==8)
+              return dict(observed_at=data['observed_at'],groups=groups,other_tvid_hints_for_8=extra,
+                          provider_calls=0,production_writes=0,write_authority=False)
+          try:
+              print('TG_REGISTRY_546_OK '+json.dumps(summary(),sort_keys=True,separators=(',',':')))
+          except Exception:
+              sys.exit('TG_REGISTRY_546_REPORT_STOP')
+          PY
