@@ -33,13 +33,21 @@ function curl_exec(object $c):bool {
     $reply=array_shift($GLOBALS['replies']);
     check(is_array($reply),'unexpected_read');
     [$bytes,$versions]=$reply;
+    foreach($reply[2]??[] as $version)($c->options[CURLOPT_HEADERFUNCTION])($c,'X-AnyTour-Telegram-Revision: '.$version."\r\n");
     foreach($versions as $version)($c->options[CURLOPT_HEADERFUNCTION])($c,'X-AnyTour-Price-Revision: '.$version."\r\n");
     return ($c->options[CURLOPT_WRITEFUNCTION])($c,$bytes)===strlen($bytes);
 }
 function curl_getinfo(object $c,int $key):int{return 200;}
 function curl_close(object $c):void {}
 
+$combined=($argv[1]??'')==='--telegram';
 $checks=0;$clock=1800000000;
+// Eight historical TG offer IDs are publication aliases. The new renderer
+// suppresses their prices. They must never become post editor targets.
+$roster=json_decode(gzdecode(file_get_contents(__DIR__.'/monitor-price-expanded-roster-20261111.json.gz')),true,64,JSON_THROW_ON_ERROR)['rows'];
+$extra=json_decode(file_get_contents(__DIR__.'/monitor-price-feed55-approved-20261208.json'),true,64,JSON_THROW_ON_ERROR)['rows'];
+$editorIds=array_column(array_merge($roster,$extra),'tourvisor_hotel_id');
+check(count($editorIds)===1043&&!array_intersect([228,516,877,1554,1654,2077,3726,3737],$editorIds),'telegram_alias_in_editor');
 $root=sys_get_temp_dir().'/price-live-'.bin2hex(random_bytes(12));
 check(mkdir($root,0700)&&mkdir($root.'/feed')&&mkdir($root.'/services'),'private_fixture');
 $cwd=getcwd();
@@ -48,24 +56,34 @@ $fixture=[
 <?php
 namespace PriceLiveFeedFixture;
 final class HotelOfferFeed {
-    public static function snapshot(?int $timeoutSeconds=null):array {
+    public static function snapshot(?int $timeoutSeconds=null,bool $telegram=false):array {
+        check($telegram===$GLOBALS['expectTelegram'],'snapshot_scope');
         check($timeoutSeconds>0&&$timeoutSeconds<=12,'snapshot_deadline');
-        return ['revision'=>$GLOBALS['stable']];
+        return $telegram?['revision'=>$GLOBALS['tgStable'],'maxRevision'=>$GLOBALS['stable']]:['revision'=>$GLOBALS['stable']];
     }
     public static function verify(string $original,string $public,string $file,array $snapshot,int $now):bool {
-        check($now===time()&&$snapshot['revision']===$GLOBALS['stable'],'projection_inputs');
+        $telegram=$GLOBALS['combined']&&$file!=='hotel-posts-max.xml';
+        check($now===time()&&$snapshot['revision']===$GLOBALS[$telegram?'tgStable':'stable'],'projection_inputs');
         if(!empty($GLOBALS['drift']))file_put_contents('feed/'.$file,$original.'!');
-        return $public===str_replace('MAX-template','MAX-live',$original);
+        $expected=str_replace('MAX-template','MAX-live',$original);
+        return $public===($telegram?str_replace('TG-template','TG-live',$expected):$expected);
     }
 }
 READER,
     'feed/hotel-offers.php'=>"<?php /* offline endpoint */\n",
     'feed/.htaccess'=>"# offline rewrite\n"
 ];
+$other=[];
+foreach($fixture as $path=>$data){
+    $other[$path]=$data."\n";
+    if($combined)[$fixture[$path],$other[$path]]=[$other[$path],$data];
+}
 $contract=file_get_contents(__DIR__.'/monitor-price-contract.php');
 foreach($fixture as $path=>$data){
-    $contract=preg_replace("~'".preg_quote($path,'~')."'=>'[a-f0-9]{64}'~","'".$path."'=>'".hash('sha256',$data)."'",$contract,-1,$n);
-    check($n===1,'new_pin_required');
+    $digests=array_map(fn($f)=>hash('sha256',$f[$path]),$combined?[$other,$fixture]:[$fixture,$other]);
+    $contract=preg_replace_callback("~'".preg_quote($path,'~')."'=>'[a-f0-9]{64}'~",
+        static function()use(&$digests,$path){return "'".$path."'=>'".array_shift($digests)."'";},$contract,-1,$n);
+    check($n===2&&$digests===[],'new_pin_required');
 }
 $source=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
 $start=strpos($source,'function hook_read(');
@@ -88,6 +106,7 @@ $update=['price'=>['price'=>10000],'descriptions'=>['telegram'=>'TG-new','max'=>
 $render=fn(int $id)=>monitor_price_render_feed($files[$id],[$update],$names[$id],time());
 $verify=fn(int $id,int $seconds=30)=>hook_verify_public_feed($urls[$id],hash('sha256',$files[$id]),time()+$seconds);
 $stable=str_repeat('a',64);
+$tgStable=str_repeat('c',64);
 $stale=str_repeat('b',64);
 try{
     check(chdir($root)&&!monitor_price_live_max(),'no_route');
@@ -103,10 +122,19 @@ try{
     check(str_contains($render(1),$max)&&str_contains($render(1),'TG-new')&&!str_contains($render(1),'MAX-old-price'),'all_preserves_max');
     rejects(fn()=>monitor_price_render_feed(str_replace('startapp=tag','startapp=bad',$files[1]),[$update],$names[1],time()),
         'monitor_feed_destination_changed');
-    foreach([0,1] as $i){
+    foreach($combined?[0,1,2]:[0,1] as $i){
+        $expectTelegram=$combined&&$i!==0;
         $live=str_replace('MAX-template','MAX-live',$files[$i]);
-        $good=[$live,[$stable]];
-        $crossed=[$live,[$stale]];
+        if($expectTelegram)$live=str_replace('TG-template','TG-live',$live);
+        $priceHeaders=$i===2?[]:[$stable];
+        $telegramHeaders=$expectTelegram?[$tgStable]:[];
+        $good=[$live,$priceHeaders,$telegramHeaders];
+        $crossed=$expectTelegram?[$live,$priceHeaders,[$stale]]:[$live,[$stale]];
+        if($combined&&$i===1){
+            $reads=[];$replies=[[$live,[$stale],[$tgStable]],$good];
+            $verify($i);
+            check(count($reads)===2,'also_check_max_revision');
+        }
         $reads=[];$replies=[$crossed,$good];
         $verify($i);
         check($reads===[$urls[$i],$urls[$i]],'read_only_retry');
@@ -116,7 +144,18 @@ try{
         $reads=[];$replies=[$crossed,$good];
         rejects(fn()=>$verify($i,2));
         check(count($reads)===1,'cutoff');
-        foreach([[$files[$i],[$stable]],[$live,[]],[$live,[$stable,$stable]],[$live,['invalid']],[$live.'!',[$stable]]] as $wrong){
+        $invalid=[
+            [$files[$i],$priceHeaders,$telegramHeaders],[$live,[]],[$live,[$stable,$stable],$telegramHeaders],
+            [$live,['invalid'],$telegramHeaders],[$live.'!',$priceHeaders,$telegramHeaders],
+            [$live,$priceHeaders,[$tgStable,$tgStable]],[$live,$priceHeaders,['invalid']],
+            [$live,$priceHeaders,$expectTelegram?[]:[$tgStable]],
+        ];
+        if($combined&&$i===1){
+            $invalid[]=[$live,[],[$tgStable]];
+            $invalid[]=[str_replace('TG-live','TG-template',$live),[$stable],[$tgStable]];
+        }
+        if($i===2)$invalid[]=[$live,[$stable],[$tgStable]];
+        foreach($invalid as $wrong){
             $reads=[];$replies=[$wrong,$good];
             rejects(fn()=>$verify($i));
             check(count($reads)===1,'invalid_projection_accepted_or_retried');
@@ -128,9 +167,13 @@ try{
         check($reads===[],'physical_drift_before_read');
         file_put_contents('feed/'.$names[$i],$files[$i]);
     }
-    $replies=[[$files[2],[]]];$verify(2);
-    $replies=[[$files[2].'!',[]]];rejects(fn()=>$verify(2));
+    if(!$combined){
+        $replies=[[$files[2],[]]];$verify(2);
+        $replies=[[$files[2].'!',[]]];rejects(fn()=>$verify(2));
+    }
     foreach($fixture as $path=>$data){
+        file_put_contents($path,$other[$path]);
+        rejects(fn()=>$render(0));
         file_put_contents($path,$data.'!');
         rejects(fn()=>$render(0));
         file_put_contents($path,$data);
