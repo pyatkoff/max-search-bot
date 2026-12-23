@@ -398,6 +398,11 @@ final class ManagerAutomaticDraftService
     {
         if(!$proposal['should_draft'])return null;
         try{
+            if($imageCount===0&&in_array($proposal['next_action'],['clarify','prepare_selection'],true)){
+                require_once __DIR__.'/ManagerGhostBudgetClarification.php';
+                $budget=ManagerGhostBudgetClarification::correct($context,$input,$proposal);
+                if($budget!==null&&self::valid($budget,$context))return $budget;
+            }
             if($proposal['next_action']==='clarify'&&$imageCount===0){
                 require_once __DIR__.'/ManagerGhostPartyClarification.php';
                 $adjusted=ManagerGhostPartyClarification::correct($context,$input,$proposal);

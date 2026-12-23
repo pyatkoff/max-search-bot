@@ -282,6 +282,15 @@ draftCheck('maximum integer IDs with full message and four-byte character limits
 // The common admission gate measures the full schema. Ghost swaps in a
 // smaller schema but adds a developer message. Keep the same input intact.
 $compactBase=ManagerAiDraftService::instructions([],true);
+foreach(['manual'=>ManagerAiDraftService::instructions(),'automatic'=>$compactBase] as $route=>$rules){
+    draftCheck("$route keeps search defaults separate from confirmed facts",
+        str_contains($rules,'Не приписывай валюту')
+        && str_contains($rules,'сумма без уточнения не решает выбор')
+        && str_contains($rules,'не выдавай за выбор туриста'));
+    draftCheck("$route preserves the customer request when prices still need checking",
+        str_contains($rules,'Сохрани критерий цены')
+        && str_contains($rules,'список направлений не заменяет подбор'));
+}
 draftCheck('compact Sol has one output contract without losing the text and contact safeguards',
     !preg_match('/nine schema fields|history_incomplete верни|should_draft|reason|checks|manager_promises|evidence_message_ids|ok=true/u',$compactBase)
     && str_contains($compactBase,'no_contact') && str_contains($compactBase,'draft=null')

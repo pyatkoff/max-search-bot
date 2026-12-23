@@ -29,6 +29,32 @@ aiInvocationCheck('service converts thrown AI failures into error payload', strp
 aiInvocationCheck('date handling stays outside invocation service boundary', strpos($service, 'AiDateHandler') === false && strpos($service, 'AiDateContextService') === false && strpos($handler, 'AiDateContextService::resolveLocal') !== false && strpos($handler, 'AiDateContextService::applyAiGuard') !== false);
 
 
+require_once dirname(__DIR__).'/services/SolDialogueText.php';
+foreach ([
+    'Что есть из недорогих туров?',
+    'На 8 ночей, что есть недорого на всё включено?',
+    'А что есть из бюджетных туров на «все включено»?',
+    'Недорого и всё включено, есть что?',
+    'На семь ночей. Что есть из недорогих туров?',
+] as $i=>$request) {
+    aiInvocationCheck('explicit inexpensive tour request '. $i,
+        SolDialogueText::needsAnswer($request) && SolDialogueText::asksForOffer($request));
+}
+foreach ([
+    'Что есть в отеле?',
+    'Что есть недорого?',
+    'Что есть из недорогих блюд на всё включено?',
+    'В ресторане что есть недорого на всё включено?',
+    'В кафе после семи ночей, что есть недорого на всё включено?',
+    'Что есть из недорогих сувениров?',
+    'Есть что-нибудь в номере на всё включено?',
+    'Не предлагайте туры. Что есть из недорогих туров?',
+    'Что есть из недорогих туров? Передумали.',
+] as $i=>$question) {
+    aiInvocationCheck('hotel question, ambiguous text or refusal stays outside offer intent '. $i,
+        !SolDialogueText::asksForOffer($question));
+}
+
 // Decode the captured append boundary; never search payload text for headers.
 function aiInvocationFrame(array $attempt): array
 {
@@ -516,6 +542,11 @@ PHP;
         && (AiClient::$payloads[0]['current']['_missing_needs'] ?? null) === ['adults','children','nights']
         && (AiClient::$payloads[0]['current']['_selected_catalog_hotel'] ?? null) === 'Fixture Resort'
         && !isset(AiClient::$payloads[0]['current']['_source_post']));
+    aiInvocationCheck('native Sol separates search assumptions from confirmed facts and skips resolved questions',
+        str_contains(AiClient::$instructions, 'Условия публикации и настройки поиска по умолчанию')
+        && str_contains(AiClient::$instructions, 'не угадывай валюту')
+        && str_contains(AiClient::$instructions, 'на всех или на человека')
+        && str_contains(AiClient::$instructions, 'Не переспрашивай уже выбранный вариант'));
     aiInvocationCheck('urgent support can have zero purchase forecast, separated from reply and logs',
         ConversationRecorder::$predictions === [[46100, $assessment, '704']]
         && $result === $answer + ['sol_dialogue'=>true]

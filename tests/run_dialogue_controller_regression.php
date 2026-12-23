@@ -682,6 +682,16 @@ PHP
                 MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
                 $native($platform,$user,++$mid,"с 5 по 9 июля $year");
                 $first=end($sent)['text'];
+                foreach (['1'=>'Даты поездки','2'=>'Любой вылет'] as $number=>$label) {
+                    $before=count($sent);
+                    $native($platform,$user,++$mid,(string)$number);
+                    $reply=end($sent)['text'];
+                    $check($platform.' a possible option gets an actionable text alternative: '.$number,
+                        [count($sent)-$before,$reply!==$first,str_contains($reply,"напишите «{$label}»"),
+                         str_contains($reply,'Позвать менеджера'),MaxSearchApi::getSavedData($chat),
+                         PendingMonthStore::get($chat)['departure_choice']['kind']??null],
+                        [1,true,true,true,$seed,'undecided']);
+                }
                 foreach ([6,7,8,9] as $number) {
                     $before=count($sent);
                     $native($platform,$user,++$mid,(string)$number);
@@ -938,6 +948,37 @@ PHP
                              str_contains(end($sent)['text'],$return)],[true,true,true]);
                     }
                 }
+            }
+            // A number alone does not establish which meaning was intended.
+            foreach (['max','telegram'] as $index=>$platform) {
+                $user=$chatBase+1940+$index; $chat=$platform==='max'?-$user:$user; $chats[]=$chat;
+                $enter($platform,$user,$publications[$platform]['start_payload']);
+                $q=$pdo->prepare('SELECT id FROM conversations WHERE channel=? AND external_chat_id=? ORDER BY id DESC LIMIT 1');
+                $q->execute([$platform,(string)$chat]); $id=(int)$q->fetchColumn();
+                (new IncomingUpdateDispatcher())->dispatch(['platform'=>$platform,'type'=>'callback',
+                    'callback_data'=>'hotel_intent_same:'.SourceHotelIntentService::current($id)['token'],
+                    'callback_id'=>'date.option.'.(++$mid),'user'=>['chat_id'=>$chat,'external_user_id'=>$user]]);
+                MaxSearchApi::$needs[$chat]=$complete=[65=>'4',66=>'4',67=>'2',68=>'0',72=>'7'];
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                AiInvocationService::$calls=[];
+                $native($platform,$user,++$mid,"с 5 по 9 июля $year");
+                $periodPrompt=end($sent);
+                $label=$index?'Даты поездки':'Любой вылет';
+                $before=count($sent);
+                $native($platform,$user,++$mid,$index?'1':'2');
+                $reply=end($sent);
+                $check($platform.' a possible option gets a precise hint with the same live buttons',
+                    [count($sent)-$before,$reply['text']!==$periodPrompt['text'],str_contains($reply['text'],"нажмите «{$label}»"),
+                     $reply['buttons']===$periodPrompt['buttons'],count($reply['buttons']),MaxSearchApi::getSavedData($chat),
+                     PendingMonthStore::get($chat)['departure_choice']['kind']??null,
+                     ConversationControlService::statusByChat($platform,$chat)['status'],AiInvocationService::$calls],
+                    [1,true,true,true,3,$complete,'undecided','ai',[]]);
+                $native($platform,$user,++$mid,$index?'1-й вариант':'вариант 2');
+                $check($platform.' explicit option hands off once, preserving the pair and avoiding a guessed day',
+                    [PendingMonthStore::get($chat)['departure_choice']??null,MaxSearchApi::getSavedData($chat),
+                     ConversationControlService::statusByChat($platform,$chat)['status'],AiInvocationService::$calls,
+                     (int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id={$id} AND event_type='manager_request'")->fetchColumn()],
+                    [['from'=>"05.07.$year",'to'=>"09.07.$year",'kind'=>$index?'trip':'window'],$complete,'waiting_manager',[],1]);
             }
             // A real tap clarifies this interval only. No simulated tourist
             // message, date guess, second handoff or stale keyboard effect.

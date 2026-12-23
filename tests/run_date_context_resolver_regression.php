@@ -41,27 +41,50 @@ dcrCheck('a return or a question does not assert an outbound window',
     (DateParser::departurePair('Вылет 11 сентября 2031, обратно 18 сентября 2031')['kind']??null)==='trip'
     && DateParser::departurePair('11–12 сентября 2031 вылет?')===null
     && DateParser::departurePair('11–12 сентября 2031 не вылет')===null);
-foreach (['Вылет и обратно','Вылет и прилёт','Вылет 5, возврат 9','Даты поездки'] as $reply) {
+foreach (['Вылет и обратно','Вылет и прилёт','Вылет 5, возврат 9','Даты поездки','Вариант 1','1-й вариант.'] as $reply) {
     $turn('с 5 по 9 июля 2030');
     dcrCheck('clarifies exact return without creating a departure preview: '.$reply,
         ($turn($reply)['ask']??null)===false
         && PendingMonthStore::get($chatId)['departure_choice']===['from'=>'05.07.2030','to'=>'09.07.2030','kind'=>'trip']);
 }
 foreach (['Можно в любой день','Мне без разницы','Любой вылет','В любой день в этом интервале',
-    'Вылет с 5 до 9', 'Вылет с 05 по 09.'] as $reply) {
+    'Вылет с 5 до 9', 'Вылет с 05 по 09.', 'Вариант 2', '2-й вариант', '2‑й вариант!'] as $reply) {
     $turn('с 5 по 9 июля 2030');
     dcrCheck('clarifies window without narrowing to a single date: '.$reply,
         ($turn($reply)['ask']??null)===false
         && PendingMonthStore::get($chatId)['departure_choice']===['from'=>'05.07.2030','to'=>'09.07.2030','kind'=>'window']);
 }
 $turn('с 5 по 9 июля 2030');
+$unresolved = PendingMonthStore::get($chatId);
+foreach (['1','2'] as $number) {
+    dcrCheck('possible menu number needs an explicit answer: '.$number,
+        $turn($number)===['ask'=>true,'possible_option'=>(int)$number] && PendingMonthStore::get($chatId)===$unresolved);
+    foreach (['adults','children','child_ages','nights','city',''] as $field) {
+        dcrCheck("pending interval cannot intercept $field count $number",
+            $turn($number,$field)===null && PendingMonthStore::get($chatId)===$unresolved);
+    }
+}
 foreach (['Не в любой день','Мне без разницы какой отель','Вылет 5, возврат 4','Вылет и прилёт?','Любой день, но только до 7',
-    'Вылет с 6 до 9','Вылет с 9 до 5','Вылет с 5 по 9?','С 5 до 9','Вылет с 5 до 9 утра'] as $reply) {
+    'Вылет с 6 до 9','Вылет с 9 до 5','Вылет с 5 по 9?','С 5 до 9','Вылет с 5 до 9 утра',
+    'вариант 2?', 'не 1-й вариант', 'вариант 2 на 7 ночей', '2 взрослых'] as $reply) {
     $turn($reply);
     dcrCheck('ambiguous replies cannot silently confirm the original endpoints: '.$reply,
         (PendingMonthStore::get($chatId)['departure_choice']['kind']??null)==='undecided');
 }
+$turn('с 1 по 9 июля 2030');
+dcrCheck('a day inside the ambiguous period keeps the explicit day correction',
+    $turn('2')===['ask'=>true,'ambiguous_day'=>2]);
+$turn('29.12.2030 - 02.01.2031');
+dcrCheck('a possible January day is not an ordinal when the period spans New Year',
+    $turn('2')===['ask'=>true] && PendingMonthStore::get($chatId)['departure_choice']['kind']==='undecided');
+$turn('29.12.2030 - 01.01.2031');
+dcrCheck('a digit outside the New Year period can prompt for clarification but cannot choose',
+    $turn('2')===['ask'=>true,'possible_option'=>2] && PendingMonthStore::get($chatId)['departure_choice']['kind']==='undecided');
+$turn('Даты поездки');
+dcrCheck('a number cannot change a confirmed return',
+    $turn('вариант 2')===null && PendingMonthStore::get($chatId)['departure_choice']['kind']==='trip');
 DateContextResolver::clear($chatId);
+dcrCheck('an option without a pending period does not create one', $turn('вариант 2')===null);
 dcrCheck('bare departure bounds need a pending period', $turn('Вылет с 5 до 9') === null);
 dcrCheck('two valid dates split over the new year need clarification',
     !empty($turn('28.12.2030 – 06.01')['ask']) &&
