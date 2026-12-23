@@ -26,3 +26,85 @@ foreach([[1,1],['10'],[0],[-1],range(1,1044)] as $ids){
     throw new LogicException('unsafe queue');
 }
 echo "FIFO OK\n";
+
+// Use only the admitted record for this pass. A change of timestamp, room,
+// meal or dates may keep the same amount and must reach the native guard.
+$now=time();
+$row=static function(int $tv,int|float $price,string $revision='new',int $age=30)use($now):array{
+    return [['tourvisor_hotel_id'=>$tv],['export'=>$revision],[
+        'tourvisor_hotel_id'=>$tv,'record_id'=>hash('sha256',$tv.'-'.$revision),
+        'price'=>$price,'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$now-$age)]];
+};
+$mark=static function(int $tv,int|float $price=100000)use($row,$now):array{
+    $entry=$row($tv,$price,'old',7200)[2];
+    unset($entry['tourvisor_hotel_id']);
+    return $entry+['at'=>gmdate('c',$now-3600)];
+};
+$eligible=$confirmed=[];
+foreach([12=>110000,11=>55000,10=>120000,9=>130000,8=>65000,7=>20000,6=>100001,5=>1,
+         4=>90000,3=>100000,2=>115000,1=>100000] as $tv=>$value){
+    $eligible[$tv]=$row($tv,$value);
+    $confirmed[$tv]=$mark($tv);
+}
+$confirmed[10]=$mark(10,200000); // 40%, not the largest relative change.
+$confirmed[11]=$mark(11,100000); // 45%.
+$confirmed[12]=$mark(12,200000); // 45%, equal rank follows persisted order.
+$eligible[6]=$row(6,100000,'old',7200);
+$eligible[2]=$row(2,115000,'older',86400);
+$eligible[3][2]['roomType']='new room';
+$state=['telegram_waiting_ids'=>[1,2,3,4,5,6,7,8,9,10,12,11],
+    'telegram_confirmed'=>$confirmed,'telegram_pending'=>[5=>['intent'=>'still open']],
+    'telegram_verify'=>[7=>['due'=>0]],'xml_confirmed'=>[3=>$mark(3)]];
+$turns=$state;
+$expected=[1,12,2,11,3,10,4,8,9];
+$q=delivery_resume_fifo($eligible,$state,$roster,[],$out);
+hook_need(array_keys($q)===$expected,'price_magnitude_and_age');
+hook_need($state['telegram_waiting_ids']===[1,2,3,4,5,7,8,9,10,12,11],'scheduling_rewrote_turns');
+hook_need($out['channel_delivery']['telegram_coalesced_ids']===[6]
+    && $out['channel_delivery']['telegram_verifying_ids']===[7,5],'duplicate_or_pending');
+foreach($expected as $tv)hook_need($q[$tv]===$eligible[$tv],'wrong_export');
+hook_need(array_diff_key($state,['telegram_waiting_ids'=>1])===array_diff_key($turns,['telegram_waiting_ids'=>1]),
+    'receipt_or_hold_changed');
+foreach([1,12] as $tv)delivery_finish_turn($state,$tv);
+$state=json_decode(json_encode($state,JSON_THROW_ON_ERROR),true,64,JSON_THROW_ON_ERROR);
+$eligible[3]=$row(3,170000,'latest');
+$eligible[11]=$row(11,100000,'old',7200);
+$q=delivery_resume_fifo($eligible,$state,$roster,[],$out);
+hook_need(array_slice(array_keys($q),0,2)===[2,3] && $q[3]===$eligible[3] && !isset($q[11])
+    && $out['channel_delivery']['telegram_coalesced_ids']===[11,6],'superseded_or_replayed');
+
+// An incomplete mark, a newer same-price record or an XML-only confirmation
+// cannot discharge a Telegram turn. Pending and verification always win.
+$tests=[$mark(1),$mark(2),$mark(3),$mark(4),$mark(5),$mark(6),$mark(7)];
+$state=['telegram_confirmed'=>array_combine(range(1,7),$tests),
+    'telegram_pending'=>[1=>['operation'=>'unknown']],'telegram_verify'=>[2=>[]],
+    'holds'=>[3=>['operation'=>'legacy']],'xml_confirmed'=>[8=>$mark(8)]];
+unset($state['telegram_confirmed'][4]['at']);
+$state['telegram_confirmed'][5]['at']='invalid';
+$state['telegram_confirmed'][6]['price']=99;
+$state['telegram_confirmed'][7]['observed_at']=gmdate('c',$now-7300);
+$eligible=[];
+foreach(range(1,8) as $tv)$eligible[$tv]=$row($tv,100000,'old',7200);
+$q=delivery_resume_fifo($eligible,$state,$roster,[],$out);
+hook_need(array_keys($q)===[3,4,5,6,7,8] && !$out['channel_delivery']['telegram_coalesced_ids'],
+    'unconfirmed_mark_lost');
+
+// Continuous large changes cannot starve the oldest small one, including
+// repeated interrupted runs with enough budget for a single provider check.
+foreach([1,2,7] as $budget){
+    $state=['telegram_waiting_ids'=>range(1,41)];
+    $first=$eligible=[];
+    foreach(range(1,41) as $tv)$state['telegram_confirmed'][$tv]=$mark($tv);
+    $max=(int)ceil(41/ceil($budget/2));
+    for($pass=1;$pass<=$max;++$pass){
+        foreach(range(41,1) as $tv)$eligible[$tv]=$row($tv,$tv===41?1:100000+$tv,'cycle'.$pass);
+        $q=delivery_resume_fifo($eligible,$state,$roster,[],$out);
+        hook_need(count($q)===41 && count($state['telegram_waiting_ids'])===41,'lost_or_duplicated');
+        foreach(array_slice(array_keys($q),0,$budget) as $tv){
+            $first[$tv]??=$pass;
+            delivery_finish_turn($state,$tv);
+        }
+    }
+    hook_need(count($first)===41,'starvation');
+}
+echo "Latest Telegram records, price priority, bounded FIFO fairness and pending isolation OK\n";

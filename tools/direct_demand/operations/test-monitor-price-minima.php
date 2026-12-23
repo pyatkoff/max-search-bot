@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/telegram-delivery-routes.php';
 // No production entry point, database, external reads or provider writes. Only
 // a temporary journal, the real preparation functions and in-memory boundaries.
 if(PHP_SAPI!=='cli')exit(1);

@@ -2,11 +2,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import hashlib, subprocess, sys
 bundle = Path(sys.argv[1]).read_bytes()
-if hashlib.sha256(bundle).hexdigest() != '262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e':
+if hashlib.sha256(bundle).hexdigest() != '9215fd2f79643e425e81c5101917c811ba6ee1f5518ede4b970c6dd95cbad8ff':
     raise SystemExit('Recheck the journal helpers against the new bundle')
 lines = bundle.decode().splitlines(True)
 # Import the journal writer, child append, parent assertion and parent append only.
-helpers = ''.join(lines[3270:3332]+lines[3395:3397]+lines[6317:6318]+lines[6361:6368])
+helpers = ''.join(lines[3270:3332]+lines[3395:3397]+lines[8498:8499]+lines[8542:8549])
 with TemporaryDirectory() as tmp:
     path = Path(tmp)/'helpers.php'
     path.write_text('<?php\ndeclare(strict_types=1);\n'+helpers)

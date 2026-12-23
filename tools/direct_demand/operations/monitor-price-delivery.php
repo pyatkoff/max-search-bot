@@ -676,26 +676,80 @@ function delivery_admit_batch(array $batch,int $remaining,array &$out):array {
 /** The journal owns only the turns. No prior payload, receipt or authority
  * can be promoted to a new edit. Rebind every TVID to this admitted snapshot.
  * A partial scan cannot erase turns it did not inspect. */
-function delivery_resume_fifo(array $eligible,array &$state,array $roster,array $unknown,array &$out):array {
+function delivery_resume_fifo(array $eligible,array &$state,array $roster,array $unknown,array &$out,array $activity=[]):array {
     $old=$state['telegram_waiting_ids']??[];
     hook_need(is_array($old) && array_is_list($old) && count($old)<=1043
         && !array_filter($old,static fn($id)=>!is_int($id)||$id<1)
         && count(array_unique($old))===count($old),'hook_telegram_fifo_invalid');
     $scope=array_fill_keys(array_column($roster,'tourvisor_hotel_id'),true);
     $prior=array_fill_keys($old,true);
-    $pending=$state['telegram_pending']??[];
+    $pending=($state['telegram_pending']??[])+($state['telegram_verify']??[]);
     $blocked=array_intersect_key($eligible,$pending);
     $eligible=array_diff_key($eligible,$pending);
+    // Each admitted TVID owns exactly one current minimum. The persisted FIFO
+    // contains IDs only. Neither old payloads nor XML confirmations are edits.
     $queue=[];
     foreach($old as $id)if(isset($eligible[$id]))$queue[$id]=$eligible[$id];
     $queue+=$eligible;
+    $priority=$coalesced=[];
+    $now=time();
+    foreach($queue as $id=>$item){
+        $last=$state['telegram_confirmed'][$id]??null;
+        $next=$item[2]??null;
+        if(!isset($last['record_id'],$last['observed_at'],$last['price'],$last['at'],
+                $next['record_id'],$next['observed_at'],$next['price'])
+            || ($item[0]['tourvisor_hotel_id']??null)!==$id || ($next['tourvisor_hotel_id']??null)!==$id
+            || !isset($scope[$id]) || isset($state['holds'][$id]) || isset($state['tv'.$id.'_hold']))continue;
+        foreach([$last,$next] as $mark){
+            if(!is_string($mark['record_id']) || !preg_match('/\A[a-f0-9]{64}\z/D',$mark['record_id'])
+                || (!is_int($mark['price'])&&!is_float($mark['price']))
+                || !is_finite($mark['price']) || $mark['price']<=0)continue 2;
+        }
+        try{
+            $then=monitor_price_time($last['observed_at']);
+            $at=monitor_price_time($last['at']);
+            $observed=monitor_price_time($next['observed_at']);
+        }catch(\RuntimeException|\TypeError){continue;}
+        if($at>$now || $then>$at+60 || $observed>$now+60)continue;
+        if($last['record_id']===$next['record_id']){
+            // Only retire an exact, already confirmed Telegram observation.
+            // A new record with the same amount still needs the full caption,
+            // link, freshness and receipt checks in delivery_same_telegram_offer.
+            if($last['observed_at']===$next['observed_at'] && $last['price']===$next['price']){
+                $coalesced[]=$id;
+                unset($eligible[$id],$queue[$id]);
+            }
+            continue;
+        }
+        $delta=abs($next['price']-$last['price']);
+        if($observed>$then && $delta>0)$priority[$id]=$delta/$last['price'];
+    }
     $retain=array_intersect_key($prior,$scope,array_fill_keys($unknown,true));
     $turns=$retain+$blocked+$eligible;
     $state['telegram_waiting_ids']=array_keys(array_intersect_key($prior,$turns)+$turns);
     $out['channel_delivery']['telegram_unread_ids']=array_keys($retain);
     $out['channel_delivery']['telegram_verifying_ids']=array_keys($blocked);
     $out['channel_delivery']['telegram_retired_ids']=array_keys(array_diff_key($prior,$turns));
-    return $queue;
+    $out['channel_delivery']['telegram_coalesced_ids']=$coalesced;
+    // Keep the durable turn order independent of the current price ranking.
+    // Always spend the first turn on the oldest row, even with a one-row
+    // budget. Interleave at most one large relative change per FIFO turn.
+    // PHP's stable sort preserves FIFO among equal increases and decreases.
+    if($activity)return TelegramDeliveryRoutes::order($queue,$activity,$priority);
+    if(!$priority)return $queue;
+    arsort($priority,SORT_NUMERIC);
+    $ordered=[];
+    foreach($queue as $id=>$item){
+        if(isset($ordered[$id]))continue;
+        $ordered[$id]=$item;
+        while(($candidate=key($priority))!==null){
+            next($priority);
+            if(isset($ordered[$candidate]))continue;
+            $ordered[$candidate]=$queue[$candidate];
+            break;
+        }
+    }
+    return $ordered;
 }
 
 function delivery_finish_turn(array &$state,int $tv):void {
@@ -914,7 +968,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             delivery_confirm_xml($state,$lock,$out,$receipt['deadline']);
         },$out,'xml',0);
     }
-    $queue=[];$originals=[];$deferredXml=[];
+    $queue=[];$originals=[];$deferredXml=[];$maxOnly=[];
     $roster=monitor_hook_order($roster,$state['delivery_scanned']??[]);
     // Reserve half the remaining window for Telegram. Neither provider is contacted by the XML writer.
     $cutoff=time()+intdiv(max(0,$until-time()),2);
@@ -1000,9 +1054,17 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                     $out['channel_delivery']['xml_waiting_ids'][]=$id;
                     continue;
                 }
-                delivery_guard(function()use($id,$native,$offer,$liveOffers,$liveFeeds,&$state,&$out,$cutoff){
+                $matched=delivery_guard(function()use($id,$native,$offer,$liveOffers,$liveFeeds,&$state,&$out,$cutoff){
                     delivery_live_match($id,$native,$offer,$liveOffers,$liveFeeds,$state,$out,$cutoff);
                 },$out,'xml',$id);
+                // Only this pass: legacy scope, distinct observation, empty child,
+                // admitted pair and a live match. Never reconstruct from saved IDs.
+                if($matched && isset($scoped[$id]) && defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED
+                    && isset(TelegramCopyRoster::all()[$id])){
+                    $maxOnly[$id]=['at'=>$scoped[$id],'origin'=>$native['posts']['telegram']??null,
+                        'hold_hash'=>tg279Hash($state['holds'][$id]),'receipt'=>$receipt['receipt_sha256'],
+                        'minimum'=>array_intersect_key($offer,array_flip(['tourvisor_hotel_id','record_id','observed_at','price']))];
+                }
             }
             continue;
         }
@@ -1075,7 +1137,15 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
         foreach($out['deferred']??[] as $skip){
             if($skip['reason']!=='no_fresh_observation')$unknown[]=$skip['tourvisor_hotel_id'];
         }
-        $queue=delivery_resume_fifo($queue,$state,$roster,$unknown,$out);
+        $activity=[];
+        if(defined('PRICE_TG_ADS_ENABLED')&&PRICE_TG_ADS_ENABLED){
+            try{$activity=TelegramDeliveryStore::activity(ConversationDb::connection());}
+            catch(PDOException){$out['telegram_ads']['activity_unavailable']=true;}
+            $out['telegram_ads']['active_publications']=count($activity);
+            // The original and the ad copy have different post IDs and receipts.
+            // A disabled, blocked or unreachable copy never retires an original.
+        }
+        $queue=delivery_resume_fifo($queue,$state,$roster,$unknown,$out,$activity);
         // Checkpoint before the first provider contact, including zero-budget passes.
         hook_append($lock,$state);
     }
@@ -1120,6 +1190,12 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
         }
     };
     try{
+        // Share the original lock, rate limiter, provider budget and verified receipt.
+        // Leave at least half the remaining time to the established FIFO.
+        if($separate && $xmlReady && $liveXml && defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED){
+            $adsUntil=$queue ? time()+intdiv(max(0,$until-time()),2) : $until;
+            TelegramDelivery::run($state,$lock,$out,$permit,$installed,$receipt,$pace,$adsUntil,$activity,$maxOnly);
+        }
         foreach($queue as $tv=>[$row,$snapshot,$price]){
             if(time()+15>=$until || delivery_telegram_blocked($state,$out,time())){
                 $out['bounded_pass_stopped']=true;break;

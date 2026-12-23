@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/telegram-delivery-routes.php';
 // Exercise the actual native tail with isolated APP, permit and writer fixtures.
 require_once __DIR__.'/monitor-price-hook-contract.php';
 
