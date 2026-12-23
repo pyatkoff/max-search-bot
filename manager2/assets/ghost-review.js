@@ -234,10 +234,10 @@
   }
 
   function queue({items, completed, remaining}) {
-    $('progress').textContent = 'Оценено ' + completed + ' · В очереди ' + (remaining ?? items.length) + (remaining === 100 ? '+' : '');
-    $('progress').title = 'Задания по доступным диалогам, до 100 за раз. Контекст проверяется при открытии.';
+    $('progress').textContent = 'Оценено ' + completed + ' · В очереди ' + (remaining ?? items.length);
+    $('progress').title = 'Здесь только ваши задания. Доступность переписки проверяется при открытии.';
     if (!items.length) {
-      work.append(el('p', 'Сейчас нет подсказок для проверки.', 'card'));
+      work.append(el('p', 'У вас пока нет заданий. Новые подсказки распределяются автоматически.', 'card'));
       $('refresh').hidden = false;
       return;
     }
@@ -297,6 +297,12 @@
     return report;
   }
 
+  function unassignedLabel(item) {
+    if (item.selection === 'awaiting_astra') return 'Ждём Астру';
+    if (item.selection === 'skipped') return 'Вне выборки';
+    return 'Без оценок';
+  }
+
   function results(item) {
     const card = el('section', '', 'card');
     if (item.blind) {
@@ -307,10 +313,10 @@
       return card;
     }
     const total = item.pending + item.votes.length;
-    card.append(el('h2', total ? 'Получено оценок ' + item.votes.length + ' из ' + total : 'Оценок пока нет'));
+    card.append(el('h2', total ? 'Получено оценок ' + item.votes.length + ' из ' + total : unassignedLabel(item)));
+    if (item.selection === 'sample') card.append(el('p', 'Контрольная проверка одобренной подсказки.', 'hint'));
     if (item.waiting?.length) card.append(el('p', 'Ожидаем оценки — ' + item.waiting.join(', '), 'hint'));
-    if (item.unavailable > 0) card.append(el('p', 'Подсказка недоступна для ' + item.unavailable +
-      (item.unavailable === 1 ? ' проверяющего' : ' проверяющих'), 'warning'));
+    if (item.unavailable > 0) card.append(el('p', 'Не хватает проверяющих с доступом к диалогу · ' + item.unavailable, 'warning'));
     if (item.disputed) card.append(el('p', 'Мнения проверяющих разошлись', 'warning'));
     if (item.astra?.different > 0) card.append(analysisReport(item));
     card.append(astraReport(item.astra));
@@ -404,7 +410,7 @@
     const brief = el('summary');
     const when = item.prepared_at ? window.ManagerTime.format(item.prepared_at, {year:true}) : 'Дата неизвестна';
     const total = item.pending + item.votes.length;
-    const mark = item.disputed ? 'Спор' : !total ? 'Без оценок' : item.pending ? 'В работе' : 'Готово';
+    const mark = item.disputed ? 'Спор' : !total ? unassignedLabel(item) : item.pending ? 'В работе' : 'Готово';
     const state = item.blind ? el('span', 'Сначала оцените', 'count blind') :
       el('span', mark + (total ? ' · ' + item.votes.length + '/' + total : ''), item.disputed ? 'count dispute' : 'count');
     const excerpt = el('span', '', 'excerpt');
@@ -476,9 +482,11 @@
     const progress = disputes.length
       ? 'Разбор ИИ на этой странице · готово ' + disputes.filter(item => item.analysis).length + ' из ' + disputes.length + '. '
       : '';
+    const selection = 'Для опасных ответов, существенных ошибок и расхождений с Астрой нужны две оценки. ' +
+      'Для мелких правок и примерно 10 % одобренных Астрой подсказок — одна. Остальные остаются в архиве.';
     const details = progress + 'Расхождения с Астрой ищем по всему архиву. «Все», «В работе» и «Спорные» действуют на этой странице. Время московское. ' +
       'Записи без подтверждённого контекста входят в общее число, но скрыты из списка.';
-    archive.append(tools, filters, el('p', details, 'hint scope'), list);
+    archive.append(tools, el('p', selection, 'hint scope'), filters, el('p', details, 'hint scope'), list);
     if (data.cases.length > 5 && (cursors.length || data.next_cursor)) archive.append(pager());
     display(0);
   }

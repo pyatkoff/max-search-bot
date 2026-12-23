@@ -677,6 +677,7 @@ function preparedReplyRun(): void
     require __DIR__.'/support/ghost-modes.php';
     require __DIR__.'/support/ghost-review-source.php';
     require __DIR__.'/support/ghost-review.php';
+    require __DIR__.'/support/ghost-review-priority.php';
     require_once __DIR__.'/support/manager-ghost-sent-diff.php';
     preparedReplyGhostSentDiff();
     require_once __DIR__.'/support/manager-supervision-regression.php';

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/ManagerGhostReviewSource.php';
 require_once __DIR__.'/ManagerGhostReviewTeam.php';
+require_once __DIR__.'/ManagerGhostReviewQueue.php';
 require_once __DIR__.'/ManagerGhostAstraService.php';
 require_once __DIR__.'/ManagerGhostAnalysisService.php';
 require_once __DIR__.'/ManagerConversationAccessPolicy.php';
@@ -110,14 +111,20 @@ final class ManagerGhostReviewService
             AND cc.project_key=c.project_key AND cc.channel=c.channel
         JOIN manager_ghost_modes m ON m.job_id=p.job_id AND m.result_kind='sol' AND m.requested_tier IN ('default','fast')
         JOIN projects pr ON pr.project_key=c.project_key AND pr.is_active=1
-        LEFT JOIN conversation_sources s ON s.id=c.source_id AND s.project_id=pr.id AND s.is_active=1
-        WHERE p.project_key='anytour' AND c.is_test=0 AND c.channel IN ('max','telegram') AND p.prepared_at IS NOT NULL
+        LEFT JOIN conversation_sources s ON s.id=c.source_id AND s.project_id=pr.id AND s.is_active=1 ";
+
+    private const SCOPE=" WHERE p.project_key='anytour' AND c.is_test=0 AND c.channel IN ('max','telegram') AND p.prepared_at IS NOT NULL
             AND p.ghost_id IS NOT NULL AND p.status='ready'
             AND p.purpose='background' AND (c.source_id IS NULL OR c.source_id=0 OR s.id IS NOT NULL) ";
 
     public static function archive(): string
     {
-        return self::ARCHIVE.' AND NOT '.InternalOwnerDialogueScope::conversationSql('c');
+        return self::ARCHIVE.self::scope();
+    }
+
+    private static function scope(): string
+    {
+        return self::SCOPE.' AND NOT '.InternalOwnerDialogueScope::conversationSql('c');
     }
 
     /** Bind imports to the same validated, redacted version that humans see. */
@@ -207,62 +214,79 @@ final class ManagerGhostReviewService
         return true;
     }
 
-    // Exclude obsolete versions if a later answer has already been graded.
-    private const PENDING=" AND NOT EXISTS (SELECT 1 FROM manager_ghost_reviews own
-            WHERE own.job_id=p.job_id AND own.reviewer_id=? AND own.reviewed_at IS NOT NULL)
-        AND NOT EXISTS (SELECT 1 FROM manager_ghost_reviews later JOIN manager_prepared_replies newer ON newer.job_id=later.job_id
-            WHERE later.reviewer_id=? AND later.reviewed_at IS NOT NULL AND newer.conversation_id=p.conversation_id
-            AND newer.latest_message_id>p.latest_message_id)";
-
-    /** Pre-existing pending assignments remain pinned to their original version. */
-    private function reviewable(array $row,string $revision): bool
+    /** Only metadata enters the planner. Validate the selected packet before exposing a ballot. */
+    private function assignments(?array $through=null): array
     {
-        $prior=$this->rows('SELECT case_revision,reviewed_at FROM manager_ghost_reviews
-            WHERE job_id=? AND reviewer_id=?'.$this->lock(),[$row['job_id'],$this->actor]);
-        return !$prior||($prior[0]['reviewed_at']===null&&$prior[0]['case_revision']===$revision);
+        $roster=ManagerGhostReviewTeam::read($this->pdo)['roster'];
+        $sql=self::FIELDS.',a.case_revision,a.verdict AS astra_verdict '.self::ARCHIVE
+            .' JOIN manager_ghost_astra_reviews a ON '.ManagerGhostAstraService::CURRENT.self::scope()."
+            AND a.verdict<>'insufficient'
+            AND NOT EXISTS (SELECT 1 FROM manager_ghost_reviews own
+                WHERE own.job_id=p.job_id AND own.reviewer_id=? AND own.reviewed_at IS NOT NULL)
+            AND (SELECT COUNT(*) FROM manager_ghost_reviews r WHERE r.job_id=p.job_id
+                AND r.case_revision=a.case_revision AND r.reviewed_at IS NOT NULL)<2";
+        $args=[$this->actor];
+        if($through){
+            $sql.=' AND p.conversation_id=? AND p.latest_message_id<=?';
+            $args[]=$through['id'];
+            $args[]=$through['latest_message_id'];
+        }
+        $candidates=[];
+        $after=[];
+        do{
+            $where=$after?' AND (p.job_id,a.case_revision)>(?,?)':'';
+            $rows=$this->rows($sql.$where.' ORDER BY p.job_id,a.case_revision LIMIT 200',[...$args,...$after]);
+            if(!$rows)break;
+            $last=end($rows);
+            $after=[$last['job_id'],$last['case_revision']];
+            $jobs=array_column($rows,'job_id');
+            $marks=implode(',',array_fill(0,count($jobs),'?'));
+            $ratings=[];
+            foreach($this->rows("SELECT job_id,case_revision,reviewer_id,verdict,reviewed_at
+                FROM manager_ghost_reviews WHERE job_id IN ($marks)",$jobs) as $vote){
+                $ratings[$vote['job_id']][]=$vote;
+            }
+            $selected=array_filter($rows,static fn(array $r):bool=>$r['astra_verdict']!=='ok'
+                ||isset($ratings[$r['job_id']])||ManagerGhostReviewQueue::sampled($r['ghost_id']));
+            $visible=ManagerGhostReviewQueue::eligible($this->pdo,$selected,$roster);
+            foreach($selected as $row){
+                $job=$row['job_id'];
+                if(!isset($visible[$job][$this->actor]))continue;
+                $plan=ManagerGhostReviewQueue::plan($row,$row['case_revision'],$row['astra_verdict'],
+                    $ratings[$job]??[],$visible[$job]);
+                if(in_array($this->actor,$plan['assigned'],true))$candidates[]=$row+['priority'=>$plan['priority']];
+            }
+        }while(count($rows)===200);
+        return ManagerGhostReviewQueue::ordered($candidates);
     }
 
     private function pending(array $row,string $revision): bool
     {
-        if(!$this->reviewable($row,$revision))return false;
-        // An unavailable or withdrawn earlier input must not block a whole conversation.
-        $rows=$this->rows(self::FIELDS.self::archive().self::PENDING.' AND p.conversation_id=? AND p.latest_message_id<=?
-            ORDER BY p.latest_message_id,p.job_id',[$this->actor,$this->actor,$row['id'],$row['latest_message_id']]);
-        foreach($rows as $candidate){
-            if($candidate['job_id']===$row['job_id'])return true;
+        // Vote writes hold the roster lock. Recompute the slots after any other completed vote.
+        foreach($this->assignments($row) as $candidate){
+            if($candidate['job_id']===$row['job_id']){
+                if($candidate['case_revision']===$revision)return true;
+                continue;
+            }
             $earlier=$this->view($candidate);
-            if($earlier&&$this->reviewable($candidate,$earlier['revision']))return false;
+            if($earlier&&$earlier['revision']===$candidate['case_revision'])return false;
         }
         return false;
     }
 
-    private function summary(array $assigned,string $revision,array $reviewers,array $visible,string $job,bool $incomplete): array
+    private function summary(array $row,array $ratings,string $revision,?string $astra,array $eligible): array
     {
+        $plan=ManagerGhostReviewQueue::plan($row,$revision,$astra,$ratings,$eligible);
         $votes=[];
-        $waiting=[];
-        $unavailable=0;
-        foreach($assigned as $r){
-            $id=(int)$r['reviewer_id'];
-            if($r['case_revision']!==$revision){
-                // Old grades cannot be transferred to another version.
-                if(isset($reviewers[$id]))++$unavailable;
-                unset($reviewers[$id]);
-                continue;
-            }
-            if($r['verdict']===null)continue;
-            unset($reviewers[$id]);
-            $name=trim((string)$r['display_name'])?:'Менеджер №'.$id;
+        foreach($ratings as $r){
+            if($r['case_revision']!==$revision||$r['reviewed_at']===null||$r['verdict']===null)continue;
+            $name=trim((string)$r['display_name'])?:'Менеджер №'.$r['reviewer_id'];
             $votes[]=['name'=>$name,'verdict'=>$r['verdict'],'reason'=>$r['reason'],
                 'comment'=>$r['comment_text'],'improvement'=>$r['improvement'],'participant'=>(bool)$r['participant']];
         }
-        foreach($reviewers as $id=>$name){
-            if(isset($visible[$id][$job]))$waiting[]=$name;
-            else ++$unavailable;
-        }
-        // A disabled reviewer must not turn a partial result into a complete panel.
-        if($incomplete)$unavailable=max($unavailable,4-count($votes)-count($waiting));
-        return ['votes'=>$votes,'waiting'=>$waiting,'unavailable'=>$unavailable,
-            'pending'=>count($waiting)+$unavailable,
+        $waiting=array_map(static fn(int $id):string=>$eligible[$id],$plan['assigned']);
+        return ['votes'=>$votes,'waiting'=>$waiting,'unavailable'=>$plan['unavailable'],
+            'pending'=>$plan['pending'],'selection'=>$plan['selection'],
             'disputed'=>count(array_unique(array_column($votes,'verdict')))>1];
     }
 
@@ -270,21 +294,15 @@ final class ManagerGhostReviewService
     {
         $counts=$this->rows('SELECT COUNT(*) AS n FROM manager_ghost_reviews WHERE reviewer_id=? AND reviewed_at IS NOT NULL',[$this->actor]);
         $items=[];
-        $remaining=0;
-        // Keep looking past wholly inaccessible pages, without returning their contents or counts.
-        for($offset=0;!$items;$offset+=100){
-            $rows=$this->rows(self::FIELDS.self::archive().self::PENDING." ORDER BY p.latest_message_id,p.job_id LIMIT 100 OFFSET $offset",
-                [$this->actor,$this->actor]);
-            $visible=array_values(ManagerConversationAccessPolicy::visibleRows($this->actor,$rows));
-            foreach($visible as $index=>$row){
-                $item=$this->view($row);
-                if(!$item||!$this->reviewable($row,$item['revision']))continue;
-                // Count assignments with access. Open only the next usable packet.
+        $candidates=$this->assignments();
+        $remaining=count($candidates);
+        foreach($candidates as $row){
+            $item=$this->view($row);
+            if($item&&$item['revision']===$row['case_revision']){
                 $items[]=$item;
-                $remaining=count($visible)-$index;
                 break;
             }
-            if(count($rows)<100)break;
+            --$remaining;
         }
         return ['ok'=>true,'items'=>$items,'remaining'=>$remaining,'completed'=>(int)$counts[0]['n']];
     }
@@ -315,29 +333,7 @@ final class ManagerGhostReviewService
             $result['next_cursor']=$rows[24]['ghost_id'];
         }
         if(!$rows)return $result;
-        $reviewers=[];
-        $visible=[];
-        foreach($result['roster'] as $member){
-            if(!$member['selected'])continue;
-            $id=$member['id'];
-            $reviewers[$id]=$member['name'];
-            $visible[$id]=array_column(ManagerConversationAccessPolicy::visibleRows($id,$rows),'job_id','job_id');
-        }
-        // Suppress a request for an older grade if a reviewer already graded a follow-up.
-        $conversations=array_unique(array_column($rows,'id'));
-        $slots=implode(',',array_fill(0,count($conversations),'?'));
-        $latest=[];
-        foreach($this->rows("SELECT p.conversation_id,r.reviewer_id,MAX(p.latest_message_id) AS last_seen
-            FROM manager_prepared_replies p JOIN manager_ghost_reviews r ON r.job_id=p.job_id
-            WHERE r.reviewed_at IS NOT NULL AND p.conversation_id IN ($slots)
-            GROUP BY p.conversation_id,r.reviewer_id",array_values($conversations)) as $last){
-            $latest[$last['conversation_id']][$last['reviewer_id']]=$last['last_seen'];
-        }
-        foreach($rows as $row){
-            foreach($latest[$row['id']]??[] as $id=>$last){
-                if($last>$row['latest_message_id'])unset($visible[$id][$row['job_id']]);
-            }
-        }
+        $visible=ManagerGhostReviewQueue::eligible($this->pdo,$rows,$result['roster']);
         $reports=ManagerGhostAnalysisService::read($this->pdo,array_column($rows,'job_id'),true);
         foreach($rows as $row){
             $item=$this->view($row);
@@ -348,8 +344,8 @@ final class ManagerGhostReviewService
             $case=$reports[$job]['cases'][$item['revision']]??null;
             // Only administrators can open this report. Selection controls voting, not report access.
             $item['blind']=false;
-            $summary=$this->summary($ratings,$item['revision'],
-                $reviewers,$visible,$job,$result['team_state']==='incomplete');
+            $summary=$this->summary($row,$ratings,$item['revision'],
+                $case['report']['astra']['verdict']??null,$visible[$job]??[]);
             $summary=ManagerGhostAstraService::compare($summary,$case['report']['astra']??null);
             $summary['analysis']=$case['analysis']??null;
             if(!$differences||($summary['astra']['different']??0)>0)$result['cases'][]=$item+$summary;

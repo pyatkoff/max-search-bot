@@ -68,6 +68,40 @@ if(!function_exists('ghostReviewTeam')){
         return [...$projection,$verdict,$reason];
     };
     $filter=['filter'=>'astra_diff'];
+    $jobAt=static fn(int $message=2)=>ConversationDb::connection()->query(
+        'SELECT job_id FROM manager_prepared_replies WHERE latest_message_id='.$message)->fetchColumn();
+    $assigned=static function(array $members)use($call): array {
+        return array_values(array_filter($members,static fn(int $id)=>!empty($call($id,'queue')['items'])));
+    };
+    // Existing votes predate the targeted queue. Do not grant new assignments to recreate them.
+    $historical=static function(array $card,int $id,array $vote,bool $participant=false): void {
+        $q=ConversationDb::connection()->prepare("INSERT INTO manager_ghost_reviews
+            (job_id,reviewer_id,case_revision,assigned_at,participant,verdict,reason,comment_text,improvement,reviewed_at)
+            SELECT job_id,?,?,'2025-01-01 00:00:00',?,?,?,?,?,'2025-01-01 00:00:00'
+            FROM manager_prepared_replies WHERE ghost_id=?");
+        $q->execute([$id,$card['revision'],(int)$participant,$vote['verdict'],$vote['reason']??null,
+            $vote['comment']??'',$vote['improvement']??'',$card['id']]);
+        if($q->rowCount()!==1)throw new RuntimeException('FAIL historical review fixture');
+    };
+    // Exercise both sides of the sample boundary with intact, self-consistent synthetic replies.
+    $sample=static function(string $job,bool $selected): void {
+        $db=ConversationDb::connection();
+        $q=$db->prepare('SELECT proposal_json FROM manager_prepared_replies WHERE job_id=?');
+        $q->execute([$job]);
+        $proposal=json_decode($q->fetchColumn(),true,16,JSON_THROW_ON_ERROR);
+        $q->closeCursor();
+        for($n=1;$n<=500;++$n){
+            $proposal['draft']="Включить страховку на $n дней?";
+            $json=ManagerAiDraftProposal::json($proposal);
+            $hash=hash('sha256',$json);
+            $ghost=ManagerPreparedReplyService::ghostId($job,$hash);
+            if((hexdec(substr($ghost,0,6))%10===0)!==$selected)continue;
+            $db->prepare('UPDATE manager_prepared_replies SET proposal_json=?,proposal_sha256=?,ghost_id=? WHERE job_id=?')
+                ->execute([$json,$hash,$ghost,$job]);
+            return;
+        }
+        throw new RuntimeException('FAIL synthetic sample boundary');
+    };
 
     $bootstrap=static function(PreparedReplyPdo $pdo,array $names): bool {
         $pdo->beginTransaction();
@@ -106,9 +140,13 @@ if(!function_exists('ghostReviewTeam')){
     preparedReplyCheck('initial team selected by exact trimmed case-insensitive logins and display names',
         $bootstrap($pdo,$names)&&!$count());
     $auto=$call(2,'overview');
+    preparedReplyCheck('ungraded suggestions remain in the archive and cannot be voted by the whole team',
+        count($auto['cases'])===1&&$auto['cases'][0]['pending']===0
+        &&array_sum(array_map(static fn(int $id)=>count($call($id,'queue')['items']),$team))===0
+        &&!$call(5,'vote',$accept($auto['cases'][0]))['ok']&&!$count());
     preparedReplyCheck('automatic selection persisted once and grants access to retained cases',
         $auto['team_revision']===1&&$auto['team_state']==='auto'&&$rosterIds($auto,true)===$team
-        &&count($call(5,'queue')['items'])===1&&!$bootstrap($pdo,['four','five','eight','nine'])&&$call(2,'overview')===$auto);
+        &&$call(5,'queue')['ok']&&!$bootstrap($pdo,['four','five','eight','nine'])&&$call(2,'overview')===$auto);
     $manual=$save([4,5,8,9],1);
     preparedReplyCheck('admin selection supersedes initial matching permanently',
         $manual['team_state']==='manual'&&!$bootstrap($pdo,$names)&&$call(2,'overview')===$manual&&!$call(1,'queue')['ok']);
@@ -118,6 +156,8 @@ if(!function_exists('ghostReviewTeam')){
         SELECT job_id,?,?,'2025-01-01 00:00:00' FROM manager_prepared_replies");
     foreach([1,4,5] as $actor)$legacy->execute([$actor,$actor===5?str_repeat('f',64):$prior['revision']]);
     $legacy->closeCursor();
+    $pdo->exec('UPDATE managers SET is_active=0 WHERE id IN (8,9)');
+    $astra([$grade($jobAt(),'major','step')]);
     preparedReplyCheck('old assignment grants no access outside the team and cannot transfer between revisions',
         !$call(1,'queue')['ok']&&!$call(1,'vote',$accept($prior))['ok']
         &&$call(5,'queue')['items']===[]&&!$call(5,'vote',$accept($prior))['ok']&&$count()===3);
@@ -156,58 +196,76 @@ if(!function_exists('ghostReviewTeam')){
     preparedReplyCheck('saving the team exposes the existing archive without inserting review rows',
         $saved['ok']&&$saved['team_size']===4&&$saved['team_revision']===1&&$saved['team_state']==='manual'
         &&$rosterIds($saved,true)===$team&&$saved['reviewer']===false&&$saved['cases'][0]['blind']===false
-        &&$saved['cases'][0]['pending']===4&&$saved===$call(2,'overview')&&!$count());
+        &&$saved['cases'][0]['pending']===0&&$saved===$call(2,'overview')&&!$count());
     preparedReplyCheck('stale admin cannot overwrite a newer selection',
         !$save([1,4,5,9],0)['ok']&&$saved===$call(2,'overview'));
 
+    $astra([$grade($jobAt(),'major','step')]);
+    $roster=$assigned($team);
+    $active=$call(2,'overview');
+    $names=array_column($active['roster'],'name','id');
+    $waiting=$active['cases'][0]['waiting'];
+    sort($waiting);
+    $expected=array_map(static fn(int $id)=>$names[$id],$roster);
+    sort($expected);
+    preparedReplyCheck('major replies require exactly two reviewers, consistent with the report, preferring non-participants',
+        count($roster)===2&&!in_array(1,$roster,true)&&$waiting===$expected&&$active['cases'][0]['pending']===2);
+    [$firstId,$secondId]=$roster;
+    $outside=array_values(array_diff($team,$roster));
+    foreach($outside as $id){
+        preparedReplyCheck('an unassigned team member cannot vote with an otherwise valid revision',
+            $call($id,'queue')['items']===[]&&!$call($id,'vote',$ok)['ok']&&!$count());
+    }
     $pdo->beginTransaction();
     preparedReplyCheck('installed status discloses only aggregate readiness and confirms a shared revision',
-        ManagerGhostReviewService::readiness($pdo)===['ready_reviewers'=>4,'distinct_next'=>1]);
+        ManagerGhostReviewService::readiness($pdo)===['ready_reviewers'=>2,'distinct_next'=>1]);
     $pdo->rollBack();
-    $a=$call(4,'queue');
-    preparedReplyCheck('four reviewers get the same frozen conversation, with no identity, votes or team details',
-        count($a['items']??[])===1&&$a===$call(5,'queue')&&$a===$call(1,'queue')&&$a===$call(8,'queue')
-        &&!str_contains(json_encode($a),'PRIVATE')&&!isset($a['roster'])&&!isset($a['votes'])&&$key($a['items'][0])===$case
-        &&array_keys($a['items'][0])===['id','revision','draft','messages','incomplete','post']);
+    $a=$call($firstId,'queue');
+    preparedReplyCheck('two assigned reviewers get the same frozen conversation, with no identity, votes or grades',
+        count($a['items']??[])===1&&$a===$call($secondId,'queue')&&$a['remaining']===1
+        &&!str_contains(json_encode($a),'PRIVATE')&&!array_intersect(['roster','votes','astra','selection','priority'],array_keys($a))
+        &&$key($a['items'][0])===$case&&array_keys($a['items'][0])===['id','revision','draft','messages','incomplete','post']);
     foreach([2,3,6,7,9,10,11,12,13] as $id){
         preparedReplyCheck('non-member cannot read or vote even with a valid revision',!$call($id,'queue')['ok']&&!$call($id,'vote',$ok)['ok']);
     }
     foreach([['comment'=>' '],['reason'=>'none'],['reason'=>''],['reason'=>null],['reason'=>['step']],
         ['verdict'=>'nice'],['comment'=>str_repeat('я',1001)],
         ['improvement'=>'example@example.org'],['revision'=>str_repeat('1',64)]] as $invalid){
-        preparedReplyCheck('invalid verdict or revision blocked',!$call(4,'vote',$invalid+$major)['ok']&&!$count());
+        preparedReplyCheck('invalid verdict or revision blocked',!$call($firstId,'vote',$invalid+$major)['ok']&&!$count());
     }
-    preparedReplyCheck('one vote creates one row, retries leave it intact and other reviewers stay blind',
-        $call(4,'vote',$major)['ok']&&!$call(4,'vote',$ok)['ok']&&$count()===1&&$call(4,'queue')['completed']===1
-        &&$call(4,'queue')['items']===[]&&$call(5,'queue')===$a&&$call(1,'queue')===$a);
-    preparedReplyCheck('second review followed by disagreement',$call(5,'vote',$ok)['ok']&&$count()===2);
+    preparedReplyCheck('one vote creates one row, retries leave it intact and the other reviewer stays blind',
+        $call($firstId,'vote',$major)['ok']&&!$call($firstId,'vote',$ok)['ok']&&$count()===1
+        &&$call($firstId,'queue')['completed']===1&&$call($firstId,'queue')['items']===[]
+        &&$call($secondId,'queue')===$a&&$assigned($team)===[$secondId]);
+    $changed=$save([1,9,10,11],1);
+    $r=$changed['cases'][0];
+    preparedReplyCheck('team change retains the prior vote and reassigns only the one outstanding place',
+        $changed['team_revision']===2&&$r['pending']===1&&count($r['waiting'])===1
+        &&array_column($r['votes'],'verdict')===['major']&&$count()===1&&count($assigned([1,9,10,11]))===1);
+    preparedReplyCheck('replacement immediately revokes both completed and pending readers, including an open ballot',
+        !$call($firstId,'queue')['ok']&&!$call($secondId,'queue')['ok']&&!$call($secondId,'vote',$ok)['ok']&&$count()===1);
+    $restored=$save($team,2);
+    preparedReplyCheck('returning reviewers keep their own progress and cannot vote twice',
+        $restored['cases'][0]['pending']===1&&$call($firstId,'queue')['completed']===1&&$call($firstId,'queue')['items']===[]
+        &&!$call($firstId,'vote',$ok)['ok']&&$call($secondId,'queue')===$a&&!$call(9,'vote',$ok)['ok']&&$count()===1);
+    preparedReplyCheck('a second independent vote closes the task even when votes differ',
+        $call($secondId,'vote',$ok)['ok']&&$count()===2&&$assigned($team)===[]
+        &&!$call($outside[0],'vote',$ok)['ok']&&$call(2,'overview')['cases'][0]['pending']===0);
+    $pdo->exec('DELETE FROM manager_ghost_astra_reviews');
     $r=$call(2,'overview')['cases'][0];
     preparedReplyCheck('without Astra a human dispute is never a model disagreement',
         array_key_exists('astra',$r)&&$r['astra']===null&&array_column($r['votes'],'agrees_astra')===[null,null]
         &&$call(2,'overview',$filter)['cases']===[]&&$astra()===['total'=>0,'shared'=>0,'differing'=>0]);
-    preparedReplyCheck('owner sees comments, disagreement and correction while remaining reviewers stay blind',
-        $r['disputed']&&$r['pending']===2&&array_column($r['votes'],'verdict')===['major','ok']
+    preparedReplyCheck('owner sees comments, disagreement and correction without asking anyone else',
+        $r['disputed']&&$r['pending']===0&&array_column($r['votes'],'verdict')===['major','ok']
         &&array_column($r['votes'],'reason')===['step','none']
         &&$r['votes'][0]['comment']===$major['comment']&&$r['votes'][0]['improvement']===$major['improvement']
-        &&$call(1,'queue')===$a&&$call(8,'queue')===$a);
-
-    $changed=$save([1,5,9,10],1);
-    $r=$changed['cases'][0];
-    preparedReplyCheck('team change retains prior votes but only current reviewers can be pending',
-        $changed['team_revision']===2&&$r['pending']===3&&count($r['waiting'])===3
-        &&array_column($r['votes'],'verdict')===['major','ok']&&$count()===2&&$call(9,'queue')===$a&&$call(10,'queue')===$a);
-    preparedReplyCheck('replacement immediately revokes both completed and pending readers, including an open ballot',
-        !$call(4,'queue')['ok']&&!$call(8,'queue')['ok']&&!$call(8,'vote',$ok)['ok']&&$count()===2);
-    $restored=$save($team,2);
-    preparedReplyCheck('returning reviewers keep their own progress and cannot vote twice',
-        $restored['cases'][0]['pending']===2&&$call(4,'queue')['completed']===1&&$call(4,'queue')['items']===[]
-        &&!$call(4,'vote',$ok)['ok']&&$call(8,'queue')===$a&&!$call(9,'vote',$ok)['ok']&&$count()===2);
-    // Keep the overview in reviewer order even when higher reviewer IDs voted earlier.
-    $pdo->exec("UPDATE manager_ghost_reviews SET reviewed_at='2025-01-01 00:00:00'");
-    preparedReplyCheck('original manager and fourth reviewer can both review',$call(1,'vote',$ok)['ok']&&$call(8,'vote',$ok)['ok']);
+        &&$assigned($team)===[]);
+    foreach($outside as $id)$historical($case,$id,$ok,$id===1);
+    $astra([$grade($jobAt(),'critical','facts')]);
     $final=$call(2,'overview')['cases'][0];
     preparedReplyCheck('four votes with participation marked and no pending tasks',
-        $count()===4&&$final['disputed']&&!$final['pending']&&$final['waiting']===[]
+        $count()===4&&$assigned($team)===[]&&$final['disputed']&&!$final['pending']&&$final['waiting']===[]
         &&array_column($final['votes'],'participant')===[true,false,false,false]);
     preparedReplyCheck('no customer, assignment owner, read marker or event mutations',
         preparedReplySourceState($pdo)===$initial&&!$pdo->inTransaction());
@@ -227,11 +285,16 @@ if(!function_exists('ghostReviewTeam')){
             !$call($actor,'queue')['ok']&&!$call($actor,'vote',$accept($old))['ok']);
     }
     $incomplete=$call(2,'overview');
+    $minorPick=$assigned([1,8]);
+    preparedReplyCheck('a minor reply has a single reviewer and another team member cannot self-assign',
+        count($minorPick)===1&&!$call($minorPick[0]===1?8:1,'vote',$accept($old))['ok']);
+    $voter=$minorPick[0];
+    $alternate=$voter===1?8:1;
     preparedReplyCheck('incomplete team retains access for remaining reviewers without silently selecting replacements',
         $incomplete['team_state']==='incomplete'&&count($incomplete['cases'])===1&&!$call(9,'queue')['ok']
-        &&$incomplete['cases'][0]['pending']===4&&$incomplete['cases'][0]['unavailable']===2
-        &&$call(1,'vote',$key($old)+['verdict'=>'minor','reason'=>'question','comment'=>'Уточнить вид страховки.'])['ok']
-        &&$call(8,'queue')['items'][0]['id']===$old['id']);
+        &&$incomplete['cases'][0]['pending']===1&&$incomplete['cases'][0]['unavailable']===0
+        &&$call($voter,'vote',$key($old)+['verdict'=>'minor','reason'=>'question','comment'=>'Уточнить вид страховки.'])['ok']
+        &&$assigned([1,8])===[]);
     preparedReplyCheck('different reason codes do not turn identical verdicts into a disagreement',
         $call(2,'overview')['cases'][0]['votes'][0]['agrees_astra']===true&&$astra()===['total'=>1,'shared'=>1,'differing'=>0]);
     $pdo->exec("INSERT INTO manager_projects VALUES(4,1); UPDATE managers SET is_active=1 WHERE id=5;
@@ -243,33 +306,42 @@ if(!function_exists('ghostReviewTeam')){
     preparedReplyCheck('changed revision hides old human and Astra verdicts while the owner still sees the case',
         $updated['id']===$old['id']&&$updated['revision']!==$old['revision']&&$updated['votes']===[]&&$updated['astra']===null
         &&$count()===1&&$astra()===['total'=>0,'shared'=>0,'differing'=>0]);
+    preparedReplyCheck('a stale Astra grade cannot release the changed version',$assigned($team)===[]);
+    $astra([$grade($job,'major','facts')]);
     preparedReplyCheck('a changed revision does not let the same reviewer grade the job twice',
-        $call(1,'queue')['items']===[]&&!$call(1,'vote',$accept($updated))['ok']&&$count()===1);
+        $call($voter,'queue')['items']===[]&&!$call($voter,'vote',$accept($updated))['ok']&&$count()===1);
     preparedReplyCheck('restricted group blocks unauthorized readers and stale ballots even with project access',
         $call(4,'queue')['items']===[]&&!$call(4,'vote',$accept($updated))['ok']
-        &&!$call(8,'vote',$accept($old))['ok']&&$call(8,'queue')['items'][0]['revision']===$updated['revision']);
-    $pdo->exec("DELETE FROM manager_group_members WHERE manager_id=8");
+        &&!$call($alternate,'vote',$accept($old))['ok']&&$call($alternate,'queue')['items'][0]['revision']===$updated['revision']
+        &&$call(2,'overview')['cases'][0]['unavailable']===1);
+    $pdo->exec('DELETE FROM manager_group_members WHERE manager_id='.$alternate);
     preparedReplyCheck('routing access is checked again on vote and owner access remains independent',
-        !$call(8,'vote',$accept($updated))['ok']&&$call(8,'queue')['items']===[]&&count($call(2,'overview')['cases'])===1);
+        !$call($alternate,'vote',$accept($updated))['ok']&&$call($alternate,'queue')['items']===[]&&count($call(2,'overview')['cases'])===1);
 
     $pdo=ghostReviewTeam();
     $pdo->exec("UPDATE manager_prepared_replies SET prepared_at='2024-01-01 10:00:00',expires_at='2024-01-02 10:00:00'");
-    $save($team,0);
-    $first=$call(1,'queue')['items'][0];
-    $generate=static function(int $id)use(&$pdo): array {
+    $pairOnly=static function()use($save): void {
+        $save([4,5,8,9],0);
+        ConversationDb::connection()->exec('UPDATE managers SET is_active=0 WHERE id IN (8,9)');
+    };
+    $pairOnly();
+    $astra([$grade($jobAt(),'major','step')]);
+    $first=$call(4,'queue')['items'][0];
+    $generate=static function(int $id,int $conversation=101)use(&$pdo): array {
         // Each input has its own webhook clock. Only prepared_at is tied for pagination.
         $now=ManagerGhostTriggerLatency::now();
         $meta=ManagerAutomaticDraftDispatch::stampWebhookMessage(['type'=>'message','_ghost_quiet_ms'=>0],$now-1,$now-2);
         $pdo->prepare("INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
-            SELECT $id,101,'inbound','customer','А если нужна страховка для спорта $id?',created_at,channel,? FROM messages WHERE id=2")
+            SELECT $id,$conversation,'inbound','customer','А если нужна страховка для спорта $id?',created_at,channel,? FROM messages WHERE id=2")
             ->execute([json_encode($meta,JSON_THROW_ON_ERROR)]);
-        $job=ManagerAutomaticDraftService::request(101,$id);
+        $job=ManagerAutomaticDraftService::request($conversation,$id);
         $run=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'clarify','draft'=>'Какие занятия запланированы?']);
         preparedReplyCheck("archive input $id completes its own primary generation",
             $run===['state'=>'ready','calls'=>1,'fallback'=>0]);
         return $run;
     };
     $run=$generate(3);
+    $astra([$grade($jobAt(3),'critical','facts')]);
     preparedReplyCheck('both expired and new Sol replies appear without preallocating votes or opening the report',
         $run['state']==='ready'&&!$count()&&$call(4,'queue')['items']===[$first]&&$call(4,'queue')['remaining']===2);
     $pdo->executed=[];
@@ -286,31 +358,50 @@ if(!function_exists('ghostReviewTeam')){
         $queue['remaining']===2&&$queue['items']===[$first]&&count($packets)===2);
     $next=$report['cases'][0];
     preparedReplyCheck('later generation cannot be voted ahead of its predecessor',
-        $next['id']!==$first['id']&&!$call(1,'vote',$accept($next))['ok']&&!$count());
+        $next['id']!==$first['id']&&!$call(4,'vote',$accept($next))['ok']&&!$count());
     $pdo->exec("UPDATE manager_ghost_modes SET result_kind='fallback' WHERE job_id IN
         (SELECT job_id FROM manager_prepared_replies WHERE latest_message_id=2)");
     preparedReplyCheck('a withdrawn earlier result does not permanently block later valid replies',
         $call(4,'queue')['items'][0]['id']===$next['id']);
     $pdo->exec("UPDATE manager_ghost_modes SET result_kind='sol'");
-    foreach($team as $id){
+    foreach([4,5] as $id){
         preparedReplyCheck('same follow-up unlocks independently after the earlier vote',
             $call($id,'vote',$accept($first))['ok']&&$call($id,'queue')['items'][0]['id']===$next['id']);
     }
-    preparedReplyCheck('matching votes do not cause a dispute',!$call(2,'overview')['cases'][1]['disputed']&&$count()===4);
+    preparedReplyCheck('matching votes do not cause a dispute',!$call(2,'overview')['cases'][1]['disputed']&&$count()===2);
     if($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'){
         $pdo->exec("CREATE TRIGGER reject_review AFTER INSERT ON manager_ghost_reviews
             BEGIN SELECT RAISE(FAIL,'simulate unavailable review store'); END");
         $run=$generate(4);
         preparedReplyCheck('vote outage cannot suppress a completed reply or mark an unsuccessful vote complete',
             $run['state']==='ready'&&$call(2,'overview')['total']===3&&!$call(4,'vote',$accept($next))['ok']
-            &&!$pdo->inTransaction()&&$count()===4&&$call(4,'queue')['items'][0]['id']===$next['id']);
+            &&!$pdo->inTransaction()&&$count()===2&&$call(4,'queue')['items'][0]['id']===$next['id']);
         $pdo->exec('DROP TRIGGER reject_review');
         preparedReplyCheck('retry after storage recovery advances the queue exactly once',
-            $call(4,'vote',$accept($next))['ok']&&$count()===5&&$call(4,'queue')['remaining']===1);
+            $call(4,'vote',$accept($next))['ok']&&$count()===3&&$call(4,'queue')['remaining']===0);
     }
 
+    $pdo=ghostReviewTeam();
+    $pairOnly();
+    $pdo->exec("INSERT INTO conversations SELECT 102,customer_id,project_key,source_id,channel,entry_channel,
+        attribution_region,attribution_campaign,status,lead_stage_key,manager_id,started_at,last_message_at,
+        closed_at,external_chat_id,is_test,customer_channel_id FROM conversations WHERE id=101");
+    $generate(3,102);
+    $generate(4);
+    $astra([$grade($jobAt(),'major','step'),$grade($jobAt(3),'critical','facts'),$grade($jobAt(4),'major','step')]);
+    $cards=$pdo->query('SELECT latest_message_id,ghost_id FROM manager_prepared_replies')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $urgent=$call(4,'queue');
+    preparedReplyCheck('critical work in another conversation outranks both older and newer major replies',
+        $urgent['remaining']===3&&$urgent['items'][0]['id']===$cards[3]&&$call(5,'queue')===$urgent
+        &&$call(4,'vote',$accept($urgent['items'][0]))['ok']&&$call(4,'queue')['items'][0]['id']===$cards[2]
+        &&$call(5,'queue')===$urgent);
+
     // Exercise pagination across tied timestamps using real synthetic worker receipts.
-    for($i=5;$i<=29;++$i)$generate($i);
+    $pdo=ghostReviewTeam();
+    $save($team,0);
+    $first=$call(2,'overview')['cases'][0];
+    $historical($first,1,$accept($first),true);
+    for($i=3;$i<=29;++$i)$generate($i);
     $pdo->exec("UPDATE manager_prepared_replies SET prepared_at='2025-01-01 00:00:00'");
     $all=$pdo->query('SELECT ghost_id FROM manager_prepared_replies ORDER BY latest_message_id DESC')->fetchAll(PDO::FETCH_COLUMN);
     $page=$call(2,'overview');
@@ -346,8 +437,7 @@ if(!function_exists('ghostReviewTeam')){
     preparedReplyCheck('completed candidates leave only the pending lane and retain their private history',
         $readPage($start)['returned']===0&&$readPage('qh.prepared.start')['returned']===25);
     foreach(array_reverse([...$page['cases'],...$last['cases']]) as $card){
-        if($card['id']!==$first['id']&&!$call(1,'vote',$accept($card))['ok'])
-            throw new RuntimeException('FAIL vote in paginated Astra archive');
+        if($card['id']!==$first['id'])$historical($card,1,$accept($card),true);
     }
     $diff=$call(2,'overview',$filter);
     preparedReplyCheck('filtered archive reports the original archive size and offers another page',
@@ -424,9 +514,11 @@ if(!function_exists('ghostReviewTeam')){
         &&$tail['records']===[]&&!$tail['has_more']&&$tail['next_cursor']===null);
 
     $pdo=ghostReviewTeam();
-    $save($team,0);
+    $pairOnly();
+    $astra([$grade($jobAt(),'major','step')]);
     $prior=$call(4,'queue')['items'][0];
     $generate(3);
+    $astra([$grade($jobAt(3),'major','step')]);
     $pdo->exec("UPDATE manager_ghost_modes SET result_kind='fallback' WHERE job_id IN
         (SELECT job_id FROM manager_prepared_replies WHERE latest_message_id=2)");
     $later=$call(4,'queue')['items'][0];
@@ -435,26 +527,60 @@ if(!function_exists('ghostReviewTeam')){
     $restored=$call(2,'overview')['cases'][1];
     preparedReplyCheck('restored earlier card is unavailable for users who graded the follow-up',
         !$call(4,'vote',$accept($prior))['ok']&&$call(4,'queue')['items']===[]
-        &&$restored['unavailable']===1&&count($restored['waiting'])===3);
+        &&$restored['unavailable']===1&&count($restored['waiting'])===1);
+
+    $pdo=ghostReviewTeam();
+    $sample($jobAt(),false);
+    $save($team,0);
+    $astra([$grade($jobAt(),'ok','none')]);
+    $miss=$call(2,'overview')['cases'][0];
+    preparedReplyCheck('an ordinary ok outside the control sample is archived without any ballot',
+        $miss['selection']==='skipped'&&$miss['pending']===0&&$miss['waiting']===[]
+        &&$assigned($team)===[]&&!$call(4,'vote',$accept($miss))['ok']&&!$count());
+    $historical($miss,1,$major,true);
+    $retry=$assigned($team);
+    $review=$call(2,'overview')['cases'][0];
+    preparedReplyCheck('even outside the sample a single dissent opens one independent review',
+        count($retry)===1&&$retry[0]!==1&&$review['selection']==='disagreement'
+        &&$review['pending']===1&&count($review['waiting'])===1);
+    $uncertain=['verdict'=>'insufficient'];
+    preparedReplyCheck('optional feedback about missing data still protects private information',
+        ($call($retry[0],'vote',$key($miss)+$uncertain+['comment'=>'example@example.org'])['error']??'')==='invalid_vote'
+        &&$count()===1);
+    preparedReplyCheck('missing data needs no explanation but consumes the second place',
+        $call($retry[0],'vote',$key($miss)+$uncertain)['ok']&&$count()===2&&$assigned($team)===[]
+        &&$call(2,'overview')['cases'][0]['astra']['insufficient']===1);
+
+    $pdo=ghostReviewTeam();
+    $save($team,0);
+    $astra([$grade($jobAt(),'minor','style')]);
+    $single=$assigned($team);
+    $minor=$call(2,'overview')['cases'][0];
+    $explanation='Недостаточно данных о запросе.';
+    preparedReplyCheck('explaining missing evidence for a minor issue does not create a disagreement or more work',
+        count($single)===1&&$minor['selection']==='minor'&&$minor['pending']===1
+        &&$call($single[0],'vote',$key($minor)+$uncertain+['comment'=>$explanation])['ok']
+        &&$call(2,'overview')['cases'][0]['votes'][0]['comment']===$explanation
+        &&$assigned($team)===[]&&$call(2,'overview',$filter)['cases']===[]);
 
     // An invited administrator has a report independent of their own ballot.
     $pdo=ghostReviewTeam();
+    $sample($jobAt(),true);
     $generate(3);
     $pdo->exec('ALTER TABLE customer_channels ADD COLUMN external_chat_id VARCHAR(50) NULL');
     $quality=new MonthlyReplyQualityReadService($pdo,null,static fn()=>str_repeat('k',32));
     $mixed=[1,2,12,13];
-    $emptyReport=static fn(array $item)=>$item['blind']===false&&$item['votes']===[]&&count($item['waiting'])===4
-        &&$item['disputed']===false&&$item['unavailable']===0&&$item['pending']===4&&$item['astra']===null;
+    $emptyReport=static fn(array $item)=>$item['blind']===false&&$item['votes']===[]&&$item['waiting']===[]&&$item['selection']==='awaiting_astra'
+        &&$item['disputed']===false&&$item['unavailable']===0&&$item['pending']===0&&$item['astra']===null;
     $saved=$save($mixed,0);
-    preparedReplyCheck('three administrators and one manager can review the same archive',
+    preparedReplyCheck('three administrators and one manager have team access before the first grade',
         $saved['ok']&&$saved['reviewer']===true&&$rosterIds($saved,true)===$mixed&&$saved['total']===2
         &&$emptyReport($saved['cases'][0])&&$emptyReport($saved['cases'][1])&&!$call(1,'overview')['ok']&&!$save($team,1,1)['ok']);
     $pdo->beginTransaction();
-    preparedReplyCheck('all four mixed-role reviewers have the same next revision',
-        ManagerGhostReviewService::readiness($pdo)===['ready_reviewers'=>4,'distinct_next'=>1]);
+    preparedReplyCheck('no reviewer receives an ungraded case',
+        ManagerGhostReviewService::readiness($pdo)===['ready_reviewers'=>0,'distinct_next'=>0]);
     $pdo->rollBack();
-    $queue=$call(1,'queue');
-    $first=$queue['items'][0];
+    $first=$saved['cases'][1];
     $jobs=$pdo->query('SELECT job_id FROM manager_prepared_replies ORDER BY latest_message_id')->fetchAll(PDO::FETCH_COLUMN);
     $match=$grade($jobs[0],'ok','none');
     $unknown=$grade($jobs[1],'insufficient','evidence');
@@ -474,10 +600,16 @@ if(!function_exists('ghostReviewTeam')){
         $unvoted['reviewer']===true&&array_column($unvoted['cases'],'blind')===[false,false]
         &&array_column(array_column($unvoted['cases'],'astra'),'verdict')===['insufficient','ok']
         &&$call(2,'overview',$filter)['cases']===[]&&!$call(1,'overview',$filter)['ok']
-        &&$call(1,'queue')===$queue&&!$count());
-    preparedReplyCheck('selected administrators get the same blind ballot as the manager',
-        $queue===$call(2,'queue')&&$queue===$call(12,'queue')&&$queue===$call(13,'queue')&&!$count()
+        &&array_column($unvoted['cases'],'selection')===['skipped','sample']
+        &&array_column($unvoted['cases'],'pending')===[0,1]&&!$count());
+    $draw=$assigned($mixed);
+    preparedReplyCheck('the control sample goes to one independent administrator before the case owner',
+        count($draw)===1&&$draw[0]!==1&&$assigned($mixed)===$draw
         &&$differences(2,$pendingStart)['records']===[]);
+    $queue=$call($draw[0],'queue');
+    $pdo->exec('UPDATE managers SET is_active=0 WHERE id IN (2,12,13)');
+    preparedReplyCheck('the owner can cover an unavailable team and sees the same blind ballot',
+        $queue===$call(1,'queue')&&$key($queue['items'][0])===$key($first)&&!$count());
     foreach(['minor','major','critical'] as $verdict){
         foreach(['','  ','...','example@example.org'] as $comment){
             $bad=$key($first)+['verdict'=>$verdict,'comment'=>$comment];
@@ -486,11 +618,15 @@ if(!function_exists('ghostReviewTeam')){
         }
     }
     $correction=$key($first)+['verdict'=>'major','comment'=>$major['comment'],'improvement'=>$major['improvement']];
-    preparedReplyCheck('one manager vote is sufficient for an administrator to inspect a disagreement',
-        $call(1,'vote',$correction)['ok']&&$count()===1
+    preparedReplyCheck('the assigned manager can explain a correction',$call(1,'vote',$correction)['ok']&&$count()===1);
+    $pdo->exec('UPDATE managers SET is_active=1 WHERE id IN (2,12,13)');
+    $recheck=$assigned($mixed);
+    preparedReplyCheck('one dissent on a control sample opens a single blind recheck and an immediate admin report',
+        count($recheck)===1&&$recheck[0]!==1&&$call($recheck[0],'queue')===$queue
         &&$call(2,'overview',$filter)['cases'][0]['votes'][0]['comment']===$major['comment']
-        &&$differences(2)['records'][0]['votes'][0]['agrees_astra']===false
-        &&$call(2,'queue')===$queue&&$count()===1);
+        &&$differences(2)['records'][0]['votes'][0]['agrees_astra']===false&&$count()===1);
+    $secondId=$recheck[0];
+    $others=array_values(array_diff([2,12,13],[$secondId]));
     $pending=$differences(2,$pendingStart)['records'][0];
     $beforeAnalysis=$call(2,'overview',$filter)['cases'][0];
     preparedReplyCheck('an unanswered dispute is pending for its exact feedback version',
@@ -523,9 +659,9 @@ if(!function_exists('ghostReviewTeam')){
         &&$done['analysis_version']===$row[3]&&$done['analysis_ready']===true&&$differences(2,$pendingStart)['records']===[]
         &&!str_contains(json_encode($done,JSON_UNESCAPED_UNICODE),$row[5])&&!isset($done['analysis'])
         &&array_replace($current,['analysis'=>null])===$beforeAnalysis&&!$call(1,'overview',$filter)['ok']
-        &&$call(2,'queue')===$queue&&$count()===1&&preparedReplySourceState($pdo)===$before);
+        &&$call($secondId,'queue')===$queue&&$count()===1&&preparedReplySourceState($pdo)===$before);
     preparedReplyCheck('reviewers can save a single verdict with a comment only when needed',
-        $call(12,'vote',$key($first)+['verdict'=>'ok'])['ok']&&$count()===2);
+        $call($secondId,'vote',$key($first)+['verdict'=>'ok'])['ok']&&$count()===2);
     $after=$call(12,'overview');
     $visible=$after['cases'][1];
     $model=$visible['astra'];
@@ -537,9 +673,9 @@ if(!function_exists('ghostReviewTeam')){
         &&$model['compared']===2&&$model['different']===1&&$model['insufficient']===0
         &&array_column($visible['votes'],'agrees_astra')===[false,true]);
     preparedReplyCheck('the same disagreement is visible with or without a personal vote',
-        $call(2,'overview',$filter)['cases']===[$visible]&&$call(12,'overview',$filter)['cases']===[$visible]);
-    $unvoted=$differences(2);
-    $shared=$differences(12);
+        $call($others[0],'overview',$filter)['cases']===[$visible]&&$call($secondId,'overview',$filter)['cases']===[$visible]);
+    $unvoted=$differences($others[0]);
+    $shared=$differences($secondId);
     $card=$shared['records'][0];
     $votes=$card['votes'];
     preparedReplyCheck('a later vote hides outdated advice and reopens only that version for analysis',
@@ -568,35 +704,34 @@ if(!function_exists('ghostReviewTeam')){
         &&$count()===2&&!$pdo->inTransaction());
     preparedReplyCheck('the regular archive includes both voted and unvoted cases',
         $after['reviewer']===true&&$after['cases'][0]['blind']===false&&$visible['blind']===false&&$visible['disputed']
-        &&$visible['pending']===2&&array_column($visible['votes'],'verdict')===['major','ok']
+        &&$visible['pending']===0&&$visible['waiting']===[]&&array_column($visible['votes'],'verdict')===['major','ok']
         &&$visible['votes'][0]['comment']===$major['comment']);
-    preparedReplyCheck('reading a full report does not disclose votes or disagreements in pending ballots',
+    preparedReplyCheck('reading a full report cannot open a third ballot',
         $call(2,'overview')===$after&&$call(13,'overview')===$after
-        &&$call(2,'queue')===$queue&&$call(13,'queue')===$queue&&$count()===2);
+        &&$assigned($mixed)===[]&&!$call($others[0],'vote',$accept($first))['ok']&&$count()===2);
     preparedReplyCheck('a refreshed judgement can agree with Astra and part of the team',
         $analyze([$analysisRow($card,'ok')])['inserted']===1
         &&$call(12,'overview')['cases'][1]['analysis']['side']==='both'
-        &&$differences(2,$pendingStart)['records']===[]&&$call(13,'queue')===$queue);
-    $uncertain=['verdict'=>'insufficient'];
-    preparedReplyCheck('optional feedback about missing data still protects private information',
-        !$call(13,'vote',$key($first)+$uncertain+['comment'=>'example@example.org'])['ok']&&$count()===2);
-    preparedReplyCheck('a reviewer may mark missing data without another choice or a comment',
-        $call(2,'vote',$accept($first))['ok']&&$call(13,'vote',$key($first)+$uncertain)['ok']&&!$call(2,'vote',$accept($first))['ok']
-        &&count($call(2,'overview')['cases'][1]['votes'])===4&&$count()===4);
+        &&$differences(2,$pendingStart)['records']===[]&&$assigned($mixed)===[]);
+    $historical($first,$others[0],$accept($first));
+    $historical($first,$others[1],$uncertain);
     $reviewed=$call(2,'overview')['cases'][1];
-    preparedReplyCheck('human insufficient counts separately without contributing agreement or disagreement',
-        $reviewed['astra']['compared']===3&&$reviewed['astra']['different']===1&&$reviewed['astra']['insufficient']===1
-        &&array_column($reviewed['votes'],'agrees_astra')===[false,true,true,null]);
-    $second=$call(2,'queue')['items'][0];
-    preparedReplyCheck('only the report reveals the next vote, not the next ballot',
-        $call(1,'vote',$key($second)+$major)['ok']
-        &&$call(2,'overview')['cases'][0]['votes'][0]['comment']===$major['comment']
-        &&$call(2,'queue')['items']===[$second]);
+    $agreements=array_column($reviewed['votes'],'agrees_astra');
+    preparedReplyCheck('all prior votes remain visible and human insufficient counts separately',
+        count($reviewed['votes'])===4&&$count()===4&&$assigned($mixed)===[]
+        &&$reviewed['astra']['compared']===3&&$reviewed['astra']['different']===1&&$reviewed['astra']['insufficient']===1
+        &&$agreements[0]===false&&count(array_keys($agreements,true,true))===2&&count(array_keys($agreements,null,true))===1);
+    $second=$after['cases'][0];
+    preparedReplyCheck('Astra insufficient does not permit a direct vote',
+        !$call(1,'vote',$key($second)+$major)['ok']&&$count()===4);
+    $historical($second,1,$major,true);
+    preparedReplyCheck('prior feedback on a skipped case remains visible only in the report',
+        $call(2,'overview')['cases'][0]['votes'][0]['comment']===$major['comment']&&$assigned($mixed)===[]);
     $changed=$save([1,4,12,13],1,12);
     preparedReplyCheck('saving the team returns the same full report to a selected administrator',
         $changed['reviewer']===true&&array_column($changed['cases'],'blind')===[false,false]
         &&$changed['cases'][0]['votes'][0]['comment']===$major['comment']
-        &&$changed===$call(12,'overview')&&$call(12,'queue')['items']===[$second]);
+        &&$changed===$call(12,'overview')&&$call(12,'queue')['items']===[]);
     $former=$call(2,'overview');
     $inconclusive=$former['cases'][0];
     preparedReplyCheck('team changes preserve prior comparisons and Astra insufficient never counts as disagreement',
@@ -607,16 +742,14 @@ if(!function_exists('ghostReviewTeam')){
     $shared=$differences(2);
     preparedReplyCheck('insufficient ratings alone never create a second private disagreement',
         !$shared['has_more']&&array_column($shared['records'],'record_id')===[$jobs[0]]&&count($shared['records'][0]['votes'])===4);
-    preparedReplyCheck('replaced administrator keeps report access but loses queue and an already open ballot',
+    preparedReplyCheck('replaced administrator keeps only report access',
         $former['reviewer']===false&&$former['cases'][0]['blind']===false&&$former['cases'][0]['votes'][0]['comment']===$major['comment']
         &&!$call(2,'queue')['ok']&&!$call(2,'vote',$accept($second))['ok']&&$count()===5);
     $pdo->exec('UPDATE manager_projects SET project_id=2 WHERE manager_id=13');
     preparedReplyCheck('losing project access revokes both selected reviewer and administrator capabilities',
         !$call(13,'overview')['ok']&&!$save($team,2,13)['ok']&&!$call(13,'queue')['ok']
         &&!$call(13,'vote',$accept($second))['ok']&&$count()===5);
-    $explanation='Недостаточно данных о запросе.';
-    preparedReplyCheck('a reviewer may explain which evidence is missing',
-        $call(12,'vote',$key($second)+$uncertain+['comment'=>$explanation])['ok']);
+    $historical($second,12,$uncertain+['comment'=>$explanation]);
     $both=$call(12,'overview')['cases'][0];
     preparedReplyCheck('two insufficient verdicts yield no agreement, only the human one is counted',
         $both['votes'][1]['comment']===$explanation
