@@ -34,7 +34,7 @@ class PromotedHotelPriceWriter {
     }
 }
 foreach(['monitor-price-after-collection.php'=>['hook_attempt_photo','hook_attempt_telegram_caption','hook_attempt_post_readback'],
-         'monitor-price-delivery.php'=>['delivery_reason','delivery_guard','delivery_confirm_telegram','delivery_edit_once','delivery_public_lag']] as $file=>$names){
+         'monitor-price-delivery.php'=>['delivery_reason','delivery_guard','delivery_telegram_blocked','delivery_telegram_refusal','delivery_confirm_telegram','delivery_edit_once','delivery_public_lag']] as $file=>$names){
     $source=file_get_contents(__DIR__.'/'.$file);
     foreach($names as $name){
         $start=strpos($source,'function '.$name.'(');
@@ -155,3 +155,24 @@ delivery_guard(function()use(&$state,&$out,$registry){
 },$out,'telegram',2);
 check($out['channel_delivery']['telegram']['rate_limited'] && $out['channel_delivery']['telegram']['retry_after']===31
     && isset($state['telegram_pending'][2]) && $reads===3,'429 replay');
+
+$restart=[];
+check(end($saved)['telegram_retry_until']===1932
+    && delivery_telegram_blocked(end($saved),$restart,1931)
+    && $restart['channel_delivery']['telegram']['retry_after']===1
+    && !delivery_telegram_blocked(end($saved),$restart,1932),'restart lost retry_after');
+check(delivery_telegram_blocked(['telegram_retry_until'=>null],$restart,2300),'malformed cooldown passed');
+$state=['telegram_pending'=>[2=>['operation'=>'original','manifest_hash'=>'manifest']]];
+$child['posts'][0]['provider_response']=['http'=>200,'data'=>['error_code'=>429]];
+$saved=[];$out=[];$writes=0;
+delivery_guard(function()use(&$state,&$out,$registry,&$writes,$clock){
+    delivery_edit_once(2,$registry,$state,null,$out,$clock+10,static function()use(&$writes){
+        ++$writes;throw new RuntimeException('hook_child_failed_read_original_journal');
+    });
+},$out,'telegram',2);
+check($writes===1 && $reads===3 && count($saved)===1 && $saved[0]['telegram_retry_until']===$clock+61
+    && isset($state['telegram_pending'][2]) && $out['channel_delivery']['telegram']['rate_limited'],'late 429 lost or replayed');
+$child['manifest_hash']='other';
+delivery_telegram_refusal($child,$state['telegram_pending'][2],$state,null,$out);
+check(count($saved)===1,'unrelated child changed journal');
+echo "Telegram 429 cooldown passed (restart, malformed state, late refusal and manifest)\n";

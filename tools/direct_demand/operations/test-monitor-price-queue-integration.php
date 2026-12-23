@@ -80,7 +80,7 @@ function delivery_telegram($row,$snapshot,$price,&$state,$lock,$installed,$recei
 // Load the actual functions in this namespace so the pass cannot reach a real writer.
 $driver=file_get_contents(__DIR__.'/monitor-price-delivery.php');
 foreach(['delivery_reason','delivery_guard','delivery_held','delivery_newer','delivery_public_lag',
-    'delivery_queue_observation','delivery_queue_snapshot','delivery_order_telegram','delivery_telegram_pacer','delivery_admit_batch','delivery_xml_batches',
+    'delivery_queue_observation','delivery_queue_snapshot','delivery_order_telegram','delivery_resume_fifo','delivery_finish_turn','delivery_telegram_pacer','delivery_telegram_blocked','delivery_admit_batch','delivery_xml_batches',
     'delivery_route_reader','delivery_select_minima','hook_deliver_channels'] as $name){
     $start=strpos($driver,'function '.$name.'(');
     check($start!==false,$name);
@@ -278,7 +278,7 @@ function delivery_telegram($row,$snapshot,$price,&$state,$lock,$installed,$recei
     $checked[]=$reload($id)['id'];
 }
 $source=file_get_contents(__DIR__.'/monitor-price-delivery.php');
-foreach(['delivery_reason','delivery_guard','delivery_held','delivery_hotel_ready','delivery_admit_batch','delivery_xml_batches','delivery_order_telegram','delivery_telegram_pacer','delivery_route_reader','delivery_select_minima','hook_deliver_channels'] as $name){
+foreach(['delivery_reason','delivery_guard','delivery_held','delivery_hotel_ready','delivery_admit_batch','delivery_xml_batches','delivery_order_telegram','delivery_resume_fifo','delivery_finish_turn','delivery_telegram_pacer','delivery_telegram_blocked','delivery_route_reader','delivery_select_minima','hook_deliver_channels'] as $name){
     $start=strpos($source,'function '.$name.'(');
     check($start!==false,$name);
     eval('namespace '.__NAMESPACE__.'; use DateTimeImmutable; use RuntimeException; use Throwable; use Closure; '.
@@ -363,4 +363,26 @@ check($visits===[4,1,2,5] && $state['telegram_checked'][1]===1050 && $state['tel
 check($state['telegram_pending']===[2=>['operation'=>'held']] && !$out['channel_delivery']['max']['post_writes'],
     'held child or sibling changed');
 echo "Previous Telegram receipts keep the current offer in order\n";
+$fifoArgs=[$receipt,$policy,$subset,$permit];
 require __DIR__.'/test-monitor-price-minima.php';
+[$receipt,$policy,$subset,$permit]=$fifoArgs;
+
+// A real pass in separate mode checkpoints before any edit and leaves
+// the previous child intact. A provider cooldown survives a new process.
+function hook_append($lock,$state):void {$GLOBALS['checkpoints'][]=$state;}
+define('PRICE_SEPARATE_VERIFY',true);
+$visits=$requests=$checkpoints=[];
+$queueClock=1050;
+$case='prior_turn';
+$state=['nightly_cycle'=>['state'=>'started','collector_run_id'=>'A','native_receipt_sha256'=>$receipt['receipt_sha256']],
+    'telegram_waiting_ids'=>[5,4,2,1],'telegram_pending'=>[2=>['operation'=>'held']],'telegram_retry_until'=>1060];
+foreach([1050,1061] as $at){
+    $queueClock=$at;
+    $out=['scanned_pairs'=>0];
+    hook_deliver_channels($subset,new DateTimeImmutable(),$policy,$state,null,'',$receipt,$permit,$out,
+        static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true)));
+    check($state['telegram_pending']===[2=>['operation'=>'held']],'publisher touched pending');
+    if($at===1050)check(!$visits && $state['telegram_waiting_ids']===[5,4,2,1],'lost cooldown');
+}
+check(count($checkpoints)===2 && $visits===[5,4,1] && $state['telegram_waiting_ids']===[2],'separate FIFO');
+echo "Independent FIFO and pending isolation OK\n";

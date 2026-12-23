@@ -309,7 +309,8 @@ foreach(['ok','timeout','bad_output','missing','partial','drift','wrong_hash','d
     }catch(RuntimeException $e){
         hook_need(!$accepted && $state===$initial && !$appends,'unexpected settlement');
     }
-    hook_need($writes===1 && $lookups===(in_array($fault,['authority','deadline'],true)?[]:[$operation]),'repeated edit');
+    if($fault==='deadline')hook_need($calls===[],'late public read');
+    hook_need($writes===1 && $lookups===($fault==='authority'?[]:[$operation]),'repeated edit');
 }
 $original=$complete;
 foreach(['other','target'] as $status){

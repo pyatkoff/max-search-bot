@@ -158,7 +158,7 @@ function monitor_hook_prepare_history($stream,string $path,string $bundleSha,?in
  * rebuild from the original journal. No reader accepts an old SHA directly. */
 function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,string $installed):?array
 {
-    $previous='004ed6f55dd84ed69bc424cd83fd7db8d9cd9d0f9bfa3e4fbaddcc2ea316ef76';
+    $previous='e10aa6fc46863ab0c1065cfa2f253488fde0c7f26a68b05246f7400fc05c8189';
     if ($bundleSha===$previous || realpath($installed)!==$installed || !is_file($installed)) return null;
     $source=file_get_contents($installed,false,null,0,2000001);
     if (!is_string($source) || strlen($source)>2000000 || hash('sha256',$source)!==$bundleSha

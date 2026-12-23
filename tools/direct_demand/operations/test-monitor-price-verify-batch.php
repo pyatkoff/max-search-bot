@@ -1,0 +1,115 @@
+<?php
+declare(strict_types=1);
+// No publisher, supplier, production database, credentials, clock or network.
+namespace PriceVerificationTest;
+use RuntimeException;
+use LogicException;
+
+if(PHP_SAPI!=='cli')exit(1);
+define('PRICE_SEPARATE_VERIFY',true);
+function check(bool $ok,string $why):void {if(!$ok)throw new LogicException($why);}
+function hook_need(bool $ok,string $why):void {if(!$ok)throw new RuntimeException($why);}
+function time():int {global $clock;return $clock;}
+function sleep(int $seconds):int {throw new LogicException('blocking sleep');}
+function hook_load_telegram_reader():void {}
+function monitor_price_time($at):int {return strtotime($at);}
+function hook_journal($op):?array {global $logs;return $logs[$op]??null;}
+function hook_measure(&$out,$name,$fn):mixed {check($name==='telegram_readback','unexpected action');return $fn();}
+function hook_append($lock,$state):void {global $saved;check(is_resource($lock),'lock lost');$saved[]=$state;}
+function monitor_hook_fixed_child_error(string $error):string{return $error;}
+class ConversationDb {static function connection(){return null;}}
+class ChannelPostRegistryService {
+    function publication(int $id):array {global $posts;return $posts[$id];}
+}
+class ChannelPostButtonTransport {static function buttonUrl($post):string {return 'button';}}
+class PromotedHotelPriceWriter {
+    static function publicBytes(string $url):string {
+        global $reads,$html,$clock,$delay;
+        $reads[]=$url;
+        $clock+=$delay;
+        return $html;
+    }
+}
+foreach(['monitor-price-after-collection.php'=>['hook_attempt_photo','hook_attempt_telegram_caption','hook_attempt_post_readback'],
+         'monitor-price-delivery.php'=>['delivery_reason','delivery_guard','delivery_telegram_refusal','delivery_confirm_telegram','delivery_verify_batch']] as $file=>$names){
+    $source=file_get_contents(__DIR__.'/'.$file);
+    foreach($names as $name){
+        $start=strpos($source,'function '.$name.'(');
+        check($start!==false,$name);
+        eval('namespace '.__NAMESPACE__.'; use DOMDocument; use DOMXPath; use RuntimeException; use Throwable; use Closure; '.
+            substr($source,$start,strpos($source,"\n}",$start)-$start+2));
+    }
+}
+$lock=fopen('php://temp','w+b');
+foreach(['batch','early','deadline','slow','missing child','changed child','wrong url','version drift','target drift',
+    'wrong price','wrong time','wrong record','hold','stale','crash','bounded','bad button','wrong post','replaced intent'] as $case){
+    $clock=1800000000;
+    $registry=new ChannelPostRegistryService();
+    $state=['telegram_waiting_ids'=>[987],'nightly_cycle'=>['state'=>'completed']];
+    $roster=$logs=$posts=$out=$reads=$saved=[];
+    $html='';$delay=0;
+    foreach($case==='batch'||$case==='bounded'?[131,132]:[131] as $tv){
+        $url='https://t.me/any_toour/'.$tv;
+        $record=hash('sha256','id'.$tv);$op='commercial-monitor-price-h'.$tv.'-'.$record;
+        $roster[]=['tourvisor_hotel_id'=>$tv,'posts'=>['telegram'=>$url]];
+        $plan=['publication_id'=>$tv,'version_id'=>10,'mid'=>(string)$tv,'url'=>$url,'photo'=>['telegram','photo'],
+            'button'=>'button','old'=>hash('sha256','old'),'target'=>hash('sha256','target'.$tv)];
+        $mark=['price'=>10000+$tv,'observed_at'=>gmdate('c',$clock-500),'record_id'=>$record];
+        $manifest=hash('sha256','manifest'.$tv);
+        $source=hash('sha256','source'.$tv);
+        $state['telegram_pending'][$tv]=['operation'=>$op,'manifest_hash'=>$manifest,'mark'=>$mark+['at'=>gmdate('c',$clock)],
+            'receipt_sha256'=>$source,'plan'=>$plan,'until'=>$clock+15];
+        $posts[$tv]=['project_key'=>'anytour','platform'=>'telegram','state'=>'sent','external_message_id'=>(string)$tv,'version_id'=>11,
+            'snapshot'=>['post_url'=>$url,'text'=>'target'.$tv,'metadata'=>['monitor_price_record_id'=>$record],
+                'attachments'=>[['type'=>'image','provider'=>'telegram','file_unique_id'=>'photo']]]];
+        $receipt=['platform'=>'telegram','body_photo_button_verified'=>true,'existing_message_reused'=>true,
+            'text_sha256'=>$plan['target'],'version_id'=>11,'previous_version_id'=>10,'publication_id'=>$tv,
+            'message_id'=>(string)$tv,'post_url'=>$url,'monitor_price'=>$mark];
+        $logs[$op]=['manifest_hash'=>$manifest,'complete'=>true,'posts'=>[['state'=>'confirmed','receipt'=>$receipt]]];
+        delivery_confirm_telegram($tv,$registry,$state,$lock,$out);
+        check(isset($state['telegram_verify'][$tv]) && !$reads && !$saved,'inline read or confirmation');
+        $html.='<article data-post="any_toour/'.$tv.'"><div class="tgme_widget_message_text">target'.$tv.
+            '</div><a class="tgme_widget_message_photo_wrap"></a><a class="tgme_widget_message_inline_button" href="button">✈️ Узнать стоимость тура</a></article>';
+    }
+    $state=json_decode(json_encode($state,JSON_THROW_ON_ERROR),true,64,JSON_THROW_ON_ERROR);
+    $clock+=$case==='early'?299:335;
+    if($case==='missing child')$logs=[];
+    if($case==='changed child')$logs[$op]['other']=true;
+    if($case==='wrong url')$roster[0]['posts']['telegram'].='9';
+    if($case==='version drift')$posts[$tv]['version_id']++;
+    if($case==='target drift')$posts[$tv]['snapshot']['text']='other';
+    if($case==='wrong record')$posts[$tv]['snapshot']['metadata']['monitor_price_record_id']='bad';
+    if($case==='hold')$state['holds'][$tv]=['operation'=>$op];
+    if($case==='replaced intent')$state['telegram_pending'][$tv]['receipt_sha256']=str_repeat('f',64);
+    if(in_array($case,['crash','wrong price','wrong time'],true))unset($state['telegram_verify']);
+    if($case==='wrong price')$logs[$op]['posts'][0]['receipt']['monitor_price']['price']++;
+    if($case==='wrong time')$logs[$op]['posts'][0]['receipt']['monitor_price']['observed_at']='bad';
+    if($case==='bad button')$html=str_replace('href="button"','href="other"',$html);
+    if($case==='wrong post')$html=str_replace('any_toour/131','any_toour/132',$html);
+    if($case==='stale')$html=str_replace('target131','old',$html);
+    if($case==='slow')$delay=300;
+    $out=[];$before=$state;
+    delivery_verify_batch($roster,$state,$lock,$out,$clock+($case==='deadline'?45:500),$case==='bounded'?1:250);
+    check($before['telegram_waiting_ids']===$state['telegram_waiting_ids'] && $before['nightly_cycle']===$state['nightly_cycle'],'sibling changed');
+    $result=$out['telegram_verification'];
+    if(in_array($case,['batch','crash','bounded'],true)){
+        $ids=$case==='batch'?[131,132]:[131];
+        check(array_keys($result['verified'])===$ids && count($saved)===count($ids) && count($reads)===1,'unexpected reads '.$case);
+        check(array_keys($state['telegram_pending'])===($case==='bounded'?[132]:[]),'pending lost '.$case);
+        check($result['public_gets']===1 && $result['verified'][131]['receipt_sha256']===hash('sha256','source131'),'source binding');
+        if($case==='batch'){
+            $next=[];
+            delivery_verify_batch($roster,$state,$lock,$next,$clock+300);
+            check($next['telegram_verification']['checked']===0 && count($reads)===1 && count($saved)===2,'confirmation replay');
+        }
+    }else{
+        check(!isset($result['verified']) && $state['telegram_pending']===$before['telegram_pending'],'false confirmation '.$case);
+        if($case==='stale'){
+            check($state['telegram_verify'][$tv]['due']===1800000900 && count($saved)===1,'lag not deferred');
+            $clock=1800000900;$html=str_replace('>old<','>target131<',$html);$next=[];
+            delivery_verify_batch($roster,$state,$lock,$next,$clock+60);
+            check(count($reads)===2 && count($saved)===2 && !$state['telegram_pending'],'stale retry');
+        }else check(!$saved && $before===$state,'extra append '.$case);
+    }
+}
+echo "19 independent Telegram batch verification cases passed\n";
