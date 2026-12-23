@@ -1128,25 +1128,33 @@ test('Native Ghost Text diagnostics ignore invalid or unauthorized drafts and re
   clean(state);
 });
 test('Native Ghost Text diagnostics keep first visibility time through lost receipts and report visible only once',async({page})=>{
-  await page.clock.install();
   let release,attempts=0;
   const held=new Promise(resolve=>{release=resolve});
   const state=await setup(page,{nativeGhost:true,ghostDiagnostics:true,
     ghostEvent:data=>data.event==='shown'&&++attempts===1?held:{ok:true,recorded:false}});
   const events=()=>state.calls.filter(x=>x.action==='ghost_text_event'&&x.event!=='observed'),names=()=>events().map(x=>x.event);
-  await page.evaluate(()=>document.body.appendChild(document.createElement('dialog')).showModal());
+  // Advance only the monotonic timer used for the measurement. Leave browser
+  // painting and the modal's focus transitions on their native frame clock.
+  await page.evaluate(()=>{
+    let now=Math.ceil(performance.now());
+    Object.defineProperty(performance,'now',{configurable:true,value:()=>now});
+    window.advanceRenderTime=ms=>{now+=ms};
+    document.body.appendChild(document.createElement('dialog')).showModal();
+  });
   await refreshGhost(page,state,35);
   await expect.poll(names).toEqual(['received','blocked']);
   expect(events()[1].reason).toBe('covered');
-  await page.clock.fastForward(1100);
-  await page.locator('dialog:modal').evaluate(node=>node.remove());
+  await page.locator('dialog:modal').evaluate(node=>{
+    window.advanceRenderTime(1100);
+    node.remove();
+  });
   try{
     await expect.poll(names).toEqual(['received','blocked','shown']);
-    await page.clock.fastForward(900);
+    await page.evaluate(()=>window.advanceRenderTime(900));
   }finally{release({ok:true,recorded:false})}
   await expect.poll(names).toEqual(['received','blocked','shown','shown','visible']);
   const [,,first,retry,visible]=events();
-  expect(first.render_ms).toBeGreaterThanOrEqual(1100);
+  expect(first.render_ms).toBe(1100);
   expect(Number.isInteger(first.render_ms)).toBe(true);
   expect(retry).toEqual(first);
   const {foreground_ms,...rest}=first;
