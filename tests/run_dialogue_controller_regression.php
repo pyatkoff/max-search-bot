@@ -413,8 +413,15 @@ PHP
                 $check('only a partial departure pair can prompt for a full city: '.$other,
                     DepartureCityResolver::resolveFieldAlternatives($other), []);
             }
-            $native = static function (string $platform, int $user, int $mid, string $text) use ($maxMessenger, $telegramMessenger): void {
-                IntegrationRegistry::useMessenger($platform === 'max' ? $maxMessenger : $telegramMessenger);
+            $recordingMessenger=static function(string $platform,callable $onSend): MessengerInterface {
+                if ($platform==='max') return new MaxMessengerAdapter($onSend,$onSend);
+                return new TelegramMessengerAdapter(
+                    static fn(string $method,array $payload): bool => $onSend($payload['chat_id'],$payload['text'],
+                        json_decode($payload['reply_markup']??'{}',true)['inline_keyboard']??[]));
+            };
+            $native = static function (string $platform, int $user, int $mid, string $text, ?callable $onSend=null) use ($maxMessenger, $telegramMessenger, $recordingMessenger): void {
+                $messenger=$onSend ? $recordingMessenger($platform,$onSend) : ($platform==='max'?$maxMessenger:$telegramMessenger);
+                IntegrationRegistry::useMessenger($messenger);
                 if ($platform === 'max') {
                     (new IncomingUpdateDispatcher())->dispatch(MaxIncomingAdapter::fromUpdate([
                         'update_type'=>'message_created', 'message'=>['sender'=>['user_id'=>$user],
@@ -423,7 +430,7 @@ PHP
                 } else {
                     TelegramWebhookHandler::dispatchUpdate(['update_id'=>$mid, 'message'=>[
                         'message_id'=>$mid, 'from'=>['id'=>$user], 'chat'=>['id'=>$user, 'type'=>'private'], 'text'=>$text,
-                    ]], null, $telegramMessenger);
+                    ]], null, $messenger);
                 }
             };
             $mid = 960000;
@@ -492,6 +499,115 @@ PHP
                     [(int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id={$id} AND event_type='manager_request'")->fetchColumn(),
                      count(array_slice($sent,$sentBefore)),str_contains(implode(' ',array_column(array_slice($sent,$sentBefore),'text')),'Какая ориентировочная дата вылета')],[1,1,false]);
             }
+
+            // Acknowledging a pair of dates does not identify a departure city or choose a period.
+            V2FeatureGate::resetForTests(['ai_v2'=>['manager_request'=>true]]);
+            AiInvocationService::$sol=true;
+            AiInvocationService::$answer=['intent'=>'search','parameters'=>[]];
+            $from="28.12.$year"; $to='06.01.'.($year+1);
+            $period=['from'=>$from,'to'=>$to,'kind'=>'undecided'];
+            foreach (['max','telegram'] as $index=>$platform) {
+                foreach ([
+                    ['dates','Позвать',true],['city','Позвать',true],['period buttons','Позвать',true],
+                    ['source start button','Позвать',true],['silent restart','Позвать',false],
+                    ['no offer','Позвать',false],['later reply','Позвать',false],['expired offer','Позвать',false],
+                    ['negation','Не позвать',false],['question','Позвать?',false],
+                ] as $case=>[$scenario,$request,$shouldQueue]) {
+                    $user=$chatBase+2050+2*$case+$index; $chat=$platform==='max'?-$user:$user; $chats[]=$chat;
+                    $buttonOffer=in_array($scenario,['period buttons','source start button'],true);
+                    $enter($platform,$user,$buttonOffer?$publications[$platform]['start_payload']:'');
+                    if ($buttonOffer) {
+                        $intent=SourceHotelIntentService::current(ConversationControlService::statusByChat($platform,$chat)['id']);
+                        (new IncomingUpdateDispatcher())->dispatch(['platform'=>$platform,'type'=>'callback',
+                            'callback_data'=>'hotel_intent_same:'.$intent['token'],'callback_id'=>'date.offer.'.(++$mid),
+                            'user'=>['chat_id'=>$chat,'external_user_id'=>$user]]);
+                    }
+                    $seed=[66=>'4',67=>'2',68=>'0',70=>'4',71=>'7',72=>'9'];
+                    MaxSearchApi::$needs[$chat]=$seed;
+                    MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                    $label=$platform.' «'.$request.'» ('.$scenario.')';
+                    if ($scenario==='dates') {
+                        ConversationRecorder::inbound(IncomingMessage::text($platform,$user,$chat,(string)++$mid,'Тур в Турцию'));
+                        $check($platform.' date question is recorded before the interval',
+                            ConversationRecorder::outbound($platform,$chat,MissingFieldQuestionService::question('date')),true);
+                        foreach (["$from - $to",'Верно!'] as $text) {
+                            $before=count($sent);
+                            $native($platform,$user,++$mid,$text);
+                            $reply=end($sent)['text'];
+                            $check($platform.' both date meanings remain open after '.$text,
+                                [count($sent)-$before,PendingMonthStore::get($chat)['departure_choice']??null,
+                                 MaxSearchApi::getSavedData($chat),str_contains($reply,'Даты поездки'),
+                                 str_contains($reply,'Любой вылет'),str_contains($reply,'Позвать менеджера'),
+                                 str_contains($reply,$from),str_contains($reply,$to),str_contains($reply,'город'),
+                                 ConversationRecorder::outbound($platform,$chat,$reply)],
+                                [1,$period,$seed,true,true,true,true,true,false,true]);
+                        }
+                    } elseif ($buttonOffer) {
+                        // Mirror real button metadata. The text alone contains no invitation.
+                        $offers=[];
+                        $capture=static function($destination,string $text,array $buttons=[]) use (&$offers): bool {
+                            $offers[]=[str_contains($text,'Позвать менеджера'),end($buttons)[0]['text']??null];
+                            return true;
+                        };
+                        if ($scenario==='period buttons') {
+                            $native($platform,$user,++$mid,"$from - $to",$capture);
+                        } else {
+                            MaxSearchApi::$needs[$chat][73]=$from;
+                            IntegrationRegistry::useMessenger($recordingMessenger($platform,$capture));
+                            DialogueView::sourceQualificationStart($chat,['city']);
+                        }
+                        $check($label.' has a button-only invitation',$offers,[[false,'Позвать менеджера']]);
+                    } elseif ($scenario!=='no offer') {
+                        MaxSearchApi::$needs[$chat][73]=$from;
+                        $before=count($sent);
+                        $native($platform,$user,++$mid,'Минск');
+                        $check($label.' has a real city recovery prompt',
+                            [array_column(array_slice($sent,$before),'text'),ConversationRecorder::outbound($platform,$chat,end($sent)['text'])],
+                            [[MissingFieldQuestionService::question('city',['unresolved_city'=>true])],true]);
+                        if ($scenario==='later reply') {
+                            $check($label.' records the intervening message',ConversationRecorder::outbound($platform,$chat,'Что ещё уточнить?'),true);
+                        }
+                        if ($scenario==='silent restart') {
+                            $check($label.' records a new start without a message',
+                                ConversationRecorder::eventByChat($platform,$chat,'bot_started',[],'system'),true);
+                        }
+                        if ($scenario==='expired offer') {
+                            $id=(int)ConversationControlService::statusByChat($platform,$chat)['id'];
+                            $last=$pdo->query("SELECT id,metadata_json FROM messages WHERE conversation_id={$id} ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+                            $metadata=json_decode($last['metadata_json'],true);
+                            $stale=$pdo->prepare("UPDATE messages SET metadata_json=? WHERE id=? AND direction='outbound'");
+                            $stale->execute([json_encode(ConversationRecordClock::stamp($metadata,time()-1801)),$last['id']]);
+                            $check($label.' exceeds the 30 minute window',$stale->rowCount(),1);
+                        }
+                    }
+                    // Inspect the persisted queue at the transport boundary, before confirming to the customer.
+                    $sends=[];
+                    $onSend=static function($destination,string $text) use (&$sends,$platform): bool {
+                        $sends[]=[(int)$destination,ConversationControlService::statusByChat($platform,$destination)['status']??null,
+                            str_contains($text,'Запрос передан менеджеру')];
+                        return true;
+                    };
+                    AiInvocationService::$calls=[];
+                    $native($platform,$user,++$mid,$request,$onSend);
+                    $status=ConversationControlService::statusByChat($platform,$chat);
+                    $id=(int)$status['id'];
+                    $eventCount=static fn(string $type): int => (int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id={$id} AND event_type='{$type}'")->fetchColumn();
+                    if (!$shouldQueue) {
+                        $check($label.' does not queue or confirm',
+                            [$status['status'],$eventCount('manager_request'),$eventCount('waiting_manager'),in_array(true,array_column($sends,2),true)],
+                            ['ai',0,0,false]);
+                        continue;
+                    }
+                    $check($label.' queues before confirmation via ManagerAction',
+                        [$sends,$status['status'],$eventCount('manager_request'),$eventCount('waiting_manager'),
+                         in_array([$chat,'manager_request',['source'=>'ai_v2_action']],MaxSearchApi::$events,true),AiInvocationService::$calls],
+                        [[[$chat,'waiting_manager',true]],'waiting_manager',1,1,true,[]]);
+                    $native($platform,$user,++$mid,'Позвать',$onSend);
+                    $check($label.' is not repeated',[$eventCount('manager_request'),$eventCount('waiting_manager'),count($sends)],[1,1,1]);
+                }
+            }
+            AiInvocationService::$sol=false;
+            V2FeatureGate::resetForTests();
 
             // Organic MAX and Telegram: explicit flexibility is not a date
             // selection or permission to substitute an invented departure.

@@ -118,7 +118,14 @@ class DialogueView
         $tripDates = in_array('nights', $missing, true) && MissingFieldQuestionService::hasTripDates($chatId);
         $send = static function(string $text, array $buttons) use ($chatId, $trigger, $missing): bool {
             require_once __DIR__.'/NativeReviewEvidence.php';
-            return self::sendButtons($chatId,$text,$buttons,NativeReviewEvidence::sourceStart($text,$trigger,$missing));
+            $metadata = NativeReviewEvidence::sourceStart($text,$trigger,$missing);
+            foreach ($buttons as $row) {
+                if (in_array('source_choice_manager', array_column($row,'callback_data'), true)) {
+                    $metadata['manager_offer_button'] = true;
+                    break;
+                }
+            }
+            return self::sendButtons($chatId,$text,$buttons,$metadata);
         };
         if (!empty($hotelChoice['miniapp_return'])) {
             if ($hotelChoice['choice'] === 'same' && in_array('date', $missing, true)) {

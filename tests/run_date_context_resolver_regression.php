@@ -28,6 +28,15 @@ foreach (['11–12 сентября 2031 вылет','Вылет с 11 по 12 �
 }
 DateContextResolver::clear($chatId);
 dcrCheck('unlabelled pair still needs clarification', !empty($turn('11–12 сентября 2031')['ask']));
+$pending = PendingMonthStore::get($chatId);
+foreach (['Верно', 'Да, всё верно!', 'да', 'Правильно.'] as $confirmation) {
+    dcrCheck('acknowledging the pair leaves both meanings open: '.$confirmation,
+        !empty($turn($confirmation,'city')['ask']) && !empty($turn($confirmation)['ask'])
+        && PendingMonthStore::get($chatId)===$pending);
+}
+dcrCheck('other answers remain with their field',
+    $turn('Да','children')===null && $turn('Москва','city')===null && $turn('Не верно','city')===null
+    && $turn('Верно?','city')===null && PendingMonthStore::get($chatId)===$pending);
 $turn('Даты поездки');
 $fixed = PendingMonthStore::get($chatId);
 dcrCheck('a new outbound range cannot erase a confirmed return',

@@ -85,6 +85,12 @@ class DateContextResolver
             $undecided = $choice['kind'] === 'undecided';
             $answer = DateParser::periodAnswer($text);
             if ($undecided) {
+                // Agreement confirms the pair, not its meaning. The search contract
+                // can still list city first while this clarification is pending.
+                if (in_array($missing, ['city','date'], true)
+                    && preg_match('/\A(?:да|ага|(?:да[,\h]+)?(?:вс[её]\h+)?(?:верно|правильно|точно|так))[.!]*\z/iu', trim($text))) {
+                    return ['ask'=>true];
+                }
                 // Only an explicit option names the meaning of this unresolved pair.
                 if (preg_match('/\A(?:вариант\h+([12])|([12])(?:[-‑]?й)?\h+вариант)[.!]?\z/ui', $text, $option)) {
                     $answer = ($option[1] ?: $option[2]) === '1' ? 'trip' : 'window';
