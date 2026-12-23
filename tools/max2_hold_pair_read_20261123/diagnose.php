@@ -17,20 +17,21 @@ declare(strict_types=1);
 final class Max2HoldCandidateDiagnosis
 {
     public const VERSION = 'max2_original_two_hold_diagnosis_v1';
-    public const SOURCE_SHA = '0689691b5aa4b8cd5fbf2f3629d9e9dc76df7e9b';
+    public const SOURCE_SHA = 'd0e528c253d26a9e223dca1be38895bb527eb959';
 
     // Seven executed validators/literal hash inputs plus their complete static
     // require_once closure. The latter only declares classes; no producer runs.
     public const SOURCE_HASHES = [
-        'ModeledConversionValueContract.php' => 'eef5ec867a195316dd897d3d66a646dde59b6e6e17c02a0224faa1a3d4902efb',
+        'ModeledConversionValueContract.php' => '65aa46526d222be99c048d009d30581baca02d55b93b15ac87927156c1e9c339',
         'ModeledConversionValueRegistry.php' => '6fd7a4588a1c9bf9ee2c3dd3657b624b7a89132f199a4594f1eb1a2d6df9f9ee',
         'ModeledConversionDealValue.php' => '1e57fdf4a06c20e5136c968418a151d46aba8516e7f249ebd7c2f705325933da',
         'ModeledConversionSemanticPrediction.php' => 'a56051d3d4baa941db78d75afb613fe30e6620cea3074cf96bea2bd6219347f0',
-        'ModeledConversionEarlyForecast.php' => '2d0135423e2034c41aa693ff1a01a2c2821943bef7d5b450993c4599bc088cdf',
+        'ModeledConversionEarlyForecast.php' => 'fa4af7dfdfd38e078a7ef4cafff3a2fc5f67e34c4dda9c4eb5917d8169f6e13c',
         'ArchiveResearchSemanticExtractor.php' => '8ba3388f157887d97813dde8100cce153e76f16e70379736252f27d377cdfe06',
         'ArchivePredictiveRelativeWeights.php' => '5bba3a9401cad2c8962691ba6e6dad9f7f339c66a2cabb125e7cdde18f2ec833',
         'ManagerAiTextRedactor.php' => '7e33e755f09953017203641978c8f499fd390c7a07cf87df45999fd0c7edba03',
         'ModeledConversionOfferReaction.php' => '84cac039637def7a3365f44aa28bff9d6719fa43cb63fa016477835b3177ba16',
+        'GhostDelivery.php' => '7d4d49a00a8c0187321933b588de24cf97d7976a5f45490c3068d14616221f3c',
         'ConversationRecordClock.php' => '877cb2c608e1fd315b84adef894f22c41d3be8446c6fd17725495245e7a1df30',
         'ModeledConversionAssignedValue.php' => 'c98f95e35cb055a995ff4ca8388d45338aa0302684c8d2f29d4ff69a1741219f',
         'InternalOwnerDialogueScope.php' => 'cf44c20f9f868d82c35c9e4491e060af4c8232105a0b59f89a377f78cecc57d4',
@@ -251,7 +252,9 @@ final class Max2HoldCandidateDiagnosis
             && ($p['model_sha256'] ?? null) === ModeledConversionSemanticPrediction::PRE_RESORT_MODEL_SHA256) {
             $stageModel = ModeledConversionSemanticPrediction::PRE_RESORT_MODEL_SHA256;
         }
-        $previousProducer = !$preDeparture && !$c['adapter_current'];
+        $preGhost = $adapter === self::PRE_RESORT_ADAPTER
+            && in_array($p['model_sha256'] ?? null, [$model, ModeledConversionSemanticPrediction::PRE_RESORT_MODEL_SHA256], true);
+        $previousProducer = !$preDeparture && !$preGhost && !$c['adapter_current'];
         $c['producer_legacy_path'] = $previousProducer;
         if ($previousProducer) {
             $c['legacy_adapter_matches'] = $adapter === self::PREVIOUS_ADAPTER;
