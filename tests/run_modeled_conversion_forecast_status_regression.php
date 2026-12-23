@@ -1809,6 +1809,24 @@ function forecastRepairAssessmentAssertions(PDO $p,callable $check):void
             'value_api_accepted_at_unix'=>null,'value_processed_at_unix'=>null],$change);
         $insert->execute(array_values($v));
     };
+    $first='37a83be5b3199736873cf43839cdc50b5d5cdf5a7349dc0faf80e9987a1842d7';
+    $foreign=str_repeat('0',64);
+    $check('only the successor of the first Ghost repair can include it in operational totals',
+        ModeledConversionGhostRepair::generations($namespace)===[$namespace,$first]&&$namespace!==$first
+        &&ModeledConversionGhostRepair::generations($first)===[$first]
+        &&ModeledConversionGhostRepair::generations($foreign)===[$foreign]);
+    $append(31,'repair',$first);$enqueue(31,['value_rub'=>600,'state'=>'accepted','upload_id'=>'81031',
+        'upload_status'=>'UPLOADED','value_api_accepted_at_unix'=>$now-15,'event_unix'=>$now-6*86400]);
+    $append(32,'repair',strtoupper($first));$enqueue(32);
+    $append(33,'live',$first);$enqueue(33);
+    $oldOnly=(new ModeledConversionValueDeliveryReader($p,static function():void{},new ModeledConversionStatusBudget()))
+        ->repairAssessments($now,summaryOnly:true);
+    $check('original Ghost delivery stays visible before the successor writes its first repair',
+        $oldOnly['available']&&$oldOnly['assessment_namespace']===$namespace
+        &&$oldOnly['basis']==='saved_ghost_repair_generations_and_own_new_increment_rows'
+        &&$oldOnly['coverage']['additional_assessment_namespace']===$first
+        &&$oldOnly['reassessed_profiles']===1&&$oldOnly['new_increment_events']===1&&$oldOnly['new_increment_value_rub']===600.0
+        &&$oldOnly['api_receipts']===['events'=>1,'value_rub'=>600.0]&&$oldOnly['processed_upload_rows']['events']===0);
     $append(1,'repair',null,'max');$enqueue(1,['platform'=>'max','value_rub'=>1250,'state'=>'processed','upload_status'=>'PROCESSED','upload_id'=>'81001',
         'value_api_accepted_at_unix'=>$now-15,'value_processed_at_unix'=>$now-10]);
     $append(2);$enqueue(2,['state'=>'pending','last_error'=>'identity_not_found','value_ready_at_unix'=>null]);
@@ -1836,7 +1854,8 @@ function forecastRepairAssessmentAssertions(PDO $p,callable $check):void
     try{$r=(new ModeledConversionValueDeliveryReader($p,static function():void{},new ModeledConversionStatusBudget()))->repairAssessments($now,$audit);}
     finally{ForecastV1ObservedStatement::$observePredictive=false;$p->setAttribute(PDO::ATTR_STATEMENT_CLASS,$oldClass);}
     $check('repair delivery counts only new increments of current finite repair profiles',
-        $r['available']&&$r['reassessed_profiles']===12&&$r['profiles_without_new_increment']===9
+        $r['available']&&$r['basis']==='saved_current_namespace_repair_metadata_and_own_new_increment_rows'
+        &&!isset($r['coverage']['additional_assessment_namespace'])&&$r['reassessed_profiles']===12&&$r['profiles_without_new_increment']===9
         &&$r['new_increment_events']===3&&$r['new_increment_value_rub']===2100.0
         &&$r['by_state']['pending']===['events'=>1,'value_rub'=>500.0]
         &&$r['by_state']['unknown']===['events'=>1,'value_rub'=>350.0]
@@ -1877,18 +1896,21 @@ function forecastRepairAssessmentAssertions(PDO $p,callable $check):void
     finally{ForecastV1ObservedStatement::$observePredictive=false;$p->setAttribute(PDO::ATTR_STATEMENT_CLASS,$oldClass);}
     $sql=implode(' ',array_column(ForecastV1ObservedStatement::$predictiveStatements,'sql'));
     $wire=json_encode($summary,JSON_THROW_ON_ERROR);
-    $check('operational repairs include earlier event days with exact current generation and original prediction target only',
-        $summary['available']&&$summary['assessment_namespace']===$namespace&&$summary['reassessed_profiles']===12
-        &&$summary['profiles_without_new_increment']===9&&$summary['new_increment_events']===3
-        &&$summary['new_increment_value_rub']===2100.0&&$summary['api_receipts']===$r['api_receipts']
-        &&$summary['processed_upload_rows']===$r['processed_upload_rows']&&$summary['by_state']===$r['by_state']
-        &&$summary['by_platform']===$r['by_platform']&&$summary['per_event_visit_linkage']==='not_checked'
-        &&$summary['coverage']['first_increment_at']===gmdate('Y-m-d\TH:i:s\Z',$now-2*86400)
+    $check('operational repairs include original prediction targets of exactly the two Ghost generations',
+        $summary['available']&&$summary['assessment_namespace']===$namespace&&$summary['reassessed_profiles']===13
+        &&$summary['coverage']['additional_assessment_namespace']===$first
+        &&$summary['profiles_without_new_increment']===9&&$summary['new_increment_events']===4
+        &&$summary['new_increment_value_rub']===2700.0&&$summary['api_receipts']===['events'=>3,'value_rub'=>2200.0]
+        &&$summary['processed_upload_rows']===$r['processed_upload_rows']
+        &&$summary['by_state']===array_replace($r['by_state'],['accepted'=>['events'=>1,'value_rub'=>600.0]])
+        &&$summary['by_platform']['max']===$r['by_platform']['max']&&$summary['per_event_visit_linkage']==='not_checked'
+        &&$summary['by_platform']['telegram']===['reassessed_profiles'=>12,'events'=>3,'value_rub'=>1450.0]
+        &&$summary['coverage']['first_increment_at']===gmdate('Y-m-d\TH:i:s\Z',$now-6*86400)
         &&$summary['coverage']['first_assessed_at']===gmdate('Y-m-d\TH:i:s\Z',$now-40));
     $check('one small repair aggregate copies no customer text, individual receipts, historical prefixes or visit data',
         count(ForecastV1ObservedStatement::$predictiveStatements)===1&&count(ForecastV1ObservedStatement::$predictiveCopies[0])===1
         &&!preg_match('/profile_json|snapshot_json|initial_api_receipt|native_identity|retained_click|ap_pn|frontier/i',$sql)
-        &&!preg_match('/PRIVATE_|"(?:81001|900001|710001|700001)"|exact_cases|event_ref|visit_recovery|accepted_prefix/',$wire)
+        &&!preg_match('/PRIVATE_|"(?:81001|81031|900001|710001|700001)"|exact_cases|event_ref|visit_recovery|accepted_prefix/',$wire)
         &&strlen($wire)<1800&&$summaryBudget->remainingBytes()>=4096&&$snapshot()===$summaryBefore);
     $appendSummary=new ReflectionMethod(ModeledConversionForecastStatusReader::class,'withCurrentRepairSummary');
     $base=['value_delivery'=>['available'=>true,'recent_receipts'=>['rows'=>[['state'=>'accepted']]]],
@@ -4443,6 +4465,8 @@ function modeledGhostRepairAssertions(PDO $p,callable $check):void
         $control->configure('create-goal',$api,$from-3600);$control->configure('enable',$api,$from-3600);
         $before=modeledUnknownPriceWrapper(modeledExpertWrapper($scope,$when,200000),true);
         $before['contextual_signals']['adapter_sha256']='2d0135423e2034c41aa693ff1a01a2c2821943bef7d5b450993c4599bc088cdf';
+        $before['processing']=['version'=>ModeledConversionProfiles::VERSION,'source_sha256'=>ModeledConversionGhostRepair::BEFORE_PROCESSOR,
+            'assessment_kind'=>'live','assessment_namespace'=>$old];
         if($case==='denied')$before['access_status']='denied';
         modeledValueSave($p,$before);
         $p->prepare('UPDATE modeled_conversion_profile_versions SET assessment_namespace=?,observed_at_unix=?')->execute([
@@ -4470,8 +4494,14 @@ function modeledGhostRepairAssertions(PDO $p,callable $check):void
         $w['profile']['prediction_at']=$w['profile']['observation_input']['prediction_at']=$doc['requested_at']=gmdate('Y-m-d\TH:i:s\Z',$now);
         $w+=ModeledConversionEarlyForecast::freeze($input,$w,$doc,null,$now,null,true);
         $w['deal_value_prediction']=ModeledConversionDealValue::freeze($w,$input);
-        $w['processing']=$before['processing']+['assessment_kind'=>'repair','assessment_namespace'=>$ns];
-        if($case==='absent')unset($w['contextual_signals']['preserved_ghost']);
+        $firstGeneration=str_starts_with($case,'first');
+        $w['processing']=['version'=>ModeledConversionProfiles::VERSION,'assessment_kind'=>'repair',
+            'assessment_namespace'=>$firstGeneration?ModeledConversionGhostRepair::FIRST:$ns,
+            'source_sha256'=>$firstGeneration?ModeledConversionGhostRepair::BEFORE_PROCESSOR:hash_file('sha256',dirname(__DIR__).'/services/ModeledConversionProfiles.php')];
+        if($case==='first_foreign')$w['processing']['assessment_namespace']=str_repeat('0',64);
+        if($case==='first_mismatch')$w['processing']['assessment_namespace']=$ns;
+        if($case==='first_version')$w['processing']['version']='unknown';
+        if(in_array($case,['absent','first_absent'],true))unset($w['contextual_signals']['preserved_ghost']);
         if($case==='stale')$w['contextual_signals']['preserved_ghost']['at']=$request-1;
         if($case==='future')$w['contextual_signals']['preserved_ghost']['at']=$when+1;
         if($case==='outside_cursor')$w['contextual_signals']['preserved_ghost']['journal_id']='103';
@@ -4500,6 +4530,7 @@ function modeledGhostRepairAssertions(PDO $p,callable $check):void
     $test('first',$from+200,$from,'telegram');$test('last',$until-1,$until-201);
     $test('too_early',$from+199,$from-1);$test('too_late',$until,$until-200);
     $test('collision',$until-1,$until-201);
+    foreach(['first_absent','first_foreign','first_mismatch','first_version']as$case)$test($case,$from+200,$from,'telegram');
     foreach(['same_second_first','same_second_next','absent','stale','future','outside_cursor','late','denied','unrelated','pending','unknown','processed']as$case)
         $test($case,$from+3600,$from+3400);
 }

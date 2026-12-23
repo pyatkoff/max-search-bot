@@ -49,6 +49,15 @@ final class Max2CommonValueRuntimeV2
         $q=$pdo->prepare(preg_replace('/\ASELECT /','SELECT /*+ MAX_EXECUTION_TIME(250) */ ',$sql,1));
         $q->execute($args);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();return $rows;
     }
+    /** Keep V1 repairs outside the live page limit. Preserve the existing V2 cursor and order. */
+    private static function livePage(PDO $pdo,string $cursor,int $limit,int $floor): array
+    {
+        if (!Max2CommonValueStateV2::cursor($cursor) || $limit<1 || $limit>3) throw new RuntimeException('V2_PAGE_SCOPE');
+        $rows=self::rows($pdo,"SELECT id FROM modeled_conversion_profile_versions WHERE project_key='anytour'"
+            ." AND platform IN ('max','telegram') AND id>? AND observed_at_unix>=?"
+            ." AND assessment_kind='live' AND LENGTH(assessment_kind)=4 ORDER BY id ASC LIMIT ".$limit,[$cursor,$floor]);
+        return array_map(static fn(array $r):array=>['profile_id'=>(string)$r['id']],$rows);
+    }
     /** Reuses the installed scheduler after its existing v1 work; default OFF. */
     public static function tick(): array
     {
@@ -74,11 +83,7 @@ final class Max2CommonValueRuntimeV2
                     || !defined('METRIKA_OAUTH_TOKEN') || !is_string(METRIKA_OAUTH_TOKEN)) throw new RuntimeException('V2_PROVIDER_SCOPE_UNAVAILABLE');
                 return new Max2CommonValueMetrikaClientV2(METRIKA_OAUTH_TOKEN);
             };
-            $page=static function(string $cursor,int $limit,int $floor) use($pdo):array {
-                if (!Max2CommonValueStateV2::cursor($cursor) || $limit<1 || $limit>3) throw new RuntimeException('V2_PAGE_SCOPE');
-                $rows=self::rows($pdo,"SELECT id FROM modeled_conversion_profile_versions WHERE project_key='anytour' AND platform IN ('max','telegram') AND id>? AND observed_at_unix>=? ORDER BY id ASC LIMIT ".$limit,[$cursor,$floor]);
-                return array_map(static fn(array $r):array=>['profile_id'=>(string)$r['id']],$rows);
-            };
+            $page=static fn(string $cursor,int $limit,int $floor):array=>self::livePage($pdo,$cursor,$limit,$floor);
             $project=static function(array $row,Max2CommonValueLookupGatewayV2 $gateway,array $activation) use($pdo):array {
                 $reader=new Max2ModeledValueReaderV2($pdo,static fn(string $chat):bool=>MaxSearchApi::metrikaGoalAllowed($chat));
                 $saved=$reader->read($row['profile_id'],$activation['activated_at_unix'],time());

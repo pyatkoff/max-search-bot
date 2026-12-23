@@ -107,6 +107,20 @@ foreach (['absent', 'observed', 'throws'] as $case) {
 require_once $realApp . '/services/Max2CommonValueRuntimeV2.php';
 hookNeed(Max2CommonValueRuntimeV2::tick() === ['status'=>'OFF','provider_calls'=>0,'old_stream_invoked'=>false],
     'ACTUAL_RUNTIME_WITHOUT_CONFIG_HAS_NO_EFFECT'); $checks++;
+// Exercise the real page query. Repairs do not consume the live worker's limit,
+// and the first live row after the existing cursor is never skipped.
+$page = new ReflectionMethod(Max2CommonValueRuntimeV2::class, 'livePage');
+$db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$db->exec('CREATE TABLE modeled_conversion_profile_versions(id INTEGER PRIMARY KEY,project_key TEXT,platform TEXT,assessment_kind TEXT COLLATE RTRIM,observed_at_unix INTEGER)');
+$db->exec("INSERT INTO modeled_conversion_profile_versions VALUES
+    (10,'anytour','telegram','live',100),(11,'anytour','max','repair',100),(12,'anytour','max','legacy',100),
+    (13,'anytour','max','live',99),(14,'other','telegram','live',101),(15,'anytour','max','live ',101),
+    (16,'anytour','max','live',100),(17,'anytour','max','repair',101),(18,'anytour','telegram','live',101),
+    (19,'anytour','max','live',101),(20,'anytour','max','repair',102)");
+$db->exec('PRAGMA query_only=ON');
+hookNeed($page->invoke(null,$db,'10',1,100) === [['profile_id'=>'16']]
+    && $page->invoke(null,$db,'16',3,100) === [['profile_id'=>'18'],['profile_id'=>'19']]
+    && $page->invoke(null,$db,'19',1,100) === [], 'EXACT_LIVE_AFTER_CURSOR'); $checks++;
 $root = $temp . '/runtime-settings-unavailable'; hookNeed(mkdir($root, 0700), 'CASE');
 $probe = <<<'PHP'
 final class ProjectConfig { public static function projectId(): string { return 'anytour'; } }

@@ -176,6 +176,44 @@ defaultCheck($result['status'] === 'ADMITTED_SAVED_VALUE' && $result['estimate']
     && $result['writes'] === 0 && $result['provider_calls'] === 0 && $result['financial_delivery_permission'] === false,
     'actual default saved reader did not admit the exact canonical capsule');
 defaultCheck($db->sourceReads >= 4 && !$db->inTransaction() && parityImage($db) === $before, 'actual default used read-only source path and rollback'); $checks++;
+// The producer changed its work selection. Already queued live profiles must keep
+// their original saved values, with no exception for repairs or injected adapters.
+$producer = 'c59a6cb04d6bd9fb7377a2d242bfb18a6aa566a1914fa2bff504821f87d18b04';
+$older = '722a0064f46f7f03fc78b3a8c830b136a6fd143029dad01f143b0651fafec21d';
+$allowed = static fn($chat): bool => $chat === '-12345';
+$savedLive = $unknown;
+$savedLive['processing'] = ['version'=>'admitted_journal_profiles_v1_2','source_sha256'=>$older,'assessment_kind'=>'live',
+    'assessment_namespace'=>'37a83be5b3199736873cf43839cdc50b5d5cdf5a7349dc0faf80e9987a1842d7'];
+$preGhost = $savedLive;
+$preGhost['processing']['assessment_namespace'] = 'fff52120c0a44bf473e1a6c3325aa98f25db29be1f0e54de6517af37cbaf3f3c';
+$preGhost['contextual_signals']['adapter_sha256'] = '2d0135423e2034c41aa693ff1a01a2c2821943bef7d5b450993c4599bc088cdf';
+$db = parityDb(); paritySave($db, '1', $known, $frozen); parityPrior($db, '1'); parityNative($db, $unknown);
+paritySave($db, '2', $savedLive, $frozen + 10); paritySave($db, '3', $preGhost, $frozen + 10);
+foreach ([4=>['assessment_kind'=>'repair'],5=>['version'=>'admitted_journal_profiles_v1_1'],
+    6=>['assessment_namespace'=>'71afecf08bd18798506a4fa20f01031c74eeac1d69ffcd0c26b85250fc51477c'],
+    7=>['source_sha256'=>str_repeat('0',64)],8=>['assessment_namespace'=>null],
+    9=>['source_sha256'=>$producer,'assessment_kind'=>'repair']] as $id=>$override) {
+    $invalid = $savedLive; $invalid['processing'] = $override + $invalid['processing'];
+    paritySave($db, (string)$id, $invalid, $frozen + 10);
+}
+$before = parityImage($db); $db->readOnlyAssertions = true;
+$reader = new Max2ModeledValueReaderV2($db, $allowed);
+foreach (['2','3'] as $id) {
+    $admitted = $reader->read($id, $floor, $now);
+    defaultCheck($admitted['status'] === 'ADMITTED_SAVED_VALUE' && $admitted['estimate']['value_rub'] === $expected
+        && $admitted['estimate']['profile_id'] === $id && $admitted['financial_delivery_permission'] === false,
+        'preserve queued live value across producer transition ' . $id); $checks++;
+}
+$deniedSource = static fn(array $r): bool => $r === ['status'=>'HOLD','reason'=>'PROFILE_NOT_CURRENT_ADMITTED_SOURCE','provider_calls'=>0,'writes'=>0];
+foreach (range(4,9) as $id) {
+    defaultCheck($deniedSource($reader->read((string)$id, $floor, $now)), 'reject other source or repair ' . $id); $checks++;
+}
+foreach ([[null,null,$producer],[static fn()=>null,null,null],[null,static fn()=>[],null]] as $seams) {
+    defaultCheck($deniedSource((new Max2ModeledValueReaderV2($db, $allowed, ...$seams))->read('2', $floor, $now)),
+        'transition requires real producer and both default adapters'); $checks++;
+}
+defaultCheck(!$db->inTransaction() && parityImage($db) === $before, 'producer transition preserves immutable profiles'); $checks++;
+$queuedDb = $db;
 // Future stored price is intentionally excluded by V2; the frozen old rule remains unchanged.
 $db = parityDb(); paritySave($db, '1', $known, $frozen); parityPrior($db, '1'); paritySave($db, '2', $unknown, $frozen + 10);
 $candidate = ModeledConversionValueContract::candidate($unknown, $subject, $floor, $now);
@@ -191,7 +229,11 @@ $before = parityImage($db); $db->readOnlyAssertions = true;
 $result = (new Max2ModeledValueReaderV2($db, static fn($chat): bool => $chat === '-12345'))->read('2', $floor, $now);
 defaultCheck($result['status'] === 'HOLD' && $result['reason'] === 'SAVED_PROFILE_UNAVAILABLE'
     && !$db->inTransaction() && parityImage($db) === $before, 'oversize prior blocks default reader without rewriting anything'); $checks++;
-// Alter only the temporary source view, never the actual old file.
+// Alter only the temporary source views, never the actual old files.
+$producerView = $temp . '/services/ModeledConversionProfiles.php'; unlink($producerView);
+file_put_contents($producerView, "<?php // synthetic next producer\n"); clearstatcache(true, $producerView);
+defaultCheck($deniedSource((new Max2ModeledValueReaderV2($queuedDb, $allowed))->read('2', $floor, $now)),
+    'producer compatibility ends on next code change'); $checks++;
 $oldView = $temp . '/services/ModeledConversionPriceContinuity.php'; unlink($oldView); file_put_contents($oldView, "<?php // synthetic changed source\n");
 clearstatcache(true, $oldView);
 $rejected = false;

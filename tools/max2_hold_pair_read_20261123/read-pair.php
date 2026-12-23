@@ -16,8 +16,8 @@ final class Max2OriginalHoldPairReader
     public const PROFILE_PRODUCER_SHA256 = '722a0064f46f7f03fc78b3a8c830b136a6fd143029dad01f143b0651fafec21d';
     private const SOURCE_HASHES = [
         'InternalOwnerDialogueScope.php'=>'cf44c20f9f868d82c35c9e4491e060af4c8232105a0b59f89a377f78cecc57d4',
-        'Max2ModeledValueReaderV2.php'=>'4ac74d360889db0776575219e8779f09e59129fd04bf93a1d4c1411351b233d3',
-        'ModeledConversionProfiles.php'=>self::PROFILE_PRODUCER_SHA256,
+        'Max2ModeledValueReaderV2.php'=>'7107d248f6672fbf959c63258bc4024c54ae6040432686cf50ff41f023035b4b',
+        'ModeledConversionProfiles.php'=>'c59a6cb04d6bd9fb7377a2d242bfb18a6aa566a1914fa2bff504821f87d18b04',
     ];
     private const PRODUCER = '3a563c1b7921915fd8b17c08f585cde88127904170a086c291a5677d49cf365e';
     private const TARGET = 'anytour_modeled_value_v2_max2';

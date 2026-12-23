@@ -11,11 +11,20 @@ final class Max2ModeledValueReaderV2
     public const VERSION = 'max2_saved_inquiry_projection_v2';
     private const MAX_PROFILE_BYTES = 131072;
     private const MAX_SNAPSHOT_BYTES = 65536;
+    // Work selection changed in V1 without changing the saved live envelope.
+    // The compatibility window closes automatically on the next producer change.
+    private const TRANSITION_PRODUCER = 'c59a6cb04d6bd9fb7377a2d242bfb18a6aa566a1914fa2bff504821f87d18b04';
+    private const PREVIOUS_PRODUCER = '722a0064f46f7f03fc78b3a8c830b136a6fd143029dad01f143b0651fafec21d';
+    private const PREVIOUS_NAMESPACES = [
+        '37a83be5b3199736873cf43839cdc50b5d5cdf5a7349dc0faf80e9987a1842d7',
+        'fff52120c0a44bf473e1a6c3325aa98f25db29be1f0e54de6517af37cbaf3f3c',
+    ];
     private PDO $pdo;
     private $allowed;
     private $candidate;
     private $adjust;
     private string $producerHash;
+    private bool $allowPreviousProducer;
     private bool $mysql;
 
     public function __construct(PDO $pdo, callable $allowed, ?callable $candidate = null,
@@ -33,6 +42,18 @@ final class Max2ModeledValueReaderV2
         };
         $this->producerHash = $producerHash ?? (string)hash_file('sha256', __DIR__ . '/ModeledConversionProfiles.php');
         if (!self::sha($this->producerHash)) throw new InvalidArgumentException('PROFILE_PRODUCER_REQUIRED');
+        $this->allowPreviousProducer = $producerHash === null && $candidate === null && $adjust === null
+            && $this->producerHash === self::TRANSITION_PRODUCER;
+    }
+
+    private function admittedLive(mixed $processing): bool
+    {
+        if (!is_array($processing) || ($processing['assessment_kind'] ?? null) !== 'live') return false;
+        $source = $processing['source_sha256'] ?? null;
+        return $source === $this->producerHash || ($this->allowPreviousProducer
+            && $source === self::PREVIOUS_PRODUCER
+            && ($processing['version'] ?? null) === 'admitted_journal_profiles_v1_2'
+            && in_array($processing['assessment_namespace'] ?? null, self::PREVIOUS_NAMESPACES, true));
     }
 
     private static function id($v): bool { return is_string($v) && preg_match('/\A[1-9][0-9]{0,19}\z/D', $v) === 1; }
@@ -99,8 +120,7 @@ final class Max2ModeledValueReaderV2
             'customer_key'=>(string)$row['customer_key'],'conversation_id'=>(string)$row['conversation_id']];
         $w = json_decode($row['profile_json'], true, 64, JSON_THROW_ON_ERROR);
         if (!is_array($w) || ($w['access_status'] ?? null) !== 'allowed' || !self::same($w['subject'] ?? null, $subject)
-            || ($w['processing']['source_sha256'] ?? null) !== $this->producerHash
-            || ($w['processing']['assessment_kind'] ?? null) !== 'live') return self::hold('PROFILE_NOT_CURRENT_ADMITTED_SOURCE');
+            || !$this->admittedLive($w['processing'] ?? null)) return self::hold('PROFILE_NOT_CURRENT_ADMITTED_SOURCE');
         $binding = $this->rows('SELECT c.id,c.customer_id,c.customer_channel_id,c.project_key,c.channel,c.external_chat_id,c.is_test,'
             . 'cc.customer_id AS channel_customer,cc.project_key AS channel_project,cc.channel AS channel_platform,'
             . 'cc.external_user_id,cc.external_chat_id AS channel_chat'

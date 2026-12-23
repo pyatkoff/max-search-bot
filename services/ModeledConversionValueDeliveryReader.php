@@ -5,6 +5,7 @@ require_once __DIR__.'/ModeledConversionValueContract.php';
 require_once __DIR__.'/ModeledConversionTickFailure.php';
 require_once __DIR__.'/ModeledConversionReadySelectionEvidence.php';
 require_once __DIR__.'/ModeledConversionProfiles.php';
+require_once __DIR__.'/ModeledConversionGhostRepair.php';
 require_once __DIR__.'/ModeledConversionDeliveryRegistry.php';
 if(is_file(__DIR__.'/ModeledConversionValueIdentityEvidence.php'))require_once __DIR__.'/ModeledConversionValueIdentityEvidence.php';
 if(is_file(__DIR__.'/ModeledConversionValueVisitEvidence.php'))require_once __DIR__.'/ModeledConversionValueVisitEvidence.php';
@@ -262,7 +263,7 @@ final class ModeledConversionValueDeliveryReader
 
 
 
-    /** All saved current-namespace repairs and their own new increments; no reclassification or provider call. */
+    /** Only the operational summary can include the first generation of the same Ghost repair. */
     public function repairAssessments(int $now,mixed $identityAudit=null,mixed $visitFrame=null,mixed $recoveryJournal=null,mixed $pollAudit=null,mixed $pairAudit=null,int $lastTick=0,mixed $counterScopeAudit=null,mixed $retainedAppAudit=null,mixed $retainedTrackerAudit=null,mixed $knownTrackerAudits=null,bool $summaryOnly=false):array
     {
         $this->budget->check();
@@ -315,6 +316,10 @@ final class ModeledConversionValueDeliveryReader
                 $columns[]="COALESCE(SUM(CASE WHEN o.platform='".$platform."' THEN o.value_rub ELSE 0 END),0) AS ".$platform."_rub";
             }
             $key=$mysql?"CONCAT('anytour_value_pred_',p.id,'_v1')":"'anytour_value_pred_'||p.id||'_v1'";
+            $generations=$summaryOnly?ModeledConversionGhostRepair::generations($namespace):[$namespace];
+            $joint=count($generations)===2;
+            // Retain the indexed filter and reject case-folded matches on MySQL.
+            $scope=$joint?'p.assessment_namespace IN (?,?) AND HEX(p.assessment_namespace) IN (HEX(?),HEX(?))':'p.assessment_namespace=?';
             $from=" FROM modeled_conversion_profile_versions p"
                 ." LEFT JOIN max_channel_conversion_outbox o ON o.value_profile_id=p.id"
                 ." AND o.project_key=p.project_key AND o.conversation_id=p.conversation_id AND o.target=".$key
@@ -322,14 +327,14 @@ final class ModeledConversionValueDeliveryReader
                 .' AND '.$equal('o.conversation_id','p.conversation_id')." AND o.counter_id='98615635' AND HEX(o.counter_id)=HEX('98615635')"
                 .' AND '.$equal('o.transport_target','?').' AND '.$equal('o.value_contract','?')
                 .' AND '.$equal('o.target',$key).' AND o.value_rub>0 AND o.value_rub<='.ModeledConversionValueContract::MAX_VALUE_RUB
-                ." WHERE p.project_key='anytour' AND HEX(p.project_key)=HEX('anytour') AND p.assessment_namespace=? AND p.assessment_kind='repair' AND HEX(p.assessment_kind)=HEX('repair')"
+                ." WHERE p.project_key='anytour' AND HEX(p.project_key)=HEX('anytour') AND ".$scope." AND p.assessment_kind='repair' AND HEX(p.assessment_kind)=HEX('repair')"
                 ." AND p.platform IN ('max','telegram') AND HEX(p.platform) IN (HEX('max'),HEX('telegram'))";
             $sql='SELECT '.implode(',',$columns).$from;
-            // The operational summary reads one scalar row for this generation. An original
+            // The operational summary reads one scalar row across all included profiles. An original
             // event may predate the repair, so neither clock restricts the cohort.
             $frontier=$summaryOnly?null:$this->frontierQuery($columns,$from,$mysql,$now);
             if($frontier!==null)$sql=$frontier;
-            $r=$this->query($sql,[ModeledConversionValueContract::TARGET,ModeledConversionValueContract::VERSION,$namespace],
+            $r=$this->query($sql,[ModeledConversionValueContract::TARGET,ModeledConversionValueContract::VERSION,...$generations,...($joint?$generations:[])],
                 $frontier===null?null:24576,$summaryOnly?250:null)[0];
             // Whole-cohort scalar bounds are independent of the older 201-row delivery suffix.
             $number=static function(mixed $v,bool $money):int|float{
@@ -359,6 +364,10 @@ final class ModeledConversionValueDeliveryReader
                 'reassessed_profiles'=>$number($r[$platform.'_profiles'],false),
                 'events'=>$number($r[$platform.'_events'],false),'value_rub'=>$number($r[$platform.'_rub'],true)];
             if($summaryOnly){
+                if($joint){
+                    $out['basis']='saved_ghost_repair_generations_and_own_new_increment_rows';
+                    $out['coverage']['additional_assessment_namespace']=$generations[1];
+                }
                 $out['coverage']['first_increment_at']=$at($r['first_increment']);
                 $out['coverage']['last_increment_at']=$at($r['last_increment']);
                 $this->budget->check();($this->authorize)();$this->budget->check();
