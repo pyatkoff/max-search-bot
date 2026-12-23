@@ -19,7 +19,7 @@ jobs:
       github.event.sender.login == 'pyatkoff' && github.run_attempt == 1 &&
       github.event.created == false && github.event.deleted == false &&
       github.event.forced == false &&
-      github.event.before == 'b83675e8947c61e3894601eed224e76a1b207756'
+      github.event.before == 'cb408c99b0e2034ad1f10803aa09020089824f6c'
     runs-on: ubuntu-latest
     timeout-minutes: 7
     env:
@@ -56,7 +56,7 @@ jobs:
           def main():
               env=os.environ
               head=env['GITHUB_SHA']
-              parent='b83675e8947c61e3894601eed224e76a1b207756'
+              parent='cb408c99b0e2034ad1f10803aa09020089824f6c'
               app=env['PIN_APP']
               run=env['PIN_RUN']
               need(re.fullmatch('[a-f0-9]{40}',head) and re.fullmatch('[a-f0-9]{40}',app))
@@ -65,7 +65,7 @@ jobs:
               need(meta['sha']==head and [x['sha'] for x in meta['parents']]==[parent])
               script='tools/direct_demand/operations/read-telegram-hotel-registry-546.php'
               files={v['filename']:v['status'] for v in meta['files']}
-              need(len(meta['files'])==2 and files=={script:'added','.github/workflows/telegram-hotel-registry-546.yml':'added'})
+              need(len(meta['files'])==1 and files=={'.github/workflows/telegram-hotel-registry-546.yml':'modified'})
               need(get('git/ref/heads/main')['object']['sha']==app)
               deploy=get('actions/runs/'+run)
               need(deploy['status']=='completed' and deploy['conclusion']=='success' and str(deploy['id'])==run
@@ -110,7 +110,7 @@ jobs:
                   raise ValueError()
               raw=os.environ.pop('KEY_VALUE').replace('\\n','\n').replace('\r','')
               key=raw.encode() if 'PRIVATE KEY' in raw else base64.b64decode(raw)
-              with Path('channel_key').open('xb') as out: out.write(key)
+              with Path('channel_key').open('xb') as out: out.write(key.replace(b'\r',b'').rstrip(b'\n')+b'\n')
               scan=subprocess.run(['ssh-keyscan','-T','10','-t','ed25519,ecdsa,rsa',host],
                   capture_output=True,text=True,timeout=35)
               found=[]
@@ -128,7 +128,7 @@ jobs:
           PY
           unset KEY_VALUE
           chmod 600 channel_key
-          ssh-keygen -y -f channel_key >/dev/null 2>&1
+          ssh-keygen -y -f channel_key >/dev/null 2>&1 || { echo TG_REGISTRY_KEY_FORMAT; exit 1; }
           printf '%s  read.php\n' "$PIN_READER" | sha256sum --check --quiet -
           opts=(-T -i channel_key -o BatchMode=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes
                 -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null
