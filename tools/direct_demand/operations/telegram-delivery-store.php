@@ -129,14 +129,51 @@ SQL);
         return [hash('sha256',$bytes),json_decode($bytes,true,64,JSON_THROW_ON_ERROR)];
     }
 
-    public static function checkChannel(ChannelPostRegistryService $registry,array $s,array $row):void
+    public static function checkChannel(ChannelPostRegistryService $registry,array $s,array $row):?array
     {
         $p=$registry->publication((int)$row['publication_id']);
         tg279Need(($p['state']??null)==='sent'&&$p['project_key']==='anytour'&&$p['platform']==='telegram'
             && $p['bot_key']==='anyru_bot' && (string)$p['channel_id']===self::CHANNELS[$s['cid']][1]
             && (string)$p['external_message_id']===(string)$s['mid'] && (int)$p['version_id']===(int)$row['version_id']
             && $p['start_payload']===$row['start_payload'] && $p['snapshot']['post_url']===$s['url'],'telegram_current');
-        tg279Need((new ChannelPostButtonTransport())->verifyChannel($p['channel'])['state']==='ready','telegram_rights');
+        if($s['cid']!==6){
+            tg279Need((new ChannelPostButtonTransport())->verifyChannel($p['channel'])['state']==='ready','telegram_rights');
+            return null;
+        }
+        // The registry and the button still belong to anyru_bot. The saved
+        // publisher has a separate credential, ACL and channel membership.
+        tg279Need(method_exists(AnyTourPublisherBotConnection::class,'withPublisherPriceCaption')
+            && ($s['url']??null)==='https://t.me/anytour/'.$s['mid']
+            && (TelegramDeliveryRoutes::additional()[$s['tv']]??null)===$s && !isset($s['hold']),'telegram_publisher_unavailable');
+        $connection=new AnyTourPublisherBotConnection();
+        $db=ConversationDb::connection();
+        tg279Need(!$db->inTransaction(),'telegram_transaction');
+        $q=$db->prepare("SELECT DISTINCT m.id,m.login FROM managers m JOIN manager_projects mp ON mp.manager_id=m.id
+            JOIN projects p ON p.id=mp.project_id WHERE m.login=? AND m.role='admin' AND m.is_active=1
+            AND p.project_key='anytour' AND p.is_active=1 ORDER BY m.id LIMIT 2");
+        $q->execute(['manager']);
+        $actors=$q->fetchAll(PDO::FETCH_ASSOC);
+        $q->closeCursor();
+        tg279Need(count($actors)===1 && $actors[0]['login']==='manager' && (int)$actors[0]['id']>0,'telegram_publisher_acl');
+        $actor=(int)$actors[0]['id'];
+        $status=$connection->status($actor);
+        tg279Need($status['configured']===true && $status['username']==='ANYTOURBOT_bot'
+            && is_int($status['version']) && $status['version']>0,'telegram_publisher_unavailable');
+        $binding=['username'=>$status['username'],'bot_id'=>$status['bot_id'],'credential_version'=>$status['version']];
+        $channel=$p['channel'];
+        $connection->withPublisher($actor,$status['version'],
+            static function(array $publisher,callable $request)use($channel,$binding):array{
+                self::publisherReady($channel,$binding,$publisher,$request);
+                return [];
+            });
+        return compact('actor','binding','channel','s','row');
+    }
+
+    private static function publisherReady(array $channel,array $binding,array $publisher,callable $request):void
+    {
+        tg279Need($publisher===$binding,'telegram_publisher_changed');
+        $proof=(new ChannelPostButtonTransport($request))->verifyPublisher($channel,$publisher);
+        tg279Need(($proof['state']??null)==='ready'&&($proof['receipt']['write_attempts']??null)===0,'telegram_publisher_rights');
     }
 
     /** The planner hash covers caption metadata, but not every channel field or active claim.
@@ -150,7 +187,7 @@ SQL);
             && tg279Source($s,$fresh,$plan['photo'])===$plan['source_hash'],'telegram_changed');
     }
 
-    public static function edit(array $s,array $plan):array
+    public static function edit(array $s,array $plan,int $deadline=0,?array $publisher=null):array
     {
         [, $channel]=self::CHANNELS[$s['cid']];
         $digest=$plan['hash']??null;
@@ -158,7 +195,22 @@ SQL);
         tg279Need(tg279Hash($plan)===$digest && $plan['tv']===$s['tv']&&$s['mid']===$plan['mid'] && !isset($s['hold'])
             && (TelegramDeliveryRoutes::additional()[$plan['tv']]??null)===$s,'telegram_plan_identity');
         $body=array_intersect_key($plan,array_flip(['caption','caption_entities','reply_markup']));
-        if($s['cid']===6)return ChannelPostApiTransport::captionRequest('telegram',$channel,(string)$s['mid'],$body);
+        if($s['cid']===6){
+            tg279Need(($publisher['s']??null)===$s && time()+55<min($deadline,tg279Epoch($plan['expires_at'])),
+                'telegram_publisher_context');
+            $exact=['chat_id'=>$channel,'message_id'=>$s['mid'],'caption'=>$plan['caption'],
+                'caption_entities'=>$plan['caption_entities'],'reply_markup'=>$plan['reply_markup']];
+            $binding=$publisher['binding'];
+            return (new AnyTourPublisherBotConnection())->withPublisherPriceCaption(
+                $publisher['actor'],$binding['credential_version'],$exact,
+                static function(array $live,callable $request)use($publisher,$binding,$exact,$deadline,$s,$plan):array{
+                    self::publisherReady($publisher['channel'],$binding,$live,$request);
+                    $fresh=self::records(ConversationDb::connection(),[$s['tv']=>$s])[$s['tv']][0];
+                    self::assertCurrent($s,$publisher['row'],$plan,$fresh);
+                    tg279Need(time()+55<min($deadline,tg279Epoch($plan['expires_at'])),'telegram_expiring');
+                    return $request('telegram','POST','editMessageCaption',[],$exact);
+                });
+        }
         foreach(['reply_markup','caption_entities']as $key)$body[$key]=json_encode($body[$key],JSON_THROW_ON_ERROR);
         return price_editor_tg('editMessageCaption',['chat_id'=>$channel,'message_id'=>$s['mid']]+$body);
     }
