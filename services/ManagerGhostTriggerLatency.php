@@ -5,6 +5,10 @@ declare(strict_types=1);
 /** Private timings. A missing telemetry table or a failed write cannot stop draft preparation. */
 final class ManagerGhostTriggerLatency
 {
+    // Persist only fixed transport codes, never an exception or an upstream response.
+    public const PROVIDER_ERRORS=['provider_timeout','provider_unavailable','provider_refused',
+        'provider_incomplete','provider_not_configured'];
+
     /** @var list<Closure>|null */
     private static ?array $pending = null;
 

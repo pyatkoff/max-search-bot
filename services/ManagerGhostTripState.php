@@ -2,6 +2,10 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/ManagerReplyQueueService.php';
+require_once __DIR__.'/ManagerGhostQuickReply.php';
+require_once __DIR__.'/NativeReviewEvidence.php';
+require_once __DIR__.'/DateParser.php';
+require_once __DIR__.'/DateValueContract.php';
 
 /** Generation-only hints for a freshly authorized AnyTour Ghost packet. */
 final class ManagerGhostTripState
@@ -15,7 +19,8 @@ ghost_trip_state — ориентиры по диалогу. crm_stage — эт�
 Если просят ссылки на предложенные отели, сначала ответь про ссылки. Без проверенных адресов подскажи, как найти отели по полному названию и курорту. Не выдумывай ссылки и не обещай отправку. Одного сравнения дат недостаточно.
 При смене страны сохрани известный возраст того же ребёнка и город клиента. Предложенный город требует согласия. Ограничения рейсов по старому направлению не переноси.
 Поправка «на 5-х» меняет число туристов. Сохрани ночи и месяц, уточни только неизвестный состав группы. Не предлагай трактовку в ночах. Если возраст ребёнка уже назван, уточняй его лишь при смене состава или риске изменения возраста к поездке.
-При запросе цены сначала сравни новый период с числом ночей из анкеты, в том числе через Новый год. Если они расходятся, первый вопрос только о датах всей поездки или вылете в эти дни на прежнее число ночей. Если клиент уже уточнил смысл, не переспрашивай. Перечень проверок без полезного шага не подходит.
+При запросе цены сначала сравни новый период с числом ночей из анкеты этой же поездки, в том числе через Новый год. Если они расходятся, первый вопрос только о датах всей поездки или вылете в эти дни на прежнее число ночей. Если клиент уже уточнил смысл, не переспрашивай. Перечень проверок без полезного шага не подходит.
+Ночи из прошлого поиска и питание из поста о другой поездке переноси только по явной просьбе туриста. click показывает нажатие кнопки. Если после выбора страны бот перешёл к составу и турист ответил, учитывай эту страну до поправки. Само нажатие не доказывает применение.
 Проверка цены или подбор сами по себе не повод для пустого draft. При смене условий отрази новое условие и уточни существенную неоднозначность или объясни, как изменится расчёт. Если турист готов бронировать, объясни следующий шаг по выбранному варианту. Не обещай бронь и не запрашивай документы. Если ответить безопасно нельзя или контакт не нужен, оставь draft=null.
 PROMPT;
 
@@ -71,6 +76,7 @@ PROMPT;
                 'sent_link_message_ids'=>array_values($links),
                 'current_price_verified'=>false,
             ];
+            self::scopeSources($context,$input);
             $instructions=$packet['instructions'].ManagerDraftClient::AUTOMATIC_IMMEDIATE_RULES.self::INSTRUCTIONS;
             $body=ManagerDraftClient::automaticBody($instructions,$context,[],true);
             if(strlen(json_encode($body,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))<=ManagerDraftClient::MAX_REQUEST_BYTES){
@@ -79,6 +85,75 @@ PROMPT;
             }
         }catch(Throwable $ignored){/* Optional evidence cannot interrupt preparation. */}
         return $packet;
+    }
+
+    /** Label the evidence in place. A click is recorded before the controller accepts or rejects it. */
+    private static function scopeSources(array &$context,int $input): void
+    {
+        $post=$context['origin_posts']['current']??null;
+        [$advert,$months]=($context['origin_posts']['status']??null)==='available'&&is_array($post)
+            &&empty($post['unavailable'])&&empty($post['text_truncated'])
+            ?self::mentions(($post['title']??'').' '.($post['text']??'')):[null,[]];
+        $country=$month=$nights=$request=null;
+        foreach($context['messages'] as $i=>$row){
+            if($row['id']>$input||$row['sender_type']!=='customer'||!empty($row['text_truncated']))continue;
+            $text=$row['text'];
+            $type=$row['event_type']??'message';
+            if($type==='callback'&&preg_match('~\AНажата кнопка: ([a-z0-9_.]+)\z~u',$text,$m)){
+                $click=NativeReviewEvidence::click($m[1]);
+                if(($click['action']??null)==='pick_country'){
+                    $context['messages'][$i]['click']=$click;
+                    $country=ManagerGhostQuickReply::flightDestination(mb_strtolower($click['country'],'UTF-8'));
+                    $month=$nights=$request=null;
+                }elseif(preg_match('~\Anights_\d{1,2}(?:_\d{1,2})?\z~',$m[1])){
+                    $nights=$i;
+                }elseif(($date=DateValueContract::fromCallbackPayload($m[1]))!==null){
+                    $month=(int)substr($date,3,2);
+                }elseif(in_array($m[1],['restart','start_search','edit_country','pick_country_other'],true)){
+                    $country=$month=$nights=$request=null;
+                }
+                continue;
+            }
+            if($type!=='message'||preg_match('~^\s*/start(?:\s|@|$)~i',$text)){
+                $country=$month=$nights=$request=null;
+                continue;
+            }
+            if((!$advert&&$nights===null)||!empty($row['media_unread']))continue;
+            // A later reference can explicitly re-use earlier conditions even after a route change.
+            if(preg_match('~\b(?:же|прежн\pL*|как (?:в|раньше|прежде)|сохран\pL*|остав\pL*|без изменени\pL*|вместо)\b~iu',$text)){
+                $request=null;
+                continue;
+            }
+            if(preg_match('~\bне\b~iu',$text))continue;
+            [$route,$period]=self::mentions($text);
+            if(!$route||!$period)continue;
+            // Only compare with facts available before that specific request.
+            $earlierNights=$country&&$route!==$country&&$month&&!isset($period[$month])?$nights:null;
+            $otherPost=$advert&&$route!==$advert&&$months&&!array_intersect_key($months,$period);
+            $request=[$row['id'],$earlierNights,$otherPost];
+        }
+        if(!$request)return;
+        [$id,$earlierNights,$otherPost]=$request;
+        if($earlierNights!==null)$context['messages'][$earlierNights]['requires_explicit_reuse_for_message_id']=$id;
+        if($otherPost)$context['origin_posts']['current']['requires_explicit_reuse_for_message_id']=$id;
+    }
+
+    /** Compare a single named destination and non-overlapping months without inventing a year. */
+    private static function mentions(string $text): array
+    {
+        $routes=$months=[];
+        preg_match_all('~\b[а-яё]{3,}\b~u',mb_strtolower($text,'UTF-8'),$tokens);
+        $words=array_unique($tokens[0]);
+        foreach($words as $word){
+            if($route=ManagerGhostQuickReply::flightDestination($word))$routes[$route]=true;
+        }
+        if(count($routes)!==1)return [null,[]];
+        foreach($words as $word){
+            if($month=DateParser::detectMonth($word)['month']??null)$months[$month]=true;
+        }
+        preg_match_all('~\b([0-3]?\d)\.(\d{2})(?:\.(?:20)?\d{2})?\b~u',$text,$dates,PREG_SET_ORDER);
+        foreach($dates as $date)if(checkdate((int)$date[2],(int)$date[1],2000))$months[(int)$date[2]]=true;
+        return [array_key_first($routes),$months];
     }
 
     private static function pricedVariants(?array $working,?array $profile): array

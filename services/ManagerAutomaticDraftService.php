@@ -15,7 +15,7 @@ final class ManagerAutomaticDraftService
 {
     // Both deployed readers require a UTC DATETIME. Its upper bound means no time-based expiry.
     public const UNTIL_NEXT_INPUT = '9999-12-31 23:59:59';
-    // Leave time for the transaction, foreground probe and authorized conversation read.
+    // Admission and foreground work leave time for persistence and the authorized read.
     private const MODEL_BUDGET_MS = 3500;
     private const SLOT_RETRY_MS = [150,150,150,250,300,400,500,600,600,600];
 
@@ -81,6 +81,7 @@ final class ManagerAutomaticDraftService
             return compact('state','calls','fallback');
         }
         [$gate,$slot,$deadline]=$lease;
+        $lastDeadline=$deadline;
         $expired=static fn():bool=>$slot===null||($deadline!==null&&$now()>=$deadline);
         [$source,$attempt]=$trigger??[null,null];
         $cid=$gate['conversation'];
@@ -96,6 +97,7 @@ final class ManagerAutomaticDraftService
             $packet=ManagerPreparedReplyService::context($jobId,automatic:true,fast:$fast,deadlineMs:$deadline);
             if(empty($packet['ok'])){
                 $state=$packet['error']==='stale_context'?'stale':'failed';
+                if($state==='failed')$stop='context_failed';
                 return compact('state','calls','fallback');
             }
 
@@ -131,13 +133,21 @@ final class ManagerAutomaticDraftService
                         }catch(Throwable $ignored){/* Optional local answer must never block generation. */}
                     }
                     if($proposal===null&&!$expired()){
-                        $sol ??= static function(string $instructions,array $context,array $images,bool $fast,?callable $cancel)use(&$timing,$deadline,$focus): array {
+                        // Only an admitted, live Standard call may finish on the longer clock.
+                        // Do not reopen admission or grant extra time to a second provider.
+                        $solCancel=$cancel;
+                        if($fast&&$focus===null&&$source==='event'&&$deadline!==null
+                            &&$gate['clock']!==null&&$gate['clock']['recorded_ms']<=$attempt&&$attempt<=$runnerEntered){
+                            $lastDeadline=$gate['clock']['received_ms']+ManagerDraftClient::AUTOMATIC_TIMEOUT_SECONDS*1000;
+                            $solCancel=static fn():bool=>$now()>=$lastDeadline||($watch!==null&&$watch());
+                        }
+                        $sol ??= static function(string $instructions,array $context,array $images,bool $fast,?callable $cancel)use(&$timing,$lastDeadline,$focus): array {
                             return ManagerDraftClient::requestAutomatic($instructions,$context,$images,$fast,
-                                static function(array $metadata) use (&$timing):void{$timing+=$metadata;},$deadline,$cancel,foreground:$focus!==null);
+                                static function(array $metadata) use (&$timing):void{$timing+=$metadata;},$lastDeadline,$cancel,foreground:$focus!==null);
                         };
                         ++$calls;
                         $requestAt=(int)(microtime(true)*1000);
-                        $result=self::invoke($sol,[$packet['instructions'],$context,$images,$fast,$cancel]);
+                        $result=self::invoke($sol,[$packet['instructions'],$context,$images,$fast,$solCancel]);
                         if($superseded){
                             $state='stale';
                             return compact('state','calls','fallback');
@@ -163,6 +173,7 @@ final class ManagerAutomaticDraftService
                     }
                     if(!$expired()){
                         $qwen??=static fn($context,$images,$cancel)=>self::qwen($context,$images,$cancel,$deadline);
+                        $lastDeadline=$deadline;
                         ++$calls;
                         ++$fallback;
                         $result=self::invoke($qwen,[$context,$images,$cancel]);
@@ -198,7 +209,11 @@ final class ManagerAutomaticDraftService
                 }
                 if(!self::valid($proposal,$context)||($gate['immediate']&&self::holdingReply($proposal))){
                     $state='failed';
-                    if($expired())$stop='model_deadline_exceeded';
+                    $stop=match(true){
+                        $slot===null||($lastDeadline!==null&&$now()>=$lastDeadline)=>'model_deadline_exceeded',
+                        in_array($result['_error']??null,ManagerGhostTriggerLatency::PROVIDER_ERRORS,true)=>$result['_error'],
+                        default=>'proposal_invalid',
+                    };
                     return compact('state','calls','fallback');
                 }
             }
@@ -207,6 +222,7 @@ final class ManagerAutomaticDraftService
                 $jobId,$packet['revision'],$proposal,automatic:true,automaticEvidence:$evidence
             );
             $state=!empty($result['ok'])?'ready':(($result['error']??null)==='stale_context'?'stale':'failed');
+            if($state==='failed')$stop='completion_failed';
             if($state==='ready'){
                 $completedAt=ManagerGhostTriggerLatency::now();
                 if(!empty($proposal['should_draft']))$readyAt=$completedAt;

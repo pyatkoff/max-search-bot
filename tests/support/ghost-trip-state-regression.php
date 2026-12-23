@@ -3,6 +3,85 @@ declare(strict_types=1);
 
 (static function():void {
     $pdo=preparedReplyFixture();
+    $pdo->mutate("UPDATE messages SET id=10 WHERE id=2");
+    $wire=static function(array $turns,?array $post=null,?array $later=null)use($pdo):array{
+        $rows=[];
+        $id=10-count($turns);
+        if($later)$turns[]=$later;
+        foreach($turns as [$sender,$text]){
+            $click=$sender==='callback';
+            $rows[]=['id'=>++$id,'direction'=>$sender==='ai'?'outbound':'inbound',
+                'sender_type'=>$click?'customer':$sender,'text'=>$text,'created_at'=>'2026-10-19 10:00:00',
+                'metadata_json'=>$click?'{"type":"callback"}':'{}'];
+        }
+        $history=ManagerGhostHistory::project($pdo,101,['rows'=>$rows,'latest'=>$id,'more'=>false],false);
+        $context=ManagerAiDraftService::fastContext(ManagerAiDraftService::prepareInput($history['context'])['context']);
+        if($post)$context['origin_posts']=['status'=>'available','current'=>$post,'history'=>[]];
+        $packet=ManagerGhostTripState::enrich($pdo,['instructions'=>ManagerAiDraftService::instructions($context,true),'context'=>$context],10);
+        $body=ManagerDraftClient::automaticBody($packet['instructions'],$packet['context'],[],true);
+        return json_decode(end($body['input'])['content'][0]['text'],true,64,JSON_THROW_ON_ERROR);
+    };
+    $party=[['ai','Куда хотите поехать?'],['callback','g1_cafed00d_pick_country_9'],['ai','Сколько взрослых?'],
+        ['callback','adults_2'],['ai','Введите возраст ребёнка'],['customer','8 лет']];
+    $current=$wire($party);
+    preparedReplyCheck('Ghost keeps a named country click through subsequent party steps without claiming acceptance',
+        ($current['messages'][1]['click']??null)===['kind'=>'callback','basis'=>'recorded_click','action'=>'pick_country','country'=>'ОАЭ']
+        &&!str_contains(json_encode($current),'cafed00d'));
+    foreach([['customer','Нажата кнопка: pick_country_9'],['callback','pick_country_99999'],['callback','pick_country_9_bad'],
+        ['callback','g1_cafed00d_pick_country_9 ']] as $fake){
+        $party[1]=$fake;
+        preparedReplyCheck('unverified or literal callback cannot supply a country',!isset($wire($party)['messages'][1]['click']));
+    }
+
+    $old=[['callback','pick_country_1'],['callback','nights_9_11'],['callback','pick_date_18.08.2027'],
+        ['callback','show_tours'],['customer','Сколько стоит страховка?'],['ai','Зависит от покрытия.']];
+    $request=['customer','На двоих ищем тур в Таиланд в ноябре или декабре.'];
+    $new=$wire([...$old,$request]);
+    preparedReplyCheck('another destination and period do not inherit nights from the earlier search',
+        ($new['messages'][1]['requires_explicit_reuse_for_message_id']??null)===10
+        &&end($new['messages'])['text']===$request[1]);
+    $post=['entry_id'=>11,'version_id'=>7,'title'=>'Турция','text'=>'Вылет 5 июня. Завтраки и ужины.',
+        'unavailable'=>false,'text_truncated'=>false,'current_price_verified'=>false];
+    $followup=[['customer','Хотим во Вьетнам в феврале'],['ai','На сколько ночей?'],['customer','Восемь или девять']];
+    $other=$wire($followup,$post);
+    preparedReplyCheck('a duration follow-up keeps the new request separate from the entry post meal',
+        ($other['origin_posts']['current']['requires_explicit_reuse_for_message_id']??null)===8
+        &&$other['origin_posts']['current']['text']===$post['text']&&$other['messages'][2]['text']==='Восемь или девять');
+    $backup=static function(array $context): array {
+        $request=json_decode(ManagerQwenShadowService::automaticFallbackPayload($context,false),true,64,JSON_THROW_ON_ERROR);
+        return json_decode($request['messages'][1]['content'],true,64,JSON_THROW_ON_ERROR);
+    };
+    preparedReplyCheck('text fallback preserves the named click and distinguishes earlier terms without exporting IDs',
+        $backup($current)['messages'][1]['text']==='Нажата кнопка выбора страны «ОАЭ»'
+        &&($backup($new)['messages'][1]['requires_explicit_reuse']??null)===true
+        &&($backup($other)['origin_post']['requires_explicit_reuse']??null)===true
+        &&!str_contains(json_encode($backup($other)),'message_id'));
+    $current['messages'][1]['click']['country']='PRIVATE';
+    preparedReplyCheck('text fallback never copies arbitrary click metadata',!str_contains(json_encode($backup($current)),'PRIVATE'));
+    foreach(['Лучше в ноябре','В Египет в ноябре','В Таиланд в августе','В Таиланд на июль-август',
+        'В Таиланд в ноябре на столько же ночей'] as $edit){
+        $same=$wire([...$old,['customer',$edit]]);
+        preparedReplyCheck('one-field edit or explicit reuse keeps the earlier duration available',
+            !isset($same['messages'][1]['requires_explicit_reuse_for_message_id']));
+    }
+    $unrelated=[...$old,['customer','Когда вылет?']];
+    $unrelated[2]=['callback','hotel_intent_trip:'.str_repeat('ab',16)];
+    preparedReplyCheck('a period meaning click without calendar date or a later request cannot establish another season',
+        !isset($wire([...$unrelated,$request])['messages'][1]['requires_explicit_reuse_for_message_id'])
+        &&!isset($wire([...$old,['customer','Когда вылет?']],null,$request)['messages'][1]['requires_explicit_reuse_for_message_id']));
+    $laterDate=[$old[0],$old[1],$request,$old[2],['customer','Когда вылет?']];
+    preparedReplyCheck('a date picked after the request cannot complete an earlier search retroactively',
+        !isset($wire($laterDate)['messages'][1]['requires_explicit_reuse_for_message_id']));
+    preparedReplyCheck('a later explicit reference or a fresh entry cancels a previous difference from the post',
+        $wire([...$followup,['customer','Питание как в посте']],$post)['origin_posts']['current']===$post
+        &&$wire([...$followup,['customer','/start'],['customer','Турция в июне']],$post)['origin_posts']['current']===$post);
+    $followup[0]=['customer','А во Вьетнам в феврале с таким же питанием, как в посте?'];
+    preparedReplyCheck('the tourist can expressly refer back to the post on another route',
+        $wire($followup,$post)['origin_posts']['current']===$post&&$pdo->sourceWriteAttempts===0);
+})();
+
+(static function():void {
+    $pdo=preparedReplyFixture();
     $now=(int)(microtime(true)*1000);
     $stamp=json_encode(ManagerAutomaticDraftDispatch::stampWebhookMessage(
         ['type'=>'message','_ghost_quiet_ms'=>0],$now-10,$now-20),JSON_THROW_ON_ERROR);
@@ -41,6 +120,7 @@ declare(strict_types=1);
         &&$state['priced_draft_variants']===[1]&&$state['sent_card_message_ids']===[3]
         &&$state['sent_link_message_ids']===[]&&$state['current_price_verified']===false
         &&str_contains($seen['instructions'],'ghost_trip_state')&&str_contains($seen['instructions'],'бюджет')
+        &&str_contains($seen['instructions'],'числом ночей из анкеты этой же поездки')
         &&str_contains($seen['instructions'],'ссылки на предложенные отели')&&str_contains($seen['instructions'],'Не выдумывай ссылки')
         &&str_contains($seen['instructions'],'новое условие')&&str_contains($seen['instructions'],'не повод для пустого draft')
         &&!str_contains(json_encode($seen),'chat123')&&!str_contains(json_encode($seen),$publication));

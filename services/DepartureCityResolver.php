@@ -93,7 +93,7 @@ class DepartureCityResolver
         if (!preg_match('/\s+(?:или|либо)\s+/ui', $text)
             || preg_match('/[?？\r\n]/u', $text)) return [];
         try {
-            return self::bestFieldAlternatives($text, TravelDirectoryRepository::activeDepartures());
+            return self::bestFieldAlternatives($text, TravelDirectoryRepository::activeDepartures(), allowFragment: true);
         } catch (\Throwable $e) {
             return [];
         }
@@ -116,8 +116,8 @@ class DepartureCityResolver
             || preg_match('/\A(?:с\s+вылетом\s+из|вылет(?:ом)?\s+из|из)\s+[\p{L}][\p{L}-]*(?:\s+[\p{L}][\p{L}-]*){1,2}[.!]?\z/ui', $text) === 1;
     }
 
-    /** Only two whole, distinct active-departure answers qualify. */
-    public static function bestFieldAlternatives(string $text, array $rows): array
+    /** A fragment may prompt clarification, but is never itself a candidate. */
+    public static function bestFieldAlternatives(string $text, array $rows, bool $allowFragment = false): array
     {
         if (preg_match('/[?？\r\n]/u', $text)) return [];
         $parts = preg_split('/\s+(?:или|либо)\s+/ui', trim($text));
@@ -126,10 +126,22 @@ class DepartureCityResolver
         foreach ($parts as $part) {
             $part = preg_replace('/\A(?:с\s+вылетом\s+из|вылет(?:ом)?\s+из|из)\s+/ui', '', trim($part));
             $match = self::bestFieldMatch($part, $rows);
+            if (!$match && $allowFragment && self::isCityFragment(rtrim($part, '.,!'), $rows)) continue;
             if (!$match || isset($matches[$match['city_id']])) return [];
             $matches[$match['city_id']] = $match;
         }
         return array_values($matches);
+    }
+
+    /** Require at least three matching initial letters. Only the last letter may be mistyped. */
+    private static function isCityFragment(string $part, array $rows): bool
+    {
+        if (!preg_match('/\A([а-яё]{3,11}?)[а-яё]?\z/ui', $part, $match)
+            || TravelNames::field($part) !== null || !self::isUnresolvedCityLikeAnswer($part)) return false;
+        foreach (self::directoryEntries($rows) as [, $city]) {
+            if (preg_match('/\A'.$match[1].'\p{L}/ui', $city)) return true;
+        }
+        return false;
     }
 
     /** An airport can inform the model without becoming a city-only search. */

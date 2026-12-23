@@ -39,6 +39,33 @@ declare(strict_types=1);
             $cancelled&&$run===['state'=>'failed','calls'=>$phase==='sol'?1:2,'fallback'=>(int)($phase==='qwen')]);
     }
 
+    // Let an admitted Standard request finish, but never start a second request on borrowed time.
+    $directory=sys_get_temp_dir().'/ghost-deadline-'.bin2hex(random_bytes(10));
+    if(!mkdir($directory,0700))throw new RuntimeException('fixture directory');
+    DiagnosticLogger::setFile($directory.'/structured.log');
+    try{
+        foreach(['background','failed_background','manager2','manager3'] as $case){
+            [$pdo,$job,$deadline]=$fixture($unknown,2900);
+            $focused=str_starts_with($case,'manager');
+            if($focused)ManagerGhostFocus::observe(101,1,$case);
+            $cancelled=null;
+            $sol=static function(...$args)use(&$cancelled,$deadline,$case):array{
+                $cancel=end($args);
+                while(ManagerGhostTriggerLatency::now()<=$deadline)usleep(1_000);
+                $cancelled=$cancel();
+                return $cancelled||$case==='failed_background'?['_error'=>'provider_timeout']
+                    :['next_action'=>'clarify','draft'=>'Уточните, какой полис вы выбрали?'];
+            };
+            $run=ManagerAutomaticDraftService::run($job,true,$sol,static fn()=>null,['event',ManagerGhostTriggerLatency::now()]);
+            preparedReplyCheck('only the in-flight default request can finish after the foreground budget '.$case,
+                $cancelled===$focused&&$run===['state'=>$case==='background'?'ready':'failed','calls'=>1,'fallback'=>0]);
+        }
+    }finally{
+        DiagnosticLogger::setFile('');
+        foreach(glob($directory.'/*') as $path)unlink($path);
+        rmdir($directory);
+    }
+
     foreach(['expired','timeout','invalid','check_offer','prepare_selection','no_contact','reply'] as $case){
         [$pdo,$job]=$fixture($optional,$case==='expired'?3600:5);
         $sol=static fn()=>$case==='timeout'?['_error'=>'provider_timeout']:null;

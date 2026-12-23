@@ -210,6 +210,12 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $check($week['inbound_with_event_attempt']===1&&$week['inbound_without_event_attempt']===3
         &&$since['inbound_with_event_attempt']===0&&$since['inbound_without_event_attempt']===2
         &&$empty['inbound_without_event_attempt']===0,'ghost_event_input_counts_unique_attempts_ignore_cron_and_impossible_clocks');
+    $gaps='inbound_without_event_attempt_by_channel';
+    $zero=['empty_stamped'=>0,'empty_unstamped'=>0,'text_stamped'=>0,'text_unstamped'=>0];
+    $check(($week[$gaps]??null)===['max'=>['empty_stamped'=>0,'empty_unstamped'=>1,'text_stamped'=>0,'text_unstamped'=>1],
+            'telegram'=>array_replace($zero,['empty_unstamped'=>1])]
+        &&$empty[$gaps]===['max'=>$zero,'telegram'=>$zero]&&$marked[$gaps]===$week[$gaps],
+        'ghost_unconfirmed_attempts_split_by_channel_keep_cron_and_media_and_exclude_confirmed_duplicates');
     $check($fast['served_tier']['priority']===1&&$fast['served_tier']['unknown']===1
         &&$fast['result_kind']['sol']===1&&$fast['result_kind']['fallback']===1
         &&$fast['focus_cabinet']['manager3']===1&&$fast['focus_cabinet']['manager2']===1
@@ -269,10 +275,16 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $reject(fn()=>$revoked->inventory(1,$connection,$args),'forbidden');
     $check(!$pdo->inTransaction()&&$before===$fingerprint(),'ghost_events_authorization_rechecked_without_writes');
     $check(isset($descriptor['delivery_cursor'],$descriptor['delivery_last_hour_cursor']),'ghost_delivery_cursors');
+    $inbound($now-7200,'PRIVATE_STAMPED',['_ghost_quiet_ms'=>0]);
+    $inbound($now-7200,'PRIVATE_FALSE',['_ghost_quiet_ms'=>false]);
+    $inbound($now-7200,'PRIVATE_STRING',['_ghost_quiet_ms'=>'0'],11,'telegram');
+    $inbound($now-7200," \t\r\n",['_ghost_quiet_ms'=>0],11,'telegram');
     foreach([5,15] as $minutes){
         $recent=$read("delivery_last_{$minutes}m_cursor");
         $check(strtotime($recent['from_utc'])===$now-$minutes*60&&strtotime($recent['until_utc'])===$now
             &&$recent['by_cabinet']['manager2']['shown']===0,'short_delivery_window_excludes_old_shows_'.$minutes);
+        $check($recent[$gaps]===['max'=>array_replace($zero,['empty_unstamped'=>1]),'telegram'=>$zero],
+            'ghost_delivery_event_at_upper_boundary_remains_unconfirmed_'.$minutes);
     }
     // Independent requests can arrive in either order. A lost response can coexist with a saved impression.
     $event(3,'received',$t,'manager2',2,['stage_ms'=>$t*1000+270,'foreground_ms'=>2419]);
@@ -293,6 +305,10 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $event(7,'received',$t-1,'manager2');
     $before=$fingerprint();DialogueReviewTraceStatement::$payloadBytes=0;
     $delivery=$read('delivery_cursor');$m2=$delivery['by_cabinet']['manager2'];$m3=$delivery['by_cabinet']['manager3'];
+    $check($delivery[$gaps]===['max'=>['empty_stamped'=>0,'empty_unstamped'=>1,'text_stamped'=>1,'text_unstamped'=>2],
+            'telegram'=>['empty_stamped'=>1,'empty_unstamped'=>1,'text_stamped'=>0,'text_unstamped'=>1]]
+        &&array_sum(array_map('array_sum',$delivery[$gaps]))===$delivery['inbound_without_event_attempt'],
+        'ghost_delivery_unconfirmed_attempts_require_integer_zero_stamp_and_reconcile_with_total');
     $check($delivery['generated']===8&&$m2['received']===2&&$m2['shown']===3&&$m2['visible']===3
         &&$m2['visible_without_shown']===0&&$m2['shown_with_unacknowledged_report']===1&&$m2['received_without_visible']===1
         &&$m2['first_obstacle_without_visible']===['typing'=>1]
@@ -361,7 +377,7 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $inbound($cut,'PRIVATE_FAILURE');$attempt('waiting',1,'PRIVATE_FAILURE');
     $inbound($cut,'PRIVATE_CRON');$attempt('mine',2,null,1000,1,'cron');$prepare($inputId,$cut+1);
     foreach(['stale','failed'] as $kind){
-        $inbound($cut,'PRIVATE_NO_TEXT');$attempt('ai',1);
+        $inbound($cut,'PRIVATE_NO_TEXT');$attempt('ai',1,'model_deadline_exceeded');
         $pdo->prepare('UPDATE manager_ghost_trigger_latency SET job_id=? WHERE incoming_message_id=?')->execute([$job($inputId),$inputId]);
         $mode->execute([$job($inputId),'default',null,$kind,null]);
     }
@@ -377,6 +393,19 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $check(($ai['registered']??null)===2&&$ai['without_verified_draft']===2
         &&$ai['without_verified_draft_by_reason']===['stale'=>1,'failed'=>1],
         'ghost_ai_lane_counts_recorded_stale_and_failed_separately_from_missing_attempts');
+    $check(($ai['failed_by_stage_and_tier']??null)===['deadline_unconfirmed_stage'=>['default'=>1]]
+        &&empty($mine['failed_by_stage_and_tier']),'ghost_missing_request_stamp_is_not_proof_of_no_call');
+    $pdo->exec("UPDATE manager_ghost_modes SET requested_tier='none' WHERE result_kind='failed'");
+    $check($read($which)['by_lane']['ai']['failed_by_stage_and_tier']===['deadline_before_request'=>['none'=>1]],
+        'ghost_deadline_on_failed_claim_only');
+    $pdo->exec("UPDATE manager_ghost_modes SET requested_tier='default' WHERE result_kind='failed'");
+    $pdo->exec("UPDATE manager_ghost_trigger_latency SET sol_request_ms=trigger_attempt_ms+1
+        WHERE stop_stage='model_deadline_exceeded'");
+    $check($read($which)['by_lane']['ai']['failed_by_stage_and_tier']===['deadline_after_request'=>['default'=>1]],
+        'ghost_deadline_after_request_is_distinct_from_expired_before_request');
+    $pdo->exec("UPDATE manager_ghost_trigger_latency SET stop_stage='PRIVATE_CODE' WHERE stop_stage='model_deadline_exceeded'");
+    $check($read($which)['by_lane']['ai']['failed_by_stage_and_tier']===['unknown'=>['default'=>1]],
+        'ghost_failure_never_exports_unrecognized_text');
     $timing='input_saved_to_draft_ready_seconds';
     $check($report['from_utc']===gmdate(DATE_ATOM,$cut)&&$mine['registered']===4&&$mine['ready']===2
         &&$mine['ready_per_registered']===0.5&&$mine[$timing]['within_5s']===1&&$mine[$timing]['over_5s']===0

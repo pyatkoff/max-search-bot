@@ -167,15 +167,19 @@ class DialogueController
             // Do not infer a destination or select a departure from two explicit
             // alternatives. Clarify only while the departure question is current.
             if (($missing[0] ?? '') === 'city'
-                && DepartureCityResolver::resolveFieldAlternatives($text) !== []) {
-                MissingFieldQuestionService::send($chatId, 'city', ['departure_alternatives'=>true]);
+                && ($cities = DepartureCityResolver::resolveFieldAlternatives($text)) !== []
+                && (count($cities) === 2 || (ProjectConfig::projectId() === 'anytour'
+                    && MaxSearchApi::getEditMode($chatId) === '' && !V2EarlyActionHandler::isExplicitManagerRequest($plainText)))) {
+                MissingFieldQuestionService::send($chatId, 'city', ['departure_alternatives'=>true,
+                    'known_departure'=>count($cities) === 1 ? $cities[0]['city'] : null]);
                 return true;
             }
             // Ask before either geographic resolver or model defaults can commit one of the two places.
-            if (in_array('country', $missing, true) && DestinationResolver::isDestinationPair($plainText)
+            if (in_array('country', $missing, true)
                 && MaxSearchApi::getEditMode($chatId) === '' && ProjectConfig::projectId() === 'anytour'
                 && (($missing[0] ?? '') === 'country'
-                    || (($missing[0] ?? '') === 'city' && SourceHandlingService::wantsAnotherHotel($chatId)))) {
+                    || (($missing[0] ?? '') === 'city' && SourceHandlingService::wantsAnotherHotel($chatId)))
+                && DestinationResolver::isDestinationPair($plainText)) {
                 $input = is_callable([ConversationRecorder::class, 'solInputId']) ? ConversationRecorder::solInputId($chatId) : null;
                 if ($input !== null && !ConversationRecorder::solTurnCurrent($chatId, $input)) return true;
                 MissingFieldQuestionService::send($chatId, 'country', ['destination_alternatives'=>true, 'sol_input'=>$input]);

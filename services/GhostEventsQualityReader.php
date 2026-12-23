@@ -72,14 +72,13 @@ final class GhostEventsQualityReader
         if($cursor===self::SOL_RECENT||$cursor===self::SOL_DAY||$cursor===self::SOL_WEEK)
             return self::solReport($this->generated($period,false,[],true),$period);
         $markedOnly=$cursor===self::MARKED;
-        [$inbound,$attempted]=$this->inbound($period);
+        $inbound=$this->inbound($period);
         $jobs=$this->generated($period,$markedOnly);
         $delivery=in_array($cursor,[self::DELIVERY,self::DELIVERY_DAY,self::DELIVERY_HOUR,self::DELIVERY_5M,self::DELIVERY_15M],true);
         $this->events($period,$jobs,$delivery);
         if($delivery)return [
             'from_utc'=>gmdate(DATE_ATOM,$period['f']),'until_utc'=>gmdate(DATE_ATOM,$period['t']),'bounds'=>'[from,until)',
-            'inbound_customer_messages'=>array_sum($inbound),'inbound_by_channel'=>$inbound,
-            'inbound_with_event_attempt'=>$attempted,'inbound_without_event_attempt'=>array_sum($inbound)-$attempted,
+            ...$inbound,
             'generated'=>count($jobs),'input_saved_to_draft_ready_seconds'=>self::timing(array_column($jobs,'duration_ms'),count($jobs)),
             'inputs_saved_before_window'=>count(array_filter(array_column($jobs,'saved_ms'),static fn($ms)=>$ms<$period['f']*1000)),
             'inputs_missing_save_time'=>count($jobs)-count(array_column($jobs,'saved_ms')),
@@ -182,12 +181,10 @@ final class GhostEventsQualityReader
         ksort($managers,SORT_NUMERIC);
         return ['from_utc'=>gmdate(DATE_ATOM,$period['f']),'until_utc'=>gmdate(DATE_ATOM,$period['t']),'bounds'=>'[from,until)',
             'unit'=>'unique_ghost_id_by_prepared_at_utc','generation_marked_only'=>$markedOnly,
-            'inbound_customer_messages'=>array_sum($inbound),'inbound_by_channel'=>$inbound,
-            'inbound_with_event_attempt'=>$attempted,'inbound_without_event_attempt'=>array_sum($inbound)-$attempted,
+            ...$inbound,
             'input_saved_to_draft_ready_seconds'=>self::timing(array_column($jobs,'duration_ms'),count($jobs),true),
             'first_shown_scope'=>'First server-confirmed impression per cabinet. Includes waiting for chat opening and reporting. Unmeasured counts shown jobs without valid clocks.',
             'already_open_scope'=>'Subset of measured first impressions where continuous foreground time reported by the client (capped at 60s) covers the entire server interval. Excludes unknown or shorter coverage. Includes reporting time.',
-            'inbound_scope'=>'Full window, including bot stage and media, verified recording times only. Excludes bots, spam, buttons and /start. Attempts count recorded dispatches. Worker entry or missing telemetry require separate checks.',
             'counts'=>self::metrics($total),'cohorts'=>array_map(self::metrics(...),$cohorts),
             'by_requested_tier'=>$tiers,'by_result_kind'=>$kinds,'mode_evidence'=>$modeEvidence,
             'mode_scope'=>'Recorded worker outcome per version. Missing rows split by preparation time at '.gmdate(DATE_ATOM,self::MODES_FROM).'. Unknown includes absent and inconsistent records. Fallback does not identify a provider.',
@@ -256,11 +253,16 @@ final class GhostEventsQualityReader
         // canonical typed clock check for every candidate, including backfills.
         $prefilter=$this->mysql?"AND CASE WHEN JSON_VALID(s.metadata_json)
             THEN JSON_EXTRACT(s.metadata_json,'$._recorded_clock.unix') END BETWEEN CAST(? AS SIGNED) AND CAST(? AS SIGNED)":'';
-        $q=($this->query)("SELECT c.channel,COUNT(*) AS n,
-                SUM(CASE WHEN EXISTS (SELECT 1 FROM manager_ghost_trigger_latency t
+        $stamp=$this->immediateStamp("CASE WHEN JSON_VALID(s.metadata_json) THEN s.metadata_json ELSE '{}' END");
+        // Classify only unconfirmed attempts. Never read past the snapshot to infer a late dispatch.
+        $q=($this->query)("SELECT channel,receipt,COUNT(*) AS n FROM (
+            SELECT c.channel,CASE WHEN EXISTS (SELECT 1 FROM manager_ghost_trigger_latency t
                     WHERE t.incoming_message_id=s.id AND t.trigger_source='event'
                     AND t.trigger_attempt_ms>=($clock)*1000 AND t.trigger_attempt_ms<CAST(? AS $integer))
-                    THEN 1 ELSE 0 END) AS attempted FROM messages s
+                THEN 'attempted'
+                WHEN $stamp THEN CASE WHEN $text='' THEN 'empty_stamped' ELSE 'text_stamped' END
+                WHEN $text='' THEN 'empty_unstamped' ELSE 'text_unstamped' END AS receipt
+            FROM messages s
             JOIN conversations c ON c.id=s.conversation_id AND c.channel=s.channel
             JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                 AND cc.project_key=c.project_key AND cc.channel=c.channel
@@ -269,14 +271,24 @@ final class GhostEventsQualityReader
                 AND NOT ".InternalOwnerDialogueScope::conversationSql('c')." $prefilter AND $customer
                 AND $clock BETWEEN CAST(? AS $integer) AND CAST(? AS $integer)
                 AND $text<>'/start' AND $text NOT LIKE '/start %' AND $text NOT LIKE '/start@%'
-            GROUP BY c.channel",[$period['t']*1000,...($this->mysql?$bounds:[]),...$bounds]);
+            ) AS inputs GROUP BY channel,receipt",[$period['t']*1000,...($this->mysql?$bounds:[]),...$bounds]);
         $counts=['max'=>0,'telegram'=>0];$attempted=0;
+        $gaps=array_fill_keys(array_keys($counts),['empty_stamped'=>0,'empty_unstamped'=>0,'text_stamped'=>0,'text_unstamped'=>0]);
         while($row=$q->fetch(PDO::FETCH_ASSOC)){
-            $counts[$row['channel']]=(int)$row['n'];
-            $attempted+=(int)$row['attempted'];
+            $n=(int)$row['n'];
+            $counts[$row['channel']]+=$n;
+            if($row['receipt']==='attempted')$attempted+=$n;
+            else $gaps[$row['channel']][$row['receipt']]=$n;
         }
         $q->closeCursor();
-        return [$counts,$attempted];
+        return [
+            'inbound_customer_messages'=>array_sum($counts),'inbound_by_channel'=>$counts,
+            'inbound_with_event_attempt'=>$attempted,'inbound_without_event_attempt'=>array_sum($counts)-$attempted,
+            'inbound_without_event_attempt_by_channel'=>$gaps,
+            'inbound_scope'=>'Full window, including bot stage and media, verified recording times only. Excludes bots, spam, buttons and /start. '
+                .'An attempt requires an event from the recorded second until the window closes. Later dispatches and missing telemetry remain unconfirmed. '
+                .'Text includes stored attachment labels. Stamped means the recorder marked immediate preparation. Worker entry requires separate evidence.',
+        ];
     }
 
     private static function metrics(array $counts): array
@@ -293,6 +305,13 @@ final class GhostEventsQualityReader
         return $prefix.substr(hash('sha256',serialize([$cid,$input,self::CONTRACT_2201_2207])),strlen($prefix));
     }
 
+    private function immediateStamp(string $json): string
+    {
+        $integer=$this->mysql?" IN ('INTEGER','UNSIGNED INTEGER')":"='integer'";
+        return $this->type($json,'_ghost_quiet_ms').$integer.' AND '.$this->field($json,'_ghost_quiet_ms')
+            .($this->mysql?"='0'":'=0');
+    }
+
     /** Project two integer stamps and a finite routing hint, never a payload. */
     private function webhookProjection(): string
     {
@@ -305,8 +324,7 @@ final class GhostEventsQualityReader
         if($this->mysql)$type="CAST($type AS BINARY)";
         $marker=$this->type($json,'_ghost_before_handoff');
         $early=$this->mysql?"$marker='BOOLEAN' AND ".$this->field($json,'_ghost_before_handoff')."='true'":"$marker='true'";
-        $native=$this->type($json,'_ghost_quiet_ms').$integer.' AND '.$this->field($json,'_ghost_quiet_ms')
-            .($this->mysql?"='0'":'=0');
+        $native=$this->immediateStamp($json);
         return 'CASE WHEN '.$valid.' THEN '.$this->field($json,$key.'[0]').' END AS received_ms,'
             .'CASE WHEN '.$valid.' THEN '.$this->field($json,$key.'[1]').' END AS recorded_ms,'
             ."CASE WHEN t.queue_lane='waiting' AND $native THEN CASE
@@ -358,7 +376,7 @@ final class GhostEventsQualityReader
         $join=$this->mysql?'FORCE INDEX (manager_ghost_trigger_window) STRAIGHT_JOIN':'CROSS JOIN';
         $q=($this->query)("SELECT t.incoming_message_id,t.trigger_source,t.trigger_attempt_ms,t.queue_lane,t.stop_stage,
                 t.job_id,t.has_draft,t.saved_ms,t.ready_ms,t.worker_enter_ms,t.claimed_ms,t.sol_request_ms,
-                g.result_kind,c.id AS cid,$clock AS recorded,
+                g.result_kind,g.requested_tier,c.id AS cid,$clock AS recorded,
                 r.prepared_at,".$this->actionProjection().",".$this->webhookProjection()."
             FROM manager_ghost_trigger_latency t $join messages s ON s.id=t.incoming_message_id
             LEFT JOIN manager_ghost_modes g ON g.job_id=t.job_id
@@ -384,7 +402,8 @@ final class GhostEventsQualityReader
             if(in_array($row['stop_stage'],self::STOPS,true))$inputs[$id]['stop']=$row['stop_stage'];
         }
         $q->closeCursor();
-        $lanes=array_fill_keys(['mine','waiting','ai'],['registered'=>0,'ready'=>0,'without_verified_draft_by_reason'=>[],'no_draft_by_action'=>[]]);
+        $lanes=array_fill_keys(['mine','waiting','ai'],['registered'=>0,'ready'=>0,'without_verified_draft_by_reason'=>[],
+            'no_draft_by_action'=>[],'failed_by_stage_and_tier'=>[]]);
         $inputs=array_filter($inputs,static fn($input)=>isset($lanes[$input['event']['queue_lane']??'']));
         // A rollout can leave two valid job keys for one input. Either may commit before its trace.
         $selected=$previous=[];
@@ -447,6 +466,23 @@ final class GhostEventsQualityReader
             $counts=&$lanes[$lane]['without_verified_draft_by_reason'];
             $counts[$reason]=($counts[$reason]??0)+1;
             unset($counts);
+            if($reason==='failed'){
+                // Use the claimed attempt alone. A prior busy worker cannot explain the final failure.
+                $stage=match($claim['stop_stage']){
+                    'model_deadline_exceeded'=>match(true){
+                        $claim['requested_tier']==='none'&&$claim['sol_request_ms']===null=>'deadline_before_request',
+                        in_array($claim['requested_tier'],['fast','default'],true)
+                            &&(int)$claim['sol_request_ms']>=(int)$claim['trigger_attempt_ms']=>'deadline_after_request',
+                        default=>'deadline_unconfirmed_stage',
+                    },
+                    'context_failed','proposal_invalid','completion_failed'=>$claim['stop_stage'],
+                    default=>in_array($claim['stop_stage'],ManagerGhostTriggerLatency::PROVIDER_ERRORS,true)?$claim['stop_stage']:'unknown',
+                };
+                $tier=in_array($claim['requested_tier'],['none','fast','default'],true)?$claim['requested_tier']:'unknown';
+                $bucket=&$lanes[$lane]['failed_by_stage_and_tier'][$stage];
+                $bucket[$tier]=($bucket[$tier]??0)+1;
+                unset($bucket);
+            }
             if($reason==='no_draft'){
                 $valid=(int)$claim['trigger_attempt_ms']>=max((int)$event['trigger_attempt_ms'],(int)$event['recorded']*1000)
                     &&$claim['prepared_at']>=gmdate('Y-m-d H:i:s',intdiv((int)$claim['trigger_attempt_ms'],1000))

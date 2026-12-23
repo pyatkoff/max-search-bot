@@ -46,6 +46,10 @@ class MissingFieldQuestionService
                 return 'Для проверки вылета именно из аэропорта '.$options['airport_code'].' напишите «Позвать менеджера».'.$broader;
             }
         }
+        if ($field === 'city' && !empty($options['known_departure'])) {
+            $city = htmlspecialchars($options['known_departure'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            return "Какой город вылета проверить первым? Напишите «{$city}» или полное название другого города.";
+        }
         if ($field === 'country' && !empty($options['destination_alternatives'])) {
             return 'Какое из двух направлений проверить первым? Напишите название.';
         }
