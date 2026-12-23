@@ -1,0 +1,111 @@
+<?php
+declare(strict_types=1);
+// No application bootstrap. Test the production state machine with fake provider,
+// feeds, database and durable checkpoint. The real verifier/registration never runs.
+if(PHP_SAPI!=='cli')exit(1);
+const PRICE_TG_ADS_ENABLED=true;
+function checkSplit(bool $ok,string $why):void{if(!$ok)throw new LogicException($why);}
+function tg279Need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
+function tg279Epoch(string $at):int{return strtotime($at);}
+function monitor_price_live_mode():string{return 'both';}
+function hook_runtime():string{return 'test';}
+function hook_read(...$args):string{return 'test';}
+function delivery_telegram_blocked(array $state,array $out,int $now):bool{return ($state['telegram_retry_until']??0)>$now;}
+function hook_append($lock,array $state):void{
+    checkSplit(is_resource($lock),'lost lock');
+    TestChannels::$saved=json_decode(json_encode($state,JSON_THROW_ON_ERROR),true,64,JSON_THROW_ON_ERROR);
+}
+function hook_route_feeds(array &$feeds,int $until,array &$proofs):void{
+    foreach(['telegram','all','max'] as $name){
+        $file='hotel-posts-'.$name.'.xml';
+        $proofs[$file]=['template'=>hash('sha256','test'),'mode'=>'both','snapshot'=>HotelOfferFeed::snapshot(),
+            'telegram'=>'test','max'=>'max'];
+        foreach(TelegramDeliveryRoutes::additional()as $tv=>$s)$feeds['public'][$file]['tg_'.$tv]=$feeds['local'][$file]['tg_'.$tv]=$s['url'];
+    }
+}
+final class TestChannels{
+    public static array $calls=[],$saved=[],$registered=[],$fail=[];
+    public static int $paced=0;
+}
+final class ConversationDb{public static function connection():object{return new stdClass();}}
+final class ChannelPostRegistryService{public function __construct(object $db){}}
+final class HotelOfferFeed{
+    public static function snapshot(...$args):array{return ['revision'=>'test','maxRevision'=>'max','generatedAt'=>gmdate('c')];}
+    public static function render(...$args):string{return 'test';}
+}
+final class TelegramDeliveryRoutes{
+    public static function digest():string{return 'test';}
+    public static function additional():array{
+        $scope=[];
+        foreach([61,62,63,101,102,103,104]as $tv)$scope[$tv]=['tv'=>$tv,'cid'=>$tv<100?6:10,'url'=>'test/'.$tv];
+        return $scope;
+    }
+    public static function projection(...$args):array{
+        $rows=[];foreach(self::additional()as $tv=>$s)$rows[$tv]=$s+['block'=>'test','price'=>120000];
+        return $rows;
+    }
+    public static function reconcile($snap,$tg,$all,$ads,...$args):array{
+        $pending=array_keys($ads['pending']);$waiting=array_values(array_diff($ads['waiting'],$pending));
+        return compact('waiting','pending')+['fresh'=>array_fill_keys($waiting,[]),'held'=>[],'empty'=>[],'done'=>[]];
+    }
+    public static function order(array $queue,...$args):array{return $queue;}
+}
+final class TelegramPricePreview{
+    public static function plan(int $tv,...$args):array{return ['hash'=>'plan','publication_id'=>$tv,'expires_at'=>gmdate('c',time()+300)];}
+}
+final class TelegramDeliveryStore{
+    public static function records(object $db,array $scope):array{return [array_key_first($scope)=>[[]]];}
+    public static function checkChannel($registry,array $s,array $row):?array{
+        return $s['cid']===6?['tv'=>$s['tv']]:null;
+    }
+    public static function assertCurrent(...$args):void{}
+    public static function page(...$args):string{return 'test';}
+    public static function edit(array $s,array $plan,int $deadline,?array $binding):array{
+        checkSplit($binding===($s['cid']===6?['tv'=>$s['tv']]:null),'channel binding mixed');
+        $tv=$s['tv'];checkSplit($deadline>time() && isset(TestChannels::$saved['telegram_ads']['pending'][$tv]),'intent');
+        TestChannels::$calls[]=$tv;
+        return TestChannels::$fail[$tv]??['http'=>200,'data'=>['ok'=>true]];
+    }
+    public static function evidence(...$args):array{return ['digest',[]];}
+    public static function register($registry,$s,$row,$plan,$reply,$at):int{
+        tg279Need($reply['http']===200,'bad reply');TestChannels::$registered[]=$s['tv'];return 2;
+    }
+}
+$file=__DIR__.'/telegram-delivery.php';$src=file_get_contents($file);
+$begin=strpos($src,'final class TelegramDelivery');
+checkSplit($begin!==false,'missing delivery class');
+$src=substr($src,$begin);
+checkSplit(!preg_match('/\b(require|include)(_once)?\b|\bcurl_\w+\s*\(/',$src),'unexpected I/O');
+eval('declare(strict_types=1);'.str_replace('__FILE__',var_export($file,true),$src));
+
+function splitRun(array $fail,array $ads=[]):array{
+    global $file;
+    TestChannels::$calls=TestChannels::$registered=[];TestChannels::$fail=$fail;TestChannels::$paced=0;
+    $state=['telegram_ads'=>$ads+['scope'=>'test','waiting'=>[61,62,63,101,102,103,104],
+        'pending'=>[],'baseline'=>[],'confirmed'=>[],'held'=>[],'previous'=>[]],
+        'nightly_cycle'=>['state'=>'started','native_receipt_sha256'=>'test','verify_bundle'=>hash_file('sha256',$file)]];
+    $out=[];$lock=fopen('php://memory','r+b');
+    try{
+        TelegramDelivery::run($state,$lock,$out,static function(&$approval){$approval=['telegram_ads'=>true];return time()+300;},
+            'test',['receipt_sha256'=>'test'],static function(bool $sent){if($sent)++TestChannels::$paced;},time()+300,[]);
+    }finally{fclose($lock);}
+    checkSplit(count(TestChannels::$calls)===TestChannels::$paced,'unpaced');
+    return [$state['telegram_ads'],$out['telegram_ads'],$state];
+}
+$invalid=['http'=>400,'transport_error'=>false,'data'=>['ok'=>false,'error_code'=>400,'description'=>'Bad Request: MESSAGE_ID_INVALID']];
+[$ads,$out]=splitRun([61=>$invalid,62=>$invalid]);
+checkSplit(TestChannels::$calls===[101,61,102,62,103,104],'channel pause or turn order');
+checkSplit(TestChannels::$registered===[101,102,103,104] && $out['invalid_message']===[61,62] && $out['paused_channels']===[6],'false success');
+checkSplit($ads['waiting']===[63] && $out['waiting_by_channel']===[10=>0,6=>1],'missing backlog');
+checkSplit(isset($ads['pending'][61]['evidence'],$ads['pending'][62]['evidence']),'lost receipt');
+splitRun([],$ads);
+checkSplit(TestChannels::$calls===[63],'replayed pending or stranded channel');
+splitRun([101=>$invalid],['next_channel'=>6]);
+checkSplit(TestChannels::$calls===[61,101,62,102,63,103,104],'single rejection or saved cursor');
+foreach([['http'=>429],['http'=>0],['transport_error'=>true]+$invalid,['data'=>['ok'=>false,'error_code'=>400]]+$invalid,
+    ['data'=>['description'=>'Bad Request: MESSAGE_ID_INVALID extra']+$invalid['data']]+$invalid]as $reply){
+    [$ads,$out,$state]=splitRun([101=>$reply]);
+    checkSplit(TestChannels::$calls===[101]&&isset($ads['pending'][101])&&!isset($out['invalid_message']),'unproven rejection');
+    if($reply['http']===429)checkSplit($state['telegram_retry_until']>time(),'global limit lost');
+}
+echo "Channel split, FIFO cursor, durable rejection, resume and global stops OK\n";

@@ -91,6 +91,41 @@ final class TelegramDelivery
         $out['telegram_ads']['pending']=count($ads['pending']);
     }
 
+    /** One durable FIFO index for compatibility. Rebuild independent priorities per channel
+     * only after reconciliation; neither priority input can add a destination. */
+    public static function queues(array $waiting,array $scope,array $activity,array $deltas):array
+    {
+        $parts=[10=>[],6=>[]];
+        foreach($waiting as $tv){
+            $cid=$scope[$tv]['cid']??null;
+            tg279Need(in_array($cid,[10,6],true) && !isset($parts[$cid][$tv]),'telegram_queue_channel');
+            $parts[$cid][$tv]=true;
+        }
+        foreach($parts as $cid=>$part)$parts[$cid]=TelegramDeliveryRoutes::order($part,$activity,$deltas);
+        return $parts;
+    }
+
+    /** A rejection only pauses its own channel after two distinct failures in this pass.
+     * The old journal can be resumed with no cursor; seen and rejection counts span refreshes. */
+    public static function nextTurn(array $queues,array $seen,array $rejections,int $next):?array
+    {
+        tg279Need(in_array($next,[10,6],true),'telegram_queue_cursor');
+        foreach([$next,$next===10?6:10] as $cid){
+            if($rejections[$cid]>=2)continue;
+            $tv=array_key_first(array_diff_key($queues[$cid],$seen));
+            if($tv!==null)return [$tv,$cid===10?6:10];
+        }
+        return null;
+    }
+
+    public static function invalidMessage(array $reply):bool
+    {
+        return ($reply['http']??null)===400 && ($reply['transport_error']??null)===false
+            && ($reply['data']['ok']??null)===false && ($reply['data']['error_code']??null)===400
+            && ($reply['data']['description']??null)==='Bad Request: MESSAGE_ID_INVALID'
+            && !array_key_exists('result',$reply['data']) && !array_key_exists('parameters',$reply['data']);
+    }
+
     /** Fresh receipt, scope, URL and version are checked again after the pacing delay. */
     public static function run(array &$state,$lock,array &$out,Closure $permit,string $installed,
         array $receipt,Closure $pace,int $until,array $activity,array $maxOnly=[]):void
@@ -105,7 +140,7 @@ final class TelegramDelivery
         $scope=TelegramDeliveryRoutes::additional();
         $db=ConversationDb::connection();
         $registry=new ChannelPostRegistryService($db);
-        $seen=[];$refresh=true;
+        $seen=[];$refresh=true;$rejections=[10=>0,6=>0];
         while(time()+75<$until&&!delivery_telegram_blocked($state,$out,time())){
             if($refresh || time()-tg279Epoch($snapshot['generatedAt'])>85){
                 try{[$snapshot,$telegram,$all]=self::read($until);}
@@ -125,20 +160,21 @@ final class TelegramDelivery
                         if($change>0)$deltas[$id]=$change;
                     }
                 }
-                $order=TelegramDeliveryRoutes::order(array_fill_keys($q['waiting'],true),$activity,$deltas);
+                $queues=self::queues($q['waiting'],$scope,$activity,$deltas);
                 $out['telegram_ads']['revision']=$snapshot['revision'];
                 foreach(['pending','held','done','empty']as $kind)$out['telegram_ads'][$kind]=count($q[$kind]);
                 hook_append($lock,$state);
                 $refresh=false;
             }
-            $turns=array_diff_key($order,$seen);
-            if(!$turns)break;
-            $tv=array_key_first($turns);$s=$scope[$tv];$seen[$tv]=true;
+            $turn=self::nextTurn($queues,$seen,$rejections,$ads['next_channel']??10);
+            if($turn===null)break;
+            [$tv,$ads['next_channel']]=$turn;
+            $s=$scope[$tv];$seen[$tv]=true;
             $pace(false);
             if(time()+75>=$until)break;
             try{
                 $row=TelegramDeliveryStore::records($db,[$tv=>$s])[$tv][0];
-                TelegramDeliveryStore::checkChannel($registry,$s,$row);
+                $publisher=TelegramDeliveryStore::checkChannel($registry,$s,$row);
                 $row['public_html']=TelegramDeliveryStore::page($s);
                 $row['generatedAt']=$snapshot['generatedAt'];$row['now']=time();
                 $args=[$tv,$row,$q['fresh'][$tv],$telegram[$tv],$all[$tv],$snapshot['revision'],
@@ -197,7 +233,7 @@ final class TelegramDelivery
                 break;
             }
             $started=hrtime(true);
-            try{$reply=TelegramDeliveryStore::edit($s,$plan);}
+            try{$reply=TelegramDeliveryStore::edit($s,$plan,$deadline,$publisher);}
             catch(RuntimeException|JsonException|TypeError $failure){
                 if($failure->getMessage()==='tg279_telegram_plan_identity')throw $failure;
                 // The intent is already durable. For an unknown outcome also pause the shared provider.
@@ -217,13 +253,21 @@ final class TelegramDelivery
                 break;
             }
             hook_append($lock,$state);
+            // A proven negative reply is not a registration. Keep its saved intent and
+            // evidence fenced against replay, including after a crash or a fresh receipt.
+            if(self::invalidMessage($reply)){
+                $out['telegram_ads']['unresolved'][]=$tv;
+                $out['telegram_ads']['invalid_message'][]=$tv;
+                if(++$rejections[$s['cid']]===2)$out['telegram_ads']['paused_channels'][]=$s['cid'];
+                continue;
+            }
             // A concurrent claim or registry change must leave this intent pending.
             try{
                 TelegramDeliveryStore::assertCurrent($s,$row,$plan,TelegramDeliveryStore::records($db,[$tv=>$s])[$tv][0]);
                 $ads['pending'][$tv]['registered']=TelegramDeliveryStore::register($registry,$s,$row,$plan,$reply,$intent['at']);
             }catch(RuntimeException|TypeError|JsonException){
                 $out['telegram_ads']['unresolved'][]=$tv;
-                // Never re-send this request. A rejected or ambiguous result ends this batch.
+                // Never re-send this request. Any other failed registration ends this batch.
                 if(($reply['http']??0)!==400 || !empty($reply['transport_error'])){
                     $state['telegram_retry_until']=max($state['telegram_retry_until']??0,time()+61);
                     hook_append($lock,$state);
@@ -234,6 +278,8 @@ final class TelegramDelivery
             hook_append($lock,$state);
         }
         $out['telegram_ads']['waiting']=count($ads['waiting']);
+        $out['telegram_ads']['waiting_by_channel']=[10=>0,6=>0];
+        foreach($ads['waiting'] as $tv)++$out['telegram_ads']['waiting_by_channel'][$scope[$tv]['cid']];
         $out['telegram_ads']['pending']=count($ads['pending']);
     }
 }

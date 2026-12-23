@@ -2004,6 +2004,7 @@ try{
     hook_need(!isset($state['holds'])||is_array($state['holds']),'hook_hold_state_invalid');
     ob_start();try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';}finally{ob_end_clean();}
     $split=$native && $standing && !$inspect;
+    if($split && is_file($root."/services/AnyTourPublisherBotConnection.php"))require_once $root."/services/AnyTourPublisherBotConnection.php";
     if(!$split){$db=ConversationDb::connection();$registry=new ChannelPostRegistryService($db);}
     [$roster,$feed55Ids]=price_minima_roster($feed55Approved===true);
     if($feed55Approved===true)$out['feed55_admitted_pairs']=count($feed55Ids);
