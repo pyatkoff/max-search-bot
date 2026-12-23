@@ -125,6 +125,50 @@ foreach(['hotel'=>'Hotel https://example.test','room'=>'[телефон скры
     $check(!ManagerSentSelectionPage::valid($bad),'reject modified field '.$field);
 }
 require_once dirname(__DIR__).'/services/ManagerSentSelectionSnapshot.php';
+$adultPair = '2 взрослых, стандарт';
+$withChild = 'Deluxe / 2 взр. + 1 реб.';
+$explicitRates=[
+    [$adultPair,'Стоимость тура: 120 000 руб.'],
+    [$adultPair,'Цена тура — 120&nbsp;000 ₽'],
+    [$adultPair,'120 000 ₽ за 2 взрослых'],
+    [$withChild,'Цена за 2 взрослых и 1 ребёнка: 120 000 ₽'],
+    [$withChild,'120 000 ₽ за 2 взр. + 1 реб.'],
+    [$withChild,'Тур на 2 взр. + 1 реб. — 120 000 ₽'],
+    ['2 взрослых и 1 ребёнок, стандарт','120 000 ₽ за троих'],
+    ['2 взрослых и 1 ребёнок, стандарт','Стоимость тура на 2 взрослых и 1 ребёнка: 120 000,00 RUB'],
+];
+$excludedRates=[
+    [$adultPair,'120 000 ₽ за 3 взрослых'],
+    [$adultPair,'120 000 ₽ за 1 взрослого + 1 ребёнка'],
+    [$withChild,'120 000 ₽ за 2 взрослых'],
+    [$withChild,'120 000 ₽ за 3 взрослых'],
+    [$withChild,'Тур на 2 взрослых и 2 детей: 120 000 ₽'],
+    [$adultPair,'Цена тура от 120 000 ₽'],
+    [$adultPair,'Цена тура: 120 000 ₽ за ночь'],
+    [$adultPair,'Тур на 2 взрослых: 120 000 ₽ /чел.'],
+    [$adultPair,'Цена тура: 120 000 ₽ + сбор 15 000 ₽'],
+    [$adultPair,'Цена тура: 120 000 ₽ на 2 взрослых без перелёта'],
+    [$adultPair,'Цена тура: 120 000 ₽/номер'],
+    [$adultPair,'120 000 ₽'],
+    ['стандарт','Цена тура: 120 000 ₽'],
+    ['2 взрослых, 1 младенец','Цена тура: 120 000 ₽'],
+    ['1 взрослый','120 000 ₽ за 1 взрослого'],
+];
+
+foreach ($explicitRates as $i=>[$party,$rate]) {
+    $observed=$read($card('Sample Hotel',$detail($rate,$party)));
+    $check(ManagerSentSelectionSnapshot::comparableTotals($observed)===[120000], 'exact tour total '.$i);
+}
+foreach ($excludedRates as $i=>[$party,$rate]) {
+    $observed=$read($card('Sample Hotel',$detail($rate,$party)));
+    $check(ManagerSentSelectionSnapshot::comparableTotals($observed)===[], 'partial or conflicting total '.$i);
+}
+foreach ([$detail('120 000 ₽ за троих',$withChild),
+    str_replace('Самара','Казань',$detail('120 000 ₽ за двоих')),
+    $detail('130 000 ₽')] as $i=>$other) {
+    $observed=$read($card('Sample Hotel',$detail('120 000 ₽ за двоих')).$card('Second Hotel',$other));
+    $check(ManagerSentSelectionSnapshot::comparableTotals($observed)===[], 'mixed or uncovered variant '.$i);
+}
 $valid=$read($card('Sample Hotel',$detail('125 000 ₽ за двоих'))
     .$card('Sun Resort',$detail('Общая стоимость: 235 500 руб.')));
 $at=$valid['observed_at_unix'];
