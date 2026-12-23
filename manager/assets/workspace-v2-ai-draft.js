@@ -25,6 +25,7 @@
   }
   // The current Manager2 shell uses its one native composer; older shells keep the overlay.
   const editablePreview=()=>manager2()&&!!assistantHost();
+  const legacyNoticeEnabled=()=>window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false;
   const automaticAttempts=new Map();
   let automaticIdentity='',unsupportedProjectKey='';
   const unsupportedProjectText='Для этого проекта AI-подсказки пока не подключены. Ваш текст и вложения сохранены.';
@@ -51,8 +52,7 @@
       &&(c.status==='manager'&&Number(c.manager_id)>0&&Number(c.manager_id)!==Number(S.manager.id)
         ||c.status==='waiting_manager'&&c.manager_id===null)
       &&conversation()?.hasReadAccess()&&conversation().canNavigateMessages()&&visible()
-      &&(!mobile?.isMobile()||mobile.getScreen()==='conversation')
-      &&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false;
+      &&(!mobile?.isMobile()||mobile.getScreen()==='conversation');
   }
   function clearGhostAudit(){
     window.clearTimeout?.(ghostAuditExpiry);ghostAuditExpiry=null;
@@ -102,7 +102,7 @@
   function syncAutomaticDraft(){
     if(!editablePreview())return;
     const key=noticeKey(),preview=conversation()?.aiDraftPreview?.();
-    const eligible=visible()&&canCompose()&&preparationPermission().allowed&&!!ready&&ready.preparation_source!=='manager2_automatic'&&(ready.kind==='prepared'||ready.kind==='generated')&&ready.expires>Date.now()&&currentSnapshot(ready.snapshot)&&hasReadyProposal(ready,ready.snapshot)&&ready.should_draft&&!dismissedNotices.has(key)&&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false;
+    const eligible=visible()&&canCompose()&&preparationPermission().allowed&&!!ready&&ready.preparation_source!=='manager2_automatic'&&(ready.kind==='prepared'||ready.kind==='generated')&&ready.expires>Date.now()&&currentSnapshot(ready.snapshot)&&hasReadyProposal(ready,ready.snapshot)&&ready.should_draft&&!dismissedNotices.has(key);
     if(preview&&(!eligible||preview.key!==key)){const reading=readerPosition();conversation().discardAiPreview();restoreReader(reading)}
     if(eligible&&!flight&&!composing&&$('replyText').value===''){const reading=readerPosition();conversation().previewAiDraft?.(ready.draft,ready.snapshot.context,key,ready.draft_id);restoreReader(reading)}
     if(view?.result){
@@ -113,7 +113,7 @@
   }
   function dismissNotice(){dismissedNotices.add(noticeKey());if(dismissedNotices.size>100)dismissedNotices.delete(dismissedNotices.values().next().value);hideNotice(true);syncSuggestion()}
   function suggestionAvailable(){
-    return !!suggestion&&manager2()&&visible()&&!!ready&&ready.expires>Date.now()&&currentSnapshot(ready.snapshot)&&validResult(ready,ready.snapshot)&&ready.should_draft&&panel.hidden&&!flight&&!dismissedNotices.has(noticeKey())&&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false&&(ownerRead()||canCompose()&&$('replyText').value==='');
+    return !!suggestion&&manager2()&&visible()&&!!ready&&ready.expires>Date.now()&&currentSnapshot(ready.snapshot)&&validResult(ready,ready.snapshot)&&ready.should_draft&&panel.hidden&&!flight&&!dismissedNotices.has(noticeKey())&&legacyNoticeEnabled()&&(ownerRead()||canCompose()&&$('replyText').value==='');
   }
   function syncSuggestion(){
     syncAutomaticDraft();
@@ -147,14 +147,14 @@
     syncPreparation();
     syncRecommendation();
     if(!notice)return;
-    hideNotice(editablePreview()||!canCompose()||!manager2()||!visible()||!ready||ready.kind!=='prepared'||ready.expires<=Date.now()||!ready.should_draft||!currentSnapshot(ready.snapshot)||!panel.hidden||suggestion&&!suggestion.hidden||dismissedNotices.has(noticeKey())||window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()===false);
+    hideNotice(editablePreview()||!canCompose()||!manager2()||!visible()||!ready||ready.kind!=='prepared'||ready.expires<=Date.now()||!ready.should_draft||!currentSnapshot(ready.snapshot)||!panel.hidden||suggestion&&!suggestion.hidden||dismissedNotices.has(noticeKey())||!legacyNoticeEnabled());
   }
   function hasReadyProposal(result,saved){
     return validResult(result,saved)&&typeof result.next_action==='string'&&typeof result.reason==='string'&&Array.isArray(result.checks);
   }
   function syncRecommendation(){
     if(!recommendationNotice)return;
-    const shown=!editablePreview()&&manager2()&&visible()&&!!ready&&ready.expires>Date.now()&&currentSnapshot(ready.snapshot)&&hasReadyProposal(ready,ready.snapshot)&&ready.should_draft===false&&panel.hidden&&!flight&&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false&&(ownerRead()||canCompose());
+    const shown=!editablePreview()&&manager2()&&visible()&&!!ready&&ready.expires>Date.now()&&currentSnapshot(ready.snapshot)&&hasReadyProposal(ready,ready.snapshot)&&ready.should_draft===false&&panel.hidden&&!flight&&legacyNoticeEnabled()&&(ownerRead()||canCompose());
     let changed=recommendationNotice.hidden===shown;
     if(changed)recommendationNotice.hidden=!shown;
     if(!shown){
@@ -173,7 +173,7 @@
   }
   function preparationPermission(){return window.WorkspaceV2PersonalWorkspace?.preparationPermission?.()||{allowed:true,token:'legacy',until:null}}
   function automaticEligible(saved){
-    return !!saved&&!projectUnsupported()&&watch===saved&&preparationPermission().allowed&&saved.policyToken===preparationPermission().token&&currentSnapshot(saved.snapshot)&&visible()&&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false&&(ownerRead()||canCompose()&&$('replyText').value==='');
+    return !!saved&&!projectUnsupported()&&watch===saved&&preparationPermission().allowed&&saved.policyToken===preparationPermission().token&&currentSnapshot(saved.snapshot)&&visible()&&(editablePreview()||legacyNoticeEnabled())&&(ownerRead()||canCompose()&&$('replyText').value==='');
   }
   function syncAutomaticIdentity(){
     const identity=JSON.stringify([S.manager?.id,S.authGeneration,!!S.authExpired]);
@@ -728,10 +728,12 @@
         if(event.key==='Escape'&&suggestionAvailable()){event.preventDefault();event.stopPropagation();dismissNotice()}
         if(event.key==='Tab'&&!editablePreview()&&suggestionAvailable()&&canCompose()){event.preventDefault();event.stopPropagation();void acceptSuggestion()}
       });
-      notice=document.createElement('div');notice.id='aiReadyNotice';notice.className='aiReadyNotice';notice.hidden=true;notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
-      noticeLabel=document.createElement('span');noticeLabel.textContent='AI — Ответ готов';notice.appendChild(noticeLabel);
-      const show=document.createElement('button');show.type='button';show.textContent='Посмотреть';show.addEventListener('click',()=>void loadProposal('prepared',true));notice.appendChild(show);
-      const hide=document.createElement('button');hide.type='button';hide.textContent='×';hide.setAttribute('aria-label','Скрыть уведомление AI');hide.addEventListener('click',dismissNotice);notice.appendChild(hide);form.appendChild(notice);
+      if(!editablePreview()){
+        notice=document.createElement('div');notice.id='aiReadyNotice';notice.className='aiReadyNotice';notice.hidden=true;notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
+        noticeLabel=document.createElement('span');noticeLabel.textContent='AI — Ответ готов';notice.appendChild(noticeLabel);
+        const show=document.createElement('button');show.type='button';show.textContent='Посмотреть';show.addEventListener('click',()=>void loadProposal('prepared',true));notice.appendChild(show);
+        const hide=document.createElement('button');hide.type='button';hide.textContent='×';hide.setAttribute('aria-label','Скрыть уведомление AI');hide.addEventListener('click',dismissNotice);notice.appendChild(hide);form.appendChild(notice);
+      }
       document.addEventListener('visibilitychange',()=>{if(!visible())stopWatching();else{sync();if(view?.waitingUntil)scheduleStatus()}});
     }
     const settingsHost=assistantHost();if(settingsHost){preparationSettings=document.createElement('button');preparationSettings.id='aiPreparationSettings';preparationSettings.type='button';preparationSettings.className='actionBtn aiPreparationSettings';preparationSettings.textContent='Автоподготовка';preparationSettings.addEventListener('click',()=>void window.WorkspaceV2PersonalWorkspace?.openPreparation?.(preparationSettings));settingsHost.prepend(preparationSettings);}

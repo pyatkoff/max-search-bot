@@ -17,7 +17,7 @@ async function show(data,getWindows=windowClients){
     body:data.body||'Клиент написал в диалог',
     tag:data.tag||('anytour-manager-'+Number(data.conversationId||0)),
     renotify:true,
-    data:{conversationId:Number(data.conversationId||0),url:data.url||'./'},
+    data:{conversationId:Number(data.conversationId||0),url:data.url||'../manager2/'},
     icon:data.icon||undefined,
     badge:data.badge||undefined
   };
@@ -97,10 +97,20 @@ self.addEventListener('notificationclick',event=>{
   const data=event.notification.data||{};
   const parsedId=Number(data.conversationId||0);
   const conversationId=Number.isSafeInteger(parsedId)&&parsedId>0?parsedId:0;
-  const base=new URL('./',self.location.href),alternate=new URL('../manager2/',base);
-  const paths=[base.pathname,base.pathname+'index.php',alternate.pathname,alternate.pathname+'index.php'];
-  const workspaceUrl=value=>{try{const url=new URL(value,base);return url.origin===base.origin&&paths.includes(url.pathname)?url:null;}catch(error){return null;}};
-  const targetUrl=workspaceUrl(data.url||'./')||new URL(base.href);
+  const base=new URL('./',self.location.href),panel=new URL('../manager2/',base);
+  // A queued notification may still point to the old shell. Never focus it or
+  // navigate away from a draft there. Only reuse a Manager2 conversation tab.
+  function workspaceUrl(value,allowLegacy=false){
+    try{
+      const url=new URL(value,base);
+      if(url.origin!==base.origin||url.username||url.password)return null;
+      if(allowLegacy&&(url.pathname===base.pathname||url.pathname===base.pathname+'index.php'))url.pathname=panel.pathname;
+      if(url.pathname!==panel.pathname&&url.pathname!==panel.pathname+'index.php')return null;
+      url.hash='';
+      return url;
+    }catch(error){return null;}
+  }
+  const targetUrl=workspaceUrl(data.url||'./',true)||panel;
   if(conversationId)targetUrl.hash='conversation='+conversationId;
   const target=targetUrl.href;
   event.waitUntil((async()=>{

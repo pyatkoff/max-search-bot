@@ -204,16 +204,108 @@
       &&ghostKey(S.current,S.detail?.draft_suggestion)===suggestion.key
       &&Number(S.detail?.messages?.at(-1)?.id)===suggestion.latestMessageId&&Date.now()<suggestion.expires;
   }
+  function ghostRecord(key){
+    let record=reportedGhostEvents.get(key);
+    if(!record){
+      record={confirmed:new Set()};
+      reportedGhostEvents.set(key,record);
+      if(reportedGhostEvents.size>100)reportedGhostEvents.delete(reportedGhostEvents.keys().next().value);
+    }
+    return record;
+  }
+  async function sendGhostEvent(event,suggestion,current,fields){
+    const controller=typeof AbortController==='function'?new AbortController():null;
+    const timer=controller&&setTimeout(()=>controller.abort(),3000);
+    try{
+      const result=await api('ghost_text_event',{
+        event,cabinet:'manager2',conversation_id:suggestion.conversationId,
+        message_id:suggestion.messageId,ghost_id:suggestion.ghostId,...fields
+      },{isCurrent:current,signal:controller?.signal});
+      return result?.ok&&result.recorded===true;
+    }catch{return false}
+    finally{clearTimeout(timer)}
+  }
+  function ghostDiagnostics(){
+    return S.detail?.ghost_diagnostics===true&&!draftUnavailable()&&!S.logoutPending
+      &&!S.detail.owner_read&&!S.detail.supervisor_read&&window.WorkspaceV2Conversation?.hasReadAccess?.()
+      &&!(ghostProbe?.blocked&&sameContext(ghostProbe.scope));
+  }
+  const observedQuestions=new Set();
+  function rememberQuestion(messageId){
+    const key=JSON.stringify([foreground.key,messageId]);
+    if(observedQuestions.has(key))return false;
+    observedQuestions.add(key);
+    if(observedQuestions.size>100)observedQuestions.delete(observedQuestions.values().next().value);
+    return true;
+  }
+  function unansweredQuestionId(){
+    // A service click or handoff greeting can follow the incoming message.
+    // Only the server can verify its underlying metadata.
+    const messages=S.detail.messages||[];
+    for(let i=messages.length-1;i>=0;i--){
+      const message=messages[i];
+      if(message.sender_type==='manager')return;
+      if(message.sender_type==='customer'&&message.direction!=='outbound'&&!message.service_action)return Number(message.id);
+    }
+  }
+  function observeQuestion(){
+    if(!foreground||!ghostDiagnostics())return;
+    const messageId=unansweredQuestionId();
+    if(!Number.isSafeInteger(messageId)||messageId<1)return;
+    const foreground_ms=foregroundDuration();
+    if(foreground_ms===undefined||!rememberQuestion(messageId))return;
+    const scope=context();
+    const current=()=>ghostDiagnostics()&&sameContext(scope)&&unansweredQuestionId()===messageId;
+    void sendGhostEvent('observed',{conversationId:scope.conversationId,messageId},current,{foreground_ms});
+  }
+  // Single attempts outside the receipt chain. A diagnostic must never hold
+  // up a display receipt, acceptance, edit or human send.
+  function observeGhost(suggestion,reason){
+    if(!suggestion?.ghostId||!ghostDiagnostics())return;
+    const record=ghostRecord(suggestion.key);
+    if(record.appearance!==undefined||record.blocked)return;
+    // Opening a conversation synchronously replaces the transcript, composer,
+    // saved reply and mobile screen. Keep the receipt instant, but never
+    // attribute the previous chat's editor state to the newly opened one.
+    record.receivedAt??=performance.now();
+    record.reason=reason;
+    if(record.measuring||record.received&&!reason)return;
+    record.measuring=true;
+    queueMicrotask(()=>{
+      record.measuring=false;
+      const current=()=>ghostDiagnostics()&&sameContext(suggestion.scope)
+        &&Number(S.detail.messages?.at(-1)?.id)===suggestion.latestMessageId
+        &&(!S.detail.draft_suggestion||ghostKey(S.current,S.detail.draft_suggestion)===suggestion.key);
+      if(!current())return;
+      if(!record.received){
+        record.received=true;
+        const foreground_ms=foregroundDuration();
+        if(foreground_ms!==undefined)rememberQuestion(suggestion.messageId);
+        void sendGhostEvent('received',suggestion,current,{foreground_ms});
+      }
+      if(!record.reason||record.appearance!==undefined)return;
+      // A pending media read does not prove that the manager attached a file.
+      if(record.reason==='media'&&window.WorkspaceV2Media?.isRestoring?.())return;
+      record.blocked=true;
+      void sendGhostEvent('blocked',suggestion,current,{reason:record.reason});
+    });
+  }
   function reportGhost(event,suggestion,accepting=false){
     // Older detail responses can still be displayed, but cannot identify a version.
     if(!suggestion.ghostId)return;
-    const record=reportedGhostEvents.get(suggestion.key)||{confirmed:new Set()};
+    const record=ghostRecord(suggestion.key);
     if(record.confirmed.has(event))return;
     if(event==='shown'){
       if(record.appearance===ghostAppearance&&!accepting)return;
       // Capture even an unknown duration once. A network retry must never
       // count time spent waiting for a receipt as time before first display.
-      if(record.appearance===undefined)record.foregroundMs=foregroundDuration();
+      if(record.appearance===undefined){
+        record.foregroundMs=foregroundDuration();
+        if(ghostDiagnostics()&&record.receivedAt!==undefined){
+          const elapsed=performance.now()-record.receivedAt;
+          if(Number.isFinite(elapsed)&&elapsed>=0)record.renderMs=Math.min(3600000,Math.floor(elapsed));
+        }
+      }
       record.appearance=ghostAppearance;
     }
     // Serialize the receipts. A successful response may still mean that the
@@ -224,22 +316,15 @@
       if(event==='accepted'&&!record.confirmed.has('shown'))return;
       if(event==='edited'&&!record.confirmed.has('accepted'))return;
       for(let attempt=0;attempt<2&&current();attempt++){
-        const controller=typeof AbortController==='function'?new AbortController():null;
-        const timer=controller&&setTimeout(()=>controller.abort(),3000);
-        try{
-          const result=await api('ghost_text_event',{
-            event,cabinet:'manager2',conversation_id:suggestion.conversationId,
-            message_id:suggestion.messageId,ghost_id:suggestion.ghostId,
-            ...(event==='shown'&&record.foregroundMs!==undefined?{foreground_ms:record.foregroundMs}:{})
-          },{isCurrent:current,signal:controller?.signal});
-          if(result?.ok&&result.recorded===true){record.confirmed.add(event);return}
-        }catch{/* Best effort only. */}
-        finally{clearTimeout(timer)}
+        const fields=event==='shown'?{foreground_ms:record.foregroundMs,render_ms:ghostDiagnostics()?record.renderMs:undefined}:{};
+        if(await sendGhostEvent(event,suggestion,current,fields)){record.confirmed.add(event);return}
+      }
+      if(event==='shown'&&!record.visible&&current()&&ghostDiagnostics()){
+        record.visible=true;
+        void sendGhostEvent('visible',suggestion,()=>current()&&ghostDiagnostics(),{render_ms:record.renderMs});
       }
     }).finally(()=>{if(record.pending===sent)record.pending=null});
     record.pending=sent;
-    reportedGhostEvents.set(suggestion.key,record);
-    if(reportedGhostEvents.size>100)reportedGhostEvents.delete(reportedGhostEvents.keys().next().value);
   }
   reply.addEventListener('input',event=>{
     if(!event.isTrusted||!acceptedGhost)return;
@@ -254,42 +339,56 @@
     return !unavailable()&&!S.logoutPending&&!S.detail?.owner_read&&!S.detail?.supervisor_read&&!document.hidden
       &&(!mobile?.isMobile()||mobile.getScreen?.()==='conversation');
   }
-  function ghostChatActive(){
-    return activeChat()&&!reply.disabled&&window.WorkspaceV2PersonalWorkspace?.showAiReadyNotice?.()!==false;
+  function ghostChatBlock(){
+    if(!activeChat())return document.hidden?'hidden':'inactive';
+    if(reply.disabled)return 'editor';
   }
+  function ghostChatActive(){return !ghostChatBlock()}
   function dismissReplyPreview(){
     if(ghostProbe?.previewState==='shown')ghostProbe.previewState=null;
   }
   function ghostInputBlocked(){
-    return !ghostChatActive()||composing
-      ||window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()
-      ||$('replyFile')?.files?.length;
+    const reason=ghostChatBlock();
+    if(reason)return reason;
+    if(composing)return 'typing';
+    if(window.WorkspaceV2Media?.hasFile()||window.WorkspaceV2Media?.isRestoring?.()||$('replyFile')?.files?.length)return 'media';
   }
   function ghostEditorBlocked(){
-    return ghostInputBlocked()||reply.value!==''&&(!ghostProbe?.previewState||!sameContext(ghostProbe.scope)
-      ||Number(S.detail.messages?.at(-1)?.id)!==ghostProbe.latestId||window.WorkspaceV2Conversation.aiDraftPreview?.());
+    const reason=ghostInputBlocked();
+    if(reason)return reason;
+    if(reply.value!==''&&(!ghostProbe?.previewState||!sameContext(ghostProbe.scope)
+      ||Number(S.detail.messages?.at(-1)?.id)!==ghostProbe.latestId||window.WorkspaceV2Conversation.aiDraftPreview?.()))return 'typing';
   }
-  function currentSuggestion(allowPreview=false){
-    // Keyboard and acceptance paths only ever see an empty native composer.
-    if(!allowPreview&&reply.value!=='')return null;
-    const detail=S.detail,draft=detail?.draft_suggestion;
-    if(ghostEditorBlocked()||draft?.state!=='ready'||draft.next_action==='no_contact'
+  function readySuggestion(draft){
+    if(draft?.state!=='ready'||draft.next_action==='no_contact'
       ||typeof draft.draft!=='string'||!draft.draft.trim())return null;
-    const latest=detail.messages?.at(-1),latestId=Number(latest?.id);
-    if(ghostProbe?.staleId===latestId&&sameContext(ghostProbe.scope))return null;
+    const latest=S.detail.messages?.at(-1),latestId=Number(latest?.id);
     const id=draft.last_tourist_message_id;
     if(!Number.isSafeInteger(id)||id<1||!Number.isSafeInteger(latestId))return null;
     if(draft.latest_message_id===undefined){
       if(latest.sender_type!=='customer'||id!==latestId)return null;
     }else if(draft.latest_message_id!==latestId||id>latestId)return null;
     const ghostId=draft.ghost_id;
-    if(reply.value!==''&&(!ghostId||id!==ghostProbe.questionId))return null;
     if(ghostId!=null&&(typeof ghostId!=='string'||!/^[a-f0-9]{64}$/.test(ghostId)))return null;
     const key=ghostKey(S.current,draft);
     // The automatic reply stays current until the next inbound message.
     const expires=draft.expires_at==='9999-12-31 23:59:59'?Infinity:window.ManagerTime.parse(draft.expires_at)?.getTime();
-    if(!(expires>Date.now())||dismissedSuggestions.has(key))return null;
+    if(!(expires>Date.now()))return null;
     return {text:draft.draft,key,ghostId,expires,scope:context(),conversationId:Number(S.current),messageId:id,latestMessageId:latestId};
+  }
+  function currentSuggestion(allowPreview=false){
+    // Keyboard and acceptance paths only ever see an empty native composer.
+    if(!allowPreview&&reply.value!=='')return null;
+    const suggestion=readySuggestion(S.detail?.draft_suggestion);
+    if(!suggestion)return null;
+    observeGhost(suggestion);
+    const reason=ghostEditorBlocked()
+      ||(ghostProbe?.staleId===suggestion.latestMessageId&&sameContext(ghostProbe.scope)&&'stale')
+      ||(reply.value!==''&&(!suggestion.ghostId||suggestion.messageId!==ghostProbe?.questionId)&&'typing')
+      ||(dismissedSuggestions.has(suggestion.key)&&'dismissed');
+    if(!reason)return suggestion;
+    observeGhost(suggestion,reason);
+    return null;
   }
   let visibilityFrame=0;
   function checkGhostAfterLayout(){
@@ -333,7 +432,7 @@
     coverObserver?.disconnect();
     const suggestion=currentSuggestion(!accepting),text=reply.value===''?ghostText:previewText;
     if(!suggestion||text.parentElement.hidden||renderedGhostKey!==suggestion.key||text.textContent!==suggestion.text)return;
-    if(!ghostTextVisible(text)){watchCover(text);return}
+    if(!ghostTextVisible(text)){watchCover(text);observeGhost(suggestion,'covered');return}
     coverObserver?.disconnect();
     if(text===previewText)ghostProbe.previewState='shown';
     reportGhost('shown',suggestion,accepting);
@@ -453,6 +552,14 @@
     let included=null,decisionRequest=null;
     const canApply=()=>!ghostEditorBlocked()&&(!included
       ||included.view===foreground&&included.view.key===foregroundKey()&&included.typing===!!reply.value);
+    // A held status can arrive after typing or a file selection. Measure only
+    // a verified version from the same snapshot, without applying it.
+    const blockedStatus=(snapshot,status)=>{
+      if(!ghostDiagnostics()||snapshot!==S.detail||snapshot.draft_suggestion||status?.ok!==true
+        ||status.ghost_pending!==false||status.draft_suggestion?.latest_message_id!==latestId)return;
+      const reason=ghostEditorBlocked()||(included?.typing!==!!reply.value?'typing':'inactive');
+      observeGhost(readySuggestion(status.draft_suggestion),reason);
+    };
     const read=async action=>{
       const controller=probe.controller=typeof AbortController==='function'?new AbortController():null;
       const timer=controller&&setTimeout(()=>controller.abort(),3000);
@@ -537,6 +644,7 @@
               &&typeof draft.ghost_id==='string'&&/^[a-f0-9]{64}$/.test(draft.ghost_id))included.typing=true;
           }
           if(!watch.ready||!latestId||S.detail.draft_suggestion||probe.emptySnapshot===S.detail||!canApply()){
+            if(watch.ready&&included&&probe.emptySnapshot!==S.detail)blockedStatus(included.detail,watch.ghost_status);
             probe.failures=0;return;
           }
           if(included&&Object.hasOwn(watch,'ghost_status')){
@@ -554,7 +662,8 @@
           observed=S.detail;
           result=await read('ghost_text_status');
         }
-        if(!current()||!canApply())return;
+        if(!current())return;
+        if(!canApply()){blockedStatus(observed,result);return}
         if(!result?.ok){++probe.failures;return}
         probe.failures=0;
         if(S.detail!==observed){
@@ -564,7 +673,9 @@
           probe.rechecked=true;
           observed=S.detail;
           result=await read('ghost_text_status');
-          if(!current()||!canApply()||S.detail!==observed||!result?.ok)return;
+          if(!current())return;
+          if(!canApply()){blockedStatus(observed,result);return}
+          if(S.detail!==observed||!result?.ok)return;
         }
         if(observed.draft_suggestion)return;
         if(result.draft_suggestion?.latest_message_id===latestId)observed.draft_suggestion=result.draft_suggestion;
@@ -579,7 +690,11 @@
       }
     },live?delay:legacyGhostDelays[probe.next]);
   }
-  function syncGhost(){syncForeground();scheduleGhostProbe();if(renderGhost())schedule()}
+  function syncGhost(){
+    syncForeground();scheduleGhostProbe();if(renderGhost())schedule();
+    // A focused receipt already proves the manager was viewing this question.
+    if(S.detail?.ghost_diagnostics===true)queueMicrotask(observeQuestion);
+  }
   function acceptGhost({focus=true}={}){
     const suggestion=reportVisibleGhost(true);if(!suggestion)return false;
     reply.value=suggestion.text;

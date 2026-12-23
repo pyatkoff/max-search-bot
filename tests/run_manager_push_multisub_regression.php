@@ -178,7 +178,7 @@ $present=static fn(?array $message=null,string $notice='Новое сообще�
 $preview=$present($incoming("Здравствуйте!\nПодскажите тур в Египет на двоих."));
 mpCheck('customer push shows the actual recorded text instead of a generic message notice',$preview['body']==='Здравствуйте! Подскажите тур в Египет на двоих.');
 mpCheck('customer push identifies client and human channel without technical source clutter',$preview['title']==='Тестовый клиент · MAX'&&!str_contains(json_encode($preview),'max_anytour_spb'));
-mpCheck('display-only payload preserves the exact click conversation and relative workspace URL',$preview['conversationId']===42&&$preview['url']==='./');
+mpCheck('conversation and reminder payloads target Manager2 relative to the installed worker',$preview['conversationId']===42&&$preview['url']==='../manager2/'&&str_contains($pushSource,"'url'=>ManagerPushPresentation::WORKSPACE_URL"));
 mpCheck('different incoming messages remain distinguishable',$present($incoming('А есть отель с бассейном?'))['body']!==$preview['body']);
 mpCheck('Telegram is a human channel label',$present($incoming('Текст'),'notice',['channel'=>'telegram'])['title']==='Тестовый клиент · Telegram');
 mpCheck('website is a human channel label',$present($incoming('Текст'),'notice',['channel'=>'website'])['title']==='Тестовый клиент · Сайт');

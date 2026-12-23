@@ -107,7 +107,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   root.replaceChildren(shell);
   let rows=[], selected=null, anchor=null, more=false, closed=false, busy=false;
   let rendered=null, ghost=null, jumpState=null, layout=null;
-  let recordGhost, exposure, foreground;
+  let recordGhost, ghostDiagnostics, exposure, foreground;
   let messageClock;
   // A registered Range retains its document nodes. Remove it on every context change.
   const highlightName='m3in-current';
@@ -2496,15 +2496,30 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const elapsed=page.performance?.now?.()-foreground.since;
     if (Number.isFinite(elapsed) && elapsed>=0) return Math.min(60000,Math.floor(elapsed));
   }
+  function ghostReceipt(row,messages,suggestion) {
+    return {conversationId:row.id,messageId:messages[suggestion.sourceIndex].id,ghostId:suggestion.ghostId};
+  }
   function watchGhost(suggestion) {
     if (!recordGhost || !suggestion?.ghostId) return null;
     const row=selected, messages=rendered, panel=ghost, draft=panel.querySelector('p');
-    const receipt={conversationId:row.id,messageId:messages[suggestion.sourceIndex].id,ghostId:suggestion.ghostId};
+    const receipt=ghostReceipt(row,messages,suggestion);
     const active=()=>!closed && panel.isConnected && !root.hidden && !doc.hidden && doc.hasFocus() &&
       panel===ghost && row===selected && messages===rendered && suggestion.expiresAt>Date.now() &&
       reader.isCurrent(row);
     let frame, retry, pending=false, retried=false, stopped=false, clicked=false, confirmed=false;
-    function stop() {
+    let blocked=false;
+    function obstacle(reason) {
+      if (!ghostDiagnostics || blocked || retried || pending || confirmed || stopped || closed) return;
+      blocked=true;
+      recordGhost(receipt,'blocked',reason);
+    }
+    function stop(reason) {
+      if (ghostDiagnostics && !stopped && !confirmed) {
+        if (reason) obstacle(reason);
+        else if (root.hidden || doc.hidden) obstacle('hidden');
+        else if (suggestion.expiresAt<=Date.now()) obstacle('stale');
+        else if (row!==selected || !doc.hasFocus()) obstacle('inactive');
+      }
       stopped=true;
       page.clearTimeout(retry);
       page.cancelAnimationFrame(frame);
@@ -2520,7 +2535,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
     async function check() {
       frame=null;
-      if (stopped || pending || retry || !active() || (!clicked && !visible())) return;
+      if (stopped || pending || retry || !active()) return;
+      if (!clicked && !visible()) {
+        if (ghostDiagnostics && !blocked && !retried) {
+          obstacle(chat.querySelector('.m3in-viewer[open]')?'media':
+            chat.querySelector('.m3in-compose[open]')?'editor':draft.hidden?'dismissed':'covered');
+        }
+        return;
+      }
       pending=true;
       const recorded=await recordGhost(receipt,'shown',foregroundDuration());
       pending=false;
@@ -2531,7 +2553,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         if (clicked && active()) recordGhost(receipt,'accepted');
         return;
       }
-      if (retried || !active()) return stop();
+      if (retried || !active()) {
+        if (ghostDiagnostics && retried && active()) recordGhost(receipt,'visible');
+        return stop();
+      }
       // The server deduplicates this exact version and cabinet. Recheck
       // visibility on the next attempt, including after a fold or modal.
       retried=true;
@@ -2953,7 +2978,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       composer?.advise(view.managerAdvice);
       if (view.managerAdvice) return;
       if (view.changed) {
-        exposure?.stop();
+        exposure?.stop('stale');
         exposure=null;
         media?.destroy();
         if (ghost) updateGhost(null,chat.querySelector('.m3in-history'));
@@ -3118,6 +3143,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (view.state==='conversation') {
       if (root.hidden || doc.hidden || !doc.hasFocus()) foreground=null;
       else if (foreground?.row!==selected) foreground={row:selected,since:page.performance?.now?.()};
+      // Capture a verified owner version before laying out the conversation
+      // or the editor. Without a draft, require a focused owner receipt.
+      if (ghostDiagnostics && view.ghost?.ghostId) {
+        recordGhost(ghostReceipt(view.header,view.messages,view.ghost),'received',foregroundDuration());
+      } else if (ghostDiagnostics && view.observation && foreground?.row===selected && root.isConnected) {
+        const elapsed=foregroundDuration();
+        if (elapsed!==undefined) recordGhost(view.observation,'observed',elapsed);
+      }
       return showChat(view);
     }
     if (view.state!=='loading-conversation' || foreground?.row!==selected) foreground=null;
@@ -3192,6 +3225,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (shell.parentNode!==root || (connect && (doc.hidden || !doc.hasFocus()))) return revoke();
     readAttachment=source.readAttachment;
     recordGhost=source.recordGhost;
+    ghostDiagnostics=typeof source.ghostObservation==='function';
     reader=createManager3Reader({...source,present,canWatch:row=>!closed && root.isConnected &&
       !root.hidden && !doc.hidden && doc.hasFocus() && selected===row});
     unbind=bindManager3Lifetime(reader,sessionEvents,page);

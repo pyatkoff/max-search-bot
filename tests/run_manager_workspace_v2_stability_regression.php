@@ -16,7 +16,14 @@ $pipeline=(string)file_get_contents($root.'/manager/assets/workspace-v2-pipeline
 $taskDraft=(string)file_get_contents($root.'/manager/assets/workspace-v2-task-draft.js');
 $passed=0;$failed=0;
 function stableCheck(string $name,bool $ok):void{global$passed,$failed;if($ok){echo "PASS  {$name}\n";$passed++;return;}echo "FAIL  {$name}\n";$failed++;}
-stableCheck('manager index is redirect-free and owns the workspace implementation',strpos($index,"header('Location:")===false&&strpos($index,'workspace-v2.php')===false&&strpos($index,'id="workspaceRoot"')!==false&&strpos($index,'class="zone inboxZone"')!==false&&strpos($index,'id="conversationZone"')!==false&&strpos($index,'id="leadZone"')!==false);
+$entry=(string)file_get_contents($root.'/manager2/index.php');
+stableCheck('Manager2 loads the shared template without redirecting its own entry',
+    str_contains($entry,"\$managerWorkspacePresentation='manager2'")
+    &&str_contains($entry,"require dirname(__DIR__).'/manager/index.php'")
+    &&!str_contains($entry,"header('Location:")
+    &&str_contains($index,"if(!\$manager2 && PHP_SAPI!=='cli')")
+    &&substr_count($index,"header('Location:")===1);
+stableCheck('shared template owns all workspace zones',strpos($index,'workspace-v2.php')===false&&strpos($index,'id="workspaceRoot"')!==false&&strpos($index,'class="zone inboxZone"')!==false&&strpos($index,'id="conversationZone"')!==false&&strpos($index,'id="leadZone"')!==false);
 stableCheck('explicit index canonicalizes without network navigation',strpos($core,'history.replaceState')!==false&&strpos($core,"location.replace(")===false&&strpos($core,'/\\/index\\.php$/')!==false&&strpos($core,'workspace-v2')===false);
 stableCheck('opening a lead does not force a full inbox reload',strpos($conversation,"await window.WorkspaceV2Inbox?.load()")===false&&strpos($conversation,'WorkspaceV2Inbox?.markActive')!==false);
 $listRender=explode('async function load(',explode('function renderList(',$inbox,2)[1]??'',2)[0];

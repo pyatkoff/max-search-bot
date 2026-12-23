@@ -936,6 +936,42 @@ subset includes reporting time. A late receipt, a background tab or an older
 client can leave a display outside it. A retry preserves the original
 observation. The duration grants no access and never changes the deadline.
 
+The private `quality_history.lanes.prepared.ghost_events` descriptor also
+offers `delivery_cursor`, `delivery_day_cursor`, `delivery_last_hour_cursor`,
+`delivery_last_15m_cursor` and `delivery_last_5m_cursor`.
+These cover seven days, one day, one hour, fifteen minutes or five minutes.
+After installation use a window starting after sync. Report prepared versions
+whose input predates the window or lacks a validated save time separately. If the event budget is exhausted,
+use a shorter window and report the gap. A version belongs to its UTC preparation
+window. The inbound totals use their own recording times. A single input can
+have no draft and a single version can appear in both cabinets.
+
+Manager2 enables the delivery diagnostics on an owned `ghost_diagnostics`
+detail. Manager3 requires `X-Manager3-Ghost-Diagnostics: 1` on session admission.
+The existing `ghost_text_event` endpoint accepts bounded metadata only. It
+checks the session, owner, current input and policy again. No additional polls,
+message text, read acknowledgements or generation requests are needed.
+
+* `observed` records a focused question before a version is available. Manager3
+  also requires the owner header on that conversation response. A focused
+  `received` can supply the same foreground evidence. Only observations linked
+  to a generated version in the window contribute to the delivery report.
+* `already_open_at_save` requires a continuous foreground duration covering
+  the interval from server save through the observation, receipt or impression.
+  The worker's focus hint alone never qualifies. A refresh within the same
+  conversation can preserve focus. The original shown timing remains separate.
+* `received` means the browser received a validated version.
+  `first_obstacle_without_visible` lists the first reported obstacle for
+  versions still lacking visibility evidence in that cabinet. It can be transient.
+* `visible` in the aggregate counts a confirmed `shown` or a separate browser
+  report after both impression attempts lacked acknowledgement, once per version
+  and cabinet. `shown_with_unacknowledged_report` counts versions with both.
+  Only `shown` can authorize acceptance. Missing evidence remains unknown.
+* `ready_to_receipt_logged_seconds` includes reporting and server processing.
+  `received_to_visible_seconds` measures elapsed browser time through the first
+  successful visibility check, capped at one hour. Retries keep the first value.
+  Do not add these two distributions or apply the open-chat target to either.
+
 For readiness use `quality_history.lanes.prepared.ghost_events.ready_since_2187_cursor`.
 This private aggregate covers up to seven days of recorded text inputs with
 a routed webhook attempt since #2187. It groups by the original assigned

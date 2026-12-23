@@ -66,6 +66,7 @@ final class Manager3ReadHttp
                 $session = $app->session();
                 header('X-Manager3-Read: '.Manager3ReadV1::VERSION);
                 header('X-Manager3-Ghost-Watch: 1');
+                header('X-Manager3-Ghost-Diagnostics: 1');
                 $host->respond($session, 200);
             }
             if ($action === 'attachment') {
@@ -90,7 +91,8 @@ final class Manager3ReadHttp
             }
             [$data, $digest] = Manager3ReadV1::read($app, $csrf, $binding,
                 $action === 'conversation' ? $cid : null, $profile,
-                $_SERVER['HTTP_X_MANAGER3_TRANSCRIPT'] ?? '');
+                $_SERVER['HTTP_X_MANAGER3_TRANSCRIPT'] ?? '', $ghostOwner);
+            if ($ghostOwner) header('X-Manager3-Ghost-Owner: 1');
             if (isset($profile)) header('X-Manager3-Profile: '.$profile);
             if ($digest !== null) header('X-Manager3-Transcript: '.$digest);
             header('X-Manager3-Read: '.Manager3ReadV1::VERSION);

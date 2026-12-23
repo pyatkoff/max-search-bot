@@ -516,22 +516,30 @@ async function notificationNavigationCases(){
   }
   for(const paths of [
     ['/manager2/','/manager/push-enable.php'],['/manager/push-enable.php','/manager2/'],['/manager2/admin.php','/manager2/'],
-    ['/manager/index.php'],['/manager2/index.php?view=mine#old'],['/manager2/','/manager/'],['/manager/','/manager2/'],
-    ['https://other.example.test/manager2/','/manager2/'],['/manager2-unsafe/','/manager/'],['/manager2/nested/','/manager/']
+    ['/manager/index.php','/manager2/'],['/manager2/index.php?view=mine#old'],['/manager2/','/manager/'],['/manager/','/manager2/'],
+    ['https://other.example.test/manager2/','/manager2/'],['/manager2-unsafe/','/manager2/'],['/manager2/nested/','/manager2/']
   ])await check('selects only a workspace from '+paths.join(' then '),async()=>{
-    const r=await click(paths.map(path=>({path}))),expected=paths.find(path=>/^\/manager2?\/(?:index\.php(?:[?#].*)?)?$/.test(path));
+    const r=await click(paths.map(path=>({path}))),expected=paths.find(path=>/^\/manager2\/(?:index\.php(?:[?#].*)?)?$/.test(path));
     assert.equal(r.messages.length,1);assert.equal(r.messages[0].path,expected);assert.equal(r.messages[0].conversationId,711);assert.deepEqual(r.fallbacks,[]);assert.equal(r.calls.filter(c=>c.startsWith('focus:')).length,1);
   });
-  for(const first of [{focusFails:true},{postFails:true},{noFocus:true},{changedPath:'/manager/push-enable.php'}])await check('unavailable candidate '+Object.keys(first)[0]+' falls through once',async()=>{
-    const r=await click([{path:'/manager2/',...first},{path:'/manager/index.php'}]);assert.equal(r.messages.length,1);assert.equal(r.messages[0].path,'/manager/index.php');assert.deepEqual(r.fallbacks,[]);
+  for(const first of [{focusFails:true},{postFails:true},{noFocus:true},{changedPath:'/manager/push-enable.php'},{changedPath:'/manager/'}])await check('unavailable candidate '+Object.keys(first)[0]+' falls through once',async()=>{
+    const r=await click([{path:'/manager2/',...first},{path:'/manager/index.php'},{path:'/manager2/index.php'}]);assert.equal(r.messages.length,1);assert.equal(r.messages[0].path,'/manager2/index.php');assert.deepEqual(r.fallbacks,[]);
   });
-  for(const definitions of [[],[{path:'/manager/push-enable.php'}],[{path:'/manager2/admin.php'},{path:'/manager/routing.php'}],[{path:'/manager2/',focusFails:true}]])await check('one fallback for '+JSON.stringify(definitions),async()=>{
-    const r=await click(definitions);assert.deepEqual(r.messages,[]);assert.deepEqual(r.fallbacks,[origin+'/manager/#conversation=711']);
+  for(const definitions of [[],[{path:'/manager/'}],[{path:'/manager/index.php'}],[{path:'/manager/push-enable.php'}],[{path:'/manager2/admin.php'},{path:'/manager/routing.php'}],[{path:'/manager2/',focusFails:true}]])await check('one fallback for '+JSON.stringify(definitions),async()=>{
+    const r=await click(definitions);assert.deepEqual(r.messages,[]);assert.deepEqual(r.fallbacks,[origin+'/manager2/#conversation=711']);
   });
-  for(const url of ['/manager2/index.php?selection=mine#old','https://other.example.test/manager/','/manager/push-enable.php','javascript:alert(1)'])await check('fallback URL boundary '+url,async()=>{
-    const r=await click([],{url});assert.deepEqual(r.messages,[]);assert.deepEqual(r.fallbacks,[url.startsWith('/manager2/index.php')?origin+'/manager2/index.php?selection=mine#conversation=711':origin+'/manager/#conversation=711']);
+  for(const url of ['../manager2/','/manager/','/manager2/index.php?selection=mine#old','https://other.example.test/manager2/','https://actor:secret@app.anytoour.ru/manager2/?bad=1','/manager/push-enable.php','javascript:alert(1)'])await check('fallback URL boundary '+url,async()=>{
+    const r=await click([],{url});assert.deepEqual(r.messages,[]);assert.deepEqual(r.fallbacks,[url.startsWith('/manager2/index.php')?origin+'/manager2/index.php?selection=mine#conversation=711':origin+'/manager2/#conversation=711']);
   });
-  await check('failed client lookup still has one canonical fallback',async()=>{const r=await click([],{matchFails:true});assert.deepEqual(r.fallbacks,[origin+'/manager/#conversation=711']);});
+  await check('old payload with a query migrates to Manager2',async()=>{
+    const r=await click([],{url:'/manager/index.php?selection=11&collector_actor=7#old'});
+    assert.deepEqual(r.fallbacks,[origin+'/manager2/?selection=11&collector_actor=7#conversation=711']);
+  });
+  await check('invalid notification cannot smuggle a conversation hash',async()=>{
+    const r=await click([],{url:'/manager2/#conversation=999',id:-1});
+    assert.deepEqual(r.fallbacks,[origin+'/manager2/']);
+  });
+  await check('failed client lookup still has one canonical fallback',async()=>{const r=await click([],{matchFails:true});assert.deepEqual(r.fallbacks,[origin+'/manager2/#conversation=711']);});
   for(const id of [0,-1,1.5,Infinity,'not-an-id'])await check('invalid conversation '+id+' only focuses the workspace',async()=>{const r=await click([{path:'/manager2/'}],{id});assert.equal(r.messages.length,0);assert.deepEqual(r.fallbacks,[]);assert.deepEqual(r.calls,['focus:/manager2/']);});
 
   for(const mode of ['held-register','rejected-register','held-ready','rejected-ready','ready'])await check('receiver is independent of '+mode,async()=>{

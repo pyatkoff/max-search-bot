@@ -1,7 +1,22 @@
 <?php
 require_once __DIR__.'/lib/ManagerHttp.php';
-require_once dirname(__DIR__).'/services/ManagerQuickReplyMediaPolicy.php';
 $manager2=($managerWorkspacePresentation??'')==='manager2';
+// Only the old HTTP entry redirects. Manager2 includes this file as its template.
+// Keep the original query intact and omit the fragment so the browser inherits it.
+if(!$manager2 && PHP_SAPI!=='cli') {
+    header('Cache-Control: no-store');
+    if(!in_array($_SERVER['REQUEST_METHOD']??'',['GET','HEAD'],true)) {
+        header('Allow: GET, HEAD');
+        http_response_code(405);
+        exit;
+    }
+    $legacyHost=str_starts_with($_SERVER['REQUEST_URI']??'','/max-search/manager');
+    $target=$legacyHost?'https://app.anytoour.ru/manager2/':'/manager2/';
+    $query=(string)($_SERVER['QUERY_STRING']??'');
+    header('Location: '.$target.($query!==''?'?'.$query:''),true,302);
+    exit;
+}
+require_once dirname(__DIR__).'/services/ManagerQuickReplyMediaPolicy.php';
 require_once dirname(__DIR__).'/services/ManagerTourSelectionEditorHost.php';
 if($manager2) {
     require_once dirname(__DIR__).'/services/Manager2WorkspaceStyle.php';

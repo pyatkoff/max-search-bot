@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/ManagerAutomaticDraftService.php';
+require_once __DIR__.'/GhostDelivery.php';
 
 /** Private event metadata only. Browser reports do not send a draft or an edit. */
 final class ManagerGhostTextTelemetry
@@ -11,29 +12,40 @@ final class ManagerGhostTextTelemetry
     private const UI=['shown','accepted','edited'];
 
     public static function record(int $cid,int $manager,int $message,string $event,?string $ghostId=null,?string $cabinet=null,
-        ?int $foregroundMs=null): bool
+        ?int $foregroundMs=null,?string $reason=null,?int $renderMs=null): bool
     {
-        if(ProjectConfig::projectId()!=='anytour'||!in_array($event,self::UI,true)||$cid<1||$manager<1||$message<1)return false;
-        if(($ghostId===null)!==($cabinet===null)||($cabinet!==null&&!in_array($cabinet,['manager2','manager3'],true)))return false;
-        if($cabinet==='manager3'&&$event==='edited')return false;
-        if($foregroundMs!==null&&($event!=='shown'||$ghostId===null||$foregroundMs<0||$foregroundMs>60000))return false;
+        if(ProjectConfig::projectId()!=='anytour'||$cid<1||$manager<1||$message<1
+            ||!GhostDelivery::valid($event,$ghostId,$cabinet,$foregroundMs,$reason,$renderMs))return false;
         $pdo=ConversationDb::connection();
         if($pdo->inTransaction())return false;
         $latest=$pdo->prepare('SELECT MAX(id) FROM messages WHERE conversation_id=?');
         $latest->execute([$cid]);$displayedLatest=(int)$latest->fetchColumn();$latest->closeCursor();
-        $suggestion=ManagerAutomaticDraftService::suggestion($cid,$manager,$displayedLatest);
-        if(($suggestion['last_tourist_message_id']??null)!==$message)return false;
-        if($ghostId!==null&&($suggestion['ghost_id']??null)!==$ghostId)return false;
+        if($event!=='observed'){
+            $suggestion=ManagerAutomaticDraftService::suggestion($cid,$manager,$displayedLatest);
+            if(($suggestion['last_tourist_message_id']??null)!==$message)return false;
+            if($ghostId!==null&&($suggestion['ghost_id']??null)!==$ghostId)return false;
+        }
         $job=ManagerPreparedReplyService::automaticJobId($cid,$message);
         $type='manager_ghost_'.$event;
 
         $pdo->beginTransaction();
         try {
             $suffix=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
-            $q=$pdo->prepare("SELECT id FROM conversations WHERE id=? AND manager_id=? AND project_key='anytour'
+            $q=$pdo->prepare("SELECT id,manager_id,project_key,source_id,channel,status,started_at,last_message_at,closed_at
+                FROM conversations WHERE id=? AND manager_id=? AND project_key='anytour'
                 AND is_test=0 AND status='manager'".$suffix);
-            $q->execute([$cid,$manager]);$owned=$q->fetchColumn()!==false;$q->closeCursor();
+            $q->execute([$cid,$manager]);$owned=$q->fetch(PDO::FETCH_ASSOC);$q->closeCursor();
             if(!$owned)return false;
+            if(in_array($event,GhostDelivery::STAGES,true)&&($owned['closed_at']!==null||$owned['project_key']!=='anytour'
+                ||$owned['status']!=='manager'||!in_array($owned['channel'],['telegram','max'],true)))return false;
+            if($event==='observed'){
+                require_once __DIR__.'/ManagerConversationAccessPolicy.php';
+                if($cabinet==='manager3'){
+                    require_once __DIR__.'/Manager3ConversationSnapshot.php';
+                    if((Manager3ConversationSnapshot::watchAccess($pdo,$cid,$manager)['owner']??0)!==$manager)return false;
+                }elseif(!ManagerConversationAccessPolicy::canView($manager,$owned))return false;
+                if((ManagerPreparationEligibility::ghostSource($pdo,$cid)['id']??null)!==$message)return false;
+            }
 
             $q=$pdo->prepare('SELECT MAX(id) FROM messages WHERE conversation_id=?');
             $q->execute([$cid]);$latest=(int)$q->fetchColumn();$q->closeCursor();
@@ -43,7 +55,8 @@ final class ManagerGhostTextTelemetry
             $jobField="JSON_EXTRACT(CASE WHEN JSON_VALID(payload_json) THEN payload_json ELSE '{}' END,'$.job_id')";
             if($suffix!=='')$jobField="JSON_UNQUOTE($jobField)";
             $q=$pdo->prepare("SELECT event_type,payload_json FROM conversation_events WHERE conversation_id=?
-                AND actor_type='manager' AND actor_id=? AND event_type IN ('manager_ghost_shown','manager_ghost_accepted','manager_ghost_edited')
+                AND actor_type='manager' AND actor_id=? AND event_type IN ('manager_ghost_shown','manager_ghost_accepted','manager_ghost_edited',
+                    'manager_ghost_observed','manager_ghost_received','manager_ghost_blocked','manager_ghost_visible')
                 AND $jobField=?");
             $q->execute([$cid,(string)$manager,$job]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();
             $seen=[];
@@ -58,9 +71,13 @@ final class ManagerGhostTextTelemetry
 
             $shown=$event==='shown'?ManagerGhostTriggerLatency::now():null;
             $meta=['job_id'=>$job];
-            if($ghostId!==null)$meta+=['ghost_id'=>$ghostId,'cabinet'=>$cabinet];
+            if($cabinet!==null)$meta['cabinet']=$cabinet;
+            if($ghostId!==null)$meta['ghost_id']=$ghostId;
             if($shown!==null)$meta['shown_ms']=$shown;
+            if(in_array($event,GhostDelivery::STAGES,true))$meta['stage_ms']=ManagerGhostTriggerLatency::now();
             if($foregroundMs!==null)$meta['foreground_ms']=$foregroundMs;
+            if($reason!==null)$meta['reason']=$reason;
+            if($renderMs!==null)$meta['render_ms']=$renderMs;
             ConversationControlService::event($cid,$type,'manager',$manager,$meta);
             $pdo->commit();
             return true;

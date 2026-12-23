@@ -31,7 +31,7 @@ function adminDirectorySaveStatus(array $result): int {
 
 $data=ManagerHttp::body(); $action=(string)($data['action']??'');
 // Session revalidation may reinstall PHP's cache limiter or a stale cookie.
-if(in_array($action,['ghost_watch','ghost_text_status'],true)){
+if(in_array($action,['ghost_watch','ghost_text_status','ghost_text_event'],true)){
     header_register_callback(static function():void{
         header_remove('Set-Cookie');
         header('Cache-Control: no-store');
@@ -183,6 +183,7 @@ if($action==='detail'){
     if($beforeId===0&&($d['conversation']['project_key']??null)==='anytour'){
         $d['draft_suggestion']=null;
         $d['ghost_watch']=!$supervisor&&(int)$d['conversation']['manager_id']===(int)$m['id']&&$d['conversation']['status']==='manager';
+        if($d['ghost_watch']&&empty($d['owner_read']))$d['ghost_diagnostics']=true;
         if(!$supervisor&&(int)$d['conversation']['manager_id']===(int)$m['id']&&$d['conversation']['status']==='manager'){
             try {
                 require_once dirname(__DIR__).'/services/ManagerAutomaticDraftService.php';
@@ -297,19 +298,19 @@ if($action==='ghost_text_event'){
     $cid=$data['conversation_id']??null;$mid=$data['message_id']??null;$event=$data['event']??null;
     if(!is_int($cid)||!is_int($mid)||!is_string($event))out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
     $ghostId=$data['ghost_id']??null;$cabinet=$data['cabinet']??null;
-    // Both fields are absent only on older Manager2 tabs.
-    if(array_key_exists('ghost_id',$data)||array_key_exists('cabinet',$data)){
-        if(!is_string($ghostId)||!preg_match('/\A[a-f0-9]{64}\z/',$ghostId)||!in_array($cabinet,['manager2','manager3'],true))
-            out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
-    }
-    $foreground=$data['foreground_ms']??null;
-    if(array_key_exists('foreground_ms',$data)&&($event!=='shown'||$ghostId===null
-        ||!is_int($foreground)||$foreground<0||$foreground>60000))out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
+    require_once $baseDir.'/services/GhostDelivery.php';
+    foreach(['ghost_id','cabinet','reason'] as $name)
+        if(array_key_exists($name,$data)&&!is_string($data[$name]))out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
+    foreach(['foreground_ms','render_ms'] as $name)
+        if(array_key_exists($name,$data)&&!is_int($data[$name]))out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
+    $foreground=$data['foreground_ms']??null;$reason=$data['reason']??null;$render=$data['render_ms']??null;
+    if(!GhostDelivery::valid($event,$ghostId,$cabinet,$foreground,$reason,$render))
+        out(['ok'=>false,'error'=>'invalid_ghost_event'],422);
     session_write_close();
     try{
         require_once dirname(__DIR__).'/services/ManagerGhostTextTelemetry.php';
         ProjectAccessService::initializeReadOnly();
-        $recorded=ManagerGhostTextTelemetry::record($cid,(int)$m['id'],$mid,$event,$ghostId,$cabinet,$foreground);
+        $recorded=ManagerGhostTextTelemetry::record($cid,(int)$m['id'],$mid,$event,$ghostId,$cabinet,$foreground,$reason,$render);
     }catch(Throwable $ignored){$recorded=false;}
     out(['ok'=>true,'recorded'=>$recorded]);
 }

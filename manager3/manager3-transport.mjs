@@ -1,4 +1,4 @@
-import {manager3DecisionLabel} from './manager3-reader.mjs';
+import {manager3DecisionLabel, latestQuestion} from './manager3-reader.mjs';
 
 // The watch and ordinary read adapter share receipts only inside one admitted
 // connection. Never look up a transcript by conversation ID alone.
@@ -57,7 +57,7 @@ export function createManager3Transport(options) {
   return manager3ReadAdapter(options, false);
 }
 
-function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDenied}, live) {
+function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDenied, ownerReads}, live) {
   if (typeof currentSession !== 'function' || typeof fetchImpl !== 'function') unavailable();
 
   // One AbortSignal per open conversation, shared only by its bounded follow-ups.
@@ -132,6 +132,14 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
           const tail=live && Array.isArray(result.messages) ? Number(result.messages.at(-1)?.id) : null;
           receipts.set(signal, {digest, id:fields.conversation_id, actorId, generation, binding, tail});
         }
+      }
+      // Bind ownership to this exact private response, never to the inbox
+      // or to an earlier read of the same conversation.
+      if (ownerReads && detail && result.ghost_audit===null && Array.isArray(result.messages) && result.conversation?.id===fields.conversation_id &&
+          ['telegram','max'].includes(result.conversation.channel) && response.headers.get('X-Manager3-Ghost-Owner')==='1') {
+        const question=latestQuestion(result.messages);
+        if (question?.conversation_id===fields.conversation_id)
+          ownerReads.set(result,{conversationId:fields.conversation_id,messageId:question.id,signal});
       }
       return result;
     } catch {
@@ -248,10 +256,19 @@ function manager3GhostWatch({currentSession,fetchImpl,onDenied,signal:lifetime})
 
 // Admission-only telemetry, separate from the passive read adapter. No
 // message text, arbitrary action, routing or identity comes from the caller.
-function manager3GhostEvents({signal,fetchImpl,onDenied,currentSession}) {
-  const receipts=new Map();
-  signal.addEventListener('abort',()=>receipts.clear(),{once:true});
-  async function post({conversationId,messageId,ghostId},event,foregroundMs) {
+function manager3GhostEvents({signal,fetchImpl,onDenied,currentSession,observations}) {
+  const receipts=new Map(), questions=new Set();
+  const reasons=['typing','media','hidden','covered','stale','dismissed','editor','inactive'];
+  const validDuration=value=>Number.isInteger(value) && value>=0 && value<=60000;
+  signal.addEventListener('abort',()=>{receipts.clear();questions.clear()},{once:true});
+  function rememberQuestion({conversationId,messageId}) {
+    const key=conversationId+':'+messageId;
+    if (questions.has(key)) return false;
+    if (questions.size>=256) questions.delete(questions.values().next().value);
+    questions.add(key);
+    return true;
+  }
+  async function post({conversationId,messageId,ghostId},event,fields) {
     try {
       signal.throwIfAborted();
       const {binding,csrf}=admission(currentSession());
@@ -260,8 +277,7 @@ function manager3GhostEvents({signal,fetchImpl,onDenied,currentSession}) {
         method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
         headers:{'Content-Type':'application/json','X-Manager3-Binding':binding},
         body:JSON.stringify({action:'ghost_text_event',csrf,cabinet:'manager3',
-          conversation_id:conversationId,message_id:messageId,ghost_id:ghostId,event,
-          ...(event==='shown' && foregroundMs!==undefined ? {foreground_ms:foregroundMs} : {})}),
+          conversation_id:conversationId,message_id:messageId,ghost_id:ghostId,event,...fields}),
         signal:requestSignal
       });
       requestSignal.throwIfAborted();
@@ -274,30 +290,64 @@ function manager3GhostEvents({signal,fetchImpl,onDenied,currentSession}) {
       return false;
     }
   }
-  return async (input,event,foregroundMs)=>{
-    if (signal.aborted || (event!=='shown' && event!=='accepted')) return false;
-    if (foregroundMs!==undefined && (event!=='shown' || !Number.isInteger(foregroundMs)
-        || foregroundMs<0 || foregroundMs>60000)) return false;
+  return async (input,event,value)=>{
+    if (signal.aborted) return false;
+    if (event==='observed') {
+      // Only a frozen receipt for this admission and this read is eligible.
+      // A question without a version must not evict a pending impression.
+      if (!validDuration(value) || observations?.get(input)?.aborted!==false || !rememberQuestion(input)) return false;
+      return post(input,event,{foreground_ms:value});
+    }
+    const diagnostic=observations && ['received','blocked','visible'].includes(event);
+    if (!diagnostic && event!=='shown' && event!=='accepted') return false;
+    if (event==='blocked') {
+      if (!reasons.includes(value)) return false;
+    } else if (value!==undefined && (!['shown','received'].includes(event) || !validDuration(value))) return false;
     try { requireFields(input,['conversationId','messageId','ghostId']); } catch { return false; }
     const {conversationId,messageId,ghostId}=input;
     if (![conversationId,messageId].every(id=>Number.isSafeInteger(id) && id>0)
         || typeof ghostId!=='string' || !/^[a-f0-9]{64}$/.test(ghostId)) return false;
     const key=conversationId+':'+messageId+':'+ghostId;
     if (event==='accepted' && !receipts.get(key)?.shown) return false;
-    if (!receipts.has(key)) {
+    let version=receipts.get(key);
+    if (!version) {
+      if (event!=='shown' && event!=='received') return false;
       if (receipts.size>=256) receipts.delete(receipts.keys().next().value);
-      // Capture even an unknown interval once. A slow response or re-render
-      // cannot add time to the first actual appearance of this same version.
-      receipts.set(key,{foregroundMs});
+      version={attempts:0};
+      receipts.set(key,version);
     }
-    const version=receipts.get(key);
     if (version[event]) return version[event];
+    let fields;
+    if (event==='received') {
+      if (version.attempts) return false;
+      version.receivedAt=globalThis.performance?.now?.();
+      if (value!==undefined) rememberQuestion(input);
+      fields={foreground_ms:value};
+    } else if (event==='blocked') {
+      if (!version.received || version.attempts) return false;
+      fields={reason:value};
+    } else if (event==='shown') {
+      // Capture even an unknown interval once. A retry or re-render cannot
+      // add time to the first actual appearance of this same version.
+      if (version.attempts===0) {
+        version.timing={foreground_ms:value};
+        if (version.received) {
+          const elapsed=globalThis.performance?.now?.()-version.receivedAt;
+          if (Number.isFinite(elapsed) && elapsed>=0) version.timing.render_ms=Math.min(3600000,Math.floor(elapsed));
+        }
+      }
+      version.attempts++;
+      fields=version.timing;
+    } else if (event==='visible') {
+      if (version.shown || version.attempts<2) return false;
+      fields={render_ms:version.timing.render_ms};
+    }
     // A real click can occur before the impression response arrives. Preserve
     // its order without inventing an impression for an off-screen proposal.
-    const send=()=>post({conversationId,messageId,ghostId},event,version.foregroundMs);
+    const send=()=>post({conversationId,messageId,ghostId},event,fields);
     version[event]=event==='accepted' ? version.shown.then(ok=>ok && send()) : send();
     const recorded=await version[event];
-    if (!recorded) delete version[event];
+    if (!recorded && !diagnostic) delete version[event];
     return recorded;
   };
 }
@@ -324,8 +374,20 @@ export async function connectManager3({signal,fetchImpl=globalThis.fetch,onDenie
     const currentSession=()=>session;
     const options={signal,currentSession,fetchImpl,onDenied};
     const live=response.headers.get('X-Manager3-Ghost-Watch')==='1';
+    const diagnostics=response.headers.get('X-Manager3-Ghost-Diagnostics')==='1';
+    if (diagnostics) {
+      options.ownerReads=new WeakMap();
+      options.observations=new WeakMap();
+    }
     const recordGhost=manager3GhostEvents(options);
     const source={currentSession,recordGhost,...manager3ReadAdapter(options,live)};
+    if (diagnostics) source.ghostObservation=(result,messageId)=>{
+      const read=options.ownerReads.get(result);
+      if (!read || read.messageId!==messageId || read.signal.aborted || signal.aborted || !Number.isSafeInteger(messageId) || messageId<1) return;
+      const receipt=Object.freeze({conversationId:read.conversationId,messageId});
+      options.observations.set(receipt,read.signal);
+      return receipt;
+    };
     if (live) source.readGhostWatch=manager3GhostWatch(options);
     return source;
   } catch {

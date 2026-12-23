@@ -169,7 +169,7 @@ Before/after actual PHP-shell screenshots wait for the mobile transition to fini
 
 ## Messenger layout
 
-The work area starts at the top of the viewport. The branded workplace strip is removed; the account button in the navigation opens shift, browser sound/push health, administrator links and the previous cabinet. A persistent colored account indicator still reports notification problems. Inbox heading tools reveal search and filters, select personal pins, and open the existing personal workspace editor. Saved personal tabs remain visible; their conditions, rename and deletion stay in that editor. A collapsed nonempty search retains an active indicator and continues to filter until explicitly cleared.
+The work area starts at the top of the viewport. The branded workplace strip is removed; the account button in the navigation opens shift, browser sound/push health and administrator links. The former AI readiness notice preference does not control Ghost, draft preparation or review. A persistent colored account indicator still reports notification problems. Inbox heading tools reveal search and filters, select personal pins, and open the existing personal workspace editor. Saved personal tabs remain visible; their conditions, rename and deletion stay in that editor. A collapsed nonempty search retains an active indicator and continues to filter until explicitly cleared.
 
 The same notification panel lazily lists the current account's browser connections, safe browser/OS names, current-browser mark and last recorded browser contact in Moscow time. Saved subscriptions are not an online or OS-display receipt. “Отключить уведомления” revokes one account-owned installation; sound in open pages and the shared shift remain independent. A shared native endpoint saved by another manager is preserved, and revoke never invokes native unsubscribe. In-flight provider work may still arrive.
 
@@ -307,7 +307,7 @@ Actual-PHP-shell synthetic checks cover the four baseline widths, short420 layou
 
 ### Notification navigation
 
-A notification click selects one same-origin workspace at `/manager/` or `/manager2/`, including `index.php`; setup, admin and other service pages cannot consume it. A disappeared or unfocusable workspace falls through to the next usable one, then one canonical fallback. An existing workspace receives a command without navigation or reload.
+A notification click selects a same-origin Manager2 workspace at `/manager2/`, including `index.php`; setup, admin and other service pages cannot consume it. A disappeared or unfocusable workspace falls through to the next usable one, then one canonical fallback. An existing workspace receives a command without navigation or reload.
 
 The page binds that command independently of push registration/readiness. Canonical startup consumes the fallback `#conversation=ID` only after authentication and Inbox readiness, once, with account/open-generation guards. An anonymous login may continue that explicit target; switching a known account discards its old intent. Current-conversation clicks retain loaded history, reading position and selected files through the existing Conversation owner. No click sends, takes or changes a subscription. Synthetic browser verification is separate from natural OS clicks and the existing physical Firefox subscription error.
 

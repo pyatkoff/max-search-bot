@@ -63,7 +63,7 @@ class ManagerPushService
                 if(class_exists('DiagnosticLogger')){try{DiagnosticLogger::log('manager_push','no_subscription',['dispatch_id'=>$dispatchId,'conversation_id'=>$conversationId,'manager_id'=>$managerId,'notification_kind'=>'lead_task_reminder'],null,'warning');}catch(Throwable $ignored){}}
                 return['attempted'=>0,'delivered'=>0];
             }
-            $payload=json_encode(['title'=>trim($title)!==''?$title:'Напоминание AnyTour','body'=>$body,'conversationId'=>$conversationId,'url'=>'./'],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+            $payload=json_encode(['title'=>trim($title)!==''?$title:'Напоминание AnyTour','body'=>$body,'conversationId'=>$conversationId,'url'=>ManagerPushPresentation::WORKSPACE_URL],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
             $delivered=0;
             foreach($subs as $sub){
                 try{if(self::send($sub,(string)$payload,$conversationId,$dispatchId,$conversation,true))$delivered++;}

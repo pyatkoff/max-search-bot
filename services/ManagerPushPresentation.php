@@ -6,6 +6,8 @@ declare(strict_types=1);
 final class ManagerPushPresentation
 {
     public const PREVIEW_LENGTH = 180;
+    // Resolved against the existing /manager/sw.js registration, including old workers.
+    public const WORKSPACE_URL = '../manager2/';
 
     public static function conversation(array $conversation, string $notice, ?array $incoming = null, ?array $context = null): array
     {
@@ -21,7 +23,7 @@ final class ManagerPushPresentation
             'title'=>$title,
             'body'=>$preview !== '' ? $preview : self::line($notice, 500),
             'conversationId'=>(int)($conversation['id'] ?? 0),
-            'url'=>'./',
+            'url'=>self::WORKSPACE_URL,
         ];
     }
 

@@ -208,13 +208,14 @@ test('admission keeps the binding in memory only and never silently renews it',a
   assert.equal(calls.length,1);
 });
 
-async function watchSession(reply,version='1') {
+async function watchSession(reply,version='1',diagnostics=null) {
   const {actorId,csrf,binding}=session(), lifetime=new AbortController(), calls=[];
   let denials=0;
   const source=await connectManager3({signal:lifetime.signal,onDenied:()=>denials++,fetchImpl:(url,options)=>{
     if(JSON.parse(options.body).action==='session') {
       const admission=response({ok:true,actorId,csrf,binding});
       if(version!==null)admission.headers.set('X-Manager3-Ghost-Watch',version);
+      if(diagnostics!==null)admission.headers.set('X-Manager3-Ghost-Diagnostics',diagnostics);
       return admission;
     }
     calls.push([url,options]);
@@ -671,7 +672,120 @@ test('only admitted Ghost impressions and insertions use the separate event endp
   assert.equal(calls.length,3);
 });
 
-test('only shown can report elapsed foreground time, fixed at first visibility even across retries',async()=>{
+test('Ghost diagnostics require the exact admission header and a validated receipt for each stage',async()=>{
+  const receipt={conversationId:101,messageId:8,ghostId:'1'.repeat(64)};
+  const ok=()=>response({ok:true,recorded:true});
+  for(const header of [null,'0','2','01','1, 1']) {
+    const {source,calls}=await watchSession(ok,'1',header);
+    for(const [event,value] of [['received',1],['blocked','covered'],['visible']]) {
+      assert.equal(await source.recordGhost(receipt,event,value),false);
+    }
+    assert.deepEqual(calls,[]);
+    await source.recordGhost(receipt,'shown',4);
+    assert.equal(Object.hasOwn(JSON.parse(calls[0][1].body),'render_ms'),false);
+  }
+  const {source,calls,lifetime}=await watchSession(ok,null,'1');
+  const record=source.recordGhost;
+  for(const ms of [null,1.5,-1,60001,'3000',true,NaN])assert.equal(await record(receipt,'received',ms),false);
+  assert.equal(await record({...receipt,text:'private'},'received'),false);
+  assert.equal(await record(receipt,'blocked','covered'),false);
+  assert.deepEqual(calls,[]);
+  assert.equal(await record(receipt,'received',0),true);
+  for(const reason of [null,undefined,'private','Covered',1,{},['editor']]) {
+    assert.equal(await record(receipt,'blocked',reason),false);
+  }
+  assert.equal(await record(receipt,'visible'),false);
+  assert.equal(await record(receipt,'blocked','editor'),true);
+  assert.equal(await record(receipt,'shown',60000),true);
+  assert.equal(await record(receipt,'visible'),false);
+  const next={...receipt,ghostId:'2'.repeat(64)};
+  await record(next,'received');
+  await record(next,'shown',1);
+  await record(next,'blocked','covered');
+  lifetime.abort();
+  await record({...receipt,messageId:9},'received');
+  const bodies=calls.map(([,options])=>JSON.parse(options.body));
+  assert.deepEqual(bodies.map(b=>[b.event,b.foreground_ms,b.reason]),[
+    ['received',0,undefined],['blocked',undefined,'editor'],['shown',60000,undefined],
+    ['received',undefined,undefined],['shown',1,undefined]
+  ]);
+  assert.ok(bodies.every(b=>b.event==='shown'?Number.isInteger(b.render_ms):!Object.hasOwn(b,'render_ms')));
+});
+
+test('only an owner response for the current question permits a focused observation, with no draft or tail ID',async()=>{
+  const messages=[
+    {id:8,conversation_id:101,sender_type:'customer',text:'Question'},
+    {id:9,conversation_id:101,sender_type:'customer',text:'Callback',event_type:'callback'},
+    {id:10,conversation_id:101,sender_type:'system',text:'Service'}
+  ];
+  for(const [enabled,owner,eligible] of [['1','1',true],['1','01',false],['1',null,false],[null,'1',false]]){
+    const views=[];
+    const {source,calls,lifetime}=await watchSession(options=>{
+      const {action}=JSON.parse(options.body);
+      if(action==='inbox')return response(page);
+      if(action==='ghost_text_event')return response({ok:true,recorded:false});
+      const read=response({...detail,messages,ghost_audit:null,current_source_id:null});
+      if(owner!==null)read.headers.set('X-Manager3-Ghost-Owner',owner);
+      return read;
+    },null,enabled);
+    const reader=createManager3Reader({...source,present:view=>views.push(view)});
+    await reader.list('all');
+    const selected=views.at(-1).rows[0];
+    const record=source.recordGhost;
+    assert.equal(await record({conversationId:101,messageId:8},'observed',1),false);
+    if(eligible){
+      const request=new AbortController();
+      const snapshot=await source.readConversation(selection,request.signal);
+      snapshot.messages.push({...messages[0],id:42});
+      for(const id of [9,10,42,99])assert.equal(source.ghostObservation(snapshot,id),undefined);
+      const proof=source.ghostObservation(snapshot,8);
+      assert.equal(proof.messageId,8);
+      request.abort();
+      assert.equal(await record(proof,'observed',3),false);
+    }
+    for(let i=0;i<2;i++) {
+      await reader.open(selected);
+      const receipt=views.at(-1).observation;
+      assert.equal(!!receipt,eligible);
+      if(eligible) {
+        assert.deepEqual(receipt,{conversationId:101,messageId:8});
+        assert.equal(await record({...receipt},'observed',1),false);
+        for(const ms of [undefined,null,1.5,-1,60001,'3000',true,NaN]) {
+          assert.equal(await record(receipt,'observed',ms),false);
+        }
+        await record(receipt,'observed',60000);
+      }
+    }
+    const events=calls.map(([,options])=>JSON.parse(options.body)).filter(body=>body.action==='ghost_text_event');
+    assert.deepEqual(events,eligible?[{action:'ghost_text_event',event:'observed',conversation_id:101,message_id:8,
+      cabinet:'manager3',csrf:session().csrf,foreground_ms:60000}]:[]);
+    reader.clear();
+    lifetime.abort();
+  }
+});
+
+test('diagnostic failures are final for this version and cannot authorize acceptance',async t=>{
+  let now=42;
+  t.mock.method(performance,'now',()=>now);
+  const {source,calls}=await watchSession(()=>response({ok:true,recorded:false}),null,'1');
+  const receipt={conversationId:101,messageId:8,ghostId:'1'.repeat(64)};
+  for(const [event,value] of [['received',2],['blocked','covered'],['shown',5],['visible'],['accepted']]){
+    for(let i=0;i<2;i++){
+      assert.equal(await source.recordGhost(receipt,event,value),false);
+      now+=2.125;
+    }
+  }
+  const next={...receipt,ghostId:'2'.repeat(64)};
+  await source.recordGhost(next,'received');
+  now+=3600001;
+  await source.recordGhost(next,'shown');
+  assert.deepEqual(calls.map(([,options])=>JSON.parse(options.body)).map(b=>[b.event,b.render_ms]),[
+    ['received',undefined],['blocked',undefined],['shown',8],['shown',8],['visible',8],
+    ['received',undefined],['shown',3600000]
+  ]);
+});
+
+test('without diagnostics only shown can report elapsed foreground time, fixed at first visibility even across retries',async()=>{
   const {actorId,csrf,binding}=session(), calls=[];
   const source=await connectManager3({signal:new AbortController().signal,fetchImpl:async(url,options)=>{
     if(url==='/manager/manager3-read.php')return response({ok:true,actorId,csrf,binding});

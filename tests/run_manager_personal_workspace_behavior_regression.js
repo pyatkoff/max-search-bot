@@ -62,10 +62,19 @@ const tick=()=>new Promise(r=>setTimeout(r,0));
   console.log('PASS account-scoped appearance, explicit assistant settings scope and auth suspension');
 
   const oldServer=harness(()=>snapshot());await oldServer.api.activate(5);assert.equal(oldServer.api.supportsAiReadiness(),false,'older snapshot does not enable a new endpoint');
-  const aiSnapshot=snapshot();aiSnapshot.state.settings.ai_ready_notice='show';
-  const aiSettings=harness((action,data)=>action==='snapshot'?aiSnapshot:{...aiSnapshot,version:1,state:{...aiSnapshot.state,settings:data.settings}});aiSettings.classes.add('manager2');await aiSettings.api.activate(5);assert.equal(aiSettings.api.supportsAiReadiness(),true);assert.equal(aiSettings.api.showAiReadyNotice(),true);await aiSettings.api.open();
-  const hide=aiSettings.nodes.get('pwHideAiReadyNotice');assert.equal(hide.checked,false);hide.checked=true;hide.emit('change');aiSettings.nodes.get('pwSettingsForm').onsubmit({preventDefault(){}});await tick();assert.equal(aiSettings.calls.at(-1).action,'settings');assert.equal(aiSettings.calls.at(-1).data.settings.ai_ready_notice,'hide');assert.equal(aiSettings.api.showAiReadyNotice(),false);assert.equal(aiSettings.api.supportsAiReadiness(),true);aiSettings.api.suspend();assert.equal(aiSettings.api.showAiReadyNotice(),false);assert.equal(aiSettings.api.supportsAiReadiness(),false);
-  console.log('PASS Manager2 notice preference persists privately and older servers do not enable readiness polling');
+  const aiSnapshot=snapshot();aiSnapshot.state.settings.ai_ready_notice='hide';
+  const aiSettings=harness((action,data)=>action==='snapshot'?aiSnapshot:{...aiSnapshot,version:1,state:{...aiSnapshot.state,settings:{...aiSnapshot.state.settings,...data.settings}}});
+  aiSettings.classes.add('manager2');await aiSettings.api.activate(5);await aiSettings.api.open();
+  assert.equal(aiSettings.api.supportsAiReadiness(),true);
+  assert.equal(aiSettings.nodes.has('pwHideAiReadyNotice'),false);
+  const font=aiSettings.nodes.get('pwFont');font.value='large';font.emit('change');
+  aiSettings.nodes.get('pwSettingsForm').onsubmit({preventDefault(){}});await tick();
+  assert.equal(aiSettings.calls.at(-1).action,'settings');
+  assert.equal(aiSettings.calls.at(-1).data.settings.font,'large');
+  assert.equal(Object.hasOwn(aiSettings.calls.at(-1).data.settings,'ai_ready_notice'),false);
+  assert.equal(aiSettings.api.showAiReadyNotice(),false,'the saved legacy preference is unchanged');
+  assert.equal(aiSettings.api.supportsAiReadiness(),true);aiSettings.api.suspend();assert.equal(aiSettings.api.supportsAiReadiness(),false);
+  console.log('PASS Manager2 omits the obsolete notice control and writes only visible preferences');
 
   const deleted=snapshot();deleted.state.labels=[];const dangling=harness(()=>deleted);await dangling.api.activate(5);await dangling.api.open();assert.match(dangling.nodes.get('pwTabs').innerHTML,/Метка удалена/,'dependent tab remains a bounded empty selection rather than silently broadening');
   console.log('PASS deleted label warning preserves personal selection semantics');

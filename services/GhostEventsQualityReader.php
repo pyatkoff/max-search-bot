@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/GhostDelivery.php';
 
 /** Private aggregate inside the quality reader's bounded, authorized read-only snapshot. */
 final class GhostEventsQualityReader
@@ -10,6 +11,11 @@ final class GhostEventsQualityReader
     private const SOL_DAY='qh.prepared.ghost_events.sol_day';
     private const SOL_WEEK='qh.prepared.ghost_events.sol_week';
     private const HOUR='qh.prepared.ghost_events.1h';
+    private const DELIVERY='qh.prepared.ghost_events.delivery';
+    private const DELIVERY_DAY='qh.prepared.ghost_events.delivery_1d';
+    private const DELIVERY_HOUR='qh.prepared.ghost_events.delivery_1h';
+    private const DELIVERY_5M='qh.prepared.ghost_events.delivery_5m';
+    private const DELIVERY_15M='qh.prepared.ghost_events.delivery_15m';
     private const READY_HOUR='qh.prepared.ghost_events.ready_1h';
     private const SINCE='qh.prepared.ghost_events.since2175';
     private const MARKED='qh.prepared.ghost_events.generation_marked';
@@ -32,6 +38,8 @@ final class GhostEventsQualityReader
         return ['start_cursor'=>self::WEEK,'three_days_cursor'=>self::SHORT,'since_2175_cursor'=>self::SINCE,
             'sol_since_2222_cursor'=>self::SOL_RECENT,'sol_day_cursor'=>self::SOL_DAY,'sol_week_cursor'=>self::SOL_WEEK,
             'last_hour_cursor'=>self::HOUR,'ready_last_hour_cursor'=>self::READY_HOUR,
+            'delivery_cursor'=>self::DELIVERY,'delivery_day_cursor'=>self::DELIVERY_DAY,'delivery_last_hour_cursor'=>self::DELIVERY_HOUR,
+            'delivery_last_5m_cursor'=>self::DELIVERY_5M,'delivery_last_15m_cursor'=>self::DELIVERY_15M,
             'generation_marked_cursor'=>self::MARKED,'operation'=>'quality_history_ghost_events','window_seconds'=>7*86400,
             'since_2175_utc'=>gmdate(DATE_ATOM,self::RELEASE),'since_2175_clipped_to_window'=>true,
             'ready_since_2187_cursor'=>self::READY,'ready_since_2187_utc'=>gmdate(DATE_ATOM,self::READY_FROM),
@@ -42,11 +50,13 @@ final class GhostEventsQualityReader
     {
         $week=$until-7*86400;
         $from=match($cursor){
-            self::WEEK,self::MARKED,self::SOL_WEEK=>$week,
-            self::SOL_DAY=>$until-86400,
+            self::WEEK,self::MARKED,self::SOL_WEEK,self::DELIVERY=>$week,
+            self::SOL_DAY,self::DELIVERY_DAY=>$until-86400,
             self::SOL_RECENT=>max($week,1797887136), // #2222 terminal receipt in UTC
             self::SHORT=>$until-3*86400,
-            self::HOUR,self::READY_HOUR=>$until-3600,
+            self::HOUR,self::READY_HOUR,self::DELIVERY_HOUR=>$until-3600,
+            self::DELIVERY_5M=>$until-300,
+            self::DELIVERY_15M=>$until-900,
             self::SINCE=>max($week,self::RELEASE),
             self::READY=>max($week,self::READY_FROM),
             default=>throw new DialogueReviewReadException('invalid_arguments')
@@ -64,7 +74,17 @@ final class GhostEventsQualityReader
         $markedOnly=$cursor===self::MARKED;
         [$inbound,$attempted]=$this->inbound($period);
         $jobs=$this->generated($period,$markedOnly);
-        $this->events($period,$jobs);
+        $delivery=in_array($cursor,[self::DELIVERY,self::DELIVERY_DAY,self::DELIVERY_HOUR,self::DELIVERY_5M,self::DELIVERY_15M],true);
+        $this->events($period,$jobs,$delivery);
+        if($delivery)return [
+            'from_utc'=>gmdate(DATE_ATOM,$period['f']),'until_utc'=>gmdate(DATE_ATOM,$period['t']),'bounds'=>'[from,until)',
+            'inbound_customer_messages'=>array_sum($inbound),'inbound_by_channel'=>$inbound,
+            'inbound_with_event_attempt'=>$attempted,'inbound_without_event_attempt'=>array_sum($inbound)-$attempted,
+            'generated'=>count($jobs),'input_saved_to_draft_ready_seconds'=>self::timing(array_column($jobs,'duration_ms'),count($jobs)),
+            'inputs_saved_before_window'=>count(array_filter(array_column($jobs,'saved_ms'),static fn($ms)=>$ms<$period['f']*1000)),
+            'inputs_missing_save_time'=>count($jobs)-count(array_column($jobs,'saved_ms')),
+            'has_more'=>false,'next_cursor'=>null
+        ]+GhostDelivery::report($jobs,self::timing(...));
         $empty=['generated'=>0]+self::COUNTS;
         $total=$empty;
         $cohorts=array_fill_keys(['pre_2175','since_2175_unmarked','generation_marked'],$empty);
@@ -619,7 +639,7 @@ final class GhostEventsQualityReader
         return $this->mysql?"JSON_TYPE(JSON_EXTRACT($json,'$.$key'))":"JSON_TYPE($json,'$.$key')";
     }
 
-    private function events(array $period,array &$jobs): void
+    private function events(array $period,array &$jobs,bool $delivery=false): void
     {
         if(!$jobs)return;
         $ids=array_values(array_unique(array_column($jobs,'cid')));
@@ -637,6 +657,16 @@ final class GhostEventsQualityReader
         // MySQL reports positive epoch milliseconds parsed from JSON as UNSIGNED INTEGER.
         $intType=$this->mysql?" IN ('INTEGER','UNSIGNED INTEGER')":"='integer'";
         $bool=$this->mysql?"='BOOLEAN'":" IN ('true','false')";
+        // Keep the historical row budget and projection unchanged for other reports.
+        $stages="'manager_ghost_accepted','manager_ghost_sent_diff'";
+        $extra='';
+        if($delivery){
+            $stages="'manager_ghost_observed','manager_ghost_received','manager_ghost_blocked','manager_ghost_visible'";
+            $reason=$this->field($json,'reason');
+            $extra="CASE WHEN $reason IN ('".implode("','",GhostDelivery::REASONS)."') THEN $reason END AS obstacle,
+                CASE WHEN ".$this->type($json,'stage_ms')."$intType THEN ".$this->field($json,'stage_ms')." END AS stage_ms,
+                CASE WHEN ".$this->type($json,'render_ms')."$intType THEN ".$this->field($json,'render_ms')." END AS render_ms,";
+        }
         $sql="SELECT s.conversation_id,s.actor_id,s.event_type,$job AS job_id,$clock AS recorded,
                 ".$this->field($json,'ghost_id')." AS ghost_id,".$this->field($json,'cabinet')." AS cabinet,
                 ".$this->field($json,'result')." AS outcome,($ready) AS ready,
@@ -644,12 +674,12 @@ final class GhostEventsQualityReader
                 CASE WHEN ".$this->type($json,'message_id')."$intType THEN $message END AS message_id,
                 CASE WHEN ".$this->type($json,'shown_ms')."$intType THEN $shown END AS shown_ms,
                 CASE WHEN ".$this->type($json,'foreground_ms')."$intType THEN $foreground END AS foreground_ms,
-                m.id AS outbound_id,m.sender_id
+                $extra m.id AS outbound_id,m.sender_id
             FROM conversation_events s JOIN conversations c ON c.id=s.conversation_id
             LEFT JOIN messages m ON s.event_type='manager_ghost_sent_diff' AND m.id=$message
                 AND m.conversation_id=c.id AND m.channel=c.channel AND m.direction='outbound' AND m.sender_type='manager'
             WHERE s.conversation_id IN ($scope) AND s.actor_type='manager'
-                AND s.event_type IN ('manager_waiting_ghost_at_take','manager_ghost_shown','manager_ghost_accepted','manager_ghost_sent_diff')
+                AND s.event_type IN ('manager_waiting_ghost_at_take','manager_ghost_shown',$stages)
                 AND $clock>=CAST(? AS $integer) AND $clock<CAST(? AS $integer)
             ORDER BY s.id LIMIT ".($this->limit+1);
         $q=($this->query)($sql,[...$ids,$period['f'],$period['t']]);
@@ -658,7 +688,7 @@ final class GhostEventsQualityReader
             if(++$n>$this->limit)throw new DialogueReviewReadException('source_limit');
             $id=$row['job_id'];
             if(!is_string($id)||!isset($jobs[$id])||$jobs[$id]['cid']!==(int)$row['conversation_id']
-                ||gmdate('Y-m-d H:i:s',(int)$row['recorded'])<$jobs[$id]['at'])continue;
+                ||($row['event_type']!=='manager_ghost_observed'&&gmdate('Y-m-d H:i:s',(int)$row['recorded'])<$jobs[$id]['at']))continue;
             self::apply($jobs[$id],$row);
         }
         $q->closeCursor();
@@ -675,10 +705,16 @@ final class GhostEventsQualityReader
         }
         if(($job['manager']?:($job['observer']??$actor))!==$actor)return;
         $cabinet=$row['cabinet'];
+        if($event==='manager_ghost_observed'){
+            if($row['ghost_id']===null&&in_array($cabinet,['manager2','manager3'],true))
+                GhostDelivery::collect($job,$row,$actor);
+            return;
+        }
         if($row['ghost_id']===null&&$cabinet===null&&$job['cohort']!=='generation_marked'){
             $cabinet='unknown';
         }elseif($row['ghost_id']!==$job['ghost']||!in_array($cabinet,['manager2','manager3'],true))return;
         $at=(int)$row['recorded'];
+        if($cabinet!=='unknown'&&array_key_exists('stage_ms',$row))GhostDelivery::collect($job,$row,$actor);
         if($event==='manager_ghost_shown'){
             if(isset($job['shown'][$cabinet]))return;
             $job['observer']=$actor;

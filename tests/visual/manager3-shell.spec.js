@@ -3346,7 +3346,7 @@ function corePage(app,origin) {
   `,app,origin],{cwd:root,encoding:'utf8'}));
 }
 
-async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,release,shellWait,attachments,prepared=false,ghostId,watch=false}={}) {
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,release,shellWait,attachments,prepared=false,ghostId,watch=false,diagnostics=false}={}) {
   const origin='https://manager.invalid';
   const {html,assets}=corePage(release?.app??'',origin);
   const files=new Map();
@@ -3403,6 +3403,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
           expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}:null};
     const headers={'Cache-Control':'no-store'};
     if(watch && action==='session')headers['X-Manager3-Ghost-Watch']='1';
+    if(diagnostics && action==='session')headers['X-Manager3-Ghost-Diagnostics']='1';
     await route.fulfill({headers,json});
   });
   await page.setViewportSize({width:1080,height:680});
@@ -3415,7 +3416,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
 // receives a real message, credentials, or data from another conversation.
 async function openLiveGhost(page,width,hold,opening) {
   const conversations=[7,8].map(id=>({id,channel:'telegram',project_key:'anytour',display_name:'Гость '+id}));
-  const {errors}=await openCoreInbox(page,null,{watch:true,inbox:{conversations}});
+  const {errors}=await openCoreInbox(page,null,{watch:true,inbox:{conversations},diagnostics:opening?.diagnostics});
   const stamp=age=>new Date(Date.now()-age).toISOString().replace(/\.\d{3}Z$/,'Z');
   const messages=Array.from({length:32},(_,i)=>({id:i+1,conversation_id:7,sender_type:'customer',
     text:'Реплика '+(i+1),created_at:stamp(180000)}));
@@ -3440,7 +3441,8 @@ async function openLiveGhost(page,width,hold,opening) {
     const last=active.at(-1).id,draft=id===7 ? state.draft : state.other;
     pending=id===7&&!draft ? last : 0;
     undecided=draft?0:last;
-    return route.fulfill({headers:state.compact?{...headers,'X-Manager3-Transcript':digest(last)}:headers,
+    return route.fulfill({headers:{...headers,...(state.compact?{'X-Manager3-Transcript':digest(last)}:{}),
+        ...(opening?.owner && id===7?{'X-Manager3-Ghost-Owner':'1'}:{})},
       json:{...projection(id,last,draft),conversation,history:{mode:'latest',has_more:false},messages:active}});
   });
   await page.route('https://manager.invalid/manager/api.php',async route=>{
@@ -3483,6 +3485,33 @@ async function openLiveGhost(page,width,hold,opening) {
   else await expect(page.locator('#m3in-ghost-text')).toHaveText(state.draft);
   return state;
 }
+
+base('Manager3 Ghost diagnostics observe the owned question before a compact reply, never the next unowned chat',async({page})=>{
+  let release;
+  const hold=new Promise(resolve=>release=resolve);
+  const answer='Проверю вылет',draft='Уточняю даты';
+  const state=await openLiveGhost(page,430,hold,{compact:true,owner:true,diagnostics:true,answer});
+  const observed={action:'ghost_text_event',event:'observed',conversation_id:7,message_id:32,
+    cabinet:'manager3',foreground_ms:expect.any(Number),csrf:'a'.repeat(48)};
+  const version={...observed,ghost_id:'20'.padStart(64,'0')};
+  const field=page.getByRole('textbox',{name:'Ответ туристу'});
+  try {
+    await expect.poll(()=>state.events).toEqual([observed]);
+    await page.locator('.m3in-write').click();
+    await field.fill(draft);
+  } finally { release(); }
+  await expect.poll(()=>state.events).toEqual([observed,{...version,event:'received'},
+    {...version,event:'shown',render_ms:expect.any(Number)}]);
+  await expect(field).toHaveValue(draft);
+  await expect(page.locator('.m3in-idea')).toHaveText(answer);
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width:1440,height:800});
+  await page.locator('.m3in-row').last().click();
+  await expect.poll(()=>state.checks).toContainEqual([8,65]);
+  expect(state.events).toHaveLength(3);
+  expect(state.reads).toEqual([7,8]);
+  expect(state.errors).toEqual([]);
+});
 
 for(const [width,compact] of [[390,true],[1440,false]]){
   base('Manager3 live Ghost arrives during typing on first open via '+(compact?'compact read':'fallback'),async({page})=>{
@@ -3782,6 +3811,83 @@ for(const width of [390,1160]) {
     await insert.click();
     await painted();
     expect(events).toHaveLength(2);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 Ghost diagnostics identify a media dialog covering a late draft until it closes',async({page})=>{
+  await page.clock.install();
+  let release;
+  const pending=new Promise(resolve=>release=resolve);
+  const events=[],attachments=[{type:'file',index:0,revision:'2'.repeat(64)}];
+  const {calls,errors}=await openCoreInbox(page,pending,{diagnostics:true,ghostId:'c'.repeat(64),attachments,size:2});
+  await page.setViewportSize({width:768,height:800});
+  await page.route('https://manager.invalid/manager/api.php',route=>{
+    const body=route.request().postDataJSON();
+    events.push([body.event,body.reason]);
+    return route.fulfill({headers:{'Cache-Control':'no-store'},json:{ok:true,recorded:true}});
+  });
+  const viewer=page.locator('.m3in-viewer');
+  try {
+    await page.locator('.m3in-row').click();
+    await expect(page.locator('.m3in-file')).toBeVisible();
+    await page.clock.fastForward(2000);
+    await expect.poll(()=>calls.length).toBe(4);
+    await page.locator('.m3in-file').click();
+    await expect(viewer).toBeVisible();
+  } finally { release(); }
+  await expect.poll(()=>events).toEqual([['received',undefined],['blocked','media']]);
+  await viewer.locator('button').click();
+  await expect.poll(()=>events).toEqual([['received',undefined],['blocked','media'],['shown',undefined]]);
+  expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation','conversation','attachment']);
+  expect(errors).toEqual([]);
+});
+
+for(const confirmed of [true,false]) {
+  base('Manager3 Ghost diagnostics keep first visibility across a covered rerender and '+(confirmed?'confirmation':'lost receipts'),async({page})=>{
+    await page.clock.install();
+    const ghostId='e'.repeat(64),events=[];
+    const {calls,errors}=await openCoreInbox(page,null,{prepared:true,diagnostics:true,ghostId,size:2});
+    await page.setViewportSize({width:confirmed?390:1440,height:800});
+    let release;
+    const pending=new Promise(resolve=>release=resolve);
+    await page.route('https://manager.invalid/manager/api.php',async route=>{
+      const request=route.request(),body=request.postDataJSON();
+      expect(request.headers()['x-manager3-binding']).toBe('b'.repeat(64));
+      events.push(body);
+      if(body.event==='received')await pending;
+      return route.fulfill({headers:{'Cache-Control':'no-store'},json:{ok:true,recorded:confirmed}});
+    });
+    const stages=()=>events.map(body=>body.event);
+    await page.addStyleTag({content:'body.covered .m3in-ghost:after{content:"";position:absolute;inset:0;background:white;z-index:9999}body.covered .m3in-ghost{position:relative}'});
+    await page.evaluate(()=>document.body.classList.add('covered'));
+    try {
+      await page.locator('.m3in-row').click();
+      await expect.poll(stages).toEqual(['received','blocked']);
+      await page.clock.fastForward(2500);
+      await page.locator('.m3in-recheck').click();
+      await expect(page.locator('#m3in-ghost-text')).toHaveText('Какие даты?');
+      await page.evaluate(()=>document.body.classList.remove('covered'));
+      await expect.poll(stages).toContain('shown');
+    } finally { release(); }
+    await page.locator('.m3in-write').click();
+    await page.getByRole('button',{name:'Вставить Ghost'}).click();
+    await expect(page.getByRole('textbox',{name:'Ответ туристу'})).toHaveValue('Какие даты?');
+    const final=confirmed?['received','blocked','shown','accepted']:['received','blocked','shown','shown','visible'];
+    await expect.poll(stages).toEqual(final);
+    await page.clock.fastForward(5000);
+    const {render_ms,foreground_ms}=events[2];
+    expect(Number.isInteger(render_ms)).toBe(true);
+    expect(render_ms).toBeGreaterThanOrEqual(2500);
+    expect(render_ms).toBeLessThanOrEqual(foreground_ms);
+    expect(events).toEqual(final.map(event=>({action:'ghost_text_event',event,ghost_id:ghostId,cabinet:'manager3',
+      csrf:'a'.repeat(48),conversation_id:7,message_id:2,
+      ...(event==='received'?{foreground_ms:expect.any(Number)}:{}),
+      ...(event==='blocked'?{reason:'covered'}:{}),
+      ...(event==='shown'?{foreground_ms,render_ms}:{}),
+      ...(event==='visible'?{render_ms}:{})
+    })));
+    expect(calls.map(([action])=>action)).toEqual(['session','inbox','conversation','conversation']);
     expect(errors).toEqual([]);
   });
 }

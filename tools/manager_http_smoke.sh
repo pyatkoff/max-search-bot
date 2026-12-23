@@ -55,14 +55,19 @@ request manager_api_me "$BASE_URL/api.php" POST
 request manager_pipeline_api "$BASE_URL/pipeline-api.php" POST
 request manager_operational_snapshot "$BASE_URL/purchase-study-api.php?view=operational"
 
-assert_status manager_root 200
-assert_status manager_index 200
+assert_status manager_root 302
+assert_status manager_index 302
+for name in manager_root manager_index; do
+  location="$(awk 'tolower($1)=="location:" {sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); print}' "$TMP_DIR/$name.headers")"
+  if [[ "$location" != "/manager2/" ]] || grep -iq '^Set-Cookie:' "$TMP_DIR/$name.headers"; then
+    echo "FAIL $name: expected a direct redirect to /manager2/ without a session cookie"
+    exit 1
+  fi
+done
 assert_status manager_api_me 401
 assert_status manager_pipeline_api 401
 assert_status manager_operational_snapshot 401
 
-assert_body_contains manager_root 'id="workspaceRoot"'
-assert_body_contains manager_index 'id="workspaceRoot"'
 assert_body_contains manager_api_me '"error":"unauthorized"'
 assert_body_contains manager_pipeline_api '"error":"unauthorized"'
 assert_body_contains manager_operational_snapshot '"error":"unauthorized"'
@@ -75,6 +80,8 @@ assert_status manager2_root 200
 assert_status manager2_index 200
 assert_status manager2_style 200
 assert_status manager2_script 200
+assert_body_contains manager2_root 'id="workspaceRoot"'
+assert_body_contains manager2_index 'id="workspaceRoot"'
 assert_body_contains manager2_root 'class="manager2"'
 assert_body_contains manager2_index '<base href="/manager/">'
 assert_body_contains manager2_style 'body.manager2'
