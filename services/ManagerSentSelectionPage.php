@@ -49,7 +49,7 @@ final class ManagerSentSelectionPage
             foreach ($pages[0]['offers'] as $variant) {
                 $hotel = trim(preg_replace('~\h*([1-5])\h*[*★⭐]\x{fe0f}?\z~u', ' $1★', $variant['hotel']));
                 [$adults, $children, $room] = self::roomParty($variant['room_and_travellers']);
-                $amount = $adults === null ? null : self::total($variant['price_text'], $adults + $children);
+                $amount = $adults === null ? null : self::total($variant['price_text'], $adults, $children);
                 // A bare numeral with currency is useful for coverage diagnostics.
                 // Its basis is unknown and it must never be treated as a package price.
                 $display = $amount ?? self::display($variant['price_text']);
@@ -128,7 +128,7 @@ final class ManagerSentSelectionPage
     private static function roomParty(string $text): array
     {
         $party = '([1-9][0-9]?) *(?:взрослы[йх]|взр\.?|adl?|adults?)'
-            .'(?: *(?:\+|,)? *([0-9]{1,2}) *(?:реб[её]н(?:ок|ка)|реб\.?|детей|дет\.?|chd?|chl|children?))?';
+            .'(?: *(?:\+|,| и )? *([0-9]{1,2}) *(?:реб[её]н(?:ок|ка)|реб\.?|детей|дет\.?|chd?|chl|children?))?';
         $separator = ' *[,/;–—-] *';
         if (!preg_match('~\A(?:(.+?)'.$separator.')?'.$party.'(?:'.$separator.'(.+))?\z~iu', $text, $m)) {
             return [null, null, self::room($text) ? $text : null];
@@ -186,10 +186,19 @@ final class ManagerSentSelectionPage
     }
 
     /** Only an explicit group basis inside the same price field proves a total. */
-    private static function total(string $text, int $people): ?int
+    private static function total(string $text, int $adults, int $children): ?int
     {
+        $people = $adults + $children;
         $party = [2=>'двоих', 3=>'троих', 4=>'четверых', 5=>'пятерых'];
-        $unit = '(?:(?:(?:цена|стоимость) )?за (?:весь )?тур|общая стоимость(?: тура)?|(?:за|на) (?:всех(?: туристов)?|всю семью'
+        // Match the exact room party, not just its size. A single-person rate
+        // or a quote for the adults alone must not reprice a family.
+        $group = $adults.' *(?:взрослы[йх]|взрослого|взр\.?)';
+        if ($children) {
+            $group .= ' *(?:\+|,| и ) *'.$children.' *(?:реб[её]н(?:ок|ка)|реб\.?|детей|дет\.?)';
+        }
+        $unit = '(?:(?:(?:цена|стоимость) )?за (?:весь )?тур|общая стоимость(?: тура)?|(?:цена|стоимость) тура'
+            .($people > 1 ? '|(?:(?:(?:цена|стоимость) )?(?:за|на)|(?:(?:цена|стоимость) тура|тур) на) '.$group : '')
+            .'|(?:за|на) (?:всех(?: туристов)?|всю семью'
             .(isset($party[$people]) ? '|'.$party[$people] : '')
             .($people > 1 ? '|'.$people.' *(?:чел\.?|человек(?:а)?|турист(?:а|ов))' : '').'))';
         $amount = '([1-9][0-9]{0,2}(?: [0-9]{3}){1,2}|[1-9][0-9]{4,7})(?:[.,]00)? *(?:₽|руб(?:лей|ля|ль)?\.?|RUB)';
