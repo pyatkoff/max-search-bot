@@ -86,6 +86,7 @@ class DialogueController
             $value = MaxSearchApi::getLastValue($chatId, $status);
             if ($value !== false && $value !== null && $value !== '') $status = MaxSearchApi::$statusAi;
         }
+        if (V2EarlyActionHandler::handleManagerOfferReply($chatId, $message)) return true;
         // Explicit human help can interrupt a wizard or its completed check.
         // Keep the existing classifier, feature gate and canonical executor;
         // ordinary field answers and other V2 actions retain their current route.

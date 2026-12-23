@@ -238,6 +238,52 @@ class ConversationRecorder
                 $snapshot['source_id'],$snapshot['source_id'],$snapshot['event_id']]];
     }
 
+    /** A silent MAX restart creates an event but no intervening message.
+     * Event IDs distinguish two entries recorded in the same second. */
+    private static function managerOfferBoundary(int $conversationId): ?int
+    {
+        try {
+            $q = ConversationDb::connection()->prepare("SELECT COALESCE(MAX(id),0) FROM conversation_events
+                WHERE conversation_id=? AND event_type IN ('bot_started','channel_post_entry','max2_catalog_entry','waiting_manager')");
+            $q->execute([$conversationId]);
+            $id = $q->fetchColumn();
+            return $id === false ? null : (int)$id;
+        } catch (Throwable $ignored) {
+            return null;
+        }
+    }
+
+    /** An elliptical reply can refer only to the immediately preceding native prompt. */
+    public static function precedingManagerOffer($chatId, string $inputId, string $externalId): ?array
+    {
+        try {
+            $boundary = self::solBoundary($chatId, $inputId);
+            if (!$boundary || $externalId === '') return null;
+            // Select the predecessor before checking its author. Never skip over
+            // another customer message or a human reply to find an older offer.
+            $q = ConversationDb::connection()->prepare("SELECT turn.input_meta, p.conversation_id, p.metadata_json
+                FROM (SELECT m.metadata_json AS input_meta, c.channel, c.id AS conversation_id,
+                    (SELECT MAX(prev.id) FROM messages prev WHERE prev.conversation_id=c.id AND prev.id<m.id) AS prior_id"
+                    .$boundary[0]." AND m.external_message_id=?) turn
+                JOIN messages p ON p.id=turn.prior_id AND p.conversation_id=turn.conversation_id
+                WHERE p.direction='outbound' AND p.channel=turn.channel AND p.sender_type='ai'");
+            $q->execute([...$boundary[1], $externalId]);
+            $row = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$row) return null;
+            $input = json_decode((string)$row['input_meta'], true);
+            if (($input['type'] ?? '') !== 'message' || !empty($input['attachments']) || !empty($input['linked_message'])) return null;
+            $at = ConversationRecordClock::read($row['input_meta']);
+            $prior = ConversationRecordClock::read($row['metadata_json']);
+            if ($at === null || $prior === null || $prior > $at || $at - $prior > 1800) return null;
+            $meta = json_decode($row['metadata_json'],true);
+            if (!isset($meta['manager_offer_boundary'])
+                || $meta['manager_offer_boundary'] !== self::managerOfferBoundary((int)$row['conversation_id'])) return null;
+            return ['period_button_hash'=>$meta['period_button_hash'] ?? null];
+        } catch (Throwable $ignored) {
+            return null;
+        }
+    }
+
     public static function solTurnCurrent($chatId, string $inputId): bool
     {
         try {
@@ -340,6 +386,16 @@ class ConversationRecorder
             if ($platform === '' || $chatId === '') return false;
             $conversationId = self::findConversationByChat($platform, $chatId);
             if (!$conversationId) return false;
+            // Mirror only offers actually sent by the native bot. A subsequent
+            // restart or handoff invalidates them even without a new message.
+            $button = ($metadata['manager_offer_button'] ?? false) === true;
+            unset($metadata['manager_offer_button'], $metadata['manager_offer_boundary']);
+            if ($senderType === 'ai' && ProjectConfig::projectId() === 'anytour'
+                && in_array($platform, ['max','telegram'], true)
+                && (str_contains($text, '«Позвать менеджера»')
+                    || (!empty($metadata['has_buttons']) && ($button || isset($metadata['period_button_hash']))))) {
+                $metadata['manager_offer_boundary'] = self::managerOfferBoundary($conversationId);
+            }
             $country = $metadata['_review_summary_country']??null;
             unset($metadata['_review_summary_country']);
             $input = self::$wizardInput;
