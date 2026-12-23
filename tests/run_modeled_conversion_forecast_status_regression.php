@@ -4455,13 +4455,16 @@ function modeledGhostRepairAssertions(PDO $p,callable $check):void
             $p->prepare('UPDATE max_channel_conversion_outbox SET state=?')->execute([$case==='collision'?'unknown':$case]);
             if($case==='collision')$p->exec("UPDATE max_channel_conversion_outbox SET client_id='88000070757',attempts=1");
         }else $p->exec('UPDATE modeled_conversion_value_export_settings SET profile_cursor=1');
+        $later=$case==='same_second_next'?[['text'=>'Другая поездка. Подберите тур в Египет на 8 ночей.']]:[];
         $parts=modeledServiceEventFixture('manager_waiting_ghost_at_take','manager',
-            ['job_id'=>'a620d2af8afe'.str_repeat('a',52),'ready'=>false]);
+            ['job_id'=>'a620d2af8afe'.str_repeat('a',52),'ready'=>false],$later);
         $parts[1]['offer_journey']['offers']=[];
-        $shift=$request-$parts[0]['rows'][1]['snapshot']['source_created_at_unix'];
-        [$input,$w,$doc]=modeledOfferMoveTimes($parts,[1=>$shift,2=>$shift]);
+        $shift=$request-$parts[0]['rows'][count($later)+1]['snapshot']['source_created_at_unix'];
+        $offset=match($case){'same_second_first'=>-10,'same_second_next'=>10,default=>0};
+        [$input,$w,$doc]=modeledOfferMoveTimes($parts,[1=>$shift,2=>$shift+$offset,3=>$shift]);
         $input['subject']=$w['subject']=$w['profile']['observation_input']['subject']=$scope;
-        $w['profile']['observation_input']['evidence'][0]['subject']=$scope;
+        foreach($w['profile']['observation_input']['evidence']as&$message)$message['subject']=$scope;
+        unset($message);
         foreach($input['rows']as&$source)$source['snapshot']=$scope+$source['snapshot'];
         unset($source);
         $w['profile']['prediction_at']=$w['profile']['observation_input']['prediction_at']=$doc['requested_at']=gmdate('Y-m-d\TH:i:s\Z',$now);
@@ -4476,7 +4479,7 @@ function modeledGhostRepairAssertions(PDO $p,callable $check):void
         $total=$w['deal_value_prediction']['value_rub'];
         modeledValueSave($p,$w);$created=$collect();
         $row=$p->query('SELECT event_unix,value_rub FROM max_channel_conversion_outbox WHERE value_profile_id=2')->fetch(PDO::FETCH_ASSOC);
-        $valid=in_array($case,['first','last','pending','unknown','processed','collision'],true);
+        $valid=in_array($case,['first','last','same_second_first','pending','unknown','processed','collision'],true);
         $check('bounded Ghost assessment '.$case,$valid
             ?$created===1&&(int)$row['event_unix']===$when&&(int)$row['value_rub']===$total-$reserved&&$total>$reserved
             :$created===0&&$row===false);
@@ -4497,7 +4500,7 @@ function modeledGhostRepairAssertions(PDO $p,callable $check):void
     $test('first',$from+200,$from,'telegram');$test('last',$until-1,$until-201);
     $test('too_early',$from+199,$from-1);$test('too_late',$until,$until-200);
     $test('collision',$until-1,$until-201);
-    foreach(['absent','stale','future','outside_cursor','late','denied','unrelated','pending','unknown','processed']as$case)
+    foreach(['same_second_first','same_second_next','absent','stale','future','outside_cursor','late','denied','unrelated','pending','unknown','processed']as$case)
         $test($case,$from+3600,$from+3400);
 }
 

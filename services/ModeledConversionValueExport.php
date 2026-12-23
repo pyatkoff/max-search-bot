@@ -1010,6 +1010,9 @@ final class ModeledConversionValueExport
             if(!is_string($id)||!preg_match('/\A[1-9][0-9]{0,19}\z/D',$id)||strlen($id)>strlen($cursor)
                 ||(strlen($id)===strlen($cursor)&&strcmp($id,$cursor)>0))return null;
         }
+        // Same-second records use the forecast's chronological tie-break. A later request
+        // cannot inherit authorization from a receipt for the preceding request.
+        if($candidate['evidence_at']===$ghost&&strcmp($candidate['source_ref'],'journal:'.$receipt['journal_id'])>=0)return null;
         $original=ModeledConversionValueContract::moment($prior['frozen_at']);
         $observed=(int)$prior['observed_at_unix'];
         if($original===null||$observed<max($receipt['available_at'],$candidate['evidence_available_at'])||$observed>$original
