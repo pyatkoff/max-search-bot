@@ -752,11 +752,17 @@ function delivery_resume_fifo(array $eligible,array &$state,array $roster,array 
     return $ordered;
 }
 
-function delivery_finish_turn(array &$state,int $tv):void {
+function delivery_finish_turn(array &$state,int $tv,?string $reason=null):void {
     // When interrupted, the original durable intent still excludes this TVID.
     $key=array_search($tv,$state['telegram_waiting_ids'],true);
     hook_need($key!==false,'hook_telegram_turn_missing');
     array_splice($state['telegram_waiting_ids'],$key,1);
+    // A public read failure is not a completed delivery. Yield to unvisited
+    // IDs and let the next verified receipt supply a fresh eligible offer.
+    if($reason==='public_http_read_failed' && !delivery_held($state,$tv)
+        && !isset($state['telegram_pending'][$tv]) && !isset($state['telegram_verify'][$tv])){
+        $state['telegram_waiting_ids'][]=$tv;
+    }
 }
 
 function delivery_order_telegram(array $queue,array $state,array $receipt):array {
@@ -1212,7 +1218,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             // Preserve the export of a HOTEL source until the late read can settle it.
             if(!isset($deferredXml[$tv]))unset($groups[$index[$tv]][$tv]);
             $checked++;
-            if($separate)delivery_finish_turn($state,$tv);
+            if($separate)delivery_finish_turn($state,$tv,$ok?null:($out['channel_delivery']['telegram']['held'][$tv]??null));
             else $settle($tv);
             if(!empty($out['channel_delivery']['telegram']['rate_limited'])){
                 $out['bounded_pass_stopped']=true;

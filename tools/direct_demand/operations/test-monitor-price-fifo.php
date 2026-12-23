@@ -108,3 +108,19 @@ foreach([1,2,7] as $budget){
     hook_need(count($first)===41,'starvation');
 }
 echo "Latest Telegram records, price priority, bounded FIFO fairness and pending isolation OK\n";
+
+$state=['telegram_waiting_ids'=>[1,2,3,4,5,6,7],
+    'telegram_pending'=>[2=>['operation'=>'uncertain']],
+    'telegram_verify'=>[3=>['due'=>123]],'holds'=>[4=>['reason'=>'protected']]];
+foreach([1,2,3,4] as $id)delivery_finish_turn($state,$id,'public_http_read_failed');
+delivery_finish_turn($state,5,'hook_manual_caption_changed_hold');
+delivery_finish_turn($state,6);
+hook_need($state['telegram_waiting_ids']===[7,1],'transient_yields');
+$state=json_decode(json_encode($state,JSON_THROW_ON_ERROR),true,64,JSON_THROW_ON_ERROR);
+$q=delivery_resume_fifo([1=>['fresh'],7=>['first'],2=>['pending'],3=>['verifying']],$state,$roster,[],$out);
+hook_need($q===[7=>['first'],1=>['fresh']],'resume_latest_only');
+delivery_finish_turn($state,1,'public_http_read_failed');
+hook_need(array_count_values($state['telegram_waiting_ids'])[1]===1,'retry_once');
+$q=delivery_resume_fifo([],$state,$roster,[],$out);
+hook_need(!$q && !in_array(1,$state['telegram_waiting_ids'],true),'no_eligible_no_turn');
+echo "Transient reads rotate once, no replay of pending or held writes OK\n";
