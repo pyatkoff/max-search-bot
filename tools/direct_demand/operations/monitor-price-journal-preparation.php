@@ -163,7 +163,7 @@ function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,str
     $source=file_get_contents($installed,false,null,0,2000001);
     if (!is_string($source) || strlen($source)>2000000 || hash('sha256',$source)!==$bundleSha
         || strpos($source,'function monitor_hook_prepare_history(')!==957987
-        || hash('sha256',substr($source,0,957987))!=='5076d2ebd408dc5fb10c354f9e7b0b03bb5ccd2ff040b297225f5ef8569a1359') return null;
+        || hash('sha256',substr($source,0,957987))!=='308943a87fd803b2b2b3b9e0064cf527226e8a0be4abb32d47634ffce988f6b9') return null;
     $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);
     if ($history===null || $history['pin']['lines']<1 || $history['trailing_blank_lines']!==0) return null;
     return $prior;

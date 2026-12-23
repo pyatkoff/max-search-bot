@@ -42,6 +42,12 @@ function curl_close(object $c):void {}
 
 $combined=($argv[1]??'')==='--telegram';
 $checks=0;$clock=1800000000;
+// Eight historical TG offer IDs are publication aliases. The new renderer
+// suppresses their prices. They must never become post editor targets.
+$roster=json_decode(gzdecode(file_get_contents(__DIR__.'/monitor-price-expanded-roster-20261111.json.gz')),true,64,JSON_THROW_ON_ERROR)['rows'];
+$extra=json_decode(file_get_contents(__DIR__.'/monitor-price-feed55-approved-20261208.json'),true,64,JSON_THROW_ON_ERROR)['rows'];
+$editorIds=array_column(array_merge($roster,$extra),'tourvisor_hotel_id');
+check(count($editorIds)===1043&&!array_intersect([228,516,877,1554,1654,2077,3726,3737],$editorIds),'telegram_alias_in_editor');
 $root=sys_get_temp_dir().'/price-live-'.bin2hex(random_bytes(12));
 check(mkdir($root,0700)&&mkdir($root.'/feed')&&mkdir($root.'/services'),'private_fixture');
 $cwd=getcwd();

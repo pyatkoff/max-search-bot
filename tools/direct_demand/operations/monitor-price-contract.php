@@ -673,7 +673,7 @@ function monitor_price_live_mode():string {
     $both=[
         'feed/.htaccess'=>'35701adf209d24a330a2691e2c68898b0cad87b7308894b16d1519bbd57c14c6',
         'feed/hotel-offers.php'=>'4f299d0f633546daf44769ddd2019a518aab98fac6276f0a5962fa0a5cf91fa5',
-        'services/HotelOfferFeed.php'=>'41c74c4cd1ffedfbf88cd5f3ac71c8a90b339810b710fdcc5862beca8528b907',
+        'services/HotelOfferFeed.php'=>'a49fb70b1f71112387fd5fdcb54aec89a89384b37590751032f1d526e3d6429f',
     ];
     $deployed=[];
     foreach(array_keys($max) as $file){
