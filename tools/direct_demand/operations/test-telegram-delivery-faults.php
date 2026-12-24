@@ -120,8 +120,9 @@ final class TelegramPricePreview {
 }
 final class TelegramDeliveryStore {
     public static function records(...$args):array {
-        return [FICTIONAL_TV=>[['publication_id'=>FICTIONAL_PUB,'version_id'=>1+Probe::$registered]]];
+        return [FICTIONAL_TV=>[['publication_id'=>FICTIONAL_PUB,'version_id'=>1+Probe::$registered,'snapshot_json'=>'{}']]];
     }
+    public static function observed(...$args):int {throw new RuntimeException('no matching native event');}
     public static function checkChannel(...$args):void {}
     public static function page(array $s):string {
         if(Probe::$fault==='public_page'||Probe::$fault==='readback'&&Probe::$registered>0)
