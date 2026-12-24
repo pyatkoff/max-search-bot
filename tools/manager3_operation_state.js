@@ -110,6 +110,36 @@ async function inspect(api, runs, context, binding, location) {
     }
     if (run.status === 'completed' && run.conclusion === 'failure') {
       R.runIdentity(run,{...origin,conclusion:'failure'});
+      if(run.id===50025828278) {
+        // Temporary read-only admission for one compatible APP. Never a
+        // new UI command and never evidence of a write-free refusal.
+        check(!context.manager3&&context.repository===R.REPOSITORY&&context.baseSha==='e2abef8d9692bd67f67c1ed0ac14a97c239db931'&&
+          context.prNumber===2104&&context.headSha==='f057acbca3e08b32e1bcf9a3dd95395064cb9e4d'&&runs.filter(r=>r.path===A.ROUTE).length===1&&
+          (!context.publisher||(R.stamp(context.publisher.updated_at)&&context.publisher.updated_at>'2026-12-17T11:29:35Z'))&&
+          action==='publish'&&grant==='2026-12-17T09:55:52Z'&&binding.comment_id===6930365076&&
+          binding.owner_id===A.OWNER&&location.record.sha===context.baseSha&&
+          location.record_digest==='37dea97ad3cf350573e0bf8da235570e09434211011585cf48fe25db52b6b374',
+          'manager3_return_target');
+        const M=require('./manager3_reconciled_2087');
+        const parent=await api('GET',R.API_ROOT+'/actions/runs/49909874713');
+        const interval=await M.inventory(api,parent,context.baseSha,undefined,true);
+        const first=await M.evidence(api,parent);
+        const p=first.proof.publisher;
+        const old=await R.readRecord(api,'98b06a06ce9f1d88752d4c791ef36a7d48704610');
+        await R.requireAncestry(api,old.commit,location.commit);
+        const proof=M.confirm(first,parent,{slot:p.slot,pr:p.pr,base:p.base,source:p.source,
+          version:p.version,previous:p.previous,action:p.action},old);
+        const tip='0924a98703cc542dc36e358441b3724a7a3c858f';
+        await readCopy(api,first.ref,tip);
+        await readCopy(api,proof,tip);
+        const back=await require('./manager3_returned_2100').evidence(api,first.proof,location);
+        check(back.receipt.target===p.version&&back.receipt.run_id==='50041968530'&&
+          (await api('GET',R.API_ROOT+'/git/ref/heads/manager3-receipts')).object?.sha===tip,
+          'manager3_return_changed');
+        await M.inventory(api,parent,context.baseSha,interval,true);
+        results.push({run:run.id,state:'confirmed_and_restored',restore:back.receipt.run_id});
+        continue;
+      }
       await noWrite(api,run);
       results.push({run:run.id,state:'no_write'});
       continue;
