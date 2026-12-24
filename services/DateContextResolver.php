@@ -22,6 +22,12 @@ class DateContextResolver
         $choice = DateParser::numericPeriod($text)
             ?? DateParser::departurePair($text)
             ?? DateParser::additionalDeparture($text, $previous, $missing === 'children');
+        if ($choice === null && $missing === 'date') {
+            $pending = PendingMonthStore::get($chatId);
+            if (!empty($pending['month']) && empty($pending['requires_clarification']) && empty($pending['departure_choice'])) {
+                $choice = DateParser::departureWindow($text, $pending['month'], $pending['year']);
+            }
+        }
         if ($choice !== null) {
             $fixedReturn = (PendingMonthStore::currentChoice($chatId, $previous)['kind'] ?? '') === 'trip';
             if (!$choice || !NativeDateService::isTodayOrFuture($choice['from'])
@@ -212,13 +218,9 @@ class DateContextResolver
             : strtolower(trim($text));
         $normalized = trim(preg_replace('/[.!?]+$/u', '', $normalized));
 
-        $fromDay = 0;
-        $toDay = 0;
-        if (preg_match('/^(\d{1,2})\s*[-–—]\s*(\d{1,2})$/u', $normalized, $m)
-            || preg_match('/^с\s*(\d{1,2})\s*по\s*(\d{1,2})(?:\s*число|\s*числа)?$/ui', $normalized, $m)) {
+        if ($days = DateParser::shortDayRange($normalized)) {
             if (!empty($pending['requires_clarification'])) return '';
-            $fromDay = (int)$m[1];
-            $toDay = (int)$m[2];
+            [$fromDay, $toDay] = $days;
             if ($fromDay >= 1 && $toDay >= $fromDay
                 && checkdate($month, $fromDay, $year)
                 && checkdate($month, $toDay, $year)) {

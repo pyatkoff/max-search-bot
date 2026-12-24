@@ -6,6 +6,8 @@ require_once __DIR__.'/MissingFieldQuestionService.php';
 /** Presentation from the current server-resolved post, never an offer or trip default. */
 final class SourceQualificationPrompt
 {
+    public const DATE_QUESTION = 'Когда планируете отдых? Можно указать примерные даты.';
+
     public static function publicationContext(?array $post): array
     {
         if (!$post || ($post['project_key'] ?? '') !== 'anytour'
@@ -73,11 +75,7 @@ final class SourceQualificationPrompt
         // A hotel heading is not a canonical country value. Keep a missing
         // destination actionable, including after a button-only hotel choice.
         $questions = [];
-        if (isset($missing['date'])) {
-            $questions[] = isset($missing['adults'])
-                ? 'Когда планируете отдых? Можно указать примерные даты.'
-                : 'Когда планируете отдых? Можно указать примерные даты.';
-        }
+        if (isset($missing['date'])) $questions[] = self::DATE_QUESTION;
         if (isset($missing['adults'], $missing['children'])) {
             $questions[] = 'Сколько взрослых и детей поедет? Если будут дети, укажите их возраст.';
             unset($missing['child_ages']);

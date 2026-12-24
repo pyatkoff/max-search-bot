@@ -1,0 +1,174 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/MissingFieldQuestionService.php';
+require_once __DIR__.'/TravelNames.php';
+require_once __DIR__.'/DateNoiseGuard.php';
+require_once __DIR__.'/DateParser.php';
+require_once __DIR__.'/NativeDateService.php';
+require_once __DIR__.'/NightsParser.php';
+
+/** Read only the first bot intake. A manager, correction or another trip needs contextual review. */
+final class ManagerGhostIntakeAdvice
+{
+    private const MONTHS = [1=>'января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+
+    /** Only an empty check_offer after the handoff. Never use a price or a flight from the catalogue. */
+    public static function newQuote(array $context, int $input, array $post): ?array
+    {
+        $handoff = $context['messages'][count($context['messages'])-2] ?? [];
+        $intent = $context['hotel_request_intent'] ?? null;
+        if (!in_array($handoff['sender_type'] ?? '', ['ai','system'], true)
+            || ($intent && (($intent['status'] ?? '')!=='post_hotel' || ($intent['version_id'] ?? null)!==$post['version_id']))
+            || !empty($post['current_price_verified']) || !empty($post['requires_explicit_reuse_for_message_id'])) return null;
+        $online = ManagerRequestService::onlineMessageText();
+        $later = ManagerRequestService::outsideHoursMessageText();
+        if (!in_array(trim($handoff['text']), [$online,strip_tags($online),$later,strip_tags($later)], true)) return null;
+
+        $text = $post['text'];
+        if (!preg_match('~\d[\d\h]{3,}(?:,\d{1,2})?\h*(?:₽|руб\b|рублей\b|rub\b)~iu',$text)) return null;
+        $fields = self::intake($context,$input,price:true);
+        if ($fields===null) return null;
+        $ids = [$handoff['id'],$input];
+        $explanation = 'Цена в публикации — ориентир. Для вашей поездки нужно пересчитать итоговую стоимость с учётом города вылета, дат, числа ночей и обязательных доплат.';
+        // A button, an ambiguous caption or a missing city can never support a specific comparison.
+        if (isset($fields['city']) && !isset($fields['uncertain'])
+            && preg_match_all('~\bвылет(?:ом)?\h+из\h+~iu',$text)===1
+            && preg_match('~^\h*(?:✈\x{FE0F}?\h*|предложени[ея] для двоих взрослых с )?вылет(?:ом)? из ([а-яё-]+(?: [а-яё-]+)?)(?=\h*(?:\d|[.,·]|$))~imu',$text,$m)) {
+            $origin = TravelNames::field($m[1]);
+            if (($origin['kind'] ?? '')==='city' && $origin['catalog']!==$fields['city']) {
+                $from = TravelNames::genitive($origin['catalog']);
+                $requested = TravelNames::genitive($fields['city']);
+                if ($from && $requested) {
+                    $explanation = "В публикации указана цена с вылетом из $from. Для вылета из $requested нужен отдельный расчёт итоговой стоимости на ваши даты и число ночей.";
+                    array_unshift($ids,$fields['city_id']);
+                }
+            }
+        }
+        return [$explanation,$ids];
+    }
+
+    /** A short range is outbound only when the preceding question names that month and asks for departure. */
+    public static function departureWindow(array $context, int $input, array $proposal): ?array
+    {
+        if ($proposal['next_action']!=='clarify' || !$proposal['should_draft'] || !empty($proposal['checks'])
+            || !empty($proposal['manager_promises']) || !empty($context['photo_evidence'])) return null;
+        $rows = $context['messages'];
+        $answer = array_pop($rows);
+        $ask = array_pop($rows);
+        if (($ask['sender_type'] ?? '')!=='ai' || !preg_match('~\A(?:Направление — ([\pL -]+)\. )?Вылет в ([а-я]+)\.~u',trim($ask['text']),$m)
+            || !DateNoiseGuard::isMonthWord($m[2]) || preg_match('~[?？]~u',$answer['text'])) return null;
+        $prompt = MissingFieldQuestionService::question('date',['departure_month'=>$m[2],'confirmed_country'=>$m[1]]);
+        if (trim($ask['text'])!==$prompt) return null;
+        $fields = self::intake($context,$input);
+        $date = DateParser::detectMonth($m[2]);
+        if (!isset($fields['nights'],$fields['month']) || $fields['month']!==$date['month']) return null;
+        $range = DateParser::departureWindow(trim($answer['text']),$date['month'],$date['year']);
+        if (!$range || !NativeDateService::isTodayOrFuture($range['from'])) return null;
+        $from = (int)$range['from'];
+        $to = (int)$range['to'];
+        $month = self::MONTHS[$date['month']];
+        $nights = str_replace('-','–',$fields['nights']);
+        $length = explode('-',$fields['nights']);
+        $unit = ManagerGhostQuickReply::nightUnit((int)end($length));
+        $draft = preg_replace('~\s+~u',' ',trim($proposal['draft']));
+        // Only a single recap. Preserve questions about an alternative, return, flight time, budget, etc.
+        if (!preg_match('~\bвылет(?:еть|ать|а|ом|ы)?\b~iu',$draft)
+            || !preg_match("~\b(?:с )?0?$from(?: $month)?(?: по | *[-–—] *)0?$to $month\b~iu",$draft,$days)) return null;
+        $rest = str_replace($days[0],' ',$draft);
+        $rest = preg_replace('~\b'.str_replace('–',' *[-–—] *',$nights).' ноч(?:ь|и|ей)\b~iu',' ',$rest,1);
+        if (isset($fields['city']) && ($city=TravelNames::genitive($fields['city']))) {
+            $rest = preg_replace('~\bиз '.preg_quote($city,'~').'\b~iu',' ',$rest,1);
+        }
+        if (isset($fields['country'])) $rest = preg_replace('~\b'.preg_quote($fields['country'],'~').'\b~iu',' ',$rest,1);
+        $words = 'правильно|верно|понимаю|понял[аи]?|ли|что|я|вы|вам|уточните|подтвердите|подскажите|пожалуйста'
+            .'|вылет(?:еть|ать|а|ом|ы)?|планируете|рассматривае(?:те|м)|хотите|нужен|тур|на|с|в|во|период'
+            .'|именно|подходит|любой день|вс[её]|ориентируемся|имеете в виду|это|дат[ыа]';
+        if (!preg_match('~\A(?:(?:'.$words.')\b|[ ,:–—-])+\?\z~iu',$rest)) return null;
+        $proposal['draft'] = "Вылет с $from по $to $month, тур на $nights $unit. При сравнении вариантов важно учесть итоговую цену с багажом и время обратного рейса.";
+        $proposal['next_action'] = 'prepare_selection';
+        $proposal['reason'] = 'Турист уже указал период вылета и продолжительность отдыха.';
+        $proposal['evidence_message_ids'] = [$fields['month_id'],$fields['nights_id'],$ask['id'],$input];
+        return $proposal;
+    }
+
+    /** Treat clicks as context only. Read facts from complete customer messages, never from prompts or examples. */
+    private static function intake(array $context, int $input, bool $price=false): ?array
+    {
+        $state = $context['ghost_trip_state'] ?? [];
+        $boundary = (int)($state['boundary_message_id'] ?? 0);
+        if (($context['as_of_message_id'] ?? null)!==$input || $boundary>=$input || ($context['history_incomplete'] ?? true)
+            || ($context['media_unread'] ?? true) || ($context['selections_link_unread'] ?? true)
+            || !empty($context['request_profile']) || !empty($context['working_selection']) || !empty($context['selection_snapshots'])
+            || !empty($context['manager_promises']) || !empty($context['promise_sources']) || !empty($context['search3_inquiry'])
+            || !empty($state['sent_card_message_ids']) || !empty($state['sent_link_message_ids']) || !empty($state['priced_draft_variants'])
+            || !in_array($state['crm_stage'] ?? '',['new','working','clarifying'],true)) return null;
+        $rows = $context['messages'];
+        $last = array_key_last($rows);
+        $previous = 0;
+        $fields = [];
+        foreach ($rows as $i=>$row) {
+            $id = $row['id'];
+            $type = $row['event_type'] ?? 'message';
+            $text = trim($row['text']);
+            if ($id<=$previous || !empty($row['text_truncated']) || !empty($row['links_redacted'])
+                || !empty($row['media_unread']) || !empty($row['selections_link_unread'])) return null;
+            $previous = $id;
+            if ($i===$last) return $id===$input && $row['sender_type']==='customer' && $type==='message' ? $fields : null;
+            if ($row['sender_type']==='ai' || ($i===$last-1 && $row['sender_type']==='system')) {
+                if ($type!=='message') return null;
+                continue;
+            }
+            if ($row['sender_type']!=='customer') return null;
+            if (in_array($type,['start','bot_started'],true) || preg_match('~\A/start(?:\s|@|\z)~i',$text)) {
+                if ($i) return null;
+                continue;
+            }
+            if ($type==='callback') {
+                if (preg_match('~\AНажата кнопка(?: «В этот отель»|: (?:ai_start|manager_request)\z)~u',$text)) continue;
+                if (!$price || !preg_match('~\AНажата кнопка: (?:pick_(?:city|country|date)_|adults_|child_|nights_|meal_|star_)[\d_.]+\z~u',$text)) return null;
+                $fields['uncertain'] = true;
+                continue;
+            }
+            if ($type!=='message' || preg_match('~[?？]~u',$text) || ManagerGhostQuickReply::possibleContactRestriction($text)
+                || preg_match('~\b(?:вместо|уже|передумал\pL*|друг\pL*|купил\pL*|заброниров\pL*|закро\pL*|прекрат\pL*|убери\pL*|отстан\pL*)\b~iu',$text)) return null;
+            // A later click may be harmless, but never use earlier values to make a specific assertion.
+            if ($id<=$boundary) continue;
+            $prompt = ($rows[$i-1]['sender_type'] ?? '')==='ai' ? $rows[$i-1]['text'] : '';
+            $value = mb_strtolower(rtrim($text,' .!'),'UTF-8');
+            $word = preg_replace('~\Aв ~u','',$value);
+            if (DateNoiseGuard::isMonthWord($word)) {
+                $field = 'month';
+                $value = DateParser::detectMonth($word)['month'];
+            } elseif (preg_match('~\b(?:из какого города|откуда|город вылета)\b~iu',$prompt)
+                && ($place=TravelNames::field(preg_replace('~\Aиз ~u','',$value))) && $place['kind']==='city') {
+                $field = 'city';
+                $value = $place['catalog'];
+            } elseif (preg_match('~\bноч(?:ь|и|ей)\b~iu',$prompt)
+                // The short-answer parser accepts day ranges for search. Never quote them as nights.
+                && NightsParser::dayDuration($value)===null && !preg_match('~(?<!\pL)д(?:н(?:я|ей)?)?[\s.!?,]*\z~u',$value)
+                && ($length=NightsParser::parse($value))!=='') {
+                $field = 'nights';
+                $value = $length;
+            } elseif ($country=ManagerGhostQuickReply::flightDestination($value)) {
+                $field = 'country';
+                $value = $country;
+            } elseif (preg_match('~\b(?:куда|стран[ауые]|направлени[ея])\b~iu',$prompt)
+                && preg_match('~\A(?:в |во |на )?[а-яё-]{3,}(?: [а-яё-]{3,})?\z~u',$value)) {
+                // May verify the exact same spelling in the recap, never insert it in a reply.
+                $field = 'country';
+            } elseif ((preg_match('~\b(?:дет[ие]|реб[её]н)~iu',$prompt) && $value==='нет')
+                || preg_match('~\A(?:[0-6]|без детей|детей нет|двое|два|(?:[2-6]|двое|два) взрослых(?:,? без детей)?|в этот отель|позвать менеджера)\z~u',$value)
+                || ($price && preg_match('~\A\d{1,2}\.\d{1,2}(?:\.\d{2,4})?\z~',$value)) || !empty(BudgetParser::parse($text)['only_budget'])) {
+                continue;
+            } elseif ($price && !preg_match('~\bнет\b~u',$value)) {
+                $fields['uncertain'] = true;
+                continue;
+            } else return null;
+            if (isset($fields[$field])) return null;
+            $fields[$field] = $value;
+            $fields[$field.'_id'] = $id;
+        }
+        return null;
+    }
+}

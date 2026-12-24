@@ -30,6 +30,18 @@ class AiDateContextService
         return $choice;
     }
 
+    /** A country can follow the date before the older Sol turn has collected it. */
+    public static function precedingSourceDate($chatId, string $inputId): string
+    {
+        if (PendingMonthStore::get($chatId) !== []) return '';
+        require_once __DIR__.'/SourceQualificationPrompt.php';
+        $answer = ConversationRecorder::precedingSourceAnswer($chatId, $inputId, SourceQualificationPrompt::DATE_QUESTION);
+        $reply = $answer !== null ? DateParser::datedDayCount($answer) : null;
+        if (!$reply) return '';
+        $date = DateParser::resolveDate($reply['date_text'])['date'] ?? '';
+        return NativeDateService::isTodayOrFuture($date) ? $date : '';
+    }
+
     public static function resolveLocal($chatId, string $text): array
     {
         $resolved = AiDateHandler::rememberMonthFromText($chatId, $text);

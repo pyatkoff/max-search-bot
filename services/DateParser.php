@@ -65,6 +65,22 @@ class DateParser
         return self::twoDates((int)$m[1], (int)$m[2], $m[3], (int)$m[4], (int)$m[5], $m[6] ?? '', 'undecided');
     }
 
+    public static function shortDayRange(string $text): ?array
+    {
+        if (!preg_match('/\A\s*(\d{1,2})\s*[-–—]\s*(\d{1,2})[.!]?\s*\z/u', $text, $days)
+            && !preg_match('/\A\s*с\s*(\d{1,2})\s*по\s*(\d{1,2})(?:\s*числ[оа])?[.!]?\s*\z/ui', $text, $days)) {
+            return null;
+        }
+        return [(int)$days[1], (int)$days[2]];
+    }
+
+    /** Only the caller knows that the question was about departure in this month. */
+    public static function departureWindow(string $text, int $month, int $year): ?array
+    {
+        if ($month < 1 || $month > 12 || $year < 2020 || !($days = self::shortDayRange($text))) return null;
+        return self::twoDates($days[0], $month, (string)$year, $days[1], $month, (string)$year, 'window');
+    }
+
     /** Alternatives can be listed in either order. Only December/January implies a different year. */
     private static function alternativeYearShift(int $first, int $second): int
     {
@@ -185,6 +201,17 @@ class DateParser
         return self::buildDate((int)$m[1], $month, self::normalizeYear($year, $month));
     }
 
+    /** A whole short answer such as "19апреля на 8дней". Never split a range or prose. */
+    public static function datedDayCount(string $text): ?array
+    {
+        if (!preg_match('/\A\s*(?:с\s*)?(\d{1,2})\s*'
+            .'(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|сентебря|октября|ноября|декабря)'
+            .'(?:\s+(20\d{2}))?[\s,]*((?:на\s*)?[1-9]\d?\s*(?:день|дня|дней|дн))[.!]?\s*\z/iu', $text, $m)) {
+            return null;
+        }
+        return ['date_text'=>trim($m[1].' '.$m[2].' '.$m[3]), 'duration'=>$m[4]];
+    }
+
     public static function resolveDate(string $text): array
     {
         // A whole-message correction names the replacement after "а". Never
@@ -192,6 +219,8 @@ class DateParser
         if (preg_match('/^\s*не\s+.+?\s*,?\s+а\s+(.+?)\s*$/ui', $text, $correction)) {
             return self::resolveDate($correction[1]);
         }
+
+        $text = self::datedDayCount($text)['date_text'] ?? $text;
 
         // Remove only ordinal endings attached to a day immediately before a
         // named month. Ages, nights, years and unrelated numbers stay untouched.

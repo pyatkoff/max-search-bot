@@ -187,7 +187,7 @@ PHP
                     'stars'=>70,'meal'=>71,'nights'=>72,'date'=>73];
             }
             public static function getCityByID($id) { return [1=>'Москва',4=>'Самара',5=>'С.Петербург',10=>'Казань',100=>'Минск'][$id] ?? false; }
-            public static function getCountryByID($id) { return [1=>'Египет',4=>'Турция',47=>'Россия',991=>'Индонезия'][$id] ?? false; }
+            public static function getCountryByID($id) { return [1=>'Египет',4=>'Турция',12=>'Шри-Ланка',47=>'Россия',991=>'Индонезия'][$id] ?? false; }
             public static function getCountryByName($name) { return $name === 'Турция' ? ['ID'=>4,'NAME'=>'Турция'] : false; }
             public static function getMealArr(): array { return ['3'=>'Завтрак','7'=>'Всё включено']; }
             public static function saveLastValue($chat,$status,$value): void { self::$lastValues[$chat][$status]=$value; }
@@ -717,6 +717,24 @@ PHP
                 $check($platform.' a deferral without a month cannot confirm a previous month',
                     array_column(array_slice($sent,$before),'text'),[MissingFieldQuestionService::question('date')]);
 
+                $savedReply=AiInvocationService::$answer;
+                AiInvocationService::$sol=true;
+                AiInvocationService::$answer=['intent'=>'search','parameters'=>['date'=>"13.08.$year",'nights'=>'13'],'sol_dialogue'=>true];
+                foreach (['nights'=>'29-31','date'=>'12–15?','unknown month'=>'12–15'] as $field=>$pair) {
+                    MaxSearchApi::$needs[$chat]=$seed;
+                    if ($field==='nights') unset(MaxSearchApi::$needs[$chat][72]);
+                    MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                    if ($field!=='unknown month') AiDateHandler::rememberMonth($chat,8,$year);
+                    $unchanged=[MaxSearchApi::$needs[$chat],PendingMonthStore::get($chat)];
+                    $native($platform,$user,++$mid,$pair);
+                    $check($platform.' no midpoint for an unconfirmed range while asking '.$field,
+                        [MaxSearchApi::$needs[$chat],PendingMonthStore::get($chat)],$unchanged);
+                    AiDateHandler::clear($chat);
+                }
+                AiInvocationService::$sol=false;
+                AiInvocationService::$answer=$savedReply;
+                MaxSearchApi::$needs[$chat]=$seed;
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
                 // A number in the departure slot is incomplete, not a new party size.
                 foreach (['17','3','3.','3?'] as $day) {
                     $before=count($sent);
@@ -1267,6 +1285,63 @@ PHP
                     [str_contains($brief,"Вылет: 10.02.$year, возврат: 25.02.$year"),
                      str_contains($brief,'Для первого просмотра'), MaxSearchApi::getAiMissingFields($chat,true)],
                     [true,false,['date']]);
+            }
+            // A range can first answer nights and then, after the month question, departure.
+            foreach (['max','telegram'] as $index=>$platform) {
+                $user=$chatBase+946+$index; $chat=$platform==='max'?-$user:$user; $chats[]=$chat;
+                $enter($platform,$user,$publications[$platform]['start_payload']);
+                $q=$pdo->prepare('SELECT id FROM conversations WHERE channel=? AND external_chat_id=? ORDER BY id DESC LIMIT 1');
+                $q->execute([$platform,(string)$chat]); $id=(int)$q->fetchColumn();
+                $intent=SourceHotelIntentService::current($id);
+                $callback=static function(string $payload) use($platform,$chat,$user,&$mid): void {
+                    (new IncomingUpdateDispatcher())->dispatch(['platform'=>$platform,'type'=>'callback',
+                        'callback_data'=>$payload,'callback_id'=>'short-window.'.(++$mid),'user'=>['chat_id'=>$chat,'external_user_id'=>$user]]);
+                };
+                $callback('hotel_intent_same:'.($intent['token']??''));
+                MaxSearchApi::$needs[$chat]=[65=>'4',66=>'1',67=>'2',68=>'0',70=>'4',71=>'7'];
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                AiDateHandler::rememberMonth($chat,8,$year);
+                AiInvocationService::$calls=[];
+                $native($platform,$user,++$mid,'8–11');
+                $check($platform.' night range leaves the departure month available',
+                    [MaxSearchApi::$needs[$chat][72]??null,PendingMonthStore::get($chat)['month']??null,
+                     MaxSearchApi::getAiMissingFields($chat,true)],['8-11',8,['date']]);
+                // Both requests may have been recorded before the first handler
+                // finishes. Only the newer bounds may qualify the trip.
+                $older=IncomingMessage::text($platform,$user,$chat,(string)++$mid,'12-14');
+                $newer=IncomingMessage::text($platform,$user,$chat,(string)++$mid,$index?'с 16 по 18 числа':'16–18');
+                $scope=new ReflectionProperty(ConversationRecorder::class,'solInput');
+                ConversationRecorder::inbound($older);
+                SourceHandlingService::handle($older);
+                $firstScope=$scope->getValue();
+                ConversationRecorder::inbound($newer);
+                $secondScope=$scope->getValue();
+                $before=count($sent);
+                $scope->setValue(null,$firstScope);
+                (new DialogueController())->handleIncomingMessage($older);
+                $check($platform.' superseded short window cannot qualify or replace the pending month',
+                    [count($sent)-$before,PendingMonthStore::get($chat),ConversationControlService::statusByChat($platform,$chat)['status']],
+                    [0,['month'=>8,'year'=>$year],'ai']);
+                $scope->setValue(null,$secondScope);
+                SourceHandlingService::handle($newer);
+                (new DialogueController())->handleIncomingMessage($newer);
+                $window="Вылет: в любой день с 16.08.$year по 18.08.$year";
+                $brief=ManagerHandoffContextService::build(MaxSearchApi::getAiSearchContext($chat),[],[],$chat);
+                $check($platform.' month and days reach one handoff without an invented midpoint',
+                    [str_contains($brief,$window),isset(MaxSearchApi::$needs[$chat][73]),AiInvocationService::$calls,
+                     (int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id={$id} AND event_type='manager_request'")->fetchColumn()],
+                    [true,false,[],1]);
+                $callback('back_check');
+                $prompt=end($sent)['text'];
+                $check($platform.' returning to search offers the original bounds and asks for a preview',
+                    [str_contains($prompt,"16.08.$year"),str_contains($prompt,"18.08.$year"),
+                     str_contains($prompt,'первого просмотра'),end($sent)['buttons']],[true,true,true,[]]);
+                $native($platform,$user,++$mid,'18');
+                $brief=ManagerHandoffContextService::build(MaxSearchApi::getAiSearchContext($chat),[],[],$chat);
+                $check($platform.' preview day chosen by the user coexists with both ranges',
+                    [MaxSearchApi::$needs[$chat][73]??null,MaxSearchApi::$needs[$chat][72]??null,
+                     str_contains($brief,$window),str_contains($brief,"Для первого просмотра: 18.08.$year")],
+                    ["18.08.$year",'8-11',true,true]);
             }
             // Exercise the real session metadata and both native adapters. Keep
             // simulated need writes so an acknowledged but lost write is testable.
@@ -2212,6 +2287,134 @@ PHP
                 }
             }
             $check('clarification turns never create manager requests', (int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE event_type='manager_request'")->fetchColumn(), 0);
+            // The first customer answer can arrive immediately before the destination.
+            // Record both native turns with independent request-local Sol snapshots.
+            foreach (['max','telegram'] as $index=>$platform) {
+                $messenger=$platform==='max'?$maxMessenger:$telegramMessenger;
+                (new ReflectionProperty($messenger,'recordOutbound'))->setValue($messenger,true);
+                $base=$publications[$platform];
+                $post=$registry->registerPublication('anytour',$platform,$base['bot_key'],$base['channel_id'],
+                    $platform==='max'?'mid.travel.days':'992',['text'=>'Тур с вылетом 3 июня','format'=>'native']);
+                $valid=['ordinary','attached','overlap','compact','correction','feed','saved','preposition','accusative','island','old_trip'];
+                $invalid=['restart','forward','past','ambiguous','other_author','intervening','extra_question','expired','bad_day','return',
+                    'other_publication','new_post'];
+                foreach (array_merge($valid,$invalid) as $variant=>$kind) {
+                    $user=$chatBase+8250+30*$index+$variant;
+                    $chat=$platform==='max'?-$user:$user;
+                    $chats[]=$chat;
+                    if ($kind==='old_trip') MaxSearchApi::$needs[$chat][73]='05.02.2001';
+                    if ($kind==='feed') {
+                        $entry=IncomingMessage::text($platform,$user,$chat,(string)++$mid,'/start');
+                        $entry['source_key']=$platform==='max'?'max_anytour_msk1':'tg_anytour_msk';
+                        if ($platform==='max') $entry['type']='bot_started';
+                        IntegrationRegistry::useMessenger($messenger);
+                        ConversationRecorder::inbound($entry);
+                        SourceHandlingService::handle($entry);
+                    } else {
+                        $enter($platform,$user,$post['start_payload']);
+                    }
+                    $q=$pdo->prepare('SELECT id FROM conversations WHERE channel=? AND external_chat_id=?');
+                    $q->execute([$platform,(string)$chat]);
+                    $id=(int)$q->fetchColumn();
+                    $label=$platform.' trip date and days '.$kind;
+                    $check($label.' asks for approximate dates',str_contains(end($sent)['text'],'Можно указать примерные даты.'),true);
+                    if ($kind==='extra_question') {
+                        $pdo->exec("UPDATE messages SET text=text||' Сколько вас?' WHERE conversation_id=$id AND direction='outbound'");
+                    }
+                    if ($kind==='expired') {
+                        $pdo->exec("UPDATE messages SET metadata_json=json_set(metadata_json,'$._recorded_clock.unix',".(time()-1801).") WHERE conversation_id=$id AND direction='outbound'");
+                    }
+                    if ($kind==='other_publication') {
+                        $pdo->exec("UPDATE conversation_events SET payload_json=json_set(payload_json,'$.publication_id',-1) WHERE conversation_id=$id AND event_type='channel_post_entry'");
+                    }
+                    AiInvocationService::$sol=true;
+                    AiInvocationService::$calls=[];
+                    AiInvocationService::$answer=['intent'=>'search','parameters'=>[],'sol_dialogue'=>true];
+                    $text=match($kind) {
+                        'attached'=>"19апреля,\n8дней",
+                        'compact'=>'19апреля на 8дней',
+                        'feed'=>'19 апреля на 8 дн',
+                        'past'=>'19 апреля 2001 на 8 дней',
+                        'bad_day'=>'31 апреля на 8 дней',
+                        'return'=>'Обратно 19 апреля на 8 дней',
+                        'ambiguous'=>'19 или 23 апреля на 8 дней',
+                        default=>'19 апреля на 8 дней',
+                    };
+                    $date=DateParser::resolveDate('19 апреля')['date'];
+                    $country=match($kind) {
+                        'preposition'=>'Египет',
+                        'island'=>'Шри-Ланка',
+                        default=>'Турция',
+                    };
+                    $before=count($sent);
+                    if (!in_array($kind,['ordinary','attached'],true)) {
+                        $first=IncomingMessage::text($platform,$user,$chat,(string)++$mid,$text);
+                        $destination=match($kind) {
+                            'preposition'=>'В Египет',
+                            'accusative'=>'в Турцию.',
+                            'island'=>'на Шри-Ланку',
+                            default=>$country,
+                        };
+                        $next=IncomingMessage::text($platform,$user,$chat,(string)++$mid,$destination);
+                        if ($kind==='forward') $first['linked_message']=['type'=>'forward','mid'=>'forwarded'];
+                        $scope=new ReflectionProperty(ConversationRecorder::class,'solInput');
+                        ConversationRecorder::inbound($first);
+                        SourceHandlingService::handle($first);
+                        $firstScope=$scope->getValue();
+                        if ($kind==='other_author') $pdo->exec("UPDATE messages SET sender_id='foreign' WHERE id=".(int)$firstScope['input_message_id']);
+                        if ($kind==='restart') ConversationRecorder::eventByChat($platform,$chat,'bot_started',[],'system');
+                        if ($kind==='new_post') ConversationRecorder::eventByChat($platform,$chat,'channel_post_entry',['publication_id'=>1],'customer');
+                        if ($kind==='saved') {
+                            $date=DateParser::resolveDate('25 апреля')['date'];
+                            MaxSearchApi::$needs[$chat][73]=$date;
+                        }
+                        if ($kind==='intervening') ConversationRecorder::outbound($platform,$chat,'Подберём другой тур.');
+                        ConversationRecorder::inbound($next);
+                        $nextScope=$scope->getValue();
+                        if ($kind==='overlap' || $kind==='compact') {
+                            $scope->setValue(null,$firstScope);
+                            (new DialogueController())->handleIncomingMessage($first);
+                            $check($label.' stale turn cannot talk or call model',[count($sent)-$before,AiInvocationService::$calls],[0,[]]);
+                        }
+                        $scope->setValue(null,$nextScope);
+                        SourceHandlingService::handle($next);
+                        // The publication date and an inferred duration are both wrong.
+                        if ($kind!=='overlap') AiInvocationService::$answer['parameters']=['date'=>DateParser::resolveDate('3 июня')['date'],'nights'=>'8'];
+                        (new DialogueController())->handleIncomingMessage($next);
+                        AiInvocationService::$answer['parameters']=[];
+                        if (in_array($kind,$invalid,true)) {
+                            $ctx=MaxSearchApi::getAiSearchContext($chat);
+                            $check($label.' cannot supply a departure or nights',
+                                [$ctx['country']??null,$ctx['date']??null,$ctx['nights']??null],['Турция',null,null]);
+                            continue;
+                        }
+                        if ($kind==='correction') {
+                            $native($platform,$user,++$mid,'Не 19 апреля, а 23 апреля');
+                            $date=DateParser::resolveDate('23 апреля')['date'];
+                        }
+                    } else {
+                        $native($platform,$user,++$mid,$text);
+                        $native($platform,$user,++$mid,'Турция');
+                    }
+                    $ctx=MaxSearchApi::getAiSearchContext($chat);
+                    $check($label.' uses at most one model call per active turn',
+                        count(AiInvocationService::$calls)<= (in_array($kind,['ordinary','attached','correction'],true)?2:1),true);
+                    $check($label.' saves only the customer date and country, no guessed nights',
+                        [$ctx['date']??null,$ctx['country']??null,$ctx['nights']??null],[$date,$country,null]);
+                    foreach (['Самара','2','Нет'] as $answer) $native($platform,$user,++$mid,$answer);
+                    $check($label.' still asks for hotel nights',end($sent)['text'],MissingFieldQuestionService::question('nights'));
+                    $native($platform,$user,++$mid,'7 ночей');
+                    $ctx=MaxSearchApi::getAiSearchContext($chat);
+                    $check($label.' completion does not ask for the date again',
+                        [$ctx['date']??null,$ctx['nights']??null,
+                         in_array(MissingFieldQuestionService::question('date'),array_column(array_slice($sent,$before),'text'),true),
+                         (int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id=$id AND event_type='manager_request'")->fetchColumn()],
+                        [$date,'7',false,1]);
+                }
+                (new ReflectionProperty($messenger,'recordOutbound'))->setValue($messenger,false);
+            }
+            AiInvocationService::$sol=false;
+            AiInvocationService::$answer=null;
         } elseif ($departureRetryOnly) {
             require_once $tmp . '/tests/fixtures/channel_post_entry_fixture.php';
             [$pdo, $registry, $publications] = createChannelPostEntryFixture();

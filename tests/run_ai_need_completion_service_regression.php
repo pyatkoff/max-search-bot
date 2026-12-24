@@ -197,7 +197,7 @@ PHP;
 file_put_contents($sourceTmp.'/bootstrap.php',$sourceBootstrap);
 // Load the real parser graph from the checkout, not a partial copied dependency
 // list. Child-age completeness and early resolution use their canonical owners.
-foreach(['ChildAgeValueContract','NeedValueResolver'] as $name){
+foreach(['ChildAgeValueContract','NeedValueResolver','DateParser'] as $name){
     file_put_contents($sourceTmp.'/bootstrap.php',"\nrequire_once ".var_export(dirname(__DIR__).'/services/'.$name.'.php',true).";\n",FILE_APPEND);
 }
 // The new shared suggestion dependency also uses its complete canonical graph.

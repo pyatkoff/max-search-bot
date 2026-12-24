@@ -16,12 +16,14 @@ require_once(__DIR__ . '/../services/SourceHandlingService.php');
 
 class AiMessageHandler
 {
-    public static function handleDepartureChoice($chatId, string $text, string $previous, string $firstMissing): bool
+    public static function handleDepartureChoice($chatId, string $text, string $previous, string $firstMissing, ?string $input = null): bool
     {
+        if ($input !== null && !ConversationRecorder::solTurnCurrent($chatId, $input)) return true;
         $choice = AiDateContextService::applyDepartureChoice($chatId, $text, $previous, $firstMissing);
         if ($choice === null) return false;
         if (!empty($choice['ask']) || !empty($choice['invalid'])) {
             MissingFieldQuestionService::send($chatId, 'date', [
+                'sol_input'=>$input,
                 'invalid_period'=>!empty($choice['invalid']),
                 'new_period'=>!empty($choice['new_period']),
                 'ambiguous_day'=>$choice['ambiguous_day'] ?? null,
@@ -32,7 +34,7 @@ class AiMessageHandler
         if (!empty($choice['no_children'])) {
             NeedApplicationService::applyParameters($chatId, ['children'=>0]);
         }
-        NeedProgressionService::advance($chatId, ['source_need_applied'=>true]);
+        NeedProgressionService::advance($chatId, ['source_need_applied'=>true, 'sol_input'=>$input]);
         return true;
     }
 
@@ -57,7 +59,7 @@ class AiMessageHandler
                     return;
                 }
                 $firstMissing = (string)($missingNow[0] ?? '');
-                $dayDuration = NightsParser::dayDuration($userText);
+                $dayDuration = DateParser::datedDayCount($userText)['duration'] ?? NightsParser::dayDuration($userText);
                 $durationOptions = $dayDuration !== null ? ['days_only'=>true] : [];
                 if ($dayDuration === rtrim($userText, ' .!') && in_array('nights', $missingNow, true)) {
                     // Keep the normal order for other numeric fields. A bare
@@ -105,7 +107,11 @@ class AiMessageHandler
                 }
                 $sourceQualification=SourceHandlingService::qualifyingTurn($chat_id);
 
-                if (self::handleDepartureChoice($chat_id, $userText, (string)($current['date'] ?? ''), $firstMissing)) return;
+                $shortPair = in_array('date', $missingNow, true)
+                    && DateParser::shortDayRange(rtrim($userText, ' .!?')) !== null;
+                $pairInput = $native && $shortPair && $firstMissing === 'date' && is_callable([ConversationRecorder::class, 'solInputId'])
+                    ? ConversationRecorder::solInputId($chat_id) : null;
+                if (self::handleDepartureChoice($chat_id, $userText, (string)($current['date'] ?? ''), $firstMissing, $pairInput)) return;
 
                 // The controller may already have confirmed this turn's
                 // departure. Wizard free-text enters here directly and must use
@@ -123,8 +129,10 @@ class AiMessageHandler
                 $compoundFieldAnswer = !empty($confirmedFacts['city'])
                     && isset($departure['remaining_text']);
 
-                // Короткий ответ на ранее названный месяц: "начало", "середина", "конец", "14".
-                if (!$compoundFieldAnswer && in_array('date', $missingNow, true)) {
+                // Valid night ranges and departure windows already have owners.
+                // Neither the wizard nor model defaults may turn a remaining
+                // pair (e.g. a question) into one day or a different duration.
+                if (!$compoundFieldAnswer && !$shortPair && in_array('date', $missingNow, true)) {
                     $shortDateValue = AiDateHandler::resolvePendingShortDate($chat_id, $userText);
 
                     if ($shortDateValue !== '') {
@@ -196,6 +204,17 @@ class AiMessageHandler
                 // anchoring and remote inference, but retain independent facts
                 // before asking for the one unresolved date.
                 $dateContext = AiDateContextService::resolveLocal($chat_id, $userText);
+                // Match only the whole country confirmed by DestinationResolver,
+                // including ordinary forms such as "в Турцию" and "на Шри-Ланку".
+                $countryName = preg_quote((string)($current['country'] ?? ''), '/');
+                $sourceCountry = $sourceQualification && $countryName !== ''
+                    && preg_match('/\A(?:(?:в|во|на)\h+)?'
+                        .preg_replace(['/я\z/iu','/а\z/iu'], ['[яю]','[ау]'], $countryName).'[.!]?\z/ui', $userText);
+                // Use current search admission. An old trip can leave a past date in context.
+                if ($sourceCountry && $solInput !== null && in_array('date', $missingNow, true)) {
+                    $dateContext['date'] = AiDateContextService::precedingSourceDate($chat_id, $solInput);
+                    if (!ConversationRecorder::solTurnCurrent($chat_id, $solInput)) return;
+                }
                 // A day in the date slot must not become an adult count or a guessed date.
                 if ($firstMissing === 'date' && ($missingBeforeTurn[0] ?? '') === 'date' && !empty($dateContext['day_only'])) {
                     MissingFieldQuestionService::send($chat_id, 'date', ['day_only'=>$dateContext['day_only'], 'sol_input'=>$solInput]);
@@ -367,8 +386,11 @@ class AiMessageHandler
 
                 // $ai уже получен либо через RICH_AI, либо через SHORT_AI.
                 // Ни local fallback, ни второй AiRouter здесь повторно не запускаются.
-                if ($dayDuration !== null && is_array($ai['parameters'] ?? null)) {
-                    unset($ai['parameters']['nights']);
+                if (is_array($ai['parameters'] ?? null)) {
+                    // A country alone cannot adopt the publication's departure or
+                    // convert a preceding duration in days into hotel nights.
+                    if ($sourceCountry || $shortPair) unset($ai['parameters']['date'], $ai['parameters']['nights']);
+                    if ($dayDuration !== null) unset($ai['parameters']['nights']);
                 }
 
                 // A newer scalar turn can finish while this inference is in flight.

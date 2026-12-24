@@ -284,6 +284,69 @@ class ConversationRecorder
         }
     }
 
+    /** Only an adjacent prompt → customer answer → current customer supplement. */
+    public static function precedingSourceAnswer($chatId, string $inputId, string $question): ?string
+    {
+        try {
+            $boundary = self::solBoundary($chatId, $inputId);
+            if (!$boundary || $question === '') return null;
+            // Read both predecessors before testing the roles. Never jump over a
+            // correction, callback, outbound message or restart to find an answer.
+            $q = ConversationDb::connection()->prepare("SELECT p.text,p.direction,p.sender_type,p.sender_id,p.channel,
+                    p.conversation_id,p.external_message_id,p.metadata_json,t.sender_id AS customer,t.channel AS platform,
+                    t.input_meta
+                FROM (SELECT m.id,m.conversation_id,m.channel,m.sender_id,m.metadata_json AS input_meta"
+                    .$boundary[0].") t
+                JOIN messages p ON p.conversation_id=t.conversation_id AND p.id<t.id
+                ORDER BY p.id DESC LIMIT 2");
+            $q->execute($boundary[1]);
+            $rows = $q->fetchAll(PDO::FETCH_ASSOC);
+            if (count($rows) !== 2) return null;
+            [$answer, $prompt] = $rows;
+            if ($answer['direction'] !== 'inbound' || $answer['sender_type'] !== 'customer'
+                || $answer['channel'] !== $answer['platform'] || $prompt['channel'] !== $answer['platform']
+                || !$answer['customer'] || $answer['sender_id'] !== $answer['customer'] || !$answer['external_message_id']
+                || $prompt['direction'] !== 'outbound' || $prompt['sender_type'] !== 'ai'
+                || !str_ends_with((string)$prompt['text'], $question)) return null;
+            foreach ([$answer['input_meta'], $answer['metadata_json']] as $raw) {
+                $meta = json_decode($raw, true);
+                if (($meta['type'] ?? '') !== 'message' || !empty($meta['is_bot'])
+                    || !empty($meta['attachments']) || !empty($meta['linked_message'])) return null;
+            }
+            $start = ConversationRecordClock::read($prompt['metadata_json']);
+            $prior = ConversationRecordClock::read($answer['metadata_json']);
+            $at = ConversationRecordClock::read($answer['input_meta']);
+            if ($start === null || $prior === null || $at === null || $start > $prior
+                || $prior > $at || $at - $start > 1800) return null;
+            $offer = json_decode($prompt['metadata_json'], true);
+            if (!is_int($offer['manager_offer_boundary'] ?? null)
+                || !self::sourcePromptCurrent((int)$answer['conversation_id'], $offer['manager_offer_boundary'])) return null;
+            return (string)$answer['text'];
+        } catch (Throwable $ignored) {
+            return null;
+        }
+    }
+
+    /** Both native adapters commit a post entry just after its greeting. Only
+     * that one matching publication is allowed between the prompt and reply. */
+    private static function sourcePromptCurrent(int $conversationId, int $after): bool
+    {
+        $q = ConversationDb::connection()->prepare("SELECT e.event_type,e.payload_json,
+                (SELECT s.payload_json FROM conversation_events s WHERE s.conversation_id=e.conversation_id
+                  AND s.event_type='source_handling_choice' AND s.id>? AND s.id<e.id ORDER BY s.id DESC LIMIT 1) AS choice_json
+            FROM conversation_events e WHERE e.conversation_id=? AND e.id>?
+                AND e.event_type IN ('bot_started','channel_post_entry','max2_catalog_entry','waiting_manager')
+            ORDER BY e.id LIMIT 2");
+        $q->execute([$after,$conversationId,$after]);
+        $events = $q->fetchAll(PDO::FETCH_ASSOC);
+        if (!$events) return true;
+        if (count($events) !== 1 || $events[0]['event_type'] !== 'channel_post_entry') return false;
+        $entry = json_decode($events[0]['payload_json'], true);
+        $choice = json_decode((string)$events[0]['choice_json'], true);
+        return ($choice['prompted'] ?? null) === true && !empty($entry['publication_id'])
+            && ($choice['publication_id'] ?? null) === $entry['publication_id'];
+    }
+
     public static function solTurnCurrent($chatId, string $inputId): bool
     {
         try {

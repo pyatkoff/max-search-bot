@@ -26,7 +26,7 @@ final class ManagerGhostQuickReply
     }
 
     /** A verified turn can still support advice independent of the missing company or offer facts. */
-    public static function afterEmptyCheck(array $context,int $inputId,bool $safetyOnly=false): ?array
+    public static function afterEmptyCheck(array $context,int $inputId,bool $safetyOnly=false,int $imageCount=0): ?array
     {
         $rows=$context['messages'];
         $last=array_pop($rows);
@@ -55,6 +55,14 @@ final class ManagerGhostQuickReply
                 :(str_contains($text,'документы')?'Какие документы можно предоставить для проверки, нужно уточнить. ':'');
             $draft.='До отправки документов или оплаты сверьте контакт через официальный канал агентства, который вы нашли самостоятельно. Сравните данные получателя платежа с реквизитами в договоре. При расхождениях ничего не отправляйте и не оплачивайте.';
             $check='Проверить принадлежность контакта и доступные подтверждающие документы.';
+        }elseif(!$safetyOnly&&in_array($text,['цена','цены','стоимость'],true)){
+            $post=self::currentPost($context,$imageCount);
+            if(!$post)return null;
+            require_once __DIR__.'/ManagerGhostIntakeAdvice.php';
+            $quote=ManagerGhostIntakeAdvice::newQuote($context,$inputId,$post);
+            if(!$quote)return null;
+            [$draft,$ids]=$quote;
+            $check='Сверить даты, перелёт и итоговую стоимость на выбранное число ночей.';
         }elseif(!$safetyOnly&&self::missingChildren($context,$rows,trim($last['text']))){
             $ids=[$previous['id'],$inputId];
             $draft='С вами поедут дети? Если да, сколько лет будет каждому на дату поездки?';
@@ -279,7 +287,7 @@ final class ManagerGhostQuickReply
             self::normalize($proposal['draft']))===1;
     }
 
-    private static function nightUnit(int $n): string
+    public static function nightUnit(int $n): string
     {
         return $n%10===1&&$n!==11?'ночь':($n%10>=2&&$n%10<=4&&($n<12||$n>14)?'ночи':'ночей');
     }
@@ -473,6 +481,12 @@ final class ManagerGhostQuickReply
         return [$draft,array_column($tail,'id'),'prepare_selection'];
     }
 
+    /** Leave even a possible contact restriction to contextual review. */
+    public static function possibleContactRestriction(string $text): bool
+    {
+        return preg_match('~отмен|отказ|стоп|неактуал|звон|пиш|связ|удал|рассыл|отпи|хватит|\bне\b~iu',$text)===1;
+    }
+
     /** Confirm only a repeated, unchanged answer to the bot in the first intake.
      * The post can explain an attached image but supplies no facts about this party. */
     private static function repeatedAges(array $rows,array $context,int $imageCount): ?array
@@ -501,7 +515,7 @@ final class ManagerGhostQuickReply
                 continue;
             }
             // Earlier replies may name the departure, dates or a country and resort, never a free-form request.
-            if(preg_match('~отмен|отказ|стоп|неактуал|звон|пиш|связ|удал|рассыл|отпи|хватит|\bне\b~u',$text))return null;
+            if(self::possibleContactRestriction($text))return null;
             $text=preg_replace('~\b(?:0?[1-9]|[12]\d|3[01])\h+(?:янв|фев|февр|мар|апр|май|июн|июл|авг|сен|сент|окт|ноя|дек)\b~u',' ',$text);
             $place=trim(preg_replace('~\b(?:с|по|до|из|вылет|'.self::MONTHS.'|\d{1,4})\b|[,.–—]~u',' ',$text),' -');
             $place=preg_replace('/\h+/u',' ',$place);
