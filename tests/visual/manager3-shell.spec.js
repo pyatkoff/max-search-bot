@@ -4060,6 +4060,7 @@ for (const width of [390,1160]) {
     await dialog.locator('img').click();
     await expect(dialog.locator('img')).toHaveClass(/m3in-zoom/);
     await dialog.locator('button').click();
+    await expect(dialog).toHaveCount(0);
     const reads=()=>calls.filter(([action])=>action==='attachment').length;
     expect(reads()).toBe(1);
     for(const [index,ext] of [[1,'wav'],[2,'mp4'],[3,'pdf']]) {
@@ -4069,8 +4070,13 @@ for (const width of [390,1160]) {
         const audio=dialog.locator('audio[controls]');
         await expect(audio).toBeVisible();
         await expect.poll(()=>audio.evaluate(node=>Number.isFinite(node.duration) && node.duration>0)).toBe(true);
+      } else if(index===2){
+        // The MP4 fixture contains plain text. Its asynchronous decode error
+        // replaces the player and moves the dialog after the download appears.
+        await expect(dialog.locator('.m3in-content')).toHaveText('Просмотр недоступен. Можно скачать файл.');
       }
-      await dialog.locator('button').click();
+      await dialog.getByRole('button',{name:'Закрыть',exact:true}).click();
+      await expect(dialog).toHaveCount(0);
       expect(reads()).toBe(index+1);
     }
     await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
