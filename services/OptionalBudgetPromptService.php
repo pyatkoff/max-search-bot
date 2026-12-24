@@ -68,6 +68,13 @@ final class OptionalBudgetPromptService
     {
         $amount = $pending['amount'];
         $basis = ($pending['basis'] ?? '') === 'per_person' ? 'на человека' : 'на всех';
+        if (isset($pending['scale'])) {
+            $amount = number_format($amount * $pending['scale'], is_int($amount)?0:2, ',', ' ');
+            $text = isset($pending['basis'])
+                ? "До $amount $basis — в какой валюте указана сумма?"
+                : "До $amount — в какой валюте? Это на всех или на человека?";
+            return (bool)IntegrationRegistry::messenger()->send($chatId, $text);
+        }
         $text = isset($pending['basis'])
             ? "До $amount $basis — в каких единицах и валюте указана сумма? Например, в тысячах рублей."
             : "До $amount — в каких единицах и валюте? Это на всех или на человека?";

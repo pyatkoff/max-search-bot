@@ -398,7 +398,8 @@ final class ManagerAutomaticDraftService
     {
         if(!$proposal['should_draft'])return null;
         try{
-            if($imageCount===0&&in_array($proposal['next_action'],['clarify','prepare_selection'],true)){
+            if(in_array($proposal['next_action'],['clarify','prepare_selection'],true)
+                &&($imageCount===0?empty($context['photo_evidence']):ManagerGhostQuickReply::onlyCurrentPostPhoto($context,$imageCount))){
                 require_once __DIR__.'/ManagerGhostBudgetClarification.php';
                 $budget=ManagerGhostBudgetClarification::correct($context,$input,$proposal);
                 if($budget!==null&&self::valid($budget,$context))return $budget;

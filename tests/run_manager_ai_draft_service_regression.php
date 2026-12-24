@@ -286,6 +286,8 @@ foreach(['manual'=>ManagerAiDraftService::instructions(),'automatic'=>$compactBa
     draftCheck("$route keeps search defaults separate from confirmed facts",
         str_contains($rules,'Не приписывай валюту')
         && str_contains($rules,'сумма без уточнения не решает выбор')
+        && str_contains($rules,'не добавляй тысячи')
+        && str_contains($rules,'Уточнение «тысяч» не задаёт валюту')
         && str_contains($rules,'не выдавай за выбор туриста'));
     draftCheck("$route preserves the customer request when prices still need checking",
         str_contains($rules,'Сохрани критерий цены')

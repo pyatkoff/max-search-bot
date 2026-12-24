@@ -18,10 +18,23 @@ final class BudgetParser
     public static function unitAnswer(string $text, array $pending): ?array
     {
         if (!$pending || !preg_match('/\A[\p{L}.\s₽€$]+\z/u', trim($text))) return null;
-        $text = preg_replace('/\A(?:в\s+)?тысячах\b/ui', 'тысяч', trim($text));
+        $text = preg_replace(['/\A(?:в\s+)?тысячах\b/ui', '/\A(?:в\s+)?миллионах\b/ui'],
+            ['тысяч', 'миллионов'], trim($text));
+        if (isset($pending['scale'])) {
+            $text = preg_replace(['/\A(?:в\s+)?рубл(?:ях|и)\b/ui', '/\A(?:в\s+)?доллар(?:ах|ы)\b/ui', '/\Aв\s+евро\b/ui'],
+                ['рублей', 'долларов', 'евро'], $text);
+        }
         $parsed = self::parse('до '.$pending['amount'].' '.$text);
         if (empty($parsed['only_budget'])) return null;
-        return $parsed['changes'];
+        $changes = $parsed['changes'];
+        // A non-round full amount cannot safely take another multiplier.
+        if (($pending['scale']??null)===1 && $changes['budget.max']!==$pending['amount']) return null;
+        // Currency alone completes the remembered scale. An explicit scale
+        // in this answer was already applied by parse().
+        if (isset($pending['scale'], $changes['budget.currency']) && $changes['budget.max'] === $pending['amount']) {
+            $changes['budget.max'] *= $pending['scale'];
+        }
+        return $changes;
     }
 
     public static function parse(string $text): ?array

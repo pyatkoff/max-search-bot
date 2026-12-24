@@ -72,6 +72,7 @@ final class AiBudgetHandler
             // A bare number cannot displace an existing confirmed budget.
             if ($known && !isset($amount['basis']) && !$pending) return false;
             if (isset($pending['basis'])) $amount['basis'] ??= $pending['basis'];
+            if (isset($pending['scale']) && $amount['amount']===$pending['amount']) $amount['scale']=$pending['scale'];
             $changes=['budget.pending'=>$amount];
         } elseif ($skip) {
             if (!$pending) {
@@ -92,12 +93,26 @@ final class AiBudgetHandler
             $changes=BudgetParser::unitAnswer($text,$pending);
         }
         if (!$changes) return false;
-        if (isset($pending['basis'], $changes['budget.max']) && !isset($changes['budget.basis'])) {
-            // A repeated figure with its unit completes the pending ceiling.
-            // Neither a different amount nor an explicit new basis inherits it.
+        if ($pending && isset($changes['budget.max'])) {
+            // Only the same figure inherits the pending basis. Neither a unit
+            // nor a revised figure supplies a currency from the old budget.
             $figure=$pending['amount'];
-            if (in_array($changes['budget.max'], [$figure, $figure*1000, $figure*1000000], true)) {
-                $changes['budget.basis']=$pending['basis'];
+            $value=$changes['budget.max'];
+            $same = $value===$figure || (($pending['scale']??null)!==1
+                && in_array($value, [$figure*1000, $figure*1000000], true));
+            if ($same && isset($pending['basis'])) $changes['budget.basis'] ??= $pending['basis'];
+            if (!isset($changes['budget.currency'])) {
+                $scale = 1;
+                foreach ([1000000,1000] as $factor) {
+                    if (is_int($value) && $value%$factor===0 && intdiv($value,$factor)<=999) {
+                        $scale=$factor;
+                        break;
+                    }
+                }
+                $pending=['amount'=>$scale===1?$value:intdiv($value,$scale)];
+                if (isset($changes['budget.basis'])) $pending['basis']=$changes['budget.basis'];
+                $pending['scale']=$scale;
+                $changes=['budget.pending'=>$pending];
             }
         }
 
