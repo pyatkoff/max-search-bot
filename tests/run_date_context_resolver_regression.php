@@ -20,6 +20,25 @@ DateContextResolver::clear($chatId);
 // parser below still serves wizard and compatibility callers.
 $turn = static fn(string $text, string $field='date', string $previous='') =>
     DateContextResolver::departureTurn($chatId, $text, $previous, $field);
+dcrCheck('bare range needs a known month', $turn('12–15') === null);
+foreach (['12-15','12 – 15','с 12 по 15 числа.'] as $short) {
+    DateContextResolver::clear($chatId);
+    DateContextResolver::rememberMonth($chatId, 6, 2031);
+    $month = PendingMonthStore::get($chatId);
+    dcrCheck('duration and questions do not select a departure: '.$short,
+        $turn($short, 'nights') === null && $turn($short.'?') === null
+        && PendingMonthStore::get($chatId) === $month);
+    $window = ['from'=>'12.06.2031','to'=>'15.06.2031','kind'=>'window'];
+    dcrCheck('month follow-up preserves the complete outbound window: '.$short,
+        ($turn($short)['ask'] ?? null) === false && PendingMonthStore::currentChoice($chatId, '') === $window
+        && !empty($turn('16')['ask']) && $turn('13') === ['date'=>'13.06.2031','preview_for'=>$window]);
+}
+foreach (['26–31', '20–18', '0-3'] as $invalid) {
+    DateContextResolver::clear($chatId);
+    DateContextResolver::rememberMonth($chatId, 6, 2031);
+    dcrCheck('invalid short interval creates no preview: '.$invalid,
+        !empty($turn($invalid)['invalid']) && PendingMonthStore::currentChoice($chatId, '') === null);
+}
 foreach (['11–12 сентября 2031 вылет','Вылет с 11 по 12 сентября 2031','11.09–12.09.2031 вылет'] as $marked) {
     DateContextResolver::clear($chatId);
     dcrCheck('outbound label identifies the window: '.$marked,

@@ -666,6 +666,7 @@ function preparedReplyRun(): void
     require __DIR__.'/support/ghost-quick-reply.php';
     require __DIR__.'/support/ghost-party-clarification.php';
     require __DIR__.'/support/ghost-budget-clarification.php';
+    require __DIR__.'/support/ghost-intake-advice.php';
     require __DIR__.'/support/ghost-direct-reply.php';
     require __DIR__.'/support/ghost-offer-change.php';
     require __DIR__.'/support/ghost-offer-followup.php';

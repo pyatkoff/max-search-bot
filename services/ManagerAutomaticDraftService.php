@@ -192,7 +192,7 @@ final class ManagerAutomaticDraftService
                     $quick=$candidate['after_selection']??$quick;
                 }
                 if($emptyAnswer&&$fast&&$gate['immediate']&&!isset($candidate['proposal'])&&$proposal['next_action']==='check_offer'){
-                    $quick=ManagerGhostQuickReply::afterEmptyCheck($context,$gate['message'])??$quick;
+                    $quick=ManagerGhostQuickReply::afterEmptyCheck($context,$gate['message'],imageCount:count($images))??$quick;
                 }
                 if($quick!==null&&($emptyAnswer||!$valid)){
                     if($emptyAnswer)$quick['next_action']=$proposal['next_action'];
@@ -405,6 +405,9 @@ final class ManagerAutomaticDraftService
                 if($budget!==null&&self::valid($budget,$context))return $budget;
             }
             if($proposal['next_action']==='clarify'&&$imageCount===0){
+                require_once __DIR__.'/ManagerGhostIntakeAdvice.php';
+                $window=ManagerGhostIntakeAdvice::departureWindow($context,$input,$proposal);
+                if($window!==null&&self::valid($window,$context))return $window;
                 require_once __DIR__.'/ManagerGhostPartyClarification.php';
                 $adjusted=ManagerGhostPartyClarification::correct($context,$input,$proposal);
             }elseif($proposal['next_action']==='check_offer'){
