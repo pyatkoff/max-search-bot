@@ -105,13 +105,25 @@ final class TelegramDelivery
         return $parts;
     }
 
-    /** A rejection only pauses its own channel after two distinct failures in this pass.
-     * The old journal can be resumed with no cursor; seen and rejection counts span refreshes. */
+    private const PAUSE_AFTER = 2;
+
+    /** Only the separately bound publisher is independent of the primary Telegram FIFO.
+     * A pending intent stays durable. Stop this publisher for the rest of the pass. */
+    private static function pausePublisher(array $s,?array $publisher,array &$rejections,array &$out,string $stage):bool
+    {
+        if($s['cid']!==6 || $publisher===null)return false;
+        $rejections[6]=self::PAUSE_AFTER;
+        $out['telegram_ads']['paused_channels'][]=6;
+        $out['telegram_ads'][$stage][]=$s['tv'];
+        return true;
+    }
+
+    /** The cursor, seen rows and channel pauses span feed refreshes. */
     public static function nextTurn(array $queues,array $seen,array $rejections,int $next):?array
     {
         tg279Need(in_array($next,[10,6],true),'telegram_queue_cursor');
         foreach([$next,$next===10?6:10] as $cid){
-            if($rejections[$cid]>=2)continue;
+            if($rejections[$cid]>=self::PAUSE_AFTER)continue;
             $tv=array_key_first(array_diff_key($queues[$cid],$seen));
             if($tv!==null)return [$tv,$cid===10?6:10];
         }
@@ -236,8 +248,8 @@ final class TelegramDelivery
             try{$reply=TelegramDeliveryStore::edit($s,$plan,$deadline,$publisher);}
             catch(RuntimeException|JsonException|TypeError $failure){
                 if($failure->getMessage()==='tg279_telegram_plan_identity')throw $failure;
-                // The intent is already durable. For an unknown outcome also pause the shared provider.
                 $out['telegram_ads']['unresolved'][]=$tv;
+                if(self::pausePublisher($s,$publisher,$rejections,$out,'edit_unverified'))continue;
                 $state['telegram_retry_until']=max($state['telegram_retry_until']??0,time()+61);
                 hook_append($lock,$state);
                 break;
@@ -258,7 +270,7 @@ final class TelegramDelivery
             if(self::invalidMessage($reply)){
                 $out['telegram_ads']['unresolved'][]=$tv;
                 $out['telegram_ads']['invalid_message'][]=$tv;
-                if(++$rejections[$s['cid']]===2)$out['telegram_ads']['paused_channels'][]=$s['cid'];
+                if(++$rejections[$s['cid']]===self::PAUSE_AFTER)$out['telegram_ads']['paused_channels'][]=$s['cid'];
                 continue;
             }
             // A concurrent claim or registry change must leave this intent pending.
@@ -267,7 +279,7 @@ final class TelegramDelivery
                 $ads['pending'][$tv]['registered']=TelegramDeliveryStore::register($registry,$s,$row,$plan,$reply,$intent['at']);
             }catch(RuntimeException|TypeError|JsonException){
                 $out['telegram_ads']['unresolved'][]=$tv;
-                // Never re-send this request. Any other failed registration ends this batch.
+                if(self::pausePublisher($s,$publisher,$rejections,$out,'registration_unverified'))continue;
                 if(($reply['http']??0)!==400 || !empty($reply['transport_error'])){
                     $state['telegram_retry_until']=max($state['telegram_retry_until']??0,time()+61);
                     hook_append($lock,$state);

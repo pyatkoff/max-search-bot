@@ -64,6 +64,7 @@ final class TelegramDeliveryStore{
         checkSplit($binding===($s['cid']===6?['tv'=>$s['tv']]:null),'channel binding mixed');
         $tv=$s['tv'];checkSplit($deadline>time() && isset(TestChannels::$saved['telegram_ads']['pending'][$tv]),'intent');
         TestChannels::$calls[]=$tv;
+        if((TestChannels::$fail[$tv]??null)==='lost')throw new RuntimeException('lost reply');
         return TestChannels::$fail[$tv]??['http'=>200,'data'=>['ok'=>true]];
     }
     public static function evidence(...$args):array{return ['digest',[]];}
@@ -107,5 +108,21 @@ foreach([['http'=>429],['http'=>0],['transport_error'=>true]+$invalid,['data'=>[
     [$ads,$out,$state]=splitRun([101=>$reply]);
     checkSplit(TestChannels::$calls===[101]&&isset($ads['pending'][101])&&!isset($out['invalid_message']),'unproven rejection');
     if($reply['http']===429)checkSplit($state['telegram_retry_until']>time(),'global limit lost');
+}
+foreach(['lost',['http'=>0,'transport_error'=>true],['http'=>400],['http'=>502]] as $failure){
+    [$ads,$out,$state]=splitRun([61=>$failure]);
+    checkSplit(TestChannels::$calls===[101,61,102,103,104] && TestChannels::$registered===[101,102,103,104],'shared bot blocked');
+    $stage=$failure==='lost'?'edit_unverified':'registration_unverified';
+    checkSplit($out[$stage]===[61] && $out['paused_channels']===[6] && $out['unresolved']===[61],'missing isolation');
+    checkSplit(!isset($state['telegram_retry_until']) && $ads['waiting']===[62,63],'false global limit');
+    checkSplit(isset(TestChannels::$saved['telegram_ads']['pending'][61]) && !isset($ads['pending'][61]['registered']),'uncertain edit lost');
+    splitRun([],TestChannels::$saved['telegram_ads']);
+    checkSplit(TestChannels::$calls===[62,63],'replayed uncertain edit');
+}
+foreach([['http'=>429],['http'=>200,'data'=>['error_code'=>429,'parameters'=>['retry_after'=>73]]]] as $failure){
+    $start=time();
+    [$ads,$out,$state]=splitRun([61=>$failure]);
+    checkSplit(TestChannels::$calls===[101,61] && isset($ads['pending'][61]['evidence']),'publisher 429 ignored');
+    checkSplit($state['telegram_retry_until']>=$start+($failure['http']===429?61:74),'publisher retry lost');
 }
 echo "Channel split, FIFO cursor, durable rejection, resume and global stops OK\n";
