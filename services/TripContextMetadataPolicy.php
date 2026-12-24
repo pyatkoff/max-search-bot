@@ -107,11 +107,13 @@ final class TripContextMetadataPolicy
             if (!is_int($total) || $total < 1 || $total > 9) return null;
             $normalized['pending_party_total'] = $total;
         }
-        // Never expose a unitless figure as a saved budget to AI, handoff or search.
+        // A figure awaiting scale or currency is not an active budget.
         if (array_key_exists('pending_budget', $context)) {
             $pending = $context['pending_budget'];
-            if (!is_array($pending) || array_diff(array_keys($pending), ['amount','basis']) !== []
-                || !is_int($pending['amount'] ?? null) || $pending['amount'] < 1 || $pending['amount'] > 999
+            if (!is_array($pending) || array_diff(array_keys($pending), ['amount','basis','scale']) !== []
+                || !isset($pending['amount']) || TripBudgetPolicy::amount($pending['amount']) !== $pending['amount']
+                || (array_key_exists('scale', $pending) && !in_array($pending['scale'], [1,1000,1000000], true))
+                || (($pending['scale']??null)!==1 && (!is_int($pending['amount']) || $pending['amount']>999))
                 || (array_key_exists('basis', $pending) && !in_array($pending['basis'], ['total','per_person'], true))) return null;
             $normalized['pending_budget'] = $pending;
         }

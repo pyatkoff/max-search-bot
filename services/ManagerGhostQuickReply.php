@@ -407,6 +407,12 @@ final class ManagerGhostQuickReply
         return self::currentPost($context,$imageCount);
     }
 
+    /** A publication image is not evidence of the customer's budget. */
+    public static function onlyCurrentPostPhoto(array $context,int $imageCount): bool
+    {
+        return $imageCount===1&&self::currentPost($context,$imageCount)!==null;
+    }
+
     private static function currentPost(array $context,int $imageCount): ?array
     {
         $posts=$context['origin_posts']??[];

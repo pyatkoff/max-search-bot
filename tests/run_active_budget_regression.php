@@ -351,6 +351,95 @@ foreach (['max','telegram'] as $index=>$platform) {
     $say('в тысячах рублей');
     abCheck('scope and unit can arrive separately: '.$platform,MaxSearchApi::getAiSearchContext($clarificationChat)['budget']??null,
         ['max'=>90000,'currency'=>'RUB','basis'=>'per_person','basis_source'=>'extracted']);
+    MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusStart);
+    MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusCheck);
+    $budgetState=static function()use($clarificationChat):array {
+        $snapshot=ConversationStateRepository::budgetSnapshot($clarificationChat);
+        $active=MaxSearchApi::getAiSearchContext($clarificationChat)['budget']??null;
+        return [$active ? [$active['max'],$active['currency'],$active['basis'],$active['basis_source']] : null,
+            $snapshot['pending_budget']??null];
+    };
+    $say('до 90 на человека');
+    $sentBefore=count($messenger->sent);
+    $reply=$say('тысяч');
+    $pendingPersonal=['amount'=>90,'basis'=>'per_person','scale'=>1000];
+    abCheck('scale alone asks only for currency and is not an applied budget: '.$platform,
+        [$budgetState(), count($messenger->sent)-$sentBefore, $reply],
+        [[null,$pendingPersonal], 1, 'До 90 000 на человека — в какой валюте указана сумма?']);
+    abCheck('an unknown currency cannot complete the pending amount: '.$platform,
+        [AiBudgetHandler::handleCheck($clarificationChat,'юаней'), $budgetState()], [false,[null,$pendingPersonal]]);
+    $sentBefore=count($messenger->sent);
+    $reply=$say('евро');
+    abCheck('currency alone confirms scale and personal basis once: '.$platform,
+        [$budgetState(), count($messenger->sent)-$sentBefore, str_contains($reply,'90 000 EUR на человека')],
+        [[[90000,'EUR','per_person','extracted'],null],1,true]);
+    MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusStart);
+    MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusCheck);
+    $say('до 91');
+    $reply=$say('тысяч');
+    abCheck('only missing currency and scope are requested: '.$platform,
+        [$budgetState(), $reply], [[null,['amount'=>91,'scale'=>1000]],'До 91 000 — в какой валюте? Это на всех или на человека?']);
+    $reply=$say('на всех');
+    abCheck('the scope answer retains the scale: '.$platform, $reply, 'До 91 000 на всех — в какой валюте указана сумма?');
+    $say('в долларах');
+    abCheck('currency after a later scope completes the same amount: '.$platform, $budgetState(), [[91000,'USD','total','extracted'],null]);
+    $say('до 2000 евро на всех');
+    $prior=[2000,'EUR','total','extracted'];
+    foreach (['тысяч','90 тысяч'] as $scaleText) {
+        $say('до 90 на человека');
+        $reply=$say($scaleText);
+        abCheck('do not reuse old currency on pending '.$scaleText.': '.$platform,
+            [$budgetState(), $reply], [[$prior,$pendingPersonal], 'До 90 000 на человека — в какой валюте указана сумма?']);
+        $say('не знаю');
+        abCheck('cancelling currency after '.$scaleText.' leaves prior budget intact: '.$platform, $budgetState(), [$prior,null]);
+    }
+    foreach (['95 тысяч'=>[95000,null], 'до 100 тысяч на всех'=>[100000,'total'],
+        'бюджет 96 500 на человека'=>[96500,'per_person']] as $correction=>[$corrected,$scope]) {
+        $say('до 90 на человека');
+        $say('тысяч');
+        $reply=$say($correction);
+        [$applied,$pending]=$budgetState();
+        abCheck('changed amount still requires currency: '.$platform.'/'.$corrected,
+            [$applied,$pending['basis']??null,str_contains($reply,'валют'),str_contains($reply,'EUR')],
+            [$prior,$scope,true,false]);
+        $say('рублей');
+        abCheck('only the corrected amount can be completed: '.$platform.'/'.$corrected,
+            $budgetState(),[[$corrected,'RUB',$scope??'total','extracted'],null]);
+        $say('до 2000 евро на всех');
+    }
+    $say('до 90 на человека');
+    $say('в тысячах');
+    $reply=$say('в рублях');
+    abCheck('separate scale and currency replace prior budget when complete: '.$platform,
+        [$budgetState(), str_contains($reply,'90 000 RUB на человека')],
+        [[[90000,'RUB','per_person','extracted'],null],true]);
+    $say('до 2 на всех');
+    $say('в миллионах');
+    abCheck('millions also wait for currency: '.$platform, $budgetState(),
+        [[90000,'RUB','per_person','extracted'],['amount'=>2,'basis'=>'total','scale'=>1000000]]);
+    $reply=$say('миллионов рублей');
+    abCheck('explicit repeated scale is never multiplied twice: '.$platform,
+        [$budgetState(),str_contains($reply,'2 000 000 RUB на всех')],
+        [[[2000000,'RUB','total','extracted'],null],true]);
+    $say('до 90 на человека');
+    $say('тысяч');
+    $say('до 700 на всех');
+    $say('долларов');
+    abCheck('a changed figure cannot inherit the earlier scale: '.$platform, $budgetState(),
+        [[700,'USD','total','extracted'],null]);
+    $say('до 150 на всех');
+    $say('тысяч');
+    $scaled=ConversationStateRepository::budgetSnapshot($clarificationChat);
+    if ($index===0) foreach ([null,0,10,'1000',true] as $wrongScale) {
+        $malformed=json_decode($scaled['raw'],true,16,JSON_THROW_ON_ERROR);
+        $malformed['pending_budget']['scale']=$wrongScale;
+        abCheck('unsupported pending scale rejected: '.json_encode($wrongScale),
+            TripContextMetadataPolicy::fromStartValue(json_encode($malformed,JSON_THROW_ON_ERROR)),null);
+    }
+    MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusStart);
+    MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusCheck);
+    abCheck('new start cannot complete the stale scaled amount: '.$platform,
+        [AiBudgetHandler::handleCheck($clarificationChat,'рублей'),$budgetState()], [false,[null,null]]);
     $say('до 150 на всех');
     $stale=ConversationStateRepository::budgetSnapshot($clarificationChat);
     MaxSearchApi::setStatus($clarificationChat,MaxSearchApi::$statusStart);
