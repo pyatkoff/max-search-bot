@@ -26,6 +26,8 @@ Inside an actionable group the earlier confirmed wait or deadline comes first. T
 
 The reply queue owns manual resolution, delivery suspension, waiting requests and the sent-message boundary. Buttons and system notices cannot replace an unanswered customer turn. After short acknowledgements such as “спасибо” or 👍 the reader checks up to eight earlier customer messages for the most recent substantive input still awaiting a reply. A confirmed answer or manual resolution clears the old signal. Message text provides conservative hints. An optional validated Sol assessment is limited to the exact input on the viewer's own or unassigned conversation. No new forecasts run on a read.
 
+The same eight-message window preserves urgency through short, related clarifications. For example, “Что нам делать?” after a missed transfer retains travel support priority, and “Можно картой?” after a booking decision retains booking priority. The preview and message ID stay on the clarification. A payment question alone never establishes a decision. A change of topic, resolution, cancellation, forwarded message or file stops the lookup. Only direct text can supply earlier urgency. No previous forecast is reused.
+
 The v1 inbox adds optional `queue_reason` and `waiting_since` fields. The latter is a confirmed UTC instant. A client reading an older response falls back to the existing Ideas ordering. A standalone installation without the operational reply service can display history and tasks only. A refreshed high-priority item returns to Ideas even when the previous item had been deferred. An uncaptioned attachment requires human review. No list action changes the operational queue, assignment, shift or delivery state.
 
 ## Server admission
