@@ -50,12 +50,13 @@ final class HotelQueueInventory
                 $report[$label] = (int)$n;
             }
             if ($report['enabled']===1) {
-                $active = $db->query('SELECT state,stage_cursor,new_accepted,reserved_calls FROM hotel_server_campaigns WHERE enabled=1')->fetch(PDO::FETCH_ASSOC);
+                $active = $db->query('SELECT state,stage_cursor,new_accepted,reserved_calls,reserved_tokens,reserved_micros,CASE WHEN LENGTH(plan_bytes)<=1048576 THEN plan_bytes END AS bounded_plan FROM hotel_server_campaigns WHERE enabled=1')->fetch(PDO::FETCH_ASSOC);
                 if (!$active) throw new RuntimeException();
                 $report['active'] = [
-                    'state'=>in_array($active['state'],['ready','candidate','reviewed','hold','complete','disabled'],true) ? $active['state'] : 'other',
+                    'state'=>in_array($active['state'],['ready','candidate','reviewed','hold','complete','disabled','unknown'],true) ? $active['state'] : 'other',
                     'cursor'=>(int)$active['stage_cursor'],'accepted_stages'=>(int)$active['new_accepted'],
                     'reserved_calls'=>(int)$active['reserved_calls'],
+                    'plan'=>self::planSummary($active),
                 ];
             }
             $report['accepted'] = self::compare($db,'hotel_server_records','record_bytes',$keys);
@@ -66,6 +67,22 @@ final class HotelQueueInventory
         } finally {
             if ($started && $db->inTransaction()) $db->rollBack();
         }
+    }
+
+    /** The original plan does not override a narrower continuation or runtime policy. */
+    private static function planSummary(array $row): ?array
+    {
+        $plan = json_decode((string)$row['bounded_plan'], true, 64);
+        if (!is_array($plan['stages']??null) || !array_is_list($plan['stages'])) return null;
+        $limits = $plan['limits']??null;
+        if (!is_int($limits['deadline']??null)) return null;
+        $result = ['planned_stages'=>count($plan['stages']), 'original_deadline_passed'=>time()>=$limits['deadline']];
+        foreach (['calls','tokens','micros'] as $unit) {
+            $max = $limits['max_'.$unit]??null;
+            if (!is_int($max) || $max<0) return null;
+            $result['unreserved_'.$unit] = $max-(int)$row['reserved_'.$unit];
+        }
+        return $result;
     }
 
     private static function compare(PDO $db,string $table,string $field,?array $published): array
