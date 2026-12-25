@@ -54,6 +54,22 @@ function fixture(options = {}) {
   return {reader, session, calls, views, get rows(){return rows;}, get messages(){return messages;}};
 }
 
+test('only a current, bounded personal deferral on an eligible turn can hide an idea',async()=>{
+  const valid={next_action:'reply',priority_reason:'recent',latest_message_id:21,
+    defer_version:'a'.repeat(64),defer_now:1000,defer_until:1900};
+  const variants=[{}, {defer_until:0},{defer_until:1901},{defer_until:1000},{defer_until:-1},
+    {defer_now:'1000'},{defer_until:1000.5},{defer_version:'no'},{defer_version:undefined},
+    {priority_reason:'unassigned'},{next_action:'task'},{latest_message_id:undefined}];
+  const data={ok:true,viewer_id:7,conversations:variants.map((item,i)=>({...row(i+1),...valid,...item}))};
+  const f=fixture({inbox:()=>data});
+  assert.equal(await f.reader.list('all'),true);
+  assert.equal(f.rows.length,variants.length);
+  assert.deepEqual(f.rows[0].deferral,{version:valid.defer_version,now:1000,until:1900});
+  assert.ok(Object.isFrozen(f.rows[0].deferral));
+  assert.equal(f.rows[1].deferral.until,0);
+  assert.ok(f.rows.slice(2).every(r=>!r.deferral));
+});
+
 test('inert until requested, fixed AnyTour reads only, no acknowledgement, joins or credentials', async () => {
   const f = fixture();
   assert.deepEqual(f.calls, []);

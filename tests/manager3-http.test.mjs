@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {createManager3Transport} from '../manager3/manager3-transport.mjs';
+import {connectManager3,createManager3Transport} from '../manager3/manager3-transport.mjs';
 import {createManager3Reader} from '../manager3/manager3-reader.mjs';
 
 // Create the router only in a private disposable directory. Never load the app config.
@@ -31,6 +31,69 @@ if ($path==='/manager/test-login') {
     $_SESSION['manager_id']=(int)ManagerHttp::body()['id'];
     ManagerHttp::respond(['actorId'=>ManagerHttp::managerId(),'csrf'=>ManagerHttp::csrf(true),
         'binding'=>Manager3ReadApp::binding()]);
+}
+if (isset($_SERVER['HTTP_X_TEST_IDEA'])) {
+    // The source is fresh for each request. Only the private table survives a
+    // new PHP request or a different login, in this test's own directory.
+    $case=$_SERVER['HTTP_X_TEST_IDEA'];
+    $pdo->guard=false;
+    if ($case!=='legacy') {
+        $pdo->exec("ATTACH DATABASE 'ideas.sqlite' AS personal;
+            CREATE TABLE IF NOT EXISTS personal.manager3_idea_deferrals(
+                manager_id INTEGER NOT NULL, conversation_id INTEGER NOT NULL,
+                question_hash TEXT NOT NULL CHECK(length(question_hash)=64 AND question_hash NOT GLOB '*[^0-9a-f]*'),
+                revision INTEGER NOT NULL, until_utc INTEGER NOT NULL, PRIMARY KEY(manager_id,conversation_id))");
+    }
+    $stamp=$pdo->quote(getenv('TEST_TRANSCRIPT_TIME'));
+    // Keep id, timestamp and all 240 displayed characters identical on edit.
+    $question=$pdo->quote(str_repeat('Детали поездки. ',20).($case==='edit'?'Вылет изменился':'Вылет в июне'));
+    $pdo->exec("UPDATE messages SET created_at=$stamp,text=$question WHERE id=2");
+    $pdo->exec(match($case) {
+        'repeat'=>"UPDATE messages SET id=3 WHERE id=2",
+        'metadata'=>"UPDATE messages SET metadata_json='{\"type\":\"message\"}' WHERE id=2",
+        'owner'=>"UPDATE conversations SET manager_id=2",
+        'channel'=>"UPDATE conversations SET channel='max'; UPDATE messages SET channel='max'",
+        'unassigned'=>"UPDATE conversations SET status='waiting_manager',manager_id=NULL",
+        'due'=>"INSERT INTO lead_tasks VALUES(1,101,1,'open',$stamp)",
+        'future'=>"INSERT INTO lead_tasks VALUES(1,101,1,'open',datetime($stamp,'+1 day'))",
+        'command'=>"UPDATE messages SET text='/start' WHERE id=2",
+        'revoke'=>"DELETE FROM manager_projects WHERE manager_id=1",
+        'role'=>"UPDATE managers SET role='admin' WHERE id=1",
+        'age'=>"UPDATE manager3_idea_deferrals SET until_utc=until_utc-137 WHERE manager_id=1",
+        'expire'=>"UPDATE manager3_idea_deferrals SET until_utc=strftime('%s','now')-1 WHERE manager_id=1",
+        'failure'=>"CREATE TEMP TRIGGER refuse BEFORE INSERT ON personal.manager3_idea_deferrals
+            BEGIN SELECT RAISE(ABORT,'PRIVATE fixture failure'); END",
+        default=>'SELECT 1',
+    });
+    if ($path==='/manager/manager3-read.php') {
+        $pdo->exec('PRAGMA query_only=ON');
+        require __DIR__.'/manager/manager3-read.php';
+        exit;
+    }
+    // Include all CRM, read receipts, draft, audit and event tables in the check.
+    $source=static function()use($pdo){
+        $rows=[];
+        foreach ($pdo->query("SELECT name FROM main.sqlite_master WHERE type='table'")->fetchAll(PDO::FETCH_COLUMN) as $name) {
+            $rows[$name]=$pdo->query("SELECT * FROM main.$name")->fetchAll();
+        }
+        return $rows;
+    };
+    $before=$source();
+    register_shutdown_function(static function()use($pdo,$before,$source){
+        if ($pdo->inTransaction() || $before!==$source()) error_log('UNEXPECTED_WRITE');
+    });
+    if ($case==='logout') {
+        // Lose the session after the inbox checks, just before the write lock.
+        session_set_save_handler(new class extends SessionHandler {
+            private int $reads=0;
+            public function read(string $id): string|false {
+                $raw=parent::read($id);
+                return ++$this->reads===4 ? '' : $raw;
+            }
+        },true);
+    }
+    require __DIR__.'/manager/manager3-deferral.php';
+    exit;
 }
 if (isset($_SERVER['HTTP_X_TEST_BOT'])) {
     $stamp=$pdo->quote(gmdate('Y-m-d H:i:s',time()-30));
@@ -153,6 +216,164 @@ export async function fixture(t,{dir:existing,script=router}={}) {
     });
   });
 }
+
+async function ideaApi(t) {
+  const dir=await mkdtemp(join(tmpdir(),'m3-ideas-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const root=fileURLToPath(new URL('..',import.meta.url));
+  await mkdir(join(dir,'manager'));
+  for (const file of ['manager/manager3-read.php','manager/manager3-deferral.php']) {
+    await copyFile(join(root,file),join(dir,file));
+  }
+  for (const path of ['services','manager/lib']) await symlink(join(root,path),join(dir,path));
+  await writeFile(join(dir,'config.php'),'<?php');
+  const base=await fixture(t,{dir});
+  const login=async id=>{
+    const r=await fetch(base+'/manager/test-login',{method:'POST',body:JSON.stringify({id})});
+    assert.equal(r.status,200);
+    return {...await r.json(),cookie:r.headers.get('set-cookie').split(';')[0]};
+  };
+  const request=async(session,fields,{scenario='normal',status=200,headers={},method='POST',suffix='',read=false}={})=>{
+    const path=read?'/manager/manager3-read.php':'/manager/manager3-deferral.php';
+    const requestHeaders={Cookie:session.cookie,Origin:base,
+      'Content-Type':'application/json','Sec-Fetch-Site':'same-origin','X-Test-Idea':scenario,
+      'X-Manager3-Binding':session.binding,[read?'X-Manager3-Read':'X-Manager3-Deferral']:'1',...headers};
+    for (const [key,value] of Object.entries(headers)) if (value===undefined) delete requestHeaders[key];
+    const r=await fetch(base+path+suffix,{method,headers:requestHeaders,
+      body:method==='POST'?JSON.stringify({csrf:session.csrf,...fields}):undefined});
+    assert.equal(r.status,status,method+' '+path+suffix+' '+fields.action+' '+scenario);
+    assert.equal(r.headers.get('cache-control'),'no-store');
+    assert.equal(r.headers.get('set-cookie'),null);
+    assert.equal(r.headers.get('vary'),'Cookie');
+    assert.equal(r.headers.get('x-content-type-options'),'nosniff');
+    assert.match(r.headers.get('content-type'),/^application\/json/);
+    const data=await r.json();
+    if (!r.ok) assert.deepEqual(data,{ok:false,error:'unavailable'});
+    else {
+      assert.equal(data.viewer_id,session.actorId);
+      assert.equal(data.ok,true);
+    }
+    return data;
+  };
+  const inbox=async(session,scenario)=>{
+    const {conversations}=await request(session,{action:'inbox'},{read:true,scenario});
+    assert.deepEqual(conversations.map(row=>row.id),[101]);
+    return conversations[0];
+  };
+  const post=async(session,version,{action='defer',fields={},...options}={})=>{
+    const result=await request(session,{action,conversation_id:101,version,...fields},options);
+    if (result.ok) {
+      assert.deepEqual(Object.keys(result).sort(),['defer_now','defer_until','defer_version','ok','viewer_id']);
+      assert.match(result.defer_version,/^[a-f0-9]{64}$/);
+      assert.notEqual(result.defer_version,version);
+      assert.ok(Number.isSafeInteger(result.defer_now) && Math.abs(result.defer_now-Date.now()/1000)<10);
+      assert.equal(result.defer_until,action==='defer'?result.defer_now+900:0);
+    }
+    return result;
+  };
+  return {base,login,inbox,post};
+}
+
+test('Manager3 deferrals persist across logins, stay personal and reject stale decisions',async t=>{
+  const {base,login,inbox,post}=await ideaApi(t);
+  const owner=await login(1), other=await login(2);
+  const first=await inbox(owner);
+  assert.equal(first.defer_until,0);
+  assert.match(first.defer_version,/^[a-f0-9]{64}$/);
+  const saved=await post(owner,first.defer_version);
+  // Neither replaying the old request nor reading a fresh version can extend a live deferral.
+  await post(owner,first.defer_version,{status:409});
+  await post(owner,saved.defer_version,{status:409});
+  const live=await inbox(owner);
+  assert.equal(live.defer_version,saved.defer_version);
+  assert.equal(live.defer_until,saved.defer_until);
+  const otherRow=await inbox(other);
+  assert.equal(otherRow.defer_until,0);
+  await post(other,saved.defer_version,{action:'restore',status:409});
+  const otherSaved=await post(other,otherRow.defer_version);
+  // Avoid sleeps and make a reset to a full 15 minutes on login observable.
+  const aged=await inbox(owner,'age');
+  assert.equal(aged.defer_until,saved.defer_until-137);
+  const next=await login(1), reopened=await inbox(next);
+  assert.notEqual(next.cookie,owner.cookie);
+  assert.notEqual(reopened.defer_version,aged.defer_version);
+  assert.equal(reopened.defer_until,aged.defer_until);
+  assert.ok(Number.isSafeInteger(reopened.defer_now) && reopened.defer_now>=saved.defer_now);
+  await post(next,aged.defer_version,{action:'restore',status:409});
+  const restored=await post(next,reopened.defer_version,{action:'restore'});
+  assert.equal((await inbox(owner)).defer_until,0);
+  assert.equal((await inbox(other)).defer_version,otherSaved.defer_version);
+  await post(owner,first.defer_version,{status:409});
+  const second=await post(next,restored.defer_version);
+  await post(next,reopened.defer_version,{action:'restore',status:409});
+  assert.equal((await inbox(next)).defer_version,second.defer_version);
+  const expired=await inbox(next,'expire');
+  assert.equal(expired.defer_until,0);
+  await post(next,second.defer_version,{action:'restore',status:409});
+  await post(next,expired.defer_version,{action:'restore',status:409});
+  // Exercise the real transport after expiry, including its admission request.
+  const {signal}=new AbortController();
+  const source=await connectManager3({signal,fetchImpl:(path,options)=>fetch(base+path,{...options,
+    headers:{...options.headers,Cookie:next.cookie,Origin:base,'Sec-Fetch-Site':'same-origin','X-Test-Idea':'normal'}})});
+  const input={action:'defer',conversation_id:101,version:expired.defer_version};
+  const again=await source.changeDeferral(input,signal);
+  assert.equal(again.until-again.now,900);
+  assert.equal(await source.changeDeferral(input,signal),null);
+  const page=await source.readInbox({queue:'all',project_key:'anytour'},signal);
+  assert.equal(page.conversations[0].defer_until,again.until);
+});
+
+test('Manager3 deferrals follow the actual question and only eligible inbox rows',async t=>{
+  const {login,inbox,post}=await ideaApi(t);
+  const session=await login(2), row=await inbox(session);
+  await post(session,row.defer_version,{scenario:'edit',status:409});
+  const saved=await post(session,row.defer_version);
+  for (const scenario of ['edit','repeat','metadata','channel','owner','future']) {
+    const changed=await inbox(session,scenario);
+    assert.equal(changed.last_preview_text,row.last_preview_text,scenario);
+    assert.equal(changed.defer_until,0,scenario);
+    assert.notEqual(changed.defer_version,saved.defer_version,scenario);
+    await post(session,saved.defer_version,{action:'restore',scenario,status:409});
+  }
+  for (const scenario of ['unassigned','due','command','legacy']) {
+    const fresh=await inbox(session,scenario);
+    assert.deepEqual(Object.keys(fresh).filter(key=>key.startsWith('defer_')),[],scenario);
+    await post(session,saved.defer_version,{action:'restore',scenario,status:scenario==='legacy'?503:409});
+  }
+  assert.equal((await inbox(session)).defer_version,saved.defer_version);
+  const changed=await inbox(session,'edit');
+  const changedSaved=await post(session,changed.defer_version,{scenario:'edit'});
+  assert.equal((await inbox(session,'edit')).defer_version,changedSaved.defer_version);
+  assert.equal((await inbox(session)).defer_until,0);
+});
+
+test('Manager3 deferrals enforce route, same-origin session, ACL and strict commands',async t=>{
+  const {login,inbox,post}=await ideaApi(t);
+  const session=await login(1), {defer_version:version}=await inbox(session);
+  await post(session,version,{method:'GET',status:405});
+  await post(session,version,{suffix:'?extra=1',status:404});
+  await post(session,version,{headers:{'Content-Type':'text/plain'},status:415});
+  await post(session,version,{headers:{Cookie:''},status:401});
+  for (const headers of [{Origin:'https://other.invalid'},{Origin:'null'},{'Sec-Fetch-Site':'cross-site'},{'Sec-Fetch-Site':undefined},
+    {'X-Manager3-Deferral':'0'},{'X-Manager3-Binding':'0'.repeat(64)}]) {
+    await post(session,version,{headers,status:403});
+  }
+  await post(session,version,{fields:{csrf:'invalid'},status:403});
+  await post(session,version,{scenario:'revoke',status:403});
+  await post(session,version,{scenario:'role',status:403});
+  await post(session,version,{scenario:'owner',status:409});
+  await post(session,version,{fields:{conversation_id:102},status:409});
+  for (const fields of [{action:'send'},{manager_id:2},{defer_until:123},{text:'PRIVATE'},
+    {conversation_id:'101'},{conversation_id:0},{version:'A'.repeat(64)},{version:undefined}]) {
+    await post(session,version,{fields,status:400});
+  }
+  const row=await inbox(session);
+  assert.equal(row.defer_version,version);
+  assert.equal(row.defer_until,0);
+  await post(session,version,{scenario:'failure',status:503});
+  await post(session,version,{scenario:'logout',status:401});
+  assert.equal((await inbox(await login(1))).defer_until,0);
+});
 
 test('Ghost impressions through the actual API require the session, CSRF, version and cabinet',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'ghost-api-'));

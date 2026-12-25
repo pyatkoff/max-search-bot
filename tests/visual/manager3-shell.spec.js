@@ -3368,7 +3368,8 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/*',async route=>{
     const req=route.request();
-    if(req.url()===origin+'/manager3/')return route.fulfill({contentType:'text/html',body:html});
+    if(req.url()===origin+'/manager3/')return route.fulfill({
+      contentType:'text/html',headers:{'Referrer-Policy':'no-referrer'},body:html});
     for(const [name,{url,body,contentType}] of files)if(req.url()===url){
       if(shellWait && name==='manager3.js') await shellWait;
       return route.fulfill({body,contentType});
@@ -7726,6 +7727,208 @@ base('Manager3 direct reply browses only visible ideas and returns to the same c
   await expect(next).toHaveCount(0);
   expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,'inbox']);
   expect(errors).toEqual([]);
+});
+
+base.describe('Manager3 account deferral',()=>{
+  base.use({timezoneId:'America/Los_Angeles'});
+  const now=Date.parse('2026-12-24T10:00:00Z')/1000;
+  const headers={'Cache-Control':'no-store'};
+  const snapshot=(revision,until=0,at=now)=>({defer_version:revision.repeat(64),defer_until:until,defer_now:at});
+  async function setup(page,reply) {
+    // The device is two hours fast. A returned deadline is server time.
+    await page.clock.install({time:new Date((now+7200)*1000)});
+    const row=replyIdea('Сколько стоит багаж на троих?',snapshot('1'));
+    const inbox={conversations:[row]};
+    const {calls,errors}=await openCoreInbox(page,null,{inbox});
+    const writes=[],held=page.locator('.m3in-postponed'),idea=page.locator('.m3in-row');
+    let csrf='a'.repeat(48),binding='b'.repeat(64),generation=0;
+    await page.route('**/manager/manager3-deferral.php',async route=>{
+      const request=route.request(),input=request.postDataJSON();
+      const h=await request.allHeaders();
+      expect(request.url()).toBe('https://manager.invalid/manager/manager3-deferral.php');
+      expect(request.method()).toBe('POST');
+      expect(h.origin).toBe('https://manager.invalid');
+      expect(h['content-type']).toBe('application/json');
+      expect(h['x-manager3-deferral']).toBe('1');
+      expect(h['x-manager3-binding']).toBe(binding);
+      expect(input).toEqual({action:row.defer_until?'restore':'defer',csrf,conversation_id:7,version:row.defer_version});
+      writes.push(input.action);
+      const {status=200,json}=await reply(row,input.action);
+      await route.fulfill({status,headers,json:json??{ok:false}});
+    });
+    async function login(actorId=2) {
+      csrf=String(++generation).repeat(48);
+      binding=String(generation).repeat(64);
+      inbox.viewer_id=actorId;
+      inbox.conversations=actorId===2?[row]:[{...row,...snapshot('9')}];
+      await page.route('**/manager/manager3-read.php',async route=>{
+        expect(route.request().postDataJSON()).toEqual({action:'session'});
+        await route.fulfill({headers,json:{ok:true,actorId,csrf,binding}});
+      },{times:1});
+      await page.reload();
+    }
+    async function restore() {
+      await expect(held).toBeVisible();
+      if (!await held.evaluate(el=>el.open)) await held.locator('summary').click();
+      await held.locator('.m3in-undo').click();
+    }
+    return {row,idea,writes,calls,errors,held,login,restore,delay:page.locator('.m3in-first .m3in-delay')};
+  }
+  function saved(row,state) {
+    Object.assign(row,state);
+    return {json:{ok:true,viewer_id:2,...state}};
+  }
+  base('shows the next return in a collapsed mobile list and orders saved ideas by deadline',async({page})=>{
+    const a=replyIdea('Первый вопрос',{display_name:'Ольга',...snapshot('1')});
+    const b=replyIdea('Второй вопрос',{display_name:'Иван',id:8,latest_message_id:8,...snapshot('2')});
+    const {calls,errors}=await openCoreInbox(page,null,{inbox:{conversations:[a,b]}});
+    Object.assign(a,snapshot('3',now+900));
+    Object.assign(b,snapshot('4',now+240));
+    await page.setViewportSize({width:320,height:568});
+    await page.reload();
+    const held=page.locator('.m3in-postponed');
+    await expect(held.locator('.m3in-soon')).toBeVisible();
+    await expect(held.locator('summary')).toContainText('До 13:04 МСК');
+    await expect(page.locator('.m3in-row')).toHaveCount(0);
+    await held.locator('summary').click();
+    await expect(held.locator('.m3in-soon')).toBeHidden();
+    await expect(held.locator('.m3in-person strong')).toHaveText(['Иван','Ольга']);
+    await expect(held.locator('.m3in-person small')).toHaveText(['До 13:04 МСК · Telegram','До 13:15 МСК · Telegram']);
+    expect(await held.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
+    expect(calls.map(([action])=>action)).toEqual(['session','inbox','session','inbox']);
+    expect(errors).toEqual([]);
+  });
+  base('waits for confirmation and serializes a requested refresh behind the single write',async({page})=>{
+    let release;
+    const gate=new Promise(resolve=>{release=resolve});
+    const {writes,calls,held,idea,errors,delay}=await setup(page,async row=>{
+      await gate;
+      return saved(row,snapshot('2',now+900));
+    });
+    try {
+      await delay.click();
+      await expect.poll(()=>writes).toEqual(['defer']);
+      await expect(delay).toBeDisabled();
+      await expect(delay).toHaveText('Сохраняем…');
+      await expect(idea).toBeVisible();
+      await expect(held).toBeHidden();
+      await page.locator('.m3in-refresh').click();
+      expect(calls.map(([action])=>action)).toEqual(['session','inbox']);
+    } finally {release()}
+    await expect(held).toContainText('До 13:15 МСК');
+    await expect(idea).toHaveCount(0);
+    expect(calls.map(([action])=>action)).toEqual(['session','inbox','inbox']);
+    expect(writes).toEqual(['defer']);
+    expect(errors).toEqual([]);
+  });
+  base('survives blur and a new binding only for its owner until explicitly restored',async({page})=>{
+    const {row,idea,writes,calls,errors,held,login,restore,delay}=await setup(page,(row,action)=>
+      saved(row,action==='defer'?snapshot('2',now+900):snapshot('3',0,now+600)));
+    await delay.click();
+    await expect.poll(()=>writes).toEqual(['defer']);
+    await expect(held).toContainText('До 13:15 МСК');
+    await expect(idea).toHaveCount(0);
+    expect(await page.evaluate(()=>[localStorage.length,sessionStorage.length])).toEqual([0,0]);
+    await suspendCore(page,false);
+    await expect(held).toBeEmpty();
+    row.defer_now=now+300;
+    await page.evaluate(()=>{document.hasFocus=()=>true;window.dispatchEvent(new Event('focus'))});
+    await expect(held).toContainText('До 13:15 МСК');
+    await login(3);
+    await expect(idea).toBeVisible();
+    await expect(held).toBeHidden();
+    await page.locator('.m3in-first .m3in-dismiss').click();
+    await expect(held).toContainText('Убрано');
+    row.defer_now=now+600;
+    await login();
+    await expect(held).toContainText('До 13:15 МСК');
+    await restore();
+    await expect(idea).toBeVisible();
+    await login();
+    await expect(idea).toBeVisible();
+    await expect(held).toBeHidden();
+    expect(writes).toEqual(['defer','restore']);
+    expect(await page.evaluate(()=>[localStorage.length,sessionStorage.length])).toEqual([0,0]);
+    expect(calls.every(([name])=>['session','inbox'].includes(name))).toBe(true);
+    expect(errors).toEqual([]);
+  });
+  base('rechecks at the original deadline and excludes a colleague reply',async({page})=>{
+    const {row,idea,writes,calls,errors,held,login,delay}=await setup(page,row=>saved(row,snapshot('2',now+900)));
+    await delay.click();
+    await expect(held).toBeVisible();
+    row.defer_now=now+600;
+    await login();
+    await expect(held).toContainText('До 13:15 МСК');
+    const before=calls.length;
+    await page.clock.fastForward(270000);
+    expect(calls).toHaveLength(before);
+    await expect(idea).toHaveCount(0);
+    for (const key of ['defer_version','defer_until','defer_now','latest_message_id']) delete row[key];
+    Object.assign(row,{next_action:'review',fresh_question:false,last_preview_text:'Ответ коллеги'});
+    await page.clock.fastForward(31000);
+    await expect.poll(()=>calls.slice(before)).toEqual([['inbox',undefined]]);
+    await expect(held).toBeHidden();
+    await expect(idea).toHaveCount(0);
+    await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+    await expect(idea).toContainText('Ответ коллеги');
+    expect(writes).toEqual(['defer']);
+    expect(errors).toEqual([]);
+  });
+  base('does not undo a newer decision in another tab after a restore conflict',async({page})=>{
+    const {writes,held,idea,errors,delay,restore}=await setup(page,(row,action)=>{
+      if (action==='defer') return saved(row,snapshot('2',now+900));
+      Object.assign(row,snapshot('3',now+1020,now+120));
+      return {status:409};
+    });
+    await delay.click();
+    await expect(held).toContainText('До 13:15 МСК');
+    await restore();
+    await expect(held).toContainText('До 13:17 МСК');
+    await expect(idea).toHaveCount(0);
+    expect(writes).toEqual(['defer','restore']);
+    expect(errors).toEqual([]);
+  });
+  base('recovers a committed change from the inbox after a lost acknowledgement',async({page})=>{
+    const {writes,calls,held,idea,errors,delay}=await setup(page,row=>{
+      Object.assign(row,snapshot('2',now+900,now+120));
+      return {status:503};
+    });
+    await delay.click();
+    await expect(held).toContainText('До 13:15 МСК');
+    await expect(idea).toHaveCount(0);
+    expect(calls.map(([action])=>action)).toEqual(['session','inbox','inbox']);
+    expect(writes).toEqual(['defer']);
+    expect(errors).toEqual([]);
+  });
+  for (const [reason,result] of [
+    ['unavailable server',{status:503}],
+    ['unchanged decision version',{json:{ok:true,viewer_id:2,...snapshot('1',now+900)}}],
+    ['excessive deadline',{json:{ok:true,viewer_id:2,...snapshot('2',now+901)}}]
+  ]) {
+    base('rechecks once without hiding or retrying after '+reason,async({page})=>{
+      const {writes,calls,held,idea,errors,delay}=await setup(page,()=>result);
+      await delay.click();
+      await expect.poll(()=>calls.map(([action])=>action)).toEqual(['session','inbox','inbox']);
+      await expect(idea).toBeVisible();
+      await expect(held).toBeHidden();
+      expect(writes).toEqual(['defer']);
+      expect(errors).toEqual([]);
+    });
+  }
+  for (const [reason,result] of [
+    ['revoked access',{status:403}],
+    ['a different viewer',{json:{ok:true,viewer_id:3,...snapshot('2',now+900)}}]
+  ]) {
+    base('closes the private view on '+reason,async({page})=>{
+      const {writes,calls,errors,delay}=await setup(page,()=>result);
+      await delay.click();
+      await expect(page.locator('#m3-inbox')).toContainText('Просмотр закрыт');
+      await expect(page.locator('.m3in-row,.m3in-held,.m3in-first')).toHaveCount(0);
+      expect(calls.map(([action])=>action)).toEqual(['session','inbox']);
+      expect(writes).toEqual(['defer']);
+      expect(errors).toEqual([]);
+    });
+  }
 });
 
 base.describe('Manager3 session deferral',()=>{

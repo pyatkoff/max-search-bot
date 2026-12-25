@@ -58,6 +58,25 @@ final class Manager3ReadV1
         return array_map($project, $rows);
     }
 
+    private static function inboxEntry(array $row): array
+    {
+        $entry = self::fields($row,
+            ['id','project_key','channel','display_name','last_preview_text','priority_reason','next_action'],
+            ['recorded_at','message_day','task_due_at','fresh_question','fresh_deadline','latest_message_id','portrait']);
+        // Old snapshots have no preference fields. Never project a partial decision.
+        $version = $row['defer_version'] ?? null;
+        $until = $row['defer_until'] ?? null;
+        $now = $row['defer_now'] ?? null;
+        if ($entry['priority_reason'] === 'recent' && $entry['next_action'] === 'reply'
+            && is_int($entry['latest_message_id'] ?? null) && $entry['latest_message_id'] > 0
+            && is_string($version) && preg_match('/\A[0-9a-f]{64}\z/', $version)
+            && is_int($now) && $now > 0 && is_int($until)
+            && ($until === 0 || ($until > $now && $until <= $now + 900))) {
+            $entry += ['defer_version'=>$version, 'defer_until'=>$until, 'defer_now'=>$now];
+        }
+        return $entry;
+    }
+
     /** The APP owns suggestion selection. Check only the returned snapshot's internal links. */
     private static function checkConversation(array $data): void
     {
@@ -98,10 +117,7 @@ final class Manager3ReadV1
         }
         if ($action === 'inbox') {
             if (!is_bool($data['has_more'])) throw new UnexpectedValueException('invalid_manager3_page');
-            $data['conversations'] = self::rows($data['conversations'], static fn(array $row) => self::fields(
-                $row, ['id','project_key','channel','display_name','last_preview_text','priority_reason','next_action'],
-                ['recorded_at','message_day','task_due_at','fresh_question','fresh_deadline','latest_message_id','portrait']
-            ));
+            $data['conversations'] = self::rows($data['conversations'], self::inboxEntry(...));
             return [$data, null];
         }
         $data['conversation'] = self::fields($data['conversation'], ['id','project_key','channel','display_name']);

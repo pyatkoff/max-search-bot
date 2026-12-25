@@ -50,7 +50,7 @@ function bindSearch(input, commit) {
 }
 
 // Subscribe before the first request. Tests and offline demos can provide a synchronous source.
-export function mountManager3Inbox(root, {currentSession,readInbox,readConversation,readAttachment,sessionEvents,connect}) {
+export function mountManager3Inbox(root, {currentSession,readInbox,readConversation,readAttachment,changeDeferral,sessionEvents,connect}) {
   const doc=root.ownerDocument, page=doc.defaultView;
   function el(tag,cls,value) {
     const node=doc.createElement(tag);
@@ -2063,6 +2063,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   function wipe() {
     foreground=null;
     journeys.clear();
+    pendingDecision?.controller.abort();
+    pendingDecision=null;
+    postponed.open=false;
     decisions.clear();
     clearChat();
     clearRows();
@@ -2205,30 +2208,100 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     reply.setAttribute('aria-haspopup','dialog');
     return reply;
   }
-  // Private to this admitted tab and this question. Never snooze a task,
-  // an unassigned contact, or a later question from the same person.
+  // Only an explicit 15-minute deferral is portable. Dismissals, drafts and
+  // all private presentation state remain local to the admitted view.
   const decisions=new Map();
-  let wake, inboxRequestedAt=0, inboxCheckedAt=0;
+  const versions=new WeakMap();
+  let wake, pendingDecision=null, inboxRequestedAt=0, inboxCheckedAt=0;
   const optional=row=>row.action==='reply' && row.priority==='recent' && !!row.latest;
+  function applyDeferral(row,state) {
+    const key=draftKey(row);
+    versions.set(row,state.version);
+    if (!state.until) {
+      if (decisions.get(key)?.until!==Infinity) decisions.delete(key);
+      return;
+    }
+    // Display Moscow time from the server. Only the timer is device-relative.
+    decisions.set(key,{latest:row.latest,preview:row.preview,serverUntil:state.until*1000,
+      until:Date.now()+(state.until-state.now)*1000});
+  }
+  function syncDeferrals() {
+    for (const row of rows) {
+      const key=draftKey(row), previous=decisions.get(key);
+      if (previous?.serverUntil) {
+        if (optional(row) && previous.latest===row.latest && previous.preview!==row.preview) editedTurns.add(row);
+        decisions.delete(key);
+      }
+      if (changeDeferral && row.deferral) applyDeferral(row,row.deferral);
+    }
+  }
+  function lockDecisions(locked) {
+    for (const node of shell.querySelectorAll('.m3in-delay,.m3in-dismiss,.m3in-undo')) node.disabled=locked;
+  }
+  async function saveDecision(row,action,trigger) {
+    const controller=new AbortController();
+    const request={controller};
+    pendingDecision=request;
+    lockDecisions(true);
+    trigger.setAttribute('aria-busy','true');
+    const label=trigger.lastChild;
+    const original=label.textContent;
+    label.textContent='Сохраняем…';
+    let result;
+    try {
+      result=await boundedManagerRead(controller,signal=>changeDeferral({
+        action,conversation_id:row.id,version:versions.get(row)
+      },signal),10000);
+    } catch { /* The server may have committed even if the response was lost. */ }
+    if (pendingDecision!==request) return;
+    pendingDecision=null;
+    lockDecisions(false);
+    label.textContent=original;
+    trigger.removeAttribute('aria-busy');
+    if (closed || doc.hidden || root.hidden || !root.isConnected || (connect && !doc.hasFocus()) ||
+        !rows.includes(row)) return;
+    if (result) applyDeferral(row,result);
+    // A return requested during this write must use a later list read.
+    if (request.refresh && selected===request.selected) {
+      loadList(request.returningFrom);
+      return;
+    }
+    if (result) return true;
+    if (sheet?.row===row) dismissPreview(true);
+    const message=result===null?'Отсрочка или вопрос изменились. ':'Не удалось подтвердить изменение отсрочки. ';
+    // Never close another conversation, an editor or a different preview
+    // to reconcile an uncertain write, and never retry the command.
+    if (!selected && !sheet && !hold && !composingList() && doc.activeElement!==search &&
+        !doc.querySelector('dialog[open],.m3-menu[open]')) {
+      if (await loadList() && !closed && !busy && rows.length) notice.prepend(message+'Список обновлён. ');
+    } else notice.prepend(message+'Обновите список. ');
+  }
   function ideaActions(parent,row,item) {
     if (!ideas || !optional(row)) return;
     const controls=el('div','m3in-decide');
-    function decide(event,minutes) {
-      if (event.detail>1 || !ideas || closed || busy || root.hidden || doc.hidden ||
+    async function decide(event,minutes) {
+      if (event.detail>1 || !ideas || closed || busy || pendingDecision || root.hidden || doc.hidden ||
           !controls.isConnected || visible.get(row)!==item || !list.contains(item) ||
           (connect && !doc.hasFocus())) return;
-      // An edit can reuse the message ID. Keep only the admitted excerpt
-      // alongside it in this session, never the full row or transcript.
-      decisions.set(draftKey(row),{latest:row.latest,preview:row.preview,until:minutes ? Date.now()+minutes*60000 : Infinity});
+      if (minutes && versions.has(row)) {
+        if (!await saveDecision(row,'defer',event.currentTarget) || !ideas || !rows.includes(row)) return;
+      } else {
+        decisions.set(draftKey(row),{latest:row.latest,preview:row.preview,until:minutes ? Date.now()+minutes*60000 : Infinity});
+      }
       postponed.open=true;
       const order=Array.from(visible.keys()), index=order.indexOf(row);
-      renderRows(undefined,true,(order[index+1] || order[index-1])?.id);
+      const featured=controls.isConnected ? order[index+1] || order[index-1] :
+        order.find(person=>visible.get(person).classList.contains('m3in-featured'));
+      renderRows(undefined,true,featured?.id,sheet && sheet.row!==row);
     }
     const delay=button('m3in-delay','Отложить на 15 мин',event=>decide(event,15));
     const dismiss=button('m3in-dismiss','Убрать идею',event=>decide(event,0));
     delay.prepend(icon('M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l3 2'));
     dismiss.prepend(icon('M6 6l12 12 M18 6 6 18'));
-    controls.append(delay,dismiss,el('small','m3in-limit','При уходе из окна отложенные и убранные идеи вернутся.'));
+    delay.disabled=dismiss.disabled=!!pendingDecision;
+    controls.append(delay,dismiss,el('small','m3in-limit',versions.has(row)
+      ? 'Отсрочка сохранится при новом входе. «Убрать» действует до ухода из окна.'
+      : 'При уходе из окна отложенные и убранные идеи вернутся.'));
     parent.append(controls);
   }
   function resetDecisionsView() {
@@ -2241,10 +2314,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (!decisions.size) return;
     const current=new Map(rows.map(row=>[draftKey(row),row]));
     const now=Date.now();
-    let first=Infinity;
+    let first=Infinity, earliest='';
     const summary=el('summary','');
     const entries=el('div','m3in-held');
-    for (const [key,decision] of decisions) {
+    // On a fresh login the inbox order can differ from the return order.
+    // Keep timed questions ahead of local dismissals.
+    const ordered=Array.from(decisions).sort(([,a],[,b])=>a.until===b.until?0:a.until-b.until);
+    for (const [key,decision] of ordered) {
       const row=current.get(key);
       // Only a changed excerpt of the same turn proves an edit. A new ID,
       // an elapsed delay or a clipped prefix alone must not claim one.
@@ -2259,27 +2335,38 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const due=decision.until<=now;
       if (!due || !selected) first=Math.min(first,decision.until);
       const entry=el('div','m3in-person');
-      const when=due?'Пора вернуться':decision.until===Infinity?'Убрано':'До '+new Date(decision.until)
+      const when=due?'Пора вернуться':decision.until===Infinity?'Убрано':'До '+new Date(decision.serverUntil ?? decision.until)
         .toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'})+' МСК';
-      entry.append(el('span','',when+' · '+(row.name || 'Без имени')+' · '+channelLabel(row)),
-        button('m3in-undo',due?'Обновить список':'Вернуть',event=>{
-          if (!ideas || closed || busy || root.hidden || doc.hidden || event.detail>1 ||
+      if (!earliest && decision.until!==Infinity) earliest=when;
+      const person=el('div','');
+      person.append(el('strong','',row.name || 'Без имени'),el('small','',when+' · '+channelLabel(row)));
+      entry.append(person,
+        button('m3in-undo',due?'Обновить список':'Вернуть',async event=>{
+          if (!ideas || closed || busy || pendingDecision || root.hidden || doc.hidden || event.detail>1 ||
               !canUseList() || !postponed.contains(entry) || decisions.get(key)!==decision || (connect && !doc.hasFocus())) return;
           if (decision.until<=Date.now()) {
             if (!due && selected) return renderDecisions();
             if (!sheet && !hold && !chat.querySelector('dialog[open]')) loadList(selected || undefined);
             return;
           }
-          decisions.delete(key);
-          renderRows(undefined,true,row.id);
+          if (decision.serverUntil) {
+            if (!await saveDecision(row,'restore',event.currentTarget) || !ideas || !rows.includes(row)) return;
+          } else decisions.delete(key);
+          const restoreFocus=doc.activeElement===doc.body || entry.contains(doc.activeElement);
+          renderRows(undefined,true,row.id,!!sheet);
+          if (!restoreFocus || sheet || doc.querySelector('dialog[open],.m3-menu[open]')) return;
           const restored=visible.get(row);
           restored?.focus({preventScroll:true});
           restored?.scrollIntoView({block:'nearest'});
         }));
+      entry.lastElementChild.disabled=!!pendingDecision;
       entries.append(entry);
     }
     if (!ideas || !decisions.size) return;
-    summary.textContent='Отложенные и убранные ('+decisions.size+')';
+    const hasDelay=Array.from(decisions.values()).some(d=>d.until!==Infinity);
+    const hasDismissal=Array.from(decisions.values()).some(d=>d.until===Infinity);
+    summary.textContent=(hasDelay && hasDismissal?'Отложенные и убранные':hasDelay?'Отложенные':'Убранные')+' ('+decisions.size+')';
+    if (earliest) summary.append(el('small','m3in-soon',earliest));
     postponed.append(summary,entries);
     postponed.hidden=false;
     if (Number.isFinite(first)) wake=page.setTimeout(function returnDue(){
@@ -2288,7 +2375,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       // replied. Never leave another conversation or replace its editor.
       if (busy) return;
       if (selected) return renderDecisions();
-      if (sheet || hold || composingList() || doc.activeElement===search || doc.querySelector('dialog[open],.m3-menu[open]')) {
+      if (pendingDecision || sheet || hold || composingList() || doc.activeElement===search || doc.querySelector('dialog[open],.m3-menu[open]')) {
         wake=page.setTimeout(returnDue,1000);
         return;
       }
@@ -2525,10 +2612,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     notice.append(show);
   }
   // A filter change during composition must use the last committed query.
-  function renderRows(q=lastFilter?.query ?? '',restore=false,featuredId=restore?anchor:null) {
+  function renderRows(q=lastFilter?.query ?? '',restore=false,featuredId=restore?anchor:null,keepSheet=false) {
     if (closed || search.disabled) return;
     pendingQuery='';
-    dismissPreview();
+    if (!keepSheet) dismissPreview();
     list.querySelector('.m3in-return')?.classList.remove('m3in-return');
     const prior=lastFilter;
     lastFilter=filterRows(q,restore);
@@ -3364,6 +3451,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const query=composingList() ? lastFilter?.query ?? '' : normalize(search.value);
       if (rows.length) clearRows();
       rows=view.rows;
+      syncDeferrals();
       const seen=new Map();
       for (const row of rows) {
         const key=labelKey(row);
@@ -3412,6 +3500,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (closed) return;
     if (shell.parentNode!==root || (connect && (doc.hidden || !doc.hasFocus()))) return revoke();
     readAttachment=source.readAttachment;
+    changeDeferral=source.changeDeferral;
     recordGhost=source.recordGhost;
     ghostDiagnostics=typeof source.ghostObservation==='function';
     reader=createManager3Reader({...source,present,canWatch:row=>!closed && root.isConnected &&
@@ -3453,6 +3542,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   function loadList(returningFrom) {
     if (closed || busy || !reader || root.hidden || doc.hidden || (connect && !doc.hasFocus())) return;
+    if (pendingDecision) {
+      Object.assign(pendingDecision,{refresh:true,returningFrom,selected});
+      notice.textContent='Сохраняем изменение…';
+      return;
+    }
     anchor=selected?.id??null;
     selected=null;
     return reader.list('all',returningFrom);
@@ -3593,7 +3687,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       notice.textContent='Просмотр приостановлен.';
       admitWhenActive();
     } else {
-      start({currentSession,readInbox,readConversation,readAttachment});
+      start({currentSession,readInbox,readConversation,readAttachment,changeDeferral});
     }
   } catch {
     revoke();

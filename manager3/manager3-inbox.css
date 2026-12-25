@@ -169,8 +169,15 @@
 .m3in-limit{flex:1 0 100%;text-wrap:pretty}
 .m3in-decide button,.m3in-held button,.m3in-postponed summary{color:var(--green);font-weight:600;min-height:44px;padding:10px 4px;cursor:pointer}
 .m3in-decide .m3in-dismiss{color:var(--gray)}
+.m3in-decide button:disabled,.m3in-held button:disabled{opacity:.55;cursor:wait}
+.m3in .m3in-delay[aria-busy],.m3in .m3in-undo[aria-busy]{opacity:1;background:var(--mint);border-radius:10px}
 .m3in-postponed{padding:0 12px;font-size:14px;background:var(--pane);flex:none}
+.m3in-soon{display:inline-block;margin-inline-start:12px;font-variant-numeric:tabular-nums}
+.m3in-postponed[open] .m3in-soon{display:none}
 .m3in-held{overflow:auto;max-height:22dvh;overflow-wrap:anywhere}
+.m3in-held .m3in-person{padding:4px 0 6px 4px}
+.m3in-held .m3in-person+.m3in-person{border-top:1px solid var(--rule)}
+.m3in-held strong,.m3in-held small{display:block}
 .m3in-held button{flex:none}
 .m3in-more:hover{background:var(--pane)}
 .m3in-sheet{width:min(440px,100%);max-width:100%;max-height:80dvh;overflow:auto;overscroll-behavior:contain;

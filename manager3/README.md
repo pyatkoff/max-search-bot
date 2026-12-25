@@ -19,7 +19,7 @@ A manager can keep up to three separate trips for the same conversation. The cur
 - Managers see only their own and eligible unassigned conversations, subject to current group and regional visibility. Task deadlines are scoped to their assignee. Admins retain the project overview. Session proofs include the role, and role changes require fresh admission.
 - The HTML contains no account ID, CSRF, live transcript or private data. A direct template request is refused; the only protected presentation route rechecks the canonical session on each navigation/reload. Shared API permissions and CSRF remain unchanged. The static preview assets contain no privileged data.
 - The admitted shell replaces its history URL with /manager3/; reload follows the server admission again. BFCache restoration triggers fresh admission. This is not a new identity or API boundary for future live data. The same-origin POST to /manager/manager3-read.php with action session returns only the current admitted identity, existing CSRF and a session binding. Each inbox and conversation POST validates both values and checks the current project, role, visibility and session again after reads. A tab never silently adopts another login. Losing focus clears visible data and the next refresh uses the original binding. Without a local event, a server-side revocation is detected on the next request.
-- In bundled, v1 and v2 mode CORE owns reader.js and provides the default reader.css. The five passive modules ship as one SHA-256 addressed ES module. No customer data or credentials are embedded in the bundle. The CLI-only demo is a separate synthetic test fixture.
+- In bundled, v1 and v2 mode CORE owns reader.js and provides the default reader.css. The five modules ship as one SHA-256 addressed ES module. No customer data or credentials are embedded in the bundle. The CLI-only demo is a separate synthetic test fixture.
 
 ## Bundled features and independent changes
 
@@ -38,10 +38,32 @@ The shortcut never inserts Ghost. Topic labels are local hints and do not
 change ranking, deadlines, ownership or booking status.
 
 The editor keeps the question and preview action visible while the trip
-controls scroll. On very short screens the whole dialog scrolls. A 15-minute
-deferral or dismissal belongs to this admitted window and question only.
-The return time uses Moscow time. Losing focus clears these choices along
-with drafts, and returning requires a new read.
+controls scroll. On very short screens the whole dialog scrolls.
+
+### Personal Ideas deferrals
+
+With migration `127_manager3_idea_deferrals.sql` and the matching APP and
+reader, “Отложить на 15 мин” saves a personal deadline for this question.
+The same manager sees the remaining time on the next admitted inbox read,
+including on another device. Sign-in never extends the original deadline.
+The UI shows the server deadline in Moscow time. “Вернуть” ends it early.
+Losing focus still clears the screen, local dismissals (“Убрать идею”) and
+drafts. No personal decisions are stored in browser storage.
+
+Only recent reply suggestions on the admitted page qualify. The server
+checks the full question, owner, channel and task deadline. A new or edited
+question, a due task or an unassigned conversation cannot be hidden by
+an earlier deferral. Changes on another device take effect on a fresh read.
+The inbox stays read-only. Only the explicit same-origin POST to
+`/manager/manager3-deferral.php` writes a preference after checking admission,
+CSRF, the session binding and a version tied to that session. Each manager
+and conversation pair retains one fingerprint, revision and expiry, without
+message or draft text. Expiry and restore keep the revision to reject stale
+requests. A lost response calls for a fresh read without replaying the POST.
+
+An older reader or a server without the optional inbox fields (including
+before migration 127) keeps the window-only behaviour. The UI explains
+when a deferral is temporary.
 
 Develop and test UI and PHP changes independently using the routes below.
 When an accepted change becomes part of the baseline, port its reviewed

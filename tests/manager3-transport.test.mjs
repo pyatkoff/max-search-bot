@@ -208,6 +208,36 @@ test('admission keeps the binding in memory only and never silently renews it',a
   assert.equal(calls.length,1);
 });
 
+test('only an explicit and current deferral can be written, even if cancellation arrives while decoding',async()=>{
+  const {actorId,csrf,binding}=session();
+  const lifetime=new AbortController(), userAction=new AbortController();
+  const input={action:'defer',conversation_id:101,version:'1'.repeat(64)};
+  const counts={writes:0,denials:0};
+  const api=await connectManager3({signal:lifetime.signal,onDenied:()=>counts.denials++,fetchImpl:(path,options)=>{
+    if(path==='/manager/manager3-read.php')return response({ok:true,actorId,csrf,binding});
+    counts.writes++;
+    assert.equal(path,'/manager/manager3-deferral.php');
+    assert.deepEqual(JSON.parse(options.body),{...input,csrf});
+    assert.deepEqual([options.mode,options.redirect,options.referrerPolicy],['same-origin','error','origin']);
+    const r=response({ok:true,viewer_id:actorId,defer_version:'2'.repeat(64),defer_now:1000,defer_until:1900});
+    const json=r.json.bind(r);
+    r.json=async()=>{const result=await json();userAction.abort();return result};
+    return r;
+  }});
+  const unconfirmed=/^Error: manager3_deferral_unconfirmed$/;
+  for(const extra of [{action:'dismiss'},{conversation_id:0},{version:'old'},{text:'PRIVATE'},{until:0}]){
+    await assert.rejects(api.changeDeferral({...input,...extra},userAction.signal),unconfirmed);
+  }
+  assert.equal(counts.writes,0);
+  await assert.rejects(api.changeDeferral(input,userAction.signal),unconfirmed);
+  assert.equal(userAction.signal.aborted,true);
+  await assert.rejects(api.changeDeferral(input,userAction.signal),unconfirmed);
+  lifetime.abort();
+  await assert.rejects(api.changeDeferral(input,new AbortController().signal),unconfirmed);
+  assert.deepEqual(counts,{writes:1,denials:0});
+  assert.equal(createManager3Transport({currentSession:session}).changeDeferral,undefined);
+});
+
 async function watchSession(reply,version='1',diagnostics=null) {
   const {actorId,csrf,binding}=session(), lifetime=new AbortController(), calls=[];
   let denials=0;

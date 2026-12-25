@@ -1,4 +1,4 @@
-import {manager3DecisionLabel, latestQuestion} from './manager3-reader.mjs';
+import {manager3DecisionLabel, latestQuestion, parseIdeaDeferral} from './manager3-reader.mjs';
 
 // The watch and ordinary read adapter share receipts only inside one admitted
 // connection. Never look up a transcript by conversation ID alone.
@@ -352,6 +352,54 @@ function manager3GhostEvents({signal,fetchImpl,onDenied,currentSession,observati
   };
 }
 
+// Explicit personal preference only. The passive transport has no write method.
+// An ambiguous outcome must be reconciled by reading the inbox, never by replay.
+function manager3Deferrals({currentSession,fetchImpl,onDenied,signal:lifetime}) {
+  return async (input,signal)=>{
+    try {
+      requireFields(input,['action','conversation_id','version']);
+      const {action,conversation_id,version}=input;
+      if (!['defer','restore'].includes(action) || !Number.isSafeInteger(conversation_id) || conversation_id<1 ||
+          typeof version!=='string' || !/^[a-f0-9]{64}$/.test(version)) unavailable();
+      const session=currentSession();
+      const {actorId,csrf,binding}=admission(session);
+      function check() {
+        lifetime.throwIfAborted();
+        signal.throwIfAborted();
+        if (currentSession()!==session) unavailable();
+      }
+      check();
+      const response=await fetchImpl('/manager/manager3-deferral.php',{
+        method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
+        // WebKit can otherwise send Origin: null under the shell's no-referrer
+        // policy. This same-origin request never discloses a path or query.
+        referrerPolicy:'origin',
+        headers:{'Content-Type':'application/json','X-Manager3-Deferral':'1','X-Manager3-Binding':binding},
+        body:JSON.stringify({action,conversation_id,version,csrf}),signal
+      });
+      check();
+      if (response.status===401 || response.status===403) {
+        onDenied?.();
+        unavailable();
+      }
+      if (response.status===409) return null;
+      requirePrivateJson(response);
+      const result=await response.json();
+      check();
+      if (result?.ok===true && result.viewer_id!==actorId) {
+        onDenied?.();
+        unavailable();
+      }
+      requireFields(result,['ok','viewer_id','defer_version','defer_until','defer_now']);
+      const state=parseIdeaDeferral(result);
+      if (result.ok!==true || !state || state.version===version || (action==='defer')!==!!state.until) unavailable();
+      return state;
+    } catch {
+      throw new Error('manager3_deferral_unconfirmed');
+    }
+  };
+}
+
 // Called once for an admitted page, after installing the revocation listener.
 // No session ID, cookie access, URL parameters or cached credentials.
 export async function connectManager3({signal,fetchImpl=globalThis.fetch,onDenied}) {
@@ -380,7 +428,7 @@ export async function connectManager3({signal,fetchImpl=globalThis.fetch,onDenie
       options.observations=new WeakMap();
     }
     const recordGhost=manager3GhostEvents(options);
-    const source={currentSession,recordGhost,...manager3ReadAdapter(options,live)};
+    const source={currentSession,recordGhost,changeDeferral:manager3Deferrals(options),...manager3ReadAdapter(options,live)};
     if (diagnostics) source.ghostObservation=(result,messageId)=>{
       const read=options.ownerReads.get(result);
       if (!read || read.messageId!==messageId || read.signal.aborted || signal.aborted || !Number.isSafeInteger(messageId) || messageId<1) return;

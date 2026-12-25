@@ -9,6 +9,8 @@ require_once __DIR__.'/ManagerCallbackPresentationService.php';
 /** One ranked, read-only first page. No personal filters, tickets, drafts or read receipts. */
 final class Manager3InboxSnapshot
 {
+    public const DEFERRAL_SECONDS = 900;
+
     public static function fromSession(string $csrf): ?array
     {
         $sessionActor = Manager3ReadAccess::sessionActor($csrf);
@@ -31,12 +33,14 @@ final class Manager3InboxSnapshot
             $cutoff = gmdate('Y-m-d H:i:s');
             $visible = self::page($pdo, $actor, $role, $cutoff);
             $portraits=($avatars ?? new ManagerCustomerAvatarService())->cachedThumbnails($visible);
+            $decisions = self::decisions($pdo, $actor, $visible);
             if ($sessionActor() !== $actor
                 || $pdo->inTransaction() || !self::stillOpen($pdo, $visible, $role === 'manager' ? $actor : null, $cutoff)
                 || ($role === 'manager' && ManagerConversationAccessPolicy::visibleRows($actor, $visible) !== $visible)
                 || Manager3ReadAccess::role($actor) !== $role) return null;
             // Keep the original dialogue order. Ideas ranks this same admitted page locally.
             $rows = [];
+            $now = time();
             foreach (array_slice($visible, 0, 100) as $row) {
                 $reason = $row['due'] !== null ? 'task_due' : ($row['manager_id'] === null ? 'unassigned' : 'recent');
                 [$preview, $reply] = self::preview($row);
@@ -60,6 +64,10 @@ final class Manager3InboxSnapshot
                 // An identical question sent again is a new turn. No extra query.
                 if ($next === 'reply' && (int)$row['message_id'] > 0 && (int)$row['message_id'] <= 9007199254740991) {
                     $entry['latest_message_id'] = (int)$row['message_id'];
+                    if ($reason === 'recent' && $decisions !== null) {
+                        [, $fields] = self::deferral($actor, $role, $row, $decisions[$entry['id']] ?? null, $now);
+                        $entry += $fields;
+                    }
                 }
                 if (isset($portraits[$entry['id']])) $entry['portrait']=$portraits[$entry['id']];
                 $rows[]=$entry;
@@ -70,12 +78,61 @@ final class Manager3InboxSnapshot
         }
     }
 
+    /** One optional read per page. Never create or expire preferences on a read. */
+    private static function decisions(PDO $pdo, int $actor, array $page): ?array
+    {
+        $ids = array_column(array_slice($page, 0, 100), 'id');
+        if (!$ids) return [];
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        try {
+            $q = $pdo->prepare("SELECT conversation_id,question_hash,revision,until_utc
+                FROM manager3_idea_deferrals WHERE manager_id=? AND conversation_id IN ($marks)");
+            $q->execute([$actor, ...$ids]);
+            return array_column($q->fetchAll(PDO::FETCH_ASSOC), null, 'conversation_id');
+        } catch (PDOException $error) {
+            // An APP upgrade may precede the additive migration.
+            if ($error->getCode() === '42S02'
+                || str_contains($error->getMessage(), 'no such table: manager3_idea_deferrals')) return null;
+            throw $error;
+        }
+    }
+
+    /** Shared with the locking read. Only SQLite fixtures hash long text in PHP. */
+    public static function messageColumns(PDO $pdo): string
+    {
+        $digest = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+            ? 'm.text AS question_body' : 'SHA2(m.text,256) AS question_digest';
+        return "m.id AS message_id,m.created_at,m.direction,m.sender_type,m.channel AS message_channel,
+            SUBSTR(m.metadata_json,1,4097) AS metadata_json,$digest";
+    }
+
+    /** @return array{string,array} Private durable fingerprint and a session-bound wire projection. */
+    public static function deferral(int $actor, string $role, array $row, ?array $decision, int $now): array
+    {
+        // Eligible metadata is complete: preview() rejects anything over 4096 bytes.
+        $digest = $row['question_digest'] ?? hash('sha256', $row['question_body']);
+        $question = hash('sha256', json_encode(['manager3-question-v1', $actor, $role,
+            $row['id'], $row['project_key'], $row['channel'], $row['manager_id'], $row['source_id'],
+            $row['customer_id'], $row['customer_channel_id'], $row['message_id'], $row['message_channel'],
+            $row['direction'], $row['sender_type'], $row['created_at'], $digest, $row['metadata_json'],
+            $row['next_deadline']], JSON_THROW_ON_ERROR));
+        $until = (int)($decision['until_utc'] ?? 0);
+        if ($until <= $now || $until > $now + self::DEFERRAL_SECONDS
+            || $question !== $decision['question_hash']) $until = 0;
+        // Retain the revision after restore, expiration and a new question (no ABA).
+        $revision = (int)($decision['revision'] ?? 0);
+        $version = hash_hmac('sha256', "manager3-idea-v1|$question|$revision|$until", session_id());
+        return [$question, ['defer_version'=>$version, 'defer_until'=>$until, 'defer_now'=>$now]];
+    }
+
     private static function page(PDO $pdo, int $actor, string $role, string $cutoff): array
     {
         // Customer existence affects eligibility. Only resolve the optional working
         // name and last message for the ranked page, including its overflow row.
         // Use one snapshot for task state, overflow and content. Activity is not wait time.
         $open = Manager3ReadAccess::openPredicate($pdo);
+        $message = self::messageColumns($pdo);
+        $deadlineOwner = $role === 'manager' ? ' AND lt.assigned_manager_id=c.manager_id' : '';
         $taskOwner = '';
         $params = [];
         if ($role === 'manager') {
@@ -90,8 +147,9 @@ final class Manager3InboxSnapshot
             COALESCE(c.last_message_at,c.started_at) DESC, c.id DESC";
         $sql = "SELECT c.id,c.project_key,c.channel,c.source_id,c.customer_id,c.manager_id,c.status,
                 c.started_at,c.last_message_at,c.due,c.customer_channel_id,cc.external_user_id,COALESCE(cn.working_name,c.display_name) AS display_name,
-                c.activity_band, m.id AS message_id,m.created_at,m.direction,m.sender_type,SUBSTR(m.text,1,240) AS text,
-                SUBSTR(m.metadata_json,1,4097) AS metadata_json
+                c.activity_band,$message,SUBSTR(m.text,1,240) AS text,
+                (SELECT MIN(lt.due_at_utc) FROM lead_tasks lt WHERE lt.conversation_id=c.id
+                    AND lt.status='open'$deadlineOwner) AS next_deadline
             FROM (
                 SELECT c.id,c.project_key,c.channel,c.source_id,c.customer_id,c.manager_id,c.status,
                     c.started_at,c.last_message_at,t.due,c.customer_channel_id,cu.display_name,

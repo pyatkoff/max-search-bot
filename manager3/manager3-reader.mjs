@@ -30,6 +30,15 @@ const reasons = new Map([
   ['recent', 'Последняя активность']
 ]);
 
+// Optional personal setting. Neither malformed data nor an old server may
+// hide a question. Use the server clock even when the device is misconfigured.
+export function parseIdeaDeferral({defer_version:version,defer_until:until,defer_now:now}) {
+  if (typeof version!=='string' || !/^[a-f0-9]{64}$/.test(version) ||
+      !Number.isSafeInteger(now) || now<1 || now>253402299899 ||
+      !Number.isSafeInteger(until) || (until!==0 && (until<=now || until-now>900))) return null;
+  return Object.freeze({version,until,now});
+}
+
 function inbox(result) {
   requireValid(result.has_more === undefined || typeof result.has_more === 'boolean');
   requireValid(Array.isArray(result.conversations) && result.conversations.length <= 100);
@@ -57,6 +66,10 @@ function inbox(result) {
       if (row.latest_message_id !== undefined) {
         requireValid(item.action === 'reply' || item.action === 'task');
         item.latest = positiveId(row.latest_message_id);
+        if (item.action==='reply' && item.priority==='recent') {
+          const setting=parseIdeaDeferral(row);
+          if (setting) item.deferral=setting;
+        }
       }
     }
     // No provider URLs, SVG, remote fallbacks or persistent profile cache.
