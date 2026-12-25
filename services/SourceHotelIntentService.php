@@ -2,7 +2,6 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/ConversationDb.php';
-require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/ProjectConfig.php';
 
 /** A tourist's explicit hotel choice, separate from attribution and trip needs. */
@@ -43,14 +42,14 @@ final class SourceHotelIntentService
     private const LATEST_ENTRY = " FROM conversation_events WHERE conversation_id=? AND event_type IN ('channel_post_entry','max2_catalog_entry') ORDER BY id DESC LIMIT 1";
 
     /** null means no catalog boundary. A damaged catalog receipt still blocks older posts. */
-    private static function catalogReceipt(int $conversationId, ?int &$recordedAt = null): ?array
+    private static function catalogReceipt(int $conversationId, ?string &$receiptJson = null): ?array
     {
         $q = ConversationDb::connection()->prepare("SELECT id,event_type,actor_type,payload_json".self::LATEST_ENTRY);
         $q->execute([$conversationId]);
         $event = $q->fetch();
         if (!$event || $event['event_type'] !== 'max2_catalog_entry') return null;
-        $recordedAt = ConversationRecordClock::read($event['payload_json']);
-        $payload = json_decode((string)$event['payload_json'], true);
+        $receiptJson = (string)$event['payload_json'];
+        $payload = json_decode($receiptJson, true);
         if ($event['actor_type'] !== 'system' || !is_string($payload['catalog_entry_id'] ?? null)
             || !preg_match('/\A[1-9][0-9]{0,19}\z/D', $payload['catalog_entry_id'])
             || !is_string($payload['offer_id'] ?? null)) return [];
@@ -63,8 +62,10 @@ final class SourceHotelIntentService
 
     public static function catalogReturnClock(int $conversationId, string $entryId, string $offer): ?int
     {
-        $receipt = self::catalogReceipt($conversationId, $recordedAt);
-        return $receipt && $receipt['catalog_entry_id'] === $entryId && $receipt['offer_id'] === $offer ? $recordedAt : null;
+        $receipt = self::catalogReceipt($conversationId, $receiptJson);
+        if (!$receipt || $receipt['catalog_entry_id'] !== $entryId || $receipt['offer_id'] !== $offer) return null;
+        require_once __DIR__.'/ConversationRecordClock.php';
+        return ConversationRecordClock::read($receiptJson);
     }
 
     public static function blocksPost(int $conversationId): bool

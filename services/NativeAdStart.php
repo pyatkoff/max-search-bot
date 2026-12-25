@@ -14,9 +14,12 @@ final class NativeAdStart
     {
         $message = $update['message'] ?? [];
         if ($platform === 'telegram') {
-            if (($message['chat']['type'] ?? '') !== 'private' || (string)($message['chat']['id'] ?? '') !== (string)$chatId
+            if (($message['chat']['type'] ?? 'private') !== 'private' || $chatId <= 0
+                || (string)($message['chat']['id'] ?? '') !== (string)$chatId
                 || !empty($message['from']['is_bot']) || !isset($message['text'])
                 || isset($message['forward_origin']) || isset($message['forward_date']) || isset($message['sender_chat'])) return true;
+            // Legacy envelopes can still start a dialogue, but cannot prove a private return.
+            if (!isset($message['chat']['type'])) return $handle(false, 0);
             // message_id is ordered within this chat even after a long break in bot updates.
             $stamp = $message['message_id'] ?? null;
         } else {
