@@ -29,6 +29,20 @@ same name on one channel by conversation number. The bundled HTTP handler
 reports the read API version in `X-Manager3-Contract`. These features ship
 with APP even when both registries select `bundled`.
 
+On wide screens, paging through Ideas uses only the visible inbox excerpts.
+Selecting a row opens its history. For a fresh question with an uncut excerpt,
+the separate reply button opens a local draft after a fresh conversation read
+confirms the channel, conversation, last customer message ID and exact text.
+If another message arrived or the text changed, review the history first.
+The shortcut never inserts Ghost. Topic labels are local hints and do not
+change ranking, deadlines, ownership or booking status.
+
+The editor keeps the question and preview action visible while the trip
+controls scroll. On very short screens the whole dialog scrolls. A 15-minute
+deferral or dismissal belongs to this admitted window and question only.
+The return time uses Moscow time. Losing focus clears these choices along
+with drafts, and returning requires a new read.
+
 Develop and test UI and PHP changes independently using the routes below.
 When an accepted change becomes part of the baseline, port its reviewed
 source and regression tests in an ordinary APP PR. Keep the independent

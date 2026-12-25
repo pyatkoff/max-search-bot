@@ -64,6 +64,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     node.addEventListener('click',run);
     return node;
   }
+  function icon(path) {
+    const ns='http://www.w3.org/2000/svg';
+    const svg=doc.createElementNS(ns,'svg'), line=doc.createElementNS(ns,'path');
+    svg.setAttribute('viewBox','0 0 24 24');
+    svg.setAttribute('aria-hidden','true');
+    line.setAttribute('d',path);
+    svg.append(line);
+    return svg;
+  }
   const shell=el('section','m3in'), side=el('aside','m3in-side'), chat=el('section','m3in-chat');
   const nav=doc.querySelector('.m3-nav');
   let ideas=doc.body.dataset.view==='ideas';
@@ -90,6 +99,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     selectedChannel=channelFilter.value;
     renderRows();
   });
+  reload.prepend(icon('M20 6v5h-5 M20 11a8 8 0 1 0-2 6'));
   bar.append(title,channelFilter,reload);
   const search=el('input','m3in-search');
   search.type='search';
@@ -100,7 +110,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   notice.setAttribute('role','status');
   const postponed=el('details','m3in-postponed');
   postponed.hidden=true;
-  side.append(bar,search,notice,postponed,list);
+  const searchBox=el('div','m3in-query');
+  searchBox.append(icon('M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6'),search);
+  side.append(bar,searchBox,notice,postponed,list);
   chat.setAttribute('aria-label','Переписка');
   chat.tabIndex=-1;
   shell.append(side,chat);
@@ -169,6 +181,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (item) {
         item.querySelector('.m3in-person small').textContent=channelLabel(row);
         item.nextElementSibling.setAttribute('aria-label',previewLabel(row));
+        item.parentElement.querySelector('.m3in-reply')?.setAttribute('aria-label',replyLabel(row));
       }
       if (sheet?.row===row) sheet.provider.textContent=channelLabel(row);
     }
@@ -955,7 +968,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     person.title=name;
     recipient.append(person,el('span','',' · '+destination));
     identity.append(recipient,tripName);
-    const content=el('div','m3in-draft-scroll');
+    const origin=el('div','m3in-origin'), excerpt=el('p','m3in-question');
+    const content=el('div','m3in-draft-scroll'), actions=el('div','m3in-draft-actions');
     const bar=el('div','m3in-journey'), pick=el('select',''), label=el('input','');
     pick.setAttribute('aria-label','Поездка');
     label.setAttribute('aria-label','Название поездки');
@@ -1032,7 +1046,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     });
     function load(reviewPlan=false) {
       const item=current();
-      editor=composeJourney(item,row,body,set.items.length>1,finish,()=>active() && item===current());
+      editor=composeJourney(item,row,body,actions,set.items.length>1,finish,()=>active() && item===current());
       showLink();
       editor.sync(scopedGhost(),changed);
       editor.restore(reviewPlan);
@@ -1054,22 +1068,80 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       editor.leave();
       if (!label.hidden) current().name=label.value.trim();
       endRename();
+      stopSizing();
       dialog.close();
       dialog.remove();
       layout?.resume();
     }
     top.append(identity,button('','К диалогу',finish));
     bar.append(pick,label,rename);
-    dialog.append(top,content);
+    // Keep the question and the action outside the scrolling trip controls.
+    // The question has its own scrollport for arbitrarily long messages.
+    const expand=button('m3in-expand','',()=>{
+      if (active()) expandQuestion(expand.getAttribute('aria-expanded')!=='true');
+    });
+    function expandQuestion(expanded) {
+      expand.setAttribute('aria-expanded',String(expanded));
+      expand.setAttribute('aria-label',expanded?'Свернуть вопрос':'Развернуть вопрос');
+      origin.classList.toggle('m3in-expanded',expanded);
+    }
+    origin.append(excerpt,expand);
+    excerpt.id='m3in-current-question';
+    expand.setAttribute('aria-controls',excerpt.id);
+    excerpt.setAttribute('role','region');
+    excerpt.setAttribute('aria-label','Последняя реплика туриста');
+    dialog.append(top,origin,content,actions,el('small','m3in-privacy','Без отправки. При уходе из окна черновики удалятся.'));
+    const resize=new page.ResizeObserver(()=>{
+      if (!active()) return;
+      const clipped=excerpt.scrollHeight>excerpt.clientHeight+1;
+      excerpt.tabIndex=clipped?0:-1;
+      if (!origin.classList.contains('m3in-expanded')) expand.hidden=!clipped;
+      if (content.contains(doc.activeElement)) {
+        doc.activeElement.scrollIntoView({block:'nearest'});
+        editor?.reveal();
+      }
+    });
+    // Some mobile keyboards shrink only the visual viewport. Keep native
+    // zoom and panning intact when the user has magnified the page.
+    const viewport=page.visualViewport;
+    function fit() {
+      const keyboard=viewport?.scale===1 && viewport.height<page.innerHeight-1;
+      const height=keyboard?viewport.height:page.innerHeight;
+      dialog.style.setProperty('--editor-height',keyboard?height+'px':'');
+      dialog.style.top=keyboard?viewport.offsetTop+'px':'';
+      dialog.style.bottom=keyboard?Math.max(0,page.innerHeight-viewport.height-viewport.offsetTop)+'px':'';
+      dialog.classList.toggle('m3in-compact',height<=520);
+      dialog.classList.toggle('m3in-short',height<360);
+    }
+    function stopSizing() {
+      resize.disconnect();
+      (viewport||page).removeEventListener('resize',fit);
+      viewport?.removeEventListener('scroll',fit);
+    }
     function showQuestion() {
-      for (const old of content.querySelectorAll(':scope > .m3in-question,:scope > .m3in-files')) old.remove();
-      const current=doc.createDocumentFragment();
-      if (question) current.append(el('p','m3in-question',question.text || (question.attachment?'Вложение':'Сообщение без текста')));
-      if (question?.files) media.add(current,question,false);
-      content.prepend(current);
+      for (const old of content.querySelectorAll(':scope > .m3in-files')) old.remove();
+      origin.hidden=!question;
+      expandQuestion(false);
+      expand.hidden=true;
+      excerpt.textContent=question?(question.text || (question.attachment?'Вложение':'Сообщение без текста')):'';
+      excerpt.scrollTop=0;
+      if (question?.files) {
+        const files=doc.createDocumentFragment();
+        media.add(files,question,false);
+        content.prepend(files);
+      }
+      if (active()) {
+        resize.unobserve(origin);
+        resize.observe(origin);
+      }
     }
     showQuestion();
-    content.append(bar,bind,body,el('small','','Без отправки. При уходе из окна черновики удалятся.'));
+    content.append(bar,bind,body);
+    // WebKit can stop scrolling as soon as the caret, but not the field,
+    // is visible when the dialog itself is the scrollable container.
+    dialog.addEventListener('focusin',event=>{
+      if (dialog.classList.contains('m3in-short')) event.target.scrollIntoView({block:'nearest'});
+    });
     dialog.addEventListener('cancel',event=>{event.preventDefault();finish()});
     function show(index,action) {
       if (closed || root.hidden || doc.hidden || rendered!==messages || row!==selected || dialog.open) return;
@@ -1082,7 +1154,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       journeys.set(key,set);
       choices();
       chat.append(dialog);
+      fit();
       dialog.showModal();
+      (viewport||page).addEventListener('resize',fit);
+      viewport?.addEventListener('scroll',fit);
+      resize.observe(origin);
+      resize.observe(content);
       layout?.pause();
       if (editor) editor.restore();
       else load(action==='plan');
@@ -1111,7 +1188,18 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         doc.activeElement.scrollIntoView({block:'nearest'});
       }
     }
-    return {resumeTrip:show,advise,refresh(view,footer) {
+    function openReply() {
+      // The inbox excerpt is only an invitation. A newer turn, a reply by a
+      // colleague or an edit in place must be read before starting a draft.
+      if (changed || !question || question.id!==row.latest || question.text!==row.preview ||
+          question!==messages.at(-1)) {
+        footer.querySelector('[role=status]').textContent='Диалог изменился';
+        return;
+      }
+      open.focus({preventScroll:true});
+      show();
+    }
+    return {resumeTrip:show,openReply,advise,refresh(view,footer) {
       advise();
       // The recipient is unchanged. Keep the actual controls, selection and
       // unfinished trip inputs, but no link or confirmation from the old turn.
@@ -1133,6 +1221,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       showLink();
       editor?.sync(scopedGhost(),changed,live);
     },destroy() {
+      stopSizing();
       editor?.destroy();
       if (dialog.open) dialog.close();
       label.value='';
@@ -1169,7 +1258,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   }
   // Recreate all editing controls on an explicit trip change. Native undo
   // history, pending events and an untouched Ghost must not cross trips.
-  function composeJourney(item,row,body,multiple,finish,isCurrent) {
+  function composeJourney(item,row,body,actions,multiple,finish,isCurrent) {
     let suggestion=null, changed=false, review=!!item.draft, inserted=false;
     let field=el('textarea',''), ghostHistory=false, composing=false, replacedDuringInput=false;
     field.setAttribute('aria-label','Ответ туристу');
@@ -1222,6 +1311,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     function selectAnswer(start,end,direction) {
       field.setSelectionRange(start,end,direction);
       if (doc.activeElement===field) field.scrollIntoView({block:'nearest'});
+      reveal();
+    }
+    function reveal() {
+      if (doc.activeElement!==field || composing) return;
       if (field.scrollHeight<=field.clientHeight) return;
       // Selection alone does not reveal the active line in a textarea.
       // Measure at the current width so a restored draft can reflow. Never
@@ -1229,7 +1322,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       const measure=el('textarea','m3in-measure');
       measure.autocomplete='off';
       measure.spellcheck=false;
-      measure.value=field.value.slice(0,direction==='backward'?start:end);
+      measure.value=field.value.slice(0,field.selectionDirection==='backward'?field.selectionStart:field.selectionEnd);
       body.append(measure);
       field.scrollTop=measure.scrollHeight-field.clientHeight/2;
       measure.value='';
@@ -1385,7 +1478,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     // The control survives an automatic refresh. Never retarget a held
     // pointer or key to a new proposal, even when both texts are identical.
     let version=0, pressed=null;
-    const insert=button('','Вставить Ghost',event=>{
+    const insert=button('m3in-insert','Вставить Ghost',event=>{
       const start=pressed;
       pressed=null;
       // Assistive activation can produce a click without a preceding press.
@@ -1449,6 +1542,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
         field.hidden=true;
         proposeNext();
         update();
+        preview.focus({preventScroll:true});
+        preview.scrollIntoView({block:'start'});
       } else returnToDraft();
     });
     function leave() {
@@ -1459,7 +1554,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       edit();
       note.textContent=receipt.textContent=idea.textContent=field.value='';
     }
-    body.append(compare,difference,idea,insert,trip.toggle,trip.panel,receipt,note,locate,field,omit,kept,backToDraft,confirmText,only,preview,check,advance);
+    const tools=el('div','m3in-draft-tools');
+    tools.append(compare,difference,idea,insert,trip.toggle);
+    body.append(tools,trip.panel,receipt,note,locate,field,omit,kept,backToDraft,confirmText,only,preview,advance);
+    actions.append(check);
     function bindField() {
       field.addEventListener('input',onInput);
       field.addEventListener('compositionend',endComposition);
@@ -1556,7 +1654,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       // editor viewport. Keep the native caret, selection and undo stack.
       if (live && !idea.hidden && doc.activeElement===field) field.scrollIntoView({block:'nearest'});
     }
-    return {sync,restore,leave,destroy() {
+    return {sync,restore,leave,reveal,destroy() {
       if (active()) leave();
       else trip.close();
       resetPartial();
@@ -1564,6 +1662,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       note.textContent='';
       field.value=preview.textContent=receipt.textContent=idea.textContent='';
       body.replaceChildren();
+      actions.replaceChildren();
     }};
   }
   // Keep the only copy of each loaded file in this transcript. A thumbnail
@@ -2058,13 +2157,53 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (row.action!=='reply' && !row.freshQuestion) return ['Посмотреть переписку','Последняя активность'];
     const text=normalize(row.preview);
     if (/(?:перезвоните|позвоните|можно мне перезвонить|давайте созвонимся)/u.test(text)
-        && !/(?:^|[^\p{L}])(?:не |без |уже |в \d|после \d)/u.test(text)) {
-      return ['Договориться о звонке','Просьба о звонке'];
+        && !/(?:^|[^\p{L}])(?:не |без |уже )/u.test(text)) {
+      return [/(?:в |после )\d/u.test(text)?'Проверить время звонка':'Договориться о звонке','Просьба о звонке'];
     }
     if (/(?:подберите|помогите подобрать|посоветуйте отель)/u.test(text)) {
       return ['Уточнить пожелания','Запрос на подбор'];
     }
+    // These are prompts to check the question, never a booking state or a
+    // price. Keep ambiguous and negative intent out of the booking shortcut.
+    if (/(?:^|[.!?]\s*)(?:мы )?(?:хочу|хотим|готовы|готова?) забронировать(?:\s|[.!?]|$)/u.test(text)
+        && !/(?:^|[^\p{L}])(?:не|передумал[аи]?|отмена|отменить)(?:[^\p{L}]|$)/u.test(text)) {
+      return ['Проверить условия брони','Бронирование'];
+    }
+    if (/(?:багаж|чемодан|ручн(?:ая|ой|ую) клад)/u.test(text)) return ['Уточнить условия провоза багажа','Багаж'];
+    if (/(?:стоимост|сколько стоит|какая цена|итоговая цена|проверить цену)/u.test(text)) {
+      return ['Проверить полную стоимость','Цена тура'];
+    }
+    if (/(?:вылет|перелет|прям(?:ой|ого|ые) рейс)/u.test(text)) return ['Уточнить условия перелёта','Перелёт'];
     return ['Подготовить ответ','Написал турист'];
+  }
+  function canReply(row) {
+    // At 240 characters the page may contain only a prefix. Never present
+    // that as the complete question for the shortcut.
+    return row.action==='reply' && row.freshQuestion && row.latest && !thanksOnly(row) &&
+      row.preview.trim() && Array.from(row.preview).length<240;
+  }
+  function replyLabel(row) {
+    return 'Ответить — '+(row.name||'Без имени')+' · '+channelLabel(row);
+  }
+  function replyButton(row,item,cls,label) {
+    const reply=button(cls,label,async event=>{
+      if (event.detail>1 || closed || busy || sheet || !ideas || !shell.contains(reply) ||
+          visible.get(row)!==item || (connect && !doc.hasFocus())) return;
+      if (!await openRow(row,item) || row!==selected || closed || !ideas || !root.isConnected ||
+          root.hidden || doc.hidden || visible.get(row)!==item || (connect && !doc.hasFocus()) ||
+          doc.querySelector('dialog[open],.m3-menu[open]')) return;
+      // Never pull focus back from a search, another row or navigation.
+      const focused=doc.activeElement;
+      if (focused!==doc.body && focused!==reply && focused!==chat.querySelector('h2')) return;
+      composer?.openReply();
+    });
+    if (cls==='m3in-reply') {
+      reply.setAttribute('aria-label',replyLabel(row));
+      reply.prepend(icon('M10 5 3 11l7 6 M3 11h10q8 0 8 9'));
+    } else reply.append(icon('M4 12h16 M14 6l6 6-6 6'));
+    reply.disabled=busy;
+    reply.setAttribute('aria-haspopup','dialog');
+    return reply;
   }
   // Private to this admitted tab and this question. Never snooze a task,
   // an unassigned contact, or a later question from the same person.
@@ -2082,10 +2221,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       // alongside it in this session, never the full row or transcript.
       decisions.set(draftKey(row),{latest:row.latest,preview:row.preview,until:minutes ? Date.now()+minutes*60000 : Infinity});
       postponed.open=true;
-      renderRows(undefined,true);
+      const order=Array.from(visible.keys()), index=order.indexOf(row);
+      renderRows(undefined,true,(order[index+1] || order[index-1])?.id);
     }
-    controls.append(button('m3in-delay','Отложить на 15 мин',event=>decide(event,15)),
-      button('m3in-dismiss','Убрать идею',event=>decide(event,0)));
+    const delay=button('m3in-delay','Отложить на 15 мин',event=>decide(event,15));
+    const dismiss=button('m3in-dismiss','Убрать идею',event=>decide(event,0));
+    delay.prepend(icon('M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l3 2'));
+    dismiss.prepend(icon('M6 6l12 12 M18 6 6 18'));
+    controls.append(delay,dismiss,el('small','m3in-limit','При уходе из окна отложенные и убранные идеи вернутся.'));
     parent.append(controls);
   }
   function resetDecisionsView() {
@@ -2117,7 +2260,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (!due || !selected) first=Math.min(first,decision.until);
       const entry=el('div','m3in-person');
       const when=due?'Пора вернуться':decision.until===Infinity?'Убрано':'До '+new Date(decision.until)
-        .toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+        .toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'})+' МСК';
       entry.append(el('span','',when+' · '+(row.name || 'Без имени')+' · '+channelLabel(row)),
         button('m3in-undo',due?'Обновить список':'Вернуть',event=>{
           if (!ideas || closed || busy || root.hidden || doc.hidden || event.detail>1 ||
@@ -2128,8 +2271,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
             return;
           }
           decisions.delete(key);
-          renderRows(undefined,true);
-          visible.get(row)?.focus({preventScroll:true});
+          renderRows(undefined,true,row.id);
+          const restored=visible.get(row);
+          restored?.focus({preventScroll:true});
+          restored?.scrollIntoView({block:'nearest'});
         }));
       entries.append(entry);
     }
@@ -2150,24 +2295,65 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       loadList();
     },Math.max(0,first-Date.now()));
   }
-  function showFirstIdea() {
+  // Browsing the admitted excerpts must never open, acknowledge or fetch a
+  // conversation. Keep the current person in view on explicit returns.
+  function showIdea(index,stepBy=0) {
     if (selected || busy) return;
     if (!ideas || !rows[0]?.action) { chat.querySelector('.m3in-first')?.remove(); return }
     chat.replaceChildren();
-    const [row,item]=visible.entries().next().value || [];
+    list.querySelector('.m3in-featured')?.classList.remove('m3in-featured');
+    const [row,item]=Array.from(visible)[index] || [];
     if (!row) return;
+    item.classList.add('m3in-featured');
     const [action,reason]=ideaFor(row);
     const card=el('section','m3in-first');
-    card.append(portrait(row),el('small','',reason+' · '+channelLabel(row)),el('h2','',row.name || 'Без имени'),
-      el('p','m3in-quote',row.preview || 'Нет текста'),el('h3','',action));
-    const open=button('m3in-primary',row.freshQuestion && !thanksOnly(row)?'Перейти к ответу':'Открыть переписку',event=>{
+    const person=el('div','m3in-contact');
+    const when=row.recorded?briefTime(row.recorded)+' МСК':calendarDay(row.day);
+    const who=el('div','');
+    who.append(el('h3','',row.name || 'Без имени'),el('small','',[channelLabel(row),when].filter(Boolean).join(' · ')));
+    person.append(portrait(row),who);
+    const heading=el('div','m3in-priority');
+    heading.append(el('span','',reason));
+    if (visible.size>1) {
+      const pager=el('div','m3in-pager');
+      function step(delta) {
+        const target=index+delta;
+        const move=button('','',event=>{
+          if (event.detail>1 || closed || !chat.contains(card) || visible.get(row)!==item ||
+              root.hidden || doc.hidden || (connect && !doc.hasFocus())) return;
+          showIdea(target,delta);
+        });
+        move.setAttribute('aria-label',delta>0?'Следующая идея':'Предыдущая идея');
+        move.append(icon(delta>0?'M9 6l6 6-6 6':'M15 6l-6 6 6 6'));
+        move.disabled=target<0 || target>=visible.size;
+        return move;
+      }
+      pager.append(step(-1),el('small','',(index+1)+' из '+visible.size),step(1));
+      heading.append(pager);
+    }
+    card.append(heading,el('h2','',action),person,el('p','m3in-quote',row.preview || 'Нет текста'));
+    const direct=canReply(row);
+    const open=button(direct?'m3in-history-link':'m3in-primary','Открыть переписку',event=>{
       if (event.detail>1 || !chat.contains(card) || selected || busy || visible.get(row)!==item ||
           (connect && !doc.hasFocus())) return;
       openRow(row,item);
     });
-    card.append(open);
+    const actions=el('div','m3in-start');
+    if (direct) actions.append(replyButton(row,item,'m3in-primary','Перейти к ответу'));
+    actions.append(open);
+    card.append(actions);
     ideaActions(card,row,item);
     chat.append(card);
+    if (stepBy) {
+      item.scrollIntoView({block:'nearest'});
+      const title=card.querySelector('h2');
+      title.tabIndex=-1;
+      title.id='m3in-current-idea';
+      title.setAttribute('aria-label',action+' — '+(row.name||'Без имени')+' · '+channelLabel(row));
+      const arrow=heading.querySelector(stepBy>0?'button:last-child':'button:first-child');
+      if (arrow && !arrow.disabled) arrow.setAttribute('aria-describedby',title.id);
+      (arrow && !arrow.disabled ? arrow : title).focus({preventScroll:true});
+    }
   }
   function createRow(row) {
     const item=button('m3in-row','',event=>{
@@ -2203,6 +2389,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     item.append(el('span','m3in-preview',row.preview||'Нет текста'));
     item.classList.toggle('m3in-has-draft',hasDraft(row));
     bindPreview(row,item);
+    if (ideas && canReply(row)) item.parentElement.append(replyButton(row,item,'m3in-reply','Ответить'));
     return item;
   }
   // A one-line preview can hide the only reason this row matched. Keep
@@ -2338,7 +2525,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     notice.append(show);
   }
   // A filter change during composition must use the last committed query.
-  function renderRows(q=lastFilter?.query ?? '',restore=false) {
+  function renderRows(q=lastFilter?.query ?? '',restore=false,featuredId=restore?anchor:null) {
     if (closed || search.disabled) return;
     pendingQuery='';
     dismissPreview();
@@ -2379,7 +2566,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       else list.insertBefore(entry,cursor);
     }
     visible=next;
-    if (!queuedOpen) showFirstIdea();
+    if (!queuedOpen) showIdea(Math.max(0,matches.findIndex(row=>row.id===featuredId)));
     searchNotice(matches,q);
     if (!restore) {
       side.scrollTop=0;
@@ -3165,6 +3352,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       recovery=null;
       if (returningFrom) {
         dismissPreview();
+        for (const reply of list.querySelectorAll('.m3in-reply')) reply.disabled=true;
         visible.get(returningFrom)?.setAttribute('aria-pressed','false');
         notice.textContent='Обновляем диалоги…';
         return;
@@ -3280,11 +3468,19 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   search.addEventListener('input',cancelOpen);
   const composingList=bindSearch(search,searchRows);
   search.setAttribute('aria-keyshortcuts','ArrowDown');
+  let replyEnter=false;
   shell.addEventListener('keydown',event=>{
     if (closed || root.hidden || doc.hidden || event.defaultPrevented
         || event.isComposing || event.keyCode===229 || event.altKey || event.ctrlKey
         || event.metaKey || event.shiftKey || event.target!==doc.activeElement) return;
     const current=event.target;
+    if (event.key==='Enter') {
+      if (!event.repeat) replyEnter=current.matches('.m3in-reply,.m3in-primary[aria-haspopup]');
+      else if (replyEnter && current.matches('textarea,.m3in-reply,.m3in-primary')) {
+        event.preventDefault();
+        return;
+      }
+    }
     // A held Enter can outlive a fast read or follow focus back to the search opener.
     // Keep native repeat for moving between matches in the search field.
     if (event.key==='Enter' && event.repeat &&
@@ -3301,7 +3497,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
       if (composingList()) return;
       if (event.key==='ArrowDown') target=list.firstElementChild?.firstElementChild;
     } else if (list.contains(current)) {
-      const control=entry=>current.classList.contains('m3in-more') ? entry?.lastElementChild : entry?.firstElementChild;
+      const control=entry=>entry?.querySelector(current.classList.contains('m3in-more')?'.m3in-more':
+        current.classList.contains('m3in-reply')?'.m3in-reply':'.m3in-row') || entry?.firstElementChild;
       switch (event.key) {
         case 'ArrowDown': target=control(current.parentElement.nextElementSibling); break;
         case 'ArrowUp': target=control(current.parentElement.previousElementSibling) || search; break;

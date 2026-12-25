@@ -4247,6 +4247,58 @@ base('Manager3 inbox keyboard hands Escape to open settings without focusing sea
   expect(errors).toEqual([]);
 });
 
+for (const width of [320,390]) {
+  base('Manager3 keeps question, caret and preview visible when the editor shrinks at '+width,async({page})=>{
+    const question='Вылет из Казани. '.repeat(24)+'Багаж входит в цену на троих?';
+    const draft='Проверю багаж.\n'.repeat(12)+'Напишу итог.';
+    const inbox={conversations:[replyIdea(question,{latest_message_id:1}),replyIdea('Какие даты?',{id:8,display_name:'Иван'})]};
+    const {calls,errors}=await openCoreInbox(page,null,{size:1,question,draft,prepared:true,inbox});
+    await page.setViewportSize({width,height:844});
+    await page.locator('.m3in-row').filter({hasText:'Гость'}).click();
+    await page.locator('.m3in-write').click();
+    const dialog=page.locator('.m3in-compose'), field=dialog.locator('textarea');
+    const origin=dialog.locator('.m3in-question'), check=dialog.locator('.m3in-check');
+    await dialog.getByText('Вставить Ghost').click();
+    await page.keyboard.insertText(' Спасибо!');
+    await page.setViewportSize({width,height:420});
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue(draft+' Спасибо!');
+    for (const control of [origin,field,check,dialog.getByText(/черновики удалятся/i)]) {
+      await expect(control).toBeInViewport({ratio:0.99});
+    }
+    await expect.poll(()=>field.evaluate(el=>el.selectionEnd===el.value.length &&
+      el.scrollHeight-el.scrollTop<=el.clientHeight+1)).toBe(true);
+    await expect(origin).toHaveText(question);
+    const height=await origin.evaluate(el=>el.clientHeight);
+    await dialog.getByRole('button',{name:'Развернуть вопрос'}).click();
+    expect(await origin.evaluate(el=>el.clientHeight)).toBeGreaterThan(height);
+    await origin.focus();
+    await page.keyboard.press('End');
+    await expect.poll(()=>origin.evaluate(el=>el.scrollHeight>el.clientHeight &&
+      el.scrollHeight-el.scrollTop<=el.clientHeight+1)).toBe(true);
+    await dialog.getByRole('button',{name:'Свернуть вопрос'}).click();
+    await check.click();
+    await expect(dialog.locator('.m3in-answer')).toHaveText(draft+' Спасибо!');
+    await expect(dialog.locator('.m3in-answer')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dialog.locator('.m3in-next')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(check).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(field).toBeFocused();
+    await expect(field).toBeInViewport({ratio:0.99});
+    await dialog.getByRole('button',{name:'Развернуть вопрос'}).click();
+    await page.setViewportSize({width,height:240});
+    await field.focus();
+    await expect(field).toBeInViewport({ratio:0.99});
+    await page.keyboard.press('Tab');
+    await expect(check).toBeFocused();
+    await expect(check).toBeInViewport({ratio:0.99});
+    expect(calls.map(c=>c[0])).toEqual(['session','inbox','conversation']);
+    expect(errors).toEqual([]);
+  });
+}
+
 async function openCoreChat(page,waitForGhost,options) {
   const {calls,errors,size}=await openCoreInbox(page,waitForGhost,options);
   await page.locator('.m3in-row').click();
@@ -7483,6 +7535,213 @@ base('Manager3 Ideas drops the sample on changed question and never predicts fro
   await expect(page.locator('.m3in-compose textarea')).toHaveValue('');
   await expect(page.getByRole('button',{name:'Вставить фразу'})).toHaveCount(0);
   await expect(page.locator('.m3in-compose')).not.toContainText('Когда вам удобно поговорить?');
+});
+
+function replyIdea(text,overrides={}) {
+  return {id:7,display_name:'Гость',channel:'telegram',project_key:'anytour',priority_reason:'recent',
+    next_action:'reply',fresh_question:true,latest_message_id:7,last_preview_text:text,...overrides};
+}
+
+for (const width of [320,390,430,768,1440]) {
+  base('Manager3 direct reply opens the right question before explicit Ghost insertion at '+width,async({page})=>{
+    const question='Хотим забронировать второй вариант. Багаж включён в цену?',draft='Проверю условия.';
+    const inbox={conversations:[replyIdea(question,{recorded_at:'2026-12-24T11:24:00Z'})]};
+    const {calls,errors}=await openCoreInbox(page,null,{inbox,question,draft,size:7,prepared:true});
+    await page.setViewportSize({width,height:740});
+    await expect(page.locator('.m3in-action')).toHaveText('Бронирование');
+    const shortcut=page.locator('.m3in-reply');
+    await expect(shortcut).toHaveAccessibleName('Ответить — Гость · Telegram');
+    const box=await shortcut.boundingBox(),more=await page.locator('.m3in-more').boundingBox();
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.y).toBeGreaterThanOrEqual(more.y+more.height-1);
+    expect(box.x+box.width).toBeLessThanOrEqual(width);
+    const button=width>700?page.locator('.m3in-primary'):shortcut;
+    await button.focus();
+    await page.keyboard.down('Enter');
+    const editor=page.locator('.m3in-compose');
+    await expect(editor.locator('.m3in-question')).toHaveText(question);
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await expect(editor.locator('textarea')).toHaveValue('');
+    await editor.getByText('Вставить Ghost',{exact:true}).click();
+    await expect(editor.locator('textarea')).toHaveValue(draft);
+    await page.keyboard.insertText(' Сейчас.');
+    await page.keyboard.press('Tab');
+    const check=editor.locator('.m3in-check');
+    await expect(check).toBeFocused();
+    expect(await check.evaluate(e=>getComputedStyle(e).outlineColor!==getComputedStyle(e).backgroundColor)).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.m3in-write')).toBeFocused();
+    if(width<=700) await page.locator('.m3in-back').click();
+    await shortcut.click();
+    await expect(editor.locator('textarea')).toHaveValue(draft+' Сейчас.');
+    expect(calls.filter(([action])=>action==='conversation')).toEqual([['conversation',7],['conversation',7]]);
+    expect(errors).toEqual([]);
+  });
+}
+
+for(const change of ['new message','edit in place','filter']) {
+  base('Manager3 direct reply cancels on '+change,async({page})=>{
+    const text='Сколько багажа можно взять?',row=replyIdea(text);
+    const inbox={conversations:[row]};
+    const {errors}=await openCoreInbox(page,null,{inbox,size:change==='new message'?8:7,
+      question:change==='edit in place'?'Только ручная кладь?':text,messageAge:180000});
+    const first=page.locator('.m3in-primary');
+    await expect(first).toHaveText('Перейти к ответу');
+    let resume;
+    if(change==='filter') {
+      const wait=new Promise(resolve=>{resume=resolve});
+      await page.route('**/manager/manager3-read.php',async route=>{await wait;await route.fallback()});
+    }
+    await first.click();
+    if(resume) {
+      await page.locator('.m3in-search').fill('другой');
+      resume();
+    }
+    await expect(page.locator('.m3in-history')).toBeVisible();
+    await expect(page.locator('.m3in-compose')).toHaveCount(0);
+    if(resume) await expect(page.locator('.m3in-search')).toBeFocused();
+    else await expect(page.locator('.m3in-footer [role=status]')).toHaveText('Диалог изменился');
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 direct reply stops after a colleague answers',async({page})=>{
+  const row=replyIdea('Какой рейс?');
+  const {errors}=await openCoreInbox(page,null,{inbox:{conversations:[row]}});
+  await page.route('**/manager/manager3-read.php',route=>route.fulfill({
+    headers:{'Cache-Control':'no-store'},json:{ok:true,viewer_id:2,conversation:row,
+      history:{mode:'latest',has_more:false},messages:[
+        {id:7,conversation_id:7,sender_type:'customer',text:row.last_preview_text},
+        {id:8,conversation_id:7,sender_type:'manager',text:'Отправил расписание.'}
+      ]}
+  }));
+  await page.locator('.m3in-primary').click();
+  await expect(page.locator('.m3in-history')).toContainText('Отправил расписание.');
+  await expect(page.locator('.m3in-footer [role=status]')).toHaveText('Диалог изменился');
+  await expect(page.locator('.m3in-compose')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 direct reply keeps the second trip and selection separate for namesakes across channels',async({page})=>{
+  const max=replyIdea('Рейс в Турцию?',{id:8,channel:'max',latest_message_id:8});
+  const telegram=replyIdea('Тур 19 ещё доступен?');
+  const inbox={conversations:[max,telegram]};
+  const {calls,errors}=await openCoreInbox(page,null,{inbox,question:telegram.last_preview_text,size:7,messageAge:180000});
+  await page.setViewportSize({width:390,height:740});
+  let maxReads=0;
+  await page.route('**/manager/manager3-read.php',route=>{
+    if(route.request().postDataJSON().conversation_id!==8) return route.fallback();
+    maxReads++;
+    return route.fulfill({headers:{'Cache-Control':'no-store'},json:{ok:true,viewer_id:2,conversation:max,
+      history:{mode:'latest',has_more:false},messages:[
+        {id:8,conversation_id:8,sender_type:'customer',text:max.last_preview_text}
+      ],current_source_id:8,ghost_audit:{state:'ready',viewer_id:2,conversation_id:8,latest_message_id:8,
+        last_tourist_message_id:8,draft:'Рейс из Казани',expires_at:new Date(Date.now()+60000).toISOString().slice(0,19).replace('T',' ')}}});
+  });
+  const maxReply=page.getByRole('button',{name:'Ответить — Гость · MAX'});
+  const field=page.locator('.m3in-compose textarea'),pick=page.locator('.m3in-journey select');
+  await maxReply.click();
+  await expect(page.locator('.m3in-compose .m3in-idea')).toHaveText('Рейс из Казани');
+  await pick.selectOption('new');
+  await field.fill('Проверю билет');
+  await field.evaluate(node=>node.setSelectionRange(2,5));
+  await page.keyboard.press('Escape');
+  await page.locator('.m3in-back').click();
+  const search=page.locator('.m3in-search');
+  await page.locator('.m3in-channel').selectOption('max');
+  await search.fill('Тур 19');
+  await page.getByRole('button',{name:'Показать во всех каналах'}).click();
+  await expect(search).toHaveValue('Тур 19');
+  await expect(page.locator('.m3in-row')).toBeFocused();
+  expect(calls.filter(([action])=>action==='conversation')).toEqual([]);
+  await page.getByRole('button',{name:'Ответить — Гость · Telegram'}).click();
+  await expect(field).toHaveValue('');
+  await expect(pick).toHaveValue('0');
+  await expect(page.locator('.m3in-compose')).not.toContainText('Рейс из Казани');
+  await page.keyboard.press('Escape');
+  await page.locator('.m3in-back').click();
+  await search.fill('');
+  await maxReply.click();
+  await expect(pick).toHaveValue('1');
+  await expect(field).toHaveValue('Проверю билет');
+  expect(await field.evaluate(node=>[node.selectionStart,node.selectionEnd])).toEqual([2,5]);
+  expect(maxReads).toBe(2);
+  expect(calls.filter(([action])=>action==='conversation')).toEqual([['conversation',7]]);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 direct reply keeps history, tasks, refusals and clipped turns distinct',async({page})=>{
+  const inbox={conversations:[replyIdea('Хочу забронировать. Нет, передумала, спасибо.'),
+    replyIdea('Спасибо!',{id:8}),replyIdea('Хочу забронировать',{id:9,next_action:'task',latest_message_id:undefined,priority_reason:'task_due'}),
+    replyIdea('Вылет '.repeat(40),{id:10}),replyIdea('Багаж входит в цену?',{id:11})]};
+  const {calls,errors}=await openCoreInbox(page,null,{inbox,messageAge:180000});
+  const entries=page.locator('.m3in-entry');
+  await expect(entries).toHaveCount(5);
+  await expect(entries.filter({hasText:'передумала'}).locator('.m3in-action')).not.toHaveText('Бронирование');
+  await expect(entries.filter({hasText:'Багаж'}).locator('.m3in-action')).toHaveText('Багаж');
+  await expect(entries.locator('.m3in-reply')).toHaveCount(2);
+  await entries.first().locator('.m3in-row').click();
+  await expect(page.locator('.m3in-history')).toBeVisible();
+  await expect(page.locator('.m3in-compose')).toHaveCount(0);
+  expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7]);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 direct reply browses only visible ideas and returns to the same contact',async({page})=>{
+  const question='Какая цена на троих?';
+  const inbox={conversations:[replyIdea('Подберите отель',{id:8,display_name:'Ольга'}),
+    replyIdea(question),replyIdea('Проверьте багаж',{id:9,display_name:'Иван'})]};
+  const {calls,errors}=await openCoreInbox(page,null,{inbox,question,size:7,prepared:true});
+  const prev=page.getByRole('button',{name:'Предыдущая идея'});
+  const next=page.getByRole('button',{name:'Следующая идея'});
+  const card=page.locator('.m3in-first');
+  await expect(prev).toBeDisabled();
+  await next.click();
+  await expect(next).toBeFocused();
+  await expect(card).toContainText('2 из 3');
+  await next.press('Enter');
+  await expect(next).toBeDisabled();
+  await expect(card).toContainText('Иван');
+  await prev.click();
+  await expect(card).toContainText(question);
+  await expect(page.locator('.m3in-featured')).toContainText(question);
+  expect(calls.map(([action])=>action)).toEqual(['session','inbox']);
+  await card.locator('.m3in-history-link').click();
+  await expect(page.locator('.m3in-history')).toBeVisible();
+  let release;
+  const gate=new Promise(resolve=>{release=resolve});
+  await page.route('**/manager/manager3-read.php',async route=>{await gate;await route.fallback()});
+  await page.locator('.m3in-back').click();
+  await expect(page.locator('.m3in-reply').first()).toBeDisabled();
+  release();
+  await expect(card).toContainText(question);
+  await expect(page.locator('.m3in-featured')).toBeFocused();
+  await card.locator('.m3in-delay').click();
+  await expect(card).toContainText('Иван');
+  await page.locator('.m3in-undo').click();
+  await expect(card).toContainText(question);
+  await page.locator('.m3in-search').fill('багаж');
+  await expect(card).toContainText('Иван');
+  await expect(next).toHaveCount(0);
+  expect(calls.map(([action,id])=>id??action)).toEqual(['session','inbox',7,'inbox']);
+  expect(errors).toEqual([]);
+});
+
+base.describe('Manager3 session deferral',()=>{
+  base.use({timezoneId:'America/Los_Angeles'});
+  base('explains the focus limit and shows the return time in Moscow',async({page})=>{
+    await page.clock.install({time:new Date('2026-12-24T10:00:00Z')});
+    const inbox={conversations:[replyIdea('Проверите стоимость?')]};
+    await openCoreInbox(page,null,{inbox});
+    await expect(page.locator('.m3in-first .m3in-limit')).toContainText('окна');
+    await page.locator('.m3in-first .m3in-delay').click();
+    await expect(page.locator('.m3in-held')).toContainText('До 13:15 МСК');
+    await suspendCore(page,false);
+    await page.evaluate(()=>{document.hasFocus=()=>true;window.dispatchEvent(new Event('focus'))});
+    await expect(page.locator('.m3in-row')).toBeVisible();
+    await expect(page.locator('.m3in-postponed')).toBeHidden();
+  });
 });
 
 base('Manager3 Ideas advances by explicit name after preview and keeps the first draft',async({page})=>{
