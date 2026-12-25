@@ -916,6 +916,7 @@ function preparedReplyShiftInboundClock(PreparedReplyPdo $pdo): void
 function preparedReplyPortraitSchema(PreparedReplyPdo $pdo): void
 {
     $pdo->mutate("ALTER TABLE conversations ADD COLUMN customer_channel_id INTEGER;
+        CREATE INDEX idx_conversation_events_conversation ON conversation_events(conversation_id,id);
         CREATE TABLE manager_task_promises(conversation_id INTEGER,task_id INTEGER PRIMARY KEY,kind TEXT);
         CREATE TABLE sol_dialogue_assessments(input_message_id INTEGER PRIMARY KEY,conversation_id INTEGER,
             recorded_at_unix INTEGER,version INTEGER,purchase_30d_pct INTEGER,priority TEXT,reason_code TEXT);

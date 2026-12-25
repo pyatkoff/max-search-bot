@@ -90,6 +90,16 @@ final class Manager3InboxPriority
             LEFT JOIN messages m ON m.conversation_id=q.id AND m.id=CASE
                 WHEN q.needed=1 AND q.input_id>q.answered THEN q.input_id ELSE q.tail_id END
             $previous";
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql') {
+            // With stale InnoDB statistics, ORDER BY id LIMIT 1 can walk the entire
+            // primary key for every conversation. Restrict only correlated history
+            // lookups to the two (conversation_id,id) indexes from migration 001.
+            // Keep the shared reply rules, direct primary-key reads and joins intact.
+            foreach (['messages'=>'idx_messages_conversation','conversation_events'=>'idx_conversation_events_conversation'] as $table=>$index) {
+                $sql = preg_replace('~\b((?:FROM|CROSS JOIN) '.$table.' ([a-z_]+))(?=\s+WHERE \2\.conversation_id=)~',
+                    '$1 FORCE INDEX ('.$index.')', $sql);
+            }
+        }
         $query = $pdo->prepare($sql);
         $query->execute($args);
         $result = $query->fetchAll(PDO::FETCH_ASSOC);
@@ -162,7 +172,7 @@ final class Manager3InboxPriority
             $late && !$attachment => 'waiting',
             $assign => 'unassigned',
             $signal==='reply' => 'reply',
-            $pending && $attachment && $due===null => 'attachment',
+            $pending && $attachment => 'attachment',
             $due!==null => 'task',
             $signal==='courtesy' => 'courtesy',
             default => 'review',
@@ -179,7 +189,8 @@ final class Manager3InboxPriority
         };
         $wait = ($band<5 && ($active || $signal==='support' || $signal==='booking')) ? $since : null;
         $key = match ($why) {
-            'task', 'promise'=>$due,
+            'task'=>$due,
+            'promise'=>$late ? min($due,$wait) : $due,
             'review','courtesy'=>null,
             default=>$wait,
         };

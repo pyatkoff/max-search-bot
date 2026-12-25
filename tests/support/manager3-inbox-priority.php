@@ -49,6 +49,21 @@ function preparedReplyManager3Priority(): void
         $byId[107]['task_due_at']===str_replace(' ','T',$recent).'Z' &&
         $byId[108]['task_due_at']===$byId[101]['task_due_at'] && $byId[101]['next_action']==='reply' &&
         $byId[108]['next_action']==='task');
+    $pdo->mutate("INSERT INTO lead_tasks VALUES(6,109,1,'open','$recent');
+        INSERT INTO manager_task_promises VALUES(109,6,'send_calculation')");
+    $waiting = $read()['conversations'];
+    preparedReplyCheck('M3 a more recent promise never pushes back an older overdue reply',
+        $waiting[2]['id']===109 && $waiting[2]['queue_reason']==='promise'
+        && $waiting[2]['waiting_since']===gmdate('Y-m-d\TH:i:s\Z',$now-2*86400)
+        && $waiting[2]['task_due_at']===str_replace(' ','T',$recent).'Z');
+    $pdo->mutate("UPDATE messages SET text='📎 Фото',metadata_json=".$stamp($now-2*86400,
+            ['attachments'=>[['type'=>'image']]])." WHERE id=109;
+        DELETE FROM manager_task_promises WHERE task_id=6");
+    $file = $read()['conversations'][2];
+    preparedReplyCheck('M3 a due task preserves the priority and waiting time of an attachment',
+        $file['id']===109 && $file['queue_reason']==='attachment' && $file['next_action']==='review'
+        && $file['waiting_since']===gmdate('Y-m-d\TH:i:s\Z',$now-2*86400)
+        && $file['task_due_at']===str_replace(' ','T',$recent).'Z');
     $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,metadata_json)
         VALUES(110,106,'inbound','customer','Уточните, пожалуйста',".$stamp($now-1)."),
         (111,101,'outbound','manager','Готово',NULL);
@@ -65,7 +80,26 @@ function preparedReplyManager3Priority(): void
     // Keep an urgent question behind two full candidate batches, then send another 100 clicks.
     for ($i=200;$i<610;$i++) $add($i,'show_tours',$now-1,1,['type'=>'callback']);
     $add(610,'Пришлите ссылку на оплату',$now-60);
+    // Count work, not wall-clock time. After a bulk insert the optimizer may
+    // underestimate distinct conversation IDs and scan all messages per row.
+    $reads = static function() use ($pdo): int {
+        $guard = $pdo->guard;
+        $pdo->guard = false;
+        try {
+            return array_sum($pdo->query("SHOW SESSION STATUS LIKE 'Handler_read_%'")->fetchAll(PDO::FETCH_COLUMN,1));
+        } finally { $pdo->guard = $guard; }
+    };
+    if (PreparedReplyPdo::$mysqlFixture) {
+        $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type)
+            SELECT id,id,'note' FROM conversations WHERE id>=200");
+        $before=$reads();
+    }
     $after=$read();
+    if (PreparedReplyPdo::$mysqlFixture) {
+        $work=$reads()-$before;
+        preparedReplyCheck('M3 ranks 420 conversations without a history scan per conversation',
+            $work>0 && $work<420*100);
+    }
     preparedReplyCheck('M3 scans past the first batch and clips only after ranking eligible work',
         $after['has_more'] && count($after['conversations'])===100
         && $after['conversations'][0]['id']===610 && $after['conversations'][0]['queue_reason']==='booking'
