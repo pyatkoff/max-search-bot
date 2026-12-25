@@ -6,7 +6,7 @@ require_once __DIR__.'/ManagerReplyQueueService.php';
 /** Read-only reply and task evidence for an already admitted Manager3 page. */
 final class Manager3IdeaObligations
 {
-    public const PROMISE_AGE = 30 * 86400;
+    public const PROMISE_AGE = 7 * 86400;
     public const ACTIVE_OVERDUE = 86400;
 
     /** @return array<int,array{needed:bool,since:?int,restricted:bool,due:?string,promise:bool,task_id:?int}> */

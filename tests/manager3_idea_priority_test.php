@@ -31,18 +31,19 @@ $promise=$rank(null,0,[],60,false);
 priorityCheck($higher($help,$booking) && $higher($booking,$promise) && $higher($promise,$a),'guarded operational priorities');
 priorityCheck($higher($rank(null,10,['support'=>true,'ready_to_book'=>true],15),$booking), 'support beats another signal and a deadline');
 priorityCheck($higher($rank(9000,20,['ready_to_book'=>true]),$rank(1000,90,['ready_to_book'=>true])), 'profit orders purchase decisions');
-priorityCheck($rank(null,0,[],30*86400,false)===null,'month-old promise cannot be a standalone idea');
-priorityCheck($rank(null,31*86400,[],30*86400)===null,'same historical input cannot revive a month-old promise');
-$handoff=$rank(7000,30,['input_at'=>$now-32*86400,'ready_to_book'=>true],31*86400);
+$week = 7 * 86400;
+priorityCheck($rank(null,0,[],$week,false)===null,'week-old promise cannot be a standalone idea');
+priorityCheck($rank(null,8*86400,[],$week)===null,'same historical input cannot revive a week-old promise');
+$handoff=$rank(7000,30,['input_at'=>$now-9*86400,'ready_to_book'=>true],8*86400);
 priorityCheck($handoff['idea']['reason']==='waiting' && $handoff['turn']===null && !isset($handoff['idea']['profit']),
     'a new handoff survives without reviving an obsolete buying signal');
-priorityCheck($rank(null,31*86400,['input_at'=>$now-10],30*86400)['idea']['since']===gmdate('Y-m-d\TH:i:s\Z',$now-10),
+priorityCheck($rank(null,8*86400,['input_at'=>$now-10],$week)['idea']['since']===gmdate('Y-m-d\TH:i:s\Z',$now-10),
     'a current question cannot inherit the expired wait');
-priorityCheck($rank(null,0,[],30*86400-1,false)['idea']['reason']==='overdue', 'exact age boundary');
+priorityCheck($rank(null,0,[],$week-1,false)['idea']['reason']==='overdue', 'one second before a full week');
 priorityCheck($higher($a,$rank(null,0,[],86401,false)), 'old promise leaves urgent work after a day');
-$recent=$rank(2200,90,[],30*86400);
+$recent=$rank(2200,90,[],$week);
 priorityCheck($recent['idea_next']==='reply' && !isset($recent['idea']['at']) && $recent['due']===null,'new question independent of stale deadline');
-priorityCheck($rank(null,90,['courtesy'=>true],30*86400)['idea_next']==='review', 'old promise cannot revive a courtesy');
+priorityCheck($rank(null,90,['courtesy'=>true],$week)['idea_next']==='review', 'old promise cannot revive a courtesy');
 priorityCheck($rank(null,90,['courtesy'=>true],600)['idea_next']==='task','recent promise survives a courtesy');
 priorityCheck($rank(79000,90,[],30*86400,false,false)['idea_next']==='task','ordinary open work stays in backlog');
 echo "PASS Manager3 expected value order, deadline cutoffs and urgent support\n";

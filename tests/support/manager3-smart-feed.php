@@ -60,8 +60,8 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $pdo->mutate("UPDATE messages SET text='Нас не заселяют в отель' WHERE id=7");
     preparedReplyCheck('Trip emergency remains urgent for the admin and the owner',
         $oversight()[0]['idea']['reason']==='urgent' && $read()['conversations'][0]['idea']['reason']==='urgent');
-    $pdo->mutate("UPDATE messages SET metadata_json=".$stamp(-32*86400)." WHERE id=7;
-        UPDATE lead_tasks SET due_at_utc='".$utc(-31*86400)."' WHERE id=1;
+    $pdo->mutate("UPDATE messages SET metadata_json=".$stamp(-8*86400)." WHERE id=7;
+        UPDATE lead_tasks SET due_at_utc='".$utc(-7*86400)."' WHERE id=1;
         UPDATE lead_tasks SET status='done' WHERE id=2");
     preparedReplyCheck('An expired promise with only historical input stays out of both feeds',
         $oversight()===[] && $read()['conversations']===[]);
@@ -77,6 +77,17 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         $at(3000) === 'soon' && $at(3600) === 'due' && $at(3601) === 'overdue');
     $pdo->mutate("UPDATE lead_tasks SET status='done'");
     preparedReplyCheck('Ideas omits handled work', $read()['conversations'] === []);
+    $pdo->mutate("UPDATE lead_tasks SET status='open',due_at_utc='".$utc(-7*86400)."' WHERE id=1");
+    $beforeWeek = Manager3IdeaFeed::page($pdo,1,'manager',$utc(-1));
+    $atWeek = Manager3IdeaFeed::page($pdo,1,'manager',$utc(0));
+    preparedReplyCheck('At exactly seven days a promise leaves Ideas and its CRM task stays open',
+        ($beforeWeek[0]['idea']['action'] ?? null)==='promise' && $atWeek===[]
+        && $pdo->query("SELECT status FROM lead_tasks WHERE id=1")->fetchColumn()==='open');
+    $pdo->mutate("UPDATE lead_tasks SET status='open',due_at_utc='".$utc(-2*86400)."' WHERE id=2");
+    $other = Manager3IdeaFeed::page($pdo,1,'manager',$utc(0));
+    preparedReplyCheck('A week-old promise cannot mask a more recent overdue task in the same dialogue',
+        count($other)===1 && $other[0]['task_id']===2 && $other[0]['idea']['action']==='task');
+    $pdo->mutate("UPDATE lead_tasks SET status='done' WHERE id IN (1,2)");
     $bound = $pdo->quote(json_encode([ManagerReplyQueueService::SEND_BOUNDARY=>
         ['version'=>1,'customer_message_id'=>7,'request_event_id'=>0]]));
     $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json) VALUES
