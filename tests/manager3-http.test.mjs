@@ -34,8 +34,7 @@ if ($path==='/manager/test-login') {
 }
 $ideasSchema=static function()use($pdo){
     $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome TEXT;
-        ALTER TABLE conversation_events ADD COLUMN actor_id TEXT;
-        CREATE TABLE manager_task_promises(task_id INTEGER UNIQUE,conversation_id INTEGER,kind TEXT)");
+        ALTER TABLE conversation_events ADD COLUMN actor_id TEXT");
 };
 if (isset($_SERVER['HTTP_X_TEST_IDEA'])) {
     // The source is fresh for each request. Only the private table survives a
@@ -59,19 +58,17 @@ if (isset($_SERVER['HTTP_X_TEST_IDEA'])) {
         $when=strtotime(getenv('TEST_TRANSCRIPT_TIME').' UTC');
         $meta=$pdo->quote(json_encode(ConversationRecordClock::stamp([],$when)));
         $reason=$case==='smart-support'?'support':'booking';
-        $pdo->exec("CREATE TABLE sol_dialogue_assessments(input_message_id INTEGER PRIMARY KEY,
-                conversation_id INTEGER,recorded_at_unix INTEGER,version INTEGER,purchase_30d_pct INTEGER,
-                priority TEXT,reason_code TEXT);
-            UPDATE conversations SET last_message_at=datetime($stamp,'-1 hour') WHERE id=101;
+        $pdo->exec("UPDATE conversations SET last_message_at=datetime($stamp,'-1 hour') WHERE id=101;
             UPDATE messages SET metadata_json=$meta WHERE id=2;
             INSERT INTO sol_dialogue_assessments VALUES(2,101,$when,1,80,'high','$reason')");
         if ($case==='smart') {
-            // This live booking is outside the first page of Dialogues.
+            // Earlier direct payment requests put this live booking outside page one of Dialogues.
+            $earlier=$pdo->quote(json_encode(ConversationRecordClock::stamp([],$when-25)));
             $pdo->exec("WITH RECURSIVE n(id) AS (SELECT 201 UNION ALL SELECT id+1 FROM n WHERE id<301)
                 INSERT INTO conversations(id,customer_id,project_key,source_id,channel,status,manager_id,started_at,last_message_at)
                 SELECT id,10,'anytour',0,'telegram','manager',1,$stamp,$stamp FROM n;
                 INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,created_at,metadata_json)
-                SELECT id,id,'inbound','customer','Можно подробнее?','telegram',$stamp,$meta FROM conversations WHERE id>200");
+                SELECT id,id,'inbound','customer','Пришлите ссылку на оплату','telegram',$stamp,$earlier FROM conversations WHERE id>200");
         }
         if ($case==='smart-promise' || $case==='smart-undated') {
             $due=$case==='smart-undated'?'NULL':"datetime($stamp,'+1 hour')";
@@ -89,6 +86,9 @@ if (isset($_SERVER['HTTP_X_TEST_IDEA'])) {
         'future'=>"INSERT INTO lead_tasks VALUES(1,101,1,'open',datetime($stamp,'+1 day'))",
         'command'=>"UPDATE messages SET text='/start' WHERE id=2",
         'smart-sos'=>"UPDATE messages SET text='Срочно, вылет через час, что делать?' WHERE id=2",
+        'smart-transfer'=>"UPDATE messages SET text='Трансфер не приехал' WHERE id=2",
+        'smart-thanks'=>"INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,created_at,metadata_json)
+            VALUES(3,101,'inbound','customer','Спасибо!','telegram',$stamp,$meta)",
         'smart-urgent-booking'=>"UPDATE messages SET text='Готовы бронировать' WHERE id=2;
             UPDATE sol_dialogue_assessments SET reason_code='specific' WHERE input_message_id=2",
         'revoke'=>"DELETE FROM manager_projects WHERE manager_id=1",
@@ -319,7 +319,21 @@ test('Manager3 Ideas fills every working slot, preserves undo and never hides su
   const list=await page(session,'smart','inbox');
   assert.equal(list.conversations.length,100);
   assert.ok(!list.conversations.some(row=>row.id===101));
+  const totals=data=>[data.ideas_page,data.ideas_pages,data.ideas_total,data.deferred_total];
+  assert.deepEqual(totals(list),Array(4).fill(undefined));
   const ideas=await page(session);
+  assert.deepEqual(totals(ideas),[1,2,102,0]);
+  const numbered=(owner,page)=>request(owner,{action:'ideas',page},{read:true,scenario:'smart'});
+  const tail=await numbered(session,2);
+  assert.deepEqual(totals(tail),[2,2,102,0]);
+  assert.match(ideas.ideas_revision,/^[0-9a-f]{64}$/);
+  assert.equal(ideas.ideas_previous_revision,undefined);
+  assert.equal(ideas.ideas_revision,tail.ideas_previous_revision);
+  assert.notEqual(tail.ideas_revision,ideas.ideas_revision);
+  assert.equal(tail.has_more,false);
+  assert.equal(tail.conversations.length,2);
+  assert.equal(new Set([...ideas.conversations,...tail.conversations].map(row=>row.id)).size,102);
+  assert.deepEqual(totals(await numbered(session,Number.MAX_SAFE_INTEGER)),[2,2,102,0]);
   assert.equal(ideas.has_more,true);
   assert.equal(ideas.conversations.length,100);
   const booking=ideas.conversations[0];
@@ -331,6 +345,12 @@ test('Manager3 Ideas fills every working slot, preserves undo and never hides su
   const saved=await post(session,booking.defer_version,{scenario:'smart'});
   const next=await login(1);
   const updated=await page(next);
+  assert.deepEqual(totals(updated),[1,2,101,1]);
+  const remainder=await numbered(next,2);
+  assert.deepEqual(totals(remainder),[2,2,101,1]);
+  assert.equal(remainder.conversations.length,1);
+  assert.equal(remainder.has_more,false);
+  assert.equal(new Set([...updated.conversations,...remainder.conversations].map(row=>row.id)).size,102);
   assert.equal(updated.has_more,true);
   assert.equal(updated.conversations.length,101);
   assert.equal(new Set(updated.conversations.map(row=>row.id)).size,101);
@@ -338,15 +358,23 @@ test('Manager3 Ideas fills every working slot, preserves undo and never hides su
   const held=updated.conversations.at(-1);
   assert.equal(held.id,101);
   assert.equal(held.defer_until,saved.defer_until);
+  const allHeld=await page(next,'smart-single');
+  assert.deepEqual(totals(allHeld),[1,1,0,1]);
+  assert.equal(allHeld.has_more,false);
+  assert.equal(allHeld.conversations[0].defer_until,saved.defer_until);
   const [changed]=(await page(next,'smart-edit')).conversations;
   assert.equal(changed.last_preview_text,held.last_preview_text);
   assert.equal(changed.defer_until,0);
   assert.notEqual(changed.defer_version,held.defer_version);
   await post(next,held.defer_version,{scenario:'smart-edit',action:'restore',status:409});
-  for (const scenario of ['smart-support','smart-sos','smart-promise','smart-undated','smart-urgent-booking']) {
+  const [prior]=(await page(next,'smart-thanks')).conversations;
+  assert.equal(prior.last_preview_text,held.last_preview_text);
+  for (const field of ['fresh_question','latest_message_id','defer_version','defer_until']) assert.equal(prior[field],undefined);
+  await post(next,held.defer_version,{scenario:'smart-thanks',action:'restore',status:409});
+  for (const scenario of ['smart-support','smart-sos','smart-transfer','smart-promise','smart-undated','smart-urgent-booking']) {
     const [row]=(await page(next,scenario)).conversations;
     assert.equal(row.id,101);
-    if (scenario==='smart-support' || scenario==='smart-sos') assert.equal(row.idea.reason,'urgent');
+    if (['smart-support','smart-sos','smart-transfer'].includes(scenario)) assert.equal(row.idea.reason,'urgent');
     assert.equal(row.defer_version,undefined,scenario);
     assert.equal(row.defer_until,undefined,scenario);
     await post(next,held.defer_version,{scenario,action:'restore',status:409});
@@ -355,6 +383,18 @@ test('Manager3 Ideas fills every working slot, preserves undo and never hides su
   }
   await post(next,held.defer_version,{scenario:'smart',action:'restore'});
   assert.equal((await page(next)).conversations[0].defer_until,0);
+});
+
+test('Manager3 Ideas accepts only a positive safe page and only for the ideas action',async t=>{
+  const {login,request}=await ideaApi(t);
+  const session=await login(1);
+  const invalid=fields=>request(session,fields,{read:true,status:400});
+  for (const page of [null,false,true,'1',1.5,0,-1,Number.MAX_SAFE_INTEGER+1,[],{}]) {
+    await invalid({action:'ideas',page});
+  }
+  await invalid({action:'ideas',page:1,viewer_id:1});
+  await invalid({action:'inbox',page:1});
+  await invalid({action:'conversation',conversation_id:101,page:1});
 });
 
 test('Manager3 deferrals persist across logins, stay personal and reject stale decisions',async t=>{
@@ -683,6 +723,7 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   const reader=createManager3Reader({...options,...transport,present:v=>view=v});
   assert.equal(await reader.list('all'),true);
   assert.equal(view.rows.length,1);
+  assert.equal(view.rows[0].queueReason,'reply');
   assert.equal(await reader.open(view.rows[0]),true);
   assert.equal(view.ghost.text,'Когда хотите вылететь?');
   reader.clear();
@@ -691,6 +732,7 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   const afterBot=createManager3Reader({...options,...withBot,present:v=>view=v});
   for (let attempt=0;attempt<2;attempt++) {
     assert.equal(await afterBot.list('all'),true);
+    assert.equal(view.rows[0].latest,2);
     assert.equal(await afterBot.open(view.rows[0]),true);
     assert.equal(view.messages.at(-1).text,'Бот');
     assert.equal(view.messages.at(-1).author,'bot');
@@ -879,15 +921,17 @@ test('Manager3 Ideas uses the admitted owner, never returns draft text, and rech
   await read(ideas,403,{'X-Manager3-Binding':'0'.repeat(64)});
   const pending=await read(ideas,200,{'X-Test-Pending':'1'});
   assert.deepEqual(pending.conversations.map(row=>[row.id,row.idea]),[
-    [101,{action:'reply',reason:'incoming',ghost:false}]
+    [101,{action:'reply',reason:'incoming',ghost:false,baseline:true}]
   ]);
   const ready=await read(ideas);
   assert.deepEqual(ready.conversations.map(row=>[row.id,row.idea]),[
-    [101,{action:'clarify',reason:'incoming',ghost:true}]
+    [101,{action:'clarify',reason:'incoming',ghost:true,baseline:true}]
   ]);
   assert.doesNotMatch(JSON.stringify(ready),/Когда хотите вылететь|ghost_id|draft|purchase_30d_pct/);
   assert.equal((await read({action:'inbox',csrf})).conversations[0].idea,undefined);
-  assert.deepEqual((await read(ideas,200,{'X-Test-Other-Owner':'1'})).conversations,[]);
+  const empty=await read({...ideas,page:2},200,{'X-Test-Other-Owner':'1'});
+  assert.deepEqual(empty.conversations,[]);
+  assert.deepEqual([empty.ideas_page,empty.ideas_pages,empty.ideas_total,empty.deferred_total],[1,1,0,0]);
   await read(ideas,403,{'X-Test-Race':'moved'});
   for (const race of ['button','edit']) await read(ideas,503,{'X-Test-Race':race});
 });
@@ -1053,7 +1097,9 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
   const {actorId,csrf,binding}=await read({action:'session'});
   assert.equal(actorId,7);
   headers['X-Manager3-Binding']=binding;
-  await copy('services/Manager3InboxSnapshot.php');
+  for (const name of ['Manager3InboxSnapshot','Manager3InboxPriority','Manager3TurnSignals','SolAssessment']) {
+    await copy('services/'+name+'.php');
+  }
   const list=await read({action:'inbox',csrf});
   assert.deepEqual(list.conversations.map(row=>[row.id,row.last_preview_text]),[[9,'Есть багаж?']]);
   await copy('services/Manager3ConversationSnapshot.php');

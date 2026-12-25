@@ -29,6 +29,12 @@ const reasons = new Map([
   ['unassigned', 'Нет ответственного'],
   ['recent', 'Последняя активность']
 ]);
+const queueReasons = new Map([
+  ['support','Срочная помощь'], ['booking','Бронь или оплата'], ['promise','Срок обещания'],
+  ['attachment','Проверить вложение'],
+  ['waiting','Ждёт ответа'], ['unassigned','Без менеджера'], ['reply','Нужен ответ'],
+  ['task','Срок задачи'], ['courtesy','Короткий ответ'], ['review','Последняя активность']
+]);
 
 // Optional personal setting. Neither malformed data nor an old server may
 // hide a question. Use the server clock even when the device is misconfigured.
@@ -62,6 +68,8 @@ function ideaSummary(raw) {
   const idea = {action,reason,ghost};
   // Only the fact that the estimate contributed. Keep amounts and inputs private.
   if (raw.profit === true) idea.profit = true;
+  else if (raw.baseline === true) idea.baseline = true;
+  if (raw.long_wait === true) idea.longWait = true;
   const hasDay = Object.hasOwn(raw,'day');
   if (tripReasons.has(action)) {
     requireValid(tripReasons.get(action).includes(reason) && hasDay === ['reprice','ask_review'].includes(action)
@@ -79,6 +87,39 @@ function ideaSummary(raw) {
     idea[key] = raw[key];
   }
   return Object.freeze(idea);
+}
+
+function listInput(queue, ideas, page) {
+  requireValid(Number.isSafeInteger(page) && page >= 1 && (ideas || page === 1));
+  const input = {queue,project_key:'anytour'};
+  if (page > 1) input.page = page;
+  return input;
+}
+
+// Two independently ranked slices share the page number. A queue can shrink
+// between clicks. Only the server can decide which page is now the last.
+function projectPagination(view, result, requested) {
+  const keys=['ideas_page','ideas_pages','ideas_total','deferred_total','ideas_revision','ideas_previous_revision'];
+  if (!keys.some(key=>Object.hasOwn(result,key))) {
+    requireValid(requested === 1);
+    return;
+  }
+  const {ideas_page:page,ideas_pages:pages,ideas_total:total,deferred_total:deferred} = result;
+  requireValid([page,pages,total,deferred].every(Number.isSafeInteger) && total >= 0 && deferred >= 0 &&
+    pages === Math.max(1,Math.ceil(total/100),Math.ceil(deferred/100)) && page === Math.min(requested,pages));
+  const size = count => Math.max(0,Math.min(100,count - (page-1)*100));
+  const held = view.rows.filter(row=>row.deferral?.until).length;
+  requireValid(held === size(deferred) && view.rows.length-held === size(total) &&
+    (result.has_more === undefined || result.has_more === (total > page*100)));
+  const pagination = {page,pages,total,deferred};
+  for (const [field,key] of [['ideas_revision','revision'],['ideas_previous_revision','previousRevision']]) {
+    if (!Object.hasOwn(result,field)) continue;
+    const revision = result[field];
+    requireValid(typeof revision === 'string' && /^[a-f0-9]{64}$/.test(revision));
+    pagination[key] = revision;
+  }
+  requireValid(!pagination.previousRevision || (page > 1 && pagination.revision));
+  view.pagination = Object.freeze(pagination);
 }
 
 function inbox(result, ideas = false) {
@@ -99,10 +140,17 @@ function inbox(result, ideas = false) {
       item.priority = row.priority_reason;
       item.reason = reasons.get(item.priority);
     }
+    if (row.queue_reason !== undefined) {
+      requireValid(queueReasons.has(row.queue_reason));
+      item.queueReason=row.queue_reason;
+      item.reason=queueReasons.get(item.queueReason);
+      if (parseMessageTime(row.waiting_since)!==null) item.waitingSince=row.waiting_since;
+    }
     if (row.next_action !== undefined) {
       requireValid(['task','reply','assign','review'].includes(row.next_action));
       item.action = row.next_action;
-      if (item.action==='task' && parseMessageTime(row.task_due_at)!==null) {
+      // Urgent replies can take precedence without closing the existing task.
+      if ((item.action==='task' || item.queueReason) && parseMessageTime(row.task_due_at)!==null) {
         item.due=row.task_due_at;
         if (row.fresh_deadline===true) item.freshDeadline=true;
       }
@@ -651,7 +699,7 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
 
   // One independently cancellable side-panel read. It must not reset a selected
   // transcript, interrupt Ghost, or allow a late result to replace a newer list.
-  async function refresh(ideas, apply, signal) {
+  async function refresh(ideas, apply, signal, page = 1) {
     if (!supportsIdeas() || !inboxScope || signal?.aborted || typeof apply !== 'function') return false;
     background?.abort();
     const request = background = new AbortController();
@@ -670,7 +718,8 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
       signal?.addEventListener('abort', cancel, {once:true});
       if (!current()) return false;
       const read = ideas ? readIdeas : readInbox;
-      const result = await boundedManagerRead(request, s => read({queue:'all',project_key:'anytour'},s));
+      const input = listInput('all',ideas,page);
+      const result = await boundedManagerRead(request, s => read(input,s));
       if (!current()) return false;
       if (result?.ok !== true || result.viewer_id !== inboxScope.actor) {
         clear('unavailable');
@@ -679,6 +728,7 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
       const deferralNow = new WeakMap();
       const rows = Object.freeze(pageRows(result, ideas, previousPage?.deref(), deferralNow));
       const view = {state:ideas ? 'ideas' : 'inbox', rows, hasMore:result.has_more === true, deferralNow};
+      if (ideas) projectPagination(view,result,page);
       if (!current() || apply(view) === false || !current()) return false;
       admitRows(rows);
       return true;
@@ -693,7 +743,7 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
     }
   }
 
-  async function load(isInbox, input, returningFrom, ideas = false) {
+  async function load(isInbox, input, returningFrom, ideas = false, page = 1) {
     const ticket = ++intent;
     // The open chat may have left the top 100. Its exact row can still be
     // rechecked or returned from, never reused to switch back after leaving.
@@ -722,14 +772,17 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
       controller = new AbortController();
       const read = ideas ? readIdeas : readInbox;
       const result = isInbox
-        ? await boundedManagerRead(controller, signal => read({queue: input, project_key: 'anytour'}, signal))
+        ? await boundedManagerRead(controller, signal => read(listInput(input,ideas,page), signal))
         : await readDetail(input);
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session) && result?.ok === true);
       requireValid(positiveId(result.viewer_id) === session.actor);
       const initial = isInbox ? null : transcript(result, input);
       const view = isInbox ? {state: 'inbox', rows: inbox(result, ideas), hasMore: result.has_more === true} : initial.view;
-      if (ideas) view.ideas = true;
+      if (ideas) {
+        view.ideas = true;
+        projectPagination(view,result,page);
+      }
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session));
       if (isInbox) {
@@ -755,8 +808,8 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
     }
   }
   const reader = {
-    list: (queue, returningFrom, ideas = false) => load(true, queue, returningFrom,
-      queue === 'all' && ideas === true && supportsIdeas()),
+    list: (queue, returningFrom, ideas = false, page = 1) => load(true, queue, returningFrom,
+      queue === 'all' && ideas === true && supportsIdeas(), page),
     open: row => load(false, row),
     // Never hand the id to a second application. Local media belongs to the
     // exact selected row and admission, even across a login by the same actor.
@@ -775,7 +828,7 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
   // Keep the original enumerable reader interface for older hosts.
   return Object.freeze(Object.defineProperties(reader, {
     supportsIdeas:{value:supportsIdeas},
-    refreshIdeas:{value:(apply, signal) => refresh(true, apply, signal)},
+    refreshIdeas:{value:(apply, signal, page) => refresh(true, apply, signal, page)},
     refreshInbox:{value:(apply, signal) => refresh(false, apply, signal)}
   }));
 }

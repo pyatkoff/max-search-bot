@@ -5,6 +5,8 @@ require_once __DIR__.'/Manager3ReadAccess.php';
 require_once __DIR__.'/Manager3IdeaObligations.php';
 require_once __DIR__.'/Manager3IdeaSignals.php';
 require_once __DIR__.'/Manager3IdeaReminders.php';
+require_once __DIR__.'/Manager3IdeaOrder.php';
+require_once __DIR__.'/Manager3ForecastCalibration.php';
 
 /** A concurrent edit is transient. It must not revoke the current chat's session. */
 final class Manager3IdeaChanged extends RuntimeException {}
@@ -15,9 +17,10 @@ final class Manager3IdeaFeed
     private const BATCH = 200;
     private const SOON = 15 * 60;
     private const WAIT_RISK = 5 * 60;
+    private const PROTECTED_WAIT = 15 * 60;
 
     /** Keep one action and a private, deterministic sort key, never a cumulative customer score. */
-    public static function rank(array $row, array $work, ?array $input, int $now, ?int $valueRub=null): ?array
+    public static function rank(array $row, array $work, ?array $input, int $now, ?int $valueRub=null, bool $baseline=false): ?array
     {
         $assigned = $row['manager_id'] !== null;
         $pending = $work['needed'] && !$work['restricted'];
@@ -40,7 +43,11 @@ final class Manager3IdeaFeed
                 // A new explicit handoff can start after the last text.
                 // Keep that work without reusing the historical question.
                 $input = null;
-                $valueRub = null;
+                if ($valueRub!==null) {
+                    require_once __DIR__.'/Manager3IdeaValue.php';
+                    $valueRub=Manager3IdeaValue::general()['value_rub'];
+                    $baseline=true;
+                }
             }
             if (isset($input['input_at']) && $since !== null && $since <= $at) $since = $input['input_at'];
             $task = false;
@@ -105,11 +112,16 @@ final class Manager3IdeaFeed
         if ($at !== null) $idea['at'] = gmdate('Y-m-d\TH:i:s\Z', $at);
         if ($since !== null) $idea['since'] = gmdate('Y-m-d\TH:i:s\Z', $since);
 
-        // Commercial work uses expected commission BEFORE wait time. No
+        // Use commission within the same waiting interval. No
         // monetary override of emergencies, promises or the five-minute guard.
         $commercial = in_array($band,[1,5,6],true);
-        if ($commercial && $valueRub !== null) $idea['profit'] = true;
-        $key = [$band, $commercial ? -($valueRub ?? 0) : 0,
+        if ($commercial && $valueRub !== null) $idea[$baseline ? 'baseline' : 'profit'] = true;
+        // A task or model review changes what to do, never the underlying wait.
+        // Preserve deadline order within tasks, while reserving a place for a real question.
+        $waiting = $pending && $since !== null && (empty($input['courtesy']) || $olderQuestion);
+        $waitIntervals = $waiting ? intdiv(max(0,$now-$since),self::PROTECTED_WAIT) : 0;
+        if ($waitIntervals > 0) $idea['long_wait'] = true;
+        $key = [$band, $useTask ? 0 : -$waitIntervals, $commercial ? -($valueRub ?? 0) : 0,
             $useTask ? ($at ?? PHP_INT_MAX) : ($since ?? PHP_INT_MAX), $first ? 0 : 1,
             $backlog && !$useTask ? PHP_INT_MAX : ($at ?? PHP_INT_MAX), $work['promise'] ? 0 : 1,
             ($sol['priority'] ?? null) === 'low' ? 1 : 0,
@@ -118,36 +130,45 @@ final class Manager3IdeaFeed
             'task_id'=>$work['task_id'], 'sort'=>$key];
     }
 
-    /** Keyset scan. Keep at most one batch and the best page plus one overflow row. */
-    public static function page(PDO $pdo, int $actor, string $role, string $cutoff): array
+    /** The first page keeps bounded candidates. Deeper pages retain sort keys
+     * only, then read the selected rows again with the same access checks. */
+    public static function page(PDO $pdo, int $actor, string $role, string $cutoff,
+        int $page=1, ?array &$pagination=null): array
     {
         $now = strtotime($cutoff.' UTC');
-        $best = $deferred = [];
+        $order = new Manager3IdeaOrder($page);
+        $cache = [];
         $cursor = 0;
+        $calibration = Manager3ForecastCalibration::current($pdo,$now);
         do {
             $rows = self::candidates($pdo, $actor, $role, $cursor);
             if (!$rows) break;
             $cursor = (int)end($rows)['id'];
             $allowed = ManagerConversationAccessPolicy::visibleRows($actor, $rows);
             if ($role === 'admin' && count($allowed) !== count($rows)) throw new RuntimeException('access_changed');
-            foreach (self::ranked($pdo, $actor, $role, $allowed, $now) as $entry) {
-                if (!empty($entry['deferral']['defer_until'])) $deferred[] = $entry;
-                else $best[] = $entry;
-            }
-            // A personal timer never occupies a slot in the active queue.
-            if ($deferred) {
-                usort($deferred, static fn(array $a, array $b) =>
-                    ($a['deferral']['defer_until'] <=> $b['deferral']['defer_until']) ?: ($a['id'] <=> $b['id']));
-                $deferred = array_slice($deferred, 0, 100);
-            }
-            // PHP compares array lengths first. Calendar reminders have fewer
-            // tie breakers, so compare the common priority before the rest.
-            usort($best, static fn(array $a, array $b) =>
-                ($a['sort'][0] <=> $b['sort'][0]) ?: ($a['sort'] <=> $b['sort']));
-            $best = array_slice($best, 0, 101);
+            $entries = self::ranked($pdo,$actor,$role,$allowed,$now,$calibration);
+            $order->add($entries);
+            if ($page===1) $cache = array_intersect_key($cache + array_column($entries,null,'id'),$order->keep());
         } while (count($rows) === self::BATCH);
 
-        return self::details($pdo, array_merge($best, $deferred));
+        $keys = $order->window($pagination,session_id());
+        if ($page!==1 && $keys) {
+            $rows=self::candidates($pdo,$actor,$role,0,array_keys($keys));
+            $allowed=ManagerConversationAccessPolicy::visibleRows($actor,$rows);
+            if (count($allowed)!==count($keys)) throw new Manager3IdeaChanged();
+            $cache=array_column(self::ranked($pdo,$actor,$role,$allowed,$now,$calibration),null,'id');
+        }
+        $selected=[];
+        foreach ($keys as $id=>$sort) {
+            $row=$cache[$id] ?? null;
+            if (!$row) throw new Manager3IdeaChanged();
+            if ($page!==1) {
+                $until=$row['deferral']['defer_until'] ?? 0;
+                if (($until ? [$until,$id] : $row['sort'])!==$sort) throw new Manager3IdeaChanged();
+            }
+            $selected[]=$row;
+        }
+        return self::details($pdo,$selected);
     }
 
     private static function details(PDO $pdo, array $best): array
@@ -199,23 +220,26 @@ final class Manager3IdeaFeed
         return $q->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    private static function ranked(PDO $pdo, int $actor, string $role, array $rows, int $now): array
+    private static function ranked(PDO $pdo, int $actor, string $role, array $rows, int $now, array $calibration): array
     {
         if (!$rows) return [];
         $work = Manager3IdeaObligations::read($pdo, $actor, $role, $rows, $now);
-        $pending = array_filter($rows, static fn(array $row) => $work[$row['id']]['needed'] ?? false);
-        $inputs = $pending ? Manager3IdeaSignals::read($pdo, $actor, array_values($pending), $role) : [];
-        $inputs += Manager3IdeaSignals::interrupted($pdo, array_filter($pending,
-            static fn(array $row)=>!isset($inputs[$row['id']])));
+        $inputs = Manager3IdeaSignals::actionable($pdo,$actor,$rows,$role,$work);
         require_once __DIR__.'/Manager3IdeaValue.php';
-        $values = Manager3IdeaValue::read($pdo, $pending, $inputs, $now);
+        $values = Manager3IdeaValue::forecasts($pdo, $rows, $inputs, $now);
         $reminders = Manager3IdeaReminders::read($pdo, $actor, $rows, $work, $now);
         $ranked = [];
         foreach ($rows as $row) {
             $id = $row['id'];
             if (!isset($work[$id])) throw new Manager3IdeaChanged();
-            $entry = self::rank($row, $work[$id], $inputs[$id] ?? null, $now, $values[$id] ?? null) ?? $reminders[$id] ?? null;
+            $forecast = $values[$id] ?? null;
+            $value = $forecast ? Manager3ForecastCalibration::value($forecast,$calibration) : null;
+            $entry = self::rank($row, $work[$id], $inputs[$id] ?? null, $now, $value,
+                ($forecast['source'] ?? null)==='baseline') ?? $reminders[$id] ?? null;
             if ($entry !== null) {
+                if ($entry['turn']===null && isset($inputs[$id]['idea_preview'])) {
+                    $entry['idea_preview']=$inputs[$id]['idea_preview'];
+                }
                 $entry['urgent_signal'] = Manager3IdeaSignals::blocksDeferral($inputs[$id]['sol'] ?? null);
                 $ranked[] = $row + $entry;
             }
@@ -242,7 +266,7 @@ final class Manager3IdeaFeed
                 if ($row[$field] !== $admitted[$row['id']][$field]) return false;
             }
         }
-        $ranked = self::ranked($pdo, $actor, $role, $rows, strtotime($cutoff.' UTC'));
+        $ranked = self::ranked($pdo, $actor, $role, $rows, strtotime($cutoff.' UTC'),Manager3ForecastCalibration::current($pdo,strtotime($cutoff.' UTC')));
         $fresh = array_column(self::details($pdo, $ranked), null, 'id');
         foreach ($page as $row) {
             $now = $fresh[$row['id']] ?? null;

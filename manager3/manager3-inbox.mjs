@@ -104,15 +104,86 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   const search=el('input','m3in-search');
   search.type='search';
   search.autocomplete='off';
-  search.placeholder='Поиск по имени и сообщению';
-  search.setAttribute('aria-label','Поиск по загруженным диалогам');
+  let pagination;
+  const pages=el('div','m3in-pages'), pageInfo=el('div','m3in-page-info');
+  pages.setAttribute('role','group');
+  pages.setAttribute('aria-label','Страницы идей');
+  pageInfo.setAttribute('role','status');
+  pageInfo.tabIndex=-1;
+  const pageNumber=el('strong',''), totals=el('span','');
+  pageInfo.append(pageNumber,totals);
+  function goToPage(offset,fromCard=false) {
+    if (!ideas || !pagination || !activeFeed() || !canUseList() ||
+        pendingDecision || sheet || hold || composingList() || (selected && !rendered) ||
+        pages.hasAttribute('aria-busy')) return;
+    const target=offset ? pagination.page+offset : 1;
+    if (target<1 || target>pagination.pages || target===pagination.page) return;
+    // Supersede a poll, never the active transcript or an unfinished write.
+    stopFeed();
+    pages.setAttribute('aria-busy','true');
+    updateFeed(true,target,fromCard ? offset : 0);
+  }
+  function pageButton(cls,label,path,offset) {
+    const control=button(cls,'',event=>{
+      if (event.detail<=1) goToPage(offset);
+    });
+    control.title=label;
+    control.setAttribute('aria-label',label);
+    control.append(icon(path));
+    return control;
+  }
+  const firstPage=pageButton('m3in-page-first','В начало очереди','M5 5v14 M18 5l-7 7 7 7',0);
+  const prevPage=pageButton('m3in-page-prev','Предыдущая страница идей','M15 6l-6 6 6 6',-1);
+  const nextPage=pageButton('m3in-page-next','Следующая страница идей','M9 6l6 6-6 6',1);
+  const orderNotice=el('p','m3in-order-notice');
+  orderNotice.id='m3in-order-changed';
+  orderNotice.setAttribute('role','status');
+  pages.append(pageInfo,firstPage,prevPage,nextPage);
+  function orderChanged(old,next) {
+    if (!old?.revision || !next.revision) return false;
+    // Compare the same prefix on both reads, never different page lengths.
+    // A server without prefix support can supply one queue-wide revision.
+    if (!old.previousRevision && !next.previousRevision) return old.revision!==next.revision;
+    if (old.page+1===next.page) return next.previousRevision && old.revision!==next.previousRevision;
+    if (old.page-1===next.page) return old.previousRevision && old.previousRevision!==next.revision;
+    return old.page===next.page && old.previousRevision && next.previousRevision &&
+      old.previousRevision!==next.previousRevision;
+  }
+  function setPagination(next) {
+    // A turn may now precede the page being reviewed. Keep the warning
+    // through subsequent polls and filters until the manager sees page one.
+    if (!next || next.page===1) {
+      orderNotice.hidden=true;
+      orderNotice.textContent='';
+      firstPage.removeAttribute('aria-describedby');
+    } else if (orderNotice.hidden && orderChanged(pagination,next)) {
+      orderNotice.hidden=false;
+      orderNotice.textContent='Порядок изменился. Проверьте начало очереди.';
+      firstPage.setAttribute('aria-describedby',orderNotice.id);
+    }
+    pagination=next;
+    const many=next?.pages>1;
+    pages.hidden=!next;
+    search.placeholder=many?'Поиск на этой странице':'Поиск по имени и сообщению';
+    search.setAttribute('aria-label',many?'Поиск по идеям на этой странице':'Поиск по загруженным диалогам');
+    const active=doc.activeElement;
+    const number=many?'Стр. '+next.page+' из '+next.pages:'';
+    const count=next?'Идей '+next.total+' · Отложено '+next.deferred:'';
+    if (pageNumber.textContent!==number) pageNumber.textContent=number;
+    if (totals.textContent!==count) totals.textContent=count;
+    firstPage.hidden=prevPage.hidden=nextPage.hidden=!many;
+    firstPage.disabled=prevPage.disabled=!many || next.page===1;
+    nextPage.disabled=!many || next.page===next.pages;
+    if (pages.contains(active) && active.disabled) (next?pageInfo:search).focus({preventScroll:true});
+  }
+  setPagination();
   const notice=el('p','m3in-notice'), list=el('div','m3in-list');
   notice.setAttribute('role','status');
   const postponed=el('details','m3in-postponed');
   postponed.hidden=true;
   const searchBox=el('div','m3in-query');
   searchBox.append(icon('M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6'),search);
-  side.append(bar,searchBox,notice,postponed,list);
+  side.append(bar,searchBox,pages,orderNotice,notice,postponed,list);
   chat.setAttribute('aria-label','Переписка');
   chat.tabIndex=-1;
   shell.append(side,chat);
@@ -1295,7 +1366,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     advance.hidden=true;
     function proposeNext() {
       if (!ideas || !hasDraft(row) || !visible.has(listedRow(row))) return;
-      candidate=Array.from(visible).find(([person])=>!isSelected(person) && person.action && !hasDraft(person));
+      candidate=Array.from(visible).find(([person])=>!isSelected(person) && person.action && actionable(person) && !hasDraft(person));
       if (!candidate) return;
       const [person]=candidate;
       advance.textContent='Дальше · '+(person.name || 'Без имени')+' · '+channelLabel(person)+' — '+ideaFor(person)[0];
@@ -1959,12 +2030,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     const provider=el('small','',channelLabel(row));
     dialog.append(header,provider,body);
     const actions=el('footer','m3in-person');
-    if (ideas && row.action) {
+    if (!row.idea && row.queueReason) dialog.append(queueMeta(row));
+    else if (ideas && row.action) {
       const [action,why]=ideaFor(row);
-      dialog.append(el('small','m3in-why',action+' · '+why));
-      if (row.idea?.profit) dialog.append(el('small','m3in-forecast','С учётом прогноза'));
+      dialog.append(el('small','m3in-why',[action,why].filter(Boolean).join(' · ')));
+      explainRank(dialog,row.idea);
     }
-    if (row.reason && row.priority!=='recent') actions.append(el('small','',row.reason));
+    if (!row.queueReason && row.reason && row.priority!=='recent') actions.append(el('small','',row.reason));
     actions.append(button('m3in-enter',isSelected(row)?'К диалогу':'Открыть диалог',()=>{
       if (sheet?.dialog!==dialog || closed || busy || root.hidden || doc.hidden ||
           visible.get(row)!==item || !list.contains(item) || (connect && !doc.hasFocus())) return;
@@ -2066,6 +2138,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   }
   function wipe() {
     stopFeed();
+    setPagination();
     foreground=null;
     journeys.clear();
     pendingDecision?.controller.abort();
@@ -2139,6 +2212,31 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     ideaClock??=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
     return ideaClock.format(parseMessageTime(stamp));
   }
+  // The server ranks the whole queue. Keep the primary reason and any
+  // outstanding deadline visible together, even on a narrow phone.
+  function queueMeta(row) {
+    const meta=el('span','m3in-meta m3in-ranked');
+    meta.dataset.reason=row.queueReason;
+    meta.append(el('span','m3in-action',row.reason));
+    if (row.priority==='unassigned' && row.queueReason!=='unassigned') meta.append(el('span','','Без менеджера'));
+    if (editedTurns.has(row)) meta.append(el('span','','Сообщение изменено'));
+    function clock(cls,label,stamp) {
+      const time=el('time',cls,label+briefTime(stamp)+' МСК');
+      time.dateTime=stamp;
+      meta.append(time);
+    }
+    if (row.waitingSince) clock('m3in-wait',row.queueReason==='waiting'?'с ':'Ждёт с ',row.waitingSince);
+    if (row.due) clock('m3in-due',['task','promise'].includes(row.queueReason)?'':'Срок · ',row.due);
+    if (!row.waitingSince && !row.due) {
+      if (row.recorded) clock('m3in-date','',row.recorded);
+      else if (row.day) {
+        const day=el('time','m3in-date',calendarDay(row.day));
+        day.dateTime=row.day;
+        meta.append(day);
+      }
+    }
+    return meta;
+  }
   // Ideas describes the next action. Only a verified conversation supplies reply text.
   // Never dismiss a turn by its wording or demote an assignment or a deadline.
   function thanksOnly(row) {
@@ -2161,7 +2259,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     reprice:'Актуализировать цену и уточнить решение',ask_review:'Узнать, как прошла поездка',
     early_booking:'Проверить раннее бронирование',new_year:'Напомнить о турах на Новый год'
   };
-  function smartReason({reason,at,since,day}) {
+  function smartReason({reason,at,since,day,longWait}) {
     if (reason==='near_departure' || reason==='later_departure') {
       return 'Вылет '+calendarDay(day)+(reason==='near_departure'?' · осталось до 3 недель':' · ждём решения');
     }
@@ -2176,6 +2274,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       new_request:'Первый ответ',
       restricted:'Не писать',review:'Нужна проверка',unassigned:'Без менеджера'};
     const task=['overdue','due','soon','planned','restricted'].includes(reason);
+    // The amber badge already says why this wait matters.
+    if (longWait && reason==='waiting') {
+      return [since && 'С '+briefTime(since)+' МСК',at && 'Срок '+briefTime(at)+' МСК'].filter(Boolean).join(' · ');
+    }
     const wait=since && !task?(reason==='waiting'?' с ':' · ждёт с ')+briefTime(since)+' МСК':'';
     const deadline=at?(task?' · ':' · срок ')+briefTime(at)+' МСК':'';
     const now=!task && reason!=='review'?'Сейчас · ':'';
@@ -2183,10 +2285,21 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   }
   function ideaFor(row) {
     const [action,reason]=ideaAction(row);
-    return [action,editedTurns.has(row)?'Сообщение изменено'+(row.idea?' · '+reason:''):reason];
+    return [action,editedTurns.has(row)?'Сообщение изменено'+(row.idea && reason?' · '+reason:''):reason];
+  }
+  function explainRank(parent,idea) {
+    if (idea?.longWait) parent.append(el('span','m3in-long-wait','Долго ждёт'));
+    if (idea?.profit || idea?.baseline)
+      parent.append(el('small','m3in-forecast',idea.profit?'С учётом прогноза':'Базовый прогноз'));
   }
   function ideaAction(row) {
     if (row.idea) return [ideaLabels[row.idea.action],smartReason(row.idea)];
+    if (row.queueReason) {
+      const actions={support:'Помочь туристу',booking:'Сверить условия бронирования и оплаты',attachment:'Посмотреть переписку',
+        promise:'Выполнить обещание',waiting:'Ответить туристу',unassigned:'Найти ответственного',
+        reply:'Подготовить ответ',task:'Вернуться к задаче',courtesy:'Посмотреть переписку',review:'Посмотреть переписку'};
+      return [actions[row.queueReason],row.reason];
+    }
     if (courtesy(row)) return ['Посмотреть переписку','Короткий ответ'];
     if (row.action==='task' && (!row.freshQuestion || thanksOnly(row))) return ['Вернуться к задаче',row.due?'Срок · '+briefTime(row.due)+' МСК':'Наступил срок'];
     if (row.action==='assign') return ['Найти ответственного','Диалог без менеджера'];
@@ -2247,9 +2360,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   const decisions=new Map();
   const versions=new WeakMap();
   let wake, pendingDecision=null, inboxRequestedAt=0, inboxCheckedAt=0;
-  const optional=row=>row.action==='reply' && row.priority==='recent' && !!row.latest &&
-    (!row.idea || (changeDeferral && row.deferral && !row.idea.at &&
-      !['urgent','restricted','review'].includes(row.idea.reason)));
+  const optional=row=>row.action==='reply' && row.priority==='recent' && !!row.latest && !row.due &&
+    (row.idea ? changeDeferral && row.deferral && !row.idea.at &&
+      !['urgent','restricted','review'].includes(row.idea.reason) :
+      !row.queueReason || ['reply','courtesy'].includes(row.queueReason));
   function applyDeferral(row,state,now=state.now) {
     const key=draftKey(row);
     versions.set(row,state.version);
@@ -2350,13 +2464,18 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     postponed.replaceChildren();
     postponed.hidden=true;
   }
+  const heldKeys=new WeakMap();
   function renderDecisions() {
+    const active=doc.activeElement;
+    const focused=heldKeys.get(active), summaryFocus=active===postponed.firstChild;
+    const top=postponed.querySelector('.m3in-held')?.scrollTop ?? 0;
     resetDecisionsView();
     if (!ideas && reader?.supportsIdeas?.()) return;
     if (!decisions.size) return;
     const current=new Map(rows.map(row=>[draftKey(row),row]));
     const now=Date.now();
-    let first=Infinity, earliest='';
+    let first=Infinity, earliest='', hasDismissal=false, restore;
+    const filtered=pagination && lastFilter && new Set(lastFilter.found);
     const summary=el('summary','');
     const entries=el('div','m3in-held');
     // On a fresh login the inbox order can differ from the return order.
@@ -2364,6 +2483,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     const ordered=Array.from(decisions).sort(([,a],[,b])=>a.until===b.until?0:a.until-b.until);
     for (const [key,decision] of ordered) {
       const row=current.get(key);
+      // Leaving a page does not undo a local dismissal. Recheck the version
+      // against a fresh row before ever showing its undo control again.
+      if (!row && pagination && decision.until===Infinity && decision.version) continue;
       // Only a changed excerpt of the same turn proves an edit. A new ID,
       // an elapsed delay or a clipped prefix alone must not claim one.
       const sameTurn=row && optional(row) && decision.latest===row.latest;
@@ -2377,6 +2499,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       if (!ideas) continue;
       const due=decision.until<=now;
       if (!due || !selected) first=Math.min(first,decision.until);
+      if (filtered && !filtered.has(row)) continue;
+      if (decision.until===Infinity) hasDismissal=true;
       const entry=el('div','m3in-person');
       const when=due?'Пора вернуться':decision.until===Infinity?'Убрано':'До '+new Date(decision.serverUntil ?? decision.until)
         .toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'})+' МСК';
@@ -2403,15 +2527,20 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
           restored?.scrollIntoView({block:'nearest'});
         }));
       entry.lastElementChild.disabled=!!pendingDecision;
+      heldKeys.set(entry.lastElementChild,key);
+      if (focused===key) restore=entry.lastElementChild;
       entries.append(entry);
     }
     if (!ideas || !decisions.size) return;
-    const hasDelay=Array.from(decisions.values()).some(d=>d.until!==Infinity);
-    const hasDismissal=Array.from(decisions.values()).some(d=>d.until===Infinity);
-    summary.textContent=(hasDelay && hasDismissal?'Отложенные и убранные':hasDelay?'Отложенные':'Убранные')+' ('+decisions.size+')';
-    if (earliest) summary.append(el('small','m3in-soon',earliest));
-    postponed.append(summary,entries);
-    postponed.hidden=false;
+    if (entries.childElementCount) {
+      summary.textContent=(earliest && hasDismissal?'Отложенные и убранные':earliest?'Отложенные':'Убранные')+
+        ' ('+entries.childElementCount+')';
+      if (earliest) summary.append(el('small','m3in-soon',earliest));
+      postponed.append(summary,entries);
+      postponed.hidden=false;
+      entries.scrollTop=top;
+      if (summaryFocus || focused) (restore || summary).focus({preventScroll:true});
+    }
     if (Number.isFinite(first)) wake=page.setTimeout(function returnDue(){
       if (closed || !ideas || root.hidden || doc.hidden || !rows.length) return;
       // A timer cannot vouch for the last turn. A colleague may have
@@ -2443,24 +2572,33 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     who.append(el('h3','',row.name || 'Без имени'),el('small','',[channelLabel(row),when].filter(Boolean).join(' · ')));
     person.append(portrait(row),who);
     const heading=el('div','m3in-priority');
-    const explanation=el('span','',reason);
-    if (row.idea?.profit) explanation.append(el('small','m3in-forecast','С учётом прогноза'));
+    const explanation=!row.idea && row.queueReason ? queueMeta(row) : el('span','',reason);
+    explainRank(explanation,row.idea);
     heading.append(explanation);
-    if (visible.size>1) {
+    // A server position is meaningful only on a complete unfiltered slice.
+    // Local dismissals and in-flight deferrals can leave gaps in that order.
+    const offset=pagination ? (pagination.page-1)*100 : 0;
+    const across=pagination?.total>100 && !selectedChannel && !lastFilter?.query &&
+      visible.size===Math.min(100,pagination.total-offset) &&
+      !Array.from(decisions.values()).some(d=>d.until===Infinity);
+    const count=across ? pagination.total : visible.size;
+    const position=across ? offset+index : index;
+    if (count>1) {
       const pager=el('div','m3in-pager');
       function step(delta) {
         const target=index+delta;
         const move=button('','',event=>{
           if (event.detail>1 || closed || !chat.contains(card) || visible.get(row)!==item ||
-              root.hidden || doc.hidden || (connect && !doc.hasFocus())) return;
+              root.hidden || doc.hidden || pages.hasAttribute('aria-busy') || (connect && !doc.hasFocus())) return;
+          if (across && (target<0 || target>=visible.size)) return goToPage(delta,true);
           showIdea(target,delta);
         });
         move.setAttribute('aria-label',delta>0?'Следующая идея':'Предыдущая идея');
         move.append(icon(delta>0?'M9 6l6 6-6 6':'M15 6l-6 6 6 6'));
-        move.disabled=target<0 || target>=visible.size;
+        move.disabled=position+delta<0 || position+delta>=count;
         return move;
       }
-      pager.append(step(-1),el('small','',(index+1)+' из '+visible.size),step(1));
+      pager.append(step(-1),el('small','',(position+1)+' из '+count),step(1));
       heading.append(pager);
     }
     card.append(heading,el('h2','',action),person,el('p','m3in-quote',row.preview || 'Нет текста'));
@@ -2509,16 +2647,17 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     if (row.action) heading.append(portrait(row));
     heading.append(el('strong','',row.name||'Без имени'),el('small','',channelLabel(row)));
     item.append(heading);
+    if (ideas && row.action) item.dataset.action=row.action;
     if (ideas && row.idea) {
-      item.dataset.action=row.action;
       item.dataset.reason=row.idea.reason;
       const [action,why]=ideaFor(row);
       const meta=el('span','m3in-meta');
-      meta.append(el('span','m3in-date',why));
+      if (row.idea.longWait) meta.append(el('span','m3in-long-wait','Долго ждёт'));
+      if (why) meta.append(el('span','m3in-date',why));
       if (row.idea.ghost) meta.append(el('span','m3in-ready','Ghost готов'));
       item.append(el('span','m3in-action',action),meta);
-    } else if (ideas && row.action) {
-      item.dataset.action=row.action;
+    } else if (row.queueReason) item.append(queueMeta(row));
+    else if (ideas && row.action) {
       const meta=el('span','m3in-meta');
       const when=row.recorded?briefTime(row.recorded):calendarDay(row.day);
       const stamp=el(when?'time':'span','m3in-date',when||'Дата неизвестна');
@@ -2630,6 +2769,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       cancelHold();
       if (reader?.supportsIdeas?.()) {
         stopFeed();
+        setPagination();
         clearRows();
         if (!selected) chat.replaceChildren();
         notice.textContent=ideas?'Загружаем идеи…':'Загружаем диалоги…';
@@ -2643,9 +2783,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     }
   }
   function actionable(row) {
-    return (row.idea || row.action!=='review') && !decisions.has(draftKey(row));
+    // An attachment needs a human check even when there is no text to answer.
+    return (row.idea || row.action!=='review' || row.queueReason==='attachment') && !decisions.has(draftKey(row));
   }
   function searchNotice(matches,q) {
+    if (pagination && !matches.length && !postponed.hidden) {
+      postponed.open=true;
+      notice.textContent='';
+      return;
+    }
     // An answered or deferred chat is still searchable in the admitted list.
     const other=ideas && q && !matches.length && (lastFilter.found.length || reader?.supportsIdeas?.()) &&
       nav?.querySelector('button[data-view="dialogues"]');
@@ -2661,7 +2807,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
         ideas && rows.length?'В загруженных диалогах пока нет идей.':'Нет открытых диалогов.';
     }
     if (more && !ideas) message=(message+' Загружены первые '+rows.length+' диалогов.').trim();
-    if (more && ideas && q && !message) message='Поиск только по загруженным диалогам.';
+    if (pagination?.pages>1 && q && !elsewhere)
+      message=matches.length?'Поиск на этой странице.':'На этой странице совпадений нет.';
+    else if (more && ideas && q && !message) message='Поиск только по загруженным диалогам.';
     notice.textContent=message;
     if (busy || (!other && !elsewhere)) return;
     const label=elsewhere?'Показать во всех каналах':reader?.supportsIdeas?.()?'Искать в «Диалогах»':'Показать совпадения в «Диалогах»';
@@ -2685,10 +2833,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     list.querySelector('.m3in-return')?.classList.remove('m3in-return');
     const prior=lastFilter;
     lastFilter=filterRows(q,restore);
-    // Only older releases share an inbox and rank its visible subset locally.
+    // A reply already sent by a colleague stays searchable in Dialogues.
+    // Never re-rank a server-ranked page after filtering or switching tabs.
+    // Older servers only ranked Dialogues, so preserve the legacy Ideas order there.
     renderDecisions();
-    const matches=ideas ? lastFilter.found.filter(actionable) : lastFilter.found;
-    if (ideas && !reader?.supportsIdeas?.()) matches.sort((a,b)=>ideaRank(a)-ideaRank(b));
+    let matches=ideas ? lastFilter.found.filter(actionable) : lastFilter.found;
+    if (ideas && !reader?.supportsIdeas?.() && !rows.some(row=>row.queueReason)) {
+      matches=matches.map(row=>({row,rank:ideaRank(row)})).sort((a,b)=>a.rank-b.rank).map(item=>item.row);
+    }
     // Capture before removing the rows. Only an exact return through empty
     // results can restore the independent list, never the whole search column.
     const editing=!restore && prior?.channel===selectedChannel && q!==prior.query;
@@ -3467,6 +3619,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     feedRequest=null;
     feedStale=false;
     feedPending=false;
+    pages.removeAttribute('aria-busy');
   }
   function activeFeed() {
     return !closed && !busy && !recovery && !root.hidden && !doc.hidden && root.isConnected &&
@@ -3479,6 +3632,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     feedTimer=page.setTimeout(()=>updateFeed(false),delay);
   }
   function takePage(view) {
+    setPagination(view.pagination);
     rows=view.rows;
     if (ideas || !reader.supportsIdeas?.()) syncDeferrals(view);
     more=view.hasMore;
@@ -3494,11 +3648,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     channelFilter.value=selectedChannel;
     channelFilter.hidden=!selectedChannel && !rows.some(row=>row.channel!==rows[0].channel);
   }
-  async function updateFeed(switching) {
+  async function updateFeed(switching,target=pagination?.page ?? 1,cardStep=0) {
     if (!activeFeed() || feedRequest || (!switching && !ideas)) return;
     const blocked=()=>pendingDecision || sheet || hold || composingList() || (selected && !rendered);
     if (blocked()) {
-      feedTimer=page.setTimeout(()=>updateFeed(switching),500);
+      feedTimer=page.setTimeout(()=>updateFeed(switching,target,cardStep),500);
       return;
     }
     const request=feedRequest=new AbortController();
@@ -3507,9 +3661,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     const ok=await read(view=>{
       if (!activeFeed() || blocked() || feedRequest!==request || (view.state==='ideas')!==ideas) return false;
       inboxCheckedAt=started;
-      if (!switching && !feedStale && more===view.hasMore && rows.length===view.rows.length &&
+      const moved=(switching && !cardStep) || pagination?.page!==view.pagination?.page;
+      if (!moved && !switching && !feedStale && more===view.hasMore && rows.length===view.rows.length &&
+          pagination?.total===view.pagination?.total && pagination?.deferred===view.pagination?.deferred &&
           rows.every((row,i)=>row===view.rows[i]) && !Array.from(decisions.values()).some(d=>d.until<=started)) {
         rows=view.rows;
+        if (pagination?.revision!==view.pagination?.revision ||
+            pagination?.previousRevision!==view.pagination?.previousRevision) setPagination(view.pagination);
         return true;
       }
       feedStale=false;
@@ -3519,7 +3677,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       // Follow the highest priority while idle. Once the manager pages through
       // ideas, keep the same contact and keyboard position across a reorder.
       const cardFocus=active.closest('.m3in-first');
-      const browsing=entries.find(([,item],i)=>(i>0 || cardFocus) && item.classList.contains('m3in-featured'));
+      const browsing=entries.find(([,item],i)=>(i>0 || cardFocus || pagination?.page>1) && item.classList.contains('m3in-featured'));
       const step=active.closest('.m3in-pager')?(active.matches(':last-child')?1:-1):0;
       const numbered=new Set(duplicates);
       takePage(view);
@@ -3531,9 +3689,18 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
         item.nextElementSibling.setAttribute('aria-label',previewLabel(row));
         item.parentElement.querySelector('.m3in-reply')?.setAttribute('aria-label',replyLabel(row));
       }
-      const current=browsing && rows.find(row=>draftKey(row)===draftKey(browsing[0]));
-      renderRows(normalize(search.value),true,current?.id ?? null);
-      list.scrollTop=switching?0:top;
+      const query=normalize(search.value);
+      const across=cardStep && moved && pagination?.page===target && !selected && !selectedChannel && !query;
+      const current=across ? (cardStep<0 ? rows.findLast(actionable) : rows.find(actionable)) :
+        !moved && browsing && rows.find(row=>draftKey(row)===draftKey(browsing[0]));
+      renderRows(query,true,current?.id ?? null);
+      if (moved) {
+        side.scrollTop=0;
+        const held=postponed.querySelector('.m3in-held');
+        if (held) held.scrollTop=0;
+      }
+      list.scrollTop=moved?0:top;
+      if (across) visible.get(current)?.scrollIntoView({block:'nearest'});
       if (cardFocus && doc.activeElement===doc.body && visible.get(current)?.classList.contains('m3in-featured')) {
         focusIdea(chat.querySelector('.m3in-first'),current,step);
       }
@@ -3544,17 +3711,20 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
         (target || item)?.focus({preventScroll:true});
       }
       if (!chat.firstChild && !selected) chat.append(el('p','m3in-empty',ideas?'Выберите идею':'Выберите диалог для просмотра'));
-    },request.signal);
+    },request.signal,target);
     if (feedRequest!==request) return;
     feedRequest=null;
     const pending=feedPending;
     feedPending=false;
+    const manual=pages.hasAttribute('aria-busy');
+    pages.removeAttribute('aria-busy');
     if (!activeFeed()) return;
     if (!ok && !blocked()) {
       feedStale=true;
-      notice.textContent=ideas?'Не удалось обновить идеи. Повторяем…':'Не удалось обновить диалоги.';
+      notice.textContent=manual?'Не удалось открыть страницу. Попробуйте ещё раз.':
+        ideas?'Не удалось обновить идеи. Повторяем…':'Не удалось обновить диалоги.';
     }
-    if (!ok && switching && blocked()) feedTimer=page.setTimeout(()=>updateFeed(true),500);
+    if (!ok && switching && blocked() && !manual) feedTimer=page.setTimeout(()=>updateFeed(true),500);
     else scheduleFeed(pending?100:5000);
   }
   // Keep only the recovery reason across repeated blur/visibility clears.
@@ -3615,7 +3785,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       const requested=queuedOpen;
       const query=composingList() ? lastFilter?.query ?? '' : normalize(search.value);
       if (rows.length) clearRows();
-      if (reader.supportsIdeas?.() && !!view.ideas!==ideas) {
+      if (reader.supportsIdeas?.() && (!!view.ideas!==ideas || (!pagination && view.pagination?.page>1))) {
         anchor=null;
         updateFeed(true);
         return;
@@ -3712,7 +3882,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     stopFeed();
     anchor=selected?.id??null;
     selected=null;
-    return reader.list('all',returningFrom,ideas);
+    return reader.list('all',returningFrom,ideas,pagination?.page ?? 1);
   }
   // Navigate the filtered DOM in server order. Only native button activation opens a chat.
   function cancelOpen() {
@@ -3742,7 +3912,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     // Keep native repeat for moving between matches in the search field.
     if (event.key==='Enter' && event.repeat &&
         (sheet || switcher || current===reload || list.contains(current) || current.classList.contains('m3in-switch')
-          || current.classList.contains('m3in-find-open')
+        || pages.contains(current) || current.classList.contains('m3in-find-open')
           || current.classList.contains('m3in-ghost-toggle'))) {
       event.preventDefault();
       return;

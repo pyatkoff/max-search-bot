@@ -3412,7 +3412,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
   await page.setViewportSize({width:1080,height:680});
   await page.goto(origin+'/manager3/');
   const count=smartIdeas?.conversations.filter(row=>!row.defer_until).length??
-    inbox?.conversations.filter(row=>row.next_action!=='review').length??1;
+    inbox?.conversations.filter(row=>row.next_action!=='review' || row.queue_reason==='attachment').length??1;
   await expect(page.locator('.m3in-row')).toHaveCount(count);
   return {calls,errors,size};
 }
@@ -3446,6 +3446,168 @@ async function openSmartIdeas(page,width) {
     await page.clock.fastForward(5100);
   }};
 }
+
+async function openPagedIdeas(page,width) {
+  await page.clock.install();
+  const queue={active:102,held:202,requests:[],revision:'a'.repeat(64)};
+  const question='Вылет из Казани?';
+  function slice(requested) {
+    const pages=Math.max(1,Math.ceil(queue.active/100),Math.ceil(queue.held/100));
+    const index=Math.min(requested,pages), start=(index-1)*100;
+    const rows=(total,held)=>Array.from({length:Math.min(100,total-start)},(_,i)=>{
+      const position=start+i+1, direct=!held && position===101;
+      const id=direct?7:(held?2000:1000)+position;
+      return {id,display_name:direct?'Гость':(held?'Отложен ':'Турист ')+position,
+        project_key:'anytour',channel:'telegram',priority_reason:'recent',next_action:'reply',
+        latest_message_id:id,last_preview_text:direct?question:'Проверить цену',fresh_question:direct,
+        defer_version:'d'.repeat(64),defer_now:1000,defer_until:held?1900:0,
+        idea:{action:'reply',reason:'waiting',ghost:false,
+          ...(direct?{long_wait:true,baseline:true,since:'2026-12-25T09:30:00Z'}:{})}};
+    });
+    const prefix=n=>queue.revision.slice(0,63)+n;
+    return {ideas_total:queue.active,deferred_total:queue.held,ideas_pages:pages,ideas_page:index,has_more:queue.active>start+100,
+      ideas_revision:queue.tail??prefix(index),...(index>1?{ideas_previous_revision:prefix(index-1)}:{}),
+      conversations:[...rows(queue.active,false),...rows(queue.held,true)]};
+  }
+  const state=await openCoreInbox(page,null,{smartIdeas:slice(1),question,size:7,messageAge:180000});
+  await page.route('**/manager/manager3-read.php',async route=>{
+    const body=route.request().postDataJSON();
+    if(body.action!=='ideas') return route.fallback();
+    const number=body.page??1;
+    queue.requests.push(number);
+    const snapshot=slice(number);
+    if (queue.delay) await queue.delay;
+    await route.fulfill({headers:{'Cache-Control':'no-store'},json:{ok:true,viewer_id:2,...snapshot}});
+  });
+  await page.setViewportSize({width,height:730});
+  return {...state,queue};
+}
+
+for(const width of [320,390,768,1440]) {
+  base('Manager3 Ideas paging includes deferred-only pages and keeps the selected page at '+width,async({page})=>{
+    const {queue,errors}=await openPagedIdeas(page,width);
+    const controls=page.locator('.m3in-pages'),next=controls.locator('.m3in-page-next');
+    const rows=page.locator('.m3in-row'),search=page.locator('.m3in-search');
+    await expect(controls).toContainText('Идей 102 · Отложено 202');
+    await expect(controls.locator('.m3in-page-prev')).toBeDisabled();
+    await expect(search).toHaveAttribute('placeholder','Поиск на этой странице');
+    queue.revision='b'.repeat(64);
+    await next.click();
+    const change=page.locator('.m3in-order-notice');
+    await expect(change).toBeVisible();
+    await expect(change).toHaveText('Порядок изменился. Проверьте начало очереди.');
+    await expect(controls.locator('.m3in-page-first')).toHaveAccessibleDescription(/Порядок изменился/);
+    await expect(controls).toContainText('Стр. 2 из 3');
+    await expect(rows.locator('strong')).toHaveText(['Гость','Турист 102']);
+    await expect(rows.first()).toContainText('Долго ждёт');
+    await expect(page.locator('.m3in-first')).toContainText('Базовый прогноз');
+    await page.locator('.m3in-more').first().click();
+    await expect(page.locator('.m3in-sheet')).toContainText('Долго ждёт');
+    await expect(page.locator('.m3in-sheet')).toContainText('Базовый прогноз');
+    await page.locator('.m3in-sheet .m3in-close').click();
+    await bounded(page);
+    expect(await controls.evaluate(n=>n.scrollWidth<=n.clientWidth+1 &&
+      [...n.querySelectorAll('button')].every(b=>b.offsetHeight>=44 && b.offsetWidth>=44))).toBe(true);
+    await search.fill('Отложен 201');
+    await expect(page.locator('.m3in-notice')).toContainText('На этой странице совпадений нет');
+    await next.click();
+    await expect(controls).toContainText('Стр. 3 из 3');
+    await expect(next).toBeDisabled();
+    const held=page.locator('.m3in-held strong');
+    await expect(held).toHaveText(['Отложен 201']);
+    await expect(held).toBeVisible();
+    await search.fill('');
+    await expect(held).toHaveText(['Отложен 201','Отложен 202']);
+    await controls.locator('.m3in-page-prev').click();
+    await expect(controls).toContainText('Стр. 2 из 3');
+    queue.held=200;
+    await page.clock.fastForward(5100);
+    await expect(controls).toContainText('Стр. 2 из 2');
+    await expect(controls).toContainText('Отложено 200');
+    await expect(change).toBeVisible();
+    await controls.locator('.m3in-page-first').click();
+    await expect(change).toBeHidden();
+    await expect(controls).toContainText('Стр. 1 из 2');
+    await expect(rows.first()).toContainText('Турист 1');
+    expect(queue.requests).toEqual([2,3,2,2,1]);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 Ideas paging moves the card across 100 and 101, but scopes search and dismissals to the page',async({page})=>{
+  const {queue,errors}=await openPagedIdeas(page,1440);
+  const card=page.locator('.m3in-first'),position=card.locator('.m3in-pager small');
+  const next=card.getByRole('button',{name:'Следующая идея'}),prev=card.getByRole('button',{name:'Предыдущая идея'});
+  await expect(position).toHaveText('1 из 102');
+  await page.locator('.m3in-page-next').click();
+  await expect(position).toHaveText('101 из 102');
+  await prev.press('Enter');
+  await expect(position).toHaveText('100 из 102');
+  await expect(card).toContainText('Турист 100');
+  await expect(page.locator('.m3in-featured')).toBeInViewport();
+  await expect(prev).toBeFocused();
+  await next.press('Enter');
+  await expect(card).toContainText('Гость');
+  await expect(position).toHaveText('101 из 102');
+  await expect(next).toBeFocused();
+  await expect(page.locator('.m3in-order-notice')).toBeHidden();
+  queue.tail='d'.repeat(64);
+  queue.held=201;
+  await page.clock.fastForward(5100);
+  await expect(page.locator('.m3in-pages')).toContainText('Отложено 201');
+  await expect(page.locator('.m3in-order-notice')).toBeHidden();
+  queue.revision='c'.repeat(64);
+  await page.clock.fastForward(5100);
+  await expect(page.locator('.m3in-order-notice')).toBeVisible();
+  await expect(next).toBeFocused();
+  await next.press('Enter');
+  await expect(position).toHaveText('102 из 102');
+  await expect(next).toBeDisabled();
+  const search=page.locator('.m3in-search');
+  await search.fill('Турист');
+  await expect(card).toContainText('Турист 102');
+  await expect(position).toHaveCount(0);
+  await search.fill('');
+  await page.locator('.m3in-page-first').click();
+  await expect(position).toHaveText('1 из 102');
+  await card.locator('.m3in-dismiss').click();
+  await expect(position).toHaveText('1 из 99');
+  await expect(card).toContainText('Турист 2');
+  expect(queue.requests).toEqual([2,1,2,2,2,1]);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 Ideas paging rejects a stale read on tab change and protects a draft when the last page disappears',async({page})=>{
+  const {queue,calls,errors}=await openPagedIdeas(page,390);
+  const next=page.locator('.m3in-page-next');
+  let release;
+  queue.delay=new Promise(resolve=>{release=resolve});
+  await next.click();
+  await expect.poll(()=>queue.requests).toEqual([2]);
+  await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+  await expect(page.locator('.m3in-pages')).toBeHidden();
+  await expect(page.locator('.m3in-row')).toHaveCount(1);
+  release();
+  await page.getByRole('button',{name:'Идеи',exact:true}).click();
+  await expect(page.locator('.m3in-pages')).toContainText('Стр. 1 из 3');
+  await next.click();
+  await page.locator('.m3in-reply').click();
+  const field=page.locator('.m3in-compose textarea');
+  await field.fill('Проверю вылет');
+  queue.revision='e'.repeat(64);
+  await page.clock.fastForward(5100);
+  await expect(page.locator('.m3in-order-notice')).toContainText('Порядок изменился');
+  await expect(field).toBeFocused();
+  queue.held=0;
+  queue.active=1;
+  await page.clock.fastForward(5100);
+  await expect(page.locator('.m3in-pages')).toHaveText('Идей 1 · Отложено 0');
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('Проверю вылет');
+  expect(calls.filter(([action])=>action==='conversation')).toEqual([['conversation',7]]);
+  expect(queue.requests).toEqual([2,1,2,2,2]);
+  expect(errors).toEqual([]);
+});
 
 for(const width of [320,390,430,768,1440]) {
   base('Manager3 smart Ideas preserves server rank and search, and stops polling in Dialogues at '+width,async({page})=>{
@@ -7695,6 +7857,75 @@ base('Manager3 Ideas suggests a call but never supplies a reply when Ghost is ab
   await page.locator('.m3in-check').click();
   await expect(page.locator('.m3in-answer')).toHaveText('Добрый день! Когда вам удобно поговорить?');
   expect(calls.map(x=>x[0])).toEqual(['session','inbox','conversation']);
+  expect(errors).toEqual([]);
+});
+
+for(const width of [320,390,430,768,1440]){
+  base('Manager3 ranked queue preserves server order and both clocks across tabs at '+width,async({page})=>{
+    const row=(id,queue_reason,next_action='reply',priority_reason='recent')=>({
+      id,display_name:'Диалог '+id,channel:'telegram',project_key:'anytour',queue_reason,next_action,priority_reason,
+      latest_message_id:next_action==='reply'?id:undefined,last_preview_text:'Спасибо!'
+    });
+    const task_due_at='2026-12-24T22:10:00Z',waiting_since='2026-12-24T21:15:00Z';
+    const inbox={conversations:[
+      {...row(7,'support','reply','task_due'),task_due_at,waiting_since},
+      row(8,'booking'),{...row(9,'promise','task','task_due'),task_due_at},
+      {...row(10,'waiting'),waiting_since},row(11,'unassigned','assign','unassigned'),
+      {...row(12,'reply'),fresh_question:true},{...row(13,'task','task','task_due'),task_due_at},
+      {...row(14,'courtesy'),last_preview_text:'Всего доброго'},
+      {...row(15,'attachment','review'),last_preview_text:'Голосовое сообщение'},row(16,'review','review')
+    ]};
+    const {calls,errors}=await openCoreInbox(page,null,{inbox});
+    await page.setViewportSize({width,height:740});
+    const rows=page.locator('.m3in-row');
+    const check=async count=>{
+      await expect(rows.locator('strong')).toHaveText(inbox.conversations.slice(0,count).map(r=>r.display_name));
+      await expect(rows.locator('.m3in-action')).toHaveText(['Срочная помощь','Бронь или оплата',
+        'Срок обещания','Ждёт ответа','Без менеджера','Нужен ответ','Срок задачи','Короткий ответ',
+        'Проверить вложение','Последняя активность'].slice(0,count));
+      await expect(rows.first().locator('.m3in-wait')).toHaveText(/Ждёт с 25 дек.*00:15 МСК/);
+      await expect(rows.first().locator('.m3in-due')).toHaveText(/Срок.*25 дек.*01:10 МСК/);
+      await expect(rows.nth(1).locator('.m3in-wait,.m3in-due')).toHaveCount(0);
+      expect(await rows.evaluateAll(items=>items.every(item=>item.scrollWidth<=item.clientWidth+1))).toBe(true);
+    };
+    await check(9);
+    await expect(page.locator('.m3in-first')).toContainText('Срочная помощь');
+    await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+    await check(10);
+    await page.locator('.m3in-more').first().click();
+    await expect(page.locator('.m3in-sheet')).toContainText('01:10 МСК');
+    await page.locator('.m3in-sheet .m3in-close').click();
+    await page.getByRole('button',{name:'Идеи',exact:true}).click();
+    await page.locator('.m3in-search').fill('Голосовое');
+    await expect(rows).toHaveCount(1);
+    await expect(page.locator('.m3in-first')).toContainText('Проверить вложение');
+    await expect(page.locator('.m3in-first .m3in-decide')).toHaveCount(0);
+    await page.locator('.m3in-search').fill('Спасибо');
+    await expect(rows.locator('strong')).toHaveText(inbox.conversations.slice(0,7).map(r=>r.display_name));
+    expect(calls.map(x=>x[0])).toEqual(['session','inbox']);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 ranked queue restores the same deferred turn when its priority changes',async({page})=>{
+  const row=(id,queue_reason)=>({id,display_name:'Диалог '+id,channel:'telegram',project_key:'anytour',queue_reason,
+    next_action:'reply',priority_reason:'recent',latest_message_id:id,last_preview_text:'Хочу узнать цену'});
+  const inbox={conversations:[row(7,'reply'),row(8,'courtesy')]};
+  const {errors}=await openCoreInbox(page,null,{inbox});
+  await page.locator('.m3in-first .m3in-delay').click();
+  await page.locator('.m3in-first .m3in-dismiss').click();
+  await expect(page.locator('.m3in-row')).toHaveCount(0);
+  inbox.conversations=[row(7,'waiting'),row(8,'support'),row(9,'booking'),row(10,'promise'),
+    {...row(11,'reply'),priority_reason:'unassigned'},{...row(12,'reply'),task_due_at:'2026-12-24T22:10:00Z'}];
+  await page.locator('.m3in-refresh').click();
+  await expect(page.locator('.m3in-row')).toHaveCount(6);
+  await expect(page.locator('.m3in-postponed')).toBeHidden();
+  await expect(page.locator('.m3in-first .m3in-decide')).toHaveCount(0);
+  for(const item of await page.locator('.m3in-more').all()){
+    await item.click();
+    await expect(page.locator('.m3in-sheet .m3in-decide')).toHaveCount(0);
+    await page.locator('.m3in-sheet .m3in-close').click();
+  }
   expect(errors).toEqual([]);
 });
 

@@ -58,7 +58,7 @@ final class Manager3IdeaDeferral
         if (!$role || ($role === 'manager' && (int)$row['manager_id'] !== $actor)
             || !hash_equals($binding, Manager3ReadApp::binding() ?? '')) self::deny(403);
 
-        $q = $pdo->prepare('SELECT SUBSTR(m.text,1,240) AS text,'.Manager3InboxSnapshot::messageColumns($pdo)."
+        $q = $pdo->prepare('SELECT SUBSTR(m.text,1,241) AS text,'.Manager3InboxSnapshot::messageColumns($pdo)."
             FROM messages m WHERE m.conversation_id=? ORDER BY m.id DESC LIMIT 1$lock");
         $q->execute([$id]);
         $message = $q->fetch(PDO::FETCH_ASSOC);

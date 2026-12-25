@@ -127,7 +127,7 @@ class DialogueView
             }
             return self::sendButtons($chatId,$text,$buttons,$metadata);
         };
-        if (!empty($hotelChoice['miniapp_return'])) {
+        if (!empty($hotelChoice['entry_return'])) {
             if ($hotelChoice['choice'] === 'same' && in_array('date', $missing, true)) {
                 require_once __DIR__.'/PendingMonthStore.php';
                 $period = PendingMonthStore::get($chatId)['departure_choice'] ?? [];

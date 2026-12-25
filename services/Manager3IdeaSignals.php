@@ -5,6 +5,8 @@ require_once __DIR__.'/Manager3ReadAccess.php';
 require_once __DIR__.'/ManagerPreparedReplyService.php';
 require_once __DIR__.'/ManagerGhostHandoff.php';
 require_once __DIR__.'/SolAssessment.php';
+require_once __DIR__.'/Manager3InboxPriority.php';
+require_once __DIR__.'/Manager3IdeaObligations.php';
 require_once __DIR__.'/ManagerReplyQueueService.php';
 
 /** Internal ranking inputs only. Never return this map through the Manager3 wire port. */
@@ -14,6 +16,11 @@ final class Manager3IdeaSignals
     public static function read(PDO $pdo, int $actor, array $rows, string $role='manager'): array
     {
         if ($actor < 1 || !$rows || $pdo->inTransaction()) return [];
+        return self::load($pdo,$actor,$rows,$role);
+    }
+
+    private static function load(PDO $pdo,?int $actor,array $rows,string $role): array
+    {
         $out = [];
         foreach (array_chunk($rows, 200) as $page) {
             $allowed = array_column($page, null, 'id');
@@ -25,13 +32,69 @@ final class Manager3IdeaSignals
                 // Optional shadow store, including installations before migration 121.
             }
             try {
-                self::receipts($pdo, $actor, $allowed, $signals);
+                if ($actor!==null) self::receipts($pdo, $actor, $allowed, $signals);
             } catch (Throwable $ignored) {
                 // Missing preparation storage cannot promote a draft or hide a customer.
             }
             $out += $signals;
         }
         return $out;
+    }
+
+    /** Identical observation for the offline evaluator, without access to owner drafts. */
+    public static function forForecast(PDO $pdo,array $rows): array
+    {
+        if (PHP_SAPI!=='cli' || $pdo->inTransaction()) throw new LogicException('cli_only');
+        $out=[];
+        foreach (array_chunk($rows,200) as $page) {
+            $work=Manager3IdeaObligations::forForecast($pdo,$page);
+            $out+=self::actionable($pdo,null,$page,'admin',$work);
+        }
+        return $out;
+    }
+
+    /** Keep the genuine unanswered turn when the customer ends it with thanks. */
+    public static function actionable(PDO $pdo,?int $actor,array $rows,string $role,array &$work): array
+    {
+        if ($actor===null && PHP_SAPI!=='cli') throw new LogicException('cli_only');
+        $pending=array_filter($rows,static fn(array $row)=>$work[$row['id']]['needed'] ?? false);
+        $inputs=self::load($pdo,$actor,array_values($pending),$role);
+        $inputs+=self::interrupted($pdo,array_filter($pending,static fn(array $row)=>!isset($inputs[$row['id']])));
+        $thanks=array_filter($inputs,static fn(array $i)=>!empty($i['courtesy']));
+        if ($thanks) self::beforeThanks($pdo,$thanks,$inputs,$work);
+        foreach ($work as $id=>$item) {
+            if ($item['restricted']) $inputs[$id]=['restricted'=>true];
+        }
+        return $inputs;
+    }
+
+    private static function beforeThanks(PDO $pdo,array $thanks,array &$inputs,array &$work): void
+    {
+        $ids=self::slots($thanks);
+        $answer=ManagerReplyQueueService::answeredThroughSql('c',$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql');
+        $query=$pdo->prepare("SELECT c.id,1 AS needed,$answer AS answered,m.id AS input_id,
+                SUBSTR(m.text,1,241) AS text,SUBSTR(m.metadata_json,1,4097) AS metadata_json
+            FROM conversations c JOIN messages m ON m.conversation_id=c.id AND m.id IN ($ids)
+            WHERE c.id IN ($ids)");
+        $query->execute([...array_column($thanks,'input_id'),...array_keys($thanks)]);
+        $rows=array_column($query->fetchAll(PDO::FETCH_ASSOC),null,'id');
+        Manager3InboxPriority::beforeCourtesy($pdo,$rows);
+        foreach ($rows as $id=>$row) {
+            $prev=$row['previous'] ?? null;
+            if (!$prev || (int)$row['input_id']!==$thanks[$id]['input_id']) continue;
+            $text=(string)$prev['text'];
+            if (Manager3IdeaObligations::declined($text,$prev['metadata_json'])) {
+                $work[$id]['restricted']=true;
+                $work[$id]['needed']=false;
+                $work[$id]['since']=null;
+                continue;
+            }
+            $meta=json_decode($prev['metadata_json'] ?? '{}',true,32);
+            if (!is_array($meta) || !empty($meta['is_deleted']) || !empty($meta['is_bot'])) continue;
+            // Do not carry a later Sol signal, a draft or any shortcut onto an earlier message.
+            $inputs[$id]=self::intent($text,$meta)+['input_at'=>ConversationRecordClock::read($prev['metadata_json']),
+                'idea_preview'=>mb_substr($text,0,240,'UTF-8')];
+        }
     }
 
     private static function slots(array $ids): string
@@ -49,7 +112,7 @@ final class Manager3IdeaSignals
         $ids = self::slots($allowed);
         $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
         $human = ManagerReplyQueueService::humanSql('h',$mysql);
-        $resolved = ManagerReplyQueueService::resolvedMessageIdSql('c',$mysql);
+        $resolved = ManagerReplyQueueService::answeredThroughSql('c',$mysql);
         $open = Manager3ReadAccess::openPredicate($pdo);
         $q = $pdo->prepare("SELECT c.id,c.manager_id,c.customer_id,c.channel,c.source_id,c.customer_channel_id,
                 t.id latest_message_id,SUBSTR(m.text,1,241) input_prefix,SUBSTR(m.metadata_json,1,16385) metadata_json
@@ -75,7 +138,7 @@ final class Manager3IdeaSignals
 
     /** Only the actual tail or the customer immediately before a proven handoff can qualify.
      *  In particular, never search backwards for a previous turn with a prediction. */
-    private static function inputs(PDO $pdo, int $actor, array $allowed, string $role): array
+    private static function inputs(PDO $pdo, ?int $actor, array $allowed, string $role): array
     {
         $ids = self::slots($allowed);
         $open = Manager3ReadAccess::openPredicate($pdo);
@@ -120,11 +183,7 @@ final class Manager3IdeaSignals
                 if ($target === null || $target > $input) continue;
                 if ($target < $input) $bursts[$cid] = $target;
             }
-            // Same complete courtesy phrases as the legacy Ideas view. A clipped preview
-            // or an attachment must never turn a question into a courtesy.
-            $courtesy = empty($meta['attachments']) && empty($meta['linked_message'])
-                && empty($meta['forwarded']) && empty($meta['forward_origin'])
-                && preg_match('/\A\s*(?:спасибо(?:\s+большое)?|большое\s+спасибо|благодарю|и\s+вам)[!.…\s]*\z/iu', $text) === 1;
+            $courtesy = Manager3TurnSignals::classify($text,$meta)==='courtesy';
             $signals[$cid] = ['input_id'=>$input,'input_at'=>ConversationRecordClock::read($json),'courtesy'=>$courtesy,
                 'sol'=>null,'ghost_ready'=>false,'next_action'=>null] + self::intent($prefix,$meta);
         }
@@ -135,25 +194,14 @@ final class Manager3IdeaSignals
     /** A clipped question can contain a travel emergency, never a proven buying decision. */
     public static function intent(string $prefix, array $meta): array
     {
-        $direct = empty($meta['forwarded']) && empty($meta['forward_origin'])
-            && empty($meta['is_deleted']) && empty($meta['is_bot']) && ($meta['type'] ?? 'message') !== 'spam'
+        $type = Manager3TurnSignals::classify($prefix,$meta);
+        $direct = empty($meta['is_forwarded']) && empty($meta['forwarded']) && empty($meta['forward_origin'])
+            && empty($meta['is_deleted']) && empty($meta['is_bot']) && ($meta['type'] ?? 'message') === 'message'
             && (empty($meta['linked_message']) || ($meta['linked_message']['type'] ?? null) === 'reply');
         return [
-            'ready_to_book'=>$direct && mb_strlen($prefix,'UTF-8') <= 240 && self::bookingRequest($prefix),
-            'support'=>$direct && self::urgentText(mb_substr($prefix,0,240,'UTF-8')),
+            'ready_to_book'=>$direct && mb_strlen($prefix,'UTF-8') <= 240 && ($type==='booking' || self::bookingRequest($prefix)),
+            'support'=>$type==='support',
         ];
-    }
-
-    // Narrow fallback when a post-handoff message has no Sol assessment.
-    // A word like "срочно" in a general search is not a travel emergency.
-    public static function urgentText(string $text): bool
-    {
-        return preg_match('~\A\s*(?:срочно[!,.\s]+|помогите[!,.\s]+)?(?:
-            (?:у\s+нас\s+)?(?:вылет|рейс)\s+через\s+(?:полчаса|час|(?:[1-3]|два|три)\s+часа?|[1-9]\d?\s+минут[уы]?)
-            |(?:наш\s+)?рейс\s+(?:отменили|отмен[её]н|задержали)
-            |(?:нас\s+)?не\s+(?:заселяют|пускают\s+(?:на\s+рейс|в\s+отель))
-            |(?:мы\s+)?(?:опаздываем\s+на\s+рейс|застряли\s+в\s+аэропорту)
-        )(?=[\s,.!?…]|\z)~iuxD',$text)===1;
     }
 
     // Most turns after handoff have no pre-handoff Sol forecast. Accept only

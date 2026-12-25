@@ -13,6 +13,18 @@ final class Manager3IdeaObligations
     public static function read(PDO $pdo, int $actor, string $role, array $rows, ?int $now=null): array
     {
         if ($actor < 1 || !in_array($role, ['manager','admin'], true)) throw new InvalidArgumentException('invalid_actor');
+        return self::collect($pdo,$actor,$role,$rows,$now);
+    }
+
+    /** CLI observation of admitted work, with no manager identity or draft access. */
+    public static function forForecast(PDO $pdo,array $rows): array
+    {
+        if (PHP_SAPI!=='cli') throw new LogicException('cli_only');
+        return self::collect($pdo,null,'admin',$rows,null);
+    }
+
+    private static function collect(PDO $pdo, ?int $actor, string $role, array $rows, ?int $now): array
+    {
         $ids = array_values(array_unique(array_map('intval', array_column($rows, 'id'))));
         if (!$ids) return [];
         $params = implode(',', array_fill(0, count($ids), '?'));
@@ -86,7 +98,7 @@ final class Manager3IdeaObligations
 
     /** Only a direct, self-contained refusal on the last human turn. A phone
      * preference, a quoted phrase or a model no_contact is not a chat opt-out. */
-    private static function declined(?string $text, ?string $metadata): bool
+    public static function declined(?string $text, ?string $metadata): bool
     {
         if ($text === null || mb_strlen($text, 'UTF-8') > 256) return false;
         $meta = json_decode($metadata ?? '{}', true, 32);
@@ -95,7 +107,7 @@ final class Manager3IdeaObligations
         if (is_array($meta) && (($meta['type'] ?? 'message') !== 'message'
             || !empty($meta['is_deleted']) || !empty($meta['is_bot'])
             || (!empty($meta['linked_message']) && ($meta['linked_message']['type'] ?? null) !== 'reply')
-            || !empty($meta['forwarded']) || !empty($meta['forward_origin']))) return false;
+            || !empty($meta['is_forwarded']) || !empty($meta['forwarded']) || !empty($meta['forward_origin']))) return false;
         // The customer's own reply can decline further contact even when it quotes a message.
         return preg_match('~\A\s*(?:спасибо[\s,.!]+)?(?:пожалуйста[\s,]+)?(?:прошу\s+)?(?:(?:больше|мне)\s+){0,2}'
             .'не\s+(?:пишите|писать|беспокойте|беспокоить|связывайтесь|связываться)'

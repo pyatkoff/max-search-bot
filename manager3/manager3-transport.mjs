@@ -17,9 +17,12 @@ function requireFields(input, keys) {
 
 function request(action, input) {
   if (action === 'inbox' || action === 'ideas') {
-    requireFields(input, ['queue','project_key']);
+    const paged = action === 'ideas' && Object.hasOwn(input,'page');
+    requireFields(input, paged ? ['queue','project_key','page'] : ['queue','project_key']);
     if (input.queue !== 'all' || input.project_key !== 'anytour') unavailable();
-    return {action};
+    const page = paged ? input.page : 1;
+    if (!Number.isSafeInteger(page) || page < 1) unavailable();
+    return page > 1 ? {action,page} : {action};
   }
   if (action === 'attachment') {
     requireFields(input, ['conversation_id','message_id','attachment','revision']);

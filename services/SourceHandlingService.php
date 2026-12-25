@@ -76,7 +76,7 @@ class SourceHandlingService
                 }
                 if($catalog){
                     $intent=SourceHotelIntentService::beginCatalog((int)$row['id'],$incoming);
-                    if(!$intent||(empty($intent['miniapp_return'])&&($intent['choice']!=='pending'||$intent['prompted'])))return true;
+                    if(!$intent||(empty($intent['entry_return'])&&($intent['choice']!=='pending'||$intent['prompted'])))return true;
                     if(!self::isQualificationChoice($savedChoice,$row)){
                         self::recordChoice($platform,$chatId,self::AI,self::QUALIFICATION_REASON,['source_id'=>(int)$row['source_id']]);
                     }
@@ -146,16 +146,19 @@ class SourceHandlingService
                             }
                             if($intent['schema']!==1||$intent['publication_id']!==(int)$postContext['publication_id']
                                 ||$intent['version_id']!==(int)$postContext['version_id'])return true;
-                            if(!empty($intent['miniapp_return'])||($intent['choice']==='pending'&&!$intent['prompted'])){
+                            if(!empty($intent['entry_return'])||($intent['choice']==='pending'&&!$intent['prompted'])){
                                 self::presentHotelStart($chatId,$platform,$row,$intent,$trigger);
                             }
                             return true;
                         }
+                        $visit=!empty($postContext['native_start'])||($maxStart&&($incoming['entry_kind']??'')==='paid_source');
+                        if($visit)SourceHotelIntentService::clearForStart($platform,$chatId);
                         $differentPost=!empty($postContext['publication_id'])
                             &&(int)$postContext['publication_id']!==(int)($savedChoice['publication_id']??0);
-                        if(!$qualifying||empty($savedChoice['prompted'])||$differentPost){
+                        $reopen=$visit&&$qualifying&&!empty($savedChoice['prompted']);
+                        if($reopen||!$qualifying||empty($savedChoice['prompted'])||$differentPost){
                             require_once __DIR__.'/DialogueView.php';
-                            if(DialogueView::sourceQualificationStart($chatId,self::missing($chatId),true,(string)($postContext['hotel_name']??''),[],$trigger)){
+                            if(DialogueView::sourceQualificationStart($chatId,self::missing($chatId),!$reopen,(string)($postContext['hotel_name']??''),[],$trigger)){
                                 self::recordChoice($platform,$chatId,self::AI,self::QUALIFICATION_REASON,
                                     ['source_id'=>(int)$row['source_id'],'prompted'=>true,'publication_id'=>(int)($postContext['publication_id']??0)]);
                             }
@@ -243,7 +246,7 @@ class SourceHandlingService
     private static function presentHotelStart($chatId,string $platform,array $row,array $intent,string $trigger): void
     {
         require_once __DIR__.'/DialogueView.php';
-        $returning=!empty($intent['miniapp_return']);
+        $returning=!empty($intent['entry_return']);
         $missing=self::missing($chatId);
         if($returning&&$intent['choice']==='same'){
             $intent['saved_needs']=self::needContext($chatId);

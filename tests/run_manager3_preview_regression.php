@@ -388,7 +388,7 @@ PHP, $currentClass);
         [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $portPipes, $root);
     m3check(is_resource($port) && proc_close($port) === 0, 'Manager3 read port and revocation');
     foreach (['idea_obligations', 'idea_signals', 'ideas_wire', 'idea_bookings', 'idea_follow_ups',
-        'idea_outreach', 'idea_value', 'idea_priority'] as $case) {
+        'idea_outreach', 'idea_value', 'idea_priority', 'idea_fairness', 'forecast_observations', 'idea_calibration'] as $case) {
         $test = proc_open([PHP_BINARY, 'tests/manager3_'.$case.'_test.php'],
             [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $casePipes, $root);
         m3check(is_resource($test) && proc_close($test) === 0, 'Manager3 '.$case);

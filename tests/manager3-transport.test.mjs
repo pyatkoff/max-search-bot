@@ -278,6 +278,18 @@ test('Ideas requires its own admission version and sends only the bound read, ne
   }]]);
 });
 
+test('Ideas paging sends only a positive integer on the dedicated read',async()=>{
+  const {source,calls}=await watchSession(()=>response(),null,null,'1');
+  const signal=new AbortController().signal;
+  for (const page of [null,undefined,'1',2.1,0,-1,Number.MAX_SAFE_INTEGER+1])
+    await denied(source.readIdeas({...inbox,page},signal));
+  await denied(source.readInbox({...inbox,page:2},signal));
+  await denied(source.readIdeas({...inbox,page:2,limit:10},signal));
+  assert.deepEqual(calls,[]);
+  await source.readIdeas({...inbox,page:2},signal);
+  assert.deepEqual(JSON.parse(calls[0][1].body),{action:'ideas',page:2,csrf:session().csrf});
+});
+
 test('live list denials revoke the page, while a transient error or an aborted response cannot',async()=>{
   for (const method of ['readIdeas','readInbox']) {
     for (const status of [401,403,404,503,200]) {

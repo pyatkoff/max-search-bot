@@ -19,8 +19,10 @@ class IdeasLegacyPort implements Manager3ReadPortV1
 
 final class IdeasPort extends IdeasLegacyPort
 {
-    public function ideas(string $csrf, string $binding): array
+    public int $requested = 0;
+    public function ideas(string $csrf, string $binding, int $page=1): array
     {
+        $this->requested = $page;
         if ($csrf !== 'test' || $binding !== str_repeat('a',64)) throw new Manager3ReadDenied('denied',403);
         return $this->page;
     }
@@ -37,8 +39,8 @@ $legacy = new IdeasLegacyPort($page);
 $app = new IdeasPort($smart);
 $app->page['conversations'][0]['idea'] += ['draft'=>'private','purchase_30d_pct'=>90];
 $app->page['conversations'][0]['private'] = true;
-$read = static fn($port, $ideas, $csrf = 'test') =>
-    Manager3ReadV1::read($port,$csrf,str_repeat('a',64),null,null,'',ideas:$ideas);
+$read = static fn($port, $ideas, $csrf = 'test', $page = 1) =>
+    Manager3ReadV1::read($port,$csrf,str_repeat('a',64),null,null,'',ideas:$ideas,page:$page);
 
 if (Manager3ReadV1::supportsIdeas($legacy) || !Manager3ReadV1::supportsIdeas($app)
     || $read($legacy,false) !== [$page,null] || $read($app,false) !== [$page,null]
@@ -50,8 +52,11 @@ foreach ([[$legacy,'test',400],[$app,'revoked',403]] as [$port,$csrf,$status]) {
 $invalid = [null, [], ['action'=>'reply'], ['action'=>'raw']+$idea, ['reason'=>'hidden']+$idea,
     ['ghost'=>1]+$idea, ['at'=>'2027-02-29T09:00:00Z']+$idea, ['since'=>null]+$idea,
     ['since'=>'2028-02-29 10:00:00']+$idea, ['at'=>'2028-02-29T24:00:00Z']+$idea];
-$valid = [['profit'=>true] + $idea];
-foreach ([false, null, 0, 1, 'true', [], 78.9] as $profit) $invalid[] = ['profit'=>$profit] + $idea;
+$valid = [];
+foreach (['profit','baseline','long_wait'] as $flag) {
+    $valid[] = [$flag=>true] + $idea;
+    foreach ([false, null, 0, 1, 'true', [], 78.9] as $bad) $invalid[] = [$flag=>$bad] + $idea;
+}
 $day = '2028-02-29';
 foreach (['reply','clarify','check_offer','prepare_selection','check_booking','promise','task','assign','review'] as $action) {
     $current = ['action'=>$action,'reason'=>'new_request'] + $idea;
@@ -115,4 +120,34 @@ foreach ([['reason'=>'urgent'], ['action'=>'promise'], ['action'=>'task'], ['at'
     $app->page['conversations']=[['idea'=>$work+$normal['idea']]+$held];
     if (isset($read($app,true)[0]['conversations'][0]['defer_version'])) throw new LogicException('commitment hidden');
 }
-echo "PASS Manager3 ideas optional port, projection, denial, trip dates, profit flag and undo limits\n";
+
+// Pagination is optional as a group for the legacy port. The two lists have independent offsets.
+$meta = ['ideas_page'=>2, 'ideas_pages'=>2, 'ideas_total'=>101, 'deferred_total'=>102];
+$meta += ['ideas_revision'=>str_repeat('c',64),'ideas_previous_revision'=>str_repeat('d',64)];
+$app->page = $meta + ['conversations'=>$make(1,2)] + $page;
+if ($app->requested !== 1 || array_intersect_key($read($app,true,page:2)[0],$meta) !== $meta) {
+    throw new LogicException('missing page metadata');
+}
+if ($app->requested !== 2 || isset($read($app,false)[0]['ideas_page'])) throw new LogicException('misdirected page');
+foreach ([0,-1,9007199254740992] as $bad) {
+    try { $read($app,true,page:$bad); throw new LogicException('invalid page requested'); }
+    catch (Manager3ReadDenied $e) { if ($e->getCode() !== 400) throw $e; }
+}
+$badPages = [];
+foreach ([['ideas_page'=>0],['ideas_page'=>3],['ideas_pages'=>1],['ideas_pages'=>3],
+    ['ideas_total'=>'101'],['ideas_total'=>100],['ideas_total'=>102],['deferred_total'=>-1],
+    ['deferred_total'=>9007199254740992],['deferred_total'=>103],['has_more'=>true]] as $change) $badPages[] = $change + $meta;
+foreach (['ideas_previous_revision','ideas_revision'] as $key) {
+    foreach (['wrong',null,[],str_repeat('a',65)] as $bad) $badPages[]=[$key=>$bad]+$meta;
+}
+foreach (['ideas_page','ideas_pages','ideas_total','deferred_total'] as $key) $badPages[] = array_diff_key($meta,[$key=>true]);
+foreach ($badPages as $bad) {
+    $app->page = $bad + ['conversations'=>$make(1,2)] + $page;
+    try { $read($app,true,page:2); throw new LogicException('inconsistent page accepted'); }
+    catch (UnexpectedValueException $expected) {}
+}
+$app->page = ['ideas_total'=>3, 'conversations'=>$make(0,2)] + $meta + $page;
+if (count($read($app,true,page:2)[0]['conversations']) !== 2) throw new LogicException('missing deferred-only page');
+$app->page = ['ideas_page'=>1, 'ideas_pages'=>1, 'ideas_total'=>0, 'deferred_total'=>0, 'conversations'=>[]] + $page;
+if ($read($app,true)[0]['ideas_pages'] !== 1) throw new LogicException('empty queue has no page');
+echo "PASS Manager3 ideas optional port, projection, denial, trip dates, flags, pagination and undo limits\n";

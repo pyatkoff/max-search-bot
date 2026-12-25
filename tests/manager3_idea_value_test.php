@@ -23,7 +23,7 @@ function valueCheck(bool $ok, string $reason): void
 $pdo = new IdeaValueDb('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 $pdo->exec("CREATE TABLE conversations(id INTEGER PRIMARY KEY,project_key TEXT,channel TEXT,status TEXT,
         manager_id INTEGER,is_test INTEGER DEFAULT 0,closed_at TEXT,source_id INTEGER,customer_id INTEGER,
-        customer_channel_id INTEGER,lead_outcome TEXT);
+        customer_channel_id INTEGER,lead_outcome TEXT,lead_stage_key TEXT);
     CREATE TABLE messages(id INTEGER PRIMARY KEY,conversation_id INTEGER,direction TEXT,sender_type TEXT,
         text TEXT,channel TEXT,metadata_json TEXT);
     CREATE INDEX by_conversation ON messages(conversation_id,id)");
@@ -34,7 +34,7 @@ $metadata = json_encode(ConversationRecordClock::stamp([], $at));
 $rows = $inputs = [];
 foreach (range(10,109) as $id) {
     $channel = $id % 2 ? 'max' : 'telegram';
-    $pdo->exec("INSERT INTO conversations VALUES($id,'anytour','$channel','manager',7,0,NULL,1,$id,$id,'open')");
+    $pdo->exec("INSERT INTO conversations VALUES($id,'anytour','$channel','manager',7,0,NULL,1,$id,$id,'open','new')");
     $pdo->prepare("INSERT INTO messages VALUES(?,?,'inbound','customer',?,?,?)")->execute([$id*10,$id,$question,$channel,$metadata]);
     $rows[$id] = $pdo->query("SELECT * FROM conversations WHERE id=$id")->fetch(PDO::FETCH_ASSOC) + ['latest_message_id'=>$id*10];
     $inputs[$id] = ['input_id'=>$id*10,'input_at'=>$at,
@@ -46,9 +46,21 @@ $read = static function(array $page, array $signals, int $clock=1800000000) use 
     try { return Manager3IdeaValue::read($pdo,$page,$signals,$clock); }
     finally { $pdo->exec('PRAGMA query_only=OFF'); }
 };
+$forecast = static function(array $page, array $signals=[], int $clock=1800000000) use ($pdo): array {
+    $pdo->calls = 0;
+    $pdo->exec('PRAGMA query_only=ON');
+    try { return Manager3IdeaValue::forecasts($pdo,$page,$signals,$clock); }
+    finally { $pdo->exec('PRAGMA query_only=OFF'); }
+};
+$priors = (new ReflectionClass(ModeledConversionSemanticPrediction::class))->getConstant('PRIORS');
+$expected = static fn(float $p,string $source='baseline',int $base=10000):array =>
+    ['value_rub'=>(int)round($p*$base),'probability'=>$p,'base_rub'=>$base,'source'=>$source]+($source==='saved'?['horizon_unix'=>$now+2592000]:[]);
+$neutral = $expected($priors['substantive_dialogue']);
 $one = [$rows[10]];
 valueCheck($read($one,$inputs)===[10=>8300], 'only admitted current Sol without analytics');
 valueCheck($read($one,[])===[], 'unknown probability stays absent');
+valueCheck($forecast($one)===[10=>$neutral] && $forecast($one,$inputs)===[10=>$expected(0.83,'sol')],
+    'missing profile storage keeps a separate general baseline and the current Sol signal');
 $pdo->exec("CREATE TABLE modeled_conversion_profile_versions(id INTEGER PRIMARY KEY,project_key TEXT,platform TEXT,
         customer_key TEXT,conversation_id TEXT,journal_cursor INTEGER,observed_at_unix INTEGER,profile_json TEXT);
     CREATE TABLE modeled_conversion_profile_sources(project_key TEXT,source_kind TEXT,source_id INTEGER,
@@ -97,6 +109,14 @@ valueCheck(count($all)===100 && $pdo->calls===$count && $count<=3 && count(array
     'bounded batched scalar reads without a public profile');
 valueCheck($all[10]===1750 && $all[11]===8333 && $all[12]===833 && $all[13]===8300,
     'stored percentage, cap and provisional price take precedence over Sol');
+$current = $forecast($rows,$inputs);
+valueCheck($pdo->calls===$count && count($current)===100
+    && $current[10]===$expected(0.083333,'saved',21000)
+    && $current[11]===$expected(0.083333,'saved',100000)
+    && $current[12]===$expected(0.083333,'saved') && $current[13]===$expected(0.83,'sol'),
+    'batch size does not change read count and all saved estimates expose their original horizon');
+valueCheck($forecast($one,$inputs,$now+2592000)===[10=>$neutral] && $forecast($one,$inputs,$now-1)===[10=>$neutral],
+    'future and expired profiles cannot price a new opportunity');
 valueCheck($read($one,$inputs,$now+2592000)===[] && $read($one,$inputs,$now-1)===[], 'expired and future estimates rejected');
 $bad = $inputs;
 $bad[13]['sol']['purchase_30d_pct'] = 101;
@@ -106,6 +126,17 @@ $bad[16]['sol']['purchase_30d_pct'] = 0;
 $checked = $read($rows,$bad);
 valueCheck(!isset($checked[13]) && !isset($checked[14]) && !isset($checked[15]) && $checked[16]===0,
     'invalid or foreign assessment rejected and genuine zero preserved');
+$checked = $forecast($rows,$bad);
+valueCheck($checked[13]===$neutral && $checked[14]===$neutral && $checked[15]===$neutral && $checked[16]===$expected(0.0,'sol'),
+    'zero from Sol and missing or stale input are distinguishable');
+
+$pdo->exec('SAVEPOINT sold');
+$model->knownOperationalOutcome('journal:40',$at+10,$at+11,1);
+$packet['semantic_prediction'] = $model->finish(['early_forecast'=>['status'=>'early_assessment']]);
+$packet['deal_value_prediction'] = ModeledConversionDealValue::freeze($packet,$case);
+$pdo->prepare('UPDATE modeled_conversion_profile_versions SET profile_json=? WHERE id=12')->execute([json_encode($packet)]);
+valueCheck($forecast([$rows[12]],$inputs)===[], 'an observed sale cannot become a baseline opportunity');
+$pdo->exec('ROLLBACK TO sold; RELEASE sold');
 
 $pdo->exec('SAVEPOINT next_turn');
 $pdo->prepare("INSERT INTO messages VALUES(101,10,'inbound','customer','Другой запрос','telegram',?)")
@@ -114,12 +145,20 @@ $fresh = [array_replace($one[0],['latest_message_id'=>101])];
 $signals = [10=>array_replace($inputs[10],['input_id'=>101,'input_at'=>$now+1])];
 valueCheck($read($fresh,[],$now+2)===[], 'previous trip does not price a new unprocessed message');
 valueCheck($read($fresh,$signals,$now+2)===[10=>8300], 'new independent Sol assessment survives normal processing lag');
+valueCheck($forecast($fresh,[],$now+2)===[10=>$neutral] && $forecast($fresh,$signals,$now+2)===[10=>$expected(0.83,'sol')],
+    'coverage during lag never borrows the previous price');
 $pdo->exec("UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,'$.access_status','denied') WHERE id=10");
 valueCheck($read($fresh,$signals,$now+2)===[], 'denied profile forbids even a fallback during lag');
+$signals[10]['ready_to_book'] = true;
+valueCheck($forecast($fresh,$signals,$now+2)===[10=>$neutral], 'denial leaves no individual uplift');
 $pdo->exec('ROLLBACK TO next_turn; RELEASE next_turn');
 
 $pdo->exec("INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',130,'max','13','13',31,'scope_excluded')");
 valueCheck($read([$rows[13]],$inputs)===[], 'an excluded input cannot use the missing-profile fallback');
+valueCheck($forecast([$rows[13]],$inputs)===[13=>$neutral], 'an excluded input cannot contribute individual evidence');
+$pdo->exec("UPDATE modeled_conversion_profile_sources SET source_id=129 WHERE source_id=130;
+            UPDATE conversations SET lead_stage_key='booking' WHERE id=13");
+valueCheck($forecast([$rows[13]],$inputs)===[13=>$neutral], 'denial in the same scope also blocks stage uplift and Sol');
 
 foreach ([
     "UPDATE messages SET text='edited' WHERE id=100",
@@ -147,6 +186,47 @@ foreach ([
     $pdo->exec('SAVEPOINT changed');
     $pdo->exec($change);
     valueCheck($read($one,$inputs)===[], 'no stale, foreign or inaccessible forecast: '.$change);
+    $result = $forecast($one,$inputs);
+    valueCheck(!$result || $result===[10=>$neutral], 'no personalized fallback for invalid evidence: '.$change);
     $pdo->exec('ROLLBACK TO changed; RELEASE changed');
+}
+
+// The native feed can include an outgoing handoff, an unanswered website
+// question or a lead with no inbound message yet. All remain commercial.
+$pdo->exec("UPDATE conversations SET channel='website' WHERE id=14;
+    UPDATE messages SET channel='website' WHERE conversation_id=14;
+    UPDATE conversations SET lead_stage_key='selecting' WHERE id=15;
+    UPDATE conversations SET lead_stage_key='offer_sent' WHERE id=16;
+    UPDATE conversations SET lead_stage_key='booking' WHERE id=17;
+    UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=18;
+    INSERT INTO messages VALUES(181,18,'outbound','ai','Передаю специалисту','telegram','{}');
+    DELETE FROM messages WHERE conversation_id=19;
+    UPDATE conversations SET lead_stage_key='won' WHERE id=20;
+    UPDATE conversations SET lead_stage_key='lost' WHERE id=21;
+    UPDATE conversations SET lead_stage_key='support' WHERE id=22;
+    UPDATE conversations SET lead_outcome='won' WHERE id=23;
+    UPDATE conversations SET closed_at='2026-01-01' WHERE id=24;
+    UPDATE conversations SET is_test=1 WHERE id=25;
+    UPDATE conversations SET project_key='other' WHERE id=26");
+$scope = $pdo->query("SELECT c.*,(SELECT MAX(m.id) FROM messages m WHERE m.conversation_id=c.id) latest_message_id
+    FROM conversations c WHERE c.id BETWEEN 14 AND 32 ORDER BY c.id")->fetchAll(PDO::FETCH_ASSOC);
+$pending = [14=>$inputs[14],27=>['support'=>true],28=>['restricted'=>true],
+    29=>['sol'=>['reason_code'=>'support']]+$inputs[29],30=>['ready_to_book'=>true]+$inputs[30],
+    31=>['ready_to_book'=>true,'input_at'=>$at,'input_id'=>310],32=>['since'=>$now-300]];
+$covered = $forecast($scope,$pending);
+ksort($covered);
+valueCheck(array_keys($covered)===[14,15,16,17,18,19,30,31,32], 'only open eligible commercial conversations');
+valueCheck($covered[14]===$neutral && $covered[18]===$neutral && $covered[19]===$neutral && $covered[32]===$neutral,
+    'web, handoff, missing input and a wait without an assessment retain the ordinary baseline');
+valueCheck($covered[15]===$expected($priors['concrete_request']) && $covered[16]===$covered[15]
+    && $covered[17]===$expected($priors['general_purchase_intent']) && $covered[31]===$covered[17]
+    && $covered[30]===$expected(0.83,'sol'), 'stage priors are conservative and never override an admitted assessment');
+valueCheck($forecast([$scope[4]],[18=>$inputs[18]])===[18=>$expected(0.83,'sol')],
+    'a proven handoff keeps the assessment on the actual latest inbound input');
+foreach (['modeled_conversion_profile_versions','modeled_conversion_profile_sources'] as $table) {
+    $pdo->exec("SAVEPOINT partial; DROP TABLE $table");
+    valueCheck($forecast($one,$inputs)===[10=>$neutral] && $read($one,$inputs)===[],
+        'partial deployment cannot bypass the other source of access restrictions');
+    $pdo->exec('ROLLBACK TO partial; RELEASE partial');
 }
 echo "PASS Manager3 private idea value\n";

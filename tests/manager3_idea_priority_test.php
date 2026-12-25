@@ -35,7 +35,8 @@ $week = 7 * 86400;
 priorityCheck($rank(null,0,[],$week,false)===null,'week-old promise cannot be a standalone idea');
 priorityCheck($rank(null,8*86400,[],$week)===null,'same historical input cannot revive a week-old promise');
 $handoff=$rank(7000,30,['input_at'=>$now-9*86400,'ready_to_book'=>true],8*86400);
-priorityCheck($handoff['idea']['reason']==='waiting' && $handoff['turn']===null && !isset($handoff['idea']['profit']),
+priorityCheck($handoff['idea']['reason']==='waiting' && $handoff['turn']===null && !isset($handoff['idea']['profit'])
+    && $handoff['idea']['baseline'] && $handoff['sort'][2]===-500,
     'a new handoff survives without reviving an obsolete buying signal');
 priorityCheck($rank(null,8*86400,['input_at'=>$now-10],$week)['idea']['since']===gmdate('Y-m-d\TH:i:s\Z',$now-10),
     'a current question cannot inherit the expired wait');

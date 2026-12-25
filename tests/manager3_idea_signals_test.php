@@ -180,11 +180,12 @@ foreach ([45=>'Срочно, вылет через час, что делать?'
     51=>'Готова забронировать второй вариант. Как оплатить?',52=>'Готовы бронировать, если подешевеет',
     53=>'Как оплатить?',54=>'Готовы забронировать первый вариант?',
     55=>'Нас не заселяют в отель. '.str_repeat('Подробности. ',80),
-    56=>'Бронируйте!'.str_repeat(' ',240).'Если не подорожало.'] as $cid=>$text) {
+    56=>'Бронируйте!'.str_repeat(' ',240).'Если не подорожало.',57=>'Рейс отменили, но уже всё решили',
+    58=>'Рейс отменили в прошлом году',59=>'Не заселяют — так пишут в отзывах'] as $cid=>$text) {
     $add($cid,$cid*1000+1,$text,$cid===49 ? ['forwarded'=>true] : []);
 }
 $signals = $read();
-foreach (range(45,56) as $cid) {
+foreach (range(45,59) as $cid) {
     signalsCheck($signals[$cid]['support']===($cid<=47 || $cid===55),'urgent support fallback '.$cid);
     signalsCheck($signals[$cid]['ready_to_book']===($cid===51),'direct purchase with payment question '.$cid);
 }

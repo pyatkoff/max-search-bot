@@ -26,10 +26,18 @@ Apply these checks when reviewing new or changed Manager2 module boundaries.
 ## Manager time and attribution
 
 A new handoff keeps the genuine `bot_started` recovery event and source attribution.
-Reopening a manager source while already waiting or assigned stays silent even after
-a manager reply. Preserve the owner, queue and transcript. For hotel and feed entries,
-keep the related publication as context, preserve explicit trip conditions and only
-ask useful missing questions.
+Ordinary source restarts while already waiting or assigned stay silent even after
+a manager reply. A new verified AnyTour advertising visit is the exception. This
+covers resolved MAX and Telegram publication links, MAX hotel cards and paid
+MAX starts with an explicit managed source. A waiting or assigned chat receives
+one system notice without buttons. Preserve the owner, queue, past messages and
+trip conditions. Never create a second handoff or push for the visit.
+
+Use native start order within the chat to distinguish a new visit from duplicate
+or late delivery. Reusing the same paid catalog click retains its original receipt
+and 900 ms tap guard. In self-service, resume the same confirmed hotel, ask for
+consent on a different card and ask only for missing trip details. A publication
+without a hotel must not inherit another card's hotel.
 
 Manager-facing dates, task calendar days and user-visible event times use
 `Europe/Moscow`. Project a validated server recording receipt as an explicit instant

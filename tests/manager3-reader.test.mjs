@@ -447,8 +447,28 @@ test('unified list preserves server rank, explains priority and signals truncati
   assert.doesNotMatch(JSON.stringify(f.views), /PRIVATE/);
 });
 
+test('ranked inbox keeps confirmed wait and deadline together, never guesses an offset',async()=>{
+  const waiting_since='2026-12-24T21:15:00Z',task_due_at='2026-12-24T22:10:00Z';
+  const conversations=[
+    {...row(9),next_action:'reply',queue_reason:'booking',priority_reason:'task_due',
+      task_due_at,waiting_since,latest_message_id:15,task_title:'PRIVATE'},
+    {...row(7),next_action:'task',queue_reason:'promise',task_due_at,waiting_since:'2026-02-29T11:00:00Z'},
+    {...row(8),next_action:'reply',queue_reason:'waiting',waiting_since:'2026-12-24 21:15:00',task_due_at:'PRIVATE'},
+    {...row(6),next_action:'reply',waiting_since,task_due_at}
+  ];
+  const f=fixture({inbox:()=>freeze({...list(),conversations})});
+  assert.equal(await f.reader.list('all'),true);
+  assert.deepEqual(f.rows.map(r=>[r.id,r.queueReason,r.waitingSince,r.due]),[
+    [9,'booking',waiting_since,task_due_at],[7,'promise',undefined,task_due_at],
+    [8,'waiting',undefined,undefined],[6,undefined,undefined,undefined]
+  ]);
+  assert.equal(f.rows[0].latest,15);
+  assert.doesNotMatch(JSON.stringify(f.views),/PRIVATE/);
+});
+
 test('untrusted priority text or malformed overflow cannot become a recommendation', async () => {
-  for (const bad of [{has_more:'false'}, {conversations:[{...row(7), priority_reason:'PRIVATE'}]}]) {
+  for (const bad of [{has_more:'false'}, {conversations:[{...row(7), priority_reason:'PRIVATE'}]},
+    {conversations:[{...row(7),next_action:'reply',queue_reason:'PRIVATE'}]}]) {
     const f=fixture({inbox:()=>({...list(7),...bad})});
     assert.equal(await f.reader.list('all'), false);
     assert.deepEqual(f.views.at(-1), {state:'unavailable'});
@@ -496,6 +516,46 @@ test('active and deferred ideas have independent caps and a refresh keeps the ab
   emergency.idea.reason='urgent';
   page.conversations=[emergency];
   assert.equal(await f.reader.refreshIdeas(v=>{assert.equal(v.rows[0].deferral,undefined)}),true);
+});
+
+test('Ideas paging validates both slices, follows a shrinking queue and projects only public flags',async()=>{
+  const calls=[];
+  const final={...row(101),next_action:'reply',priority_reason:'recent',latest_message_id:101,
+    idea:{action:'reply',reason:'waiting',ghost:false,baseline:true,long_wait:true,forecast:123456}};
+  const held={...final,id:102,defer_version:'f'.repeat(64),defer_now:1000,defer_until:1900,
+    idea:{...final.idea,baseline:1,long_wait:'yes'}};
+  const response={...list(),ideas_page:2,ideas_pages:2,ideas_total:101,deferred_total:101,
+    conversations:[final,held]};
+  let result=response;
+  const f=fixture({ideas:input=>{calls.push(input);return result}});
+  assert.equal(await f.reader.list('all',undefined,true,2),true);
+  assert.deepEqual(calls,[{queue:'all',project_key:'anytour',page:2}]);
+  assert.deepEqual(f.views.at(-1).pagination,{page:2,pages:2,total:101,deferred:101});
+  assert.deepEqual(f.rows[0].idea,{action:'reply',reason:'waiting',ghost:false,baseline:true,longWait:true});
+  assert.deepEqual(f.rows[1].idea,{action:'reply',reason:'waiting',ghost:false});
+  for(const page of [0,null,'2',-1,2.1,Number.MAX_SAFE_INTEGER+1])
+    assert.equal(await f.reader.refreshIdeas(assert.fail,undefined,page),false);
+  assert.equal(calls.length,1);
+  for(const bad of [{ideas_page:1},{ideas_pages:3},{ideas_total:102},{deferred_total:100},
+    {ideas_page:'2'},{ideas_pages:undefined},{deferred_total:-1},{ideas_total:101.1},{has_more:true},
+    {ideas_revision:'a'.repeat(63)},{ideas_revision:'NOT A REVISION'},{ideas_revision:12},
+    {ideas_previous_revision:'a'.repeat(64)},{ideas_revision:'e'.repeat(64),ideas_previous_revision:0}]){
+    result={...response,...bad};
+    assert.equal(await f.reader.refreshIdeas(assert.fail,undefined,2),false);
+  }
+  result=ideasPage(11);
+  assert.equal(await f.reader.refreshIdeas(assert.fail,undefined,2),false);
+  result={...response,ideas_revision:'e'.repeat(64),ideas_previous_revision:'d'.repeat(64)};
+  assert.equal(await f.reader.refreshIdeas(v=>{
+    assert.equal(v.pagination.revision,'e'.repeat(64));
+    assert.equal(v.pagination.previousRevision,'d'.repeat(64));
+  },undefined,2),true);
+  result={...response,ideas_page:1,ideas_pages:1,ideas_total:0,deferred_total:1,conversations:[held]};
+  let view;
+  assert.equal(await f.reader.refreshIdeas(v=>{view=v},undefined,2),true);
+  assert.equal(calls.at(-1).page,2);
+  assert.deepEqual(view.pagination,{page:1,pages:1,total:0,deferred:1});
+  assert.equal(view.rows[0].id,102);
 });
 
 test('Ideas admission is opt-in. The first read asks only for the selected server page', async () => {

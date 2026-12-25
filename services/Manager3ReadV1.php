@@ -14,15 +14,16 @@ final class Manager3ReadV1
 
     /** A profile changes only representation, never authorization or the transcript identity. */
     public static function read(Manager3ReadPortV1 $app, string $csrf, string $binding,
-        ?int $conversation, ?string $profile, string $previous, ?bool &$ghostOwner=null, bool $ideas=false): array
+        ?int $conversation, ?string $profile, string $previous, ?bool &$ghostOwner=null, bool $ideas=false, int $page=1): array
     {
         $ghostOwner=false;
         if (self::VERSION !== Manager3ReadPortV1::VERSION) throw new LogicException('manager3_contract');
         if ($ideas) {
-            if ($conversation !== null || $profile !== null || !self::supportsIdeas($app)) {
+            if ($conversation !== null || $profile !== null || !self::supportsIdeas($app)
+                || $page < 1 || $page > 9007199254740991) {
                 throw new Manager3ReadDenied('unavailable', 400);
             }
-            return self::project('ideas', $app->ideas($csrf, $binding), $binding, '');
+            return self::project('ideas', $app->ideas($csrf, $binding, $page), $binding, '');
         }
         if ($conversation === null && $profile === null) {
             return self::project('inbox', $app->inbox($csrf, $binding), $binding, '');
@@ -54,9 +55,11 @@ final class Manager3ReadV1
     private static function idea(mixed $value): array
     {
         if (!is_array($value)) throw new UnexpectedValueException('invalid_manager3_idea');
-        $idea = self::fields($value, ['action','reason','ghost'], ['at','since','day','profit']);
-        if (array_key_exists('profit', $idea) && $idea['profit'] !== true) {
-            throw new UnexpectedValueException('invalid_manager3_idea_profit');
+        $idea = self::fields($value, ['action','reason','ghost'], ['at','since','day','profit','baseline','long_wait']);
+        foreach (['profit','baseline','long_wait'] as $flag) {
+            if (array_key_exists($flag, $idea) && $idea[$flag] !== true) {
+                throw new UnexpectedValueException('invalid_manager3_idea_flag');
+            }
         }
         $tripReasons = match ($idea['action']) {
             'reprice' => ['near_departure','later_departure'],
@@ -118,7 +121,7 @@ final class Manager3ReadV1
     {
         $entry = self::fields($row,
             ['id','project_key','channel','display_name','last_preview_text','priority_reason','next_action'],
-            ['recorded_at','message_day','task_due_at','fresh_question','fresh_deadline','latest_message_id','portrait']);
+            ['queue_reason','waiting_since','recorded_at','message_day','task_due_at','fresh_question','fresh_deadline','latest_message_id','portrait']);
         // Old snapshots have no preference fields. Never project a partial decision.
         $version = $row['defer_version'] ?? null;
         $until = $row['defer_until'] ?? null;
@@ -131,6 +134,31 @@ final class Manager3ReadV1
             $entry += ['defer_version'=>$version, 'defer_until'=>$until, 'defer_now'=>$now];
         }
         return $entry;
+    }
+
+    /** Older APP snapshots omit the entire pagination group. A partial page is never valid. */
+    private static function pagination(array $snapshot, int $active, int $held): array
+    {
+        $meta = array_intersect_key($snapshot, array_flip(['ideas_page','ideas_pages','ideas_total','deferred_total']));
+        if (!$meta) return [];
+        foreach ($meta as $value) {
+            if (!is_int($value) || $value < 0 || $value > 9007199254740991) {
+                throw new UnexpectedValueException('invalid_manager3_pagination');
+            }
+        }
+        if (count($meta) !== 4) throw new UnexpectedValueException('invalid_manager3_pagination');
+        $page = $meta['ideas_page'];
+        $total = $meta['ideas_total'];
+        $deferred = $meta['deferred_total'];
+        $pages = max(1, intdiv(max($total, $deferred) + 99, 100));
+        $offset = ($page - 1) * 100;
+        if ($page < 1 || $page > $pages || $meta['ideas_pages'] !== $pages
+            || $active !== min(100, max(0, $total - $offset))
+            || $held !== min(100, max(0, $deferred - $offset))
+            || $snapshot['has_more'] !== ($total > $offset + 100)) {
+            throw new UnexpectedValueException('invalid_manager3_pagination');
+        }
+        return $meta;
     }
 
     /** The APP owns suggestion selection. Check only the returned snapshot's internal links. */
@@ -189,8 +217,22 @@ final class Manager3ReadV1
             });
             if ($action === 'ideas') {
                 $held = count(array_filter(array_column($data['conversations'], 'defer_until')));
-                if ($held > 100 || count($data['conversations']) - $held > 100) {
+                $active = count($data['conversations']) - $held;
+                if ($held > 100 || $active > 100) {
                     throw new UnexpectedValueException('invalid_manager3_page');
+                }
+                $data += self::pagination($snapshot, $active, $held);
+                if (array_key_exists('ideas_previous_revision',$snapshot)
+                    && (!isset($snapshot['ideas_revision']) || ($data['ideas_page'] ?? 1)===1)) {
+                    throw new UnexpectedValueException('invalid_manager3_revision');
+                }
+                foreach (['ideas_revision','ideas_previous_revision'] as $field) {
+                    if (!array_key_exists($field,$snapshot)) continue;
+                    if (!isset($data['ideas_page']) || !is_string($snapshot[$field])
+                        || !preg_match('/\A[a-f0-9]{64}\z/D',$snapshot[$field])) {
+                        throw new UnexpectedValueException('invalid_manager3_revision');
+                    }
+                    $data[$field]=$snapshot[$field];
                 }
             }
             return [$data, null];

@@ -10,13 +10,7 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyPortraitSchema($pdo);
     $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome VARCHAR(32);
         ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40);
-        CREATE TABLE manager_task_promises(task_id INTEGER PRIMARY KEY,conversation_id INTEGER,kind VARCHAR(32));
         CREATE INDEX ix_ideas_task ON lead_tasks(conversation_id,assigned_manager_id)");
-    $ddl = file_get_contents(dirname(__DIR__,2).'/migrations/121_sol_dialogue_assessments.sql');
-    if (!PreparedReplyPdo::$mysqlFixture) {
-        $ddl = preg_replace(['/^ +KEY idx_sol_dialogue_window .*$/m','/ ENGINE=InnoDB[^;]+;/'],['',';'],$ddl);
-    }
-    $pdo->mutate($ddl);
     $now = time();
     $stamp = static fn(int $delta) => $pdo->quote(json_encode(ConversationRecordClock::stamp([], $now+$delta)));
     $utc = static fn(int $delta) => gmdate('Y-m-d H:i:s', $now+$delta);
@@ -29,11 +23,11 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $writes = $pdo->cacheWrites;
     $first = $read();
     preparedReplyCheck('Ideas uses a verified owner Ghost without a draft in the list',
-        ($first['conversations'][0]['idea'] ?? null) === ['action'=>'check_offer','reason'=>'waiting','ghost'=>true,'since'=>$iso(-600)]
+        ($first['conversations'][0]['idea'] ?? null) === ['action'=>'check_offer','reason'=>'waiting','ghost'=>true,'since'=>$iso(-600),'baseline'=>true]
         && !str_contains(json_encode($first,JSON_UNESCAPED_UNICODE), 'синтетическая подсказка'));
     $oversight = static fn()=>Manager3InboxSnapshot::read(static fn():int=>2,null,true)['conversations'];
     preparedReplyCheck('Admin can see a pending question without inheriting a private owner draft',
-        $oversight()[0]['idea']===['action'=>'reply','reason'=>'waiting','ghost'=>false,'since'=>$iso(-600)]);
+        $oversight()[0]['idea']===['action'=>'reply','reason'=>'waiting','ghost'=>false,'since'=>$iso(-600),'baseline'=>true]);
 
     $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json) VALUES
         (3,101,'inbound','customer','Другой состав','telegram',".$stamp(-90)."),
@@ -42,7 +36,7 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $burst = $read()['conversations'];
     preparedReplyCheck('Ideas keeps one turn and its original wait, clearing stale Sol and Ghost on new input',
         count($burst) === 1 && $burst[0]['latest_message_id'] === 4 &&
-        $burst[0]['idea'] === ['action'=>'reply','reason'=>'waiting','ghost'=>false,'since'=>$iso(-600)]);
+        $burst[0]['idea'] === ['action'=>'reply','reason'=>'waiting','ghost'=>false,'since'=>$iso(-600),'baseline'=>true]);
 
     $pdo->mutate("INSERT INTO lead_tasks VALUES(1,101,1,'open','".$utc(-300)."'),(2,101,1,'open','".$utc(3600)."');
         INSERT INTO manager_task_promises VALUES(1,101,'send_calculation');
@@ -133,7 +127,7 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $queryCount = count($pdo->executed)-$start;
     $ids = array_column($page['conversations'], 'id');
     preparedReplyCheck('Ideas ranks support then booking above a late selection across the entire admitted cohort',
-        !in_array(409, array_column($ordinary,'id'),true) && $page['has_more'] && count($ids) === 100
+        count($ordinary) === 100 && $page['has_more'] && count($ids) === 100
         && array_slice($ids,0,5) === [410,409,414,415,411] && !in_array(412,$ids,true) && !in_array(413,$ids,true)
         && $page['conversations'][4]['idea']['reason'] === 'new_request');
     preparedReplyCheck('Ideas stays batched and read-only and keeps ordinary inbox order and projection intact',
@@ -172,7 +166,6 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome VARCHAR(32);
         ALTER TABLE customer_channels ADD COLUMN external_chat_id VARCHAR(64);
         ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40);
-        CREATE TABLE manager_task_promises(task_id INTEGER PRIMARY KEY,conversation_id INTEGER,kind VARCHAR(32));
         CREATE TABLE manager_send_attempts(conversation_id INTEGER,state VARCHAR(16),result_json TEXT,updated_at TEXT);
         CREATE TABLE manager_request_profiles(conversation_id INTEGER,version INTEGER,trip_id TEXT,boundary_message_id INTEGER,
             manager_id INTEGER,context_sha256 TEXT,profile_json TEXT,profile_sha256 TEXT,created_at TEXT,PRIMARY KEY(conversation_id,version));
@@ -254,4 +247,53 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         array_key_first($ideas)===207 && $ideas[207]['reason']==='booking' && !isset($ideas[208])
         && $ideas[272]['action']==='task' && !isset($read(2*$day-1)[208]) && $read(2*$day)[208]['action']==='reprice'
         && $pdo->sourceWriteAttempts===0 && $pdo->cacheWrites===0);
+})();
+
+(static function(): void {
+    $pdo = preparedReplyFixture();
+    preparedReplyPortraitSchema($pdo);
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome VARCHAR(32);
+        ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40)");
+    $now = time();
+    $stamp = static fn(int $age) => $pdo->quote(json_encode(ConversationRecordClock::stamp([], $now-$age)));
+    $read = static fn(int $page) => Manager3InboxSnapshot::read(static fn():int=>1,null,true,$page);
+    $people=$messages=$scores=[];
+    foreach (range(201,300) as $id) {
+        $people[]="($id,10,'anytour',0,'telegram','manager',1,'2020-01-01 10:00:00','2020-01-01 10:01:00')";
+        $messages[]="($id,$id,'inbound','customer','Подберите тур','telegram',".$stamp(360).")";
+        $scores[]="($id,$id,$now,1,85,'normal','specific')";
+    }
+    $pdo->mutate("UPDATE messages SET metadata_json=".$stamp(7200)." WHERE id=2;
+        INSERT INTO conversations(id,customer_id,project_key,source_id,channel,status,manager_id,started_at,last_message_at)
+        VALUES ".implode(',',$people).";
+        INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json) VALUES ".implode(',',$messages).";
+        INSERT INTO sol_dialogue_assessments VALUES ".implode(',',$scores));
+    $first=$read(1);
+    $last=$read(2);
+    $all=array_merge($first['conversations'],$last['conversations']);
+    preparedReplyCheck('Ideas protects a two-hour wait without Sol above 100 high estimates across two pages',
+        $first['ideas_total']===101 && $first['ideas_pages']===2 && count($first['conversations'])===100
+        && count($last['conversations'])===1 && $last['ideas_page']===2 && $last===$read(3)
+        && array_column($all,'id')===[101,...range(201,300)] && $all[0]['idea']['long_wait']
+        && $all[0]['idea']['baseline'] && count(array_filter($all,static fn($r)=>!empty($r['idea']['profit'])))===100);
+    require_once dirname(__DIR__,2).'/services/Manager3ForecastObservations.php';
+    $counts=Manager3ForecastObservations::coverage($pdo,$now);
+    preparedReplyCheck('Read-only audit also counts unprofiled leads without storing observations',
+        $counts['manager']===['open'=>101,'restricted'=>0,'support'=>0,'saved'=>0,'sol'=>100,'baseline'=>1,'without_forecast'=>0]
+        && $counts['waiting_manager']['open']===0);
+    $pdo->mutate("UPDATE messages SET text='В аэропорту нас не встретили' WHERE id=2;
+        INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json) VALUES
+        (301,101,'inbound','customer','Спасибо','telegram',".$stamp(50)."),
+        (302,101,'inbound','customer','👍','telegram',".$stamp(20).")");
+    $urgent=$read(1)['conversations'][0];
+    preparedReplyCheck('Repeated thanks keep a prior travel incident without enabling a stale shortcut',
+        $urgent['id']===101 && $urgent['idea']['reason']==='urgent' && $urgent['last_preview_text']==='В аэропорту нас не встретили'
+        && !isset($urgent['fresh_question']) && !isset($urgent['defer_version']) && !isset($urgent['latest_message_id']));
+    $pdo->mutate("UPDATE messages SET text='Больше не пишите' WHERE id=2");
+    preparedReplyCheck('Thanks cannot override an earlier unanswered contact refusal', $read(1)['ideas_total']===100);
+    $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=300");
+    $counts=Manager3ForecastObservations::coverage($pdo,$now);
+    preparedReplyCheck('Coverage audit separates contact refusals and requests awaiting a manager',
+        $counts['manager']['restricted']===1 && $counts['manager']['sol']===99
+        && $counts['waiting_manager']['open']===1 && $counts['waiting_manager']['sol']===1);
 })();

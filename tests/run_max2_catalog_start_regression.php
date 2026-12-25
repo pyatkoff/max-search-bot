@@ -14,7 +14,7 @@ function must8(bool $ok,string $label): void {
 }
 $messenger=new MaxMessengerAdapter(
     static function($chat,string $text)use(&$sent):bool{$sent[]=[$chat,$text];return true;},
-    static function($chat,string $text,array $buttons)use(&$sent):bool{$sent[]=[$chat,$text,$buttons];return true;},'system');
+    static function($chat,string $text,array $buttons)use(&$sent):bool{$sent[]=[$chat,$text,$buttons];return true;});
 IntegrationRegistry::useMessenger($messenger);
 $db->exec("ALTER TABLE conversations ADD COLUMN is_test INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE conversation_sources ADD COLUMN primary_group_id INTEGER DEFAULT 22;
@@ -76,17 +76,58 @@ foreach ($tvList as $i=>$tv) {
     must8($run(['timestamp'=>1800000003050,'payload'=>$wrong,'start_payload'=>$wrong]+$u)===200
         && $entries()===$i+1 && $events()===$n && count($sent)===$s+1,'same click cannot reopen another offer');
 }
-$db->exec("UPDATE conversations SET manager_id=87,status='manager',source_id=1 WHERE external_chat_id='-99701000'");
-$s=count($sent);
-$again=['timestamp'=>1800000005050,'user'=>['id'=>99701000],
-    'payload'=>'m2c_228_'.substr(hash('sha256','local-fixture-0'),0,30)]+$base;
-must8($run($again)===200 && $entries()===8 && count($sent)===$s,'same paid click stays silent after assignment');
-$reopen=['user'=>['id'=>99701000],'payload'=>'m2o_3737']+$base;
-must8($run($reopen)===200 && $entries()===9 && count($sent)===$s,'owned organic silent');
-$owned=$db->query("SELECT manager_id,status,source_id FROM conversations WHERE external_chat_id='-99701000'")->fetch();
-must8((int)$owned['manager_id']===87 && $owned['status']==='manager' && (int)$owned['source_id']===1,'preserved ownership');
-must8($db->query("SELECT click_digest FROM max2_catalog_entries ORDER BY id DESC LIMIT 1")->fetchColumn()===null,'organic');
-must8($run($reopen)===200 && $entries()===9,'duplicate organic');
+$runtime=static fn():array=>[MaxSearchApi::$statusWrites,MaxSearchApi::$resets,MaxSearchApi::$deletedMessages,MaxSearchApi::$goals];
+$before=$runtime();
+foreach (['manager','waiting_manager'] as $i=>$status) {
+    $uid=99701000+$i;
+    $db->prepare('UPDATE conversations SET manager_id=?,status=?,source_id=1 WHERE external_chat_id=?')
+        ->execute([$i===0?87:null,$status,(string)-$uid]);
+    $ownership=static fn():array=>$db->query("SELECT id,manager_id,status,source_id FROM conversations WHERE external_chat_id='-$uid'")->fetchAll();
+    $owned=$ownership();
+    must8(count($owned)===1 && $owned[0]['status']===$status && (int)$owned[0]['source_id']===1,'seed '.$status);
+    $id=(int)$owned[0]['id'];
+    $notice=static function(array $start,int $added,string $label)use($run,$entries,$db,&$sent,$uid,$id,$status):void {
+        $s=count($sent); $n=$entries();
+        $last=(int)$db->query('SELECT MAX(id) FROM messages')->fetchColumn();
+        must8($run($start)===200 && $run($start)===200 && $entries()===$n+$added && count($sent)===$s+1,
+            "$status $label sends once including replay");
+        $out=$sent[$s];
+        must8((int)$out[0]===-$uid && ($out[2]??[])===[] && preg_match('/менеджер/iu',$out[1])===1
+            && !str_contains($out[1],'Здравствуйте'),"$status $label has a manager notice without buttons");
+        $messages=$db->query("SELECT conversation_id,direction,sender_type,text FROM messages WHERE id>$last")->fetchAll(PDO::FETCH_NUM);
+        must8($messages===[[$id,'outbound','system',$out[1]]],"$status $label records only the system notice");
+    };
+    $again=['timestamp'=>1800000005050,'user'=>['id'=>$uid],
+        'payload'=>'m2c_'.$tvList[$i].'_'.substr(hash('sha256','local-fixture-'.$i),0,30)]+$base;
+    $notice($again,0,'same paid click');
+    $s=count($sent); $n=$entries();
+    foreach ([1800000001050,1800000005049,1800000005949] as $stamp) {
+        must8($run(['timestamp'=>$stamp]+$again)===200 && count($sent)===$s && $entries()===$n,
+            "$status ignores an old start or a second tap inside 900 ms");
+    }
+    $notice(['timestamp'=>1800000005950]+$again,0,'same click after 900 ms');
+    $newTag=substr(hash('sha256','owned-click-'.$i),0,30);
+    $fresh=['timestamp'=>1800000008050,'payload'=>'m2c_877_'.$newTag]+$again;
+    $notice($fresh,1,'new paid click');
+    $s=count($sent); $n=$entries();
+    must8($run(['timestamp'=>1800000009050]+$again)===200 && $entries()===$n && count($sent)===$s,
+        "$status cannot reuse a superseded paid click");
+    $notice(['timestamp'=>1800000010050,'payload'=>'m2o_3737']+$again,1,'organic entry');
+    must8($db->query("SELECT click_digest FROM max2_catalog_entries ORDER BY id DESC LIMIT 1")->fetchColumn()===null,'organic');
+    must8($ownership()===$owned && $runtime()===$before,"$status preserves conversation, routing and trip");
+    must8((int)$db->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id=$id
+        AND event_type IN ('waiting_manager','manager_request')")->fetchColumn()===0,"$status never requests another handoff");
+}
+// A previous version recorded a paid card while the chat was already assigned.
+// Such a receipt has a server clock but neither a saved native order nor an AI intent.
+$uid=99701002;
+$db->exec("UPDATE conversations SET status='manager',manager_id=87,metadata_json=NULL WHERE external_chat_id='-$uid'");
+$legacy=['user'=>['id'=>$uid],'payload'=>'m2c_877_'.substr(hash('sha256','local-fixture-2'),0,30)]+$base;
+$s=count($sent);$n=$entries();
+$now=time()*1000;
+must8($run($legacy)===200 && $run(['timestamp'=>$now-60000]+$legacy)===200 && count($sent)===$s,'legacy replay and stale start');
+$fresh=['timestamp'=>$now+3000]+$legacy;
+must8($run($fresh)===200 && $run($fresh)===200 && $entries()===$n && count($sent)===$s+1,'legacy owner resumes exactly once');
 must8((int)$db->query("SELECT COUNT(*) FROM post_entries")->fetchColumn()===0,'no publication entries');
 must8((int)$db->query("SELECT COUNT(*) FROM messages WHERE direction='inbound'")->fetchColumn()===0,'no synthetic guest text');
 echo 'CATALOG_START_OK checks='.$count.' entries='.$entries().' synthetic_prompts='.count($sent).' external_calls=0'.PHP_EOL;

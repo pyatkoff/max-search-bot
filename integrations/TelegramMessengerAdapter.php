@@ -27,6 +27,13 @@ class TelegramMessengerAdapter implements OutboundMetadataMessengerInterface
         return ['sender_type'=>$this->senderType, 'scoped'=>$this->botToken !== null];
     }
 
+    public function sendSystem($chatId, string $text): bool
+    {
+        $system = clone $this;
+        $system->senderType = 'system';
+        return $system->send($chatId, $text);
+    }
+
     public function send($chatId, string $text): bool
     {
         return $this->request('sendMessage', ['chat_id'=>$chatId,'text'=>$text,'parse_mode'=>'HTML']);
