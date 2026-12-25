@@ -84,6 +84,8 @@ $collector=$services['hotels']->handle($collectorRpc,1,$h['connection_id'],$h['s
 checkSplit('collector status uses the hotel grant without touching the queue store',
     !isset($collector['error']) && count($calls)===$beforeCollectorCalls
     && in_array($collector['result']['structuredContent']['collector']['state']??null,['unavailable','reachable'],true));
+checkSplit('hotel-only status contains bounded APP observations',
+    isset($collector['result']['structuredContent']['collector']['inventory']['app_tick']));
 checkSplit('replies cannot call the hotel collector',
     ($services['replies']->handle($collectorRpc,1,$r['connection_id'],$r['scopes'])['error']['code']??0)===-32601);
 $badCollector=rpcSplit('tools/call',['name'=>'hotel_work_collector_status','arguments'=>['command'=>'id']]);

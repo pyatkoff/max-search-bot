@@ -148,6 +148,30 @@ HOTEL;
         return hash_equals($snapshot[2], $candidateReaderSha) ? 'compatible' : 'incompatible_reader';
     }
 
+    /** Internal comparison only. Never return research identifiers over MCP. */
+    public static function inventoryKeys(): ?array
+    {
+        try {
+            $snapshot = self::catalogueSnapshot();
+            if ($snapshot === null) return null;
+            [$directory, $index] = $snapshot;
+            $shards = [];
+            [, $reason] = self::catalogueBinding(json_decode($index,true,16,JSON_THROW_ON_ERROR),
+                ['source_identity'=>null], static function (string $file) use ($directory, &$shards): ?string {
+                    return $shards[$file] = self::read($directory,$file,self::MAX_MANIFEST_BYTES);
+                });
+            if ($reason !== 'binding_unresolved') return null;
+            $keys = [];
+            foreach ($shards as $raw) {
+                foreach (json_decode($raw,true,24,JSON_THROW_ON_ERROR)['bindings'] as $entry) {
+                    $core = $entry['accepted_binding'];
+                    $keys[$core['hotel_ref']['id']] = $core['research_hotel_key'];
+                }
+            }
+            return $keys;
+        } catch (Throwable $ignored) { return null; }
+    }
+
     /** The CLI publisher checks typed approvals and new bundles before switching the pointer. */
     public static function validateReleaseAdditions(string $directory, array $members): bool
     {
