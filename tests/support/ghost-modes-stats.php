@@ -5,6 +5,26 @@ declare(strict_types=1);
 // Run inside the audit fixture transaction. Preserve its original job, usage and render for the following checks.
 $pdo->exec('SAVEPOINT ghost_modes_stats');
 try {
+    // A single breach among 20 samples can be invisible in p95. Preserve count and
+    // maximum, with the correct inclusive/exclusive boundaries per phase.
+    $sloMethod=new ReflectionMethod(ManagerGhostTriggerLatency::class,'sloEvidence');
+    $measure=$sloMethod->invoke(null,['trigger_to_worker'=>array_merge(array_fill(0,19,1),[100]),
+        'ready_to_shown'=>[100,101]],'event');
+    preparedReplyCheck('event wake includes the exact 100 ms boundary and does not hide a rare breach behind p95',
+        $measure['trigger_to_worker']===['n'=>20,'max_ms'=>100,'violations'=>1]
+        &&$measure['ready_to_shown']===['n'=>2,'max_ms'=>101,'violations'=>1]);
+    $empty=$sloMethod->invoke(null,[],'cron');
+    preparedReplyCheck('cron does not use the event wake SLO and absent display has no verdict',
+        !isset($empty['trigger_to_worker'])
+        &&$empty['ready_to_shown']===['n'=>0,'max_ms'=>null,'violations'=>null]);
+    $observedGroups=0;
+    foreach($usage['groups'] as $lanes)foreach($lanes as $sources)foreach($sources as $group){
+        ++$observedGroups;
+        preparedReplyCheck('saved-to-ready phases and boundary evidence have independent sample counts',
+            isset($group['intervals_ms']['saved_to_ready']['n'],
+                $group['intervals_ms']['saved_to_draft_ready']['n'],$group['slo_evidence']['ready_to_shown']['n']));
+    }
+    preparedReplyCheck('at least one trace group is present in the fixture',$observedGroups>0);
     $standard=$usage['by_requested_tier']['default'];
     preparedReplyCheck('the real worker decision counts only claimed jobs and never infers a served tier or output usage',
         $standard['claimed']===1&&$standard['result_kind']===['sol'=>1]
