@@ -62,6 +62,20 @@ function tg218Test(): array
     $photo=['photo'=>[$small,$main],'reply_markup'=>['inline_keyboard'=>[]],'edit_date'=>10000];
     $row=['snapshot_json'=>json_encode(['raw_body'=>$photo],JSON_THROW_ON_ERROR)];
     tg218Provider($photo,$row,'main');
+    $native=$photo;
+    $native['photo'][1]['file_id']='other_bot_handle';
+    $eid=hash('sha256','test');
+    $metadata=['source_sequence_scope'=>'telegram_update_id','source_sequence'=>'100','source_event_id'=>$eid,
+        'capability'=>'supported','source_revision_ms'=>'10000000'];
+    $incoming=['snapshot_json'=>json_encode(['raw_body'=>$native,'metadata'=>$metadata],JSON_THROW_ON_ERROR),
+        'receipt_json'=>json_encode(['verified'=>true,'event_id'=>$eid],JSON_THROW_ON_ERROR)];
+    tg218Reject(fn()=>tg218Provider($photo,$incoming,'main'));
+    $incoming['observed_event']=$eid;
+    tg218Provider($photo,$incoming,'main');
+    tg218Reject(fn()=>tg218Provider($photo,['receipt_json'=>'{}']+$incoming,'main'));
+    $different=$photo;
+    $different['photo'][0]['file_unique_id']='wrong';
+    tg218Reject(fn()=>tg218Provider($different,$incoming,'main'));
     tg218Reject(fn()=>tg218Provider($photo,$row,'thumb'));
     tg218Reject(fn()=>tg218Provider(['edit_date'=>1]+$photo,$row,'main'));
     tg218Reject(fn()=>tg218Provider(['photo'=>[$main]]+$photo,$row,'main'));

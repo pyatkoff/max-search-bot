@@ -43,6 +43,7 @@ require_once __DIR__.'/test-telegram-anytour.php';
 $prior=['before_number'=>2,'after_number'=>3,'snapshot_json'=>$row['snapshot_json'],'receipt_json'=>$row['receipt_json']];
 $event=hash('sha256','authenticated channel post');
 $native=tg259TestSnapshot($answer['data']['result']);
+$native['raw_body']['photo'][0]['file_id']='other_bot_handle';
 $native['metadata']+=['source_event_id'=>$event,'source_sequence'=>'1001','source_sequence_scope'=>'telegram_update_id',
     'source_revision_ms'=>(string)($answer['data']['result']['edit_date']*1000)];
 $current['version_id']+=20;

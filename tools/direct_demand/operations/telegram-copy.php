@@ -113,8 +113,16 @@ function tg218Provider(array $msg, array $row, string $media): void
     tg218NativePhoto($msg,$media);
     $snapshot=json_decode($row['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
     $raw=$snapshot['raw_body']??[];
-    tg259Need(($raw['edit_date']??null)===$msg['edit_date'] && is_array($raw['photo']??null)
-        && tg279Canonical($raw['photo'])===tg279Canonical($msg['photo']),'copy_response');
+    tg259Need(($raw['edit_date']??null)===$msg['edit_date'] && is_array($raw['photo']??null),'copy_response');
+    if(isset($row['observed_event'])){
+        $metadata=$snapshot['metadata']??[];
+        tg259Need(tg259NativeEvent($row,$metadata) && $row['observed_event']===$metadata['source_event_id'],'copy_event');
+        tg218NativePhoto($raw,$media);
+        // Bot-scoped file handles differ. Retain the complete stable photo metadata.
+        foreach($raw['photo'] as $k=>$size)unset($raw['photo'][$k]['file_id']);
+        foreach($msg['photo'] as $k=>$size)unset($msg['photo'][$k]['file_id']);
+    }
+    tg259Need(tg279Canonical($raw['photo'])===tg279Canonical($msg['photo']),'copy_response');
 }
 
 /** A verified pre-migration journal can only attest its exact pinned original version. */

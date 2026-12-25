@@ -232,7 +232,8 @@ SQL);
             && tg279Canonical($raw['caption_entities']??[])===tg279Canonical($plan['caption_entities'])
             && tg279Canonical($v['markup']??[])===tg279Canonical($plan['caption_entities'])
             && ($raw['reply_markup']['inline_keyboard']??null)===($v['keyboard']??null)
-            && ($v['keyboard']??null)==$plan['reply_markup']['inline_keyboard']
+            && array_keys($v['keyboard']??[])===[0]
+            && tg279Canonical($v['keyboard'][0])===tg279Canonical($plan['reply_markup']['inline_keyboard'][0])
             && ($v['keyboard'][0][0]['url']??null)==='https://t.me/anyru_bot?start='.$row['start_payload']
             && ($v['keyboard'][0][0]['text']??null)===$row['button_text']
             && ($raw['chat']['type']??null)==='channel' && ($raw['chat']['id']??null)===$m['chat']['id']

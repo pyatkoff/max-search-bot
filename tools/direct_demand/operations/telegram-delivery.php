@@ -73,6 +73,7 @@ final class TelegramDelivery
                 [$plan,$response]=$evidence;
                 tg279Need($tag===$digest && $intent['tv']===$tv && $intent['url']===$s['url'] && !isset($s['hold'])
                     && $intent['plan']===$plan['hash'] && $plan['publication_id']===$intent['publication_id'],'telegram_child');
+                if($version===null && self::invalidMessage($response))continue;
                 TelegramDeliveryStore::checkedMessage($s,$plan,$response);
                 $row=TelegramDeliveryStore::records(ConversationDb::connection(),[$tv=>$s])[$tv][0];
                 if($s['cid']===6){
@@ -88,6 +89,12 @@ final class TelegramDelivery
                 $row['request_at']=$intent['at'];
                 $receipt=isset($s['previous_price'])?tg218Confirm($s,$plan,$response,$row)
                     :($s['cid']===10?tg279Confirm($s,$plan,$response,$row):tg259Confirm($s,$plan,$response,$row));
+                if(isset($row['observed_event'])){
+                    $again=TelegramDeliveryStore::records(ConversationDb::connection(),[$tv=>$s])[$tv][0];
+                    unset($row['observed_event'],$row['public_html'],$row['request_at']);
+                    tg279Need($again===$row,'telegram_existing_moved');
+                    $out['telegram_ads']['observed_confirmed'][]=$tv;
+                }
                 $receipt['terms_sha256']=$intent['terms_sha256'];
                 $receipt['amount']=$intent['amount'];
                 $ads['confirmed'][$tv]=$receipt;
