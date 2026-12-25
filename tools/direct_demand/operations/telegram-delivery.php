@@ -128,6 +128,19 @@ final class TelegramDelivery
         return $parts;
     }
 
+    /** Reorder only already eligible IDs after a definitive single-message rejection.
+     * Keep proven destinations first, then the other group, preserving rank in each.
+     * This does not grant permission to write or reset the channel's error budget. */
+    public static function afterRefusal(array $queue,array $scope,array $accepted,bool $copy):array
+    {
+        $other=$same=[];
+        foreach(array_diff_key($queue,$accepted) as $tv=>$v){
+            if(isset($scope[$tv]['previous_price'])===$copy)$same[$tv]=$v;
+            else $other[$tv]=$v;
+        }
+        return array_intersect_key($queue,$accepted)+$other+$same;
+    }
+
     private const PAUSE_AFTER = 2;
 
     /** Only the separately bound publisher is independent of the primary Telegram FIFO.
@@ -175,7 +188,7 @@ final class TelegramDelivery
         $scope=TelegramDeliveryRoutes::additional();
         $db=ConversationDb::connection();
         $registry=new ChannelPostRegistryService($db);
-        $seen=[];$refresh=true;$rejections=[10=>0,6=>0];
+        $seen=[];$refresh=true;$rejections=[10=>0,6=>0];$deniedCopy=null;
         while(time()+75<$until&&!delivery_telegram_blocked($state,$out,time())){
             if($refresh || time()-tg279Epoch($snapshot['generatedAt'])>85){
                 try{[$snapshot,$telegram,$all]=self::read($until);}
@@ -200,6 +213,9 @@ final class TelegramDelivery
                 foreach(['pending','held','done','empty']as $kind)$out['telegram_ads'][$kind]=count($q[$kind]);
                 hook_append($lock,$state);
                 $refresh=false;
+            }
+            if($deniedCopy!==null && $rejections[6]===1){
+                $queues[6]=self::afterRefusal($queues[6],$scope,$ads['confirmed']+$ads['previous'],$deniedCopy);
             }
             $turn=self::nextTurn($queues,$seen,$rejections,$ads['next_channel']??10);
             if($turn===null)break;
@@ -299,6 +315,7 @@ final class TelegramDelivery
             if(self::invalidMessage($reply)){
                 $out['telegram_ads']['unresolved'][]=$tv;
                 $out['telegram_ads']['invalid_message'][]=$tv;
+                if($s['cid']===6)$deniedCopy=isset($s['previous_price']);
                 if(++$rejections[$s['cid']]===self::PAUSE_AFTER)$out['telegram_ads']['paused_channels'][]=$s['cid'];
                 continue;
             }
