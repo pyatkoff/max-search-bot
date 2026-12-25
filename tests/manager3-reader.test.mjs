@@ -430,8 +430,28 @@ test('unified list preserves server rank, explains priority and signals truncati
   assert.doesNotMatch(JSON.stringify(f.views), /PRIVATE/);
 });
 
+test('ranked inbox keeps confirmed wait and deadline together, never guesses an offset',async()=>{
+  const waiting_since='2026-12-24T21:15:00Z',task_due_at='2026-12-24T22:10:00Z';
+  const conversations=[
+    {...row(9),next_action:'reply',queue_reason:'booking',priority_reason:'task_due',
+      task_due_at,waiting_since,latest_message_id:15,task_title:'PRIVATE'},
+    {...row(7),next_action:'task',queue_reason:'promise',task_due_at,waiting_since:'2026-02-29T11:00:00Z'},
+    {...row(8),next_action:'reply',queue_reason:'waiting',waiting_since:'2026-12-24 21:15:00',task_due_at:'PRIVATE'},
+    {...row(6),next_action:'reply',waiting_since,task_due_at}
+  ];
+  const f=fixture({inbox:()=>freeze({...list(),conversations})});
+  assert.equal(await f.reader.list('all'),true);
+  assert.deepEqual(f.rows.map(r=>[r.id,r.queueReason,r.waitingSince,r.due]),[
+    [9,'booking',waiting_since,task_due_at],[7,'promise',undefined,task_due_at],
+    [8,'waiting',undefined,undefined],[6,undefined,undefined,undefined]
+  ]);
+  assert.equal(f.rows[0].latest,15);
+  assert.doesNotMatch(JSON.stringify(f.views),/PRIVATE/);
+});
+
 test('untrusted priority text or malformed overflow cannot become a recommendation', async () => {
-  for (const bad of [{has_more:'false'}, {conversations:[{...row(7), priority_reason:'PRIVATE'}]}]) {
+  for (const bad of [{has_more:'false'}, {conversations:[{...row(7), priority_reason:'PRIVATE'}]},
+    {conversations:[{...row(7),next_action:'reply',queue_reason:'PRIVATE'}]}]) {
     const f=fixture({inbox:()=>({...list(7),...bad})});
     assert.equal(await f.reader.list('all'), false);
     assert.deepEqual(f.views.at(-1), {state:'unavailable'});

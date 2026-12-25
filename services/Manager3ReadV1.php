@@ -100,7 +100,7 @@ final class Manager3ReadV1
             if (!is_bool($data['has_more'])) throw new UnexpectedValueException('invalid_manager3_page');
             $data['conversations'] = self::rows($data['conversations'], static fn(array $row) => self::fields(
                 $row, ['id','project_key','channel','display_name','last_preview_text','priority_reason','next_action'],
-                ['recorded_at','message_day','task_due_at','fresh_question','fresh_deadline','latest_message_id','portrait']
+                ['queue_reason','waiting_since','recorded_at','message_day','task_due_at','fresh_question','fresh_deadline','latest_message_id','portrait']
             ));
             return [$data, null];
         }

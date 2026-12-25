@@ -379,6 +379,7 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   const reader=createManager3Reader({...options,...transport,present:v=>view=v});
   assert.equal(await reader.list('all'),true);
   assert.equal(view.rows.length,1);
+  assert.equal(view.rows[0].queueReason,'reply');
   assert.equal(await reader.open(view.rows[0]),true);
   assert.equal(view.ghost.text,'Когда хотите вылететь?');
   reader.clear();
@@ -387,6 +388,7 @@ test('Manager3 HTTP reads enforce admission across changes of login and session 
   const afterBot=createManager3Reader({...options,...withBot,present:v=>view=v});
   for (let attempt=0;attempt<2;attempt++) {
     assert.equal(await afterBot.list('all'),true);
+    assert.equal(view.rows[0].latest,2);
     assert.equal(await afterBot.open(view.rows[0]),true);
     assert.equal(view.messages.at(-1).text,'Бот');
     assert.equal(view.messages.at(-1).author,'bot');
@@ -709,7 +711,9 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
   const {actorId,csrf,binding}=await read({action:'session'});
   assert.equal(actorId,7);
   headers['X-Manager3-Binding']=binding;
-  await copy('services/Manager3InboxSnapshot.php');
+  for (const name of ['Manager3InboxSnapshot','Manager3InboxPriority','Manager3TurnSignals','SolAssessment']) {
+    await copy('services/'+name+'.php');
+  }
   const list=await read({action:'inbox',csrf});
   assert.deepEqual(list.conversations.map(row=>[row.id,row.last_preview_text]),[[9,'Есть багаж?']]);
   await copy('services/Manager3ConversationSnapshot.php');

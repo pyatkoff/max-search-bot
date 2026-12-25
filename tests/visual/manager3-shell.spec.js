@@ -3408,7 +3408,8 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
   });
   await page.setViewportSize({width:1080,height:680});
   await page.goto(origin+'/manager3/');
-  await expect(page.locator('.m3in-row')).toHaveCount(inbox?.conversations.filter(row=>row.next_action!=='review').length??1);
+  await expect(page.locator('.m3in-row')).toHaveCount(
+    inbox?.conversations.filter(row=>row.next_action!=='review' || row.queue_reason==='attachment').length??1);
   return {calls,errors,size};
 }
 
@@ -7445,6 +7446,75 @@ base('Manager3 Ideas suggests a call but never supplies a reply when Ghost is ab
   await page.locator('.m3in-check').click();
   await expect(page.locator('.m3in-answer')).toHaveText('Добрый день! Когда вам удобно поговорить?');
   expect(calls.map(x=>x[0])).toEqual(['session','inbox','conversation']);
+  expect(errors).toEqual([]);
+});
+
+for(const width of [320,390,430,768,1440]){
+  base('Manager3 ranked queue preserves server order and both clocks across tabs at '+width,async({page})=>{
+    const row=(id,queue_reason,next_action='reply',priority_reason='recent')=>({
+      id,display_name:'Диалог '+id,channel:'telegram',project_key:'anytour',queue_reason,next_action,priority_reason,
+      latest_message_id:next_action==='reply'?id:undefined,last_preview_text:'Спасибо!'
+    });
+    const task_due_at='2026-12-24T22:10:00Z',waiting_since='2026-12-24T21:15:00Z';
+    const inbox={conversations:[
+      {...row(7,'support','reply','task_due'),task_due_at,waiting_since},
+      row(8,'booking'),{...row(9,'promise','task','task_due'),task_due_at},
+      {...row(10,'waiting'),waiting_since},row(11,'unassigned','assign','unassigned'),
+      {...row(12,'reply'),fresh_question:true},{...row(13,'task','task','task_due'),task_due_at},
+      {...row(14,'courtesy'),last_preview_text:'Всего доброго'},
+      {...row(15,'attachment','review'),last_preview_text:'Голосовое сообщение'},row(16,'review','review')
+    ]};
+    const {calls,errors}=await openCoreInbox(page,null,{inbox});
+    await page.setViewportSize({width,height:740});
+    const rows=page.locator('.m3in-row');
+    const check=async count=>{
+      await expect(rows.locator('strong')).toHaveText(inbox.conversations.slice(0,count).map(r=>r.display_name));
+      await expect(rows.locator('.m3in-action')).toHaveText(['Срочная помощь','Бронь или оплата',
+        'Срок обещания','Ждёт ответа','Без менеджера','Нужен ответ','Срок задачи','Короткий ответ',
+        'Проверить вложение','Последняя активность'].slice(0,count));
+      await expect(rows.first().locator('.m3in-wait')).toHaveText(/Ждёт с 25 дек.*00:15 МСК/);
+      await expect(rows.first().locator('.m3in-due')).toHaveText(/Срок.*25 дек.*01:10 МСК/);
+      await expect(rows.nth(1).locator('.m3in-wait,.m3in-due')).toHaveCount(0);
+      expect(await rows.evaluateAll(items=>items.every(item=>item.scrollWidth<=item.clientWidth+1))).toBe(true);
+    };
+    await check(9);
+    await expect(page.locator('.m3in-first')).toContainText('Срочная помощь');
+    await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+    await check(10);
+    await page.locator('.m3in-more').first().click();
+    await expect(page.locator('.m3in-sheet')).toContainText('01:10 МСК');
+    await page.locator('.m3in-sheet .m3in-close').click();
+    await page.getByRole('button',{name:'Идеи',exact:true}).click();
+    await page.locator('.m3in-search').fill('Голосовое');
+    await expect(rows).toHaveCount(1);
+    await expect(page.locator('.m3in-first')).toContainText('Проверить вложение');
+    await expect(page.locator('.m3in-first .m3in-decide')).toHaveCount(0);
+    await page.locator('.m3in-search').fill('Спасибо');
+    await expect(rows.locator('strong')).toHaveText(inbox.conversations.slice(0,7).map(r=>r.display_name));
+    expect(calls.map(x=>x[0])).toEqual(['session','inbox']);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 ranked queue restores the same deferred turn when its priority changes',async({page})=>{
+  const row=(id,queue_reason)=>({id,display_name:'Диалог '+id,channel:'telegram',project_key:'anytour',queue_reason,
+    next_action:'reply',priority_reason:'recent',latest_message_id:id,last_preview_text:'Хочу узнать цену'});
+  const inbox={conversations:[row(7,'reply'),row(8,'courtesy')]};
+  const {errors}=await openCoreInbox(page,null,{inbox});
+  await page.locator('.m3in-first .m3in-delay').click();
+  await page.locator('.m3in-first .m3in-dismiss').click();
+  await expect(page.locator('.m3in-row')).toHaveCount(0);
+  inbox.conversations=[row(7,'waiting'),row(8,'support'),row(9,'booking'),row(10,'promise'),
+    {...row(11,'reply'),priority_reason:'unassigned'},{...row(12,'reply'),task_due_at:'2026-12-24T22:10:00Z'}];
+  await page.locator('.m3in-refresh').click();
+  await expect(page.locator('.m3in-row')).toHaveCount(6);
+  await expect(page.locator('.m3in-postponed')).toBeHidden();
+  await expect(page.locator('.m3in-first .m3in-decide')).toHaveCount(0);
+  for(const item of await page.locator('.m3in-more').all()){
+    await item.click();
+    await expect(page.locator('.m3in-sheet .m3in-decide')).toHaveCount(0);
+    await page.locator('.m3in-sheet .m3in-close').click();
+  }
   expect(errors).toEqual([]);
 });
 

@@ -29,6 +29,12 @@ const reasons = new Map([
   ['unassigned', 'Нет ответственного'],
   ['recent', 'Последняя активность']
 ]);
+const queueReasons = new Map([
+  ['support','Срочная помощь'], ['booking','Бронь или оплата'], ['promise','Срок обещания'],
+  ['attachment','Проверить вложение'],
+  ['waiting','Ждёт ответа'], ['unassigned','Без менеджера'], ['reply','Нужен ответ'],
+  ['task','Срок задачи'], ['courtesy','Короткий ответ'], ['review','Последняя активность']
+]);
 
 function inbox(result) {
   requireValid(result.has_more === undefined || typeof result.has_more === 'boolean');
@@ -46,10 +52,17 @@ function inbox(result) {
       item.priority = row.priority_reason;
       item.reason = reasons.get(item.priority);
     }
+    if (row.queue_reason !== undefined) {
+      requireValid(queueReasons.has(row.queue_reason));
+      item.queueReason=row.queue_reason;
+      item.reason=queueReasons.get(item.queueReason);
+      if (parseMessageTime(row.waiting_since)!==null) item.waitingSince=row.waiting_since;
+    }
     if (row.next_action !== undefined) {
       requireValid(['task','reply','assign','review'].includes(row.next_action));
       item.action = row.next_action;
-      if (item.action==='task' && parseMessageTime(row.task_due_at)!==null) {
+      // Urgent replies can take precedence without closing the existing task.
+      if ((item.action==='task' || item.queueReason) && parseMessageTime(row.task_due_at)!==null) {
         item.due=row.task_due_at;
         if (row.fresh_deadline===true) item.freshDeadline=true;
       }

@@ -1203,7 +1203,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     function proposeNext() {
       if (!ideas || !hasDraft(row) || !visible.has(row)) return;
       candidate=Array.from(visible).find(([person])=>person!==row && person.action &&
-        person.action!=='review' && !hasDraft(person));
+        actionable(person) && !hasDraft(person));
       if (!candidate) return;
       const [person]=candidate;
       advance.textContent='Дальше · '+(person.name || 'Без имени')+' · '+channelLabel(person)+' — '+ideaFor(person)[0];
@@ -1857,11 +1857,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const provider=el('small','',channelLabel(row));
     dialog.append(header,provider,body);
     const actions=el('footer','m3in-person');
-    if (ideas && row.action) {
+    if (row.queueReason) dialog.append(queueMeta(row));
+    else if (ideas && row.action) {
       const [action,why]=ideaFor(row);
       dialog.append(el('small','m3in-why',action+' · '+why));
     }
-    if (row.reason && row.priority!=='recent') actions.append(el('small','',row.reason));
+    if (!row.queueReason && row.reason && row.priority!=='recent') actions.append(el('small','',row.reason));
     actions.append(button('m3in-enter',selected===row?'К диалогу':'Открыть диалог',()=>{
       if (sheet?.dialog!==dialog || closed || busy || root.hidden || doc.hidden ||
           visible.get(row)!==item || !list.contains(item) || (connect && !doc.hasFocus())) return;
@@ -2032,6 +2033,31 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     ideaClock??=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
     return ideaClock.format(parseMessageTime(stamp));
   }
+  // The server ranks the whole queue. Keep the primary reason and any
+  // outstanding deadline visible together, even on a narrow phone.
+  function queueMeta(row) {
+    const meta=el('span','m3in-meta m3in-ranked');
+    meta.dataset.reason=row.queueReason;
+    meta.append(el('span','m3in-action',row.reason));
+    if (row.priority==='unassigned' && row.queueReason!=='unassigned') meta.append(el('span','','Без менеджера'));
+    if (editedTurns.has(row)) meta.append(el('span','','Сообщение изменено'));
+    function clock(cls,label,stamp) {
+      const time=el('time',cls,label+briefTime(stamp)+' МСК');
+      time.dateTime=stamp;
+      meta.append(time);
+    }
+    if (row.waitingSince) clock('m3in-wait',row.queueReason==='waiting'?'с ':'Ждёт с ',row.waitingSince);
+    if (row.due) clock('m3in-due',['task','promise'].includes(row.queueReason)?'':'Срок · ',row.due);
+    if (!row.waitingSince && !row.due) {
+      if (row.recorded) clock('m3in-date','',row.recorded);
+      else if (row.day) {
+        const day=el('time','m3in-date',calendarDay(row.day));
+        day.dateTime=row.day;
+        meta.append(day);
+      }
+    }
+    return meta;
+  }
   // Ideas describes the next action. Only a verified conversation supplies reply text.
   // Never dismiss a turn by its wording or demote an assignment or a deadline.
   function thanksOnly(row) {
@@ -2052,6 +2078,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     return [action,editedTurns.has(row)?'Сообщение изменено':reason];
   }
   function ideaAction(row) {
+    if (row.queueReason) {
+      const actions={support:'Помочь туристу',booking:'Сверить условия бронирования и оплаты',attachment:'Посмотреть переписку',
+        promise:'Выполнить обещание',waiting:'Ответить туристу',unassigned:'Найти ответственного',
+        reply:'Подготовить ответ',task:'Вернуться к задаче',courtesy:'Посмотреть переписку',review:'Посмотреть переписку'};
+      return [actions[row.queueReason],row.reason];
+    }
     if (courtesy(row)) return ['Посмотреть переписку','Короткий ответ'];
     if (row.action==='task' && (!row.freshQuestion || thanksOnly(row))) return ['Вернуться к задаче',row.due?'Срок · '+briefTime(row.due)+' МСК':'Наступил срок'];
     if (row.action==='assign') return ['Найти ответственного','Диалог без менеджера'];
@@ -2070,7 +2102,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
   // an unassigned contact, or a later question from the same person.
   const decisions=new Map();
   let wake, inboxRequestedAt=0, inboxCheckedAt=0;
-  const optional=row=>row.action==='reply' && row.priority==='recent' && !!row.latest;
+  const optional=row=>row.action==='reply' && row.priority==='recent' && !!row.latest && !row.due &&
+    (!row.queueReason || ['reply','courtesy'].includes(row.queueReason));
   function ideaActions(parent,row,item) {
     if (!ideas || !optional(row)) return;
     const controls=el('div','m3in-decide');
@@ -2158,9 +2191,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (!row) return;
     const [action,reason]=ideaFor(row);
     const card=el('section','m3in-first');
-    card.append(portrait(row),el('small','',reason+' · '+channelLabel(row)),el('h2','',row.name || 'Без имени'),
-      el('p','m3in-quote',row.preview || 'Нет текста'),el('h3','',action));
-    const open=button('m3in-primary',row.freshQuestion && !thanksOnly(row)?'Перейти к ответу':'Открыть переписку',event=>{
+    card.append(portrait(row),el('small','',row.queueReason?channelLabel(row):reason+' · '+channelLabel(row)),
+      el('h2','',row.name || 'Без имени'));
+    if (row.queueReason) card.append(queueMeta(row));
+    card.append(el('p','m3in-quote',row.preview || 'Нет текста'),el('h3','',action));
+    const answer=row.queueReason ? row.action==='reply' && row.queueReason!=='courtesy' : row.freshQuestion && !thanksOnly(row);
+    const open=button('m3in-primary',answer?'Перейти к ответу':'Открыть переписку',event=>{
       if (event.detail>1 || !chat.contains(card) || selected || busy || visible.get(row)!==item ||
           (connect && !doc.hasFocus())) return;
       openRow(row,item);
@@ -2187,8 +2223,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     if (row.action) heading.append(portrait(row));
     heading.append(el('strong','',row.name||'Без имени'),el('small','',channelLabel(row)));
     item.append(heading);
-    if (ideas && row.action) {
-      item.dataset.action=row.action;
+    if (ideas && row.action) item.dataset.action=row.action;
+    if (row.queueReason) item.append(queueMeta(row));
+    else if (ideas && row.action) {
       const meta=el('span','m3in-meta');
       const when=row.recorded?briefTime(row.recorded):calendarDay(row.day);
       const stamp=el(when?'time':'span','m3in-date',when||'Дата неизвестна');
@@ -2304,7 +2341,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     }
   }
   function actionable(row) {
-    return row.action!=='review' && !decisions.has(draftKey(row));
+    // An attachment needs a human check even when there is no text to answer.
+    return (row.action!=='review' || row.queueReason==='attachment') && !decisions.has(draftKey(row));
   }
   function searchNotice(matches,q) {
     // An answered or deferred chat is still searchable in the admitted list.
@@ -2346,10 +2384,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readConversat
     const prior=lastFilter;
     lastFilter=filterRows(q,restore);
     // A reply already sent by a colleague stays searchable in Dialogues.
-    // Stable sort preserves server order within each kind of action.
+    // Never re-rank a server-ranked page after filtering or switching tabs.
+    // Older servers only ranked Dialogues, so preserve the legacy Ideas order there.
     renderDecisions();
-    const matches=ideas ? lastFilter.found.filter(actionable)
-      .map(row=>({row,rank:ideaRank(row)})).sort((a,b)=>a.rank-b.rank).map(item=>item.row) : lastFilter.found;
+    let matches=ideas ? lastFilter.found.filter(actionable) : lastFilter.found;
+    if (ideas && !rows.some(row=>row.queueReason)) {
+      matches=matches.map(row=>({row,rank:ideaRank(row)})).sort((a,b)=>a.rank-b.rank).map(item=>item.row);
+    }
     // Capture before removing the rows. Only an exact return through empty
     // results can restore the independent list, never the whole search column.
     const editing=!restore && prior?.channel===selectedChannel && q!==prior.query;
