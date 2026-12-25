@@ -1,6 +1,6 @@
 # Manager3 read-only dialogues
 
-The protected shell displays one ranked inbox. The first page contains at most 100 open AnyTour conversations, prioritizing overdue tasks and unassigned requests before recent activity. Search filters this page. Only the selected conversation can display its current, unexpired Ghost. A manager can explicitly insert a current Ghost into an empty local draft, edit and preview the reply. Manual edits, itinerary inputs, local trip names, the chosen trip and text selection are retained per conversation and channel in admitted memory across reads. Recheck restored text and prices against the latest question. Losing focus, hiding the workspace, losing admission or a failed read clears all drafts. No customer sends, generation, assignment, message read receipts or conversation edits. Manager2 remains the working cabinet.
+The protected shell displays one ranked inbox. Each read ranks all visible open AnyTour conversations before returning at most 100. Search and channel filters operate on that page. Dialogues and Ideas keep the same relative order. Only the selected conversation can display its current, unexpired Ghost. A manager can explicitly insert a current Ghost into an empty local draft, edit and preview the reply. Manual edits, itinerary inputs, local trip names, the chosen trip and text selection are retained per conversation and channel in admitted memory across reads. Recheck restored text and prices against the latest question. Losing focus, hiding the workspace, losing admission or a failed read clears all drafts. No customer sends, generation, assignment, message read receipts or conversation edits. Manager2 remains the working cabinet.
 
 The read adapter stays passive. After admission the conversation owner reports Ghost events to the separate `ghost_text_event` action in `/manager/api.php`. A visible line of the current suggestion in the panel or editor triggers `shown`. Inserting it into an empty local draft triggers `accepted` after the server confirms the impression. An insertion does not mean a reply was sent. Requests carry the conversation and customer message IDs, cabinet, CSRF token and original session binding. They contain no message, draft or edit text. All suggestion events require the owner’s version ID. Unversioned audits produce no events.
 
@@ -11,6 +11,22 @@ The optional local comparison covers one or two offers for the whole party. The 
 After a confirmed quote changes, the editor compares both full totals and marks changes to accommodation, flights, dates and baggage within that trip. The manager can preview just the new offers while keeping the written reply intact. Including the reply requires a fresh review. Another edit clears that confirmation. Common numeric forms of a retired total block combined preview until corrected. The comparison cannot validate prose, amounts in words, or the attribution of a price that still appears in another offer. Managers must check those themselves.
 
 A manager can keep up to three separate trips for the same conversation. The current question remains in view. With multiple trips, the manager explicitly links it to each applicable trip before Ghost can be inserted there. The link is private to the current read and can be removed. Switching trips or changing the link clears the confirmed price, preview and any unedited insertion. The selected trip keeps its own manual answer, cursor and offers. Nothing infers the target of a date change or updates a different trip.
+
+## Dialogue priority
+
+1. Current travel disruption or help with an active trip.
+2. An explicit booking decision or request to pay.
+3. An open selection or calculation promise whose deadline has arrived, or a customer waiting at least five working minutes.
+4. Requests without an assigned manager.
+5. Other customer questions and attachments for review.
+6. Ordinary tasks whose deadline has arrived.
+7. Courtesy messages and remaining history, most recent activity first.
+
+Inside an actionable group the earlier confirmed wait or deadline comes first. The clock uses server recording receipts and the existing daily 11:00–21:00 Moscow window. Follow-ups keep the start of the unanswered turn. Legacy dates have no assumed offset and cannot trigger the five-minute threshold. Known times precede unknown ones. A task deadline stays visible alongside a more urgent reply. A due promise takes precedence over routine tasks. Otherwise a deadline from the last 24 hours takes precedence over older backlog.
+
+The reply queue owns manual resolution, delivery suspension, waiting requests and the sent-message boundary. Buttons and system notices cannot replace an unanswered customer turn. After short acknowledgements such as “спасибо” or 👍 the reader checks up to eight earlier customer messages for the most recent substantive input still awaiting a reply. A confirmed answer or manual resolution clears the old signal. Message text provides conservative hints. An optional validated Sol assessment is limited to the exact input on the viewer's own or unassigned conversation. No new forecasts run on a read.
+
+The v1 inbox adds optional `queue_reason` and `waiting_since` fields. The latter is a confirmed UTC instant. A client reading an older response falls back to the existing Ideas ordering. A standalone installation without the operational reply service can display history and tasks only. A refreshed high-priority item returns to Ideas even when the previous item had been deferred. An uncaptioned attachment requires human review. No list action changes the operational queue, assignment, shift or delivery state.
 
 ## Server admission
 

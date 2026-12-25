@@ -35,7 +35,7 @@ final class PreparedReplyStatement extends PDOStatement
 
 final class PreparedReplyPdo extends PDO
 {
-    public const TABLES = ['manager_ghost_analyses','manager_ghost_astra_import','manager_ghost_astra_reviews','manager_ghost_review_team','manager_ghost_reviews','manager_ghost_history','manager_ghost_modes','manager_ghost_trigger_latency','manager_ghost_sol_metrics','manager_ghost_audit_pairs','manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
+    public const TABLES = ['manager_task_promises','sol_dialogue_assessments','manager_ghost_analyses','manager_ghost_astra_import','manager_ghost_astra_reviews','manager_ghost_review_team','manager_ghost_reviews','manager_ghost_history','manager_ghost_modes','manager_ghost_trigger_latency','manager_ghost_sol_metrics','manager_ghost_audit_pairs','manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
     public static bool $mysqlFixture = false;
     public bool $guard = false;
     public bool $supervisorWrites = false;
@@ -649,6 +649,11 @@ function preparedReplyRun(): void
     preparedReplyManager3Read();
     preparedReplyManager3Inbox();
     preparedReplyManager3Scope();
+    require_once __DIR__.'/support/manager3-turn-signals.php';
+    require_once __DIR__.'/support/manager3-inbox-priority.php';
+    preparedReplyManager3Signals();
+    preparedReplyManager3Priority();
+    preparedReplyManager3Boundaries();
     preparedReplyGhostLifetime();
     preparedReplyGhostCatalogClock();
     preparedReplySolAutomatic();
@@ -911,6 +916,10 @@ function preparedReplyShiftInboundClock(PreparedReplyPdo $pdo): void
 function preparedReplyPortraitSchema(PreparedReplyPdo $pdo): void
 {
     $pdo->mutate("ALTER TABLE conversations ADD COLUMN customer_channel_id INTEGER;
+        CREATE INDEX idx_conversation_events_conversation ON conversation_events(conversation_id,id);
+        CREATE TABLE manager_task_promises(conversation_id INTEGER,task_id INTEGER PRIMARY KEY,kind TEXT);
+        CREATE TABLE sol_dialogue_assessments(input_message_id INTEGER PRIMARY KEY,conversation_id INTEGER,
+            recorded_at_unix INTEGER,version INTEGER,purchase_30d_pct INTEGER,priority TEXT,reason_code TEXT);
         CREATE TABLE customer_channels(id INTEGER PRIMARY KEY,customer_id INTEGER,project_key TEXT,channel TEXT,external_user_id TEXT)");
 }
 
@@ -930,7 +939,7 @@ function preparedReplyManager3Inbox(): void
     preparedReplyCheck('M3 list uses working name and current message only',
         ($single['conversations'][0]??null)===['id'=>101,'project_key'=>'anytour','channel'=>'telegram',
             'display_name'=>'PRIVATE working label','last_preview_text'=>'Подберите тур в Турцию на двоих, бюджет 200000 рублей.',
-            'priority_reason'=>'recent','next_action'=>'reply','message_day'=>$day,'latest_message_id'=>2] && !$single['has_more'] && $single['viewer_id']===2);
+            'priority_reason'=>'recent','next_action'=>'reply','queue_reason'=>'reply','message_day'=>$day,'latest_message_id'=>2] && !$single['has_more'] && $single['viewer_id']===2);
     $dir=sys_get_temp_dir().'/m3-portrait-'.bin2hex(random_bytes(6));
     mkdir($dir,0700);
     $fetches=0;
@@ -985,39 +994,39 @@ function preparedReplyManager3Inbox(): void
     $page=$read();
     $rows=$page['conversations']??[];
     preparedReplyCheck('M3 one row per open dialogue with a verifiable reason',
-        array_column($rows,'id')===[103,104,102,101] &&
-        array_column($rows,'priority_reason')===['task_due','unassigned','unassigned','recent'] &&
-        array_column($rows,'next_action')===['task','assign','assign','reply']);
+        array_column($rows,'id')===[104,102,101,103] &&
+        array_column($rows,'priority_reason')===['unassigned','unassigned','recent','task_due'] &&
+        array_column($rows,'next_action')===['assign','assign','reply','task']);
     preparedReplyCheck('M3 safely projects buttons, broken metadata and HTML entities',
-        array_column($rows,'last_preview_text')===['A & B','','Нажата кнопка «Нравится»',$single['conversations'][0]['last_preview_text']]);
+        array_column($rows,'last_preview_text')===['','Нажата кнопка «Нравится»',$single['conversations'][0]['last_preview_text'],'A & B']);
     $pdo->mutate("UPDATE messages SET metadata_json='{\"type\":\"callback\",\"extra\":\"".str_repeat('x',4100)."\"}' WHERE id=5");
     preparedReplyCheck('M3 never renders a payload when callback metadata exceeds the preview bound',
-        ($read()['conversations'][1]['last_preview_text']??null)==='');
+        (array_column($read()['conversations'],'last_preview_text','id')[104]??null)==='');
     $pdo->mutate("UPDATE messages SET metadata_json='{\"attachments\":[{\"type\":\"file\",\"name\":\"PRIVATE_FILE.pdf\"}]}' WHERE id=4;
         UPDATE messages SET metadata_json='{\"type\":\"callback\",\"attachments\":[{\"type\":\"image\"}]}' WHERE id=3;
         UPDATE messages SET text='',metadata_json='{\"attachments\":[{\"type\":\"audio\",\"telegram_file_id\":\"PRIVATE_AUDIO\"}]}' WHERE id=2;
         UPDATE messages SET text='  ',metadata_json='{\"attachments\":[{\"type\":\"image\",\"token\":\"PRIVATE_IMAGE\"}]}' WHERE id=5");
     $media=$read();
     preparedReplyCheck('M3 labels captionless media without disclosing metadata or replacing captions and buttons',
-        array_column($media['conversations'],'last_preview_text')===['A & B','Вложение','Нажата кнопка «Нравится»','Вложение']
-        && array_column($media['conversations'],'next_action')===['task','assign','assign','review']
+        array_column($media['conversations'],'last_preview_text')===['Вложение','Нажата кнопка «Нравится»','Вложение','A & B']
+        && array_column($media['conversations'],'next_action')===['assign','assign','review','task']
         && !str_contains(json_encode($media,JSON_THROW_ON_ERROR),'PRIVATE_'));
     $pdo->mutate("UPDATE messages SET metadata_json='{\"attachments\":[{\"type\":\"video\"}]}' WHERE id=2;
         UPDATE messages SET text='',metadata_json='{\"attachments\":[{\"type\":\"file\"}]}' WHERE id=4;
         UPDATE messages SET text='📎 Фото' WHERE id=5");
     preparedReplyCheck('M3 keeps existing media descriptions and handles video and file attachments',
-        array_column($read()['conversations'],'last_preview_text')===['Вложение','📎 Фото','Нажата кнопка «Нравится»','Вложение']);
+        array_column($read()['conversations'],'last_preview_text')===['📎 Фото','Нажата кнопка «Нравится»','Вложение','Вложение']);
     $mediaJson='{"attachments":[{"type":"image"}],"pad":""}';
     $atLimit=substr_replace($mediaJson,str_repeat('x',4096-strlen($mediaJson)),-2,0);
     $pdo->mutate('UPDATE messages SET metadata_json='.$pdo->quote($atLimit).' WHERE id=2');
     preparedReplyCheck('M3 recognizes media at the exact preview byte limit',
-        ($read()['conversations'][3]['last_preview_text']??null)==='Вложение');
+        (array_column($read()['conversations'],'last_preview_text','id')[101]??null)==='Вложение');
     foreach (['empty'=>'{"attachments":[]}','unknown'=>'{"attachments":[true,{},{"type":"unknown"}]}',
         'scalar'=>'{"attachments":"PRIVATE"}','quoted'=>'{"linked_message":{"attachments":[{"type":"image"}]}}',
         'broken'=>'{"attachments":[{"type":"image"}]','oversize'=>$atLimit.' '] as $case=>$raw) {
         $pdo->mutate('UPDATE messages SET metadata_json='.$pdo->quote($raw).' WHERE id=2');
         preparedReplyCheck("M3 skips $case attachment metadata",
-            ($read()['conversations'][3]['last_preview_text']??null)==='');
+            (array_column($read()['conversations'],'last_preview_text','id')[101]??null)==='');
     }
     foreach ([
         ['inbound','customer','  ','{}'],
@@ -1033,13 +1042,13 @@ function preparedReplyManager3Inbox(): void
     ] as $index=>[$direction,$sender,$text,$raw]) {
         $pdo->mutate("UPDATE messages SET direction='$direction',sender_type='$sender',text=".$pdo->quote($text).
             ',metadata_json='.$pdo->quote($raw).' WHERE id=2');
-        $last=$read()['conversations'][3]??[];
+        $last=array_column($read()['conversations'],null,'id')[101]??[];
         preparedReplyCheck("M3 review excludes non-question $index",($last['id']??0)===101
             && $last['next_action']==='review' && !str_contains($last['last_preview_text'],'PRIVATE'));
     }
     $pdo->mutate("UPDATE messages SET text='Цена на эти даты?' WHERE id=5");
     preparedReplyCheck('M3 a real caption from an unassigned customer takes precedence over assignment',
-        array_column($read()['conversations'],'next_action','id')===[103=>'task',104=>'reply',102=>'assign',101=>'review']);
+        array_column($read()['conversations'],'next_action','id')===[104=>'reply',102=>'assign',103=>'task',101=>'review']);
     $pdo->mutate("UPDATE messages SET text='📎 Фото' WHERE id=5");
     $checks=0;
     $changed=Manager3InboxSnapshot::read(static function()use(&$checks,$pdo):int{
@@ -1072,9 +1081,9 @@ function preparedReplyManager3Inbox(): void
     $full=$read();
     $queries=array_slice($pdo->executed,$start);
     preparedReplyCheck('M3 ranks before truncation and reports the overflow',
-        ($full['has_more']??false) && array_column($full['conversations'],'id')===[201,104,...range(301,204)]);
+        ($full['has_more']??false) && array_column($full['conversations'],'id')===[104,201,...range(301,204)]);
     preparedReplyCheck('M3 skips missing customers before limiting and preserves fallback names',
-        array_slice(array_column($full['conversations'],'display_name'),1,2)===['PRIVATE working label','Fallback name']);
+        array_slice(array_column($full['conversations'],'display_name'),0,3)===['PRIVATE working label','PRIVATE working label','Fallback name']);
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite') {
         $pdo->mutate('DROP VIEW temp.manager_customer_names');
         preparedReplyCheck('M3 projects working names for at most one ranked page',$nameReads>0 && $nameReads<=101);
@@ -1086,9 +1095,9 @@ function preparedReplyManager3Inbox(): void
         (6,201,'inbound','customer','Задача'),(7,203,'inbound','customer','За пределом страницы'),
         (8,204,'inbound','customer','Июнь'),(9,205,'inbound','customer','2027')");
     $ordered=$read();
-    preparedReplyCheck('M3 classifies only the visible 100 without reordering dialogues',
-        $ordered['has_more'] && array_column($ordered['conversations'],'id')===[201,104,...range(301,204)]
-        && array_count_values(array_column($ordered['conversations'],'next_action'))===['task'=>1,'assign'=>1,'review'=>96,'reply'=>2]);
+    preparedReplyCheck('M3 keeps all unanswered questions including the old page overflow ahead of history',
+        $ordered['has_more'] && array_column($ordered['conversations'],'id')===[104,201,203,204,205,...range(301,207)]
+        && array_count_values(array_column($ordered['conversations'],'next_action'))===['assign'=>1,'reply'=>4,'review'=>95]);
     // A fresh question outside the old page must win before LIMIT, even
     // when an entire page of historic overdue tasks is still open.
     $now=time()-60;
@@ -1100,10 +1109,10 @@ function preparedReplyManager3Inbox(): void
         UPDATE conversations SET last_message_at='$local' WHERE id=203;
         UPDATE messages SET metadata_json=".$pdo->quote($clock)." WHERE id=7");
     $urgent=$read();
-    $top=$urgent['conversations'][0]??[];
+    $top=$urgent['conversations'][1]??[];
     preparedReplyCheck('M3 selects a current question ahead of historic overdue work and supplies a verified instant',
         ($top['id']??0)===203 && ($top['fresh_question']??false) && ($top['recorded_at']??'')===gmdate('Y-m-d\TH:i:s\Z',$now)
-        && ($urgent['conversations'][1]['task_due_at']??'')==='2020-01-02T00:00:00Z' && $urgent['has_more']);
+        && $urgent['conversations'][0]['id']===104 && ($urgent['conversations'][0]['task_due_at']??'')==='2020-01-02T00:00:00Z' && $urgent['has_more']);
     $pdo->mutate("DELETE FROM lead_tasks WHERE id>=204 OR id=104;
         UPDATE conversations SET last_message_at=NULL WHERE id=203;
         UPDATE messages SET metadata_json=NULL WHERE id=7");
@@ -1114,7 +1123,7 @@ function preparedReplyManager3Inbox(): void
         return 2;
     });
     preparedReplyCheck('M3 recomputes rank and overflow when a task ends and a row disappears',
-        ($updated['has_more']??false) && array_column($updated['conversations'],'id')===range(301,202)
+        ($updated['has_more']??false) && array_column($updated['conversations'],'id')===[201,203,204,205,...range(301,206)]
         && array_unique(array_column($updated['conversations'],'priority_reason'))===['recent']);
     foreach (['switch','reassign','demote','revoke'] as $case) {
         $checks=0;
@@ -1163,7 +1172,7 @@ function preparedReplyManager3Scope(): void
     $pdo->mutate("INSERT INTO lead_tasks VALUES(3,101,1,'open','2020-01-02 00:00:00')");
     $own=array_column($inbox()['conversations']??[],null,'id');
     preparedReplyCheck('M3 shows the actual deadline assigned to this manager',
-        ($own[101]['task_due_at']??null)==='2020-01-02T00:00:00Z' && $own[101]['next_action']==='task');
+        ($own[101]['task_due_at']??null)==='2020-01-02T00:00:00Z' && $own[101]['next_action']==='reply' && $own[101]['priority_reason']==='task_due');
     $checks=0;
     $reassigned=Manager3InboxSnapshot::read(static function()use(&$checks,$pdo):int{
         if (++$checks===3) $pdo->mutate('UPDATE lead_tasks SET assigned_manager_id=2 WHERE id=3');

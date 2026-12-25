@@ -44,6 +44,12 @@ final class ManagerReplyQueueService
         $maximum=$mysql?'GREATEST':'MAX';
         return "$maximum($manual,$sent)";
     }
+    /** Read-only boundary for projections that must distinguish a new handoff from an old question. */
+    public static function answeredThroughSql(string $alias, bool $mysql): string
+    {
+        $sql=self::cutoffSql(self::alias($alias),false,$mysql);
+        return $mysql?$sql:str_replace('JSON_UNQUOTE(','(',$sql);
+    }
     private static function requestSql(string $alias): string
     {
         return "COALESCE((SELECT MAX(rr.id) FROM conversation_events rr WHERE rr.conversation_id=$alias.id AND rr.event_type='waiting_manager'),0)";
