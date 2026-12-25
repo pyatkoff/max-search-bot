@@ -116,6 +116,7 @@ function preparedReplyManager3Priority(): void
 
 function preparedReplyManager3Boundaries(): void
 {
+    preparedReplyManager3FollowUps();
     require_once dirname(__DIR__,2).'/services/Manager3InboxSnapshot.php';
     $pdo = preparedReplyFixture();
     preparedReplyPortraitSchema($pdo);
@@ -170,6 +171,8 @@ function preparedReplyManager3Boundaries(): void
         ($item['queue_reason']??null)==='booking' && !isset($item['purchase_30d_pct']));
     $pdo->mutate("UPDATE messages SET text='Не готовы бронировать' WHERE id=2");
     preparedReplyCheck('M3 direct negation overrides a forecast',$read()['queue_reason']==='reply');
+    $pdo->mutate("UPDATE messages SET text='Уже оплатили, спасибо!' WHERE id=2");
+    preparedReplyCheck('M3 completed payment cannot revive a booking forecast',$read()['queue_reason']==='reply');
     $pdo->mutate("UPDATE messages SET text='Согласны на этот вариант' WHERE id=2;
         UPDATE sol_dialogue_assessments SET recorded_at_unix=recorded_at_unix-120");
     preparedReplyCheck('M3 ignores predictions older than the question',$read()['queue_reason']==='reply');
@@ -188,4 +191,59 @@ function preparedReplyManager3Boundaries(): void
         && Manager3InboxPriority::waiting($night,$opening+300)
         && Manager3InboxPriority::waiting(strtotime('2026-01-01 20:58:00 +0300'),$opening+180)
         && !Manager3InboxPriority::waiting(strtotime('2026-01-01 20:58:01 +0300'),$opening+180));
+}
+
+function preparedReplyManager3FollowUps(): void
+{
+    require_once dirname(__DIR__,2).'/services/Manager3InboxSnapshot.php';
+    $pdo=preparedReplyFixture();
+    preparedReplyPortraitSchema($pdo);
+    $now=time();
+    $read=static fn()=>Manager3InboxSnapshot::read(static fn():int=>1)['conversations'][0] ?? [];
+    $stamp=static fn(int $at,array $meta=[])=>$pdo->quote(json_encode(ConversationRecordClock::stamp($meta,$at)));
+    $pdo->mutate("UPDATE messages SET text='Трансфер не приехал',metadata_json=".$stamp($now-90)." WHERE id=2;
+        INSERT INTO messages(id,conversation_id,direction,sender_type,text,metadata_json) VALUES
+        (3,101,'inbound','customer','Что нам делать?',".$stamp($now-70).")");
+    $item=$read();
+    preparedReplyCheck('M3 a clarification keeps support urgency and the current input',
+        ($item['queue_reason']??null)==='support' && $item['latest_message_id']===3
+        && $item['last_preview_text']==='Что нам делать?' && $item['waiting_since']===gmdate('Y-m-d\TH:i:s\Z',$now-90));
+    foreach ([
+        ['Нас не заселяют','Мы на ресепшене','support'],
+        ['Вылет задержан на 3 часа','С нами ребёнок','support'],
+        ['Нас не заселяют','Можно картой?','reply'],
+        ['Готовы бронировать','Мы в аэропорту','reply'],
+        ['Готовы бронировать','Можно картой?','booking'],
+        ['Бронируйте!','На 7 ночей','booking'],
+        ['Готовы бронировать','Нас не заселяют','support'],
+        ['Уже оплатили','Можно картой?','reply'],
+    ] as $i=>[$start,$end,$expected]) {
+        $pdo->mutate('UPDATE messages SET text='.$pdo->quote($start).' WHERE id=2;
+            UPDATE messages SET text='.$pdo->quote($end).' WHERE id=3');
+        $item=$read();
+        preparedReplyCheck("M3 only compatible details carry urgency $i",($item['queue_reason']??null)===$expected
+            && $item['last_preview_text']===$end && $item['latest_message_id']===3);
+    }
+    $pdo->mutate("UPDATE messages SET text='Готовы бронировать!' WHERE id=2;
+        UPDATE messages SET text='Можно картой?' WHERE id=3;
+        INSERT INTO messages(id,conversation_id,direction,sender_type,text,metadata_json) VALUES
+        (4,101,'inbound','customer','А как оплатить?',".$stamp($now-50)."),
+        (5,101,'inbound','customer','Спасибо!',".$stamp($now-10).")");
+    $item=$read();
+    preparedReplyCheck('M3 payment questions and thanks keep the last question and booking',
+        ($item['queue_reason']??null)==='booking' && $item['latest_message_id']===4 && $item['last_preview_text']==='А как оплатить?');
+    foreach (['Передумали, пока не бронируйте','Уже оплатили','Теперь подберите другой отель','Всё уже решили'] as $i=>$text) {
+        $pdo->mutate('UPDATE messages SET text='.$pdo->quote($text).' WHERE id=3');
+        preparedReplyCheck("M3 no carry across a new decision or topic $i",($read()['queue_reason']??null)==='reply');
+    }
+    $pdo->mutate("UPDATE messages SET text='Спасибо' WHERE id=3");
+    preparedReplyCheck('M3 a courtesy inside the series keeps the active booking',($read()['queue_reason']??null)==='booking');
+    $pdo->mutate("UPDATE messages SET text='Сколько ждать?',metadata_json=".$stamp($now-70,['forwarded'=>true])." WHERE id=3");
+    preparedReplyCheck('M3 no carry through a forwarded turn',($read()['queue_reason']??null)==='reply');
+    $pdo->mutate("UPDATE messages SET direction='outbound',sender_type='manager',text='Ответ' WHERE id=3");
+    preparedReplyCheck('M3 no carry across an answer',($read()['queue_reason']??null)==='reply');
+    $pdo->mutate("UPDATE messages SET direction='inbound',sender_type='customer',text='Спасибо',metadata_json=".$stamp($now-70)." WHERE id=3;
+        INSERT INTO conversation_events(id,conversation_id,event_type,payload_json)
+        VALUES(1,101,'manager_reply_queue','{\"current\":{\"through_message_id\":2,\"operation_id\":\"manual\"}}')");
+    preparedReplyCheck('M3 no carry across manual completion',($read()['queue_reason']??null)==='reply');
 }
