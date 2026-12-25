@@ -11,7 +11,8 @@ function preparedReplyManager3Priority(): void
     $stamp = static fn(int $at, array $meta=[])=>$pdo->quote(json_encode(ConversationRecordClock::stamp($meta,$at)));
     $pdo->mutate("UPDATE messages SET text='Готова бронировать, куда внести предоплату?',metadata_json=".$stamp($now-3600)." WHERE id=2;
         INSERT INTO messages(id,conversation_id,direction,sender_type,text,metadata_json)
-        VALUES(3,101,'inbound','customer','show_tours','{\"type\":\"callback\"}')");
+        VALUES(3,101,'inbound','customer','show_tours','{\"type\":\"callback\"}'),
+            (4,101,'outbound','bot','Системное уведомление',NULL)");
     $item = $read()['conversations'][0] ?? [];
     preparedReplyCheck('M3 a click never clears the unanswered booking question',
         ($item['queue_reason']??null)==='booking' && $item['next_action']==='reply'
@@ -104,6 +105,13 @@ function preparedReplyManager3Priority(): void
         $after['has_more'] && count($after['conversations'])===100
         && $after['conversations'][0]['id']===610 && $after['conversations'][0]['queue_reason']==='booking'
         && in_array(109,array_column($after['conversations'],'id'),true) && !$pdo->sourceWriteAttempts);
+    // Exercise full batches with few substantive questions and many acknowledgements.
+    $pdo->mutate("UPDATE messages SET text='Спасибо!',metadata_json='{}' WHERE id BETWEEN 200 AND 609;
+        INSERT INTO messages(id,conversation_id,direction,sender_type,text,metadata_json)
+        VALUES(611,610,'inbound','customer','Благодарю',NULL),(612,610,'inbound','customer','🙏',NULL)");
+    $first=$read()['conversations'][0]??[];
+    preparedReplyCheck('M3 a full batch of thanks keeps the right booking and message ID',
+        ($first['id']??null)===610 && $first['queue_reason']==='booking' && $first['latest_message_id']===610);
 }
 
 function preparedReplyManager3Boundaries(): void
@@ -120,6 +128,26 @@ function preparedReplyManager3Boundaries(): void
     $item=$read();
     preparedReplyCheck('M3 a courtesy cannot bury outstanding help',
         ($item['queue_reason']??null)==='support' && $item['latest_message_id']===2);
+    $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,metadata_json)
+        VALUES(4,101,'inbound','customer','Благодарю',".$clock($now-30).")");
+    $item=$read();
+    preparedReplyCheck('M3 a second thanks cannot hide an unresolved emergency',
+        ($item['queue_reason']??null)==='support' && $item['latest_message_id']===2);
+    $pdo->mutate("UPDATE messages SET text='👍' WHERE id=4");
+    $item=$read();
+    preparedReplyCheck('M3 a trailing thumbs-up preserves a still unanswered request',
+        ($item['queue_reason']??null)==='support' && $item['latest_message_id']===2);
+    $pdo->mutate("UPDATE messages SET text='Спасибо 🙏' WHERE id=4;
+        UPDATE messages SET text='Не надо, уже всё решили' WHERE id=3");
+    $item=$read();
+    preparedReplyCheck('M3 courtesy stops at the last substantive update',
+        ($item['queue_reason']??null)==='reply' && $item['latest_message_id']===3);
+    $pdo->mutate("UPDATE messages SET direction='outbound',sender_type='manager',text='Готово' WHERE id=3");
+    $item=$read();
+    preparedReplyCheck('M3 courtesy cannot cross an actual send',
+        ($item['queue_reason']??null)==='courtesy' && $item['latest_message_id']===4);
+    $pdo->mutate("DELETE FROM messages WHERE id=4;
+        UPDATE messages SET direction='inbound',sender_type='customer' WHERE id=3");
     $pdo->mutate("UPDATE messages SET text='Есть ли варианты?' WHERE id=3");
     preparedReplyCheck('M3 a new substantive message replaces the earlier signal',$read()['queue_reason']==='reply');
     $pdo->mutate("DELETE FROM messages WHERE id=3;

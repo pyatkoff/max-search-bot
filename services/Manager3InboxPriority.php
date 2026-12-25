@@ -44,7 +44,7 @@ final class Manager3InboxPriority
         // In that case show history and tasks only, never infer an unanswered turn.
         $needed = '0';
         $since = $promise = $input = 'NULL';
-        $links = $previous = $columns = '';
+        $links = '';
         $boundary = $latestHuman = '0';
         if (is_file(__DIR__.'/ManagerReplyQueueService.php')) {
             require_once __DIR__.'/ManagerReplyQueueService.php';
@@ -61,18 +61,11 @@ final class Manager3InboxPriority
             $links = "LEFT JOIN manager_task_promises p ON p.task_id=lt.id AND p.conversation_id=lt.conversation_id
                 AND p.kind IN ('send_calculation','send_selection')";
             $promise = 'MIN(CASE WHEN p.task_id IS NOT NULL THEN lt.due_at_utc END)';
-            // A standalone thank-you can follow an unanswered question. Never cross
-            // the same manual/send boundary when looking one human turn back.
-            $previous = "LEFT JOIN messages prev ON prev.id=(SELECT x.id FROM messages x
-                WHERE x.conversation_id=q.id AND q.needed=1 AND x.id>q.answered AND x.id<q.input_id
-                    AND $human ORDER BY x.id DESC LIMIT 1)";
-            $columns = ',prev.id AS prev_id,prev.created_at AS prev_at,SUBSTR(prev.text,1,1025) AS prev_text,
-                SUBSTR(prev.metadata_json,1,4097) AS prev_meta';
         }
         $sql = "SELECT q.*,CASE WHEN q.needed=1 THEN $since END AS reply_wait_started_unix,
                 t.promised,COALESCE(t.promised,t.recent,t.oldest) AS due,
                 m.id AS message_id,m.created_at,m.direction,m.sender_type,
-                SUBSTR(m.text,1,1025) AS text,SUBSTR(m.metadata_json,1,4097) AS metadata_json $columns
+                SUBSTR(m.text,1,1025) AS text,SUBSTR(m.metadata_json,1,4097) AS metadata_json
             FROM (
                 SELECT c.id,c.manager_id,c.status,CASE WHEN $needed THEN 1 ELSE 0 END AS needed,
                     $input AS input_id,$boundary AS answered,$latestHuman AS latest_human,
@@ -88,8 +81,7 @@ final class Manager3InboxPriority
                 GROUP BY lt.conversation_id
             ) t ON t.conversation_id=q.id
             LEFT JOIN messages m ON m.conversation_id=q.id AND m.id=CASE
-                WHEN q.needed=1 AND q.input_id>q.answered THEN q.input_id ELSE q.tail_id END
-            $previous";
+                WHEN q.needed=1 AND q.input_id>q.answered THEN q.input_id ELSE q.tail_id END";
         if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql') {
             // With stale InnoDB statistics, ORDER BY id LIMIT 1 can walk the entire
             // primary key for every conversation. Restrict only correlated history
@@ -105,8 +97,47 @@ final class Manager3InboxPriority
         $result = $query->fetchAll(PDO::FETCH_ASSOC);
         if (!class_exists(ManagerReplyQueueService::class,false)) return array_column($result,null,'id');
         $result = array_column(ManagerReplyQueueService::decorate($result,$now),null,'id');
+        self::beforeCourtesy($pdo,$result);
         self::forecasts($pdo,$actor,$result);
         return $result;
+    }
+
+    /** Look behind short acknowledgements, never across the reply frontier.
+     *  One bounded batch only for affected rows. A substantive update, including
+     *  a refusal or a file, supersedes earlier intent. */
+    private static function beforeCourtesy(PDO $pdo,array &$rows): void
+    {
+        $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+        $index=$mysql?' FORCE INDEX (idx_messages_conversation)':'';
+        $human=ManagerPreparationEligibility::customerSql('x',$mysql?'mysql':'sqlite');
+        $parts=$args=[];
+        foreach ($rows as $id=>$row) {
+            if (!$row['needed'] || $row['input_id']<=$row['answered'] || !self::courtesy($row)) continue;
+            $parts[]="SELECT * FROM (
+                SELECT x.conversation_id,x.id AS message_id,x.created_at,
+                    SUBSTR(x.text,1,1025) AS text,SUBSTR(x.metadata_json,1,4097) AS metadata_json
+                FROM messages x$index WHERE x.conversation_id=? AND x.id>? AND x.id<? AND $human
+                ORDER BY x.id DESC LIMIT 8
+            ) prior_turns";
+            array_push($args,$id,$row['answered'],$row['input_id']);
+        }
+        if (!$parts) return;
+        $query=$pdo->prepare(implode(' UNION ALL ',$parts));
+        $query->execute($args);
+        $prior=[];
+        while ($turn=$query->fetch(PDO::FETCH_ASSOC)) {
+            $id=$turn['conversation_id'];
+            if (($prior[$id]['message_id']??0)<$turn['message_id'] && !self::courtesy($turn)) $prior[$id]=$turn;
+        }
+        foreach ($prior as $id=>$turn) $rows[$id]['previous']=$turn;
+    }
+
+    private static function courtesy(array $turn): bool
+    {
+        $raw=$turn['metadata_json']??'{}';
+        if (strlen($raw)>4096) return false;
+        $metadata=json_decode($raw,true);
+        return is_array($metadata) && Manager3TurnSignals::classify((string)$turn['text'],$metadata)==='courtesy';
     }
 
     /** The optional prediction store cannot block the working queue. */

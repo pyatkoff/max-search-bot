@@ -142,10 +142,8 @@ final class Manager3InboxSnapshot
                 $row['message_id']=null;
                 $reply=$attachment=false;
             }
-            if ($reply && isset($row['prev_id']) && Manager3TurnSignals::classify(
-                $row['text'], json_decode($row['metadata_json']??'{}',true))==='courtesy') {
-                $prior = array_replace($row,['message_id'=>$row['prev_id'],'created_at'=>$row['prev_at'],
-                    'metadata_json'=>$row['prev_meta'],'text'=>$row['prev_text'],'version'=>null]);
+            if (isset($row['previous'])) {
+                $prior = array_replace($row,$row['previous'],['version'=>null]);
                 [$priorText,$priorReply,$priorFile] = self::preview($prior);
                 if ($priorReply || $priorFile) {
                     $row=$prior;
