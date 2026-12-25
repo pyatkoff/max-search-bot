@@ -4,6 +4,7 @@ require_once __DIR__.'/Max2HotelCatalog.php';
 require_once __DIR__.'/Max2CommonFrameV2.php';
 require_once __DIR__.'/ChannelPostEntryService.php';
 require_once __DIR__.'/MaxStartSourcePolicy.php';
+require_once __DIR__.'/NativeAdStart.php';
 
 /** A catalog start requests a specific hotel. Only the independent tracker lookup can prove a paid visit. */
 final class Max2HotelCatalogStart
@@ -70,7 +71,8 @@ final class Max2HotelCatalogStart
                 $field=$user[$name]??($name==='first_name'?($user['name']??''):'');
                 $incoming['user'][$name]=is_string($field)?$field:'';
             }
-            return MaxStartSourcePolicy::apply($incoming,$source['source_key'],$start)?200:503;
+            return NativeAdStart::synchronized($incoming['user']['chat_id'],
+                static fn(): bool=>MaxStartSourcePolicy::apply($incoming,$source['source_key'],$start))?200:503;
         } catch (Throwable $e) {
             try { DiagnosticLogger::log('max_catalog_start','storage_unavailable',[],null,'error'); } catch (Throwable $ignored) {}
             return 503;
@@ -104,19 +106,6 @@ final class Max2HotelCatalogStart
         try {
             $source=self::source($pdo);
             if ((int)$source['id']!==$sourceId || $incoming['source_key']!==$source['source_key']) throw new RuntimeException('catalog_route_changed');
-            $q=$pdo->prepare('SELECT id,entry_key,offer_id FROM max2_catalog_entries WHERE entry_key=? OR (external_user_id=? AND click_digest=?) LIMIT 1');
-            $q->execute([$this->eventKey,$this->actor,$this->claim]);
-            if ($prior=$q->fetch()) {
-                $pdo->rollBack();
-                // A later native start can reuse the same MiniApp click. Never
-                // insert a second receipt, replay attribution or reopen a chat.
-                if ($this->claim!==null && $prior['entry_key']!==$this->eventKey && $prior['offer_id']===$this->offer) {
-                    $incoming['catalog_entry_id']=(string)$prior['id'];
-                    $incoming['catalog_repeat']=true;
-                    SourceHandlingService::handle($incoming);
-                }
-                return true;
-            }
             $lock=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
             $q=$pdo->prepare("SELECT id,manager_id,status FROM conversations WHERE project_key='anytour'
                 AND channel='max' AND external_chat_id=? AND status<>'closed' ORDER BY id DESC LIMIT 2".$lock);
@@ -125,7 +114,23 @@ final class Max2HotelCatalogStart
             if (count($open)>1) throw new RuntimeException('ambiguous_catalog_chat');
             $previous=$open[0]??null;
             $owned=$previous && ((int)$previous['manager_id']>0 || in_array($previous['status'],['manager','waiting_manager'],true));
-            if ($owned) {
+            $stamp=(string)$incoming['raw']['timestamp'];
+            $q=$pdo->prepare('SELECT id,entry_key,offer_id,conversation_id,customer_channel_id FROM max2_catalog_entries
+                WHERE entry_key=? OR (external_user_id=? AND click_digest=?) LIMIT 1');
+            $q->execute([$this->eventKey,$this->actor,$this->claim]);
+            if ($prior=$q->fetch()) {
+                // A paid click can be reused only for the current card and the same open chat.
+                $conversation=(int)$prior['conversation_id'];
+                $id=(string)$prior['id'];
+                if (!$previous || (int)$previous['id']!==$conversation || $this->claim===null
+                    || $prior['entry_key']===$this->eventKey || $prior['offer_id']!==$this->offer
+                    || ($recordedAt=SourceHotelIntentService::catalogReturnClock($conversation,$id,$this->offer))===null
+                    || !NativeAdStart::advance($conversation,'max',$stamp,$recordedAt)) {
+                    $pdo->rollBack();
+                    return true;
+                }
+                $incoming['catalog_repeat']=true;
+            } elseif ($owned) {
                 $conversation=(int)$previous['id'];
                 if (!ConversationRecorder::eventForConversation($conversation,'bot_started',['source_key'=>$source['source_key'],
                     'context_preserved'=>['version'=>1,'origin'=>'max_start_source_policy',
@@ -143,21 +148,34 @@ final class Max2HotelCatalogStart
                   AND c.external_chat_id=? AND cc.external_user_id=? AND c.status<>'closed'".$lock);
             $q->execute([$conversation,'-'.$this->actor,$this->actor]); $current=$q->fetch(PDO::FETCH_ASSOC);
             if (!$current || (!$owned && ($current['status']!=='ai'||(int)$current['manager_id']>0))) throw new RuntimeException('catalog_chat_changed');
-            $sql=$owned?'UPDATE conversations SET entry_channel=? WHERE id=?':'UPDATE conversations SET source_id=?,entry_channel=? WHERE id=?';
-            $pdo->prepare($sql)->execute($owned?[$source['source_key'],$conversation]:[$sourceId,$source['source_key'],$conversation]);
-            $q=$pdo->prepare('INSERT INTO max2_catalog_entries
-                (entry_key,click_digest,conversation_id,customer_channel_id,external_user_id,offer_id,created_at) VALUES (?,?,?,?,?,?,?)');
-            $q->execute([$this->eventKey,$this->claim,$conversation,$current['customer_channel_id'],$this->actor,$this->offer,gmdate('Y-m-d H:i:s')]);
-            $id=(string)$pdo->lastInsertId();
-            if (!Max2CommonFrameV2::id($id) || !ConversationRecorder::eventForConversation($conversation,'max2_catalog_entry',
-                ['catalog_entry_id'=>$id,'offer_id'=>$this->offer],'system')) throw new RuntimeException('catalog_receipt_missing');
+            if ($prior) {
+                if ((int)$current['customer_channel_id']!==(int)$prior['customer_channel_id']) {
+                    $pdo->rollBack();
+                    return true;
+                }
+            } else {
+                if (!NativeAdStart::advance($conversation,'max',$stamp)) {
+                    $pdo->rollBack();
+                    return true;
+                }
+                $sql=$owned?'UPDATE conversations SET entry_channel=? WHERE id=?':'UPDATE conversations SET source_id=?,entry_channel=? WHERE id=?';
+                $pdo->prepare($sql)->execute($owned?[$source['source_key'],$conversation]:[$sourceId,$source['source_key'],$conversation]);
+                $q=$pdo->prepare('INSERT INTO max2_catalog_entries
+                    (entry_key,click_digest,conversation_id,customer_channel_id,external_user_id,offer_id,created_at) VALUES (?,?,?,?,?,?,?)');
+                $q->execute([$this->eventKey,$this->claim,$conversation,$current['customer_channel_id'],$this->actor,$this->offer,gmdate('Y-m-d H:i:s')]);
+                $id=(string)$pdo->lastInsertId();
+                if (!Max2CommonFrameV2::id($id) || !ConversationRecorder::eventForConversation($conversation,'max2_catalog_entry',
+                    ['catalog_entry_id'=>$id,'offer_id'=>$this->offer],'system')) throw new RuntimeException('catalog_receipt_missing');
+            }
             $pdo->commit();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
             throw $e;
         }
-        // Keep the existing attribution file and any assigned owner intact. No message is synthesized.
-        if (!$owned) {
+        // Transport only after commit. Never reassign or dispatch a customer message.
+        if ($owned) {
+            NativeAdStart::acknowledge($conversation,'max',-(int)$this->actor,IntegrationRegistry::messenger());
+        } else {
             $incoming['catalog_entry_id']=$id;
             SourceHandlingService::handle($incoming);
         }

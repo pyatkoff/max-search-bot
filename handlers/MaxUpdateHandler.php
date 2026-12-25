@@ -215,6 +215,23 @@ class MaxUpdateHandler
         $meta=TrafficAttributionService::parseStartPayload($payload);
         $postPayload=class_exists('ChannelPostEntryService')&&ChannelPostEntryService::isPayload($payload);
         $post=$postPayload?ChannelPostEntryService::resolve('max',$payload):null;
+        $paidSource=!$postPayload && class_exists('ChannelPostEntryService') && !empty($meta['yclid']) && !empty($meta['entry_channel']);
+        if (($post || $paidSource) && ProjectConfig::projectId()==='anytour') {
+            require_once __DIR__.'/../services/NativeAdStart.php';
+            NativeAdStart::visit('max',$internalId,$update,$post,static function(bool $fresh,int $owner) use (
+                $update,$user,$userId,$internalId,$payload,$tagged,$meta,$post
+            ): bool {
+                self::routeStart($update,$user,$userId,$internalId,$payload,$tagged,$meta,$post!==null,$post,$fresh,$owner);
+                return true;
+            });
+            return;
+        }
+        self::routeStart($update,$user,$userId,$internalId,$payload,$tagged,$meta,$postPayload,$post);
+    }
+
+    private static function routeStart(array $update,array $user,int $userId,int $internalId,string $payload,
+        bool $tagged,array $meta,bool $postPayload,?array $post,bool $fresh=false,int $owner=0): void
+    {
         $trafficEntry=null;
         if ($postPayload) {
             $previous=TrafficAttributionService::get(dirname(__DIR__),$internalId);
@@ -237,6 +254,11 @@ class MaxUpdateHandler
         $campaign=(string)($meta['campaign_id']??'');
         $entry=(string)($meta['entry_channel']??'');
 
+        // Paid routes keep the new advertising fields but may not rebind the
+        // assigned source when the next ordinary message synchronizes traffic.
+        if ($owner && !$postPayload) {
+            $trafficEntry=(string)(TrafficAttributionService::get(dirname(__DIR__),$internalId)['entry_channel']??'');
+        }
         // Keep the existing attribution and paid-entry renderer unchanged.
         TrafficAttributionService::save(dirname(__DIR__),$internalId,$yclid,$region,$campaign,$payload,$trafficEntry??$entry);
         if (!$postPayload&&$yclid !== '' && class_exists('Bitrix\\Main\\Loader')) MaxSearchApi::addYclid($internalId, $yclid);
@@ -256,9 +278,11 @@ class MaxUpdateHandler
             require_once __DIR__.'/../services/SourceQualificationPrompt.php';
             $incoming['entry_kind']='channel_post';
             $incoming['source_post_context']=SourceQualificationPrompt::publicationContext($post);
-            // Only a decoded MiniApp action may reopen the prompt. Never expose the tag.
+            if ($fresh) $incoming['source_post_context']['native_start']=true;
+            // Keep the MiniApp attribution separate from ordinary post visits.
             if ($tagged) $incoming['source_post_context']['miniapp_started_at']=(string)$update['timestamp'];
         }
+        if ($fresh && !$postPayload) $incoming['entry_kind']='paid_source';
         ConversationRecorder::captureEntryRegion($incoming);
         if (MaxStartSourcePolicy::apply($incoming,$entry)) {
             if ($post) {
@@ -270,6 +294,10 @@ class MaxUpdateHandler
                         self::observeHotelEntry($record, $post, $eventKey);
                     } catch (Throwable $ignored) { /* Optional receipt cannot change the completed handoff. */ }
                 }
+            }
+            if ($owner && (!$post || ($record['duplicate']??true)===false)
+                && (MaxStartSourcePolicy::preservedEntryReceipt()['conversation_id']??null)===(string)$owner) {
+                NativeAdStart::acknowledge($owner,'max',$internalId,IntegrationRegistry::messenger());
             }
             return;
         }

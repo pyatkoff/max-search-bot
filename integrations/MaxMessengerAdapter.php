@@ -33,6 +33,13 @@ class MaxMessengerAdapter implements OutboundMetadataMessengerInterface
         $this->recordOutbound = $recordOutbound;
     }
 
+    public function sendSystem($chatId, string $text): bool
+    {
+        $system = clone $this;
+        $system->senderType = 'system';
+        return $system->send($chatId, $text);
+    }
+
     public function send($chatId, string $text): bool
     {
         $result = call_user_func($this->send, $chatId, $text);

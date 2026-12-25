@@ -54,6 +54,11 @@ if ($scenario === 'duplicate') {
     (new ChannelPostRegistryService($db))->recordEntry(1, $post, ChannelPostEntryService::eventKey('max',$update));
 }
 if ($scenario === 'test_actor') $db->exec('UPDATE conversations SET is_test=1');
+$sent = [];
+IntegrationRegistry::useMessenger(new MaxMessengerAdapter(static function($chat, $text) use (&$sent) {
+    $sent[] = [$chat, $text];
+    return true;
+}));
 $before = time();
 ob_start();
 MaxUpdateHandler::handle();
@@ -68,9 +73,14 @@ $journal = $db->query('SELECT * FROM conversation_events')->fetchAll(PDO::FETCH_
 $messages = $db->query('SELECT * FROM messages')->fetchAll(PDO::FETCH_ASSOC);
 $tracked = ($meta['raw'] ?? '') === $payload && (MaxSearchApi::$funnel[0]['payload']['payload'] ?? '') === $payload;
 $private = !str_contains(json_encode([$rows,$meta,$journal,$messages,MaxSearchApi::$funnel]),substr($tag,0,24));
-$unchanged = $reply === 'ok' && $private && !$messages && !MaxSearchApi::$goals && !MaxSearchApi::$greetings
+$expectedNotice = $row && !in_array($scenario, ['duplicate','wrong_actor','test_actor'], true);
+$notice = $expectedNotice
+    ? count($messages) === 1 && $messages[0]['sender_type'] === 'system' && $messages[0]['direction'] === 'outbound'
+        && preg_match('/менеджер/iu', $messages[0]['text']) && $sent === [[-$actor, $messages[0]['text']]]
+    : !$messages && !$sent;
+$unchanged = $reply === 'ok' && $private && $notice && !MaxSearchApi::$goals && !MaxSearchApi::$greetings
     && (int)$db->query("SELECT COUNT(*) FROM conversations WHERE id=1 AND status='manager' AND manager_id=3 AND source_id=1")->fetchColumn() === 1;
-$canonical = $tracked && $row && $row['entry_key'] === hash('sha256','max|'.$map['post_bot_key'].'|'.ChannelPostEntryService::eventKey('max',$update));
+$canonical = ($scenario === 'duplicate' ? !$meta && !MaxSearchApi::$funnel : $tracked) && $row && $row['entry_key'] === hash('sha256','max|'.$map['post_bot_key'].'|'.ChannelPostEntryService::eventKey('max',$update));
 echo json_encode([
     'safe'=>$unchanged, 'canonical'=>$canonical, 'rejected'=>!$row && !$meta && !$journal && !MaxSearchApi::$funnel,
     'new'=>$r && count($receipts)===1 && $row && $r['actor_type']==='system' && $r['actor_id']==='max2-entry:'.$row['id']
