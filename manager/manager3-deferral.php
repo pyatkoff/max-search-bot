@@ -43,7 +43,7 @@ try {
         || !is_string($version) || !preg_match('/\A[0-9a-f]{64}\z/', $version)) $deny(400);
     $csrf = $body['csrf'] ?? null;
     if (!is_string($csrf) || $csrf === '') $deny(403);
-    ManagerHttp::respond(Manager3IdeaDeferral::change($csrf, $binding, $id, $action, $version));
+    ManagerHttp::respond(Manager3IdeaDeferral::change(ManagerHttp::startJson(...), $csrf, $binding, $id, $action, $version));
 } catch (Manager3ReadDenied $denied) {
     $status = $denied->getCode();
 } catch (Throwable $ignored) {

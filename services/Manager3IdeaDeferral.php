@@ -8,11 +8,12 @@ require_once __DIR__.'/Manager3IdeaSignals.php';
 /** Personal Ideas preference. The dialogue, messages and tasks are only read. */
 final class Manager3IdeaDeferral
 {
-    public static function change(string $csrf, string $binding, int $id, string $action, string $version): array
+    public static function change(Closure $start, string $csrf, string $binding, int $id,
+        string $action, string $version): array
     {
         // The ranked Ideas turn may be outside the first page of Dialogues.
         // Apply the inbox predicates and classifier to that one conversation.
-        $inbox = (new Manager3ReadHost(ManagerHttp::startJson(...)))->connect()->inbox($csrf, $binding, $id);
+        $inbox = (new Manager3ReadHost($start))->connect()->inbox($csrf, $binding, $id);
         $actor = $inbox['viewer_id'];
         $entry = array_column($inbox['conversations'], null, 'id')[$id] ?? null;
         if (!$entry || $entry['priority_reason'] !== 'recent' || $entry['next_action'] !== 'reply'
@@ -22,7 +23,7 @@ final class Manager3IdeaDeferral
 
         // The inbox releases the PHP session. Reacquire it before opening the
         // transaction and hold it through commit so logout serializes with this write.
-        ManagerHttp::startJson();
+        $start();
         try {
             if (ManagerHttp::managerId() !== $actor
                 || !hash_equals($_COOKIE['anytour_manager_panel'], session_id())) self::deny(401);
