@@ -149,6 +149,29 @@ final class ManagerGhostTriggerLatency
             'p90'=>$n?$values[(int)ceil(.90*$n)-1]:null,'p95'=>$n?$values[(int)ceil(.95*$n)-1]:null];
     }
 
+    /** Separate strictly-bounded wake and display evidence, retaining the sample size.
+     * An empty or unobserved phase is not a successful phase.
+     * No message or job identifiers, texts or provider payloads leave this aggregate.
+     */
+    private static function sloEvidence(array $intervals, string $source): array
+    {
+        $phases=['ready_to_shown'=>100];
+        if($source==='event')$phases['trigger_to_worker']=100;
+        $evidence=[];
+        foreach($phases as $phase=>$limit){
+            $values=$intervals[$phase]??[];
+            $n=count($values);
+            $violations=0;
+            foreach($values as $ms){
+                // Wake is strictly <100; display is <=100.
+                if($phase==='trigger_to_worker'?$ms>=$limit:$ms>$limit)++$violations;
+            }
+            $evidence[$phase]=['n'=>$n,'max_ms'=>$n?max($values):null,
+                'violations'=>$n?$violations:null];
+        }
+        return $evidence;
+    }
+
     /** One row per claimed job. A requested tier does not prove which service the provider delivered. */
     private static function collectMode(array &$modes, array $row): void
     {
@@ -281,6 +304,8 @@ final class ManagerGhostTriggerLatency
                 'sol_to_ready'=>['sol_request_ms','ready_ms'],
                 'sol_to_draft_ready'=>['sol_request_ms','draft_ready_ms'],
                 'ready_to_shown'=>['ready_ms','shown_ms'],
+                'saved_to_ready'=>['saved_ms','ready_ms'],
+                'saved_to_draft_ready'=>['saved_ms','draft_ready_ms'],
                 'webhook_to_ready'=>['webhook_ms','ready_ms'],
                 'webhook_to_draft_ready'=>['webhook_ms','draft_ready_ms'],
                 'webhook_to_shown'=>['webhook_ms','shown_ms'],
@@ -298,7 +323,8 @@ final class ManagerGhostTriggerLatency
             }
             unset($group);
         }
-        foreach($groups as &$lanes)foreach($lanes as &$sources)foreach($sources as &$group){
+        foreach($groups as &$lanes)foreach($lanes as &$sources)foreach($sources as $source=>&$group){
+            $group['slo_evidence']=self::sloEvidence($group['intervals_ms'],(string)$source);
             foreach($group['intervals_ms'] as &$values){
                 $values=self::percentiles($values);
             }
