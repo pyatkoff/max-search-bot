@@ -153,6 +153,10 @@ final class HotelWorkMcpAdapter
             $collector = HotelCollectorStatus::read($root);
             $collector['delivery'] = HotelCollectorDelivery::latest($root);
             $collector['input'] = HotelCollectorDelivery::inputStatus($root);
+            if ($this->oauthProfile === ManagerPreparationOAuth::PROFILE_HOTELS) {
+                require_once __DIR__.'/HotelQueueInventory.php';
+                $collector['inventory'] = HotelQueueInventory::read($this->pdo);
+            }
             return ['ok'=>true,'collector'=>$collector];
         }
         if ($operation==='collector_submit_source') {
