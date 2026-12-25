@@ -26,11 +26,13 @@ final class Manager3IdeaValue
 
     /**
      * Caller admits the rows. A baseline is an illustrative stage assumption, never a personal score.
+     * @param array<int,true>|null $settled Only verified known outcomes and observed payment holds.
      * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int}>
      */
-    public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now): array
+    public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now, ?array &$settled=null): array
     {
-        return self::project($pdo,$rows,$inputs,$now,true);
+        $settled = [];
+        return self::project($pdo,$rows,$inputs,$now,true,$settled);
     }
 
     private static function estimate(float $probability, string $source, int $base=ModeledConversionDealValue::UNKNOWN_BASE): array
@@ -54,7 +56,7 @@ final class Manager3IdeaValue
         return self::estimate($prior, 'baseline');
     }
 
-    private static function project(PDO $pdo, array $rows, array $inputs, int $now, bool $cover): array
+    private static function project(PDO $pdo, array $rows, array $inputs, int $now, bool $cover, ?array &$settled=null): array
     {
         if (!$rows || $pdo->inTransaction()) return [];
         $out = [];
@@ -99,8 +101,10 @@ final class Manager3IdeaValue
                 }
                 if ($profiles) {
                     foreach (self::saved($pdo, $profiles, $inputs, $now, $cover) as $id=>$value) {
-                        if ($value === null) unset($out[$id]);
-                        else $out[$id] = $value;
+                        if ($value === null) {
+                            unset($out[$id]);
+                            if ($settled !== null) $settled[$id] = true;
+                        } else $out[$id] = $value;
                     }
                 }
             } catch (PDOException $ignored) {
@@ -118,24 +122,39 @@ final class Manager3IdeaValue
         return self::estimate($sol['purchase_30d_pct'] / 100, 'sol');
     }
 
+    /** Latest version and scope denial for native conversations alias c, shared by live and offline reads. */
+    public static function profileScopeSql(bool $mysql): array
+    {
+        // Migration 066 indexes ASCII keys. Converting the indexed side to
+        // utf8mb4 can scan the whole project for each native conversation.
+        $platform = $mysql ? 'CAST(c.channel AS CHAR CHARACTER SET ascii) COLLATE ascii_bin' : 'c.channel';
+        $customer = $mysql ? 'CAST(c.customer_id AS CHAR CHARACTER SET ascii) COLLATE ascii_bin' : 'CAST(c.customer_id AS TEXT)';
+        $conversation = $mysql ? 'CAST(c.id AS CHAR CHARACTER SET ascii) COLLATE ascii_bin' : 'CAST(c.id AS TEXT)';
+        // Even with matching collations, a backward PRIMARY scan for LIMIT 1
+        // can walk the entire history when this particular scope is missing.
+        $timeIndex = $mysql ? ' FORCE INDEX (ix_profile_scope_time)' : '';
+        $latest = "(SELECT pv.id FROM modeled_conversion_profile_versions pv$timeIndex WHERE pv.project_key='anytour'
+            AND pv.platform=$platform AND pv.customer_key=$customer AND pv.conversation_id=$conversation
+            ORDER BY pv.id DESC LIMIT 1)";
+        $denied = "EXISTS (SELECT 1 FROM modeled_conversion_profile_sources ps WHERE ps.project_key='anytour'
+            AND ps.platform=$platform AND ps.customer_key=$customer AND ps.conversation_id=$conversation
+            AND ps.source_status='scope_excluded')";
+        return [$latest,$denied];
+    }
+
     private static function current(PDO $pdo, array $allowed, array $messages, array $inputs, int $now, bool $cover): array
     {
         $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-        $cast = $mysql ? 'CHAR' : 'TEXT';
         $clock = ConversationRecordClock::sql('s.metadata_json', $mysql);
         $owner = InternalOwnerDialogueScope::conversationSql('c');
         $marks = implode(',', array_fill(0, count($allowed), '?'));
         // Select the latest version BEFORE checking validity. Never resurrect an older
         // trip when the new profile is denied, unpriced, corrupt or not yet processed.
-        $latest = "(SELECT p.id FROM modeled_conversion_profile_versions p
-            WHERE p.project_key='anytour' AND p.platform=c.channel
-                AND p.customer_key=CAST(c.customer_id AS $cast) AND p.conversation_id=CAST(c.id AS $cast)
-            ORDER BY p.id DESC LIMIT 1) AS profile_id,
+        [$profileId,$denied] = self::profileScopeSql($mysql);
+        $latest = "$profileId AS profile_id,
             (EXISTS (SELECT 1 FROM modeled_conversion_profile_sources x WHERE x.project_key='anytour'
                 AND x.source_kind='message' AND x.source_id=s.id AND x.source_status<>'present')
-             OR EXISTS (SELECT 1 FROM modeled_conversion_profile_sources d WHERE d.project_key='anytour'
-                AND d.platform=c.channel AND d.customer_key=CAST(c.customer_id AS $cast)
-                AND d.conversation_id=CAST(c.id AS $cast) AND d.source_status='scope_excluded')) AS excluded";
+             OR $denied) AS excluded";
         $stage = $cover ? "COALESCE(c.lead_stage_key,'new')" : "'new'";
         $open = Manager3ReadAccess::openPredicate($pdo);
         $sql = "SELECT c.id,c.channel,c.customer_id,c.customer_channel_id,c.manager_id,c.status,c.source_id,$stage stage,

@@ -277,6 +277,11 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         && array_column($all,'id')===[101,...range(201,300)] && $all[0]['idea']['long_wait']
         && $all[0]['idea']['baseline'] && count(array_filter($all,static fn($r)=>!empty($r['idea']['profit'])))===100);
     require_once dirname(__DIR__,2).'/services/Manager3ForecastObservations.php';
+    require_once dirname(__DIR__,2).'/services/Manager3FeedHealth.php';
+    $health=Manager3FeedHealth::collect($pdo);
+    preparedReplyCheck('Live audit reconciles every page against the independent reply queue without private data',
+        $health===['ok'=>true,'open'=>101,'eligible'=>101,'forecasted'=>101,'baseline'=>1,'missing_forecast'=>0,
+            'pending'=>101,'covered_pending'=>101,'active'=>101,'deferred'=>0,'excluded'=>0,'assigned_pending'=>101,'owner_missing'=>0,'missing'=>0,'duplicates'=>0,'pages'=>2]);
     $counts=Manager3ForecastObservations::coverage($pdo,$now);
     preparedReplyCheck('Read-only audit also counts unprofiled leads without storing observations',
         $counts['manager']===['open'=>101,'restricted'=>0,'support'=>0,'saved'=>0,'sol'=>100,'baseline'=>1,'without_forecast'=>0]
@@ -296,4 +301,18 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('Coverage audit separates contact refusals and requests awaiting a manager',
         $counts['manager']['restricted']===1 && $counts['manager']['sol']===99
         && $counts['waiting_manager']['open']===1 && $counts['waiting_manager']['sol']===1);
+    $health=Manager3FeedHealth::collect($pdo);
+    preparedReplyCheck('Live audit counts the refusal separately and includes the unassigned lead',
+        $health['ok'] && $health['eligible']===100 && $health['forecasted']===100 && $health['covered_pending']===100
+        && $health['excluded']===1 && $health['pending']===101 && $health['pages']===1);
+    $pdo->mutate("UPDATE managers SET is_active=0 WHERE id=1");
+    $health=Manager3FeedHealth::collect($pdo);
+    preparedReplyCheck('Admin coverage cannot conceal a missing personal queue',
+        !$health['ok'] && $health['assigned_pending']===99 && $health['owner_missing']===99 && $health['missing']===0);
+    $pdo->mutate("UPDATE managers SET is_active=1 WHERE id=1;
+        UPDATE conversations SET customer_id=99999 WHERE id=300");
+    $health=Manager3FeedHealth::collect($pdo);
+    preparedReplyCheck('Live audit detects a pending lead lost to a broken join',
+        !$health['ok'] && $health['missing']===1 && $health['missing_forecast']===1 && $health['eligible']===100
+        && $health['covered_pending']===99 && $pdo->sourceWriteAttempts===0 && $pdo->cacheWrites===0);
 })();

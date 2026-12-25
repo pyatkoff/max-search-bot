@@ -20,6 +20,42 @@ function valueCheck(bool $ok, string $reason): void
     if (!$ok) throw new RuntimeException($reason);
 }
 
+// Optional native plan check on the isolated prepared-reply test server. Temporary tables only.
+if (($argv[1] ?? '') === '--mysql-scopes') {
+    $dsn = (string)getenv('PREPARED_REPLY_MYSQL_DSN');
+    valueCheck((bool)preg_match('~\Amysql:host=127\.0\.0\.1;port=3306;dbname=maxbot_prepared_test(?:_deferral)?;charset=utf8mb4\z~D',$dsn),
+        'isolated local MySQL test database required');
+    $db = new PDO($dsn,getenv('PREPARED_REPLY_MYSQL_USER'),getenv('PREPARED_REPLY_MYSQL_PASS'),
+        [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+    $ddl = file_get_contents(__DIR__.'/../migrations/066_modeled_conversion_profiles.sql');
+    $db->exec(str_replace('CREATE TABLE IF NOT EXISTS','CREATE TEMPORARY TABLE',$ddl));
+    $db->exec("CREATE TEMPORARY TABLE conversations(id BIGINT UNSIGNED PRIMARY KEY,customer_id BIGINT UNSIGNED NOT NULL,
+        channel VARCHAR(32) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        INSERT INTO conversations WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<1000)
+            SELECT n,n+1000,IF(n%2,'telegram','max') FROM seq;
+        INSERT INTO modeled_conversion_profile_versions
+            (id,project_key,platform,customer_key,conversation_id,journal_cursor,observed_at_unix,input_sha256,profile_json)
+            SELECT id,'anytour',channel,customer_id,id,id,100,REPEAT('a',64),'{}' FROM conversations;
+        INSERT INTO modeled_conversion_profile_sources
+            SELECT 'anytour','message',id,channel,customer_id,id,id,IF(id%7,'present','scope_excluded') FROM conversations");
+    [$latest,$denied] = Manager3IdeaValue::profileScopeSql(true);
+    $sql = "SELECT c.id,$latest AS profile_id,$denied AS excluded FROM conversations c WHERE c.id<=200";
+    $plan = array_column($db->query("EXPLAIN $sql")->fetchAll(PDO::FETCH_ASSOC),null,'table');
+    foreach (['pv','ps'] as $alias) {
+        // All four leading columns of the scope index must be equality lookups.
+        valueCheck(substr_count($plan[$alias]['ref'] ?? '',',')>=3, 'missing full profile scope index for '.$alias);
+    }
+    valueCheck($plan['pv']['key']==='ix_profile_scope_time', 'latest profile uses scope before descending version id');
+    $batch = $db->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+    valueCheck(count($batch)===200,'native scope batch');
+    foreach ($batch as $row) {
+        valueCheck($row['id']===$row['profile_id'] && $row['excluded']===(int)($row['id']%7===0),
+            'native scope and denial match the same conversation');
+    }
+    echo "PASS Manager3 MySQL profile scope indexes\n";
+    exit;
+}
+
 $pdo = new IdeaValueDb('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
 $pdo->exec("CREATE TABLE conversations(id INTEGER PRIMARY KEY,project_key TEXT,channel TEXT,status TEXT,
         manager_id INTEGER,is_test INTEGER DEFAULT 0,closed_at TEXT,source_id INTEGER,customer_id INTEGER,
@@ -136,6 +172,13 @@ $packet['semantic_prediction'] = $model->finish(['early_forecast'=>['status'=>'e
 $packet['deal_value_prediction'] = ModeledConversionDealValue::freeze($packet,$case);
 $pdo->prepare('UPDATE modeled_conversion_profile_versions SET profile_json=? WHERE id=12')->execute([json_encode($packet)]);
 valueCheck($forecast([$rows[12]],$inputs)===[], 'an observed sale cannot become a baseline opportunity');
+$settled = [999=>true];
+$batch = Manager3IdeaValue::forecasts($pdo,[$rows[12],$rows[13],$rows[14],$rows[15]],
+    [13=>['restricted'=>true],14=>['support'=>true],15=>$bad[15]],$now,$settled);
+valueCheck($settled===[12=>true] && $batch===[15=>$neutral],
+    'settled counts only confirmed outcomes, never missing, stale or restricted opportunities');
+Manager3IdeaValue::forecasts($pdo,[],[],$now,$settled);
+valueCheck($settled===[], 'an empty next page cannot carry previous outcomes forward');
 $pdo->exec('ROLLBACK TO sold; RELEASE sold');
 
 $pdo->exec('SAVEPOINT next_turn');

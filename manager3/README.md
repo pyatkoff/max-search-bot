@@ -65,6 +65,14 @@ Every admitted open commercial dialogue is evaluated in batches before paginatio
 2. With no profile or a verified lag, the current Sol probability for that exact input can use the provisional base. An interrupted or superseded question cannot reuse an old price.
 3. Otherwise use illustrative stage priors from the existing semantic model. The starting assumptions are 5% for an open conversation, 8.3333% for selecting or an offer sent, and 33.3333% for booking or confirmed direct intent. An unavailable or denied personal profile grants only the general 5% baseline. These assumptions are uncalibrated until sufficient matched outcomes are available.
 
+### Production coverage check
+
+The ordinary production snapshot exports only fixed integer counters and a boolean in `manager3_feed`. It reconciles the open manager inventory independently of customer joins, then checks the administrator's first page and replays all page selections over one reading of the private ordering keys. `eligible` counts open commercial leads after explicit exclusions. `baseline` is part of `forecasted`. A successful coverage check says nothing about forecast accuracy.
+
+For the canonical reply queue, `pending = covered_pending + excluded + missing`. Active and deferred counts include other work such as tasks. A contact refusal or a proven historical turn tied to a promise overdue by at least seven days may explain an exclusion. The collector separately checks assigned requests against their owner's access and ranking, including personal deferrals. It never signs in, marks a conversation read, changes assignments or sends a message. The owner check covers server-side eligibility, not browser rendering.
+
+Incomplete reads, even a change during the scan, are not proof of coverage. A failed or over-budget scan can yield just `ok=false`. Check the next normal snapshot before diagnosing a persistent gap. Do not repair business records to make a counter green.
+
 ### Offline validation against CRM
 
 Run the private CLI from an AnyTour installation. The feed works without this job. The repository does not enable a production schedule.

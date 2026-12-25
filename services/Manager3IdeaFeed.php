@@ -133,8 +133,9 @@ final class Manager3IdeaFeed
     /** The first page keeps bounded candidates. Deeper pages retain sort keys
      * only, then read the selected rows again with the same access checks. */
     public static function page(PDO $pdo, int $actor, string $role, string $cutoff,
-        int $page=1, ?array &$pagination=null): array
+        int $page=1, ?array &$pagination=null, ?Closure $audit=null): array
     {
+        if ($audit && (PHP_SAPI!=='cli' || $role!=='admin' || $page!==1)) throw new LogicException('invalid_audit');
         $now = strtotime($cutoff.' UTC');
         $order = new Manager3IdeaOrder($page);
         $cache = [];
@@ -146,7 +147,7 @@ final class Manager3IdeaFeed
             $cursor = (int)end($rows)['id'];
             $allowed = ManagerConversationAccessPolicy::visibleRows($actor, $rows);
             if ($role === 'admin' && count($allowed) !== count($rows)) throw new RuntimeException('access_changed');
-            $entries = self::ranked($pdo,$actor,$role,$allowed,$now,$calibration);
+            $entries = self::ranked($pdo,$actor,$role,$allowed,$now,$calibration,$audit);
             $order->add($entries);
             if ($page===1) $cache = array_intersect_key($cache + array_column($entries,null,'id'),$order->keep());
         } while (count($rows) === self::BATCH);
@@ -220,13 +221,13 @@ final class Manager3IdeaFeed
         return $q->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    private static function ranked(PDO $pdo, int $actor, string $role, array $rows, int $now, array $calibration): array
+    private static function ranked(PDO $pdo, int $actor, string $role, array $rows, int $now, array $calibration, ?Closure $audit=null): array
     {
         if (!$rows) return [];
         $work = Manager3IdeaObligations::read($pdo, $actor, $role, $rows, $now);
         $inputs = Manager3IdeaSignals::actionable($pdo,$actor,$rows,$role,$work);
         require_once __DIR__.'/Manager3IdeaValue.php';
-        $values = Manager3IdeaValue::forecasts($pdo, $rows, $inputs, $now);
+        $values = Manager3IdeaValue::forecasts($pdo, $rows, $inputs, $now, $settled);
         $reminders = Manager3IdeaReminders::read($pdo, $actor, $rows, $work, $now);
         $ranked = [];
         foreach ($rows as $row) {
@@ -245,7 +246,26 @@ final class Manager3IdeaFeed
             }
         }
         require_once __DIR__.'/Manager3InboxSnapshot.php';
-        return Manager3InboxSnapshot::withDeferrals($pdo, $actor, $role, $ranked, $now);
+        $entries = Manager3InboxSnapshot::withDeferrals($pdo, $actor, $role, $ranked, $now);
+        if ($audit) $audit($rows,$work,$inputs,$values,$settled ?? [],$entries);
+        return $entries;
+    }
+
+    /** Count assigned requests that survive the owner's actual ACL, task and
+     * deferral projection. Both active and deferred cards are reachable. */
+    public static function assignedCoverage(PDO $pdo,int $owner,array $ids,int $now): int
+    {
+        if (PHP_SAPI!=='cli' || $pdo!==ConversationDb::connection() || !$ids || count($ids)>self::BATCH) {
+            throw new LogicException('invalid_owner_audit');
+        }
+        $role=Manager3ReadAccess::role($owner);
+        if ($role===null) return 0;
+        $rows=self::candidates($pdo,$owner,$role,0,$ids);
+        $visible=ManagerConversationAccessPolicy::visibleRows($owner,$rows);
+        $assigned=array_filter($visible,static fn($r)=>(int)$r['manager_id']===$owner);
+        $ranked=self::ranked($pdo,$owner,$role,array_values($assigned),$now,Manager3ForecastCalibration::current($pdo,$now));
+        if ($role!==Manager3ReadAccess::role($owner)) throw new Manager3IdeaChanged();
+        return count(array_intersect($ids,array_column($ranked,'id')));
     }
 
     /** Recheck after the unlocked session wait, including same-second changes of turn or task owner. */

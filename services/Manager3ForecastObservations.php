@@ -124,19 +124,13 @@ final class Manager3ForecastObservations
         $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
         $join = $access = $version = '';
         if (self::shadow($pdo)) {
-            $cast = $mysql ? 'CHAR' : 'TEXT';
+            [$profileId,$denied] = Manager3IdeaValue::profileScopeSql($mysql);
             $version = ',v.id AS analysis_id';
-            $join = "LEFT JOIN modeled_conversion_profile_versions v ON v.id=(
-                SELECT a.id FROM modeled_conversion_profile_versions a WHERE a.project_key='anytour'
-                    AND a.platform=c.channel AND a.customer_key=CAST(c.customer_id AS $cast)
-                    AND a.conversation_id=CAST(c.id AS $cast) ORDER BY a.id DESC LIMIT 1)";
+            $join = "LEFT JOIN modeled_conversion_profile_versions v ON v.id=$profileId";
             $status = "JSON_EXTRACT(CASE WHEN LENGTH(v.profile_json)<=131072 AND JSON_VALID(v.profile_json)
                 THEN v.profile_json ELSE '{}' END,'$.access_status')";
             if ($mysql) $status = "JSON_UNQUOTE($status)";
-            $access = "AND (v.id IS NULL OR HEX($status)=HEX('allowed'))
-                AND NOT EXISTS (SELECT 1 FROM modeled_conversion_profile_sources x WHERE x.project_key='anytour'
-                    AND x.platform=c.channel AND x.customer_key=CAST(c.customer_id AS $cast)
-                    AND x.conversation_id=CAST(c.id AS $cast) AND x.source_status='scope_excluded')";
+            $access = "AND (v.id IS NULL OR HEX($status)=HEX('allowed')) AND NOT $denied";
         }
         return [$join,$access,$version];
     }
