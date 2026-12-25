@@ -157,6 +157,27 @@ function tg259Hash(array $value): string
 
 // Validate the real row and public page before deriving any plan. A previous edit is
 // accepted only on an exact, confirmed journal match for its latest publication version.
+/** The bot handling inbound updates may have already persisted the exact edit. */
+function tg259NativeEvent(array $row,array $meta):bool
+{
+    $receipt=json_decode($row['receipt_json']??'{}',true,32,JSON_THROW_ON_ERROR);
+    $v=json_decode($row['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
+    $edit=$v['raw_body']['edit_date']??null;
+    return ($meta['source_sequence_scope']??null)==='telegram_update_id'
+        && preg_match('/\A[0-9]{1,20}\z/D',(string)($meta['source_sequence']??''))===1
+        && preg_match('/\A[a-f0-9]{64}\z/D',$meta['source_event_id']??'')===1
+        && ($receipt['event_id']??null)===$meta['source_event_id']
+        && ($receipt['verified']??false)===true && empty($receipt['reconciled'])
+        && ($meta['capability']??null)==='supported' && !isset($meta['observation_kind'])
+        && is_int($edit) && $edit>0 && ($meta['source_revision_ms']??null)===(string)($edit*1000);
+}
+function tg259ObservedPrior(array $row,array $meta,array $r):bool
+{
+    return isset($r['observed_event']) && tg259NativeEvent($row,$meta)
+        && $r['observed_event']===$meta['source_event_id']
+        && ($r['observed_snapshot']??null)===tg259Hash([$row['snapshot_json'],$row['receipt_json']]);
+}
+
 function tg259Current(array $spec, array $row, ?array $prior=null): array
 {
     return tgAnyTourCurrent($spec,$row,$prior,false);
@@ -195,12 +216,13 @@ function tgAnyTourCurrent(array $spec, array $row, ?array $prior, bool $copy): a
     $legacy=$copy && $prior!==null && !array_key_exists('record_id',$prior);
     if ($copy) tg218Baseline($s,$seen,$markup,$prior===null || $legacy);
     if ($prior!==null) {
+        $observed=tg259ObservedPrior($row,$meta,$prior);
         tg259Need(($prior['state']??null)==='verified' && ($prior['new_version']??null)===$ver
             && is_int($prior['at']??null) && $prior['at']>0 && $ver>($s['version']??0)
             && ($prior['next_hash']??null)===hash('sha256',$text)
             && ($prior['platform']??null)==='telegram' && ($prior['url']??null)===$url
-            && ($meta['observation_kind']??null)==='authorized_admin_content_edit'
-            && ($meta['source_event_id']??null)==='promoted-price:'.$pub.':'.$prior['at'],'prior');
+            && ($observed || (($meta['observation_kind']??null)==='authorized_admin_content_edit'
+            && ($meta['source_event_id']??null)==='promoted-price:'.$pub.':'.$prior['at'])),'prior');
         if ($legacy) tg218Promoted($s,$prior,$ver);
         else tg259Need(($prior['source_hash']??null)===$sourceHash
             && ($prior['publication_id']??null)===$pub && ($prior['tv']??null)===$tv && ($prior['mid']??null)===$mid
@@ -212,7 +234,10 @@ function tgAnyTourCurrent(array $spec, array $row, ?array $prior, bool $copy): a
         tg259Need($stamp && $stamp->format('d.m.Y, H:i')===$m[1]
             && ($legacy ? $stamp->getTimestamp()<=intdiv($prior['at'],1000)
                 : $stamp->getTimestamp()===intdiv(tg279Epoch($prior['observed_at']),60)*60)
-            && ($meta['promoted_price_observed_at']??null)===gmdate(DATE_ATOM,$stamp->getTimestamp()),'old_observation');
+            && (($observed && !isset($meta['promoted_price_observed_at']))
+                || ($meta['promoted_price_observed_at']??null)===gmdate(DATE_ATOM,$stamp->getTimestamp())),'old_observation');
+        // Only this in-memory editorial view inherits the authenticated hotel binding.
+        if($observed)$v['metadata']['hotel_catalog_id']??=$tv;
         $base=$parts[0];
         $s['version']=$ver;
         $v['text']=$v['raw_body']['caption']=$base;
@@ -301,6 +326,10 @@ function tgAnyTourConfirm(array $spec, array $plan, array $response, array $row,
         'publication_id'=>$pub,'version'=>$plan['version_id'],'new_version'=>$ver,'at'=>$at,
         'plan_hash'=>$hash,'source_hash'=>tg279Source($s,$row,$plan['photo']),'binding_sha256'=>$plan['binding_sha256'],
         'record_id'=>$plan['record_id'],'observed_at'=>$plan['observed_at'],'next_hash'=>hash('sha256',$plan['caption'])];
+    if(isset($row['observed_event'])){
+        $receipt['observed_event']=$row['observed_event'];
+        $receipt['observed_snapshot']=tg259Hash([$row['snapshot_json'],$row['receipt_json']]);
+    }
     $after=tgAnyTourCurrent($s,$row,$receipt,$copy);
     tg259Need(tg279Canonical($after['caption_entities']??[])===tg279Canonical($plan['caption_entities']),'changed_markup');
     tg259Need($after['caption']===$plan['caption'] && $after['media']===$plan['media'] && $after['photo']===$plan['photo'],'changed');

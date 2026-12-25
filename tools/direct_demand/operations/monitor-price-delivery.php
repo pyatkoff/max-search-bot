@@ -327,7 +327,9 @@ function delivery_verify_batch(array $roster,array &$state,$lock,array &$out,int
             $dirty=false; // the confirmation appended the full state
             $out['telegram_verification']['verified'][$tv]=[
                 'receipt_sha256'=>$pending['receipt_sha256'],'record_id'=>$pending['mark']['record_id'],
-                'at'=>$state['telegram_confirmed'][$tv]['at']];
+                'at'=>$state['telegram_confirmed'][$tv]['at'],
+                'ad_route'=>defined('PRICE_TG_ADS_ENABLED')&&PRICE_TG_ADS_ENABLED
+                    ? TelegramDeliveryRoutes::adRoute($tv,$pending['plan']['url']) : null];
         }elseif($ticket!==null && $status==='stale_public' && time()<$until){
             $state['telegram_verify'][$tv]['due']=max($ticket['retry'],time()+300);
             $dirty=true;
@@ -1151,7 +1153,8 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             // The original and the ad copy have different post IDs and receipts.
             // A disabled, blocked or unreachable copy never retires an original.
         }
-        $queue=delivery_resume_fifo($queue,$state,$roster,$unknown,$out,$activity);
+        $queue=delivery_resume_fifo($queue,$state,$roster,$unknown,$out,
+            $activity ? TelegramDeliveryRoutes::primaryActivity($activity,$roster) : []);
         // Checkpoint before the first provider contact, including zero-budget passes.
         hook_append($lock,$state);
     }

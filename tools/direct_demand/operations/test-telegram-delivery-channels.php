@@ -68,8 +68,11 @@ final class TelegramDeliveryStore{
         return TestChannels::$fail[$tv]??['http'=>200,'data'=>['ok'=>true]];
     }
     public static function evidence(...$args):array{return ['digest',[]];}
+    public static function observed($db,$s,$row,$plan,$reply,$at):int{
+        tg279Need(($reply['data']['result']['exact']??false)===true,'different webhook');return 3;
+    }
     public static function register($registry,$s,$row,$plan,$reply,$at):int{
-        tg279Need($reply['http']===200,'bad reply');TestChannels::$registered[]=$s['tv'];return 2;
+        tg279Need($reply['http']===200 && !isset($reply['data']['result']),'bad reply');TestChannels::$registered[]=$s['tv'];return 2;
     }
 }
 $file=__DIR__.'/telegram-delivery.php';$src=file_get_contents($file);
@@ -126,3 +129,12 @@ foreach([['http'=>429],['http'=>200,'data'=>['error_code'=>429,'parameters'=>['r
     checkSplit($state['telegram_retry_until']>=$start+($failure['http']===429?61:74),'publisher retry lost');
 }
 echo "Channel split, FIFO cursor, durable rejection, resume and global stops OK\n";
+
+foreach([true,false] as $same){
+    [$ads,$out]=splitRun([61=>['http'=>200,'data'=>['ok'=>true,'result'=>['exact'=>$same]]]]);
+    checkSplit(TestChannels::$calls===($same?[101,61,102,62,103,63,104]:[101,61,102,103,104]),'event handling');
+    checkSplit(($ads['pending'][61]['registered']??null)===($same?3:null),'unexpected registration');
+    checkSplit(isset($out['already_observed'])===$same && isset($out['paused_channels'])!==$same,'wrong pause');
+    splitRun([],$ads);
+    checkSplit(!in_array(61,TestChannels::$calls,true),'replayed accepted reply');
+}

@@ -62,24 +62,39 @@ final class TelegramDelivery
         $changed=false;
         foreach($pending as $tv=>$intent){
             if(time()+20>=$until)break;
-            if(!isset($intent['evidence'],$intent['registered']))continue;
+            if(!isset($intent['evidence']) || (!isset($intent['registered']) && ($scope[$tv]['cid']??0)!==6))continue;
             $changed=true;
             $ads['pending'][$tv]['checked']=time();
             try{
                 $s=$scope[$tv];
-                $tag=$intent['evidence'];$version=$intent['registered'];
+                $tag=$intent['evidence'];$version=$intent['registered']??null;
                 unset($intent['evidence'],$intent['registered'],$intent['checked']);
                 [$digest,$evidence]=TelegramDeliveryStore::evidence($intent);
                 [$plan,$response]=$evidence;
                 tg279Need($tag===$digest && $intent['tv']===$tv && $intent['url']===$s['url'] && !isset($s['hold'])
                     && $intent['plan']===$plan['hash'] && $plan['publication_id']===$intent['publication_id'],'telegram_child');
+                if($version===null && self::invalidMessage($response))continue;
                 TelegramDeliveryStore::checkedMessage($s,$plan,$response);
                 $row=TelegramDeliveryStore::records(ConversationDb::connection(),[$tv=>$s])[$tv][0];
+                if($s['cid']===6){
+                    $meta=json_decode($row['snapshot_json'],true,64,JSON_THROW_ON_ERROR)['metadata']??[];
+                    if(tg259NativeEvent($row,$meta)){
+                        $observedId=TelegramDeliveryStore::observed(ConversationDb::connection(),$s,$row,$plan,$response,$intent['at']);
+                        $version??=$observedId;
+                        $row['observed_event']=$meta['source_event_id'];
+                    }
+                }
                 tg279Need((int)$row['version_id']===$version,'telegram_verification_version');
                 $row['public_html']=TelegramDeliveryStore::page($s);
                 $row['request_at']=$intent['at'];
                 $receipt=isset($s['previous_price'])?tg218Confirm($s,$plan,$response,$row)
                     :($s['cid']===10?tg279Confirm($s,$plan,$response,$row):tg259Confirm($s,$plan,$response,$row));
+                if(isset($row['observed_event'])){
+                    $again=TelegramDeliveryStore::records(ConversationDb::connection(),[$tv=>$s])[$tv][0];
+                    unset($row['observed_event'],$row['public_html'],$row['request_at']);
+                    tg279Need($again===$row,'telegram_existing_moved');
+                    $out['telegram_ads']['observed_confirmed'][]=$tv;
+                }
                 $receipt['terms_sha256']=$intent['terms_sha256'];
                 $receipt['amount']=$intent['amount'];
                 $ads['confirmed'][$tv]=$receipt;
@@ -278,6 +293,19 @@ final class TelegramDelivery
                 TelegramDeliveryStore::assertCurrent($s,$row,$plan,TelegramDeliveryStore::records($db,[$tv=>$s])[$tv][0]);
                 $ads['pending'][$tv]['registered']=TelegramDeliveryStore::register($registry,$s,$row,$plan,$reply,$intent['at']);
             }catch(RuntimeException|TypeError|JsonException){
+                if($s['cid']===6 && ($reply['http']??null)===200 && isset($reply['data']['result'])){
+                    try{
+                        $fresh=TelegramDeliveryStore::records($db,[$tv=>$s])[$tv][0];
+                        $observedId=TelegramDeliveryStore::observed($db,$s,$fresh,$plan,$reply,$intent['at']);
+                    }catch(RuntimeException|TypeError|JsonException){$observedId=null;}
+                    if($observedId!==null){
+                        $ads['pending'][$tv]['registered']=$observedId;
+                        $out['telegram_ads']['registered'][]=$tv;
+                        $out['telegram_ads']['already_observed'][]=$tv;
+                        hook_append($lock,$state);
+                        continue;
+                    }
+                }
                 $out['telegram_ads']['unresolved'][]=$tv;
                 if(self::pausePublisher($s,$publisher,$rejections,$out,'registration_unverified'))continue;
                 if(($reply['http']??0)!==400 || !empty($reply['transport_error'])){

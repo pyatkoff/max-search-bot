@@ -187,6 +187,63 @@ SQL);
             && tg279Source($s,$fresh,$plan['photo'])===$plan['source_hash'],'telegram_changed');
     }
 
+    /** Read only the old and current revisions of the existing publication. */
+    public static function observed(PDO $db,array $s,array $row,array $plan,array $reply,int $at):int
+    {
+        tg279Need(!$db->inTransaction() && $s['cid']===6 && !isset($s['hold']),'telegram_existing_context');
+        $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+        $db->beginTransaction();
+        try{
+            $current=self::registryRows($db,[$s['tv']=>$s]);
+            tg279Need(($current[$s['tv']]??null)===[$row],'telegram_existing_moved');
+            $st=$db->prepare("SELECT a.snapshot_json,a.receipt_json, a.version_number AS before_number,
+                b.version_number AS after_number FROM post_versions a
+                JOIN post_versions b ON b.publication_id=a.publication_id
+                WHERE a.publication_id=? AND a.id=? AND b.id=? AND a.state='sent' AND b.state='sent' LIMIT 2");
+            $st->execute([$plan['publication_id'],$plan['version_id'],$row['version_id']]);
+            $past=$st->fetchAll(PDO::FETCH_ASSOC);$st->closeCursor();
+            tg279Need(count($past)===1,'telegram_existing_ambiguous');
+            return self::observedVersion($s,$row,$past[0],$plan,$reply,$at);
+        }finally{if($db->inTransaction())$db->rollBack();}
+    }
+
+    /** A native update may win the race with registerPublication. It is never a license to send. */
+    public static function observedVersion(array $s,array $row,array $past,array $plan,array $reply,int $at):int
+    {
+        $m=self::checkedMessage($s,$plan,$reply);
+        $v=json_decode($row['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
+        $raw=$v['raw_body']??[];$meta=$v['metadata']??[];
+        $before=array_replace($row,['version_id'=>$plan['version_id'],'snapshot_json'=>$past['snapshot_json'],
+            'receipt_json'=>$past['receipt_json']]);
+        tg279Need($s['cid']===6 && !isset($s['hold']) && $row['state']==='sent' && (string)$row['busy']==='0'
+            && (string)$row['channel_active']==='1' && (string)$row['source_active']==='1'
+            && $row['platform']==='telegram' && (int)$row['post_channel_id']===6
+            && (string)$row['channel_id']===self::CHANNELS[6][1] && (int)$row['external_message_id']===$s['mid']
+            && (int)$row['publication_id']===$plan['publication_id'] && (int)$row['version_id']>$plan['version_id']
+            && (int)$past['before_number']>0 && (int)$past['after_number']===(int)$past['before_number']+1
+            && tg279Source($s,$before,$plan['photo'])===$plan['source_hash']
+            && $at>0 && intdiv($at,1000)<tg279Epoch($plan['expires_at'])
+            && intdiv($at,1000)>=tg279Epoch($plan['observed_at'])
+            && $m['edit_date']>=intdiv($at,1000)-2 && $m['edit_date']<=intdiv($at,1000)+60
+            && ($v['text']??null)===$plan['caption'] && ($v['post_url']??null)===$s['url']
+            && ($v['format']??null)==='native' && count($v['attachments']??[])===1
+            && ($v['attachments'][0]['file_unique_id']??null)===$plan['media']
+            && ($raw['edit_date']??null)===$m['edit_date'] && ($raw['caption']??null)===$plan['caption']
+            && tg279Canonical($raw['caption_entities']??[])===tg279Canonical($plan['caption_entities'])
+            && tg279Canonical($v['markup']??[])===tg279Canonical($plan['caption_entities'])
+            && ($raw['reply_markup']['inline_keyboard']??null)===($v['keyboard']??null)
+            && array_keys($v['keyboard']??[])===[0]
+            && tg279Canonical($v['keyboard'][0])===tg279Canonical($plan['reply_markup']['inline_keyboard'][0])
+            && ($v['keyboard'][0][0]['url']??null)==='https://t.me/anyru_bot?start='.$row['start_payload']
+            && ($v['keyboard'][0][0]['text']??null)===$row['button_text']
+            && ($raw['chat']['type']??null)==='channel' && ($raw['chat']['id']??null)===$m['chat']['id']
+            && ($raw['chat']['username']??null)==='anytour' && ($raw['message_id']??null)===$s['mid']
+            && empty($raw['media_group_id']) && empty($raw['has_media_spoiler']) && empty($raw['show_caption_above_media'])
+            && in_array($plan['media'],array_column($raw['photo']??[],'file_unique_id'),true)
+            && tg259NativeEvent($row,$meta),'telegram_existing_mismatch');
+        return (int)$row['version_id'];
+    }
+
     public static function edit(array $s,array $plan,int $deadline=0,?array $publisher=null):array
     {
         [, $channel]=self::CHANNELS[$s['cid']];
@@ -252,6 +309,7 @@ SQL);
         $meta['observation_kind']='authorized_admin_content_edit';
         $meta['source_revision_ms']=(string)($message['edit_date']*1000);
         if($s['cid']===6){
+            if(($old['metadata']['source_sequence_scope']??null)==='telegram_update_id')$meta['hotel_catalog_id']??=$s['tv'];
             $meta['source_event_id']='promoted-price:'.$plan['publication_id'].':'.$at;
             $meta['promoted_price_observed_at']=gmdate(DATE_ATOM,intdiv(tg279Epoch($plan['observed_at']),60)*60);
         }else{

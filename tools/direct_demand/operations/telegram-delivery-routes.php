@@ -43,6 +43,20 @@ final class TelegramDeliveryRoutes
         tg279Need(count($list)===1589 && count($destinations)===1581 && array_diff_key($scope,$list)===[],'telegram_catalogue');
         return $map=$list;
     }
+    /** Traffic and confirmations belong to the exact public ad destination. */
+    public static function adRoute(int $tv,string $url):bool
+    {
+        return !in_array($tv,TelegramPriceRoster::CONFLICTS,true) && (self::all()[$tv]??null)===$url;
+    }
+    public static function primaryActivity(array $activity,array $roster):array
+    {
+        $direct=[];
+        foreach($roster as $spec){
+            $tv=$spec['tourvisor_hotel_id'];
+            if(isset($activity[$tv]) && self::adRoute($tv,$spec['posts']['telegram']))$direct[$tv]=true;
+        }
+        return array_intersect_key($activity,$direct);
+    }
     public static function additional():array
     {
         $x=TelegramPriceRoster::all()+TelegramCopyRoster::all();

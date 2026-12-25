@@ -70,3 +70,13 @@ $queue=array_fill_keys(range(1,151),true);
 $order=TelegramDeliveryRoutes::order($queue,[151=>true,999=>true,139=>true],[48=>20,6=>50]);
 routesTest(array_slice(array_keys($order),0,4)===[1,6,151,2] && count($order)===151 && !array_diff_key($queue,$order));
 echo "1589 destinations, two revisions, drift, coalescing, activity, denials, no provider calls OK\n";
+
+$directRoster=[
+    ['tourvisor_hotel_id'=>106,'posts'=>['telegram'=>'https://t.me/any_toour/928']],
+    ['tourvisor_hotel_id'=>129,'posts'=>['telegram'=>'https://t.me/any_toour/131']],
+    ['tourvisor_hotel_id'=>228,'posts'=>['telegram'=>'https://t.me/any_toour/34']],
+];
+routesTest(TelegramDeliveryRoutes::adRoute(106,'https://t.me/anytour/928'));
+routesTest(!TelegramDeliveryRoutes::adRoute(106,'https://t.me/any_toour/928'));
+routesTest(!TelegramDeliveryRoutes::adRoute(228,'https://t.me/any_toour/34'));
+routesTest(TelegramDeliveryRoutes::primaryActivity([106=>true,129=>true,228=>true],$directRoster)===[129=>true]);

@@ -48,7 +48,8 @@ final class TelegramDeliveryJournal
             || tg279Epoch($r['observed_at'])>time()+60)return false;
         $snap=json_decode($row['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
         $meta=$snap['metadata']??null;
-        if(($snap['post_url']??null)!==$s['url'] || ($meta['observation_kind']??null)!=='authorized_admin_content_edit'
+        $observed=$s['cid']===6 && is_array($meta) && tg259ObservedPrior($row,$meta,$r);
+        if(($snap['post_url']??null)!==$s['url'] || (!$observed && ($meta['observation_kind']??null)!=='authorized_admin_content_edit')
             || !is_string($snap['text']??null))return false;
         $parts=explode("\n\n💰 ",$snap['text']);
         if(count($parts)!==2 || hash('sha256',$parts[0])!==($s['base']??$s['text'])
@@ -63,7 +64,7 @@ final class TelegramDeliveryJournal
             && is_int($r['version']??null) && $r['version']>0 && $r['version']<$ver
             && is_int($r['at']??null) && $r['at']>0 && intdiv($r['at'],1000)<=time()
             && self::digest($r['binding_sha256']??null) && ($r['next_hash']??null)===hash('sha256',$snap['text'])
-            && ($meta['source_event_id']??null)==='promoted-price:'.$pub.':'.$r['at'];
+            && ($observed || ($meta['source_event_id']??null)==='promoted-price:'.$pub.':'.$r['at']);
     }
 
     /** The caller may retain the original legacy map or cache the most recent
