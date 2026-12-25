@@ -9,6 +9,14 @@ function check(bool $ok,string $why):void{if(!$ok)throw new LogicException($why)
 function hook_need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
 function time():int{return $GLOBALS['inspectTime'];}
 function hook_load_telegram_reader():void{}
+function sleep(int $seconds):int{
+    global $inspectTime,$fault,$events;
+    check($seconds===61,'backoff changed');
+    $events[]='pause';
+    $inspectTime+=$seconds;
+    $fault=match($fault){'transient'=>'normal','changed_after_wait'=>'photo',default=>$fault};
+    return 0;
+}
 function monitor_price_operation($p):string{return 'fixture';}
 function hook_journal($op){return null;}
 function delivery_newer($mark,$price):bool{return true;}
@@ -56,6 +64,7 @@ class PromotedHotelPriceWriter{
         global $fault,$reads,$visible;
         check($url==='https://t.me/s/any_toour/1020','wrong GET');
         $reads++;
+        if(in_array($fault,['transient','permanent','changed_after_wait'],true))throw new RuntimeException('public_http_read_failed');
         $date=$fault==='route'?'https://t.me/any_toour/999':'https://t.me/any_toour/1020';
         $body=$fault==='body'?'third':$visible;
         $button=$fault==='button'?'other':'button';
@@ -147,3 +156,22 @@ foreach(['ok','error','cutoff'] as $intent){
     check(isset($state['telegram_pending'][8987])===($intent!=='cutoff'),'incorrect intent');
 }
 echo "Telegram skip, cooldown, failure and cutoff checks passed\n";
+
+foreach(['transient','permanent','changed_after_wait','late','spent'] as $problem){
+    $inspectTime=1000;$intent='ok';$events=$state=$out=[];$reads=0;
+    $fault=in_array($problem,['late','spent'],true)?'permanent':$problem;
+    if($problem==='spent')$out['channel_delivery']['telegram']['read_pause']=true;
+    $pace=static function(bool $done)use(&$events){$events[]=$done?'finish':'wait';};
+    try{
+        delivery_telegram($row,[],$price,$state,null,'runtime',$receipt,$permit,$out,$problem==='late'?1095:1200,null,$deferred,$pace);
+        check($problem==='transient' && $reads===2 && $events===['wait','pause','permit','editor','finish']
+            && $out['channel_delivery']['telegram']['read_recovered']===8987,'recovery phase');
+    }catch(RuntimeException $e){
+        $wait=in_array($problem,['permanent','changed_after_wait'],true);
+        check($problem!=='transient' && !$state && $events===($wait?['wait','pause']:['wait'])
+            && $reads===($problem==='permanent'?2:1)
+            && $e->getMessage()===($problem==='changed_after_wait'?'hook_attempt_post_identity_changed':'public_http_read_failed'),
+            'preflight refusal '.$problem);
+    }
+}
+echo "Bounded public read recovery and no replay OK\n";

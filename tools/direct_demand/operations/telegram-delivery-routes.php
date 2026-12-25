@@ -121,6 +121,35 @@ final class TelegramDeliveryRoutes
         return $out;
     }
 
+    /** A finished edit of the original is not an edit of its distinct ad copy.
+     * Only accept the exact confirmed original under the same journal lock. */
+    public static function originalProof(array $s,array $state,string $origin,array $minimum,array $child):?string
+    {
+        $tv=$minimum['tourvisor_hotel_id']??null;
+        $mark=$state['telegram_confirmed'][$tv]??null;
+        if(!is_int($tv) || !is_array($mark) || $s!==(TelegramCopyRoster::all()[$tv]??null)
+            || isset($s['hold']) || $s['url']===$origin || monitor_hook_telegram_redirect($tv)!==[$origin,$s['url']]
+            || !preg_match('~^https://t.me/any_toour/([1-9][0-9]*)$~D',$origin,$m)
+            || !isset($minimum['record_id'],$minimum['observed_at'],$minimum['price'])
+            || isset($state['telegram_pending'][$tv]) || isset($state['telegram_verify'][$tv])
+            || ($child['complete']??false)!==true || isset($child['terminal'])
+            || ($child['operation']??null)!==monitor_price_operation($minimum)
+            || !is_array($child['posts']??null) || count($child['posts'])!==1)return null;
+        $post=array_values($child['posts'])[0];
+        $receipt=$post['receipt']??[];
+        if(($post['state']??null)!=='confirmed' || ($receipt['platform']??null)!=='telegram'
+            || ($receipt['existing_message_reused']??null)!==true || ($receipt['body_photo_button_verified']??null)!==true
+            || ($receipt['message_id']??null)!==$m[1] || ($receipt['post_url']??null)!==$origin
+            || !is_int($receipt['publication_id']??null) || $receipt['publication_id']<=0
+            || !is_int($receipt['version_id']??null) || !is_int($receipt['previous_version_id']??null)
+            || $receipt['version_id']<=$receipt['previous_version_id'])return null;
+        foreach(['record_id','observed_at','price'] as $field){
+            if(($receipt['monitor_price'][$field]??null)!==$minimum[$field]
+                || ($mark[$field]??null)!==$minimum[$field])return null;
+        }
+        return tg279Hash($child);
+    }
+
     /** Ephemeral evidence from delivery_legacy_scope, never a saved Telegram receipt. */
     public static function maxOnlyMatches(array $s,array $state,array $proof,array $price):bool
     {

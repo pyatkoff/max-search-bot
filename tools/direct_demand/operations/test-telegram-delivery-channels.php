@@ -138,3 +138,10 @@ foreach([true,false] as $same){
     splitRun([],$ads);
     checkSplit(!in_array(61,TestChannels::$calls,true),'replayed accepted reply');
 }
+
+$scope=TelegramDeliveryRoutes::additional();
+$scope[62]['previous_price']=false;
+$scope[63]['previous_price']=true;
+$split=TelegramDelivery::queues([61,101,102,62,63],$scope,[],[]);
+checkSplit(array_keys($split[6])===[62,61,63] && array_keys($split[10])===[101,102],'copy fairness');
+checkSplit(TelegramDelivery::nextTurn($split,[62=>true],[6=>0,10=>0],6)===[61,10],'copy replay after refresh');
