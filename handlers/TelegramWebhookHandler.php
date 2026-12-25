@@ -49,9 +49,24 @@ class TelegramWebhookHandler
         $incoming['source_key'] = TelegramStartSourceResolver::resolve($incoming);
         $postPayload=class_exists('ChannelPostEntryService')?ChannelPostEntryService::telegramPayload($incoming):'';
         $post=$postPayload!==''?ChannelPostEntryService::resolve('telegram',$postPayload):null;
+        if ($post && ProjectConfig::projectId()==='anytour') {
+            require_once __DIR__.'/../services/NativeAdStart.php';
+            return NativeAdStart::visit('telegram',(int)$incoming['user']['chat_id'],$update,$post,
+                static fn(bool $fresh,int $owner): bool=>self::route($update,$incoming,$dispatcher,$messenger,$postPayload,$post,$fresh,$owner));
+        }
+        return self::route($update,$incoming,$dispatcher,$messenger,$postPayload,$post);
+    }
+
+    private static function route(array $update,array $incoming,?IncomingUpdateDispatcher $dispatcher,
+        ?TelegramMessengerAdapter $messenger,string $postPayload,?array $post,bool $fresh=false,int $owner=0): bool
+    {
         if ($postPayload!=='') {
             if (ChannelPostEntryService::prepareTelegramEntry($incoming,$post)) {
-                ChannelPostEntryService::record('telegram',$incoming['user']['chat_id']??0,$post,ChannelPostEntryService::eventKey('telegram',$update));
+                $chat=(int)($incoming['user']['chat_id']??0);
+                $record=ChannelPostEntryService::record('telegram',$chat,$post,ChannelPostEntryService::eventKey('telegram',$update));
+                if ($owner && ($record['duplicate']??true)===false) {
+                    NativeAdStart::acknowledge($owner,'telegram',$chat,$messenger ?: new TelegramMessengerAdapter());
+                }
                 return true;
             }
             if ($post) {
@@ -59,6 +74,7 @@ class TelegramWebhookHandler
                 $incoming['entry_kind']='channel_post';
                 require_once __DIR__.'/../services/SourceQualificationPrompt.php';
                 $incoming['source_post_context']=SourceQualificationPrompt::publicationContext($post);
+                if ($fresh) $incoming['source_post_context']['native_start']=true;
             }
         }
 

@@ -29,9 +29,10 @@ final class SourceHotelIntentService
                 if (is_string($last) && (strlen($stamp) < strlen($last)
                     || (strlen($stamp) === strlen($last) && strcmp($stamp, $last) <= 0))) return $previous;
                 $state['miniapp_started_at'] = $stamp;
-                return self::openMiniapp($row, $state, $previous);
+                return self::openEntry($row, $state, $previous);
             }
-            // Ordinary post links retain their original quiet reentry policy.
+            if (($post['native_start'] ?? false) === true) return self::openEntry($row, $state, $previous);
+            // Without a verified new start, a saved choice is not a request to reopen.
             if ($previous && ($previous['choice'] !== 'pending' || self::identity($previous) === self::identity($state))) return $previous;
             return self::save($row, $state) ? $state : [];
         } catch (Throwable $ignored) { return []; }
@@ -41,13 +42,14 @@ final class SourceHotelIntentService
     private const LATEST_ENTRY = " FROM conversation_events WHERE conversation_id=? AND event_type IN ('channel_post_entry','max2_catalog_entry') ORDER BY id DESC LIMIT 1";
 
     /** null means no catalog boundary. A damaged catalog receipt still blocks older posts. */
-    private static function catalogReceipt(int $conversationId): ?array
+    private static function catalogReceipt(int $conversationId, ?string &$receiptJson = null): ?array
     {
         $q = ConversationDb::connection()->prepare("SELECT id,event_type,actor_type,payload_json".self::LATEST_ENTRY);
         $q->execute([$conversationId]);
         $event = $q->fetch();
         if (!$event || $event['event_type'] !== 'max2_catalog_entry') return null;
-        $payload = json_decode((string)$event['payload_json'], true);
+        $receiptJson = (string)$event['payload_json'];
+        $payload = json_decode($receiptJson, true);
         if ($event['actor_type'] !== 'system' || !is_string($payload['catalog_entry_id'] ?? null)
             || !preg_match('/\A[1-9][0-9]{0,19}\z/D', $payload['catalog_entry_id'])
             || !is_string($payload['offer_id'] ?? null)) return [];
@@ -56,6 +58,14 @@ final class SourceHotelIntentService
         if (!$hotel) return [];
         return ['catalog_event_id'=>(string)$event['id'], 'catalog_entry_id'=>$payload['catalog_entry_id'],
             'offer_id'=>$payload['offer_id'], 'hotel_name'=>$hotel['name']];
+    }
+
+    public static function catalogReturnClock(int $conversationId, string $entryId, string $offer): ?int
+    {
+        $receipt = self::catalogReceipt($conversationId, $receiptJson);
+        if (!$receipt || $receipt['catalog_entry_id'] !== $entryId || $receipt['offer_id'] !== $offer) return null;
+        require_once __DIR__.'/ConversationRecordClock.php';
+        return ConversationRecordClock::read($receiptJson);
     }
 
     public static function blocksPost(int $conversationId): bool
@@ -100,7 +110,7 @@ final class SourceHotelIntentService
             'source_id'=>(int)$row['source_id'], 'choice'=>'pending', 'token'=>bin2hex(random_bytes(16)),
             'prompted'=>false, 'needs_progressed'=>false];
         if (preg_match('/\A[1-9][0-9]{12}\z/D',$stamp)) $state['catalog_started_at'] = $stamp;
-        $opened = self::openMiniapp($row, $state, $previous);
+        $opened = self::openEntry($row, $state, $previous);
         if ($opened && $repeat) $opened['catalog_repeat'] = true;
         return $opened;
     }
@@ -111,7 +121,7 @@ final class SourceHotelIntentService
     }
 
     /** A new native start owns a new keyboard. The return flag is request-local, never replayable. */
-    private static function openMiniapp(array $row, array $state, array $previous): array
+    private static function openEntry(array $row, array $state, array $previous): array
     {
         $returning = $previous && $previous['source_id'] === $state['source_id'];
         if ($returning) {
@@ -135,7 +145,7 @@ final class SourceHotelIntentService
             if (isset($previous['input_message_id'])) $state['input_message_id'] = $previous['input_message_id'];
             if (isset($previous['miniapp_started_at'])) $state['miniapp_started_at'] ??= $previous['miniapp_started_at'];
         }
-        return self::save($row, $state) ? $state + ['miniapp_return'=>$returning] : [];
+        return self::save($row, $state) ? $state + ['entry_return'=>$returning] : [];
     }
 
     public static function current(int $conversationId): array

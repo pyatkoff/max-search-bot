@@ -35,14 +35,14 @@ The current handoff contract applies at every hour:
 - every explicit manager request and non-hotel manager-first source enters `waiting_manager` at any hour, before customer confirmation; phone capture is optional and never gates handoff;
 - outside working hours, keep that handoff and give a truthful next-working-period response expectation; self-service remains an optional continuation;
 - hotel-channel and feed entries collect useful missing trip needs first; entry alone neither promises a manager nor enters `waiting_manager`, while an explicit manager request still uses immediate handoff; once enough conditions are available, the qualifying flow uses canonical manager handoff before confirming it;
-- send the initial manager-entry greeting only for a new handoff; waiting or assigned conversations keep their owner, quiet source reentry and no duplicate queue events or push;
+- send the initial manager-entry greeting only for a new handoff. A new verified advertising visit in AnyTour gets a short service acknowledgement in a waiting or assigned chat. Keep the existing owner with no duplicate queue events or push. Ordinary source restarts stay quiet.
 - after the initial manager-entry greeting, ordinary customer messages go to the existing manager/queue with notification and no bot reply, including legacy phone-step messages and typed numbers;
 - automatic five-minute phone offers are disabled; explicit contact/manual-phone actions remain customer initiated.
 
 During staffed hours, the UX may assert manager availability only when it is positively known. Otherwise, confirm only that the request was passed to the existing queue. Presentation never changes operator shifts or routing eligibility.
 
 The owner clarifications of September 29 and November 4, 2026 also protect
-the `bot_started` recovery event and entry attribution, quiet source reentry
+the `bot_started` recovery event and entry attribution, quiet ordinary restarts
 after a manager has replied, existing trip conditions and the physical shift
 interval. See [time and attribution rules](AGENT_TASKS.md#manager-time-and-attribution).
 

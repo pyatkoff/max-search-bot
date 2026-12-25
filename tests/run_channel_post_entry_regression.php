@@ -41,6 +41,33 @@ function cpeStartMax(int $user, string $payload, int $event = 1, ?MaxMessengerAd
 function cpeStartTelegram(int $user, string $payload, IncomingUpdateDispatcher $dispatcher, TelegramMessengerAdapter $messenger, int $event = 1): bool {
     return TelegramWebhookHandler::dispatchUpdate(['update_id' => 710000 + $event, 'message' => ['message_id' => 710000 + $event, 'from' => ['id' => $user, 'first_name' => 'Fixture', 'last_name' => 'Tourist'], 'chat' => ['id' => $user, 'type' => 'private'], 'text' => '/start ' . $payload]], $dispatcher, $messenger);
 }
+function cpeStart(string $platform, int $user, string $payload, int $event): void {
+    global $dispatcher, $messenger;
+    if ($platform === 'max') cpeStartMax($user, $payload, $event);
+    else cpeStartTelegram($user, $payload, $dispatcher, $messenger, $event);
+}
+function cpeButtons(array $payload): array {
+    $markup = $payload['reply_markup'] ?? [];
+    if (is_string($markup)) $markup = json_decode($markup, true);
+    return $payload['buttons'] ?? $markup['inline_keyboard'] ?? [];
+}
+function cpeManagerNotices(string $platform, int $id, array $prior, int $offset, int $expected): bool {
+    global $sent;
+    $history = cpeMessages($id);
+    if (count($sent) !== $offset + $expected || count($history) !== count($prior) + $expected
+        || array_slice($history, 0, count($prior)) !== $prior) return false;
+    foreach (array_slice($sent, $offset) as $i => $send) {
+        $payload = $send['payload'];
+        $row = $history[count($prior) + $i];
+        $text = $payload['text'] ?? '';
+        if ($send['method'] !== ($platform === 'max' ? 'max.send' : 'sendMessage')
+            || isset($payload['buttons']) || isset($payload['reply_markup'])
+            || !preg_match('/менеджер/iu', $text) || preg_match('/здравствуйте|\?/iu', $text)
+            || $row['direction'] !== 'outbound' || $row['channel'] !== $platform
+            || $row['sender_type'] !== 'system' || $row['text'] !== $text) return false;
+    }
+    return true;
+}
 final class CpeDispatcher extends IncomingUpdateDispatcher {
     public int $dispatchCount = 0;
     public function dispatch(?array $incoming): bool { $this->dispatchCount++; return parent::dispatch($incoming); }
@@ -292,21 +319,104 @@ try {
         cpeCheck('actual current post names hotel before entry ledger write: '.$platform,str_contains($text,'Rixos Premium Seagate'),true);
         cpeCheck('current hotel entry asks intent before trip details: '.$platform,str_contains($text,'или подобрать другой отель?')&&!str_contains($text,'Когда планируете')&&!str_contains($text,'взросл'),true);
         cpeCheck('post dates and party do not mutate tourist needs: '.$platform,[MaxSearchApi::$needContexts[$chat],count(MaxSearchApi::$needApplications),count(MaxSearchApi::$resets)],[$known,$beforeApplied,$beforeResets]);
-        $afterFirst=count($sent);
-        if($platform==='max')cpeStartMax($user,$named[0]['start_payload'],8810+$index);
-        else cpeStartTelegram($user,$named[0]['start_payload'],$dispatcher,$messenger,8810+$index);
-        cpeCheck('same current post repeats silently: '.$platform,count($sent),$afterFirst);
-        if($platform==='max')cpeStartMax($user,$named[1]['start_payload'],8820+$index);
-        else cpeStartTelegram($user,$named[1]['start_payload'],$dispatcher,$messenger,8820+$index);
-        $text=$sent[$afterFirst]['payload']['text']??'';
-        cpeCheck('different current post introduces its own hotel once: '.$platform,count($sent)===$afterFirst+1&&str_contains($text,'Papillon Zeugma')&&!str_contains($text,'Rixos Premium Seagate'),true);
-        $conversation=cpeConversation($platform,$user);
-        $pdo->prepare("UPDATE conversations SET status='waiting_manager' WHERE id=?")->execute([(int)$conversation['id']]);
-        $ownedSent=count($sent);
-        if($platform==='max')cpeStartMax($user,$named[0]['start_payload'],8830+$index);
-        else cpeStartTelegram($user,$named[0]['start_payload'],$dispatcher,$messenger,8830+$index);
-        cpeCheck('assigned or waiting hotel entry keeps quiet: '.$platform,count($sent),$ownedSent);
-        cpeCheck('contextual greeting never queues manager prematurely: '.$platform,cpeEventCount((int)$conversation['id'],'manager_request'),0);
+        $id=(int)cpeConversation($platform,$user)['id'];
+        $old=cpeButtons($sent[$beforeSent]['payload'])[0][0]['callback_data']??'';
+        $click=['platform'=>$platform,'type'=>'callback','user'=>['chat_id'=>$chat,'external_user_id'=>$user]];
+        $before=count($sent);
+        cpeStart($platform,$user,$named[0]['start_payload'],12000+$index);
+        $answer=$sent[$before]['payload']??[];
+        $buttons=cpeButtons($answer);
+        $fresh=$buttons[0][0]['callback_data']??'';
+        cpeCheck('new start on pending post offers a fresh choice once: '.$platform,
+            count($sent)===$before+1 && str_contains($answer['text']??'','Rixos Premium Seagate')
+            && !str_contains($answer['text'],'Здравствуйте') && $old!=='' && $fresh!=='' && $fresh!==$old
+            && array_column(array_merge(...$buttons),'text')===['В этот отель','Подобрать другой','Позвать менеджера']);
+        if($old!=='')$dispatcher->dispatch($click+['callback_data'=>$old,'callback_id'=>'post.old.keyboard.'.$user]);
+        cpeCheck('superseded same-post keyboard has no effect: '.$platform,
+            [count($sent)-$before,SourceHotelIntentService::current($id)['choice']??null],[1,'pending']);
+        $before=count($sent);
+        cpeStart($platform,$user,$named[1]['start_payload'],16000+$index);
+        $answer=$sent[$before]['payload']??[];
+        $current=cpeButtons($answer)[0][0]['callback_data']??'';
+        cpeCheck('different current post introduces its own hotel once: '.$platform,
+            count($sent)===$before+1 && str_contains($answer['text']??'','Papillon Zeugma')
+            && !str_contains($answer['text'],'Rixos Premium Seagate') && !str_contains($answer['text'],'Здравствуйте')
+            && $current!=='' && $current!==$fresh && (SourceHotelIntentService::projection($id)['status']??null)==='unconfirmed');
+        // The middle event was never delivered. A ledger duplicate check alone cannot reject it.
+        $prior=SourceHotelIntentService::current($id);
+        cpeStart($platform,$user,$named[1]['start_payload'],16000+$index);
+        cpeStart($platform,$user,$named[0]['start_payload'],14000+$index);
+        cpeStart($platform,$user,$named[0]['start_payload'],12000+$index);
+        cpeCheck('duplicate and delayed starts cannot answer, rotate buttons or roll back the current post: '.$platform,
+            [count($sent)-$before,SourceHotelIntentService::current($id)===$prior,
+                $registry->managerContext($id,'anytour')['current']['version_id']??null],[1,true,$named[1]['version_id']]);
+        if($fresh!=='')$dispatcher->dispatch($click+['callback_data'=>$fresh,'callback_id'=>'post.old.card.'.$user]);
+        cpeCheck('previous post keyboard cannot choose the current hotel: '.$platform,
+            [count($sent)-$before,SourceHotelIntentService::current($id)['choice']??null],[1,'pending']);
+        if($current!=='')$dispatcher->dispatch($click+['callback_data'=>$current,'callback_id'=>'post.new.card.'.$user]);
+        cpeCheck('current keyboard remains usable after duplicate and late starts: '.$platform,
+            [count($sent)-$before,SourceHotelIntentService::projection($id)['status']??null,
+                SourceHotelIntentService::projection($id)['source_hotel_name']??null],[2,'post_hotel','Papillon Zeugma']);
+        $before=count($sent);
+        cpeStart($platform,$user,$named[0]['start_payload'],20000+$index);
+        $answer=$sent[$before]['payload']??[];
+        cpeCheck('a different hotel after selection needs its own consent: '.$platform,
+            count($sent)===$before+1 && str_contains($answer['text']??'','Rixos Premium Seagate')
+            && !str_contains($answer['text'],'Papillon Zeugma') && !str_contains($answer['text'],'Здравствуйте')
+            && !empty(cpeButtons($answer)[0][0]['callback_data']) && (SourceHotelIntentService::projection($id)['status']??null)==='unconfirmed');
+        cpeStart($platform,$user,$named[1]['start_payload'],24000+$index);
+        $text=$sent[$before+1]['payload']['text']??'';
+        cpeCheck('reopening the selected hotel after browsing resumes the missing field: '.$platform,
+            count($sent)===$before+2 && str_contains($text,'Papillon Zeugma') && str_contains($text,'дат')
+            && !str_contains($text,'Здравствуйте') && (SourceHotelIntentService::projection($id)['status']??null)==='post_hotel');
+        cpeCheck('switching hotels preserves explicit needs without applications or resets: '.$platform,
+            [MaxSearchApi::$needContexts[$chat],count(MaxSearchApi::$needApplications),count(MaxSearchApi::$resets)],
+            [$known,$beforeApplied,$beforeResets]);
+        $pdo->prepare("UPDATE conversations SET status='waiting_manager' WHERE id=?")->execute([$id]);
+        $ownedSent=count($sent); $messages=cpeMessages($id);
+        cpeStart($platform,$user,$named[0]['start_payload'],28000+$index);
+        cpeCheck('waiting hotel entry only acknowledges the existing handoff: '.$platform,
+            cpeManagerNotices($platform,$id,$messages,$ownedSent,1));
+        cpeCheck('contextual greeting never queues manager prematurely: '.$platform,cpeEventCount($id,'manager_request'),0);
+
+        $plain=$registry->registerPublication('anytour',$platform,$basePost['bot_key'],$basePost['channel_id'],
+            $platform==='max'?'mid.plain.fixture':'953',['text'=>"Туры с перелётом\nОтдых на море",'format'=>'native']);
+        $user=88877200+$index; $chat=$platform==='max'?-$user:$user;
+        MaxSearchApi::$needContexts[$chat]=$known; MaxSearchApi::$missingNeeds[$chat]=['date'];
+        $before=count($sent);
+        cpeStart($platform,$user,$plain['start_payload'],32000+$index);
+        $id=(int)cpeConversation($platform,$user)['id'];
+        cpeStart($platform,$user,$plain['start_payload'],36000+$index);
+        $answer=$sent[$before+1]['payload']??[];
+        cpeCheck('return to plain publication asks the missing field without an invented hotel: '.$platform,
+            count($sent)===$before+2 && str_contains($answer['text']??'','дат') && !str_contains($answer['text'],'Здравствуйте')
+            && (cpeButtons($answer)[0][0]['callback_data']??null)==='source_choice_manager'
+            && SourceHotelIntentService::projection($id)===[] && MaxSearchApi::$needContexts[$chat]===$known);
+        cpeStart($platform,$user,$plain['start_payload'],36000+$index);
+        cpeStart($platform,$user,$plain['start_payload'],34000+$index);
+        cpeCheck('duplicate and delayed plain starts stay quiet without a handoff: '.$platform,
+            [count($sent)-$before,cpeEventCount($id,'manager_request')],[2,0]);
+        cpeStart($platform,$user,$named[0]['start_payload'],40000+$index);
+        $keyboard=cpeButtons(end($sent)['payload']);
+        $selected=$keyboard[0][0]['callback_data']??'';
+        if($selected!=='')$dispatcher->dispatch(['platform'=>$platform,'type'=>'callback','user'=>['chat_id'=>$chat,'external_user_id'=>$user],
+            'callback_data'=>$selected,'callback_id'=>'plain.switch.'.$index]);
+        cpeCheck('hotel selected before plain return: '.$platform,SourceHotelIntentService::projection($id)['status']??null,'post_hotel');
+        $count=count($sent);
+        cpeStart($platform,$user,$plain['start_payload'],44000+$index);
+        cpeCheck('plain return retires only the previous hotel intent: '.$platform,
+            [count($sent)-$count,SourceHotelIntentService::projection($id),MaxSearchApi::$needContexts[$chat]],[1,[],$known]);
+        $count=count($sent);
+        $prior=cpeMessages($id);
+        if($platform==='max'){
+            MaxUpdateHandler::handleStarted(['update_type'=>'bot_started','user'=>['user_id'=>$user],'user_id'=>$user+1,
+                'payload'=>$plain['start_payload'],'timestamp'=>1791960050000]);
+        } else {
+            TelegramWebhookHandler::dispatchUpdate(['update_id'=>770100,'message'=>['message_id'=>770100,'from'=>['id'=>$user],
+                'chat'=>['id'=>$user,'type'=>'private'],'text'=>'/start '.$plain['start_payload'],'forward_origin'=>['type'=>'user']]],$dispatcher,$messenger);
+        }
+        cpeCheck('unverified start cannot replace the last visit: '.$platform,count($sent)===$count && $prior===cpeMessages($id));
+
     }
 
     require_once dirname(__DIR__).'/services/ManagerCallbackPresentationService.php';
@@ -317,7 +427,7 @@ try {
             [strlen($action)<=64,$label['label']??null,$label['raw_payload']??null],[true,'Нажата кнопка «'.$title.'»','']);
     }
 
-    // Only the explicit MiniApp action reopens qualification. Ordinary post starts above stay quiet.
+    // Tagged MAX MiniApp returns must also respect the existing owner.
     $user=88877612; $chat=-$user; $basePost=$publications['max'];
     $known=['city'=>'Казань','adults'=>2,'children'=>0,'nights'=>'9'];
     MaxSearchApi::$needContexts[$chat]=$known;
@@ -378,13 +488,19 @@ try {
     cpeCheck('only current selection changes intent and preserves needs',
         [SourceHotelIntentService::projection($id)['source_hotel_name']??null,SourceHotelIntentService::projection($id)['status']??null,
             MaxSearchApi::$needContexts[$chat],cpeEventCount($id,'manager_request')],['Hotel South','post_hotel',$known,0]);
-    $before=count($sent);
     foreach(['waiting_manager','manager'] as $i=>$owner){
         $pdo->prepare('UPDATE conversations SET status=?,manager_id=? WHERE id=?')->execute([$owner,$i?9:null,$id]);
-        cpeStartMax($user,$tags[0],61000+$i);
+        $before=count($sent); $messages=cpeMessages($id);
+        $native=61000+4000*$i;
+        cpeStartMax($user,$tags[0],$native);
+        cpeCheck('tagged return sends one manager notice without buttons: '.$owner,
+            cpeManagerNotices('max',$id,$messages,$before,1));
+        cpeStartMax($user,$tags[0],$native);
+        cpeStartMax($user,$tags[0],$native-2000);
         $row=cpeConversation('max',$user);
-        cpeCheck('tagged return preserves owner and silence '.$owner,
-            [$row['status'],(int)$row['manager_id'],count($sent),cpeEventCount($id,'manager_request')],[$owner,$i?9:0,$before,0]);
+        cpeCheck('tagged duplicate and late starts preserve owner without repeating the notice: '.$owner,
+            [$row['status'],(int)$row['manager_id'],cpeManagerNotices('max',$id,$messages,$before,1),
+                MaxSearchApi::$needContexts[$chat],cpeEventCount($id,'manager_request')],[$owner,$i?9:0,true,$known,0]);
     }
 
     // Hotel choice is persisted independently of the source and canonical trip values.
@@ -403,9 +519,7 @@ try {
             else cpeStartTelegram($user,$post['start_payload'],$dispatcher,$messenger,8900+$index*10+$choiceIndex);
             $c=cpeConversation($platform,$user);$id=(int)$c['id'];
             $state=SourceHotelIntentService::current($id);$buttons=SourceHotelIntentService::buttons($state);
-            $markup=$sent[$sentBefore]['payload']['reply_markup']??null;
-            $markup=is_string($markup)?json_decode($markup,true):$markup;
-            $transportButtons=$sent[$sentBefore]['payload']['buttons']??$markup['inline_keyboard']??[];
+            $transportButtons=cpeButtons($sent[$sentBefore]['payload']??[]);
             cpeCheck('two actual transport choices: '.$platform.'/'.$choice,array_column(array_merge(...$transportButtons),'text'),['В этот отель','Подобрать другой']);
             cpeCheck('entry remains unconfirmed: '.$platform.'/'.$choice,SourceHotelIntentService::projection($id)['status']??null,'unconfirmed');
             cpeCheck('publication alone does not satisfy destination intent: '.$platform.'/'.$choice,
@@ -441,9 +555,23 @@ try {
                     [isset($reference['text']),$reference['reference_only']??false,$reference['hotel_request_intent']['status']??null],[true,true,'custom_request']);
             }
             $before=count($sent);
-            if($platform==='max')cpeStartMax($user,$post['start_payload'],8940+$index*10+$choiceIndex);
-            else cpeStartTelegram($user,$post['start_payload'],$dispatcher,$messenger,8940+$index*10+$choiceIndex);
-            cpeCheck('confirmed source reentry is quiet: '.$platform.'/'.$choice,count($sent),$before);
+            cpeStart($platform,$user,$post['start_payload'],18940+$index*10+$choiceIndex);
+            $answer=$sent[$before]['payload']??[];
+            $text=$answer['text']??'';
+            cpeCheck('fresh return resumes the explicit request once: '.$platform.'/'.$choice,
+                count($sent)===$before+1 && !str_contains($text,'Здравствуйте') && !str_contains($text,'или подобрать другой отель?')
+                && ($choice==='same'
+                    ? str_contains($text,'Side Star Resort') && str_contains($text,'дат') && str_contains($text,'2 взр.') && str_contains($text,'9 ноч.')
+                    : str_contains($text,'пожеланиям') && !str_contains($text,'тур в Side Star Resort'))
+                && array_column(array_merge(...cpeButtons($answer)),'callback_data')===['source_choice_manager']);
+            $before=count($sent);
+            $stale=$incoming;
+            $stale['callback_id'].='.prior';
+            $stale['callback_data']=$buttons[$choice==='same'?1:0][0]['callback_data'];
+            $dispatcher->dispatch($stale);
+            cpeCheck('old sibling button cannot undo a resumed choice: '.$platform.'/'.$choice,
+                [count($sent),SourceHotelIntentService::projection($id)['status']??null,MaxSearchApi::$needContexts[$chat],
+                    cpeEventCount($id,'manager_request')],[$before,$choice==='same'?'post_hotel':'custom_request',$needs,0]);
             $pdo->prepare("UPDATE conversations SET status='waiting_manager' WHERE id=?")->execute([$id]);
             cpeCheck('handoff owner invalidates the earlier qualification projection: '.$platform.'/'.$choice,
                 in_array('country',MaxSearchApi::getAiMissingFields($chat),true),true);
@@ -463,14 +591,23 @@ try {
             $click=['platform'=>$platform,'type'=>'callback','callback_data'=>$buttons[0][0]['callback_data'],
                 'callback_id'=>'hotel.first.'.$user,'user'=>['chat_id'=>$chat,'external_user_id'=>$user]];
             $dispatcher->dispatch($click);
+            $needs=MaxSearchApi::$needContexts[$chat];
             if($owner==='new_post'){
-                if($platform==='max') cpeStartMax($user,$basePost['start_payload'],9500+$variant);
-                else cpeStartTelegram($user,$basePost['start_payload'],$dispatcher,$messenger,9500+$variant);
+                $before=count($sent);
+                cpeStart($platform,$user,$basePost['start_payload'],13500+$index);
+                $answer=$sent[$before]['payload']??[];
+                $newButtons=cpeButtons($answer);
+                $newChoice=$newButtons[0][0]['callback_data']??'';
+                cpeCheck('new post offers its own fresh unresolved choice before any correction: '.$platform,
+                    count($sent)===$before+1 && str_contains($answer['text']??'',$platform.' исходный тур')
+                    && !str_contains($answer['text'],'Side Star Resort') && !str_contains($answer['text'],'Здравствуйте')
+                    && $newChoice!=='' && $newChoice!==$click['callback_data']
+                    && ($newButtons[1][0]['text']??null)==='Подобрать другой'
+                    && (SourceHotelIntentService::projection($id)['status']??null)==='unconfirmed');
             } elseif($owner!=='active') {
                 $pdo->prepare("UPDATE conversations SET status=?,manager_id=? WHERE id=?")->execute([$owner,$owner==='manager'?9:null,$id]);
             }
             $before=count($sent);
-            $needs=MaxSearchApi::$needContexts[$chat];
             $click['callback_data']=$buttons[1][0]['callback_data']; $click['callback_id']='hotel.change.'.$user;
             $dispatcher->dispatch($click);
             $after=cpeConversation($platform,$user);
@@ -478,8 +615,17 @@ try {
             cpeCheck('only current unowned hotel can change: '.$platform.'/'.$owner,
                 [count($sent)-$before,$manager['hotel_request_intent']['status']??null,$after['status'],(int)$after['manager_id'],
                     cpeEventCount($id,'manager_request'),MaxSearchApi::$needContexts[$chat]],
-                [$owner==='active'?1:0,$owner==='active'?'custom_request':'post_hotel',
+                [$owner==='active'?1:0,$owner==='active'?'custom_request':($owner==='new_post'?'unconfirmed':'post_hotel'),
                     in_array($owner,['active','new_post'],true)?'ai':$owner,$owner==='manager'?9:0,0,$needs]);
+            if($owner==='new_post' && $newChoice!==''){
+                $click['callback_data']=$newChoice; $click['callback_id']='hotel.current.'.$user;
+                $dispatcher->dispatch($click);
+                $selected=SourceHotelIntentService::projection($id);
+                cpeCheck('new keyboard selects only the new publication after stale correction: '.$platform,
+                    [count($sent)-$before,$selected['status']??null,$selected['version_id']??null,
+                        MaxSearchApi::$needContexts[$chat],cpeEventCount($id,'manager_request')],
+                    [1,'post_hotel',$basePost['version_id'],$needs,0]);
+            }
             if($owner==='active'){
                 $context=SourceHandlingService::sourcePostContext($chat);
                 cpeCheck('correction removes advert defaults without dropping attribution: '.$platform,
@@ -604,9 +750,11 @@ try {
         cpeCheck('qualification preserves current collected needs: '.$platform,MaxSearchApi::$needContexts[$chat],$known);
         cpeCheck('qualification leaves canonical ownership unqueued: '.$platform,[$before['status'],cpeEventCount($id,'manager_request')],['ai',0]);
         $sendBefore=count($sent);
-        if($platform==='max')cpeStartMax($user,$publications[$platform]['start_payload'],410+$index);
-        else cpeStartTelegram($user,$publications[$platform]['start_payload'],$dispatcher,$messenger,410+$index);
-        cpeCheck('qualification reentry is silent and does not reset: '.$platform,[count($sent),count(MaxSearchApi::$resets)],[$sendBefore,$resetsBefore]);
+        cpeStart($platform,$user,$publications[$platform]['start_payload'],4410+$index);
+        $text=$sent[$sendBefore]['payload']['text']??'';
+        cpeCheck('qualification resumes with one missing date and no reset: '.$platform,
+            [count($sent),count(MaxSearchApi::$resets),MaxSearchApi::$needContexts[$chat],cpeEventCount($id,'manager_request'),
+                str_contains($text,'дат'),str_contains($text,'Здравствуйте')],[$sendBefore+1,$resetsBefore,$known,0,true,false]);
         $postSeen=[];
         $qualApplication=new DialogueApplication(static function($message,$incoming)use(&$postSeen,$chat):void{
             $postSeen=SourceHandlingService::sourcePostContext($chat);
@@ -670,18 +818,35 @@ try {
         V2FeatureGate::resetForTests(null);
     }
 
-    $normalMaxMessenger=$maxMessenger;
-    $maxMessenger=new MaxMessengerAdapter(static fn(...$args):bool=>false,static fn(...$args):bool=>false,'system');
-    cpeStartMax(98778100,$publications['max']['start_payload'],450);
-    $failedIntro=cpeConversation('max',98778100);
-    cpeCheck('failed qualification greeting leaves needs active without queue',$failedIntro['status'],'ai');
-    $maxMessenger=$normalMaxMessenger;$sendBefore=count($sent);
-    cpeStartMax(98778100,$publications['max']['start_payload'],451);
-    cpeCheck('fresh start recovers an undelivered first question',count($sent),$sendBefore+1);
-    cpeStartMax(98778100,$publications['max']['start_payload'],452);
-    cpeCheck('successful recovered question is not repeated',count($sent),$sendBefore+1);
+    foreach(['max','telegram'] as $index=>$platform){
+        $user=98778100+$index; $payload=$publications[$platform]['start_payload'];
+        $attempts=0;
+        $fail=static function()use(&$attempts):bool{ $attempts++; return false; };
+        $failedStart=static function(int $event)use($platform,$user,$payload,$dispatcher,$fail):void{
+            if($platform==='max')cpeStartMax($user,$payload,$event,new MaxMessengerAdapter($fail,$fail,'system'));
+            else cpeStartTelegram($user,$payload,$dispatcher,new TelegramMessengerAdapter($fail,'system'),$event);
+        };
+        $failedStart(450+$index);
+        $failedIntro=cpeConversation($platform,$user); $id=(int)$failedIntro['id'];
+        $outbound=static fn():array=>array_filter(cpeMessages($id),static fn($m)=>$m['direction']==='outbound');
+        cpeCheck('failed qualification greeting leaves needs active without queue or delivery: '.$platform,
+            [$attempts,$failedIntro['status'],count($outbound()),cpeEventCount($id,'manager_request')],[1,'ai',0,0]);
+        $sendBefore=count($sent);
+        cpeStart($platform,$user,$payload,6450+$index);
+        cpeCheck('fresh start recovers an undelivered first question: '.$platform,
+            [count($sent)-$sendBefore,count($outbound())],[1,1]);
+        cpeStart($platform,$user,$payload,6450+$index);
+        cpeCheck('technical replay of a recovered question is quiet: '.$platform,count($sent),$sendBefore+1);
+        $failedStart(10450+$index);
+        cpeCheck('failed return creates no successful outbound record: '.$platform,[$attempts,count($outbound())],[2,1]);
+        cpeStart($platform,$user,$payload,14450+$index);
+        cpeCheck('next fresh return retries the actionable choice once: '.$platform,
+            count($sent)===$sendBefore+2 && count($outbound())===2
+            && !empty(cpeButtons($sent[$sendBefore+1]['payload'])[0][0]['callback_data'])
+            && !str_contains($sent[$sendBefore+1]['payload']['text'],'Здравствуйте') && cpeEventCount($id,'manager_request')===0);
+    }
 
-    // Only an actual quiet existing MAX handoff can prove preserved request context.
+    // Only an actual existing MAX handoff can prove preserved request context.
     $proofUser=98779111;$proofChat=-$proofUser;$proofBefore=cpeSeed('max',$proofUser,'manager',7);
     $proofId=(int)$proofBefore['id'];$proofPost=ChannelPostEntryService::resolve('max',$publications['max']['start_payload']);
     $proofNeeds=['city'=>'Казань','country'=>'Египет','date'=>'10.12.2026','adults'=>2,'children'=>0,'nights'=>'7'];
@@ -696,9 +861,9 @@ try {
     $proofStartPayload=json_decode((string)$proofStart['payload_json'],true,32,JSON_THROW_ON_ERROR);
     $proofEntryPayload=json_decode((string)$proofEntry['payload_json'],true,32,JSON_THROW_ON_ERROR);
     $proofMarker=['version'=>1,'origin'=>'max_start_source_policy','reason'=>'existing_handoff_without_reset','conversation_id'=>(string)$proofId];
-    cpeCheck('quiet MAX policy returns only the exact successfully inserted native start receipt',$proofReceipt,
+    cpeCheck('MAX policy returns only the exact successfully inserted native start receipt',$proofReceipt,
         ['version'=>1,'conversation_id'=>(string)$proofId,'start_event_id'=>(string)$proofStart['id'],'source_key'=>$proofPost['source_key']]);
-    cpeCheck('quiet MAX start marker proves the same existing handoff without a new request',
+    cpeCheck('MAX start marker proves the same existing handoff without a new request',
         [$proofStart['actor_type'],$proofStartPayload['source_key']??null,$proofStartPayload['context_preserved']??null],
         ['system',$proofPost['source_key'],$proofMarker]);
     cpeCheck('matching post capsule points to that exact native start with canonical recording clocks',
@@ -707,17 +872,18 @@ try {
             is_int(ConversationRecordClock::read((string)$proofEntry['payload_json']))],
         ['customer',$proofMarker+['start_event_id'=>(string)$proofStart['id']],true,true]);
     $proofAfter=cpeConversation('max',$proofUser);
-    cpeCheck('preservation proof leaves owner needs transcript and client sends untouched',
+    cpeCheck('preservation proof leaves owner, needs and prior transcript intact with one status notice',
         [[$proofAfter['manager_id'],$proofAfter['status'],$proofAfter['source_id']],MaxSearchApi::$needContexts[$proofChat],
-            cpeMessages($proofId),count($sent),count(MaxSearchApi::$resets),count($applicationMessages),
+            cpeManagerNotices('max',$proofId,$proofMessages,$proofSent,1),count(MaxSearchApi::$resets),count($applicationMessages),
             [cpeEventCount($proofId,'waiting_manager'),cpeEventCount($proofId,'manager_request')],
             [cpeEventCount($proofId,'bot_started'),cpeEventCount($proofId,'channel_post_entry')]],
         [[$proofBefore['manager_id'],$proofBefore['status'],$proofBefore['source_id']],$proofNeeds,
-            $proofMessages,$proofSent,$proofResets,$proofApps,$proofRequests,[$proofStarts+1,$proofEntries+1]]);
+            true,$proofResets,$proofApps,$proofRequests,[$proofStarts+1,$proofEntries+1]]);
     $proofPostRows=static fn():array=>$pdo->query("SELECT id,payload_json FROM conversation_events WHERE conversation_id=".$proofId." AND event_type='channel_post_entry' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
     $proofPostBeforeDuplicate=$proofPostRows();
     cpeStartMax($proofUser,$publications['max']['start_payload'],8501);
     cpeCheck('a duplicate native post entry never relabels its existing capsule',$proofPostRows(),$proofPostBeforeDuplicate);
+    cpeCheck('a duplicate MAX manager start sends no second notice',cpeManagerNotices('max',$proofId,$proofMessages,$proofSent,1));
 
     // A prior unmarked entry stays byte-identical even if a later valid receipt is supplied.
     $oldEntry=$registry->recordEntry($proofId,$proofPost,'proof.unmarked.existing');
@@ -757,32 +923,32 @@ try {
     }
     MaxStartSourcePolicy::apply(['platform'=>'telegram'],'max_anytour_msk1');
     cpeCheck('every policy application clears the previous request-local receipt',MaxStartSourcePolicy::preservedEntryReceipt(),null);
-    cpeStartMax($proofUser,$publications['max']['start_payload'],8506);
+    cpeStartMax($proofUser,$publications['max']['start_payload'],12501);
     cpeCheck('ordinary-start reset fixture has a previous successful receipt',is_array(MaxStartSourcePolicy::preservedEntryReceipt()),true);
     cpeStartMax(98779112,$publications['max']['start_payload'],8502);
     $ordinaryStartConversation=cpeConversation('max',98779112);$ordinaryId=(int)$ordinaryStartConversation['id'];
     $ordinaryStartRaw=(string)$pdo->query("SELECT payload_json FROM conversation_events WHERE conversation_id=".$ordinaryId." AND event_type='bot_started' ORDER BY id DESC LIMIT 1")->fetchColumn();
     $ordinaryPostRaw=(string)$pdo->query("SELECT payload_json FROM conversation_events WHERE conversation_id=".$ordinaryId." AND event_type='channel_post_entry' ORDER BY id DESC LIMIT 1")->fetchColumn();
-    cpeCheck('a new start cannot inherit a prior quiet preservation proof',
+    cpeCheck('a new start cannot inherit a prior preservation proof',
         [MaxStartSourcePolicy::preservedEntryReceipt(),isset(json_decode($ordinaryStartRaw,true)['context_preserved']),
             isset(json_decode($ordinaryPostRaw,true)['context_preserved']),ConversationRecordClock::read($ordinaryPostRaw)],
         [null,false,false,null]);
 
     // A failed start insert cannot lend an older successful receipt to its post entry.
-    cpeStartMax($proofUser,$publications['max']['start_payload'],8504);
+    cpeStartMax($proofUser,$publications['max']['start_payload'],16501);
     cpeCheck('failed-start reset fixture has a previous successful receipt',is_array(MaxStartSourcePolicy::preservedEntryReceipt()),true);
-    $failureSent=count($sent);$failureStarts=cpeEventCount($proofId,'bot_started');
+    $failureSent=count($sent);$failureStarts=cpeEventCount($proofId,'bot_started');$failureMessages=cpeMessages($proofId);
     $pdo->exec("CREATE TEMP TRIGGER cpe_preserved_start_failure BEFORE INSERT ON conversation_events WHEN NEW.conversation_id=".$proofId." AND NEW.event_type='bot_started' BEGIN SELECT RAISE(FAIL,'synthetic_start_insert_failure'); END");
-    try{cpeStartMax($proofUser,$publications['max']['start_payload'],8503);}
+    try{cpeStartMax($proofUser,$publications['max']['start_payload'],20501);}
     finally{$pdo->exec('DROP TRIGGER cpe_preserved_start_failure');}
     $failedProofPostRaw=(string)$pdo->query("SELECT payload_json FROM conversation_events WHERE conversation_id=".$proofId." AND event_type='channel_post_entry' ORDER BY id DESC LIMIT 1")->fetchColumn();
     cpeCheck('a failed native start insert supplies no preservation proof but ordinary post recording continues',
         [MaxStartSourcePolicy::preservedEntryReceipt(),isset(json_decode($failedProofPostRaw,true)['context_preserved']),
             ConversationRecordClock::read($failedProofPostRaw),count($sent),cpeMessages($proofId),cpeEventCount($proofId,'bot_started')],
-        [null,false,null,$failureSent,$proofMessages,$failureStarts]);
+        [null,false,null,$failureSent,$failureMessages,$failureStarts]);
 
     // Other projects retain their existing quiet start event without AnyTour metadata.
-    cpeStartMax($proofUser,$publications['max']['start_payload'],8505);
+    cpeStartMax($proofUser,$publications['max']['start_payload'],24501);
     cpeCheck('foreign-project reset fixture has a previous successful receipt',is_array(MaxStartSourcePolicy::preservedEntryReceipt()),true);
     $proofConfig=ProjectConfig::all();$foreignProofConfig=$proofConfig;$foreignProofConfig['id']='other';
     ProjectConfig::resetForTests($foreignProofConfig);
@@ -804,21 +970,29 @@ try {
         $user = 98773200 + $event++; $before = cpeSeed($platform, $user, $status, $status === 'waiting_manager' ? null : 7);
         $id = (int)$before['id']; $messages = cpeMessages($id); $sendCount = count($sent); $dispatchCount = $dispatcher->dispatchCount;
         $queueEvents = cpeEventCount($id, 'waiting_manager'); $requests = cpeEventCount($id, 'manager_request');
+        $writes = count(MaxSearchApi::$statusWrites); $resets = count(MaxSearchApi::$resets);
         $paid = ['yclid' => '1234567890123456', 'region_id' => '213', 'campaign_id' => '714260445'];
         if ($platform === 'max') {
             $trafficFiles[TrafficAttributionService::file(dirname(__DIR__), -$user)] = true;
             TrafficAttributionService::save(dirname(__DIR__), -$user, $paid['yclid'], $paid['region_id'], $paid['campaign_id'], 'previous-paid', 'max:anytour-main');
-            cpeStartMax($user, $publications[$platform]['start_payload'], $event++);
-            cpeStartMax($user, $publications[$platform]['start_payload'], $event++);
-        } else {
-            cpeStartTelegram($user, $publications[$platform]['start_payload'], $dispatcher, $messenger, $event++);
-            cpeStartTelegram($user, $publications[$platform]['start_payload'], $dispatcher, $messenger, $event++);
         }
+        $native = $event++;
+        $payload = $publications[$platform]['start_payload'];
+        cpeStart($platform, $user, $payload, $native);
+        cpeCheck('owned post start sends one recorded manager notice: ' . $platform . ' / ' . $status,
+            cpeManagerNotices($platform, $id, $messages, $sendCount, 1));
+        cpeStart($platform, $user, $payload, $native + 4000);
+        cpeCheck('fresh owned return sends one more notice: ' . $platform . ' / ' . $status,
+            cpeManagerNotices($platform, $id, $messages, $sendCount, 2));
+        cpeStart($platform, $user, $payload, $native + 4000);
+        cpeStart($platform, $user, $payload, $native + 2000);
         $after = cpeConversation($platform, $user); $label = $platform . ' / ' . $status;
         cpeCheck('owned post start preserves manager/status/source: ' . $label, [$after['manager_id'], $after['status'], $after['source_id']], [$before['manager_id'], $before['status'], $before['source_id']]);
         cpeCheck('owned post start refreshes entry attribution: ' . $label, $after['entry_channel'], $platform === 'max' ? 'max_anytour_msk1' : 'tg_anytour_msk');
-        cpeCheck('owned post start remains silent: ' . $label, count($sent), $sendCount);
-        cpeCheck('owned post start preserves transcript: ' . $label, cpeMessages($id), $messages);
+        cpeCheck('duplicate and delayed owned starts do not repeat notices: ' . $label,
+            cpeManagerNotices($platform, $id, $messages, $sendCount, 2));
+        cpeCheck('owned starts never reset or change the search status: ' . $label,
+            [count(MaxSearchApi::$statusWrites),count(MaxSearchApi::$resets)],[$writes,$resets]);
         cpeCheck('owned post start does not create another request: ' . $label, [cpeEventCount($id, 'waiting_manager'), cpeEventCount($id, 'manager_request')], [$queueEvents, $requests]);
         cpeCheck('owned post start records source post: ' . $label, $registry->managerContext($id, 'anytour')['current']['publication_id'] ?? null, $publications[$platform]['publication_id']);
         if ($platform === 'telegram') cpeCheck('owned TG start avoids dispatcher/push path: ' . $label, $dispatcher->dispatchCount, $dispatchCount);
@@ -826,8 +1000,8 @@ try {
             $meta = TrafficAttributionService::get(dirname(__DIR__), -$user);
             cpeCheck('owned MAX post start preserves prior paid attribution: ' . $label, [$meta['yclid'], $meta['region_id'], $meta['campaign_id']], array_values($paid));
         }
-        if ($platform === 'max') cpeStartMax($user, 'p_unavailable', $event++);
-        else cpeStartTelegram($user, 'p_unavailable', $dispatcher, $messenger, $event++);
+        $messages = cpeMessages($id); $sendCount = count($sent);
+        cpeStart($platform, $user, 'p_unavailable', $native + 8000);
         $invalid = cpeConversation($platform, $user);
         cpeCheck('unavailable post start preserves ownership: ' . $label, [$invalid['manager_id'], $invalid['status'], $invalid['source_id']], [$before['manager_id'], $before['status'], $before['source_id']]);
         cpeCheck('unavailable post start remains silent: ' . $label, count($sent), $sendCount);
@@ -839,6 +1013,12 @@ try {
         else {
             $meta = TrafficAttributionService::get(dirname(__DIR__), -$user);
             cpeCheck('invalid MAX post start retains prior paid attribution: ' . $label, [$meta['yclid'], $meta['region_id'], $meta['campaign_id']], array_values($paid));
+        }
+        if ($status !== 'ai') {
+            cpeStart($platform, $user, $platform === 'max' ? 'max_anytour_msk1' : 'tg_anytour_msk', $native + 12000);
+            cpeCheck('owned source start without a publication remains silent: ' . $label,
+                [count($sent), cpeConversation($platform,$user)['status'], cpeEventCount($id,'manager_request')],
+                [$sendCount,$status,$requests]);
         }
     }
 
@@ -968,6 +1148,26 @@ try {
         cpeCheck('explicit post rebinds unowned source: ' . $platform, (int)$after['source_id'], $platform === 'max' ? 2 : 4);
         cpeCheck('explicit post does not dispatch AI application: ' . $platform, count($applicationMessages), $appsBefore);
     }
+
+    $paidSource='1234567890123456_entry_max_anytour_msk1_region_213_campaign_42';
+    $user=98773906;
+    $before=count($sent);
+    cpeStartMax($user,$paidSource,25000);
+    cpeStartMax($user,$paidSource,29000);
+    cpeStartMax($user,$paidSource,29000);
+    cpeCheck('direct paid MAX source resumes once per fresh native visit',
+        count($sent)===$before+2 && !str_contains(end($sent)['payload']['text'],'Здравствуйте'));
+    $user=98773907;
+    $owned=cpeSeed('max',$user,'manager',7);
+    $id=(int)$owned['id'];
+    $before=count($sent); $messages=cpeMessages($id);
+    cpeStartMax($user,$paidSource,32000);
+    cpeStartMax($user,$paidSource,32000);
+    $meta=TrafficAttributionService::get(dirname(__DIR__),-$user);
+    cpeCheck('explicit paid source respects existing MAX manager and preserves the advertising click',
+        cpeManagerNotices('max',$id,$messages,$before,1) && $meta['yclid']==='1234567890123456'
+        && $meta['entry_channel']!=='max_anytour_msk1' && cpeConversation('max',$user)['source_id']===$owned['source_id']
+        && cpeEventCount($id,'manager_request')===0);
 
     // The non-post fallback now executes the real shared controller/view. Keep
     // attribution observable through the rendered Mini App URL and traffic store.
