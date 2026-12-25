@@ -129,8 +129,8 @@ final class TelegramDelivery
     }
 
     /** Reorder only already eligible IDs after a definitive single-message rejection.
-     * Keep proven destinations first, then the other group, preserving rank in each.
-     * This does not grant permission to write or reset the channel's error budget. */
+     * Keep proven destinations first. For unproven posts prefer newer messages,
+     * retaining group rotation on ties. Message numbers never decide eligibility. */
     public static function afterRefusal(array $queue,array $scope,array $accepted,bool $copy):array
     {
         $other=$same=[];
@@ -138,7 +138,9 @@ final class TelegramDelivery
             if(isset($scope[$tv]['previous_price'])===$copy)$same[$tv]=$v;
             else $other[$tv]=$v;
         }
-        return array_intersect_key($queue,$accepted)+$other+$same;
+        $unproven=$other+$same;
+        uksort($unproven,static fn($a,$b)=>($scope[$b]['mid']??0)<=>($scope[$a]['mid']??0));
+        return array_intersect_key($queue,$accepted)+$unproven;
     }
 
     private const PAUSE_AFTER = 2;
@@ -214,7 +216,7 @@ final class TelegramDelivery
                 hook_append($lock,$state);
                 $refresh=false;
             }
-            if($deniedCopy!==null && $rejections[6]===1){
+            if($deniedCopy!==null && $rejections[6]<self::PAUSE_AFTER){
                 $queues[6]=self::afterRefusal($queues[6],$scope,$ads['confirmed']+$ads['previous'],$deniedCopy);
             }
             $turn=self::nextTurn($queues,$seen,$rejections,$ads['next_channel']??10);
@@ -334,6 +336,7 @@ final class TelegramDelivery
                         $out['telegram_ads']['registered'][]=$tv;
                         $out['telegram_ads']['already_observed'][]=$tv;
                         hook_append($lock,$state);
+                        $rejections[6]=0;
                         continue;
                     }
                 }
@@ -347,6 +350,8 @@ final class TelegramDelivery
             }
             $out['telegram_ads']['registered'][]=$tv;
             hook_append($lock,$state);
+            // Only a durable registration by this publisher breaks its refusal streak.
+            if($s['cid']===6)$rejections[6]=0;
         }
         $out['telegram_ads']['waiting']=count($ads['waiting']);
         $out['telegram_ads']['waiting_by_channel']=[10=>0,6=>0];
