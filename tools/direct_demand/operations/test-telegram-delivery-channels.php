@@ -152,7 +152,18 @@ checkSplit(array_keys(TelegramDelivery::afterRefusal($after,$scope,[63=>[]],true
 checkSplit(array_keys(TelegramDelivery::afterRefusal([61=>true,62=>true,63=>true],$scope,[],false))===[62,63,61],'reverse group');
 [$ads,$out]=splitRun([61=>$invalid,62=>$invalid],['confirmed'=>[63=>['version'=>2]]]);
 checkSplit(TestChannels::$calls===[101,61,102,63,103,62,104],'unrelated known post stranded');
-checkSplit($out['invalid_message']===[61,62] && $out['paused_channels']===[6],'channel budget changed');
+checkSplit($out['invalid_message']===[61,62] && empty($out['paused_channels']),'registered success did not break the rejection streak');
 checkSplit(isset($ads['pending'][61]['evidence'],$ads['pending'][62]['evidence'],$ads['pending'][63]['registered']),'partial result lost');
 splitRun([],$ads);
 checkSplit(TestChannels::$calls===[],'replayed after refusal');
+
+// Neither a success in the other channel nor a feed refresh breaks a local streak.
+foreach([['http'=>200,'data'=>['result'=>['exact'=>true]]],['http'=>200,'data'=>['ok'=>true]]] as $success){
+    [$ads,$out]=splitRun([61=>$invalid,62=>$success,63=>$invalid]);
+    checkSplit(TestChannels::$calls===[101,61,102,62,103,63,104] && empty($out['paused_channels']),'isolated refusal paused channel');
+    checkSplit(isset($ads['pending'][62]['registered']) && $out['invalid_message']===[61,63],'unproven ack or missing rejection');
+    splitRun([],$ads);
+    checkSplit(TestChannels::$calls===[],'retry after separated refusals');
+}
+[$ads,$out]=splitRun([101=>$invalid,103=>$invalid]);
+checkSplit($out['paused_channels']===[10] && !in_array(104,TestChannels::$calls,true),'other publisher policy changed');
