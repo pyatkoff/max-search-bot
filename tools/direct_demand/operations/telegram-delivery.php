@@ -116,7 +116,15 @@ final class TelegramDelivery
             tg279Need(in_array($cid,[10,6],true) && !isset($parts[$cid][$tv]),'telegram_queue_channel');
             $parts[$cid][$tv]=true;
         }
-        foreach($parts as $cid=>$part)$parts[$cid]=TelegramDeliveryRoutes::order($part,$activity,$deltas);
+        $parts[10]=TelegramDeliveryRoutes::order($parts[10],$activity,$deltas);
+        $copies=array_filter($parts[6],static fn($tv)=>isset($scope[$tv]['previous_price']),ARRAY_FILTER_USE_KEY);
+        $rest=TelegramDeliveryRoutes::order(array_diff_key($parts[6],$copies),$activity,$deltas);
+        $copies=TelegramDeliveryRoutes::order($copies,$activity,$deltas);
+        $parts[6]=[];
+        while($copies || $rest){
+            if($copies){$id=array_key_first($copies);$parts[6][$id]=true;unset($copies[$id]);}
+            if($rest){$id=array_key_first($rest);$parts[6][$id]=true;unset($rest[$id]);}
+        }
         return $parts;
     }
 
@@ -240,8 +248,14 @@ final class TelegramDelivery
                 continue;
             }
             // Do not catch a malformed or unreadable child journal as a per-row failure.
-            if(isset($state['holds'][$tv]) && hook_journal(monitor_price_operation($maxOnly[$tv]['minimum']))!==null){
-                $out['telegram_ads']['skipped'][]=$tv;continue;
+            if(isset($state['holds'][$tv])){
+                $proof=$maxOnly[$tv];
+                $child=hook_journal(monitor_price_operation($proof['minimum']));
+                if(isset($proof['original_sha'])
+                    ? ($child===null || TelegramDeliveryRoutes::originalProof($s,$state,$proof['origin'],$proof['minimum'],$child)!==$proof['original_sha'])
+                    : $child!==null){
+                    $out['telegram_ads']['skipped'][]=$tv;continue;
+                }
             }
             if(time()+65>=$deadline||time()+65>=tg279Epoch($plan['expires_at']))break;
             $intent=['tv'=>$tv,'url'=>$s['url'],'publication_id'=>$plan['publication_id'],'plan'=>$plan['hash'],

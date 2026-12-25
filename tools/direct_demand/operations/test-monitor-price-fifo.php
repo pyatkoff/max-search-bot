@@ -124,3 +124,9 @@ hook_need(array_count_values($state['telegram_waiting_ids'])[1]===1,'retry_once'
 $q=delivery_resume_fifo([],$state,$roster,[],$out);
 hook_need(!$q && !in_array(1,$state['telegram_waiting_ids'],true),'no_eligible_no_turn');
 echo "Transient reads rotate once, no replay of pending or held writes OK\n";
+
+$state=['telegram_waiting_ids'=>[21,22,23,24],'holds'=>array_fill_keys([21,22,23,24],[]),
+    'telegram_pending'=>[23=>['operation'=>'uncertain']],'telegram_verify'=>[24=>['due'=>17]]];
+foreach([21,22,23,24] as $tv)delivery_finish_turn($state,$tv,'public_http_read_failed',$tv!==22);
+hook_need($state['telegram_waiting_ids']===[21],'scoped_retry_only');
+hook_need(!delivery_resume_fifo([],$state,$roster,[],$out) && !$state['telegram_waiting_ids'],'no_carried_grant');

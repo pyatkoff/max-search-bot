@@ -60,3 +60,26 @@ copyScopeCheck(in_array($first,$test['held'],true),'no main targets');
 $test=TelegramDeliveryRoutes::reconcile($new,$updated,$updated,$old,$state,$now,[$copy=>$proof]);
 copyScopeCheck(in_array($copy,$test['held'],true),'changed observation');
 echo "Copy-only admission: $checks checks, $eligible exact redirects, no writes\n";
+
+$original=$proof['origin'];
+$minimum=$proof['minimum'];
+$rc=['existing_message_reused'=>true,'body_photo_button_verified'=>true,'platform'=>'telegram',
+    'version_id'=>2,'previous_version_id'=>1,'publication_id'=>144,'message_id'=>basename($original),
+    'post_url'=>$original,'monitor_price'=>$minimum];
+$child=['operation'=>monitor_price_operation($minimum),'complete'=>true,
+    'posts'=>[['state'=>'confirmed','receipt'=>$rc]]];
+$state['telegram_confirmed'][$copy]=$minimum;
+$pin=static fn($ch,$st)=>TelegramDeliveryRoutes::originalProof(TelegramCopyRoster::all()[$copy],$st,$original,$minimum,$ch);
+copyScopeCheck($pin($child,$state)===tg279Hash($child),'independent original');
+foreach(['existing_message_reused'=>false,'body_photo_button_verified'=>false,'platform'=>'max',
+    'version_id'=>1,'post_url'=>TelegramCopyRoster::all()[$copy]['url'],'message_id'=>'0',
+    'monitor_price'=>['price'=>1]+$minimum]as $key=>$v){
+    $bad=$child;$bad['posts'][0]['receipt'][$key]=$v;
+    copyScopeCheck($pin($bad,$state)===null,'original mismatch '.$key);
+}
+foreach(['complete'=>false,'terminal'=>[],'operation'=>'other','posts'=>[]] as $key=>$v)
+    copyScopeCheck($pin([$key=>$v]+$child,$state)===null,'unresolved '.$key);
+foreach(['telegram_pending','telegram_verify']as $key)
+    copyScopeCheck($pin($child,$state+[$key=>[$copy=>[]]])===null,'pending '.$key);
+unset($state['telegram_confirmed'][$copy]);
+copyScopeCheck($pin($child,$state)===null,'missing original mark');

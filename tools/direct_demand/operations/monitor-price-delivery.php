@@ -285,6 +285,11 @@ function delivery_verify_batch(array $roster,array &$state,$lock,array &$out,int
         && is_array($state['telegram_pending']??[]) && is_array($state['telegram_verify']??[]),
         'hook_journal_verification_context');
     $until=min($until,time()+300);
+    // Verification is a separate CLI process and never enables a publisher.
+    $routes=class_exists(TelegramDeliveryRoutes::class,false)
+        && method_exists(TelegramDeliveryRoutes::class,'adRoute') && isset($state['telegram_ads']['scope'])
+        && $state['telegram_ads']['scope']===TelegramDeliveryRoutes::digest();
+    if($routes)TelegramDeliveryRoutes::all();
     $urls=[];
     foreach($roster as $row){
         $tv=$row['tourvisor_hotel_id'];
@@ -328,7 +333,7 @@ function delivery_verify_batch(array $roster,array &$state,$lock,array &$out,int
             $out['telegram_verification']['verified'][$tv]=[
                 'receipt_sha256'=>$pending['receipt_sha256'],'record_id'=>$pending['mark']['record_id'],
                 'at'=>$state['telegram_confirmed'][$tv]['at'],
-                'ad_route'=>defined('PRICE_TG_ADS_ENABLED')&&PRICE_TG_ADS_ENABLED
+                'ad_route'=>$routes
                     ? TelegramDeliveryRoutes::adRoute($tv,$pending['plan']['url']) : null];
         }elseif($ticket!==null && $status==='stale_public' && time()<$until){
             $state['telegram_verify'][$tv]['due']=max($ticket['retry'],time()+300);
@@ -507,8 +512,21 @@ function delivery_telegram(array $row,array $snapshot,array $price,array &$state
     $plan=['publication_id'=>(int)$p['publication_id'],'version_id'=>(int)$p['version_id'],
         'mid'=>$p['external_message_id'],'url'=>$row['posts']['telegram'],'old'=>hash('sha256',$old),
         'target'=>hash('sha256',$text),'photo'=>hook_attempt_photo($p['snapshot']),'button'=>ChannelPostButtonTransport::buttonUrl($p)];
-    hook_need($plan['photo']!==null && $plan['button']!=='' && hook_attempt_post_readback($registry,'telegram',$plan,$price['record_id'],null,$until)==='old',
-        'telegram_original_changed');
+    hook_need($plan['photo']!==null && $plan['button']!=='','telegram_original_changed');
+    // One bounded recovery for a transient public GET in this pass. No intent
+    // exists yet. The second probe repeats all identity and caption checks.
+    try{
+        $readback=hook_attempt_post_readback($registry,'telegram',$plan,$price['record_id'],null,$until);
+    }catch(RuntimeException $failure){
+        if($failure->getMessage()!=='public_http_read_failed'
+            || isset($out['channel_delivery']['telegram']['read_pause'])
+            || time()+95>=$until)throw $failure;
+        $out['channel_delivery']['telegram']['read_pause']=true;
+        if(sleep(61)!==0 || time()+30>=$until)throw $failure;
+        $readback=hook_attempt_post_readback($registry,'telegram',$plan,$price['record_id'],null,$until);
+        $out['channel_delivery']['telegram']['read_recovered']=$tv;
+    }
+    hook_need($readback==='old','telegram_original_changed');
     $until=min($until,$permit());
     hook_need(hook_runtime()===$installed,'hook_native_runtime_changed');
     $now=time();
@@ -754,14 +772,14 @@ function delivery_resume_fifo(array $eligible,array &$state,array $roster,array 
     return $ordered;
 }
 
-function delivery_finish_turn(array &$state,int $tv,?string $reason=null):void {
+function delivery_finish_turn(array &$state,int $tv,?string $reason=null,bool $scoped=false):void {
     // When interrupted, the original durable intent still excludes this TVID.
     $key=array_search($tv,$state['telegram_waiting_ids'],true);
     hook_need($key!==false,'hook_telegram_turn_missing');
     array_splice($state['telegram_waiting_ids'],$key,1);
     // A public read failure is not a completed delivery. Yield to unvisited
     // IDs and let the next verified receipt supply a fresh eligible offer.
-    if($reason==='public_http_read_failed' && !delivery_held($state,$tv)
+    if($reason==='public_http_read_failed' && ($scoped || !delivery_held($state,$tv))
         && !isset($state['telegram_pending'][$tv]) && !isset($state['telegram_verify'][$tv])){
         $state['telegram_waiting_ids'][]=$tv;
     }
@@ -976,7 +994,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             delivery_confirm_xml($state,$lock,$out,$receipt['deadline']);
         },$out,'xml',0);
     }
-    $queue=[];$originals=[];$deferredXml=[];$maxOnly=[];
+    $queue=[];$originals=[];$deferredXml=[];$maxOnly=[];$copyProofs=[];
     $roster=monitor_hook_order($roster,$state['delivery_scanned']??[]);
     // Reserve half the remaining window for Telegram. Neither provider is contacted by the XML writer.
     $cutoff=time()+intdiv(max(0,$until-time()),2);
@@ -1040,9 +1058,16 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                 $reason=monitor_hook_known_failure($row,$price);
                 hook_need($reason===null,$reason??'hook_known_failure');
                 if(isset($scoped[$tv])){
-                    if(!delivery_distinct_observation($state['holds'][$tv],$scoped[$tv],$price)
-                        || hook_journal(monitor_price_operation($price))!==null){
+                    if(!delivery_distinct_observation($state['holds'][$tv],$scoped[$tv],$price)){
                         $out['held_pairs']++;$out['held_ids'][]=$tv;continue;
+                    }
+                    $original=hook_journal(monitor_price_operation($price));
+                    if($original!==null){
+                        $spec=$liveXml && defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED
+                            ? (TelegramCopyRoster::all()[$tv]??null) : null;
+                        $pin=$spec===null?null:TelegramDeliveryRoutes::originalProof($spec,$state,$row['posts']['telegram'],$price,$original);
+                        if($pin===null){$out['held_pairs']++;$out['held_ids'][]=$tv;continue;}
+                        $copyProofs[$tv]=$pin;
                     }
                     $out['channel_delivery']['legacy_max_only'][]=$tv;
                 }
@@ -1072,6 +1097,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                     $maxOnly[$id]=['at'=>$scoped[$id],'origin'=>$native['posts']['telegram']??null,
                         'hold_hash'=>tg279Hash($state['holds'][$id]),'receipt'=>$receipt['receipt_sha256'],
                         'minimum'=>array_intersect_key($offer,array_flip(['tourvisor_hotel_id','record_id','observed_at','price']))];
+                    if(isset($copyProofs[$id]))$maxOnly[$id]['original_sha']=$copyProofs[$id];
                 }
             }
             continue;
@@ -1205,8 +1231,14 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             $adsUntil=$queue ? time()+intdiv(max(0,$until-time()),2) : $until;
             TelegramDelivery::run($state,$lock,$out,$permit,$installed,$receipt,$pace,$adsUntil,$activity,$maxOnly);
         }
+        $legacy=array_fill_keys($out['channel_delivery']['legacy_max_only']??[],true);
+        // Keep the old URL's FIFO turn if its distinct approved ad copy
+        // has not yet had its turn. All offers and permissions expire normally.
+        $later=array_intersect_key($queue,$maxOnly,array_flip($state['telegram_ads']['waiting']??[]));
+        if($later)$queue=array_diff_key($queue,$later)+$later;
+        $failedReads=0;
         foreach($queue as $tv=>[$row,$snapshot,$price]){
-            if(time()+15>=$until || delivery_telegram_blocked($state,$out,time())){
+            if(isset($later[$tv]) || time()+15>=$until || delivery_telegram_blocked($state,$out,time())){
                 $out['bounded_pass_stopped']=true;break;
             }
             // A successful original-only read does not inspect the current
@@ -1221,7 +1253,12 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             // Preserve the export of a HOTEL source until the late read can settle it.
             if(!isset($deferredXml[$tv]))unset($groups[$index[$tv]][$tv]);
             $checked++;
-            if($separate)delivery_finish_turn($state,$tv,$ok?null:($out['channel_delivery']['telegram']['held'][$tv]??null));
+            if($separate){
+                $why=$ok?null:($out['channel_delivery']['telegram']['held'][$tv]??null);
+                delivery_finish_turn($state,$tv,$why,isset($legacy[$tv]));
+                $failedReads=$why==='public_http_read_failed'?$failedReads+1:0;
+                if($failedReads>=3){$out['bounded_pass_stopped']=true;break;}
+            }
             else $settle($tv);
             if(!empty($out['channel_delivery']['telegram']['rate_limited'])){
                 $out['bounded_pass_stopped']=true;
