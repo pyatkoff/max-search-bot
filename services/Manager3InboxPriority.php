@@ -102,7 +102,7 @@ final class Manager3InboxPriority
         return $result;
     }
 
-    /** Look behind short acknowledgements, never across the reply frontier.
+    /** Look behind short acknowledgements and clarifications, never across the reply frontier.
      *  One bounded batch only for affected rows. A substantive update, including
      *  a refusal or a file, supersedes earlier intent. */
     private static function beforeCourtesy(PDO $pdo,array &$rows): void
@@ -110,9 +110,12 @@ final class Manager3InboxPriority
         $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
         $index=$mysql?' FORCE INDEX (idx_messages_conversation)':'';
         $human=ManagerPreparationEligibility::customerSql('x',$mysql?'mysql':'sqlite');
-        $parts=$args=[];
+        $parts=$args=$tails=[];
         foreach ($rows as $id=>$row) {
-            if (!$row['needed'] || $row['input_id']<=$row['answered'] || !self::courtesy($row)) continue;
+            if (!$row['needed'] || $row['input_id']<=$row['answered']) continue;
+            $kind=self::turnKind($row);
+            if (!in_array($kind,['courtesy','either','support_detail','booking_detail'],true)) continue;
+            $tails[$id]=$kind;
             $parts[]="SELECT * FROM (
                 SELECT x.conversation_id,x.id AS message_id,x.created_at,
                     SUBSTR(x.text,1,1025) AS text,SUBSTR(x.metadata_json,1,4097) AS metadata_json
@@ -127,17 +130,44 @@ final class Manager3InboxPriority
         $prior=[];
         while ($turn=$query->fetch(PDO::FETCH_ASSOC)) {
             $id=$turn['conversation_id'];
-            if (($prior[$id]['message_id']??0)<$turn['message_id'] && !self::courtesy($turn)) $prior[$id]=$turn;
+            $prior[$id][$turn['message_id']]=$turn;
         }
-        foreach ($prior as $id=>$turn) $rows[$id]['previous']=$turn;
+        foreach ($prior as $id=>$turns) {
+            krsort($turns,SORT_NUMERIC);
+            // Only a courtesy moves the preview back. A question keeps its own ID.
+            $needsPreview=$tails[$id]==='courtesy';
+            $scope=$needsPreview ? 'either' : $tails[$id];
+            foreach ($turns as $turn) {
+                $kind=self::turnKind($turn);
+                if ($kind==='courtesy') continue;
+                if ($needsPreview) {
+                    $rows[$id]['previous']=$turn;
+                    $needsPreview=false;
+                }
+                if ($kind==='either') continue;
+                if ($kind==='support_detail' || $kind==='booking_detail') {
+                    if ($scope!=='either' && $scope!==$kind) break;
+                    $scope=$kind;
+                    continue;
+                }
+                if (($kind==='support' || $kind==='booking') && ($scope==='either' || $scope===$kind.'_detail')) {
+                    $rows[$id]['prior_signal']=$kind;
+                }
+                break;
+            }
+        }
     }
 
-    private static function courtesy(array $turn): bool
+    private static function turnKind(array $turn): string
     {
         $raw=$turn['metadata_json']??'{}';
-        if (strlen($raw)>4096) return false;
+        if (strlen($raw)>4096) return 'reply';
         $metadata=json_decode($raw,true);
-        return is_array($metadata) && Manager3TurnSignals::classify((string)$turn['text'],$metadata)==='courtesy';
+        if (!is_array($metadata)) return 'reply';
+        $text=(string)$turn['text'];
+        $direct=Manager3TurnSignals::classify($text,$metadata);
+        if ($direct!=='reply') return $direct;
+        return Manager3TurnSignals::continuation($text,$metadata) ?? 'reply';
     }
 
     /** The optional prediction store cannot block the working queue. */
@@ -170,7 +200,7 @@ final class Manager3InboxPriority
         $meta = json_decode($row['metadata_json'] ?? '{}',true);
         $direct = Manager3TurnSignals::classify($row['text'],$meta);
         if ($direct!=='reply' || !isset($row['version']) || (string)$row['version']!==(string)SolAssessment::VERSION
-            || mb_strlen($row['text'],'UTF-8')>=1025
+            || mb_strlen($row['text'],'UTF-8')>=1025 || Manager3TurnSignals::resolved($row['text'])
             || preg_match('~\b(?:не|нет|отмена|передумал[аи]?|если|отказываюсь)\b|[«»"“”„>]~iu',$row['text'])
             || !empty($meta['forwarded']) || !empty($meta['forward_origin']) || !empty($meta['is_forwarded'])
             || (!empty($meta['linked_message']) && ($meta['linked_message']['type']??null)!=='reply')) return $direct;
@@ -190,6 +220,9 @@ final class Manager3InboxPriority
         $pending = (bool)$row['needed'];
         $handoff = $pending && $row['latest_human']<=$row['answered'] && $row['manager_id']!==null;
         $signal = $pending && $reply && $row['input_id']>$row['answered'] ? self::signal($row,$now) : null;
+        if (isset($row['prior_signal']) && ($signal==='reply' || ($signal==='booking' && $row['prior_signal']==='support'))) {
+            $signal=$row['prior_signal'];
+        }
         if ($handoff) $signal = 'reply';
         $assign = $pending && $row['manager_id']===null && $signal!=='declined';
         $since = $row['reply_wait_started_unix'];
