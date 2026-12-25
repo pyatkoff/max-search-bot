@@ -157,7 +157,7 @@ checkSplit(isset($ads['pending'][61]['evidence'],$ads['pending'][62]['evidence']
 splitRun([],$ads);
 checkSplit(TestChannels::$calls===[],'replayed after refusal');
 
-// Neither a success in the other channel nor a feed refresh breaks a local streak.
+// Neither a success in the other channel nor a change of turn breaks a local streak.
 foreach([['http'=>200,'data'=>['result'=>['exact'=>true]]],['http'=>200,'data'=>['ok'=>true]]] as $success){
     [$ads,$out]=splitRun([61=>$invalid,62=>$success,63=>$invalid]);
     checkSplit(TestChannels::$calls===[101,61,102,62,103,63,104] && empty($out['paused_channels']),'isolated refusal paused channel');
@@ -167,3 +167,9 @@ foreach([['http'=>200,'data'=>['result'=>['exact'=>true]]],['http'=>200,'data'=>
 }
 [$ads,$out]=splitRun([101=>$invalid,103=>$invalid]);
 checkSplit($out['paused_channels']===[10] && !in_array(104,TestChannels::$calls,true),'other publisher policy changed');
+
+$ranked=$scope;
+foreach([61=>1101,62=>1802,63=>405] as $tv=>$mid)$ranked[$tv]['mid']=$mid;
+checkSplit(array_keys(TelegramDelivery::afterRefusal($split[6],$ranked,[63=>[],101=>[],999=>[]],true))===[63,62,61],'message recency must not exclude older posts or bypass receipts');
+checkSplit(array_keys(TelegramDelivery::afterRefusal($split[6],$ranked,[],false))===[62,61,63],'unproven recency order');
+echo "Independent refusal streaks, receipt priority and no replay OK\n";
