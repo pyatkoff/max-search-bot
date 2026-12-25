@@ -1,0 +1,33 @@
+name: Shadow processor preflight search
+on:
+  push:
+    branches: [ops/minute-readiness-search-20261226b]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: anytour-max2-observation-search
+  cancel-in-progress: false
+jobs:
+  readiness:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' && github.run_attempt == '1' && github.event.created && !github.event.deleted && !github.event.forced
+    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    env:
+      EXACT_PROGRAM: 69f3944f2b737274f8d5659d7defd68d8ea986f12c794556f8a5356d40d82b7a
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Validate source and read scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B tools/minute-readiness-search-20261226b/read.py admit
+      - name: Check prerequisites without writing
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+        run: python3 -I -B tools/minute-readiness-search-20261226b/read.py read
