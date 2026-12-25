@@ -58,7 +58,7 @@ Changing this policy requires explicit user direction. Apply these rules in ever
 - A manager request may come from a button or recognized text. Ensure every explicit manager request and non-hotel manager-first source enters `waiting_manager` at any hour before confirmation. Remember that phone capture is optional and never gates handoff.
 - When outside working hours, keep that handoff and give a truthful next-working-period expectation. Self-service remains optional.
 - Ensure hotel-channel and feed entries collect useful missing trip needs first. Entry alone neither promises a manager nor enters `waiting_manager`. However, an explicit manager request still uses immediate handoff. Once needs are known, the qualifying flow uses canonical manager handoff before confirming it.
-- Send the initial manager-entry greeting only for a new handoff. Waiting or assigned conversations keep their owner, quiet source reentry and no duplicate queue events or push.
+- Send the initial manager-entry greeting only for a new handoff. Waiting or assigned conversations keep their owner with no duplicate queue events or push. Ordinary source restarts stay quiet. For a fresh verified AnyTour advertising visit, send one system notice without buttons as described in [manager time and attribution](docs/AGENT_TASKS.md#manager-time-and-attribution).
 - Ensure that after the initial manager-entry greeting, ordinary customer messages go to the existing manager/queue with notification and no bot reply, including legacy phone-step messages and typed numbers.
 - While a manager is awaited, automatic five-minute phone offers are disabled and explicit contact/manual-phone actions remain customer initiated.
 
