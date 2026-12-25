@@ -4430,7 +4430,11 @@ for (const width of [390,1160]) {
         await expect(audio).toBeVisible();
         await expect.poll(()=>audio.evaluate(node=>Number.isFinite(node.duration) && node.duration>0)).toBe(true);
       }
+      // The deliberately invalid MP4 replaces the player asynchronously.
+      // Check its fallback before clicking the re-centred dialog's close button.
+      if(index===2) await expect(dialog.locator('.m3in-content')).toContainText('Просмотр недоступен. Можно скачать файл.');
       await dialog.locator('button').click();
+      await expect(dialog).toHaveCount(0);
       expect(reads()).toBe(index+1);
     }
     await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));

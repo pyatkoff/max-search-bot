@@ -316,3 +316,39 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         !$health['ok'] && $health['missing']===1 && $health['missing_forecast']===1 && $health['eligible']===100
         && $health['covered_pending']===99 && $pdo->sourceWriteAttempts===0 && $pdo->cacheWrites===0);
 })();
+
+(static function(): void {
+    $pdo=preparedReplyFixture();
+    preparedReplyPortraitSchema($pdo);
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome VARCHAR(32);
+        ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40)");
+    $now=time();
+    $stamp=static fn(int $age)=>$pdo->quote(json_encode(ConversationRecordClock::stamp([],$now-$age)));
+    $pdo->mutate("UPDATE messages SET metadata_json=".$stamp(100)." WHERE id=2;
+        INSERT INTO messages(id,conversation_id,direction,sender_type,text,metadata_json,channel) VALUES
+        (3,101,'inbound','customer','Что нам делать?',".$stamp(60).",'telegram')");
+    $read=static fn()=>Manager3InboxSnapshot::read(static fn():int=>1,null,true)['conversations'][0] ?? [];
+    foreach ([
+        ['Трансфер не приехал','Что нам делать?','urgent'],
+        ['Нас не заселяют','Мы на ресепшене','urgent'],
+        ['Готовы бронировать','Можно картой?','booking'],
+        ['Готовы бронировать','Мы в аэропорту','waiting'],
+        ['Нас не заселяют','Можно картой?','waiting'],
+        ['Готовы бронировать','Всё уже решили','waiting'],
+    ] as $i=>[$start,$end,$reason]) {
+        $pdo->mutate('UPDATE messages SET text='.$pdo->quote($start).' WHERE id=2;
+            UPDATE messages SET text='.$pdo->quote($end).' WHERE id=3');
+        $item=$read();
+        preparedReplyCheck("Ideas follows compatible clarifications while preserving the newest question $i",
+            ($item['idea']['reason'] ?? '')===$reason && $item['last_preview_text']===$end
+            && $item['idea']['since']===gmdate('Y-m-d\TH:i:s\Z',$now-100)
+            && ($reason!=='urgent' || (!isset($item['defer_version']) && !isset($item['idea']['baseline']))));
+    }
+    $pdo->mutate("UPDATE messages SET text='Нас не заселяют' WHERE id=2;
+        UPDATE messages SET text='Что нам делать?' WHERE id=3;
+        INSERT INTO messages(id,conversation_id,direction,sender_type,text,metadata_json,channel) VALUES
+        (4,101,'inbound','customer','Спасибо',".$stamp(20).",'telegram')");
+    $item=$read();
+    preparedReplyCheck('Thanks after clarification keep support and show the latest question without a stale shortcut',
+        ($item['idea']['reason'] ?? '')==='urgent' && $item['last_preview_text']==='Что нам делать?' && !isset($item['defer_version']));
+})();

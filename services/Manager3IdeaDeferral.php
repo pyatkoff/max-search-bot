@@ -18,6 +18,7 @@ final class Manager3IdeaDeferral
         $entry = array_column($inbox['conversations'], null, 'id')[$id] ?? null;
         if (!$entry || $entry['priority_reason'] !== 'recent' || $entry['next_action'] !== 'reply'
             || !isset($entry['latest_message_id'])) self::deny(409);
+        if (($entry['queue_reason'] ?? null)==='support') self::deny(409);
         if (!isset($entry['defer_version'])) self::deny(503);
         if (!hash_equals($entry['defer_version'], $version)) self::deny(409);
 

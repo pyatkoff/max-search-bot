@@ -60,40 +60,47 @@ final class Manager3IdeaSignals
         $pending=array_filter($rows,static fn(array $row)=>$work[$row['id']]['needed'] ?? false);
         $inputs=self::load($pdo,$actor,array_values($pending),$role);
         $inputs+=self::interrupted($pdo,array_filter($pending,static fn(array $row)=>!isset($inputs[$row['id']])));
-        $thanks=array_filter($inputs,static fn(array $i)=>!empty($i['courtesy']));
-        if ($thanks) self::beforeThanks($pdo,$thanks,$inputs,$work);
+        $tails=array_filter($inputs,static fn(array $i)=>isset($i['input_id'])
+            && (!empty($i['courtesy']) || !empty($i['continuation'])));
+        if ($tails) self::priorIntent($pdo,$tails,$inputs,$work);
         foreach ($work as $id=>$item) {
             if ($item['restricted']) $inputs[$id]=['restricted'=>true];
         }
         return $inputs;
     }
 
-    private static function beforeThanks(PDO $pdo,array $thanks,array &$inputs,array &$work): void
+    private static function priorIntent(PDO $pdo,array $tails,array &$inputs,array &$work): void
     {
-        $ids=self::slots($thanks);
+        $ids=self::slots($tails);
         $answer=ManagerReplyQueueService::answeredThroughSql('c',$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql');
         $query=$pdo->prepare("SELECT c.id,1 AS needed,$answer AS answered,m.id AS input_id,
                 SUBSTR(m.text,1,241) AS text,SUBSTR(m.metadata_json,1,4097) AS metadata_json
             FROM conversations c JOIN messages m ON m.conversation_id=c.id AND m.id IN ($ids)
             WHERE c.id IN ($ids)");
-        $query->execute([...array_column($thanks,'input_id'),...array_keys($thanks)]);
+        $query->execute([...array_column($tails,'input_id'),...array_keys($tails)]);
         $rows=array_column($query->fetchAll(PDO::FETCH_ASSOC),null,'id');
         Manager3InboxPriority::beforeCourtesy($pdo,$rows);
         foreach ($rows as $id=>$row) {
-            $prev=$row['previous'] ?? null;
-            if (!$prev || (int)$row['input_id']!==$thanks[$id]['input_id']) continue;
-            $text=(string)$prev['text'];
-            if (Manager3IdeaObligations::declined($text,$prev['metadata_json'])) {
-                $work[$id]['restricted']=true;
-                $work[$id]['needed']=false;
-                $work[$id]['since']=null;
-                continue;
+            if ((int)$row['input_id']!==$tails[$id]['input_id']) continue;
+            if ($prev=$row['previous'] ?? null) {
+                $text=(string)$prev['text'];
+                if (Manager3IdeaObligations::declined($text,$prev['metadata_json'])) {
+                    $work[$id]['restricted']=true;
+                    $work[$id]['needed']=false;
+                    $work[$id]['since']=null;
+                    continue;
+                }
+                $meta=json_decode($prev['metadata_json'] ?? '{}',true,32);
+                if (!is_array($meta) || !empty($meta['is_deleted']) || !empty($meta['is_bot'])) continue;
+                // Do not carry a later Sol signal, a draft or any shortcut onto an earlier message.
+                $inputs[$id]=self::intent($text,$meta)+['input_at'=>ConversationRecordClock::read($prev['metadata_json']),
+                    'idea_preview'=>mb_substr($text,0,240,'UTF-8')];
             }
-            $meta=json_decode($prev['metadata_json'] ?? '{}',true,32);
-            if (!is_array($meta) || !empty($meta['is_deleted']) || !empty($meta['is_bot'])) continue;
-            // Do not carry a later Sol signal, a draft or any shortcut onto an earlier message.
-            $inputs[$id]=self::intent($text,$meta)+['input_at'=>ConversationRecordClock::read($prev['metadata_json']),
-                'idea_preview'=>mb_substr($text,0,240,'UTF-8')];
+            // A clarification keeps its own input, clock, evidence and links.
+            // Only the compatible priority can cross the previous turn.
+            $prior=$row['prior_signal'] ?? null;
+            if ($prior==='support') $inputs[$id]['support']=true;
+            if ($prior==='booking') $inputs[$id]['ready_to_book']=true;
         }
     }
 
@@ -186,6 +193,7 @@ final class Manager3IdeaSignals
             $courtesy = Manager3TurnSignals::classify($text,$meta)==='courtesy';
             $signals[$cid] = ['input_id'=>$input,'input_at'=>ConversationRecordClock::read($json),'courtesy'=>$courtesy,
                 'sol'=>null,'ghost_ready'=>false,'next_action'=>null] + self::intent($prefix,$meta);
+            if (!$courtesy && Manager3TurnSignals::continuation($text,$meta)!==null) $signals[$cid]['continuation']=true;
         }
         if ($bursts) self::verifyBursts($pdo, $allowed, $bursts, $signals);
         return $signals;
