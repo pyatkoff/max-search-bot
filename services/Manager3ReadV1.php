@@ -6,12 +6,24 @@ final class Manager3ReadV1
 {
     public const VERSION = '1';
 
+    /** The v1 port can be older than this independently loaded HTTP handler. */
+    public static function supportsIdeas(Manager3ReadPortV1 $app): bool
+    {
+        return method_exists($app, 'ideas') && is_callable([$app, 'ideas']);
+    }
+
     /** A profile changes only representation, never authorization or the transcript identity. */
     public static function read(Manager3ReadPortV1 $app, string $csrf, string $binding,
-        ?int $conversation, ?string $profile, string $previous, ?bool &$ghostOwner=null): array
+        ?int $conversation, ?string $profile, string $previous, ?bool &$ghostOwner=null, bool $ideas=false): array
     {
         $ghostOwner=false;
         if (self::VERSION !== Manager3ReadPortV1::VERSION) throw new LogicException('manager3_contract');
+        if ($ideas) {
+            if ($conversation !== null || $profile !== null || !self::supportsIdeas($app)) {
+                throw new Manager3ReadDenied('unavailable', 400);
+            }
+            return self::project('ideas', $app->ideas($csrf, $binding), $binding, '');
+        }
         if ($conversation === null && $profile === null) {
             return self::project('inbox', $app->inbox($csrf, $binding), $binding, '');
         }
@@ -37,6 +49,50 @@ final class Manager3ReadV1
             if ($value !== null && !is_scalar($value)) throw new UnexpectedValueException('invalid_manager3_field');
         }
         return $result;
+    }
+
+    private static function idea(mixed $value): array
+    {
+        if (!is_array($value)) throw new UnexpectedValueException('invalid_manager3_idea');
+        $idea = self::fields($value, ['action','reason','ghost'], ['at','since','day','profit']);
+        if (array_key_exists('profit', $idea) && $idea['profit'] !== true) {
+            throw new UnexpectedValueException('invalid_manager3_idea_profit');
+        }
+        $tripReasons = match ($idea['action']) {
+            'reprice' => ['near_departure','later_departure'],
+            'ask_review' => ['returned'],
+            'early_booking' => ['early_interest','past_early'],
+            'new_year' => ['holiday_interest'],
+            default => null,
+        };
+        $hasDay = array_key_exists('day', $idea);
+        if ($tripReasons !== null) {
+            $needsDay = in_array($idea['action'], ['reprice','ask_review'], true);
+            if (!in_array($idea['reason'], $tripReasons, true) || $hasDay !== $needsDay
+                || $idea['ghost'] !== false || array_key_exists('at', $idea) || array_key_exists('since', $idea)) {
+                throw new UnexpectedValueException('invalid_manager3_idea');
+            }
+            // This is the trip's Moscow calendar day, independent of the UTC task clock.
+            if ($hasDay && (!is_string($idea['day']) || !preg_match('/\A(\d{4})-(\d\d)-(\d\d)\z/', $idea['day'], $m)
+                || !checkdate((int)$m[2], (int)$m[3], (int)$m[1]))) {
+                throw new UnexpectedValueException('invalid_manager3_idea_day');
+            }
+            return $idea;
+        }
+        if ($hasDay || !in_array($idea['action'], ['reply','clarify','check_offer','prepare_selection','check_booking',
+                'promise','task','assign','review'], true)
+            || !in_array($idea['reason'], ['overdue','due','soon','planned','booking','urgent','waiting',
+                'incoming','restricted','review','unassigned','new_request'], true)
+            || !is_bool($idea['ghost'])) throw new UnexpectedValueException('invalid_manager3_idea');
+        foreach (['at','since'] as $key) {
+            if (!array_key_exists($key, $idea)) continue;
+            if (!is_string($idea[$key])
+                || !preg_match('/\A(\d{4})-(\d\d)-(\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\dZ\z/', $idea[$key], $m)
+                || !checkdate((int)$m[2], (int)$m[3], (int)$m[1])) {
+                throw new UnexpectedValueException('invalid_manager3_idea_time');
+            }
+        }
+        return $idea;
     }
 
     private static function message(array $message): array
@@ -103,7 +159,7 @@ final class Manager3ReadV1
     public static function project(string $action, array $snapshot, string $binding, string $previous): array
     {
         $fields = match ($action) {
-            'inbox' => ['ok', 'viewer_id', 'has_more', 'conversations'],
+            'inbox', 'ideas' => ['ok', 'viewer_id', 'has_more', 'conversations'],
             'conversation' => ['ok', 'viewer_id', 'conversation', 'current_source_id', 'ghost_audit',
                 'history', 'messages'],
         };
@@ -115,9 +171,28 @@ final class Manager3ReadV1
         if (!is_int($data['viewer_id']) || $data['viewer_id'] < 1) {
             throw new UnexpectedValueException('inconsistent_manager3_snapshot');
         }
-        if ($action === 'inbox') {
-            if (!is_bool($data['has_more'])) throw new UnexpectedValueException('invalid_manager3_page');
-            $data['conversations'] = self::rows($data['conversations'], self::inboxEntry(...));
+        if ($action === 'inbox' || $action === 'ideas') {
+            if (!is_bool($data['has_more']) || count($data['conversations']) > ($action === 'ideas' ? 200 : 100)) {
+                throw new UnexpectedValueException('invalid_manager3_page');
+            }
+            $data['conversations'] = self::rows($data['conversations'], static function(array $row) use ($action) {
+                $entry = self::inboxEntry($row);
+                if ($action === 'ideas') {
+                    $idea = self::idea($row['idea'] ?? null);
+                    if ($idea['reason'] === 'urgent' || isset($idea['at'])
+                        || in_array($idea['action'], ['promise','task','assign','review'], true)) {
+                        unset($entry['defer_version'], $entry['defer_now'], $entry['defer_until']);
+                    }
+                    $entry['idea'] = $idea;
+                }
+                return $entry;
+            });
+            if ($action === 'ideas') {
+                $held = count(array_filter(array_column($data['conversations'], 'defer_until')));
+                if ($held > 100 || count($data['conversations']) - $held > 100) {
+                    throw new UnexpectedValueException('invalid_manager3_page');
+                }
+            }
             return [$data, null];
         }
         $data['conversation'] = self::fields($data['conversation'], ['id','project_key','channel','display_name']);

@@ -86,9 +86,16 @@ final class ManagerPreparationEligibility
         $q->execute(array_merge([$cid],$window??[]));
         $row=$q->fetch(PDO::FETCH_ASSOC);
         if(!$row)return null;
-        $row['id']=(int)$row['id'];
-        return ['id'=>$row['id'],'recorded_at'=>ConversationRecordClock::read($row['metadata_json']),
-            'revision'=>hash('sha256',json_encode(['prepared_customer_input_v1',$row],JSON_THROW_ON_ERROR))];
+        return ['id'=>(int)$row['id'],'recorded_at'=>ConversationRecordClock::read($row['metadata_json']),
+            'revision'=>self::inputRevision($row)];
+    }
+
+    /** Preserve the exact field order and bytes for both single and batched reads. */
+    public static function inputRevision(array $row): string
+    {
+        $input=['id'=>(int)$row['id'],'text'=>$row['text'],'created_at'=>$row['created_at'],
+            'channel'=>$row['channel'],'metadata_json'=>$row['metadata_json']];
+        return hash('sha256',json_encode(['prepared_customer_input_v1',$input],JSON_THROW_ON_ERROR));
     }
 
     /** Completed input stays handled after TTL or reference/instruction changes. */

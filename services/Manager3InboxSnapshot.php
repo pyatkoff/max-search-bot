@@ -6,19 +6,20 @@ require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/ManagerCustomerAvatarService.php';
 require_once __DIR__.'/ManagerCallbackPresentationService.php';
 
-/** One ranked, read-only first page. No personal filters, tickets, drafts or read receipts. */
+/** Read-only first page for either Dialogues or Ideas. No drafts or read receipts. */
 final class Manager3InboxSnapshot
 {
     public const DEFERRAL_SECONDS = 900;
 
-    public static function fromSession(string $csrf): ?array
+    public static function fromSession(string $csrf, bool $ideas=false, ?int $target=null): ?array
     {
         $sessionActor = Manager3ReadAccess::sessionActor($csrf);
-        return $sessionActor ? self::read($sessionActor) : null;
+        return $sessionActor ? self::read($sessionActor, null, $ideas, $target) : null;
     }
 
     /** @param Closure():int $sessionActor Trusted session adapter, never request input. */
-    public static function read(Closure $sessionActor, ?ManagerCustomerAvatarService $avatars=null): ?array
+    public static function read(Closure $sessionActor, ?ManagerCustomerAvatarService $avatars=null,
+        bool $ideas=false, ?int $target=null): ?array
     {
         try {
             ProjectAccessService::initializeReadOnly();
@@ -31,20 +32,29 @@ final class Manager3InboxSnapshot
             // Check the unlocked session before reading any conversation and again after I/O.
             if ($sessionActor() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) return null;
             $cutoff = gmdate('Y-m-d H:i:s');
-            $visible = self::page($pdo, $actor, $role, $cutoff);
+            if ($ideas) require_once __DIR__.'/Manager3IdeaFeed.php';
+            $visible = $ideas ? Manager3IdeaFeed::page($pdo, $actor, $role, $cutoff)
+                : self::page($pdo, $actor, $role, $cutoff, $target);
             $portraits=($avatars ?? new ManagerCustomerAvatarService())->cachedThumbnails($visible);
-            $decisions = self::decisions($pdo, $actor, $visible);
+            $decisions = $ideas ? null : self::decisions($pdo, $actor, $visible);
             if ($sessionActor() !== $actor
-                || $pdo->inTransaction() || !self::stillOpen($pdo, $visible, $role === 'manager' ? $actor : null, $cutoff)
+                || $pdo->inTransaction()
+                || ($ideas ? !Manager3IdeaFeed::stillOpen($pdo, $visible, $actor, $role, $cutoff)
+                    : !self::stillOpen($pdo, $visible, $role === 'manager' ? $actor : null, $cutoff))
                 || ($role === 'manager' && ManagerConversationAccessPolicy::visibleRows($actor, $visible) !== $visible)
                 || Manager3ReadAccess::role($actor) !== $role) return null;
-            // Keep the original dialogue order. Ideas ranks this same admitted page locally.
+            // Deferred entries remain available for undo without displacing active work.
             $rows = [];
+            $active = 0;
+            $held = 0;
             $now = time();
-            foreach (array_slice($visible, 0, 100) as $row) {
+            foreach ($visible as $row) {
+                if ($ideas && !empty($row['deferral']['defer_until'])) {
+                    if (++$held > 100) continue;
+                } elseif (++$active > 100) continue;
                 $reason = $row['due'] !== null ? 'task_due' : ($row['manager_id'] === null ? 'unassigned' : 'recent');
                 [$preview, $reply] = self::preview($row);
-                $next = match (true) {
+                $next = $row['idea_next'] ?? match (true) {
                     $reason === 'task_due' => 'task',
                     $reply => 'reply',
                     $reason === 'unassigned' => 'assign',
@@ -59,11 +69,20 @@ final class Manager3InboxSnapshot
                 elseif (is_string($row['created_at'])) $entry['message_day'] = substr($row['created_at'], 0, 10);
                 if ($row['due'] !== null) $entry['task_due_at'] = str_replace(' ', 'T', $row['due']).'Z';
                 // Use the sanitized classification, never a button or service event.
-                if ((int)$row['activity_band'] === 0 && $reply) $entry['fresh_question'] = true;
-                if ((int)$row['activity_band'] === 1) $entry['fresh_deadline'] = true;
+                $turn = $ideas ? $row['turn'] : $row['message_id'];
+                if ($ideas) {
+                    $entry['idea'] = $row['idea'];
+                    // A handoff confirmation may follow the customer input. Its
+                    // preview must never be treated as the customer's question.
+                    if ($next === 'reply' && $reply && (int)$turn === (int)$row['message_id']) {
+                        $entry['fresh_question'] = true;
+                        $entry += $row['deferral'] ?? [];
+                    }
+                } elseif ((int)$row['activity_band'] === 0 && $reply) $entry['fresh_question'] = true;
+                elseif ((int)$row['activity_band'] === 1) $entry['fresh_deadline'] = true;
                 // An identical question sent again is a new turn. No extra query.
-                if ($next === 'reply' && (int)$row['message_id'] > 0 && (int)$row['message_id'] <= 9007199254740991) {
-                    $entry['latest_message_id'] = (int)$row['message_id'];
+                if ($next === 'reply' && (int)$turn > 0 && (int)$turn <= 9007199254740991) {
+                    $entry['latest_message_id'] = (int)$turn;
                     if ($reason === 'recent' && $decisions !== null) {
                         [, $fields] = self::deferral($actor, $role, $row, $decisions[$entry['id']] ?? null, $now);
                         $entry += $fields;
@@ -72,10 +91,56 @@ final class Manager3InboxSnapshot
                 if (isset($portraits[$entry['id']])) $entry['portrait']=$portraits[$entry['id']];
                 $rows[]=$entry;
             }
-            return ['ok'=>true, 'viewer_id'=>$actor, 'has_more'=>count($visible)>100, 'conversations'=>$rows];
+            return ['ok'=>true, 'viewer_id'=>$actor, 'has_more'=>$active>100, 'conversations'=>$rows];
+        } catch (Manager3IdeaChanged $changed) {
+            if (Manager3ReadAccess::role($actor) !== $role) return null;
+            throw $changed;
         } catch (Throwable $ignored) {
             return null;
         }
+    }
+
+    /** Read preferences before truncating a ranked batch, without loading previews for the whole queue. */
+    public static function withDeferrals(PDO $pdo, int $actor, string $role, array $ranked, int $now): array
+    {
+        $ids = [];
+        foreach ($ranked as $row) {
+            if ($row['idea_next'] === 'reply' && $row['manager_id'] !== null && $row['task_id'] === null
+                && !$row['urgent_signal'] && $row['idea']['reason'] !== 'urgent' && !isset($row['idea']['at'])
+                && (int)$row['turn'] > 0 && (int)$row['turn'] <= 9007199254740991
+                && (int)$row['turn'] === (int)$row['latest_message_id']) $ids[] = $row['turn'];
+        }
+        if (!$ids) return $ranked;
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $columns = self::messageColumns($pdo);
+        try {
+            $q = $pdo->prepare("SELECT m.conversation_id,$columns,d.question_hash,d.revision,d.until_utc
+                FROM messages m LEFT JOIN manager3_idea_deferrals d
+                    ON d.manager_id=? AND d.conversation_id=m.conversation_id
+                WHERE m.id IN ($marks)");
+            $q->execute([$actor, ...$ids]);
+            $messages = $q->fetchAll(PDO::FETCH_ASSOC);
+        } catch (PDOException $error) {
+            if (self::unmigrated($error)) return $ranked;
+            throw $error;
+        }
+        $index = array_flip(array_column($ranked, 'id'));
+        foreach ($messages as $message) {
+            $i = $index[$message['conversation_id']] ?? null;
+            if ($i === null || (int)$ranked[$i]['turn'] !== (int)$message['message_id']) throw new Manager3IdeaChanged();
+            if (strlen($message['metadata_json'] ?? '') > 4096
+                || (!isset($message['question_digest']) && !isset($message['question_body']))) continue;
+            [, $fields] = self::deferral($actor, $role,
+                $ranked[$i] + $message + ['next_deadline'=>null], $message, $now);
+            $ranked[$i]['deferral'] = $fields;
+        }
+        return $ranked;
+    }
+
+    private static function unmigrated(PDOException $error): bool
+    {
+        return $error->getCode() === '42S02'
+            || str_contains($error->getMessage(), 'no such table: manager3_idea_deferrals');
     }
 
     /** One optional read per page. Never create or expire preferences on a read. */
@@ -91,8 +156,7 @@ final class Manager3InboxSnapshot
             return array_column($q->fetchAll(PDO::FETCH_ASSOC), null, 'conversation_id');
         } catch (PDOException $error) {
             // An APP upgrade may precede the additive migration.
-            if ($error->getCode() === '42S02'
-                || str_contains($error->getMessage(), 'no such table: manager3_idea_deferrals')) return null;
+            if (self::unmigrated($error)) return null;
             throw $error;
         }
     }
@@ -125,7 +189,7 @@ final class Manager3InboxSnapshot
         return [$question, ['defer_version'=>$version, 'defer_until'=>$until, 'defer_now'=>$now]];
     }
 
-    private static function page(PDO $pdo, int $actor, string $role, string $cutoff): array
+    private static function page(PDO $pdo, int $actor, string $role, string $cutoff, ?int $target): array
     {
         // Customer existence affects eligibility. Only resolve the optional working
         // name and last message for the ranked page, including its overflow row.
@@ -141,6 +205,10 @@ final class Manager3InboxSnapshot
             $params = [$actor, $actor];
             $open .= ' AND (c.manager_id IS NULL OR c.manager_id=?) AND '
                 .RegionalRoutingScopeService::candidatePredicate($actor, 'c', $params);
+        }
+        if ($target !== null) {
+            $open .= ' AND c.id=?';
+            $params[] = $target;
         }
         $order = "activity_band, CASE WHEN due IS NOT NULL THEN 0 WHEN c.manager_id IS NULL THEN 1 ELSE 2 END,
             due DESC, CASE WHEN c.manager_id IS NULL THEN c.started_at END,

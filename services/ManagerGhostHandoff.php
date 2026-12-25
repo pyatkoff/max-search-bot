@@ -15,10 +15,7 @@ final class ManagerGhostHandoff
         $q->execute([$cid,$receipt]);
         $row=$q->fetch(PDO::FETCH_ASSOC);
         $q->closeCursor();
-        if(!$row||ConversationRecordClock::read($row['metadata_json'])===null)return null;
-        $meta=json_decode($row['metadata_json'],true,32);
-        $input=$meta['ghost_handoff_ack_for']??null;
-        if(!is_int($input)||$input<1||$input>=$receipt||($meta['has_buttons']??null)!==true)return null;
+        if(!$row||($input=self::target($row['metadata_json'],$receipt))===null)return null;
         $customer=ManagerPreparationEligibility::customerSql('m',$driver);
         $q=$pdo->prepare("SELECT m.id,m.channel,CASE WHEN $customer THEN 1 ELSE 0 END AS customer
             FROM messages m WHERE m.conversation_id=? AND m.id>=? AND m.id<? ORDER BY m.id LIMIT 121".$suffix);
@@ -38,9 +35,21 @@ final class ManagerGhostHandoff
         $q->execute([$cid]);
         $json=$q->fetchColumn();
         $q->closeCursor();
+        return self::dispatched($json,$input)?(int)end($messages)['id']:null;
+    }
+
+    public static function target(mixed $json,int $receipt): ?int
+    {
         if(ConversationRecordClock::read($json)===null)return null;
+        $meta=json_decode($json,true,32);
+        $input=$meta['ghost_handoff_ack_for']??null;
+        return is_int($input)&&$input>0&&$input<$receipt&&($meta['has_buttons']??null)===true?$input:null;
+    }
+
+    public static function dispatched(mixed $json,int $input): bool
+    {
+        if(ConversationRecordClock::read($json)===null)return false;
         $event=json_decode($json,true,16);
-        return ($event['source']??null)==='manager_dispatch'&&($event['trip_after_message_id']??null)===$input
-            ?(int)end($messages)['id']:null;
+        return ($event['source']??null)==='manager_dispatch'&&($event['trip_after_message_id']??null)===$input;
     }
 }

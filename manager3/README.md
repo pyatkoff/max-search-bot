@@ -1,6 +1,6 @@
 # Manager3 read-only dialogues
 
-The protected shell displays one ranked inbox. The first page contains at most 100 open AnyTour conversations, prioritizing overdue tasks and unassigned requests before recent activity. Search filters this page. Only the selected conversation can display its current, unexpired Ghost. A manager can explicitly insert a current Ghost into an empty local draft, edit and preview the reply. Manual edits, itinerary inputs, local trip names, the chosen trip and text selection are retained per conversation and channel in admitted memory across reads. Recheck restored text and prices against the latest question. Losing focus, hiding the workspace, losing admission or a failed read clears all drafts. No customer sends, generation, assignment, message read receipts or conversation edits. Manager2 remains the working cabinet.
+The protected shell displays Dialogues and Ideas. Dialogues lists at most 100 open AnyTour conversations. Ideas has room for 100 active suggestions and up to 100 personal deferrals. Search filters the current page. Only the selected conversation can display Ghost text. A manager can explicitly insert a current Ghost into an empty local draft, edit and preview the reply. Manual edits, itinerary inputs, local trip names, the chosen trip and text selection are retained per conversation and channel in admitted memory across reads. Recheck restored text and prices against the latest question. Losing focus, hiding the workspace or losing admission clears all drafts. No customer sends, generation, assignment, message read receipts or conversation edits. Manager2 remains the working cabinet.
 
 The read adapter stays passive. After admission the conversation owner reports Ghost events to the separate `ghost_text_event` action in `/manager/api.php`. A visible line of the current suggestion in the panel or editor triggers `shown`. Inserting it into an empty local draft triggers `accepted` after the server confirms the impression. An insertion does not mean a reply was sent. Requests carry the conversation and customer message IDs, cabinet, CSRF token and original session binding. They contain no message, draft or edit text. All suggestion events require the owner’s version ID. Unversioned audits produce no events.
 
@@ -20,6 +20,32 @@ A manager can keep up to three separate trips for the same conversation. The cur
 - The HTML contains no account ID, CSRF, live transcript or private data. A direct template request is refused; the only protected presentation route rechecks the canonical session on each navigation/reload. Shared API permissions and CSRF remain unchanged. The static preview assets contain no privileged data.
 - The admitted shell replaces its history URL with /manager3/; reload follows the server admission again. BFCache restoration triggers fresh admission. This is not a new identity or API boundary for future live data. The same-origin POST to /manager/manager3-read.php with action session returns only the current admitted identity, existing CSRF and a session binding. Each inbox and conversation POST validates both values and checks the current project, role, visibility and session again after reads. A tab never silently adopts another login. Losing focus clears visible data and the next refresh uses the original binding. Without a local event, a server-side revocation is detected on the next request.
 - In bundled, v1 and v2 mode CORE owns reader.js and provides the default reader.css. The five modules ship as one SHA-256 addressed ES module. No customer data or credentials are embedded in the bundle. The CLI-only demo is a separate synthetic test fixture.
+
+## Ranked Ideas
+
+The session response advertises `X-Manager3-Ideas: 1` when both the read handler and the APP support the optional `ideas` action. It uses the same CSRF, binding and access checks as `inbox`. Older combinations keep the local Ideas view. The order and response of Dialogues remain independent.
+
+The server reads all eligible rows in batches, separates personal deferrals and ranks the entire active queue before selecting the first 100. The next 100 slots are reserved for deferred items in order of expiry. Only additional active work sets `has_more`. One conversation gets one action on each read. A new customer message replaces the previous turn's Sol and Ghost evidence. The first unanswered message or handoff starts the wait. Only an actual answer or an explicit queue decision resolves it. An open task survives that decision. Only the current assignee's open task with a saved promise binding qualifies as a promise in the manager view. Admins retain project oversight.
+
+Trip support leads. Readiness to book comes next, ahead of an overdue selection even in the same conversation. A direct, unambiguous decision can supply this signal when Sol has no assessment. The current deadline remains visible. Due work, other urgent requests, tasks due within 15 minutes, questions waiting at least five minutes and newer inquiries follow. Direct short booking decisions and common travel emergencies can be recognised without Sol. An initial emergency can also be detected in a longer message.
+
+Open work overdue by more than 24 hours yields to current requests. At 30 full days overdue a linked promise stops creating ideas. The original task stays open and prevents automatic follow-up suggestions. A customer turn known to predate that expired deadline cannot revive the promise. A new customer question is handled on its own merits, without inheriting that date or the old wait. The server uses UTC instants and displays Moscow time. A suspended channel or a clear direct request to stop writing leaves only internal work. A model's `no_contact` suggests review. Free-form promises and complex contact instructions still need human confirmation.
+
+After live replies, the manager can review private reminders in their own open MAX and Telegram conversations. An unanswered turn, open assigned task, contact restriction, uncertain delivery or incomplete evidence prevents a reminder. A successful native manager send starts a new quiet interval. No reminder schedules a send, obtains consent, requests a price or promises a discount.
+
+- Check prices first for departures in 1–21 days, then follow up on planned returns, then check later departures. The contact intervals are 2 full days for departures in 1–7 days, 3 for 8–21, 7 for 22–60 and 14 beyond 60. The earliest departures lead each group. A complete departure date in the latest profile must match the cited customer message for the current trip. A brief subsequent “Подумаю” can preserve that evidence. An offer or calculation needs matching delivery evidence.
+- Ask for feedback and a maps review on Moscow calendar days 2 and 3 after a planned return, after at least 24 hours of silence. The confirmed booking must specify the return in its terms, for example “Возвращение 15.01.2027” on a separate line. A hotel stay alone cannot establish the date. A detected request or feedback suppresses the reminder.
+- For a current-season New Year inquiry, check options from September 1 through December 30 after 7 quiet days. For explicit early-booking interest within the past year or a confirmed earlier booking with terms such as “Тариф: РБ”, verify the discount and minimum deposit after 30 quiet days. A completed sale also needs a known return at least 30 calendar days ago. Seasonal prompts use the same conversation only. A first discussion in the first 24 hours allows a later reminder. A detected reminder on the same topic suppresses repeats.
+
+The history scan checks up to 64 customer or manager messages and a boundary row per chat, with a separate veto for older direct opt-outs. A longer recent history, missing server clock, uncertain booking or ambiguous dates can withhold an idea. Managers still verify timing, contact preferences, actual return and offer terms.
+
+Within each commercial group (ready to book, waiting at least five minutes, newer inquiries), the higher expected commission comes first. Waiting time breaks ties, followed by other evidence and a stable ID. A missing estimate grants no uplift. It never removes the conversation or overrides a trip emergency, a current commitment or a contact restriction.
+
+For eligible MAX and Telegram leads, `Manager3IdeaValue` reads the existing [modeled conversion value](../docs/MODELED_CONVERSION_VALUE_EXPORT.md) for the actual customer turn. The v3 estimate uses the probability of payment within 30 days times 7% of the total party price, with the commission base capped at 100,000 RUB. A missing price uses the model's 10,000 RUB provisional base. This estimates gross commission before costs. The profile, source journal, evidence, message contents, scope and horizon must agree. With no profile or a verified lag, an exact current Sol probability may use the provisional base. No probability is invented. A denied or invalid forecast cannot authorize a price.
+
+The manager sees only “С учётом прогноза” when a value contributes. The amount, probability, profile, evidence and sort key stay on the server. Sol urgency is optional and tied to the exact input. An eligible owner Ghost can refine the action and break a tie. The list exposes only its readiness and action. Opening the transcript still checks the full context before allowing display. No provider calls, queue writes or persistent scores are required.
+
+The focused Ideas view rereads after five seconds and requests an earlier refresh on an observed change to the open conversation or Ghost. Updates can coalesce. A simultaneous change of content invalidates that response and allows a later read. Refreshing the list keeps the selected chat, search, editor and manual work intact. Switching to Dialogues stops the timer.
 
 ## Bundled features and independent changes
 
@@ -50,10 +76,11 @@ The UI shows the server deadline in Moscow time. “Вернуть” ends it ea
 Losing focus still clears the screen, local dismissals (“Убрать идею”) and
 drafts. No personal decisions are stored in browser storage.
 
-Only recent reply suggestions on the admitted page qualify. The server
-checks the full question, owner, channel and task deadline. A new or edited
-question, a due task or an unassigned conversation cannot be hidden by
-an earlier deferral. Changes on another device take effect on a fresh read.
+Ranked Ideas can defer an assigned, current reply even beyond the first
+page of Dialogues. The server checks the full question, owner, channel,
+urgency and open tasks. A new or edited question, urgent support, an
+open task or an unassigned conversation cannot be hidden in the ranked
+feed by an earlier deferral. Changes on another device take effect on a fresh read.
 The inbox stays read-only. Only the explicit same-origin POST to
 `/manager/manager3-deferral.php` writes a preference after checking admission,
 CSRF, the session binding and a version tied to that session. Each manager
@@ -61,9 +88,9 @@ and conversation pair retains one fingerprint, revision and expiry, without
 message or draft text. Expiry and restore keep the revision to reject stale
 requests. A lost response calls for a fresh read without replaying the POST.
 
-An older reader or a server without the optional inbox fields (including
-before migration 127) keeps the window-only behaviour. The UI explains
-when a deferral is temporary.
+The legacy inbox can still offer window-only deferral without the optional
+fields. Ranked Ideas only offers a timer for questions with an authenticated
+server version. Install migration 127 and the matching APP and reader together.
 
 Develop and test UI and PHP changes independently using the routes below.
 When an accepted change becomes part of the baseline, port its reviewed

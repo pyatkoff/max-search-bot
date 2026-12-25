@@ -32,6 +32,11 @@ if ($path==='/manager/test-login') {
     ManagerHttp::respond(['actorId'=>ManagerHttp::managerId(),'csrf'=>ManagerHttp::csrf(true),
         'binding'=>Manager3ReadApp::binding()]);
 }
+$ideasSchema=static function()use($pdo){
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome TEXT;
+        ALTER TABLE conversation_events ADD COLUMN actor_id TEXT;
+        CREATE TABLE manager_task_promises(task_id INTEGER UNIQUE,conversation_id INTEGER,kind TEXT)");
+};
 if (isset($_SERVER['HTTP_X_TEST_IDEA'])) {
     // The source is fresh for each request. Only the private table survives a
     // new PHP request or a different login, in this test's own directory.
@@ -46,8 +51,34 @@ if (isset($_SERVER['HTTP_X_TEST_IDEA'])) {
     }
     $stamp=$pdo->quote(getenv('TEST_TRANSCRIPT_TIME'));
     // Keep id, timestamp and all 240 displayed characters identical on edit.
-    $question=$pdo->quote(str_repeat('Детали поездки. ',20).($case==='edit'?'Вылет изменился':'Вылет в июне'));
+    $changed=in_array($case,['edit','smart-edit'],true);
+    $question=$pdo->quote(str_repeat('Детали поездки. ',20).($changed?'Вылет изменился':'Вылет в июне'));
     $pdo->exec("UPDATE messages SET created_at=$stamp,text=$question WHERE id=2");
+    if (str_starts_with($case,'smart')) {
+        $ideasSchema();
+        $when=strtotime(getenv('TEST_TRANSCRIPT_TIME').' UTC');
+        $meta=$pdo->quote(json_encode(ConversationRecordClock::stamp([],$when)));
+        $reason=$case==='smart-support'?'support':'booking';
+        $pdo->exec("CREATE TABLE sol_dialogue_assessments(input_message_id INTEGER PRIMARY KEY,
+                conversation_id INTEGER,recorded_at_unix INTEGER,version INTEGER,purchase_30d_pct INTEGER,
+                priority TEXT,reason_code TEXT);
+            UPDATE conversations SET last_message_at=datetime($stamp,'-1 hour') WHERE id=101;
+            UPDATE messages SET metadata_json=$meta WHERE id=2;
+            INSERT INTO sol_dialogue_assessments VALUES(2,101,$when,1,80,'high','$reason')");
+        if ($case==='smart') {
+            // This live booking is outside the first page of Dialogues.
+            $pdo->exec("WITH RECURSIVE n(id) AS (SELECT 201 UNION ALL SELECT id+1 FROM n WHERE id<301)
+                INSERT INTO conversations(id,customer_id,project_key,source_id,channel,status,manager_id,started_at,last_message_at)
+                SELECT id,10,'anytour',0,'telegram','manager',1,$stamp,$stamp FROM n;
+                INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,created_at,metadata_json)
+                SELECT id,id,'inbound','customer','Можно подробнее?','telegram',$stamp,$meta FROM conversations WHERE id>200");
+        }
+        if ($case==='smart-promise' || $case==='smart-undated') {
+            $due=$case==='smart-undated'?'NULL':"datetime($stamp,'+1 hour')";
+            $pdo->exec("INSERT INTO lead_tasks VALUES(1,101,1,'open',$due);
+                INSERT INTO manager_task_promises VALUES(1,101,'send_selection')");
+        }
+    }
     $pdo->exec(match($case) {
         'repeat'=>"UPDATE messages SET id=3 WHERE id=2",
         'metadata'=>"UPDATE messages SET metadata_json='{\"type\":\"message\"}' WHERE id=2",
@@ -57,6 +88,9 @@ if (isset($_SERVER['HTTP_X_TEST_IDEA'])) {
         'due'=>"INSERT INTO lead_tasks VALUES(1,101,1,'open',$stamp)",
         'future'=>"INSERT INTO lead_tasks VALUES(1,101,1,'open',datetime($stamp,'+1 day'))",
         'command'=>"UPDATE messages SET text='/start' WHERE id=2",
+        'smart-sos'=>"UPDATE messages SET text='Срочно, вылет через час, что делать?' WHERE id=2",
+        'smart-urgent-booking'=>"UPDATE messages SET text='Готовы бронировать' WHERE id=2;
+            UPDATE sol_dialogue_assessments SET reason_code='specific' WHERE input_message_id=2",
         'revoke'=>"DELETE FROM manager_projects WHERE manager_id=1",
         'role'=>"UPDATE managers SET role='admin' WHERE id=1",
         'age'=>"UPDATE manager3_idea_deferrals SET until_utc=until_utc-137 WHERE manager_id=1",
@@ -157,6 +191,10 @@ if (isset($_SERVER['HTTP_X_TEST_MEDIA'])) {
 }
 if (isset($_SERVER['HTTP_X_TEST_OTHER_OWNER'])) $pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=101");
 if (isset($_SERVER['HTTP_X_TEST_DEMOTED'])) $pdo->mutate("UPDATE managers SET role='manager' WHERE id IN (2,3)");
+if ((json_decode(file_get_contents('php://input'),true)['action']??null)==='ideas') {
+    $ideasSchema();
+    if (!isset($_SERVER['HTTP_X_TEST_RACE'])) $pdo->mutate('PRAGMA query_only=ON');
+}
 register_shutdown_function(static function()use($pdo,$writes){
     if ($pdo->sourceWriteAttempts || $pdo->cacheWrites!==$writes) error_log('UNEXPECTED_WRITE');
 });
@@ -271,8 +309,53 @@ async function ideaApi(t) {
     }
     return result;
   };
-  return {base,login,inbox,post};
+  return {base,login,inbox,post,request};
 }
+
+test('Manager3 Ideas fills every working slot, preserves undo and never hides support or commitments',async t=>{
+  const {login,request,post}=await ideaApi(t);
+  const session=await login(1);
+  const page=(owner,scenario='smart',action='ideas')=>request(owner,{action},{read:true,scenario});
+  const list=await page(session,'smart','inbox');
+  assert.equal(list.conversations.length,100);
+  assert.ok(!list.conversations.some(row=>row.id===101));
+  const ideas=await page(session);
+  assert.equal(ideas.has_more,true);
+  assert.equal(ideas.conversations.length,100);
+  const booking=ideas.conversations[0];
+  assert.equal(booking.id,101);
+  assert.equal(booking.idea.reason,'booking');
+  assert.equal(booking.fresh_question,true);
+  assert.equal(booking.latest_message_id,2);
+  assert.equal(booking.defer_until,0);
+  const saved=await post(session,booking.defer_version,{scenario:'smart'});
+  const next=await login(1);
+  const updated=await page(next);
+  assert.equal(updated.has_more,true);
+  assert.equal(updated.conversations.length,101);
+  assert.equal(new Set(updated.conversations.map(row=>row.id)).size,101);
+  assert.equal(updated.conversations.filter(row=>!row.defer_until).length,100);
+  const held=updated.conversations.at(-1);
+  assert.equal(held.id,101);
+  assert.equal(held.defer_until,saved.defer_until);
+  const [changed]=(await page(next,'smart-edit')).conversations;
+  assert.equal(changed.last_preview_text,held.last_preview_text);
+  assert.equal(changed.defer_until,0);
+  assert.notEqual(changed.defer_version,held.defer_version);
+  await post(next,held.defer_version,{scenario:'smart-edit',action:'restore',status:409});
+  for (const scenario of ['smart-support','smart-sos','smart-promise','smart-undated','smart-urgent-booking']) {
+    const [row]=(await page(next,scenario)).conversations;
+    assert.equal(row.id,101);
+    if (scenario==='smart-support' || scenario==='smart-sos') assert.equal(row.idea.reason,'urgent');
+    assert.equal(row.defer_version,undefined,scenario);
+    assert.equal(row.defer_until,undefined,scenario);
+    await post(next,held.defer_version,{scenario,action:'restore',status:409});
+    const ordinary=(await page(next,scenario,'inbox')).conversations[0];
+    if (ordinary.defer_version) await post(next,ordinary.defer_version,{scenario,status:409});
+  }
+  await post(next,held.defer_version,{scenario:'smart',action:'restore'});
+  assert.equal((await page(next)).conversations[0].defer_until,0);
+});
 
 test('Manager3 deferrals persist across logins, stay personal and reject stale decisions',async t=>{
   const {base,login,inbox,post}=await ideaApi(t);
@@ -736,6 +819,7 @@ test('session admission discloses only the existing credentials to an active sam
     assert.equal(r.status,status);
     assert.equal(r.headers.get('X-Manager3-Read'),r.ok?'1':null);
     assert.equal(r.headers.get('X-Manager3-Ghost-Watch'),r.ok?'1':null);
+    assert.equal(r.headers.get('X-Manager3-Ideas'),r.ok?'1':null);
     assert.equal(r.headers.get('X-Manager3-Ghost-Diagnostics'),r.ok?'1':null);
     assert.equal(r.headers.get('X-Manager3-Ghost-Owner'),null);
     assert.equal(r.headers.get('cache-control'),'no-store');
@@ -767,6 +851,45 @@ test('session admission discloses only the existing credentials to an active sam
   assert.deepEqual(await check(200),{ok:true,...owner});
   await login(99);
   await check(403);
+});
+
+test('Manager3 Ideas uses the admitted owner, never returns draft text, and rechecks access', async t=>{
+  const base=await fixture(t);
+  const login=await fetch(base+'/manager/test-login',{method:'POST',body:JSON.stringify({id:1})});
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  const headers={Cookie:cookie,'Content-Type':'application/json','X-Manager3-Read':'1','Sec-Fetch-Site':'same-origin'};
+  const read=async (body,status=200,extra={})=>{
+    const r=await fetch(base+'/manager/manager3-read.php',{method:'POST',headers:{...headers,...extra},
+      body:JSON.stringify(body)});
+    assert.equal(r.status,status);
+    assert.equal(r.headers.get('X-Manager3-Ideas'),r.ok&&body.action==='session'?'1':null);
+    assert.equal(r.headers.get('cache-control'),'no-store');
+    assert.equal(r.headers.get('set-cookie'),null);
+    assert.equal(r.headers.get('X-Manager3-Transcript'),null);
+    const data=await r.json();
+    if(!r.ok) assert.deepEqual(data,{ok:false,error:'unavailable'});
+    return data;
+  };
+  const {csrf,binding}=await read({action:'session'});
+  const ideas={action:'ideas',csrf};
+  await read(ideas,403);
+  headers['X-Manager3-Binding']=binding;
+  await read({...ideas,viewer_id:2},400);
+  await read({...ideas,csrf:'invalid'},403);
+  await read(ideas,403,{'X-Manager3-Binding':'0'.repeat(64)});
+  const pending=await read(ideas,200,{'X-Test-Pending':'1'});
+  assert.deepEqual(pending.conversations.map(row=>[row.id,row.idea]),[
+    [101,{action:'reply',reason:'incoming',ghost:false}]
+  ]);
+  const ready=await read(ideas);
+  assert.deepEqual(ready.conversations.map(row=>[row.id,row.idea]),[
+    [101,{action:'clarify',reason:'incoming',ghost:true}]
+  ]);
+  assert.doesNotMatch(JSON.stringify(ready),/Когда хотите вылететь|ghost_id|draft|purchase_30d_pct/);
+  assert.equal((await read({action:'inbox',csrf})).conversations[0].idea,undefined);
+  assert.deepEqual((await read(ideas,200,{'X-Test-Other-Owner':'1'})).conversations,[]);
+  await read(ideas,403,{'X-Test-Race':'moved'});
+  for (const race of ['button','edit']) await read(ideas,503,{'X-Test-Race':race});
 });
 
 // Only the small shared read layer is present. Add each projection to the
@@ -1111,8 +1234,11 @@ Manager3ReadHttp::serve(new TestHost());
     return response;
   };
   await request({action:'session',actor:7},400,'new');
-  const session=await (await request({action:'session'},200,'connected')).json();
+  const response=await request({action:'session'},200,'connected');
+  assert.equal(response.headers.get('X-Manager3-Ideas'),null);
+  const session=await response.json();
   assert.equal(session.actorId,7);
+  await request({action:'ideas',csrf:session.csrf},400,'connected');
   const inbox={action:'inbox',csrf:session.csrf};
   assert.deepEqual(await (await request(inbox,200,'read')).json(),{ok:true,viewer_id:7,has_more:false,conversations:[]});
   const conversation={...inbox,action:'conversation',conversation_id:9};

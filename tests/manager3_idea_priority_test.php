@@ -1,0 +1,48 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+require_once __DIR__.'/../services/Manager3IdeaFeed.php';
+
+function priorityCheck(bool $ok, string $reason): void
+{
+    if (!$ok) throw new RuntimeException($reason);
+}
+
+$now = 1800000000;
+$rank = static function (?int $value, int $wait, array $signal=[], ?int $late=null, bool $needed=true, bool $promise=true)
+    use ($now): ?array {
+    return Manager3IdeaFeed::rank(['id'=>27,'manager_id'=>2,'first_reply'=>false],
+        ['task_id'=>$late===null?null:7, 'needed'=>$needed,'restricted'=>false,'promise'=>$late!==null && $promise,
+         'since'=>$needed?$now-$wait:null, 'due'=>$late===null?null:gmdate('Y-m-d H:i:s',$now-$late)],
+        $signal+['input_id'=>11,'input_at'=>$now-$wait],$now,$value);
+};
+$higher = static fn($a,$b)=>$a['sort'] < $b['sort'];
+$a=$rank(2800,60,['sol'=>['purchase_30d_pct'=>20]]);
+$b=$rank(1400,240,['sol'=>['purchase_30d_pct'=>80]]);
+priorityCheck($higher($a,$b), 'expected commission beats both raw probability and recency');
+priorityCheck($higher($rank(2800,130),$a), 'longest current wait breaks ties');
+priorityCheck($higher($rank(null,360),$rank(70000,15)), 'unpriced overdue first response is not starved');
+priorityCheck($a['idea']['profit']===true && !str_contains(json_encode($a['idea']),'2800')
+    && !isset($rank(null,2)['idea']['profit']), 'a private amount is never a display field');
+$help=$rank(null,10,['support'=>true]);
+$booking=$rank(100000,20,['ready_to_book'=>true]);
+$promise=$rank(null,0,[],60,false);
+priorityCheck($higher($help,$booking) && $higher($booking,$promise) && $higher($promise,$a),'guarded operational priorities');
+priorityCheck($higher($rank(null,10,['support'=>true,'ready_to_book'=>true],15),$booking), 'support beats another signal and a deadline');
+priorityCheck($higher($rank(9000,20,['ready_to_book'=>true]),$rank(1000,90,['ready_to_book'=>true])), 'profit orders purchase decisions');
+priorityCheck($rank(null,0,[],30*86400,false)===null,'month-old promise cannot be a standalone idea');
+priorityCheck($rank(null,31*86400,[],30*86400)===null,'same historical input cannot revive a month-old promise');
+$handoff=$rank(7000,30,['input_at'=>$now-32*86400,'ready_to_book'=>true],31*86400);
+priorityCheck($handoff['idea']['reason']==='waiting' && $handoff['turn']===null && !isset($handoff['idea']['profit']),
+    'a new handoff survives without reviving an obsolete buying signal');
+priorityCheck($rank(null,31*86400,['input_at'=>$now-10],30*86400)['idea']['since']===gmdate('Y-m-d\TH:i:s\Z',$now-10),
+    'a current question cannot inherit the expired wait');
+priorityCheck($rank(null,0,[],30*86400-1,false)['idea']['reason']==='overdue', 'exact age boundary');
+priorityCheck($higher($a,$rank(null,0,[],86401,false)), 'old promise leaves urgent work after a day');
+$recent=$rank(2200,90,[],30*86400);
+priorityCheck($recent['idea_next']==='reply' && !isset($recent['idea']['at']) && $recent['due']===null,'new question independent of stale deadline');
+priorityCheck($rank(null,90,['courtesy'=>true],30*86400)['idea_next']==='review', 'old promise cannot revive a courtesy');
+priorityCheck($rank(null,90,['courtesy'=>true],600)['idea_next']==='task','recent promise survives a courtesy');
+priorityCheck($rank(79000,90,[],30*86400,false,false)['idea_next']==='task','ordinary open work stays in backlog');
+echo "PASS Manager3 expected value order, deadline cutoffs and urgent support\n";

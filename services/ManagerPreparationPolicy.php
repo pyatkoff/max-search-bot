@@ -117,7 +117,7 @@ final class ManagerPreparationPolicy
     }
 
     /** Preserve stored JSON key order: it is part of existing policy bindings. */
-    private static function personalPolicy($json): ?array
+    public static function personalPolicy($json): ?array
     {
         $state=$json===false||$json===null?[]:json_decode((string)$json,true,32,JSON_THROW_ON_ERROR);
         if(!is_array($state)||array_key_exists('ai_preparation',$state)&&!is_array($state['ai_preparation']))throw new RuntimeException('invalid_preparation_storage');

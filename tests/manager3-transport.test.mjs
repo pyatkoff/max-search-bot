@@ -238,7 +238,7 @@ test('only an explicit and current deferral can be written, even if cancellation
   assert.equal(createManager3Transport({currentSession:session}).changeDeferral,undefined);
 });
 
-async function watchSession(reply,version='1',diagnostics=null) {
+async function watchSession(reply,version='1',diagnostics=null,ideasVersion=null) {
   const {actorId,csrf,binding}=session(), lifetime=new AbortController(), calls=[];
   let denials=0;
   const source=await connectManager3({signal:lifetime.signal,onDenied:()=>denials++,fetchImpl:(url,options)=>{
@@ -246,6 +246,7 @@ async function watchSession(reply,version='1',diagnostics=null) {
       const admission=response({ok:true,actorId,csrf,binding});
       if(version!==null)admission.headers.set('X-Manager3-Ghost-Watch',version);
       if(diagnostics!==null)admission.headers.set('X-Manager3-Ghost-Diagnostics',diagnostics);
+      if(ideasVersion!==null)admission.headers.set('X-Manager3-Ideas',ideasVersion);
       return admission;
     }
     calls.push([url,options]);
@@ -253,6 +254,57 @@ async function watchSession(reply,version='1',diagnostics=null) {
   }});
   return {source,lifetime,calls,denials:()=>denials};
 }
+
+test('Ideas requires its own admission version and sends only the bound read, never a rank or viewer',async()=>{
+  for (const version of [null,'0','2','01','1, 1']) {
+    const {source,calls}=await watchSession(()=>response(),'1',null,version);
+    assert.equal(Object.hasOwn(source,'readIdeas'),false);
+    assert.deepEqual(calls,[]);
+  }
+  const {source,calls}=await watchSession(()=>response(),null,null,'1');
+  assert.equal(Object.hasOwn(source,'readGhostWatch'),false);
+  const signal=new AbortController().signal;
+  const {csrf,binding}=session();
+  for (const input of [null,{},Object.create(inbox),{...inbox,queue:'mine'},{...inbox,project_key:'other'},
+    {...inbox,viewer_id:7},{...inbox,score:100},{...inbox,csrf},{...inbox,action:'send'}]) {
+    await denied(source.readIdeas(input,signal));
+  }
+  assert.deepEqual(calls,[]);
+  assert.deepEqual(await source.readIdeas(inbox,signal),page);
+  assert.deepEqual(calls,[['/manager/manager3-read.php',{
+    method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
+    headers:{'Content-Type':'application/json','X-Manager3-Read':'1','X-Manager3-Binding':binding},
+    body:JSON.stringify({action:'ideas',csrf}),signal
+  }]]);
+});
+
+test('live list denials revoke the page, while a transient error or an aborted response cannot',async()=>{
+  for (const method of ['readIdeas','readInbox']) {
+    for (const status of [401,403,404,503,200]) {
+      const {source,denials}=await watchSession(()=>status===200
+        ? response({...page,viewer_id:9}) : new Response('',{status}),null,null,'1');
+      await denied(source[method](inbox,new AbortController().signal));
+      assert.equal(denials(),status===503?0:1);
+    }
+    for (const stage of ['before','headers','body']) {
+      const caller=new AbortController();
+      const {source,calls,denials}=await watchSession(()=>{
+        if (stage==='headers') {
+          caller.abort();
+          return new Response('',{status:403});
+        }
+        return {ok:true,redirected:false,headers:new Headers(headers),async json(){
+          caller.abort();
+          return {...page,viewer_id:8};
+        }};
+      },null,null,'1');
+      if (stage==='before') caller.abort();
+      await denied(source[method](inbox,caller.signal));
+      assert.equal(denials(),0);
+      assert.equal(calls.length,stage==='before'?0:1);
+    }
+  }
+});
 
 test('Ghost watch is opt-in at admission and sends only the selected chat and its displayed tail',async()=>{
   const state={ok:true,changed:true,ready:false};
