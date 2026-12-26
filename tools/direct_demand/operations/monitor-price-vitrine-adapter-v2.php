@@ -36,3 +36,38 @@ function price_vitrine_delivery_entries(array $ids,array $rows,int $now):array {
     }
     return $entries;
 }
+
+/** A moving head is resolved only once. The publisher must thereafter use the
+ * immutable receipt generation; a missing/old head never triggers raw reads. */
+function price_vitrine_pin_ready(array $ids,int $now,callable $readHead,callable $readReady):array {
+    if(count($ids)===0 || count($ids)!==count(array_unique($ids)))throw new RuntimeException('vitrine_roster_mismatch');
+    $sorted=$ids;sort($sorted,SORT_NUMERIC);
+    foreach($sorted as $id)if(!is_int($id)||$id<1)throw new RuntimeException('vitrine_bad_hotel');
+    $head=$readHead();
+    if(!is_array($head)||($head['state']??null)!=='ready'
+        ||!is_string($head['generation_sha256']??null)||preg_match('/\A[a-f0-9]{64}\z/D',$head['generation_sha256'])!==1
+        ||!is_numeric($head['source_epoch']??null)||!is_numeric($head['expected_hotels']??null)
+        ||(int)$head['expected_hotels']!==count($sorted)
+        ||!hash_equals(hash('sha256',json_encode($sorted,JSON_THROW_ON_ERROR)),(string)($head['roster_sha256']??'')))
+        throw new RuntimeException('vitrine_head_unavailable');
+    $epoch=(int)$head['source_epoch'];
+    if($epoch>$now||$epoch<$now-900)throw new RuntimeException('vitrine_head_expired');
+    $generation=$head['generation_sha256'];
+    $rows=$readReady($generation,$sorted);
+    if(!is_array($rows))throw new RuntimeException('vitrine_rows_unavailable');
+    return ['generation'=>$generation,'source_epoch'=>$epoch,'entries'=>price_vitrine_delivery_entries($sorted,$rows,$now)];
+}
+
+/** Private, read-only view over the exact approved materializer package. No
+ * publisher can make the collector calculate a missing generation. */
+function price_vitrine_db_snapshot(PDO $db,array $ids,int $now):array {
+    $store='/var/www/anytoour/data/hotel-price-minima-v2/hotel-price-minima-store-v2.php';
+    if(realpath($store)!==$store||is_link($store)||!is_file($store)
+        ||hash_file('sha256',$store)!=='c976a053d1ba18f80783660c23e8c484f28c5e94044797ec4e1784aeb7f886ed')
+        throw new RuntimeException('vitrine_store_unavailable');
+    require_once $store;
+    return price_vitrine_pin_ready($ids,$now,
+        static function()use($db):array|false{
+            return $db->query('SELECT v.generation_sha256,v.source_epoch,v.expected_hotels,v.roster_sha256,v.state FROM hotel_price_minima_head_v2 h JOIN hotel_price_minima_versions_v2 v ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);
+        },static fn(string $generation,array $roster):array=>hpm2_read_ready($db,$generation,$roster));
+}

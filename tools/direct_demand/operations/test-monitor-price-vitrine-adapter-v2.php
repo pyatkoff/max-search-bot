@@ -29,3 +29,11 @@ yes(price_vitrine_delivery_entries([106,109,114],$bad,$now)[106]===null);
 $bad=$rows;$bad[106][1]='91';
 yes(price_vitrine_delivery_entries([106,109,114],$bad,$now)[106]===null);
 echo "7 publisher adapter checks passed; old verification policy retained; no raw reads or edits\n";
+$ids=[106,109,114];$gen=str_repeat('a',64);$new=str_repeat('b',64);$head=['state'=>'ready','source_epoch'=>$now,'expected_hotels'=>3,'generation_sha256'=>$gen,'roster_sha256'=>hash('sha256',json_encode($ids,JSON_THROW_ON_ERROR))];
+$calls=0;
+$pinned=price_vitrine_pin_ready([114,106,109],$now,fn()=>$head,function($g,$roster)use(&$head,$new,$gen,$ids,$rows,&$calls){$calls++;$head['generation_sha256']=$new;yes($g===$gen&&$roster===$ids);return $rows;});
+yes($pinned['generation']===$gen&&$calls===1);
+foreach([array_replace($head,['source_epoch'=>$now-901]),array_replace($head,['expected_hotels'=>4]),array_replace($head,['state'=>'building'])] as $bad){
+    try{price_vitrine_pin_ready($ids,$now,fn()=>$bad,function(){throw new LogicException('invalid head cannot read rows');});throw new LogicException('invalid head not rejected');}catch(RuntimeException $e){}
+}
+echo "5 immutable head checks passed: atomic pin, bad/stale generation rejected\n";
