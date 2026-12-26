@@ -146,6 +146,7 @@ async function verifyReleasePriority() {
   await rejects(() => readOpenPulls(repository, 'fixture-token', async () => response({})),
     'invalid_api_response', 'non-array PR list is not an empty list');
   await require('./release_priority_admission_regression')(check);
+  await require('./price_1979_forward_regression')();
 }
 
 
