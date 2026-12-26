@@ -16,6 +16,12 @@ function hook_measure(&$out,$name,$fn):mixed{
     check($name==='monitor_read','unexpected I/O');
     return $fn();
 }
+function v2_data_db():object{return new \stdClass();}
+function price_vitrine_db_snapshot(object $db,array $ids,int $now):array {
+    $rows=array_map(static fn($id)=>['tourvisor_hotel_id'=>$id],$ids);
+    $snapshots=hook_snapshots($rows,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true);
+    return ['generation'=>str_repeat('f',64),'source_epoch'=>$now,'entries'=>delivery_select_minima($rows,$snapshots)];
+}
 function hook_snapshots($rows,$today,$read,$defer):array{
     global $requests,$case,$visits;
     $ids=array_column($rows,'tourvisor_hotel_id');
@@ -226,6 +232,12 @@ function delivery_hotel_xml_scope():array{return [3=>['blocked'=>false]];}
 function monitor_hook_known_failure($row,$price):?string{return null;}
 function monitor_price_observation($snapshot,$tv,$now):array{return ['record_id'=>'r'.$tv];}
 function delivery_newer($mark,$price):bool{return true;}
+function v2_data_db():object{return new \stdClass();}
+function price_vitrine_db_snapshot(object $db,array $ids,int $now):array {
+    $rows=array_map(static fn($id)=>['tourvisor_hotel_id'=>$id],$ids);
+    $snapshots=hook_snapshots($rows,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true);
+    return ['generation'=>str_repeat('f',64),'source_epoch'=>$now,'entries'=>delivery_select_minima($rows,$snapshots)];
+}
 function hook_snapshots($rows,$date,$read,$defer):array{
     global $requests,$case;
     $ids=array_column($rows,'tourvisor_hotel_id');

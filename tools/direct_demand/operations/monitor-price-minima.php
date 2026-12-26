@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/monitor-price-vitrine-adapter-v2.php';
 
 /** PRICE calculation has no registry editor, feed writer or journal appender.
  * It hands the SHA of one immutable file to the existing native publisher.
@@ -184,6 +185,25 @@ function price_minima_validate(array $doc,array $context,array $rows,int $now):C
     };
 }
 
+/** Retain the exact already-authorized receipt in the handoff so a new
+ * collector tick cannot invalidate a writer waiting to acquire its own lock. */
+function price_minima_retained_receipt(array $doc,string $expected):string {
+    $raw=$doc['receipt_json']??null;
+    hook_need(is_string($raw)&&strlen($raw)>0&&strlen($raw)<=262144
+        &&hash_equals($expected,hash('sha256',$raw)),'price_minima_receipt_changed');
+    hook_need(is_string($doc['vitrine_generation']??null)&&preg_match('/\A[a-f0-9]{64}\z/D',$doc['vitrine_generation'])===1,
+        'price_minima_generation_missing');
+    return $raw;
+}
+function price_minima_read_retained_receipt(string $expected,string $sha):string {
+    $path='/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl';
+    hook_need(realpath($path)===$path&&!is_link($path)&&is_file($path),'hook_journal_identity_changed_stop');
+    $owner=fileowner($path);hook_need(is_int($owner),'hook_journal_identity_changed_stop');
+    $raw=price_minima_read(price_minima_path($path,$expected),$sha,$owner);
+    $doc=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
+    return price_minima_retained_receipt($doc,$expected);
+}
+
 /** One separate read-only phase, before the writer acquires its own permit. */
 function price_minima_prepare(array $argv,int $started):array {
     $begin=hrtime(true);
@@ -192,7 +212,7 @@ function price_minima_prepare(array $argv,int $started):array {
         && !getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT') && !getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')
         && getenv('ANYTOUR_MONITOR_HOOK_INSPECT')!=='1' && defined('HOOK_ROSTER_GZIP_B64'),'hook_argument_invalid');
     umask(0077);
-    $receipt=hook_native_receipt($argv[2],$started,true,$raw);
+    $receipt=hook_native_receipt($argv[2],$started,true,$raw,true);
     $installed=hook_runtime();
     $binding=['receipt_sha256'=>$argv[2],'workflow_sha'=>$argv[3],'standing_policy_sha256'=>$argv[4],
         'bundle_sha256'=>hash_file('sha256',__FILE__),'receipt_cutoff'=>monitor_price_time($receipt['finished_at'])+600];
@@ -214,18 +234,20 @@ function price_minima_prepare(array $argv,int $started):array {
         $context=price_minima_context($receipt,$binding,$history,$rows,$generation,$day,time());
         // Reserve transport and handoff time inside the original 600 s limit.
         $ads=($permit['telegram_ads']??false)===true;
-        $result=price_minima_calculate($rows,$history['state'],$receipt,$day,$lease-25,$approved && $ads);
+        $ids=array_column($rows,'tourvisor_hotel_id');
+        $ready=price_vitrine_db_snapshot(v2_data_db(),$ids,time());
+        $result=price_vitrine_calculation_result($ready,$ids);
         $expiry=hook_native_require_window($binding,'hook_native_authority',$confirmed);
         hook_need((($confirmed['telegram_ads']??false)===true)===$ads,'telegram_scope_changed_stop');
         hook_need((($confirmed['feed55_approved']??false)===true)===$approved,'hook_feed55_scope_changed_stop');
         hook_need(hook_runtime()===$installed && hash_file('sha256',__FILE__)===$binding['bundle_sha256']
-            && hook_read('/var/www/anytoour/data/hotel-price-monitor/last-collection.json',262144)===$raw
-            && monitor_hook_journal_generation($lock,$path)===$generation
-            && (int)v2_data_db()->query("SELECT IS_USED_LOCK('anytour_top500_monthly_v1') = CONNECTION_ID()")->fetchColumn()===1,
+            && hash_equals($argv[2],hash('sha256',$raw))
+            && monitor_hook_journal_generation($lock,$path)===$generation,
             'price_minima_changed');
         hook_need(time()+15<min($lease,$expiry) && $day==new DateTimeImmutable('today',$day->getTimezone()),
             'hook_native_writer_start_elapsed');
-        $doc=['started_at'=>$started,'finished_at'=>time(),'context'=>$context]+$result;
+        $doc=['started_at'=>$started,'finished_at'=>time(),'context'=>$context,'receipt_json'=>$raw]+$result;
+        price_minima_retained_receipt($doc,$argv[2]);
         price_minima_validate($doc,$context,$rows,time());
         $sha=price_minima_store($target,$doc,fstat($lock)['uid']);
         return ['receipt_sha256'=>$argv[2],'snapshot_sha256'=>$sha,'bundle_sha256'=>$binding['bundle_sha256'],
@@ -235,7 +257,7 @@ function price_minima_prepare(array $argv,int $started):array {
 }
 
 /** Called after independent writer authorization, before recovery or any attempt marker. */
-function price_minima_open(string $path,$lock,array $history,array $binding,array $receipt,bool $approved,string $sha):Closure {
+function price_minima_open(string $path,$lock,array $history,array $binding,array $receipt,bool $approved,string $sha,?string &$vitrineGeneration=null):Closure {
     [$rows]=price_minima_roster($approved);
     $day=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));
     $generation=monitor_hook_journal_generation($lock,$path);
@@ -243,5 +265,7 @@ function price_minima_open(string $path,$lock,array $history,array $binding,arra
     $context=price_minima_context($receipt,$binding,$history,$rows,$generation,$day,time());
     $raw=price_minima_read(price_minima_path($path,$receipt['receipt_sha256']),$sha,fstat($lock)['uid']);
     $doc=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
+    price_minima_retained_receipt($doc,$receipt['receipt_sha256']);
+    $vitrineGeneration=$doc['vitrine_generation'];
     return price_minima_validate($doc,$context,$rows,time());
 }

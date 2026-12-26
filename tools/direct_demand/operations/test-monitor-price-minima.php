@@ -5,6 +5,7 @@ require_once __DIR__.'/telegram-delivery-routes.php';
 // a temporary journal, the real preparation functions and in-memory boundaries.
 if(PHP_SAPI!=='cli')exit(1);
 require_once __DIR__.'/monitor-price-hook-contract.php';
+require_once __DIR__.'/monitor-price-vitrine-adapter-v2.php';
 require_once __DIR__.'/monitor-price-expiry.php';
 require_once __DIR__.'/monitor-price-native-policy.php';
 require_once __DIR__.'/monitor-price-journal-preparation.php';
@@ -16,21 +17,20 @@ function refuse_minima(Closure $attempt,string $expected):void {
     }
     throw new LogicException('Expected refusal '.$expected);
 }
-function hook_native_receipt(string $expected,int $at,bool $standing,?string &$raw):array {
-    hook_need($standing,'wrong_mode');
+function hook_native_receipt(string $expected,int $at,bool $standing,?string &$raw,bool $vitrine=false):array {
+    hook_need($standing&&$vitrine,'wrong_mode');
     $raw=$GLOBALS['sourceReceipt'];
     return monitor_hook_standalone_receipt($raw,$expected,$at);
 }
 function hook_runtime():string{return 'fixture';}
 function hook_read(string $path,int $limit):string{return $GLOBALS['sourceReceipt'];}
-function v2_data_db():object{
-    return new class {
-        public function query(string $sql):self{
-            hook_need(str_starts_with($sql,'SELECT IS_USED_LOCK('),'unexpected_query');
-            return $this;
-        }
-        public function fetchColumn():int{return 1;}
-    };
+function v2_data_db():object{return new stdClass();}
+function fixture_vitrine_snapshot(object $db,array $ids,int $now):array {
+    global $sample,$hotelId;
+    $entries=array_fill_keys($ids,['deferred'=>'no_fresh_observation']);
+    $snapshot=$sample;$snapshot['item']['offers']=[$sample['item']['offers'][0]];
+    $entries[$hotelId]=['snapshot'=>$snapshot,'minimum'=>monitor_price_observation($snapshot,$hotelId,$now)];
+    return ['generation'=>str_repeat('f',64),'source_epoch'=>$now-1,'entries'=>$entries];
 }
 function hook_native_authority(string $name):array {
     global $authorityRequests,$revoked,$authorities;
@@ -78,8 +78,8 @@ mkdir($dir,0700);
 $before=umask(0077);
 $journal=$dir.'/monitor-price-after-collection-v1.jsonl';
 $module=file_get_contents(__DIR__.'/monitor-price-minima.php');
-$module=str_replace(["'/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl'",'__FILE__'],
-    [var_export($journal,true),var_export(__FILE__,true)],$module);
+$module=str_replace(["'/var/www/anytoour/data/channel-post-operations/monitor-price-after-collection-v1.jsonl'",'__FILE__','price_vitrine_db_snapshot(v2_data_db()'],
+    [var_export($journal,true),var_export(__FILE__,true),'fixture_vitrine_snapshot(v2_data_db()'],$module);
 hook_need(!str_contains($module,'/var/www/anytoour/data/channel-post-operations/'),'fixture_path_changed');
 // Advance the clock only in the calculator, without sleeping or changing
 // validation, permit or publication time in the integration fixture.
@@ -208,8 +208,12 @@ try{
     $authorityRequests=$readBatches=[];
     $ready=price_minima_prepare($args,$now);
     hook_need($authorityRequests===['main','feed','handoff','main','feed','handoff'] && $ready['records']===1043
-        && $ready['offers']===1 && !$ready['unread'] && count($readBatches)===42,'bad_minima');
+        && $ready['offers']===1 && !$ready['unread'] && $readBatches===[]
+        && json_decode(file_get_contents($target),true)['vitrine_generation']===str_repeat('f',64),'bad_minima');
     $sha=$ready['snapshot_sha256'];
+    $saved=$sourceReceipt;$sourceReceipt='a later collection receipt';
+    hook_need(price_minima_read_retained_receipt($hash,$sha)===$saved,'later collector changed prepared receipt');
+    $sourceReceipt=$saved;
     refuse_minima(fn()=>price_minima_prepare($args,$now),'price_minima_exists_or_oversize');
     flock($lock,LOCK_EX);
     $history=monitor_hook_prepared_history($lock,$journal,$binding['bundle_sha256']);
@@ -257,7 +261,7 @@ try{
     hook_deliver_channels($rows,new DateTimeImmutable(),monitor_hook_pass_policy(true,count($rows),$now),$state,
         $lock,'fixture',$receipt,$permit,$out,$prepared);
     hook_need($testXml===$testTg && $testTg===[$hotelId=>monitor_price_observation($sample,$hotelId,time())]
-        && count($authorityRequests)===9 && count($readBatches)===42 && $out['scanned_pairs']===1043
+        && count($authorityRequests)===9 && $readBatches===[] && $out['scanned_pairs']===1043
         && $out['held_pairs']===2 && $out['channel_delivery']['max']['post_writes']===0,'delivery_handoff');
     hook_need(file_get_contents($journal)===$initial,'calculation_changed_journal');
     file_put_contents($journal,"\n",FILE_APPEND);
@@ -271,3 +275,4 @@ try{
     rmdir($dir);
     umask($before);
 }
+
