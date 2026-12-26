@@ -28,6 +28,11 @@ $fixtures['production.json']['manager_preparation']=['tick'=>['available'=>true,
 $feed=['ok'=>true,'open'=>104,'eligible'=>103,'forecasted'=>103,'baseline'=>49,'missing_forecast'=>0,
     'pending'=>102,'covered_pending'=>102,'active'=>101,'deferred'=>1,'excluded'=>2,
     'assigned_pending'=>90,'owner_missing'=>0,'missing'=>0,'duplicates'=>0,'pages'=>2];
+$legacyFeed=$feed;
+foreach (['first','unassigned'] as $prefix) {
+    $feed+=[$prefix.'_total'=>11,$prefix.'_shown'=>7,$prefix.'_outside'=>1,$prefix.'_queued'=>7,
+        $prefix.'_manual'=>2,$prefix.'_suspended'=>1,$prefix.'_unexplained'=>0];
+}
 $extra=['customer'=>'PRIVATE FEED NAME','value_rub'=>812345,'context'=>['estimate'=>'PRIVATE FEED ESTIMATE']];
 $fixtures['production.json']['manager3_feed']=$feed+$extra;
 $pushDiagnostic=['schema'=>1,'manager_id'=>77,'browser_family'=>'Firefox','browser_major'=>145,'os_family'=>'macOS',
@@ -86,6 +91,10 @@ $failedFeed=['ok'=>false];
 $anomaly=array_replace($feed,['ok'=>false,'covered_pending'=>101,'owner_missing'=>1,'missing'=>1]);
 $cases=[
     ['healthy with private extras',$feed+$extra,$feed],
+    ['pre-reconciliation counters remain valid',$legacyFeed+$extra,$legacyFeed],
+    ['private first reply list',['first_queued'=>['conversation_id'=>55]]+$feed,$failedFeed],
+    ['missing reason in an otherwise valid set',array_diff_key($feed,['unassigned_manual'=>1]),$failedFeed],
+    ['incomplete reconciliation',['first_total'=>11]+$legacyFeed,$failedFeed],
     ['detected omissions',$anomaly+$extra,$anomaly],
     ['technical failure',$failedFeed+['error'=>'PRIVATE FEED ERROR'],$failedFeed],
     ['malformed status',['ok'=>1]+$feed,$failedFeed],

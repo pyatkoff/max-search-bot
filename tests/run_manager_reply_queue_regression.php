@@ -15,10 +15,18 @@ function rqCheck(string $name,bool $ok): void {global$passed;if(!$ok)throw new R
 function rqView(int $actor=7,int $cid=101): array {$r=ManagerReplyQueueService::snapshot($actor,$cid);if(!$r['ok'])throw new RuntimeException('Unexpected snapshot refusal');return$r['reply_queue'];}
 function rqResolve(string $op,?array $input=null,int $actor=7,int $cid=101): array {return ManagerReplyQueueService::mutate($actor,$cid,'resolve',$input??replyQueueInput(rqView($actor,$cid),$op));}
 function rqProtected(PDO $pdo): array {$out=[];foreach(['managers','manager_projects','conversations','manager_conversation_reads'] as $t)$out[$t]=$pdo->query('SELECT * FROM '.$t.' ORDER BY 1,2')->fetchAll();return$out;}
+function rqManualCoverage(PDO $pdo,int $id): bool
+{
+    $covered=ManagerReplyQueueService::manualRequestCoveredSql('c',false);
+    $q=$pdo->prepare("SELECT $covered FROM conversations c WHERE c.id=?");
+    $q->execute([$id]);
+    return (bool)$q->fetchColumn();
+}
 
 replyQueueMessage($pdo,1,101,'inbound','customer',$now-600);
 $request=replyQueueRequest($pdo,101,$now-300);$protected=rqProtected($pdo);$view=rqView();
 rqCheck('initial wait starts at actual handoff, not earlier bot collection',$view['needed']&&$view['waiting_since_unix']===$now-300&&$view['customer_message_id']===1&&$view['request_event_id']===$request);
+rqCheck('an unanswered handoff has no manual coverage',!rqManualCoverage($pdo,101));
 rqCheck('same conversation queue context is bound to the current actor',$view['context']!==rqView(9)['context']);
 $roleInput=replyQueueInput($view,'role-context-00000001');$roleEvents=(int)$pdo->query('SELECT COUNT(*) FROM conversation_events')->fetchColumn();
 $pdo->exec("UPDATE managers SET role='admin' WHERE id=7");$roleView=rqView();
@@ -27,6 +35,7 @@ rqCheck('old role context cannot authorize a fresh decision even when current ac
 $pdo->exec("UPDATE managers SET role='manager' WHERE id=7");
 $firstInput=replyQueueInput($view,'resolve-synthetic-0001');$first=rqResolve('resolve-synthetic-0001',$firstInput);
 rqCheck('explicit decision clears only reply work and records actor plus two typed frontiers',!$first['reply_queue']['needed']&&$first['reply_queue']['resolution']['actor_id']===7&&$first['reply_queue']['resolution']['through_message_id']===1&&$first['reply_queue']['resolution']['through_request_event_id']===$request);
+rqCheck('the current manual decision covers this handoff',rqManualCoverage($pdo,101));
 rqCheck('read lifecycle assignment and shift remain unchanged',rqProtected($pdo)===$protected);
 $events=(int)$pdo->query('SELECT COUNT(*) FROM conversation_events')->fetchColumn();$repeat=rqResolve('resolve-synthetic-0001',$firstInput);
 rqCheck('same immutable command replays one receipt without another event',$repeat['saved_version']===$first['saved_version']&&(int)$pdo->query('SELECT COUNT(*) FROM conversation_events')->fetchColumn()===$events);
@@ -35,8 +44,10 @@ rqCheck('same operation cannot change its payload',rqResolve('resolve-synthetic-
 $undo=['operation_id'=>'undo-synthetic-0001','context'=>$first['reply_queue']['context'],'expected_version'=>$first['reply_queue']['version'],'resolution_actor_id'=>7,'resolution_operation_id'=>'resolve-synthetic-0001'];
 $undone=ManagerReplyQueueService::mutate(7,101,'undo',$undo);
 rqCheck('undo restores the same wait and its original clock',$undone['reply_queue']['needed']&&$undone['reply_queue']['waiting_since_unix']===$now-300&&$undone['reply_queue']['resolution']===null);
+rqCheck('undo clears coverage even though the earlier decision remains stored',!rqManualCoverage($pdo,101));
 $second=rqResolve('resolve-synthetic-0002');replyQueueMessage($pdo,2,101,'inbound','customer',$now-120);$view=rqView();
 rqCheck('new question automatically begins a new waiting cycle',$view['needed']&&$view['waiting_since_unix']===$now-120);
+rqCheck('the previous handoff remains covered independently of the new question',rqManualCoverage($pdo,101));
 $staleInput=replyQueueInput($view,'resolve-synthetic-0003');replyQueueMessage($pdo,3,101,'inbound','customer',$now-60);
 rqCheck('another unanswered message never resets the elapsed wait',rqView()['waiting_since_unix']===$now-120);
 $partial=rqResolve('resolve-synthetic-0003',$staleInput);
@@ -64,14 +75,19 @@ $empty=rqView(9,102);rqCheck('admin can settle a first handoff with zero genuine
 rqCheck('unassigned ordinary viewer cannot mutate queue',!rqView(7,102)['can_resolve']&&ManagerReplyQueueService::mutate(7,102,'resolve',replyQueueInput(rqView(7,102),'unassigned-000000001'))['error']==='forbidden');
 $zero=rqResolve('zero-inbound-00000001',replyQueueInput($empty,'zero-inbound-00000001'),9,102);
 rqCheck('request-event cutoff settles empty handoff without technical close',!$zero['reply_queue']['needed']&&$pdo->query('SELECT status FROM conversations WHERE id=102')->fetchColumn()==='waiting_manager');
+rqCheck('an unassigned handoff can be manually covered',rqManualCoverage($pdo,102));
 replyQueueRequest($pdo,102,$now-4);rqCheck('a distinct later handoff cannot be covered by an old decision',rqView(9,102)['needed']);
+rqCheck('a distinct later handoff exceeds the old coverage frontier',!rqManualCoverage($pdo,102));
 
 $pdo->exec("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=103");replyQueueMessage($pdo,30,103,'outbound','manager',$now-600,[],'Historical answer before the uncaptured handoff');
 $legacyWaiting=rqView(9,103);rqCheck('missing historical handoff event never drops waiting even with an old manager reply',$legacyWaiting['needed']&&$legacyWaiting['customer_message_id']===0&&$legacyWaiting['request_event_id']===0&&$legacyWaiting['waiting_since_unix']===null);
+rqCheck('an old outbound and two zero frontiers do not prove manual coverage',!rqManualCoverage($pdo,103));
 $legacyZero=rqResolve('legacy-zero-00000001',replyQueueInput($legacyWaiting,'legacy-zero-00000001'),9,103);
+rqCheck('a current decision covers legacy waiting without an event',rqManualCoverage($pdo,103));
 rqCheck('explicit zero frontier resolves only validated legacy waiting',!$legacyZero['reply_queue']['needed']);
 $undoZero=['operation_id'=>'undo-legacy-zero-001','context'=>$legacyZero['reply_queue']['context'],'expected_version'=>$legacyZero['reply_queue']['version'],'resolution_actor_id'=>9,'resolution_operation_id'=>'legacy-zero-00000001'];
 rqCheck('undo zero frontier restores its honest unknown wait',ManagerReplyQueueService::mutate(9,103,'undo',$undoZero)['reply_queue']['needed']&&rqView(9,103)['wait_age_seconds']===null);
+rqCheck('undo clears the legacy diagnostic despite the undo operation ID',!rqManualCoverage($pdo,103));
 $lateZero=replyQueueInput(rqView(9,103),'legacy-zero-00000002');replyQueueMessage($pdo,31,103,'inbound','customer',$now-3);$lateResolved=rqResolve('legacy-zero-00000002',$lateZero,9,103);
 rqCheck('new genuine incoming before legacy zero decision remains pending above that snapshot',$lateResolved['reply_queue']['needed']&&$lateResolved['reply_queue']['waiting_since_unix']===$now-3);
 
@@ -138,6 +154,7 @@ $secondRequest=replyQueueRequest($pdo,205,$now-15);
 rqCheck('a newer request is beyond both cutoffs',rqView(7,205)['waiting_since_unix']===$now-15);
 replyQueueMessage($pdo,104,205,'outbound','manager',$now-10,$sendBoundary(103,$secondRequest));
 rqCheck('the greater sent cutoffs cover the new question and request',!rqView(7,205)['needed']);
+rqCheck('a sent reply alone is not manual coverage of the newer handoff',!rqManualCoverage($pdo,205));
 
 $plan=$pdo->query('EXPLAIN QUERY PLAN SELECT '.$neededSql.' FROM conversations c WHERE c.id=205')->fetchAll();
 $sentReads=array_filter(array_column($plan,'detail'),static fn(string $step):bool=>preg_match('/\b(?:SCAN|SEARCH) ro\b/',$step)===1);

@@ -11,7 +11,7 @@ final class Manager3FeedHealth
     private const LIMIT = 10000;
     private const SECONDS = 15;
 
-    public static function collect(PDO $pdo): array
+    public static function collect(PDO $pdo,?array $firstReplyIds=null): array
     {
         if (PHP_SAPI!=='cli' || $pdo->inTransaction() || $pdo!==ConversationDb::connection()
             || ProjectConfig::projectId()!=='anytour') throw new LogicException('invalid_audit_context');
@@ -106,11 +106,69 @@ final class Manager3FeedHealth
         $ok=$consistent && !$ownerMissing && !$missing && !$gap && !$duplicates && !array_diff_key($inventory,$seen)
             && !array_diff_key($seen,$inventory) && !array_diff_key($expected,$shown) && !array_diff_key($shown,$expected)
             && count($shown)===$meta['ideas_total']+$meta['deferred_total'];
+        $cross=[];
+        if ($firstReplyIds!==null) {
+            $cross=self::reconcile($pdo,$firstReplyIds,$inventory,$pending,$shown,$start);
+            $ok=$ok && !$cross['first_unexplained'] && !$cross['unassigned_unexplained'];
+        }
         return ['ok'=>$ok,'open'=>count($inventory),'eligible'=>count($eligible),'forecasted'=>count($forecasts),
             'baseline'=>$baseline,'missing_forecast'=>$gap,'pending'=>count($pending),
             'covered_pending'=>count(array_intersect_key($pending,$shown)),
             'active'=>$meta['ideas_total'],'deferred'=>$meta['deferred_total'],'excluded'=>count($excluded),
             'assigned_pending'=>$assigned,'owner_missing'=>$ownerMissing,
-            'missing'=>$missing,'duplicates'=>$duplicates,'pages'=>$meta['ideas_pages']];
+            'missing'=>$missing,'duplicates'=>$duplicates,'pages'=>$meta['ideas_pages']]+$cross;
+    }
+
+    /** Compare two independent inventories. A first-response event, a waiting
+     * status and a currently unanswered turn are different facts. */
+    private static function reconcile(PDO $pdo,array $ids,array $inventory,array $pending,array $shown,float $start): array
+    {
+        require_once __DIR__.'/DialogueReviewReadService.php';
+        [$from,$scope]=DialogueReviewReadService::currentNativeScope();
+        $q=$pdo->prepare("SELECT c.id FROM $from WHERE $scope AND c.status='waiting_manager'
+            AND c.manager_id IS NULL LIMIT ".(self::LIMIT+1));
+        $q->execute(['anytour']);
+        $waiting=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
+        $sets=[];
+        foreach (['first'=>$ids,'unassigned'=>$waiting] as $name=>$list) {
+            if (count($list)>self::LIMIT) throw new RuntimeException('audit_limit');
+            $sets[$name]=[];
+            foreach ($list as $id) {
+                if (!is_int($id) || $id<1 || isset($sets[$name][$id])) throw new RuntimeException('invalid_inventory');
+                $sets[$name][$id]=true;
+            }
+        }
+        // Recheck only mismatches. Do not infer completion by subtracting
+        // totals, from an old resolution event, or from the absence of a task.
+        $check=array_diff_key(array_intersect_key($sets['first']+$sets['unassigned'],$inventory),$pending);
+        $manual=$suspended=[];
+        $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+        $resolved=ManagerReplyQueueService::manualRequestCoveredSql('c',$mysql);
+        $blocked=ManagerDeliveryStateService::activeSuspensionSql('c');
+        if (!$mysql) $blocked=str_replace('JSON_UNQUOTE(', '(', $blocked);
+        $open=Manager3ReadAccess::openPredicate($pdo);
+        $needed=ManagerReplyQueueService::neededSql('c',$mysql,$mysql && ManagerReplyQueueService::supportsCorrelatedBoundary($pdo));
+        foreach (array_chunk(array_keys($check),200) as $batch) {
+            if (microtime(true)-$start>self::SECONDS) throw new RuntimeException('audit_limit');
+            $marks=implode(',',array_fill(0,count($batch),'?'));
+            $q=$pdo->prepare("SELECT c.id,CASE WHEN $blocked THEN 1 WHEN $resolved THEN 2 ELSE 0 END reason
+                FROM conversations c WHERE c.id IN ($marks) AND $open AND NOT ($needed)");
+            $q->execute($batch);
+            while ($row=$q->fetch(PDO::FETCH_ASSOC)) {
+                if ((int)$row['reason']===1) $suspended[$row['id']]=true;
+                if ((int)$row['reason']===2) $manual[$row['id']]=true;
+            }
+        }
+        $out=[];
+        foreach ($sets as $name=>$members) {
+            $out[$name.'_total']=count($members);
+            $out[$name.'_shown']=count(array_intersect_key($members,$shown));
+            $out[$name.'_outside']=count(array_diff_key($members,$inventory));
+            $out[$name.'_queued']=count(array_intersect_key($members,$pending));
+            $out[$name.'_manual']=count(array_intersect_key($members,$manual));
+            $out[$name.'_suspended']=count(array_intersect_key($members,$suspended));
+            $out[$name.'_unexplained']=count(array_diff_key(array_intersect_key($members,$check),$manual,$suspended));
+        }
+        return $out;
     }
 }

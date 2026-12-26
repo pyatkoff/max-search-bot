@@ -3,8 +3,9 @@ require_once __DIR__ . '/RoutingAccessService.php';
 
 class ManagerResponseHealth
 {
-    public static function evaluate(array $rows,int $warningSeconds=90,int $stuckSeconds=600): array
+    public static function evaluate(array $rows,int $warningSeconds=90,int $stuckSeconds=600,?array &$firstReplyIds=null): array
     {
+        $firstReplyIds=null;
         $warningSeconds=max(1,$warningSeconds);
         $stuckSeconds=max($warningSeconds,$stuckSeconds);
         $pending=[];$overdue=0;$stuck=0;$oldest=0;
@@ -32,6 +33,9 @@ class ManagerResponseHealth
             $pending[]=$entry;
         }
         usort($pending,static function($a,$b){return(int)$b['wait_seconds']<=>(int)$a['wait_seconds'];});
+        // Reconcile the complete set in memory. Only the existing sample
+        // belongs in the response report.
+        $firstReplyIds=array_column($pending,'conversation_id');
         return [
             'ok'=>$stuck===0,
             'warning_after_seconds'=>$warningSeconds,
@@ -45,8 +49,9 @@ class ManagerResponseHealth
         ];
     }
 
-    public static function collect(PDO $pdo,int $warningSeconds=90,int $stuckSeconds=600): array
+    public static function collect(PDO $pdo,int $warningSeconds=90,int $stuckSeconds=600,?array &$firstReplyIds=null): array
     {
+        $firstReplyIds=null;
         $sql="SELECT c.id AS conversation_id,c.project_key,c.source_id,c.channel,c.status,c.manager_id,c.started_at,c.last_message_at,r.manager_request_at,"
             ."TIMESTAMPDIFF(SECOND,r.manager_request_at,NOW()) AS wait_seconds,"
             ."(SELECT MIN(m.created_at) FROM messages m WHERE m.conversation_id=c.id AND m.direction='outbound' AND m.sender_type='manager' AND m.created_at>=r.manager_request_at) AS first_reply_at "
@@ -69,7 +74,7 @@ class ManagerResponseHealth
             $row['eligible_working_manager_ids']=self::eligibleWorkingManagerIds($workingManagers,$row);
         }
         unset($row);
-        return self::evaluate($rows,$warningSeconds,$stuckSeconds);
+        return self::evaluate($rows,$warningSeconds,$stuckSeconds,$firstReplyIds);
     }
 
     private static function isPending(array $row): bool

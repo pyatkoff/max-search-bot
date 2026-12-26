@@ -16,6 +16,21 @@ function publicManager3Feed(mixed $value): array
         if (!is_int($count) || $count < 0) return ['ok'=>false];
         $summary[$name] = $count;
     }
+    // Older reports have neither reconciliation. Publish both complete sets
+    // or fail closed, never an apparent zero for unavailable evidence.
+    $keys=[];
+    foreach (['first','unassigned'] as $prefix) {
+        foreach (['total','shown','outside','queued','manual','suspended','unexplained'] as $name) {
+            $keys[]=$prefix.'_'.$name;
+        }
+    }
+    if (array_intersect_key($value,array_flip($keys))) {
+        foreach ($keys as $key) {
+            $count=$value[$key] ?? null;
+            if (!is_int($count) || $count<0) return ['ok'=>false];
+            $summary[$key]=$count;
+        }
+    }
     return $summary;
 }
 
