@@ -65,7 +65,7 @@ final class Manager3SolSeries
             AND c.channel IN ('telegram','max')");
         $q->execute(array_keys($bindings));
         $parts=$params=$contexts=[];
-        $customer=ManagerPreparationEligibility::customerSql('m',$driver);
+        $customer=ManagerPreparationEligibility::customerSql('m',$driver).' AND '.Manager3TurnSignals::notRestartSql('m');
         while($c=$q->fetch(PDO::FETCH_ASSOC)){
             $id=(int)$c['id'];
             $row=$rows[$id];

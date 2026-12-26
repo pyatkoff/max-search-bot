@@ -56,7 +56,7 @@ final class Manager3InboxPriority
             $latestHuman = '(SELECT x.id FROM messages x WHERE x.conversation_id=c.id AND '
                 .ManagerReplyQueueService::humanSql('x',$mysql).' ORDER BY x.id DESC LIMIT 1)';
             require_once __DIR__.'/ManagerPreparationEligibility.php';
-            $human = ManagerPreparationEligibility::customerSql('x',$mysql?'mysql':'sqlite');
+            $human = ManagerPreparationEligibility::customerSql('x',$mysql?'mysql':'sqlite').' AND '.Manager3TurnSignals::notRestartSql('x');
             $input = "(SELECT x.id FROM messages x WHERE x.conversation_id=c.id AND $human ORDER BY x.id DESC LIMIT 1)";
             $links = "LEFT JOIN manager_task_promises p ON p.task_id=lt.id AND p.conversation_id=lt.conversation_id
                 AND p.kind IN ('send_calculation','send_selection')";
@@ -111,7 +111,7 @@ final class Manager3InboxPriority
     {
         $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
         $index=$mysql?' FORCE INDEX (idx_messages_conversation)':'';
-        $human=ManagerPreparationEligibility::customerSql('x',$mysql?'mysql':'sqlite');
+        $human=ManagerPreparationEligibility::customerSql('x',$mysql?'mysql':'sqlite').' AND '.Manager3TurnSignals::notRestartSql('x');
         $parts=$args=$tails=[];
         foreach ($rows as $id=>$row) {
             if (!$row['needed'] || $row['input_id']<=$row['answered']) continue;

@@ -37,9 +37,27 @@ function preparedReplyManager3SolSeries(): void
         $row['queue_reason']==='support'&&$row['latest_message_id']===15&&!empty($row['waiting_since'])&&!isset($row['series_reason']));
     Manager3SolWorker::run($pdo,101,15,$sol);
     preparedReplyCheck('M3 no duplicate call for identical revision',count($calls)===1);
+    $pdo->mutate("UPDATE messages SET direction='inbound',sender_type='customer',text='/start',
+        channel='telegram',metadata_json=$stamp WHERE id=17");
+    $restart=$read();
+    $ideaRow=Manager3InboxSnapshot::read(static fn():int=>1,null,true)['conversations'][0]??[];
+    preparedReplyCheck('M3 a launch keeps the question preview but cannot authorize a draft, shortcut or deferral',
+        $ideaRow['last_preview_text']===$row['last_preview_text']&&!isset($ideaRow['fresh_question'])&&!isset($ideaRow['defer_version']));
+    preparedReplyCheck('M3 a Telegram callback and a textual restart keep the actual unanswered turn on both pages',
+        $restart['queue_reason']==='support'&&$restart['latest_message_id']===15
+        &&$restart['waiting_since']===$row['waiting_since']&&($idea()['reason']??null)==='urgent'&&empty($idea()['ghost']));
+    Manager3SolWorker::run($pdo,101,17,$sol);
+    preparedReplyCheck('M3 a restart is never a new Sol request',count($calls)===1);
     $pdo->mutate("UPDATE messages SET text='Готовы бронировать!' WHERE id=2");
     preparedReplyCheck('M3 even the earliest edit invalidates cached priority',$read()['queue_reason']==='reply');
     preparedReplyCheck('M3 Ideas drops edited series',($idea()['reason']??null)!=='urgent');
+    $pdo->mutate("UPDATE messages SET text='/start campaign' WHERE id=17");
+    Manager3SolWorker::run($pdo,101,15,static function($texts)use(&$projected){
+        $projected=$texts;
+        return ['reason'=>'booking'];
+    });
+    preparedReplyCheck('M3 catch-up excludes launch commands, never their predecessor',
+        count($projected??[])===14&&$read()['queue_reason']==='booking'&&($idea()['reason']??null)==='booking');
     $add(18,'Скиньте ссылку, пожалуйста');
     Manager3SolWorker::run($pdo,101,15,$sol);
     preparedReplyCheck('M3 stale trigger cannot submit newer series',count($calls)===1);
@@ -51,6 +69,10 @@ function preparedReplyManager3SolSeries(): void
     preparedReplyCheck('M3 reassignment invalidates hint',($read()['queue_reason']??null)!=='booking');
     $pdo->mutate("UPDATE conversations SET manager_id=1 WHERE id=101;
         INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel) VALUES(19,101,'outbound','manager','Отправил','telegram')");
+    $add(20,'/start');
+    preparedReplyCheck('M3 a restart after a manager reply cannot resurrect booking or start a model call',
+        $read()['queue_reason']==='review'&&($idea()['reason']??null)!=='booking'&&Manager3SolWorker::run($pdo,101,20,$sol)===0);
+    $pdo->mutate('DELETE FROM messages WHERE id=20');
     $add(20,'Рейс отменили, но нас уже пересадили на другой, помощь не требуется.');
     Manager3SolWorker::run($pdo,101,20,static function($texts)use(&$calls){$calls[]=$texts;return ['reason'=>'resolved'];});
     preparedReplyCheck('M3 explicit resolution removes urgency but never answers the customer',
