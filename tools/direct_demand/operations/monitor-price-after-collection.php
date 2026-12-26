@@ -1583,7 +1583,7 @@ function hook_reconcile_tv630_hold(array &$state,$lock,array $history,string $in
 
 
 /** Claim the collector's existing advisory lock and read its private original receipt. */
-function hook_native_receipt(string $expectedSha,int $now,bool $standing=false,?string &$standingRaw=null):array {
+function hook_native_receipt(string $expectedSha,int $now,bool $standing=false,?string &$standingRaw=null,bool $vitrine=false,?string $retainedRaw=null):array {
     $dir='/var/www/anytoour/data/hotel-price-monitor';
     $path=$dir.'/last-collection.json';
     hook_need(realpath($dir)===$dir&&(fileperms($dir)&077)===0,'hook_native_receipt_path_invalid');
@@ -1604,9 +1604,11 @@ function hook_native_receipt(string $expectedSha,int $now,bool $standing=false,?
     } finally { ob_end_clean(); }
     require_once '/var/www/anytoour/data/www/anytoour.ru/data/db-v1.php';
     $pdo=v2_data_db();
-    hook_need((int)$pdo->query("SELECT GET_LOCK('anytour_top500_monthly_v1',0)")->fetchColumn()===1,'hook_native_collector_busy');
-    // Keep this PDO session alive through the publisher. Process exit releases the lock.
-    $raw=hook_read($path,262144);
+    // Only the old non-standing legacy path depends on the collection lock.
+    // The standing vitrine path pins the verified receipt and table generation.
+    hook_need(!$vitrine||$standing,'hook_native_vitrine_scope');
+    if(!$vitrine)hook_need((int)$pdo->query("SELECT GET_LOCK('anytour_top500_monthly_v1',0)")->fetchColumn()===1,'hook_native_collector_busy');
+    $raw=$retainedRaw??hook_read($path,262144);
     $standingRaw=$standing?$raw:null;
     return $standing
         ? monitor_hook_standalone_receipt($raw,$expectedSha,$now)
@@ -1787,7 +1789,8 @@ try{
         hook_need(preg_match('/\A[a-f0-9]{40}\z/D',$argv[3])===1 && ($standing
             || preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z/D',$argv[4])===1),
             'hook_native_permit_input_invalid');
-        $nativeReceipt=hook_native_receipt($argv[2],$startedAt,$standing,$standingRaw);
+        $retained=$standing?price_minima_read_retained_receipt($argv[2],$argv[5]):null;
+        $nativeReceipt=hook_native_receipt($argv[2],$startedAt,$standing,$standingRaw,$standing,$retained);
         $collectionStartedAt=$nativeReceipt['collection_started_at'];$collectorRunId=$nativeReceipt['collector_run_id'];
         $out['native_receipt']=$nativeReceipt;
     }
@@ -1861,9 +1864,11 @@ try{
         };
         $permitExpiry=hook_measure($out,'writer_permit', $checkWindow);
         if($standing){
-            $preparedMinima=hook_measure($out,'minima_read',fn()=>price_minima_open(
-                $path,$lock,$history,$binding,$nativeReceipt,$feed55Approved,$argv[5]));
-            $out['minima_sha256']=$argv[5];
+            $vitrineGeneration=null;
+            $preparedMinima=hook_measure($out,'minima_read',function()use($path,$lock,$history,$binding,$nativeReceipt,$feed55Approved,$argv,&$vitrineGeneration){
+                return price_minima_open($path,$lock,$history,$binding,$nativeReceipt,$feed55Approved,$argv[5],$vitrineGeneration);
+            });
+            $out['minima_sha256']=$argv[5];$out['vitrine_generation']=$vitrineGeneration;
         }
     }
     if(!$nightly && !$inspect)hook_need(($state['nightly_cycle']['collector_run_id']??null)!==MONITOR_TV1582_RUN
