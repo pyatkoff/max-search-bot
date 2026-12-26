@@ -83,3 +83,94 @@ foreach(['telegram_pending','telegram_verify']as $key)
     copyScopeCheck($pin($child,$state+[$key=>[$copy=>[]]])===null,'pending '.$key);
 unset($state['telegram_confirmed'][$copy]);
 copyScopeCheck($pin($child,$state)===null,'missing original mark');
+
+// A legacy XML redirect is a distinct registered copy, never a native edit.
+require_once __DIR__.'/monitor-price-hook-contract.php';
+function hook_journal(string $op):?array{return $GLOBALS['copyChildren'][$op]??null;}
+class ConversationDb {public static function connection():object{return new stdClass;}}
+class ChannelPostRegistryService {
+    public function publication(int $id):?array{return $GLOBALS['copyPosts'][$id]??null;}
+}
+$roster=array_column(json_decode(gzdecode(file_get_contents(__DIR__.'/monitor-price-expanded-roster-20261111.json.gz')),
+    true,512,JSON_THROW_ON_ERROR)['rows'],null,'tourvisor_hotel_id');
+$legacyCount=0;
+foreach(TelegramCopyRoster::all() as $tv=>$s){
+    if($s['group']!=='legacy')continue;
+    $legacyCount++;
+    $row=$roster[$tv];
+    $bound=monitor_hook_apply_telegram_redirect($row);
+    $binding=$bound['feed_binding'];
+    $route=static fn(array $r)=>monitor_hook_apply_telegram_redirect($r);
+    $hist=['format'=>'anytour-hotel-monitor-prices-v1','identityNamespace'=>'tourvisor','source'=>'scheduled_monitor',
+        'observationWindowHours'=>36,'supplierRequests'=>0,'writes'=>0,
+        'timeBasis'=>'database-relative; stored observation timezone is not asserted',
+        'sourceUrl'=>'https://anytoour.ru/data/hotel-monitor-prices-read-v1.php',
+        'scope'=>['tourvisorHotelIds'=>[$tv],'departureId'=>1,'adults'=>2,'childrenCount'=>0,'currency'=>'RUB',
+            'nightsFrom'=>5,'nightsTo'=>14,'dateFrom'=>'2026-12-24','dateTo'=>'2027-12-31'],
+        'generatedAt'=>gmdate('Y-m-d\TH:i:s\Z',$now),
+        'item'=>['tourvisorHotelId'=>$tv,'state'=>'observed','offers'=>[tg259TestOffer($tv,$now,55500.0)]]];
+    $price=monitor_price_observation($hist,$tv,$now);
+    $op=monitor_price_operation($price);
+    $text=monitor_hook_draft($row['templates']['max'],$price);
+    $plan=['platform'=>'max','message_id'=>'10','publication_id'=>1,'text'=>$text,'monitor_price'=>$price,
+        'post_url'=>$row['posts']['max']];
+    $entry=['plan'=>$plan,'provider_write_attempts'=>1,'state'=>'text_edit_returned','provider_edit_returned'=>true,
+        'max_edit_ack'=>'rejected','edit_request_start_ms'=>$now*1000];
+    $child=$copyChildren[$op]=['operation'=>$op,'manifest_hash'=>str_repeat('a',64),'feed_binding'=>$binding,
+        'monitor_snapshot'=>$hist,'posts'=>[$entry],'configs'=>[]];
+    $hold=['reason'=>'unconfirmed_provider_attempt_unchanged','operation'=>$op,'created_at'=>gmdate('c',$now+1),
+        'evidence_sha256'=>monitor_hook_attempt_evidence_hash($child),'readback'=>['binding'=>$binding,
+            'manifest_hash'=>$child['manifest_hash'],'posts'=>['max'=>['publication_id'=>1,'mid'=>'10',
+                'url'=>$row['posts']['max'],'target'=>hash('sha256',$text)]]]];
+    $rc=['collection_started_at'=>gmdate('c',$now+1800)];
+    $prior=['state'=>'verified','platform'=>'telegram','url'=>$s['url'],'new_version'=>4,'at'=>$now*1000,
+        'record_id'=>hash('sha256','old copy'),'next_hash'=>hash('sha256','copy '.$tv),
+        'tv'=>$tv,'mid'=>$s['mid'],'publication_id'=>$s['publication']];
+    $pub=$copyPosts[$s['publication']]=['publication_id'=>$s['publication'],'channel_id'=>'-1001845835645',
+        'state'=>'sent','platform'=>'telegram','project_key'=>'anytour','version_id'=>4,'external_message_id'=>$s['mid'],
+        'snapshot'=>['post_url'=>$s['url'],'text'=>'copy '.$tv,'metadata'=>['hotel_catalog_id'=>$tv]]];
+    $state=['holds'=>[$tv=>$hold],'telegram_ads'=>['scope'=>TelegramDeliveryRoutes::digest(),'confirmed'=>[$tv=>$prior]]];
+    $gate=null;
+    copyScopeCheck(delivery_legacy_scope($state,$row,$rc,$route,$gate)===null
+        && $gate==='legacy_binding_unverified','native stays held');
+    $f=static function($st,$r,$w,$fn)use($gate){
+        $before=serialize([$st,$r,$w]);
+        $at=delivery_legacy_copy_scope($st,$r,$w,$fn,$gate);
+        copyScopeCheck(serialize([$st,$r,$w])===$before,'no mutations');
+        return $at;
+    };
+    copyScopeCheck($f($state,$row,$rc,$route)===$now+1,'exact held copy');
+    foreach(['telegram_pending','telegram_verify','pending','xml_pending','feed_batch','tv'.$tv.'_hold']as $key)
+        copyScopeCheck($f($state+[$key=>[$tv=>[]]],$row,$rc,$route)===null,'pending');
+    foreach(['pending','held']as $key){
+        $bad=$state;$bad['telegram_ads'][$key][$tv]=true;
+        copyScopeCheck($f($bad,$row,$rc,$route)===null,'ads pending');
+    }
+    foreach(['reason'=>'partial_write_or_readback_unavailable','evidence_sha256'=>'','readback'=>[]]as $key=>$v){
+        $bad=$state;$bad['holds'][$tv][$key]=$v;
+        copyScopeCheck($f($bad,$row,$rc,$route)===null,'uncertain');
+    }
+    foreach(['new_version'=>3,'url'=>$row['posts']['telegram'],'tv'=>1,'mid'=>2,'publication_id'=>5,'next_hash'=>'']as $key=>$v){
+        $bad=$state;$bad['telegram_ads']['confirmed'][$tv][$key]=$v;
+        copyScopeCheck($f($bad,$row,$rc,$route)===null,'prior mismatch');
+    }
+    foreach(['version_id'=>5,'platform'=>'max','external_message_id'=>0,'channel_id'=>10,'snapshot'=>[]]as $key=>$v){
+        $copyPosts[$s['publication']]=[$key=>$v]+$pub;
+        copyScopeCheck($f($state,$row,$rc,$route)===null,'registry mismatch');
+    }
+    $copyPosts[$s['publication']]=$pub;
+    copyScopeCheck($f($state,$row,['collection_started_at'=>$hold['created_at']],$route)===null,'old cycle');
+    copyScopeCheck($f($state,$row,$rc,static fn($r)=>$r)===null,'old XML');
+    $bad=$row;$bad['feed_binding']['destinations']['max']='other';
+    copyScopeCheck($f($state,$bad,$rc,$route)===null,'other binding drift');
+    $copyChildren[$op]['posts'][0]['max_edit_ack']='accepted';
+    $bad=$state;$bad['holds'][$tv]['evidence_sha256']=monitor_hook_attempt_evidence_hash($copyChildren[$op]);
+    copyScopeCheck($f($bad,$row,$rc,$route)===null,'non-refusal');
+    $copyChildren[$op]=$child;
+    $tg=$entry;$tg['plan']['platform']='telegram';$tg['plan']['post_url']=$row['posts']['telegram'];
+    $copyChildren[$op]['posts'][]=$tg;
+    $bad=$state;$bad['holds'][$tv]['evidence_sha256']=monitor_hook_attempt_evidence_hash($copyChildren[$op]);
+    copyScopeCheck($f($bad,$row,$rc,$route)===null,'uncertain Telegram attempt');
+}
+copyScopeCheck($legacyCount===6,'legacy group');
+echo "Six signed legacy copies, native gate unchanged, $checks checks, no writes\n";

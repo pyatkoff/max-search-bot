@@ -693,6 +693,42 @@ function delivery_distinct_observation(array $hold,int $at,array $price):bool {
     return monitor_price_time($price['observed_at'])>$at && monitor_price_operation($price)!==$hold['operation'];
 }
 
+/** Six signed legacy ad copies predate transferred targets. Only the XML
+ * destination may differ. Never hand a native Telegram turn to this path. */
+function delivery_legacy_copy_scope(array $state,array $row,array $receipt,Closure $route,?string &$gate):?int {
+    if($gate!=='legacy_binding_unverified' || !defined('PRICE_TG_ADS_ENABLED') || PRICE_TG_ADS_ENABLED!==true)return null;
+    $tv=$row['tourvisor_hotel_id'];
+    $s=TelegramCopyRoster::all()[$tv]??null;
+    $ads=$state['telegram_ads']??[];
+    $prior=$ads['confirmed'][$tv]??$ads['previous'][$tv]??null;
+    if(($s['group']??null)!=='legacy' || isset($s['hold']) || $s['previous_price']!==true
+        || monitor_hook_transferred_telegram_target($tv)!==null
+        || monitor_hook_legacy_telegram_redirect($tv)!==[$row['posts']['telegram']??null,$s['url']]
+        || ($ads['scope']??null)!==TelegramDeliveryRoutes::digest()
+        || isset($state['xml_pending']) || isset($state['tv'.$tv.'_hold'])
+        || isset($state['telegram_pending'][$tv]) || isset($state['telegram_verify'][$tv])
+        || array_key_exists($tv,$ads['held']??[]) || array_key_exists($tv,$ads['pending']??[])
+        || !is_array($prior) || ($prior['state']??null)!=='verified'
+        || ($prior['platform']??null)!=='telegram' || ($prior['url']??null)!==$s['url']
+        || !is_int($prior['at']??null) || $prior['at']<=0 || !is_int($prior['new_version']??null))return null;
+    try{
+        if(!TelegramDeliveryStore::originalEditor($s) || !TelegramDeliveryRoutes::adRoute($tv,$s['url']))return null;
+        $current=$route($row);
+        if($current!==monitor_hook_apply_telegram_redirect($row))return null;
+        $post=delivery_route_publication($tv,$s['publication'],$ads);
+        monitor_hook_check_transferred_telegram_target($post,$tv,[$row['posts']['telegram'],$s['url'],$s['publication'],$s['mid']]);
+        if(($post['version_id']??null)!==$prior['new_version'] || !is_string($post['snapshot']['text']??null)
+            || ($prior['next_hash']??null)!==hash('sha256',$post['snapshot']['text']))return null;
+        if(!array_key_exists('record_id',$prior))tg218Promoted($s,$prior,$post['version_id']);
+        elseif(($prior['tv']??null)!==$tv || ($prior['mid']??null)!==$s['mid']
+            || ($prior['publication_id']??null)!==$s['publication']
+            || !preg_match('/\A[a-f0-9]{64}\z/D',$prior['record_id']??''))return null;
+    }catch(RuntimeException|TypeError|JsonException){return null;}
+    // Same immutable child, exact redirected binding, unchanged refusal or
+    // recheck proof and a newer collection. No second redirect is possible.
+    return delivery_legacy_scope($state,$current,$receipt,null,$gate);
+}
+
 /** An old MAX hold must not re-block a completed current Telegram operation.
  * This is only receipt classification for an existing exact post. It gives no
  * permission to resend, rewrite a price mark, clear a hold or edit a copy. */
@@ -1060,7 +1096,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     }
     $route=delivery_route_reader($cutoff,$liveFeeds,
         $liveXml && defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED ? ($state['telegram_ads']??[]) : []);
-    $xmlBuffer=[];$expiryEntries=[];
+    $xmlBuffer=[];$expiryEntries=[];$legacyCopies=[];
     $scans=array_chunk(array_slice($roster,0,$scanLimit),25);
     foreach($scans as $pos=>$rows){
         if(time()>=$cutoff){$out['bounded_pass_stopped']=true;break;}
@@ -1071,6 +1107,10 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             if(delivery_held($state,$tv)){
                 $gate=null;
                 $at=delivery_legacy_scope($state,$row,$receipt,$route,$gate);
+                if($at===null && $gate==='legacy_binding_unverified' && $liveXml && $xmlReady && $liveFeeds){
+                    $at=delivery_legacy_copy_scope($state,$row,$receipt,$route,$gate);
+                    if($at!==null)$legacyCopies[$tv]=true;
+                }
                 if($at===null){$scopeGates[$tv]=$gate??'legacy_gate_unknown';continue;}
                 $scoped[$tv]=$at;
             }
@@ -1223,6 +1263,10 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             $registry=new ChannelPostRegistryService(ConversationDb::connection());
             delivery_confirm_telegram($tv,$registry,$state,$lock,$out,true);
         },$out,'prior_telegram',$tv);
+    }
+    if($legacyCopies){
+        $queue=array_diff_key($queue,$legacyCopies);
+        $out['channel_delivery']['legacy_copy_only']=array_keys(array_intersect_key($maxOnly,$legacyCopies));
     }
     $queue=delivery_order_telegram($queue,$state,$receipt);
     if($separate){
