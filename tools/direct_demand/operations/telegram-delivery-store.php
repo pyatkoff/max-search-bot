@@ -2,12 +2,85 @@
 declare(strict_types=1);
 require_once __DIR__.'/telegram-delivery-routes.php';
 
+// Only raised *before* entering the edit transport. A lost edit reply never takes this path.
+final class TelegramOriginalPreflight extends RuntimeException {}
+
 /** SQL and provider adapter for an existing, version-bound caption. No sender, create or upload path. */
 final class TelegramDeliveryStore
 {
     private const CHANNELS=[6=>['anytour','-1001845835645'],10=>['any_toour','-1002262666616']];
     private const ROOT='/var/www/anytoour/data/channel-post-operations';
     private const MAX_BYTES=262144;
+
+
+    // Prior approved anyru_bot edits, keyed by TVID => [channel message, registry publication].
+    // These are a subset of the pinned copy roster, never a new address or a fallback.
+    private const ORIGINAL_EDITOR=[
+        139=>[905,3725],174=>[1792,3575],195=>[952,3752],231=>[969,3754],237=>[1021,3916],
+        240=>[501,3683],262=>[1080,3904],266=>[1003,3757],280=>[292,3875],287=>[964,3799],
+        288=>[1128,3772],293=>[249,3713],302=>[972,3800],358=>[328,3701],371=>[1037,3758],
+        393=>[1083,3702],408=>[997,3710],416=>[1051,3759],435=>[906,3726],441=>[1001,3801],
+        456=>[476,3876],465=>[1052,3760],466=>[925,3736],483=>[603,3773],497=>[1057,3761],
+        513=>[908,3727],599=>[995,3802],632=>[955,3803],706=>[355,3804],713=>[731,3774],
+        768=>[516,3775],932=>[1059,3762],948=>[1087,3763],954=>[1055,3805],955=>[1095,3806],
+        961=>[971,3897],964=>[1110,3764],975=>[1131,3765],996=>[1063,3768],1013=>[920,3766],
+        1014=>[1604,3823],1015=>[1526,3920],1026=>[676,3922],1032=>[1069,3807],1033=>[698,3888],
+        1035=>[610,3785],1055=>[1090,3808],1067=>[1066,3809],1096=>[743,3885],1100=>[1072,3810],
+        1105=>[1018,3786],1142=>[1081,3811],1143=>[738,3889],1149=>[890,3887],1151=>[1102,3812],
+        1196=>[860,3891],1246=>[885,3892],1257=>[865,3886],1258=>[418,3893],1260=>[288,3703],
+        1273=>[1098,3687],1334=>[664,3814],1336=>[1032,3815],1354=>[453,3894],1362=>[950,3909],
+        1402=>[1085,3830],1420=>[769,3890],1421=>[1076,3816],1429=>[1125,3817],1433=>[1314,3898],
+        1451=>[702,3787],1456=>[919,3895],1494=>[647,4159],1569=>[674,3884],1649=>[882,3919],
+        1702=>[953,3910],1716=>[1250,3921],1959=>[526,3831],1960=>[578,3788],1963=>[587,3901],
+        1972=>[316,3715],2470=>[914,3728],2490=>[912,3877],2588=>[346,3716],2651=>[605,3925],
+        2673=>[1534,3926],3415=>[755,3789],4060=>[916,3820],4091=>[1092,3769],4270=>[911,3790],
+        8020=>[839,3821],8094=>[567,3870],12111=>[23,3623],12119=>[1039,3905],13872=>[842,3873],
+        13873=>[774,3874],14140=>[909,3829],17595=>[862,3700],21475=>[445,3900],24909=>[372,3717],
+        26044=>[1528,3906],28326=>[967,3896],28448=>[1434,3917],28460=>[1570,3778],28512=>[1461,3927],
+        32322=>[1603,3822],32575=>[596,3902],37668=>[402,3630],42647=>[957,3878],43689=>[884,3723],
+        47025=>[901,3724],51238=>[431,3791],54605=>[892,3779],55828=>[1121,3923],56092=>[915,3729],
+        57028=>[626,3719],59114=>[917,3730],63191=>[918,3731],63833=>[1093,3924],64895=>[993,3601],
+        64914=>[938,3780],65877=>[646,3720],66150=>[1736,3907],70030=>[982,3686],73055=>[927,3690],
+        74503=>[474,3633],75100=>[1380,3770],77914=>[924,3733],78905=>[1510,3899],79071=>[846,3792],
+        82106=>[983,3781],82606=>[48,3625],85417=>[737,3793],88750=>[926,3918],107938=>[783,3782],
+        108146=>[937,3908],112914=>[876,3903],
+    ];
+
+    public static function originalEditor(array $s):bool
+    {
+        $pin=self::ORIGINAL_EDITOR[$s['tv']]??null;
+        if($pin===null)return false;
+        tg279Need($s['cid']===6 && !isset($s['hold']) && [$s['mid'],$s['publication']]===$pin
+            && (TelegramCopyRoster::all()[$s['tv']]??null)===$s,'original_binding');
+        return true;
+    }
+
+    public static function originalCaption(array $s,array $plan):array
+    {
+        $body=['chat_id'=>self::CHANNELS[6][1],'message_id'=>$s['mid'],'caption'=>$plan['caption'],
+            'caption_entities'=>$plan['caption_entities'],'reply_markup'=>$plan['reply_markup']];
+        tg279Need(self::originalEditor($s) && $plan['publication_id']===$s['publication']
+            && TelegramPriceCaption::allows($body),'original_caption');
+        return $body;
+    }
+
+    private static function originalReady(array $channel):void
+    {
+        tg279Need(($channel['platform']??null)==='telegram' && ($channel['bot_key']??null)==='anyru_bot'
+            && ($channel['canonical_bot_username']??null)==='anyru_bot' && ($channel['bot_url']??null)==='https://t.me/anyru_bot'
+            && (string)($channel['channel_id']??'')===self::CHANNELS[6][1],'original_channel');
+        $matched=false;
+        $read=static function(string $platform,string $method,string $path,array $query,?array $body)use(&$matched):array{
+            tg279Need($platform==='telegram' && $method==='POST' && $query===[]
+                && in_array($path,['getMe','getChatMember','getChat'],true)
+                && ($path==='getMe' || (string)($body['chat_id']??'')===self::CHANNELS[6][1]),'original_read');
+            $result=ChannelPostApiTransport::buttonRequest($platform,$method,$path,$query,$body);
+            if($path==='getChat')$matched=strtolower((string)($result['data']['result']['username']??''))===self::CHANNELS[6][0];
+            return $result;
+        };
+        $proof=(new ChannelPostButtonTransport($read))->verifyChannel($channel);
+        tg279Need($matched && ($proof['state']??null)==='ready' && ($proof['receipt']['write_attempts']??null)===0,'original_rights');
+    }
 
     public static function records(PDO $db,array $scope):array
     {
@@ -156,6 +229,12 @@ SQL);
         $q->closeCursor();
         tg279Need(count($actors)===1 && $actors[0]['login']==='Manager' && (int)$actors[0]['id']===2,'telegram_publisher_acl');
         $actor=(int)$actors[0]['id'];
+        if(self::originalEditor($s)){
+            tg279Need((int)$row['publication_id']===$s['publication'] && class_exists(TelegramPriceCaption::class)
+                && method_exists(ChannelPostApiTransport::class,'captionRequest'),'original_unavailable');
+            self::originalReady($p['channel']);
+            return ['original'=>true,'channel'=>$p['channel'],'s'=>$s,'row'=>$row];
+        }
         $status=$connection->status($actor);
         tg279Need($status['configured']===true && $status['username']==='ANYTOURBOT_bot'
             && is_int($status['version']) && $status['version']>0,'telegram_publisher_unavailable');
@@ -253,10 +332,26 @@ SQL);
             && (TelegramDeliveryRoutes::additional()[$plan['tv']]??null)===$s,'telegram_plan_identity');
         $body=array_intersect_key($plan,array_flip(['caption','caption_entities','reply_markup']));
         if($s['cid']===6){
-            tg279Need(($publisher['s']??null)===$s && time()+55<min($deadline,tg279Epoch($plan['expires_at'])),
+            tg279Need(($publisher['s']??null)===$s && (!empty($publisher['original']) || time()+55<min($deadline,tg279Epoch($plan['expires_at']))),
                 'telegram_publisher_context');
             $exact=['chat_id'=>$channel,'message_id'=>$s['mid'],'caption'=>$plan['caption'],
                 'caption_entities'=>$plan['caption_entities'],'reply_markup'=>$plan['reply_markup']];
+            $original=self::originalEditor($s);
+            tg279Need(($publisher['original']??false)===$original,'original_editor_changed');
+            if($original){
+                try{
+                    tg279Need(time()+55<min($deadline,tg279Epoch($plan['expires_at'])),'telegram_expiring');
+                    tg279Need(self::originalCaption($s,$plan)===$exact,'original_caption');
+                    self::originalReady($publisher['channel']);
+                    $fresh=self::records(ConversationDb::connection(),[$s['tv']=>$s])[$s['tv']][0];
+                    self::assertCurrent($s,$publisher['row'],$plan,$fresh);
+                    tg279Need(time()+55<min($deadline,tg279Epoch($plan['expires_at'])),'telegram_expiring');
+                }catch(RuntimeException|JsonException|TypeError $failure){
+                    throw new TelegramOriginalPreflight('original_preflight',0,$failure);
+                }
+                return ChannelPostApiTransport::captionRequest('telegram',$channel,(string)$s['mid'],
+                    array_intersect_key($exact,array_flip(['caption','caption_entities','reply_markup'])));
+            }
             $binding=$publisher['binding'];
             return (new AnyTourPublisherBotConnection())->withPublisherPriceCaption(
                 $publisher['actor'],$binding['credential_version'],$exact,
