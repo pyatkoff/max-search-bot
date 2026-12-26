@@ -63,7 +63,7 @@ function price_vitrine_pin_ready(array $ids,int $now,callable $readHead,callable
 function price_vitrine_db_snapshot(PDO $db,array $ids,int $now):array {
     $store='/var/www/anytoour/data/hotel-price-minima-v2/hotel-price-minima-store-v2.php';
     if(realpath($store)!==$store||is_link($store)||!is_file($store)
-        ||hash_file('sha256',$store)!=='c976a053d1ba18f80783660c23e8c484f28c5e94044797ec4e1784aeb7f886ed')
+        ||hash_file('sha256',$store)!=='97643f593d2546ecaa0e0fa6524d7aec912fbd801a642317ec02e66285aa353e')
         throw new RuntimeException('vitrine_store_unavailable');
     require_once $store;
     return price_vitrine_pin_ready($ids,$now,
