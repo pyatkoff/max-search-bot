@@ -4,6 +4,15 @@ declare(strict_types=1);
 /** Presentation hints for one current customer turn. No history or delivery decisions. */
 final class Manager3TurnSignals
 {
+    /** Telegram may persist /start as an ordinary message. Ignore only the
+     * command or a single launch token, without moving the reply frontier. */
+    public static function notRestartSql(string $alias): string
+    {
+        if(!in_array($alias,['m','x','h','t','last_input'],true))throw new InvalidArgumentException('invalid_message_alias');
+        $text="LOWER(TRIM(REPLACE(REPLACE(REPLACE(COALESCE($alias.text,''),'\t',' '),'\n',' '),'\r',' ')))";
+        return "($text<>'/start' AND (SUBSTR($text,1,7)<>'/start ' OR INSTR(TRIM(SUBSTR($text,8)),' ')>0))";
+    }
+
     private static function directText(string $text, array $metadata): string
     {
         // The extra character indicates a clipped turn. Its omitted tail could reverse the meaning.

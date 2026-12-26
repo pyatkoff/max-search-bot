@@ -25,7 +25,8 @@ final class Manager3SolWorker
         $mysql=$driver==='mysql';
         $needed=ManagerReplyQueueService::neededSql('c',$mysql,$mysql&&ManagerReplyQueueService::supportsCorrelatedBoundary($pdo));
         $answered=ManagerReplyQueueService::answeredThroughSql('c',$mysql);
-        $last=ManagerPreparationEligibility::latestSql('c.id',$driver);
+        $customer=ManagerPreparationEligibility::customerSql('m',$driver).' AND '.Manager3TurnSignals::notRestartSql('m');
+        $last="(SELECT MAX(m.id) FROM messages m WHERE m.conversation_id=c.id AND $customer)";
         $q=$pdo->prepare("SELECT c.id,c.manager_id,c.status,c.channel,$last AS input_id,$answered AS answered,
             CASE WHEN $needed THEN 1 ELSE 0 END AS needed FROM conversations c WHERE c.id=?");
         $q->execute([$cid]);
@@ -46,7 +47,7 @@ final class Manager3SolWorker
             $text=trim($m['text']??'');
             if(($meta['type']??'message')!=='message'||!empty($meta['forwarded'])||!empty($meta['forward_origin'])
                 ||!empty($meta['is_forwarded'])||(!empty($meta['linked_message'])&&($meta['linked_message']['type']??null)!=='reply')
-                ||$text===''||str_starts_with($text,'📎 ')||preg_match('~^/start(?:\s|$)~iu',$text)){
+                ||$text===''||str_starts_with($text,'📎 ')||preg_match('~^/start(?:\s+\S+)?\s*$~iu',$text)){
                 if((int)$m['id']===array_key_last($series))return null;
                 $texts[]='[нет прямого текста]';
                 continue;
@@ -95,7 +96,7 @@ final class Manager3SolWorker
         $cursor=$pdo->query("SELECT after_id,version FROM manager_preparation_cursors WHERE $key")->fetch(PDO::FETCH_ASSOC);
         $before=(int)($cursor['after_id']??0);
         $driver=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
-        $customer=ManagerPreparationEligibility::customerSql('m',$driver);
+        $customer=ManagerPreparationEligibility::customerSql('m',$driver).' AND '.Manager3TurnSignals::notRestartSql('m');
         $stop=hrtime(true)+800_000_000;
         // Bound the primary-key scan even in an installation with very few open conversations.
         $q=$pdo->prepare("SELECT recent.id,c.id AS eligible,SUBSTR(m.metadata_json,1,4097) AS metadata_json

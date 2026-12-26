@@ -118,10 +118,12 @@ final class Manager3IdeaSignals
         $allowed = array_column($rows,null,'id');
         $ids = self::slots($allowed);
         $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
-        $human = ManagerReplyQueueService::humanSql('h',$mysql);
+        $human = ManagerReplyQueueService::humanSql('h',$mysql).' AND '.Manager3TurnSignals::notRestartSql('h');
+        $ordinary = Manager3TurnSignals::notRestartSql('t');
         $resolved = ManagerReplyQueueService::answeredThroughSql('c',$mysql);
         $open = Manager3ReadAccess::openPredicate($pdo);
         $q = $pdo->prepare("SELECT c.id,c.manager_id,c.customer_id,c.channel,c.source_id,c.customer_channel_id,
+                CASE WHEN t.direction='inbound' AND t.sender_type='customer' AND NOT $ordinary THEN 1 ELSE 0 END AS restart,
                 t.id latest_message_id,SUBSTR(m.text,1,241) input_prefix,SUBSTR(m.metadata_json,1,16385) metadata_json
             FROM conversations c JOIN messages t ON t.id=(SELECT l.id FROM messages l
                 WHERE l.conversation_id=c.id ORDER BY l.id DESC LIMIT 1)
@@ -139,6 +141,9 @@ final class Manager3IdeaSignals
             if (!is_array($meta)) continue;
             $out[$id] = self::intent((string)$row['input_prefix'],$meta)
                 + ['input_at'=>ConversationRecordClock::read($row['metadata_json'])];
+            if ($row['restart'] && ($meta['type']??'message')==='message' && empty($meta['is_deleted']) && empty($meta['is_bot'])) {
+                $out[$id]['idea_preview']=mb_substr((string)$row['input_prefix'],0,240,'UTF-8');
+            }
         }
         return $out;
     }

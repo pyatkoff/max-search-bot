@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/Manager3ReadAccess.php';
+require_once __DIR__.'/Manager3TurnSignals.php';
 require_once __DIR__.'/ManagerReplyQueueService.php';
 
 /** Read-only reply and task evidence for an already admitted Manager3 page. */
@@ -43,7 +44,7 @@ final class Manager3IdeaObligations
         $since = ManagerReplyQueueService::pendingWaitStartedSql('page', $mysql, $materialize, $mysql && $materialize);
         $suspended = ManagerDeliveryStateService::activeSuspensionSql('page');
         if (!$mysql) $suspended = str_replace('JSON_UNQUOTE(', '(', $suspended);
-        $human = ManagerReplyQueueService::humanSql('last_input', $mysql);
+        $human = ManagerReplyQueueService::humanSql('last_input', $mysql).' AND '.Manager3TurnSignals::notRestartSql('last_input');
         // A stale promise is still a contact restriction, but must never mask
         // a current task for the same dialogue. Rank it behind all live work.
         $stale = '';
