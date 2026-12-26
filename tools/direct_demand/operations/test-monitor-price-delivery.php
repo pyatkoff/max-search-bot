@@ -13,6 +13,28 @@ $tv=(int)$hotel['tourvisorHotelId'];
 $row=array_column($rows,null,'tourvisor_hotel_id')[$tv];
 $snapshot=$hotel['source'];$now=strtotime($snapshot['generatedAt']);
 $price=monitor_price_observation($snapshot,$tv,$now);
+// Completed current Telegram operation is not an edit request or a reason to block XML.
+$existingUrl=$row['posts']['telegram'];
+$existingMid=substr($existingUrl,strrpos($existingUrl,'/')+1);
+$existingReceipt=['platform'=>'telegram','post_url'=>$existingUrl,'message_id'=>$existingMid,
+    'existing_message_reused'=>true,'body_photo_button_verified'=>true,'publication_id'=>10,'version_id'=>2,'previous_version_id'=>1,
+    'monitor_price'=>array_intersect_key($price,array_flip(['record_id','observed_at','price']))];
+$existingChild=['operation'=>monitor_price_operation($price),'complete'=>true,'posts'=>[['state'=>'confirmed','receipt'=>$existingReceipt]]];
+hook_need(delivery_completed_current_telegram($row,$price,$existingChild),'completed_current_telegram_blocked');
+foreach(['post_url'=>'https://t.me/anytour/1','message_id'=>'wrong','existing_message_reused'=>false,'body_photo_button_verified'=>false,'publication_id'=>0,'version_id'=>1,'previous_version_id'=>2,'platform'=>'max'] as $field=>$value){
+    $bad=$existingChild;$bad['posts'][0]['receipt'][$field]=$value;
+    hook_need(!delivery_completed_current_telegram($row,$price,$bad),'unsafe_current_receipt_admitted');
+}
+foreach(['record_id'=>str_repeat('f',64),'price'=>$price['price']+1,'observed_at'=>'2020-01-01T00:00:00Z'] as $field=>$value){
+    $bad=$existingChild;$bad['posts'][0]['receipt']['monitor_price'][$field]=$value;
+    hook_need(!delivery_completed_current_telegram($row,$price,$bad),'different_current_offer_admitted');
+}
+$bad=$existingChild;$bad['complete']=false;hook_need(!delivery_completed_current_telegram($row,$price,$bad),'unresolved_admitted');
+$bad=$existingChild;$bad['terminal']=['state'=>'abandoned_before_write'];hook_need(!delivery_completed_current_telegram($row,$price,$bad),'abandoned_admitted');
+$bad=$existingChild;$bad['posts'][]=$bad['posts'][0];hook_need(!delivery_completed_current_telegram($row,$price,$bad),'duplicate_existing_telegram');
+$bad=$existingChild;$bad['operation']='different';hook_need(!delivery_completed_current_telegram($row,$price,$bad),'different_old_operation_admitted');
+echo "Completed current Telegram receipt no longer blocks independent readback; unknown and mismatched proofs refused\n";
+
 // MAX2 and the publisher must agree on calendar days in every runtime zone.
 $zone=date_default_timezone_get();
 try {
