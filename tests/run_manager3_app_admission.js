@@ -182,6 +182,8 @@ async function main() {
     change(s);
     await assert.rejects(s.authorize(),{code},String(change));
   }
+  await require('./manager3_inspect_origin_2124_cases')();
+  require('./manager3_inspect_evidence_2124_cases');
   await require('./manager3_operation_cases')({setup,result,f});
   await require('./manager3_observed_2079_cases')();
   await require('./manager3_observed_2124_cases')();
