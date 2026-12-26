@@ -4,6 +4,21 @@ declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
+// Use the same projection at collection, composition and publication. A real
+// coverage defect has counts. A failed or incomplete probe cannot invent them.
+function publicManager3Feed(mixed $value): array
+{
+    if (!is_array($value) || !is_bool($value['ok'] ?? null)) return ['ok'=>false];
+    $summary = ['ok'=>$value['ok']];
+    foreach (['open','eligible','forecasted','baseline','missing_forecast','pending','covered_pending',
+        'active','deferred','excluded','assigned_pending','owner_missing','missing','duplicates','pages'] as $name) {
+        $count = $value[$name] ?? null;
+        if (!is_int($count) || $count < 0) return ['ok'=>false];
+        $summary[$name] = $count;
+    }
+    return $summary;
+}
+
 /**
  * Remove customer/operator identifiers and per-conversation evidence before a
  * diagnostic document is committed to the public diagnostics branch.
@@ -40,10 +55,13 @@ function sanitizePublicDiagnosticValue($value)
     foreach ($value as $key => $item) {
         if (is_string($key) && publicDiagnosticSensitiveKey($key)) continue;
         if (is_string($key) && is_array($item) && publicDiagnosticSensitiveCollectionKey($key)) continue;
-        $out[$key] = sanitizePublicDiagnosticValue($item);
+        $out[$key] = is_string($key) && strtolower(trim($key)) === 'manager3_feed'
+            ? publicManager3Feed($item) : sanitizePublicDiagnosticValue($item);
     }
     return $out;
 }
+
+if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__) return;
 
 try {
     $path = (string)($argv[1] ?? '');

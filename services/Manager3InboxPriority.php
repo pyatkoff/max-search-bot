@@ -105,7 +105,7 @@ final class Manager3InboxPriority
     /** Look behind short acknowledgements and clarifications, never across the reply frontier.
      *  One bounded batch only for affected rows. A substantive update, including
      *  a refusal or a file, supersedes earlier intent. */
-    private static function beforeCourtesy(PDO $pdo,array &$rows): void
+    public static function beforeCourtesy(PDO $pdo,array &$rows): void
     {
         $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
         $index=$mysql?' FORCE INDEX (idx_messages_conversation)':'';

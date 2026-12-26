@@ -7,17 +7,20 @@ require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/ManagerCustomerAvatarService.php';
 require_once __DIR__.'/ManagerCallbackPresentationService.php';
 
-/** One ranked, read-only first page. No personal filters, tickets, drafts or read receipts. */
+/** Read-only Dialogues or paginated Ideas. No drafts or read receipts. */
 final class Manager3InboxSnapshot
 {
-    public static function fromSession(string $csrf): ?array
+    public const DEFERRAL_SECONDS = 900;
+
+    public static function fromSession(string $csrf, bool $ideas=false, int $page=1, ?int $target=null): ?array
     {
         $sessionActor = Manager3ReadAccess::sessionActor($csrf);
-        return $sessionActor ? self::read($sessionActor) : null;
+        return $sessionActor ? self::read($sessionActor, null, $ideas, $page, $target) : null;
     }
 
     /** @param Closure():int $sessionActor Trusted session adapter, never request input. */
-    public static function read(Closure $sessionActor, ?ManagerCustomerAvatarService $avatars=null): ?array
+    public static function read(Closure $sessionActor, ?ManagerCustomerAvatarService $avatars=null,
+        bool $ideas=false, int $page=1, ?int $target=null): ?array
     {
         try {
             ProjectAccessService::initializeReadOnly();
@@ -30,56 +33,184 @@ final class Manager3InboxSnapshot
             // Check the unlocked session before reading any conversation and again after I/O.
             if ($sessionActor() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) return null;
             $now = time();
-            $visible = self::page($pdo,$actor,$role,$now);
-            $names = self::names($pdo,array_values(array_unique(array_column($visible,'customer_id'))));
+            $cutoff = gmdate('Y-m-d H:i:s', $now);
+            $pagination = [];
+            if ($ideas) {
+                require_once __DIR__.'/Manager3IdeaFeed.php';
+                $visible = Manager3IdeaFeed::page($pdo, $actor, $role, $cutoff, $page, $pagination);
+                $more = $pagination['ideas_total'] > $pagination['ideas_page'] * 100;
+            } else {
+                // A write rechecks one previously admitted Ideas turn, even
+                // when it is outside the first page of Dialogues.
+                $visible = $target === null ? self::page($pdo, $actor, $role, $now)
+                    : self::batch($pdo, $actor, $role, $now, 0, [$target]);
+                $more = count($visible) > 100;
+                $visible = self::withDeferrals($pdo, $actor, $role, $visible, $now, false);
+                $names = self::names($pdo, array_values(array_unique(array_column($visible, 'customer_id'))));
+            }
             $portraits = ($avatars ?? new ManagerCustomerAvatarService())->cachedThumbnails($visible);
-            // Revalidate the chosen page after the unlocked I/O, including the actual
-            // message, manual resolution, task owner, deadline and same-second edits.
+            // Revalidate the chosen page after the unlocked wait. Dialogue and
+            // Ideas orderings differ but both recheck the exact selected turn.
             if ($sessionActor() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) return null;
-            $ids = array_column($visible,'id');
-            if ($ids) {
-                $fresh = self::batch($pdo,$actor,$role,$now,0,$ids);
-                $expected = array_column($visible,null,'id');
+            if ($ideas) {
+                if (!Manager3IdeaFeed::stillOpen($pdo, $visible, $actor, $role, $cutoff)) return null;
+            } elseif ($visible) {
+                $fresh = self::batch($pdo, $actor, $role, $now, 0, array_column($visible,'id'));
+                $fresh = self::withDeferrals($pdo, $actor, $role, $fresh, $now, false);
+                $expected = array_column($visible, null, 'id');
                 ksort($expected);
-                if (array_column($fresh,null,'id') !== $expected) return null;
+                if (array_column($fresh, null, 'id') !== $expected) return null;
             }
             if ($pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) return null;
             $rows = [];
-            $today = (new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone(ManagerAvailabilityService::BUSINESS_TIMEZONE));
-            $yesterday = $today->modify('-1 day')->setTime(0,0);
-            $tomorrow = $today->modify('+1 day')->setTime(0,0);
-            foreach (array_slice($visible,0,100) as $row) {
-                if (!array_key_exists($row['customer_id'],$names)) return null;
+            if (!$ideas) {
+                $today = (new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone(ManagerAvailabilityService::BUSINESS_TIMEZONE));
+                $yesterday = $today->modify('-1 day')->setTime(0,0);
+                $tomorrow = $today->modify('+1 day')->setTime(0,0);
+                $visible = array_slice($visible, 0, 100);
+            }
+            foreach ($visible as $row) {
                 $reason = $row['due'] !== null ? 'task_due' : ($row['manager_id'] === null ? 'unassigned' : 'recent');
-                $next = $row['next_action'];
+                if ($ideas) {
+                    $next = $row['idea_next'];
+                    $turn = $row['turn'];
+                    [$preview, $reply] = self::preview($row);
+                    if ($turn === null && isset($row['idea_preview'])) $preview = mb_substr($row['idea_preview'],0,240,'UTF-8');
+                    $name = $row['display_name'];
+                } else {
+                    if (!array_key_exists($row['customer_id'], $names)) return null;
+                    $next = $row['next_action'];
+                    $turn = $row['message_id'];
+                    if ($target !== null && $turn !== $row['tail_id']) continue;
+                    $preview = $row['preview'];
+                    $name = $names[$row['customer_id']];
+                }
                 $entry = ['id'=>(int)$row['id'], 'project_key'=>'anytour', 'channel'=>$row['channel'],
-                    'display_name'=>$names[$row['customer_id']], 'last_preview_text'=>$row['preview'],
-                    'priority_reason'=>$reason, 'next_action'=>$next, 'queue_reason'=>$row['queue_reason']];
-                if ($row['since']!==null) $entry['waiting_since']=gmdate('Y-m-d\TH:i:s\Z',$row['since']);
+                    'display_name'=>$name, 'last_preview_text'=>$preview, 'priority_reason'=>$reason, 'next_action'=>$next];
+                if (!$ideas) {
+                    $entry['queue_reason'] = $row['queue_reason'];
+                    if ($row['since'] !== null) $entry['waiting_since'] = gmdate('Y-m-d\TH:i:s\Z', $row['since']);
+                }
                 // A legacy DATETIME has a calendar date, but its offset is unknown.
                 $recorded = ConversationRecordClock::read($row['metadata_json']);
                 if ($recorded !== null) $entry['recorded_at'] = gmdate('Y-m-d\TH:i:s\Z', $recorded);
                 elseif (is_string($row['created_at'])) $entry['message_day'] = substr($row['created_at'], 0, 10);
                 if ($row['due'] !== null) $entry['task_due_at'] = str_replace(' ', 'T', $row['due']).'Z';
-                // Older clients understand these two hints, but the server owns the order.
-                $recent = $recorded!==null
-                    ? $recorded>=$yesterday->getTimestamp() && $recorded<=$now
-                    : $row['last_message_at']>=$yesterday->format('Y-m-d H:i:s') && $row['last_message_at']<$tomorrow->format('Y-m-d H:i:s');
-                if ($recent && $next==='reply' && $row['message_id'] && $row['queue_reason']!=='courtesy') {
-                    $entry['fresh_question'] = true;
+                if ($ideas) {
+                    $entry['idea'] = $row['idea'];
+                    // An interrupted turn can explain priority but cannot
+                    // authorize a shortcut, draft or deferral.
+                    if ($next === 'reply' && $reply && (int)$turn === (int)$row['message_id']) {
+                        $entry['fresh_question'] = true;
+                        $entry += $row['deferral'] ?? [];
+                    }
+                } else {
+                    $recent = $recorded !== null ? $recorded >= $yesterday->getTimestamp() && $recorded <= $now
+                        : $row['last_message_at'] >= $yesterday->format('Y-m-d H:i:s')
+                            && $row['last_message_at'] < $tomorrow->format('Y-m-d H:i:s');
+                    if ($recent && $next === 'reply' && $turn && $row['queue_reason'] !== 'courtesy') {
+                        $entry['fresh_question'] = true;
+                    }
+                    if ($next === 'task' && $row['due'] >= gmdate('Y-m-d H:i:s',$now-86400)) $entry['fresh_deadline'] = true;
+                    $entry += $row['deferral'] ?? [];
                 }
-                if ($next==='task' && $row['due']>=gmdate('Y-m-d H:i:s',$now-86400)) $entry['fresh_deadline'] = true;
-                // An identical question sent again is a new turn. No extra query.
-                if ($next === 'reply' && (int)$row['message_id'] > 0 && (int)$row['message_id'] <= 9007199254740991) {
-                    $entry['latest_message_id'] = (int)$row['message_id'];
+                if ($next === 'reply' && (int)$turn > 0 && (int)$turn <= 9007199254740991) {
+                    $entry['latest_message_id'] = (int)$turn;
                 }
                 if (isset($portraits[$entry['id']])) $entry['portrait']=$portraits[$entry['id']];
                 $rows[]=$entry;
             }
-            return ['ok'=>true, 'viewer_id'=>$actor, 'has_more'=>count($visible)>100, 'conversations'=>$rows];
+            return ['ok'=>true, 'viewer_id'=>$actor, 'has_more'=>$more, 'conversations'=>$rows] + $pagination;
+        } catch (Manager3IdeaChanged $changed) {
+            if (Manager3ReadAccess::role($actor) !== $role) return null;
+            throw $changed;
         } catch (Throwable $ignored) {
             return null;
         }
+    }
+
+    /** Read preferences before truncating a ranked batch, without loading previews for the whole queue. */
+    public static function withDeferrals(PDO $pdo, int $actor, string $role, array $ranked, int $now, bool $ideas=true): array
+    {
+        $positions = $ids = [];
+        foreach ($ranked as $i=>$row) {
+            if ($row['manager_id'] === null || $row['due'] !== null) continue;
+            if ($ideas) {
+                if ($row['idea_next'] !== 'reply' || $row['task_id'] !== null || $row['urgent_signal']
+                    || $row['idea']['reason'] === 'urgent' || isset($row['idea']['at'])) continue;
+                $turn = $row['turn'];
+                $tail = $row['latest_message_id'];
+            } else {
+                if ($row['next_action'] !== 'reply') continue;
+                $turn = $row['message_id'];
+                $tail = $row['tail_id'];
+            }
+            if ((int)$turn < 1 || (int)$turn > 9007199254740991 || (int)$turn !== (int)$tail) continue;
+            $ids[] = $turn;
+            $positions[$row['id']] = $i;
+        }
+        if (!$ids) return $ranked;
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $columns = self::messageColumns($pdo);
+        // Ideas has already excluded every current task. Keep the legacy
+        // fingerprint of the next visible deadline for the ordinary inbox.
+        $owner = $role === 'manager' ? ' AND lt.assigned_manager_id=?' : '';
+        $deadline = $ideas ? 'NULL' : "(SELECT MIN(lt.due_at_utc) FROM lead_tasks lt
+            WHERE lt.conversation_id=m.conversation_id AND lt.status='open'$owner)";
+        $args = !$ideas && $owner !== '' ? [$actor, $actor] : [$actor];
+        try {
+            $q = $pdo->prepare("SELECT m.conversation_id,$columns,d.question_hash,d.revision,d.until_utc,
+                    $deadline AS next_deadline
+                FROM messages m LEFT JOIN manager3_idea_deferrals d
+                    ON d.manager_id=? AND d.conversation_id=m.conversation_id
+                WHERE m.id IN ($marks)");
+            $q->execute([...$args, ...$ids]);
+            $messages = $q->fetchAll(PDO::FETCH_ASSOC);
+        } catch (PDOException $error) {
+            if ($error->getCode() === '42S02'
+                || str_contains($error->getMessage(), 'no such table: manager3_idea_deferrals')) return $ranked;
+            throw $error;
+        }
+        foreach ($messages as $message) {
+            $i = $positions[$message['conversation_id']] ?? null;
+            if ($i === null || (int)$ranked[$i][$ideas ? 'turn' : 'message_id'] !== (int)$message['message_id']) {
+                if ($ideas) throw new Manager3IdeaChanged();
+                throw new RuntimeException('access_changed');
+            }
+            if (strlen($message['metadata_json'] ?? '') > 4096
+                || (!isset($message['question_digest']) && !isset($message['question_body']))) continue;
+            [, $fields] = self::deferral($actor, $role, $ranked[$i] + $message, $message, $now);
+            $ranked[$i]['deferral'] = $fields;
+        }
+        return $ranked;
+    }
+
+    /** Shared with the locking read. Only SQLite fixtures hash long text in PHP. */
+    public static function messageColumns(PDO $pdo): string
+    {
+        $digest = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+            ? 'm.text AS question_body' : 'SHA2(m.text,256) AS question_digest';
+        return "m.id AS message_id,m.created_at,m.direction,m.sender_type,m.channel AS message_channel,
+            SUBSTR(m.metadata_json,1,4097) AS metadata_json,$digest";
+    }
+
+    /** @return array{string,array} Private durable fingerprint and a session-bound wire projection. */
+    public static function deferral(int $actor, string $role, array $row, ?array $decision, int $now): array
+    {
+        // Eligible metadata is complete: preview() rejects anything over 4096 bytes.
+        $digest = $row['question_digest'] ?? hash('sha256', $row['question_body']);
+        $question = hash('sha256', json_encode(['manager3-question-v1', $actor, $role,
+            $row['id'], $row['project_key'], $row['channel'], $row['manager_id'], $row['source_id'],
+            $row['customer_id'], $row['customer_channel_id'], $row['message_id'], $row['message_channel'],
+            $row['direction'], $row['sender_type'], $row['created_at'], $digest, $row['metadata_json'],
+            $row['next_deadline']], JSON_THROW_ON_ERROR));
+        $until = (int)($decision['until_utc'] ?? 0);
+        if ($until <= $now || $until > $now + self::DEFERRAL_SECONDS
+            || $question !== $decision['question_hash']) $until = 0;
+        // Retain the revision after restore, expiration and a new question (no ABA).
+        $revision = (int)($decision['revision'] ?? 0);
+        $version = hash_hmac('sha256', "manager3-idea-v1|$question|$revision|$until", session_id());
+        return [$question, ['defer_version'=>$version, 'defer_until'=>$until, 'defer_now'=>$now]];
     }
 
     private const BATCH = 200;

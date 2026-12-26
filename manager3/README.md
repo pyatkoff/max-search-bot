@@ -1,6 +1,6 @@
 # Manager3 read-only dialogues
 
-The protected shell displays one ranked inbox. Each read ranks all visible open AnyTour conversations before returning at most 100. Search and channel filters operate on that page. Dialogues and Ideas keep the same relative order. Only the selected conversation can display its current, unexpired Ghost. A manager can explicitly insert a current Ghost into an empty local draft, edit and preview the reply. Manual edits, itinerary inputs, local trip names, the chosen trip and text selection are retained per conversation and channel in admitted memory across reads. Recheck restored text and prices against the latest question. Losing focus, hiding the workspace, losing admission or a failed read clears all drafts. No customer sends, generation, assignment, message read receipts or conversation edits. Manager2 remains the working cabinet.
+The protected shell displays Dialogues and Ideas. Dialogues lists at most 100 open AnyTour conversations. Ideas ranks the full visible queue before pagination. Each page has room for 100 active suggestions and 100 personal deferrals, with independent totals and navigation through both lists. A page beyond the end moves back to the last available page. Search filters the current page. Only the selected conversation can display Ghost text. A manager can explicitly insert a current Ghost into an empty local draft, edit and preview the reply. Manual edits, itinerary inputs, local trip names, the chosen trip and text selection are retained per conversation and channel in admitted memory across reads. Recheck restored text and prices against the latest question. Losing focus, hiding the workspace or losing admission clears all drafts. No customer sends, generation, assignment, message read receipts or conversation edits. Manager2 remains the working cabinet.
 
 The read adapter stays passive. After admission the conversation owner reports Ghost events to the separate `ghost_text_event` action in `/manager/api.php`. A visible line of the current suggestion in the panel or editor triggers `shown`. Inserting it into an empty local draft triggers `accepted` after the server confirms the impression. An insertion does not mean a reply was sent. Requests carry the conversation and customer message IDs, cabinet, CSRF token and original session binding. They contain no message, draft or edit text. All suggestion events require the owner’s version ID. Unversioned audits produce no events.
 
@@ -37,7 +37,55 @@ The v1 inbox adds optional `queue_reason` and `waiting_since` fields. The latter
 - Managers see only their own and eligible unassigned conversations, subject to current group and regional visibility. Task deadlines are scoped to their assignee. Admins retain the project overview. Session proofs include the role, and role changes require fresh admission.
 - The HTML contains no account ID, CSRF, live transcript or private data. A direct template request is refused; the only protected presentation route rechecks the canonical session on each navigation/reload. Shared API permissions and CSRF remain unchanged. The static preview assets contain no privileged data.
 - The admitted shell replaces its history URL with /manager3/; reload follows the server admission again. BFCache restoration triggers fresh admission. This is not a new identity or API boundary for future live data. The same-origin POST to /manager/manager3-read.php with action session returns only the current admitted identity, existing CSRF and a session binding. Each inbox and conversation POST validates both values and checks the current project, role, visibility and session again after reads. A tab never silently adopts another login. Losing focus clears visible data and the next refresh uses the original binding. Without a local event, a server-side revocation is detected on the next request.
-- In bundled, v1 and v2 mode CORE owns reader.js and provides the default reader.css. The five passive modules ship as one SHA-256 addressed ES module. No customer data or credentials are embedded in the bundle. The CLI-only demo is a separate synthetic test fixture.
+- In bundled, v1 and v2 mode CORE owns reader.js and provides the default reader.css. The five modules ship as one SHA-256 addressed ES module. No customer data or credentials are embedded in the bundle. The CLI-only demo is a separate synthetic test fixture.
+
+## Ranked Ideas
+
+The session response advertises `X-Manager3-Ideas: 1` when both the read handler and the APP support the optional `ideas` action. It uses the same CSRF, binding and access checks as `inbox`. Older combinations keep the local Ideas view. The order and response of Dialogues remain independent.
+
+The server reads all eligible rows in batches, separates personal deferrals and ranks the entire active queue before selecting a page. Each page has two independent slices of 100, active first and deferred in order of expiry. Only additional active work sets `has_more`. One conversation gets one action on each read. A positive integer `page` on the `ideas` action selects the page. The response includes `ideas_page`, `ideas_pages`, `ideas_total` and `deferred_total`. Both sides of a page transition carry session-bound fingerprints of the ordered IDs already shown. When work moves across that boundary the client prompts the manager to recheck the start. Pages are live and do not freeze eligibility or deadlines. A new customer message replaces the previous turn's Sol and Ghost evidence. The first unanswered message or handoff starts the wait. Short acknowledgements preserve an earlier substantive unanswered question within eight prior messages. An excerpt recovered this way cannot authorize a draft, shortcut or deferral. Only an actual answer or an explicit queue decision resolves it. An open task survives that decision. Only the current assignee's open task with a saved promise binding qualifies as a promise in the manager view. Admins retain project oversight.
+
+Trip support leads. Readiness to book comes next, ahead of an overdue selection even in the same conversation. A direct, unambiguous decision can supply this signal when Sol has no assessment. The current deadline remains visible. Due work, other urgent requests, tasks due within 15 minutes, questions waiting at least five minutes and newer inquiries follow. Direct short booking decisions and common travel emergencies can be recognised without Sol. An initial emergency can also be detected in a longer message.
+
+Open work overdue by more than 24 hours yields to current requests. At 7 full days overdue a linked promise stops creating ideas. The original task stays open and prevents automatic follow-up suggestions. A customer turn known to predate that expired deadline cannot revive the promise. A new customer question is handled on its own merits, without inheriting that date or the old wait. The server uses UTC instants and displays Moscow time. A suspended channel or a clear direct request to stop writing leaves only internal work. A model's `no_contact` suggests review. Free-form promises and complex contact instructions still need human confirmation.
+
+After live replies, the manager can review private reminders in their own open MAX and Telegram conversations. An unanswered turn, open assigned task, contact restriction, uncertain delivery or incomplete evidence prevents a reminder. A successful native manager send starts a new quiet interval. No reminder schedules a send, obtains consent, requests a price or promises a discount.
+
+- Check prices first for departures in 1–21 days, then follow up on planned returns, then check later departures. The contact intervals are 2 full days for departures in 1–7 days, 3 for 8–21, 7 for 22–60 and 14 beyond 60. The earliest departures lead each group. A complete departure date in the latest profile must match the cited customer message for the current trip. A brief subsequent “Подумаю” can preserve that evidence. An offer or calculation needs matching delivery evidence.
+- Ask for feedback and a maps review on Moscow calendar days 2 and 3 after a planned return, after at least 24 hours of silence. The confirmed booking must specify the return in its terms, for example “Возвращение 15.01.2027” on a separate line. A hotel stay alone cannot establish the date. A detected request or feedback suppresses the reminder.
+- For a current-season New Year inquiry, check options from September 1 through December 30 after 7 quiet days. For explicit early-booking interest within the past year or a confirmed earlier booking with terms such as “Тариф: РБ”, verify the discount and minimum deposit after 30 quiet days. A completed sale also needs a known return at least 30 calendar days ago. Seasonal prompts use the same conversation only. A first discussion in the first 24 hours allows a later reminder. A detected reminder on the same topic suppresses repeats.
+
+The history scan checks up to 64 customer or manager messages and a boundary row per chat, with a separate veto for older direct opt-outs. A longer recent history, missing server clock, uncertain booking or ambiguous dates can withhold an idea. Managers still verify timing, contact preferences, actual return and offer terms.
+
+The Ideas clock measures actual elapsed time from a trusted receipt. After 15 minutes each additional complete 15-minute interval takes priority inside the same group of commercial inquiries. Expected commission then breaks ties before exact waiting time and a stable ID. A missing clock never invents age. After all travel emergencies, every fifth place goes to the longest unanswered wait of at least 15 minutes still in the queue. An attached task or a model review keeps its original action when the wait earns that place. An actual contact restriction always wins.
+
+### Forecast coverage
+
+Every admitted open commercial dialogue is evaluated in batches before pagination, including website leads and questions after handoff. A forecast alone never triggers an outreach suggestion. Service incidents, restricted contacts and completed sales have separate rules. In a commercial group the manager sees “С учётом прогноза” or “Базовый прогноз”. The amount, probability, profile, evidence and sort key stay on the server. An eligible owner Ghost can refine the action and break a tie. Opening the transcript still checks the full context before allowing display. No provider calls or writes occur during reads.
+
+1. For eligible MAX and Telegram leads, check the [saved estimate](../docs/MODELED_CONVERSION_VALUE_EXPORT.md) for the actual customer turn. The profile, source journal, evidence, message contents, scope and horizon must agree. Version 3 uses the probability of payment within 30 days times 7% of the total party price, with the commission base capped at 100,000 RUB. An unknown price uses a provisional base of 10,000 RUB. The estimate measures gross commission before costs.
+2. With no profile or a verified lag, the current Sol probability for that exact input can use the provisional base. An interrupted or superseded question cannot reuse an old price.
+3. Otherwise use illustrative stage priors from the existing semantic model. The starting assumptions are 5% for an open conversation, 8.3333% for selecting or an offer sent, and 33.3333% for booking or confirmed direct intent. An unavailable or denied personal profile grants only the general 5% baseline. These assumptions are uncalibrated until sufficient matched outcomes are available.
+
+### Production coverage check
+
+The ordinary production snapshot exports only fixed integer counters and a boolean in `manager3_feed`. It reconciles the open manager inventory independently of customer joins, then checks the administrator's first page and replays all page selections over one reading of the private ordering keys. `eligible` counts open commercial leads after explicit exclusions. `baseline` is part of `forecasted`. A successful coverage check says nothing about forecast accuracy.
+
+For the canonical reply queue, `pending = covered_pending + excluded + missing`. Active and deferred counts include other work such as tasks. A contact refusal or a proven historical turn tied to a promise overdue by at least seven days may explain an exclusion. The collector separately checks assigned requests against their owner's access and ranking, including personal deferrals. It never signs in, marks a conversation read, changes assignments or sends a message. The owner check covers server-side eligibility, not browser rendering.
+
+Incomplete reads, even a change during the scan, are not proof of coverage. A failed or over-budget scan can yield just `ok=false`. Check the next normal snapshot before diagnosing a persistent gap. Do not repair business records to make a counter green.
+
+### Offline validation against CRM
+
+Run the private CLI from an AnyTour installation. The feed works without this job. The repository does not enable a production schedule.
+
+- `php tools/manager3_forecasts.php --coverage` reads aggregate coverage for assigned and unassigned open conversations. Support, contact restrictions and any remaining gaps are separate. No history or migration 128 is required.
+- After migration `128_manager3_forecast_calibration.sql`, run `php tools/manager3_forecasts.php --capture` periodically, for example every 15 minutes. A single current, manager-confirmed trip without an earlier outcome or booking event is eligible. The first raw observation is immutable, stores no text and cascades with the private trip. Later capture never extends a saved forecast's horizon. Sol uses the customer's input time. A baseline starts at capture.
+- Run `php tools/manager3_forecasts.php --refresh` daily to capture and replace the aggregate. `--report` computes the same anonymous report read-only. Only a current CRM result bound to the same customer, conversation and trip within the original horizon counts. Missing, changed, reopened, inconsistent or late outcomes remain unknown. Sale amounts give a commission proxy using the same 7% rule. Cash receipts and net profit are outside the scope of this check.
+- Each source has separate older observations (90–150 days ago) and a later check (30–60 days ago). The gap allows older outcomes to mature. A factor needs 50 and 25 matched outcomes respectively, at least 80% coverage in each set, both positive and negative outcomes, and prices for at least 80% of recent sales. The ratio of observed to predicted sales is bounded to 0.8–1.2. It applies only if both the Brier score and absolute aggregate commission error improve on the later set. These are conservative starting settings for this matched subset. The job never changes CRM, the underlying model, assignment, or advertising.
+- Missing, expired (48 hours), future or invalid aggregate data leaves the original ranking in effect. To disable corrections immediately in a maintenance window, stop refresh and remove only the aggregate row. Retain the immutable history and migrations.
+
+The focused Ideas view rereads after five seconds and requests an earlier refresh on an observed change to the open conversation or Ghost. Updates can coalesce. A simultaneous change of content invalidates that response and allows a later read. Refreshing the list keeps the selected chat, search, editor and manual work intact. Switching to Dialogues stops the timer.
 
 ## Bundled features and independent changes
 
@@ -46,6 +94,43 @@ loaded channels on request. Quick view distinguishes contacts with the
 same name on one channel by conversation number. The bundled HTTP handler
 reports the read API version in `X-Manager3-Contract`. These features ship
 with APP even when both registries select `bundled`.
+
+On wide screens, advancing through the unfiltered Ideas cards can fetch another page of excerpts. This does not open a transcript.
+Selecting a row opens its history. For a fresh question with an uncut excerpt,
+the separate reply button opens a local draft after a fresh conversation read
+confirms the channel, conversation, last customer message ID and exact text.
+If another message arrived or the text changed, review the history first.
+The shortcut never inserts Ghost. Topic labels are local hints and do not
+change ranking, deadlines, ownership or booking status.
+
+The editor keeps the question and preview action visible while the trip
+controls scroll. On very short screens the whole dialog scrolls.
+
+### Personal Ideas deferrals
+
+With migration `127_manager3_idea_deferrals.sql` and the matching APP and
+reader, “Отложить на 15 мин” saves a personal deadline for this question.
+The same manager sees the remaining time on the next admitted inbox read,
+including on another device. Sign-in never extends the original deadline.
+The UI shows the server deadline in Moscow time. “Вернуть” ends it early.
+Losing focus still clears the screen, local dismissals (“Убрать идею”) and
+drafts. No personal decisions are stored in browser storage.
+
+Ranked Ideas can defer an assigned, current reply even beyond the first
+page of Dialogues. The server checks the full question, owner, channel,
+urgency and open tasks. A new or edited question, urgent support, an
+open task or an unassigned conversation cannot be hidden in the ranked
+feed by an earlier deferral. Changes on another device take effect on a fresh read.
+The inbox stays read-only. Only the explicit same-origin POST to
+`/manager/manager3-deferral.php` writes a preference after checking admission,
+CSRF, the session binding and a version tied to that session. Each manager
+and conversation pair retains one fingerprint, revision and expiry, without
+message or draft text. Expiry and restore keep the revision to reject stale
+requests. A lost response calls for a fresh read without replaying the POST.
+
+The legacy inbox can still offer window-only deferral without the optional
+fields. Ranked Ideas only offers a timer for questions with an authenticated
+server version. Install migration 127 and the matching APP and reader together.
 
 Develop and test UI and PHP changes independently using the routes below.
 When an accepted change becomes part of the baseline, port its reviewed

@@ -1,0 +1,90 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+require_once __DIR__.'/../services/Manager3IdeaFeed.php';
+
+function fairCheck(bool $ok, string $test): void
+{
+    if (!$ok) throw new RuntimeException($test);
+    echo "PASS $test\n";
+}
+
+$now=1800000000;
+$make=static function(int $id,?int $age,?int $rub,array $signal=[]) use ($now): array {
+    $row=['id'=>$id,'manager_id'=>1,'first_reply'=>true];
+    $since=$age===null?null:$now-$age;
+    return $row + Manager3IdeaFeed::rank($row,[
+        'needed'=>true,'restricted'=>false,'task_id'=>null,'promise'=>false,'due'=>null,'since'=>$since,
+    ],$signal+['input_id'=>$id,'input_at'=>$since],$now,$rub);
+};
+$old=$make(101,7200,null);
+$young=$make(1,360,100);
+fairCheck($old['sort']<$young['sort'],'a two-hour wait beats a six-minute inquiry with a positive estimate');
+fairCheck(!isset($make(1,899,100)['idea']['long_wait']) && $make(1,900,100)['idea']['long_wait']===true,
+    'an exact fifteen-minute wait is marked');
+fairCheck(!isset($make(1,null,100)['idea']['long_wait']),'missing receipts never invent wait time');
+fairCheck($make(2,340,5000)['sort']<$make(1,400,2000)['sort'],'within a wait interval expected value leads');
+$sample=[$old];
+foreach(range(1,100) as $id) $sample[]=$make($id,360,100);
+$select=static function(array $sample,int $page=1,int $size=37): array {
+    $order=new Manager3IdeaOrder($page);
+    foreach (array_chunk($sample,$size) as $batch) $order->add($batch);
+    $keys=$order->window($meta);
+    return [array_keys($keys),$meta];
+};
+fairCheck($select($sample)[0][0]===101,'the previous 101st customer leads 100 newer inquiries');
+$many=[];
+foreach(range(1,350) as $id) $many[]=$make($id,100,9000,['ready_to_book'=>true]);
+foreach(range(351,475) as $id) $many[]=$make($id,900+$id,100);
+foreach(range(476,478) as $id) $many[]=$make($id,1,0,['support'=>true]);
+foreach(range(479,583) as $id) $many[]=$make($id,5000,10000)+['deferral'=>['defer_until'=>$now+600-$id]];
+[$first,$stats]=$select($many);
+fairCheck(array_slice($first,0,3)===[476,477,478] && $first[7]===475 && $first[12]===474,
+    'all travel emergencies lead and every fifth remaining place protects the oldest unanswered turn');
+fairCheck(count($first)===200 && $first[100]===583 && $stats===['ideas_page'=>1,'ideas_pages'=>5,'ideas_total'=>478,'deferred_total'=>105],
+    'deferred work uses independent capacity and expiry order');
+$seen=[];
+foreach(range(1,5) as $page) {
+    [$ids]=$select($many,$page,200);
+    fairCheck($ids===$select(array_reverse($many),$page,19)[0],'page '.$page.' is independent of scan order and batch size');
+    array_push($seen,...$ids);
+}
+sort($seen);
+fairCheck($seen===range(1,583),'no duplicates or omissions across active and deferred pages');
+fairCheck($select($many,PHP_INT_MAX)===$select($many,5),'an oversized page clamps to the last available page');
+fairCheck($select([])[1]['ideas_pages']===1,'empty feed keeps page one');
+fairCheck($select(array_slice($many,-105),2)[0]===range(483,479),'later deferred pages remain reachable without active work');
+
+$onlyBookings=array_slice($many,0,100);
+foreach (['task','review','thanks'] as $kind) {
+    $task=$kind==='task';
+    $row=['id'=>805,'manager_id'=>1];
+    $entry=$row+Manager3IdeaFeed::rank($row,[
+        'needed'=>true,'restricted'=>false,'task_id'=>$task ? 12 : null,'promise'=>false,
+        'due'=>$task ? gmdate('Y-m-d H:i:s',$now+60) : null,'since'=>$now-7200,
+    ],['input_id'=>11,'input_at'=>$now-7200,'courtesy'=>$kind==='thanks',
+        'next_action'=>$kind==='review' ? 'no_contact' : null],$now);
+    $position=array_search(805,$select([...$onlyBookings,$entry])[0],true);
+    fairCheck($kind==='thanks' ? $position===false :
+        ($position===4 && $entry['idea_next']===$kind),'protect real wait while respecting '.$kind);
+}
+
+$stamp=static function(array $batch,int $page,string $key='test-session'): array {
+    $order=new Manager3IdeaOrder($page);
+    foreach (array_chunk($batch,27) as $rows) $order->add($rows);
+    $order->window($meta,$key);
+    return $meta;
+};
+$crossing=[$make(101,899,500)];
+foreach (range(1,100) as $id) $crossing[]=$make($id,301,9000);
+$revision=$stamp($crossing,1)['ideas_revision'];
+fairCheck($stamp($crossing,2)['ideas_previous_revision']===$revision &&
+    $stamp($crossing,2,'other')['ideas_previous_revision']!==$revision,'ordered prefixes agree across pages within a session');
+$crossing[0]=$make(101,900,500);
+fairCheck($stamp($crossing,2)['ideas_previous_revision']!==$revision,'a wait crossing the page boundary changes the previous revision');
+$held=array_slice($many,-105);
+fairCheck($stamp($held,1)['ideas_revision']===$stamp($held,2)['ideas_previous_revision'],'deferred-only continuation remembers prior IDs');
+for ($page=2;$page<=5;++$page) {
+    fairCheck($stamp($many,$page-1)['ideas_revision']===$stamp($many,$page)['ideas_previous_revision'],
+        'prior page fingerprint remains stable at page '.$page);
+}

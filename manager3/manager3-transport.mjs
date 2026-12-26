@@ -1,4 +1,4 @@
-import {manager3DecisionLabel, latestQuestion} from './manager3-reader.mjs';
+import {manager3DecisionLabel, latestQuestion, parseIdeaDeferral} from './manager3-reader.mjs';
 
 // The watch and ordinary read adapter share receipts only inside one admitted
 // connection. Never look up a transcript by conversation ID alone.
@@ -16,10 +16,13 @@ function requireFields(input, keys) {
 }
 
 function request(action, input) {
-  if (action === 'inbox') {
-    requireFields(input, ['queue','project_key']);
+  if (action === 'inbox' || action === 'ideas') {
+    const paged = action === 'ideas' && Object.hasOwn(input,'page');
+    requireFields(input, paged ? ['queue','project_key','page'] : ['queue','project_key']);
     if (input.queue !== 'all' || input.project_key !== 'anytour') unavailable();
-    return {action};
+    const page = paged ? input.page : 1;
+    if (!Number.isSafeInteger(page) || page < 1) unavailable();
+    return page > 1 ? {action,page} : {action};
   }
   if (action === 'attachment') {
     requireFields(input, ['conversation_id','message_id','attachment','revision']);
@@ -57,7 +60,7 @@ export function createManager3Transport(options) {
   return manager3ReadAdapter(options, false);
 }
 
-function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDenied, ownerReads}, live) {
+function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDenied, ownerReads}, live, ideas = false) {
   if (typeof currentSession !== 'function' || typeof fetchImpl !== 'function') unavailable();
 
   // One AbortSignal per open conversation, shared only by its bounded follow-ups.
@@ -70,10 +73,11 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
     try {
       const fields = request(action, input);
       const {actorId, generation, csrf, binding} = admission(currentSession());
-      const liveDetail = live && action === 'conversation';
-      if (liveDetail) signal.throwIfAborted();
+      // A late refusal from a cancelled background list must not close a newer view.
+      const liveRead = (live && action === 'conversation') || (ideas && (action === 'inbox' || action === 'ideas'));
+      if (liveRead) signal.throwIfAborted();
       function revalidate() {
-        if (liveDetail) signal.throwIfAborted();
+        if (liveRead) signal.throwIfAborted();
         const now = admission(currentSession());
         if (now.actorId !== actorId || now.generation !== generation
             || now.csrf !== csrf || now.binding !== binding) unavailable();
@@ -88,7 +92,7 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
         headers,
         body:JSON.stringify({...fields, csrf}), signal
       });
-      if (liveDetail && [401,403,404].includes(response.status)) {
+      if (liveRead && [401,403,404].includes(response.status)) {
         revalidate();
         onDenied?.();
         unavailable();
@@ -119,7 +123,7 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
       const result = await response.json();
       revalidate();
       if (result?.ok !== true || result.viewer_id !== actorId) {
-        if (liveDetail && result?.ok === true) onDenied?.();
+        if (liveRead && result?.ok === true) onDenied?.();
         unavailable();
       }
       const digest = detail && response.headers.get(header);
@@ -150,6 +154,7 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
 
   return Object.freeze({
     readInbox: (input, signal) => read('inbox', input, signal),
+    ...(ideas ? {readIdeas: (input, signal) => read('ideas', input, signal)} : {}),
     readConversation: (input, signal, followUp = false) => read('conversation', input, signal, followUp),
     readAttachment: (input, signal) => read('attachment', input, signal)
   });
@@ -352,6 +357,54 @@ function manager3GhostEvents({signal,fetchImpl,onDenied,currentSession,observati
   };
 }
 
+// Explicit personal preference only. The passive transport has no write method.
+// An ambiguous outcome must be reconciled by reading the inbox, never by replay.
+function manager3Deferrals({currentSession,fetchImpl,onDenied,signal:lifetime}) {
+  return async (input,signal)=>{
+    try {
+      requireFields(input,['action','conversation_id','version']);
+      const {action,conversation_id,version}=input;
+      if (!['defer','restore'].includes(action) || !Number.isSafeInteger(conversation_id) || conversation_id<1 ||
+          typeof version!=='string' || !/^[a-f0-9]{64}$/.test(version)) unavailable();
+      const session=currentSession();
+      const {actorId,csrf,binding}=admission(session);
+      function check() {
+        lifetime.throwIfAborted();
+        signal.throwIfAborted();
+        if (currentSession()!==session) unavailable();
+      }
+      check();
+      const response=await fetchImpl('/manager/manager3-deferral.php',{
+        method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
+        // WebKit can otherwise send Origin: null under the shell's no-referrer
+        // policy. This same-origin request never discloses a path or query.
+        referrerPolicy:'origin',
+        headers:{'Content-Type':'application/json','X-Manager3-Deferral':'1','X-Manager3-Binding':binding},
+        body:JSON.stringify({action,conversation_id,version,csrf}),signal
+      });
+      check();
+      if (response.status===401 || response.status===403) {
+        onDenied?.();
+        unavailable();
+      }
+      if (response.status===409) return null;
+      requirePrivateJson(response);
+      const result=await response.json();
+      check();
+      if (result?.ok===true && result.viewer_id!==actorId) {
+        onDenied?.();
+        unavailable();
+      }
+      requireFields(result,['ok','viewer_id','defer_version','defer_until','defer_now']);
+      const state=parseIdeaDeferral(result);
+      if (result.ok!==true || !state || state.version===version || (action==='defer')!==!!state.until) unavailable();
+      return state;
+    } catch {
+      throw new Error('manager3_deferral_unconfirmed');
+    }
+  };
+}
+
 // Called once for an admitted page, after installing the revocation listener.
 // No session ID, cookie access, URL parameters or cached credentials.
 export async function connectManager3({signal,fetchImpl=globalThis.fetch,onDenied}) {
@@ -374,13 +427,14 @@ export async function connectManager3({signal,fetchImpl=globalThis.fetch,onDenie
     const currentSession=()=>session;
     const options={signal,currentSession,fetchImpl,onDenied};
     const live=response.headers.get('X-Manager3-Ghost-Watch')==='1';
+    const ideas=response.headers.get('X-Manager3-Ideas')==='1';
     const diagnostics=response.headers.get('X-Manager3-Ghost-Diagnostics')==='1';
     if (diagnostics) {
       options.ownerReads=new WeakMap();
       options.observations=new WeakMap();
     }
     const recordGhost=manager3GhostEvents(options);
-    const source={currentSession,recordGhost,...manager3ReadAdapter(options,live)};
+    const source={currentSession,recordGhost,changeDeferral:manager3Deferrals(options),...manager3ReadAdapter(options,live,ideas)};
     if (diagnostics) source.ghostObservation=(result,messageId)=>{
       const read=options.ownerReads.get(result);
       if (!read || read.messageId!==messageId || read.signal.aborted || signal.aborted || !Number.isSafeInteger(messageId) || messageId<1) return;

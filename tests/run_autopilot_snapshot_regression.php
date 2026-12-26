@@ -25,6 +25,11 @@ $fixtures['production.json']['manager_visibility'][0]['load_ms']=['all'=>12.3,'m
 $fixtures['production.json']['manager_mcp_discovery']=['sampled_count'=>1,'recent_attempts'=>[
     ['at'=>'2026-10-19T13:39:00Z','credential_header'=>'missing','http_status'=>401,'stage'=>'credentials','rpc_error'=>-32001]]];
 $fixtures['production.json']['manager_preparation']=['tick'=>['available'=>true,'state'=>'awaiting_connection','stale'=>false], 'connections'=>['available'=>true,'active'=>0,'expired'=>1]];
+$feed=['ok'=>true,'open'=>104,'eligible'=>103,'forecasted'=>103,'baseline'=>49,'missing_forecast'=>0,
+    'pending'=>102,'covered_pending'=>102,'active'=>101,'deferred'=>1,'excluded'=>2,
+    'assigned_pending'=>90,'owner_missing'=>0,'missing'=>0,'duplicates'=>0,'pages'=>2];
+$extra=['customer'=>'PRIVATE FEED NAME','value_rub'=>812345,'context'=>['estimate'=>'PRIVATE FEED ESTIMATE']];
+$fixtures['production.json']['manager3_feed']=$feed+$extra;
 $pushDiagnostic=['schema'=>1,'manager_id'=>77,'browser_family'=>'Firefox','browser_major'=>145,'os_family'=>'macOS',
     'stage'=>'subscription_create','code'=>'AbortError','elapsed_ms'=>100,'permission'=>'granted',
     'secure_context'=>true,'worker_active'=>true,'worker_scope_matches'=>true,'web_locks'=>true,
@@ -54,6 +59,7 @@ aCheck('AI aggregate preserves incomplete coverage while dropping private and un
 aCheck('production sha is surfaced',($json['production']['sha']??null)==='abc123');
 aCheck('MCP connection evidence survives composition',($json['manager_mcp_discovery']??null)===$fixtures['production.json']['manager_mcp_discovery']);
 aCheck('preparation heartbeat and connection state survive composition',($json['manager_preparation']??null)===$fixtures['production.json']['manager_preparation']);
+aCheck('feed composition includes only the complete typed counters',($json['manager3_feed']??null)===$feed&&!str_contains($raw,'PRIVATE FEED'));
 aCheck('migration summary is compact and healthy',($json['migrations']['total']??null)===2&&($json['migrations']['pending']??null)===0&&($json['migrations']['checksum_failures']??null)===0);
 aCheck('manager health is surfaced',($json['manager']['response']['pending']??null)===0&&($json['manager']['push'][0]['status']??null)==='healthy');
 aCheck('bounded real-database loading durations survive composition',($json['manager']['visibility'][0]['load_ms']??null)===['all'=>12.3,'mine'=>4.5,'waiting'=>2.1]);
@@ -75,6 +81,48 @@ aCheck('public diagnostics retain fixed-category MCP failure evidence',($public[
 $resource=$public['manager']['resource_profile']??[];
 aCheck('public diagnostics retain only typed aggregate resource metrics', ($resource['elapsed_ms']??null)===200 && ($resource['host']['cpu_non_idle_pct']??null)===43.2 && ($resource['host']['memory_available_pct']??null)===['before'=>null,'after'=>40] && ($resource['mysql']['gauges']['threads_running']??null)===['before'=>2,'after'=>null] && array_key_exists('innodb_row_lock_waits',$resource['mysql']['global_counter_deltas']??[]) && $resource['mysql']['global_counter_deltas']['innodb_row_lock_waits']===null && ($resource['mysql']['global_counter_deltas']['innodb_row_lock_time']??null)===3 && !str_contains($raw,'PRIVATE RESOURCE') && !str_contains($raw,'PRIVATE MYSQL TEXT'));
 aCheck('public diagnostics retain aggregate preparation health',($public['manager_preparation']??null)===$fixtures['production.json']['manager_preparation']);
+aCheck('feed coverage survives the actual publication path',($public['manager3_feed']??null)===$feed&&!str_contains($publicRaw,'PRIVATE FEED'));
+$failedFeed=['ok'=>false];
+$anomaly=array_replace($feed,['ok'=>false,'covered_pending'=>101,'owner_missing'=>1,'missing'=>1]);
+$cases=[
+    ['healthy with private extras',$feed+$extra,$feed],
+    ['detected omissions',$anomaly+$extra,$anomaly],
+    ['technical failure',$failedFeed+['error'=>'PRIVATE FEED ERROR'],$failedFeed],
+    ['malformed status',['ok'=>1]+$feed,$failedFeed],
+    ['nested counter',['active'=>$extra]+$feed,$failedFeed],
+    ['private forecast data',['baseline'=>['amount'=>812345]]+$feed,$failedFeed],
+    ['private pending data',['covered_pending'=>['name'=>'PRIVATE FEED NAME']]+$feed,$failedFeed],
+    ['private owner list',['assigned_pending'=>['manager_id'=>17]]+$feed,$failedFeed],
+    ['private owner details',['owner_missing'=>['login'=>'PRIVATE FEED OWNER']]+$feed,$failedFeed],
+    ['string counter',['open'=>'104']+$feed,$failedFeed],
+    ['boolean counter',['pending'=>true]+$feed,$failedFeed],
+    ['fractional counter',['pages'=>1.5]+$feed,$failedFeed],
+    ['negative counter',['missing'=>-1]+$feed,$failedFeed],
+    ['partial result',['ok'=>true,'active'=>0],$failedFeed],
+    ['non-object result','PRIVATE FEED STRING',$failedFeed],
+];
+$sanitize=escapeshellarg(PHP_BINARY).' '.escapeshellarg($root.'/tools/sanitize_public_diagnostics.php').' '.escapeshellarg($tmp.'/composed.json');
+foreach($cases as [$name,$input,$expected]){
+    $production=$fixtures['production.json'];
+    $production['manager3_feed']=$input;
+    file_put_contents($tmp.'/production.json',json_encode($production));
+    $composedLines=$safeLines=[];
+    exec($cmd,$composedLines,$composedCode);
+    $composed=json_decode(implode("\n",$composedLines),true);
+    // A corrupted intermediate file must not bypass the public boundary.
+    file_put_contents($tmp.'/composed.json',json_encode(['manager3_feed'=>$input,'nested'=>['manager3_feed'=>$input]]));
+    exec($sanitize,$safeLines,$safeCode);
+    $safe=json_decode(implode("\n",$safeLines),true);
+    aCheck('feed projection at both boundaries: '.$name,$composedCode===0&&$safeCode===0&&($composed['ok']??null)===true
+        &&($composed['manager3_feed']??null)===$expected&&($safe['manager3_feed']??null)===$expected
+        &&($safe['nested']['manager3_feed']??null)===$expected);
+}
+unset($production['manager3_feed']);
+file_put_contents($tmp.'/production.json',json_encode($production));
+$legacyLines=[];
+exec($cmd,$legacyLines,$legacyCode);
+$legacy=json_decode(implode("\n",$legacyLines),true);
+aCheck('older snapshots without feed data remain valid',$legacyCode===0&&($legacy['ok']??null)===true&&!array_key_exists('manager3_feed',$legacy));
 aCheck('actual public sanitizer preserves only the safe composed setup summary',$publicCode===0&&!empty($public['public_redacted'])&&($public['manager']['push_setup']??null)===$pushSetup&&!str_contains($publicRaw,'PRIVATE PUSH')&&!str_contains($publicRaw,'manager_id'));
 @unlink($tmp.'/composed.json');
 foreach(array_keys($fixtures) as $name)@unlink($tmp.'/'.$name);@rmdir($tmp);

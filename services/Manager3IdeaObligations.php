@@ -1,0 +1,116 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/Manager3ReadAccess.php';
+require_once __DIR__.'/ManagerReplyQueueService.php';
+
+/** Read-only reply and task evidence for an already admitted Manager3 page. */
+final class Manager3IdeaObligations
+{
+    public const PROMISE_AGE = 7 * 86400;
+    public const ACTIVE_OVERDUE = 86400;
+
+    /** @return array<int,array{needed:bool,since:?int,restricted:bool,due:?string,promise:bool,task_id:?int}> */
+    public static function read(PDO $pdo, int $actor, string $role, array $rows, ?int $now=null): array
+    {
+        if ($actor < 1 || !in_array($role, ['manager','admin'], true)) throw new InvalidArgumentException('invalid_actor');
+        return self::collect($pdo,$actor,$role,$rows,$now);
+    }
+
+    /** CLI observation of admitted work, with no manager identity or draft access. */
+    public static function forForecast(PDO $pdo,array $rows): array
+    {
+        if (PHP_SAPI!=='cli') throw new LogicException('cli_only');
+        return self::collect($pdo,null,'admin',$rows,null);
+    }
+
+    private static function collect(PDO $pdo, ?int $actor, string $role, array $rows, ?int $now): array
+    {
+        $ids = array_values(array_unique(array_map('intval', array_column($rows, 'id'))));
+        if (!$ids) return [];
+        $params = implode(',', array_fill(0, count($ids), '?'));
+        $owner = $assignee = '';
+        $args = $ids;
+        if ($role === 'manager') {
+            $owner = 'AND (c.manager_id=? OR c.manager_id IS NULL)';
+            $assignee = 'AND lt.assigned_manager_id=?';
+            array_push($args, $actor, $actor);
+        }
+
+        $open = Manager3ReadAccess::openPredicate($pdo);
+        $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+        $materialize = ManagerReplyQueueService::supportsCorrelatedBoundary($pdo);
+        $needed = ManagerReplyQueueService::neededSql('c', $mysql, $mysql && $materialize);
+        $since = ManagerReplyQueueService::pendingWaitStartedSql('page', $mysql, $materialize, $mysql && $materialize);
+        $suspended = ManagerDeliveryStateService::activeSuspensionSql('page');
+        if (!$mysql) $suspended = str_replace('JSON_UNQUOTE(', '(', $suspended);
+        $human = ManagerReplyQueueService::humanSql('last_input', $mysql);
+        // A stale promise is still a contact restriction, but must never mask
+        // a current task for the same dialogue. Rank it behind all live work.
+        $stale = '';
+        if ($now !== null) {
+            $stale = 'CASE WHEN link.task_id IS NOT NULL AND lt.due_at_utc<=? THEN 2
+                WHEN lt.due_at_utc<? THEN 1 ELSE 0 END,';
+            $args[] = gmdate('Y-m-d H:i:s', $now-self::PROMISE_AGE);
+            $args[] = gmdate('Y-m-d H:i:s', $now-self::ACTIVE_OVERDUE);
+        }
+
+        // Materialize the canonical reply decision once. The closest open task
+        // owns both the deadline and binding. A historical promise retains its
+        // binding when a task is completed, moved, rescheduled or even deleted.
+        $sql = "SELECT page.id,page.needed,
+                CASE WHEN page.needed=1 THEN $since END AS reply_wait_started_unix,
+                CASE WHEN page.needed=0 AND $suspended THEN 1 ELSE 0 END AS suspended,
+                t.id AS task_id,t.due_at_utc,p.kind,
+                SUBSTR(m.text,1,257) AS input_text,SUBSTR(m.metadata_json,1,4097) AS input_meta
+            FROM (
+                SELECT c.id,c.status,CASE WHEN $needed THEN 1 ELSE 0 END AS needed
+                FROM conversations c
+                WHERE c.id IN ($params) AND $open $owner
+                LIMIT ".count($ids)."
+            ) page
+            LEFT JOIN lead_tasks t ON t.id=(
+                SELECT lt.id FROM lead_tasks lt
+                LEFT JOIN manager_task_promises link ON link.task_id=lt.id AND link.conversation_id=lt.conversation_id
+                    AND link.kind IN ('send_calculation','send_selection')
+                WHERE lt.conversation_id=page.id AND lt.status='open' $assignee
+                ORDER BY $stale lt.due_at_utc IS NULL,lt.due_at_utc,link.task_id IS NULL,lt.id DESC LIMIT 1
+            )
+            LEFT JOIN manager_task_promises p ON p.task_id=t.id AND p.conversation_id=page.id
+            LEFT JOIN messages m ON m.id=(
+                SELECT last_input.id FROM messages last_input WHERE last_input.conversation_id=page.id
+                    AND $human ORDER BY last_input.id DESC LIMIT 1
+            )";
+        $query = $pdo->prepare($sql);
+        $query->execute($args);
+        $out = [];
+        foreach (ManagerReplyQueueService::decorate($query->fetchAll(PDO::FETCH_ASSOC)) as $row) {
+            $restricted = (bool)$row['suspended'] || self::declined($row['input_text'], $row['input_meta']);
+            $reply = !$restricted && (bool)$row['needed'];
+            $out[(int)$row['id']] = [
+                'needed'=>$reply, 'since'=>$reply ? $row['reply_wait_started_unix'] : null,
+                'restricted'=>$restricted, 'due'=>$row['due_at_utc'],
+                'promise'=>in_array($row['kind'], ['send_selection','send_calculation'], true),
+                'task_id'=>$row['task_id'] === null ? null : (int)$row['task_id'],
+            ];
+        }
+        return $out;
+    }
+
+    /** Only a direct, self-contained refusal on the last human turn. A phone
+     * preference, a quoted phrase or a model no_contact is not a chat opt-out. */
+    public static function declined(?string $text, ?string $metadata): bool
+    {
+        if ($text === null || mb_strlen($text, 'UTF-8') > 256) return false;
+        $meta = json_decode($metadata ?? '{}', true, 32);
+        // The text is complete, but metadata may end inside a long quote.
+        // Uncertain metadata cannot grant contact on an explicit refusal.
+        if (is_array($meta) && (($meta['type'] ?? 'message') !== 'message'
+            || !empty($meta['is_deleted']) || !empty($meta['is_bot'])
+            || (!empty($meta['linked_message']) && ($meta['linked_message']['type'] ?? null) !== 'reply')
+            || !empty($meta['is_forwarded']) || !empty($meta['forwarded']) || !empty($meta['forward_origin']))) return false;
+        // The customer's own reply can decline further contact even when it quotes a message.
+        return preg_match('~\A\s*(?:спасибо[\s,.!]+)?(?:пожалуйста[\s,]+)?(?:прошу\s+)?(?:(?:больше|мне)\s+){0,2}'
+            .'не\s+(?:пишите|писать|беспокойте|беспокоить|связывайтесь|связываться)'
+            .'(?:[\s,]+(?:больше|мне|меня|со\s+мной|пожалуйста)){0,3}[\s.!…]*\z~iu', $text) === 1;
+    }
+}

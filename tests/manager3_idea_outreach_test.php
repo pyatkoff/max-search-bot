@@ -1,0 +1,151 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+require_once __DIR__.'/../services/Manager3IdeaOutreach.php';
+
+function outreachCheck(bool $ok, string $test): void
+{
+    if (!$ok) throw new RuntimeException($test);
+}
+
+$db = new class('sqlite::memory:') extends PDO {
+    public int $reads = 0;
+    public function prepare(string $query, array $options=[]): PDOStatement|false
+    {
+        if (str_starts_with($query, 'SELECT')) ++$this->reads;
+        return parent::prepare($query, $options);
+    }
+};
+$db->exec("CREATE TABLE conversations(id INTEGER PRIMARY KEY,project_key TEXT,status TEXT,manager_id INTEGER,
+    channel TEXT,customer_id INTEGER,customer_channel_id INTEGER,source_id INTEGER,lead_stage_key TEXT,
+    closed_at TEXT,is_test INTEGER DEFAULT 0,external_chat_id TEXT);
+    CREATE TABLE customer_channels(id INTEGER PRIMARY KEY,customer_id INTEGER,project_key TEXT,
+        channel TEXT,external_user_id TEXT,external_chat_id TEXT);
+    CREATE TABLE messages(id INTEGER PRIMARY KEY,conversation_id INTEGER,direction TEXT,sender_type TEXT,
+        sender_id TEXT,external_message_id TEXT,channel TEXT,text TEXT,metadata_json TEXT);
+    CREATE INDEX by_conversation ON messages(conversation_id,id);
+    CREATE TABLE manager_send_attempts(conversation_id INTEGER,state TEXT,result_json TEXT,updated_at TEXT);
+    INSERT INTO conversations VALUES (1,'anytour','manager',7,'max',31,23,4,'working',NULL,0,'chat'),
+        (2,'anytour','manager',7,'telegram',32,24,5,'won',NULL,0,'same');
+    INSERT INTO customer_channels VALUES (23,31,'anytour','max','member','chat'),
+        (24,32,'anytour','telegram','guest','same');");
+$now = strtotime('2026-12-20 09:00:00 UTC');
+$rows = $db->query('SELECT * FROM conversations ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+$rows[0]['latest_message_id'] = 2;
+$rows[1]['latest_message_id'] = 4;
+$message = $db->prepare('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?)');
+$clock = static fn(int $at, array $extra=[]) => json_encode(ConversationRecordClock::stamp($extra,$at));
+$message->execute([1,1,'inbound','customer','member','1','max','Интересует раннее бронирование в Турцию',$clock($now-400)]);
+$message->execute([2,1,'outbound','manager','7','2','max','Понял, спасибо',$clock($now-300)]);
+$message->execute([3,2,'inbound','customer','guest','3','telegram','Напишите мне о турах на НГ',$clock($now-200)]);
+$message->execute([4,2,'outbound','manager','7','4','telegram','Как вы отдохнули?',$clock($now-100)]);
+$read = static function(?array $batch=null) use ($db,&$rows,$now): array {
+    $db->exec('PRAGMA query_only=ON');
+    $out = Manager3IdeaOutreach::read($db,7,$batch ?? $rows,$now);
+    $db->exec('PRAGMA query_only=OFF');
+    return $out;
+};
+outreachCheck($read([])===[] && $db->reads===0,'no work');
+$first = $read();
+outreachCheck($db->reads===1 && count($first)===2,'bounded batch');
+outreachCheck($first[1]===['last_touch'=>$now-300,'early_interest'=>$now-400,'new_year'=>null,
+    'early_sent'=>null,'holiday_sent'=>null,'review_sent'=>null], 'literal interest, no text or IDs');
+outreachCheck($first[2]['new_year']===$now-200 && $first[2]['review_sent']===$now-100,'holiday and asked review');
+$update = $db->prepare('UPDATE messages SET text=?,metadata_json=? WHERE id=1');
+foreach (['Хочу тур в РБ','РБ','Что такое раннее бронирование?', 'На прошлый Новый год ездили в Египет',
+    'Не хочу раннее бронирование', 'Если будут туры на НГ, то, возможно, подумаю',
+    'Напишите о турах на НГ 2026', 'Бронируем на НГ-26', 'С Новым годом!', 'НГ', '«Хочу тур на НГ»', 'Нужны отзывы об отеле'] as $text) {
+    $update->execute([$text,$clock($now-400)]);
+    $entry = $read()[1] ?? [];
+    outreachCheck(empty($entry['new_year'])
+        && empty($entry['early_interest']) && empty($entry['review_sent']), 'ambiguous '.$text);
+}
+$update->execute(['Интересуют туры по РБ',$clock($now-400)]);
+outreachCheck($read()[1]['early_interest']===$now-400,'explicit request for tours');
+foreach (['Бронируем на НГ 2027', 'Хотим тур на Новый год', 'Подберите отдых на новогодние каникулы'] as $text) {
+    $update->execute([$text,$clock($now-400)]);
+    outreachCheck($read()[1]['new_year']===$now-400, 'explicit holiday '.$text);
+}
+$update->execute(['Бронируем на НГ 2027',$clock(strtotime('2025-12-31 20:59:59 UTC'))]);
+outreachCheck(empty($read()[1]['new_year']),'previous season');
+$update->execute(['Хотим тур на НГ',$clock(strtotime('2025-12-31 21:00:00 UTC'))]);
+outreachCheck($read()[1]['new_year']===strtotime('2025-12-31 21:00:00 UTC'),'Moscow year boundary');
+foreach (['linked_message','forwarded','is_deleted','is_bot','attachments'] as $key) {
+    $update->execute(['Хотим тур на НГ',$clock($now-400,[$key=>true])]);
+    outreachCheck(empty($read()[1]['new_year']),'exclude '.$key);
+}
+$update->execute(['Оставили отзыв, спасибо',$clock($now-400)]);
+$db->exec("UPDATE messages SET text='Раннее бронирование и туры на Новый год' WHERE id=2");
+$entry = $read()[1];
+outreachCheck($entry['early_sent']===$now-300 && $entry['holiday_sent']===$now-300
+    && $entry['review_sent']===$now-400 && !$entry['early_interest'] && !$entry['new_year'],'prior touches');
+$update->execute(['Вернулись, всё очень понравилось!',$clock($now-400)]);
+outreachCheck($read()[1]['review_sent']===$now-400,'trip feedback');
+foreach (['Пожалуйста, больше не пишите мне!', 'Мы уже купили тур', 'Не присылайте мне предложения',
+    'Мы передумали, спасибо', 'Не интересно', 'Отпишите от рассылки','Хочу отписаться'] as $text) {
+    $update->execute([$text,$clock($now-400)]);
+    outreachCheck(!isset($read()[1]),'stop '.$text);
+}
+$update->execute(['Интересует раннее бронирование',$clock($now-400)]);
+foreach (["messages SET metadata_json='{}' WHERE id=2","messages SET external_message_id=NULL WHERE id=2",
+    "messages SET sender_id='8' WHERE id=2","messages SET channel='telegram' WHERE id=1",
+    "messages SET metadata_json=".$db->quote($clock($now+1))." WHERE id=2",
+    "conversations SET manager_id=8 WHERE id=1","conversations SET source_id=5 WHERE id=1",
+    "conversations SET is_test=1 WHERE id=1","conversations SET closed_at='2025-01-01' WHERE id=1",
+    "customer_channels SET external_chat_id='another' WHERE id=23"] as $change) {
+    $db->exec('SAVEPOINT state');
+    $db->exec('UPDATE '.$change);
+    outreachCheck(array_keys($read())===[2],'changed proof '.$change);
+    $db->exec('ROLLBACK TO state; RELEASE state');
+}
+foreach (['processing','unknown','rejected'] as $state) {
+    $db->exec("INSERT INTO manager_send_attempts(conversation_id,state) VALUES(1,'$state')");
+    outreachCheck(array_keys($read())===[2],'do not retry '.$state);
+    $db->exec('DELETE FROM manager_send_attempts');
+}
+foreach (['not_dispatched','attempt_context_changed','blocked'] as $category) {
+    $db->prepare("INSERT INTO manager_send_attempts VALUES(1,'rejected',?,?)")->execute([
+        json_encode(['failure'=>['category'=>$category]]),gmdate('Y-m-d H:i:s',$now-301)]);
+    outreachCheck(isset($read()[1])===($category!=='blocked'),'newer successful native send '.$category);
+    $db->exec("UPDATE manager_send_attempts SET updated_at='".gmdate('Y-m-d H:i:s',$now-300)."'");
+    outreachCheck(!isset($read()[1]),'ambiguous chronology');
+    $db->exec('DELETE FROM manager_send_attempts');
+}
+$update->execute(['Подумаю и отпишусь',$clock($now-400)]);
+outreachCheck(isset($read()[1]),'will reply is not a refusal');
+$update->execute(['Интересует раннее бронирование',$clock($now-400)]);
+outreachCheck($read()[1]['early_sent']===null,'first discussion does not count as a reminder');
+$message->execute([5,1,'inbound','customer','member','5','max','Не пишите мне',$clock($now-200)]);
+outreachCheck(!isset($read()[1]),'tail changed');
+$message->execute([6,1,'inbound','customer','member','6','max','Спасибо',$clock($now-150)]);
+$message->execute([7,1,'outbound','manager','7','7','max','Понял',$clock($now-100)]);
+$rows[0]['latest_message_id']=7;
+outreachCheck(!isset($read()[1]),'older opt-out survives a courtesy');
+$db->exec("UPDATE messages SET text='Не звоните мне' WHERE id=5;
+    UPDATE messages SET text='Мы уже купили тур' WHERE id=3");
+outreachCheck(array_keys($read())===[1,2],'no calls is not a chat ban, past purchase permits trip review');
+$db->exec("UPDATE messages SET sender_id='8',text='Напоминаю о раннем бронировании' WHERE id=2");
+$db->exec("UPDATE messages SET metadata_json=".$db->quote($clock($now-150,['attachments'=>[1]]))." WHERE id=6");
+outreachCheck($read()[1]['early_sent']===$now-300,'former owner reminder survives a later attachment');
+$rows[0]['lead_outcome']='won';
+$db->exec("UPDATE messages SET text='Мы уже купили тур' WHERE id=5");
+outreachCheck(isset($read()[1]),'confirmed sale outcome permits trip review');
+$db->exec("UPDATE messages SET text='Не звоните мне' WHERE id=5");
+unset($rows[0]['lead_outcome']);
+$message->execute([8,1,'inbound','customer','member','8','max','Спасибо',$clock($now-80)]);
+$rows[0]['latest_message_id']=8;
+outreachCheck(!isset($read()[1]),'manual no-reply must not become outreach');
+$db->exec('UPDATE messages SET metadata_json='.$db->quote($clock($now-400*86400)).' WHERE conversation_id=1');
+for ($i=9; $i<=74; $i++) {
+    $message->execute([$i,1,'inbound','customer','member',(string)$i,'max','Тур',$clock($now-399*86400)]);
+}
+$message->execute([75,1,'inbound','customer','member','75','max','Хотим тур на Новый год',$clock($now-50)]);
+$message->execute([76,1,'outbound','manager','7','76','max','Уточню',$clock($now-20)]);
+$rows[0]['latest_message_id']=76;
+outreachCheck($read()[1]['new_year']===$now-50,'past trip does not obscure a recent request');
+$db->exec("UPDATE messages SET text='БОЛЬШЕ НЕ ПИШИТЕ' WHERE id=1");
+outreachCheck(!isset($read()[1]),'old stop survives the lookback');
+$db->exec("UPDATE messages SET text='Тур' WHERE id=1; UPDATE messages SET metadata_json="
+    .$db->quote($clock($now-1000))." WHERE conversation_id=1 AND id<75");
+outreachCheck(!isset($read()[1]),'incomplete recent history');
+echo "PASS Manager3 outreach evidence, opt-outs, ownership, prior contacts and season\n";

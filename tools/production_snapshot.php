@@ -307,6 +307,22 @@ try{
         $snapshot['recent_manager_delivery_failures']=$failures;
     }
 
+    // Keep this aggregate out of the opt-in list profiler. A failed probe
+    // must not interrupt the existing snapshot or export exception details.
+    if (!$profileManagerLists && ProjectConfig::projectId()==='anytour') {
+        $snapshot['manager3_feed']=['ok'=>false];
+        if ($snapshot['health']['admin_project_access_ok'] && $snapshot['health']['manager_visibility_ok']
+            && isset($snapshot['stats']['conversations']) && is_readable($baseDir.'/services/Manager3FeedHealth.php')) {
+            try {
+                require_once __DIR__.'/sanitize_public_diagnostics.php';
+                require_once $baseDir.'/services/Manager3FeedHealth.php';
+                $snapshot['manager3_feed']=publicManager3Feed(Manager3FeedHealth::collect($pdo));
+            } catch (Throwable) {
+                $snapshot['manager3_feed']=['ok'=>false];
+            }
+        }
+    }
+
     $json=json_encode($snapshot,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_PRETTY_PRINT|JSON_INVALID_UTF8_SUBSTITUTE);
     if($json===false)throw new RuntimeException('production_snapshot_json_encode_failed: '.json_last_error_msg());
     echo $json."\n";

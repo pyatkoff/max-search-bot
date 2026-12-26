@@ -208,7 +208,37 @@ test('admission keeps the binding in memory only and never silently renews it',a
   assert.equal(calls.length,1);
 });
 
-async function watchSession(reply,version='1',diagnostics=null) {
+test('only an explicit and current deferral can be written, even if cancellation arrives while decoding',async()=>{
+  const {actorId,csrf,binding}=session();
+  const lifetime=new AbortController(), userAction=new AbortController();
+  const input={action:'defer',conversation_id:101,version:'1'.repeat(64)};
+  const counts={writes:0,denials:0};
+  const api=await connectManager3({signal:lifetime.signal,onDenied:()=>counts.denials++,fetchImpl:(path,options)=>{
+    if(path==='/manager/manager3-read.php')return response({ok:true,actorId,csrf,binding});
+    counts.writes++;
+    assert.equal(path,'/manager/manager3-deferral.php');
+    assert.deepEqual(JSON.parse(options.body),{...input,csrf});
+    assert.deepEqual([options.mode,options.redirect,options.referrerPolicy],['same-origin','error','origin']);
+    const r=response({ok:true,viewer_id:actorId,defer_version:'2'.repeat(64),defer_now:1000,defer_until:1900});
+    const json=r.json.bind(r);
+    r.json=async()=>{const result=await json();userAction.abort();return result};
+    return r;
+  }});
+  const unconfirmed=/^Error: manager3_deferral_unconfirmed$/;
+  for(const extra of [{action:'dismiss'},{conversation_id:0},{version:'old'},{text:'PRIVATE'},{until:0}]){
+    await assert.rejects(api.changeDeferral({...input,...extra},userAction.signal),unconfirmed);
+  }
+  assert.equal(counts.writes,0);
+  await assert.rejects(api.changeDeferral(input,userAction.signal),unconfirmed);
+  assert.equal(userAction.signal.aborted,true);
+  await assert.rejects(api.changeDeferral(input,userAction.signal),unconfirmed);
+  lifetime.abort();
+  await assert.rejects(api.changeDeferral(input,new AbortController().signal),unconfirmed);
+  assert.deepEqual(counts,{writes:1,denials:0});
+  assert.equal(createManager3Transport({currentSession:session}).changeDeferral,undefined);
+});
+
+async function watchSession(reply,version='1',diagnostics=null,ideasVersion=null) {
   const {actorId,csrf,binding}=session(), lifetime=new AbortController(), calls=[];
   let denials=0;
   const source=await connectManager3({signal:lifetime.signal,onDenied:()=>denials++,fetchImpl:(url,options)=>{
@@ -216,6 +246,7 @@ async function watchSession(reply,version='1',diagnostics=null) {
       const admission=response({ok:true,actorId,csrf,binding});
       if(version!==null)admission.headers.set('X-Manager3-Ghost-Watch',version);
       if(diagnostics!==null)admission.headers.set('X-Manager3-Ghost-Diagnostics',diagnostics);
+      if(ideasVersion!==null)admission.headers.set('X-Manager3-Ideas',ideasVersion);
       return admission;
     }
     calls.push([url,options]);
@@ -223,6 +254,69 @@ async function watchSession(reply,version='1',diagnostics=null) {
   }});
   return {source,lifetime,calls,denials:()=>denials};
 }
+
+test('Ideas requires its own admission version and sends only the bound read, never a rank or viewer',async()=>{
+  for (const version of [null,'0','2','01','1, 1']) {
+    const {source,calls}=await watchSession(()=>response(),'1',null,version);
+    assert.equal(Object.hasOwn(source,'readIdeas'),false);
+    assert.deepEqual(calls,[]);
+  }
+  const {source,calls}=await watchSession(()=>response(),null,null,'1');
+  assert.equal(Object.hasOwn(source,'readGhostWatch'),false);
+  const signal=new AbortController().signal;
+  const {csrf,binding}=session();
+  for (const input of [null,{},Object.create(inbox),{...inbox,queue:'mine'},{...inbox,project_key:'other'},
+    {...inbox,viewer_id:7},{...inbox,score:100},{...inbox,csrf},{...inbox,action:'send'}]) {
+    await denied(source.readIdeas(input,signal));
+  }
+  assert.deepEqual(calls,[]);
+  assert.deepEqual(await source.readIdeas(inbox,signal),page);
+  assert.deepEqual(calls,[['/manager/manager3-read.php',{
+    method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
+    headers:{'Content-Type':'application/json','X-Manager3-Read':'1','X-Manager3-Binding':binding},
+    body:JSON.stringify({action:'ideas',csrf}),signal
+  }]]);
+});
+
+test('Ideas paging sends only a positive integer on the dedicated read',async()=>{
+  const {source,calls}=await watchSession(()=>response(),null,null,'1');
+  const signal=new AbortController().signal;
+  for (const page of [null,undefined,'1',2.1,0,-1,Number.MAX_SAFE_INTEGER+1])
+    await denied(source.readIdeas({...inbox,page},signal));
+  await denied(source.readInbox({...inbox,page:2},signal));
+  await denied(source.readIdeas({...inbox,page:2,limit:10},signal));
+  assert.deepEqual(calls,[]);
+  await source.readIdeas({...inbox,page:2},signal);
+  assert.deepEqual(JSON.parse(calls[0][1].body),{action:'ideas',page:2,csrf:session().csrf});
+});
+
+test('live list denials revoke the page, while a transient error or an aborted response cannot',async()=>{
+  for (const method of ['readIdeas','readInbox']) {
+    for (const status of [401,403,404,503,200]) {
+      const {source,denials}=await watchSession(()=>status===200
+        ? response({...page,viewer_id:9}) : new Response('',{status}),null,null,'1');
+      await denied(source[method](inbox,new AbortController().signal));
+      assert.equal(denials(),status===503?0:1);
+    }
+    for (const stage of ['before','headers','body']) {
+      const caller=new AbortController();
+      const {source,calls,denials}=await watchSession(()=>{
+        if (stage==='headers') {
+          caller.abort();
+          return new Response('',{status:403});
+        }
+        return {ok:true,redirected:false,headers:new Headers(headers),async json(){
+          caller.abort();
+          return {...page,viewer_id:8};
+        }};
+      },null,null,'1');
+      if (stage==='before') caller.abort();
+      await denied(source[method](inbox,caller.signal));
+      assert.equal(denials(),0);
+      assert.equal(calls.length,stage==='before'?0:1);
+    }
+  }
+});
 
 test('Ghost watch is opt-in at admission and sends only the selected chat and its displayed tail',async()=>{
   const state={ok:true,changed:true,ready:false};

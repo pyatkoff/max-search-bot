@@ -1,0 +1,135 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/Manager3ReadApp.php';
+require_once __DIR__.'/Manager3InboxSnapshot.php';
+require_once __DIR__.'/Manager3IdeaSignals.php';
+
+/** Personal Ideas preference. The dialogue, messages and tasks are only read. */
+final class Manager3IdeaDeferral
+{
+    public static function change(Closure $start, string $csrf, string $binding, int $id,
+        string $action, string $version): array
+    {
+        // The ranked Ideas turn may be outside the first page of Dialogues.
+        // Apply the inbox predicates and classifier to that one conversation.
+        $inbox = (new Manager3ReadHost($start))->connect()->inbox($csrf, $binding, $id);
+        $actor = $inbox['viewer_id'];
+        $entry = array_column($inbox['conversations'], null, 'id')[$id] ?? null;
+        if (!$entry || $entry['priority_reason'] !== 'recent' || $entry['next_action'] !== 'reply'
+            || !isset($entry['latest_message_id'])) self::deny(409);
+        if (($entry['queue_reason'] ?? null)==='support') self::deny(409);
+        if (!isset($entry['defer_version'])) self::deny(503);
+        if (!hash_equals($entry['defer_version'], $version)) self::deny(409);
+
+        // The inbox releases the PHP session. Reacquire it before opening the
+        // transaction and hold it through commit so logout serializes with this write.
+        $start();
+        try {
+            if (ManagerHttp::managerId() !== $actor
+                || !hash_equals($_COOKIE['anytour_manager_panel'], session_id())) self::deny(401);
+            if (!ManagerHttp::validCsrf($csrf)) self::deny(403);
+            $pdo = ConversationDb::connection();
+            if ($pdo->inTransaction() || !$pdo->beginTransaction()) self::deny(503);
+            try {
+                $fields = self::save($pdo, $actor, $id, $binding, $action, $version);
+                if (!$pdo->commit()) self::deny(503);
+                return ['ok'=>true, 'viewer_id'=>$actor] + $fields;
+            } finally {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+            }
+        } finally {
+            session_abort();
+        }
+    }
+
+    private static function save(PDO $pdo, int $actor, int $id, string $binding, string $action, string $version): array
+    {
+        $lock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+        $q = $pdo->prepare("SELECT c.id,c.project_key,c.source_id,c.channel,c.manager_id,c.customer_id,
+                c.customer_channel_id,c.status,c.started_at,c.last_message_at
+            FROM conversations c JOIN customers cu ON cu.id=c.customer_id
+            WHERE c.id=? AND ".Manager3ReadAccess::openPredicate($pdo).$lock);
+        $q->execute([$id]);
+        $row = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$row || $row['manager_id'] === null) self::deny(409);
+        // Pin grants before the first consistent read in a MySQL transaction.
+        if (!RoutingAccessService::lockConversationVisibilityInputs($actor, $row)
+            || !ManagerConversationAccessPolicy::canView($actor, $row, true)) self::deny(403);
+        $role = Manager3ReadAccess::role($actor);
+        if (!$role || ($role === 'manager' && (int)$row['manager_id'] !== $actor)
+            || !hash_equals($binding, Manager3ReadApp::binding() ?? '')) self::deny(403);
+
+        $q = $pdo->prepare('SELECT SUBSTR(m.text,1,241) AS text,'.Manager3InboxSnapshot::messageColumns($pdo)."
+            FROM messages m WHERE m.conversation_id=? ORDER BY m.id DESC LIMIT 1$lock");
+        $q->execute([$id]);
+        $message = $q->fetch(PDO::FETCH_ASSOC);
+        $meta = json_decode($message['metadata_json'] ?? '{}',true,32);
+        if (!$message || !is_string($message['text']) || !is_array($meta)
+            || Manager3IdeaSignals::intent($message['text'],$meta)['support']
+            || self::urgentSignal($pdo, $id, $message, $lock)) self::deny(409);
+        $row += $message;
+        // A task without a date can also represent a promise. Pin the task
+        // range and reject the decision even if it appeared after admission.
+        $owner = $role === 'manager' ? ' AND assigned_manager_id=?' : '';
+        $q = $pdo->prepare("SELECT 1 FROM lead_tasks WHERE conversation_id=? AND status='open'$owner LIMIT 1$lock");
+        $q->execute($owner === '' ? [$id] : [$id, $actor]);
+        if ($q->fetchColumn() !== false) self::deny(409);
+        $row['next_deadline'] = null;
+
+        $q = $pdo->prepare("SELECT question_hash,revision,until_utc FROM manager3_idea_deferrals
+            WHERE manager_id=? AND conversation_id=?$lock");
+        $q->execute([$actor, $id]);
+        $previous = $q->fetch(PDO::FETCH_ASSOC) ?: null;
+        $now = time();
+        [$question, $current] = Manager3InboxSnapshot::deferral($actor, $role, $row, $previous, $now);
+        $active = $current['defer_until'] !== 0;
+        if (!hash_equals($current['defer_version'], $version)
+            || $action !== ($active ? 'restore' : 'defer')) self::deny(409);
+
+        $until = $active ? 0 : $now + Manager3InboxSnapshot::DEFERRAL_SECONDS;
+        $revision = (int)($previous['revision'] ?? 0) + 1;
+        if ($previous) {
+            $q = $pdo->prepare('UPDATE manager3_idea_deferrals SET question_hash=?,revision=?,until_utc=?
+                WHERE manager_id=? AND conversation_id=? AND revision=?');
+            $q->execute([$question, $revision, $until, $actor, $id, $previous['revision']]);
+        } else {
+            $q = $pdo->prepare('INSERT INTO manager3_idea_deferrals
+                (manager_id,conversation_id,question_hash,revision,until_utc) VALUES (?,?,?,?,?)');
+            try {
+                $q->execute([$actor, $id, $question, $revision, $until]);
+            } catch (PDOException $error) {
+                if (($error->errorInfo[1] ?? null) === 1062
+                    || str_contains($error->getMessage(), 'UNIQUE constraint failed')) self::deny(409);
+                throw $error;
+            }
+        }
+        if ($q->rowCount() !== 1) self::deny(409);
+        [, $fields] = Manager3InboxSnapshot::deferral($actor, $role, $row,
+            ['question_hash'=>$question, 'revision'=>$revision, 'until_utc'=>$until], $now);
+        return $fields;
+    }
+
+    /** A support assessment may have arrived after the original page was read. */
+    private static function urgentSignal(PDO $pdo, int $id, array $message, string $lock): bool
+    {
+        $at = ConversationRecordClock::read($message['metadata_json']);
+        if ($at === null) return false;
+        try {
+            $q = $pdo->prepare("SELECT version,recorded_at_unix,priority,reason_code,purchase_30d_pct
+                FROM sol_dialogue_assessments WHERE input_message_id=? AND conversation_id=?$lock");
+            $q->execute([$message['message_id'], $id]);
+            $signal = $q->fetch(PDO::FETCH_ASSOC);
+        } catch (PDOException $error) {
+            if ($error->getCode() === '42S02'
+                || str_contains($error->getMessage(), 'no such table: sol_dialogue_assessments')) return false;
+            throw $error;
+        }
+        return $signal && Manager3IdeaSignals::blocksDeferral(Manager3IdeaSignals::currentAssessment($signal,$at,time()));
+    }
+
+    private static function deny(int $status): never
+    {
+        throw new Manager3ReadDenied('unavailable', $status);
+    }
+}

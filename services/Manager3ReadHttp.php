@@ -35,12 +35,16 @@ final class Manager3ReadHttp
             $body = json_decode($raw, true, 4);
             $action = $body['action'] ?? null;
             $cid = $body['conversation_id'] ?? null;
+            $page = 1;
             if ($action === 'session') {
                 // A shell has no CSRF yet. Never return any business data on this path.
                 if (count($body) !== 1) self::deny(400);
                 if (($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '') !== 'same-origin'
                     || isset($_SERVER['HTTP_X_MANAGER3_BINDING'])) self::deny(403);
-            } elseif ($action === 'inbox') {
+            } elseif ($action === 'ideas' && array_key_exists('page', $body)) {
+                $page = $body['page'];
+                if (count($body) !== 3 || !is_int($page) || $page < 1 || $page > 9007199254740991) self::deny(400);
+            } elseif ($action === 'inbox' || $action === 'ideas') {
                 if (count($body) !== 2) self::deny(400);
             } elseif ($action === 'attachment') {
                 $mid = $body['message_id'] ?? null;
@@ -67,6 +71,7 @@ final class Manager3ReadHttp
                 header('X-Manager3-Read: '.Manager3ReadV1::VERSION);
                 header('X-Manager3-Ghost-Watch: 1');
                 header('X-Manager3-Ghost-Diagnostics: 1');
+                if (Manager3ReadV1::supportsIdeas($app)) header('X-Manager3-Ideas: 1');
                 $host->respond($session, 200);
             }
             if ($action === 'attachment') {
@@ -91,7 +96,7 @@ final class Manager3ReadHttp
             }
             [$data, $digest] = Manager3ReadV1::read($app, $csrf, $binding,
                 $action === 'conversation' ? $cid : null, $profile,
-                $_SERVER['HTTP_X_MANAGER3_TRANSCRIPT'] ?? '', $ghostOwner);
+                $_SERVER['HTTP_X_MANAGER3_TRANSCRIPT'] ?? '', $ghostOwner, $action === 'ideas', $page);
             if ($ghostOwner) header('X-Manager3-Ghost-Owner: 1');
             if (isset($profile)) header('X-Manager3-Profile: '.$profile);
             if ($digest !== null) header('X-Manager3-Transcript: '.$digest);
