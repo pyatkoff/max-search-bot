@@ -52,9 +52,9 @@ function price_minima_context(array $receipt,array $binding,array $history,array
         'day'=>$day->format('Y-m-d'),'roster_sha256'=>hash('sha256',json_encode($rows,JSON_THROW_ON_ERROR))];
 }
 
-function price_minima_calculate(array $rows,array $state,array $receipt,DateTimeImmutable $day,int $cutoff):array {
+function price_minima_calculate(array $rows,array $state,array $receipt,DateTimeImmutable $day,int $cutoff,bool $ads=false):array {
     $wanted=$entries=[];
-    $route=delivery_route_reader($cutoff);
+    $route=delivery_route_reader($cutoff,[],$ads ? ($state['telegram_ads']??[]) : []);
     $ordered=monitor_hook_order(monitor_hook_order($rows,$state['completed']),$state['delivery_scanned']??[]);
     foreach($ordered as $row){
         $tv=$row['tourvisor_hotel_id'];
@@ -213,8 +213,10 @@ function price_minima_prepare(array $argv,int $started):array {
         $day=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));
         $context=price_minima_context($receipt,$binding,$history,$rows,$generation,$day,time());
         // Reserve transport and handoff time inside the original 600 s limit.
-        $result=price_minima_calculate($rows,$history['state'],$receipt,$day,$lease-25);
+        $ads=($permit['telegram_ads']??false)===true;
+        $result=price_minima_calculate($rows,$history['state'],$receipt,$day,$lease-25,$approved && $ads);
         $expiry=hook_native_require_window($binding,'hook_native_authority',$confirmed);
+        hook_need((($confirmed['telegram_ads']??false)===true)===$ads,'telegram_scope_changed_stop');
         hook_need((($confirmed['feed55_approved']??false)===true)===$approved,'hook_feed55_scope_changed_stop');
         hook_need(hook_runtime()===$installed && hash_file('sha256',__FILE__)===$binding['bundle_sha256']
             && hook_read('/var/www/anytoour/data/hotel-price-monitor/last-collection.json',262144)===$raw

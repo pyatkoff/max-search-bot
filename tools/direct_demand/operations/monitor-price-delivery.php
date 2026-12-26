@@ -872,8 +872,21 @@ function delivery_xml_batches(array $batch,array $confirmed,array &$buffer,int $
     return $ready;
 }
 
-function delivery_route_reader(int $cutoff,?array $routeFeeds=[]):Closure {
-    $route=static function(array $row)use(&$routeFeeds,$cutoff):array{
+/** Read-only projection. Never rewrite a stored caption, receipt or explicit HOTEL field. */
+function delivery_route_publication(int $tv,int $id,array $ads):?array {
+    $db=ConversationDb::connection();
+    $post=(new ChannelPostRegistryService($db))->publication($id);
+    $meta=$post['snapshot']['metadata']??null;
+    if(!is_array($meta) || array_key_exists('hotel_catalog_id',$meta)
+        || !isset($ads['confirmed'][$tv]['observed_event']))return $post;
+    $s=TelegramCopyRoster::all()[$tv]??null;
+    if(($s['publication']??null)!==$id || isset($s['hold']))return $post;
+    $row=TelegramDeliveryStore::records($db,[$tv=>$s])[$tv][0];
+    return TelegramDeliveryJournal::observedRoute($tv,$post,$ads,$row);
+}
+
+function delivery_route_reader(int $cutoff,?array $routeFeeds=[],array $ads=[]):Closure {
+    $route=static function(array $row)use(&$routeFeeds,$cutoff,$ads):array{
         monitor_price_require($routeFeeds!==null && time()<$cutoff,'hook_route_deadline');
         try{
             hook_route_feeds($routeFeeds,$cutoff);
@@ -882,9 +895,8 @@ function delivery_route_reader(int $cutoff,?array $routeFeeds=[]):Closure {
             $routeFeeds=null;
             throw $e;
         }
-        return hook_route_row($row,$routeFeeds,static function(int $id){
-            return (new ChannelPostRegistryService(ConversationDb::connection()))->publication($id);
-        });
+        return hook_route_row($row,$routeFeeds,static fn(int $id)=>
+            delivery_route_publication($row['tourvisor_hotel_id'],$id,$ads));
     };
     return $route;
 }
@@ -943,9 +955,8 @@ function delivery_live_match(int $tv,array $row,array $price,array $offers,array
             &&($confirmed['observed_at']??null)===$price['observed_at'],'hotel_xml_source_pending');
         hook_measure($out,'hotel_xml_readback',fn()=>delivery_hotel_xml_binding($row,$feeds,$price,$until));
     }else{
-        hook_route_row($row,$feeds,static function(int $id){
-            return (new ChannelPostRegistryService(ConversationDb::connection()))->publication($id);
-        });
+        $ads=defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED ? ($state['telegram_ads']??[]) : [];
+        hook_route_row($row,$feeds,static fn(int $id)=>delivery_route_publication($tv,$id,$ads));
     }
     hook_need(time()<$until,'hook_route_deadline');
     $out['channel_delivery']['xml']['confirmed'][]=$tv;
@@ -1014,7 +1025,8 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             $liveOffers=delivery_live_catalogue($evidence,$receipt,$out,$cutoff);
         },$out,'xml',0);
     }
-    $route=delivery_route_reader($cutoff,$liveFeeds);
+    $route=delivery_route_reader($cutoff,$liveFeeds,
+        $liveXml && defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED ? ($state['telegram_ads']??[]) : []);
     $xmlBuffer=[];$expiryEntries=[];
     $scans=array_chunk(array_slice($roster,0,$scanLimit),25);
     foreach($scans as $pos=>$rows){
