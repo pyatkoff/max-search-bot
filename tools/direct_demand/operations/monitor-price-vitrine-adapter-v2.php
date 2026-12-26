@@ -63,13 +63,25 @@ function price_vitrine_pin_ready(array $ids,int $now,callable $readHead,callable
 function price_vitrine_db_snapshot(PDO $db,array $ids,int $now):array {
     $store='/var/www/anytoour/data/hotel-price-minima-v2/hotel-price-minima-store-v2.php';
     if(realpath($store)!==$store||is_link($store)||!is_file($store)
-        ||hash_file('sha256',$store)!=='97643f593d2546ecaa0e0fa6524d7aec912fbd801a642317ec02e66285aa353e')
+        ||hash_file('sha256',$store)!=='a94357b588825d2fd1f2dab7c6ae34dcdf837a45992f8c81ae8e2fdc7b9473e3')
         throw new RuntimeException('vitrine_store_unavailable');
     require_once $store;
-    return price_vitrine_pin_ready($ids,$now,
+    $rosterFile=dirname($store).'/hotel-price-minima-roster-v2.json';
+    if(realpath($rosterFile)!==$rosterFile||is_link($rosterFile)||!is_file($rosterFile)
+        ||hash_file('sha256',$rosterFile)!=='62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a')
+        throw new RuntimeException('vitrine_roster_unavailable');
+    $doc=json_decode(file_get_contents($rosterFile),true,8,JSON_THROW_ON_ERROR);
+    $all=$doc['all']??[];
+    if(count($all)!==1589||count(array_unique($all))!==1589||array_diff($ids,$all))throw new RuntimeException('vitrine_roster_mismatch');
+    $pinned=price_vitrine_pin_ready($all,$now,
         static function()use($db):array|false{
             return $db->query('SELECT v.generation_sha256,v.source_epoch,v.expected_hotels,v.roster_sha256,v.state FROM hotel_price_minima_head_v2 h JOIN hotel_price_minima_versions_v2 v ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);
         },static fn(string $generation,array $roster):array=>hpm2_read_ready($db,$generation,$roster));
+    // The complete observer roster is independent of publisher route rights.
+    // Return only the explicitly admitted publisher subset to this caller.
+    $pinned['entries']=array_intersect_key($pinned['entries'],array_fill_keys($ids,true));
+    if(count($pinned['entries'])!==count($ids))throw new RuntimeException('vitrine_roster_mismatch');
+    return $pinned;
 }
 
 /** Existing writer's immutable handoff shape. Intentionally no delivery state,

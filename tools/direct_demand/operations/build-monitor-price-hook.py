@@ -20,6 +20,7 @@ for unit in ('expiry', 'expiry-plan', 'expiry-transaction'):
     assert driver.count(include) == 1, file
     driver = driver.replace(include, source(file).replace("require_once __DIR__.'/monitor-price-hook-contract.php';", ''))
 driver = driver.replace("require_once __DIR__.'/monitor-price-minima.php';", source('monitor-price-minima.php'))
+driver = driver.replace("require_once __DIR__.'/monitor-price-vitrine-adapter-v2.php';", source('monitor-price-vitrine-adapter-v2.php'))
 journal_preparation = source('monitor-price-journal-preparation.php')
 native_policy = source('monitor-price-native-policy.php')
 driver = driver.replace("require_once __DIR__.'/monitor-price-native-policy.php';", '')

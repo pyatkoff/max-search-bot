@@ -1016,10 +1016,6 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     $roster=monitor_hook_order($roster,$state['delivery_scanned']??[]);
     // Reserve half the remaining window for Telegram. Neither provider is contacted by the XML writer.
     $cutoff=time()+intdiv(max(0,$until-time()),2);
-    $read=static function(string $url)use($until):string {
-        hook_need(time()<$until,'hook_native_deadline_elapsed');
-        return hook_retained_source($url);
-    };
     // Only the pinned three-feed renderer publishes directly from SQL. A pending
     // legacy intent above is always reconciled first. Never fall back to a
     // physical write if a live read is incomplete or changes revision.
@@ -1215,19 +1211,21 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     $groups=array_chunk($queue,25,true);
     $index=[];
     foreach($groups as $i=>$group)foreach($group as $id=>$item)$index[$id]=$i;
-    $exports=[];
-    $reload=static function(int $tv)use($index,&$groups,&$exports,$today,$read,$until,&$out):array {
+    $readyCache=null;$readyAt=0;
+    $ids=array_column($roster,'tourvisor_hotel_id');
+    $reload=static function(int $tv)use($ids,&$readyCache,&$readyAt,$until,&$out):array {
         hook_need(time()+15<$until,'hook_route_deadline');
-        $i=$index[$tv];
-        if(!isset($exports[$i])){
-            // At most one local read per group, even after an error. No supplier call.
-            $exports[$i]=[];
-            $out['snapshot_reads']++;
-            $rows=array_column($groups[$i],0);
-            $exports[$i]=hook_measure($out,'monitor_read',fn()=>hook_snapshots($rows,$today,$read,true));
+        // Refresh from a later independently READY generation only; no raw
+        // observations, provider calls or collector lock. Identity is still
+        // checked by delivery_queue_snapshot: a new quote waits for its own turn.
+        $now=time();
+        if($readyCache===null||$now-$readyAt>=60){
+            $readyAt=$now;$readyCache=[];$out['snapshot_reads']++;
+            $readyCache=hook_measure($out,'vitrine_read',fn()=>price_vitrine_db_snapshot(v2_data_db(),$ids,$now))['entries'];
         }
-        hook_need(isset($exports[$i][$tv]),'monitor_price_expired');
-        return $exports[$i][$tv];
+        $current=$readyCache[$tv]??null;
+        hook_need(is_array($current)&&isset($current['snapshot']),'monitor_price_expired');
+        return $current['snapshot'];
     };
     $deferred=[];
     $checked=0;
