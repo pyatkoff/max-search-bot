@@ -53,6 +53,8 @@ final class Probe {
             return time()+600;
         };
         $pace=static function(bool $sent,?int $at=null):void {if($sent)++Probe::$pace;};
+        $out['minima_sha256']=hash('sha256','minimum');
+        $out['vitrine_generation']=hash('sha256','generation');
         TelegramDelivery::run($state,$lock,$out,$permit,INSTALLED_TEST,
             ['receipt_sha256'=>$state['nightly_cycle']['native_receipt_sha256']],$pace,time()+300,[]);
     }
@@ -94,6 +96,15 @@ final class HotelOfferFeed {
         return Probe::snapshot();
     }
     public static function render(...$args):string {return 'fixture';}
+}
+function v2_data_db():object{return new stdClass();}
+function price_vitrine_db_snapshot($db,$ids,$now):array{
+    faultAssert($ids===[FICTIONAL_TV],'scope');
+    return ['generation'=>hash('sha256','generation'),'entries'=>[FICTIONAL_TV=>['tv'=>FICTIONAL_TV]]];
+}
+function price_vitrine_telegram_item($tv,$entry,$public,$date,$now):array{
+    faultAssert($tv===FICTIONAL_TV && $entry['tv']===$tv,'ready identity');
+    return $public;
 }
 final class TelegramDeliveryRoutes {
     public const URL='https://t.me/fixture/202';

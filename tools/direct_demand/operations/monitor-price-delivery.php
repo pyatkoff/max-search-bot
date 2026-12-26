@@ -351,6 +351,10 @@ function delivery_verify_batch(array $roster,array &$state,$lock,array &$out,int
 // Validate at the actual wall time so the clock-skew allowance never grows.
 function delivery_queue_observation(array $snapshot,int $tv,int $now):array {
     $candidate=monitor_price_observation($snapshot,$tv,$now);
+    // The exported dateFrom is historical. Keep the same 15 s edit reserve
+    // when the live feed rolls its earliest departure at Moscow midnight.
+    $day=(new \DateTimeImmutable('@'.($now+15)))->setTimezone(new \DateTimeZone('Europe/Moscow'))->format('Y-m-d');
+    hook_need($candidate['offer']['departureDate']>$day,'monitor_departure_invalid');
     foreach($snapshot['item']['offers'] as $offer){
         hook_need(monitor_price_time($offer['expiresAt'])>$now+15,'monitor_price_expiring');
     }

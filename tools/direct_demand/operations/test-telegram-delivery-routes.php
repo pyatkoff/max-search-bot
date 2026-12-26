@@ -104,3 +104,46 @@ routesTest(TelegramDeliveryRoutes::adRoute(106,'https://t.me/anytour/928'));
 routesTest(!TelegramDeliveryRoutes::adRoute(106,'https://t.me/any_toour/928'));
 routesTest(!TelegramDeliveryRoutes::adRoute(228,'https://t.me/any_toour/34'));
 routesTest(TelegramDeliveryRoutes::primaryActivity([106=>true,129=>true,228=>true],$directRoster)===[129=>true]);
+
+// The scheduled ad editor must use the ready observation, including its
+// expiry. A more recent XML export cannot prolong the observation's life.
+require_once __DIR__.'/monitor-price-contract.php';
+require_once __DIR__.'/monitor-price-vitrine-adapter-v2.php';
+(static function(array $q,string $generated,int $now):void {
+    $tv=array_key_first($q['fresh']);
+    $public=$q['fresh'][$tv];
+    $item=$public;
+    $before=$now-40;
+    $item['offers'][0]['ageSecondsAtExport']-=40;
+    $item['offers'][0]['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',$before+900);
+    $s=['format'=>'anytour-hotel-monitor-prices-v1','identityNamespace'=>'tourvisor','source'=>'scheduled_monitor',
+        'observationWindowHours'=>36,'supplierRequests'=>0,'writes'=>0,
+        'timeBasis'=>'database-relative; stored observation timezone is not asserted',
+        'sourceUrl'=>'https://anytoour.ru/data/hotel-monitor-prices-read-v1.php',
+        'scope'=>['tourvisorHotelIds'=>[$tv],'departureId'=>1,'adults'=>2,'childrenCount'=>0,'currency'=>'RUB',
+            'nightsFrom'=>5,'nightsTo'=>14,'dateFrom'=>'2026-12-24','dateTo'=>'2027-12-31'],
+        'generatedAt'=>gmdate('Y-m-d\TH:i:s\Z',$before),'item'=>$item];
+    $row=['snapshot'=>$s,'minimum'=>monitor_price_observation($s,$tv,$now)];
+    $check=static fn($entry,$xml)=>price_vitrine_telegram_item($tv,$entry,$xml,$generated,$now);
+    $ready=$check($row,$public);
+    routesTest($ready['offers'][0]['expiresAt']===$item['offers'][0]['expiresAt']);
+    routesTest($ready['offers'][0]['ageSecondsAtExport']===$public['offers'][0]['ageSecondsAtExport']);
+    routesTest(tg279Price($tv,$ready['offers'][0],$generated,$now)['block']===
+        tg279Price($tv,$public['offers'][0],$generated,$now)['block']);
+    $early=$public;$early['offers'][0]['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',$now+123);
+    routesTest($check($row,$early)===$early);
+    foreach([null,['deferred'=>'no_fresh_observation'],['held'=>true]] as $none)routesDeny(fn()=>$check($none,$public));
+    foreach(['observationId','tourId','recordId','roomType','departureDate','observedAtRaw','price','ageSecondsAtExport'] as $field){
+        $bad=$public;$bad['offers'][0][$field]=is_numeric($bad['offers'][0][$field])?$bad['offers'][0][$field]+1:'bad';
+        routesDeny(fn()=>$check($row,$bad));
+    }
+    $wrong=$row;$wrong['minimum']['price']++;
+    routesDeny(fn()=>$check($wrong,$public));
+    $wrong=$row;$wrong['snapshot']['item']['tourvisorHotelId']++;
+    routesDeny(fn()=>$check($wrong,$public));
+    $wrong=$row;$wrong['snapshot']['item']['offers'][0]['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',$now-1);
+    routesDeny(fn()=>$check($wrong,$public));
+    $wrong=$public;$wrong['offers'][]=$wrong['offers'][0];
+    routesDeny(fn()=>$check($row,$wrong));
+    echo "READY ad price matched both feeds without extending expiry; 15 negative cases refused\n";
+})($r2,$date,$now);
