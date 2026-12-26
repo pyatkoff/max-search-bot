@@ -16,7 +16,7 @@ final class ManagerGhostWarmup
             AND NOT ".InternalOwnerDialogueScope::conversationSql('c');
     }
 
-    private static function scope(PDO $pdo,int $cid): ?array
+    public static function scope(PDO $pdo,int $cid): ?array
     {
         $q=$pdo->prepare('SELECT c.manager_id,c.status,c.channel FROM conversations c WHERE c.id=? AND '.self::eligible());
         $q->execute([$cid]);

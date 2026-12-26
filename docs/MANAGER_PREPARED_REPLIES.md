@@ -1086,3 +1086,23 @@ Use cached_sum / cache_known_input_sum only with a positive denominator.
 uncached_sum covers the same subset. Missing measurements stay null, and
 truncated windows describe only the observed rows. These totals exclude
 output, other model traffic and pricing.
+
+## Manager3 unanswered series
+
+Migration 127 adds a private claim and category per revision. The AnyTour CLI
+runs this pass after draft processing, outside generation slots. The minute
+tick can catch up one missed series when it has seven seconds left. The latest
+input needs a verified receipt within 72 hours. Owner and waiting policy,
+access, delivery and the reply frontier are checked before and after the call.
+The model receives ordered redacted customer text only. Media and forwarded
+content are never fetched. Fully unsupported final messages, invalid metadata,
+over 256 inputs, over 512 KiB of source data or over 64 KiB of projected JSON
+leave local ranking in place. Earlier inputs can predate the freshness window.
+
+The separate Standard Sol request returns one category, with no draft or tools.
+A NULL category reserves the revision, including after an unknown outcome.
+No retries for the same revision. Editing an earlier input, changing recipient
+or policy, or answering invalidates the hint. The deployment smoke reports only
+whether it saw a usable classification claimed within 15 minutes and whether
+the inbox reader still accepted one of the three most recent classifications.
+An idle window is valid. No customer data or priority labels are published.

@@ -8,7 +8,7 @@ try{
     $pdo=new PDO($dsn,getenv('PREPARED_REPLY_MYSQL_USER')?:null,getenv('PREPARED_REPLY_MYSQL_PASS')?:null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
     if($pdo->query('SELECT DATABASE()')->fetchColumn()!==$m[1])throw new RuntimeException('unsafe_fixture_database');
     $safe=true;
-    array_unshift($tables,'sol_dialogue_assessments');
+    array_unshift($tables,'manager3_sol_turns','sol_dialogue_assessments');
     foreach($tables as $table)$pdo->exec('DROP TABLE IF EXISTS '.$table);
     $pdo->exec('CREATE TABLE managers(id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
     $pdo->exec('CREATE TABLE conversations(id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');
@@ -79,6 +79,27 @@ try{
     $solMigration=file_get_contents(dirname(__DIR__,2).'/migrations/121_sol_dialogue_assessments.sql');
     $pdo->exec($solMigration);
     $pdo->exec("INSERT INTO messages VALUES(89,1,'inbound','customer','1','fixture')");
+    $turnMigration=file_get_contents(dirname(__DIR__,2).'/migrations/127_manager3_sol_turns.sql');
+    $pdo->exec($turnMigration);
+    $turnInsert=$pdo->prepare('INSERT INTO manager3_sol_turns(revision,conversation_id,input_message_id,claimed_at_unix) VALUES(?,1,89,1800000000)');
+    $turnRevision=str_repeat('b',64);
+    $turnInsert->execute([$turnRevision]);
+    $claim=$pdo->query('SELECT * FROM manager3_sol_turns')->fetch();
+    if(!$claim||$claim['reason']!==null)throw new RuntimeException('manager3_sol_claim_failed');
+    $duplicateTurn=false;
+    try{$turnInsert->execute([$turnRevision]);}
+    catch(PDOException $e){$duplicateTurn=($e->errorInfo[1]??null)===1062;}
+    if(!$duplicateTurn)throw new RuntimeException('manager3_sol_duplicate_claim');
+    $invalidTurn=false;
+    try{$pdo->exec("UPDATE manager3_sol_turns SET reason='unknown'");}
+    catch(PDOException $e){$invalidTurn=in_array($e->errorInfo[1]??null,[3819,4025],true);}
+    if(!$invalidTurn)throw new RuntimeException('manager3_sol_invalid_reason');
+    $pdo->exec("UPDATE manager3_sol_turns SET reason='support' WHERE reason IS NULL");
+    $turnInsert->execute([str_repeat('c',64)]);
+    $pdo->exec($turnMigration);
+    $turns=$pdo->query('SELECT * FROM manager3_sol_turns ORDER BY revision')->fetchAll();
+    if($turns!==[array_replace($claim,['reason'=>'support']),array_replace($claim,['revision'=>str_repeat('c',64)])])
+        throw new RuntimeException('manager3_sol_retry_changed_data');
     $pdo->exec("INSERT INTO sol_dialogue_assessments VALUES(89,1,1800000000,1,0,'high','support')");
     $solBefore=$pdo->query('SELECT * FROM sol_dialogue_assessments')->fetchAll();
     $pdo->exec($solMigration);
@@ -88,6 +109,9 @@ try{
     if(!$duplicateSol||$pdo->query('SELECT * FROM sol_dialogue_assessments')->fetchAll()!==$solBefore)
         throw new RuntimeException('sol_assessment_not_immutable');
     $pdo->exec('DELETE FROM messages WHERE id=89');
+    if((int)$pdo->query('SELECT COUNT(*) FROM manager3_sol_turns')->fetchColumn()!==0)
+        throw new RuntimeException('manager3_sol_input_cascade_failed');
+    echo "PASS native MySQL Manager3 Sol claim, reason, retry and input deletion\n";
     if((int)$pdo->query('SELECT COUNT(*) FROM sol_dialogue_assessments')->fetchColumn()!==0)
         throw new RuntimeException('sol_assessment_input_cascade_failed');
     echo "PASS native MySQL Sol assessment, retry, duplicate and input deletion\n";

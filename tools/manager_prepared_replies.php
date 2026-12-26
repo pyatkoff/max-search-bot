@@ -55,6 +55,12 @@ if ($command==='open'&&in_array(count($argv),[4,5],true)&&ctype_digit($argv[2])&
                 ManagerGhostWarmup::refresh(ConversationDb::connection(),$cid);
             } catch(Throwable $ignored){/* Optional cache. */}
         }
+        if(isset($gate['message'])&&$gate['remaining_ms']<=3500&&is_file(dirname(__DIR__).'/services/Manager3SolWorker.php')){
+            try{
+                require_once dirname(__DIR__).'/services/Manager3SolWorker.php';
+                Manager3SolWorker::run(ConversationDb::connection(),$cid,(int)$gate['message']);
+            }catch(Throwable $ignored){/* Independent of draft generation. */}
+        }
     }
     exit($openExit);
 }
@@ -132,6 +138,12 @@ try {
             require_once dirname(__DIR__).'/services/ManagerGhostWarmup.php';
             ManagerGhostWarmup::sweep($pdo);
         } catch(Throwable $ignored){/* Failure here cannot invalidate completed work. */}
+        if(hrtime(true)+7_000_000_000<$deadline&&is_file(dirname(__DIR__).'/services/Manager3SolWorker.php')){
+            try{
+                require_once dirname(__DIR__).'/services/Manager3SolWorker.php';
+                $providerCalls+=Manager3SolWorker::sweep($pdo);
+            }catch(Throwable $ignored){/* Optional backfill. */}
+        }
     }
     // Aggregate counters only; snapshots and proposals never go to cron logs.
     $queueCounts=[];$deliveryCounts=[];

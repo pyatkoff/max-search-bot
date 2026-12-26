@@ -35,7 +35,7 @@ final class PreparedReplyStatement extends PDOStatement
 
 final class PreparedReplyPdo extends PDO
 {
-    public const TABLES = ['manager_task_promises','sol_dialogue_assessments','manager_ghost_analyses','manager_ghost_astra_import','manager_ghost_astra_reviews','manager_ghost_review_team','manager_ghost_reviews','manager_ghost_history','manager_ghost_modes','manager_ghost_trigger_latency','manager_ghost_sol_metrics','manager_ghost_audit_pairs','manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
+    public const TABLES = ['manager3_sol_turns','manager_task_promises','sol_dialogue_assessments','manager_ghost_analyses','manager_ghost_astra_import','manager_ghost_astra_reviews','manager_ghost_review_team','manager_ghost_reviews','manager_ghost_history','manager_ghost_modes','manager_ghost_trigger_latency','manager_ghost_sol_metrics','manager_ghost_audit_pairs','manager_preparation_queue_policies','manager_personal_workspace_operations','manager_personal_workspace_states','manager_prepared_reply_input_links','manager_prepared_reply_inputs','manager_tour_selection_publications','manager_supervision_sources','manager_supervision','admin_audit_log','manager_assignments','lead_stage_history','manager_preparation_cursors','lead_tasks','manager_ai_drafts','manager_prepared_replies','manager_conversation_reads','messages','conversation_events','manager_group_members','conversation_sources','conversations','manager_customer_names','customers','manager_projects','managers','projects'];
     public static bool $mysqlFixture = false;
     public bool $guard = false;
     public bool $supervisorWrites = false;
@@ -115,6 +115,10 @@ final class PreparedReplyPdo extends PDO
         if($this->preferenceWrites&&preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_personal_workspace_states|manager_personal_workspace_operations|manager_preparation_queue_policies)\b/i',$sql))return;
         if ($this->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
             && in_array($sql, ['SET TRANSACTION ISOLATION LEVEL REPEATABLE READ','SET TRANSACTION READ ONLY'], true)) return;
+        if (preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+manager3_sol_turns(?=\s|\(|$)/i', $sql)) {
+            ++$this->cacheWrites;
+            return;
+        }
         if (preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_prepared_replies|manager_preparation_cursors|manager_prepared_reply_inputs|manager_prepared_reply_input_links|manager_ghost_sol_metrics|manager_ghost_modes|manager_ghost_history|manager_ghost_trigger_latency)\b/i', $sql)) {
             ++$this->cacheWrites;
             return;
@@ -213,8 +217,16 @@ INSERT INTO messages VALUES(2,101,'inbound','customer','Подберите ту�
         $pdo->exec($generationMigration);
         $pdo->exec(file_get_contents(dirname(__DIR__).'/migrations/118_manager_ghost_modes.sql'));
         $pdo->exec(file_get_contents(dirname(__DIR__).'/migrations/120_manager_ghost_history.sql'));
+        $pdo->exec(file_get_contents(dirname(__DIR__).'/migrations/127_manager3_sol_turns.sql'));
     } else {
         $pdo->exec($schema);
+        $pdo->exec("CREATE TABLE manager3_sol_turns(
+            revision TEXT NOT NULL PRIMARY KEY CHECK(length(revision)=64),
+            conversation_id INTEGER NOT NULL, input_message_id INTEGER NOT NULL,
+            claimed_at_unix INTEGER NOT NULL CHECK(claimed_at_unix>=0),
+            reason TEXT CHECK(reason IS NULL OR reason IN ('support','booking','reply','resolved','unclear')),
+            FOREIGN KEY(input_message_id) REFERENCES messages(id) ON DELETE CASCADE);
+            CREATE INDEX idx_manager3_sol_input ON manager3_sol_turns(conversation_id,input_message_id)");
         $pdo->exec('ALTER TABLE manager_prepared_replies ADD COLUMN ghost_id CHAR(64)');
         $pdo->exec('CREATE TABLE manager_ghost_history(conversation_id INTEGER PRIMARY KEY,latest_message_id INTEGER NOT NULL,
             version INTEGER NOT NULL,payload BLOB NOT NULL,payload_sha256 TEXT NOT NULL)');
@@ -651,7 +663,11 @@ function preparedReplyRun(): void
     preparedReplyManager3Scope();
     require_once __DIR__.'/support/manager3-turn-signals.php';
     require_once __DIR__.'/support/manager3-inbox-priority.php';
+    require_once __DIR__.'/support/manager3-sol-client.php';
+    require_once __DIR__.'/support/manager3-sol-series.php';
     preparedReplyManager3Signals();
+    preparedReplyManager3SolClient();
+    preparedReplyManager3SolSeries();
     preparedReplyManager3Priority();
     preparedReplyManager3Boundaries();
     preparedReplyGhostLifetime();

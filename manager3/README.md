@@ -14,6 +14,8 @@ A manager can keep up to three separate trips for the same conversation. The cur
 
 ## Dialogue priority
 
+For Telegram and MAX, a background Sol pass classifies the full pending customer series after a handoff. A fresh assessment can connect separate questions, preserve a booking through payment details or drop urgency after an explicit resolution. It never completes a reply or clears a task. The inbox validates the full series, ownership, policy and reply boundary before using the category. The rules below remain available while Sol is pending, disabled or uncertain, and on channels outside automatic preparation.
+
 1. Current travel disruption or help with an active trip.
 2. An explicit booking decision or request to pay.
 3. An open selection or calculation promise whose deadline has arrived, or a customer waiting at least five working minutes.

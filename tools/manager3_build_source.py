@@ -25,6 +25,7 @@ READ_API = (
     'services/Manager3ReadPortV1.php', 'services/Manager3ReadServer.php', 'services/Manager3ReadApp.php',
     'services/Manager3ConversationSnapshot.php', 'services/Manager3InboxSnapshot.php',
     'services/Manager3InboxPriority.php', 'services/Manager3TurnSignals.php', 'services/SolAssessment.php',
+    'services/Manager3SolSeries.php', 'services/ManagerPreparationPolicy.php',
     'services/ManagerReplyQueueService.php', 'services/ManagerDeliveryStateService.php',
     # Include shared access, routing and conversation readers in both switch
     # and rollback evidence. Their bytes come from the installed APP only.
