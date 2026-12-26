@@ -657,24 +657,31 @@ function delivery_original_binding(array $row,array $child,?Closure $route):arra
 
 /** Resolve scope under the existing exclusive lock. The old operation stays held forever.
  * Neither a missing receipt nor the absence of a Telegram intent alone is enough. */
-function delivery_legacy_scope(array $state,array $row,array $receipt,?Closure $route=null):?int {
+function delivery_legacy_scope(array $state,array $row,array $receipt,?Closure $route=null,?string &$gate=null):?int {
     $tv=$row['tourvisor_hotel_id'];
     $h=$state['holds'][$tv]??null;
-    if(in_array($tv,[630,1582,66860,68661],true) || !is_array($h)
-        || ($h['reason']??null)!=='unconfirmed_provider_attempt_unchanged'
-        || isset($state['pending']) || isset($state['feed_batch'])
-        || ($state['completed'][$tv]['operation']??null)===($h['operation']??null)
-        || !is_string($h['operation']??null) || !is_array($row['feed_binding']??null))return null;
+    $gate='legacy_hold_not_eligible';
+    if(in_array($tv,[630,1582,66860,68661],true)){$gate='protected_tvid';return null;}
+    if(!is_array($h)){$gate='legacy_hold_missing';return null;}
+    if(($h['reason']??null)!=='unconfirmed_provider_attempt_unchanged')return null;
+    if(isset($state['pending']) || isset($state['feed_batch'])){$gate='existing_operation_pending';return null;}
+    if(($state['completed'][$tv]['operation']??null)===($h['operation']??null)){$gate='original_already_completed';return null;}
+    if(!is_string($h['operation']??null) || !is_array($row['feed_binding']??null)){$gate='hold_binding_invalid';return null;}
+    $gate='original_journal_missing';
     $child=hook_journal($h['operation']);
     if($child===null)return null;
     try{
         $entry=array_values($child['posts']??[])[0]??[];
+        $gate='legacy_binding_unverified';
         $binding=delivery_original_binding($row,$child,$route);
+        $gate='legacy_max_proof_unverified';
         $at=array_key_exists('max_edit_ack',$entry)
             ? monitor_hook_max_only_refusal($tv,$h,$child,$binding)
             : delivery_rechecked_max_scope($tv,$h,$child,$binding);
+        $gate='collection_not_new_after_proof';
         $start=monitor_hook_preflight_utc_time($receipt['collection_started_at']??null);
-        return $start!==null && $at<$start ? $at : null;
+        if($start!==null && $at<$start){$gate=null;return $at;}
+        return null;
     }catch(RuntimeException|TypeError $e){return null;}
 }
 
@@ -1020,12 +1027,13 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     foreach($scans as $pos=>$rows){
         if(time()>=$cutoff){$out['bounded_pass_stopped']=true;break;}
         // Keep the original scan boundaries and rotation, even for an entirely held group.
-        $wanted=[];$scoped=[];
+        $wanted=[];$scoped=[];$scopeGates=[];
         foreach($rows as $row){
             $tv=$row['tourvisor_hotel_id'];
             if(delivery_held($state,$tv)){
-                $at=delivery_legacy_scope($state,$row,$receipt,$route);
-                if($at===null)continue;
+                $gate=null;
+                $at=delivery_legacy_scope($state,$row,$receipt,$route,$gate);
+                if($at===null){$scopeGates[$tv]=$gate??'legacy_gate_unknown';continue;}
                 $scoped[$tv]=$at;
             }
             $wanted[]=$row;
@@ -1044,7 +1052,9 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             // batch. Never read or calculate a second time for expiry.
             $expiryEntries[$tv]=($snapshots[$tv]??null)===['deferred'=>'no_fresh_observation']?$snapshots[$tv]:null;
             if(delivery_held($state,$tv) && !isset($scoped[$tv])){
-                $out['held_pairs']++;$out['held_ids'][]=$tv;continue;
+                $out['held_pairs']++;$out['held_ids'][]=$tv;
+                $out['channel_delivery']['hold_gate_reasons'][$tv]=$scopeGates[$tv]??'legacy_gate_unknown';
+                continue;
             }
             $entry=$snapshots[$tv]??null;
             if($entry===null || isset($entry['held'])){$out['source_unread_ids'][]=$tv;continue;}
@@ -1059,14 +1069,20 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                 hook_need($reason===null,$reason??'hook_known_failure');
                 if(isset($scoped[$tv])){
                     if(!delivery_distinct_observation($state['holds'][$tv],$scoped[$tv],$price)){
-                        $out['held_pairs']++;$out['held_ids'][]=$tv;continue;
+                        $out['held_pairs']++;$out['held_ids'][]=$tv;
+                        $out['channel_delivery']['hold_gate_reasons'][$tv]='distinct_observation_missing';
+                        continue;
                     }
                     $original=hook_journal(monitor_price_operation($price));
                     if($original!==null){
                         $spec=$liveXml && defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED
                             ? (TelegramCopyRoster::all()[$tv]??null) : null;
                         $pin=$spec===null?null:TelegramDeliveryRoutes::originalProof($spec,$state,$row['posts']['telegram'],$price,$original);
-                        if($pin===null){$out['held_pairs']++;$out['held_ids'][]=$tv;continue;}
+                        if($pin===null){
+                            $out['held_pairs']++;$out['held_ids'][]=$tv;
+                            $out['channel_delivery']['hold_gate_reasons'][$tv]='original_operation_proof_missing';
+                            continue;
+                        }
                         $copyProofs[$tv]=$pin;
                     }
                     $out['channel_delivery']['legacy_max_only'][]=$tv;
