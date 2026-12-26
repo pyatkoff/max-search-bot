@@ -48,7 +48,8 @@ and `guard`. Follow the [mandatory release gates](docs/AGENT_TASKS.md#required-v
 before any release action. Require fresh admission, one publisher and exact
 source proof. Never repeat an uncertain write. Preserve migrations and private
 log boundaries on rollback. Only a natural post-deploy case confirms live behavior.
-Update issue #55 — current roadmap/checkpoints — with verified facts and open questions.
+Use the [checkpoint journal](START_HERE.md#resume-or-start) for verified facts
+and open questions. Keep reusable rules in the owning project documents.
 
 ## Handoff policy
 

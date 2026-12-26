@@ -6,10 +6,14 @@ for the affected behavior. Historical PRs and old chats grant no authority.
 
 ## Resume or start
 
-1. Check the latest user instructions, current `main`, open work, newest
-   [#55 checkpoints](https://github.com/pyatkoff/max-search-bot/issues/55)
-   and active runs. Confirm the publisher, permissions and any revocation.
-   Resume existing work by ID. Branch new work from current
+1. Check the latest user instructions, current `main`, open work, active runs
+   and the checkpoint journal [#1122](https://github.com/pyatkoff/max-search-bot/issues/1122).
+   Check for a confirmed successor before writing. Keep #55 as history,
+   including unresolved claims and receipts. A move grants no new permissions.
+   Confirm the publisher, permissions and any revocation.
+   Resume existing work by ID. When [continuing in another chat](docs/CODEX_CONTEXT.md#continuing-in-another-chat),
+   verify the destination and history before reporting new findings.
+   Branch new work from current
    `main` without reviving completed slices.
 2. Check the latest [redacted snapshot](docs/OPERATIONS.md#autopilot-first-read) against the [production gates](docs/AGENT_TASKS.md#required-gate-for-every-pr).
    Treat security exposure, broken releases and lost messages or handoffs as
@@ -22,7 +26,12 @@ for the affected behavior. Historical PRs and old chats grant no authority.
 
 ## Task routing
 
-Read each applicable section before acting.
+Read each applicable section before acting. Choose [verification depth](docs/CODEX_CONTEXT.md#verification-depth)
+by risk and evidence. Apply [execution checks](docs/CODEX_CONTEXT.md#execution-checks)
+to dependent commands, CI waits, remote access, short reports and tool retries.
+Keep all mandatory checks.
+For material feedback, errors or follow-up work, check the applicable
+[corrections](docs/CODEX_CONTEXT.md#learning-from-corrections).
 
 - Autopilot and diagnostics — [execution loop](docs/AUTOPILOT.md),
   [private evidence](docs/AGENT_TASKS.md#private-evidence), [operations](docs/OPERATIONS.md).

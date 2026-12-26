@@ -2,7 +2,7 @@
 
 Updated: 2026-09-03
 
-This roadmap complements issue #55 and `docs/TECHNICAL_AUDIT.md`. Use [the current handoff](../START_HERE.md#resume-or-start) and check the latest decisions before applying this dated roadmap. Confirmed production outages, lead-loss/data-integrity defects and broken manager handoff still interrupt refactor work immediately.
+This roadmap complements the [checkpoint journal](../START_HERE.md#resume-or-start) and `docs/TECHNICAL_AUDIT.md`. Check the latest decisions before applying this dated roadmap. Confirmed production outages, lead-loss/data-integrity defects and broken manager handoff still interrupt refactor work immediately.
 
 ## Current baseline
 

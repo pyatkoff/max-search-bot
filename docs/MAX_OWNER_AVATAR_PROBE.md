@@ -59,7 +59,8 @@ The report contains only bounded statuses and boolean identity/field-presence
 results. It never prints a token, ID, name, URL, raw response or provider error
 body. Do not automatically rerun or retry after a timeout, lost workflow receipt,
 or unknown execution outcome. Check the existing workflow/run receipt first and
-record the outcome in #55. Absence in one user's response does not prove MAX never
+record the outcome in the [checkpoint journal](../START_HERE.md#resume-or-start).
+Absence in one user's response does not prove MAX never
 returns private-dialogue photos.
 
 ## Verification and rollback
