@@ -37,3 +37,8 @@ foreach([array_replace($head,['source_epoch'=>$now-901]),array_replace($head,['e
     try{price_vitrine_pin_ready($ids,$now,fn()=>$bad,function(){throw new LogicException('invalid head cannot read rows');});throw new LogicException('invalid head not rejected');}catch(RuntimeException $e){}
 }
 echo "5 immutable head checks passed: atomic pin, bad/stale generation rejected\n";
+$handoff=price_vitrine_calculation_result($pinned,$ids);
+yes($handoff['offers']===1&&$handoff['unread']===1&&$handoff['vitrine_generation']===$gen);
+yes($handoff['entries'][109]===null&&$handoff['entries'][114]===['deferred'=>'no_fresh_observation']);
+try{price_vitrine_calculation_result(['entries'=>array_fill_keys($ids,null),'generation'=>$gen],$ids);throw new LogicException('all unread accepted');}catch(RuntimeException $e){yes($e->getMessage()==='vitrine_no_usable_source');}
+echo "3 independent handoff checks passed (no delivery-state input)\n";

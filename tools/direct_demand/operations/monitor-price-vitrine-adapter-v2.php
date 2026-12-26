@@ -71,3 +71,22 @@ function price_vitrine_db_snapshot(PDO $db,array $ids,int $now):array {
             return $db->query('SELECT v.generation_sha256,v.source_epoch,v.expected_hotels,v.roster_sha256,v.state FROM hotel_price_minima_head_v2 h JOIN hotel_price_minima_versions_v2 v ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);
         },static fn(string $generation,array $roster):array=>hpm2_read_ready($db,$generation,$roster));
 }
+
+/** Existing writer's immutable handoff shape. Intentionally no delivery state,
+ * holds, previous records, or old receipt. Those belong to channel admission. */
+function price_vitrine_calculation_result(array $pinned,array $ids):array {
+    $entries=$pinned['entries']??null;
+    if(!is_array($entries)||count($entries)!==count($ids)||count($ids)!==count(array_unique($ids)))
+        throw new RuntimeException('vitrine_roster_mismatch');
+    $offers=$unread=0;
+    foreach($ids as $id){
+        if(!is_int($id)||$id<1||!array_key_exists($id,$entries))throw new RuntimeException('vitrine_roster_mismatch');
+        $entry=$entries[$id];
+        if($entry===null){$unread++;continue;}
+        if($entry===['deferred'=>'no_fresh_observation'])continue;
+        if(!is_array($entry)||!isset($entry['minimum'],$entry['snapshot']))throw new RuntimeException('vitrine_bad_row');
+        $offers++;
+    }
+    if($unread===count($ids))throw new RuntimeException('vitrine_no_usable_source');
+    return ['entries'=>$entries,'offers'=>$offers,'unread'=>$unread,'vitrine_generation'=>$pinned['generation']];
+}
