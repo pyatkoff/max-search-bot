@@ -39,7 +39,7 @@ final class DialogueReviewReadService
             $now=$this->now();$limit=$args['limit']??25;
             $state=isset($args['cursor'])?$this->decode($args['cursor'],'inventory',$key,$admin,$connection):null;
             $kind=$state['k']??'inventory';$newest=$kind==='inventory_newest';
-            [$from,$where]=$this->nativeScope();
+            [$from,$where]=self::nativeScope($this->historyAudit);
             $summary=$this->q('SELECT COUNT(*) AS total,COALESCE(MAX(c.id),0) AS upper_id FROM '.$from.' WHERE '.$where,['anytour'])->fetch(PDO::FETCH_ASSOC);
             $fence=$state['f']??(string)$summary['upper_id'];$after=$state['a']??'0';$started=$state['t']??$now;
             // A cursor is a continuation hint, never a license to invent a future cutoff.
@@ -247,16 +247,23 @@ final class DialogueReviewReadService
         return$row===false?null:array_map('strval',$row);
     }
 
-    private function nativeScope():array
+    /** The diagnostics collector can compare the current native inventory
+     * without exposing dialogue references or fetching customer content. */
+    public static function currentNativeScope(): array
+    {
+        return self::nativeScope(false);
+    }
+
+    private static function nativeScope(bool $historyAudit):array
     {
         return['conversations c JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id'
             .' AND cc.project_key=c.project_key AND cc.channel=c.channel',
-            "c.project_key=? AND c.channel IN ('max','telegram')".($this->historyAudit?'':" AND c.status<>'closed'")." AND c.is_test=0 AND NOT ".InternalOwnerDialogueScope::conversationSql('c')];
+            "c.project_key=? AND c.channel IN ('max','telegram')".($historyAudit?'':" AND c.status<>'closed'")." AND c.is_test=0 AND NOT ".InternalOwnerDialogueScope::conversationSql('c')];
     }
 
     private function nativeRows(string $extra,array $bindings,int $limit,bool $descending=false):array
     {
-        [$from,$where]=$this->nativeScope();
+        [$from,$where]=self::nativeScope($this->historyAudit);
         $profile='';
         if($this->forecastReview){
             $cast=$this->mysql?'CHAR':'TEXT';

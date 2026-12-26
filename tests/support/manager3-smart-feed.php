@@ -352,3 +352,52 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('Thanks after clarification keep support and show the latest question without a stale shortcut',
         ($item['idea']['reason'] ?? '')==='urgent' && $item['last_preview_text']==='Что нам делать?' && !isset($item['defer_version']));
 })();
+
+(static function(): void {
+    $pdo=preparedReplyFixture();
+    preparedReplyPortraitSchema($pdo);
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome VARCHAR(32);
+        ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40);
+        INSERT INTO customer_channels VALUES(17,10,'anytour','telegram','PRIVATE_PROVIDER_ID');
+        UPDATE conversations SET customer_channel_id=17 WHERE id=101;
+        INSERT INTO conversations(id,customer_id,customer_channel_id,project_key,source_id,channel,status,manager_id,started_at,last_message_at)
+        VALUES(102,10,17,'anytour',0,'telegram','waiting_manager',NULL,'2026-10-19 10:00:00','2026-10-19 10:01:00'),
+              (103,10,17,'anytour',0,'telegram','waiting_manager',NULL,'2026-10-19 10:00:00','2026-10-19 10:01:00');
+        INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at)
+        VALUES(1,102,'waiting_manager','customer','{}','2026-10-19 10:03:00'),
+              (2,103,'waiting_manager','customer','{}','2026-10-19 10:03:00'),
+              (3,103,'manager_reply_queue','manager','{\"current\":{\"through_request_event_id\":2,\"operation_id\":\"done\"}}','2026-10-19 10:04:00')");
+    // 101 needs a reply to a later message. 103 was resolved without sending.
+    // 104 is outside Manager3. Neither queue is a subset of the other.
+    $health=Manager3FeedHealth::collect($pdo,[102,103,104]);
+    preparedReplyCheck('First-response monitoring and assignment status reconcile by ID with the live reply queue',
+        $health['ok'] && $health['pending']===2 && $health['covered_pending']===2
+        && $health['first_total']===3 && $health['first_queued']===1 && $health['first_manual']===1
+        && $health['first_outside']===1 && $health['first_shown']===1 && !$health['first_unexplained']
+        && $health['unassigned_total']===2 && $health['unassigned_queued']===1 && $health['unassigned_manual']===1
+        && $health['unassigned_shown']===1 && !$health['unassigned_outside'] && !$health['unassigned_unexplained']);
+    $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at)
+        VALUES(4,103,'waiting_manager','customer','{}','2026-10-19 10:05:00'),
+              (5,102,'manager_message_failed','manager','{\"category\":\"suspended\"}','2026-10-19 10:05:00')");
+    $health=Manager3FeedHealth::collect($pdo,[103]);
+    preparedReplyCheck('A new handoff supersedes manual completion and a suspension remains separate',
+        $health['ok'] && $health['first_queued']===1 && $health['first_shown']===1 && $health['unassigned_manual']===0
+        && $health['unassigned_suspended']===1 && $health['unassigned_queued']===1 && $health['unassigned_shown']===1);
+    $pdo->mutate("UPDATE conversations SET closed_at='2026-10-19 10:07:00' WHERE id=103");
+    $health=Manager3FeedHealth::collect($pdo,[]);
+    preparedReplyCheck('An inconsistent closed_at in the native inventory is visible outside the open feed',
+        $health['first_total']===0 && $health['unassigned_total']===2 && $health['unassigned_outside']===1
+        && $health['unassigned_suspended']===1 && $pdo->sourceWriteAttempts===0 && $pdo->cacheWrites===0);
+    $pdo->mutate("INSERT INTO conversations(id,customer_id,customer_channel_id,project_key,source_id,channel,status,manager_id,started_at,last_message_at)
+        VALUES(105,10,17,'anytour',0,'telegram','manager',1,'2026-10-19 10:00:00','2026-10-19 10:01:00')");
+    $health=Manager3FeedHealth::collect($pdo,[105]);
+    preparedReplyCheck('Missing handoff evidence cannot be presented as a manual resolution',
+        !$health['ok'] && $health['first_unexplained']===1 && !$health['first_manual'] && !$health['first_shown']);
+    try {
+        Manager3FeedHealth::collect($pdo,[105,105]);
+        $rejected=false;
+    } catch (RuntimeException $error) {
+        $rejected=$error->getMessage()==='invalid_inventory';
+    }
+    preparedReplyCheck('Duplicate first-response identities cannot inflate coverage',$rejected);
+})();

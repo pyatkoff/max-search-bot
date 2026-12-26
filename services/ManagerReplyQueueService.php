@@ -62,6 +62,18 @@ final class ManagerReplyQueueService
         // is missing. Old outgoing rows cannot prove this request was answered.
         return "($alias.status='waiting_manager' AND ".self::requestSql($alias)."=0 AND $active='')";
     }
+    /** Diagnostic only. A covered handoff does not settle a later customer message. */
+    public static function manualRequestCoveredSql(string $alias,bool $mysql): string
+    {
+        $alias=self::alias($alias);
+        $request=self::requestSql($alias);
+        $through=self::manualSql($alias,'through_request_event_id');
+        // Zero cannot prove coverage. Legacy waiting needs the active decision
+        // used by the queue itself, including its restoration or removal on undo.
+        $sql="(CASE WHEN $request>0 THEN $through>=$request
+            ELSE ($alias.status='waiting_manager' AND NOT ".self::legacyWaitingSql($alias).") END)";
+        return $mysql?$sql:str_replace('JSON_UNQUOTE(','(',$sql);
+    }
     public static function neededSql(string $alias='c',bool $mysql=true,bool $aggregateLegacyRequest=false): string
     {
         $alias=self::alias($alias);$message=self::cutoffSql($alias,false,$mysql);$request=self::cutoffSql($alias,true,$mysql,$aggregateLegacyRequest);

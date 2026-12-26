@@ -263,8 +263,10 @@ try{
         $snapshot['manager_resource_profile']=ManagerReadProfileResources::summarize($managerResourceStart,ManagerReadProfileResources::sample($pdo));
     }
 
+    // Missing response data is different from a verified empty queue.
+    $firstReplyIds=null;
     if(tableExists($pdo,'conversations')&&tableExists($pdo,'conversation_events')&&tableExists($pdo,'messages')){
-        $managerResponseHealth=ManagerResponseHealth::collect($pdo);
+        $managerResponseHealth=ManagerResponseHealth::collect($pdo,firstReplyIds:$firstReplyIds);
         $snapshot['manager_response_health']=$managerResponseHealth;
         $snapshot['health']['manager_response_ok']=$managerResponseHealth['ok'];
     }
@@ -316,13 +318,14 @@ try{
             try {
                 require_once __DIR__.'/sanitize_public_diagnostics.php';
                 require_once $baseDir.'/services/Manager3FeedHealth.php';
-                $snapshot['manager3_feed']=publicManager3Feed(Manager3FeedHealth::collect($pdo));
+                $snapshot['manager3_feed']=publicManager3Feed(Manager3FeedHealth::collect($pdo,$firstReplyIds));
             } catch (Throwable) {
                 $snapshot['manager3_feed']=['ok'=>false];
             }
         }
     }
 
+    unset($firstReplyIds);
     $json=json_encode($snapshot,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_PRETTY_PRINT|JSON_INVALID_UTF8_SUBSTITUTE);
     if($json===false)throw new RuntimeException('production_snapshot_json_encode_failed: '.json_last_error_msg());
     echo $json."\n";

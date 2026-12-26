@@ -12,6 +12,10 @@ $rows=[
     ['conversation_id'=>5,'project_key'=>'anytour','channel'=>'max','status'=>'manager','manager_id'=>4,'manager_request_at'=>'2026-08-25 10:00:00','wait_seconds'=>1800,'first_reply_at'=>null,'delivery_suspended'=>true],
 ];
 $health=ManagerResponseHealth::evaluate($rows,90,600);
+$firstReplyIds=null;
+$withIds=ManagerResponseHealth::evaluate($rows,90,600,$firstReplyIds);
+mrhCheck('private reconciliation uses exactly the unanswered, unsuspended requests',
+    $firstReplyIds===[3,2,1] && $withIds===$health);
 mrhCheck('pending unanswered requests counted',($health['pending_count']??null)===3);
 mrhCheck('overdue includes warning and stuck',($health['overdue_count']??null)===2);
 mrhCheck('stuck request makes health unhealthy',($health['stuck_count']??null)===1 && ($health['ok']??true)===false);
@@ -85,7 +89,9 @@ foreach($rows as &$row){
     $insertEvent->execute([$id,$id,$requestAt]);
 }
 unset($row);
-$collected=ManagerResponseHealth::collect($pdo);
+$firstReplyIds=null;
+$collected=ManagerResponseHealth::collect($pdo,90,600,$firstReplyIds);
+mrhCheck('collection includes other projects and excludes answered and suspended IDs',$firstReplyIds===[3,2,1]);
 mrhCheck('collection preserves full SLA output and per-conversation authorization',$collected===ManagerResponseHealth::evaluate($rows));
 printf("MANAGER_RESPONSE_HEALTH_READS rows=%d roster=%d access=%d\n",count($rows),$pdo->rosterReads,$pdo->accessReads);
 mrhCheck('one roster read for the whole collection',$pdo->rosterReads===1);
@@ -93,7 +99,8 @@ mrhCheck('answered and suspended rows skip authorization',$pdo->accessReads===6)
 
 $pdo->exec("UPDATE conversations SET status='closed' WHERE id IN (1,2,3)");
 $pdo->rosterReads=$pdo->accessReads=0;
-mrhCheck('answered and suspended only yields no active requests',ManagerResponseHealth::collect($pdo)['pending_count']===0);
+mrhCheck('an available empty set replaces the previous reconciliation IDs',
+    ManagerResponseHealth::collect($pdo,90,600,$firstReplyIds)['pending_count']===0 && $firstReplyIds===[]);
 mrhCheck('no roster or access reads when all requests are excluded',$pdo->rosterReads===0&&$pdo->accessReads===0);
 
 $pdo->exec("UPDATE conversations SET status='waiting_manager' WHERE id IN (1,2)");
@@ -101,6 +108,29 @@ $pdo->exec('UPDATE managers SET is_working=0');
 $pdo->rosterReads=$pdo->accessReads=0;
 $unstaffed=ManagerResponseHealth::collect($pdo);
 mrhCheck('empty roster is read once and preserves blocked counts',$pdo->rosterReads===1&&$pdo->accessReads===0&&$unstaffed['routing_blocked_count']===2);
+
+foreach (range(11,45) as $id) {
+    $insertConversation->execute([$id,$project,'telegram','waiting_manager',null,$requestAt,$requestAt,1000+$id]);
+    $insertEvent->execute([$id,$id,$requestAt]);
+}
+$pdo->rosterReads=0;
+$many=ManagerResponseHealth::collect($pdo,90,600,$firstReplyIds);
+mrhCheck('all 37 first-reply IDs reach reconciliation before the 30-request sample limit',
+    $firstReplyIds===[...range(45,11),2,1] && $many['pending_count']===37 && $pdo->rosterReads===1);
+mrhCheck('the response report retains its exact shape and only the 30 oldest requests',
+    array_keys($many)===['ok','warning_after_seconds','stuck_after_seconds','pending_count','overdue_count',
+        'stuck_count','oldest_wait_seconds','routing_blocked_count','requests']
+    && array_column($many['requests'],'conversation_id')===range(45,16));
+
+$unavailable=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$readFailed=false;
+try {
+    ManagerResponseHealth::collect($unavailable,firstReplyIds:$firstReplyIds);
+} catch (PDOException) {
+    $readFailed=true;
+}
+mrhCheck('an unavailable read leaves no stale private IDs and still reports its failure',
+    $readFailed && $firstReplyIds===null);
 
 echo "\n--------------------------\nTOTAL ".($passed+$failed)." | PASS {$passed} | FAIL {$failed}\n";
 exit($failed?1:0);
