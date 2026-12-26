@@ -209,10 +209,19 @@ checkSplit(TestChannels::$calls===[101,61,102,62,103,63,104],'original publisher
 
 // Negative responses are per-message and per-receipt. Never use an ambiguous
 // provider response, an earlier observation, a new destination or a second actor.
+// The original step3 roster does not carry publication or version IDs. Load it
+// unchanged so a manufactured binding cannot mask a permanently skipped row.
+require_once __DIR__.'/telegram-roster.php';
 foreach([[106,928,3734,true,'b4e9362515c801dad68b1f6fa8e585c9db8ffeb3679c1c47e171a095952b7d5c'],
+         [8892,1593,4557,false,'ad1ccee68c970dbaba4cb1ad48e9f8ff640d14d94aa42d26fd04ee133b77b212'],
+         [102203,1315,4646,false,'e9d467d62addae85cb91b9fc2477c65ebfa8eb16b586544616c9b480aedcca7f'],
          [229,1136,4527,false,'da4fb8eec7fde4f72515808f8b5d7520a884632a0f35903ad1ad9b65dff4291c']] as [$tv,$mid,$pub,$copy,$receipt]){
     $s=['cid'=>6,'tv'=>$tv,'publication'=>$pub,'mid'=>$mid,'url'=>'https://t.me/anytour/'.$mid];
     if($copy)$s['previous_price']=false;
+    else {
+        $s=TelegramPriceRoster::all()[$tv];
+        checkSplit($s['group']==='step3_227' && $s['mid']===$mid && $s['publication']===null && $s['version']===null,'real step3 shape');
+    }
     TelegramDeliveryRoutes::$candidate=[$tv=>$s];
     TelegramDeliveryStore::$shared=$copy;
     $now=time();
@@ -227,6 +236,20 @@ foreach([[106,928,3734,true,'b4e9362515c801dad68b1f6fa8e585c9db8ffeb3679c1c47e17
     $initial=['pending'=>[$tv=>$prior],'waiting'=>[]];
     TelegramDeliveryStore::$child=[$prior['evidence'],[$old,$invalid]];
     TelegramPricePreview::$next=$next;
+    foreach([['mid'=>$mid+1],['cid'=>10],['publication'=>1],['url'=>$s['url'].'0'],['hold'=>'hold']] as $bad){
+        TelegramDeliveryRoutes::$candidate=[$tv=>$bad+$s];
+        [$r]=splitRun([],$initial);
+        checkSplit(!TestChannels::$calls && $r['pending']===$initial['pending'],'changed destination advanced');
+    }
+    if(!$copy){
+        foreach([['publication'=>$pub]+$s,['version'=>2]+$s,['button'=>'other']+$s,['group'=>'wave1_20']+$s,
+            ['previous_price'=>false]+$s,array_diff_key($s,['publication'=>true]),array_diff_key($s,['version'=>true])] as $bad){
+            TelegramDeliveryRoutes::$candidate=[$tv=>$bad];
+            [$r]=splitRun([],$initial);
+            checkSplit(!TestChannels::$calls && $r['pending']===$initial['pending'],'changed step3 roster advanced');
+        }
+    }
+    TelegramDeliveryRoutes::$candidate=[$tv=>$s];
     foreach([['receipt'=>'other'],['registered'=>2],['evidence'=>null],['url'=>$s['url'].'0'],['tv'=>1],['publication_id'=>1]] as $bad){
         $test=['pending'=>[$tv=>$bad+$prior]]+$initial;
         [$r]=splitRun([],$test);

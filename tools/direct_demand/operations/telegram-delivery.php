@@ -221,7 +221,14 @@ final class TelegramDelivery
                 || array_key_exists($tv,$ads['held']) || isset($s['hold']))continue;
             $digest=$intent['evidence'];
             unset($intent['evidence'],$intent['checked']);
-            if(($s['cid']??0)!==6 || [$tv,$mid,$pub]!==[$s['tv'],$s['mid'],$s['publication']]
+            if(in_array($tv,[229,8892,102203],true)){
+                // These three original step3 entries have no database IDs in the
+                // signed roster. Keep the publication pin on the intent and both
+                // plans. assertCurrent confirms it again on the current registry row.
+                if((TelegramPriceRoster::all()[$tv]??null)!==$s || $s['group']!=='step3_227'
+                    || $s['publication']!==null || $s['version']!==null || array_key_exists('previous_price',$s))continue;
+            }elseif(($s['publication']??null)!==$pub)continue;
+            if(($s['cid']??0)!==6 || [$tv,$mid]!==[$s['tv'],$s['mid']]
                 || ($intent['tv']??null)!==$tv || ($intent['publication_id']??null)!==$pub
                 || ($intent['url']??null)!==$s['url'] || $s['url']!=='https://t.me/anytour/'.$mid
                 || !is_int($intent['at']??null) || $intent['at']<=0
