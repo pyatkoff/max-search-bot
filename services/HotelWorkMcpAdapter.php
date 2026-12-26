@@ -122,7 +122,7 @@ final class HotelWorkMcpAdapter
                 $attemptEntry,array_keys($attemptEntry),false],
             ['hotel_work_bind_execution_attempt','Append one authenticated-owner association between the winning token/instance, its actual native producer run and exact saved packet after independently checking the native result. Preserve canonical current_run_id and UNKNOWN request origin. This association is not HOST authentication or a dispatch. Complete must use the actual producer ID, exact packet and returned association digest; never label new output as the earlier HOLD run.',
                 $attemptBinding,array_keys($attemptBinding),false],
-            ['hotel_work_collector_status','Read the AnyTour hotel VPS snapshot version and recent dossier preparation health through the dedicated server connection. Read-only and bounded. Does not advance a queue, update a snapshot, prepare facts or approve a publication.',[],[],true],
+            ['hotel_work_collector_status','Read the AnyTour hotel VPS snapshot version, recent dossier preparation health and aggregate APP queue counts. Read-only and bounded. Does not advance a queue, update a snapshot, prepare facts or approve a publication.',[],[],true],
             ['hotel_work_collector_submit_source','Stage the exact approved preparation snapshot for the collector bootstrap. Requires the reviewed version, byte length and SHA-256 plus a private short-lived first-party storage URL. The existing APP cron performs the download. The URL is never returned. This action does not admit hotel facts to the AI catalogue.',
                 ['version'=>['type'=>'integer','minimum'=>1,'maximum'=>999999999],
                     'sha256'=>['type'=>'string','pattern'=>'^[a-f0-9]{64}$'],
@@ -153,6 +153,9 @@ final class HotelWorkMcpAdapter
             $collector = HotelCollectorStatus::read($root);
             $collector['delivery'] = HotelCollectorDelivery::latest($root);
             $collector['input'] = HotelCollectorDelivery::inputStatus($root);
+            // Both MCP entry points validate the live hotel_work:write grant before dispatch.
+            require_once __DIR__.'/HotelQueueInventory.php';
+            $collector['inventory'] = HotelQueueInventory::read($this->pdo);
             return ['ok'=>true,'collector'=>$collector];
         }
         if ($operation==='collector_submit_source') {

@@ -481,6 +481,8 @@ PHP;
     file_put_contents($app.'/fail','1');$out=[];$code=-1;
     exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg($app.'/tools/hotel_work.php').' status 2>&1',$out,$code);
     hotelHealthCheck('status does not bootstrap application',$code===0&&json_decode(implode("\n",$out),true)['provider_calls']===0);
+    require_once __DIR__.'/hotel_queue_inventory_checks.php';
+    hotelInventoryChecks();
     echo 'TOTAL '.$passed." PASS\n";
 } finally {
     DiagnosticLogger::setFile('');

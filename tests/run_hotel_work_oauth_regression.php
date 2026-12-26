@@ -289,6 +289,12 @@ try {
     }
     $forged=$call('tools/call',['name'=>'hotel_work_status','arguments'=>['queue_id'=>'SYNTHETIC_QUEUE']],$legacy,ManagerPreparationOAuth::SUPPORTED_SCOPES);
     hotelOauthCheck('caller-supplied widening cannot replace canonical live grant scopes',($forged['error']['code']??null)===-32001 && $hotelCalls===0);
+    $collectorArgs=['name'=>'hotel_work_collector_status','arguments'=>[]];
+    $blocked=$call('tools/call',$collectorArgs,$legacy,ManagerPreparationOAuth::SUPPORTED_SCOPES);
+    hotelOauthCheck('collector counters require a current hotel grant',($blocked['error']['code']??null)===-32001&&!isset($blocked['result']));
+    $observed=$call('tools/call',$collectorArgs,$hotel,[ManagerPreparationOAuth::HOTEL_SCOPE]);
+    hotelOauthCheck('authorized hotel grant on combined endpoint receives bounded APP status without queue access',
+        isset($observed['result']['structuredContent']['collector']['inventory']['app_tick']) && $hotelCalls===0);
     $ok=$call('tools/call',['name'=>'hotel_work_status','arguments'=>['queue_id'=>'SYNTHETIC_QUEUE']],$hotel,[ManagerPreparationOAuth::HOTEL_SCOPE]);
     hotelOauthCheck('authorized hotel metadata call reaches only hotel adapter',($ok['result']['structuredContent']['operation']??null)==='status' && $hotelCalls===1 && $legacyCalls===0);
     $noConnection=$service->handle(hotelOauthRpc('tools/call',['name'=>'hotel_work_status','arguments'=>['queue_id'=>'SYNTHETIC_QUEUE']]),1,null,[ManagerPreparationOAuth::HOTEL_SCOPE]);
