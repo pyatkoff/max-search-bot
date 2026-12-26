@@ -235,6 +235,28 @@ foreach(['other','wrong_url','wrong_hash','same_source','wrong_tv','same_operati
     }
 }
 
+// A retained READY offer can outlive its valid departure day. At the
+// Moscow date boundary the feed moves to tomorrow even if TTL remains.
+(function()use($snapshot,$tv){
+    $tz=new DateTimeZone('Europe/Moscow');
+    $departure=$snapshot['item']['offers'][0]['departureDate'];
+    $start=(new DateTimeImmutable($departure,$tz))->getTimestamp();
+    $snapshot['scope']['dateFrom']=$departure;
+    $snapshot['generatedAt']=gmdate('c',$start-30);
+    $snapshot['item']['offers']=array_slice($snapshot['item']['offers'],0,1);
+    $snapshot['item']['offers'][0]['expiresAt']=gmdate('c',$start+600);
+    $candidate=monitor_price_observation($snapshot,$tv,$start);
+    hook_need(delivery_queue_observation($snapshot,$tv,$start-16)===$candidate,'departure_guard_early');
+    foreach([-15,0,1] as $delta){
+        try{
+            delivery_queue_observation($snapshot,$tv,$start+$delta);
+            throw new LogicException('same_day_departure_admitted');
+        }catch(RuntimeException $e){
+            hook_need($e->getMessage()==='monitor_departure_invalid','departure_guard_reason');
+        }
+    }
+})();
+
 // The queued export can expire while other posts are being read. No provider
 // context or fresh permit is needed to reject it. Prior receipts still win.
 function hook_context(...$args):array {
@@ -245,6 +267,11 @@ $original=null;
 $state=$out=$appends=$lookups=$calls=[];
 $noPermit=fn()=>throw new LogicException('unexpected_permit');
 $expired=$proof['snapshot'];
+// These tests move the export clock to today. Keep synthetic flights in the future too.
+$future=(new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow')))->modify('+7 days')->format('Y-m-d');
+$expired['scope']['dateFrom']=$expired['scope']['dateTo']=$future;
+foreach($expired['item']['offers'] as &$item)$item['departureDate']=$future;
+unset($item);
 $expired['generatedAt']=gmdate('Y-m-d\TH:i:s\Z',time()-1000);
 foreach($expired['item']['offers'] as &$item)$item['expiresAt']=gmdate('Y-m-d\TH:i:s\Z',time()-100);
 unset($item);

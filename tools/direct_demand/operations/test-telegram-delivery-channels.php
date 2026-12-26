@@ -6,7 +6,10 @@ if(PHP_SAPI!=='cli')exit(1);
 const PRICE_TG_ADS_ENABLED=true;
 function checkSplit(bool $ok,string $why):void{if(!$ok)throw new LogicException($why);}
 function tg279Need(bool $ok,string $why):void{if(!$ok)throw new RuntimeException($why);}
-function tg279Epoch(string $at):int{return strtotime($at);}
+function tg279Epoch(string $at):int{
+    if($at==='row-102')return time()+array_shift(TestChannels::$fail['expiry102']);
+    return strtotime($at);
+}
 function monitor_price_live_mode():string{return 'both';}
 function hook_runtime():string{return 'test';}
 function hook_read(...$args):string{return 'test';}
@@ -26,6 +29,7 @@ function hook_route_feeds(array &$feeds,int $until,array &$proofs):void{
 final class TestChannels{
     public static array $calls=[],$saved=[],$registered=[],$fail=[];
     public static int $paced=0;
+    public static bool $partial=false;
 }
 final class ConversationDb{public static function connection():object{return new stdClass();}}
 final class ChannelPostRegistryService{public function __construct(object $db){}}
@@ -60,7 +64,10 @@ final class TelegramDeliveryRoutes{
 final class TelegramPricePreview{
     public static function copyPlan(int $tv,...$args):array{return self::plan($tv,...$args);}
     public static array $next=[];
-    public static function plan(int $tv,...$args):array{return self::$next?:['hash'=>'plan','publication_id'=>$tv,'expires_at'=>gmdate('c',time()+300)];}
+    public static function plan(int $tv,...$args):array{
+        $expires=$tv===102 && isset(TestChannels::$fail['expiry102'])?'row-102':gmdate('c',time()+300);
+        return self::$next?:['hash'=>'plan','publication_id'=>$tv,'expires_at'=>$expires];
+    }
 }
 final class TelegramOriginalPreflight extends RuntimeException {}
 final class TelegramDeliveryStore{
@@ -97,19 +104,54 @@ $src=substr($src,$begin);
 checkSplit(!preg_match('/\b(require|include)(_once)?\b|\bcurl_\w+\s*\(/',$src),'unexpected I/O');
 eval('declare(strict_types=1);'.str_replace('__FILE__',var_export($file,true),$src));
 
-function splitRun(array $fail,array $ads=[]):array{
+function v2_data_db():object{return new stdClass();}
+function price_vitrine_db_snapshot($db,$ids,$now):array{
+    checkSplit($ids===array_keys(TelegramDeliveryRoutes::additional()),'incorrect ready scope');
+    if(!empty(TestChannels::$fail['unavailable']))throw new RuntimeException('refuse whole head');
+    $entries=[];
+    foreach($ids as $i)if(!TestChannels::$partial||in_array($i,[61,102],true))$entries[$i]=['tv'=>$i];
+    return ['generation'=>hash('sha256','test'),'entries'=>$entries];
+}
+function price_vitrine_telegram_item($tv,$entry,$public,$date,$now):array{
+    if(($entry['tv']??null)!==$tv)throw new RuntimeException('missing ready row');
+    return ['offers'=>[['price'=>120000]],'state'=>'observed','tourvisorHotelId'=>$tv];
+}
+function splitRun(array $fail,array $ads=[],bool $table=false):array{
     global $file;
     TestChannels::$calls=TestChannels::$registered=[];TestChannels::$fail=$fail;TestChannels::$paced=0;
     $state=['telegram_ads'=>$ads+['scope'=>'test','waiting'=>[61,62,63,101,102,103,104],
         'pending'=>[],'baseline'=>[],'confirmed'=>[],'held'=>[],'previous'=>[]],
         'nightly_cycle'=>['state'=>'started','native_receipt_sha256'=>'test','verify_bundle'=>hash_file('sha256',$file)]];
-    $out=[];$lock=fopen('php://memory','r+b');
+    TestChannels::$partial=$table;
+    $out=['minima_sha256'=>hash('sha256','minimum'),'vitrine_generation'=>hash('sha256','test')];
+    if(isset($fail['missing']))unset($out[$fail['missing']]);
+    $lock=fopen('php://memory','r+b');
     try{
         TelegramDelivery::run($state,$lock,$out,static function(&$approval){$approval=['telegram_ads'=>true];return time()+300;},
             'test',['receipt_sha256'=>'test'],static function(bool $sent){if($sent)++TestChannels::$paced;},time()+300,[]);
     }finally{fclose($lock);}
     checkSplit(count(TestChannels::$calls)===TestChannels::$paced,'unpaced');
     return [$state['telegram_ads'],$out['telegram_ads'],$state];
+}
+foreach(['minima_sha256','vitrine_generation'] as $missing){
+    try{splitRun(['missing'=>$missing]);throw new LogicException('missing ready proof admitted');}
+    catch(RuntimeException $e){checkSplit($e->getMessage()==='missing_ready_proof' && !TestChannels::$calls,'missing ready proof');}
+}
+[$ads,$summary]=splitRun([],[],true);
+checkSplit(TestChannels::$calls===[102,61] && $ads['waiting']===[62,63,101,103,104]
+    && $summary['last_ready_deferred']===$ads['waiting'] && $summary['last_ready_generation']===hash('sha256','test'),'unverified table turn');
+[$kept]=splitRun([],$ads,true);
+checkSplit(!TestChannels::$calls && $kept['pending']===$ads['pending'] && $kept['waiting']===$ads['waiting'],'ready replay');
+[$kept,$summary]=splitRun(['unavailable'=>true],$ads,true);
+checkSplit(!TestChannels::$calls && $kept===$ads && $summary['ready_unavailable'],'table failed open');
+// Time remaining at planning, after revalidation, and after the durable
+// intent. A single price expiring must not consume the other channel's turn.
+foreach([[66,64],[80,67,54]] as $left){
+    [$ads,$summary]=splitRun(['expiry102'=>$left],['waiting'=>[102,61]],true);
+    checkSplit(TestChannels::$calls===[61] && $ads['waiting']===[102]
+        && !isset($ads['pending'][102]) && isset($ads['pending'][61]['registered'])
+        && ($summary['skipped_stage'][102]??null)==='expiring','per-address expiry stranded another channel');
+    checkSplit(TestChannels::$saved['telegram_ads']===$ads,'unexpected pending after expiry');
 }
 $invalid=['http'=>400,'transport_error'=>false,'data'=>['ok'=>false,'error_code'=>400,'description'=>'Bad Request: MESSAGE_ID_INVALID']];
 [$ads,$out]=splitRun([61=>$invalid,62=>$invalid]);
@@ -206,6 +248,17 @@ checkSplit(TestChannels::$saved['telegram_ads']===$ads,'preflight not saved');
 checkSplit(TestChannels::$calls===[101,61,102,63,103,62,104],'refusal stranded a confirmed address');
 [$ads,$out]=splitRun([]);
 checkSplit(TestChannels::$calls===[101,61,102,62,103,63,104],'original publisher order');
+
+// Two historical addresses repeatedly fail before transport. The untouched
+// address is older on the second receipt and must get its turn. A third
+// pass must not replay the now-pending success.
+$blocked=[61=>'preflight',62=>'preflight'];
+[$ads]=splitRun($blocked,['waiting'=>[61,63,62]]);
+checkSplit(TestChannels::$calls===[61] && $ads['waiting']===[63,62,61],'preflight must yield');
+[$ads]=splitRun($blocked,$ads);
+checkSplit(TestChannels::$calls===[63,62] && isset($ads['pending'][63]['registered']),'historical priority starved FIFO');
+splitRun($blocked,$ads);
+checkSplit(TestChannels::$calls===[61],'resumed queue replayed a pending edit');
 
 // Negative responses are per-message and per-receipt. Never use an ambiguous
 // provider response, an earlier observation, a new destination or a second actor.

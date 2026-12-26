@@ -267,11 +267,18 @@ final class TelegramDelivery
             && ($state['nightly_cycle']['native_receipt_sha256']??null)===$receipt['receipt_sha256']
             && ($state['nightly_cycle']['verify_bundle']??null)===hash_file('sha256',__FILE__)
             && monitor_price_live_mode()==='both' && empty($state['xml_pending']),'telegram_execution_context');
+        foreach(['minima_sha256','vitrine_generation'] as $field){
+            tg279Need(is_string($out[$field]??null)&&preg_match('/^[a-f0-9]{64}$/D',$out[$field])===1,'missing_ready_proof');
+        }
         $ads=&$state['telegram_ads'];
         $scope=TelegramDeliveryRoutes::additional();
         $db=ConversationDb::connection();
         $registry=new ChannelPostRegistryService($db);
         $prior=self::priorRefusals($scope,$ads,$receipt['receipt_sha256']);
+        // A preflight stop rotates its address to the tail. Preserve the first
+        // outstanding FIFO turn across receipts even when historical addresses
+        // would otherwise jump back to the front every time.
+        $carried=$ads['waiting']??[];
         $seen=[];$refresh=true;$rejections=[10=>0,6=>0];$deniedCopy=null;
         while(time()+75<$until&&!delivery_telegram_blocked($state,$out,time())){
             if($refresh || time()-tg279Epoch($snapshot['generatedAt'])>85){
@@ -286,6 +293,30 @@ final class TelegramDelivery
                 $view['pending']=array_diff_key($ads['pending'],$prior);
                 $q=TelegramDeliveryRoutes::reconcile($snapshot,$telegram,$all,$view,$state,time(),$maxOnly,$prior);
                 $ads['waiting']=array_values(array_diff($q['waiting'],array_keys($prior)));
+                // Only a new edit can depend on the ready head. An already
+                // recorded response is reconciled independently. Never drop a
+                // waiting ID from the saved FIFO if its export is behind.
+                try{
+                    $ready=price_vitrine_db_snapshot(v2_data_db(),array_keys($scope),time());
+                }catch(RuntimeException|JsonException|TypeError){
+                    $out['telegram_ads']['ready_unavailable']=true;
+                    break;
+                }
+                // These stats describe the last read. A new read can observe a
+                // newer complete generation while the primary cursor is pinned.
+                $out['telegram_ads']['last_ready_generation']=$ready['generation'];
+                $out['telegram_ads']['last_ready_deferred']=[];
+                foreach($q['fresh'] as $id=>$item){
+                    try{
+                        $q['fresh'][$id]=price_vitrine_telegram_item($id,$ready['entries'][$id]??null,
+                            $item,$snapshot['generatedAt'],time());
+                    }catch(RuntimeException|TypeError){
+                        $out['telegram_ads']['last_ready_deferred'][]=$id;
+                        unset($q['fresh'][$id]);
+                    }
+                }
+                $q['waiting']=array_values(array_intersect($q['waiting'],array_keys($q['fresh'])));
+                unset($ready);
                 $deltas=[];
                 foreach($q['fresh'] as $id=>$item){
                     $value=$ads['confirmed'][$id]['amount']??null;
@@ -295,15 +326,22 @@ final class TelegramDelivery
                     }
                 }
                 $queues=self::queues($q['waiting'],$scope,$activity,$deltas);
+                // Reserve one previously queued turn before the historical
+                // editor preference. Never add an address to the eligible set.
+                $originals=array_filter($queues[6],static fn($tv)=>isset($scope[$tv]['previous_price'])
+                    && TelegramDeliveryStore::originalEditor($scope[$tv]),ARRAY_FILTER_USE_KEY);
+                $queues[6]=$originals+$queues[6];
+                foreach($carried as $id){
+                    if(isset($queues[6][$id]) && !isset($prior[$id])){
+                        $queues[6]=[$id=>true]+$queues[6];
+                        break;
+                    }
+                }
                 $out['telegram_ads']['revision']=$snapshot['revision'];
                 foreach(['pending','held','done','empty','unchanged']as $kind)$out['telegram_ads'][$kind]=count($q[$kind]);
                 hook_append($lock,$state);
                 $refresh=false;
             }
-            // Serve the verified historical destinations before unproven messages can pause the channel.
-            $originals=array_filter($queues[6],static fn($tv)=>isset($scope[$tv]['previous_price'])
-                && TelegramDeliveryStore::originalEditor($scope[$tv]),ARRAY_FILTER_USE_KEY);
-            $queues[6]=$originals+$queues[6];
             if($deniedCopy!==null && $rejections[6]<self::PAUSE_AFTER){
                 $queues[6]=self::afterRefusal($queues[6],$scope,$ads['confirmed']+$ads['previous'],$deniedCopy);
             }
@@ -311,20 +349,29 @@ final class TelegramDelivery
             if($turn===null)break;
             [$tv,$ads['next_channel']]=$turn;
             $s=$scope[$tv];$seen[$tv]=true;
+            if($s['cid']===6)$carried=[];
             $pace(false);
             if(time()+75>=$until)break;
             try{
+                $stage='registry';
                 $row=TelegramDeliveryStore::records($db,[$tv=>$s])[$tv][0];
+                $stage='editor';
                 $publisher=TelegramDeliveryStore::checkChannel($registry,$s,$row);
+                $stage='read';
                 $row['public_html']=TelegramDeliveryStore::page($s);
                 $row['generatedAt']=$snapshot['generatedAt'];$row['now']=time();
                 $args=[$tv,$row,$q['fresh'][$tv],$telegram[$tv],$all[$tv],$snapshot['revision'],
                     $ads['baseline'],array_diff_key($ads['pending'],$prior),$ads['held'],$ads['confirmed']+$ads['previous']];
+                $stage='terms';
                 $plan=isset($s['previous_price'])?TelegramPricePreview::copyPlan(...$args):TelegramPricePreview::plan(...$args);
+                $stage='expiring';
                 tg279Need(is_array($plan) && tg279Epoch($plan['expires_at'])>time()+65,'telegram_expiring');
+                $stage='new_observation';
                 if(isset($prior[$tv]))self::successor($prior[$tv],$plan,$ads['pending'][$tv]['at']);
+                $stage='original_caption';
                 if(!empty($publisher['original']))TelegramDeliveryStore::originalCaption($s,$plan);
             }catch(RuntimeException|TypeError|JsonException $error){
+                $out['telegram_ads']['skipped_stage'][$tv]=$stage;
                 // Failed preflight cannot consume a provider turn. Revalidate next native receipt.
                 $out['telegram_ads']['skipped'][]=$tv;
                 if(isset($prior[$tv]))continue;
@@ -353,6 +400,7 @@ final class TelegramDelivery
                         $plan+['price'=>$telegram[$tv]['price']]),'legacy_copy');
                 }
             }catch(RuntimeException|TypeError|JsonException){
+                $out['telegram_ads']['skipped_stage'][$tv]='registry_changed';
                 $out['telegram_ads']['skipped'][]=$tv;
                 continue;
             }
@@ -363,10 +411,17 @@ final class TelegramDelivery
                 if(isset($proof['original_sha'])
                     ? ($child===null || TelegramDeliveryRoutes::originalProof($s,$state,$proof['origin'],$proof['minimum'],$child)!==$proof['original_sha'])
                     : $child!==null){
+                    $out['telegram_ads']['skipped_stage'][$tv]='original_proof';
                     $out['telegram_ads']['skipped'][]=$tv;continue;
                 }
             }
-            if(time()+65>=$deadline||time()+65>=tg279Epoch($plan['expires_at']))break;
+            if(time()+65>=$deadline)break;
+            if(time()+65>=tg279Epoch($plan['expires_at'])){
+                // Seen only in this pass. Its turn stays in the durable queue.
+                $out['telegram_ads']['skipped_stage'][$tv]='expiring';
+                $out['telegram_ads']['skipped'][]=$tv;
+                continue;
+            }
             $intent=['tv'=>$tv,'url'=>$s['url'],'publication_id'=>$plan['publication_id'],'plan'=>$plan['hash'],
                 'terms_sha256'=>hash('sha256',$telegram[$tv]['block']),'amount'=>$telegram[$tv]['price'],'at'=>(int)floor(microtime(true)*1000),
                 'receipt'=>$receipt['receipt_sha256']];
@@ -392,7 +447,10 @@ final class TelegramDelivery
                     array_unshift($ads['waiting'],$tv);
                 }
                 hook_append($lock,$state);
-                break;
+                if(time()+55>=$deadline)break;
+                $out['telegram_ads']['skipped_stage'][$tv]='expiring';
+                $out['telegram_ads']['skipped'][]=$tv;
+                continue;
             }
             $started=hrtime(true);
             try{$reply=TelegramDeliveryStore::edit($s,$plan,$deadline,$publisher);}
@@ -406,6 +464,7 @@ final class TelegramDelivery
                     unset($ads['pending'][$tv]);
                     $ads['waiting'][]=$tv;
                 }
+                $out['telegram_ads']['skipped_stage'][$tv]='original_preflight';
                 $out['telegram_ads']['skipped'][]=$tv;
                 hook_append($lock,$state);
                 break;

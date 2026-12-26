@@ -102,3 +102,33 @@ function price_vitrine_calculation_result(array $pinned,array $ids):array {
     if($unread===count($ids))throw new RuntimeException('vitrine_no_usable_source');
     return ['entries'=>$entries,'offers'=>$offers,'unread'=>$unread,'vitrine_generation'=>$pinned['generation']];
 }
+
+/** Carry the ready record into the approved ad route. The two rendered feeds
+ * already agreed in reconcile(). Their newer export clock is admissible only
+ * for exactly the same observation. Neither expiry can extend the other. */
+function price_vitrine_telegram_item(int $tv,?array $entry,array $public,string $generated,int $now):array {
+    if(!isset($entry['snapshot'],$entry['minimum'])||($public['tourvisorHotelId']??null)!==$tv
+        ||($public['state']??null)!=='observed'||array_keys($public['offers']??[])!==[0])
+        throw new RuntimeException('telegram_ready_unavailable');
+    $snapshot=$entry['snapshot'];
+    $price=monitor_price_observation($snapshot,$tv,$now);
+    if($price!==$entry['minimum']||count($snapshot['item']['offers'])!==1)
+        throw new RuntimeException('telegram_ready_changed');
+    $offer=$price['offer'];
+    $xml=$public['offers'][0];
+    $export=monitor_price_time($generated);
+    $age=$export-monitor_price_time($price['observed_at']);
+    if($age<0||$age!==($xml['ageSecondsAtExport']??null)||$export<$now-120||$export>$now+60)
+        throw new RuntimeException('telegram_ready_clock');
+    $end=monitor_price_time($offer['expiresAt']);
+    $xmlEnd=monitor_price_time($xml['expiresAt']??null);
+    if(min($end,$xmlEnd)<=max($export,$now+65))throw new RuntimeException('telegram_ready_expiring');
+    $offer['ageSecondsAtExport']=$age;
+    $offer['expiresAt']=$xml['expiresAt'];
+    ksort($xml);ksort($offer);
+    if($offer!==$xml)throw new RuntimeException('telegram_ready_mismatch');
+    $item=$snapshot['item'];
+    $item['offers'][0]['ageSecondsAtExport']=$age;
+    if($xmlEnd<$end)$item['offers'][0]['expiresAt']=$xml['expiresAt'];
+    return $item;
+}
