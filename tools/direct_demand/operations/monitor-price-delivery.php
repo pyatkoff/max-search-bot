@@ -693,6 +693,32 @@ function delivery_distinct_observation(array $hold,int $at,array $price):bool {
     return monitor_price_time($price['observed_at'])>$at && monitor_price_operation($price)!==$hold['operation'];
 }
 
+/** An old MAX hold must not re-block a completed current Telegram operation.
+ * This is only receipt classification for an existing exact post. It gives no
+ * permission to resend, rewrite a price mark, clear a hold or edit a copy. */
+function delivery_completed_current_telegram(array $row,array $price,array $child):bool {
+    $tv=$row['tourvisor_hotel_id']??null;$url=$row['posts']['telegram']??null;
+    if(!is_int($tv)||($price['tourvisor_hotel_id']??null)!==$tv||!is_string($url)
+        ||preg_match('~^https://t[.]me/(anytour|any_toour)/([1-9][0-9]*)$~D',$url,$m)!==1
+        ||($child['complete']??false)!==true||isset($child['terminal'])
+        ||($child['operation']??null)!==monitor_price_operation($price)||!is_array($child['posts']??null))return false;
+    $found=false;
+    foreach($child['posts'] as $post){
+        $r=$post['receipt']??[];
+        if(($r['platform']??null)!=='telegram')continue;
+        if($found||($post['state']??null)!=='confirmed'||($r['post_url']??null)!==$url
+            ||($r['message_id']??null)!==$m[2]||($r['existing_message_reused']??null)!==true
+            ||($r['body_photo_button_verified']??null)!==true
+            ||!is_int($r['publication_id']??null)||$r['publication_id']<=0
+            ||!is_int($r['version_id']??null)||!is_int($r['previous_version_id']??null)
+            ||$r['version_id']<=$r['previous_version_id'])return false;
+        foreach(['record_id','observed_at','price'] as $field)
+            if(!isset($price[$field])||($r['monitor_price'][$field]??null)!==$price[$field])return false;
+        $found=true;
+    }
+    return $found;
+}
+
 /** Select at most the original number of distinct pairs for both writers combined.
  * Keep over-limit pairs first in the next scan, without altering any delivery marks. */
 function delivery_admit_batch(array $batch,int $remaining,array &$out):array {
@@ -1016,7 +1042,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             delivery_confirm_xml($state,$lock,$out,$receipt['deadline']);
         },$out,'xml',0);
     }
-    $queue=[];$originals=[];$deferredXml=[];$maxOnly=[];$copyProofs=[];
+    $queue=[];$originals=[];$deferredXml=[];$maxOnly=[];$copyProofs=[];$completedOriginals=[];
     $roster=monitor_hook_order($roster,$state['delivery_scanned']??[]);
     // Reserve half the remaining window for Telegram. Neither provider is contacted by the XML writer.
     $cutoff=time()+intdiv(max(0,$until-time()),2);
@@ -1090,12 +1116,18 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                         $spec=$liveXml && defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED
                             ? (TelegramCopyRoster::all()[$tv]??null) : null;
                         $pin=$spec===null?null:TelegramDeliveryRoutes::originalProof($spec,$state,$row['posts']['telegram'],$price,$original);
-                        if($pin===null){
+                        if($pin!==null){
+                            $copyProofs[$tv]=$pin;
+                        }elseif(delivery_completed_current_telegram($row,$price,$original)){
+                            // Accept the completed original for this read-only reconciliation.
+                            // The ordinary Telegram path will recognize the existing operation.
+                            $completedOriginals[$tv]=true;
+                            $out['channel_delivery']['legacy_current_telegram_completed'][]=$tv;
+                        }else{
                             $out['held_pairs']++;$out['held_ids'][]=$tv;
                             $out['channel_delivery']['hold_gate_reasons'][$tv]='original_operation_proof_missing';
                             continue;
                         }
-                        $copyProofs[$tv]=$pin;
                     }
                     $out['channel_delivery']['legacy_max_only'][]=$tv;
                 }
@@ -1120,7 +1152,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                 },$out,'xml',$id);
                 // Only this pass: legacy scope, distinct observation, empty child,
                 // admitted pair and a live match. Never reconstruct from saved IDs.
-                if($matched && isset($scoped[$id]) && defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED
+                if($matched && isset($scoped[$id]) && !isset($completedOriginals[$id]) && defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED
                     && isset(TelegramCopyRoster::all()[$id])){
                     $maxOnly[$id]=['at'=>$scoped[$id],'origin'=>$native['posts']['telegram']??null,
                         'hold_hash'=>tg279Hash($state['holds'][$id]),'receipt'=>$receipt['receipt_sha256'],
