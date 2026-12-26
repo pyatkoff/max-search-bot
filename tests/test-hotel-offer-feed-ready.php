@@ -1,0 +1,16 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../services/HotelOfferFeed.php';
+function readyAppAssert(bool $ok):void{if(!$ok)throw new LogicException('ready_feed_fixture');}
+function readyAppReject(Closure $f):void{try{$f();}catch(RuntimeException){return;}throw new LogicException('expected_rejection');}
+$lists=json_decode(file_get_contents(__DIR__.'/ready-route-ids.json'),true,8,JSON_THROW_ON_ERROR);$now=strtotime('2026-12-26T23:40:00Z');$date=gmdate('Y-m-d\TH:i:s\Z',$now);$method=new ReflectionMethod(HotelOfferFeed::class,'prices');
+foreach(['max','all'] as $name){
+ $ids=$lists[$name];$telegram=$name==='all';$items=[];$keys=[];$good=$ids[0];$unknown=$ids[1];
+ foreach($ids as $id){$offer=[];if($id===$good){$o=['tourvisorHotelId'=>$id,'tourId'=>'t','searchId'=>'s','observationId'=>'1','departureId'=>1,'countryId'=>7,'departureDate'=>'2027-01-03','nights'=>7,'adults'=>2,'childrenCount'=>0,'mealId'=>7,'roomId'=>1,'roomType'=>'deluxe','operatorId'=>2,'price'=>31500.25,'fuelCharge'=>300,'currency'=>'RUB','observedAtRaw'=>'2026-12-26 20:00:00','source'=>'scheduled_monitor','priceKind'=>'listing_observation'];$o['recordId']=hash('sha256',json_encode($o,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));$o+=['ageSecondsAtExport'=>600,'expiresAt'=>gmdate('Y-m-d\TH:i:s\Z',$now+500),'currentPriceVerified'=>false,'fullPackagePriceVerified'=>false,'fuelIncluded'=>null,'availabilityVerified'=>false];$offer=[$o];}$items[]=['tourvisorHotelId'=>$id,'state'=>$offer?'observed':'no_fresh_observation','offers'=>$offer];$keys[]=[$id,$offer[0]['recordId']??null];}
+ $scope=['tourvisorHotelIds'=>$ids,'departureId'=>1,'adults'=>2,'childrenCount'=>0,'currency'=>'RUB','nightsFrom'=>5,'nightsTo'=>14,'dateFrom'=>'2026-12-28','dateTo'=>'2027-11-30'];$rev=hash('sha256',json_encode([$scope['dateFrom'],$scope['dateTo'],$keys],JSON_THROW_ON_ERROR));
+ $doc=['ok'=>true,'format'=>'anytour-hotel-monitor-prices-v1','generatedAt'=>$date,'scope'=>$scope,'identityNamespace'=>'tourvisor','source'=>'scheduled_monitor','observationWindowHours'=>36,'timeBasis'=>'database-relative; stored observation timezone is not asserted','supplierRequests'=>0,'writes'=>0,'items'=>$items,'missingSemantics'=>'unknown_not_no_tours','automaticDispatch'=>false,'catalogueVersion'=>$telegram?'hotel-1589-v1':'hotel-1330-v1','revision'=>$rev];if($telegram)$doc['maxRevision']=str_repeat('a',64);
+ $old=$method->invoke(null,$doc,$now,$telegram);readyAppAssert(count($old)===count($ids)&&$old[$good]!==['','']&&$old[$unknown]===['','']);
+ $doc['readyGeneration']=str_repeat('b',64);$doc['unreadIds']=[$unknown];$doc['items'][1]['state']='unread';$new=$method->invoke(null,$doc,$now,$telegram);readyAppAssert($old===$new);
+ $bad=$doc;$bad['unreadIds']=[];readyAppReject(fn()=>$method->invoke(null,$bad,$now,$telegram));$bad=$doc;unset($bad['readyGeneration'],$bad['unreadIds']);readyAppReject(fn()=>$method->invoke(null,$bad,$now,$telegram));$bad=$doc;$bad['items'][1]['offers']=$doc['items'][0]['offers'];readyAppReject(fn()=>$method->invoke(null,$bad,$now,$telegram));$bad=$doc;$bad['unreadIds'][]=$good;readyAppReject(fn()=>$method->invoke(null,$bad,$now,$telegram));
+}
+echo "Public renderer: full MAX 1330 and TG 1589, one unread row isolated, remaining visible prices unchanged, invalid unread rejected\n";

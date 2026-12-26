@@ -1,0 +1,27 @@
+name: Hotel offer READY renderer
+on:
+  pull_request:
+    paths:
+      - 'services/HotelOfferFeed.php'
+      - 'tests/test-hotel-offer-feed-ready.php'
+      - 'tests/ready-route-ids.json'
+      - '.github/workflows/hotel-offer-ready-renderer.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'services/HotelOfferFeed.php'
+      - 'tests/test-hotel-offer-feed-ready.php'
+      - 'tests/ready-route-ids.json'
+      - '.github/workflows/hotel-offer-ready-renderer.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: |
+          php -l services/HotelOfferFeed.php
+          php tests/test-hotel-offer-feed-ready.php

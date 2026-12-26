@@ -103,16 +103,29 @@ final class HotelOfferFeed
         self::exact($scope, ['departureId' => 1, 'adults' => 2, 'childrenCount' => 0, 'currency' => 'RUB',
             'nightsFrom' => 5, 'nightsTo' => 14, 'dateFrom' => $clock->modify('+1 day')->format('Y-m-d'),
             'dateTo' => $clock->modify('first day of this month')->modify('+12 months -1 day')->format('Y-m-d')]);
+        // An unavailable READY row is not a definitive empty market. Omit only
+        // that row's price, retain its state, and never invalidate other routes.
+        $ready = array_key_exists('readyGeneration',$snapshot) || array_key_exists('unreadIds',$snapshot);
+        $unread = [];
+        if ($ready) {
+            self::ensure(is_string($snapshot['readyGeneration']??null)
+                && preg_match('~^[0-9a-f]{64}$~D',$snapshot['readyGeneration'])===1
+                && is_array($snapshot['unreadIds']??null) && array_is_list($snapshot['unreadIds']), 'ready_generation');
+        }
         $rows = $prices = [];
         foreach ($ids as $index => $id) {
             $item = $items[$index] ?? null;
             $offers = $item['offers'] ?? null;
+            $state=$item['state']??null;
+            $missing=$ready && $state==='unread' && $offers===[];
             self::ensure(($item['tourvisorHotelId'] ?? null) === $id && is_array($offers) && count($offers) <= 1
-                && ($item['state'] ?? null) === ($offers ? 'observed' : 'no_fresh_observation'), 'item');
+                && ($missing || $state === ($offers ? 'observed' : 'no_fresh_observation')), 'item');
+            if ($missing) $unread[]=$id;
             self::ensure(!$offers || is_array($offers[0] ?? null), 'minimum');
             $rows[] = [$id, $offers[0]['recordId'] ?? null];
             $prices[$id] = $offers ? self::terms($offers[0], $id, $scope, $generated, $now) : ['', ''];
         }
+        if ($ready) self::ensure($snapshot['unreadIds']===$unread,'ready_unread');
         self::ensure(is_string($snapshot['revision'] ?? null)
             && hash('sha256', json_encode([$scope['dateFrom'], $scope['dateTo'], $rows], JSON_THROW_ON_ERROR))
                 === $snapshot['revision'], 'revision');
