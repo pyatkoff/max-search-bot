@@ -38,6 +38,7 @@ final class TelegramDeliveryRoutes{
     public static function additional():array{
         $scope=[];
         foreach([61,62,63,101,102,103,104]as $tv)$scope[$tv]=['tv'=>$tv,'cid'=>$tv<100?6:10,'url'=>'test/'.$tv];
+        if(TelegramDeliveryStore::$shared)foreach([61,62] as $tv)$scope[$tv]['previous_price']=false;
         return $scope;
     }
     public static function projection(...$args):array{
@@ -51,19 +52,25 @@ final class TelegramDeliveryRoutes{
     public static function order(array $queue,...$args):array{return $queue;}
 }
 final class TelegramPricePreview{
+    public static function copyPlan(int $tv,...$args):array{return self::plan($tv,...$args);}
     public static function plan(int $tv,...$args):array{return ['hash'=>'plan','publication_id'=>$tv,'expires_at'=>gmdate('c',time()+300)];}
 }
+final class TelegramOriginalPreflight extends RuntimeException {}
 final class TelegramDeliveryStore{
+    public static bool $shared=false;
+    public static function originalEditor(array $s):bool{return self::$shared && in_array($s['tv'],[61,62],true);}
+    public static function originalCaption(array $s,array $plan):array{return [];}
     public static function records(object $db,array $scope):array{return [array_key_first($scope)=>[[]]];}
     public static function checkChannel($registry,array $s,array $row):?array{
-        return $s['cid']===6?['tv'=>$s['tv']]:null;
+        return $s['cid']===6?['tv'=>$s['tv'],'original'=>self::originalEditor($s)]:null;
     }
     public static function assertCurrent(...$args):void{}
     public static function page(...$args):string{return 'test';}
     public static function edit(array $s,array $plan,int $deadline,?array $binding):array{
-        checkSplit($binding===($s['cid']===6?['tv'=>$s['tv']]:null),'channel binding mixed');
+        checkSplit($binding===self::checkChannel(null,$s,[]),'channel binding mixed');
         $tv=$s['tv'];checkSplit($deadline>time() && isset(TestChannels::$saved['telegram_ads']['pending'][$tv]),'intent');
         TestChannels::$calls[]=$tv;
+        if((TestChannels::$fail[$tv]??null)==='preflight')throw new TelegramOriginalPreflight('read rights failed');
         if((TestChannels::$fail[$tv]??null)==='lost')throw new RuntimeException('lost reply');
         return TestChannels::$fail[$tv]??['http'=>200,'data'=>['ok'=>true]];
     }
@@ -173,3 +180,21 @@ foreach([61=>1101,62=>1802,63=>405] as $tv=>$mid)$ranked[$tv]['mid']=$mid;
 checkSplit(array_keys(TelegramDelivery::afterRefusal($split[6],$ranked,[63=>[],101=>[],999=>[]],true))===[63,62,61],'message recency must not exclude older posts or bypass receipts');
 checkSplit(array_keys(TelegramDelivery::afterRefusal($split[6],$ranked,[],false))===[62,61,63],'unproven recency order');
 echo "Independent refusal streaks, receipt priority and no replay OK\n";
+
+// A transport failure on the shared original bot must stop both channels.
+TelegramDeliveryStore::$shared=true;
+[$ads,$out,$state]=splitRun([61=>'lost']);
+checkSplit(TestChannels::$calls===[101,61] && $out['unresolved']===[61],'original publisher failure ignored');
+checkSplit(isset($ads['pending'][61]) && $state['telegram_retry_until']>time(),'original intent not protected');
+splitRun([],$ads);
+checkSplit(!in_array(61,TestChannels::$calls,true),'replayed uncertain original edit');
+echo "Original publisher guarded across both channels OK\n";
+
+[$ads,$out]=splitRun([61=>'preflight']);
+checkSplit(TestChannels::$calls===[101,61] && $out['skipped']===[61],'preflight not stopped');
+checkSplit(!isset($ads['pending'][61]) && in_array(61,$ads['waiting'],true),'false pending');
+checkSplit(TestChannels::$saved['telegram_ads']===$ads,'preflight not saved');
+[$ads,$out]=splitRun([61=>$invalid],['confirmed'=>[63=>['version'=>2]]]);
+checkSplit(TestChannels::$calls===[101,61,102,63,103,62,104],'refusal stranded a confirmed address');
+[$ads,$out]=splitRun([]);
+checkSplit(TestChannels::$calls===[101,61,102,62,103,63,104],'original publisher order');

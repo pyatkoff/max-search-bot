@@ -46,7 +46,11 @@ final class ChannelPostButtonTransport{
         checkPublisher(is_callable($this->request)&&$binding['username']==='ANYTOURBOT_bot');
         return ['state'=>self::$rights?'ready':'denied','receipt'=>['write_attempts'=>0]];
     }
-    public function verifyChannel(array $channel):array{return ['state'=>'ready'];}
+    public function verifyChannel(array $channel):array{
+        checkPublisher(($channel['bot_key']??'')==='anyru_bot');
+        if($this->request)($this->request)('telegram','POST','getChat',[],['chat_id'=>$channel['channel_id']]);
+        return ['state'=>self::$rights?'ready':'denied','receipt'=>['write_attempts'=>0]];
+    }
 }
 final class AnyTourPublisherBotConnection{
     public static int $version=1;
@@ -116,3 +120,66 @@ foreach([8892,102203] as $tv){
     AnyTourPublisherBotConnection::$calls=[];
 }
 echo "PRICE publisher isolation, version, rights, expiry, body and row recheck passed\n";
+
+// A migrated post with a verified edit by the original bot. Never try a second bot.
+final class TelegramPriceCaption{
+    public static bool $allowed=true;
+    public static function allows(array $body):bool{
+        return self::$allowed && ($body['chat_id']??null)==='-1001845835645' && ($body['message_id']??null)===905;
+    }
+}
+final class ChannelPostApiTransport{
+    public static array $calls=[];
+    public static string $name='anytour';
+    public static function buttonRequest(string $platform,string $method,string $path,array $query,?array $body):array{
+        checkPublisher($path==='getChat' && $body===['chat_id'=>'-1001845835645']);
+        return ['data'=>['result'=>['username'=>self::$name]]];
+    }
+    public static function captionRequest(string $platform,string $channel,string $mid,array $body):array{
+        self::$calls[]=[$platform,$channel,$mid,$body];
+        return ['http'=>400,'transport_error'=>false,'data'=>['error_code'=>400,'ok'=>false,'description'=>'Bad Request: MESSAGE_ID_INVALID']];
+    }
+}
+$tv=139;
+$s=$scope[$tv];
+checkPublisher($s['mid']===905 && $s['publication']===3725 && $s['group']==='moved');
+$row['publication_id']=$s['publication'];
+$row['external_message_id']='905';
+ConversationDb::$row=$row;
+$channel=['platform'=>'telegram','bot_key'=>'anyru_bot','canonical_bot_username'=>'anyru_bot',
+    'channel_id'=>'-1001845835645','bot_url'=>'https://t.me/anyru_bot'];
+$record=$row+['project_key'=>'anytour','platform'=>'telegram','channel_id'=>$channel['channel_id'],
+    'bot_key'=>'anyru_bot','channel'=>$channel,'snapshot'=>['post_url'=>$s['url']]];
+$registry=new ChannelPostRegistryService($record);
+$plan=$body+['tv'=>$tv,'mid'=>905,'publication_id'=>3725,'version_id'=>2,'photo'=>'fixture',
+    'source_hash'=>tg279Source($s,$row,'fixture'),'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+500)];
+$plan['hash']=tg279Hash($plan);
+$lease=TelegramDeliveryStore::checkChannel($registry,$s,$row);
+checkPublisher(($lease['original']??false)===true);
+$original=fn()=>TelegramDeliveryStore::edit($s,$plan,$deadline,$lease);
+rejectedPublisher(fn()=>TelegramDeliveryStore::edit($s,$plan,$deadline,['original'=>false]+$lease));
+rejectedPublisher(fn()=>TelegramDeliveryStore::edit($s,$plan,time()+25,$lease));
+rejectedPublisher(fn()=>TelegramDeliveryStore::checkChannel($registry,$s,['publication_id'=>3726]+$row));
+rejectedPublisher(fn()=>TelegramDeliveryStore::checkChannel($registry,['mid'=>906]+$s,$row));
+$bad=$record;
+$bad['channel']['canonical_bot_username']='other';
+rejectedPublisher(fn()=>TelegramDeliveryStore::checkChannel(new ChannelPostRegistryService($bad),$s,$row));
+ChannelPostApiTransport::$name='other';
+rejectedPublisher($original);
+rejectedPublisher(fn()=>TelegramDeliveryStore::checkChannel($registry,$s,$row));
+ChannelPostApiTransport::$name='anytour';
+TelegramPriceCaption::$allowed=false;
+rejectedPublisher($original);
+TelegramPriceCaption::$allowed=true;
+ChannelPostButtonTransport::$rights=false;
+rejectedPublisher($original);
+rejectedPublisher(fn()=>TelegramDeliveryStore::checkChannel($registry,$s,$row));
+ChannelPostButtonTransport::$rights=true;
+ConversationDb::$row['busy']=1;
+rejectedPublisher($original);
+ConversationDb::$row=$row;
+checkPublisher(ChannelPostApiTransport::$calls===[] && AnyTourPublisherBotConnection::$calls===[]);
+checkPublisher($original()['http']===400);
+checkPublisher(ChannelPostApiTransport::$calls===[['telegram','-1001845835645','905',$body]]);
+checkPublisher(AnyTourPublisherBotConnection::$calls===[]);
+echo "PRICE exact original publisher and denial without fallback passed\n";

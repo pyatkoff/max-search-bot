@@ -2005,6 +2005,7 @@ try{
     ob_start();try{require_once $root.'/config.php';require_once $root.'/services/ChannelPostRuntime.php';require_once $root.'/services/ChannelPostAdminService.php';}finally{ob_end_clean();}
     $split=$native && $standing && !$inspect;
     if($split && is_file($root."/services/AnyTourPublisherBotConnection.php"))require_once $root."/services/AnyTourPublisherBotConnection.php";
+    if($split && is_file($root."/config/TelegramPriceCaption.php"))require_once $root."/config/TelegramPriceCaption.php";
     if(!$split){$db=ConversationDb::connection();$registry=new ChannelPostRegistryService($db);}
     [$roster,$feed55Ids]=price_minima_roster($feed55Approved===true);
     if($feed55Approved===true)$out['feed55_admitted_pairs']=count($feed55Ids);

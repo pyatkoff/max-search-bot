@@ -149,7 +149,7 @@ final class TelegramDelivery
      * A pending intent stays durable. Stop this publisher for the rest of the pass. */
     private static function pausePublisher(array $s,?array $publisher,array &$rejections,array &$out,string $stage):bool
     {
-        if($s['cid']!==6 || $publisher===null)return false;
+        if($s['cid']!==6 || $publisher===null || !empty($publisher['original']))return false;
         $rejections[6]=self::PAUSE_AFTER;
         $out['telegram_ads']['paused_channels'][]=6;
         $out['telegram_ads'][$stage][]=$s['tv'];
@@ -216,6 +216,10 @@ final class TelegramDelivery
                 hook_append($lock,$state);
                 $refresh=false;
             }
+            // Serve the verified historical destinations before unproven messages can pause the channel.
+            $originals=array_filter($queues[6],static fn($tv)=>isset($scope[$tv]['previous_price'])
+                && TelegramDeliveryStore::originalEditor($scope[$tv]),ARRAY_FILTER_USE_KEY);
+            $queues[6]=$originals+$queues[6];
             if($deniedCopy!==null && $rejections[6]<self::PAUSE_AFTER){
                 $queues[6]=self::afterRefusal($queues[6],$scope,$ads['confirmed']+$ads['previous'],$deniedCopy);
             }
@@ -234,6 +238,7 @@ final class TelegramDelivery
                     $ads['baseline'],$ads['pending'],$ads['held'],$ads['confirmed']+$ads['previous']];
                 $plan=isset($s['previous_price'])?TelegramPricePreview::copyPlan(...$args):TelegramPricePreview::plan(...$args);
                 tg279Need(is_array($plan) && tg279Epoch($plan['expires_at'])>time()+65,'telegram_expiring');
+                if(!empty($publisher['original']))TelegramDeliveryStore::originalCaption($s,$plan);
             }catch(RuntimeException|TypeError|JsonException $error){
                 // Failed preflight cannot consume a provider turn. Revalidate next native receipt.
                 $out['telegram_ads']['skipped'][]=$tv;
@@ -293,6 +298,14 @@ final class TelegramDelivery
             }
             $started=hrtime(true);
             try{$reply=TelegramDeliveryStore::edit($s,$plan,$deadline,$publisher);}
+            catch(TelegramOriginalPreflight $failure){
+                // No caption request was started. Do not lose or reattempt this item in the same pass.
+                unset($ads['pending'][$tv]);
+                $ads['waiting'][]=$tv;
+                $out['telegram_ads']['skipped'][]=$tv;
+                hook_append($lock,$state);
+                break;
+            }
             catch(RuntimeException|JsonException|TypeError $failure){
                 if($failure->getMessage()==='tg279_telegram_plan_identity')throw $failure;
                 $out['telegram_ads']['unresolved'][]=$tv;
