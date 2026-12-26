@@ -66,6 +66,30 @@ routesTest($r3['done']===[$first]&&$r3['waiting']===[$third]&&in_array($copy,$r3
 $old['confirmed'][$first]['mid']++;
 $r4=TelegramDeliveryRoutes::reconcile($snap,$feed,$feed,$old,[],$now);
 routesTest(!$r4['done'] && in_array($first,$r4['held'],true));
+
+$next=tg279Price($first,$snap['items'][array_search($first,array_column($snap['items'],'tourvisorHotelId'),true)]['offers'][0],$date,$now);
+$oldAt=$now-7200;
+$stamp=static fn(int $at):string=>(new DateTimeImmutable('@'.$at))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y, H:i');
+$prior=$mark;
+$prior['observed_at']=gmdate('Y-m-d\\TH:i:s\\Z',$oldAt);
+$prior['record_id']=hash('sha256','older-observation');
+$prior['terms_sha256']=hash('sha256',str_replace($stamp(tg279Epoch($next['observed_at'])),$stamp($oldAt),$next['block']));
+$old['confirmed'][$first]=$prior;
+$unchanged=TelegramDeliveryRoutes::reconcile($snap,$feed,$feed,$old,[],$now);
+routesTest($unchanged['unchanged']===[$first] && $unchanged['done']===[] && !in_array($first,$unchanged['waiting'],true) && $old['confirmed'][$first]===$prior);
+$changed=TelegramDeliveryRoutes::reconcile($new,$updated,$updated,$old,[],$now);
+routesTest(in_array($first,$changed['waiting'],true) && !in_array($first,$changed['unchanged'],true));
+$refused=TelegramDeliveryRoutes::reconcile($snap,$feed,$feed,$old,[],$now,[],[$first=>true]);
+routesTest(in_array($first,$refused['waiting'],true) && !in_array($first,$refused['unchanged'],true));
+foreach(['🍽 Всё включено'=>'🍽 Завтраки','5 ночей'=>'6 ночей','03.01.2027'=>'04.01.2027','deluxe <room> & view'=>'standard'] as $from=>$to){
+    $other=$next;$other['block']=str_replace($from,$to,$next['block']);
+    routesTest($other['block']!==$next['block'] && !TelegramDeliveryRoutes::sameFreshTerms($adverts[$first],$prior,$other,$now));
+}
+routesTest(!TelegramDeliveryRoutes::sameFreshTerms($adverts[$first],$prior,$next,$oldAt+86400));
+routesTest(!TelegramDeliveryRoutes::sameFreshTerms($adverts[$first],array_replace($prior,['mid'=>0]),$next,$now));
+routesTest(!TelegramDeliveryRoutes::sameFreshTerms($adverts[$first],array_replace($prior,['terms_sha256'=>str_repeat('0',64)]),$next,$now));
+echo "Unchanged visible terms skip, price and itinerary changes update, stale and refused receipts remain guarded OK\\n";
+
 $queue=array_fill_keys(range(1,151),true);
 $order=TelegramDeliveryRoutes::order($queue,[151=>true,999=>true,139=>true],[48=>20,6=>50]);
 routesTest(array_slice(array_keys($order),0,4)===[1,6,151,2] && count($order)===151 && !array_diff_key($queue,$order));

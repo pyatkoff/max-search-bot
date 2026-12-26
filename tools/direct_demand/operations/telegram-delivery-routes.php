@@ -172,14 +172,37 @@ final class TelegramDeliveryRoutes
             && $p['observed_at']===($price['observed_at']??null) && delivery_distinct_observation($h,$proof['at'],$p);
     }
 
+    /** Skip only a newer observation of an unchanged, recently confirmed public caption.
+     * The timestamp is the sole ignored visible field. Do not advance the receipt or
+     * infer confirmation for a previous refusal, historical mark or different route. */
+    public static function sameFreshTerms(array $s,?array $prior,array $next,int $now):bool
+    {
+        if($prior===null || ($prior['tv']??null)!==$s['tv'] || ($prior['mid']??null)!==$s['mid']
+            || ($prior['state']??null)!==($s['cid']===10?'confirmed':'verified')
+            || ($s['cid']===6 && ($prior['url']??null)!==$s['url'])
+            || ($prior['record_id']??null)===($next['record_id']??null)
+            || !is_string($prior['record_id']??null) || !preg_match('/^[a-f0-9]{64}$/D',$prior['record_id'])
+            || !is_string($prior['terms_sha256']??null) || !is_string($prior['observed_at']??null)
+            || !is_string($next['observed_at']??null) || !is_string($next['block']??null))return false;
+        $previous=tg279Epoch($prior['observed_at']);
+        $current=tg279Epoch($next['observed_at']);
+        if($now-$previous<0 || $now-$previous>=86400 || $current<=$previous || $current>$now)return false;
+        $local=static fn(int $at):string=>(new DateTimeImmutable('@'.$at))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y, H:i');
+        $suffix=static fn(int $at):string=>"\nЦена найдена мониторингом ".$local($at)." МСК. Стоимость и наличие могут измениться.";
+        $tail=$suffix($current);
+        if(!str_ends_with($next['block'],$tail))return false;
+        $old=substr($next['block'],0,-strlen($tail)).$suffix($previous);
+        return hash('sha256',$old)===$prior['terms_sha256'];
+    }
+
     /** Retain only destination IDs. The next pass *must* load a new, matched pair of XMLs. */
-    public static function reconcile(array $snapshot,array $telegram,array $all,array $ads,array $state,int $now,array $maxOnly=[]):array
+    public static function reconcile(array $snapshot,array $telegram,array $all,array $ads,array $state,int $now,array $maxOnly=[],array $refusals=[]):array
     {
         $items=array_column($snapshot['items'],'tourvisorHotelId');
         tg279Need(count($items)===1589 && count($snapshot['items'])===1589 && count($telegram)===1589
             && $telegram===$all && !array_diff_key(self::all(),array_flip($items)),'telegram_catalogue');
         $scope=self::additional();
-        $fresh=$held=$pending=$done=$empty=[];
+        $fresh=$held=$pending=$done=$empty=$unchanged=[];
         $old=$ads['waiting']??[];
         tg279Need(is_array($old)&&array_is_list($old)&&count(array_unique($old))===count($old),'telegram_waiting');
         foreach($old as $tv)tg279Need(is_int($tv)&&isset($scope[$tv]),'telegram_queue_scope');
@@ -205,11 +228,13 @@ final class TelegramDeliveryRoutes
                         && ($prior['terms_sha256']??null)===hash('sha256',$telegram[$tv]['block']),'telegram_mark');
                     $done[]=$tv;continue;
                 }
+                if(!isset($refusals[$tv]) && self::sameFreshTerms($s,$ads['confirmed'][$tv]??null,
+                    tg279Price($tv,$o,$snapshot['generatedAt'],$now),$now)){$unchanged[]=$tv;continue;}
                 $fresh[$tv]=$lookup[$tv];
             }catch(RuntimeException|TypeError $e){$held[]=$tv;}
         }
         $waiting=array_keys(array_intersect_key(array_flip($old),$fresh)+$fresh);
-        tg279Need(count($waiting)+count($pending)+count($held)+count($done)+count($empty)===756,'telegram_count');
-        return compact('waiting','pending','held','done','empty','fresh');
+        tg279Need(count($waiting)+count($pending)+count($held)+count($done)+count($empty)+count($unchanged)===756,'telegram_count');
+        return compact('waiting','pending','held','done','empty','fresh','unchanged');
     }
 }

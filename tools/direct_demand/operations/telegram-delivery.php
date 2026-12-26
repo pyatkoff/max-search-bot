@@ -284,7 +284,7 @@ final class TelegramDelivery
                 }
                 $view=$ads;
                 $view['pending']=array_diff_key($ads['pending'],$prior);
-                $q=TelegramDeliveryRoutes::reconcile($snapshot,$telegram,$all,$view,$state,time(),$maxOnly);
+                $q=TelegramDeliveryRoutes::reconcile($snapshot,$telegram,$all,$view,$state,time(),$maxOnly,$prior);
                 $ads['waiting']=array_values(array_diff($q['waiting'],array_keys($prior)));
                 $deltas=[];
                 foreach($q['fresh'] as $id=>$item){
@@ -296,7 +296,7 @@ final class TelegramDelivery
                 }
                 $queues=self::queues($q['waiting'],$scope,$activity,$deltas);
                 $out['telegram_ads']['revision']=$snapshot['revision'];
-                foreach(['pending','held','done','empty']as $kind)$out['telegram_ads'][$kind]=count($q[$kind]);
+                foreach(['pending','held','done','empty','unchanged']as $kind)$out['telegram_ads'][$kind]=count($q[$kind]);
                 hook_append($lock,$state);
                 $refresh=false;
             }
