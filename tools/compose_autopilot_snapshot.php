@@ -5,6 +5,7 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 require_once dirname(__DIR__).'/services/ManagerPushSetupDiagnostics.php';
 require_once dirname(__DIR__).'/services/ManagerAiDraftFeedbackReport.php';
+require_once __DIR__.'/sanitize_public_diagnostics.php';
 
 function readAutopilotJson(string $path,string $label):array
 {
@@ -106,6 +107,9 @@ try{
             'architecture'=>'architecture_inventory.json',
         ],
     ];
+    if (array_key_exists('manager3_feed',$production)) {
+        $snapshot['manager3_feed']=publicManager3Feed($production['manager3_feed']);
+    }
     if(is_array($production['manager_resource_profile']??null)) {
         require_once __DIR__.'/manager-read-profile.php';
         $resource = ManagerReadProfileResources::publicSummary($production['manager_resource_profile']);

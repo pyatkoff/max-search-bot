@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/ManagerPreparationEligibility.php';
+require_once __DIR__.'/Manager3TurnSignals.php';
 
 /** Read-only projection. A hint is valid only for this exact series, recipient and policy. */
 final class Manager3SolSeries
@@ -33,7 +34,11 @@ final class Manager3SolSeries
             foreach(array_chunk($bindings,12,true) as $batch){
                 foreach(self::snapshots($pdo,$rows,$batch,$now) as $id=>$snapshot){
                     $reason=$cache[$id][$snapshot['revision']]??null;
-                    if($reason!==null)$rows[$id]['series_reason']=$reason;
+                    if($reason===null)continue;
+                    $last=$snapshot['series'][$inputs[$id]];
+                    $direct=Manager3TurnSignals::classify($last['text']??'',json_decode($last['metadata_json']??'{}',true));
+                    // A plain reply or sale cannot suppress a direct emergency on either page.
+                    if($direct!=='declined')$rows[$id]['series_reason']=$direct==='support'&&$reason!=='resolved'?'support':$reason;
                 }
             }
         }catch(Throwable $ignored){/* Optional migration or unavailable policy. Keep local ranking. */}

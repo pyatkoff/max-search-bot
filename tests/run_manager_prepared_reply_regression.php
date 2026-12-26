@@ -86,7 +86,9 @@ final class PreparedReplyPdo extends PDO
         if ($this->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') return;
         $database = parent::query('SELECT DATABASE()')->fetchColumn();
         if (!is_string($database) || preg_match('/\Amaxbot_prepared_test(?:_[a-zA-Z0-9_]+)?\z/D', $database) !== 1) throw new RuntimeException('unsafe_mysql_fixture_database');
-        foreach (['customer_channels','manager_group_territory_regions','manager_group_territories','manager_regional_access',...self::TABLES] as $table) parent::exec('DROP TABLE IF EXISTS '.$table);
+        foreach (['manager_send_attempts','manager_request_profiles',
+            'customer_channels','manager_group_territory_regions','manager_group_territories','manager_regional_access',
+            ...self::TABLES] as $table) parent::exec('DROP TABLE IF EXISTS '.$table);
     }
 
     public function observe(string $sql): void
@@ -661,6 +663,7 @@ function preparedReplyRun(): void
     preparedReplyManager3Read();
     preparedReplyManager3Inbox();
     preparedReplyManager3Scope();
+    require __DIR__.'/support/manager3-smart-feed.php';
     require_once __DIR__.'/support/manager3-turn-signals.php';
     require_once __DIR__.'/support/manager3-inbox-priority.php';
     require_once __DIR__.'/support/manager3-sol-client.php';
@@ -933,7 +936,7 @@ function preparedReplyPortraitSchema(PreparedReplyPdo $pdo): void
 {
     $pdo->mutate("ALTER TABLE conversations ADD COLUMN customer_channel_id INTEGER;
         CREATE INDEX idx_conversation_events_conversation ON conversation_events(conversation_id,id);
-        CREATE TABLE manager_task_promises(conversation_id INTEGER,task_id INTEGER PRIMARY KEY,kind TEXT);
+        CREATE TABLE manager_task_promises(task_id INTEGER PRIMARY KEY,conversation_id INTEGER,kind TEXT);
         CREATE TABLE sol_dialogue_assessments(input_message_id INTEGER PRIMARY KEY,conversation_id INTEGER,
             recorded_at_unix INTEGER,version INTEGER,purchase_30d_pct INTEGER,priority TEXT,reason_code TEXT);
         CREATE TABLE customer_channels(id INTEGER PRIMARY KEY,customer_id INTEGER,project_key TEXT,channel TEXT,external_user_id TEXT)");

@@ -40,7 +40,7 @@ function preparedReplyManager3Priority(): void
     $promise = gmdate('Y-m-d H:i:s',$now-600);
     $pdo->mutate("INSERT INTO lead_tasks VALUES (1,107,1,'open','$old'),(2,107,1,'open','$recent'),
         (3,108,1,'open','$old'),(4,108,1,'open','$promise'),(5,101,1,'open','$promise');
-        INSERT INTO manager_task_promises VALUES (108,4,'send_selection'),(101,5,'send_calculation')");
+        INSERT INTO manager_task_promises(conversation_id,task_id,kind) VALUES (108,4,'send_selection'),(101,5,'send_calculation')");
     $rows = $read()['conversations'] ?? [];
     preparedReplyCheck('M3 one shared order by support, booking, overdue work, assignment, wait, task and courtesy',
         array_column($rows,'queue_reason','id')===[104=>'support',101=>'booking',109=>'waiting',108=>'promise',
@@ -51,7 +51,7 @@ function preparedReplyManager3Priority(): void
         $byId[108]['task_due_at']===$byId[101]['task_due_at'] && $byId[101]['next_action']==='reply' &&
         $byId[108]['next_action']==='task');
     $pdo->mutate("INSERT INTO lead_tasks VALUES(6,109,1,'open','$recent');
-        INSERT INTO manager_task_promises VALUES(109,6,'send_calculation')");
+        INSERT INTO manager_task_promises(conversation_id,task_id,kind) VALUES(109,6,'send_calculation')");
     $waiting = $read()['conversations'];
     preparedReplyCheck('M3 a more recent promise never pushes back an older overdue reply',
         $waiting[2]['id']===109 && $waiting[2]['queue_reason']==='promise'
@@ -180,7 +180,7 @@ function preparedReplyManager3Boundaries(): void
     preparedReplyCheck('M3 ordinary queue works without optional Sol history',($read()['queue_reason']??null)==='reply');
     $pdo->mutate("UPDATE messages SET text='Больше не пишите' WHERE id=2;
         INSERT INTO lead_tasks VALUES(1,101,1,'open','2020-01-01 10:00:00');
-        INSERT INTO manager_task_promises VALUES(101,1,'send_selection')");
+        INSERT INTO manager_task_promises(conversation_id,task_id,kind) VALUES(101,1,'send_selection')");
     $declined=$read();
     preparedReplyCheck('M3 keeps a task for manual review on explicit refusal',
         $declined['next_action']==='task' && $declined['queue_reason']==='task' && !isset($declined['waiting_since']));

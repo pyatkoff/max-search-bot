@@ -7,6 +7,10 @@ function preparedReplyManager3SolSeries(): void
     require_once dirname(__DIR__,2).'/services/Manager3SolWorker.php';
     $pdo=preparedReplyFixture();
     preparedReplyPortraitSchema($pdo);
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome VARCHAR(32);
+        ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40);
+        CREATE INDEX ix_ideas_task ON lead_tasks(conversation_id,assigned_manager_id)");
+    $idea=static fn()=>Manager3InboxSnapshot::read(static fn():int=>1,null,true)['conversations'][0]['idea']??[];
     $read=static fn()=>Manager3InboxSnapshot::read(static fn():int=>1)['conversations'][0]??[];
     $stamp=$pdo->quote(json_encode(ConversationRecordClock::stamp([],time()-30)));
     $add=static function(int $id,string $text)use($pdo,$stamp){
@@ -27,17 +31,22 @@ function preparedReplyManager3SolSeries(): void
         count($input)===14 && $input[0]==='Трансфер не приехал' && $input[12]==='Деталь 14'
         && str_starts_with($input[13],'Мы ждём уже час') && !preg_match('/PRIVATE|79995554433|example|IGNORE/',implode('',$input)));
     $row=$read();
+    preparedReplyCheck('M3 Ideas accepts the same incident through an intervening service message',
+        ($idea()['reason']??null)==='urgent'&&empty($idea()['ghost']));
     preparedReplyCheck('M3 current Sol reason in actual reader, unchanged preview and clock',
         $row['queue_reason']==='support'&&$row['latest_message_id']===15&&!empty($row['waiting_since'])&&!isset($row['series_reason']));
     Manager3SolWorker::run($pdo,101,15,$sol);
     preparedReplyCheck('M3 no duplicate call for identical revision',count($calls)===1);
     $pdo->mutate("UPDATE messages SET text='Готовы бронировать!' WHERE id=2");
     preparedReplyCheck('M3 even the earliest edit invalidates cached priority',$read()['queue_reason']==='reply');
+    preparedReplyCheck('M3 Ideas drops edited series',($idea()['reason']??null)!=='urgent');
     $add(18,'Скиньте ссылку, пожалуйста');
     Manager3SolWorker::run($pdo,101,15,$sol);
     preparedReplyCheck('M3 stale trigger cannot submit newer series',count($calls)===1);
     Manager3SolWorker::sweep($pdo,static fn()=>['reason'=>'booking']);
     preparedReplyCheck('M3 catch-up finds booking with intervening details',$read()['queue_reason']==='booking');
+    preparedReplyCheck('M3 Ideas shares booking intent without a new draft',
+        ($idea()['reason']??null)==='booking'&&empty($idea()['ghost']));
     $pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=101");
     preparedReplyCheck('M3 reassignment invalidates hint',($read()['queue_reason']??null)!=='booking');
     $pdo->mutate("UPDATE conversations SET manager_id=1 WHERE id=101;

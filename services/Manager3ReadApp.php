@@ -75,11 +75,20 @@ final class Manager3ReadApp implements Manager3ReadPortV1
         return $data;
     }
 
-    public function inbox(string $csrf, string $binding): array
+    /** A private write can target a previously admitted Ideas turn outside the ordinary first page. */
+    public function inbox(string $csrf, string $binding, ?int $target=null): array
     {
         [$actor, $role] = $this->admit($csrf, $binding);
         require_once __DIR__.'/Manager3InboxSnapshot.php';
-        return self::checked(Manager3InboxSnapshot::fromSession($csrf), $actor, $role);
+        return self::checked(Manager3InboxSnapshot::fromSession($csrf, target:$target), $actor, $role);
+    }
+
+    /** Optional extension for the ranked page. Older v1 handlers still call inbox(). */
+    public function ideas(string $csrf, string $binding, int $page=1): array
+    {
+        [$actor, $role] = $this->admit($csrf, $binding);
+        require_once __DIR__.'/Manager3InboxSnapshot.php';
+        return self::checked(Manager3InboxSnapshot::fromSession($csrf, true, page:$page), $actor, $role);
     }
 
     public function conversation(string $csrf, string $binding, int $id): array
