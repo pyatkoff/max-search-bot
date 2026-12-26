@@ -67,6 +67,29 @@ final class TelegramDeliveryJournal
             && ($observed || ($meta['source_event_id']??null)==='promoted-price:'.$pub.':'.$r['at']);
     }
 
+    /** Telegram's native update can omit the internal HOTEL field. Reuse only
+     * an already verified webhook for the exact current row in this route view.
+     * The caller still checks the transferred URL, channel and both XMLs. */
+    public static function observedRoute(int $tv,array $post,array $ads,array $row):array
+    {
+        $s=TelegramCopyRoster::all()[$tv]??null;
+        $r=$ads['confirmed'][$tv]??null;
+        $meta=$post['snapshot']['metadata']??null;
+        if(!is_array($meta) || array_key_exists('hotel_catalog_id',$meta)
+            || !is_array($r) || !isset($r['observed_event']) || !is_array($s)
+            || $s['group']!=='moved' || isset($s['hold']) || ($ads['scope']??null)!==TelegramDeliveryRoutes::digest()
+            || array_key_exists($tv,$ads['pending']??[]) || array_key_exists($tv,$ads['held']??[])
+            || !TelegramDeliveryRoutes::adRoute($tv,$s['url']) || !self::registry($s,$row)
+            || ($post['publication_id']??null)!==$s['publication'] || ($post['version_id']??null)!==(int)$row['version_id']
+            || ($post['source_id']??null)!==(int)$row['source_id'] || ($post['source_key']??null)!==$row['source_key']
+            || ($post['start_payload']??null)!==$row['start_payload']
+            || $post['snapshot']!==json_decode($row['snapshot_json'],true,64)
+            || !is_array($post['receipt']??null) || $post['receipt']!==json_decode($row['receipt_json'],true,32)
+            || !tg259ObservedPrior($row,$meta,$r) || !self::confirmed($s,$row,$r))return $post;
+        $post['snapshot']['metadata']['hotel_catalog_id']=$tv;
+        return $post;
+    }
+
     /** The caller may retain the original legacy map or cache the most recent
      * verified result. An older cached result can only precede a newer receipt
      * at the very same publication, never prove the new version on its own. */

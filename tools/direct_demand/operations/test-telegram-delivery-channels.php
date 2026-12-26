@@ -33,9 +33,13 @@ final class HotelOfferFeed{
     public static function snapshot(...$args):array{return ['revision'=>'test','maxRevision'=>'max','generatedAt'=>gmdate('c')];}
     public static function render(...$args):string{return 'test';}
 }
+function tg279Hash(array $plan):string{return hash('sha256',json_encode($plan,JSON_THROW_ON_ERROR));}
 final class TelegramDeliveryRoutes{
+    public static array $candidate=[];
+
     public static function digest():string{return 'test';}
     public static function additional():array{
+        if(self::$candidate)return self::$candidate;
         $scope=[];
         foreach([61,62,63,101,102,103,104]as $tv)$scope[$tv]=['tv'=>$tv,'cid'=>$tv<100?6:10,'url'=>'test/'.$tv];
         if(TelegramDeliveryStore::$shared)foreach([61,62] as $tv)$scope[$tv]['previous_price']=false;
@@ -46,19 +50,22 @@ final class TelegramDeliveryRoutes{
         return $rows;
     }
     public static function reconcile($snap,$tg,$all,$ads,...$args):array{
-        $pending=array_keys($ads['pending']);$waiting=array_values(array_diff($ads['waiting'],$pending));
+        $pending=array_keys($ads['pending']);
+        if(self::$candidate)$ads['waiting']=array_keys(self::$candidate);
+        $waiting=array_values(array_diff($ads['waiting'],$pending));
         return compact('waiting','pending')+['fresh'=>array_fill_keys($waiting,[]),'held'=>[],'empty'=>[],'done'=>[]];
     }
     public static function order(array $queue,...$args):array{return $queue;}
 }
 final class TelegramPricePreview{
     public static function copyPlan(int $tv,...$args):array{return self::plan($tv,...$args);}
-    public static function plan(int $tv,...$args):array{return ['hash'=>'plan','publication_id'=>$tv,'expires_at'=>gmdate('c',time()+300)];}
+    public static array $next=[];
+    public static function plan(int $tv,...$args):array{return self::$next?:['hash'=>'plan','publication_id'=>$tv,'expires_at'=>gmdate('c',time()+300)];}
 }
 final class TelegramOriginalPreflight extends RuntimeException {}
 final class TelegramDeliveryStore{
     public static bool $shared=false;
-    public static function originalEditor(array $s):bool{return self::$shared && in_array($s['tv'],[61,62],true);}
+    public static function originalEditor(array $s):bool{return self::$shared && in_array($s['tv'],[61,62,106],true);}
     public static function originalCaption(array $s,array $plan):array{return [];}
     public static function records(object $db,array $scope):array{return [array_key_first($scope)=>[[]]];}
     public static function checkChannel($registry,array $s,array $row):?array{
@@ -74,7 +81,8 @@ final class TelegramDeliveryStore{
         if((TestChannels::$fail[$tv]??null)==='lost')throw new RuntimeException('lost reply');
         return TestChannels::$fail[$tv]??['http'=>200,'data'=>['ok'=>true]];
     }
-    public static function evidence(...$args):array{return ['digest',[]];}
+    public static array $child=[];
+    public static function evidence(...$args):array{return count($args)===1?self::$child:['digest',[]];}
     public static function observed($db,$s,$row,$plan,$reply,$at):int{
         tg279Need(($reply['data']['result']['exact']??false)===true,'different webhook');return 3;
     }
@@ -198,3 +206,54 @@ checkSplit(TestChannels::$saved['telegram_ads']===$ads,'preflight not saved');
 checkSplit(TestChannels::$calls===[101,61,102,63,103,62,104],'refusal stranded a confirmed address');
 [$ads,$out]=splitRun([]);
 checkSplit(TestChannels::$calls===[101,61,102,62,103,63,104],'original publisher order');
+
+// Negative responses are per-message and per-receipt. Never use an ambiguous
+// provider response, an earlier observation, a new destination or a second actor.
+foreach([[106,928,3734,true,'b4e9362515c801dad68b1f6fa8e585c9db8ffeb3679c1c47e171a095952b7d5c'],
+         [229,1136,4527,false,'da4fb8eec7fde4f72515808f8b5d7520a884632a0f35903ad1ad9b65dff4291c']] as [$tv,$mid,$pub,$copy,$receipt]){
+    $s=['cid'=>6,'tv'=>$tv,'publication'=>$pub,'mid'=>$mid,'url'=>'https://t.me/anytour/'.$mid];
+    if($copy)$s['previous_price']=false;
+    TelegramDeliveryRoutes::$candidate=[$tv=>$s];
+    TelegramDeliveryStore::$shared=$copy;
+    $now=time();
+    $old=['tv'=>$tv,'mid'=>$mid,'publication_id'=>$pub,'version_id'=>2,'source_hash'=>'verified',
+        'binding_sha256'=>'pin','media'=>'photo','photo'=>'ref','reply_markup'=>['button'],'caption_entities'=>[],
+        'record_id'=>str_repeat('a',64),'caption'=>'old','observed_at'=>gmdate('c',$now-120)];
+    $old['hash']=tg279Hash($old);
+    $prior=['tv'=>$tv,'url'=>$s['url'],'publication_id'=>$pub,'plan'=>$old['hash'],'receipt'=>$receipt,
+        'at'=>($now-90)*1000,'evidence'=>str_repeat('e',64),'checked'=>$now];
+    $next=['hash'=>'new','record_id'=>str_repeat('b',64),'caption'=>'later','observed_at'=>gmdate('c',$now-30),
+        'expires_at'=>gmdate('c',$now+300)]+$old;
+    $initial=['pending'=>[$tv=>$prior],'waiting'=>[]];
+    TelegramDeliveryStore::$child=[$prior['evidence'],[$old,$invalid]];
+    TelegramPricePreview::$next=$next;
+    foreach([['receipt'=>'other'],['registered'=>2],['evidence'=>null],['url'=>$s['url'].'0'],['tv'=>1],['publication_id'=>1]] as $bad){
+        $test=['pending'=>[$tv=>$bad+$prior]]+$initial;
+        [$r]=splitRun([],$test);
+        checkSplit(!TestChannels::$calls && $r['pending']===$test['pending'],'ambiguous intent advanced');
+    }
+    foreach([['http'=>429],['transport_error'=>true],['data'=>['parameters'=>[]]+$invalid['data']],
+        ['data'=>['result'=>[]]+$invalid['data']]] as $bad){
+        TelegramDeliveryStore::$child=[$prior['evidence'],[$old,$bad+$invalid]];
+        [$r]=splitRun([],$initial);
+        checkSplit(!TestChannels::$calls && $r['pending']===$initial['pending'],'unknown outcome advanced');
+    }
+    TelegramDeliveryStore::$child=[$prior['evidence'],[$old,$invalid]];
+    foreach(['tv','mid','publication_id','version_id','source_hash','binding_sha256','media','photo','reply_markup','caption_entities',
+        'record_id','observed_at','caption'] as $name){
+        TelegramPricePreview::$next=[$name=>in_array($name,['record_id','observed_at','caption'],true)?$old[$name]:'tampered']+$next;
+        [$r]=splitRun([],$initial);
+        checkSplit(!TestChannels::$calls && $r['pending']===$initial['pending'] && empty($r['declined']),'invalid successor '.$name);
+    }
+    TelegramPricePreview::$next=$next;
+    [$r]=splitRun([$tv=>'preflight'],$initial);
+    checkSplit($r['pending']===$initial['pending'] && empty($r['declined']),'prior not restored');
+    foreach(['lost',$invalid,['http'=>200,'data'=>['ok'=>true]]] as $reply){
+        [$r,$summary]=splitRun([$tv=>$reply],$initial);
+        checkSplit(TestChannels::$calls===[$tv] && $r['declined'][$tv]===$prior && $r['pending'][$tv]['plan']==='new'
+            && $summary['new_observation_after_refusal']===[$tv],'lost refusal or second request');
+        splitRun([],TestChannels::$saved['telegram_ads']);
+        checkSplit(!TestChannels::$calls,'successor replay');
+    }
+}
+echo "Only a distinct approved observation can supersede an exact negative, once per destination\n";

@@ -176,6 +176,80 @@ final class TelegramDelivery
             && !array_key_exists('result',$reply['data']) && !array_key_exists('parameters',$reply['data']);
     }
 
+    // Exact negatives from a different editor. No generic fallback or retry.
+    // Keyed by hotel, value = message, publication and native receipt of the refusal.
+    private const REFUSALS=[
+        106=>[928,3734,'b4e9362515c801dad68b1f6fa8e585c9db8ffeb3679c1c47e171a095952b7d5c'],
+        109=>[819,3794,'b4e9362515c801dad68b1f6fa8e585c9db8ffeb3679c1c47e171a095952b7d5c'],
+        114=>[948,3750,'83e9c08ed8351c7a1fa48c6370fc2f72abda666487896ec543e8467999882e75'],
+        125=>[852,3795,'83e9c08ed8351c7a1fa48c6370fc2f72abda666487896ec543e8467999882e75'],
+        133=>[867,3796,'db54eb22f2e0cebfca1f62ae71b3af730c0ace42a9db0ae7edbf8d818d9e961f'],
+        140=>[949,3751,'db54eb22f2e0cebfca1f62ae71b3af730c0ace42a9db0ae7edbf8d818d9e961f'],
+        150=>[1034,3771,'d2d362c284bbab8c1258a99c2c679e3f69098b0496625d4379240b7fc8851047'],
+        206=>[963,3753,'a706839de00a68ba8af97253f1147d1f8019af6bbae3b1ae74c60e4cd98c0710'],
+        218=>[579,3673,'59a7e9f09fc03688626d17236e8831437dbd07c6ba750b373a01463a06952bee'],
+        229=>[1136,4527,'da4fb8eec7fde4f72515808f8b5d7520a884632a0f35903ad1ad9b65dff4291c'],
+        232=>[831,3872,'59a7e9f09fc03688626d17236e8831437dbd07c6ba750b373a01463a06952bee'],
+        246=>[970,3755,'523e178953a23beaf9f5c4106f70c2a336b4cb7e51cef07464ccf96439e96cdf'],
+        247=>[889,3797,'fd998122dcd28060c302d0b3bce8e7d1d8c4a736fc6e5f8bdfbe67b4683d0be6'],
+        272=>[894,3798,'4fe2897a687af3722213a1cdd0e6b6824054359a3a0294916e485ed650e3243c'],
+        325=>[208,3677,'d2d362c284bbab8c1258a99c2c679e3f69098b0496625d4379240b7fc8851047'],
+        352=>[540,3681,'523e178953a23beaf9f5c4106f70c2a336b4cb7e51cef07464ccf96439e96cdf'],
+        418=>[300,3678,'59a7e9f09fc03688626d17236e8831437dbd07c6ba750b373a01463a06952bee'],
+        454=>[956,3784,'c14b26aa0a01d0a6536db42336085f04deade91dfe8b7e9906ba2d3455ab0038'],
+        1074=>[232,3676,'523e178953a23beaf9f5c4106f70c2a336b4cb7e51cef07464ccf96439e96cdf'],
+        1221=>[1078,3813,'c14b26aa0a01d0a6536db42336085f04deade91dfe8b7e9906ba2d3455ab0038'],
+        1439=>[954,3688,'fd998122dcd28060c302d0b3bce8e7d1d8c4a736fc6e5f8bdfbe67b4683d0be6'],
+        8892=>[1593,4557,'ad1ccee68c970dbaba4cb1ad48e9f8ff640d14d94aa42d26fd04ee133b77b212'],
+        12112=>[1046,3685,'4fe2897a687af3722213a1cdd0e6b6824054359a3a0294916e485ed650e3243c'],
+        28581=>[270,3679,'4fe2897a687af3722213a1cdd0e6b6824054359a3a0294916e485ed650e3243c'],
+        91404=>[913,3689,'fd998122dcd28060c302d0b3bce8e7d1d8c4a736fc6e5f8bdfbe67b4683d0be6'],
+        102203=>[1315,4646,'e9d467d62addae85cb91b9fc2477c65ebfa8eb16b586544616c9b480aedcca7f'],
+    ];
+
+    /** Read-only candidates. The original intent remains pending until a distinct,
+     * fully admitted successor replaces it in the same journal append. */
+    private static function priorRefusals(array $scope,array $ads,string $receipt):array
+    {
+        $prior=[];
+        foreach(array_intersect_key(self::REFUSALS,$ads['pending']) as $tv=>[$mid,$pub,$origin]){
+            $intent=$ads['pending'][$tv];
+            $s=$scope[$tv]??null;
+            if(!is_array($s) || !is_array($intent) || $origin===$receipt || ($intent['receipt']??null)!==$origin
+                || array_key_exists('registered',$intent) || !isset($intent['evidence'])
+                || array_key_exists($tv,$ads['declined']??[]) || array_key_exists($tv,$ads['confirmed'])
+                || array_key_exists($tv,$ads['held']) || isset($s['hold']))continue;
+            $digest=$intent['evidence'];
+            unset($intent['evidence'],$intent['checked']);
+            if(($s['cid']??0)!==6 || [$tv,$mid,$pub]!==[$s['tv'],$s['mid'],$s['publication']]
+                || ($intent['tv']??null)!==$tv || ($intent['publication_id']??null)!==$pub
+                || ($intent['url']??null)!==$s['url'] || $s['url']!=='https://t.me/anytour/'.$mid
+                || !is_int($intent['at']??null) || $intent['at']<=0
+                || TelegramDeliveryStore::originalEditor($s)!==isset($s['previous_price']))continue;
+            [$sha,$evidence]=TelegramDeliveryStore::evidence($intent);
+            tg279Need($sha===$digest && is_array($evidence) && array_keys($evidence)===[0,1],'rejection_evidence');
+            [$plan,$reply]=$evidence;
+            if(!self::invalidMessage($reply))continue;
+            $hash=$plan['hash']??null;
+            unset($plan['hash']);
+            tg279Need($hash===tg279Hash($plan) && $hash===($intent['plan']??null)
+                && [$tv,$mid,$pub]===[$plan['tv'],$plan['mid'],$plan['publication_id']]
+                && is_int($plan['version_id']) && $plan['version_id']>0
+                && preg_match('/^[0-9a-f]{64}$/D',$plan['record_id'])===1
+                && tg279Epoch($plan['observed_at'])<=intdiv($intent['at'],1000),'rejection_plan');
+            $prior[$tv]=$plan;
+        }
+        return $prior;
+    }
+
+    private static function successor(array $old,array $next,int $attempt):void
+    {
+        foreach(['tv','mid','publication_id','version_id','source_hash','binding_sha256','media','photo','reply_markup','caption_entities'] as $field)
+            tg279Need(isset($old[$field]) && $old[$field]===$next[$field],'rejection_changed');
+        tg279Need($old['record_id']!==$next['record_id'] && $old['caption']!==$next['caption']
+            && tg279Epoch($next['observed_at'])>max(intdiv($attempt,1000),tg279Epoch($old['observed_at'])),'rejection_not_new');
+    }
+
     /** Fresh receipt, scope, URL and version are checked again after the pacing delay. */
     public static function run(array &$state,$lock,array &$out,Closure $permit,string $installed,
         array $receipt,Closure $pace,int $until,array $activity,array $maxOnly=[]):void
@@ -190,6 +264,7 @@ final class TelegramDelivery
         $scope=TelegramDeliveryRoutes::additional();
         $db=ConversationDb::connection();
         $registry=new ChannelPostRegistryService($db);
+        $prior=self::priorRefusals($scope,$ads,$receipt['receipt_sha256']);
         $seen=[];$refresh=true;$rejections=[10=>0,6=>0];$deniedCopy=null;
         while(time()+75<$until&&!delivery_telegram_blocked($state,$out,time())){
             if($refresh || time()-tg279Epoch($snapshot['generatedAt'])>85){
@@ -200,8 +275,10 @@ final class TelegramDelivery
                     $out['telegram_ads']['feed_unavailable']=true;
                     break;
                 }
-                $q=TelegramDeliveryRoutes::reconcile($snapshot,$telegram,$all,$ads,$state,time(),$maxOnly);
-                $ads['waiting']=$q['waiting'];
+                $view=$ads;
+                $view['pending']=array_diff_key($ads['pending'],$prior);
+                $q=TelegramDeliveryRoutes::reconcile($snapshot,$telegram,$all,$view,$state,time(),$maxOnly);
+                $ads['waiting']=array_values(array_diff($q['waiting'],array_keys($prior)));
                 $deltas=[];
                 foreach($q['fresh'] as $id=>$item){
                     $value=$ads['confirmed'][$id]['amount']??null;
@@ -235,13 +312,15 @@ final class TelegramDelivery
                 $row['public_html']=TelegramDeliveryStore::page($s);
                 $row['generatedAt']=$snapshot['generatedAt'];$row['now']=time();
                 $args=[$tv,$row,$q['fresh'][$tv],$telegram[$tv],$all[$tv],$snapshot['revision'],
-                    $ads['baseline'],$ads['pending'],$ads['held'],$ads['confirmed']+$ads['previous']];
+                    $ads['baseline'],array_diff_key($ads['pending'],$prior),$ads['held'],$ads['confirmed']+$ads['previous']];
                 $plan=isset($s['previous_price'])?TelegramPricePreview::copyPlan(...$args):TelegramPricePreview::plan(...$args);
                 tg279Need(is_array($plan) && tg279Epoch($plan['expires_at'])>time()+65,'telegram_expiring');
+                if(isset($prior[$tv]))self::successor($prior[$tv],$plan,$ads['pending'][$tv]['at']);
                 if(!empty($publisher['original']))TelegramDeliveryStore::originalCaption($s,$plan);
             }catch(RuntimeException|TypeError|JsonException $error){
                 // Failed preflight cannot consume a provider turn. Revalidate next native receipt.
                 $out['telegram_ads']['skipped'][]=$tv;
+                if(isset($prior[$tv]))continue;
                 $ads['waiting']=array_values(array_diff($ads['waiting'],[$tv]));
                 $ads['waiting'][]=$tv;
                 continue;
@@ -286,13 +365,25 @@ final class TelegramDelivery
                 'receipt'=>$receipt['receipt_sha256']];
             $ads['waiting']=array_values(array_diff($ads['waiting'],[$tv]));
             if(isset($state['holds'][$tv]))$intent['max_only']=tg279Hash($maxOnly[$tv]);
+            $replace=isset($prior[$tv]);
+            if($replace){
+                $ads['declined'][$tv]=$ads['pending'][$tv];
+                unset($prior[$tv]);
+                $out['telegram_ads']['new_observation_after_refusal'][]=$tv;
+            }
             $ads['pending'][$tv]=$intent;
             hook_append($lock,$state);
             // From here on a lost response must remain fenced. Never retry a write.
             if(time()+55>=$deadline || time()+55>=tg279Epoch($plan['expires_at'])){
                 // No provider call occurred. Persist the cancellation before allowing a future pass.
-                unset($ads['pending'][$tv]);
-                array_unshift($ads['waiting'],$tv);
+                if($replace){
+                    $ads['pending'][$tv]=$ads['declined'][$tv];
+                    unset($ads['declined'][$tv]);
+                    array_pop($out['telegram_ads']['new_observation_after_refusal']);
+                }else{
+                    unset($ads['pending'][$tv]);
+                    array_unshift($ads['waiting'],$tv);
+                }
                 hook_append($lock,$state);
                 break;
             }
@@ -300,8 +391,14 @@ final class TelegramDelivery
             try{$reply=TelegramDeliveryStore::edit($s,$plan,$deadline,$publisher);}
             catch(TelegramOriginalPreflight $failure){
                 // No caption request was started. Do not lose or reattempt this item in the same pass.
-                unset($ads['pending'][$tv]);
-                $ads['waiting'][]=$tv;
+                if($replace){
+                    $ads['pending'][$tv]=$ads['declined'][$tv];
+                    unset($ads['declined'][$tv]);
+                    array_pop($out['telegram_ads']['new_observation_after_refusal']);
+                }else{
+                    unset($ads['pending'][$tv]);
+                    $ads['waiting'][]=$tv;
+                }
                 $out['telegram_ads']['skipped'][]=$tv;
                 hook_append($lock,$state);
                 break;

@@ -183,3 +183,11 @@ checkPublisher($original()['http']===400);
 checkPublisher(ChannelPostApiTransport::$calls===[['telegram','-1001845835645','905',$body]]);
 checkPublisher(AnyTourPublisherBotConnection::$calls===[]);
 echo "PRICE exact original publisher and denial without fallback passed\n";
+
+// Keep the approved editor bound to the exact channel message and publication.
+foreach([106,109,114,125,133,140,150,206,218,232,246,247,272,325,352,418,454,1074,1221,1439,12112,28581,91404] as $tv){
+    checkPublisher(TelegramDeliveryStore::originalEditor($scope[$tv]));
+    rejectedPublisher(fn()=>TelegramDeliveryStore::originalEditor(['mid'=>0]+$scope[$tv]));
+    rejectedPublisher(fn()=>TelegramDeliveryStore::originalEditor(['cid'=>10]+$scope[$tv]));
+}
+foreach([8892,229,102203,3405,118475] as $tv)checkPublisher(!TelegramDeliveryStore::originalEditor($scope[$tv]));
