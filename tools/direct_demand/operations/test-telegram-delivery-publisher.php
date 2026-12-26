@@ -30,6 +30,7 @@ final class ConversationDb extends PDO{
     public function __construct(){}
     public function prepare(string $query,array $options=[]):PDOStatement|false{return new FixtureStatement();}
     public function beginTransaction():bool{return $this->active=true;}
+    public function rollBack():bool{$this->active=false;return true;}
     public function commit():bool{$this->active=false;return true;}
     public function inTransaction():bool{return $this->active;}
     public function getAttribute(int $attribute):mixed{return 'mysql';}
@@ -73,9 +74,9 @@ final class AnyTourPublisherBotConnection{
     }
 }
 $scope=TelegramDeliveryRoutes::additional();
-foreach([8892,102203] as $tv){
+foreach([229=>4527,8892=>4557,102203=>4646] as $tv=>$pub){
     $s=$scope[$tv];
-    $row=['publication_id'=>1,'version_id'=>2,'source_key'=>'fixture','source_id'=>2,'config_version'=>2,
+    $row=['publication_id'=>$pub,'version_id'=>2,'source_key'=>'fixture','source_id'=>2,'config_version'=>2,
         'start_payload'=>'test','snapshot_json'=>'{}','receipt_json'=>'{}','external_message_id'=>(string)$s['mid'],
         'state'=>'sent','busy'=>0,'channel_active'=>1,'source_active'=>1];
     ConversationDb::$row=$row;
@@ -83,11 +84,13 @@ foreach([8892,102203] as $tv){
         'bot_key'=>'anyru_bot','channel_id'=>'-1001845835645','channel'=>[],'snapshot'=>['post_url'=>$s['url']]]);
     $body=['caption'=>'Test','caption_entities'=>[],'reply_markup'=>['inline_keyboard'=>[[[
         'text'=>'Test','url'=>'https://t.me/anyru_bot?start=test']]]]];
-    $plan=$body+['tv'=>$tv,'mid'=>$s['mid'],'publication_id'=>1,'version_id'=>2,'photo'=>'fixture',
+    $plan=$body+['tv'=>$tv,'mid'=>$s['mid'],'publication_id'=>$pub,'version_id'=>2,'photo'=>'fixture',
         'source_hash'=>tg279Source($s,$row,'fixture'),'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+500)];
     $plan['hash']=tg279Hash($plan);
     $deadline=time()+490;
     $pre=fn()=>TelegramDeliveryStore::checkChannel($registry,$s,$row);
+    checkPublisher($s===TelegramPriceRoster::all()[$tv]&&$s['group']==='step3_227'&&$s['publication']===null&&$s['version']===null);
+    checkPublisher(!TelegramDeliveryStore::originalEditor($s));
     $one=FixtureStatement::$owners;
     foreach([[],array_merge($one,$one),[['id'=>2,'login'=>'manager']],[['id'=>2,'login'=>'MANAGER']],
         [['id'=>99,'login'=>'Manager']]] as $wrong){
@@ -110,6 +113,21 @@ foreach([8892,102203] as $tv){
     ChannelPostButtonTransport::$rights=false;
     rejectedPublisher($run);
     ChannelPostButtonTransport::$rights=true;
+    foreach(['publication_id','version_id','config_version','source_id','external_message_id','start_payload','snapshot_json','receipt_json','source_key'] as $field){
+        ConversationDb::$row[$field]=is_int($row[$field])?$row[$field]+1:$row[$field].'x';
+        rejectedPublisher($run);
+        ConversationDb::$row=$row;
+    }
+    foreach(['publication_id','version_id'] as $field){
+        $wrong=$plan;unset($wrong['hash']);$wrong[$field]++;$wrong['hash']=tg279Hash($wrong);
+        rejectedPublisher(fn()=>TelegramDeliveryStore::edit($s,$wrong,$deadline,$lease));
+    }
+    foreach(['channel_active','source_active'] as $field){
+        ConversationDb::$row[$field]=0;
+        rejectedPublisher($run);
+        ConversationDb::$row=$row;
+    }
+    rejectedPublisher(fn()=>TelegramDeliveryStore::edit($s,$plan,$deadline,['original'=>true]+$lease));
     ConversationDb::$row['busy']=1;
     rejectedPublisher($run);
     ConversationDb::$row=$row;
