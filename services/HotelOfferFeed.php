@@ -5,8 +5,8 @@ declare(strict_types=1);
 /** Read-only projection of one catalogue revision onto the existing YML templates. */
 final class HotelOfferFeed
 {
-    private const SOURCE = 'https://anytoour.ru/data/hotel-offers-v1.php?ids=all';
-    private const TELEGRAM_SOURCE = 'https://anytoour.ru/data/hotel-offers-v1.php?ids=telegram';
+    private const SOURCE = 'https://anytoour.ru/data/hotel-offers-ready-v2-read.php?ids=all';
+    private const TELEGRAM_SOURCE = 'https://anytoour.ru/data/hotel-offers-ready-v2-read.php?ids=telegram';
     private const LIMIT = 4000000;
     // Sorted newline-terminated list of tab-separated offer IDs and decoded tracking URLs.
     private const ROUTES_SHA256 = '8632379137d0f13cd7c8273e818d2c08fd08a82414a1275fabcd34c58a977543';
