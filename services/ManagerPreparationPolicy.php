@@ -80,6 +80,26 @@ final class ManagerPreparationPolicy
         return self::resolve($policy,$owner,$cid,$project,$now);
     }
 
+    /** Same rules as effective() for a batch of authorized manager and waiting rows. */
+    public static function inboxBindings(PDO $pdo,array $owners,string $project,int $now): array
+    {
+        $ids=array_unique(array_filter($owners));
+        $policies=[];
+        if($ids){
+            $slots=implode(',',array_fill(0,count($ids),'?'));
+            $q=$pdo->prepare("SELECT manager_id,state_json FROM manager_personal_workspace_states WHERE manager_id IN ($slots)");
+            $q->execute(array_values($ids));
+            while($row=$q->fetch(PDO::FETCH_ASSOC))$policies[$row['manager_id']]=self::personalPolicy($row['state_json']);
+        }
+        if(in_array(0,$owners,true))$policies[0]=self::queueRecord($pdo,$project)['rule'];
+        $bindings=[];
+        foreach($owners as $cid=>$owner){
+            $decision=self::resolve($policies[$owner]??null,$owner,$cid,$project,$now);
+            if($decision['allowed'])$bindings[$cid]=$decision['binding'];
+        }
+        return $bindings;
+    }
+
     public static function waitingQueueDecision(PDO $pdo,int $cid,string $project,?int $now=null): array
     {
         return self::resolve(self::queueRecord($pdo,$project)['rule'],0,$cid,$project,$now);

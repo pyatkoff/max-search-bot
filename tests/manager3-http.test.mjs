@@ -1097,7 +1097,7 @@ test('Manager3 admits, lists and reads with no second workspace, delivery queue 
   const {actorId,csrf,binding}=await read({action:'session'});
   assert.equal(actorId,7);
   headers['X-Manager3-Binding']=binding;
-  for (const name of ['Manager3InboxSnapshot','Manager3InboxPriority','Manager3TurnSignals','SolAssessment']) {
+  for (const name of ['Manager3InboxSnapshot','Manager3InboxPriority','Manager3SolSeries','Manager3TurnSignals','SolAssessment']) {
     await copy('services/'+name+'.php');
   }
   const list=await read({action:'inbox',csrf});

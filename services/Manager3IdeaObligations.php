@@ -9,7 +9,7 @@ final class Manager3IdeaObligations
     public const PROMISE_AGE = 7 * 86400;
     public const ACTIVE_OVERDUE = 86400;
 
-    /** @return array<int,array{needed:bool,since:?int,restricted:bool,due:?string,promise:bool,task_id:?int}> */
+    /** @return array<int,array{needed:bool,since:?int,restricted:bool,due:?string,promise:bool,task_id:?int,series_reason?:string}> */
     public static function read(PDO $pdo, int $actor, string $role, array $rows, ?int $now=null): array
     {
         if ($actor < 1 || !in_array($role, ['manager','admin'], true)) throw new InvalidArgumentException('invalid_actor');
@@ -57,13 +57,15 @@ final class Manager3IdeaObligations
         // Materialize the canonical reply decision once. The closest open task
         // owns both the deadline and binding. A historical promise retains its
         // binding when a task is completed, moved, rescheduled or even deleted.
-        $sql = "SELECT page.id,page.needed,
+        $answered=ManagerReplyQueueService::answeredThroughSql('page',$mysql);
+        $sql = "SELECT page.id,page.needed,page.manager_id,page.status,m.id AS input_id,
+                CASE WHEN page.needed=1 THEN $answered ELSE 0 END AS answered,
                 CASE WHEN page.needed=1 THEN $since END AS reply_wait_started_unix,
                 CASE WHEN page.needed=0 AND $suspended THEN 1 ELSE 0 END AS suspended,
                 t.id AS task_id,t.due_at_utc,p.kind,
                 SUBSTR(m.text,1,257) AS input_text,SUBSTR(m.metadata_json,1,4097) AS input_meta
             FROM (
-                SELECT c.id,c.status,CASE WHEN $needed THEN 1 ELSE 0 END AS needed
+                SELECT c.id,c.status,c.manager_id,CASE WHEN $needed THEN 1 ELSE 0 END AS needed
                 FROM conversations c
                 WHERE c.id IN ($params) AND $open $owner
                 LIMIT ".count($ids)."
@@ -82,16 +84,24 @@ final class Manager3IdeaObligations
             )";
         $query = $pdo->prepare($sql);
         $query->execute($args);
-        $out = [];
+        $out = $pending = [];
         foreach (ManagerReplyQueueService::decorate($query->fetchAll(PDO::FETCH_ASSOC)) as $row) {
             $restricted = (bool)$row['suspended'] || self::declined($row['input_text'], $row['input_meta']);
             $reply = !$restricted && (bool)$row['needed'];
+            if ($actor!==null && $now!==null && $reply) $pending[$row['id']]=$row;
             $out[(int)$row['id']] = [
                 'needed'=>$reply, 'since'=>$reply ? $row['reply_wait_started_unix'] : null,
                 'restricted'=>$restricted, 'due'=>$row['due_at_utc'],
                 'promise'=>in_array($row['kind'], ['send_selection','send_calculation'], true),
                 'task_id'=>$row['task_id'] === null ? null : (int)$row['task_id'],
             ];
+        }
+        if ($pending) {
+            require_once __DIR__.'/Manager3SolSeries.php';
+            Manager3SolSeries::apply($pdo,$pending,$now);
+            foreach ($pending as $id=>$row) {
+                if (isset($row['series_reason'])) $out[$id]['series_reason']=$row['series_reason'];
+            }
         }
         return $out;
     }

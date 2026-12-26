@@ -60,8 +60,16 @@ final class Manager3IdeaFeed
         $support = $pending && ($code === 'support' || ($input['support'] ?? false));
         $urgent = $support || $code === 'urgent' || ($sol['priority'] ?? '') === 'high';
         $booking = $pending && !$support && ($code === 'booking' || ($input['ready_to_book'] ?? false));
+        // Use the shared full-series category only for ranking. It cannot confer
+        // a draft, a new turn ID, financial evidence or a contact permission.
+        $series=$pending ? ($work['series_reason']??null) : null;
+        if ($series!==null) {
+            $support=$series==='support';
+            $booking=!$support&&$series==='booking';
+            $urgent=$support;
+        }
         $olderQuestion = $since !== null && $since < ($input['input_at'] ?? 0);
-        $review = !$support && ($action === 'no_contact' || (($input['courtesy'] ?? false) && !$olderQuestion));
+        $review = !$support && ($action === 'no_contact' || ($series!=='booking' && ($input['courtesy'] ?? false) && !$olderQuestion));
         $dueNow = $at !== null && $at <= $now;
         $soon = !$dueNow && $at !== null && $at <= $now + self::SOON;
         // A later commitment never hides a new question. A thank-you cannot complete it.
@@ -241,7 +249,9 @@ final class Manager3IdeaFeed
                 if ($entry['turn']===null && isset($inputs[$id]['idea_preview'])) {
                     $entry['idea_preview']=$inputs[$id]['idea_preview'];
                 }
-                $entry['urgent_signal'] = Manager3IdeaSignals::blocksDeferral($inputs[$id]['sol'] ?? null);
+                $entry['urgent_signal'] = isset($work[$id]['series_reason'])
+                    ? in_array($work[$id]['series_reason'],['support','booking'],true)
+                    : Manager3IdeaSignals::blocksDeferral($inputs[$id]['sol'] ?? null);
                 $ranked[] = $row + $entry;
             }
         }

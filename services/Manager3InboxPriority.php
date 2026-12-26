@@ -99,6 +99,8 @@ final class Manager3InboxPriority
         $result = array_column(ManagerReplyQueueService::decorate($result,$now),null,'id');
         self::beforeCourtesy($pdo,$result);
         self::forecasts($pdo,$actor,$result);
+        require_once __DIR__.'/Manager3SolSeries.php';
+        Manager3SolSeries::apply($pdo,$result,$now);
         return $result;
     }
 
@@ -222,6 +224,15 @@ final class Manager3InboxPriority
         $signal = $pending && $reply && $row['input_id']>$row['answered'] ? self::signal($row,$now) : null;
         if (isset($row['prior_signal']) && ($signal==='reply' || ($signal==='booking' && $row['prior_signal']==='support'))) {
             $signal=$row['prior_signal'];
+        }
+        if ($signal!==null && $signal!=='declined' && !$attachment && isset($row['series_reason'])) {
+            $signal=match($row['series_reason']){
+                'support'=>'support',
+                'booking'=>'booking',
+                'resolved'=>$signal==='courtesy'?'courtesy':'reply',
+                'reply'=>'reply',
+                default=>$signal,
+            };
         }
         if ($handoff) $signal = 'reply';
         $assign = $pending && $row['manager_id']===null && $signal!=='declined';

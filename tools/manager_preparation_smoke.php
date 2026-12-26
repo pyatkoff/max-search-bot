@@ -41,6 +41,24 @@ try{
     ProjectAccessService::initializeReadOnly();
     $tables=['manager_prepared_replies','manager_preparation_oauth_clients','manager_preparation_oauth_grants','manager_preparation_oauth_codes','manager_preparation_oauth_tokens','manager_preparation_events'];
     foreach($tables as $table)$pdo->query('SELECT COUNT(*) FROM '.$table)->fetchColumn();
+    // Installation evidence only. Absence of traffic is valid. No identifiers, counts or categories in logs.
+    $priority=$pdo->prepare("SELECT conversation_id FROM manager3_sol_turns WHERE claimed_at_unix BETWEEN ? AND ?
+        AND reason IN ('support','booking','reply','resolved') ORDER BY claimed_at_unix DESC LIMIT 3");
+    $priority->execute([time()-900,time()]);
+    $recent=$priority->fetchAll(PDO::FETCH_COLUMN);
+    $priority->closeCursor();
+    $current=false;
+    if($recent){
+        require_once dirname(__DIR__).'/services/ManagerGhostWarmup.php';
+        require_once dirname(__DIR__).'/services/Manager3InboxPriority.php';
+        foreach(array_unique($recent) as $cid){
+            $scope=ManagerGhostWarmup::scope($pdo,(int)$cid);
+            if(!$scope)continue;
+            $role=$scope[0]['manager_id']===null?'admin':'manager';
+            $evidence=Manager3InboxPriority::evidence($pdo,[['id'=>(int)$cid]],$scope[1],$role,time());
+            if(isset($evidence[$cid]['series_reason'])){$current=true;break;}
+        }
+    }
     $pdo->commit();
     $surfaces=[
         'legacy'=>['profile'=>ManagerPreparationOAuth::PROFILE_LEGACY,'scope'=>'queue:read prepared:write',
@@ -82,7 +100,8 @@ try{
         }
         $ingress[$surface]=['metadata_verified'=>true,'bearer_header_delivered'=>true,'invalid_bearer_rejected'=>true];
     }
-    echo json_encode(['ok'=>true,'schema_tables'=>count($tables),'mcp_bearer_header_delivered'=>true,
+    echo json_encode(['ok'=>true,'schema_tables'=>count($tables)+1,'manager3_sol_observed'=>(bool)$recent,
+        'manager3_sol_current'=>$current,'mcp_bearer_header_delivered'=>true,
         'invalid_bearer_rejected'=>true,'mcp_surfaces'=>$ingress,'provider_calls'=>0,'database_writes'=>0,'consultation_contract'=>$consultation],JSON_THROW_ON_ERROR)."\n";
 }catch(Throwable $ignored){
     if($pdo instanceof PDO&&$pdo->inTransaction())$pdo->rollBack();
