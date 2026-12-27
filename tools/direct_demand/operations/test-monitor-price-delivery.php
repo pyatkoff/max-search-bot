@@ -87,6 +87,10 @@ $current=['project_key'=>'anytour','platform'=>'telegram','state'=>'sent','publi
     'external_message_id'=>$existingMid,'snapshot'=>['post_url'=>$row['posts']['telegram'],'text'=>'price',
     'metadata'=>['monitor_price_record_id'=>$oldRecord]]];
 hook_need(delivery_partial_telegram_caption_matches($current,$row,$captionChild),'exact_confirmed_caption_blocked');
+// Production editor initializes child state without a complete key; only final completion sets true.
+$legacyIncomplete=$captionChild;unset($legacyIncomplete['complete']);
+hook_need(delivery_partial_telegram_caption_matches($current,$row,$legacyIncomplete),'production_missing_completion_marker_blocked');
+foreach([true,null,0,'false'] as $value){$bad=$captionChild;$bad['complete']=$value;hook_need(!delivery_partial_telegram_caption_matches($current,$row,$bad),'invalid_completion_marker_admitted');}
 foreach(['version_id'=>3,'publication_id'=>11,'external_message_id'=>'wrong','platform'=>'max','state'=>'draft'] as $k=>$v){
     $bad=$current;$bad[$k]=$v;hook_need(!delivery_partial_telegram_caption_matches($bad,$row,$captionChild),'manual_or_wrong_caption_admitted');
 }

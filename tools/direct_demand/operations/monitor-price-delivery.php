@@ -811,7 +811,7 @@ function delivery_partial_telegram_caption_matches(array $publication,array $row
     $record=$s['metadata']['monitor_price_record_id']??null;
     if(!is_int($tv)||!is_string($record)||preg_match('/\A[a-f0-9]{64}\z/D',$record)!==1
         ||($child['operation']??null)!=='commercial-monitor-price-h'.$tv.'-'.$record
-        ||($child['complete']??null)!==false||isset($child['terminal'])||isset($child['feed_operation'])
+        ||(array_key_exists('complete',$child)&&$child['complete']!==false)||isset($child['terminal'])||isset($child['feed_operation'])
         ||($child['configs']??null)!==[]||($child['feed_binding']??null)!==($row['feed_binding']??null)
         ||!delivery_closed_max_confirmed_telegram($child)
         ||($publication['project_key']??null)!=='anytour'||($publication['platform']??null)!=='telegram'
