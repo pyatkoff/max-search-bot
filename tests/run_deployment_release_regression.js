@@ -3467,6 +3467,7 @@ async function checkoutObserverRecoveryCases(){
   const before=x.writes().length;
   await refuses(()=>C.resumeTerminal(x.options()),'publisher_continuation_not_active');
   equal(x.writes().length,before,'a completed recovery is never replayed');
+  return assertions;
 }
 
 async function observerTerminalRecoveryCases(){
@@ -4033,7 +4034,7 @@ async function pr1921ContinuationCases(){
     'pr1921_publication_step_unconfirmed');
 }
 
-async function main(){await checkoutObserverRecoveryCases();await withHistoricalPriority(R.CANCELLED_OBSERVER_RECOVERY,'pr2027',cancelledObserverRecoveryCases);style1938Cases();await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await withHistoricalPriority(R.OBSERVER_TERMINAL_RECOVERY,'pr1973',observerTerminalRecoveryCases);await unstartedForwardCases();
+async function main(){await withHistoricalPriority(R.CHECKOUT_OBSERVER_RECOVERY,'pr2193',checkoutObserverRecoveryCases);await withHistoricalPriority(R.CANCELLED_OBSERVER_RECOVERY,'pr2027',cancelledObserverRecoveryCases);style1938Cases();await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await withHistoricalPriority(R.OBSERVER_TERMINAL_RECOVERY,'pr1973',observerTerminalRecoveryCases);await unstartedForwardCases();
   execFileSync(process.execPath,[path.join(__dirname,'run_ranked_telegram_cli_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1702_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1721_forward_regression.js')],{stdio:'inherit'});

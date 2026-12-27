@@ -115,8 +115,11 @@ final class PreparedReplyPdo extends PDO
         $this->executed[] = $sql;
         if (preg_match('/\A\s*SELECT\b/i', $sql)) return;
         if($this->preferenceWrites&&preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:manager_personal_workspace_states|manager_personal_workspace_operations|manager_preparation_queue_policies)\b/i',$sql))return;
+        if ($this->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+            && in_array($sql, ['PRAGMA query_only','PRAGMA query_only=ON','PRAGMA query_only=OFF'], true)) return;
         if ($this->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql'
-            && in_array($sql, ['SET TRANSACTION ISOLATION LEVEL REPEATABLE READ','SET TRANSACTION READ ONLY'], true)) return;
+            && in_array($sql, ['SET TRANSACTION ISOLATION LEVEL REPEATABLE READ','SET TRANSACTION READ ONLY',
+                'START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY'], true)) return;
         if (preg_match('/\A\s*(?:INSERT(?:\s+(?:OR\s+)?IGNORE)?\s+INTO|UPDATE|DELETE\s+FROM)\s+manager3_sol_turns(?=\s|\(|$)/i', $sql)) {
             ++$this->cacheWrites;
             return;

@@ -164,6 +164,17 @@ async function verifyObserverSource(c,get) {
     requireValue(file?.path===path&&file.type==='file'&&file.sha===blob,'unclassified_gate');
   }
 }
+// The unbound PR2275 installation finished hours before these two PR CI
+// notifications. They were superseded during checkout and observation,
+// respectively. Neither is a deploy gate or evidence of successful CI.
+function original2275Observers(c) {
+  if(c.skippedTerminal!==true || c.sha!=='b25cbd2d87c8026a91e586c42cef2ae39bd6e295'
+    || c.deploy!==52034958577 || c.run!==52036616244)return [];
+  return [
+    {run:52129892673,job:161193998527,runner:1000398524,checkout:'cancelled',observe:'skipped'},
+    {run:52130774625,job:161196858991,runner:1000398572,checkout:'success',observe:'cancelled'},
+  ];
+}
 async function verifyObserver(run,c,get) {
   // Later PR-completion deliveries attach to the same main SHA. Authenticate
   // their read-only code and exact native job before excluding them as advisory.
@@ -175,6 +186,22 @@ async function verifyObserver(run,c,get) {
     &&run.workflow_id===observer.workflowId
     &&run.repository?.id===observer.repositoryId&&run.repository.full_name===REPOSITORY
     &&run.head_repository.id===observer.repositoryId&&run.display_title===observer.name,'unclassified_gate');
+  const notification=original2275Observers(c).find(item=>item.run===run.id);
+  if(notification){
+    requireValue(run.status==='completed' && run.conclusion==='cancelled','unclassified_gate');
+    const jobs=release.boundedList(await get('/actions/runs/'+run.id+'/attempts/1/jobs?per_page=100'),
+      'jobs','unclassified_gate');
+    const [job]=jobs;
+    requireValue(jobs.length===1 && job.id===notification.job && job.runner_id===notification.runner
+      && job.name==='observe' && job.run_id===run.id && job.run_attempt===1 && job.head_sha===c.sha
+      && job.status==='completed' && job.conclusion==='cancelled' && Array.isArray(job.steps)
+      && job.steps.every(s=>s.status==='completed') && release.same(job.steps.map(s=>[s.name,s.conclusion]),[
+        ['Set up job','success'],['Run actions/checkout@v4',notification.checkout],
+        ['Observe current native CI and canonical read-only admission',notification.observe],
+        ['Post Run actions/checkout@v4','success'],['Complete job','success']
+      ]),'unclassified_gate');
+    return true;
+  }
   const current=c.sha===release.CHECKOUT_OBSERVER_RECOVERY.sha;
   const fixed=current?release.CHECKOUT_OBSERVER_RECOVERY:release.CANCELLED_OBSERVER_RECOVERY;
   if(c.sha===fixed.sha && (run.id===fixed.checkout_run||(!current&&run.id===fixed.queued_run))){
@@ -260,6 +287,8 @@ async function selectReleaseRuns(snapshot,c,get) {
     &&new Set(runs.map(r=>r.id)).size===runs.length,'incomplete_runs');
   const selected=[],origins=new Set(),pending=[];
   const observers=runs.filter(run=>run.path===RELEASE_1973_OBSERVER.path&&run.event==='workflow_run');
+  for(const item of original2275Observers(c))
+    requireValue(observers.some(run=>run.id===item.run),'unclassified_gate');
   if(c.observerRecovery)requireValue(c.sha===RELEASE_1973_OBSERVER.sha
     &&observers.some(run=>run.id===RELEASE_1973_OBSERVER.runId),'unclassified_gate');
   const fixed=release.CANCELLED_OBSERVER_RECOVERY;

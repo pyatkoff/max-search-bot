@@ -13,9 +13,9 @@ require_once __DIR__.'/SolAssessment.php';
 final class Manager3IdeaValue
 {
     // Same illustrative priors as ModeledConversionSemanticPrediction::PRIORS.
-    // No evidence here of a discussion of a particular offer or a choice of agency.
     private const DIALOGUE = 0.05;
     private const REQUEST = 0.083333;
+    private const OFFER = 0.166667;
     private const INTENT = 0.333333;
 
     /** @return array<int,int> Admitted conversation id => estimated commission in whole RUB. */
@@ -25,14 +25,14 @@ final class Manager3IdeaValue
     }
 
     /**
-     * Caller admits the rows. A baseline is an illustrative stage assumption, never a personal score.
+     * Caller admits the rows. Context can refine a heuristic without making it a saved prediction.
      * @param array<int,true>|null $settled Only verified known outcomes and observed payment holds.
-     * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int}>
+     * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int,contextual?:true,aged?:true,priced?:true}>
      */
-    public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now, ?array &$settled=null): array
+    public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now, ?array &$settled=null, array $packages=[]): array
     {
         $settled = [];
-        return self::project($pdo,$rows,$inputs,$now,true,$settled);
+        return self::project($pdo,$rows,$inputs,$now,true,$settled,$packages);
     }
 
     private static function estimate(float $probability, string $source, int $base=ModeledConversionDealValue::UNKNOWN_BASE): array
@@ -46,17 +46,44 @@ final class Manager3IdeaValue
         return self::estimate(self::DIALOGUE,'baseline');
     }
 
-    private static function baseline(string $stage, bool $ready=false): array
+    private static function baseline(string $stage, bool $ready, ?array $context): array
     {
-        $prior = match (true) {
-            $ready || $stage === 'booking' => self::INTENT,
+        $stagePrior = match (true) {
+            $stage === 'booking' => self::INTENT,
             in_array($stage,['selecting','offer_sent'], true) => self::REQUEST,
             default => self::DIALOGUE,
         };
-        return self::estimate($prior, 'baseline');
+        $prior = $ready ? self::INTENT : $stagePrior;
+        if ($context === null) return self::estimate($prior, 'baseline');
+        // These discounts are conservative ranking assumptions, not measured conversion rates.
+        // A fresh objection supersedes an old stage. A new search for a cheaper option is a request.
+        $p = match ($context['interest']) {
+            'decline' => self::DIALOGUE/10,
+            'pause','price' => self::DIALOGUE/2,
+            'booking' => self::INTENT,
+            'offer' => $ready ? self::INTENT : self::OFFER,
+            'request' => $ready ? self::INTENT : self::REQUEST,
+            default => $prior,
+        };
+        // An old booking instruction alone cannot sustain a high chance of payment today.
+        $cap = match (true) {
+            $context['age'] >= 7*86400 => self::DIALOGUE/2,
+            $context['age'] >= 86400 => self::REQUEST,
+            default => 1.0,
+        };
+        $p = min($p,$cap);
+        $out = self::estimate($p,'baseline');
+        if ($p !== $stagePrior) {
+            // Count only differences that survive the cap. A stale timestamp
+            // alone is not evidence that the conversation was understood.
+            if ($p === min($stagePrior,$cap)) $out['aged'] = true;
+            else $out['contextual'] = true;
+        }
+        return $out;
     }
 
-    private static function project(PDO $pdo, array $rows, array $inputs, int $now, bool $cover, ?array &$settled=null): array
+    private static function project(PDO $pdo, array $rows, array $inputs, int $now, bool $cover, ?array &$settled=null,
+        array $packages=[]): array
     {
         if (!$rows || $pdo->inTransaction()) return [];
         $out = [];
@@ -69,13 +96,14 @@ final class Manager3IdeaValue
                     || !in_array($row['lead_outcome'] ?? null, [null,'open'], true)
                     || (!$cover && (!$row['latest_message_id'] || (isset($inputs[$id]) && !isset($inputs[$id]['input_id']))))) continue;
                 $allowed[$id] = $row;
-                // Signals may admit a question immediately preceding a proven AI handoff.
-                // Otherwise consider the actual tail only, never scan back for a priced turn.
-                $messages[$id] = (int)($inputs[$id]['input_id'] ?? $row['latest_message_id']);
+                // Evidence after an answer can refine a baseline only. It never grants access
+                // to a price or Sol estimate for the older turn.
+                $messages[$id] = (int)($inputs[$id]['input_id']
+                    ?? ($cover ? ($inputs[$id]['evidence']['id'] ?? null) : null) ?? $row['latest_message_id']);
             }
             if (!$allowed) continue;
             try {
-                $current = self::current($pdo, $allowed, $messages, $inputs, $now, $cover);
+                $current = self::current($pdo, $allowed, $messages, $inputs, $now, $cover, array_intersect_key($packages,$allowed));
                 $profiles = [];
                 foreach ($current as $id=>$item) {
                     $input = $inputs[$id] ?? [];
@@ -89,7 +117,13 @@ final class Manager3IdeaValue
                     }
                     if ($item['excluded']) continue;
                     if ($cover && $item['profile_id'] === null) {
-                        $out[$id] = self::baseline($item['stage'], $item['fresh'] && ($input['ready_to_book'] ?? false) === true);
+                        $out[$id] = self::baseline($item['stage'], $item['fresh'] && ($input['ready_to_book'] ?? false) === true,
+                            $item['context']);
+                        if (isset($item['package_rub'])) {
+                            $base=min(ModeledConversionDealValue::CAP,
+                                (int)round($item['package_rub']*ModeledConversionDealValue::COMMISSION_RATE));
+                            $out[$id]=self::estimate($out[$id]['probability'],'baseline',$base)+['contextual'=>true,'priced'=>true];
+                        }
                     }
                     if (!$item['fresh'] || $item['channel'] === 'website') continue;
                     if ($item['profile_id'] !== null) {
@@ -142,7 +176,8 @@ final class Manager3IdeaValue
         return [$latest,$denied];
     }
 
-    private static function current(PDO $pdo, array $allowed, array $messages, array $inputs, int $now, bool $cover): array
+    private static function current(PDO $pdo, array $allowed, array $messages, array $inputs, int $now, bool $cover,
+        array $packages): array
     {
         $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
         $clock = ConversationRecordClock::sql('s.metadata_json', $mysql);
@@ -151,20 +186,29 @@ final class Manager3IdeaValue
         // Select the latest version BEFORE checking validity. Never resurrect an older
         // trip when the new profile is denied, unpriced, corrupt or not yet processed.
         [$profileId,$denied] = self::profileScopeSql($mysql);
-        $latest = "$profileId AS profile_id,
+        $blockedPackage=$packages ? "EXISTS (SELECT 1 FROM modeled_conversion_profile_sources y
+            WHERE y.project_key='anytour' AND y.source_kind='message' AND y.source_id=t.id AND y.source_status<>'present')" : '0';
+        $latest = "$profileId AS profile_id, $blockedPackage AS package_excluded,
             (EXISTS (SELECT 1 FROM modeled_conversion_profile_sources x WHERE x.project_key='anytour'
                 AND x.source_kind='message' AND x.source_id=s.id AND x.source_status<>'present')
              OR $denied) AS excluded";
         $stage = $cover ? "COALESCE(c.lead_stage_key,'new')" : "'new'";
         $open = Manager3ReadAccess::openPredicate($pdo);
+        // Resolve both frontiers together. A correlated lookup for each newer
+        // inbound can scan the entire message table per row with cold MySQL statistics.
         $sql = "SELECT c.id,c.channel,c.customer_id,c.customer_channel_id,c.manager_id,c.status,c.source_id,$stage stage,
                 s.id input_id,$clock input_at,__PROFILE__,
-                (SELECT t.id FROM messages t WHERE t.conversation_id=c.id ORDER BY t.id DESC LIMIT 1) latest_message_id
-            FROM conversations c LEFT JOIN messages s ON s.conversation_id=c.id AND s.channel=c.channel AND s.id IN ($marks)
-                AND s.direction='inbound' AND s.sender_type='customer'
-                AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.conversation_id=c.id AND n.id>s.id AND n.direction='inbound')
+                t.id latest_message_id,
+                CASE WHEN t.channel=c.channel AND t.sender_type='manager' AND t.direction='outbound' THEN 1 ELSE 0 END manager_tail
+            FROM conversations c
+            LEFT JOIN (
+                SELECT m.conversation_id, MAX(m.id) tail_id, MAX(CASE WHEN m.direction='inbound' THEN m.id END) inbound_id
+                FROM messages m WHERE m.conversation_id IN ($marks) GROUP BY m.conversation_id
+            ) last_turn ON last_turn.conversation_id=c.id
+            LEFT JOIN messages s ON s.id=last_turn.inbound_id AND s.channel=c.channel AND s.sender_type='customer'
+            LEFT JOIN messages t ON t.id=last_turn.tail_id
             WHERE c.id IN ($marks) AND $open AND (c.lead_outcome IS NULL OR c.lead_outcome='open') AND NOT $owner";
-        $params = [...array_values($messages), ...array_keys($allowed)];
+        $params = [...array_keys($allowed), ...array_keys($allowed)];
         try {
             $q = $pdo->prepare(str_replace('__PROFILE__', $latest, $sql));
             $q->execute($params);
@@ -183,7 +227,7 @@ final class Manager3IdeaValue
                     || ($probe->getCode() !== '42S02' && !str_contains($probe->getMessage(),'no such table:'))) throw $probe;
                 $bothMissing = true;
             }
-            $q = $pdo->prepare(str_replace('__PROFILE__', 'NULL AS profile_id,'.($bothMissing ? '0' : '1').' AS excluded', $sql));
+            $q = $pdo->prepare(str_replace('__PROFILE__', 'NULL AS profile_id,0 AS package_excluded,'.($bothMissing ? '0' : '1').' AS excluded', $sql));
             $q->execute($params);
         }
         $current = [];
@@ -196,9 +240,29 @@ final class Manager3IdeaValue
                 if ((string)$item[$field] !== (string)$row[$field]) continue 2;
             }
             $at = (int)$item['input_at'];
-            $item['fresh'] = $item['input_id'] !== null && $messages[$id] === (int)$item['input_id']
-                && $at > $now - ModeledConversionSemanticPrediction::HORIZON_SECONDS && $at <= $now
-                && (!isset($inputs[$id]) || (isset($inputs[$id]['input_id']) && ($inputs[$id]['input_at'] ?? null) === $at));
+            $input = $inputs[$id] ?? [];
+            $hint = $input['evidence'] ?? null;
+            unset($input['evidence']);
+            $matches = $item['input_id'] !== null && $messages[$id] === (int)$item['input_id'] && $at > 0 && $at <= $now;
+            $hasSignal = isset($inputs[$id]) && ($hint===null || $input!==[]);
+            $verified = $hasSignal ? isset($input['input_id']) && ($input['input_at'] ?? null) === $at
+                : $messages[$id] === (int)$item['latest_message_id'];
+            $item['fresh'] = $matches && $verified && $at > $now - ModeledConversionSemanticPrediction::HORIZON_SECONDS;
+            $item['context'] = null;
+            if ($cover && $matches && ($verified || (!$hasSignal && $item['manager_tail'] && $item['status']==='manager'))
+                && ($hint['id'] ?? null) === $messages[$id] && ($hint['at'] ?? null) === $at) {
+                $item['context'] = ['interest'=>$hint['interest'] ?? null,'age'=>$now-$at];
+                // A delivered private review cannot change another turn, a
+                // denied source or any saved prediction. No price goes on the wire.
+                $package=$packages[$id] ?? null;
+                if ($package && !$hasSignal && !$item['package_excluded'] && $item['manager_tail'] && $item['status']==='manager'
+                    && $package['id']===(int)$item['latest_message_id'] && $package['at']>=$at
+                    && $package['at']<=$now-86400 && $package['at']>$now-7*86400
+                    && $at>$now-ModeledConversionSemanticPrediction::HORIZON_SECONDS
+                    && is_int($package['rub']) && $package['rub']>=10000 && $package['rub']<=10000000) {
+                    $item['package_rub']=$package['rub'];
+                }
+            }
             $current[$id] = $item;
         }
         return $current;
@@ -270,7 +334,8 @@ final class Manager3IdeaValue
                 if ($prediction['status']==='predicted' && strtotime($prediction['frozen_at']) < (int)$item['input_at']) {
                     $value = self::fallback($inputs[$id] ?? []);
                     if ($value !== null) $out[$id] = $value;
-                    elseif ($cover) $out[$id] = self::baseline('new', ($inputs[$id]['ready_to_book'] ?? false) === true);
+                    elseif ($cover) $out[$id] = self::baseline('new', ($inputs[$id]['ready_to_book'] ?? false) === true,
+                        $item['context']);
                 }
                 continue;
             }

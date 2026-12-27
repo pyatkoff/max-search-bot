@@ -46,5 +46,7 @@ $recent=$rank(2200,90,[],$week);
 priorityCheck($recent['idea_next']==='reply' && !isset($recent['idea']['at']) && $recent['due']===null,'new question independent of stale deadline');
 priorityCheck($rank(null,90,['courtesy'=>true],$week)['idea_next']==='review', 'old promise cannot revive a courtesy');
 priorityCheck($rank(null,90,['courtesy'=>true],600)['idea_next']==='task','recent promise survives a courtesy');
-priorityCheck($rank(79000,90,[],30*86400,false,false)['idea_next']==='task','ordinary open work stays in backlog');
+$dormant=$rank(79000,90,[],30*86400,false,false);
+priorityCheck($dormant['idea_next']==='review' && $dormant['idea']['backlog'] && $dormant['task_id']===7,
+    'ordinary month-old work stays in the review list with the original task binding');
 echo "PASS Manager3 expected value order, deadline cutoffs and urgent support\n";

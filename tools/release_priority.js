@@ -196,6 +196,16 @@ const UNBOUND_PREDECESSORS = Object.freeze({
     closerJob: 148393536496,
     pullUpdatedAt: '2026-12-09T14:43:47Z',
   }),
+  2290: Object.freeze({
+    pr: 2275,
+    source: 'b25cbd2d87c8026a91e586c42cef2ae39bd6e295',
+    head: '8584850d4adc3cf274a9caa8e67e30ee94830439',
+    blob: '7da6f1ef355d8703f8e5889a62cfe1a664b17f36',
+    deploy: 52034958577,
+    closer: 52036616244,
+    closerJob: 160895459247,
+    pullUpdatedAt: '2026-12-27T00:59:21Z',
+  }),
 });
 
 async function verifyUnboundPredecessor(api, location, native, p) {

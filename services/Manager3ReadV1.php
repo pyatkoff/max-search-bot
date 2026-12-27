@@ -55,11 +55,20 @@ final class Manager3ReadV1
     private static function idea(mixed $value): array
     {
         if (!is_array($value)) throw new UnexpectedValueException('invalid_manager3_idea');
-        $idea = self::fields($value, ['action','reason','ghost'], ['at','since','day','profit','baseline','long_wait']);
-        foreach (['profit','baseline','long_wait'] as $flag) {
+        $idea = self::fields($value, ['action','reason','ghost'],
+            ['at','since','day','profit','baseline','long_wait','backlog','contextual','offer_at']);
+        foreach (['profit','baseline','long_wait','backlog','contextual'] as $flag) {
             if (array_key_exists($flag, $idea) && $idea[$flag] !== true) {
                 throw new UnexpectedValueException('invalid_manager3_idea_flag');
             }
+        }
+        if (isset($idea['contextual']) && (!isset($idea['baseline']) || isset($idea['profit']))) {
+            throw new UnexpectedValueException('invalid_manager3_context');
+        }
+        if (isset($idea['backlog']) || array_key_exists('offer_at',$idea)) {
+            $review = isset($idea['backlog']);
+            if ($idea['action']!==($review?'review':'check_offer') || $idea['reason']!=='review'
+                || $idea['ghost']!==false || count($idea)!==4) throw new UnexpectedValueException('invalid_manager3_review');
         }
         $tripReasons = match ($idea['action']) {
             'reprice' => ['near_departure','later_departure'],
@@ -87,7 +96,7 @@ final class Manager3ReadV1
             || !in_array($idea['reason'], ['overdue','due','soon','planned','booking','urgent','waiting',
                 'incoming','restricted','review','unassigned','new_request'], true)
             || !is_bool($idea['ghost'])) throw new UnexpectedValueException('invalid_manager3_idea');
-        foreach (['at','since'] as $key) {
+        foreach (['at','since','offer_at'] as $key) {
             if (!array_key_exists($key, $idea)) continue;
             if (!is_string($idea[$key])
                 || !preg_match('/\A(\d{4})-(\d\d)-(\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\dZ\z/', $idea[$key], $m)
@@ -207,6 +216,9 @@ final class Manager3ReadV1
                 $entry = self::inboxEntry($row);
                 if ($action === 'ideas') {
                     $idea = self::idea($row['idea'] ?? null);
+                    if ((isset($idea['backlog']) || isset($idea['offer_at'])) && $entry['next_action']!=='review') {
+                        throw new UnexpectedValueException('invalid_manager3_review');
+                    }
                     if ($idea['reason'] === 'urgent' || isset($idea['at'])
                         || in_array($idea['action'], ['promise','task','assign','review'], true)) {
                         unset($entry['defer_version'], $entry['defer_now'], $entry['defer_until']);
@@ -222,6 +234,19 @@ final class Manager3ReadV1
                     throw new UnexpectedValueException('invalid_manager3_page');
                 }
                 $data += self::pagination($snapshot, $active, $held);
+                if (array_key_exists('backlog_total',$snapshot)) {
+                    $backlog=$snapshot['backlog_total'];
+                    if (!isset($data['ideas_total']) || !is_int($backlog) || $backlog<0 || $backlog>$data['ideas_total']) {
+                        throw new UnexpectedValueException('invalid_manager3_backlog');
+                    }
+                    $today=max(0,$data['ideas_total']-$backlog-100*($data['ideas_page']-1));
+                    foreach ($data['conversations'] as $index=>$entry) {
+                        if (isset($entry['idea']['backlog'])!==($index>=$today && $index<$active)) {
+                            throw new UnexpectedValueException('inconsistent_manager3_backlog');
+                        }
+                    }
+                    $data['backlog_total']=$backlog;
+                }
                 if (array_key_exists('ideas_previous_revision',$snapshot)
                     && (!isset($snapshot['ideas_revision']) || ($data['ideas_page'] ?? 1)===1)) {
                     throw new UnexpectedValueException('invalid_manager3_revision');

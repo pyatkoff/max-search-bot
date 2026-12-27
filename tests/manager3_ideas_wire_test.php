@@ -150,4 +150,19 @@ $app->page = ['ideas_total'=>3, 'conversations'=>$make(0,2)] + $meta + $page;
 if (count($read($app,true,page:2)[0]['conversations']) !== 2) throw new LogicException('missing deferred-only page');
 $app->page = ['ideas_page'=>1, 'ideas_pages'=>1, 'ideas_total'=>0, 'deferred_total'=>0, 'conversations'=>[]] + $page;
 if ($read($app,true)[0]['ideas_pages'] !== 1) throw new LogicException('empty queue has no page');
+$review=['next_action'=>'review']+$row;
+$offer=['action'=>'check_offer','reason'=>'review','ghost'=>false,'offer_at'=>'2026-12-25T10:00:00Z'];
+$old=['action'=>'review','reason'=>'review','ghost'=>false,'backlog'=>true];
+$live=['action'=>'prepare_selection','reason'=>'waiting','ghost'=>false,'baseline'=>true,'contextual'=>true];
+$app->page=['ideas_total'=>3,'backlog_total'=>1,'conversations'=>[
+    $row+['idea'=>$live],['id'=>9,'idea'=>$offer]+$review,['id'=>10,'idea'=>$old]+$review,
+]]+$app->page;
+if ($read($app,true)[0]!=$app->page) throw new LogicException('review page projection');
+foreach ([['backlog_total'=>2],['backlog_total'=>'1'],['conversations'=>array_reverse($app->page['conversations'])]] as $bad) {
+    $original=$app->page;
+    $app->page=$bad+$original;
+    try { $read($app,true); throw new LogicException('accepted invalid review boundary'); }
+    catch (UnexpectedValueException $expected) {}
+    $app->page=$original;
+}
 echo "PASS Manager3 ideas optional port, projection, denial, trip dates, flags, pagination and undo limits\n";

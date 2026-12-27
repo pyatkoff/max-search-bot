@@ -28,6 +28,7 @@
   border-radius:10px;padding:0 5px;font:inherit;font-size:14px;cursor:pointer}
 .m3in .m3in-refresh,.m3in .m3in-recheck,.m3in .m3in-back{font-size:14px;color:var(--green);font-weight:600;padding:0 6px;min-height:44px}
 .m3in-channel:not([hidden]) + .m3in-refresh{padding-inline:3px}
+.m3in .m3in-refresh[aria-busy]{color:var(--gray);cursor:wait}
 .m3in .m3in-refresh,.m3in-decide button,.m3in .m3in-primary{display:inline-flex;align-items:center;justify-content:center;gap:7px}
 .m3in-queue:not([hidden]) ~ .m3in-channel:not([hidden]) + .m3in-refresh svg{display:none}
 .m3in-query{position:relative;flex:none;padding:0 16px 10px}
@@ -58,6 +59,11 @@
   .m3in-notice:not(:empty){padding:0 14px 4px;font-size:13px}
 }
 .m3in-list{overflow:auto;overscroll-behavior:contain;padding:0 8px 12px}
+.m3in .m3in-review-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:48px;
+  padding:10px 12px;background:var(--pane);border-radius:12px;font-size:14px;font-weight:600;color:var(--green)}
+.m3in-review{margin:8px 0}
+.m3in-review-toggle[aria-expanded=true] svg{transform:rotate(180deg)}
+.m3in-review~.m3in-entry .m3in-row .m3in-action{color:var(--gray)}
 .m3in .m3in-row{display:flex;flex-direction:column;gap:4px;padding:13px;width:100%;border-radius:14px}
 .m3in-entry+.m3in-entry{margin-top:3px}
 .m3in-entry:has([data-action])+.m3in-entry::before{content:"";position:absolute;top:-2px;inset-inline:12px;

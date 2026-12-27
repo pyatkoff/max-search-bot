@@ -322,6 +322,16 @@ module.exports = async function verifyPublisherAdmission(check = assert.equal) {
     original: 1933, successor: 1953, deploy: 48327421828, closer: 48329447001,
     closerJob: 148393536496, head: 'fb8bf5f4a685fd04b32718e6adfd40defbd5b1be',
     updatedAt: '2026-12-09T14:43:47Z' };
+  const source2275 = 'b25cbd2d87c8026a91e586c42cef2ae39bd6e295';
+  const pr2275 = { source: source2275, original: 2275, successor: 2290,
+    deploy: 52034958577, closer: 52036616244, closerJob: 160895459247,
+    head: '8584850d4adc3cf274a9caa8e67e30ee94830439', updatedAt: '2026-12-27T00:59:21Z',
+    record: R.releaseRecord({ ...receipt(source2275, '52034958577'), reported_at: '2026-12-27T01:14:15Z' },
+      { sha: source2275, id: '52034958577', attempt: 1, event: 'push' }, {
+        content: R.contentSummary(null, 'd43103c08febe3595a50db3c77160afc0528c5c8', source2275),
+        intent: { checked_commits: 4, coverage: 'registered_markers_and_reserved_families',
+          matched_commits: [], status: 'no_registered_intent' },
+      }) };
   const checkUnbound = async (change = () => {}, candidate = 1631, original = pr1630) => {
     const f = fixture(original.source, original.record);
     f.runs.delete(f.wave.own.id);
@@ -338,6 +348,26 @@ module.exports = async function verifyPublisherAdmission(check = assert.equal) {
     closerJob.id = original.closerJob;
     f.jobs.set(wave.own.id, [closerJob, job('configure', wave.own, [], 'skipped'),
       job('release-slot-recovery', wave.own, [], 'skipped')]);
+    if (original === pr2275) {
+      const path=R.PREFIX+'release-ci-observer.yml',name='Release CI completion observer';
+      const files={[path]:'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39',
+        'tools/release_ci_event.js':'292c552413b8ddecf99730fd9cbbb9be1dc2e217'};
+      f.hook=call=>{
+        for(const [file,sha] of Object.entries(files))
+          if(call.path===R.API_ROOT+'/contents/'+file+'?ref='+source2275)return {type:'file',path:file,sha};
+      };
+      for (const [id,jobId,runner_id,checkout] of [[52129892673,161193998527,1000398524,true],
+        [52130774625,161196858991,1000398572,false]]) {
+        const repo={id:1342493152,full_name:repository};
+        const run={...copy(wave.own),id,workflow_id:448821500,path,name,display_title:name,
+          head_repository:repo,repository:repo,conclusion:'cancelled'};
+        f.runs.set(id,run);
+        const steps=[step('Set up job'),step('Run actions/checkout@v4',checkout?'cancelled':'success'),
+          step('Observe current native CI and canonical read-only admission',checkout?'skipped':'cancelled'),
+          step('Post Run actions/checkout@v4'),step('Complete job')];
+        f.jobs.set(id,[{...job('observe',run,steps,'cancelled'),id:jobId,runner_id}]);
+      }
+    }
     change(f, wave, closerJob);
     await verifyPreviousRelease({ repository, prNumber: candidate, baseSha: original.source }, env.GITHUB_TOKEN,
       async (url, options) => response(await f.api(options.method || 'GET', url.replace('https://api.github.com', ''),
@@ -346,6 +376,23 @@ module.exports = async function verifyPublisherAdmission(check = assert.equal) {
   };
   await checkUnbound();
   await checkUnbound(undefined, pr1933.successor, pr1933);
+  await rejects(() => checkUnbound(undefined, 2291, pr2275), 'previous_release_unclosed',
+    'the PR2275 installation cannot admit a different successor');
+  await checkUnbound(undefined, pr2275.successor, pr2275);
+  for (const mutate of [
+    f=>f.runs.delete(52129892673),
+    f=>{f.jobs.get(52130774625)[0].steps[2].conclusion='success';},
+    f=>{f.jobs.get(52129892673)[0].runner_id=1000398572;},
+    f=>{f.jobs.get(52130774625)[0].steps.push(step('unexpected'));},
+    f=>{f.runs.set(52130774626,{...copy(f.runs.get(52130774625)),id:52130774626});},
+  ]) await rejects(()=>checkUnbound(mutate,2290,pr2275),'unclassified_gate',
+    'Only the two original read-only cancellations with exact native jobs and steps are known');
+  await rejects(() => checkUnbound(f => { f.pr.updated_at = T; }, 2290, pr2275),
+    'previous_unbound_pull_changed', 'a modified PR2275 cannot establish the previous release');
+  await rejects(() => checkUnbound((f, wave, job) => { job.steps[1].conclusion = 'failure'; }, 2290, pr2275),
+    'previous_unbound_terminal_changed', 'a failed terminal upload is never an explicit skip');
+  await rejects(() => checkUnbound(f => { f.artifacts.set(pr2275.closer, [{ id: 1 }]); }, 2290, pr2275),
+    'previous_unbound_publication_found', 'PR2275 must have no terminal publication');
   await rejects(() => checkUnbound(undefined, 1954, pr1933), 'previous_release_unclosed',
     'PR1933 cannot admit PR1954 ahead of installation of the separate lock');
   await rejects(() => checkUnbound(f => { f.pr.merge_commit_sha = base; }, pr1933.successor, pr1933),

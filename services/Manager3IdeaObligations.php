@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/Manager3ReadAccess.php';
 require_once __DIR__.'/Manager3TurnSignals.php';
+require_once __DIR__.'/Manager3IdeaInterest.php';
 require_once __DIR__.'/ManagerReplyQueueService.php';
 
 /** Read-only reply and task evidence for an already admitted Manager3 page. */
@@ -66,7 +67,9 @@ final class Manager3IdeaObligations
                 t.id AS task_id,t.due_at_utc,p.kind,
                 SUBSTR(m.text,1,257) AS input_text,SUBSTR(m.metadata_json,1,4097) AS input_meta
             FROM (
-                SELECT c.id,c.status,c.manager_id,CASE WHEN $needed THEN 1 ELSE 0 END AS needed
+                SELECT c.id,c.status,c.manager_id,CASE WHEN $needed THEN 1 ELSE 0 END AS needed,
+                    (SELECT last_input.id FROM messages last_input WHERE last_input.conversation_id=c.id
+                        AND $human ORDER BY last_input.conversation_id DESC,last_input.id DESC LIMIT 1) AS human_id
                 FROM conversations c
                 WHERE c.id IN ($params) AND $open $owner
                 LIMIT ".count($ids)."
@@ -79,10 +82,7 @@ final class Manager3IdeaObligations
                 ORDER BY $stale lt.due_at_utc IS NULL,lt.due_at_utc,link.task_id IS NULL,lt.id DESC LIMIT 1
             )
             LEFT JOIN manager_task_promises p ON p.task_id=t.id AND p.conversation_id=page.id
-            LEFT JOIN messages m ON m.id=(
-                SELECT last_input.id FROM messages last_input WHERE last_input.conversation_id=page.id
-                    AND $human ORDER BY last_input.id DESC LIMIT 1
-            )";
+            LEFT JOIN messages m ON m.id=page.human_id";
         $query = $pdo->prepare($sql);
         $query->execute($args);
         $out = $pending = [];
@@ -96,6 +96,9 @@ final class Manager3IdeaObligations
                 'promise'=>in_array($row['kind'], ['send_selection','send_calculation'], true),
                 'task_id'=>$row['task_id'] === null ? null : (int)$row['task_id'],
             ];
+            if (($actor===null || $now!==null) && !$restricted && ($evidence=Manager3IdeaInterest::evidence($row))!==null) {
+                $out[(int)$row['id']]['evidence']=$evidence;
+            }
         }
         if ($pending) {
             require_once __DIR__.'/Manager3SolSeries.php';

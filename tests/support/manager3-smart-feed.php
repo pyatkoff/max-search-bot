@@ -23,11 +23,11 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $writes = $pdo->cacheWrites;
     $first = $read();
     preparedReplyCheck('Ideas uses a verified owner Ghost without a draft in the list',
-        ($first['conversations'][0]['idea'] ?? null) === ['action'=>'check_offer','reason'=>'waiting','ghost'=>true,'since'=>$iso(-600),'baseline'=>true]
+        ($first['conversations'][0]['idea'] ?? null) === ['action'=>'check_offer','reason'=>'waiting','ghost'=>true,'since'=>$iso(-600),'baseline'=>true,'contextual'=>true]
         && !str_contains(json_encode($first,JSON_UNESCAPED_UNICODE), 'синтетическая подсказка'));
     $oversight = static fn()=>Manager3InboxSnapshot::read(static fn():int=>2,null,true)['conversations'];
     preparedReplyCheck('Admin can see a pending question without inheriting a private owner draft',
-        $oversight()[0]['idea']===['action'=>'reply','reason'=>'waiting','ghost'=>false,'since'=>$iso(-600),'baseline'=>true]);
+        $oversight()[0]['idea']===['action'=>'prepare_selection','reason'=>'waiting','ghost'=>false,'since'=>$iso(-600),'baseline'=>true,'contextual'=>true]);
 
     $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json) VALUES
         (3,101,'inbound','customer','Другой состав','telegram',".$stamp(-90)."),
@@ -210,6 +210,88 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
             VALUES($cid,$cid,'tour_booking_record','manager',".$pdo->quote(json_encode($record,JSON_THROW_ON_ERROR)).",1)");
     };
     $read = static fn(int $delta=0)=>array_column(Manager3IdeaFeed::page($pdo,1,'manager',$utc($now+$delta)),'idea','id');
+    $selection='Рассчитал тур, ссылка на подборку отелей https://example.invalid/selection';
+    foreach ([400=>0,401=>1,402=>7,403=>2,404=>3] as $cid=>$age) {
+        $seed($cid,'offer_sent',$age,'Подберите тур на двоих',null,$selection);
+    }
+    $booking(403,'Вылет 30.12.2026');
+    $pdo->mutate("UPDATE messages SET external_message_id='' WHERE id=40401");
+    $offers=$read();
+    $supervisor=array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),'idea','id');
+    preparedReplyCheck('Only a confirmed selection after one quiet day and before day seven allows internal review',
+        $offers===[401=>['action'=>'check_offer','reason'=>'review','ghost'=>false,
+            'offer_at'=>gmdate('Y-m-d\TH:i:s\Z',$now-$day)]] && $offers===$supervisor);
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql') {
+        // CAST(manager_id AS CHAR) inherits the connection collation. A mismatch
+        // with messages.sender_id used to silently remove all team offers.
+        $original=$pdo->query('SELECT @@session.collation_connection')->fetchColumn();
+        try {
+            foreach (['utf8mb4_general_ci','utf8mb4_unicode_ci'] as $collation) {
+                $pdo->mutate("SET SESSION collation_connection='$collation'");
+                $team=array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),'idea','id');
+                preparedReplyCheck('Team offer survives MySQL connection collation '.$collation,$team===$offers);
+            }
+        } finally {
+            $pdo->mutate('SET SESSION collation_connection='.$pdo->quote($original));
+        }
+    }
+    $package="✈️ Москва → Египет\n📅 12.01 на 🌙 7 ночей\n🌴 Test Bay 4*\n🛌 standard, 2 взрослых\n🍽 AI\n🔥 230\u{00a0}000 RUB";
+    $seed(405,'working',2,'Подберите тур на двоих',null,$package);
+    $seed(406,'working',1,'Подберите тур на двоих',null,str_replace('230','110',$package));
+    $seed(407,'working',2,'Подберите тур на двоих',null,str_replace('12.01','19.12',$package));
+    $seed(408,'working',2,'Не пишите мне',null,$package);
+    $direct=$read();
+    $team=array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),'idea','id');
+    preparedReplyCheck('Review direct packages by expected commission, never quote private totals or revive expired trips',
+        array_keys($direct)===[405,401,406] && $direct===$team &&
+        $direct[405]===['action'=>'check_offer','reason'=>'review','ghost'=>false,'offer_at'=>gmdate('Y-m-d\TH:i:s\Z',$now-2*$day)]);
+    require_once dirname(__DIR__,2).'/services/DialogueReviewReadService.php';
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN updated_at VARCHAR(19)");
+    $family=str_repeat('a',32);
+    $key=static fn()=>str_repeat('k',32);
+    $reader=new DialogueReviewReadService($pdo,static fn()=>$now,$key);
+    $inventory=$reader->inventory(2,$family);
+    $cursor=$inventory['manager3_ideas']['start_cursor']??null;
+    preparedReplyCheck('A current admin can explicitly request an Ideas audit without changing inventory order',
+        is_string($cursor) && array_column($inventory['dialogues'],'dialogue_id')===array_map('strval',range(400,408)));
+    $ideas=$reader->inventory(2,$family,['cursor'=>$cursor]);
+    $byId=array_column($inventory['dialogues'],null,'dialogue_id');
+    preparedReplyCheck('The audit returns only ordinary inventory fields in live admin order, never task or financial details',
+        $ideas['dialogues']===[$byId[405],$byId[401],$byId[406]] && $ideas['coverage']['order']==='manager3_ideas'
+        && $ideas['coverage']['positions']===[1,2,3] && !$ideas['coverage']['inventory_traversal_exhausted_within_id_fence']
+        && !$ideas['has_more'] && $ideas['next_cursor']===null && !isset($ideas['manager3_ideas']));
+    $rejected=static function(callable $read):bool {
+        try { $read(); } catch (DialogueReviewReadException $e) { return in_array($e->reason,['stale_cursor','forbidden'],true); }
+        return false;
+    };
+    $history=new DialogueReviewReadService($pdo,static fn()=>$now,$key,null,true);
+    $future=new DialogueReviewReadService($pdo,static fn()=>$now+DialogueReviewReadService::CURSOR_TTL+1,$key);
+    preparedReplyCheck('The audit is scoped to the current grant and signed cursor lifetime',
+        $rejected(fn()=>$reader->inventory(2,str_repeat('b',32),['cursor'=>$cursor]))
+        && $rejected(fn()=>$reader->inventory(1,$family,['cursor'=>$cursor]))
+        && $rejected(fn()=>$history->inventory(2,$family,['cursor'=>$cursor]))
+        && $rejected(fn()=>$future->inventory(2,$family,['cursor'=>$cursor])));
+    $seed(1,'working',1,'Подберите тур на двоих',null,str_replace('230','550',$package));
+    $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json)
+        VALUES(102,1,'inbound','customer','Можно оплатить?','telegram',".$pdo->quote($stamp($now-5)).")");
+    $preceding=array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),'id');
+    $partial=$reader->inventory(2,$family,['cursor'=>$cursor,'limit'=>2]);
+    preparedReplyCheck('An excluded native dialogue leaves a gap instead of promoting a later row',
+        (int)$preceding[0]===1 && $partial['coverage']['positions']===[2] && $partial['dialogues']===[$byId[405]]);
+    $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id=1");
+    foreach(range(421,431) as $cid) $seed($cid,'working',1,'Подберите тур на двоих',null,$package);
+    $ordered=array_map('strval',array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),'id'));
+    $ten=$reader->inventory(2,$family,['cursor'=>$cursor,'limit'=>50]);
+    preparedReplyCheck('Repeated reads recompute live order and stop at ten even with a larger inventory limit',
+        count($ordered)>10 && $ten['coverage']['positions']===range(1,10)
+        && array_column($ten['dialogues'],'dialogue_id')===array_slice($ordered,0,10));
+    $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 421 AND 431");
+    $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 405 AND 408");
+    $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json)
+        VALUES(40102,401,'inbound','customer','Можно оплатить?','telegram',".$pdo->quote($stamp($now-5)).")");
+    preparedReplyCheck('A new question immediately replaces the review without duplicating a selection',
+        !isset($read()[401]['offer_at']) && isset($read()[401]));
+    $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 400 AND 404");
     foreach ([7=>2,8=>3,21=>3,22=>7,60=>7,61=>14] as $left=>$gap) {
         $date = gmdate('d.m.Y',$now+$left*$day);
         $seed(200+$left,'waiting_customer',$gap,'Вылет '.$date,$date);
@@ -271,17 +353,21 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $first=$read(1);
     $last=$read(2);
     $all=array_merge($first['conversations'],$last['conversations']);
-    preparedReplyCheck('Ideas protects a two-hour wait without Sol above 100 high estimates across two pages',
+    preparedReplyCheck('Ideas puts high estimates first while protecting a two-hour wait at position five across two pages',
         $first['ideas_total']===101 && $first['ideas_pages']===2 && count($first['conversations'])===100
         && count($last['conversations'])===1 && $last['ideas_page']===2 && $last===$read(3)
-        && array_column($all,'id')===[101,...range(201,300)] && $all[0]['idea']['long_wait']
-        && $all[0]['idea']['baseline'] && count(array_filter($all,static fn($r)=>!empty($r['idea']['profit'])))===100);
+        && array_column($all,'id')===[...range(201,204),101,...range(205,300)] && $all[4]['idea']['long_wait']
+        && $all[4]['idea']['baseline'] && count(array_filter($all,static fn($r)=>!empty($r['idea']['profit'])))===100);
     require_once dirname(__DIR__,2).'/services/Manager3ForecastObservations.php';
     require_once dirname(__DIR__,2).'/services/Manager3FeedHealth.php';
     $health=Manager3FeedHealth::collect($pdo);
     preparedReplyCheck('Live audit reconciles every page against the independent reply queue without private data',
         $health===['ok'=>true,'open'=>101,'eligible'=>101,'forecasted'=>101,'baseline'=>1,'missing_forecast'=>0,
-            'pending'=>101,'covered_pending'=>101,'active'=>101,'deferred'=>0,'excluded'=>0,'assigned_pending'=>101,'owner_missing'=>0,'missing'=>0,'duplicates'=>0,'pages'=>2]);
+            'pending'=>101,'covered_pending'=>101,'active'=>101,'deferred'=>0,'excluded'=>0,'assigned_pending'=>101,'owner_missing'=>0,'missing'=>0,'duplicates'=>0,'pages'=>2,
+            'contextual'=>1,'aged'=>0,'backlog'=>0,'pending_backlog'=>0,'offer_reviews'=>0,
+            'top_replies'=>10,'top_bookings'=>0,'top_urgent'=>0,'top_tasks'=>0,'top_offers'=>0,
+            'top_other'=>0,'top_old_waits'=>0,'top_under_day'=>10,
+            'priced_reviews'=>0,'top_priced_offers'=>0,'top_requests'=>10]);
     $counts=Manager3ForecastObservations::coverage($pdo,$now);
     preparedReplyCheck('Read-only audit also counts unprofiled leads without storing observations',
         $counts['manager']===['open'=>101,'restricted'=>0,'support'=>0,'saved'=>0,'sol'=>100,'baseline'=>1,'without_forecast'=>0]

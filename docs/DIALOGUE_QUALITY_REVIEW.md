@@ -139,6 +139,25 @@ The existing per-request permission checks, read-only snapshot, 50-row inventory
 and 64KiB response limits remain in force. Retained history lanes do not expose
 this descriptor or accept its cursor kind.
 
+### Check the first ten Manager3 ideas
+
+For an explicit review of the current administrator's Ideas order, use
+`manager3_ideas.start_cursor` from a fresh ordinary `list_current_dialogues`
+response as `cursor` on that same tool. The server reads the current unfiltered
+first page for that administrator. The prefix ends at the earlier of the
+requested limit and ten active cards. The separate backlog and deferred cards
+are excluded. This order requires the existing current-dialogue grant and
+Manager3 admin admission. It is unavailable in retained and forecast inventories.
+
+Only the usual current inventory rows are returned. The corresponding
+one-based numbers in `coverage.positions` preserve gaps in the prefix, including
+website conversations outside this review. Never replace a missing position
+with a lower-ranked row. `has_more=false` ends this sample only. To compare two
+reads check the positions, dialogue identities and message revisions again.
+This tests current server ordering. Screen continuity requires a separate
+browser check. Keep transcripts, individual assessments and private identifiers
+out of diagnostics and repository records.
+
 ## Hourly reporting
 
 Activate exactly one private reporting schedule after the existing connection

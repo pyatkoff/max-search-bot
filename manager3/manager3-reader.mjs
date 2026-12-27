@@ -69,8 +69,19 @@ function ideaSummary(raw) {
   // Only the fact that the estimate contributed. Keep amounts and inputs private.
   if (raw.profit === true) idea.profit = true;
   else if (raw.baseline === true) idea.baseline = true;
+  if (idea.baseline && raw.contextual === true) idea.contextual = true;
   if (raw.long_wait === true) idea.longWait = true;
+  // Only an explicit, internally consistent review may leave the active list.
+  if (raw.backlog === true) {
+    requireValid(action === 'review' && reason === 'review' && ghost === false && !idea.longWait);
+    idea.backlog = true;
+  }
   const hasDay = Object.hasOwn(raw,'day');
+  if (Object.hasOwn(raw,'offer_at')) {
+    requireValid(action === 'check_offer' && reason === 'review' && ghost === false && !idea.longWait &&
+      !hasDay && !Object.hasOwn(raw,'at') && !Object.hasOwn(raw,'since') && parseMessageTime(raw.offer_at)!==null);
+    idea.offerAt=raw.offer_at;
+  }
   if (tripReasons.has(action)) {
     requireValid(tripReasons.get(action).includes(reason) && hasDay === ['reprice','ask_review'].includes(action)
       && ghost === false && !Object.hasOwn(raw,'at') && !Object.hasOwn(raw,'since'));
@@ -99,7 +110,7 @@ function listInput(queue, ideas, page) {
 // Two independently ranked slices share the page number. A queue can shrink
 // between clicks. Only the server can decide which page is now the last.
 function projectPagination(view, result, requested) {
-  const keys=['ideas_page','ideas_pages','ideas_total','deferred_total','ideas_revision','ideas_previous_revision'];
+  const keys=['ideas_page','ideas_pages','ideas_total','deferred_total','backlog_total','ideas_revision','ideas_previous_revision'];
   if (!keys.some(key=>Object.hasOwn(result,key))) {
     requireValid(requested === 1);
     return;
@@ -112,6 +123,13 @@ function projectPagination(view, result, requested) {
   requireValid(held === size(deferred) && view.rows.length-held === size(total) &&
     (result.has_more === undefined || result.has_more === (total > page*100)));
   const pagination = {page,pages,total,deferred};
+  if (Object.hasOwn(result,'backlog_total')) {
+    const backlog = result.backlog_total;
+    requireValid(Number.isSafeInteger(backlog) && backlog >= 0 && backlog <= total);
+    const first = size(total - backlog);
+    requireValid(view.rows.filter(row=>!row.deferral?.until).every((row,i)=>!!row.idea.backlog === (i>=first)));
+    pagination.backlog = backlog;
+  }
   for (const [field,key] of [['ideas_revision','revision'],['ideas_previous_revision','previousRevision']]) {
     if (!Object.hasOwn(result,field)) continue;
     const revision = result[field];
@@ -132,6 +150,7 @@ function inbox(result, ideas = false) {
     requireValid(!seen.has(item.id));
     seen.add(item.id);
     if (ideas) item.idea = ideaSummary(row.idea);
+    if (item.idea?.backlog || item.idea?.offerAt) requireValid(row.next_action === 'review');
     if (parseMessageTime(row.recorded_at)!==null) item.recorded=row.recorded_at;
     if (typeof row.message_day==='string' && /^\d{4}-\d\d-\d\d$/.test(row.message_day)
         && parseMessageTime(row.message_day+'T00:00:00Z')!==null) item.day=row.message_day;
@@ -705,9 +724,11 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
     const request = background = new AbortController();
     const cancel = () => request.abort();
     function current() {
-      if (background !== request || request.signal.aborted) return false;
+      if (background !== request || signal?.aborted) return false;
       try {
-        if (matches(inboxScope, scope())) return true;
+        // A timeout aborts this request, not the admission. Revalidate it
+        // even on that path before keeping any previously visible cards.
+        if (matches(inboxScope, scope())) return !request.signal.aborted;
       } catch {
         // A missing session is a revocation, never a transient list failure.
       }
@@ -743,7 +764,33 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
     }
   }
 
-  async function load(isInbox, input, returningFrom, ideas = false, page = 1) {
+  // Only for a previously admitted Ideas list returning from the background.
+  // Retry once, before projection, never after a denial or a malformed reply.
+  async function resumeList(input,session,ticket,permit) {
+    let status;
+    try {
+      return await boundedManagerRead(controller,signal=>readIdeas(input,signal,value=>{status=value}));
+    } catch (error) {
+      if (ticket!==intent) throw error;
+      const deadline=!status && controller.signal.aborted;
+      if ((!deadline && status!=='temporary') || !matches(scope(),session) || !permit(true)) throw error;
+    }
+    controller=new AbortController();
+    const {signal}=controller;
+    await new Promise(resolve=>{
+      const timer=setTimeout(done,1500);
+      function done() {
+        clearTimeout(timer);
+        signal.removeEventListener('abort',done);
+        resolve();
+      }
+      signal.addEventListener('abort',done,{once:true});
+    });
+    requireValid(ticket===intent && matches(scope(),session) && permit(false));
+    return boundedManagerRead(controller,s=>readIdeas(input,s));
+  }
+
+  async function load(isInbox, input, returningFrom, ideas = false, page = 1, resume) {
     const ticket = ++intent;
     // The open chat may have left the top 100. Its exact row can still be
     // rechecked or returned from, never reused to switch back after leaving.
@@ -771,11 +818,11 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
       requireValid(matches(scope(), session));
       controller = new AbortController();
       const read = ideas ? readIdeas : readInbox;
-      const result = isInbox
+      const result = resume ? await resumeList(listInput(input,true,page),session,ticket,resume) : isInbox
         ? await boundedManagerRead(controller, signal => read(listInput(input,ideas,page), signal))
         : await readDetail(input);
       if (ticket !== intent) return false;
-      requireValid(matches(scope(), session) && result?.ok === true);
+      requireValid(matches(scope(), session) && result?.ok === true && (!resume || resume(false)));
       requireValid(positiveId(result.viewer_id) === session.actor);
       const initial = isInbox ? null : transcript(result, input);
       const view = isInbox ? {state: 'inbox', rows: inbox(result, ideas), hasMore: result.has_more === true} : initial.view;
@@ -828,6 +875,22 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
   // Keep the original enumerable reader interface for older hosts.
   return Object.freeze(Object.defineProperties(reader, {
     supportsIdeas:{value:supportsIdeas},
+    resumeIdeas:{value:permit=>supportsIdeas() && typeof permit==='function' && permit(false) &&
+      load(true,'all',undefined,true,1,permit)},
+    // Close only the transcript. The side panel is already admitted and may
+    // have changed while the chat was open. Never restore an old list or row.
+    leaveChat:{value:row=>{
+      if (!supportsIdeas() || !row || row!==(opened ?? opening)) return false;
+      try {
+        requireValid(matches(inboxScope,scope()));
+        ++intent;
+        resetSelection();
+        return true;
+      } catch {
+        clear('unavailable');
+        return false;
+      }
+    }},
     refreshIdeas:{value:(apply, signal, page) => refresh(true, apply, signal, page)},
     refreshInbox:{value:(apply, signal) => refresh(false, apply, signal)}
   }));

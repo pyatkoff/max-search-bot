@@ -26,7 +26,8 @@ final class Manager3IdeaReminders
         }
         if (!$quiet) return [];
         try {
-            $contacts = Manager3IdeaOutreach::read($pdo, $actor, $quiet, $now);
+            // Even the earliest reminder needs a full day since the last successful send.
+            $contacts = Manager3IdeaOutreach::read($pdo, $actor, $quiet, $now, self::DAY);
             $eligible = array_intersect_key($quiet, $contacts);
             if (!$eligible) return [];
             $bookings = Manager3IdeaBookings::read($pdo, $actor, $eligible, $now);
@@ -80,6 +81,10 @@ final class Manager3IdeaReminders
                 $left <= 21 ? 7 : 9, $departure, $offer['departure']);
         }
 
+        if (!$sold && !empty($contact['selection_sent']) && $quietDays>=1 && $quietDays<7) {
+            return self::review($row,$contact);
+        }
+
         // Do not turn another open sales process or an unverified sale date into a new campaign.
         if (in_array($row['lead_stage_key'], ['waiting_customer','offer_sent','selecting','clarifying'], true)
             || ($sold && ($after === null || $after < 30))) return null;
@@ -102,5 +107,36 @@ final class Manager3IdeaReminders
             return self::entry($row, 'early_booking', 'past_early', 12, $returnTime);
         }
         return null;
+    }
+
+    private static function review(array $row,array $contact): array
+    {
+        $last=$contact['last_touch'];
+        $entry=self::entry($row,'check_offer','review',8,-$last);
+        $entry['idea']['offer_at']=gmdate('Y-m-d\TH:i:s\Z',$last);
+        if (isset($contact['package_rub'])) {
+            $entry['package']=['id'=>(int)$row['latest_message_id'],'at'=>$last,'rub'=>$contact['package_rub']];
+        }
+        return $entry;
+    }
+
+    /** A supervisor can review a delivered team offer, never another owner's
+     * personal seasonal reminders, draft or contact shortcuts. */
+    public static function team(PDO $pdo,int $actor,array $rows,array $work,int $now): array
+    {
+        $eligible=[];
+        foreach ($rows as $row) {
+            $id=(int)$row['id'];
+            $w=$work[$id] ?? null;
+            if ($w && !$w['needed'] && !$w['restricted'] && $w['task_id']===null && $row['status']==='manager'
+                && (int)$row['manager_id']!==$actor && (int)$row['manager_id']>0
+                && in_array($row['lead_outcome'],[null,'open'],true)
+                && !in_array($row['lead_stage_key'],['won','lost','booking'],true)) $eligible[$id]=$row;
+        }
+        $out=[];
+        foreach (Manager3IdeaOutreach::teamOffers($pdo,$actor,$eligible,$now) as $id=>$contact) {
+            $out[$id]=self::review($eligible[$id],$contact);
+        }
+        return $out;
     }
 }

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/Manager3ReadAccess.php';
 require_once __DIR__.'/ConversationRecordClock.php';
+require_once __DIR__.'/ManagerSelectionPackagePrice.php';
 
 /** Evidence for a manager to review. Never an outbound permission or a send queue. */
 final class Manager3IdeaOutreach
@@ -12,9 +13,9 @@ final class Manager3IdeaOutreach
 
     /**
      * Caller already checked visibility, current tasks, pending replies and channel restrictions.
-     * @return array<int,array{last_touch:int,early_interest:?int,new_year:?int,early_sent:?int,holiday_sent:?int,review_sent:?int}>
+     * @return array<int,array{last_touch:int,early_interest:?int,new_year:?int,early_sent:?int,holiday_sent:?int,review_sent:?int,selection_sent?:true,package_rub?:int}>
      */
-    public static function read(PDO $pdo, int $actor, array $rows, int $now): array
+    public static function read(PDO $pdo, int $actor, array $rows, int $now, int $minimumQuiet=0): array
     {
         if ($actor < 1 || !$rows || $pdo->inTransaction()) return [];
         $allowed = [];
@@ -23,11 +24,35 @@ final class Manager3IdeaOutreach
                 && in_array($row['channel'], ['telegram','max'], true) && (int)$row['customer_channel_id'] > 0
                 && (int)$row['latest_message_id'] > 0) $allowed[(int)$row['id']] = $row;
         }
+        return self::collect($pdo,$actor,$allowed,$now,$minimumQuiet);
+    }
+
+    /** Only the last confirmed send and an optional private ranking input. */
+    public static function teamOffers(PDO $pdo,int $actor,array $rows,int $now): array
+    {
+        if (!$rows || $pdo->inTransaction() || $pdo!==ConversationDb::connection()
+            || Manager3ReadAccess::role($actor)!=='admin') return [];
+        $allowed=[];
+        foreach (ManagerConversationAccessPolicy::visibleRows($actor,array_values($rows)) as $row) {
+            if (in_array($row['channel'],['max','telegram'],true) && $row['customer_channel_id']
+                && $row['latest_message_id']) $allowed[$row['id']]=$row;
+        }
+        $offers=[];
+        foreach (self::collect($pdo,$actor,$allowed,$now,86400,true) as $id=>$item) {
+            if (!empty($item['selection_sent']) && $item['last_touch']>$now-7*86400) {
+                $offers[$id]=array_intersect_key($item,['last_touch'=>true,'package_rub'=>true]);
+            }
+        }
+        return $offers;
+    }
+
+    private static function collect(PDO $pdo,int $actor,array $allowed,int $now,int $minimumQuiet,bool $team=false): array
+    {
         $out = [];
         $year = self::year($now);
         try {
             foreach (array_chunk($allowed, 40, true) as $page) {
-                $q = self::messages($pdo, $actor, array_keys($page));
+                $q = self::messages($pdo, $actor, array_keys($page), $now-$minimumQuiet,$team);
                 $state = [];
                 while ($row = $q->fetch(PDO::FETCH_ASSOC)) {
                     $id = (int)$row['id'];
@@ -38,14 +63,14 @@ final class Manager3IdeaOutreach
                             'customer'=>false, 'previous'=>0,
                         ] : null;
                     }
-                    if (isset($state[$id]) && !self::observe($state[$id], $row, $actor, $year, $now,
+                    if (isset($state[$id]) && !self::observe($state[$id], $row, (int)$row['manager_id'], $year, $now,
                         ($page[$id]['lead_outcome'] ?? null) === 'won' || $row['lead_stage_key'] === 'won')) {
                         $state[$id] = null;
                     }
                 }
                 foreach ($state as $id=>$item) {
                     if (!$item || !$item['last_touch'] || !$item['customer']) continue;
-                    unset($item['customer'], $item['previous']);
+                    unset($item['customer'], $item['previous'], $item['after_decline']);
                     $out[$id] = $item;
                 }
             }
@@ -56,18 +81,28 @@ final class Manager3IdeaOutreach
         return $out;
     }
 
-    private static function messages(PDO $pdo, int $actor, array $ids): PDOStatement
+    private static function messages(PDO $pdo, int $actor, array $ids, int $lastBefore,bool $team): PDOStatement
     {
         $slots = implode(',', array_fill(0,count($ids),'?'));
         $open = Manager3ReadAccess::openPredicate($pdo);
         $stops = self::oldStops($pdo);
+        // Check the final manager send before joining up to 65 messages per dialogue.
+        // A missing recording clock cannot authorize a reminder.
+        $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+        $clock = ConversationRecordClock::sql('s.metadata_json', $mysql);
+        $cutoff = $mysql ? 'CAST(? AS SIGNED)' : 'CAST(? AS INTEGER)';
+        // MySQL's connection collation may differ from messages.sender_id. Compare exact ID bytes.
+        $sender=$team ? ($mysql ? 'CAST(c.manager_id AS BINARY)' : 'CAST(c.manager_id AS TEXT)') : '?';
+        $scope=$team ? "c.manager_id<>? AND $clock>$cutoff
+            AND NOT EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id=c.id AND e.event_type='tour_booking_record')"
+            : 'c.manager_id=?';
         $category = "JSON_EXTRACT(CASE WHEN JSON_VALID(a.result_json) THEN a.result_json ELSE '{}' END,'$.failure.category')";
-        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') $category = "JSON_UNQUOTE($category)";
+        if ($mysql) $category = "JSON_UNQUOTE($category)";
         // The extra row is a completeness check. Never load a year of transcript into the feed.
         // An unresolved dispatch, a blocked attempt or a changed recipient vetoes outreach.
         $q = $pdo->prepare("SELECT page.*, m.id AS mid,m.direction,m.sender_type,m.sender_id,
                 m.external_message_id,m.channel AS message_channel,
-                CASE WHEN LENGTH(m.text)<=4096 THEN m.text END AS body,
+                CASE WHEN LENGTH(m.text)<=4096 OR (m.id=page.latest_message_id AND LENGTH(m.text)<=16384) THEN m.text END AS body,
                 CASE WHEN LENGTH(m.metadata_json)<=8192 THEN m.metadata_json END AS metadata_json,
                 CASE WHEN m.id=page.overflow_id THEN EXISTS (
                     SELECT 1 FROM messages prior_message WHERE prior_message.conversation_id=page.id
@@ -76,7 +111,7 @@ final class Manager3IdeaOutreach
             FROM (
                 SELECT c.id,c.manager_id,c.project_key,c.status,c.channel,c.customer_id,c.customer_channel_id,
                     c.source_id,c.lead_stage_key,
-                    t.id latest_message_id,
+                    s.id latest_message_id,
                     (SELECT MAX(a.updated_at) FROM manager_send_attempts a
                         WHERE a.conversation_id=c.id AND a.state='rejected') rejected_at,
                     (SELECT x.id FROM messages x WHERE x.conversation_id=c.id
@@ -84,10 +119,10 @@ final class Manager3IdeaOutreach
                 FROM conversations c JOIN customer_channels cc ON cc.id=c.customer_channel_id
                     AND cc.customer_id=c.customer_id AND cc.channel=c.channel AND cc.project_key=c.project_key
                     AND cc.external_chat_id=c.external_chat_id AND cc.external_chat_id<>'' AND cc.external_user_id<>''
-                JOIN messages t ON t.id=(SELECT l.id FROM messages l WHERE l.conversation_id=c.id ORDER BY l.id DESC LIMIT 1)
-                    AND t.channel=c.channel AND t.sender_type='manager' AND t.direction='outbound'
-                    AND t.sender_id=? AND t.external_message_id<>''
-                WHERE c.id IN ($slots) AND c.manager_id=? AND $open
+                JOIN messages s ON s.id=(SELECT l.id FROM messages l WHERE l.conversation_id=c.id ORDER BY l.id DESC LIMIT 1)
+                    AND s.channel=c.channel AND s.sender_type='manager' AND s.direction='outbound'
+                    AND s.sender_id=$sender AND s.external_message_id<>'' AND $clock<=$cutoff
+                WHERE c.id IN ($slots) AND $scope AND $open
                     AND NOT EXISTS (SELECT 1 FROM manager_send_attempts a WHERE a.conversation_id=c.id
                         AND a.state NOT IN ('confirmed','cancelled')
                         AND NOT (a.state='rejected' AND a.updated_at IS NOT NULL AND COALESCE($category,'') IN
@@ -97,7 +132,7 @@ final class Manager3IdeaOutreach
             JOIN messages m ON m.conversation_id=page.id AND m.id>=COALESCE(page.overflow_id,0)
                 AND m.sender_type IN ('customer','manager')
             ORDER BY page.id,m.id");
-        $q->execute([(string)$actor,...$ids,$actor]);
+        $q->execute($team ? [$lastBefore,...$ids,$actor,$lastBefore-6*86400] : [(string)$actor,$lastBefore,...$ids,$actor]);
         return $q;
     }
 
@@ -134,6 +169,39 @@ final class Manager3IdeaOutreach
         return (int)(new DateTimeImmutable('@'.$unix))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('Y');
     }
 
+    /** A delivered itinerary is a reason for private review only. Use the cheapest
+     * complete future option, never a component, nightly rate or sum of variants. */
+    private static function packageAmount(string $body,int $sent,int $now): ?int
+    {
+        if (!str_contains($body,'📅') || !str_contains($body,'🔥') || !str_contains($body,'✈')
+            || preg_match('~нет мест|снят[аы]? с продажи|сняли с продажи|распродан|аннулир|не актуальн~iu',$body)) return null;
+        $zone=new DateTimeZone('Europe/Moscow');
+        $day=(new DateTimeImmutable('@'.$sent))->setTimezone($zone)->setTime(0,0);
+        // A location can follow the name before the star rating. Preserve
+        // every word for the canonical unit-rate and withdrawal checks.
+        $body=preg_replace('~^(\h*🌴\h*[\pL\d][\pL\d .&\x27()-]{1,60}),\h+(?=\pL[\pL -]{1,35}\h[1-5]\h*\*)~mu',
+            '$1 ',$body) ?? $body;
+        $amount=null;
+        foreach (ManagerSelectionPackagePrice::parse($body) as $option) {
+            if (!$option['amount'] || !$option['departure'] || !$option['nights'] || !$option['date_from']) continue;
+            $date=$option['date_from'];
+            if (strlen($date)===5) {
+                [$d,$m]=array_map('intval',explode('.',$date));
+                $y=(int)$day->format('Y');
+                // Anchor rollover to the original send, never the day of the
+                // read. Yesterday's departure must not reappear next year.
+                if ($m<(int)$day->format('m')) ++$y;
+                if (!checkdate($m,$d,$y)) continue;
+                $departure=$day->setDate($y,$m,$d);
+            } else {
+                $departure=new DateTimeImmutable($date,$zone);
+            }
+            if ($departure->getTimestamp()<=$now || $departure>$day->modify('+1 year')) continue;
+            $amount=min($amount??PHP_INT_MAX,$option['amount']);
+        }
+        return $amount;
+    }
+
     private static function observe(array &$item, array $row, int $actor, int $year, int $now, bool $sold): bool
     {
         $at = ConversationRecordClock::read($row['metadata_json']);
@@ -154,6 +222,24 @@ final class Manager3IdeaOutreach
                 if ((string)$row['sender_id'] !== (string)$actor || !trim((string)$row['external_message_id'])
                     || ($row['rejected_at'] !== null && $row['rejected_at'] >= gmdate('Y-m-d H:i:s',$at))) return false;
                 $item['last_touch'] = $at;
+                // Review a delivered selection only. An ordinary greeting,
+                // a generic link or a repeated reminder is not an offer.
+                $body=html_entity_decode($text, ENT_QUOTES|ENT_HTML5, 'UTF-8');
+                if (!$sold && $at>$now-7*86400 && !empty($item['customer']) && empty($meta['forwarded'])
+                    && empty($meta['is_forwarded']) && empty($meta['forward_origin'])
+                    && empty($meta['linked_message']) && !isset($item['after_decline'])
+                    && !preg_match('/\b(?:напомин\pL*|возвращаюсь|закончил\pL*|недоступ\pL*|отмен\pL*|неактуальн\pL*)\b/iu',$body)) {
+                    $amount=self::packageAmount($body,$at,$now);
+                    if ($amount!==null) {
+                        $item['package_rub']=$amount;
+                        $item['selection_sent']=true;
+                    } elseif ((!str_contains($body,'📅') || !str_contains($body,'🔥'))
+                        && ((is_string($meta['tour_selection'] ?? null) && preg_match('/\A[a-f0-9]{32}\z/D',$meta['tour_selection']))
+                        || (preg_match('~https://[^\s<>]+~iu',$body) && preg_match('/\bподборк\pL*\b/iu',$body)
+                            && preg_match('/\b(?:отел\pL*|тур\pL*|расч[её]т\pL*|вариант\pL*)\b/iu',$body)))) {
+                        $item['selection_sent']=true;
+                    }
+                }
             }
             $text = html_entity_decode($text, ENT_QUOTES|ENT_HTML5, 'UTF-8');
             // Answering the original question in the first 24 h is not a second contact.
@@ -170,6 +256,9 @@ final class Manager3IdeaOutreach
         // A prior purchase is not a request to stop service communication about a confirmed trip.
         if (!$sold && preg_match('/\bуже\s+(?:купил|взял|забронировал|оформил)/iu',$text)) return false;
         if (($meta['type'] ?? 'message') !== 'message') return true;
+        if (preg_match('/\b(?:не\s*актуально|не поедем|передумал\pL*|не интересует|отбой)\b/iu',$text)) {
+            $item['after_decline']=true;
+        }
         if (preg_match('/\b(?:(?:оставил|написал|отправил)[аи]?\s+(?:(?:вам|свой|наш)\s+)?отзыв'
             .'|спасибо\s+за\s+(?:\p{L}+\s+)?(?:отдых|поездку|отпуск)|(?:отдых|отпуск|поездк\p{L}*|отдохнули|съездили|вернулись)'
             .'.{0,42}(?:понравил|отличн|хорош|супер|замечательн|плох|ужасн|удал(?:ся|ась|ось)))/iu',$text)) $item['review_sent'] = $at;

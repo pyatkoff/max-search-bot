@@ -48,7 +48,12 @@ function admission({actorId, generation, admitted, csrf, binding}) {
 }
 
 function requirePrivateJson(response) {
-  if (response.ok !== true || response.redirected !== false) unavailable();
+  if (response.ok !== true) unavailable();
+  requirePrivateHeaders(response);
+}
+
+function requirePrivateHeaders(response) {
+  if (response.redirected !== false) unavailable();
   const type = response.headers.get('Content-Type') || '';
   const cache = response.headers.get('Cache-Control') || '';
   // Accept only simple cache directives. A quoted extension can contain commas.
@@ -69,7 +74,7 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
   // A live watch uses the signal of the exact full read accepted on screen.
   if (live) manager3LiveReceipts.set(currentSession,receipts);
   const header = 'X-Manager3-Transcript';
-  async function read(action, input, signal, followUp) {
+  async function read(action, input, signal, followUp, resumeStatus) {
     try {
       const fields = request(action, input);
       const {actorId, generation, csrf, binding} = admission(currentSession());
@@ -96,6 +101,19 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
         revalidate();
         onDenied?.();
         unavailable();
+      }
+      if (action==='ideas' && resumeStatus) {
+        // A timeout after headers could hide an invalid body. Only an exact
+        // private busy response from this binding permits a second read.
+        resumeStatus('received');
+        if (response.status===503) {
+          requirePrivateHeaders(response);
+          const data=await response.json();
+          revalidate();
+          requireFields(data,['ok','error']);
+          if (data.ok===false && data.error==='unavailable') resumeStatus('temporary');
+          unavailable();
+        }
       }
       if (action === 'attachment') {
         revalidate();
@@ -154,7 +172,7 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
 
   return Object.freeze({
     readInbox: (input, signal) => read('inbox', input, signal),
-    ...(ideas ? {readIdeas: (input, signal) => read('ideas', input, signal)} : {}),
+    ...(ideas ? {readIdeas: (input, signal, resumeStatus) => read('ideas', input, signal, false, resumeStatus)} : {}),
     readConversation: (input, signal, followUp = false) => read('conversation', input, signal, followUp),
     readAttachment: (input, signal) => read('attachment', input, signal)
   });

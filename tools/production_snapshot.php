@@ -318,7 +318,17 @@ try{
             try {
                 require_once __DIR__.'/sanitize_public_diagnostics.php';
                 require_once $baseDir.'/services/Manager3FeedHealth.php';
-                $snapshot['manager3_feed']=publicManager3Feed(Manager3FeedHealth::collect($pdo,$firstReplyIds));
+                $feed=Manager3FeedHealth::collect($pdo,$firstReplyIds);
+                foreach (['collect','retrospective'] as $probe) {
+                    try {
+                        require_once $baseDir.'/services/Manager3ForecastValidation.php';
+                        $feed+=Manager3ForecastValidation::$probe($pdo,time());
+                    } catch (Throwable) {
+                        // Missing historical evidence is not a measured zero.
+                    }
+                }
+                $snapshot['manager3_feed']=publicManager3Feed($feed);
+                unset($feed);
             } catch (Throwable) {
                 $snapshot['manager3_feed']=['ok'=>false];
             }

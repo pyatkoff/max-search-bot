@@ -7,7 +7,7 @@ final class Manager3IdeaOrder
     private const SIZE = 100;
     private const RESERVE_EVERY = 5;
     private array $active = [], $waiting = [], $held = [];
-    private int $activeCount = 0, $heldCount = 0;
+    private int $activeCount = 0, $heldCount = 0, $backlogCount = 0;
 
     public function __construct(private int $requested)
     {
@@ -32,6 +32,10 @@ final class Manager3IdeaOrder
             }
             ++$this->activeCount;
             $this->active[$id]=$entry['sort'];
+            if (!empty($entry['idea']['backlog'])) {
+                ++$this->backlogCount;
+                continue;
+            }
             if (isset($entry['idea']['long_wait']) && $entry['sort'][0]!==0) {
                 $this->waiting[$id]=[$entry['idea']['since'],$id];
             }
@@ -59,6 +63,7 @@ final class Manager3IdeaOrder
         $pages=max(1,intdiv(max($this->activeCount,$this->heldCount)+self::SIZE-1,self::SIZE));
         $page=min($this->requested,$pages);
         $meta=['ideas_page'=>$page,'ideas_pages'=>$pages,'ideas_total'=>$this->activeCount,'deferred_total'=>$this->heldCount];
+        if ($this->backlogCount) $meta['backlog_total']=$this->backlogCount;
         $offset=($page-1)*self::SIZE;
         uasort($this->active,self::compare(...));
         asort($this->waiting);
