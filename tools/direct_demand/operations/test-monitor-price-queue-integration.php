@@ -172,7 +172,7 @@ $state['nightly_cycle']['native_receipt_sha256']=$sha;
 $nextReceipt=array_replace($receipt,['collector_run_id'=>'101','collection_started_at'=>gmdate('c',START-800)]);
 $case='full';$queueClock=START;
 $visits=$xml=$telegram=$requests=$xmlCalls=[];
-$scope=array_merge(range(101,110),range(1001,1010));
+$scope=array_merge(range(101,110),range(300001,300010)); // New admission IDs outside every prior synthetic row.
 $selection=array_map(static fn($id)=>['tourvisor_hotel_id'=>$id],$scope);
 $state['telegram_checked']=array_fill_keys(range(101,110),START-100);
 $out=['scanned_pairs'=>0];
