@@ -160,6 +160,7 @@ class ManagerHandoffContextService
     private static function latestCustomerNotes(array $messages): array
     {
         $notes = [];
+        $keepContact = true;
         for ($i = count($messages) - 1; $i >= 0; $i--) {
             $message = $messages[$i] ?? [];
             if ((string)($message['direction'] ?? '') !== 'inbound'
@@ -168,6 +169,7 @@ class ManagerHandoffContextService
             }
 
             $text = trim((string)($message['text'] ?? ''));
+            if (preg_match('~\A(?:/start(?:\s|$)|(?:g1_[a-f0-9]{8}_)?(?:restart|ai_start)$)~u', $text)) break;
             if ($text === '' || self::isCallback($text) || self::isPhone($text)) continue;
 
             // Explicit short retractions must stop the backward note heuristic:
@@ -175,11 +177,16 @@ class ManagerHandoffContextService
             if (self::isExplicitNoteRetraction($text)) break;
 
             $length = function_exists('mb_strlen') ? mb_strlen($text, 'UTF-8') : strlen($text);
-            if (!preg_match('/\s/u', $text)) continue;
             // Quote short call instructions and refusals independently of date
             // corrections. The most recent contact instruction wins.
             $contact = preg_match('/\b(?:(?:по|пере)?звон(?:ить|ите)|перезванива(?:йте|ть)|звон(?:ок|ка|ки|ков|ками)'
-                .'|(?:только|пишите)\h+(?:в\h+)?(?:чате?|переписк[аеу]|сообщени(?:я|ями)))\b/iu', $text);
+                .'|созвон(?:а|ов|иться)?|созваниваться|(?:только|(?:на)?пишите)\h+(?:в\h+)?'
+                .'(?:чате?|переписк[аеу]|сообщени(?:я|ями)|письменно|здесь|тут|сюда))\b/iu', $text);
+            if ($contact && !$keepContact) break;
+            // Unknown follow-ups can retract a call without saying "call".
+            // Carry the earlier note forward only across unambiguous date edits.
+            if (!$contact && !self::dateOnlyNote($text)) $keepContact = false;
+            if (!$contact && !preg_match('/\s/u', $text)) continue;
             $key = $contact ? 'contact' : 'trip';
             if (isset($notes[$key]) || (!$contact && $length < 18)) continue;
 
@@ -194,6 +201,13 @@ class ManagerHandoffContextService
             if ($contact) break;
         }
         return $notes;
+    }
+
+    private static function dateOnlyNote(string $text): bool
+    {
+        return (bool)preg_match('~\A(?:(?:вылет|возврат|обратно|дата|только|на|с|до)\h+)*\d{1,2}'
+            .'(?:[./]\d{1,2}(?:[./](?:20)?\d{2})?|\h+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?:\h+20\d{2})?)'
+            .'[.!]?\z~iu', $text);
     }
 
     private static function isExplicitNoteRetraction(string $text): bool
