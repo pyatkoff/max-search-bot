@@ -36,6 +36,8 @@ foreach (['first','unassigned'] as $prefix) {
 $feed+=['contextual'=>22,'aged'=>10,'backlog'=>12,'pending_backlog'=>11,'offer_reviews'=>3,
     'top_replies'=>6,'top_bookings'=>1,'top_urgent'=>1,'top_tasks'=>1,'top_offers'=>1,'top_other'=>0,
     'top_old_waits'=>0,'top_under_day'=>8,'priced_reviews'=>2,'top_priced_offers'=>1,'top_requests'=>5,
+    'departure_estimates'=>4,'fit_matches'=>1,'fit_partial'=>1,'fit_mismatches'=>0,
+    'top_departures'=>3,'top_fit_checked'=>1,'top_individual'=>7,
     'validation_recorded'=>0,'validation_observations'=>0,
     'validation_matched'=>0,'validation_sales'=>0,'retro_closed'=>42,'retro_matched'=>4,'retro_sales'=>1,
     'retro_signals'=>2,'retro_signal_sales'=>1];

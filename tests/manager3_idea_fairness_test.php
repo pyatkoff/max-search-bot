@@ -122,6 +122,8 @@ fairCheck($turn(18,30,'request',7000)['sort']<$turn(19,3600,'price',200)['sort']
     'a fresh qualified request beats an older objection');
 fairCheck($turn(18,30,'request',7000)['sort']<$turn(19,3600,'request',200)['sort'],
     'a material difference in estimated value beats unbounded ageing within live requests');
+fairCheck($turn(20,90000,'offer',900)['sort']<$turn(21,420,null,500)['sort'],
+    'a current high-value offer question is not discounted twice at midnight plus a day');
 fairCheck(($turn(2,30,'pause')['idea']['backlog']??false) && ($turn(2,30,'decline')['idea']['backlog']??false),
     'a pause and a refusal are not immediate sales calls');
 fairCheck(!isset($turn(9,65,'price')['idea']['backlog']) && $turn(9,65,'price')['idea']['action']==='check_offer',

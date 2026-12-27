@@ -214,7 +214,12 @@ foreach ([
     '24–25 декабря'=>[null,0.05],
 ] as $text=>[$kind,$p]) {
     $turn = $forTurn($text);
-    $bound=$text==='24–25 декабря' ? ['end'=>strtotime('2027-12-26 00:00:00 Europe/Moscow')] : [];
+    $bound=match ($text) {
+        '24–25 декабря'=>['trip'=>['from'=>strtotime('2027-12-24 00:00:00 Europe/Moscow'),
+            'until'=>strtotime('2027-12-25 00:00:00 Europe/Moscow')],'end'=>strtotime('2027-12-26 00:00:00 Europe/Moscow')],
+        'Пришлите туры в Египет на 9 ночей'=>['trip'=>['min_nights'=>9,'max_nights'=>9,'destination'=>'Египет']],
+        default=>[],
+    };
     valueCheck($turn[13]['evidence']===['id'=>130,'at'=>$at,'interest'=>$kind]+$bound,
         'only bounded evidence leaves the text reader');
     valueCheck($forecast([$rows[13]],$turn)===[13=>$expected($p)+($p===0.05?[]:['contextual'=>true])],
@@ -226,6 +231,11 @@ foreach ([['is_deleted'=>true],['is_bot'=>true],['forwarded'=>true],['type'=>'ca
 valueCheck(Manager3IdeaInterest::classify('Подберите тур'.str_repeat(' ',256).'не нужно',[])===null
     && Manager3IdeaInterest::evidence(['input_id'=>130,'input_text'=>'Подберите тур','input_meta'=>'{}'])===null,
     'a clipped reversal or missing receipt cannot grant positive interest');
+$photo=['attachments'=>[['type'=>'image']]];
+valueCheck(Manager3IdeaInterest::classify('Можно подробнее по этому предложению?', $photo)==='offer'
+    && Manager3IdeaInterest::classify('Можно подробнее по этому предложению?', $photo+['forwarded'=>true])===null
+    && Manager3IdeaInterest::classify('Бронируйте', $photo)===null,
+    'an explicit question in a caption can identify interest, never booking or forwarded intent');
 $pdo->exec("UPDATE conversations SET lead_stage_key='booking' WHERE id=13");
 $booking = $forTurn('Да, бронируем');
 valueCheck($forecast([$rows[13]],$booking,$at+86399)===[13=>$expected($priors['general_purchase_intent'])]
@@ -259,6 +269,49 @@ $pdo->exec("INSERT INTO messages VALUES(101,10,'outbound','manager','Высла�
 $after = [array_replace($rows[10],['latest_message_id'=>101])];
 valueCheck($forecast($after,[10=>['evidence'=>array_replace($request,['id'=>100])]])===[10=>$neutral],
     'a prior saved price cannot be activated by baseline evidence after a reply');
+$offerAt=$now+60;
+$reviewAt=$offerAt+86400;
+$departure=strtotime(gmdate('Y-m-d',$reviewAt+6*86400).' 00:00:00 Europe/Moscow');
+$delivered=['id'=>101,'at'=>$offerAt,'rub'=>180000,
+    'options'=>[['departure'=>$departure,'amount'=>180000,'nights'=>7]]];
+$signal=['evidence'=>['id'=>100,'at'=>$at,'interest'=>'request','trip'=>['min_nights'=>7,'max_nights'=>7]]];
+$review=static function(array $offer) use($pdo,$after,$signal,$reviewAt): array {
+    return Manager3IdeaValue::forecasts($pdo,$after,[10=>$signal],$reviewAt,$settled,[10=>$offer])[10];
+};
+$exact=$review($delivered);
+$short=$far=$delivered;
+$short['options'][0]['nights']=5;
+$far['options'][0]['departure']+=140*86400;
+valueCheck(($exact['base_rub']??0)===12600 && !empty($exact['priced']) && ($exact['fit']??null)==='match'
+    && $exact['value_rub']>$review($short)['value_rub'] && $exact['value_rub']>$review($far)['value_rub'],
+    'profiled customer: use the current delivered package and distinguish duration and departure');
+$two=$short;
+$two['options'][]=['departure'=>$departure,'amount'=>210000,'nights'=>7];
+valueCheck($review($two)['base_rub']===14700, 'choose price, nights and departure together for the best fitting package');
+$pdo->exec('SAVEPOINT tested_receipt');
+$dispatch=['direction'=>'outbound','sender_type'=>'manager','text'=>'Выслали','metadata_json'=>'{}'];
+$deliveredSnapshot=['source_id'=>'101','source_kind'=>'message','project_key'=>'anytour','platform'=>'telegram',
+    'customer_key'=>'10','conversation_id'=>'10','source_status'=>'present','payload_status'=>'copied',
+    'source_created_at_unix'=>$offerAt,'payload_sha256'=>hash('sha256',json_encode(array_values($dispatch),JSON_UNESCAPED_UNICODE))];
+$pdo->exec("INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',101,'telegram','10','10',88,'present')");
+valueCheck($review($delivered)===$neutral,'missing journal cannot price a tracked review');
+$pdo->prepare("INSERT INTO modeled_conversion_stream_versions VALUES(88,'anytour','message',101,1,?,?)")
+    ->execute([$offerAt+1,json_encode($deliveredSnapshot)]);
+valueCheck($review($delivered)===$exact,'verified outbound evidence preserves a current opportunity');
+foreach ([
+    "UPDATE messages SET text='Цена изменилась' WHERE id=101",
+    "UPDATE modeled_conversion_profile_sources SET customer_key='010' WHERE source_id=101",
+    "UPDATE modeled_conversion_stream_versions SET snapshot_json=json_set(snapshot_json,'$.source_status','removed') WHERE id=88",
+    "INSERT INTO modeled_conversion_stream_versions SELECT 101,project_key,source_kind,source_id,2,observed_at_unix,snapshot_json
+        FROM modeled_conversion_stream_versions WHERE id=88"
+] as $changed) {
+    $pdo->exec("SAVEPOINT change_offer; $changed");
+    valueCheck($review($delivered)===$neutral,'changed or superseded offer rejected');
+    $pdo->exec('ROLLBACK TO change_offer; RELEASE change_offer');
+}
+$pdo->exec('ROLLBACK TO tested_receipt; RELEASE tested_receipt');
+$pdo->exec("UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,'$.access_status','denied') WHERE id=10");
+valueCheck($review($delivered)===$neutral,'a delivered option cannot bypass a denied profile');
 $pdo->exec('ROLLBACK TO interest; RELEASE interest');
 
 $pdo->exec('SAVEPOINT sold');
