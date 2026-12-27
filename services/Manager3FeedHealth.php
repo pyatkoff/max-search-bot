@@ -29,10 +29,22 @@ final class Manager3FeedHealth
         $owner=InternalOwnerDialogueScope::conversationSql('c');
         $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
         $needed=ManagerReplyQueueService::neededSql('c',$mysql,$mysql && ManagerReplyQueueService::supportsCorrelatedBoundary($pdo));
+        // Measure the denominator independently of the forecast, reminder and
+        // profile joins. Read only the two recording clocks, never raw bodies.
+        $human=ManagerReplyQueueService::humanSql('last_input',$mysql).' AND '.Manager3TurnSignals::notRestartSql('last_input');
+        $clock=ConversationRecordClock::sql('s.metadata_json',$mysql);
+        $tailClock=str_replace('s.metadata_json','tail.metadata_json',$clock);
         $query=$pdo->query("SELECT c.id,c.manager_id,CASE WHEN $needed THEN 1 ELSE 0 END pending,
+            $clock AS customer_at,$tailClock AS active_at,
+            CASE WHEN tail.sender_type='manager' AND tail.direction='outbound' THEN 1 ELSE 0 END AS answered,
             CASE WHEN NOT $owner AND (c.lead_outcome IS NULL OR c.lead_outcome='open')
                 AND COALESCE(c.lead_stage_key,'new') NOT IN ('won','lost') THEN 1 ELSE 0 END commercial
-            FROM conversations c WHERE $open LIMIT ".(self::LIMIT+1));
+            FROM conversations c
+            LEFT JOIN messages s ON s.id=(SELECT last_input.id FROM messages last_input
+                WHERE last_input.conversation_id=c.id AND $human ORDER BY last_input.id DESC LIMIT 1)
+            LEFT JOIN messages tail ON tail.id=(SELECT x.id FROM messages x
+                WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1)
+            WHERE $open LIMIT ".(self::LIMIT+1));
         $inventory=$query->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
         if (count($inventory)>self::LIMIT) throw new RuntimeException('audit_limit');
         $eligible=array_filter($inventory,static fn($r)=>$r['commercial']);
@@ -45,10 +57,11 @@ final class Manager3FeedHealth
             'priced_reviews'=>0,'top_priced_offers'=>0,'top_requests'=>0,
             'departure_estimates'=>0,'fit_matches'=>0,'fit_partial'=>0,'fit_mismatches'=>0,
             'top_departures'=>0,'top_fit_checked'=>0,'top_individual'=>0];
+        $behavioural=$valued=[];
         $priced=$requests=$legacyWaits=$individual=$departures=$compared=[];
         $observe=static function(array $rows,array $work,array $signals,array $values,array $settled,array $entries)
             use ($now,$start,$pending,&$eligible,&$excluded,&$seen,&$forecasts,&$baseline,&$expected,&$duplicates,&$batches,
-                &$focus,&$priced,&$requests,&$legacyWaits,&$individual,&$departures,&$compared): void {
+                &$focus,&$behavioural,&$valued,&$priced,&$requests,&$legacyWaits,&$individual,&$departures,&$compared): void {
             if (microtime(true)-$start>self::SECONDS || count($seen)+count($rows)>self::LIMIT) {
                 throw new RuntimeException('audit_limit');
             }
@@ -68,6 +81,10 @@ final class Manager3FeedHealth
                     if (!empty($values[$id]['contextual'])) ++$focus['contextual'];
                     if (!empty($values[$id]['aged'])) ++$focus['aged'];
                     if ($values[$id]['source']!=='baseline' || !empty($values[$id]['contextual'])) $individual[$id]=true;
+                    if (!empty($values[$id]['behavioural'])) $behavioural[$id]=true;
+                    if (!empty($values[$id]['priced']) || $values[$id]['base_rub']!==ModeledConversionDealValue::UNKNOWN_BASE) {
+                        $valued[$id]=true;
+                    }
                     if (isset($values[$id]['days'])) $departures[$id]=true;
                     $metric=match ($values[$id]['fit'] ?? null) {
                         'match'=>'fit_matches','partial'=>'fit_partial','mismatch'=>'fit_mismatches',default=>null,
@@ -177,12 +194,33 @@ final class Manager3FeedHealth
             $cross=self::reconcile($pdo,$firstReplyIds,$inventory,$pending,$shown,$start);
             $ok=$ok && !$cross['first_unexplained'] && !$cross['unassigned_unexplained'];
         }
+        $inWindow=static fn($at)=>$at!==null && $at>=$now-Manager3IdeaValue::ACTIVITY_WINDOW && $at<=$now;
+        $activity=array_filter($inventory,static fn($r)=>$inWindow($r['active_at']) || $inWindow($r['customer_at']));
+        $recent=array_intersect_key($activity,$eligible);
+        $customers=array_filter($recent,static fn($r)=>$inWindow($r['customer_at']));
+        $answered=array_filter($recent,static fn($r)=>$r['answered']);
+        $waiting=array_intersect_key($recent,$pending);
+        $window=[
+            'recent14_open'=>count($activity),'recent14_eligible'=>count($recent),
+            'recent14_forecasted'=>count(array_intersect_key($recent,$forecasts)),
+            'recent14_individual'=>count(array_intersect_key($recent,$individual)),
+            'recent14_behavioural'=>count(array_intersect_key($recent,$behavioural)),
+            'recent14_general'=>count(array_diff_key(array_intersect_key($recent,$forecasts),$individual)),
+            'recent14_missing'=>count(array_diff_key($recent,$forecasts)),
+            'recent14_valued'=>count(array_intersect_key($recent,$valued)),
+            'recent14_departures'=>count(array_intersect_key($recent,$departures)),
+            'recent14_compared'=>count(array_intersect_key($recent,$compared)),
+            'recent14_customers'=>count($customers),'recent14_customer_individual'=>count(array_intersect_key($customers,$individual)),
+            'recent14_answered'=>count($answered),'recent14_answered_individual'=>count(array_intersect_key($answered,$individual)),
+            'recent14_pending'=>count($waiting),'recent14_pending_individual'=>count(array_intersect_key($waiting,$individual)),
+            'unknown_activity_clock'=>count(array_filter($eligible,static fn($r)=>$r['active_at']===null || $r['active_at']>$now)),
+        ];
         return ['ok'=>$ok,'open'=>count($inventory),'eligible'=>count($eligible),'forecasted'=>count($forecasts),
             'baseline'=>$baseline,'missing_forecast'=>$gap,'pending'=>count($pending),
             'covered_pending'=>count(array_intersect_key($pending,$shown)),
             'active'=>$active,'deferred'=>$meta['deferred_total'],'excluded'=>count($excluded),
             'assigned_pending'=>$assigned,'owner_missing'=>$ownerMissing,
-            'missing'=>$missing,'duplicates'=>$duplicates,'pages'=>$meta['ideas_pages']]+$cross+$focus;
+            'missing'=>$missing,'duplicates'=>$duplicates,'pages'=>$meta['ideas_pages']]+$cross+$focus+$window;
     }
 
     /** Compare two independent inventories. A first-response event, a waiting

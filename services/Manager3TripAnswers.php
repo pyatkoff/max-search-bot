@@ -22,8 +22,9 @@ final class Manager3TripAnswers
         return implode(',',$fields);
     }
 
-    public static function read(PDO $pdo,array $permitted): array
+    public static function read(PDO $pdo,array $permitted,?array &$turns=null): array
     {
+        $turns=[];
         if (!$permitted) return [];
         $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
         $hash=ModeledConversionStream::payloadHashSql($mysql,'message');
@@ -76,6 +77,25 @@ final class Manager3TripAnswers
         $out=[];
         foreach ($rows as $id=>$list) {
             if ((int)($list[0]['id'] ?? 0)!==(int)$permitted[$id]['input_id']) continue;
+            // A short answer such as "7" may still represent a substantial
+            // verified exchange. Count participation separately from trip facts.
+            $count=0;
+            $last=PHP_INT_MAX;
+            foreach ($list as $message) {
+                if (!$message || $message['at']>$last) break;
+                $last=$message['at'];
+                $meta=json_decode($message['meta'],true,32);
+                if (!is_array($meta) || !empty($meta['is_deleted']) || isset($meta['edited_at'])
+                    || !empty($meta['forwarded']) || !empty($meta['is_forwarded']) || !empty($meta['forward_origin'])
+                    || !empty($meta['linked_message']) || !empty($meta['attachments']) || ($meta['project_key'] ?? 'anytour')!=='anytour') break;
+                if ($message['sender_type']==='ai' && $message['direction']==='outbound') continue;
+                if ($message['sender_type']!=='customer' || $message['direction']!=='inbound'
+                    || !isset($permitted[$id]['refs']['message:journal:'.$message['journal_id']])
+                    || ($meta['type'] ?? 'message')!=='message' || !empty($meta['is_bot'])
+                    || trim($message['body'])==='' || str_starts_with(ltrim($message['body']),'/')) break;
+                ++$count;
+            }
+            if ($count) $turns[$id]=$count;
             $answers=self::pairs($list,$permitted[$id]['refs']);
             if ($answers) $out[$id]=$answers;
         }

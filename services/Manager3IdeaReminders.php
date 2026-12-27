@@ -10,7 +10,7 @@ final class Manager3IdeaReminders
 {
     private const DAY = 86400;
 
-    public static function read(PDO $pdo, int $actor, array $rows, array $work, int $now): array
+    public static function read(PDO $pdo, int $actor, array $rows, array $work, int $now, ?array &$estimates=null): array
     {
         $quiet = [];
         foreach ($rows as $row) {
@@ -26,8 +26,10 @@ final class Manager3IdeaReminders
         }
         if (!$quiet) return [];
         try {
-            // Even the earliest reminder needs a full day since the last successful send.
-            $contacts = Manager3IdeaOutreach::read($pdo, $actor, $quiet, $now, self::DAY);
+            // Reuse the same verified sends. The audit can value recent offers
+            // outside the reminder window without creating any contact action.
+            $audit=$estimates!==null;
+            $contacts = Manager3IdeaOutreach::read($pdo,$actor,$quiet,$now,$audit ? 0 : self::DAY,$audit);
             $eligible = array_intersect_key($quiet, $contacts);
             if (!$eligible) return [];
             $bookings = Manager3IdeaBookings::read($pdo, $actor, $eligible, $now);
@@ -39,6 +41,11 @@ final class Manager3IdeaReminders
         $today = (new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);
         $out = [];
         foreach ($eligible as $id=>$row) {
+            if ($audit && isset($contacts[$id]['package_rub']) && ($row['lead_outcome'] ?? null)!=='won'
+                && ($row['lead_stage_key'] ?? null)!=='won' && empty($bookings[$id]['active']) && empty($bookings[$id]['confirmed'])) {
+                $estimates[$id]=self::package($row,$contacts[$id]);
+            }
+            if ($contacts[$id]['last_touch']>$now-self::DAY) continue;
             $entry = self::choose($row, $contacts[$id], $bookings[$id] ?? [], $offers[$id] ?? null, $today, $now);
             if ($entry !== null) $out[$id] = $entry;
         }
@@ -109,21 +116,26 @@ final class Manager3IdeaReminders
         return null;
     }
 
+    private static function package(array $row,array $contact): array
+    {
+        return ['id'=>(int)$row['latest_message_id'],'at'=>$contact['last_touch'],'rub'=>$contact['package_rub'],
+            'options'=>$contact['options'] ?? []];
+    }
+
     private static function review(array $row,array $contact): array
     {
         $last=$contact['last_touch'];
         $entry=self::entry($row,'check_offer','review',8,-$last);
         $entry['idea']['offer_at']=gmdate('Y-m-d\TH:i:s\Z',$last);
         if (isset($contact['package_rub'])) {
-            $entry['package']=['id'=>(int)$row['latest_message_id'],'at'=>$last,'rub'=>$contact['package_rub'],
-                'options'=>$contact['options']];
+            $entry['package']=self::package($row,$contact);
         }
         return $entry;
     }
 
     /** A supervisor can review a delivered team offer, never another owner's
      * personal seasonal reminders, draft or contact shortcuts. */
-    public static function team(PDO $pdo,int $actor,array $rows,array $work,int $now): array
+    public static function team(PDO $pdo,int $actor,array $rows,array $work,int $now,?array &$estimates=null): array
     {
         $eligible=[];
         foreach ($rows as $row) {
@@ -135,7 +147,11 @@ final class Manager3IdeaReminders
                 && !in_array($row['lead_stage_key'],['won','lost','booking'],true)) $eligible[$id]=$row;
         }
         $out=[];
-        foreach (Manager3IdeaOutreach::teamOffers($pdo,$actor,$eligible,$now) as $id=>$contact) {
+        foreach (Manager3IdeaOutreach::teamOffers($pdo,$actor,$eligible,$now,$estimates!==null) as $id=>$contact) {
+            if ($estimates!==null && isset($contact['package_rub'])) {
+                $estimates[$id]=self::package($eligible[$id],$contact);
+            }
+            if ($contact['last_touch']>$now-self::DAY || $contact['last_touch']<=$now-7*self::DAY) continue;
             $out[$id]=self::review($eligible[$id],$contact);
         }
         return $out;

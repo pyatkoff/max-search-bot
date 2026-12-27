@@ -236,6 +236,17 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         }
     }
     $package="✈️ Москва → Египет\n📅 12.01 на 🌙 7 ночей\n🌴 Test Bay 4*\n🛌 standard, 2 взрослых\n🍽 AI\n🔥 230\u{00a0}000 RUB";
+    // Price today's send and one exactly seven days old. Neither warrants a card.
+    $pdo->mutate("UPDATE messages SET text=".$pdo->quote($package)." WHERE id IN (40001,40201,40301,40401)");
+    $projections=[];
+    $collect=static function($rows,$work,$inputs,$values) use (&$projections): void { $projections+=$values; };
+    $audited=Manager3IdeaFeed::page($pdo,2,'admin',$utc($now),1,$auditMeta,$collect);
+    preparedReplyCheck('Off-list deliveries get separate values, with no new contact or price from an unverified send',
+        array_column($audited,'idea','id')===$supervisor
+        && !empty($projections[400]['priced']) && !empty($projections[402]['priced'])
+        && $projections[400]['base_rub']===16100 && $projections[402]['base_rub']===16100
+        && $projections[400]['value_rub']>$projections[402]['value_rub']
+        && !isset($projections[403]['priced']) && !isset($projections[404]['priced']));
     $seed(405,'working',2,'Подберите тур на двоих',null,$package);
     $seed(406,'working',1,'Подберите тур на двоих',null,str_replace('230','110',$package));
     $seed(407,'working',2,'Подберите тур на двоих',null,str_replace('12.01','19.12',$package));
@@ -429,7 +440,13 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
             'top_other'=>0,'top_old_waits'=>0,'top_under_day'=>10,
             'priced_reviews'=>0,'top_priced_offers'=>0,'top_requests'=>10,
             'departure_estimates'=>0,'fit_matches'=>0,'fit_partial'=>0,'fit_mismatches'=>0,
-            'top_departures'=>0,'top_fit_checked'=>0,'top_individual'=>10]);
+            'top_departures'=>0,'top_fit_checked'=>0,'top_individual'=>10,
+            'recent14_open'=>101,'recent14_eligible'=>101,'recent14_forecasted'=>101,
+            'recent14_individual'=>101,'recent14_behavioural'=>0,'recent14_general'=>0,
+            'recent14_missing'=>0,'recent14_valued'=>0,'recent14_departures'=>0,
+            'recent14_compared'=>0,'recent14_customers'=>101,'recent14_customer_individual'=>101,
+            'recent14_answered'=>0,'recent14_answered_individual'=>0,'recent14_pending'=>101,
+            'recent14_pending_individual'=>101,'unknown_activity_clock'=>0]);
     $counts=Manager3ForecastObservations::coverage($pdo,$now);
     preparedReplyCheck('Read-only audit also counts unprofiled leads without storing observations',
         $counts['manager']===['open'=>101,'restricted'=>0,'support'=>0,'saved'=>0,'sol'=>100,'baseline'=>1,'without_forecast'=>0]

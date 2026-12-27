@@ -368,6 +368,30 @@ $pdo->exec("UPDATE modeled_conversion_profile_versions SET profile_json=json_set
 valueCheck($review($delivered)===$neutral,'a delivered option cannot bypass a denied profile');
 $pdo->exec('ROLLBACK TO interest; RELEASE interest');
 
+// Reproduce the gap outside the review window. Same current question, different
+// response times. No review, no new permission and no reuse of the frozen price.
+$pdo->exec('SAVEPOINT recent_dialogue');
+$answerAt=$at+600;
+$send=$pdo->prepare("INSERT INTO messages VALUES(101,10,'outbound','manager','Отвечаю','telegram',?)");
+$send->execute([json_encode(ConversationRecordClock::stamp([], $answerAt))]);
+$recentInputs=[10=>['evidence'=>['id'=>100,'at'=>$at,'interest'=>'request','trip'=>['min_nights'=>7,'max_nights'=>7]]]];
+$answered=static fn(int $t)=>$forecast($after,$recentInputs,$t)[10];
+$recent=$answered($at+9*86400);
+valueCheck($recent['source']==='baseline' && !empty($recent['contextual']) && $recent['base_rub']===10000
+    && $recent['value_rub']>0 && $recent['value_rub']<250 && $read($after,[],$at+9*86400)===[],
+    'a nine-day answered request has its own projection without reusing the old saved amount');
+valueCheck(!empty($answered($at+14*86400)['contextual']) && $answered($answerAt+14*86400+1)===$neutral,
+    'the fourteen-day activity boundary includes the last full second');
+$pdo->prepare("UPDATE messages SET metadata_json=? WHERE id=101")->execute([json_encode(ConversationRecordClock::stamp([], $at+2*86400))]);
+valueCheck($answered($at+9*86400)['value_rub']!==$recent['value_rub'],
+    'changing the actual response interval changes the projection even at equal input age');
+$pdo->prepare("UPDATE messages SET metadata_json=? WHERE id=101")->execute([json_encode(ConversationRecordClock::stamp([], $at-1))]);
+valueCheck($answered($at+9*86400)===$neutral,'a reversed answer does not create an individual signal');
+$pdo->prepare("UPDATE messages SET metadata_json=? WHERE id=101")->execute([json_encode(ConversationRecordClock::stamp([], $answerAt))]);
+$pdo->exec("UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,'$.access_status','denied') WHERE id=10");
+valueCheck($answered($at+9*86400)===$neutral,'answered dialogues cannot bypass a denied profile');
+$pdo->exec('ROLLBACK TO recent_dialogue; RELEASE recent_dialogue');
+
 $pdo->exec('SAVEPOINT sold');
 $model->knownOperationalOutcome('journal:40',$at+10,$at+11,1);
 $packet['semantic_prediction'] = $model->finish(['early_forecast'=>['status'=>'early_assessment']]);

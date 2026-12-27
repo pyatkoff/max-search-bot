@@ -31,6 +31,11 @@ function publicManager3Feed(mixed $value): array
         ['departure_estimates','fit_matches','fit_partial','fit_mismatches','top_departures','top_fit_checked','top_individual'],
         ['validation_recorded','validation_observations','validation_matched','validation_sales'],
         ['retro_closed','retro_matched','retro_sales','retro_signals','retro_signal_sales'],
+        ['recent14_open','recent14_eligible','recent14_forecasted','recent14_individual',
+            'recent14_behavioural','recent14_general','recent14_missing','recent14_valued',
+            'recent14_departures','recent14_compared','recent14_customers','recent14_customer_individual',
+            'recent14_answered','recent14_answered_individual','recent14_pending','recent14_pending_individual',
+            'unknown_activity_clock'],
     ] as $group) {
         if (!array_intersect_key($value,array_flip($group))) continue;
         foreach ($group as $key) {

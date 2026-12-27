@@ -295,14 +295,15 @@ final class Manager3IdeaFeed
         $work = Manager3IdeaObligations::read($pdo, $actor, $role, $rows, $now);
         $inputs = Manager3IdeaSignals::actionable($pdo,$actor,$rows,$role,$work);
         require_once __DIR__.'/Manager3IdeaValue.php';
-        $reminders = Manager3IdeaReminders::read($pdo, $actor, $rows, $work, $now);
-        if ($role==='admin') $reminders+=Manager3IdeaReminders::team($pdo,$actor,$rows,$work,$now);
+        $estimates=$audit ? [] : null;
+        $reminders = Manager3IdeaReminders::read($pdo,$actor,$rows,$work,$now,$estimates);
+        if ($role==='admin') $reminders+=Manager3IdeaReminders::team($pdo,$actor,$rows,$work,$now,$estimates);
         // Full-inventory checks and the offline evaluator cover every dialogue.
         // On interactive reads price all possible actions before pagination,
         // without rereading profiles of chats with nothing to show.
         $candidates=$audit ? $rows : array_filter($rows,static fn(array $r)=>
             !empty($work[$r['id']]['needed']) || isset($work[$r['id']]['task_id']) || isset($reminders[$r['id']]));
-        $packages=[];
+        $packages=array_diff_key($estimates ?? [],$reminders);
         foreach ($reminders as $id=>&$reminder) {
             if (isset($reminder['package'])) {
                 $packages[$id]=$reminder['package'];

@@ -40,7 +40,13 @@ $feed+=['contextual'=>22,'aged'=>10,'backlog'=>12,'pending_backlog'=>11,'offer_r
     'top_departures'=>3,'top_fit_checked'=>1,'top_individual'=>7,
     'validation_recorded'=>0,'validation_observations'=>0,
     'validation_matched'=>0,'validation_sales'=>0,'retro_closed'=>42,'retro_matched'=>4,'retro_sales'=>1,
-    'retro_signals'=>2,'retro_signal_sales'=>1];
+    'retro_signals'=>2,'retro_signal_sales'=>1,
+    'recent14_open'=>48,'recent14_eligible'=>45,'recent14_forecasted'=>45,
+    'recent14_individual'=>42,'recent14_behavioural'=>10,'recent14_general'=>3,
+    'recent14_missing'=>0,'recent14_valued'=>12,'recent14_departures'=>17,
+    'recent14_compared'=>6,'recent14_customers'=>40,'recent14_customer_individual'=>37,
+    'recent14_answered'=>35,'recent14_answered_individual'=>34,'recent14_pending'=>10,
+    'recent14_pending_individual'=>8,'unknown_activity_clock'=>2];
 $extra=['customer'=>'PRIVATE FEED NAME','value_rub'=>812345,'context'=>['estimate'=>'PRIVATE FEED ESTIMATE']];
 $fixtures['production.json']['manager3_feed']=$feed+$extra;
 $pushDiagnostic=['schema'=>1,'manager_id'=>77,'browser_family'=>'Firefox','browser_major'=>145,'os_family'=>'macOS',
@@ -103,6 +109,9 @@ $cases=[
     ['private first reply list',['first_queued'=>['conversation_id'=>55]]+$feed,$failedFeed],
     ['missing reason in an otherwise valid set',array_diff_key($feed,['unassigned_manual'=>1]),$failedFeed],
     ['incomplete reconciliation',['first_total'=>11]+$legacyFeed,$failedFeed],
+    ['incomplete recent inventory',array_diff_key($feed,['recent14_general'=>1]),$failedFeed],
+    ['private recent estimates',['recent14_valued'=>['amount'=>120000]]+$feed,$failedFeed],
+    ['negative recent estimates',['recent14_individual'=>-1]+$feed,$failedFeed],
     ['never publish exact ranked rows',['top_bookings'=>['PRIVATE FEED TEXT']]+$feed,$failedFeed],
     ['incomplete real outcome comparison',array_diff_key($feed,['validation_matched'=>1]),$failedFeed],
     ['incomplete retrospective',array_diff_key($feed,['retro_closed'=>1]),$failedFeed],

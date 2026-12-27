@@ -4,6 +4,7 @@ require_once __DIR__.'/Manager3ReadAccess.php';
 require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/ManagerSelectionPackagePrice.php';
 require_once __DIR__.'/Manager3TripFit.php';
+require_once __DIR__.'/Manager3IdeaValue.php';
 
 /** Evidence for a manager to review. Never an outbound permission or a send queue. */
 final class Manager3IdeaOutreach
@@ -16,7 +17,7 @@ final class Manager3IdeaOutreach
      * Caller already checked visibility, current tasks, pending replies and channel restrictions.
      * @return array<int,array{last_touch:int,early_interest:?int,new_year:?int,early_sent:?int,holiday_sent:?int,review_sent:?int,selection_sent?:true,package_rub?:int}>
      */
-    public static function read(PDO $pdo, int $actor, array $rows, int $now, int $minimumQuiet=0): array
+    public static function read(PDO $pdo, int $actor, array $rows, int $now, int $minimumQuiet=0,bool $forecast=false): array
     {
         if ($actor < 1 || !$rows || $pdo->inTransaction()) return [];
         $allowed = [];
@@ -25,11 +26,11 @@ final class Manager3IdeaOutreach
                 && in_array($row['channel'], ['telegram','max'], true) && (int)$row['customer_channel_id'] > 0
                 && (int)$row['latest_message_id'] > 0) $allowed[(int)$row['id']] = $row;
         }
-        return self::collect($pdo,$actor,$allowed,$now,$minimumQuiet);
+        return self::collect($pdo,$actor,$allowed,$now,$minimumQuiet,false,$forecast);
     }
 
     /** Only the last confirmed send and an optional private ranking input. */
-    public static function teamOffers(PDO $pdo,int $actor,array $rows,int $now): array
+    public static function teamOffers(PDO $pdo,int $actor,array $rows,int $now,bool $forecast=false): array
     {
         if (!$rows || $pdo->inTransaction() || $pdo!==ConversationDb::connection()
             || Manager3ReadAccess::role($actor)!=='admin') return [];
@@ -39,21 +40,21 @@ final class Manager3IdeaOutreach
                 && $row['latest_message_id']) $allowed[$row['id']]=$row;
         }
         $offers=[];
-        foreach (self::collect($pdo,$actor,$allowed,$now,86400,true) as $id=>$item) {
-            if (!empty($item['selection_sent']) && $item['last_touch']>$now-7*86400) {
+        foreach (self::collect($pdo,$actor,$allowed,$now,$forecast ? 0 : 86400,true,$forecast) as $id=>$item) {
+            if (!empty($item['selection_sent']) && ($forecast || $item['last_touch']>$now-7*86400)) {
                 $offers[$id]=array_intersect_key($item,['last_touch'=>true,'package_rub'=>true,'options'=>true]);
             }
         }
         return $offers;
     }
 
-    private static function collect(PDO $pdo,int $actor,array $allowed,int $now,int $minimumQuiet,bool $team=false): array
+    private static function collect(PDO $pdo,int $actor,array $allowed,int $now,int $minimumQuiet,bool $team,bool $forecast): array
     {
         $out = [];
         $year = self::year($now);
         try {
             foreach (array_chunk($allowed, 40, true) as $page) {
-                $q = self::messages($pdo, $actor, array_keys($page), $now-$minimumQuiet,$team);
+                $q = self::messages($pdo, $actor, array_keys($page), $now-$minimumQuiet,$team,$forecast);
                 $state = [];
                 while ($row = $q->fetch(PDO::FETCH_ASSOC)) {
                     $id = (int)$row['id'];
@@ -65,7 +66,7 @@ final class Manager3IdeaOutreach
                         ] : null;
                     }
                     if (isset($state[$id]) && !self::observe($state[$id], $row, (int)$row['manager_id'], $year, $now,
-                        ($page[$id]['lead_outcome'] ?? null) === 'won' || $row['lead_stage_key'] === 'won')) {
+                        ($page[$id]['lead_outcome'] ?? null) === 'won' || $row['lead_stage_key'] === 'won',$forecast)) {
                         $state[$id] = null;
                     }
                 }
@@ -82,7 +83,7 @@ final class Manager3IdeaOutreach
         return $out;
     }
 
-    private static function messages(PDO $pdo, int $actor, array $ids, int $lastBefore,bool $team): PDOStatement
+    private static function messages(PDO $pdo, int $actor, array $ids, int $lastBefore,bool $team,bool $forecast): PDOStatement
     {
         $slots = implode(',', array_fill(0,count($ids),'?'));
         $open = Manager3ReadAccess::openPredicate($pdo);
@@ -133,7 +134,7 @@ final class Manager3IdeaOutreach
             JOIN messages m ON m.conversation_id=page.id AND m.id>=COALESCE(page.overflow_id,0)
                 AND m.sender_type IN ('customer','manager')
             ORDER BY page.id,m.id");
-        $q->execute($team ? [$lastBefore,...$ids,$actor,$lastBefore-6*86400] : [(string)$actor,$lastBefore,...$ids,$actor]);
+        $q->execute($team ? [$lastBefore,...$ids,$actor,$lastBefore-($forecast ? Manager3IdeaValue::ACTIVITY_WINDOW+1 : 6*86400)] : [(string)$actor,$lastBefore,...$ids,$actor]);
         return $q;
     }
 
@@ -205,7 +206,7 @@ final class Manager3IdeaOutreach
         return $options;
     }
 
-    private static function observe(array &$item, array $row, int $actor, int $year, int $now, bool $sold): bool
+    private static function observe(array &$item, array $row, int $actor, int $year, int $now, bool $sold,bool $forecast): bool
     {
         $at = ConversationRecordClock::read($row['metadata_json']);
         if ($row['older_stop'] || $at === null || $at > $now || $at < $item['previous']
@@ -228,7 +229,8 @@ final class Manager3IdeaOutreach
                 // Review a delivered selection only. An ordinary greeting,
                 // a generic link or a repeated reminder is not an offer.
                 $body=html_entity_decode($text, ENT_QUOTES|ENT_HTML5, 'UTF-8');
-                if (!$sold && $at>$now-7*86400 && !empty($item['customer']) && empty($meta['forwarded'])
+                $recent=$forecast ? $at>=$now-Manager3IdeaValue::ACTIVITY_WINDOW : $at>$now-7*86400;
+                if (!$sold && $recent && !empty($item['customer']) && empty($meta['forwarded'])
                     && empty($meta['is_forwarded']) && empty($meta['forward_origin'])
                     && empty($meta['linked_message']) && !isset($item['after_decline'])
                     && !preg_match('/\b(?:напомин\pL*|возвращаюсь|закончил\pL*|недоступ\pL*|отмен\pL*|неактуальн\pL*)\b/iu',$body)) {
