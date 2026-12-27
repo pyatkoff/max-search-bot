@@ -118,6 +118,12 @@ fairCheck(($turn(2,30,'pause')['idea']['backlog']??false) && ($turn(2,30,'declin
 fairCheck(!isset($turn(9,65,'price')['idea']['backlog']) && $turn(9,65,'price')['idea']['action']==='check_offer',
     'a fresh price objection is actionable');
 fairCheck($turn(3,60,'request',200,['support'=>true])['sort'][0]===0, 'travel emergency stays first');
+fairCheck(($turn(2,1200,'courtesy')['idea']['backlog']??false)
+    && !isset($turn(2,1200,'courtesy',100,[],30)['idea']['backlog']),
+    'a standalone acknowledgement cannot claim a waiting slot or hide an earlier question');
+fairCheck($turn(2,90000,'offer')['idea']['action']==='check_offer'
+    && $turn(2,90000,'offer')['sort']<$turn(3,120000,null)['sort'],
+    'a concrete follow-up gets an offer check before an older generic message');
 
 $written=strtotime('2026-12-24 23:00:00 Europe/Moscow');
 $midnight=strtotime('2026-12-26 00:00:00 Europe/Moscow');

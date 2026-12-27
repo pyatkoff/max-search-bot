@@ -62,6 +62,8 @@ final class Manager3IdeaFeed
         $interest=isset($input['idea_preview']) || ($since!==null && $latest!==null && $since>$latest)
             || ($latest!==null && $latest!==($evidence['at'] ?? null))
             ? null : ($evidence['interest'] ?? null);
+        $olderQuestion = $since !== null && $since < ($input['input_at'] ?? 0);
+        $acknowledgement = !$olderQuestion && ($interest==='courtesy' || !empty($input['courtesy']));
         if ($latest!==null && $latest<=$now && $since!==null && $latest-$since>=self::DAY) $since=$latest;
         $activity=max($since ?? 0,$latest ?? 0);
         $age=$activity>0 && $activity<=$now ? $now-$activity : 0;
@@ -79,15 +81,14 @@ final class Manager3IdeaFeed
             $booking=!$support&&$series==='booking';
             $urgent=$support;
         }
-        $olderQuestion = $since !== null && $since < ($input['input_at'] ?? 0);
-        $review = !$support && ($action === 'no_contact' || ($series!=='booking' && ($input['courtesy'] ?? false) && !$olderQuestion));
+        $review = !$support && ($action === 'no_contact' || ($series!=='booking' && $acknowledgement));
         $dueNow = $at !== null && $at <= $now;
         $soon = !$dueNow && $at !== null && $at <= $now + self::SOON;
         // A later commitment never hides a new question. A thank-you cannot complete it.
         // Historical housekeeping cannot fill the whole page ahead of a live request.
         $backlog = $dueNow && $at < $now - Manager3IdeaObligations::ACTIVE_OVERDUE;
         $quiet=$pending && !$support && !$booking && !$urgent
-            && (in_array($interest,['decline','pause'],true) || (!empty($input['courtesy']) && !$olderQuestion));
+            && (in_array($interest,['decline','pause'],true) || $acknowledgement);
         $expired=isset($evidence['end']) && $evidence['end']<=$now && $activity===$evidence['at']
             && !isset($input['idea_preview']);
         $stale=$pending && ($age>=7*self::DAY
@@ -127,8 +128,8 @@ final class Manager3IdeaFeed
         } else {
             $band = match (true) {
                 $support => 0, $booking => 1, $urgent => 3,
-                $age >= self::DAY => 6,
                 in_array($interest,['request','offer'],true) => 5,
+                $age >= self::DAY => 6,
                 $since !== null && $since <= $now - self::WAIT_RISK => 5, default => 6,
             };
             $why = match (true) {
@@ -145,7 +146,7 @@ final class Manager3IdeaFeed
                 $booking => 'check_booking',
                 $ghost && in_array($action, ['clarify','check_offer','prepare_selection'], true) => $action,
                 $turn === null => 'review',
-                !$urgent && $interest==='price' => 'check_offer',
+                !$urgent && in_array($interest,['price','offer'],true) => 'check_offer',
                 !$urgent && $interest==='request' && !$review => 'prepare_selection',
                 default => 'reply',
             };
@@ -160,7 +161,7 @@ final class Manager3IdeaFeed
         if ($commercial && $valueRub !== null) $idea[$baseline ? 'baseline' : 'profit'] = true;
         // A task or model review changes what to do, never the underlying wait.
         // Preserve deadline order within tasks, while reserving a place for a real question.
-        $waiting = $pending && $since !== null && $age<self::DAY && (empty($input['courtesy']) || $olderQuestion);
+        $waiting = $pending && $since !== null && $age<self::DAY && !$acknowledgement;
         $waitIntervals = $waiting ? intdiv(max(0,$now-$since),self::PROTECTED_WAIT) : 0;
         if ($waitIntervals > 0) $idea['long_wait'] = true;
         // A missing price must never outrank every measured sale. For an

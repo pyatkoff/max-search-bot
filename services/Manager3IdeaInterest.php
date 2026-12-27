@@ -53,6 +53,7 @@ final class Manager3IdeaInterest
         $type = Manager3TurnSignals::classify($text,$metadata);
         if ($type === 'support' || $type === 'declined') return null;
         if ($type === 'booking' || $type === 'courtesy') return $type;
+        if (preg_match('~\A👌\x{FE0F}?[\x{1F3FB}-\x{1F3FF}]?\z~u',$text)) return 'courtesy';
         if (preg_match('~\A[! ]*[?？][?？! ]*\z~u',$text)) return 'ping';
 
         // A trailing question or a request for alternatives changes the action.
@@ -73,11 +74,14 @@ final class Manager3IdeaInterest
         $signals = ModeledConversionTextSignals::scan($text);
         if ($signals['explicit_decline']) return null;
         if (preg_match('~\b(?:как (?:можно )?оплатить|какая предоплата|можно (?:ли )?оплатить (?:картой|частями)'
+            .'|подробнее (?:по этому (?:предложению|варианту|туру)|об этом (?:предложении|варианте|туре))'
+            .'|(?:можно(?: ли)?|можете) добавить (?:ещ[её] )?реб[её]нка'
             .'|(?:какая (?:цена|стоимость)|сколько стоит|есть ли места) (?:на |в )?(?:этот|этом|тот|том|первый|второй) (?:тур|вариант|отел[ье]))\b~iu',$text)) return 'offer';
         if ($signals['price_alternative_continued_search'] || count($signals['criteria_families'])>=2
             || preg_match('~\b(?:(?:есть(?: ли)?|можно(?: ли)?|посмотрите|подберите|покажите|поищите|найдите|можете подобрать)'
                 .' (?:нам |мне |что-нибудь |варианты |вариант |что-то )*(?:(?:по)?дешевле|бюджетнее)'
                 .'|(?:по)?дешевле(?: есть)?(?= *\?)'
+                .'|(?:можно(?: ли)?|можете) подобрать (?:нам |мне )?тур|за подбором тура'
                 .'|(?:подберите|рассчитайте|посчитайте|пришлите|ищем|ищу) (?:нам |мне )?(?:тур|варианты|подборку|стоимость)'
                 .'|(?:сколько стоит|цена на|стоимость) тур)\b~iu',$text)) return 'request';
         return null;
