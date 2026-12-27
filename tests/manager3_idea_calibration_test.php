@@ -52,11 +52,18 @@ $add=static function(int $id,int $age,?bool $won,string $source='sol',int $perce
 };
 $report=static fn(bool $save=false)=>Manager3ForecastCalibration::report($pdo,$now,$save);
 $active=static fn(int $at)=>Manager3ForecastCalibration::current($pdo,$at);
-$add(10,30,true,'sol',50,'142857.14',30);
+require_once __DIR__.'/../services/Manager3ForecastValidation.php';
+$validation=static fn()=>Manager3ForecastValidation::collect($pdo,$now);
+$empty=['validation_recorded'=>0,'validation_observations'=>0,'validation_matched'=>0,'validation_sales'=>0];
+calibrationCheck($validation()===$empty,'no historical estimates is distinct from a measured zero conversion');
+$add(14,29,true);
+calibrationCheck($validation()===['validation_recorded'=>1]+$empty,'even a recorded win cannot leak into an immature control cohort');
 $add(11,60,false);
+calibrationCheck($validation()===['validation_recorded'=>1,'validation_observations'=>1,'validation_matched'=>1,'validation_sales'=>0],
+    'one confirmed negative example gives a real zero in the matched set');
+$add(10,30,true,'sol',50,'142857.14',30);
 $add(12,40,true,'sol',50,null);
 $add(13,40,null);
-$add(14,29,true);
 $add(15,80,false);
 $add(16,151,false);
 $add(17,40,true,'sol',50,'10000',31);
@@ -70,6 +77,10 @@ $pdo->exec("UPDATE lead_outcome_trip_bindings SET trip_id='other' WHERE conversa
     INSERT INTO lead_outcome_trip_bindings (conversation_id,id) VALUES (24,9999)");
 $add(25,40,true,'saved');
 $pdo->exec('UPDATE manager3_forecast_observations SET horizon_unix=observed_unix+86400 WHERE conversation_id=25');
+$pdo->exec('PRAGMA query_only=ON');
+calibrationCheck($validation()===['validation_recorded'=>1,'validation_observations'=>13,'validation_matched'=>3,'validation_sales'=>2],
+    'the read-only control cohort counts unknown outcomes separately and discloses only counts');
+$pdo->exec('PRAGMA query_only=OFF');
 calibrationCheck($report()['sources']['saved']['check']['matched']===0,'capturing an older prediction cannot extend its original horizon');
 $sample=$report()['sources']['sol'];
 calibrationCheck($sample['check']['observations']===12 && $sample['check']['matched']===3
@@ -84,6 +95,8 @@ $pdo->exec("CREATE TABLE modeled_conversion_profile_versions(id INTEGER PRIMARY 
         platform TEXT,customer_key TEXT,conversation_id TEXT,journal_id INTEGER,source_status TEXT);
     INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',10,'telegram','10','10',1,'scope_excluded')");
 calibrationCheck($report()['sources']['sol']['check']['matched']===2,'a scope revoked after capture is excluded');
+calibrationCheck($validation()===['validation_recorded'=>1,'validation_observations'=>12,'validation_matched'=>2,'validation_sales'=>1],
+    'validation excludes revoked observations');
 foreach (range(1,100) as $i) {
     $add(1000+$i,100,$i<=20);
     $add(2000+$i,40,$i<=20);
@@ -114,3 +127,64 @@ calibrationCheck(!$active($now),'invalid calibration cannot hide a dialogue');
 foreach (range(1,30) as $id) $add(7000+$id,40,null);
 calibrationCheck($report(true)['sources']['sol']['decision']==='insufficient' && !isset($active($now)['sol']),
     'low coverage disables adjustments without turning outstanding results into losses');
+
+// Separate retrospective. The current stage, messages after the reply and the outcome itself
+// must never enter the classifier. Only a journalled pre-reply customer turn can qualify.
+$pdo->exec("ALTER TABLE modeled_conversion_profile_versions ADD COLUMN journal_cursor INTEGER;
+    CREATE TABLE messages(id INTEGER PRIMARY KEY,conversation_id INTEGER,direction TEXT,sender_type TEXT,
+        channel TEXT,text TEXT,metadata_json TEXT);
+    CREATE TABLE modeled_conversion_stream_versions(id INTEGER PRIMARY KEY, project_key TEXT,source_kind TEXT,
+        source_id INTEGER,version_no INTEGER,observed_at_unix INTEGER,snapshot_json TEXT);
+    CREATE TABLE customer_channels(id INTEGER PRIMARY KEY,customer_id INTEGER,project_key TEXT,channel TEXT,
+        external_chat_id TEXT,external_user_id TEXT)");
+$retro=static function()use($pdo,$now):array{
+    $pdo->exec('PRAGMA query_only=ON');
+    try {return Manager3ForecastValidation::retrospective($pdo,$now);}
+    finally {$pdo->exec('PRAGMA query_only=OFF');}
+};
+$at=$now-40*86400;
+foreach ([8001=>true,8002=>false] as $id=>$sold) {
+    $add($id,40,$sold);
+    $mid=10*$id;
+    $pdo->exec("UPDATE manager_request_profiles SET boundary_message_id=$mid WHERE conversation_id=$id;
+        INSERT INTO customer_channels VALUES($id,$id,'anytour','telegram','PRIVATE_$id','synthetic');
+        INSERT INTO modeled_conversion_profile_versions VALUES($id,'anytour','telegram','$id','$id','{\"access_status\":\"allowed\"}',$mid);
+        INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',$mid,'telegram','$id','$id',$mid,'present')");
+    $message=$pdo->prepare("INSERT INTO messages VALUES(?,?,?,?,'telegram',?,?)");
+    $body=$sold?'Подберите тур на двоих в Турцию на 7 ночей':'Думаем';
+    $meta=json_encode(ConversationRecordClock::stamp([],$at));
+    $message->execute([$mid,$id,'inbound','customer',$body,$meta]);
+    $message->execute([$mid+1,$id,'outbound','manager','PRIVATE',json_encode(ConversationRecordClock::stamp([],$at+120))]);
+    $message->execute([$mid+2,$id,'inbound','customer','Бронируйте',json_encode(ConversationRecordClock::stamp([],$at+121))]);
+    $journal=['source_status'=>'present','payload_status'=>'copied','source_kind'=>'message','source_id'=>(string)$mid,
+        'project_key'=>'anytour','platform'=>'telegram','customer_key'=>$sold ? $id : (string)$id,'conversation_id'=>$id,
+        'source_created_at_unix'=>$at,'source_timestamp_basis'=>'canonical_recording_unix_v1',
+        'payload_sha256'=>hash('sha256',json_encode(['inbound','customer',$body,$meta],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES))];
+    $pdo->prepare("INSERT INTO modeled_conversion_stream_versions VALUES(?,'anytour','message',?,1,?,?)")
+        ->execute([$mid,$mid,$at+60,json_encode($journal)]);
+}
+calibrationCheck($retro()===['retro_closed'=>2,'retro_matched'=>2,'retro_sales'=>1,'retro_signals'=>1,'retro_signal_sales'=>1],
+    'signals use only immutable first questions, before both the manager reply and recorded result');
+foreach ([
+    'edited message'=>"UPDATE messages SET text='edited' WHERE id=80010",
+    'journal after cutoff'=>"UPDATE modeled_conversion_stream_versions SET observed_at_unix=".($at+120)." WHERE id=80010",
+    'access denied'=>"UPDATE modeled_conversion_profile_versions SET profile_json='{\"access_status\":\"denied\"}' WHERE id=8001",
+    'unbound outcome'=>"UPDATE lead_outcome_trip_bindings SET trip_id=NULL WHERE conversation_id=8001",
+    'changed trip boundary'=>"UPDATE manager_request_profiles SET boundary_message_id=80012 WHERE conversation_id=8001",
+    'premature outcome'=>"UPDATE lead_outcome_trip_bindings SET created_at='2026-01-01 00:00:00' WHERE conversation_id=8001",
+    'revised journal'=>"INSERT INTO modeled_conversion_stream_versions VALUES(90000,'anytour','message',80010,2,1,'{}')",
+    'earlier reply'=>"INSERT INTO messages VALUES(80009,8001,'outbound','manager','telegram','prior','{}')"
+] as $reason=>$change) {
+    $pdo->exec('SAVEPOINT original');
+    $pdo->exec($change);
+    $subset=$retro();
+    calibrationCheck($subset['retro_matched']===1 && $subset['retro_sales']===0 && $subset['retro_signals']===0,
+        'retrospective excludes '.$reason);
+    $pdo->exec('ROLLBACK TO original; RELEASE original');
+}
+$pdo->exec("UPDATE conversations SET lead_sale_date='".gmdate('Y-m-d',$at)."' WHERE id=8001");
+$sameDay=$pdo->query("SELECT * FROM conversations WHERE id=8001")->fetch(PDO::FETCH_ASSOC);
+$json=json_encode(SalesOutcomeTripBinding::outcome($sameDay),SalesOutcomeTripBinding::FLAGS);
+$pdo->prepare("UPDATE lead_outcome_trip_bindings SET outcome_json=?,outcome_sha256=? WHERE conversation_id=8001")
+    ->execute([$json,hash('sha256',$json)]);
+calibrationCheck($retro()['retro_matched']===1,'a sale date without time on the same day is ambiguous');

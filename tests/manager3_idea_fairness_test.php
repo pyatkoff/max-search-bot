@@ -20,6 +20,7 @@ $make=static function(int $id,?int $age,?int $rub,array $signal=[]) use ($now): 
 $old=$make(101,7200,null);
 $young=$make(1,360,100);
 fairCheck($old['sort']<$young['sort'],'a two-hour wait beats a six-minute inquiry with a positive estimate');
+fairCheck($make(3,360,9500)['sort']<$old['sort'],'a missing estimate never outranks every priced inquiry');
 fairCheck(!isset($make(1,899,100)['idea']['long_wait']) && $make(1,900,100)['idea']['long_wait']===true,
     'an exact fifteen-minute wait is marked');
 fairCheck(!isset($make(1,null,100)['idea']['long_wait']),'missing receipts never invent wait time');
@@ -88,3 +89,55 @@ for ($page=2;$page<=5;++$page) {
     fairCheck($stamp($many,$page-1)['ideas_revision']===$stamp($many,$page)['ideas_previous_revision'],
         'prior page fingerprint remains stable at page '.$page);
 }
+
+// A five-minute queue check is not a forecast of willingness to buy.
+$turn=static function(int $id,int $age,?string $interest, int $rub=100,array $extra=[],?int $last=null) use($make,$now):array {
+    return $make($id,$age,$rub,$extra+['input_at'=>$now-($last??$age),
+        'evidence'=>['id'=>$id,'at'=>$now-($last??$age),'interest'=>$interest]]);
+};
+$stale=[];
+foreach (['pause',null,'ping','price','booking'] as $i=>$type) {
+    $old=$turn(1000+$i,54*86400,$type,100000,['ghost_ready'=>true,'ready_to_book'=>$type==='booking']);
+    fairCheck(($old['idea']['backlog']??false) && $old['idea_next']==='review' && !$old['idea']['ghost']
+        && !isset($old['idea']['long_wait']) && !isset($old['idea']['profit']),'old case '.$i.' stays available without false urgency');
+    $stale[]=$old;
+}
+$live=[];
+foreach (range(1,12) as $i) $live[]=$turn($i,120,'request',2000-$i);
+[$sorted,$stats]=$select([...$stale,...$live]);
+fairCheck(array_slice($sorted,0,12)===range(1,12) && $stats['backlog_total']===5 && count($sorted)===17,
+    'backlog cannot take even the fifth place from live sales');
+fairCheck($turn(19,54*86400,'booking',7000,['ready_to_book'=>true],15)['idea']['since']===gmdate('Y-m-d\TH:i:s\Z',$now-15),
+    'a current decision supersedes a wait of several weeks');
+fairCheck($turn(18,30,'request',7000)['sort']<$turn(19,3600,'price',200)['sort'],
+    'a fresh qualified request beats an older objection');
+fairCheck($turn(18,30,'request',7000)['sort']<$turn(19,3600,'request',200)['sort'],
+    'a material difference in estimated value beats unbounded ageing within live requests');
+fairCheck(($turn(2,30,'pause')['idea']['backlog']??false) && ($turn(2,30,'decline')['idea']['backlog']??false),
+    'a pause and a refusal are not immediate sales calls');
+fairCheck(!isset($turn(9,65,'price')['idea']['backlog']) && $turn(9,65,'price')['idea']['action']==='check_offer',
+    'a fresh price objection is actionable');
+fairCheck($turn(3,60,'request',200,['support'=>true])['sort'][0]===0, 'travel emergency stays first');
+
+$written=strtotime('2026-12-24 23:00:00 Europe/Moscow');
+$midnight=strtotime('2026-12-26 00:00:00 Europe/Moscow');
+$dateCase=static function(string $text,int $readAt,int $since,bool $help=false) use($written): array {
+    $proof=Manager3IdeaInterest::evidence(['input_id'=>11,'input_text'=>$text,
+        'input_meta'=>json_encode(ConversationRecordClock::stamp([],$written))]);
+    return Manager3IdeaFeed::rank(['id'=>21,'manager_id'=>1],['needed'=>true,'restricted'=>false,'task_id'=>null,
+        'promise'=>false,'due'=>null,'since'=>$since],['input_id'=>11,'input_at'=>$written,'evidence'=>$proof,'support'=>$help],$readAt);
+};
+fairCheck(!isset($dateCase('24–25 декабря',$midnight-1,$written)['idea']['backlog'])
+    && isset($dateCase('24–25 декабря',$midnight,$written)['idea']['backlog']),'last calendar day includes the full Moscow day');
+fairCheck(!isset($dateCase('24–25 декабря 2027',$midnight,$written)['idea']['backlog'])
+    && !isset($dateCase('24–25 декабря',$midnight,$written,true)['idea']['backlog'])
+    && !isset($dateCase('24–25 декабря',$midnight,$midnight-10)['idea']['backlog'])
+    && !isset($dateCase('Думаем',$midnight,$midnight-10)['idea']['backlog']),
+    'a future trip, help or later handoff cannot be hidden by a historical fragment');
+$history=[];
+foreach (range(1,205) as $i) $history[]=$turn(10000+$i,8*86400+$i,'request');
+$inventory=[...$history,...$live];
+[$page1,$stats]=$select($inventory);
+$seen=[...$page1,...$select($inventory,2)[0],...$select($inventory,3)[0]];
+fairCheck(array_slice($seen,0,12)===range(1,12) && count(array_unique($seen))===217 && $stats['backlog_total']===205
+    && $stats['ideas_total']===217,'active and collapsed rows cross page boundaries without reordering or loss');

@@ -24,8 +24,14 @@ function publicManager3Feed(mixed $value): array
             $keys[]=$prefix.'_'.$name;
         }
     }
-    if (array_intersect_key($value,array_flip($keys))) {
-        foreach ($keys as $key) {
+    foreach ([$keys,
+        ['contextual','aged','backlog','pending_backlog','offer_reviews','top_replies','top_bookings','top_urgent',
+            'top_tasks','top_offers','top_other','top_old_waits','top_under_day'],
+        ['validation_recorded','validation_observations','validation_matched','validation_sales'],
+        ['retro_closed','retro_matched','retro_sales','retro_signals','retro_signal_sales'],
+    ] as $group) {
+        if (!array_intersect_key($value,array_flip($group))) continue;
+        foreach ($group as $key) {
             $count=$value[$key] ?? null;
             if (!is_int($count) || $count<0) return ['ok'=>false];
             $summary[$key]=$count;

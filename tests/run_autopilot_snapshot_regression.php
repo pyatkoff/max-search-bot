@@ -33,6 +33,11 @@ foreach (['first','unassigned'] as $prefix) {
     $feed+=[$prefix.'_total'=>11,$prefix.'_shown'=>7,$prefix.'_outside'=>1,$prefix.'_queued'=>7,
         $prefix.'_manual'=>2,$prefix.'_suspended'=>1,$prefix.'_unexplained'=>0];
 }
+$feed+=['contextual'=>22,'aged'=>10,'backlog'=>12,'pending_backlog'=>11,'offer_reviews'=>3,
+    'top_replies'=>6,'top_bookings'=>1,'top_urgent'=>1,'top_tasks'=>1,'top_offers'=>1,'top_other'=>0,
+    'top_old_waits'=>0,'top_under_day'=>8,'validation_recorded'=>0,'validation_observations'=>0,
+    'validation_matched'=>0,'validation_sales'=>0,'retro_closed'=>42,'retro_matched'=>4,'retro_sales'=>1,
+    'retro_signals'=>2,'retro_signal_sales'=>1];
 $extra=['customer'=>'PRIVATE FEED NAME','value_rub'=>812345,'context'=>['estimate'=>'PRIVATE FEED ESTIMATE']];
 $fixtures['production.json']['manager3_feed']=$feed+$extra;
 $pushDiagnostic=['schema'=>1,'manager_id'=>77,'browser_family'=>'Firefox','browser_major'=>145,'os_family'=>'macOS',
@@ -95,6 +100,10 @@ $cases=[
     ['private first reply list',['first_queued'=>['conversation_id'=>55]]+$feed,$failedFeed],
     ['missing reason in an otherwise valid set',array_diff_key($feed,['unassigned_manual'=>1]),$failedFeed],
     ['incomplete reconciliation',['first_total'=>11]+$legacyFeed,$failedFeed],
+    ['never publish exact ranked rows',['top_bookings'=>['PRIVATE FEED TEXT']]+$feed,$failedFeed],
+    ['incomplete real outcome comparison',array_diff_key($feed,['validation_matched'=>1]),$failedFeed],
+    ['incomplete retrospective',array_diff_key($feed,['retro_closed'=>1]),$failedFeed],
+    ['private retrospective text',['retro_matched'=>['text'=>'PRIVATE']]+$feed,$failedFeed],
     ['detected omissions',$anomaly+$extra,$anomaly],
     ['technical failure',$failedFeed+['error'=>'PRIVATE FEED ERROR'],$failedFeed],
     ['malformed status',['ok'=>1]+$feed,$failedFeed],

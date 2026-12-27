@@ -18,6 +18,7 @@ final class Manager3IdeaFeed
     private const SOON = 15 * 60;
     private const WAIT_RISK = 5 * 60;
     private const PROTECTED_WAIT = 15 * 60;
+    private const DAY = 86400;
 
     /** Keep one action and a private, deterministic sort key, never a cumulative customer score. */
     public static function rank(array $row, array $work, ?array $input, int $now, ?int $valueRub=null, bool $baseline=false): ?array
@@ -54,6 +55,16 @@ final class Manager3IdeaFeed
             $at = $due = null;
             $work['promise'] = false;
         }
+        // The first unresolved message measures service delay. The last real turn
+        // determines whether there is still a live sales opportunity.
+        $evidence=$input['evidence'] ?? null;
+        $latest=$input['input_at'] ?? $evidence['at'] ?? null;
+        $interest=isset($input['idea_preview']) || ($since!==null && $latest!==null && $since>$latest)
+            || ($latest!==null && $latest!==($evidence['at'] ?? null))
+            ? null : ($evidence['interest'] ?? null);
+        if ($latest!==null && $latest<=$now && $since!==null && $latest-$since>=self::DAY) $since=$latest;
+        $activity=max($since ?? 0,$latest ?? 0);
+        $age=$activity>0 && $activity<=$now ? $now-$activity : 0;
         $sol = $pending ? ($input['sol'] ?? null) : null;
         $code = $sol['reason_code'] ?? '';
         $action = $pending ? ($input['next_action'] ?? null) : null;
@@ -75,6 +86,25 @@ final class Manager3IdeaFeed
         // A later commitment never hides a new question. A thank-you cannot complete it.
         // Historical housekeeping cannot fill the whole page ahead of a live request.
         $backlog = $dueNow && $at < $now - Manager3IdeaObligations::ACTIVE_OVERDUE;
+        $quiet=$pending && !$support && !$booking && !$urgent
+            && (in_array($interest,['decline','pause'],true) || (!empty($input['courtesy']) && !$olderQuestion));
+        $expired=isset($evidence['end']) && $evidence['end']<=$now && $activity===$evidence['at']
+            && !isset($input['idea_preview']);
+        $stale=$pending && ($age>=7*self::DAY
+            || (!$support && !$booking && !$urgent && ($age>=3*self::DAY
+                || $expired || ($age>=self::DAY && in_array($interest,['price','ping'],true)))));
+        $currentTask=$task && $at!==null && $at>$now-7*self::DAY && $at<=$now+self::DAY;
+        if (($quiet || $stale || !$pending) && !$currentTask) {
+            // Still part of the complete paged inventory. Never promote this
+            // group via an old Ghost, a prior buying signal or a reserved slot.
+            return ['idea'=>['action'=>'review','reason'=>'review','ghost'=>false,'backlog'=>true],
+                'idea_next'=>'review','turn'=>null,'due'=>null,'task_id'=>$work['task_id'],
+                'sort'=>[20,-max($activity,$at ?? 0),(int)$row['id']]];
+        }
+        if ($quiet || $stale) {
+            $review=true;
+            $since=null;
+        }
         $useTask = $task && (!$pending || $review || (!$booking && !$support
             && (($dueNow && !$backlog) || ($soon && !$urgent))));
         $ghost = $pending && !$review && $assigned && ($input['ghost_ready'] ?? false);
@@ -97,6 +127,8 @@ final class Manager3IdeaFeed
         } else {
             $band = match (true) {
                 $support => 0, $booking => 1, $urgent => 3,
+                $age >= self::DAY => 6,
+                in_array($interest,['request','offer'],true) => 5,
                 $since !== null && $since <= $now - self::WAIT_RISK => 5, default => 6,
             };
             $why = match (true) {
@@ -113,6 +145,8 @@ final class Manager3IdeaFeed
                 $booking => 'check_booking',
                 $ghost && in_array($action, ['clarify','check_offer','prepare_selection'], true) => $action,
                 $turn === null => 'review',
+                !$urgent && $interest==='price' => 'check_offer',
+                !$urgent && $interest==='request' && !$review => 'prepare_selection',
                 default => 'reply',
             };
         }
@@ -120,16 +154,24 @@ final class Manager3IdeaFeed
         if ($at !== null) $idea['at'] = gmdate('Y-m-d\TH:i:s\Z', $at);
         if ($since !== null) $idea['since'] = gmdate('Y-m-d\TH:i:s\Z', $since);
 
-        // Use commission within the same waiting interval. No
-        // monetary override of emergencies, promises or the five-minute guard.
+        // Commercial work uses expected commission ahead of elapsed minutes.
+        // Protect a genuinely unanswered question, never a month-old transcript.
         $commercial = in_array($band,[1,5,6],true);
         if ($commercial && $valueRub !== null) $idea[$baseline ? 'baseline' : 'profit'] = true;
         // A task or model review changes what to do, never the underlying wait.
         // Preserve deadline order within tasks, while reserving a place for a real question.
-        $waiting = $pending && $since !== null && (empty($input['courtesy']) || $olderQuestion);
+        $waiting = $pending && $since !== null && $age<self::DAY && (empty($input['courtesy']) || $olderQuestion);
         $waitIntervals = $waiting ? intdiv(max(0,$now-$since),self::PROTECTED_WAIT) : 0;
         if ($waitIntervals > 0) $idea['long_wait'] = true;
-        $key = [$band, $useTask ? 0 : -$waitIntervals, $commercial ? -($valueRub ?? 0) : 0,
+        // A missing price must never outrank every measured sale. For an
+        // established wait use at most the general dialogue prior.
+        $sortValue=$valueRub;
+        if ($commercial && $waitIntervals>0 && $valueRub===null) {
+            require_once __DIR__.'/Manager3IdeaValue.php';
+            $sortValue=Manager3IdeaValue::general()['value_rub'];
+        }
+        $key = [$band, $commercial && $age>=self::DAY ? 1 : 0,
+            $commercial ? -($sortValue ?? 0) : 0,
             $useTask ? ($at ?? PHP_INT_MAX) : ($since ?? PHP_INT_MAX), $first ? 0 : 1,
             $backlog && !$useTask ? PHP_INT_MAX : ($at ?? PHP_INT_MAX), $work['promise'] ? 0 : 1,
             ($sol['priority'] ?? null) === 'low' ? 1 : 0,
@@ -235,8 +277,14 @@ final class Manager3IdeaFeed
         $work = Manager3IdeaObligations::read($pdo, $actor, $role, $rows, $now);
         $inputs = Manager3IdeaSignals::actionable($pdo,$actor,$rows,$role,$work);
         require_once __DIR__.'/Manager3IdeaValue.php';
-        $values = Manager3IdeaValue::forecasts($pdo, $rows, $inputs, $now, $settled);
         $reminders = Manager3IdeaReminders::read($pdo, $actor, $rows, $work, $now);
+        if ($role==='admin') $reminders+=Manager3IdeaReminders::team($pdo,$actor,$rows,$work,$now);
+        // Full-inventory checks and the offline evaluator cover every dialogue.
+        // On interactive reads price all possible actions before pagination,
+        // without rereading profiles of chats with nothing to show.
+        $candidates=$audit ? $rows : array_filter($rows,static fn(array $r)=>
+            !empty($work[$r['id']]['needed']) || isset($work[$r['id']]['task_id']) || isset($reminders[$r['id']]));
+        $values = Manager3IdeaValue::forecasts($pdo, $candidates, $inputs, $now, $settled);
         $ranked = [];
         foreach ($rows as $row) {
             $id = $row['id'];
@@ -246,6 +294,11 @@ final class Manager3IdeaFeed
             $entry = self::rank($row, $work[$id], $inputs[$id] ?? null, $now, $value,
                 ($forecast['source'] ?? null)==='baseline') ?? $reminders[$id] ?? null;
             if ($entry !== null) {
+                if (isset($entry['idea']['offer_at'])) {
+                    if (isset($settled[$id]) || !$forecast) continue;
+                    $entry['sort']=[8,-$value,$entry['sort'][1],(int)$id];
+                }
+                if (!empty($entry['idea']['baseline']) && !empty($forecast['contextual'])) $entry['idea']['contextual']=true;
                 if ($entry['turn']===null && isset($inputs[$id]['idea_preview'])) {
                     $entry['idea_preview']=$inputs[$id]['idea_preview'];
                 }

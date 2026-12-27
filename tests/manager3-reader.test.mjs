@@ -558,6 +558,50 @@ test('Ideas paging validates both slices, follows a shrinking queue and projects
   assert.equal(view.rows[0].id,102);
 });
 
+test('only explicit review rows can enter the Ideas backlog, including a partial last page',async()=>{
+  const live={...row(101),next_action:'reply',idea:{action:'reply',reason:'incoming',ghost:false,
+    contextual:true,baseline:true,probability:0.1}};
+  const review={...row(102),next_action:'review',idea:{action:'review',reason:'review',ghost:false,backlog:true}};
+  const response={...list(),ideas_page:2,ideas_pages:2,ideas_total:102,backlog_total:1,deferred_total:0,
+    conversations:[live,review]};
+  let result=response;
+  const f=fixture({ideas:()=>result});
+  assert.equal(await f.reader.list('all',undefined,true,2),true);
+  assert.deepEqual(f.views.at(-1).pagination,{page:2,pages:2,total:102,backlog:1,deferred:0});
+  assert.deepEqual(f.rows[1].idea,review.idea);
+  assert.equal(f.rows[0].idea.contextual,true);
+  assert.ok(!Object.hasOwn(f.rows[0].idea,'probability'));
+  for (const bad of [{backlog_total:-1},{backlog_total:'1'},{backlog_total:0},{backlog_total:2},
+    {backlog_total:103},{conversations:[review,live]},
+    {conversations:[live,{...review,next_action:'reply'}]},
+    ...[{action:'task'},{reason:'urgent'},{ghost:true},{long_wait:true}].map(patch=>
+      ({conversations:[live,{...review,idea:{...review.idea,...patch}}]}))]){
+    result={...response,...bad};
+    assert.equal(await f.reader.refreshIdeas(assert.fail,undefined,2),false);
+  }
+  result={...response,backlog_total:102,conversations:[{...review,id:103},review]};
+  assert.equal(await f.reader.refreshIdeas(v=>{assert.equal(v.pagination.backlog,102)},undefined,2),true);
+});
+
+test('sent offers accept a single UTC timestamp only for private review',async()=>{
+  const at='2026-12-20T08:03:00Z';
+  const sent={action:'check_offer',reason:'review',ghost:false,offer_at:at};
+  let summary=sent, next='review';
+  const f=fixture({ideas:()=>({...list(),conversations:[{...row(13),next_action:next,idea:summary}]})});
+  assert.equal(await f.reader.list('all',undefined,true),true);
+  assert.deepEqual(f.rows[0].idea,{action:'check_offer',reason:'review',ghost:false,offerAt:at});
+  for (const patch of [{at},{since:at},{day:'2026-12-20'},{reason:'urgent'},{action:'reply'},
+    {ghost:true},{long_wait:true},{backlog:true},{offer_at:'2026-12-35T08:03:00Z'}]) {
+    summary={...sent,...patch};
+    assert.equal(await f.reader.refreshIdeas(assert.fail),false);
+  }
+  next='reply';
+  summary=sent;
+  assert.equal(await f.reader.refreshIdeas(assert.fail),false);
+  summary={action:'check_offer',reason:'waiting',ghost:false};
+  assert.equal(await f.reader.refreshIdeas(v=>{assert.equal(v.rows[0].action,'reply')}),true);
+});
+
 test('Ideas admission is opt-in. The first read asks only for the selected server page', async () => {
   const legacy=fixture();
   assert.equal(legacy.reader.supportsIdeas(),false);
@@ -695,6 +739,31 @@ test('changes to Ghost or the deadline replace old rows. Returning to Dialogues 
   assert.equal(f.rows[0].id,21);
 });
 
+test('leaving a chat keeps only the last admitted Ideas rows and rejects expired access',async()=>{
+  const late=delayed();
+  let page=ideasPage(11,12),attempt=0;
+  const f=fixture({ideas:()=>page,conversation:({conversation_id:id})=>++attempt===1?late.promise:detail(id)});
+  await f.reader.list('all',undefined,true);
+  const [a,b]=f.rows;
+  const pending=f.reader.open(a);
+  assert.equal(f.reader.leaveChat({...a}),false);
+  assert.equal(f.reader.leaveChat(a),true);
+  late.resolve(detail(11));
+  assert.equal(await pending,false);
+  assert.equal(f.reader.isCurrent(a),false);
+  assert.equal(await f.reader.open(b),true);
+  page=ideasPage(13);
+  let newer;
+  assert.equal(await f.reader.refreshIdeas(v=>{newer=v.rows[0]}),true);
+  assert.equal(f.reader.leaveChat(b),true);
+  assert.equal(f.reader.isCurrent(b),false);
+  assert.equal(await f.reader.open(newer),true);
+  f.session.binding='x'.repeat(64);
+  assert.equal(f.reader.leaveChat(newer),false);
+  assert.deepEqual(f.views.at(-1),{state:'unavailable'});
+  assert.equal(await f.reader.open(newer),false);
+});
+
 test('Back during a transcript reload still accepts its exact row after the list replaced it', async () => {
   const pending=delayed(), details=[detail(11),pending.promise];
   const f=fixture({ideas:()=>ideasPage(11),conversation:()=>details.shift()});
@@ -755,6 +824,29 @@ test('manual navigation, newer refreshes, caller cancellation and revocation sup
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(applied,0);
     assert.equal(f.views.at(-1),view);
+  }
+});
+
+test('Ideas refresh deadlines keep only the current admission and ignore a late response',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:startTime});
+  for (const changed of [false,true]) {
+    const late=delayed();
+    let response=ideasPage(11);
+    const f=fixture({ideas:()=>response});
+    await f.reader.list('all',undefined,true);
+    const admitted=f.views.at(-1);
+    response=late.promise;
+    const pending=f.reader.refreshIdeas(assert.fail);
+    if (changed) f.session.generation++;
+    await advance(t,20000);
+    assert.equal(await pending,false);
+    late.resolve(ideasPage(12));
+    await advance(t,0);
+    if (changed) assert.deepEqual(f.views.at(-1),{state:'unavailable'});
+    else {
+      assert.equal(f.views.at(-1),admitted);
+      assert.equal(await f.reader.open(admitted.rows[0]),true);
+    }
   }
 });
 

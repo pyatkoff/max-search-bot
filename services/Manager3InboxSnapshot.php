@@ -124,6 +124,16 @@ final class Manager3InboxSnapshot
         } catch (Manager3IdeaChanged $changed) {
             if (Manager3ReadAccess::role($actor) !== $role) return null;
             throw $changed;
+        } catch (PDOException $failure) {
+            // A lock timeout or transaction retry is not a revoked session.
+            // Only an already admitted Ideas read with fresh identity/role
+            // confirmation may surface as temporarily unavailable (HTTP 503).
+            if ($ideas && isset($actor,$pdo,$role) && !$pdo->inTransaction()
+                && in_array((int)($failure->errorInfo[1] ?? 0),[1205,1213,3024],true)
+                && $sessionActor()===$actor && Manager3ReadAccess::role($actor)===$role) {
+                throw new Manager3IdeaChanged();
+            }
+            return null;
         } catch (Throwable $ignored) {
             return null;
         }

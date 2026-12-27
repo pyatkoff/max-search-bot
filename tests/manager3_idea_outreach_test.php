@@ -51,6 +51,13 @@ outreachCheck($db->reads===1 && count($first)===2,'bounded batch');
 outreachCheck($first[1]===['last_touch'=>$now-300,'early_interest'=>$now-400,'new_year'=>null,
     'early_sent'=>null,'holiday_sent'=>null,'review_sent'=>null], 'literal interest, no text or IDs');
 outreachCheck($first[2]['new_year']===$now-200 && $first[2]['review_sent']===$now-100,'holiday and asked review');
+$db->exec('PRAGMA query_only=ON');
+$day=86400;
+outreachCheck(Manager3IdeaOutreach::read($db,7,$rows,$now-300+$day-1,$day)===[],
+    'skip outreach history while the latest confirmed send is under 24 hours old');
+outreachCheck(Manager3IdeaOutreach::read($db,7,$rows,$now-300+$day,$day)===[1=>$first[1]],
+    'the one-day bound includes the exact second and preserves earlier contacts');
+$db->exec('PRAGMA query_only=OFF');
 $update = $db->prepare('UPDATE messages SET text=?,metadata_json=? WHERE id=1');
 foreach (['Хочу тур в РБ','РБ','Что такое раннее бронирование?', 'На прошлый Новый год ездили в Египет',
     'Не хочу раннее бронирование', 'Если будут туры на НГ, то, возможно, подумаю',

@@ -3,6 +3,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 require_once __DIR__.'/../services/Manager3IdeaValue.php';
+require_once __DIR__.'/../services/Manager3IdeaInterest.php';
 require_once __DIR__.'/../services/ArchiveResearchSemanticExtractor.php';
 
 final class IdeaValueDb extends PDO
@@ -166,6 +167,79 @@ $checked = $forecast($rows,$bad);
 valueCheck($checked[13]===$neutral && $checked[14]===$neutral && $checked[15]===$neutral && $checked[16]===$expected(0.0,'sol'),
     'zero from Sol and missing or stale input are distinguishable');
 
+$request = ['id'=>130,'at'=>$at,'interest'=>'request'];
+$requestEstimate = $expected($priors['concrete_request']) + ['contextual'=>true];
+$hasRequest = [13=>['evidence'=>$request]];
+valueCheck($forecast([$rows[13]],$hasRequest)===[13=>$requestEstimate],
+    'a current parameterized request refines the default prior without impersonating Sol');
+valueCheck($forecast([$rows[13]],$hasRequest,$at+7*86400)===[13=>$expected(0.025)+['aged'=>true]],
+    'a week-old request is capped by age, not counted as a content uplift');
+valueCheck($forecast([$rows[13]],$hasRequest,$at-1)===[13=>$neutral]
+    && $forecast([$rows[13]],[13=>['evidence'=>array_replace($request,['at'=>$at-1])]])===[13=>$neutral]
+    && $forecast([$rows[13]],[13=>['evidence'=>array_replace($request,['id'=>140])]])===[13=>$neutral],
+    'future, mismatched and foreign evidence is not admissible');
+valueCheck($forecast([$rows[13]],[13=>$inputs[13]+$hasRequest[13]])===[13=>$expected(0.83,'sol')]
+    && $forecast($one,[10=>['evidence'=>array_replace($request,['id'=>100])]])===[10=>$current[10]],
+    'private hints cannot displace admitted Sol or saved estimates');
+
+$pdo->exec('SAVEPOINT interest');
+$changeText = $pdo->prepare('UPDATE messages SET text=? WHERE id=130');
+$forTurn = static function(string $text) use($pdo,$changeText): array {
+    $changeText->execute([$text]);
+    $actual = $pdo->query('SELECT id input_id,text input_text,metadata_json input_meta FROM messages WHERE id=130')->fetch(PDO::FETCH_ASSOC);
+    return [13=>['evidence'=>Manager3IdeaInterest::evidence($actual)]];
+};
+foreach ([
+    'Добрый день! Ознакомилась. Думаем.'=>['pause',0.025],
+    'Да, очень дорогие варианты'=>['price',0.025],
+    'Дорого, можно что-то дешевле?'=>['request',$priors['concrete_request']],
+    'Пришлите туры в Египет на 9 ночей'=>['request',$priors['concrete_request']],
+    'Можно оплатить картой?'=>['offer',$priors['exact_offer_discussion']],
+    'Забронируйте этот тур'=>['booking',$priors['general_purchase_intent']],
+    'Спасибо, уже не актуально.'=>['decline',0.005],
+    '?'=>['ping',0.05],
+    'Спасибо!'=>['courtesy',0.05],
+    'Если мы поедем в Египет на 8 ночей, как оплатить?'=>[null,0.05],
+    '«Забронируйте» — это пример'=>[null,0.05],
+    '24–25 декабря'=>[null,0.05],
+] as $text=>[$kind,$p]) {
+    $turn = $forTurn($text);
+    $bound=$text==='24–25 декабря' ? ['end'=>strtotime('2027-12-26 00:00:00 Europe/Moscow')] : [];
+    valueCheck($turn[13]['evidence']===['id'=>130,'at'=>$at,'interest'=>$kind]+$bound,
+        'only bounded evidence leaves the text reader');
+    valueCheck($forecast([$rows[13]],$turn)===[13=>$expected($p)+($p===0.05?[]:['contextual'=>true])],
+        'context refines baseline for '.($kind ?? 'no signal'));
+}
+foreach ([['is_deleted'=>true],['is_bot'=>true],['forwarded'=>true],['type'=>'callback'],['linked_message'=>['type'=>'forward']]] as $meta) {
+    valueCheck(Manager3IdeaInterest::classify('Забронируйте тур',$meta)===null, 'indirect instructions ignored');
+}
+valueCheck(Manager3IdeaInterest::classify('Подберите тур'.str_repeat(' ',256).'не нужно',[])===null
+    && Manager3IdeaInterest::evidence(['input_id'=>130,'input_text'=>'Подберите тур','input_meta'=>'{}'])===null,
+    'a clipped reversal or missing receipt cannot grant positive interest');
+$pdo->exec("UPDATE conversations SET lead_stage_key='booking' WHERE id=13");
+$booking = $forTurn('Да, бронируем');
+valueCheck($forecast([$rows[13]],$booking,$at+86399)===[13=>$expected($priors['general_purchase_intent'])]
+    && $forecast([$rows[13]],$booking,$at+86400)===[13=>$expected($priors['concrete_request'])+['aged'=>true]],
+    'a booking stage has a bounded lifetime even with no later activity');
+$pause = $forTurn('Подумаем');
+valueCheck($forecast([$rows[13]],$pause)===[13=>$expected(0.025)+['contextual'=>true]],
+    'an explicit pause supersedes the booking stage');
+$pdo->exec("UPDATE conversations SET lead_stage_key='new' WHERE id=13");
+$turn = $forTurn($question);
+$answeredRow = [array_replace($rows[13],['latest_message_id'=>131])];
+$pdo->exec("INSERT INTO messages VALUES(131,13,'outbound','manager','Отправил варианты','max','{}')");
+valueCheck($forecast($answeredRow,$turn)===[13=>$requestEstimate] && $pdo->calls===1,
+    'an answered request can influence a baseline with no new query');
+$pdo->exec("UPDATE messages SET sender_type='ai' WHERE id=131");
+valueCheck($forecast($answeredRow,$turn)===[13=>$neutral], 'unverified handoff grants no older evidence');
+$pdo->exec("UPDATE messages SET sender_type='customer',direction='inbound',text='Другая поездка' WHERE id=131");
+valueCheck($forecast($answeredRow,$turn)===[13=>$neutral], 'a later customer turn invalidates the remembered request');
+$pdo->exec("INSERT INTO messages VALUES(101,10,'outbound','manager','Выслали','telegram','{}')");
+$after = [array_replace($rows[10],['latest_message_id'=>101])];
+valueCheck($forecast($after,[10=>['evidence'=>array_replace($request,['id'=>100])]])===[10=>$neutral],
+    'a prior saved price cannot be activated by baseline evidence after a reply');
+$pdo->exec('ROLLBACK TO interest; RELEASE interest');
+
 $pdo->exec('SAVEPOINT sold');
 $model->knownOperationalOutcome('journal:40',$at+10,$at+11,1);
 $packet['semantic_prediction'] = $model->finish(['early_forecast'=>['status'=>'early_assessment']]);
@@ -199,6 +273,7 @@ $pdo->exec('ROLLBACK TO next_turn; RELEASE next_turn');
 $pdo->exec("INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',130,'max','13','13',31,'scope_excluded')");
 valueCheck($read([$rows[13]],$inputs)===[], 'an excluded input cannot use the missing-profile fallback');
 valueCheck($forecast([$rows[13]],$inputs)===[13=>$neutral], 'an excluded input cannot contribute individual evidence');
+valueCheck($forecast([$rows[13]],$hasRequest)===[13=>$neutral], 'denied input cannot contribute contextual evidence');
 $pdo->exec("UPDATE modeled_conversion_profile_sources SET source_id=129 WHERE source_id=130;
             UPDATE conversations SET lead_stage_key='booking' WHERE id=13");
 valueCheck($forecast([$rows[13]],$inputs)===[13=>$neutral], 'denial in the same scope also blocks stage uplift and Sol');

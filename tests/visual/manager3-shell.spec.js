@@ -3411,7 +3411,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
   });
   await page.setViewportSize({width:1080,height:680});
   await page.goto(origin+'/manager3/');
-  const count=smartIdeas?.conversations.filter(row=>!row.defer_until).length??
+  const count=smartIdeas?.conversations.filter(row=>!row.defer_until && !row.idea?.backlog).length??
     inbox?.conversations.filter(row=>row.next_action!=='review' || row.queue_reason==='attachment').length??1;
   await expect(page.locator('.m3in-row')).toHaveCount(count);
   return {calls,errors,size};
@@ -3445,6 +3445,178 @@ async function openSmartIdeas(page,width) {
     smartIdeas.conversations=sameTurn?[earlier,updated,promise,restricted]:[promise,earlier,updated,restricted];
     await page.clock.fastForward(5100);
   }};
+}
+
+for (const width of [320,390,430,768,1440]) {
+  base('Manager3 Ideas separates the review backlog and reopens fresh demand at '+width,async({page},testInfo)=>{
+    await page.clock.install();
+    const row=(id,display_name,last_preview_text)=>({id,display_name,last_preview_text,
+      channel:id%2?'telegram':'max',project_key:'anytour',priority_reason:'recent'});
+    const review=(id,name,text)=>({...row(id,name,text),next_action:'review',recorded_at:'2026-11-02T08:43:00Z',
+      idea:{action:'review',reason:'review',ghost:false,backlog:true}});
+    const pending=[review(7,'Гость','Пока думаем.'),review(8,'Марк','24–25 декабря'),
+      review(9,'Алиса','?'),review(10,'Лев','Слишком дорого')];
+    const booking={...row(13,'Елена','Готовы бронировать. Как оплатить?'),next_action:'reply',
+      fresh_question:true,latest_message_id:13,
+      idea:{action:'check_booking',reason:'booking',ghost:false,baseline:true,contextual:true}};
+    const request={...row(12,'Павел','На двоих из Казани, с 5 по 12 марта. Какие варианты есть?'),
+      next_action:'reply',fresh_question:true,latest_message_id:12,
+      idea:{action:'prepare_selection',reason:'new_request',ghost:true,profit:true}};
+    const smartIdeas={ideas_page:1,ideas_pages:1,ideas_total:6,deferred_total:0,backlog_total:4,
+      conversations:[booking,request,...pending]};
+    const {calls,errors}=await openCoreInbox(page,null,{smartIdeas,question:pending[0].last_preview_text,messageAge:180000});
+    await page.setViewportSize({width,height:width>=768?900:844});
+    const rows=page.locator('.m3in-row'),search=page.locator('.m3in-search');
+    const reviewButton=page.getByRole('button',{name:'На разбор · 4'});
+    await expect(rows.locator('strong')).toHaveText(['Елена','Павел']);
+    await expect(page.locator('.m3in-page-info')).toContainText('Идей 2');
+    await expect(page.locator('.m3in-first')).toContainText('Оценка по переписке');
+    await expect(reviewButton).toHaveAttribute('aria-expanded','false');
+    await expect(reviewButton).toBeInViewport();
+    expect(await reviewButton.evaluate(b=>b.clientHeight>=44 && b.scrollWidth<=b.clientWidth+1)).toBe(true);
+    await bounded(page);
+    await testInfo.attach('ideas-focus-'+width,{body:await page.screenshot(),contentType:'image/png'});
+    await rows.last().press('ArrowDown');
+    await expect(reviewButton).toBeFocused();
+    await reviewButton.press('Enter');
+    await expect(reviewButton).toHaveAttribute('aria-expanded','true');
+    await expect(rows).toHaveCount(6);
+    await expect(page.locator('.m3in-reply')).toHaveCount(2);
+    await expect(rows.nth(2)).not.toContainText(/Долго ждёт|Ответить туристу|ждёт с/);
+    await reviewButton.press('ArrowDown');
+    await expect(rows.nth(2)).toBeFocused();
+    await rows.nth(2).press('ArrowUp');
+    await reviewButton.press('Space');
+    await expect(rows).toHaveCount(2);
+    await search.fill('думаем');
+    await expect(rows.locator('strong')).toHaveText(['Гость']);
+    await expect(page.locator('.m3in-reply')).toHaveCount(0);
+    await search.fill('');
+    await expect(rows).toHaveCount(2);
+    expect(calls.map(x=>x[0])).toEqual(['session','ideas']);
+    smartIdeas.conversations=pending;
+    smartIdeas.ideas_total=4;
+    await page.clock.fastForward(5100);
+    await expect(rows).toHaveCount(0);
+    await expect(page.locator('.m3in-first')).toHaveCount(0);
+    await expect(page.locator('.m3in-notice')).toContainText('Актуальных идей пока нет');
+    await expect(reviewButton).toBeVisible();
+    await testInfo.attach('ideas-quiet-'+width,{body:await page.screenshot(),contentType:'image/png'});
+    await reviewButton.click();
+    await expect(rows).toHaveCount(4);
+    await bounded(page);
+    await testInfo.attach('ideas-review-'+width,{body:await page.screenshot(),contentType:'image/png'});
+    if (width===390) {
+      await rows.first().click();
+      await expect(page.locator('.m3in-history')).toContainText('Пока думаем.');
+      await page.locator('.m3in-back').click();
+      await expect(page.locator('.m3in-return')).toContainText('Гость');
+      await expect(reviewButton).toHaveAttribute('aria-expanded','true');
+      await expect.poll(()=>calls.filter(([action])=>action==='ideas').length).toBe(3);
+    }
+    await reviewButton.click();
+    await expect(rows).toHaveCount(0);
+    if (width===768) {
+      await expect(page.locator('.m3in-chat')).toContainText('Откройте «На разбор»');
+      Object.assign(smartIdeas,{conversations:[],ideas_total:0,backlog_total:0});
+      await page.clock.fastForward(5100);
+      await expect(reviewButton).toHaveCount(0);
+      await expect(page.locator('.m3in-chat')).not.toContainText('На разбор');
+      await expect(page.locator('.m3in-notice')).toContainText('Пока нет новых идей');
+    }
+    smartIdeas.conversations=[{...booking,id:7,display_name:'Гость'},...pending.slice(1)];
+    smartIdeas.ideas_total=4;
+    smartIdeas.backlog_total=3;
+    await page.clock.fastForward(5100);
+    await expect(rows.locator('strong')).toHaveText(['Гость']);
+    await expect(rows).toContainText('Готовы бронировать');
+    await expect(page.locator('.m3in-page-info')).toContainText('Идей 1');
+    await expect(page.getByRole('button',{name:'На разбор · 3'})).toHaveAttribute('aria-expanded','false');
+    if (width===320) {
+      await page.emulateMedia({colorScheme:'dark',reducedMotion:'reduce'});
+      await page.setViewportSize({width,height:360});
+      await search.fill('дорого');
+      const found=page.getByRole('button',{name:'На разбор · 1'});
+      await expect(found).toHaveAttribute('aria-expanded','true');
+      await expect(rows.locator('strong')).toHaveText(['Лев']);
+      await expect(rows).toBeInViewport();
+      await expect(page.locator('body')).toHaveCSS('background-color','rgb(33, 33, 33)');
+      await bounded(page);
+      await testInfo.attach('ideas-search-dark-320',{body:await page.screenshot(),contentType:'image/png'});
+      await found.click();
+      await expect(rows).toHaveCount(0);
+      await search.fill('декабря');
+      await expect(rows.locator('strong')).toHaveText(['Марк']);
+      await page.setViewportSize({width:844,height:390});
+      await expect(rows).toBeInViewport();
+      await bounded(page);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 Ideas sent offers remain private reviews even next to a fresh price objection',async({page},testInfo)=>{
+  await page.clock.install();
+  const sent={id:7,display_name:'Оксана',channel:'telegram',project_key:'anytour',priority_reason:'recent',
+    next_action:'review',last_preview_text:'Отправила два варианта с вылетом в пятницу.',
+    idea:{action:'check_offer',reason:'review',ghost:false,offer_at:'2026-12-25T13:15:00Z'}};
+  const incoming={...sent,id:8,display_name:'Никита',channel:'max',latest_message_id:8,
+    fresh_question:true,next_action:'reply',last_preview_text:'Дорого. Можно дешевле на те же даты?',
+    idea:{action:'check_offer',reason:'incoming',ghost:false}};
+  const {calls,errors}=await openCoreInbox(page,null,{smartIdeas:{conversations:[incoming,sent]}});
+  await page.setViewportSize({width:390,height:640});
+  const entries=page.locator('.m3in-entry');
+  await expect(entries.first()).toContainText('Проверить предложение');
+  await expect(entries.first().locator('.m3in-reply')).toBeVisible();
+  await expect(entries.last()).toContainText('Проверить отправленную подборку');
+  await expect(entries.last()).toContainText(/25\s+дек.*16:15 МСК нет ответа на предложение/);
+  await expect(entries.last().locator('.m3in-reply,.m3in-long-wait,.m3in-ready')).toHaveCount(0);
+  await bounded(page);
+  await testInfo.attach('ideas-offer-390',{body:await page.screenshot(),contentType:'image/png'});
+  await entries.last().locator('.m3in-more').click();
+  await expect(page.locator('.m3in-sheet')).toContainText('Проверить отправленную подборку');
+  await expect(page.locator('.m3in-sheet .m3in-decide')).toHaveCount(0);
+  expect(calls.map(x=>x[0])).toEqual(['session','ideas']);
+  expect(errors).toEqual([]);
+});
+
+for (const mode of ['Back','Refresh']) {
+  base('Manager3 Ideas keeps the admitted list on a slow '+mode+' and revokes it on denial',async({page})=>{
+    const {rows,errors,calls}=await openSmartIdeas(page,390);
+    let release,started;
+    const slow=new Promise(done=>{release=done});
+    const pending=new Promise(done=>{started=done});
+    if (mode==='Back') {
+      await rows.first().click();
+      await expect(page.locator('.m3in-history')).toBeVisible();
+    }
+    const original=await rows.first().elementHandle();
+    await page.route('**/manager/manager3-read.php',async route=>{
+      if (route.request().postDataJSON().action!=='ideas') return route.fallback();
+      started();
+      await slow;
+      await route.fulfill({status:503,headers:{'Cache-Control':'no-store'},json:{ok:false}});
+    },{times:1});
+    try {
+      await page.locator(mode==='Back'?'.m3in-back':'.m3in-refresh').click();
+      await pending;
+      await expect(rows).toHaveCount(3);
+      await expect(rows.first()).toBeVisible();
+      await expect(page.locator('.m3in-history')).toHaveCount(0);
+      await expect(page.locator('.m3in-notice')).not.toContainText('Обновляем диалоги');
+    } finally {release()}
+    await expect(page.locator('.m3in-notice')).toContainText('Повторяем');
+    await expect(rows.first()).toBeVisible();
+    await page.clock.fastForward(5100);
+    await expect(page.locator('.m3in-notice')).toBeEmpty();
+    expect(await original.evaluate(node=>node.isConnected)).toBe(true);
+    expect(calls.filter(([action])=>action==='ideas')).toHaveLength(2);
+    await page.route('**/manager/manager3-read.php',route=>route.fulfill({status:403,json:{ok:false}}),{times:1});
+    await page.locator('.m3in-refresh').click();
+    await expect(rows).toHaveCount(0);
+    await expect(page.locator('.m3in-empty')).toContainText('Просмотр закрыт');
+    expect(errors).toEqual([]);
+  });
 }
 
 async function openPagedIdeas(page,width) {
