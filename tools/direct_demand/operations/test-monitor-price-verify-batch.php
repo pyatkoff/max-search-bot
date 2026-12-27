@@ -31,7 +31,7 @@ class PromotedHotelPriceWriter {
     }
 }
 foreach(['monitor-price-after-collection.php'=>['hook_attempt_photo','hook_attempt_telegram_caption','hook_attempt_post_readback'],
-         'monitor-price-delivery.php'=>['delivery_reason','delivery_guard','delivery_telegram_refusal','delivery_confirm_telegram','delivery_verify_batch']] as $file=>$names){
+         'monitor-price-delivery.php'=>['delivery_reason','delivery_guard','delivery_telegram_refusal','delivery_confirm_telegram','delivery_expired_empty_pending_plan','delivery_retire_expired_empty_pending','delivery_verify_batch']] as $file=>$names){
     $source=file_get_contents(__DIR__.'/'.$file);
     foreach($names as $name){
         $start=strpos($source,'function '.$name.'(');
