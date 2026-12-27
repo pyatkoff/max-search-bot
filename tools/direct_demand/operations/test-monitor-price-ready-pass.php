@@ -54,6 +54,19 @@ foreach(['state'=>'revoked','scope'=>'native-top500-price','max_post_writes'=>1,
 $bad=$handoff;$bad['body']='PRICE_NATIVE_POLICY '.json_encode($policy,JSON_THROW_ON_ERROR);
 ready_reject(fn()=>price_ready_pass_permit($bad,$main,$binding,$now));
 $bad=$handoff;$bad['body'].="\n".$line;ready_reject(fn()=>price_ready_pass_permit($bad,$main,$binding,$now));
+// Native scope proof allows only a verified unchanged publisher release at an actual new ref.
+$scopeFiles=['.github/workflows/price-ready-independent.yml'=>str_repeat('4',64),'scripts/deploy/native_ready_writer.py'=>str_repeat('2',64),'scripts/deploy/price_publication.sh'=>str_repeat('5',64),'scripts/deploy/price_publisher_relay.py'=>str_repeat('6',64),'scripts/deploy/price_ready_relay.py'=>str_repeat('3',64)];
+$scopeDigest=price_ready_pass_digest($scopeFiles);
+$scopedBinding=$binding+['source_scope_sha256'=>$scopeDigest,'installed_bundle'=>str_repeat('1',64),'installed_writer'=>str_repeat('2',64),'installed_relay'=>str_repeat('3',64)];
+$actualHead=str_repeat('c',40);
+$scopedMain=['object'=>['sha'=>$actualHead],'price_scope'=>['kind'=>'ready-native-scoped-v1','head'=>$actualHead,'scope_sha256'=>$scopeDigest,'bundle'=>str_repeat('1',64),'files'=>$scopeFiles]];
+monitor_price_require(price_ready_pass_permit($handoff,$scopedMain,$scopedBinding,$now)===$now+1000,'unrelated_main_change_with_same_scope');
+ready_reject(fn()=>price_ready_pass_permit($handoff,$scopedMain,$binding,$now));
+foreach(['head','scope_sha256','bundle'] as $field){$bad=$scopedMain;$bad['price_scope'][$field]=str_repeat('f',64);ready_reject(fn()=>price_ready_pass_permit($handoff,$bad,$scopedBinding,$now));}
+$bad=$scopedMain;$bad['price_scope']['files']['scripts/deploy/native_ready_writer.py']=str_repeat('f',64);ready_reject(fn()=>price_ready_pass_permit($handoff,$bad,$scopedBinding,$now));
+$bad=$scopedMain;unset($bad['price_scope']);ready_reject(fn()=>price_ready_pass_permit($handoff,$bad,$scopedBinding,$now));
+$bad=$handoff;$bad['body']=str_replace('"active"','"revoked"',$line);ready_reject(fn()=>price_ready_pass_permit($bad,$scopedMain,$scopedBinding,$now));
+ready_reject(fn()=>price_ready_pass_permit($handoff,$scopedMain,$scopedBinding,$now+1000));
 // A READY pass retains the native state and per-address unknown receipts.
 $state=['schema'=>1,'pending'=>null,'nightly_cycle'=>['state'=>'started','collector_run_id'=>'old'],
     'telegram_pending'=>[$tv=>['operation'=>'exact-old']], 'holds'=>[$tv=>['operation'=>'old-max']]];
