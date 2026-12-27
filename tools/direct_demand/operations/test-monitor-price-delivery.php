@@ -629,3 +629,21 @@ hook_need(delivery_expired_empty_pending_plan($altered,$tv,$row['posts']['telegr
 $altered=$emptyState;$altered['telegram_verify'][$tv]=['due'=>$expireAt];
 hook_need(delivery_expired_empty_pending_plan($altered,$tv,$row['posts']['telegram'],$emptyRaw,'old',$expireAt)===null,'active_ticket_retired');
 echo "Expired exact empty Telegram intent retires without delivery credit; missing or changed records refused\n";
+
+// A missing historical child is still UNKNOWN. Two positively identified
+// expired operations may leave the active pending queue without inventing
+// a no-write terminal, only when independent current price and preimage proof exists.
+$qNow=strtotime('2026-12-27T04:53:00Z');$qTv=82212;$qUrl='https://t.me/any_toour/887';$qRecord=str_repeat('a',64);$qOp='commercial-monitor-price-h82212-'.$qRecord;
+$qPending=['operation'=>$qOp,'manifest_hash'=>str_repeat('c',64),'receipt_sha256'=>str_repeat('d',64),'plan'=>['url'=>$qUrl,'version_id'=>35967,'old'=>str_repeat('1',64),'target'=>str_repeat('2',64)],'mark'=>['record_id'=>$qRecord,'price'=>188045,'observed_at'=>'2026-12-19T14:18:37Z'],'until'=>1797734870];
+$qState=['schema'=>1,'pending'=>null,'completed'=>[],'telegram_pending'=>[$qTv=>$qPending],'telegram_confirmed'=>[],'telegram_verify'=>[],'holds'=>[$qTv=>['operation'=>'other-max-operation']]];
+$qNew=['tourvisor_hotel_id'=>$qTv,'record_id'=>str_repeat('b',64),'price'=>178348,'observed_at'=>'2026-12-27T04:21:55Z','offer'=>['expiresAt'=>'2026-12-28T04:21:55Z']];
+$qEvidence=['child_missing'=>true,'active_or_unknown'=>0,'old_public_and_registry'=>true,'live_xml'=>true,'new_child_missing'=>true];
+$qNext=delivery_quarantine_legacy_pending_plan($qState,$qTv,$qUrl,$qNew,$qEvidence,$qNow);
+hook_need(is_array($qNext)&&!isset($qNext['telegram_pending'][$qTv])&&$qNext['telegram_quarantine'][$qOp]['original']===$qPending&&$qNext['telegram_quarantine'][$qOp]['status']==='historical_unknown_missing_child'&&$qNext['telegram_confirmed']===[]&&!isset($qNext['telegram_abandoned'])&&$qNext['holds']===$qState['holds'],'unknown_not_preserved');
+foreach($qEvidence as $k=>$v){$bad=$qEvidence;$bad[$k]=is_bool($v)?false:1;hook_need(delivery_quarantine_legacy_pending_plan($qState,$qTv,$qUrl,$qNew,$bad,$qNow)===null,'unsafe_quarantine_evidence');}
+foreach(['record_id'=>$qRecord,'observed_at'=>'2026-12-18T14:18:37Z','price'=>0,'tourvisor_hotel_id'=>999,'offer'=>['expiresAt'=>'2026-12-26T04:21:55Z']] as $k=>$v){$bad=$qNew;$bad[$k]=$v;hook_need(delivery_quarantine_legacy_pending_plan($qState,$qTv,$qUrl,$bad,$qEvidence,$qNow)===null,'unsafe_quarantine_replacement');}
+foreach(['version_id'=>35968,'url'=>'https://t.me/any_toour/888'] as $k=>$v){$bad=$qState;$bad['telegram_pending'][$qTv]['plan'][$k]=$v;hook_need(delivery_quarantine_legacy_pending_plan($bad,$qTv,$qUrl,$qNew,$qEvidence,$qNow)===null,'unsafe_quarantine_preimage');}
+$bad=$qState;$bad['telegram_verify'][$qTv]=['due'=>$qNow];hook_need(delivery_quarantine_legacy_pending_plan($bad,$qTv,$qUrl,$qNew,$qEvidence,$qNow)===null,'active_verify_quarantined');
+$bad=$qState;$bad['telegram_pending'][$qTv]['until']++;hook_need(delivery_quarantine_legacy_pending_plan($bad,$qTv,$qUrl,$qNew,$qEvidence,$qNow)===null,'unknown_intent_outside_exact_review');
+hook_need(delivery_quarantine_legacy_pending_plan($qNext,$qTv,$qUrl,$qNew,$qEvidence,$qNow)===null,'quarantine_not_idempotent');
+echo "Two exact historic unknown intents can leave the pending queue without claiming old delivery or clearing other holds\n";
