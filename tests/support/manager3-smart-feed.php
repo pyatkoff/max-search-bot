@@ -245,6 +245,47 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('Review direct packages by expected commission, never quote private totals or revive expired trips',
         array_keys($direct)===[405,401,406] && $direct===$team &&
         $direct[405]===['action'=>'check_offer','reason'=>'review','ghost'=>false,'offer_at'=>gmdate('Y-m-d\TH:i:s\Z',$now-2*$day)]);
+    require_once dirname(__DIR__,2).'/services/DialogueReviewReadService.php';
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN updated_at VARCHAR(19)");
+    $family=str_repeat('a',32);
+    $key=static fn()=>str_repeat('k',32);
+    $reader=new DialogueReviewReadService($pdo,static fn()=>$now,$key);
+    $inventory=$reader->inventory(2,$family);
+    $cursor=$inventory['manager3_ideas']['start_cursor']??null;
+    preparedReplyCheck('A current admin can explicitly request an Ideas audit without changing inventory order',
+        is_string($cursor) && array_column($inventory['dialogues'],'dialogue_id')===array_map('strval',range(400,408)));
+    $ideas=$reader->inventory(2,$family,['cursor'=>$cursor]);
+    $byId=array_column($inventory['dialogues'],null,'dialogue_id');
+    preparedReplyCheck('The audit returns only ordinary inventory fields in live admin order, never task or financial details',
+        $ideas['dialogues']===[$byId[405],$byId[401],$byId[406]] && $ideas['coverage']['order']==='manager3_ideas'
+        && $ideas['coverage']['positions']===[1,2,3] && !$ideas['coverage']['inventory_traversal_exhausted_within_id_fence']
+        && !$ideas['has_more'] && $ideas['next_cursor']===null && !isset($ideas['manager3_ideas']));
+    $rejected=static function(callable $read):bool {
+        try { $read(); } catch (DialogueReviewReadException $e) { return in_array($e->reason,['stale_cursor','forbidden'],true); }
+        return false;
+    };
+    $history=new DialogueReviewReadService($pdo,static fn()=>$now,$key,null,true);
+    $future=new DialogueReviewReadService($pdo,static fn()=>$now+DialogueReviewReadService::CURSOR_TTL+1,$key);
+    preparedReplyCheck('The audit is scoped to the current grant and signed cursor lifetime',
+        $rejected(fn()=>$reader->inventory(2,str_repeat('b',32),['cursor'=>$cursor]))
+        && $rejected(fn()=>$reader->inventory(1,$family,['cursor'=>$cursor]))
+        && $rejected(fn()=>$history->inventory(2,$family,['cursor'=>$cursor]))
+        && $rejected(fn()=>$future->inventory(2,$family,['cursor'=>$cursor])));
+    $seed(1,'working',1,'Подберите тур на двоих',null,str_replace('230','550',$package));
+    $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json)
+        VALUES(102,1,'inbound','customer','Можно оплатить?','telegram',".$pdo->quote($stamp($now-5)).")");
+    $preceding=array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),'id');
+    $partial=$reader->inventory(2,$family,['cursor'=>$cursor,'limit'=>2]);
+    preparedReplyCheck('An excluded native dialogue leaves a gap instead of promoting a later row',
+        (int)$preceding[0]===1 && $partial['coverage']['positions']===[2] && $partial['dialogues']===[$byId[405]]);
+    $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id=1");
+    foreach(range(421,431) as $cid) $seed($cid,'working',1,'Подберите тур на двоих',null,$package);
+    $ordered=array_map('strval',array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),'id'));
+    $ten=$reader->inventory(2,$family,['cursor'=>$cursor,'limit'=>50]);
+    preparedReplyCheck('Repeated reads recompute live order and stop at ten even with a larger inventory limit',
+        count($ordered)>10 && $ten['coverage']['positions']===range(1,10)
+        && array_column($ten['dialogues'],'dialogue_id')===array_slice($ordered,0,10));
+    $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 421 AND 431");
     $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 405 AND 408");
     $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json)
         VALUES(40102,401,'inbound','customer','Можно оплатить?','telegram',".$pdo->quote($stamp($now-5)).")");
