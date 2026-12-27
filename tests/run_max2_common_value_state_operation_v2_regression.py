@@ -276,6 +276,20 @@ class FiniteCarrierTests(unittest.TestCase):
                 self.assertEqual(f.run()['reason'], 'ACCEPTED_CATALOG_READER_REQUIRED')
                 self.assertEqual(f.calls, [])
 
+    def test_exact_supplement190_only_no_resealed_or_unreviewed_map(self):
+        self.assertTrue(M.permitted_source(M.SUPPLEMENT_190))
+        self.assertFalse(M.permitted_source('resources/max2-common-v2/supplement-v191.json'))
+        f = self.fixture('status', state('collect', activation()))
+        path = f.root / M.SUPPLEMENT_190
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw = b'{"binding_count":190}\\n'
+        path.write_bytes(raw)
+        f.manifest['files'][M.SUPPLEMENT_190] = M.sha(raw)
+        f.seal()
+        f.select('status')
+        self.assertEqual(f.run()['reason'], 'ACCEPTED_OWNER_SUPPLEMENT_REQUIRED')
+        self.assertEqual(f.calls, [])
+
     def test_accepted_sidecar_bytes_cannot_be_synthesized(self):
         f = self.fixture('activate')
         raw = (f.root / M.SIDECAR).read_bytes().replace(b'14708309343', b'14708309344')
