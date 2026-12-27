@@ -830,6 +830,48 @@ function delivery_partial_telegram_caption_matches(array $publication,array $row
     return false;
 }
 
+// Same-publication technical versions are not manual caption changes.
+// Require the original complete receipt and identical current visible content;
+// every intervening version (bounded, all sent) must preserve the identity.
+// Caller still performs live preflight immediately before the ordinary editor.
+function delivery_lineage_photo_signature(array $snapshot):string {
+    $media=$snapshot['attachments']??[];$m=is_array($media)?($media[0]??[]):[];$id=is_array($m)?($m['photo_id']??$m['file_unique_id']??null):null;
+    return is_array($media)&&count($media)===1&&is_array($m)&&($m['type']??null)==='image'&&is_string($id)&&preg_match('/^[A-Za-z0-9_-]+$/D',$id)===1
+        ? (string)($m['provider']??'').':'.$id : '';
+}
+function delivery_same_caption_lineage_receipt(array $p,array $row,array $child,string $button,string $photo):?array {
+    $tv=$row['tourvisor_hotel_id']??null;$s=$p['snapshot']??[];$rId=$s['metadata']['monitor_price_record_id']??null;
+    if(!is_int($tv)||!is_string($rId)||preg_match('/^[a-f0-9]{64}$/D',$rId)!==1||!is_string($s['text']??null)
+        ||($child['complete']??false)!==true||isset($child['terminal'])
+        ||($child['operation']??null)!=='commercial-monitor-price-h'.$tv.'-'.$rId
+        ||($child['feed_binding']??null)!==($row['feed_binding']??null)
+        ||($p['project_key']??null)!=='anytour'||($p['platform']??null)!=='telegram'||($p['state']??null)!=='sent'
+        ||($s['post_url']??null)!==($row['posts']['telegram']??null)||$button===''||$photo==='')return null;
+    $matched=[];
+    foreach($child['posts']??[] as $entry){$r=$entry['receipt']??[];if(($r['platform']??null)==='telegram')$matched[]=[$entry,$r];}
+    if(count($matched)!==1)return null;[$entry,$r]=$matched[0];
+    $from=$r['version_id']??null;$to=(int)($p['version_id']??0);
+    if(($entry['state']??null)!=='confirmed'||($r['body_photo_button_verified']??null)!==true||($r['existing_message_reused']??null)!==true
+        ||($r['publication_id']??null)!==(int)($p['publication_id']??0)||($r['message_id']??null)!==($p['external_message_id']??null)
+        ||($r['post_url']??null)!==$s['post_url']||($r['text']??null)!==$s['text']||($r['text_sha256']??null)!==hash('sha256',$s['text'])
+        ||($r['button_url']??null)!==$button||($r['photo_signature']??null)!==$photo
+        ||($r['monitor_price']['tourvisor_hotel_id']??null)!==$tv||($r['monitor_price']['record_id']??null)!==$rId
+        ||!is_int($from)||$from<=0||$to<=$from)return null;
+    return ['publication_id'=>(int)$p['publication_id'],'from'=>$from,'to'=>$to,'text'=>$s['text'],'url'=>$s['post_url'],'record'=>$rId,'photo'=>$photo];
+}
+function delivery_same_caption_lineage_versions(array $proof,array $versions,Closure $photo):bool {
+    if(count($versions)<2||count($versions)>24)return false;
+    $last=0;
+    foreach($versions as $v){$id=$v['id']??null;$s=$v['snapshot']??null;
+        if(!is_int($id)||$id<=$last||!is_array($s)||($v['state']??null)!=='sent'||($v['publication_id']??null)!==$proof['publication_id']
+            ||($v['claim_token']??null)!==null||($v['claimed_at']??null)!==null
+            ||($s['text']??null)!==$proof['text']||($s['post_url']??null)!==$proof['url']
+            ||($s['metadata']['monitor_price_record_id']??null)!==$proof['record']||$photo($s)!==$proof['photo'])return false;
+        $last=$id;
+    }
+    return $versions[0]['id']===$proof['from']&&$last===$proof['to'];
+}
+
 /** Historical global hold with a proven MAX-only, closed-MAX/confirmed-Telegram, or no-write child.
  * An uncertain MAX write is not replayed or cleared. It never grants a copy
  * edit. Only a different new original Telegram operation may be admitted. */

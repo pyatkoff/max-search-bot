@@ -101,6 +101,24 @@ $bad=$captionChild;$bad['posts'][0]=$oldChild['posts'][0];hook_need(!delivery_pa
 $bad=$captionChild;$bad['posts'][1]['state']='provider_response_recorded';hook_need(!delivery_partial_telegram_caption_matches($current,$row,$bad),'unconfirmed_caption_admitted');
 $bad=$captionChild;$bad['feed_binding']['tourvisor_hotel_id']=1;hook_need(!delivery_partial_telegram_caption_matches($current,$row,$bad),'mismatched_caption_binding_admitted');
 $bad=$captionChild;$bad['posts'][1]['receipt']['text']='changed';hook_need(!delivery_partial_telegram_caption_matches($current,$row,$bad),'incorrect_caption_receipt_admitted');
+// Real technical version drift: current visible terms, button, photo and record unchanged.
+$complete=$captionChild;$complete['complete']=true;$complete['posts'][1]['receipt']['button_url']='button';
+$versioned=$current;$versioned['version_id']=4;
+$lineage=delivery_same_caption_lineage_receipt($versioned,$row,$complete,'button','photo');
+hook_need(is_array($lineage)&&$lineage['from']===2&&$lineage['to']===4,'exact_lineage_receipt_blocked');
+$versions=[['id'=>2,'publication_id'=>10,'state'=>'sent','snapshot'=>$current['snapshot']],['id'=>4,'publication_id'=>10,'state'=>'sent','snapshot'=>$versioned['snapshot']]];
+$photo=static fn(array $s)=>$s['photo_signature']??'photo';
+hook_need(delivery_same_caption_lineage_versions($lineage,$versions,$photo),'unchanged_versions_blocked');
+$changed=$versions;$changed[0]['snapshot']['text']='manual';
+hook_need(!delivery_same_caption_lineage_versions($lineage,$changed,$photo),'manual_prior_admitted');
+$changed=$versions;array_splice($changed,1,0,[['id'=>3,'publication_id'=>10,'state'=>'sent','snapshot'=>array_replace($current['snapshot'],['text'=>'changed then reverted'])]]);
+hook_need(!delivery_same_caption_lineage_versions($lineage,$changed,$photo),'intervening_manual_admitted');
+$changed=$versions;$changed[1]['snapshot']['photo_signature']='other';
+hook_need(!delivery_same_caption_lineage_versions($lineage,$changed,$photo),'photo_drift_admitted');
+$changed=$versions;$changed[1]['claim_token']='active';
+hook_need(!delivery_same_caption_lineage_versions($lineage,$changed,$photo),'active_claim_admitted');
+hook_need(delivery_same_caption_lineage_receipt($versioned,$row,$complete,'wrong','photo')===null,'button_drift_admitted');
+hook_need(delivery_same_caption_lineage_receipt($versioned,$row,$complete,'button','wrong')===null,'wrong_photo_admitted');
 $bad=$oldChild;$bad['posts'][0]['plan']['platform']='telegram';$bad['posts'][0]['plan']['post_url']=$row['posts']['telegram'];
 $badHold=$oldHold;$badHold['evidence_sha256']=monitor_hook_attempt_evidence_hash($bad);
 hook_need(delivery_independent_original_proof($tv,$badHold,$bad)===null,'unknown_telegram_admitted');
