@@ -338,7 +338,7 @@ final class TelegramDelivery
                     }
                 }
                 $out['telegram_ads']['revision']=$snapshot['revision'];
-                foreach(['pending','held','done','empty','unchanged']as $kind)$out['telegram_ads'][$kind]=count($q[$kind]);
+                foreach(['pending','held','done','empty','unchanged','unread']as $kind)$out['telegram_ads'][$kind]=count($q[$kind]);
                 hook_append($lock,$state);
                 $refresh=false;
             }

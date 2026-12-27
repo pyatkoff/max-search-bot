@@ -675,6 +675,9 @@ function monitor_price_live_mode():string {
         'feed/hotel-offers.php'=>'4f299d0f633546daf44769ddd2019a518aab98fac6276f0a5962fa0a5cf91fa5',
         'services/HotelOfferFeed.php'=>'a49fb70b1f71112387fd5fdcb54aec89a89384b37590751032f1d526e3d6429f',
     ];
+    // Only the reviewed READY endpoint renderer, with the exact existing both-channel rules.
+    $bothReady=$both;
+    $bothReady['services/HotelOfferFeed.php']='bdc15a61aa9a7cab050daec3634e15cd29680d23e932b04bf3e54d0b653bfb91';
     $deployed=[];
     foreach(array_keys($max) as $file){
         $path=$root.'/'.$file;
@@ -683,7 +686,7 @@ function monitor_price_live_mode():string {
             &&filesize($path)<262144,'hook_public_feed_readback_pending');
         $deployed[$file]=hash_file('sha256',$path);
     }
-    monitor_price_require($deployed===$max||$deployed===$both,'hook_public_feed_readback_pending');
+    monitor_price_require($deployed===$max||$deployed===$both||$deployed===$bothReady,'hook_public_feed_readback_pending');
     return $deployed===$max?'max':'both';
 }
 function monitor_price_live_max():bool {

@@ -57,7 +57,7 @@ final class TelegramDeliveryRoutes{
         $pending=array_keys($ads['pending']);
         if(self::$candidate)$ads['waiting']=array_keys(self::$candidate);
         $waiting=array_values(array_diff($ads['waiting'],$pending));
-        return compact('waiting','pending')+['fresh'=>array_fill_keys($waiting,[]),'held'=>[],'empty'=>[],'done'=>[],'unchanged'=>[]];
+        return compact('waiting','pending')+['fresh'=>array_fill_keys($waiting,[]),'held'=>[],'empty'=>[],'done'=>[],'unchanged'=>[],'unread'=>[]];
     }
     public static function order(array $queue,...$args):array{return $queue;}
 }

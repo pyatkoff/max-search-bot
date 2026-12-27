@@ -45,6 +45,13 @@ $make=static function(int $base)use($ids,$routes,$date,$rev,$now){
 $feed=TelegramDeliveryRoutes::projection($xml,$rev);
 $old=['waiting'=>[$third,$first],'held'=>[$fourth=>'unresolved'],'pending'=>[$second=>['at'=>1]]];
 $r=TelegramDeliveryRoutes::reconcile($snap,$feed,$feed,$old,[],$now);
+$unknown=$snap;
+$blankId=array_key_first(array_filter($scope,fn($spec)=>!isset($spec['hold'])&&!in_array($spec['tv'],$ids,true)));
+foreach($unknown['items'] as &$item)if($item['tourvisorHotelId']===$blankId)$item['state']='unread';unset($item);
+$unknownResult=TelegramDeliveryRoutes::reconcile($unknown,$feed,$feed,$old,[],$now);
+routesTest($unknownResult['unread']===[$blankId]&&!in_array($blankId,$unknownResult['empty'],true)&&!in_array($blankId,$unknownResult['waiting'],true));
+routesTest($unknownResult['waiting']===$r['waiting']&&$unknownResult['held']===$r['held']);
+
 routesTest($r['waiting']===[$third,$first,$copy] && $r['pending']===[$second]
     && in_array($fourth,$r['held'],true) && count($r['held'])===15);
 [$new,$xml2]=$make(21500);

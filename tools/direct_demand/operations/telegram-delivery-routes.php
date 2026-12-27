@@ -202,7 +202,7 @@ final class TelegramDeliveryRoutes
         tg279Need(count($items)===1589 && count($snapshot['items'])===1589 && count($telegram)===1589
             && $telegram===$all && !array_diff_key(self::all(),array_flip($items)),'telegram_catalogue');
         $scope=self::additional();
-        $fresh=$held=$pending=$done=$empty=$unchanged=[];
+        $fresh=$held=$pending=$done=$empty=$unchanged=$unread=[];
         $old=$ads['waiting']??[];
         tg279Need(is_array($old)&&array_is_list($old)&&count(array_unique($old))===count($old),'telegram_waiting');
         foreach($old as $tv)tg279Need(is_int($tv)&&isset($scope[$tv]),'telegram_queue_scope');
@@ -216,7 +216,7 @@ final class TelegramDeliveryRoutes
             try{
                 $o=TelegramPricePreview::checkFeeds($s,$lookup[$tv],$telegram[$tv],$all[$tv],
                     $snapshot['revision'],$snapshot['generatedAt'],$now);
-                if(!$o){$empty[]=$tv;continue;}
+                if(!$o){if(($lookup[$tv]['state']??null)==='unread')$unread[]=$tv;else $empty[]=$tv;continue;}
                 tg279PlainRoom($o['roomType']);
                 if(array_key_exists($tv,$state['holds']??[])){
                     $price=tg279Price($tv,$o,$snapshot['generatedAt'],$now)+['price'=>$o['price']];
@@ -234,7 +234,7 @@ final class TelegramDeliveryRoutes
             }catch(RuntimeException|TypeError $e){$held[]=$tv;}
         }
         $waiting=array_keys(array_intersect_key(array_flip($old),$fresh)+$fresh);
-        tg279Need(count($waiting)+count($pending)+count($held)+count($done)+count($empty)+count($unchanged)===756,'telegram_count');
-        return compact('waiting','pending','held','done','empty','fresh','unchanged');
+        tg279Need(count($waiting)+count($pending)+count($held)+count($done)+count($empty)+count($unchanged)+count($unread)===756,'telegram_count');
+        return compact('waiting','pending','held','done','empty','fresh','unchanged','unread');
     }
 }
