@@ -764,7 +764,33 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
     }
   }
 
-  async function load(isInbox, input, returningFrom, ideas = false, page = 1) {
+  // Only for a previously admitted Ideas list returning from the background.
+  // Retry once, before projection, never after a denial or a malformed reply.
+  async function resumeList(input,session,ticket,permit) {
+    let status;
+    try {
+      return await boundedManagerRead(controller,signal=>readIdeas(input,signal,value=>{status=value}));
+    } catch (error) {
+      if (ticket!==intent) throw error;
+      const deadline=!status && controller.signal.aborted;
+      if ((!deadline && status!=='temporary') || !matches(scope(),session) || !permit(true)) throw error;
+    }
+    controller=new AbortController();
+    const {signal}=controller;
+    await new Promise(resolve=>{
+      const timer=setTimeout(done,1500);
+      function done() {
+        clearTimeout(timer);
+        signal.removeEventListener('abort',done);
+        resolve();
+      }
+      signal.addEventListener('abort',done,{once:true});
+    });
+    requireValid(ticket===intent && matches(scope(),session) && permit(false));
+    return boundedManagerRead(controller,s=>readIdeas(input,s));
+  }
+
+  async function load(isInbox, input, returningFrom, ideas = false, page = 1, resume) {
     const ticket = ++intent;
     // The open chat may have left the top 100. Its exact row can still be
     // rechecked or returned from, never reused to switch back after leaving.
@@ -792,11 +818,11 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
       requireValid(matches(scope(), session));
       controller = new AbortController();
       const read = ideas ? readIdeas : readInbox;
-      const result = isInbox
+      const result = resume ? await resumeList(listInput(input,true,page),session,ticket,resume) : isInbox
         ? await boundedManagerRead(controller, signal => read(listInput(input,ideas,page), signal))
         : await readDetail(input);
       if (ticket !== intent) return false;
-      requireValid(matches(scope(), session) && result?.ok === true);
+      requireValid(matches(scope(), session) && result?.ok === true && (!resume || resume(false)));
       requireValid(positiveId(result.viewer_id) === session.actor);
       const initial = isInbox ? null : transcript(result, input);
       const view = isInbox ? {state: 'inbox', rows: inbox(result, ideas), hasMore: result.has_more === true} : initial.view;
@@ -849,6 +875,8 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
   // Keep the original enumerable reader interface for older hosts.
   return Object.freeze(Object.defineProperties(reader, {
     supportsIdeas:{value:supportsIdeas},
+    resumeIdeas:{value:permit=>supportsIdeas() && typeof permit==='function' && permit(false) &&
+      load(true,'all',undefined,true,1,permit)},
     // Close only the transcript. The side panel is already admitted and may
     // have changed while the chat was open. Never restore an old list or row.
     leaveChat:{value:row=>{

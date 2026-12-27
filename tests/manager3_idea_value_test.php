@@ -240,6 +240,17 @@ $answeredRow = [array_replace($rows[13],['latest_message_id'=>131])];
 $pdo->exec("INSERT INTO messages VALUES(131,13,'outbound','manager','Отправил варианты','max','{}')");
 valueCheck($forecast($answeredRow,$turn)===[13=>$requestEstimate] && $pdo->calls===1,
     'an answered request can influence a baseline with no new query');
+$estimatePackage=static fn(array $package)=>Manager3IdeaValue::forecasts($pdo,$answeredRow,$turn,$now+86400,
+    $settled,[13=>$package+['id'=>131,'at'=>$now,'rub'=>210000]]);
+valueCheck($estimatePackage([])===[13=>$expected($priors['concrete_request'],'baseline',14700)+['contextual'=>true,'priced'=>true]]
+    && $estimatePackage(['rub'=>3000000])===[13=>$expected($priors['concrete_request'],'baseline',100000)+['contextual'=>true,'priced'=>true]],
+    'a current package review uses 7 percent of the party amount and the shared cap');
+foreach ([['id'=>130],['at'=>$at-1],['at'=>$now+1],['rub'=>0]] as $changed) {
+    valueCheck($estimatePackage($changed)===[13=>$requestEstimate], 'another send or invalid package cannot change a baseline');
+}
+$pdo->exec("INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',131,'max','13','13',31,'removed')");
+valueCheck($estimatePackage([])===[13=>$requestEstimate], 'a removed outbound source cannot price a review');
+$pdo->exec("DELETE FROM modeled_conversion_profile_sources WHERE source_id=131");
 $pdo->exec("UPDATE messages SET sender_type='ai' WHERE id=131");
 valueCheck($forecast($answeredRow,$turn)===[13=>$neutral], 'unverified handoff grants no older evidence');
 $pdo->exec("UPDATE messages SET sender_type='customer',direction='inbound',text='Другая поездка' WHERE id=131");

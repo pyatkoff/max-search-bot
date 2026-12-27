@@ -129,7 +129,9 @@ final class Manager3IdeaFeed
             $band = match (true) {
                 $support => 0, $booking => 1, $urgent => 3,
                 in_array($interest,['request','offer'],true) => 5,
-                $age >= self::DAY => 6,
+                // Yesterday's generic fragment should not displace a delivered
+                // selection. Keep the question in the active, pageable list.
+                $age >= self::DAY => 9,
                 $since !== null && $since <= $now - self::WAIT_RISK => 5, default => 6,
             };
             $why = match (true) {
@@ -157,7 +159,7 @@ final class Manager3IdeaFeed
 
         // Commercial work uses expected commission ahead of elapsed minutes.
         // Protect a genuinely unanswered question, never a month-old transcript.
-        $commercial = in_array($band,[1,5,6],true);
+        $commercial = in_array($band,[1,5,6,9],true);
         if ($commercial && $valueRub !== null) $idea[$baseline ? 'baseline' : 'profit'] = true;
         // A task or model review changes what to do, never the underlying wait.
         // Preserve deadline order within tasks, while reserving a place for a real question.
@@ -285,7 +287,15 @@ final class Manager3IdeaFeed
         // without rereading profiles of chats with nothing to show.
         $candidates=$audit ? $rows : array_filter($rows,static fn(array $r)=>
             !empty($work[$r['id']]['needed']) || isset($work[$r['id']]['task_id']) || isset($reminders[$r['id']]));
-        $values = Manager3IdeaValue::forecasts($pdo, $candidates, $inputs, $now, $settled);
+        $packages=[];
+        foreach ($reminders as $id=>&$reminder) {
+            if (isset($reminder['package'])) {
+                $packages[$id]=$reminder['package'];
+                unset($reminder['package']);
+            }
+        }
+        unset($reminder);
+        $values = Manager3IdeaValue::forecasts($pdo, $candidates, $inputs, $now, $settled, $packages);
         $ranked = [];
         foreach ($rows as $row) {
             $id = $row['id'];

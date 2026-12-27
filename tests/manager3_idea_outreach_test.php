@@ -58,6 +58,27 @@ outreachCheck(Manager3IdeaOutreach::read($db,7,$rows,$now-300+$day-1,$day)===[],
 outreachCheck(Manager3IdeaOutreach::read($db,7,$rows,$now-300+$day,$day)===[1=>$first[1]],
     'the one-day bound includes the exact second and preserves earlier contacts');
 $db->exec('PRAGMA query_only=OFF');
+$package="✈️ из Москвы → Египет, Хургада\n📅 12.01 на 🌙 7+1 ночей\n🌴 Test Bay 4*\n🛌 standard, 2 взрослых\n🍽 AI\n🔥 210\u{00a0}000 RUB";
+$send=$db->prepare('UPDATE messages SET text=?,metadata_json=? WHERE id=2');
+$send->execute([$package."\n".str_replace('210','180',$package),$clock($now-300)]);
+outreachCheck(($read()[1]['package_rub']??0)===180000 && !empty($read()[1]['selection_sent']),
+    'a direct winter package uses the lowest eligible party total, not the sum');
+$send->execute([str_replace('Test Bay','Test Bay, Южный берег',$package),$clock($now-300)]);
+outreachCheck(($read()[1]['package_rub']??0)===210000,'a hotel can include a locality before its rating');
+$send->execute([str_replace('Test Bay','Test Bay, цена за человека',$package),$clock($now-300)]);
+outreachCheck(empty($read()[1]['selection_sent']),'a price qualifier cannot be discarded with a locality');
+foreach (['20.12','19.12','31.02','12.01.2026','12.01.2031'] as $date) {
+    $send->execute([str_replace('12.01',$date,$package),$clock($now-300)]);
+    outreachCheck(empty($read()[1]['selection_sent']), 'no actionable departure '.$date);
+}
+foreach ([$package.' за человека',str_replace('RUB','USD',$package),'Возвращаюсь к вопросу'."\n".$package,
+    'Тур отменён'."\n".$package,'🌴 Отель 4* за 210 000 RUB','Сняли с продажи'."\n".$package] as $body) {
+    $send->execute([$body,$clock($now-300)]);
+    outreachCheck(empty($read()[1]['selection_sent']), 'unverified or withdrawn package');
+}
+$send->execute([$package,$clock($now-300,['forwarded'=>true])]);
+outreachCheck(empty($read()[1]['selection_sent']),'a forwarded quote cannot trigger review');
+$send->execute(['Понял, спасибо',$clock($now-300)]);
 $update = $db->prepare('UPDATE messages SET text=?,metadata_json=? WHERE id=1');
 foreach (['Хочу тур в РБ','РБ','Что такое раннее бронирование?', 'На прошлый Новый год ездили в Египет',
     'Не хочу раннее бронирование', 'Если будут туры на НГ, то, возможно, подумаю',

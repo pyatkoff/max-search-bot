@@ -27,12 +27,12 @@ final class Manager3IdeaValue
     /**
      * Caller admits the rows. Context can refine a heuristic without making it a saved prediction.
      * @param array<int,true>|null $settled Only verified known outcomes and observed payment holds.
-     * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int,contextual?:true,aged?:true}>
+     * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int,contextual?:true,aged?:true,priced?:true}>
      */
-    public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now, ?array &$settled=null): array
+    public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now, ?array &$settled=null, array $packages=[]): array
     {
         $settled = [];
-        return self::project($pdo,$rows,$inputs,$now,true,$settled);
+        return self::project($pdo,$rows,$inputs,$now,true,$settled,$packages);
     }
 
     private static function estimate(float $probability, string $source, int $base=ModeledConversionDealValue::UNKNOWN_BASE): array
@@ -82,7 +82,8 @@ final class Manager3IdeaValue
         return $out;
     }
 
-    private static function project(PDO $pdo, array $rows, array $inputs, int $now, bool $cover, ?array &$settled=null): array
+    private static function project(PDO $pdo, array $rows, array $inputs, int $now, bool $cover, ?array &$settled=null,
+        array $packages=[]): array
     {
         if (!$rows || $pdo->inTransaction()) return [];
         $out = [];
@@ -102,7 +103,7 @@ final class Manager3IdeaValue
             }
             if (!$allowed) continue;
             try {
-                $current = self::current($pdo, $allowed, $messages, $inputs, $now, $cover);
+                $current = self::current($pdo, $allowed, $messages, $inputs, $now, $cover, array_intersect_key($packages,$allowed));
                 $profiles = [];
                 foreach ($current as $id=>$item) {
                     $input = $inputs[$id] ?? [];
@@ -118,6 +119,11 @@ final class Manager3IdeaValue
                     if ($cover && $item['profile_id'] === null) {
                         $out[$id] = self::baseline($item['stage'], $item['fresh'] && ($input['ready_to_book'] ?? false) === true,
                             $item['context']);
+                        if (isset($item['package_rub'])) {
+                            $base=min(ModeledConversionDealValue::CAP,
+                                (int)round($item['package_rub']*ModeledConversionDealValue::COMMISSION_RATE));
+                            $out[$id]=self::estimate($out[$id]['probability'],'baseline',$base)+['contextual'=>true,'priced'=>true];
+                        }
                     }
                     if (!$item['fresh'] || $item['channel'] === 'website') continue;
                     if ($item['profile_id'] !== null) {
@@ -170,7 +176,8 @@ final class Manager3IdeaValue
         return [$latest,$denied];
     }
 
-    private static function current(PDO $pdo, array $allowed, array $messages, array $inputs, int $now, bool $cover): array
+    private static function current(PDO $pdo, array $allowed, array $messages, array $inputs, int $now, bool $cover,
+        array $packages): array
     {
         $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
         $clock = ConversationRecordClock::sql('s.metadata_json', $mysql);
@@ -179,7 +186,9 @@ final class Manager3IdeaValue
         // Select the latest version BEFORE checking validity. Never resurrect an older
         // trip when the new profile is denied, unpriced, corrupt or not yet processed.
         [$profileId,$denied] = self::profileScopeSql($mysql);
-        $latest = "$profileId AS profile_id,
+        $blockedPackage=$packages ? "EXISTS (SELECT 1 FROM modeled_conversion_profile_sources y
+            WHERE y.project_key='anytour' AND y.source_kind='message' AND y.source_id=t.id AND y.source_status<>'present')" : '0';
+        $latest = "$profileId AS profile_id, $blockedPackage AS package_excluded,
             (EXISTS (SELECT 1 FROM modeled_conversion_profile_sources x WHERE x.project_key='anytour'
                 AND x.source_kind='message' AND x.source_id=s.id AND x.source_status<>'present')
              OR $denied) AS excluded";
@@ -218,7 +227,7 @@ final class Manager3IdeaValue
                     || ($probe->getCode() !== '42S02' && !str_contains($probe->getMessage(),'no such table:'))) throw $probe;
                 $bothMissing = true;
             }
-            $q = $pdo->prepare(str_replace('__PROFILE__', 'NULL AS profile_id,'.($bothMissing ? '0' : '1').' AS excluded', $sql));
+            $q = $pdo->prepare(str_replace('__PROFILE__', 'NULL AS profile_id,0 AS package_excluded,'.($bothMissing ? '0' : '1').' AS excluded', $sql));
             $q->execute($params);
         }
         $current = [];
@@ -243,6 +252,16 @@ final class Manager3IdeaValue
             if ($cover && $matches && ($verified || (!$hasSignal && $item['manager_tail'] && $item['status']==='manager'))
                 && ($hint['id'] ?? null) === $messages[$id] && ($hint['at'] ?? null) === $at) {
                 $item['context'] = ['interest'=>$hint['interest'] ?? null,'age'=>$now-$at];
+                // A delivered private review cannot change another turn, a
+                // denied source or any saved prediction. No price goes on the wire.
+                $package=$packages[$id] ?? null;
+                if ($package && !$hasSignal && !$item['package_excluded'] && $item['manager_tail'] && $item['status']==='manager'
+                    && $package['id']===(int)$item['latest_message_id'] && $package['at']>=$at
+                    && $package['at']<=$now-86400 && $package['at']>$now-7*86400
+                    && $at>$now-ModeledConversionSemanticPrediction::HORIZON_SECONDS
+                    && is_int($package['rub']) && $package['rub']>=10000 && $package['rub']<=10000000) {
+                    $item['package_rub']=$package['rub'];
+                }
             }
             $current[$id] = $item;
         }

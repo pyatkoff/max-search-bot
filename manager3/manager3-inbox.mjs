@@ -3676,6 +3676,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   let feedTimer, feedRequest, feedStale=false, feedPending=false;
   function stopFeed() {
     page.clearTimeout(feedTimer);
+    feedTimer=null;
     feedRequest?.abort();
     feedRequest=null;
     feedStale=false;
@@ -3714,6 +3715,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     channelFilter.hidden=!selectedChannel && !rows.some(row=>row.channel!==rows[0].channel);
   }
   async function updateFeed(switching,target=pagination?.page ?? 1,cardStep=0) {
+    feedTimer=null;
     if (!activeFeed() || feedRequest || (!switching && !ideas)) return;
     const blocked=()=>pendingDecision || sheet || hold || composingList() || (selected && !rendered);
     if (blocked()) {
@@ -3796,11 +3798,28 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     if (!ok && switching && blocked() && !manual) feedTimer=page.setTimeout(()=>updateFeed(true),500);
     else scheduleFeed(pending?100:5000);
   }
-  // Keep only the recovery reason across repeated blur/visibility clears.
-  // Every clear still discards the conversation, list and search.
-  let recovery=null;
+  // Only remember whether an idle Ideas list may be read again. A pause
+  // still discards every row, search, decision, draft and transcript.
+  let recovery=null, resumeListOnly=false, onlineAgain=false;
+  let sameAdmission=()=>false;
+  function listOnly() {
+    return ideas && !selected && !queuedOpen && !sheet && !switcher && !hold && !pendingDecision &&
+      !Array.from(journeys.values()).some(set=>set.items.some(item=>item.draft || item.plan)) &&
+      !doc.querySelector('dialog[open],.m3-menu[open]');
+  }
+  function permitResume(retrying) {
+    if (closed || root.hidden || !root.isConnected || doc.hidden || !doc.hasFocus() ||
+        page.navigator.onLine===false || !listOnly() || !sameAdmission()) return false;
+    if (retrying) notice.textContent='Не удалось загрузить идеи. Повторяем…';
+    return true;
+  }
   function present(view,returningFrom) {
     if (closed) return;
+    if (view.state==='cleared' && (pagination || rows.length)) {
+      resumeListOnly=!!connect && !busy && reader?.supportsIdeas?.() && listOnly() && sameAdmission();
+    } else if (view.state==='loading-inbox' || view.state==='unavailable') {
+      resumeListOnly=onlineAgain=false;
+    }
     busy=view.state==='loading-inbox';
     // Only a successful inbox read started at or after expiry releases
     // a deferred turn. A local filter or an older in-flight read cannot.
@@ -3849,7 +3868,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
         return;
       }
       clearRows();
-      notice.textContent='Загружаем диалоги…';
+      notice.textContent=ideas && reader.supportsIdeas?.()?'Загружаем идеи…':'Загружаем диалоги…';
     } else if (view.state==='inbox') {
       const requested=queuedOpen;
       const query=composingList() ? lastFilter?.query ?? '' : normalize(search.value);
@@ -3904,6 +3923,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     changeDeferral=source.changeDeferral;
     recordGhost=source.recordGhost;
     ghostDiagnostics=typeof source.ghostObservation==='function';
+    if (connect && source.readIdeas) {
+      // The session owner freezes one object per login. Retain neither
+      // credentials nor an old admission after it has been invalidated.
+      const admission=new WeakSet();
+      const session=source.currentSession();
+      if (session?.admitted===true && Object.isFrozen(session)) admission.add(session);
+      sameAdmission=()=>{
+        try { return admission.has(source.currentSession()) } catch { return false }
+      };
+    }
     reader=createManager3Reader({...source,present,canWatch:row=>!closed && root.isConnected &&
       !root.hidden && !doc.hidden && doc.hasFocus() && selected===row});
     unbind=bindManager3Lifetime(reader,sessionEvents,page);
@@ -3911,10 +3940,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   }
   function admitWhenActive(event) {
     if (closed || root.hidden || doc.hidden || !doc.hasFocus() || (reader && event?.target===reload)) return;
-    // The paused view has already discarded every private field. Re-read
-    // once with the original session binding. Refusal and offline stay manual.
+    // Never use a network event to authorize a read. Only an already
+    // admitted list can recover online, with its original session binding.
     if (reader) {
-      if (recovery==='paused') loadList();
+      if (recovery && ideas && reader.supportsIdeas?.() && !sameAdmission()) return revoke();
+      if (resumeListOnly && (recovery==='paused' || (recovery==='offline' && onlineAgain))) {
+        reader.resumeIdeas(permitResume);
+      } else if (recovery==='paused') loadList();
+      // Some mobile browsers lose focus during a poll without a blur
+      // event. Restart the timer only if no read or timer is still active.
+      else if (!feedTimer && !feedRequest && !pendingDecision && hasIdeasPage()) scheduleFeed(0);
       return;
     }
     if (connecting) return;
@@ -3934,8 +3969,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     // authorize a retry or prevent an explicit refresh on the same session.
     if (!reader) return pause();
     if (recovery==='unavailable') return;
+    onlineAgain=false;
     recovery='offline';
     reader.clear();
+  }
+  function onReconnect() {
+    if (recovery!=='offline' || !resumeListOnly) return;
+    onlineAgain=true;
+    admitWhenActive();
   }
   function onVisibility() {
     if (!reader && doc.hidden) pause();
@@ -4046,6 +4087,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     unbind?.();
     page.removeEventListener('blur',pause);
     page.removeEventListener('offline',onDisconnect);
+    page.removeEventListener('online',onReconnect);
     page.removeEventListener('focus',admitWhenActive);
     page.removeEventListener('pageshow',admitWhenActive);
     doc.removeEventListener('pointerup',admitWhenActive);
@@ -4097,6 +4139,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       doc.addEventListener('pointerup',admitWhenActive);
       page.addEventListener('blur',pause);
       page.addEventListener('offline',onDisconnect);
+      page.addEventListener('online',onReconnect);
       doc.addEventListener('visibilitychange',onVisibility);
       reload.disabled=search.disabled=true;
       notice.textContent='Просмотр приостановлен.';

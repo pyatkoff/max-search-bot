@@ -82,7 +82,7 @@ final class Manager3IdeaReminders
         }
 
         if (!$sold && !empty($contact['selection_sent']) && $quietDays>=1 && $quietDays<7) {
-            return self::review($row,$last);
+            return self::review($row,$contact);
         }
 
         // Do not turn another open sales process or an unverified sale date into a new campaign.
@@ -109,10 +109,14 @@ final class Manager3IdeaReminders
         return null;
     }
 
-    private static function review(array $row,int $last): array
+    private static function review(array $row,array $contact): array
     {
+        $last=$contact['last_touch'];
         $entry=self::entry($row,'check_offer','review',8,-$last);
         $entry['idea']['offer_at']=gmdate('Y-m-d\TH:i:s\Z',$last);
+        if (isset($contact['package_rub'])) {
+            $entry['package']=['id'=>(int)$row['latest_message_id'],'at'=>$last,'rub'=>$contact['package_rub']];
+        }
         return $entry;
     }
 
@@ -130,8 +134,8 @@ final class Manager3IdeaReminders
                 && !in_array($row['lead_stage_key'],['won','lost','booking'],true)) $eligible[$id]=$row;
         }
         $out=[];
-        foreach (Manager3IdeaOutreach::teamOffers($pdo,$actor,$eligible,$now) as $id=>$at) {
-            $out[$id]=self::review($eligible[$id],$at);
+        foreach (Manager3IdeaOutreach::teamOffers($pdo,$actor,$eligible,$now) as $id=>$contact) {
+            $out[$id]=self::review($eligible[$id],$contact);
         }
         return $out;
     }

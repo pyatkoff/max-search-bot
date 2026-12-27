@@ -8650,7 +8650,7 @@ base('Manager3 Ideas keeps identical names on one channel separate by conversati
   expect(errors).toEqual([]);
 });
 
-async function suspendCore(page,hidden=true){
+async function suspendCore(page,hidden=true,expected='Просмотр приостановлен'){
   await page.evaluate(hidden=>{
     document.hasFocus=()=>false;
     window.dispatchEvent(new Event('blur'));
@@ -8659,9 +8659,141 @@ async function suspendCore(page,hidden=true){
       document.dispatchEvent(new Event('visibilitychange'));
     }
   },hidden);
-  await expect(page.locator('.m3in-notice')).toContainText('Просмотр приостановлен');
+  await expect(page.locator('.m3in-notice')).toContainText(expected);
   await expect(page.locator('.m3in-row,.m3in-bubble,.m3in-compose,.m3in-ghost')).toHaveCount(0);
 }
+
+for(const mode of ['online','503','timeout','bad reply','invalid 503','denied','hidden','revoked','repeat 503']) {
+  base('Manager3 resumes only an admitted Ideas list · '+mode,async({page})=>{
+    const {calls,errors,rows}=await openSmartIdeas(page,390);
+    const reads=[],notice=page.locator('.m3in-notice');
+    let release;
+    const delayed=new Promise(done=>{release=done});
+    await page.route('**/manager/manager3-read.php',async route=>{
+      const request=route.request(),input=request.postDataJSON();
+      reads.push([input.action,request.headers()['x-manager3-binding']==='b'.repeat(64),input.csrf==='a'.repeat(48)]);
+      const headers={'Cache-Control':'no-store'};
+      if (mode==='timeout' && reads.length===1) await delayed;
+      if (mode==='repeat 503' || (mode!=='online' && reads.length===1)) {
+        return route.fulfill({headers,status:mode==='denied'?403:mode==='bad reply'?200:503,
+          json:mode==='invalid 503'?{ok:false}:{ok:false,error:'unavailable'}});
+      }
+      return route.fulfill({headers,json:{ok:true,viewer_id:2,conversations:[
+        {id:11,channel:'telegram',project_key:'anytour',display_name:'Новая очередь',last_preview_text:'Новый вопрос',
+          next_action:'reply',idea:{action:'reply',reason:'incoming',ghost:false}}]}});
+    });
+    const offline=mode==='online';
+    if (offline) {
+      await page.context().setOffline(true);
+      await expect(notice).toContainText('Проверьте соединение');
+    }
+    await suspendCore(page,true,offline?'Проверьте соединение':undefined);
+    if (offline) await page.context().setOffline(false);
+    await page.clock.fastForward(15100);
+    expect(reads).toEqual([]);
+    await page.evaluate(()=>{
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+      document.hasFocus=()=>true;
+      for (const type of ['focus','focus','online']) window.dispatchEvent(new Event(type));
+    });
+    await expect.poll(()=>reads.length).toBe(1);
+    if (mode==='timeout') await page.clock.fastForward(20000);
+    if (['denied','bad reply','invalid 503'].includes(mode)) {
+      await expect(page.getByRole('link',{name:'Открыть кабинет заново'})).toBeVisible();
+    } else if (!offline) {
+      await expect(notice).toContainText('Повторяем');
+      await expect(rows).toHaveCount(0);
+      if (mode==='hidden') await suspendCore(page);
+      if (mode==='revoked') {
+        await page.evaluate(()=>{
+          const logout=new BroadcastChannel('anytour.manager.session.v1');
+          logout.postMessage(null);
+          logout.close();
+        });
+        await expect(page.locator('.m3in-empty')).toContainText('Просмотр закрыт');
+      }
+      await page.clock.fastForward(2500);
+    }
+    release();
+    if (['503','timeout','online'].includes(mode)) {
+      await expect(rows).toHaveCount(1);
+      await expect(rows).toContainText('Новая очередь');
+    } else {
+      if (mode==='repeat 503') await expect(notice).toContainText('Не удалось открыть диалоги');
+      await page.clock.fastForward(25100);
+      await expect(rows).toHaveCount(0);
+    }
+    const attempts=['503','timeout','repeat 503'].includes(mode)?2:1;
+    expect(reads).toEqual(Array(attempts).fill(['ideas',true,true]));
+    expect(calls.map(c=>c[0])).toEqual(['session','ideas']);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const mode of ['chat','draft','preview','write']) {
+  base('Manager3 Ideas keeps reconnect manual during private work · '+mode,async({page})=>{
+    await page.clock.install();
+    const row={id:7,display_name:'Гость',last_preview_text:'Какие варианты?',project_key:'anytour',
+      channel:'telegram',priority_reason:'recent',next_action:'reply',fresh_question:true,latest_message_id:7,
+      defer_version:'d'.repeat(64),defer_now:1000,defer_until:0,idea:{action:'reply',reason:'incoming',ghost:false}};
+    const {calls,errors}=await openCoreInbox(page,null,{smartIdeas:{conversations:[row]},
+      size:7,question:row.last_preview_text,messageAge:180000});
+    const writes=[];
+    let release;
+    const save=new Promise(done=>{release=done});
+    await page.route('**/manager/manager3-deferral.php',async route=>{
+      writes.push(route.request().postDataJSON().action);
+      await save;
+      await route.abort();
+    });
+    if (mode==='write') {
+      await page.locator('.m3in-first .m3in-delay').click();
+      await expect.poll(()=>writes.length).toBe(1);
+    } else if (mode==='preview') {
+      await page.locator('.m3in-more').click();
+      await expect(page.locator('.m3in-sheet')).toBeVisible();
+    } else {
+      await page.setViewportSize({width:390,height:844});
+      await page.locator('.m3in-row').click();
+      await expect(page.locator('.m3in-history')).toBeVisible();
+      if (mode==='draft') {
+        await page.locator('.m3in-write').click();
+        await page.locator('.m3in-compose textarea').fill('Личный черновик');
+        await page.getByText('К диалогу',{exact:true}).click();
+        await page.locator('.m3in-back').click();
+        await expect(page.locator('.m3in-has-draft')).toBeVisible();
+        await expect.poll(()=>calls.filter(([action])=>action==='ideas').length).toBe(2);
+      }
+    }
+    const before=calls.length;
+    await page.evaluate(()=>{
+      for (const type of ['offline','blur','focus','online']) window.dispatchEvent(new Event(type));
+    });
+    release();
+    await page.clock.fastForward(25000);
+    await expect(page.locator('.m3in-row,.m3in-history,.m3in-compose,.m3in-sheet')).toHaveCount(0);
+    await expect(page.locator('.m3in-notice')).toContainText('Проверьте соединение');
+    expect(calls).toHaveLength(before);
+    expect(writes).toEqual(mode==='write'?['defer']:[]);
+    expect(errors).toEqual([]);
+  });
+}
+
+base('Manager3 Ideas resumes polling after a missed focus event without duplicating requests',async({page})=>{
+  const {calls,errors,rows}=await openSmartIdeas(page,390);
+  await page.evaluate(()=>document.hasFocus=()=>false);
+  await page.clock.fastForward(5100);
+  expect(calls).toHaveLength(2);
+  await page.evaluate(()=>{
+    document.hasFocus=()=>true;
+    for (const type of ['focus','focus','pageshow']) window.dispatchEvent(new Event(type));
+  });
+  await page.clock.fastForward(100);
+  await expect.poll(()=>calls.length).toBe(3);
+  await expect(rows).toHaveCount(3);
+  expect(errors).toEqual([]);
+});
 
 for(const order of ['focus first','visible first','focus alone']) {
   base('Manager3 foreground restores only the fresh Ideas queue once · '+order,async({page})=>{

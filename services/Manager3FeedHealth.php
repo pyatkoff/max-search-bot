@@ -41,9 +41,11 @@ final class Manager3FeedHealth
         $baseline=$duplicates=0;
         $focus=['contextual'=>0,'aged'=>0,'backlog'=>0,'pending_backlog'=>0,'offer_reviews'=>0,
             'top_replies'=>0,'top_bookings'=>0,'top_urgent'=>0,'top_tasks'=>0,'top_offers'=>0,
-            'top_other'=>0,'top_old_waits'=>0,'top_under_day'=>0];
+            'top_other'=>0,'top_old_waits'=>0,'top_under_day'=>0,
+            'priced_reviews'=>0,'top_priced_offers'=>0,'top_requests'=>0];
+        $priced=$requests=[];
         $observe=static function(array $rows,array $work,array $signals,array $values,array $settled,array $entries)
-            use ($now,$start,$pending,&$eligible,&$excluded,&$seen,&$forecasts,&$baseline,&$expected,&$duplicates,&$batches,&$focus): void {
+            use ($now,$start,$pending,&$eligible,&$excluded,&$seen,&$forecasts,&$baseline,&$expected,&$duplicates,&$batches,&$focus,&$priced,&$requests): void {
             if (microtime(true)-$start>self::SECONDS || count($seen)+count($rows)>self::LIMIT) {
                 throw new RuntimeException('audit_limit');
             }
@@ -78,7 +80,11 @@ final class Manager3FeedHealth
                     ++$focus['backlog'];
                     if (isset($pending[$id])) ++$focus['pending_backlog'];
                 }
-                if (isset($entry['idea']['offer_at'])) ++$focus['offer_reviews'];
+                if (isset($entry['idea']['offer_at'])) {
+                    ++$focus['offer_reviews'];
+                    if (!empty($values[$id]['priced'])) $priced[$id]=true;
+                } elseif (in_array($signals[$id]['evidence']['interest'] ?? null,['offer','request'],true)
+                    && !isset($signals[$id]['idea_preview'])) $requests[$id]=true;
                 $keys[]=['id'=>$id,'sort'=>$entry['sort'],'idea'=>array_intersect_key($entry['idea'],['long_wait'=>1,'since'=>1,'backlog'=>1]),
                     'deferral'=>['defer_until'=>$entry['deferral']['defer_until'] ?? 0]];
             }
@@ -93,6 +99,7 @@ final class Manager3FeedHealth
         $consistent=$consistent && $active>=0 && ($meta['backlog_total'] ?? 0)===$focus['backlog'];
         // Inspect the actual selected prefix, independently of the coverage
         // counts. No text, identities, per-card sequence or amounts leave here.
+        $focus['priced_reviews']=count($priced);
         foreach (array_slice($first,0,min(10,max(0,$active))) as $card) {
             $idea=$card['idea'];
             if (isset($idea['backlog']) || !empty($card['deferral']['defer_until'])) $consistent=false;
@@ -105,6 +112,8 @@ final class Manager3FeedHealth
                 default=>'other',
             };
             ++$focus['top_'.$kind];
+            if ($kind==='offers' && isset($priced[$card['id']])) ++$focus['top_priced_offers'];
+            if ($kind==='replies' && isset($requests[$card['id']])) ++$focus['top_requests'];
             if (isset($idea['since'])) {
                 $elapsed=$now-strtotime($idea['since']);
                 if ($elapsed>=7*86400) ++$focus['top_old_waits'];

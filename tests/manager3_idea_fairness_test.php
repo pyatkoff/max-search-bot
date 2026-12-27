@@ -124,6 +124,9 @@ fairCheck(($turn(2,1200,'courtesy')['idea']['backlog']??false)
 fairCheck($turn(2,90000,'offer')['idea']['action']==='check_offer'
     && $turn(2,90000,'offer')['sort']<$turn(3,120000,null)['sort'],
     'a concrete follow-up gets an offer check before an older generic message');
+$offerReview=['id'=>55,'sort'=>[8,-700,-$now,55],'idea'=>['offer_at'=>gmdate('c',$now-86400)]];
+fairCheck($select([$turn(2,90000,'offer'),$turn(3,110000,null),$offerReview])[0]===[2,55,3],
+    'a qualified question precedes a delivered offer, then an older generic fragment');
 
 $written=strtotime('2026-12-24 23:00:00 Europe/Moscow');
 $midnight=strtotime('2026-12-26 00:00:00 Europe/Moscow');
