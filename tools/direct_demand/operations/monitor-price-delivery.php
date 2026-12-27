@@ -320,6 +320,61 @@ function delivery_expired_empty_pending_plan(array $state,int $tv,string $url,st
     }catch(RuntimeException|TypeError|JsonException){return null;}
 }
 
+/** These two historic intents expired on 20 Dec and have missing originals.
+ * Quarantine means UNKNOWN history retained, never no-write or confirmation.
+ * The new price gets normal admission only with an exact current preimage,
+ * no active/UNKNOWN registry versions, and a distinct live READY offer. */
+function delivery_quarantine_legacy_pending_plan(array $state,int $tv,string $url,array $price,array $evidence,int $now):?array {
+    $reviewed=[82212=>['version'=>35967,'until'=>1797734870,'url'=>'https://t.me/any_toour/887'],
+        13853=>['version'=>34076,'until'=>1797788485,'url'=>'https://t.me/any_toour/1111']];
+    $exact=$reviewed[$tv]??null;$pending=$state['telegram_pending'][$tv]??null;
+    if($exact===null||!is_array($pending)||isset($state['pending'])||isset($state['feed_batch'])||isset($state['xml_pending'])
+        ||isset($state['telegram_verify'][$tv])||$url!==$exact['url']||($pending['until']??null)!==$exact['until']
+        ||$pending['until']>=($now-86400))return null;
+    $plan=$pending['plan']??[];$mark=$pending['mark']??[];$op=$pending['operation']??null;$record=$mark['record_id']??null;
+    if(!is_string($record)||preg_match('/^[a-f0-9]{64}$/D',$record)!==1||$op!=='commercial-monitor-price-h'.$tv.'-'.$record
+        ||($plan['url']??null)!==$url||($plan['version_id']??null)!==$exact['version']
+        ||preg_match('/^[a-f0-9]{64}$/D',$pending['receipt_sha256']??'')!==1||preg_match('/^[a-f0-9]{64}$/D',$pending['manifest_hash']??'')!==1
+        ||($state['holds'][$tv]['operation']??null)===$op||($state['completed'][$tv]['operation']??null)===$op
+        ||isset($state['telegram_abandoned'][$op])||isset($state['telegram_quarantine'][$op])
+        ||($state['telegram_confirmed'][$tv]['record_id']??null)===$record
+        ||($price['tourvisor_hotel_id']??null)!==$tv||preg_match('/^[a-f0-9]{64}$/D',$price['record_id']??'')!==1
+        ||$price['record_id']===$record||($plan['old']??null)===($plan['target']??null)
+        ||preg_match('/^[a-f0-9]{64}$/D',$plan['old']??'')!==1||preg_match('/^[a-f0-9]{64}$/D',$plan['target']??'')!==1)return null;
+    if((!is_int($price['price']??null)&&!is_float($price['price']??null))||!is_finite($price['price'])||$price['price']<=0)return null;
+    try{$observed=monitor_price_time($price['observed_at']);
+        if($observed<=monitor_price_time($mark['observed_at'])||$observed>$now||$now-$observed>=36*3600
+        ||monitor_price_time($price['offer']['expiresAt'])<=$now)return null;}catch(Throwable){return null;}
+    if($evidence!==['child_missing'=>true,'active_or_unknown'=>0,'old_public_and_registry'=>true,'live_xml'=>true,'new_child_missing'=>true])return null;
+    $replacement=array_intersect_key($price,array_flip(['tourvisor_hotel_id','record_id','observed_at','price']));
+    $next=$state;$next['telegram_quarantine'][$op]=['original'=>$pending,'status'=>'historical_unknown_missing_child',
+        'replacement_mark'=>$replacement,'evidence'=>$evidence,'at'=>gmdate('c',$now),
+        'evidence_sha256'=>hash('sha256',json_encode(['historical_unknown_v1',$pending,$replacement,$evidence],JSON_THROW_ON_ERROR))];
+    unset($next['telegram_pending'][$tv]);return $next;
+}
+function delivery_quarantine_legacy_pending(array $row,array $price,array &$state,$lock,array &$out,Closure $permit,string $installed,int $until):bool {
+    $tv=$row['tourvisor_hotel_id'];if(!in_array($tv,[82212,13853],true)||!is_resource($lock)||time()+45>=$until
+        ||!in_array($tv,$out['channel_delivery']['xml']['confirmed']??[],true))return false;
+    $evidence=['child_missing'=>true,'active_or_unknown'=>0,'old_public_and_registry'=>true,'live_xml'=>true,'new_child_missing'=>true];
+    $url=$row['posts']['telegram']??'';if(delivery_quarantine_legacy_pending_plan($state,$tv,$url,$price,$evidence,time())===null)return false;
+    $p=$state['telegram_pending'][$tv];$op=$p['operation'];$new=monitor_price_operation($price);
+    // The parent lock is already owned. A missing child is not an empty child;
+    // any actual file or symlink precludes this strictly historical quarantine.
+    $oldPath='/var/www/anytoour/data/channel-post-operations/'.$op.'/receipt.jsonl';
+    if(is_link($oldPath)||hook_journal($op)!==null||hook_journal($new)!==null)return false;
+    $db=ConversationDb::connection();$registry=new ChannelPostRegistryService($db);$plan=$p['plan'];
+    $q=$db->prepare("SELECT COUNT(*) FROM post_versions WHERE publication_id=? AND (state IN ('claimed','write_started','unknown') OR claim_token IS NOT NULL OR claimed_at IS NOT NULL)");
+    $q->execute([(int)$plan['publication_id']]);if((int)$q->fetchColumn()!==0)return false;
+    $before=$registry->publication((int)$plan['publication_id']);if(!is_array($before)||($before['state']??null)!=='sent'||(int)($before['version_id']??0)!==$plan['version_id'])return false;
+    if(hook_attempt_post_readback($registry,'telegram',$plan,$p['mark']['record_id'],null,$until)!=='old')return false;
+    $until=min($until,$permit());if(time()+15>=$until||hook_runtime()!==$installed)return false;
+    // Recheck claims and the exact preimage after the public read. No old edit is retried.
+    $after=$registry->publication((int)$plan['publication_id']);$q->execute([(int)$plan['publication_id']]);
+    if($after!==$before||(int)$q->fetchColumn()!==0||is_link($oldPath)||hook_journal($op)!==null||hook_journal($new)!==null)return false;
+    $next=delivery_quarantine_legacy_pending_plan($state,$tv,$url,$price,$evidence,time());if($next===null)return false;
+    $state=$next;hook_append($lock,$state);$out['channel_delivery']['telegram']['historic_unknown_quarantined'][]=$tv;return true;
+}
+
 // The verifier owns the exact parent lock; acquire the child lock separately.
 // A missing child is never interpreted as an empty child. Never contact an editor.
 function delivery_retire_expired_empty_pending(int $tv,string $url,ChannelPostRegistryService $registry,array &$state,$lock,array &$out,int $until):bool {
@@ -1523,6 +1578,14 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     if($legacyCopies){
         $queue=array_diff_key($queue,$legacyCopies);
         $out['channel_delivery']['legacy_copy_only']=array_keys(array_intersect_key($maxOnly,$legacyCopies));
+    }
+    if($separate&&$liveXml){
+        foreach([82212,13853] as $tv)if(isset($queue[$tv],$state['telegram_pending'][$tv])){
+            [$row,,$price]=$queue[$tv];
+            delivery_guard(function()use($row,$price,&$state,$lock,&$out,$permit,$installed,$until){
+                delivery_quarantine_legacy_pending($row,$price,$state,$lock,$out,$permit,$installed,$until);
+            },$out,'telegram',$tv);
+        }
     }
     $queue=delivery_order_telegram($queue,$state,$receipt);
     if($separate){
