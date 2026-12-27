@@ -61,9 +61,9 @@ function price_vitrine_pin_ready(array $ids,int $now,callable $readHead,callable
 /** Private, read-only view over the exact approved materializer package. No
  * publisher can make the collector calculate a missing generation. */
 function price_vitrine_db_snapshot(PDO $db,array $ids,int $now):array {
-    $store='/var/www/anytoour/data/hotel-price-minima-v2/hotel-price-minima-store-v2.php';
+    $store='/var/www/anytoour/data/hotel-price-minima-v2/hotel-price-minima-reader-v2.php';
     if(realpath($store)!==$store||is_link($store)||!is_file($store)
-        ||hash_file('sha256',$store)!=='a94357b588825d2fd1f2dab7c6ae34dcdf837a45992f8c81ae8e2fdc7b9473e3')
+        ||hash_file('sha256',$store)!=='2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430')
         throw new RuntimeException('vitrine_store_unavailable');
     require_once $store;
     $rosterFile=dirname($store).'/hotel-price-minima-roster-v2.json';
@@ -76,7 +76,7 @@ function price_vitrine_db_snapshot(PDO $db,array $ids,int $now):array {
     $pinned=price_vitrine_pin_ready($all,$now,
         static function()use($db):array|false{
             return $db->query('SELECT v.generation_sha256,v.source_epoch,v.expected_hotels,v.roster_sha256,v.state FROM hotel_price_minima_head_v2 h JOIN hotel_price_minima_versions_v2 v ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);
-        },static fn(string $generation,array $roster):array=>hpm2_read_ready($db,$generation,$roster));
+        },static fn(string $generation,array $roster):array=>hpm2_reader_read_ready($db,$generation,$roster));
     // The complete observer roster is independent of publisher route rights.
     // Return only the explicitly admitted publisher subset to this caller.
     $pinned['entries']=array_intersect_key($pinned['entries'],array_fill_keys($ids,true));
