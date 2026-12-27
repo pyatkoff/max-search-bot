@@ -31,6 +31,17 @@ $corrected=ManagerHandoffContextService::build($context,$correctedMessages,[]);
 mhjCheck('newer short correction prevents stale long note from being relabeled as current addition',strpos($corrected,'Дополнение туриста: Нужен спокойный отель, без шумных вечеринок')===false,true);
 mhjCheck('newer short correction remains visible in customer transcript',strpos($corrected,'• Нет, неважно')!==false,true);
 
+$brief=static fn(string ...$texts)=>ManagerHandoffContextService::build([],array_map(
+    static fn(string $text)=>['direction'=>'inbound','sender_type'=>'customer','text'=>$text],$texts));
+foreach(['Звонки запрещены','Только переписка','Не надо звонков','Пишите в чат','Не перезванивайте'] as $refusal){
+    $updated=$brief('Перезвоните с 14:30',$refusal);
+    mhjCheck('contact preference superseded by '.$refusal,
+        str_contains($updated,'Пожелание по связи: '.$refusal)&&!str_contains($updated,'Пожелание по связи: Перезвоните'),true);
+}
+$combined=$brief('Вылет только 10 февраля','Вылет только 12 февраля, звоните с 16:00');
+mhjCheck('combined correction cannot revive an earlier departure as current',
+    !str_contains($combined,'Дополнение туриста: Вылет только 10')&&str_contains($combined,'Пожелание по связи: Вылет только 12'),true);
+
 $after=ManagerHandoffContextService::build($context,$messages,['from_tours'=>true]);
 mhjCheck('post-results handoff is explicit',strpos($after,'Показано/реакция: запрос менеджера сделан после экрана с турами')!==false,true);
 mhjCheck('post-results handoff keeps exact viewed variant unknown',strpos($after,'конкретный просмотр, выбор или реакция не зафиксированы')!==false,true);

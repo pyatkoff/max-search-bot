@@ -36,12 +36,13 @@ final class MonthlyReplyQualityReadService
         foreach(['native','archive','manual','prepared','virtual'] as $lane)
             $lanes[$lane]=['start_cursor'=>'qh.'.$lane.'.start','required_scopes'=>$lane==='archive'?['quality:read','archive:read']:['quality:read']];
         $lanes['native']['review_evidence']='Optional per message. Clicks do not prove application, summaries do not prove confirmation, search preparation is not a result or website check.';
+        $lanes['prepared']['generation_evidence']='First answer page only. Recorded job mode, not proof of provider input or delivery. Missing means unknown.';
         $lanes['prepared']['ghost_usage']=['start_cursor'=>self::GHOST_USAGE_CURSOR,
             'operation'=>'quality_history_ghost_usage','window_seconds'=>self::GHOST_USAGE_SECONDS,
             'text_materialized'=>false,'required_scopes'=>['quality:read']];
         $lanes['prepared']['ghost_events']=GhostEventsQualityReader::descriptor();
         $lanes['prepared']['ghost_pending']=['start_cursor'=>self::GHOST_PENDING_CURSOR,
-            'meaning'=>'retained Sol Ghost candidates missing a grade; server revalidates the original input and answer',
+            'meaning'=>'retained Sol Ghost candidates missing a grade; check review_source_available on the first answer page. Import revalidates both projections',
             'text_materialized'=>false,'required_scopes'=>['quality:read']];
         $lanes['prepared']['ghost_differences']=['start_cursor'=>self::GHOST_DIFFERENCES_CURSOR,
             'meaning'=>'Only for requested administrator review of disagreements between Astra and at least one reviewer. No personal vote required. Includes private feedback, never use for independent grading.',
@@ -151,6 +152,7 @@ final class MonthlyReplyQualityReadService
                     if($analysisPending&&$feedback['analysis_ready'])continue;
                 }
                 $reference=['k'=>'record','l'=>$lane,'f'=>$s['f'],'t'=>$s['t'],'id'=>(string)$row['id'],'rev'=>$revision,'proof'=>$proof,'section'=>'answer'];
+                if(!empty($s['pending']))$reference['pending']=true;
                 if($differences){
                     $reference['case_revision']=$feedback['case_revision'];
                     unset($feedback['case_revision']);
@@ -199,12 +201,16 @@ final class MonthlyReplyQualityReadService
             $proof=$this->sourceProof($lane,$row);if($proof===null)self::fail('dialogue_unavailable');
             if(!is_string($s['proof']??null)||!hash_equals($s['proof'],$proof))self::fail('source_changed');
             $section=$s['section']??'answer';
-            $data=$this->readOnly(function()use($lane,$row,$section,$s):array{
+            $data=$this->readOnly(function()use($lane,$row,$section,$s,$c):array{
                 if(isset($s['case_revision'])){
                     require_once __DIR__.'/ManagerGhostReviewService.php';
                     if(ManagerGhostReviewService::reviewRevision($this->pdo,$row['id'])!==$s['case_revision'])self::fail('source_changed');
                 }
-                return $this->loadJson($lane,$row,$section);
+                $data=$this->loadJson($lane,$row,$section);
+                if($lane==='prepared'&&$section==='answer'&&$c===null&&$data['availability']==='available'){
+                    $data['facts']=$this->preparedFacts($row,!empty($s['pending']));
+                }
+                return $data;
             });
             $after=$this->readOnly(fn():array=>$this->metadataRows($lane,$s,(string)$row['id'],1));
             if(!$after||$this->revision($lane,$after[0])!==$this->revision($lane,$row)||$this->sourceProof($lane,$row)!==$proof)self::fail('source_changed');
@@ -212,6 +218,7 @@ final class MonthlyReplyQualityReadService
                 'dialogue_ref'=>$ref,'bound_message_id'=>isset($row['latest_message_id'])?(string)$row['latest_message_id']:null,
                 'input_meaning'=>'retained normalized evidence; not proof of the complete external model input',
                 'availability'=>$data['availability'],'has_more'=>false,'next_cursor'=>null];
+            $result+=$data['facts']??[];
             if($section==='answer')$result['input_ref']=$this->encode(array_merge($s,['section'=>'input']),$key,$admin,$connection);
             if($data['availability']!=='available')return$result;
             $json=self::json($this->minimize($data['value']));$projection=hash('sha256',$json);$offset=$c['off']??0;
@@ -226,6 +233,31 @@ final class MonthlyReplyQualityReadService
             if($result['has_more'])$result['next_cursor']=$this->encode(['k'=>'context','l'=>$lane,'f'=>$s['f'],'t'=>$s['t'],'reference'=>hash('sha256',$ref),'off'=>$next,'projection'=>$projection],$key,$admin,$connection);
             return$result;
         });
+    }
+
+    /** Diagnostic metadata stays outside both immutable projections and their hashes. */
+    private function preparedFacts(array $row,bool $pending): array
+    {
+        require_once __DIR__.'/ManagerPreparedReplyService.php';
+        $id=$row['id'];
+        $facts=[];
+        if($pending){
+            require_once __DIR__.'/ManagerGhostReviewService.php';
+            // Use the same frozen source predicate as the importer. Never return ballots.
+            $facts['review_source_available']=ManagerGhostReviewService::reviewRevision($this->pdo,$id)!==null;
+        }
+        if(!ManagerPreparedReplyService::isAutomaticJob($id)||$row['status']!=='ready')return $facts;
+        $mode=$this->q('SELECT result_kind,requested_tier FROM manager_ghost_modes WHERE job_id=?',[$id])
+            ->fetch(PDO::FETCH_ASSOC);
+        if(!$mode||!in_array($mode['result_kind'],['sol','fallback','local','no_draft'],true)
+            ||!in_array($mode['requested_tier'],['none','fast','default'],true))return $facts;
+        // A no-text result can be local or follow a provider attempt. No metric is not a negative receipt.
+        if($mode['result_kind']==='no_draft'){
+            $flag=$this->q('SELECT fallback_attempted FROM manager_ghost_sol_metrics WHERE job_id=?',[$id])->fetchColumn();
+            $mode['fallback_attempted']=match($flag){0,'0'=>false,1,'1'=>true,default=>null};
+        }
+        $facts['generation_evidence']=$mode;
+        return $facts;
     }
 
     /** One observation per shown job and manager. Never read or compare the two private texts here. */

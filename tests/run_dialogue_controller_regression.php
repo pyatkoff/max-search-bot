@@ -1082,6 +1082,53 @@ PHP
                              str_contains(end($sent)['text'],$return)],[true,true,true]);
                     }
                 }
+                // Returning to the summary cancels the previous wait. A new
+                // explicit call window is a request, never a trip correction.
+                $user=$chatBase+1946+$index; $chat=$platform==='max'?-$user:$user; $chats[]=$chat;
+                MaxSearchApi::$needs[$chat]=[65=>'4',66=>'4',67=>'2',68=>'0',70=>'4',71=>'7',72=>'9'];
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                $native($platform,$user,++$mid,"06.04.$year");
+                $trip=MaxSearchApi::getAiSearchContext($chat);
+                $id=(int)ConversationControlService::statusByChat($platform,$chat)['id'];
+                $waits=static fn() => (int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id=$id AND event_type='waiting_manager'")->fetchColumn();
+                $brief=static fn() => ManagerHandoffContextService::build($trip,
+                    $pdo->query("SELECT direction,sender_type,text FROM messages WHERE conversation_id=$id ORDER BY id")->fetchAll(PDO::FETCH_ASSOC));
+                V2FeatureGate::resetForTests(['ai_v2'=>['manager_request'=>false]]);
+                $native($platform,$user,++$mid,'Звонить с 16:00');
+                $check($platform.' call requests respect the manager feature gate',$waits(),0);
+                V2FeatureGate::resetForTests(['ai_v2'=>['manager_request'=>true]]);
+                foreach (['Не звоните после 16:00','Звонить с 16:00 не надо','Звонить с 16:00?','Звонить с 25:60','Вылет после 16:00'] as $other) {
+                    $native($platform,$user,++$mid,$other);
+                    $check($platform.' no handoff for '.$other,$waits(),0);
+                }
+                $back('manager_request');
+                $back('back_check');
+                $check($platform.' return from manager restores the completed summary',
+                    [ConversationControlService::statusByChat($platform,$chat)['status'],$waits(),MaxSearchApi::getCurentStatus($chat)],
+                    ['ai',1,MaxSearchApi::$statusCheck]);
+                $request=$platform==='max'?'Звонить с 16:00.':'Перезвоните после 9:15';
+                $before=count($sent);
+                AiInvocationService::$calls=[];
+                $native($platform,$user,++$mid,$request);
+                $reply=end($sent)['text']??'';
+                $check($platform.' a call window reopens the queue without a call promise or a price hint',
+                    [ConversationControlService::statusByChat($platform,$chat)['status'],$waits(),count($sent)-$before,
+                     str_contains($reply,'Запрос передан менеджеру'),str_contains($reply,'Время для звонка: '.($platform==='max'?'с 16:00':'после 9:15').'.'),
+                     str_contains($reply,'Параметры пока')||str_contains($reply,'позвонит'),
+                     MaxSearchApi::getAiSearchContext($chat),AiInvocationService::$calls],
+                    ['waiting_manager',2,1,true,true,false,$trip,[]]);
+                $check($platform.' manager sees the original time in the customer note',
+                    str_contains($brief(),'Пожелание по связи: '.$request),true);
+                $native($platform,$user,++$mid,'Звонить с 17:00');
+                $check($platform.' a new window reaches the same queue quietly',
+                    [$waits(),count($sent)-$before,str_contains($brief(),'Пожелание по связи: Звонить с 17:00')],[2,1,true]);
+                $pdo->prepare("UPDATE conversations SET status='manager',manager_id=7 WHERE id=?")->execute([$id]);
+                $native($platform,$user,++$mid,'Не звоните.');
+                $owner=ConversationControlService::statusByChat($platform,$chat);
+                $check($platform.' the refusal supersedes the call window without changing owner or sending a bot reply',
+                    [$owner['status'],(int)$owner['manager_id'],$waits(),count($sent)-$before,str_contains($brief(),'Пожелание по связи: Не звоните.')],
+                    ['manager',7,2,1,true]);
+                V2FeatureGate::resetForTests();
             }
             // A number alone does not establish which meaning was intended.
             foreach (['max','telegram'] as $index=>$platform) {
@@ -1238,6 +1285,7 @@ PHP
                     AiInvocationService::$answer=['intent'=>'search','parameters'=>[]];
                 }
             }
+            require __DIR__.'/departure_alternative_checks.php';
             // A confirmed departure window can qualify a manager request.
             // Self-service still needs a single explicit day after back_check.
             foreach (['max','telegram'] as $index=>$platform) {
