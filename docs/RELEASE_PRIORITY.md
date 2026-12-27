@@ -214,6 +214,14 @@ must still match the pinned evidence. Only PR1953 can use this proof. It must
 acquire its own ordinary publisher binding and finish its own Deploy and
 technical terminal. No APP reinstall or historical slot update is needed.
 
+Only PR2290 can use the original unbound PR2275 installation at
+`b25cbd2d87c8026a91e586c42cef2ae39bd6e295`. Verify Deploy 52034958577
+attempt 1, the pinned diagnostics blob, ops and all original gates.
+Closer 52036616244 job 160895459247 explicitly skipped both terminal
+steps and produced no artifact. The existing read-only verifier requires
+that exact evidence. PR2290 still needs its own publisher, binding, CI,
+installation and technical closure. Never replay or rebind PR2275.
+
 ### Reconciliation of the superseded PR1701 slot
 
 The original PR1701 Deploy 45499396729 stopped before credentials after main
