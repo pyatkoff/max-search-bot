@@ -19,14 +19,14 @@ $fixture=json_encode($items,JSON_THROW_ON_ERROR);
 file_put_contents($folder.'/telegram-218.json',$fixture);
 foreach(['telegram-copy.php','telegram-anytour.php','telegram-roster.php','telegram-538.json',
     'telegram-fastfill.php','telegram-price-preview.php','telegram-price-history.php',
-    'telegram-delivery-routes.php','telegram-1589-routes.json','telegram-delivery-journal.php'] as $name){
+    'telegram-delivery-routes.php','telegram-1589-routes.json','telegram-delivery-journal.php','monitor-price-contract.php'] as $name){
     $data=file_get_contents(__DIR__.'/'.$name);
     if($name==='telegram-copy.php')$data=str_replace(hash('sha256',$catalogue),hash('sha256',$fixture),$data);
     file_put_contents($folder.'/'.$name,$data);
 }
 require_once $folder.'/telegram-delivery-journal.php';
 require_once $folder.'/telegram-delivery-routes.php';
-require_once __DIR__.'/monitor-price-contract.php';
+require_once $folder.'/monitor-price-contract.php';
 require_once __DIR__.'/monitor-price-telegram-ads19.php';
 require_once __DIR__.'/monitor-price-delivery.php';
 function hook_need(bool $yes,string $why):void{monitor_price_require($yes,$why);}
