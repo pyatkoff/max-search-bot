@@ -89,6 +89,7 @@ deploy_hotel_feed_guard() (
   local telegram=$'100644 blob 98dcca6b6ea90fc326e024b9e0215c52ebe9fde2\tfeed/.htaccess\n100644 blob 5d85635a6143c1a47e000275c25b0b1816e2d948\tfeed/hotel-offers.php\n100644 blob ffd0b089e450994bdda968f471bdb9b669135b14\tservices/HotelOfferFeed.php'
   # Reviewed same Telegram/MAX route set, switched only to the READY source.
   local ready="${telegram%$'\n'*}"$'\n100644 blob 69e4718544ae88d4cd983dfdf1c3a18dceda4da1\tservices/HotelOfferFeed.php'
+  local excluded="${telegram%$'\n'*}"$'\n100644 blob 79af9d83d01873f7d25c3cdb95dc6f0f1fa2931d\tservices/HotelOfferFeed.php'
   before="$(git ls-tree -r --full-tree HEAD -- feed "$service")" || return 1
   after="$(git ls-tree -r --full-tree "$candidate" -- feed "$service")" || return 1
   [[ -n "$before$after" ]] || return 0
@@ -96,6 +97,7 @@ deploy_hotel_feed_guard() (
     ":$reader"|"$reader:"|"$reader:$reader"|"$reader:$active"|"$active:$active"|"$active:$reader") ;;
     "$active:$telegram"|"$telegram:$telegram"|"$telegram:$active") ;;
     "$telegram:$ready"|"$ready:$ready"|"$ready:$telegram") ;;
+    "$ready:$excluded"|"$excluded:$excluded"|"$excluded:$ready") ;;
     *) return 1 ;;
   esac
   [[ -d feed && ! -L feed && -d services && ! -L services ]] || return 1
@@ -111,7 +113,7 @@ deploy_hotel_feed_guard() (
   done
   if [[ "$before" != "$after" ]]; then
     local -a exports=(feed/hotel-posts-{max,all}.xml)
-    if [[ "$after" == "$telegram" || "$before" == "$telegram" || "$after" == "$ready" || "$before" == "$ready" ]]; then
+    if [[ "$after" == "$telegram" || "$before" == "$telegram" || "$after" == "$ready" || "$before" == "$ready" || "$after" == "$excluded" || "$before" == "$excluded" ]]; then
       exports+=(feed/hotel-posts-telegram.xml)
     fi
     for path in "${exports[@]}"; do
