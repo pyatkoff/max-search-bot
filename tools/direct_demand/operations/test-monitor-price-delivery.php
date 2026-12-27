@@ -578,3 +578,29 @@ echo "Telegram expiry reserve and no-intent checks passed\n";
 
 require __DIR__.'/test-monitor-price-stale-public.php';
 require __DIR__.'/test-monitor-price-telegram-preflight.php';
+
+// An expired original may be terminalized only with full no-write prefix,
+// exact original mark/route and a fresh old readback. Never count delivery.
+$expireAt=monitor_price_time($price['offer']['expiresAt'])+120;
+$emptyPending=['operation'=>monitor_price_operation($price),'manifest_hash'=>str_repeat('c',64),'receipt_sha256'=>str_repeat('d',64),
+    'plan'=>['url'=>$row['posts']['telegram'],'old'=>str_repeat('1',64),'target'=>str_repeat('2',64)],
+    'mark'=>delivery_mark($price),'until'=>$expireAt-60];
+$emptyChild=['operation'=>$emptyPending['operation'],'manifest_hash'=>$emptyPending['manifest_hash'],'complete'=>false,'configs'=>[],'posts'=>[],
+    'monitor_snapshot'=>$snapshot,'feed_binding'=>$row['feed_binding']];
+$emptyRaw=json_encode($emptyChild,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+$emptyState=['schema'=>1,'pending'=>null,'completed'=>[],'telegram_pending'=>[$tv=>$emptyPending],'telegram_confirmed'=>[],'telegram_verify'=>[]];
+$plan=delivery_expired_empty_pending_plan($emptyState,$tv,$row['posts']['telegram'],$emptyRaw,'old',$expireAt);
+hook_need(is_array($plan)&&is_string($plan['line'])&&!isset($plan['next']['telegram_pending'][$tv])
+    &&$plan['next']['telegram_confirmed']===[]&&$plan['next']['telegram_abandoned'][$emptyPending['operation']]['original']===$emptyPending,'expired_empty_not_retired');
+$crash=delivery_expired_empty_pending_plan($emptyState,$tv,$row['posts']['telegram'],$emptyRaw.$plan['line'],'old',$expireAt+1);
+hook_need($crash!==null&&$crash['line']===null&&$crash['next']===$plan['next'],'expired_empty_crash_not_idempotent');
+foreach(['target','other','unavailable'] as $status)hook_need(delivery_expired_empty_pending_plan($emptyState,$tv,$row['posts']['telegram'],$emptyRaw,$status,$expireAt)===null,'unsafe_expired_readback');
+hook_need(delivery_expired_empty_pending_plan($emptyState,$tv,$row['posts']['telegram'],'','old',$expireAt)===null,'missing_child_retired');
+hook_need(delivery_expired_empty_pending_plan($emptyState,$tv,$row['posts']['telegram'],$emptyRaw,'old',$expireAt-120)===null,'live_child_retired');
+$attempt=$emptyChild;$attempt['posts']=[['state'=>'intent']];$attemptRaw=json_encode($attempt,JSON_THROW_ON_ERROR)."\n";
+hook_need(delivery_expired_empty_pending_plan($emptyState,$tv,$row['posts']['telegram'],$attemptRaw.$emptyRaw,'old',$expireAt)===null,'prior_intent_erased_by_last_empty');
+$altered=$emptyState;$altered['telegram_pending'][$tv]['mark']['price']++;
+hook_need(delivery_expired_empty_pending_plan($altered,$tv,$row['posts']['telegram'],$emptyRaw,'old',$expireAt)===null,'different_mark_retired');
+$altered=$emptyState;$altered['telegram_verify'][$tv]=['due'=>$expireAt];
+hook_need(delivery_expired_empty_pending_plan($altered,$tv,$row['posts']['telegram'],$emptyRaw,'old',$expireAt)===null,'active_ticket_retired');
+echo "Expired exact empty Telegram intent retires without delivery credit; missing or changed records refused\n";

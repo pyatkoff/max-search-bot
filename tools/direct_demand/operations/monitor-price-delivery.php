@@ -277,6 +277,82 @@ function delivery_confirm_telegram(int $tv,$registry,array &$state,$lock,array &
     hook_append($lock,$state);
 }
 
+// A stale intent that never reached an editor write is not a successful post.
+// The full child prefix, current old registry and public caption must agree.
+function delivery_expired_empty_pending_plan(array $state,int $tv,string $url,string $raw,string $readback,int $now):?array {
+    if($readback!=='old'||isset($state['pending'])||isset($state['feed_batch'])||isset($state['xml_pending'])||isset($state['telegram_verify'][$tv]))return null;
+    $pending=$state['telegram_pending'][$tv]??null;
+    $mark=$pending['mark']??[];$plan=$pending['plan']??[];$op=$pending['operation']??null;$record=$mark['record_id']??null;
+    if(!is_array($pending)||!is_string($record)||preg_match('/^[a-f0-9]{64}$/D',$record)!==1
+        ||$op!=='commercial-monitor-price-h'.$tv.'-'.$record||$url===''||($plan['url']??null)!==$url
+        ||!is_int($pending['until']??null)||$pending['until']>=$now
+        ||preg_match('/^[a-f0-9]{64}$/D',$pending['receipt_sha256']??'')!==1
+        ||preg_match('/^[a-f0-9]{64}$/D',$pending['manifest_hash']??'')!==1
+        ||isset($state['telegram_abandoned'][$op])
+        ||($state['holds'][$tv]['operation']??null)===$op||($state['completed'][$tv]['operation']??null)===$op
+        ||($state['telegram_confirmed'][$tv]['record_id']??null)===$record
+        ||($plan['old']??null)===($plan['target']??null)
+        ||preg_match('/^[a-f0-9]{64}$/D',$plan['old']??'')!==1||preg_match('/^[a-f0-9]{64}$/D',$plan['target']??'')!==1)return null;
+    try{
+        $child=monitor_hook_parse_journal($raw,$op);$line=null;
+        if(isset($child['terminal'])){
+            // Recover only our exact prior append after a crash before parent commit.
+            if(($child['terminal']['reason']??null)!=='expired_observation_after_no_write_failure')return null;
+            $end=strrpos(substr($raw,0,-1),"\n");if($end===false)return null;
+            $prefix=monitor_hook_no_write_prefix(substr($raw,0,$end+1),$op);
+        }else $prefix=monitor_hook_no_write_prefix($raw,$op);
+        $s=$prefix['state']['monitor_snapshot'];$price=monitor_price_observation($s,$tv,monitor_price_time($s['generatedAt']),false);
+        if($prefix['state']['manifest_hash']!==$pending['manifest_hash']
+            ||($prefix['state']['feed_binding']['posts']['telegram']??null)!==$url
+            ||isset($prefix['state']['feed_operation'])
+            ||$price['record_id']!==$record||$price['price']!==($mark['price']??null)||$price['observed_at']!==($mark['observed_at']??null)
+            ||monitor_price_time($price['offer']['expiresAt'])>=$now)return null;
+        $digest=hash('sha256',json_encode(['expired_empty_telegram_v1',$pending,$prefix['sha256'],'old'],JSON_THROW_ON_ERROR));
+        if(isset($child['terminal'])){
+            if(($child['terminal']['readback_evidence_sha256']??null)!==$digest)return null;
+        }else{
+            $line=monitor_hook_terminal_line($raw,$op,gmdate('c',$now),'expired_observation_after_no_write_failure',['readback_evidence_sha256'=>$digest]);
+            $child=monitor_hook_parse_journal($raw.$line,$op);
+        }
+        $next=$state;$next['telegram_abandoned'][$op]=['original'=>$pending,'terminal'=>$child['terminal'],'journal_sha256'=>$child['_terminal_journal_sha256']];
+        unset($next['telegram_pending'][$tv]);
+        return ['line'=>$line,'next'=>$next,'child_sha256'=>$child['_terminal_journal_sha256']];
+    }catch(RuntimeException|TypeError|JsonException){return null;}
+}
+
+// The verifier owns the exact parent lock; acquire the child lock separately.
+// A missing child is never interpreted as an empty child. Never contact an editor.
+function delivery_retire_expired_empty_pending(int $tv,string $url,ChannelPostRegistryService $registry,array &$state,$lock,array &$out,int $until):bool {
+    $pending=$state['telegram_pending'][$tv]??null;$op=$pending['operation']??null;
+    if(!is_resource($lock)||!is_array($pending)||isset($state['telegram_verify'][$tv])
+        ||!is_int($pending['until']??null)||$pending['until']>=time()||time()+45>=$until
+        ||!is_string($op)||preg_match('/\\Acommercial-monitor-price-h'.$tv.'-[a-f0-9]{64}\\z/D',$op)!==1)return false;
+    $path='/var/www/anytoour/data/channel-post-operations/'.$op.'/receipt.jsonl';
+    if(realpath($path)!==$path||is_link($path)||!is_file($path))return false;
+    $child=fopen($path,'r+b');if(!is_resource($child))return false;
+    try{
+        if(!flock($child,LOCK_EX|LOCK_NB))return false;
+        $a=fstat($child);$b=lstat($path);
+        if($a['ino']!==$b['ino']||$a['dev']!==$b['dev']||$a['nlink']!==1||$a['size']<=0||$a['size']>10000000)return false;
+        $raw=stream_get_contents($child,$a['size']+1);
+        if(!is_string($raw)||strlen($raw)!==$a['size'])return false;
+        // First prove the child without any network read. Only an eligible proof
+        // gets a fresh exact old-registry/public-caption check before recording.
+        if(delivery_expired_empty_pending_plan($state,$tv,$url,$raw,'old',time())===null)return false;
+        $status=hook_attempt_post_readback($registry,'telegram',$pending['plan'],$pending['mark']['record_id'],null,$until);
+        $plan=delivery_expired_empty_pending_plan($state,$tv,$url,$raw,$status,time());
+        if($plan===null||time()>=$until)return false;
+        clearstatcache(true,$path);$named=lstat($path);$opened=fstat($child);
+        foreach(['dev','ino','size','mtime','ctime','nlink'] as $k)if($named[$k]!==$a[$k]||$opened[$k]!==$a[$k])return false;
+        if(fseek($child,0)!==0||stream_get_contents($child,$a['size']+1)!==$raw)return false;
+        if($plan['line']!==null)price_editor_durable($child,json_decode($plan['line'],true,64,JSON_THROW_ON_ERROR));
+        hook_need(fseek($child,0)===0&&hash('sha256',stream_get_contents($child))===$plan['child_sha256'],'telegram_expired_terminal_changed');
+        hook_append($lock,$plan['next']);$state=$plan['next'];
+        $out['telegram_verification']['retired_no_write'][]=$tv;
+        return true;
+    }finally{flock($child,LOCK_UN);fclose($child);}
+}
+
 // Read only already-recorded Telegram edits. The caller owns the exclusive
 // checked journal and the same runtime pins as the publisher. No permit can
 // be minted or consumed here. An expired edit window is never used for writes.
@@ -325,10 +401,13 @@ function delivery_verify_batch(array $roster,array &$state,$lock,array &$out,int
                 && is_string($urls[$tv]) && $urls[$tv]!=='' && ($pending['plan']['url']??null)===$urls[$tv]
                 && ($state['holds'][$tv]['operation']??null)!==$pending['operation'],'telegram_prior_binding_changed');
             $registry=new ChannelPostRegistryService(ConversationDb::connection());
+            if(delivery_retire_expired_empty_pending($tv,$urls[$tv],$registry,$state,$lock,$out,$until))return;
             delivery_confirm_telegram($tv,$registry,$state,$lock,$out,true,retryPin:$ticket['pin']??null,
                 readStatus:$status,verifyUntil:$until,pages:$pages);
         },$out,'prior_telegram',$tv);
-        if($ok){
+        if($ok && in_array($tv,$out['telegram_verification']['retired_no_write']??[],true)){
+            $dirty=false; // terminal append is not a confirmation or a post write
+        }elseif($ok){
             $dirty=false; // the confirmation appended the full state
             $out['telegram_verification']['verified'][$tv]=[
                 'receipt_sha256'=>$pending['receipt_sha256'],'record_id'=>$pending['mark']['record_id'],
