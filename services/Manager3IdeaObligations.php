@@ -11,7 +11,7 @@ final class Manager3IdeaObligations
     public const PROMISE_AGE = 7 * 86400;
     public const ACTIVE_OVERDUE = 86400;
 
-    /** @return array<int,array{needed:bool,since:?int,restricted:bool,due:?string,promise:bool,task_id:?int,series_reason?:string}> */
+    /** @return array<int,array{needed:bool,since:?int,restricted:bool,due:?string,promise:bool,task_id:?int,series_reason?:string,activity_day?:string,new_handoff?:true}> */
     public static function read(PDO $pdo, int $actor, string $role, array $rows, ?int $now=null): array
     {
         if ($actor < 1 || !in_array($role, ['manager','admin'], true)) throw new InvalidArgumentException('invalid_actor');
@@ -60,7 +60,10 @@ final class Manager3IdeaObligations
         // owns both the deadline and binding. A historical promise retains its
         // binding when a task is completed, moved, rescheduled or even deleted.
         $answered=ManagerReplyQueueService::answeredThroughSql('page',$mysql);
-        $sql = "SELECT page.id,page.needed,page.manager_id,page.status,m.id AS input_id,
+        $sql = "SELECT page.id,page.needed,page.manager_id,page.status,m.id AS input_id,m.created_at AS human_date,
+                CASE WHEN page.needed=1 THEN (SELECT rq.created_at FROM conversation_events rq
+                    WHERE rq.conversation_id=page.id AND rq.event_type='waiting_manager'
+                    ORDER BY rq.conversation_id DESC,rq.id DESC LIMIT 1) END AS request_date,
                 CASE WHEN page.needed=1 THEN $answered ELSE 0 END AS answered,
                 CASE WHEN page.needed=1 THEN $since END AS reply_wait_started_unix,
                 CASE WHEN page.needed=0 AND $suspended THEN 1 ELSE 0 END AS suspended,
@@ -99,6 +102,7 @@ final class Manager3IdeaObligations
             if (($actor===null || $now!==null) && !$restricted && ($evidence=Manager3IdeaInterest::evidence($row))!==null) {
                 $out[(int)$row['id']]['evidence']=$evidence;
             }
+            if ($reply && $now!==null) self::legacyActivity($out[(int)$row['id']],$row,$now);
         }
         if ($pending) {
             require_once __DIR__.'/Manager3SolSeries.php';
@@ -108,6 +112,38 @@ final class Manager3IdeaObligations
             }
         }
         return $out;
+    }
+
+    // A later customer question and a later handoff can each start a new turn.
+    // Keep an extra calendar day between different clock sources. A system
+    // notice, callback or manager action alone cannot renew an old question.
+    private static function legacyActivity(array &$work,array $row,int $now): void
+    {
+        $at=ConversationRecordClock::read($row['input_meta']);
+        $since=$work['since'];
+        if ($at!==null && $since!==null) return;
+        $zone=new DateTimeZone('Europe/Moscow');
+        $day=static fn(int $at):string=>(new DateTimeImmutable('@'.$at))->setTimezone($zone)->format('Y-m-d');
+        $human=$at===null ? self::calendarDay($row['human_date']) : $day($at);
+        $request=$since===null ? self::calendarDay($row['request_date']) : $day($since);
+        $latest=max($human,$request);
+        if ($latest===null || $latest>$day($now+86400)) return;
+        $work['activity_day']=$latest;
+        if ($human===null || $request===null) return;
+        if ($at===null && $since!==null && $row['input_id']>$row['answered'] && $human>$day($since+86400)) {
+            $work['since']=null;
+        } elseif ($row['request_date']!==null && $request>$human
+            && $request>(new DateTimeImmutable($human,$zone))->modify('+1 day')->format('Y-m-d')) {
+            $work['new_handoff']=true;
+        }
+    }
+
+    /** A historical DATETIME supplies a calendar day only. Its time zone is unknown. */
+    public static function calendarDay(?string $value): ?string
+    {
+        if ($value===null || !preg_match('/\A(\d{4})-(\d{2})-(\d{2})(?: (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)?\z/',$value,$m)
+            || !checkdate((int)$m[2],(int)$m[3],(int)$m[1])) return null;
+        return substr($value,0,10);
     }
 
     /** Only a direct, self-contained refusal on the last human turn. A phone

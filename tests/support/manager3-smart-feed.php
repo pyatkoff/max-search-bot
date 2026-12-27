@@ -260,6 +260,52 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         $ideas['dialogues']===[$byId[405],$byId[401],$byId[406]] && $ideas['coverage']['order']==='manager3_ideas'
         && $ideas['coverage']['positions']===[1,2,3] && !$ideas['coverage']['inventory_traversal_exhausted_within_id_fence']
         && !$ideas['has_more'] && $ideas['next_cursor']===null && !isset($ideas['manager3_ideas']));
+    // Historical imports carry calendar dates without a provider timestamp or UTC offset.
+    foreach ([440=>[118,'Спасибо за подборку','{}'],441=>[99,'','{"attachments":[{"type":"audio"}]}'],
+        442=>[83,'Кнопка','{"type":"callback"}'],443=>[65,'Есть ли в отеле детский бассейн?','{}']] as $cid=>[$days,$text,$meta]) {
+        $seed($cid,'working',$days,'Подберите тур на двоих',null,$selection);
+        $when=$utc($now-$days*$day+60);
+        $pdo->mutate("UPDATE messages SET metadata_json='{}' WHERE conversation_id=$cid;
+            UPDATE conversations SET last_message_at='$when' WHERE id=$cid;
+            INSERT INTO messages VALUES(".($cid*100+2).",$cid,'inbound','customer',".$pdo->quote($text).",
+                '$when','telegram',".$pdo->quote($meta).",'guest$cid','tail$cid')");
+    }
+    $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at)
+        VALUES(442,442,'waiting_manager','customer','{}','".$utc($now-83*$day+120)."'),
+              (443,443,'waiting_manager','customer','{}','".$utc($now-65*$day+120)."')");
+    $legacy=Manager3IdeaFeed::page($pdo,2,'admin',$utc($now),1,$pageMeta);
+    $audit=$reader->inventory(2,$family,['cursor'=>$cursor]);
+    $review=['action'=>'review','reason'=>'review','ghost'=>false,'backlog'=>true];
+    $backlog=array_column(array_slice($legacy,3),'idea','id');
+    ksort($backlog);
+    preparedReplyCheck('Legacy thanks, audio, callback and hotel question stay behind current offers and out of the active audit',
+        ($pageMeta['backlog_total']??0)===4 && array_slice(array_column($legacy,'id'),0,3)===[405,401,406]
+        && $backlog===array_fill(440,4,$review)
+        && $audit['coverage']['positions']===[1,2,3] && $audit['dialogues']===$ideas['dialogues']);
+    $recent=$utc($now-60);
+    $pdo->mutate("UPDATE conversations SET last_message_at='$recent' WHERE id IN (440,443);
+        INSERT INTO messages VALUES
+            (44003,440,'inbound','customer','Можно ещё один вариант?','$recent','telegram','{}','guest440','new440'),
+            (44303,443,'inbound','customer','Готовы бронировать!','$recent','telegram',".$pdo->quote($stamp($now-60)).",'guest443','new443');
+        INSERT INTO lead_tasks VALUES(441,441,1,'open','".$utc($now+600)."');
+        INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at)
+            VALUES(444,442,'waiting_manager','customer','{}','$recent')");
+    $live=array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now),1,$pageMeta),null,'id');
+    $audit=$reader->inventory(2,$family,['cursor'=>$cursor]);
+    preparedReplyCheck('Current questions, handoff and due work revive legacy dialogues without inventing UTC waits',
+        count($live)===7 && empty($pageMeta['backlog_total']) && $live[440]['idea_next']==='reply'
+        && !isset($live[440]['idea']['since']) && !isset($live[442]['idea']['since'])
+        && array_values(array_intersect(array_keys($live),[405,401,406,440]))===[405,401,406,440]
+        && $live[441]['idea']['action']==='task' && $live[442]['idea_next']==='reply'
+        && $live[443]['idea']['reason']==='booking' && $live[443]['turn']===44303
+        && array_column($audit['dialogues'],'dialogue_id')===array_map('strval',array_keys($live)));
+    $pdo->mutate("UPDATE messages SET metadata_json=".$pdo->quote($stamp($now-118*$day+60))." WHERE id=44002;
+        UPDATE messages SET metadata_json=".$pdo->quote($stamp($now-83*$day-120))." WHERE id=44200");
+    $mixed=array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now),1,$pageMeta),null,'id');
+    preparedReplyCheck('An earlier stamped turn cannot date a new calendar-only question or handoff',
+        empty($pageMeta['backlog_total']) && $mixed[440]['turn']===44003 && $mixed[442]['turn']===null
+        && !isset($mixed[440]['idea']['since']) && !isset($mixed[442]['idea']['since']));
+    $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 440 AND 443");
     $rejected=static function(callable $read):bool {
         try { $read(); } catch (DialogueReviewReadException $e) { return in_array($e->reason,['stale_cursor','forbidden'],true); }
         return false;

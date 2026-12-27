@@ -24,6 +24,15 @@ fairCheck($make(3,360,9500)['sort']<$old['sort'],'a missing estimate never outra
 fairCheck(!isset($make(1,899,100)['idea']['long_wait']) && $make(1,900,100)['idea']['long_wait']===true,
     'an exact fifteen-minute wait is marked');
 fairCheck(!isset($make(1,null,100)['idea']['long_wait']),'missing receipts never invent wait time');
+$boundary=strtotime('2026-12-27 21:00:00 UTC');
+fairCheck(!Manager3IdeaFeed::oldCalendarDay('2026-12-19 23:59:59',$boundary-1)
+    && Manager3IdeaFeed::oldCalendarDay('2026-12-19 23:59:59',$boundary)
+    && !Manager3IdeaFeed::oldCalendarDay('2026-12-20',$boundary)
+    && !Manager3IdeaFeed::oldCalendarDay('2026-02-29',$boundary)
+    && !Manager3IdeaFeed::oldCalendarDay(null,$boundary),
+    'legacy age uses valid calendar days across Moscow midnight with a full offset allowance');
+fairCheck($make(4,null,90000)['sort'][0]>8 && $make(5,null,null,['support'=>true])['sort'][0]===0,
+    'an unknown time cannot outrank verified offers or suppress current travel assistance');
 fairCheck($make(2,340,5000)['sort']<$make(1,400,2000)['sort'],'within a wait interval expected value leads');
 $sample=[$old];
 foreach(range(1,100) as $id) $sample[]=$make($id,360,100);
