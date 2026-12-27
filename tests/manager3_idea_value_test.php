@@ -468,6 +468,38 @@ $pdo->prepare("INSERT INTO modeled_conversion_stream_versions VALUES(88,'anytour
 $observed=$button();
 valueCheck(!empty($observed['behavioural']) && $observed['base_rub']===10000 && !isset($observed['priced']),
     'a verified callback exchange contributes behaviour only, never the older price');
+$pdo->exec('SAVEPOINT uncertain_author');
+$botMeta=json_encode(ConversationRecordClock::stamp(['type'=>'callback','is_bot'=>true],$at));
+$pdo->prepare("UPDATE messages SET metadata_json=? WHERE id=100")->execute([$botMeta]);
+$botHash=hash('sha256',json_encode(['inbound','customer',$question,$botMeta],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+$pdo->exec("UPDATE modeled_conversion_stream_versions SET snapshot_json=json_set(snapshot_json,
+    '$.payload_sha256','$botHash') WHERE id=30");
+$quiet=$button();
+valueCheck(!empty($quiet['history_only']) && $quiet['value_rub']>0 && $quiet['value_rub']<$observed['value_rub']
+    && $quiet['base_rub']===10000 && !isset($quiet['priced']) && !isset($quiet['days']),
+    'a bot-labelled control earns no intent, a proven send with no subsequent response discounts the baseline');
+$pdo->exec("UPDATE messages SET external_message_id='' WHERE id=101");
+valueCheck($button()===$neutral,'a missing receipt cannot establish silence after delivery');
+$pdo->exec('DELETE FROM messages WHERE id=101');
+$controlOnly=static fn()=>$forecast($one,[],$at+9*86400)[10];
+valueCheck($controlOnly()===$neutral,'a bot-labelled control on its own is never customer evidence');
+$earlier=json_encode(ConversationRecordClock::stamp([],$at-120));
+$pdo->prepare("INSERT INTO messages VALUES(90,10,'inbound','customer','Тур','telegram',?,'10','customer90')")->execute([$earlier]);
+$priorHash=hash('sha256',json_encode(['inbound','customer','Тур',$earlier],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+$priorSnapshot=array_replace($deliveredSnapshot,['source_id'=>'90','source_created_at_unix'=>$at-120,'payload_sha256'=>$priorHash]);
+$pdo->exec("INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',90,'telegram','10','10',28,'present')");
+$pdo->prepare("INSERT INTO modeled_conversion_stream_versions VALUES(28,'anytour','message',90,1,?,?)")
+    ->execute([$at-119,json_encode($priorSnapshot)]);
+valueCheck($controlOnly()===$neutral,'an earlier message outside the admitted evidence cannot be counted');
+$pdo->exec("UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,
+    '$.profile.observation_input.evidence',json_array(json_object('kind','customer_message','id','message:journal:28'))) WHERE id=10");
+$knownParticipation=$controlOnly();
+valueCheck(!empty($knownParticipation['history_only']) && $knownParticipation['value_rub']>0
+    && $knownParticipation['value_rub']<500 && !isset($knownParticipation['priced']),
+    'only independently verified recent participation counts across a navigation barrier');
+$pdo->exec("UPDATE messages SET text='changed' WHERE id=90");
+valueCheck($controlOnly()===$neutral,'an invalidated prior message cannot influence participation');
+$pdo->exec('ROLLBACK TO uncertain_author; RELEASE uncertain_author');
 $pdo->exec("UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=101");
 valueCheck($button()===$neutral,'a withdrawn reply invalidates the interval');
 $pdo->exec('ROLLBACK TO action; RELEASE action');

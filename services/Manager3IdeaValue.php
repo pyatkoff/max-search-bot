@@ -10,6 +10,7 @@ require_once __DIR__.'/ModeledConversionStream.php';
 require_once __DIR__.'/SolAssessment.php';
 require_once __DIR__.'/Manager3TripFit.php';
 require_once __DIR__.'/Manager3TripAnswers.php';
+require_once __DIR__.'/Manager3TurnSignals.php';
 
 /** Private ranking only. Never return the amounts or the underlying forecasts to the browser. */
 final class Manager3IdeaValue
@@ -126,7 +127,7 @@ final class Manager3IdeaValue
                         $out[$id]=isset($item['reply_at'])
                             ? self::answered($item,$now) : self::adjust($base,$item,$now);
                     }
-                    if ((!$item['fresh'] && !isset($item['review']) && !isset($item['reply_at']) && !isset($item['activity'])) || $item['channel'] === 'website') continue;
+                    if ((!$item['fresh'] && !isset($item['review']) && !isset($item['reply_at']) && !isset($item['activity']) && !isset($item['history_only'])) || $item['channel'] === 'website') continue;
                     if ($item['profile_id'] !== null) {
                         $profiles[$id] = $item;
                         continue;
@@ -373,7 +374,9 @@ final class Manager3IdeaValue
         $open = Manager3ReadAccess::openPredicate($pdo);
         // Resolve both frontiers together. A correlated lookup for each newer
         // inbound can scan the entire message table per row with cold MySQL statistics.
-        $tail=$cover ? "t.sender_type AS last_role,t.channel AS last_channel,
+        $restart=str_replace('m.text','s.text',Manager3TurnSignals::notRestartSql('m'));
+        $tail=$cover ? "CASE WHEN NOT $restart THEN 1 ELSE 0 END AS restart,
+            t.sender_type AS last_role,t.channel AS last_channel,
             CASE WHEN LENGTH(t.metadata_json)<=8192
             THEN t.metadata_json END AS reply_meta,CASE WHEN LENGTH(s.metadata_json)<=4096
             THEN s.metadata_json END AS input_meta," : '';
@@ -519,6 +522,31 @@ final class Manager3IdeaValue
                     }
                 }
             }
+            // A navigation event can be the latest inbound even though the
+            // last human evidence points elsewhere. For historical callbacks
+            // the bot flag can describe the message containing the button.
+            // Never infer who clicked. Ignore the event as a buying signal.
+            if ($cover && !$hasSignal && !$item['excluded']
+                && !isset($item['reply_at']) && !isset($item['review']) && !isset($item['activity'])
+                && isset($item['profile_id'],$item['package_journal'],$item['input_id'])
+                && $at>0 && $at<=$now && $item['last_channel']===$item['channel']) {
+                $active=ConversationRecordClock::read($item['reply_meta']);
+                $origin=json_decode($item['input_meta'] ?? '',true,32);
+                $last=json_decode($item['reply_meta'] ?? '',true,32);
+                $control=in_array($origin['type'] ?? null,['callback','start','bot_started'],true) || $item['restart'];
+                if ($control && $active!==null && $active>=$at && $active<=$now && $active>=$now-self::ACTIVITY_WINDOW
+                    && is_array($origin) && is_array($last) && empty($origin['is_deleted']) && empty($origin['is_spam'])
+                    && !isset($origin['edited_at']) && empty($last['is_deleted']) && !isset($last['edited_at'])
+                    && ($origin['project_key'] ?? 'anytour')==='anytour' && ($last['project_key'] ?? 'anytour')==='anytour') {
+                    $item['history_only']=true;
+                    $item['metadata_only']=true;
+                    $item['context']=null;
+                    if ($item['manager_tail'] && $item['status']==='manager' && empty($last['is_bot'])
+                        && (!isset($last['_manager_reply_boundary']) || ($last['_manager_reply_boundary']['version'] ?? null)===1)) {
+                        $item['reply_at']=$active;
+                    }
+                }
+            }
             unset($item['input_meta'],$item['reply_meta']);
             $current[$id] = $item;
         }
@@ -530,7 +558,7 @@ final class Manager3IdeaValue
             $sent=self::receipts($pdo,$replies,$mysql);
             foreach (array_diff_key($replies,$sent) as $id=>$_) {
                 $current[$id]['receipt_failed']=true;
-                unset($current[$id]['reply_at'],$current[$id]['review'],$current[$id]['activity']);
+                unset($current[$id]['reply_at'],$current[$id]['review'],$current[$id]['activity'],$current[$id]['history_only']);
                 $current[$id]['context']=null;
                 $current[$id]['stage']='new';
             }
@@ -544,7 +572,7 @@ final class Manager3IdeaValue
                     $current[$id]['context']=null;
                     $current[$id]['stage']='new';
                 }
-                unset($current[$id]['review'],$current[$id]['reply_at'],$current[$id]['activity']);
+                unset($current[$id]['review'],$current[$id]['reply_at'],$current[$id]['activity'],$current[$id]['history_only']);
             }
         }
         return $current;
@@ -643,8 +671,9 @@ final class Manager3IdeaValue
         // and type of a fully journalled customer action can be used.
         // Never expose profile evidence, use a stored amount or read answers
         // for an action. Subject, access, version and outcome checks still apply.
-        $timing=[];
+        $timing=$history=[];
         foreach ($profiles as $id=>$item) {
+            if (isset($item['history_only'])) $history[]=(int)$item['input_id'];
             if (isset($item['button'],$item['metadata_only'],$item['package_journal'])
                 && (isset($item['reply_at']) || isset($item['activity_only']))) {
                 $timing[]=(int)$item['input_id'];
@@ -654,6 +683,14 @@ final class Manager3IdeaValue
             $only='s.id IN ('.implode(',',$timing).')';
             $admitted="($admitted OR $only)";
             $references="CASE WHEN $only THEN NULL ELSE $references END";
+        }
+        if ($history) {
+            // Validate the navigation event and profile, without treating it
+            // as a textual answer. Only prior, independently admitted customer
+            // messages may contribute to the activity count.
+            $only='s.id IN ('.implode(',',$history).')';
+            $admitted="($admitted OR $only)";
+            $references="CASE WHEN $only THEN $evidence ELSE $references END";
         }
         $q = $pdo->prepare("SELECT p.id,p.platform,p.customer_key,p.conversation_id,p.journal_cursor,p.observed_at_unix,
                 $references refs_json,
@@ -681,7 +718,7 @@ final class Manager3IdeaValue
                 AND ".$scalar($snapshot,'payload_sha256')."=$hash AND $admitted))");
         $q->execute([...array_column($profiles,'profile_id'), ...array_column($profiles,'input_id')]);
         $out = [];
-        $permitted=$engaged=[];
+        $permitted=$engaged=$contacts=[];
         while ($row = $q->fetch(PDO::FETCH_ASSOC)) {
             $id = (int)$row['conversation_id'];
             $item = $profiles[$id] ?? null;
@@ -699,7 +736,7 @@ final class Manager3IdeaValue
                 || strtotime($prediction['profile_prediction_at']) !== (int)$row['observed_at_unix']
                 || strtotime($prediction['frozen_at']) > $now) continue;
             if ($row['journal_id'] === null) {
-                if (!$item['fresh'] || isset($item['activity_only'])) continue;
+                if (!$item['fresh'] || isset($item['activity_only']) || isset($item['history_only'])) continue;
                 // A new question can reach Sol before the next analytical tick. Only
                 // the fresh Sol input qualifies, never the older price or probability.
                 if ($prediction['status']==='predicted' && strtotime($prediction['frozen_at']) < (int)$item['input_at']) {
@@ -718,6 +755,14 @@ final class Manager3IdeaValue
             if ($prediction['status']==='known_outcome' || ($money['payment_hold_observed'] ?? false)) {
                 $out[$id] = null;
             } elseif (!$money || $prediction['status']==='access_denied') {
+                continue;
+            } elseif (isset($item['history_only'])) {
+                $refs=[];
+                foreach (json_decode((string)$row['refs_json'],true,16) ?: [] as $ref) {
+                    if (($ref['kind'] ?? '')==='customer_message' && is_string($ref['id'] ?? null)) $refs[$ref['id']]=true;
+                }
+                $contacts[$id]=$item+['cursor'=>(int)$row['journal_cursor'],'refs'=>$refs,
+                    'cutoff'=>strtotime($prediction['input_cutoff_at'])];
                 continue;
             } elseif (isset($item['reply_at'])) {
                 $out[$id]=self::answered($item,$now);
@@ -778,6 +823,19 @@ final class Manager3IdeaValue
                 $base=self::baseline('new',false,$item['context']);
             }
             $out[$id]=self::adjust($base,$item,$now);
+        }
+        // Only a confirmed outbound with no later response, or separately
+        // verified participation. Silence is measured from that real event,
+        // never from the click, bot, campaign restart or system timestamp.
+        $participation=Manager3TripAnswers::participation($pdo,$contacts,$now-self::ACTIVITY_WINDOW);
+        foreach ($contacts as $id=>$item) {
+            $count=$participation[$id]['count'] ?? 0;
+            $last=$item['reply_at'] ?? $participation[$id]['last'] ?? null;
+            if ($last===null) continue;
+            $factor=isset($item['reply_at']) ? 0.30 : 0.20;
+            $factor*=1+min(5,$count)*0.07;
+            $p=round(self::DIALOGUE*$factor*pow(0.5,($now-$last)/(5*86400)),6);
+            $out[$id]=self::estimate($p,'baseline')+['contextual'=>true,'behavioural'=>true,'history_only'=>true];
         }
         foreach ($engaged as $id=>$item) {
             $value=$out[$id] ?? self::general();
