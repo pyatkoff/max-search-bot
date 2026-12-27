@@ -100,8 +100,57 @@ $check($fit($askFull+$egypt,[$best])['fit']==='unknown'
     && $fit($askFull+$egypt,[$short])['fit']==='partial' && $fit($period+$egypt,[$outside])['fit']==='mismatch',
     'an unknown destination cannot complete a match or hide contrary dates and durations');
 $check($fit($askFull+$egypt,[$wrong,$just+$egypt])['amount']===240000
-    && $fit($askFull+$egypt,[$wrong,$costly+$egypt])['amount']===250000
-    && $fit($egypt,[$best+$egypt])['fit']==='match','prefer the requested country even with incomplete matches');
+    && $fit($askFull+$egypt,[$wrong,$costly+$egypt])['amount']===250000,
+    'prefer the requested country even with incomplete matches');
+$check($fit($egypt,[$best+$egypt])['fit']==='unknown' && $fit($start,[$best])['fit']==='unknown'
+    && $fit($start+$egypt,[$best+$egypt])['fit']==='match'
+    && $fit($start,[$outside])['fit']==='mismatch' && $fit($egypt,[$wrong])['fit']==='mismatch',
+    'the country or departure alone cannot earn a bonus, but a contradiction still counts');
+$group=['adults'=>4,'children'=>0];
+$family=['adults'=>2,'children'=>1];
+$pair=$best+['adults'=>2,'children'=>null];
+$groupOffer=$just+['adults'=>4];
+$wrongParty=$fit($askFull+$group,[$pair]);
+$check($wrongParty===['fit'=>'mismatch','departure'=>$best['departure'],'amount'=>230000,'wrong_party'=>true],
+    'the dates, nights and price of a package for two never match a request for four');
+$double=$fit($askFull+$egypt+$group,[$wrong+['adults'=>2]]);
+$check($double['fit']==='mismatch' && !empty($double['wrong_destination']) && !empty($double['wrong_party']),
+    'both the wrong country and the wrong party are reported');
+foreach ([[$pair,$groupOffer],[$groupOffer,$pair],[$best,$pair,$groupOffer]] as $i=>$batch) {
+    $check($fit($askFull+$group,$batch)===['fit'=>'match','departure'=>$just['departure'],'amount'=>240000],
+        'verified party beats a cheaper wrong or unspecified party in batch '.$i);
+}
+$check($fit($askFull+$group,[$pair,$costly+$group])===
+    ['fit'=>'partial','departure'=>$costly['departure'],'amount'=>250000],
+    'a quote for four above budget is more relevant than a cheaper package for two');
+$check($fit($askFull+$group,[$groupOffer+['children'=>0]])['fit']==='match'
+    && $fit($askFull+$group,[$groupOffer+['children'=>1]])['fit']==='mismatch'
+    && $fit($askFull+$group,[$best+['children'=>0]])['fit']==='unknown'
+    && $fit($askFull+$group,[$best+['adults'=>null,'children'=>null]])['fit']==='unknown',
+    'no children can be implicit only in a package naming its adult count');
+$check($fit($askFull+$family,[$pair])['fit']==='unknown'
+    && $fit($askFull+$family,[$best+['adults'=>2]])['fit']==='unknown'
+    && $fit($askFull+$family,[$best+$family])['fit']==='match'
+    && $fit($askFull+$family,[$best+['adults'=>2,'children'=>0]])['wrong_party']===true,
+    'missing children are distinct from a confirmed count of zero');
+$check($fit($askFull+$family,[$pair,$just+$family])['amount']===240000
+    && $fit($askFull+$family,[$pair,$just+['adults'=>1,'children'=>1]])['fit']==='unknown',
+    'never combine the adult and child counts of different offers');
+$unresolved=['unresolved'=>true];
+$check($fit($askFull+$unresolved,[$best])['fit']==='unknown'
+    && $fit($askFull+$unresolved,[$short])['fit']==='partial'
+    && $fit($start+$unresolved,[$outside])['fit']==='mismatch'
+    && $fit($egypt+$unresolved,[$wrong])['wrong_destination']===true
+    && $fit($askFull+$group+$unresolved,[$pair])['wrong_party']===true
+    && $fit($askFull+['unresolved'=>false],[$best])['fit']==='match',
+    'an unresolved reference withholds only the positive fit bonus');
+$limit=['adults'=>10,'children'=>10];
+$check($fit($askFull+$limit,[$best+$limit])['fit']==='match'
+    && $fit($askFull+['adults'=>1],[$best+['adults'=>1]])['fit']==='match','valid party count endpoints');
+foreach ([['adults'=>0],['adults'=>11],['children'=>-1],['children'=>11],['adults'=>'4'],['children'=>false]] as $idx=>$bad) {
+    $check($fit($askFull+$bad,[$best])===[] && $fit($askFull,[$best+$bad])===[],
+        'invalid party counts are not converted or silently discarded '.$idx);
+}
 $check($fit([],[$option('2027-12-27',8,10000000)])['amount']===10000000
     && $fit([],[$option('2026-12-28',8,10000)])['amount']===10000,
     'accepted prices and departure horizon include both valid endpoints');

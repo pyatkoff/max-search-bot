@@ -298,6 +298,60 @@ valueCheck($review($delivered)===$neutral,'missing journal cannot price a tracke
 $pdo->prepare("INSERT INTO modeled_conversion_stream_versions VALUES(88,'anytour','message',101,1,?,?)")
     ->execute([$offerAt+1,json_encode($deliveredSnapshot)]);
 valueCheck($review($delivered)===$exact,'verified outbound evidence preserves a current opportunity');
+// A date can match while the amount belongs to a different party.
+$pdo->exec('SAVEPOINT party_answers');
+$profile=json_decode($pdo->query("SELECT profile_json FROM modeled_conversion_profile_versions WHERE id=10")->fetchColumn(),true);
+// The final customer turn must be adjacent to its own question.
+$series=[93=>'Сколько будет взрослых туристов?',94=>'4',95=>'Будут дети? Если да — сколько?',96=>'Нет',
+    97=>'На сколько ночей планируете поездку?',98=>'6-7',
+    99=>'Какая ориентировочная дата вылета?',100=>gmdate('d.m.Y',$departure+10800)];
+foreach ($series as $mid=>$text) {
+    $customer=$mid%2===0;
+    $stamp=$at-100+$mid;
+    $turnMeta=json_encode(ConversationRecordClock::stamp(['type'=>'message'],$stamp));
+    $msg=[$customer?'inbound':'outbound',$customer?'customer':'ai',$text,$turnMeta];
+    $pdo->prepare("REPLACE INTO messages VALUES(?,10,?,?,?,'telegram',?)")->execute([$mid,...$msg]);
+    $copy=['project_key'=>'anytour','platform'=>'telegram','customer_key'=>'10','conversation_id'=>'10',
+        'source_id'=>$mid,'source_kind'=>'message','source_status'=>'present','payload_status'=>'copied',
+        'source_created_at_unix'=>$stamp,'payload_sha256'=>hash('sha256',json_encode($msg,JSON_UNESCAPED_UNICODE))];
+    $jid=$mid-70;
+    if ($mid!==100) {
+        $pdo->prepare("INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',?,'telegram','10','10',?,'present')")
+            ->execute([$mid,$jid]);
+        if ($customer) $profile['profile']['observation_input']['evidence'][]=['kind'=>'customer_message','id'=>'message:journal:'.$jid];
+    }
+    $pdo->prepare("REPLACE INTO modeled_conversion_stream_versions VALUES(?,'anytour','message',?,1,?,?)")
+        ->execute([$jid,$mid,$stamp+1,json_encode($copy)]);
+}
+$pdo->prepare("UPDATE modeled_conversion_profile_versions SET profile_json=? WHERE id=10")->execute([json_encode($profile)]);
+$lastAnswer=Manager3IdeaInterest::evidence(['input_id'=>100,'input_meta'=>$turnMeta,'input_text'=>$text]);
+$family=$delivered;
+$family['options'][0]['adults']=2;
+$checkParty=static fn(array $offer)=>Manager3IdeaValue::forecasts($pdo,$after,[10=>['evidence'=>$lastAnswer]],
+    $reviewAt,$settled,[10=>$offer])[10];
+$wrongSize=$checkParty($family);
+valueCheck(($wrongSize['fit']??null)==='mismatch' && !isset($wrongSize['priced']) && $wrongSize['base_rub']===10000,
+    'a quotation for two cannot match a verified four-adult questionnaire even on the right day');
+$family['options'][]=array_replace($family['options'][0],['adults'=>4,'amount'=>280000]);
+valueCheck($checkParty($family)['base_rub']===19600 && $checkParty($family)['fit']==='match',
+    'price the verified four-person option with its own date and nights');
+foreach (["UPDATE messages SET text='3' WHERE id=94","UPDATE messages SET text='Сколько ночей?' WHERE id=93",
+    "UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=94",
+    "UPDATE modeled_conversion_stream_versions SET version_no=2 WHERE source_id=95",
+    "UPDATE modeled_conversion_profile_sources SET customer_key='17' WHERE source_id=94"] as $change) {
+    $pdo->exec('SAVEPOINT no_mix');
+    $pdo->exec($change);
+    valueCheck($checkParty($family)['base_rub']!==19600,'never use an unverified earlier answer');
+    $pdo->exec('ROLLBACK TO no_mix; RELEASE no_mix');
+}
+$pdo->exec('ROLLBACK TO party_answers; RELEASE party_answers');
+foreach (['А на шри Ланку в теже даты','В Египет на те же даты','А можно на эти же числа?'] as $referential) {
+    $hint=Manager3IdeaInterest::evidence(['input_id'=>100,'input_meta'=>$metadata,'input_text'=>$referential]);
+    valueCheck(!empty($hint['trip']['unresolved']),'same-date reference is not proof of the new date');
+    $ambiguous=Manager3IdeaValue::forecasts($pdo,$after,[10=>['evidence'=>$hint]],$reviewAt,$settled,[10=>$delivered])[10];
+    valueCheck($ambiguous['fit']==='unknown' && $ambiguous['probability']<0.084,
+        'no date fit or urgency uplift from an unresolved time reference');
+}
 foreach ([
     "UPDATE messages SET text='Цена изменилась' WHERE id=101",
     "UPDATE modeled_conversion_profile_sources SET customer_key='010' WHERE source_id=101",

@@ -9,6 +9,7 @@ require_once __DIR__.'/ModeledConversionValueRegistry.php';
 require_once __DIR__.'/ModeledConversionStream.php';
 require_once __DIR__.'/SolAssessment.php';
 require_once __DIR__.'/Manager3TripFit.php';
+require_once __DIR__.'/Manager3TripAnswers.php';
 
 /** Private ranking only. Never return the amounts or the underlying forecasts to the browser. */
 final class Manager3IdeaValue
@@ -196,12 +197,16 @@ final class Manager3IdeaValue
             };
             $outside=isset($option['departure'],$trip['from'])
                 && ($option['departure']<$trip['from'] || $option['departure']>$trip['until']);
-            $odds*=$outside ? min(1.0,$timeFactor) : $timeFactor;
+            $odds*=($outside || !empty($trip['unresolved'])) ? min(1.0,$timeFactor) : $timeFactor;
         }
-        if (!empty($option['wrong_destination'])) {
-            // A high price for another country is not this customer's budget.
+        if (!empty($option['wrong_destination']) || !empty($option['wrong_party'])) {
+            // A high price for another country or party is not this customer's budget.
             $base=min($base,ModeledConversionDealValue::UNKNOWN_BASE);
             $odds=min($odds,0.25);
+            if (!empty($option['wrong_party'])) {
+                unset($extra['priced']);
+                $base=ModeledConversionDealValue::UNKNOWN_BASE;
+            }
         }
         if (!$extra && $amount===null) return $forecast;
         $p=$forecast['probability'];
@@ -320,7 +325,10 @@ final class Manager3IdeaValue
                     && is_int($package['rub']) && $package['rub']>=10000 && $package['rub']<=10000000) {
                     $match=isset($package['options']) ? Manager3TripFit::compare($item['context']['trip'],$package['options'],$now)
                         : ['amount'=>$package['rub']];
-                    if ($match) $item['review']=$match;
+                    if ($match) {
+                        $item['review']=$match;
+                        $item['options']=$package['options'] ?? [];
+                    }
                 }
             }
             $current[$id] = $item;
@@ -340,16 +348,10 @@ final class Manager3IdeaValue
         if (!$mysql) new ModeledConversionStream($pdo);
         $hash=ModeledConversionStream::payloadHashSql($mysql,'message');
         $marks=implode(',',array_fill(0,count($tracked),'?'));
-        $doc="CASE WHEN JSON_VALID(j.snapshot_json) THEN j.snapshot_json ELSE '{}' END";
-        $fields=[];
-        foreach (['source_status','payload_status','source_id','source_kind','project_key','platform','customer_key',
-            'conversation_id','source_created_at_unix','payload_sha256'] as $name) {
-            $value="JSON_EXTRACT($doc,'$.$name')";
-            $fields[]=($mysql ? "JSON_UNQUOTE($value)" : $value)." AS $name";
-        }
+        $fields=Manager3TripAnswers::journalFields($mysql);
         try {
             $q=$pdo->prepare("SELECT s.conversation_id cid,y.journal_id,y.platform channel,y.customer_key customer,
-                y.conversation_id scope_id,j.observed_at_unix,$hash digest,".implode(',',$fields)."
+                y.conversation_id scope_id,j.observed_at_unix,$hash digest,$fields
                 FROM messages s JOIN modeled_conversion_profile_sources y ON y.project_key='anytour'
                     AND y.source_kind='message' AND y.source_id=s.id AND y.source_status='present'
                 JOIN modeled_conversion_stream_versions j ON j.id=y.journal_id AND j.project_key=y.project_key
@@ -398,7 +400,11 @@ final class Manager3IdeaValue
             : "EXISTS (SELECT 1 FROM json_each($profile,'$.profile.observation_input.evidence') e
                 WHERE CASE WHEN e.type='object' THEN json_extract(e.value,'$.id')='message:journal:'||j.id
                     AND json_extract(e.value,'$.kind')='customer_message' ELSE 0 END)";
+        $checkAnswers=$cover && array_filter($profiles,static fn($r)=>isset($r['review'])
+            || ($r['context'] && $r['fresh'] && $r['context']['age']<86400 && $r['context']['interest']===null));
+        $references=$checkAnswers ? $evidence : 'NULL';
         $q = $pdo->prepare("SELECT p.id,p.platform,p.customer_key,p.conversation_id,p.journal_cursor,p.observed_at_unix,
+                $references refs_json,
                 s.id input_id,x.journal_id,j.observed_at_unix available_at,".$scalar($snapshot,'source_created_at_unix')." input_at,
                 ".$scalar($profile,'profile.prediction_at')." predicted_at,
                 JSON_EXTRACT($profile,'$.subject') subject_json,
@@ -423,6 +429,7 @@ final class Manager3IdeaValue
                 AND ".$scalar($snapshot,'payload_sha256')."=$hash AND $admitted))");
         $q->execute([...array_column($profiles,'profile_id'), ...array_column($profiles,'input_id')]);
         $out = [];
+        $permitted=[];
         while ($row = $q->fetch(PDO::FETCH_ASSOC)) {
             $id = (int)$row['conversation_id'];
             $item = $profiles[$id] ?? null;
@@ -472,6 +479,32 @@ final class Manager3IdeaValue
             } elseif ($cover && $prediction['status']==='insufficient_context' && $item['context']) {
                 $out[$id]=self::adjust(self::baseline('new',false,$item['context']),$item,$now);
             }
+            if ($checkAnswers && isset($out[$id]) && $item['context'] && $item['context']['age']<7*86400
+                && empty($item['context']['trip']['unresolved']) && (!empty($item['options']) && isset($item['review'])
+                    || ($item['fresh'] && $item['context']['age']<86400 && $item['context']['interest']===null
+                        && $prediction['status']==='insufficient_context'))) {
+                $refs=[];
+                foreach (json_decode((string)$row['refs_json'],true,16) ?: [] as $ref) {
+                    if (($ref['kind'] ?? '')==='customer_message' && is_string($ref['id'] ?? null)) $refs[$ref['id']]=true;
+                }
+                if ($refs) $permitted[$id]=$item+['cursor'=>(int)$row['journal_cursor'],'refs'=>$refs,
+                    'cutoff'=>strtotime($prediction['input_cutoff_at'])];
+            }
+        }
+        // Only after validating the exact current input, subject, horizon and outcome.
+        // No questionnaire data can supply permission to send or revive a saved price.
+        foreach (Manager3TripAnswers::read($pdo,$permitted) as $id=>$answers) {
+            $item=$permitted[$id];
+            $item['context']['trip']+=$answers;
+            if (isset($item['review'])) {
+                $item['review']=Manager3TripFit::compare($item['context']['trip'],$item['options'],$now);
+                $base=self::baseline('offer_sent',false,$item['context']);
+            } else {
+                if (!isset($answers['adults'],$answers['min_nights'])) continue;
+                $item['context']['interest']='request';
+                $base=self::baseline('new',false,$item['context']);
+            }
+            $out[$id]=self::adjust($base,$item,$now);
         }
         return $out;
     }

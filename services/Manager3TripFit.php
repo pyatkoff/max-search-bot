@@ -174,10 +174,19 @@ final class Manager3TripFit
         return $explicit ? $country : null;
     }
 
-    /** @return array{fit:string,departure:int,amount:int,wrong_destination?:true}|array{} */
+    private static function validParty(array $row): bool
+    {
+        foreach (['adults'=>1,'children'=>0] as $key=>$min) {
+            $size=$row[$key] ?? null;
+            if ($size!==null && (!is_int($size) || $size<$min || $size>10)) return false;
+        }
+        return true;
+    }
+
+    /** @return array{fit:string,departure:int,amount:int,wrong_destination?:true,wrong_party?:true}|array{} */
     public static function compare(array $request,array $options,int $now): array
     {
-        if ($now<946684800 || $now>4102444800) return [];
+        if ($now<946684800 || $now>4102444800 || !self::validParty($request)) return [];
         $zone=new DateTimeZone('Europe/Moscow');
         $last=(new DateTimeImmutable('@'.$now))->setTimezone($zone)->setTime(0,0)->modify('+1 year')->getTimestamp();
         $midnight=static fn(int $at):bool=>$at>=946684800 && $at<=4102444800
@@ -192,10 +201,13 @@ final class Manager3TripFit
         if ($budget && (!is_int($request['budget']) || $request['budget']<10000 || $request['budget']>10000000)) return [];
         $count=(int)$dates+(int)$nights+(int)$budget;
         $wanted=is_string($request['destination'] ?? null) ? trim($request['destination']) : '';
+        $party=array_filter(array_intersect_key($request,['adults'=>true,'children'=>true]),'is_int');
+        // A lone country or departure can refute an offer, but cannot establish a full match.
+        $enough=($request['unresolved'] ?? false)!==true && ($party || $nights || $budget || ($dates && $wanted!==''));
         $best=[];
         $rank=null;
         foreach ($options as $option) {
-            if (!is_array($option)) continue;
+            if (!is_array($option) || !self::validParty($option)) continue;
             $d=$option['departure'] ?? null;
             $n=$option['nights'] ?? null;
             $price=$option['amount'] ?? null;
@@ -205,21 +217,32 @@ final class Manager3TripFit
                 +(int)($nights && $request['min_nights']<=$n && $n<=$request['max_nights'])
                 +(int)($budget && $price<=$request['budget']);
             $place=is_string($option['destination'] ?? null) ? trim($option['destination']) : '';
-            $unknown=$wanted!=='' && $place==='';
-            $wrong=$wanted!=='' && !$unknown && $place!==$wanted;
+            $missing=(int)($wanted!=='' && $place==='');
+            $wrong=$wanted!=='' && $place!=='' && $place!==$wanted;
+            $wrongParty=false;
+            $confirmed=$wanted!=='' && $place===$wanted;
+            foreach ($party as $key=>$size) {
+                $quoted=$option[$key] ?? null;
+                // Adult-only quotes may omit zero children. They cannot confirm a child was included.
+                if ($quoted===null && $key==='children' && $size===0 && isset($option['adults'])) $quoted=0;
+                if ($quoted===null) ++$missing;
+                elseif ($quoted!==$size) $wrongParty=true;
+                else $confirmed=true;
+            }
+            $vetoes=(int)$wrong+(int)$wrongParty;
             $fit=match (true) {
-                $wrong=>'mismatch',
-                $found===$count && ($unknown || (!$count && $wanted===''))=>'unknown',
-                $found===$count=>'match',
-                $found===0 && ($unknown || $wanted==='')=>'mismatch',
-                default=>'partial',
+                $vetoes>0=>'mismatch',
+                $found<$count=>($found || $confirmed) ? 'partial' : 'mismatch',
+                $missing || !$enough=>'unknown',
+                default=>'match',
             };
-            // A foreign destination never wins on price, timing or duration.
-            $key=[$wrong,$unknown,$wrong?0:-$found,$price,$d];
+            // Confirm the country and party before comparing ordinary conditions and price.
+            $key=[$vetoes,$missing,$vetoes?0:-$found,$price,$d];
             if ($rank===null || $key<$rank) {
                 $rank=$key;
                 $best=['fit'=>$fit,'departure'=>$d,'amount'=>$price];
                 if ($wrong) $best['wrong_destination']=true;
+                if ($wrongParty) $best['wrong_party']=true;
             }
         }
         return $best;
