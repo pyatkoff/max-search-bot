@@ -388,12 +388,12 @@ function hook_context(array $row,ChannelPostRegistryService $registry,?array $pr
             $captionPrior=$prior;$captionPrior['feed_binding']=$row['feed_binding'];
             $captionAllowed=delivery_partial_telegram_caption_matches($p,$row,$captionPrior);
             if(!$captionAllowed){
-                $lineage=delivery_same_caption_lineage_receipt($p,$row,$captionPrior,ChannelPostButtonTransport::buttonUrl($p),price_editor_photoSignature($p['snapshot']));
+                $lineage=delivery_same_caption_lineage_receipt($p,$row,$captionPrior,ChannelPostButtonTransport::buttonUrl($p),delivery_lineage_photo_signature($p['snapshot']));
                 if($lineage!==null){
                     $q=ConversationDb::connection()->prepare('SELECT id,publication_id,state,claim_token,claimed_at,snapshot_json FROM post_versions WHERE publication_id=? AND id>=? AND id<=? ORDER BY id LIMIT 25');
                     $q->execute([$lineage['publication_id'],$lineage['from'],$lineage['to']]);$versions=[];
                     while($v=$q->fetch(PDO::FETCH_ASSOC)){$v['id']=(int)$v['id'];$v['publication_id']=(int)$v['publication_id'];$v['snapshot']=json_decode($v['snapshot_json'],true,64,JSON_THROW_ON_ERROR);unset($v['snapshot_json']);$versions[]=$v;}
-                    $captionAllowed=delivery_same_caption_lineage_versions($lineage,$versions,static fn(array $s)=>price_editor_photoSignature($s));
+                    $captionAllowed=delivery_same_caption_lineage_versions($lineage,$versions,static fn(array $s)=>delivery_lineage_photo_signature($s));
                 }
             }
         }

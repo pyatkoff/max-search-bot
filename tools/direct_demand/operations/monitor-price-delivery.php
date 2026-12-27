@@ -834,6 +834,11 @@ function delivery_partial_telegram_caption_matches(array $publication,array $row
 // Require the original complete receipt and identical current visible content;
 // every intervening version (bounded, all sent) must preserve the identity.
 // Caller still performs live preflight immediately before the ordinary editor.
+function delivery_lineage_photo_signature(array $snapshot):string {
+    $media=$snapshot['attachments']??[];$m=is_array($media)?($media[0]??[]):[];$id=is_array($m)?($m['photo_id']??$m['file_unique_id']??null):null;
+    return is_array($media)&&count($media)===1&&is_array($m)&&($m['type']??null)==='image'&&is_string($id)&&preg_match('/^[A-Za-z0-9_-]+$/D',$id)===1
+        ? (string)($m['provider']??'').':'.$id : '';
+}
 function delivery_same_caption_lineage_receipt(array $p,array $row,array $child,string $button,string $photo):?array {
     $tv=$row['tourvisor_hotel_id']??null;$s=$p['snapshot']??[];$rId=$s['metadata']['monitor_price_record_id']??null;
     if(!is_int($tv)||!is_string($rId)||preg_match('/^[a-f0-9]{64}$/D',$rId)!==1||!is_string($s['text']??null)
