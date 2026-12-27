@@ -2,11 +2,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import hashlib, subprocess, sys
 bundle = Path(sys.argv[1]).read_bytes()
-if hashlib.sha256(bundle).hexdigest() != '9f657b58bff7381068003a830997b404d7bc543d63cc3eb1bfcdea44ef51492b':
+if hashlib.sha256(bundle).hexdigest() != 'a56f74715fcfeaef4b3af47e0b72d544704f0bb81695bdd546d314509a3c8e70':
     raise SystemExit('Recheck the journal helpers against the new bundle')
 lines = bundle.decode().splitlines(True)
 # Import the journal writer, child append, parent assertion and parent append only.
-helpers = ''.join(lines[3274:3336]+lines[3399:3401]+lines[9505:9506]+lines[9549:9556])
+helpers = ''.join(lines[3274:3336]+lines[3399:3401]+lines[9658:9659]+lines[9702:9709])
 if hashlib.sha256(helpers.encode()).hexdigest() != 'f3d0f6d6d4cdd96518d3af14dac897decac99c42f34d079a96accd7cbf412b22':
     raise SystemExit('Reviewed journal helper bytes changed')
 with TemporaryDirectory() as tmp:
@@ -17,3 +17,15 @@ with TemporaryDirectory() as tmp:
 subprocess.run(['php','test-monitor-price-hotel-xml.php',str(Path(sys.argv[1]).resolve())],check=True)
 subprocess.run(['php','test-monitor-price-live-xml.php'],check=True)
 subprocess.run(['php','test-monitor-price-live-xml.php','--telegram'],check=True)
+
+
+# The separate CLI entrypoints must refuse malformed authority before touching
+# the application or journal; these tests have no server or credentials.
+import json
+for args in (['--ready-write','bad','bad'],['--verify-ready','unexpected']):
+    run=subprocess.run(['php',str(Path(sys.argv[1]).resolve()),*args],capture_output=True,text=True,check=False)
+    assert run.returncode==2 and run.stdout.startswith('MONITOR_POST_FEED_RESULT='),run.stdout
+    result=json.loads(run.stdout.split('=',1)[1])
+    assert result['error']=='hook_ready_argument_invalid' and not result['native_receipt_read']
+    assert result['new_posts']==result['supplier_calls']==result['site_writes']==0
+print("Independent READY CLI refuses invalid authority with no side effects")

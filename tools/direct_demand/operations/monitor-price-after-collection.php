@@ -9,6 +9,7 @@ require_once __DIR__.'/telegram-delivery.php';
 require_once __DIR__.'/monitor-price-delivery.php';
 require_once __DIR__.'/monitor-price-minima.php';
 require_once __DIR__.'/monitor-price-native-policy.php';
+require_once __DIR__.'/monitor-price-ready-pass.php';
 require_once __DIR__.'/monitor-price-journal-preparation.php';
 require_once __DIR__.'/monitor-price-tv1582-manifest.php';
 require_once __DIR__.'/monitor-price-tv1582-recovery.php';
@@ -1745,6 +1746,109 @@ function hook_native_promoted($lock, string $root, string $installed, Closure $c
     }
 }
 
+/** Separate CLI lane. It never opens the native receipt or collector lock.
+ * It uses the same durable per-post intents and exact route guards as PRICE.
+ * The scheduler must supply a separately approved READY policy, not a native
+ * standing grant. The verification command has no writer authority. */
+function hook_ready_cli(array $argv):void {
+    $verify=($argv[1]??null)==='--verify-ready';$started=time();
+    $out=['ok'=>false,'mode'=>$verify?'telegram_ready_verification':'independent_ready_publication',
+        'new_posts'=>0,'supplier_calls'=>0,'site_writes'=>0,'updated_pairs'=>0,'unchanged_pairs'=>0,
+        'eligible_pairs'=>0,'held_pairs'=>0,'verified_ids'=>[],'eligible_ids'=>[],'unchanged_ids'=>[],
+        'held_ids'=>[],'updates'=>[],'deferred'=>[],'scanned_pairs'=>0,'native_receipt_read'=>false];
+    $lock=null;
+    try{
+        hook_need($verify?count($argv)===2:(count($argv)===4
+            &&preg_match('/\A[a-f0-9]{40}\z/D',$argv[2])===1&&price_ready_pass_sha($argv[3])),
+            'hook_ready_argument_invalid');
+        hook_need(getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')===false
+            &&getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')===false,'hook_ready_native_identity_present');
+        $root='/var/www/anytoour/data/www/app.anytoour.ru';
+        hook_need(realpath($root)===$root&&chdir($root),'hook_bot_root_unavailable');
+        $installed=hook_runtime();
+        hook_need(monitor_price_live_mode()==='both'
+            &&hash_file('sha256',$root.'/services/HotelOfferFeed.php')==='bdc15a61aa9a7cab050daec3634e15cd29680d23e932b04bf3e54d0b653bfb91',
+            'hook_ready_public_renderer_required');
+        $private='/var/www/anytoour/data/channel-post-operations';
+        $path=$private.'/monitor-price-after-collection-v1.jsonl';
+        hook_need(realpath($private)===$private&&realpath($path)===$path&&!is_link($path)&&is_file($path),'hook_journal_identity_changed_stop');
+        umask(0077);$lock=fopen($path,'r+b');
+        hook_need(is_resource($lock)&&flock($lock,LOCK_EX|LOCK_NB),'hook_already_running');
+        $opened=fstat($lock);$named=lstat($path);
+        hook_need($opened['dev']===$named['dev']&&$opened['ino']===$named['ino']&&!is_link($path)
+            &&hook_runtime()===$installed,'hook_journal_identity_changed_stop');
+        $history=MonitorJournalWriter::read($lock,$path,hash_file('sha256',__FILE__),$out);
+        $state=$history['state']??null;
+        hook_need(is_array($state)&&($history['trailing_blank_lines']??null)===0,'hook_journal_incomplete_stop');
+        ob_start();try{
+            require_once $root.'/config.php';
+            require_once $root.'/services/ChannelPostRuntime.php';
+            require_once $root.'/services/ChannelPostAdminService.php';
+            if(is_file($root.'/services/AnyTourPublisherBotConnection.php'))require_once $root.'/services/AnyTourPublisherBotConnection.php';
+            if(is_file($root.'/config/TelegramPriceCaption.php'))require_once $root.'/config/TelegramPriceCaption.php';
+            ConversationDb::connection();
+        }finally{ob_end_clean();}
+        [$roster,$feed55]=price_minima_roster(true);
+        hook_need(count($roster)===1043&&count($feed55)===43,'hook_ready_scope_changed');
+        if($verify){
+            // Exact previously stored operations only. No collection/READY
+            // read and no owner publishing permit are needed to verify them.
+            $out['ready_verification_only']=true;
+            $verifyCopies=!empty($state['telegram_ads']['pending']);
+            delivery_verify_batch($roster,$state,$lock,$out,time()+($verifyCopies?200:300),1043);
+            if($verifyCopies)TelegramDelivery::verify($state,$lock,$out,$started+300);
+            $out['ok']=true;hook_output_and_exit($out,$lock);
+        }
+        $map=TelegramDeliveryRoutes::all();
+        $ids=array_values(array_diff(array_keys($map),TelegramPriceRoster::CONFLICTS));
+        $routes=TelegramDeliveryRoutes::additional();
+        $registered=array_values(array_unique(array_merge(array_column($roster,'tourvisor_hotel_id'),array_keys($routes))));
+        hook_need(count($ids)===1581&&count($registered)===1581&&!array_diff($ids,$registered)&&!array_diff($registered,$ids)
+            &&($state['telegram_ads']['scope']??null)===TelegramDeliveryRoutes::digest(),'hook_ready_scope_changed');
+        $binding=['workflow_sha'=>$argv[2],'policy_sha256'=>$argv[3],
+            'roster_sha256'=>price_ready_pass_scope($ids),'routes_sha256'=>TelegramDeliveryRoutes::digest()];
+        $permit=static function(?array &$approval=null)use($binding):int {
+            $main=hook_native_authority('main');$handoff=hook_native_authority('handoff');
+            $until=price_ready_pass_permit($handoff,$main,$binding,time());
+            // Preserve the exact existing write-address grants. The READY
+            // policy changes when publishing may run, never where it may write.
+            hook_need(monitor_hook_feed55_approved($handoff)&&TelegramDeliveryRoutes::granted($handoff),'hook_ready_scope_changed');
+            $approval=['feed55_approved'=>true,'telegram_ads'=>true];return $until;
+        };
+        $permitExpires=$permit();
+        require_once '/var/www/anytoour/data/www/anytoour.ru/data/db-v1.php';
+        $db=v2_data_db();
+        $plan=price_ready_pass_prepare($ids,time(),$permitExpires,static fn($ids,$now)=>price_vitrine_db_snapshot($db,$ids,$now));
+        $receipt=$plan['receipt'];$entries=$plan['entries'];
+        $state=price_ready_pass_begin($state,$receipt,hash_file('sha256',__FILE__),time());
+        hook_append($lock,$state);
+        $out['ready_receipt']=$receipt;$out['ready_plan_sha256']=$receipt['record_marks_sha256'];
+        $out['vitrine_generation']=$receipt['generation'];$out['roster_pairs']=count($roster);
+        $out['feed55_admitted_pairs']=count($feed55);$out['budget_seconds']=$receipt['deadline']-$started;
+        $out['finish_reserve_seconds']=60;$out['plan_offers']=$plan['offers'];$out['plan_unread']=$plan['unread'];
+        define('PRICE_SEPARATE_VERIFY',true);define('PRICE_TG_ADS_ENABLED',true);
+        $today=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));
+        $policy=['pair_limit'=>1000,'admit_until'=>$receipt['admit_until'],'budget_seconds'=>$out['budget_seconds'],'finish_reserve_seconds'=>60];
+        $calculated=static function(array $rows)use($entries):array {
+            return array_intersect_key($entries,array_fill_keys(array_column($rows,'tourvisor_hotel_id'),true));
+        };
+        hook_deliver_channels($roster,$today,$policy,$state,$lock,$installed,$receipt,$permit,$out,$calculated,$entries);
+        $state=price_ready_pass_finish($state,$receipt,!empty($out['bounded_pass_stopped']),time());
+        hook_append($lock,$state);$out['ready_cycle']=$state['ready_cycle'];
+        $out['remaining_unscanned_pairs']=count($roster)-$out['scanned_pairs'];
+        $out['ok']=true;
+    }catch(Throwable $e){
+        $message=$e->getMessage();$out['error']=preg_match('/\A[a-z0-9_]+\z/D',$message)?$message:'hook_ready_failed';
+        // Never clear pending post intents or invent a terminal receipt after
+        // an exception. The next cycle can recover an expired ready window.
+    }
+    $out['duration_seconds']=time()-$started;
+    hook_output_and_exit($out,$lock);
+}
+if(in_array($argv[1]??null,['--ready-write','--verify-ready'],true)){
+    hook_ready_cli($argv);
+}
+
 $inspect=getenv('ANYTOUR_MONITOR_HOOK_INSPECT')==='1'||($argv[1]??'')==='--inspect';
 $verifyTelegram=($argv[1]??'')==='--verify-telegram';
 $prepareJournal=($argv[1]??'')==='--prepare-journal';
@@ -2318,5 +2422,3 @@ if(isset($out['error']))$out['error_counts'][$out['error']]=($out['error_counts'
 $out['budget_overrun_seconds']=max(0,$out['duration_seconds']-($out['budget_seconds']??480));
 if($nightly&&($out['ok']??false)!==true)$out['nightly_cycle_completed']=false;
 hook_output_and_exit($out,$lock??null);
-
-

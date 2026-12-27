@@ -24,6 +24,7 @@ driver = driver.replace("require_once __DIR__.'/monitor-price-vitrine-adapter-v2
 journal_preparation = source('monitor-price-journal-preparation.php')
 native_policy = source('monitor-price-native-policy.php')
 driver = driver.replace("require_once __DIR__.'/monitor-price-native-policy.php';", '')
+driver = driver.replace("require_once __DIR__.'/monitor-price-ready-pass.php';", source('monitor-price-ready-pass.php'))
 driver = driver.replace("require_once __DIR__.'/monitor-price-journal-preparation.php';", '')
 recovery_sources = []
 for file in ('monitor-price-tv1582-manifest.php', 'monitor-price-tv1582-recovery.php'):

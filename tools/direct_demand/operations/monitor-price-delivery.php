@@ -683,7 +683,7 @@ function delivery_legacy_scope(array $state,array $row,array $receipt,?Closure $
             ? monitor_hook_max_only_refusal($tv,$h,$child,$binding)
             : delivery_rechecked_max_scope($tv,$h,$child,$binding);
         $gate='collection_not_new_after_proof';
-        $start=monitor_hook_preflight_utc_time($receipt['collection_started_at']??null);
+        $start=delivery_source_epoch($receipt);
         if($start!==null && $at<$start){$gate=null;return $at;}
         return null;
     }catch(RuntimeException|TypeError $e){return null;}
@@ -732,10 +732,20 @@ function delivery_independent_original_scope(array $state,array $row,array $rece
         $current=$route($row);
         if($current['posts']!==$row['posts']
             || !monitor_hook_receipt_feed_binding_matches($child['feed_binding'],$current))return null;
-        $start=monitor_hook_preflight_utc_time($receipt['collection_started_at']??null);
+        $start=delivery_source_epoch($receipt);
         if($start===null||$at>=$start)return null;
         $gate=null;return $at;
     }catch(RuntimeException|TypeError|JsonException){return null;}
+}
+
+/** For READY, the independently materialized table has a real source
+ * epoch. Never synthesize a collection start or native collector receipt. */
+function delivery_source_epoch(array $receipt):?int {
+    if(($receipt['kind']??null)==='ready-generation-v2'){
+        $epoch=$receipt['source_epoch']??null;
+        return is_int($epoch)&&$epoch>0?$epoch:null;
+    }
+    return monitor_hook_preflight_utc_time($receipt['collection_started_at']??null);
 }
 
 function delivery_distinct_observation(array $hold,int $at,array $price):bool {
@@ -912,7 +922,7 @@ function delivery_order_telegram(array $queue,array $state,array $receipt):array
     uksort($queue,static fn($a,$b)=>($rank[$a]??0)<=>($rank[$b]??0));
     // Keep an oldest-first turn for every round. A queued offer would otherwise
     // skip the earlier original-only read until its normal turn, possibly for days.
-    $started=monitor_hook_preflight_utc_time($receipt['collection_started_at']??null);
+    $started=delivery_source_epoch($receipt);
     if($started!==null){
         $prior=$waiting=$ordered=[];
         foreach($queue as $tv=>[,,$price]){
@@ -1105,12 +1115,20 @@ function delivery_select_minima(array $rows,array $snapshots):array {
 }
 
 function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $policy,array &$state,$lock,
-    string $installed,array $receipt,Closure $permit,array &$out,Closure $calculated):void {
-    hook_need(preg_match('/^[a-f0-9]{64}$/D',$receipt['receipt_sha256']??'')===1
-        && ($state['nightly_cycle']['native_receipt_sha256']??null)===$receipt['receipt_sha256']
-        && is_string($receipt['collector_run_id']??null)
-        && ($receipt['collector_run_id']??null)===($state['nightly_cycle']['collector_run_id']??null)
-        && ($state['nightly_cycle']['state']??null)==='started','hook_native_receipt_changed');
+    string $installed,array $receipt,Closure $permit,array &$out,Closure $calculated,?array $pinnedReady=null):void {
+    $readyMode=($receipt['kind']??null)==='ready-generation-v2';
+    if($readyMode){
+        hook_need($pinnedReady!==null&&is_resource($lock)
+            &&price_ready_pass_matches($state,$receipt,hash_file('sha256',__FILE__))
+            &&monitor_price_live_mode()==='both'&&defined('PRICE_SEPARATE_VERIFY')&&PRICE_SEPARATE_VERIFY
+            &&!isset($state['xml_pending']),'hook_ready_receipt_changed');
+    }else{
+        hook_need($pinnedReady===null&&preg_match('/^[a-f0-9]{64}$/D',$receipt['receipt_sha256']??'')===1
+            && ($state['nightly_cycle']['native_receipt_sha256']??null)===$receipt['receipt_sha256']
+            && is_string($receipt['collector_run_id']??null)
+            && ($receipt['collector_run_id']??null)===($state['nightly_cycle']['collector_run_id']??null)
+            && ($state['nightly_cycle']['state']??null)==='started','hook_native_receipt_changed');
+    }
     $scanLimit=$policy['pair_limit'];
     if(count($roster)===1043){
         hook_need($scanLimit===1000 && ($out['feed55_admitted_pairs']??null)===43,'hook_feed55_scope_changed_stop');
@@ -1118,7 +1136,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
         $scanLimit=count($roster);
     }
     $out['channel_delivery']=['max'=>['mode'=>'mini_app_read_only','post_writes'=>0],'xml'=>[],'telegram'=>[]];
-    $until=min($policy['admit_until'],$receipt['deadline']-300);
+    $until=min($policy['admit_until'],$receipt['deadline']-($readyMode?60:300));
     $out['snapshot_reads']=0;
     $xmlReady=true;
     hook_need(($state['xml_pending']['kind']??null)!=='max_expiry','expiry_recovery_required');
@@ -1346,7 +1364,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     $index=[];
     foreach($groups as $i=>$group)foreach($group as $id=>$item)$index[$id]=$i;
     $exports=[];
-    $reload=static function(int $tv)use($index,&$groups,&$exports,$until,&$out):array {
+    $reload=$readyMode?null:static function(int $tv)use($index,&$groups,&$exports,$until,&$out):array {
         hook_need(time()+15<$until,'hook_route_deadline');
         $i=$index[$tv];
         if(!isset($exports[$i])){
@@ -1388,7 +1406,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
         // Leave at least half the remaining time to the established FIFO.
         if($separate && $xmlReady && $liveXml && defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED){
             $adsUntil=$queue ? time()+intdiv(max(0,$until-time()),2) : $until;
-            TelegramDelivery::run($state,$lock,$out,$permit,$installed,$receipt,$pace,$adsUntil,$activity,$maxOnly);
+            TelegramDelivery::run($state,$lock,$out,$permit,$installed,$receipt,$pace,$adsUntil,$activity,$maxOnly,$pinnedReady);
         }
         $legacy=array_fill_keys($out['channel_delivery']['legacy_max_only']??[],true);
         // Keep the old URL's FIFO turn if its distinct approved ad copy
