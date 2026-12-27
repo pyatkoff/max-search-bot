@@ -80,6 +80,23 @@ $bad=$mixed;$bad['posts'][0]=$oldChild['posts'][0];$h=$mixedHold;$h['evidence_sh
 hook_need(delivery_independent_original_proof($tv,$h,$bad)===null,'possibly_written_max_admitted_as_closed');
 $bad=$mixed;$bad['posts'][1]['receipt']['version_id']=3;
 hook_need(delivery_independent_original_proof($tv,$mixedHold,$bad)===null,'changed_mixed_evidence_admitted');
+// The second production gate used to treat a fully confirmed Telegram
+// receipt as manually changed only because MAX's composite remained open.
+$captionChild=$mixed;$captionChild['posts'][1]['receipt']['text']='price';
+$current=['project_key'=>'anytour','platform'=>'telegram','state'=>'sent','publication_id'=>10,'version_id'=>2,
+    'external_message_id'=>$existingMid,'snapshot'=>['post_url'=>$row['posts']['telegram'],'text'=>'price',
+    'metadata'=>['monitor_price_record_id'=>$oldRecord]]];
+hook_need(delivery_partial_telegram_caption_matches($current,$row,$captionChild),'exact_confirmed_caption_blocked');
+foreach(['version_id'=>3,'publication_id'=>11,'external_message_id'=>'wrong','platform'=>'max','state'=>'draft'] as $k=>$v){
+    $bad=$current;$bad[$k]=$v;hook_need(!delivery_partial_telegram_caption_matches($bad,$row,$captionChild),'manual_or_wrong_caption_admitted');
+}
+foreach(['text'=>'manual','post_url'=>'https://t.me/anytour/1','metadata'=>['monitor_price_record_id'=>str_repeat('f',64)]] as $k=>$v){
+    $bad=$current;$bad['snapshot'][$k]=$v;hook_need(!delivery_partial_telegram_caption_matches($bad,$row,$captionChild),'changed_snapshot_admitted');
+}
+$bad=$captionChild;$bad['posts'][0]=$oldChild['posts'][0];hook_need(!delivery_partial_telegram_caption_matches($current,$row,$bad),'unknown_max_prior_admitted');
+$bad=$captionChild;$bad['posts'][1]['state']='provider_response_recorded';hook_need(!delivery_partial_telegram_caption_matches($current,$row,$bad),'unconfirmed_caption_admitted');
+$bad=$captionChild;$bad['feed_binding']['tourvisor_hotel_id']=1;hook_need(!delivery_partial_telegram_caption_matches($current,$row,$bad),'mismatched_caption_binding_admitted');
+$bad=$captionChild;$bad['posts'][1]['receipt']['text']='changed';hook_need(!delivery_partial_telegram_caption_matches($current,$row,$bad),'incorrect_caption_receipt_admitted');
 $bad=$oldChild;$bad['posts'][0]['plan']['platform']='telegram';$bad['posts'][0]['plan']['post_url']=$row['posts']['telegram'];
 $badHold=$oldHold;$badHold['evidence_sha256']=monitor_hook_attempt_evidence_hash($bad);
 hook_need(delivery_independent_original_proof($tv,$badHold,$bad)===null,'unknown_telegram_admitted');
