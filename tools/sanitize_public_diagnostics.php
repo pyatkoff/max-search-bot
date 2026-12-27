@@ -36,6 +36,8 @@ function publicManager3Feed(mixed $value): array
             'recent14_departures','recent14_compared','recent14_customers','recent14_customer_individual',
             'recent14_answered','recent14_answered_individual','recent14_pending','recent14_pending_individual',
             'unknown_activity_clock'],
+        ['recent14_general_no_input','recent14_general_clock','recent14_general_blocked',
+            'recent14_general_receipt','recent14_general_profile','recent14_general_other'],
     ] as $group) {
         if (!array_intersect_key($value,array_flip($group))) continue;
         foreach ($group as $key) {

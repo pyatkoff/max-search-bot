@@ -95,6 +95,10 @@ Only consecutive, verified bot question and customer answer pairs can complete a
 
 ### Production coverage check
 
+A customer turn after manual resolution, a questionnaire followed by a bot handoff and a recent button can contribute to the same 14-day calculation. A service notice does not reset customer age. The interaction model discounts different types of actions separately and uses participation in the verified exchange. A button or a system notification never supplies trip facts or revives an earlier quote. Only a journalled customer action with a current allowed profile can qualify on this path. Recent records without any such evidence remain visible in general coverage.
+
+The six `recent14_general_*` counters break down the remaining general estimates by missing customer input, invalid customer clock, exclusion, unverified receipt, insufficient profile evidence and other cases. No row identifiers leave the audit.
+
 The `recent14_*` counters use the latest recorded activity or latest human input within the last 14 days. The inventory includes conversations with no current action. After scope, service and outcome exclusions, `eligible = individual + general + missing` within this window. Behavioural estimates form a subset of individual estimates. Price, departure, comparison, human input, manager reply and pending coverage can overlap. `unknown_activity_clock` counts eligible conversations without a trustworthy last activity time across the entire inventory. Never infer recency from an unmarked database date.
 
 The ordinary production snapshot exports only fixed integer counters and a boolean in `manager3_feed`. It reconciles the open manager inventory independently of customer joins, then checks the administrator's first page and replays all page selections over one reading of the private ordering keys. `eligible` counts open commercial leads after explicit exclusions. `baseline` is part of `forecasted`. A successful coverage check says nothing about forecast accuracy.

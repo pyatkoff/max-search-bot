@@ -311,7 +311,8 @@ final class Manager3IdeaFeed
             }
         }
         unset($reminder);
-        $values = Manager3IdeaValue::forecasts($pdo, $candidates, $inputs, $now, $settled, $packages);
+        $gaps=$audit ? [] : null;
+        $values = Manager3IdeaValue::forecasts($pdo,$candidates,$inputs,$now,$settled,$packages,$gaps);
         $ranked = [];
         foreach ($rows as $row) {
             $id = $row['id'];
@@ -337,7 +338,7 @@ final class Manager3IdeaFeed
         }
         require_once __DIR__.'/Manager3InboxSnapshot.php';
         $entries = Manager3InboxSnapshot::withDeferrals($pdo, $actor, $role, $ranked, $now);
-        if ($audit) $audit($rows,$work,$inputs,$values,$settled ?? [],$entries);
+        if ($audit) $audit($rows,$work,$inputs,$values,$settled ?? [],$entries,$gaps);
         return $entries;
     }
 

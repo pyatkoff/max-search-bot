@@ -57,14 +57,15 @@ final class Manager3FeedHealth
             'priced_reviews'=>0,'top_priced_offers'=>0,'top_requests'=>0,
             'departure_estimates'=>0,'fit_matches'=>0,'fit_partial'=>0,'fit_mismatches'=>0,
             'top_departures'=>0,'top_fit_checked'=>0,'top_individual'=>0];
-        $behavioural=$valued=[];
+        $behavioural=$valued=$gapReasons=[];
         $priced=$requests=$legacyWaits=$individual=$departures=$compared=[];
-        $observe=static function(array $rows,array $work,array $signals,array $values,array $settled,array $entries)
+        $observe=static function(array $rows,array $work,array $signals,array $values,array $settled,array $entries,array $gaps)
             use ($now,$start,$pending,&$eligible,&$excluded,&$seen,&$forecasts,&$baseline,&$expected,&$duplicates,&$batches,
-                &$focus,&$behavioural,&$valued,&$priced,&$requests,&$legacyWaits,&$individual,&$departures,&$compared): void {
+                &$focus,&$gapReasons,&$behavioural,&$valued,&$priced,&$requests,&$legacyWaits,&$individual,&$departures,&$compared): void {
             if (microtime(true)-$start>self::SECONDS || count($seen)+count($rows)>self::LIMIT) {
                 throw new RuntimeException('audit_limit');
             }
+            $gapReasons+=$gaps;
             foreach ($rows as $row) {
                 $id=(int)$row['id'];
                 if (isset($seen[$id])) ++$duplicates;
@@ -215,6 +216,12 @@ final class Manager3FeedHealth
             'recent14_pending'=>count($waiting),'recent14_pending_individual'=>count(array_intersect_key($waiting,$individual)),
             'unknown_activity_clock'=>count(array_filter($eligible,static fn($r)=>$r['active_at']===null || $r['active_at']>$now)),
         ];
+        $general=array_diff_key(array_intersect_key($recent,$forecasts),$individual);
+        $reasons=array_count_values(array_intersect_key($gapReasons,$general));
+        foreach (['no_input','clock','blocked','receipt','profile','other'] as $name) {
+            $window['recent14_general_'.$name]=$reasons[$name] ?? 0;
+        }
+        $window['recent14_general_other']+=count(array_diff_key($general,$gapReasons));
         return ['ok'=>$ok,'open'=>count($inventory),'eligible'=>count($eligible),'forecasted'=>count($forecasts),
             'baseline'=>$baseline,'missing_forecast'=>$gap,'pending'=>count($pending),
             'covered_pending'=>count(array_intersect_key($pending,$shown)),
