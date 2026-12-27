@@ -45,6 +45,7 @@ jobs:
           php test-monitor-price-hook.php
           php test-monitor-price-delivery.php
           php test-monitor-price-ready-pass.php
+          php test-monitor-price-ready-queue.php
           python3 test-monitor-price-hold-gate-diagnostic.py
           php test-monitor-price-queue.php
           php test-monitor-price-queue-integration.php

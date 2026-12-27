@@ -587,6 +587,11 @@ function delivery_edit_once(int $tv,$registry,array &$state,$lock,array &$out,in
 function delivery_guard(callable $work,array &$out,string $channel,int $tv):bool {
     try{$work();return true;}
     catch(Throwable $error){
+        $raw=$error->getMessage();
+        // A revocation or changed READY authority applies to the whole writer.
+        // Never translate it into a local address failure and continue.
+        if(in_array($raw,['ready_pass_authority','ready_pass_policy_invalid','ready_pass_policy_expired',
+                'hook_ready_scope_changed','hook_ready_receipt_changed','hook_ready_public_renderer_required'],true))throw $error;
         $code=delivery_reason($error);
         if(str_starts_with($code,'hook_journal') || str_starts_with($code,'hook_native_')
             || $code==='hook_feed55_scope_changed_stop')throw $error;
