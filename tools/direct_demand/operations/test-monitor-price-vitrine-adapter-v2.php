@@ -42,3 +42,10 @@ yes($handoff['offers']===1&&$handoff['unread']===1&&$handoff['vitrine_generation
 yes($handoff['entries'][109]===null&&$handoff['entries'][114]===['deferred'=>'no_fresh_observation']);
 try{price_vitrine_calculation_result(['entries'=>array_fill_keys($ids,null),'generation'=>$gen],$ids);throw new LogicException('all unread accepted');}catch(RuntimeException $e){yes($e->getMessage()==='vitrine_no_usable_source');}
 echo "3 independent handoff checks passed (no delivery-state input)\n";
+
+// The production reader ABI is pinned independently of the mutable builder.
+$r=new ReflectionFunction('price_vitrine_db_snapshot');
+$src=implode('',array_slice(file($r->getFileName()),$r->getStartLine()-1,$r->getEndLine()-$r->getStartLine()+1));
+yes(str_contains($src,'hotel-price-minima-reader-v2.php')&&str_contains($src,'2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430')&&str_contains($src,'hpm2_reader_read_ready('));
+yes(!str_contains($src,'hotel-price-minima-store-v2.php')&&!str_contains($src,'hpm2_read_ready('));
+echo "stable read ABI pinned; builder file independent\n";
