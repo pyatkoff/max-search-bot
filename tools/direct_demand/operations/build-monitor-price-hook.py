@@ -118,6 +118,7 @@ for unit in ('roster','fastfill','anytour','copy','price-history','price-preview
              'delivery-routes','delivery-journal','delivery-store','delivery'):
     part = source('telegram-' + unit + '.php')
     part = re.sub(r"^require_once __DIR__\.'/telegram-[a-z-]+\.php';\n", '', part, flags=re.MULTILINE)
+    part = part.replace("require_once __DIR__.'/monitor-price-contract.php';\n", '')
     tg_sources.append(part)
 tg_code = '\n'.join(tg_sources)
 for file, digest in [('telegram-538.json','d0b2e770fa646e8f4e96e042e3bd360c50c4ee7fd7a098b138527ffd9351f1fd'),

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 // No configuration, network, or SQL. Simulate a full pair of feeds and multiple releases.
 require_once __DIR__.'/telegram-delivery.php';
+require_once __DIR__.'/monitor-price-contract.php';
 require_once __DIR__.'/test-telegram-anytour.php';
 function routesTest(bool $ok):void{if(!$ok)throw new LogicException('route assertion');}
 function routesDeny(Closure $attempt):void{
@@ -20,8 +21,8 @@ $now=strtotime('2026-12-23T09:00:00Z');$date=gmdate('Y-m-d\TH:i:s\Z',$now);
 $scope=TelegramDeliveryRoutes::additional();
 $routes=TelegramDeliveryRoutes::all();
 $adverts=TelegramPriceRoster::all();
-$ids=array_slice(array_keys($adverts),0,4);
-$ids[]=array_key_first(array_filter(TelegramCopyRoster::all(),fn($i)=>!isset($i['hold'])&&!$i['previous_price']));
+$ids=array_slice(array_keys(array_diff_key($adverts,monitor_price_owner_excluded())),0,4);
+$ids[]=array_key_first(array_filter(TelegramCopyRoster::all(),fn($i)=>!isset($i['hold'])&&!$i['previous_price']&&!isset(monitor_price_owner_excluded()[$i['tv']])));
 [$first,$second,$third,$fourth,$copy]=$ids;
 $make=static function(int $base)use($ids,$routes,$date,$rev,$now){
     $snap=['generatedAt'=>$date,'revision'=>$rev,'items'=>[]];
@@ -45,8 +46,15 @@ $make=static function(int $base)use($ids,$routes,$date,$rev,$now){
 $feed=TelegramDeliveryRoutes::projection($xml,$rev);
 $old=['waiting'=>[$third,$first],'held'=>[$fourth=>'unresolved'],'pending'=>[$second=>['at'=>1]]];
 $r=TelegramDeliveryRoutes::reconcile($snap,$feed,$feed,$old,[],$now);
+$filteredXml=preg_replace_callback('~<offer id="tg_([1-9][0-9]*)">.*?</offer>~s',static fn($m)=>isset(monitor_price_owner_excluded()[(int)$m[1]])?'':$m[0],$xml);
+$filtered=TelegramDeliveryRoutes::projection($filteredXml,$rev);
+routesTest(count($filtered)===1348 && !array_intersect_key($filtered,monitor_price_owner_excluded()));
+$filteredResult=TelegramDeliveryRoutes::reconcile($snap,$filtered,$filtered,$old,[],$now);
+routesTest($filteredResult===$r);
+routesDeny(fn()=>TelegramDeliveryRoutes::projection(preg_replace('~<offer id="tg_'.$first.'">.*?</offer>~s','',$filteredXml),$rev));
+routesTest(!array_intersect_key($r['fresh'],monitor_price_owner_excluded())&&count(monitor_price_owner_excluded())===241);
 $unknown=$snap;
-$blankId=array_key_first(array_filter($scope,fn($spec)=>!isset($spec['hold'])&&!in_array($spec['tv'],$ids,true)));
+$blankId=array_key_first(array_filter($scope,fn($spec)=>!isset($spec['hold'])&&!in_array($spec['tv'],$ids,true)&&!isset(monitor_price_owner_excluded()[$spec['tv']])));
 foreach($unknown['items'] as &$item)if($item['tourvisorHotelId']===$blankId)$item['state']='unread';unset($item);
 $unknownResult=TelegramDeliveryRoutes::reconcile($unknown,$feed,$feed,$old,[],$now);
 routesTest($unknownResult['unread']===[$blankId]&&!in_array($blankId,$unknownResult['empty'],true)&&!in_array($blankId,$unknownResult['waiting'],true));
@@ -154,3 +162,4 @@ require_once __DIR__.'/monitor-price-vitrine-adapter-v2.php';
     routesDeny(fn()=>$check($row,$wrong));
     echo "READY ad price matched both feeds without extending expiry; 15 negative cases refused\n";
 })($r2,$date,$now);
+

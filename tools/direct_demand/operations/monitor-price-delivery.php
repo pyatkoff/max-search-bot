@@ -1410,6 +1410,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
         $wanted=[];$scoped=[];$scopeGates=[];
         foreach($rows as $row){
             $tv=$row['tourvisor_hotel_id'];
+            if(isset(monitor_price_owner_excluded()[$tv]))continue;
             if(delivery_held($state,$tv)){
                 $gate=null;
                 $at=delivery_legacy_scope($state,$row,$receipt,$route,$gate);
@@ -1434,6 +1435,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
         $batch=[];
         foreach($rows as $row){
             $tv=$row['tourvisor_hotel_id'];
+            if(isset(monitor_price_owner_excluded()[$tv])){++$out['scanned_pairs'];continue;}
             if(!in_array($tv,[630,1582,66860,68661],true) && isset($state['telegram_pending'][$tv]))$originals[$tv]=$row['posts']['telegram']??null;
             $out['scanned_pairs']++;
             // Reuse only the explicit negative result of this already-scanned

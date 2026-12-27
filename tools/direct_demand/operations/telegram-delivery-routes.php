@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/telegram-price-preview.php';
+require_once __DIR__.'/monitor-price-contract.php';
 
 /**
  * An approval always names the URL map and both reviewed lists.
@@ -93,7 +94,8 @@ final class TelegramDeliveryRoutes
             $out[$tv]=compact('id','url','revision','price','block');
         }
         ksort($out,SORT_NUMERIC);
-        tg279Need(count($out)===count($map),'telegram_incomplete');
+        $active=array_diff_key($map,monitor_price_owner_excluded());
+        tg279Need((count($out)===count($map)&&!array_diff_key($map,$out))||(count($out)===count($active)&&!array_diff_key($active,$out)),'telegram_incomplete');
         return $out;
     }
 
@@ -203,8 +205,10 @@ final class TelegramDeliveryRoutes
     public static function reconcile(array $snapshot,array $telegram,array $all,array $ads,array $state,int $now,array $maxOnly=[],array $refusals=[]):array
     {
         $items=array_column($snapshot['items'],'tourvisorHotelId');
-        tg279Need(count($items)===1589 && count($snapshot['items'])===1589 && count($telegram)===1589
-            && $telegram===$all && !array_diff_key(self::all(),array_flip($items)),'telegram_catalogue');
+        $map=self::all();$active=array_diff_key($map,monitor_price_owner_excluded());
+        $validProjection=(count($telegram)===count($map)&&!array_diff_key($map,$telegram))||(count($telegram)===count($active)&&!array_diff_key($active,$telegram));
+        tg279Need(count($items)===1589 && count($snapshot['items'])===1589 && $validProjection
+            && $telegram===$all && !array_diff_key($map,array_flip($items)),'telegram_catalogue');
         $scope=self::additional();
         $fresh=$held=$pending=$done=$empty=$unchanged=$unread=[];
         $old=$ads['waiting']??[];
@@ -212,6 +216,7 @@ final class TelegramDeliveryRoutes
         foreach($old as $tv)tg279Need(is_int($tv)&&isset($scope[$tv]),'telegram_queue_scope');
         $lookup=array_column($snapshot['items'],null,'tourvisorHotelId');
         foreach($scope as $tv=>$s){
+            if(isset(monitor_price_owner_excluded()[$tv]))continue;
             if(isset($ads['pending'][$tv])){$pending[]=$tv;continue;}
             if(isset($s['hold'])||array_key_exists($tv,$ads['held'])||isset($state['tv'.$tv.'_hold'])
                 || isset($state['telegram_pending'][$tv]) || isset($state['telegram_verify'][$tv])
@@ -238,7 +243,7 @@ final class TelegramDeliveryRoutes
             }catch(RuntimeException|TypeError $e){$held[]=$tv;}
         }
         $waiting=array_keys(array_intersect_key(array_flip($old),$fresh)+$fresh);
-        tg279Need(count($waiting)+count($pending)+count($held)+count($done)+count($empty)+count($unchanged)+count($unread)===756,'telegram_count');
+        tg279Need(count($waiting)+count($pending)+count($held)+count($done)+count($empty)+count($unchanged)+count($unread)===count(array_diff_key($scope,monitor_price_owner_excluded())),'telegram_count');
         return compact('waiting','pending','held','done','empty','fresh','unchanged','unread');
     }
 }
