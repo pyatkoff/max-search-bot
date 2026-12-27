@@ -380,7 +380,15 @@ function hook_context(array $row,ChannelPostRegistryService $registry,?array $pr
             if(!array_key_exists($record,$priorJournals))$priorJournals[$record]=hook_journal('commercial-monitor-price-h'.$tv.'-'.$record);
             $prior=$priorJournals[$record];
         }
-        hook_need(monitor_hook_telegram_caption_allowed($p,$row,$platform,$prior),'hook_manual_caption_changed_hold');
+        $captionAllowed=monitor_hook_telegram_caption_allowed($p,$row,$platform,$prior);
+        if(!$captionAllowed&&$telegram&&$platform==='telegram'&&is_array($prior)
+            &&monitor_hook_receipt_feed_binding_matches($prior['feed_binding']??null,$row)){
+            // Only adapt this temporary copy's already-verified feed redirect,
+            // never mutate a historical child or relax actual caption identity.
+            $captionPrior=$prior;$captionPrior['feed_binding']=$row['feed_binding'];
+            $captionAllowed=delivery_partial_telegram_caption_matches($p,$row,$captionPrior);
+        }
+        hook_need($captionAllowed,'hook_manual_caption_changed_hold');
         if($telegram && $platform==='telegram')$telegramJournal=$prior;
         $result[$platform]=$p;
     }return $result;

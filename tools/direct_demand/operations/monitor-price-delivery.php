@@ -724,6 +724,33 @@ function delivery_closed_max_confirmed_telegram(array $child):bool {
     return true;
 }
 
+/** A completed Telegram receipt remains valid caption provenance when only
+ * MAX prevented the historical composite operation from completing. This
+ * exception never admits a manual text/version change or a new MAX write. */
+function delivery_partial_telegram_caption_matches(array $publication,array $row,array $child):bool {
+    $tv=$row['tourvisor_hotel_id']??null;$s=$publication['snapshot']??[];
+    $record=$s['metadata']['monitor_price_record_id']??null;
+    if(!is_int($tv)||!is_string($record)||preg_match('/\A[a-f0-9]{64}\z/D',$record)!==1
+        ||($child['operation']??null)!=='commercial-monitor-price-h'.$tv.'-'.$record
+        ||($child['complete']??null)!==false||isset($child['terminal'])||isset($child['feed_operation'])
+        ||($child['configs']??null)!==[]||($child['feed_binding']??null)!==($row['feed_binding']??null)
+        ||!delivery_closed_max_confirmed_telegram($child)
+        ||($publication['project_key']??null)!=='anytour'||($publication['platform']??null)!=='telegram'
+        ||($publication['state']??null)!=='sent'||($s['post_url']??null)!==($row['posts']['telegram']??null)
+        ||!is_string($s['text']??null))return false;
+    foreach($child['posts'] as $entry){$r=$entry['receipt']??[];
+        if(($r['platform']??null)!=='telegram')continue;
+        return ($r['publication_id']??null)===(int)($publication['publication_id']??0)
+            &&($r['message_id']??null)===($publication['external_message_id']??null)
+            &&($r['post_url']??null)===$s['post_url']
+            &&($r['version_id']??null)===(int)($publication['version_id']??0)
+            &&($r['text']??null)===$s['text']&&($r['text_sha256']??null)===hash('sha256',$s['text'])
+            &&($r['monitor_price']['tourvisor_hotel_id']??null)===$tv
+            &&($r['monitor_price']['record_id']??null)===$record;
+    }
+    return false;
+}
+
 /** Historical global hold with a proven MAX-only, closed-MAX/confirmed-Telegram, or no-write child.
  * An uncertain MAX write is not replayed or cleared. It never grants a copy
  * edit. Only a different new original Telegram operation may be admitted. */
