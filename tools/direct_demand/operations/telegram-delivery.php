@@ -259,15 +259,20 @@ final class TelegramDelivery
 
     /** Fresh receipt, scope, URL and version are checked again after the pacing delay. */
     public static function run(array &$state,$lock,array &$out,Closure $permit,string $installed,
-        array $receipt,Closure $pace,int $until,array $activity,array $maxOnly=[]):void
+        array $receipt,Closure $pace,int $until,array $activity,array $maxOnly=[],?array $pinnedReady=null):void
     {
         if(!defined('PRICE_TG_ADS_ENABLED')||!PRICE_TG_ADS_ENABLED)return;
+        $readyMode=($receipt['kind']??null)==='ready-generation-v2';
+        $context=$readyMode
+            ? $pinnedReady!==null&&price_ready_pass_matches($state,$receipt,hash_file('sha256',__FILE__))
+                &&($out['ready_plan_sha256']??null)===($receipt['record_marks_sha256']??null)
+                &&($out['vitrine_generation']??null)===($receipt['generation']??null)
+            : $pinnedReady===null&&($state['nightly_cycle']['state']??null)==='started'
+                && ($state['nightly_cycle']['native_receipt_sha256']??null)===$receipt['receipt_sha256']
+                && ($state['nightly_cycle']['verify_bundle']??null)===hash_file('sha256',__FILE__);
         tg279Need(is_resource($lock) && ($state['telegram_ads']['scope']??null)===TelegramDeliveryRoutes::digest()
-            && ($state['nightly_cycle']['state']??null)==='started'
-            && ($state['nightly_cycle']['native_receipt_sha256']??null)===$receipt['receipt_sha256']
-            && ($state['nightly_cycle']['verify_bundle']??null)===hash_file('sha256',__FILE__)
-            && monitor_price_live_mode()==='both' && empty($state['xml_pending']),'telegram_execution_context');
-        foreach(['minima_sha256','vitrine_generation'] as $field){
+            &&$context&&monitor_price_live_mode()==='both' && empty($state['xml_pending']),'telegram_execution_context');
+        foreach([$readyMode?'ready_plan_sha256':'minima_sha256','vitrine_generation'] as $field){
             tg279Need(is_string($out[$field]??null)&&preg_match('/^[a-f0-9]{64}$/D',$out[$field])===1,'missing_ready_proof');
         }
         $ads=&$state['telegram_ads'];
@@ -297,7 +302,8 @@ final class TelegramDelivery
                 // recorded response is reconciled independently. Never drop a
                 // waiting ID from the saved FIFO if its export is behind.
                 try{
-                    $ready=price_vitrine_db_snapshot(v2_data_db(),array_keys($scope),time());
+                    $ready=$readyMode?['generation'=>$receipt['generation'],'entries'=>$pinnedReady]
+                        :price_vitrine_db_snapshot(v2_data_db(),array_keys($scope),time());
                 }catch(RuntimeException|JsonException|TypeError){
                     $out['telegram_ads']['ready_unavailable']=true;
                     break;

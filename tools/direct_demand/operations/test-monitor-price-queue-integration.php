@@ -86,7 +86,7 @@ function delivery_telegram($row,$snapshot,$price,&$state,$lock,$installed,$recei
 // Load the actual functions in this namespace so the pass cannot reach a real writer.
 $driver=file_get_contents(__DIR__.'/monitor-price-delivery.php');
 foreach(['delivery_reason','delivery_guard','delivery_held','delivery_newer','delivery_public_lag',
-    'delivery_queue_observation','delivery_queue_snapshot','delivery_order_telegram','delivery_resume_fifo','delivery_finish_turn','delivery_telegram_pacer','delivery_telegram_blocked','delivery_admit_batch','delivery_xml_batches',
+    'delivery_queue_observation','delivery_queue_snapshot','delivery_source_epoch','delivery_order_telegram','delivery_resume_fifo','delivery_finish_turn','delivery_telegram_pacer','delivery_telegram_blocked','delivery_admit_batch','delivery_xml_batches',
     'delivery_route_reader','delivery_select_minima','hook_deliver_channels'] as $name){
     $start=strpos($driver,'function '.$name.'(');
     check($start!==false,$name);
@@ -290,7 +290,7 @@ function delivery_telegram($row,$snapshot,$price,&$state,$lock,$installed,$recei
     $checked[]=$reload($id)['id'];
 }
 $source=file_get_contents(__DIR__.'/monitor-price-delivery.php');
-foreach(['delivery_reason','delivery_guard','delivery_held','delivery_hotel_ready','delivery_admit_batch','delivery_xml_batches','delivery_order_telegram','delivery_resume_fifo','delivery_finish_turn','delivery_telegram_pacer','delivery_telegram_blocked','delivery_route_reader','delivery_select_minima','hook_deliver_channels'] as $name){
+foreach(['delivery_reason','delivery_guard','delivery_held','delivery_hotel_ready','delivery_admit_batch','delivery_xml_batches','delivery_source_epoch','delivery_order_telegram','delivery_resume_fifo','delivery_finish_turn','delivery_telegram_pacer','delivery_telegram_blocked','delivery_route_reader','delivery_select_minima','hook_deliver_channels'] as $name){
     $start=strpos($source,'function '.$name.'(');
     check($start!==false,$name);
     eval('namespace '.__NAMESPACE__.'; use DateTimeImmutable; use RuntimeException; use Throwable; use Closure; '.

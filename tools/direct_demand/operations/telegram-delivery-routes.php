@@ -154,13 +154,17 @@ final class TelegramDeliveryRoutes
     public static function maxOnlyMatches(array $s,array $state,array $proof,array $price):bool
     {
         $tv=$s['tv'];$h=$state['holds'][$tv]??null;$p=$proof['minimum']??null;
-        $digest=$state['nightly_cycle']['native_receipt_sha256']??null;
+        $ready=$state['ready_cycle']??null;
+        $readyActive=is_array($ready)&&($ready['state']??null)==='started'
+            &&is_array($ready['receipt']??null)&&($proof['receipt']??null)===($ready['receipt']['receipt_sha256']??null)
+            &&function_exists('price_ready_pass_matches')&&price_ready_pass_matches($state,$ready['receipt']);
+        $digest=$readyActive?$ready['receipt']['receipt_sha256']:($state['nightly_cycle']['native_receipt_sha256']??null);
         return defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED===true
             && (TelegramCopyRoster::all()[$tv]??null)===$s && !isset($s['hold'])
             && !in_array($tv,[630,1582,66860,68661],true) && is_array($h) && is_array($p)
             && !isset($state['pending']) && !isset($state['feed_batch']) && !isset($state['xml_pending'])
             && !isset($state['tv'.$tv.'_hold']) && !isset($state['telegram_pending'][$tv]) && !isset($state['telegram_verify'][$tv])
-            && ($state['nightly_cycle']['state']??null)==='started' && is_string($digest)
+            && ($readyActive||($state['nightly_cycle']['state']??null)==='started') && is_string($digest)
             && preg_match('/^[a-f0-9]{64}$/D',$digest)===1 && ($proof['receipt']??null)===$digest
             && ($h['reason']??null)==='unconfirmed_provider_attempt_unchanged'
             && is_string($h['operation']??null) && ($state['completed'][$tv]['operation']??null)!==$h['operation']
