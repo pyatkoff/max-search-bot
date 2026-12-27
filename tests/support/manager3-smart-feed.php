@@ -450,7 +450,9 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
             'recent14_missing'=>0,'recent14_valued'=>0,'recent14_departures'=>0,
             'recent14_compared'=>0,'recent14_customers'=>101,'recent14_customer_individual'=>101,
             'recent14_answered'=>0,'recent14_answered_individual'=>0,'recent14_pending'=>101,
-            'recent14_pending_individual'=>101,'unknown_activity_clock'=>0]);
+            'recent14_pending_individual'=>101,'unknown_activity_clock'=>0,
+            'recent14_general_no_input'=>0,'recent14_general_clock'=>0,'recent14_general_blocked'=>0,
+            'recent14_general_receipt'=>0,'recent14_general_profile'=>0,'recent14_general_other'=>0]);
     $counts=Manager3ForecastObservations::coverage($pdo,$now);
     preparedReplyCheck('Read-only audit also counts unprofiled leads without storing observations',
         $counts['manager']===['open'=>101,'restricted'=>0,'support'=>0,'saved'=>0,'sol'=>100,'baseline'=>1,'without_forecast'=>0]

@@ -345,6 +345,28 @@ foreach (["UPDATE messages SET text='3' WHERE id=94","UPDATE messages SET text='
     $pdo->exec('ROLLBACK TO no_mix; RELEASE no_mix');
 }
 $pdo->exec('ROLLBACK TO party_answers; RELEASE party_answers');
+
+// Keep the live bot wording local to the private forecast. Verify every
+// intervening message before a prior date can affect an option.
+$pairs=new ReflectionMethod(Manager3TripAnswers::class,'pairs');
+$answersFor=static function(string $ages) use($pairs,$at):array {
+    $sequence=['Какая ориентировочная дата вылета?',gmdate('d.m.Y',$at+864000),
+        'Из какого города вам удобно вылететь?','Москва','Сколько будет взрослых туристов?','2',
+        'Будут дети? Если да — сколько?','2','Сколько лет детям?',$ages,
+        'Сколько ночей вы хотите провести в отеле? Ночи в дороге не учитывайте.','7'];
+    $list=$refs=[];
+    foreach ($sequence as $i=>$text) {
+        $list[]=['at'=>$at-60+$i,'journal_id'=>$i+1,'body'=>$text,'meta'=>'{}',
+            'sender_type'=>$i%2?'customer':'ai','direction'=>$i%2?'inbound':'outbound'];
+        if ($i%2) $refs['message:journal:'.($i+1)]=true;
+    }
+    return $pairs->invoke(null,array_reverse($list),$refs);
+};
+$verifiedFamily=$answersFor('5 и 9 лет');
+valueCheck(isset($verifiedFamily['from']) && $verifiedFamily['adults']===2 && $verifiedFamily['children']===2
+    && $verifiedFamily['min_nights']===7 && !isset($verifiedFamily['ages'])
+    && !isset($answersFor('9')['from']) && !isset($answersFor('19, 3')['adults']),
+    'a child count must agree with the age answer before using earlier family and date criteria');
 foreach (['А на шри Ланку в теже даты','В Египет на те же даты','А можно на эти же числа?'] as $referential) {
     $hint=Manager3IdeaInterest::evidence(['input_id'=>100,'input_meta'=>$metadata,'input_text'=>$referential]);
     valueCheck(!empty($hint['trip']['unresolved']),'same-date reference is not proof of the new date');
@@ -394,6 +416,22 @@ $pdo->prepare("UPDATE messages SET metadata_json=? WHERE id=101")->execute([json
 $pdo->exec("UPDATE messages SET sender_id='8' WHERE id=101");
 valueCheck($answered($at+9*86400)===$neutral,'a different manager cannot supply a reply interval');
 $pdo->exec("UPDATE messages SET sender_id='7' WHERE id=101");
+$pdo->exec("SAVEPOINT handoff_tail");
+$pdo->exec("UPDATE messages SET sender_type='ai' WHERE id=101");
+$handoff=$answered($at+9*86400);
+valueCheck(!empty($handoff['contextual']) && $handoff['base_rub']===10000 && !isset($handoff['priced'])
+    && $handoff['value_rub']>0 && $handoff['value_rub']<250,
+    'an automated handoff retains the current verified request without borrowing the earlier frozen amount');
+$pdo->exec("UPDATE messages SET sender_type='system' WHERE id=101");
+$notice=$answered($at+9*86400);
+valueCheck(!empty($notice['behavioural']) && $notice['value_rub']<$handoff['value_rub']
+    && $answered($answerAt+14*86400+1)===$neutral,
+    'a system notice cannot imply intent or extend the activity window');
+$pdo->prepare("UPDATE messages SET metadata_json=? WHERE id=101")->execute([json_encode(ConversationRecordClock::stamp([], $at+8*86400))]);
+valueCheck($answered($at+9*86400)===$notice,'a later service notification cannot reset the last customer action');
+$pdo->exec("UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=100");
+valueCheck($answered($at+9*86400)===$neutral,'a notice cannot resurrect a removed customer action');
+$pdo->exec("ROLLBACK TO handoff_tail; RELEASE handoff_tail");
 $pdo->exec("SAVEPOINT action");
 $actionMeta=json_encode(ConversationRecordClock::stamp(['type'=>'callback'],$at));
 $pdo->prepare("UPDATE messages SET metadata_json=? WHERE id=100")->execute([$actionMeta]);
@@ -404,6 +442,14 @@ $pdo->exec("UPDATE modeled_conversion_stream_versions SET snapshot_json=json_set
     '$.payload_sha256','$actionHash') WHERE id=30");
 $button=static fn()=>$forecast($after,[],$at+9*86400)[10];
 valueCheck($button()===$neutral,'a callback needs a complete receipt journal');
+$pdo->exec('SAVEPOINT customer_action; DELETE FROM messages WHERE id=101');
+$actionOnly=$forecast($one,[],$at+9*86400)[10];
+valueCheck(!empty($actionOnly['behavioural']) && $actionOnly['value_rub']>0 && $actionOnly['value_rub']<250
+    && !isset($actionOnly['priced']) && $actionOnly['base_rub']===10000,
+    'a customer button without a manager response uses only the verified action');
+$pdo->exec("UPDATE messages SET text='changed' WHERE id=100");
+valueCheck($forecast($one,[],$at+9*86400)[10]===$neutral,'an altered button cannot count as customer activity');
+$pdo->exec('ROLLBACK TO customer_action; RELEASE customer_action');
 $replyHash=hash('sha256',json_encode(['outbound','manager','Отвечаю',json_encode(ConversationRecordClock::stamp([],$answerAt))],
     JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
 $receipt=array_replace($deliveredSnapshot,['payload_sha256'=>$replyHash,'source_created_at_unix'=>$answerAt]);

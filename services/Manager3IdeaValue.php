@@ -32,10 +32,10 @@ final class Manager3IdeaValue
      * @param array<int,true>|null $settled Only verified known outcomes and observed payment holds.
      * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int,contextual?:true,behavioural?:true,aged?:true,priced?:true,fit?:string,days?:int}>
      */
-    public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now, ?array &$settled=null, array $packages=[]): array
+    public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now, ?array &$settled=null, array $packages=[], ?array &$gaps=null): array
     {
         $settled = [];
-        return self::project($pdo,$rows,$inputs,$now,true,$settled,$packages);
+        return self::project($pdo,$rows,$inputs,$now,true,$settled,$packages,$gaps);
     }
 
     private static function estimate(float $probability, string $source, int $base=ModeledConversionDealValue::UNKNOWN_BASE): array
@@ -86,8 +86,9 @@ final class Manager3IdeaValue
     }
 
     private static function project(PDO $pdo, array $rows, array $inputs, int $now, bool $cover, ?array &$settled=null,
-        array $packages=[]): array
+        array $packages=[],?array &$gaps=null): array
     {
+        if ($gaps!==null) $gaps=[];
         if (!$rows || $pdo->inTransaction()) return [];
         $out = [];
         $channels = $cover ? ['max','telegram','website'] : ['max','telegram'];
@@ -125,7 +126,7 @@ final class Manager3IdeaValue
                         $out[$id]=isset($item['reply_at'])
                             ? self::answered($item,$now) : self::adjust($base,$item,$now);
                     }
-                    if ((!$item['fresh'] && !isset($item['review']) && !isset($item['reply_at'])) || $item['channel'] === 'website') continue;
+                    if ((!$item['fresh'] && !isset($item['review']) && !isset($item['reply_at']) && !isset($item['activity'])) || $item['channel'] === 'website') continue;
                     if ($item['profile_id'] !== null) {
                         $profiles[$id] = $item;
                         continue;
@@ -140,6 +141,21 @@ final class Manager3IdeaValue
                             unset($out[$id]);
                             if ($settled !== null) $settled[$id] = true;
                         } else $out[$id] = $value;
+                    }
+                }
+                // Aggregate cause of a remaining general estimate, for the
+                // private inventory audit only. Never change its eligibility.
+                if ($gaps!==null) {
+                    foreach ($current as $id=>$item) {
+                        if (!isset($out[$id]) || $out[$id]['source']!=='baseline' || !empty($out[$id]['contextual'])) continue;
+                        $gaps[$id]=match(true) {
+                            (bool)$item['excluded']=>'blocked',
+                            !$item['input_id']=>'no_input',
+                            !$item['input_at'] || $item['input_at']>$now=>'clock',
+                            isset($item['receipt_failed'])=>'receipt',
+                            isset($profiles[$id])=>'profile',
+                            default=>'other',
+                        };
                     }
                 }
             } catch (PDOException $ignored) {
@@ -196,6 +212,58 @@ final class Manager3IdeaValue
         if ($kind===null && !isset($estimate['days']) && !isset($trip['budget'])) {
             $out['behavioural']=true;
         }
+        return $out;
+    }
+
+    /** Already authorised, journalled input. A button or a system tail
+     * may describe participation, never a price or a new buying request. */
+    private static function interaction(array $item,int $now,array $answers,int $turns): array
+    {
+        $activity=$item['activity'];
+        $age=$now-(int)$item['input_at'];
+        $role=$activity['role'];
+        $direct=!$activity['button'] && in_array($role,['ai','customer'],true) && $age<=self::ACTIVITY_WINDOW;
+        $context=$direct ? $item['context'] : null;
+        $kind=$context['interest'] ?? null;
+        $trip=($context['trip'] ?? [])+($direct ? $answers : []);
+        $facts=isset($trip['min_nights']) || isset($trip['budget']) || isset($trip['from']) || isset($trip['target']);
+        if (!$kind && $facts) $kind='request';
+        $base=self::general();
+        if ($context) {
+            $item['context']=['trip'=>$trip,'interest'=>$kind,'age'=>$age];
+            $base=self::baseline('new',false,$item['context']);
+            if ($facts && $age<7*86400) {
+                // Allow the verified request itself, never a prior probability.
+                $item['fresh']=true;
+                $base=self::adjust($base,$item,$now);
+            }
+        }
+        // Model the specific last action and the customer's participation.
+        // A system notice cannot restart the customer's clock. An unanswered
+        // handoff differs from a customer returning with a concrete question.
+        $factor=match (true) {
+            $activity['button']=>0.32,
+            $role==='system'=>0.40,
+            $kind==='decline'=>0.10,
+            in_array($kind,['pause','price','courtesy','ping'],true)=>0.44,
+            $kind==='booking'=>1.20,
+            $kind==='request' || $kind==='offer'=>1.0,
+            $role==='ai'=>0.72,
+            default=>0.62,
+        };
+        if (!in_array($kind,['decline','pause','price','courtesy','ping'],true)) {
+            $factor*=1+0.05*min(6,max(0,$turns-1));
+            if (isset($trip['adults'],$trip['min_nights'])) $factor*=1.08;
+        }
+        if ($role==='ai' && !$activity['button']) {
+            $factor/=1+min(3,($activity['at']-(int)$item['input_at'])/3600)*0.1;
+        }
+        $factor*=pow(0.5,min(60*86400,$age)/(5*86400));
+        $p=$base['probability'];
+        $p=round(min($age>=7*86400 ? 0.025 : 1.0,$factor*$p/(1-$p+$factor*$p)),6);
+        unset($base['aged']);
+        $out=self::estimate($p,'baseline',$base['base_rub'])+['contextual'=>true]+$base;
+        if ($kind===null && !$facts) $out['behavioural']=true;
         return $out;
     }
 
@@ -305,7 +373,8 @@ final class Manager3IdeaValue
         $open = Manager3ReadAccess::openPredicate($pdo);
         // Resolve both frontiers together. A correlated lookup for each newer
         // inbound can scan the entire message table per row with cold MySQL statistics.
-        $tail=$cover ? "CASE WHEN t.sender_type='manager' AND LENGTH(t.metadata_json)<=8192
+        $tail=$cover ? "t.sender_type AS last_role,t.channel AS last_channel,
+            CASE WHEN LENGTH(t.metadata_json)<=8192
             THEN t.metadata_json END AS reply_meta,CASE WHEN LENGTH(s.metadata_json)<=4096
             THEN s.metadata_json END AS input_meta," : '';
         $sql = "SELECT c.id,c.channel,c.customer_id,c.customer_channel_id,c.manager_id,c.status,c.source_id,$stage stage,
@@ -418,6 +487,40 @@ final class Manager3IdeaValue
                     }
                 }
             }
+            // A customer's last action can be followed by a bot handoff,
+            // a system notice or a manual resolution. Only use the current
+            // input, never a displaced question, quote or older saved score.
+            if ($cover && !$item['excluded'] && isset($item['profile_id'],$item['input_id'])
+                && $item['last_channel']===$item['channel'] && $at>0 && $at<=$now
+                && (!$hasSignal || $verified) && (!$item['manager_tail'] || isset($item['reply_at']))) {
+                $active=ConversationRecordClock::read($item['reply_meta']);
+                $origin=json_decode($item['input_meta'] ?? '',true,32);
+                $last=json_decode($item['reply_meta'] ?? '',true,32);
+                $button=($origin['type'] ?? null)==='callback';
+                $direct=($origin['type'] ?? 'message')==='message' && $matches
+                    && ($hint['id'] ?? null)===(int)$item['input_id'] && ($hint['at'] ?? null)===$at;
+                $role=$item['last_role'];
+                if (($direct || ($button && isset($item['package_journal']))) && $active!==null && $active>=$at && $active<=$now
+                    && $active>=$now-self::ACTIVITY_WINDOW && is_array($origin) && is_array($last)
+                    && !isset($origin['edited_at']) && empty($origin['is_deleted']) && empty($origin['is_bot'])
+                    && empty($origin['is_spam']) && empty($origin['forwarded']) && empty($origin['is_forwarded'])
+                    && empty($origin['forward_origin']) && empty($last['is_deleted']) && !isset($last['edited_at'])
+                    && ($origin['project_key'] ?? 'anytour')==='anytour' && ($last['project_key'] ?? 'anytour')==='anytour'
+                    && in_array($role,['customer','manager','ai','system'],true)
+                    && ($role!=='customer' || (int)$item['input_id']===(int)$item['latest_message_id'])) {
+                    $item['activity']=['at'=>$active,'role'=>$role,'button'=>$button];
+                    if (!isset($item['reply_at']) && ($button || !$item['fresh'])) {
+                        $item['activity_only']=true;
+                        if ($button) {
+                            $item['button']=true;
+                            $item['metadata_only']=true;
+                            $item['context']=null;
+                        } elseif ($role==='ai' && $at>=$now-self::ACTIVITY_WINDOW) {
+                            $item['context']=['interest'=>$hint['interest'] ?? null,'age'=>$now-$at,'trip'=>$hint['trip'] ?? []];
+                        }
+                    }
+                }
+            }
             unset($item['input_meta'],$item['reply_meta']);
             $current[$id] = $item;
         }
@@ -428,7 +531,8 @@ final class Manager3IdeaValue
             // interval. Withhold uplift across an unresolved booking history.
             $sent=self::receipts($pdo,$replies,$mysql);
             foreach (array_diff_key($replies,$sent) as $id=>$_) {
-                unset($current[$id]['reply_at'],$current[$id]['review']);
+                $current[$id]['receipt_failed']=true;
+                unset($current[$id]['reply_at'],$current[$id]['review'],$current[$id]['activity']);
                 $current[$id]['context']=null;
                 $current[$id]['stage']='new';
             }
@@ -437,11 +541,12 @@ final class Manager3IdeaValue
         if ($tracked) {
             $ok=self::verifiedOffers($pdo,$tracked,$packages,$now,$mysql);
             foreach (array_diff_key($tracked,$ok) as $id=>$_) {
+                $current[$id]['receipt_failed']=true;
                 if (isset($current[$id]['reply_at'])) {
                     $current[$id]['context']=null;
                     $current[$id]['stage']='new';
                 }
-                unset($current[$id]['review'],$current[$id]['reply_at']);
+                unset($current[$id]['review'],$current[$id]['reply_at'],$current[$id]['activity']);
             }
         }
         return $current;
@@ -534,15 +639,16 @@ final class Manager3IdeaValue
                 WHERE CASE WHEN e.type='object' THEN json_extract(e.value,'$.id')='message:journal:'||j.id
                     AND json_extract(e.value,'$.kind')='customer_message' ELSE 0 END)";
         $checkAnswers=$cover && array_filter($profiles,static fn($r)=>isset($r['review']) || isset($r['reply_at'])
-            || ($r['context'] && $r['fresh'] && $r['context']['age']<86400 && $r['context']['interest']===null));
+            || isset($r['activity']) || ($r['context'] && $r['fresh'] && $r['context']['age']<86400 && $r['context']['interest']===null));
         $references=$checkAnswers ? $evidence : 'NULL';
-        // Button actions are not customer_message evidence. Allow only the
-        // time interval of a fully journalled action and a manager reply.
+        // Button actions are not customer_message evidence. Only the time
+        // and type of a fully journalled customer action can be used.
         // Never expose profile evidence, use a stored amount or read answers
         // for an action. Subject, access, version and outcome checks still apply.
         $timing=[];
         foreach ($profiles as $id=>$item) {
-            if (isset($item['button'],$item['metadata_only'],$item['reply_at'],$item['package_journal'])) {
+            if (isset($item['button'],$item['metadata_only'],$item['package_journal'])
+                && (isset($item['reply_at']) || isset($item['activity_only']))) {
                 $timing[]=(int)$item['input_id'];
             }
         }
@@ -577,7 +683,7 @@ final class Manager3IdeaValue
                 AND ".$scalar($snapshot,'payload_sha256')."=$hash AND $admitted))");
         $q->execute([...array_column($profiles,'profile_id'), ...array_column($profiles,'input_id')]);
         $out = [];
-        $permitted=[];
+        $permitted=$engaged=[];
         while ($row = $q->fetch(PDO::FETCH_ASSOC)) {
             $id = (int)$row['conversation_id'];
             $item = $profiles[$id] ?? null;
@@ -595,7 +701,7 @@ final class Manager3IdeaValue
                 || strtotime($prediction['profile_prediction_at']) !== (int)$row['observed_at_unix']
                 || strtotime($prediction['frozen_at']) > $now) continue;
             if ($row['journal_id'] === null) {
-                if (!$item['fresh']) continue;
+                if (!$item['fresh'] || isset($item['activity_only'])) continue;
                 // A new question can reach Sol before the next analytical tick. Only
                 // the fresh Sol input qualifies, never the older price or probability.
                 if ($prediction['status']==='predicted' && strtotime($prediction['frozen_at']) < (int)$item['input_at']) {
@@ -622,6 +728,8 @@ final class Manager3IdeaValue
                 // confirmed new itinerary, never a saved price or probability for the old turn.
                 $base=self::baseline('offer_sent',false,$item['context']);
                 $out[$id]=self::adjust($base,$item,$now);
+            } elseif (isset($item['activity_only'])) {
+                $out[$id]=self::general();
             } elseif (($money['status'] ?? null) === 'estimated' && is_int($money['value_rub'])) {
                 $saved = self::estimate($money['estimated_probability'], 'saved', $money['full_value_base_rub'])
                     + ['horizon_unix'=>strtotime($prediction['horizon_end_at'])];
@@ -630,9 +738,14 @@ final class Manager3IdeaValue
             } elseif ($cover && $prediction['status']==='insufficient_context' && $item['context']) {
                 $out[$id]=self::adjust(self::baseline('new',false,$item['context']),$item,$now);
             }
+            if ($cover && isset($item['activity']) && !isset($item['reply_at']) && !isset($item['review'])
+                && ($prediction['status']==='insufficient_context' || isset($item['activity_only']))
+                && $prediction['status']!=='known_outcome' && empty($money['payment_hold_observed'])) {
+                $engaged[$id]=$item;
+            }
             if ($checkAnswers && isset($out[$id]) && $item['context'] && $item['context']['age']<=self::ACTIVITY_WINDOW
                 && !isset($item['metadata_only']) && empty($item['context']['trip']['unresolved'])
-                && (isset($item['reply_at']) || (!empty($item['options']) && isset($item['review']))
+                && (isset($item['reply_at']) || isset($engaged[$id]) || (!empty($item['options']) && isset($item['review']))
                     || ($item['fresh'] && $item['context']['age']<86400 && $item['context']['interest']===null
                         && $prediction['status']==='insufficient_context'))) {
                 $refs=[];
@@ -656,7 +769,7 @@ final class Manager3IdeaValue
                 $out[$id]=self::answered($item,$now,$answers,$turns[$id] ?? 0);
                 continue;
             }
-            if (!$answers) continue;
+            if (!$answers || isset($engaged[$id])) continue;
             $item['context']['trip']+=$answers;
             if (isset($item['review'])) {
                 $item['review']=Manager3TripFit::compare($item['context']['trip'],$item['options'],$now);
@@ -667,6 +780,11 @@ final class Manager3IdeaValue
                 $base=self::baseline('new',false,$item['context']);
             }
             $out[$id]=self::adjust($base,$item,$now);
+        }
+        foreach ($engaged as $id=>$item) {
+            $value=$out[$id] ?? self::general();
+            if ($value['source']!=='baseline' || !empty($value['contextual'])) continue;
+            $out[$id]=self::interaction($item,$now,$details[$id] ?? [],$turns[$id] ?? 0);
         }
         return $out;
     }

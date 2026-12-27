@@ -107,6 +107,7 @@ final class Manager3TripAnswers
         $out=[];
         $last=PHP_INT_MAX;
         $seen=[];
+        $ageCount=null;
         for ($i=0; $i+1<count($rows); $i+=2) {
             $a=$rows[$i];
             $q=$rows[$i+1];
@@ -122,7 +123,22 @@ final class Manager3TripAnswers
                     || !empty($meta['forward_origin']) || !empty($meta['attachments'])
                     || ($meta['project_key'] ?? 'anytour')!=='anytour') break 2;
             }
-            $field=ModeledConversionQuestionnaireContext::field($q['body']);
+            $question=trim($q['body']);
+            $field=ModeledConversionQuestionnaireContext::field($question);
+            if (!$field && $question==='Из какого города вам удобно вылететь?') $field='city';
+            // Count an exact age list only to reconcile the adjacent explicit
+            // child count. Never store ages or infer a party from ages alone.
+            if ($question==='Сколько лет детям?') {
+                $age='(?:1[0-7]|[0-9])';
+                $answer=trim($a['body']);
+                if ($ageCount!==null || !preg_match('~\\A'.$age.'(?:\\s*(?:,|и)\\s*'.$age.'){0,2}(?:\\s+лет)?[.]?\\z~iu',$answer)) break;
+                $ageCount=preg_match_all('~[0-9]+~',$answer);
+                continue;
+            }
+            if ($ageCount!==null) {
+                if ($field!=='children' || (int)trim($a['body'])!==$ageCount) break;
+                $ageCount=null;
+            }
             if (!$field && trim($q['body'])==='Сколько ночей вы хотите провести в отеле? Ночи в дороге не учитывайте.') $field='nights';
             if (!$field || isset($seen[$field])) break;
             $text=trim($a['body']);
