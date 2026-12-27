@@ -159,12 +159,18 @@ function monitor_hook_prepare_history($stream,string $path,string $bundleSha,?in
  * Any other prefix must rebuild. No reader accepts an old SHA directly. */
 function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,string $installed):?array
 {
-    $previous='262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e';
-    if ($bundleSha===$previous || realpath($installed)!==$installed || !is_file($installed)) return null;
+    if (realpath($installed)!==$installed || !is_file($installed)) return null;
     $source=file_get_contents($installed,false,null,0,2000001);
-    if (!is_string($source) || strlen($source)>2000000 || hash('sha256',$source)!==$bundleSha
-        || strpos($source,'function monitor_hook_prepare_history(')!==958581
-        || hash('sha256',substr($source,0,958581))!=='9815b0799b1e4890ec7dc8563440d0f2baeff1e14b9f839c58a270ca65825407') return null;
+    if (!is_string($source) || strlen($source)>2000000 || hash('sha256',$source)!==$bundleSha) return null;
+    // Exact audited reader-prefix successors only. The owner exclusion adds the
+    // renderer hash/policy, not a journal parser, receipt validator or replay rule.
+    $offset=strpos($source,'function monitor_hook_prepare_history(');
+    if ($offset===958581 && hash('sha256',substr($source,0,$offset))==='9815b0799b1e4890ec7dc8563440d0f2baeff1e14b9f839c58a270ca65825407') {
+        $previous='262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e';
+    } elseif ($offset===962473 && hash('sha256',substr($source,0,$offset))==='524d0300ba22c958348b933791c3c44514f7b9417e2ff58a585ae009294bdcdb') {
+        $previous='5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778';
+    } else return null;
+    if ($bundleSha===$previous) return null;
     $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);
     if ($history===null || $history['pin']['lines']<1 || $history['trailing_blank_lines']!==0) return null;
     return $prior;

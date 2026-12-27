@@ -96,7 +96,8 @@ foreach(['delivery_reason','delivery_guard','delivery_held','delivery_newer','de
         substr($driver,$start,$end-$start+2));
 }
 const START=1797787200;
-$ids=range(1,1043);
+$ids=range(1,1043); // Synthetic fixture rows cannot collide with the owner exclusion list.
+foreach($ids as &$fixtureId)if(isset(monitor_price_owner_excluded()[$fixtureId]))$fixtureId+=200000;unset($fixtureId);sort($ids);
 $rows=array_map(static fn($id)=>['tourvisor_hotel_id'=>$id],array_reverse($ids));
 $policy=monitor_hook_pass_policy(true,count($rows),START);
 check($policy['pair_limit']===1000,'normal write limit changed');
@@ -140,6 +141,18 @@ foreach(['full','partial','budget','deadline','failed','changed'] as $case){
         'reloaded a consumed row, repeated a failed group or read past cutoff');
 }
 echo "Queue integration passed (1043 scanned, 1000 ceiling, waiting IDs, suffix, expiry and failure, no writes)\n";
+// Owner-approved exclusion skips actual targeted ID before the source read,
+// and neither XML nor Telegram may receive it; two active siblings still finish.
+$case='full';$queueClock=START;$visits=$xml=$telegram=$requests=$xmlCalls=[];
+$state=['nightly_cycle'=>['state'=>'started','collector_run_id'=>'A','native_receipt_sha256'=>$sha]];
+$out=['scanned_pairs'=>0];
+$cold=array_key_first(monitor_price_owner_excluded());
+hook_deliver_channels([['tourvisor_hotel_id'=>1],['tourvisor_hotel_id'=>$cold],['tourvisor_hotel_id'=>2]],
+    new DateTimeImmutable('@'.START),$policy,$state,null,'',$receipt,
+    fn()=>throw new LogicException('permit requested'),$out,
+    static fn($wanted)=>delivery_select_minima($wanted,hook_snapshots($wanted,new DateTimeImmutable(),static fn($url)=>throw new LogicException('no network'),true)));
+check($out['scanned_pairs']===3&&$requests===[[1,2]]&&$xml===[1,2]&&$telegram===[1,2]&&!in_array($cold,$visits,true),'owner exclusion no delivery or source read');
+
 
 // The old terminal row has no hint. A later one survives the journal reader and
 // replay gate. A new admission set can drop, reorder or add TVIDs.
@@ -159,7 +172,7 @@ $state['nightly_cycle']['native_receipt_sha256']=$sha;
 $nextReceipt=array_replace($receipt,['collector_run_id'=>'101','collection_started_at'=>gmdate('c',START-800)]);
 $case='full';$queueClock=START;
 $visits=$xml=$telegram=$requests=$xmlCalls=[];
-$scope=array_merge(range(101,110),range(1001,1010));
+$scope=array_merge(range(101,110),range(300001,300010)); // New admission IDs outside every prior synthetic row.
 $selection=array_map(static fn($id)=>['tourvisor_hotel_id'=>$id],$scope);
 $state['telegram_checked']=array_fill_keys(range(101,110),START-100);
 $out=['scanned_pairs'=>0];
