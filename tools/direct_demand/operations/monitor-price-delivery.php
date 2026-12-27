@@ -694,7 +694,37 @@ function delivery_legacy_scope(array $state,array $row,array $receipt,?Closure $
     }catch(RuntimeException|TypeError $e){return null;}
 }
 
-/** Historical global hold with a proven MAX-only or no-write child.
+/** A mixed historical operation may be globally incomplete because MAX's
+ * edit window was closed, although Telegram has a fully bound receipt.
+ * It is NOT authority to retry the same edit, and no old hold is removed. */
+function delivery_closed_max_confirmed_telegram(array $child):bool {
+    $posts=$child['posts']??null;
+    if(!is_array($posts)||count($posts)!==2)return false;
+    $by=[];
+    foreach($posts as $post){
+        $p=$post['plan']['platform']??null;
+        if(!in_array($p,['max','telegram'],true)||isset($by[$p]))return false;
+        $by[$p]=$post;
+    }
+    if(!isset($by['max'],$by['telegram'])||!monitor_price_max_closed($by['max']))return false;
+    $entry=$by['telegram'];$p=$entry['plan'];$r=$entry['receipt']??[];
+    $url=$p['post_url']??null;
+    if(($entry['state']??null)!=='confirmed'||($entry['provider_write_attempts']??null)!==1
+        ||!is_string($url)||preg_match('~^https://t[.]me/(anytour|any_toour)/([1-9][0-9]*)$~D',$url,$m)!==1
+        ||($r['platform']??null)!=='telegram'||($r['post_url']??null)!==$url
+        ||($r['message_id']??null)!==$m[2]||($p['message_id']??null)!==$m[2]
+        ||($r['body_photo_button_verified']??null)!==true||($r['existing_message_reused']??null)!==true
+        ||!is_int($r['publication_id']??null)||$r['publication_id']<=0
+        ||($p['publication_id']??null)!==$r['publication_id']
+        ||!is_int($r['version_id']??null)||!is_int($r['previous_version_id']??null)
+        ||$r['version_id']<=$r['previous_version_id']||($p['old_version_id']??null)!==$r['previous_version_id']
+        ||!is_string($p['text']??null)||($r['text_sha256']??null)!==hash('sha256',$p['text'])
+        ||!is_string($p['photo_signature']??null)||($r['photo_signature']??null)!==$p['photo_signature']
+        ||!is_array($p['monitor_price']??null)||($r['monitor_price']??null)!==$p['monitor_price'])return false;
+    return true;
+}
+
+/** Historical global hold with a proven MAX-only, closed-MAX/confirmed-Telegram, or no-write child.
  * An uncertain MAX write is not replayed or cleared. It never grants a copy
  * edit. Only a different new original Telegram operation may be admitted. */
 function delivery_independent_original_proof(int $tv,array $hold,array $child):?int {
@@ -709,9 +739,10 @@ function delivery_independent_original_proof(int $tv,array $hold,array $child):?
         }
         // The evidence hash validates exact operation, unique platform,
         // planned URL, record and attempted write (or closed MAX window).
-        // A missing plan, any Telegram attempt or conflicting receipt is NOT
-        // evidence of an untouched Telegram post.
+        // A missing plan or an unresolved Telegram attempt never grants a new turn.
         $posts=$child['posts']??null;
+        if($why==='partial_write_or_readback_unavailable' && delivery_closed_max_confirmed_telegram($child))
+            return monitor_hook_preflight_utc_time($hold['created_at']??null);
         if(!is_array($posts)||count($posts)!==1)return null;
         $post=array_values($posts)[0];
         if(($post['plan']['platform']??null)!=='max')return null;
