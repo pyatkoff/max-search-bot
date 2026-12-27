@@ -222,6 +222,13 @@ steps and produced no artifact. The existing read-only verifier requires
 that exact evidence. PR2290 still needs its own publisher, binding, CI,
 installation and technical closure. Never replay or rebind PR2275.
 
+The PR2275 proof also requires the two later read-only CI notifications
+52129892673 and 52130774625 on that original main commit. Both were
+cancelled, one at checkout and one during observation. Verify both pinned
+source files, the workflow, each exact first-attempt job and runner, and all
+step results. Neither notification can count as a successful check. Missing
+or changed evidence and other unknown cancellations still stop admission.
+
 ### Reconciliation of the superseded PR1701 slot
 
 The original PR1701 Deploy 45499396729 stopped before credentials after main
