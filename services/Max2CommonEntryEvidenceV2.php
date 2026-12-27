@@ -8,6 +8,8 @@ final class Max2CommonEntryEvidenceV2
     public const RAW_MAP_SHA256 = '581591d2165213a65b53a457123f3078fd36b0db1bbf664d91008efa359e5595';
     public const SUPPLEMENT_SHA256 = '5afa5de04fd24e4cbef59e5b4eba687e38f6da5465c6bd88f1fb9f4bd3b0db1e';
     private const SUPPLEMENT_FILE = 'supplement-v267.json';
+    public const SUPPLEMENT_190_SHA256 = '43dd34639f81d6adf4d820268de1f0f6f202cc6abf0308c793218a989a31c044';
+    private const SUPPLEMENT_190_FILE = 'supplement-v190.json';
     private array $map;
     private string $mapDirectory;
     public function __construct(private PDO $pdo, string $mapFile)
@@ -30,17 +32,19 @@ final class Max2CommonEntryEvidenceV2
     }
 
     /** The optional extension cannot override a primary row or change its evidence digest. */
-    private static function supplement(array $primary, string $directory, string $pub): ?array
+    private static function supplement(array $primary, string $directory, string $pub, bool $additional = false): ?array
     {
-        $file = $directory.'/'.self::SUPPLEMENT_FILE;
+        $file = $directory.'/'.($additional ? self::SUPPLEMENT_190_FILE : self::SUPPLEMENT_FILE);
+        $pin = $additional ? self::SUPPLEMENT_190_SHA256 : self::SUPPLEMENT_SHA256;
+        $count = $additional ? 190 : 267;
         if (is_link($file) || !is_file($file) || filesize($file) > 100000) return null;
         $raw = file_get_contents($file);
-        if (!is_string($raw) || hash('sha256',$raw) !== self::SUPPLEMENT_SHA256) return null;
+        if (!is_string($raw) || hash('sha256',$raw) !== $pin) return null;
         $extra = json_decode($raw,true,16,JSON_THROW_ON_ERROR);
         if (($extra['kind'] ?? null) !== 'anytour_max2_canonical_publication_offer_supplement_v1'
             || ($extra['base_map_sha256'] ?? null) !== self::MAP_SHA256
-            || ($extra['binding_count'] ?? null) !== 267 || !is_array($extra['bindings_by_post_id'] ?? null)
-            || count($extra['bindings_by_post_id']) !== 267) return null;
+            || ($extra['binding_count'] ?? null) !== $count || !is_array($extra['bindings_by_post_id'] ?? null)
+            || count($extra['bindings_by_post_id']) !== $count) return null;
         foreach (['schema_version','project_key','platform','project_id','post_bot_key','miniapp_bot_key','channel_id','channel_url'] as $field) {
             if (($extra[$field] ?? null) !== $primary[$field]) return null;
         }
@@ -58,7 +62,8 @@ final class Max2CommonEntryEvidenceV2
         if (!self::id($publicationId)) return null;
         $directory = dirname(__DIR__).'/resources/max2-common-v2';
         $primary = self::primary($directory.'/canonical-map-v1055.json');
-        return $primary['bindings_by_post_id'][$publicationId] ?? self::supplement($primary,$directory,$publicationId);
+        return $primary['bindings_by_post_id'][$publicationId] ?? self::supplement($primary,$directory,$publicationId)
+            ?? self::supplement($primary,$directory,$publicationId,true);
     }
     private static function id($v): bool { return is_string($v) && preg_match('/\A[1-9][0-9]{0,19}\z/D',$v) === 1; }
     private static function sha($v): bool { return is_string($v) && preg_match('/\A[a-f0-9]{64}\z/D',$v) === 1; }
@@ -94,6 +99,10 @@ final class Max2CommonEntryEvidenceV2
         if ($pair === null && self::id($pub)) {
             $pair = self::supplement($this->map,$this->mapDirectory,$pub);
             $mapHash = self::SUPPLEMENT_SHA256;
+            if ($pair === null) {
+                $pair = self::supplement($this->map,$this->mapDirectory,$pub,true);
+                $mapHash = self::SUPPLEMENT_190_SHA256;
+            }
         }
         $snapshot = json_decode($r['snapshot_json'],true,32,JSON_THROW_ON_ERROR);
         if (!self::id($pub) || !self::id($version) || !is_array($pair) || !is_array($snapshot)
