@@ -1,0 +1,125 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/ModeledConversionQuestionnaireContext.php';
+require_once __DIR__.'/ConversationRecordClock.php';
+require_once __DIR__.'/Manager3TripFit.php';
+require_once __DIR__.'/ModeledConversionStream.php';
+
+/** Project adjacent questions and answers for an already admitted live profile.
+ *  No transcript, customer identity or answer references leave this read. */
+final class Manager3TripAnswers
+{
+    /** Journal identity and payload verification fields for the joined message j. */
+    public static function journalFields(bool $mysql): string
+    {
+        $doc="CASE WHEN JSON_VALID(j.snapshot_json) THEN j.snapshot_json ELSE '{}' END";
+        $fields=[];
+        foreach (['source_status','payload_status','source_id','source_kind','project_key','platform','customer_key',
+            'conversation_id','source_created_at_unix','payload_sha256'] as $name) {
+            $value="JSON_EXTRACT($doc,'$.$name')";
+            $fields[]=($mysql ? "JSON_UNQUOTE($value)" : $value)." AS $name";
+        }
+        return implode(',',$fields);
+    }
+
+    public static function read(PDO $pdo,array $permitted): array
+    {
+        if (!$permitted) return [];
+        $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+        $hash=ModeledConversionStream::payloadHashSql($mysql,'message');
+        $parts=$params=[];
+        foreach ($permitted as $id=>$item) {
+            $parts[]='SELECT * FROM (SELECT id FROM messages WHERE conversation_id=? AND id<=? ORDER BY id DESC LIMIT 16) recent';
+            array_push($params,$id,$item['input_id']);
+        }
+        // Keep an invalid row as a barrier. Filtering it out could join an old
+        // questionnaire to a new answer. Never search behind the first broken pair.
+        $batch=implode(' UNION ALL ',$parts);
+        $fields=self::journalFields($mysql);
+        $rows=[];
+        try {
+            $q=$pdo->prepare("SELECT s.id,s.conversation_id cid,s.direction,s.sender_type,s.channel,
+                CASE WHEN LENGTH(s.text)<=1024 THEN s.text END body,
+                CASE WHEN LENGTH(s.metadata_json)<=4096 THEN s.metadata_json END meta,
+                y.customer_key customer,y.conversation_id scope_id,y.platform source_channel,y.journal_id,j.observed_at_unix,
+                $hash digest,$fields
+                FROM ($batch) turns JOIN messages s ON s.id=turns.id
+                LEFT JOIN modeled_conversion_profile_sources y ON y.project_key='anytour'
+                    AND y.source_kind='message' AND y.source_id=s.id AND y.source_status='present'
+                LEFT JOIN modeled_conversion_stream_versions j ON j.id=y.journal_id AND j.project_key=y.project_key
+                    AND j.source_kind='message' AND j.source_id=s.id AND j.version_no=1
+                    AND NOT EXISTS (SELECT 1 FROM modeled_conversion_stream_versions next_j
+                        WHERE next_j.project_key=j.project_key AND next_j.source_kind=j.source_kind
+                            AND next_j.source_id=s.id AND next_j.version_no>1)
+                ORDER BY s.conversation_id,s.id DESC");
+            $q->execute($params);
+            while ($r=$q->fetch(PDO::FETCH_ASSOC)) {
+                $id=(int)$r['cid'];
+                if (!isset($permitted[$id])) continue;
+                $item=$permitted[$id];
+                $at=ConversationRecordClock::read($r['meta']);
+                $valid=$at!==null && $at<=$item['input_at'] && $at>=$item['input_at']-7200
+                    && $r['journal_id']<=$item['cursor'] && $r['observed_at_unix']>=$at
+                    && $r['observed_at_unix']<=$item['cutoff'] && $r['source_status']==='present'
+                    && $r['payload_status']==='copied' && $r['source_kind']==='message' && $r['project_key']==='anytour'
+                    && (string)$r['source_id']===(string)$r['id'] && $r['channel']===$item['channel']
+                    && $r['platform']===$item['channel'] && $r['source_channel']===$item['channel']
+                    && (string)$r['customer']===(string)$item['customer_id']
+                    && (string)$r['customer_key']===(string)$item['customer_id'] && (int)$r['scope_id']===$id
+                    && (string)$r['conversation_id']===(string)$id && (int)$r['source_created_at_unix']===$at
+                    && $r['digest']===$r['payload_sha256'] && is_string($r['body']);
+                $rows[$id][]=$valid ? $r+['at'=>$at] : null;
+            }
+        } catch (PDOException $unavailable) {
+            return [];
+        }
+        $out=[];
+        foreach ($rows as $id=>$list) {
+            if ((int)($list[0]['id'] ?? 0)!==(int)$permitted[$id]['input_id']) continue;
+            $answers=self::pairs($list,$permitted[$id]['refs']);
+            if ($answers) $out[$id]=$answers;
+        }
+        return $out;
+    }
+
+    private static function pairs(array $rows,array $refs): array
+    {
+        $out=[];
+        $last=PHP_INT_MAX;
+        $seen=[];
+        for ($i=0; $i+1<count($rows); $i+=2) {
+            $a=$rows[$i];
+            $q=$rows[$i+1];
+            if (!$a || !$q || $a['sender_type']!=='customer' || $a['direction']!=='inbound'
+                || $q['sender_type']!=='ai' || $q['direction']!=='outbound' || $q['at']>$a['at'] || $a['at']>$last
+                || !isset($refs['message:journal:'.$a['journal_id']])) break;
+            $last=$q['at'];
+            foreach ([$q,$a] as $message) {
+                $meta=json_decode($message['meta'],true,32);
+                if (!is_array($meta) || !empty($meta['is_deleted']) || isset($meta['edited_at'])
+                    || ($message['sender_type']==='customer' && (!empty($meta['is_bot']) || ($meta['type'] ?? 'message')!=='message'))
+                    || !empty($meta['linked_message']) || !empty($meta['forwarded']) || !empty($meta['is_forwarded'])
+                    || !empty($meta['forward_origin']) || !empty($meta['attachments'])
+                    || ($meta['project_key'] ?? 'anytour')!=='anytour') break 2;
+            }
+            $field=ModeledConversionQuestionnaireContext::field($q['body']);
+            if (!$field && trim($q['body'])==='Сколько ночей вы хотите провести в отеле? Ночи в дороге не учитывайте.') $field='nights';
+            if (!$field || isset($seen[$field])) break;
+            $text=trim($a['body']);
+            if (!ModeledConversionQuestionnaireContext::accepts($field,$text,$a['at'])) break;
+            $seen[$field]=true;
+            if ($field==='adults' || $field==='children') $out[$field]=(int)$text;
+            elseif ($field==='nights') {
+                preg_match_all('/[0-9]+/',$text,$n);
+                $out['min_nights']=(int)$n[0][0];
+                $out['max_nights']=(int)end($n[0]);
+            } elseif ($field==='date') {
+                $out+=Manager3TripFit::request($text,$a['at']);
+            } elseif ($field==='country') {
+                $country=Manager3TripFit::destination($text);
+                if ($country!==null) $out['destination']=$country;
+            }
+        }
+        return $out;
+    }
+}

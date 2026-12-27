@@ -24,6 +24,10 @@ final class Manager3IdeaInterest
             && !in_array($out['interest'],['decline','pause','price','ping','courtesy'],true)
             && !in_array(Manager3TurnSignals::classify($text,$meta),['support','declined'],true)) {
             $trip=Manager3TripFit::request($text,$at);
+            // A reference to a prior quote or request cannot confirm the new dates on its own.
+            if (preg_match('~\b(?:те *же|эти *же|такие *же|прежние) (?:дат\pL*|срок\pL*|числ\pL*|услови\pL*)\b~iu',$text)) {
+                $trip['unresolved']=true;
+            }
             $destination=Manager3TripFit::destination($text);
             if ($destination!==null) $trip['destination']=$destination;
             if ($trip) $out['trip']=$trip;

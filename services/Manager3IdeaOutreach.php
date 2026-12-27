@@ -199,6 +199,7 @@ final class Manager3IdeaOutreach
             }
             if ($departure->getTimestamp()<=$now || $departure>$day->modify('+1 year')) continue;
             $options[]=['departure'=>$departure->getTimestamp(),'nights'=>$option['nights'],'amount'=>$option['amount'],
+                'adults'=>$option['adults'],'children'=>$option['children'],
                 'destination'=>$country];
         }
         return $options;
