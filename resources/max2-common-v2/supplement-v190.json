@@ -1,0 +1,1535 @@
+{
+  "base_map_sha256": "c5ee090912b5e20402a46b79294137ef3045a02b1dd37abf4a1f9cb5fae50172",
+  "binding_count": 190,
+  "bindings_by_post_id": {
+    "2939": {
+      "alias": "h1_9c2dd63ee2e20c2fb032e0cbd148b50d",
+      "hotel_id": "22619",
+      "offer_id": "max_22619",
+      "post_id": "2939",
+      "post_url": "https://max.ru/channel_anytour/AaHwCicZPGw",
+      "publication_id": "2939"
+    },
+    "2940": {
+      "alias": "h1_82164a5cd69eeb71948ea61716b2673e",
+      "hotel_id": "22771",
+      "offer_id": "max_22771",
+      "post_id": "2940",
+      "post_url": "https://max.ru/channel_anytour/AaHwCjCjWHY",
+      "publication_id": "2940"
+    },
+    "2941": {
+      "alias": "h1_ffd485b79e20898158ecf644aafd779f",
+      "hotel_id": "38299",
+      "offer_id": "max_38299",
+      "post_id": "2941",
+      "post_url": "https://max.ru/channel_anytour/AaHwCjpEWV0",
+      "publication_id": "2941"
+    },
+    "2942": {
+      "alias": "h1_5e7e35b18fcb7838e46e023536af36e1",
+      "hotel_id": "78863",
+      "offer_id": "max_78863",
+      "post_id": "2942",
+      "post_url": "https://max.ru/channel_anytour/AaHwCkOrPps",
+      "publication_id": "2942"
+    },
+    "2943": {
+      "alias": "h1_91056f16ab13ab3848f0177011fc3a3d",
+      "hotel_id": "22770",
+      "offer_id": "max_22770",
+      "post_id": "2943",
+      "post_url": "https://max.ru/channel_anytour/AaHwCk1WSbk",
+      "publication_id": "2943"
+    },
+    "2954": {
+      "alias": "h1_60c92bcea61388a49063c2b57bf976fd",
+      "hotel_id": "33311",
+      "offer_id": "max_33311",
+      "post_id": "2954",
+      "post_url": "https://max.ru/channel_anytour/AaHwC87HFko",
+      "publication_id": "2954"
+    },
+    "2955": {
+      "alias": "h1_b402ed5a8d47e5880f37602959a95c39",
+      "hotel_id": "33324",
+      "offer_id": "max_33324",
+      "post_id": "2955",
+      "post_url": "https://max.ru/channel_anytour/AaHwC9gXfKc",
+      "publication_id": "2955"
+    },
+    "2956": {
+      "alias": "h1_7260e9a5bf06c4442fca42216c377c45",
+      "hotel_id": "8125",
+      "offer_id": "max_8125",
+      "post_id": "2956",
+      "post_url": "https://max.ru/channel_anytour/AaHwC-IRYkY",
+      "publication_id": "2956"
+    },
+    "2961": {
+      "alias": "h1_a921547138ffb43708c832a7c819b3a8",
+      "hotel_id": "122902",
+      "offer_id": "max_122902",
+      "post_id": "2961",
+      "post_url": "https://max.ru/channel_anytour/AaHwDBMQZo0",
+      "publication_id": "2961"
+    },
+    "2978": {
+      "alias": "h1_325c22b670ea95e14e3cd66126fcabd2",
+      "hotel_id": "110555",
+      "offer_id": "max_110555",
+      "post_id": "2978",
+      "post_url": "https://max.ru/channel_anytour/AaHwDdAlKeQ",
+      "publication_id": "2978"
+    },
+    "2979": {
+      "alias": "h1_bf0966920152928bdd089cc75f6d6e38",
+      "hotel_id": "141972",
+      "offer_id": "max_141972",
+      "post_id": "2979",
+      "post_url": "https://max.ru/channel_anytour/AaHwDdmrYxM",
+      "publication_id": "2979"
+    },
+    "2981": {
+      "alias": "h1_15a190f89c2e504063495e1f1ba369e7",
+      "hotel_id": "47126",
+      "offer_id": "max_47126",
+      "post_id": "2981",
+      "post_url": "https://max.ru/channel_anytour/AaHwDevMGXk",
+      "publication_id": "2981"
+    },
+    "2982": {
+      "alias": "h1_77d7803ff25b0dca197529ca2d9a59da",
+      "hotel_id": "111420",
+      "offer_id": "max_111420",
+      "post_id": "2982",
+      "post_url": "https://max.ru/channel_anytour/AaHwDfWBTjc",
+      "publication_id": "2982"
+    },
+    "2983": {
+      "alias": "h1_4b0aefc7c14554682d2828cb6cfdec75",
+      "hotel_id": "116979",
+      "offer_id": "max_116979",
+      "post_id": "2983",
+      "post_url": "https://max.ru/channel_anytour/AaHwDgASZBM",
+      "publication_id": "2983"
+    },
+    "2994": {
+      "alias": "h1_d0737961e39bf9a99ce7aa8b363317df",
+      "hotel_id": "651",
+      "offer_id": "max_651",
+      "post_id": "2994",
+      "post_url": "https://max.ru/channel_anytour/AaHwD3yVAZ0",
+      "publication_id": "2994"
+    },
+    "2995": {
+      "alias": "h1_0c090078c7120d8cee90b81b89c9051e",
+      "hotel_id": "41150",
+      "offer_id": "max_41150",
+      "post_id": "2995",
+      "post_url": "https://max.ru/channel_anytour/AaHwD4Wgc4k",
+      "publication_id": "2995"
+    },
+    "2997": {
+      "alias": "h1_27e166f4b7b324cf4696f6b9f3f15d09",
+      "hotel_id": "51001",
+      "offer_id": "max_51001",
+      "post_id": "2997",
+      "post_url": "https://max.ru/channel_anytour/AaHwD5heIts",
+      "publication_id": "2997"
+    },
+    "2999": {
+      "alias": "h1_aab4ecbf50c9def8c3a44dbaece5befc",
+      "hotel_id": "4058",
+      "offer_id": "max_4058",
+      "post_id": "2999",
+      "post_url": "https://max.ru/channel_anytour/AaHwD6yGebo",
+      "publication_id": "2999"
+    },
+    "3001": {
+      "alias": "h1_4cf3c1d50980eefc2036016cd7b74389",
+      "hotel_id": "43480",
+      "offer_id": "max_43480",
+      "post_id": "3001",
+      "post_url": "https://max.ru/channel_anytour/AaHwD77sORg",
+      "publication_id": "3001"
+    },
+    "3017": {
+      "alias": "h1_05afe1c70ecc251ae8abbc49c245ebbf",
+      "hotel_id": "42539",
+      "offer_id": "max_42539",
+      "post_id": "3017",
+      "post_url": "https://max.ru/channel_anytour/AaHwEXYwOgE",
+      "publication_id": "3017"
+    },
+    "3019": {
+      "alias": "h1_ed680c2f1d69b38f6c4605ea38638c5e",
+      "hotel_id": "111554",
+      "offer_id": "max_111554",
+      "post_id": "3019",
+      "post_url": "https://max.ru/channel_anytour/AaHwEYmZcp8",
+      "publication_id": "3019"
+    },
+    "3020": {
+      "alias": "h1_f726fc58aaddfde5c2fd906c568218f6",
+      "hotel_id": "590",
+      "offer_id": "max_590",
+      "post_id": "3020",
+      "post_url": "https://max.ru/channel_anytour/AaHwEZMhdQw",
+      "publication_id": "3020"
+    },
+    "3034": {
+      "alias": "h1_b6c202a61b7794127e82fa2c8c56d991",
+      "hotel_id": "37936",
+      "offer_id": "max_37936",
+      "post_id": "3034",
+      "post_url": "https://max.ru/channel_anytour/AaHwEzhZLiM",
+      "publication_id": "3034"
+    },
+    "3037": {
+      "alias": "h1_f50cf0697d4b61cdc3760c066ae24d48",
+      "hotel_id": "67243",
+      "offer_id": "max_67243",
+      "post_id": "3037",
+      "post_url": "https://max.ru/channel_anytour/AaHwE1TGZ4w",
+      "publication_id": "3037"
+    },
+    "3039": {
+      "alias": "h1_34dda3c191eb9af66bae02d4496a83e6",
+      "hotel_id": "81379",
+      "offer_id": "max_81379",
+      "post_id": "3039",
+      "post_url": "https://max.ru/channel_anytour/AaHwE2eNef8",
+      "publication_id": "3039"
+    },
+    "3040": {
+      "alias": "h1_d52fa78c3494ed0d6b8956edc6e807a3",
+      "hotel_id": "4369",
+      "offer_id": "max_4369",
+      "post_id": "3040",
+      "post_url": "https://max.ru/channel_anytour/AaHwE3DTARA",
+      "publication_id": "3040"
+    },
+    "3041": {
+      "alias": "h1_342463bd27591ddc2545aa4163bf8ff8",
+      "hotel_id": "43513",
+      "offer_id": "max_43513",
+      "post_id": "3041",
+      "post_url": "https://max.ru/channel_anytour/AaHwE3qQPBo",
+      "publication_id": "3041"
+    },
+    "3043": {
+      "alias": "h1_d959d948b1854265595160ffd60c69f6",
+      "hotel_id": "83124",
+      "offer_id": "max_83124",
+      "post_id": "3043",
+      "post_url": "https://max.ru/channel_anytour/AaHwE42_Clw",
+      "publication_id": "3043"
+    },
+    "3056": {
+      "alias": "h1_1739a1a278b5cf2f34cb8faf0e0122ca",
+      "hotel_id": "57721",
+      "offer_id": "max_57721",
+      "post_id": "3056",
+      "post_url": "https://max.ru/channel_anytour/AaHwFTNKaUk",
+      "publication_id": "3056"
+    },
+    "3059": {
+      "alias": "h1_c589b6ab40dc3f84e049b25f38b35fa4",
+      "hotel_id": "2063",
+      "offer_id": "max_2063",
+      "post_id": "3059",
+      "post_url": "https://max.ru/channel_anytour/AaHwFU83Sa0",
+      "publication_id": "3059"
+    },
+    "3060": {
+      "alias": "h1_45e956e4fc93bc9274f6bf52ded6e57f",
+      "hotel_id": "111709",
+      "offer_id": "max_111709",
+      "post_id": "3060",
+      "post_url": "https://max.ru/channel_anytour/AaHwFViKTAU",
+      "publication_id": "3060"
+    },
+    "3061": {
+      "alias": "h1_8ddc308518945587e55c7716073a18ec",
+      "hotel_id": "54732",
+      "offer_id": "max_54732",
+      "post_id": "3061",
+      "post_url": "https://max.ru/channel_anytour/AaHwFWGAWvk",
+      "publication_id": "3061"
+    },
+    "3063": {
+      "alias": "h1_cfadc4d384c4b590c2ef7bf956358984",
+      "hotel_id": "103222",
+      "offer_id": "max_103222",
+      "post_id": "3063",
+      "post_url": "https://max.ru/channel_anytour/AaHwFXQ0NHY",
+      "publication_id": "3063"
+    },
+    "3065": {
+      "alias": "h1_12539bd6c60d6eb91f0946ac3e24547b",
+      "hotel_id": "43537",
+      "offer_id": "max_43537",
+      "post_id": "3065",
+      "post_url": "https://max.ru/channel_anytour/AaHwFjqcTCo",
+      "publication_id": "3065"
+    },
+    "3077": {
+      "alias": "h1_e2d654cf6a18859a112fdf4b9c8f7a3a",
+      "hotel_id": "116721",
+      "offer_id": "max_116721",
+      "post_id": "3077",
+      "post_url": "https://max.ru/channel_anytour/AaHwL0IzKAI",
+      "publication_id": "3077"
+    },
+    "3079": {
+      "alias": "h1_74207d36391bf4c1002dfcc38c0908c3",
+      "hotel_id": "7838",
+      "offer_id": "max_7838",
+      "post_id": "3079",
+      "post_url": "https://max.ru/channel_anytour/AaHwL1TAIvY",
+      "publication_id": "3079"
+    },
+    "3080": {
+      "alias": "h1_bde4d0e6757dccdc01cbcf9ade6916c3",
+      "hotel_id": "44432",
+      "offer_id": "max_44432",
+      "post_id": "3080",
+      "post_url": "https://max.ru/channel_anytour/AaHwL15LfE8",
+      "publication_id": "3080"
+    },
+    "3081": {
+      "alias": "h1_facff1ab72195c52f2bf84b7b63ff2bb",
+      "hotel_id": "104497",
+      "offer_id": "max_104497",
+      "post_id": "3081",
+      "post_url": "https://max.ru/channel_anytour/AaHwL2dyUPo",
+      "publication_id": "3081"
+    },
+    "3083": {
+      "alias": "h1_af208d3c1a8d34bfddfa9ba5f2117a1e",
+      "hotel_id": "43789",
+      "offer_id": "max_43789",
+      "post_id": "3083",
+      "post_url": "https://max.ru/channel_anytour/AaHwL3poZ4w",
+      "publication_id": "3083"
+    },
+    "3084": {
+      "alias": "h1_eff93c00adc5a119ed76a67403982b0a",
+      "hotel_id": "68025",
+      "offer_id": "max_68025",
+      "post_id": "3084",
+      "post_url": "https://max.ru/channel_anytour/AaHwL4POWb0",
+      "publication_id": "3084"
+    },
+    "3096": {
+      "alias": "h1_61e19ad773e6171c285fa98970e57c3c",
+      "hotel_id": "37940",
+      "offer_id": "max_37940",
+      "post_id": "3096",
+      "post_url": "https://max.ru/channel_anytour/AaHwMSXNaVQ",
+      "publication_id": "3096"
+    },
+    "3097": {
+      "alias": "h1_c1cde10b12c8239715aee6ae23e4d8de",
+      "hotel_id": "57086",
+      "offer_id": "max_57086",
+      "post_id": "3097",
+      "post_url": "https://max.ru/channel_anytour/AaHwMS8BLgQ",
+      "publication_id": "3097"
+    },
+    "3098": {
+      "alias": "h1_08097f52075c906e4468fe04dffc0742",
+      "hotel_id": "77986",
+      "offer_id": "max_77986",
+      "post_id": "3098",
+      "post_url": "https://max.ru/channel_anytour/AaHwMTg2UXQ",
+      "publication_id": "3098"
+    },
+    "3099": {
+      "alias": "h1_1d4ebd20eed2db66163e13465b0e0878",
+      "hotel_id": "22664",
+      "offer_id": "max_22664",
+      "post_id": "3099",
+      "post_url": "https://max.ru/channel_anytour/AaHwMUHRK04",
+      "publication_id": "3099"
+    },
+    "3100": {
+      "alias": "h1_b472fd8e4ee13e7925827a09db76f528",
+      "hotel_id": "63684",
+      "offer_id": "max_63684",
+      "post_id": "3100",
+      "post_url": "https://max.ru/channel_anytour/AaHwMUstE_c",
+      "publication_id": "3100"
+    },
+    "3101": {
+      "alias": "h1_8363f560ea8a86bf75a06e8eece018cb",
+      "hotel_id": "66525",
+      "offer_id": "max_66525",
+      "post_id": "3101",
+      "post_url": "https://max.ru/channel_anytour/AaHwMVRcesU",
+      "publication_id": "3101"
+    },
+    "3102": {
+      "alias": "h1_559105d7691e2f65aa7b4bbc67c974f6",
+      "hotel_id": "78860",
+      "offer_id": "max_78860",
+      "post_id": "3102",
+      "post_url": "https://max.ru/channel_anytour/AaHwMV2wR6w",
+      "publication_id": "3102"
+    },
+    "3103": {
+      "alias": "h1_bf0d82713c2189f23bcde9fe710c83ed",
+      "hotel_id": "79076",
+      "offer_id": "max_79076",
+      "post_id": "3103",
+      "post_url": "https://max.ru/channel_anytour/AaHwMWbkcOE",
+      "publication_id": "3103"
+    },
+    "3104": {
+      "alias": "h1_9081a59d90de93a991d013d6b32d49a0",
+      "hotel_id": "115740",
+      "offer_id": "max_115740",
+      "post_id": "3104",
+      "post_url": "https://max.ru/channel_anytour/AaHwMXALXaY",
+      "publication_id": "3104"
+    },
+    "3105": {
+      "alias": "h1_2808099e46a0333d877f01bfc87af5c9",
+      "hotel_id": "142309",
+      "offer_id": "max_142309",
+      "post_id": "3105",
+      "post_url": "https://max.ru/channel_anytour/AaHwMXl7Qp4",
+      "publication_id": "3105"
+    },
+    "3117": {
+      "alias": "h1_3a0c081a271e2a917e6fb00f2f252381",
+      "hotel_id": "47496",
+      "offer_id": "max_47496",
+      "post_id": "3117",
+      "post_url": "https://max.ru/channel_anytour/AaHwMx7DJv4",
+      "publication_id": "3117"
+    },
+    "3119": {
+      "alias": "h1_3ac351ad3fc1a26553ca43de35d11567",
+      "hotel_id": "109849",
+      "offer_id": "max_109849",
+      "post_id": "3119",
+      "post_url": "https://max.ru/channel_anytour/AaHwMzEheuU",
+      "publication_id": "3119"
+    },
+    "3120": {
+      "alias": "h1_2c37cf439be190f3ad1d4b6af63a32fb",
+      "hotel_id": "66637",
+      "offer_id": "max_66637",
+      "post_id": "3120",
+      "post_url": "https://max.ru/channel_anytour/AaHwMzpST7c",
+      "publication_id": "3120"
+    },
+    "3121": {
+      "alias": "h1_af4a65bb37f636f7e9f40dad5ee73a71",
+      "hotel_id": "70031",
+      "offer_id": "max_70031",
+      "post_id": "3121",
+      "post_url": "https://max.ru/channel_anytour/AaHwM0N3EFk",
+      "publication_id": "3121"
+    },
+    "3122": {
+      "alias": "h1_f33c076fa9505bb0499874e48ec4829e",
+      "hotel_id": "112751",
+      "offer_id": "max_112751",
+      "post_id": "3122",
+      "post_url": "https://max.ru/channel_anytour/AaHwM0zmO-c",
+      "publication_id": "3122"
+    },
+    "3123": {
+      "alias": "h1_0d6f862ff2372a502365cf09d865cc51",
+      "hotel_id": "9228",
+      "offer_id": "max_9228",
+      "post_id": "3123",
+      "post_url": "https://max.ru/channel_anytour/AaHwM1abGpk",
+      "publication_id": "3123"
+    },
+    "3125": {
+      "alias": "h1_efec79766df0a7fc617a69807ea55eae",
+      "hotel_id": "109852",
+      "offer_id": "max_109852",
+      "post_id": "3125",
+      "post_url": "https://max.ru/channel_anytour/AaHwM2mJaqw",
+      "publication_id": "3125"
+    },
+    "3138": {
+      "alias": "h1_6ad9a5cb2b3647bb0b960f86455a43bf",
+      "hotel_id": "65249",
+      "offer_id": "max_65249",
+      "post_id": "3138",
+      "post_url": "https://max.ru/channel_anytour/AaHwNRIsUnE",
+      "publication_id": "3138"
+    },
+    "3139": {
+      "alias": "h1_f15372346782dc4715bd3093e71e0a79",
+      "hotel_id": "103130",
+      "offer_id": "max_103130",
+      "post_id": "3139",
+      "post_url": "https://max.ru/channel_anytour/AaHwNRwMC0I",
+      "publication_id": "3139"
+    },
+    "3140": {
+      "alias": "h1_8c5c4d5a27269162efde3376c2bfac03",
+      "hotel_id": "58474",
+      "offer_id": "max_58474",
+      "post_id": "3140",
+      "post_url": "https://max.ru/channel_anytour/AaHwNSYCPB4",
+      "publication_id": "3140"
+    },
+    "3141": {
+      "alias": "h1_d29afabc13c3d22c829ce58aeeae4939",
+      "hotel_id": "71248",
+      "offer_id": "max_71248",
+      "post_id": "3141",
+      "post_url": "https://max.ru/channel_anytour/AaHwNS9jN4s",
+      "publication_id": "3141"
+    },
+    "3142": {
+      "alias": "h1_1e61a7bce2ebcbc8c9d21303fae366ef",
+      "hotel_id": "126102",
+      "offer_id": "max_126102",
+      "post_id": "3142",
+      "post_url": "https://max.ru/channel_anytour/AaHwNTiJXZA",
+      "publication_id": "3142"
+    },
+    "3144": {
+      "alias": "h1_8db70e4387f18f9fc2e2d2b5675d0653",
+      "hotel_id": "571",
+      "offer_id": "max_571",
+      "post_id": "3144",
+      "post_url": "https://max.ru/channel_anytour/AaHwNUvsMIU",
+      "publication_id": "3144"
+    },
+    "3156": {
+      "alias": "h1_d5f6e4c15aa8dc52c9e99c1940cef4e7",
+      "hotel_id": "2032",
+      "offer_id": "max_2032",
+      "post_id": "3156",
+      "post_url": "https://max.ru/channel_anytour/AaHwNu-FLg4",
+      "publication_id": "3156"
+    },
+    "3159": {
+      "alias": "h1_6709bbaf7601353097e73a411adb7906",
+      "hotel_id": "56063",
+      "offer_id": "max_56063",
+      "post_id": "3159",
+      "post_url": "https://max.ru/channel_anytour/AaHwNwv6TGA",
+      "publication_id": "3159"
+    },
+    "3160": {
+      "alias": "h1_266fdf63d260e05d5f3b814f5371399d",
+      "hotel_id": "100315",
+      "offer_id": "max_100315",
+      "post_id": "3160",
+      "post_url": "https://max.ru/channel_anytour/AaHwNxT_QjA",
+      "publication_id": "3160"
+    },
+    "3161": {
+      "alias": "h1_0ea85a1f1cb0b93534abfc24f3c52e5a",
+      "hotel_id": "734",
+      "offer_id": "max_734",
+      "post_id": "3161",
+      "post_url": "https://max.ru/channel_anytour/AaHwNx35Fjk",
+      "publication_id": "3161"
+    },
+    "3162": {
+      "alias": "h1_0e209fbfa28d1007676ee9eccc987f46",
+      "hotel_id": "810",
+      "offer_id": "max_810",
+      "post_id": "3162",
+      "post_url": "https://max.ru/channel_anytour/AaHwNyedRgg",
+      "publication_id": "3162"
+    },
+    "3164": {
+      "alias": "h1_191ea3c392c726d3929dd22f7e2d0aab",
+      "hotel_id": "7988",
+      "offer_id": "max_7988",
+      "post_id": "3164",
+      "post_url": "https://max.ru/channel_anytour/AaHwNzqlIEY",
+      "publication_id": "3164"
+    },
+    "3165": {
+      "alias": "h1_34eda62c59650624638361d30ca7905a",
+      "hotel_id": "8078",
+      "offer_id": "max_8078",
+      "post_id": "3165",
+      "post_url": "https://max.ru/channel_anytour/AaHwN0QqOQE",
+      "publication_id": "3165"
+    },
+    "3176": {
+      "alias": "h1_ad54e33f0821556966559fefea751e32",
+      "hotel_id": "45728",
+      "offer_id": "max_45728",
+      "post_id": "3176",
+      "post_url": "https://max.ru/channel_anytour/AaHwON07Ue4",
+      "publication_id": "3176"
+    },
+    "3177": {
+      "alias": "h1_d69da46ec75d3f97402bf7b1d097c0a1",
+      "hotel_id": "562",
+      "offer_id": "max_562",
+      "post_id": "3177",
+      "post_url": "https://max.ru/channel_anytour/AaHwOOcAQxg",
+      "publication_id": "3177"
+    },
+    "3178": {
+      "alias": "h1_d75f7c3821cede9da87b5d65cefbdd5e",
+      "hotel_id": "4313",
+      "offer_id": "max_4313",
+      "post_id": "3178",
+      "post_url": "https://max.ru/channel_anytour/AaHwOPBJLjA",
+      "publication_id": "3178"
+    },
+    "3181": {
+      "alias": "h1_5f4333f7e0ce535824fa05af3fa5fa22",
+      "hotel_id": "738",
+      "offer_id": "max_738",
+      "post_id": "3181",
+      "post_url": "https://max.ru/channel_anytour/AaHwOQziF7A",
+      "publication_id": "3181"
+    },
+    "3182": {
+      "alias": "h1_115fb73c70bb8553d634bd9bdac6539b",
+      "hotel_id": "2997",
+      "offer_id": "max_2997",
+      "post_id": "3182",
+      "post_url": "https://max.ru/channel_anytour/AaHwORYQXKc",
+      "publication_id": "3182"
+    },
+    "3183": {
+      "alias": "h1_7f0df95240d78b94b476d4b9edff422a",
+      "hotel_id": "4394",
+      "offer_id": "max_4394",
+      "post_id": "3183",
+      "post_url": "https://max.ru/channel_anytour/AaHwOR-7Lik",
+      "publication_id": "3183"
+    },
+    "3184": {
+      "alias": "h1_2f6bd60746b6c8b18dac353729c30c01",
+      "hotel_id": "7990",
+      "offer_id": "max_7990",
+      "post_id": "3184",
+      "post_url": "https://max.ru/channel_anytour/AaHwOSl1F1A",
+      "publication_id": "3184"
+    },
+    "3196": {
+      "alias": "h1_4faf9a46f1009b3b0c7c2552ae51786b",
+      "hotel_id": "50644",
+      "offer_id": "max_50644",
+      "post_id": "3196",
+      "post_url": "https://max.ru/channel_anytour/AaHwOsafXw8",
+      "publication_id": "3196"
+    },
+    "3198": {
+      "alias": "h1_bdfbbccf1a9743e24dbf1e12aa9ef26b",
+      "hotel_id": "66561",
+      "offer_id": "max_66561",
+      "post_id": "3198",
+      "post_url": "https://max.ru/channel_anytour/AaHwOttGLGo",
+      "publication_id": "3198"
+    },
+    "3199": {
+      "alias": "h1_afd3788cbee0f84b8699af45ebef5066",
+      "hotel_id": "680",
+      "offer_id": "max_680",
+      "post_id": "3199",
+      "post_url": "https://max.ru/channel_anytour/AaHwOuTqFfk",
+      "publication_id": "3199"
+    },
+    "3200": {
+      "alias": "h1_81aaeab927aab5bdfbf5f44820566811",
+      "hotel_id": "740",
+      "offer_id": "max_740",
+      "post_id": "3200",
+      "post_url": "https://max.ru/channel_anytour/AaHwOu5lPzE",
+      "publication_id": "3200"
+    },
+    "3202": {
+      "alias": "h1_018a3b19e8815c5d31bc7d817bc89a20",
+      "hotel_id": "8007",
+      "offer_id": "max_8007",
+      "post_id": "3202",
+      "post_url": "https://max.ru/channel_anytour/AaHwOwEiRWU",
+      "publication_id": "3202"
+    },
+    "3204": {
+      "alias": "h1_cf2b2adc70ca8ad67afa18eb9fca129c",
+      "hotel_id": "4317",
+      "offer_id": "max_4317",
+      "post_id": "3204",
+      "post_url": "https://max.ru/channel_anytour/AaHwOxPSLhU",
+      "publication_id": "3204"
+    },
+    "3205": {
+      "alias": "h1_cc7317e07c462591dec43bc7bfd17781",
+      "hotel_id": "8220",
+      "offer_id": "max_8220",
+      "post_id": "3205",
+      "post_url": "https://max.ru/channel_anytour/AaHwOx1gfTc",
+      "publication_id": "3205"
+    },
+    "3207": {
+      "alias": "h1_addde7e99346447f2ec1f8c13fbece10",
+      "hotel_id": "79499",
+      "offer_id": "max_79499",
+      "post_id": "3207",
+      "post_url": "https://max.ru/channel_anytour/AaHwO_MJJhY",
+      "publication_id": "3207"
+    },
+    "3220": {
+      "alias": "h1_b505bdf7c493500f824381eeb6de56b0",
+      "hotel_id": "8005",
+      "offer_id": "max_8005",
+      "post_id": "3220",
+      "post_url": "https://max.ru/channel_anytour/AaHwUBaySKY",
+      "publication_id": "3220"
+    },
+    "3221": {
+      "alias": "h1_5633dbf611614256008c7ed4b6013d1f",
+      "hotel_id": "58095",
+      "offer_id": "max_58095",
+      "post_id": "3221",
+      "post_url": "https://max.ru/channel_anytour/AaHwUB_fHSA",
+      "publication_id": "3221"
+    },
+    "3240": {
+      "alias": "h1_f30e55b62961366e354f3da98d85a89d",
+      "hotel_id": "63690",
+      "offer_id": "max_63690",
+      "post_id": "3240",
+      "post_url": "https://max.ru/channel_anytour/AaHwUftLGPA",
+      "publication_id": "3240"
+    },
+    "3241": {
+      "alias": "h1_61dad4406c74e056a12c3ceff41b57dd",
+      "hotel_id": "103281",
+      "offer_id": "max_103281",
+      "post_id": "3241",
+      "post_url": "https://max.ru/channel_anytour/AaHwUgSTBKM",
+      "publication_id": "3241"
+    },
+    "3242": {
+      "alias": "h1_a3d2cdff095829838770df1af1e3a09a",
+      "hotel_id": "126756",
+      "offer_id": "max_126756",
+      "post_id": "3242",
+      "post_url": "https://max.ru/channel_anytour/AaHwUhAPcQU",
+      "publication_id": "3242"
+    },
+    "3243": {
+      "alias": "h1_0be6e5a50d9a939a8256b4c904bce245",
+      "hotel_id": "128156",
+      "offer_id": "max_128156",
+      "post_id": "3243",
+      "post_url": "https://max.ru/channel_anytour/AaHwUhlLDxw",
+      "publication_id": "3243"
+    },
+    "3244": {
+      "alias": "h1_aedafabfdfda455d59bca85ee7961958",
+      "hotel_id": "132999",
+      "offer_id": "max_132999",
+      "post_id": "3244",
+      "post_url": "https://max.ru/channel_anytour/AaHwUiKmeRA",
+      "publication_id": "3244"
+    },
+    "3245": {
+      "alias": "h1_3c8c9d19078a829e0e340bc6a631634a",
+      "hotel_id": "47466",
+      "offer_id": "max_47466",
+      "post_id": "3245",
+      "post_url": "https://max.ru/channel_anytour/AaHwUiwvFfk",
+      "publication_id": "3245"
+    },
+    "3247": {
+      "alias": "h1_f523b7dfa4b7ca5a6dea84852946c7e0",
+      "hotel_id": "66523",
+      "offer_id": "max_66523",
+      "post_id": "3247",
+      "post_url": "https://max.ru/channel_anytour/AaHwUj7HRO4",
+      "publication_id": "3247"
+    },
+    "3258": {
+      "alias": "h1_d628ccdc3ca5f39efdb804d6ec0e0b33",
+      "hotel_id": "66558",
+      "offer_id": "max_66558",
+      "post_id": "3258",
+      "post_url": "https://max.ru/channel_anytour/AaHwU9YbNuc",
+      "publication_id": "3258"
+    },
+    "3259": {
+      "alias": "h1_74658b0300552a9be412940e1688a8e6",
+      "hotel_id": "793",
+      "offer_id": "max_793",
+      "post_id": "3259",
+      "post_url": "https://max.ru/channel_anytour/AaHwU9_KNkw",
+      "publication_id": "3259"
+    },
+    "3261": {
+      "alias": "h1_aa6a412bc3e903a3f5d5c78072305579",
+      "hotel_id": "8162",
+      "offer_id": "max_8162",
+      "post_id": "3261",
+      "post_url": "https://max.ru/channel_anytour/AaHwU_L9DQA",
+      "publication_id": "3261"
+    },
+    "3262": {
+      "alias": "h1_68fedcdbb621c3e148e6d6ae3815505e",
+      "hotel_id": "28564",
+      "offer_id": "max_28564",
+      "post_id": "3262",
+      "post_url": "https://max.ru/channel_anytour/AaHwU_w7GBg",
+      "publication_id": "3262"
+    },
+    "3278": {
+      "alias": "h1_38bb2cfd446fcc69ce2a70f02f710913",
+      "hotel_id": "37931",
+      "offer_id": "max_37931",
+      "post_id": "3278",
+      "post_url": "https://max.ru/channel_anytour/AaHwVbsRYzs",
+      "publication_id": "3278"
+    },
+    "3279": {
+      "alias": "h1_c307e8def5a966be0ff484768f4c479e",
+      "hotel_id": "34556",
+      "offer_id": "max_34556",
+      "post_id": "3279",
+      "post_url": "https://max.ru/channel_anytour/AaHwVcREXB8",
+      "publication_id": "3279"
+    },
+    "3280": {
+      "alias": "h1_41d6220366cf5883eb14158c13fcdf93",
+      "hotel_id": "37932",
+      "offer_id": "max_37932",
+      "post_id": "3280",
+      "post_url": "https://max.ru/channel_anytour/AaHwVc2qOQs",
+      "publication_id": "3280"
+    },
+    "3283": {
+      "alias": "h1_8a61b12183143957a53ad9cc271f0b8a",
+      "hotel_id": "4056",
+      "offer_id": "max_4056",
+      "post_id": "3283",
+      "post_url": "https://max.ru/channel_anytour/AaHwVep_HUI",
+      "publication_id": "3283"
+    },
+    "3284": {
+      "alias": "h1_e466b752287ff34ee0b9b2b590d3c2bc",
+      "hotel_id": "126441",
+      "offer_id": "max_126441",
+      "post_id": "3284",
+      "post_url": "https://max.ru/channel_anytour/AaHwVfPbc30",
+      "publication_id": "3284"
+    },
+    "3285": {
+      "alias": "h1_1fa90dbd2d24106665cfa4a6b44feaaa",
+      "hotel_id": "102203",
+      "offer_id": "max_102203",
+      "post_id": "3285",
+      "post_url": "https://max.ru/channel_anytour/AaHwVf1OCGc",
+      "publication_id": "3285"
+    },
+    "3286": {
+      "alias": "h1_1278322cf662a517b8cfaee80638975d",
+      "hotel_id": "20969",
+      "offer_id": "max_20969",
+      "post_id": "3286",
+      "post_url": "https://max.ru/channel_anytour/AaHwVgaZFQ4",
+      "publication_id": "3286"
+    },
+    "3359": {
+      "alias": "h1_725a0ca615a84b0cf7d59f70cde866cb",
+      "hotel_id": "2634",
+      "offer_id": "max_2634",
+      "post_id": "3359",
+      "post_url": "https://max.ru/channel_anytour/AaHwg3vQUzU",
+      "publication_id": "3359"
+    },
+    "3360": {
+      "alias": "h1_6efc6299e9df8722aa8ba3da3f31f642",
+      "hotel_id": "2666",
+      "offer_id": "max_2666",
+      "post_id": "3360",
+      "post_url": "https://max.ru/channel_anytour/AaHwg4UOCUw",
+      "publication_id": "3360"
+    },
+    "3361": {
+      "alias": "h1_0a0506b6524491533784ae44f625338b",
+      "hotel_id": "8876",
+      "offer_id": "max_8876",
+      "post_id": "3361",
+      "post_url": "https://max.ru/channel_anytour/AaHwg448Tgs",
+      "publication_id": "3361"
+    },
+    "3362": {
+      "alias": "h1_2bdc3f8e5a4bef8198ee9fb8394b2780",
+      "hotel_id": "26061",
+      "offer_id": "max_26061",
+      "post_id": "3362",
+      "post_url": "https://max.ru/channel_anytour/AaHwg5fJTOQ",
+      "publication_id": "3362"
+    },
+    "3363": {
+      "alias": "h1_e313c7b2e6974d7f3aecb1d971bd9deb",
+      "hotel_id": "35165",
+      "offer_id": "max_35165",
+      "post_id": "3363",
+      "post_url": "https://max.ru/channel_anytour/AaHwg6DtWMM",
+      "publication_id": "3363"
+    },
+    "3364": {
+      "alias": "h1_71184707c63166263524ff26501eb0a7",
+      "hotel_id": "2672",
+      "offer_id": "max_2672",
+      "post_id": "3364",
+      "post_url": "https://max.ru/channel_anytour/AaHwg6n5UpI",
+      "publication_id": "3364"
+    },
+    "3366": {
+      "alias": "h1_f944d21c8937c0afb34ef2953cfe2cdf",
+      "hotel_id": "32230",
+      "offer_id": "max_32230",
+      "post_id": "3366",
+      "post_url": "https://max.ru/channel_anytour/AaHwg7wZLrM",
+      "publication_id": "3366"
+    },
+    "3367": {
+      "alias": "h1_dcb83b1fbe0c63b60e689b358d3c7599",
+      "hotel_id": "128515",
+      "offer_id": "max_128515",
+      "post_id": "3367",
+      "post_url": "https://max.ru/channel_anytour/AaHwg8VyCaY",
+      "publication_id": "3367"
+    },
+    "3378": {
+      "alias": "h1_c4dc593d89df28fc489958933484d987",
+      "hotel_id": "8934",
+      "offer_id": "max_8934",
+      "post_id": "3378",
+      "post_url": "https://max.ru/channel_anytour/AaHwhU2jQkw",
+      "publication_id": "3378"
+    },
+    "3379": {
+      "alias": "h1_2f312c9d60778a16ac94545cacba92ee",
+      "hotel_id": "15758",
+      "offer_id": "max_15758",
+      "post_id": "3379",
+      "post_url": "https://max.ru/channel_anytour/AaHwhVaMJCY",
+      "publication_id": "3379"
+    },
+    "3380": {
+      "alias": "h1_f946de4c85126ff7693231e38e056862",
+      "hotel_id": "45573",
+      "offer_id": "max_45573",
+      "post_id": "3380",
+      "post_url": "https://max.ru/channel_anytour/AaHwhV-9FHM",
+      "publication_id": "3380"
+    },
+    "3381": {
+      "alias": "h1_7e7bbc7ab970be4bbf9cfb12dbc7d7ec",
+      "hotel_id": "69846",
+      "offer_id": "max_69846",
+      "post_id": "3381",
+      "post_url": "https://max.ru/channel_anytour/AaHwhWkhLEw",
+      "publication_id": "3381"
+    },
+    "3382": {
+      "alias": "h1_6e5960f705b7ea53cdf5b83ad9bf8ee6",
+      "hotel_id": "2412",
+      "offer_id": "max_2412",
+      "post_id": "3382",
+      "post_url": "https://max.ru/channel_anytour/AaHwhXLVSO0",
+      "publication_id": "3382"
+    },
+    "3383": {
+      "alias": "h1_c4d965ef7c35c39588a25b7a20e6c4e4",
+      "hotel_id": "66289",
+      "offer_id": "max_66289",
+      "post_id": "3383",
+      "post_url": "https://max.ru/channel_anytour/AaHwhXvbWLk",
+      "publication_id": "3383"
+    },
+    "3384": {
+      "alias": "h1_7306d452d6b1dec5dcb7f92d8719e22c",
+      "hotel_id": "11761",
+      "offer_id": "max_11761",
+      "post_id": "3384",
+      "post_url": "https://max.ru/channel_anytour/AaHwhYVSSsc",
+      "publication_id": "3384"
+    },
+    "3387": {
+      "alias": "h1_182c865fd6168c37e7a9283881943054",
+      "hotel_id": "83646",
+      "offer_id": "max_83646",
+      "post_id": "3387",
+      "post_url": "https://max.ru/channel_anytour/AaHwhaHNXlA",
+      "publication_id": "3387"
+    },
+    "3398": {
+      "alias": "h1_08b9384c850286c1e07ca5d39c297037",
+      "hotel_id": "15916",
+      "offer_id": "max_15916",
+      "post_id": "3398",
+      "post_url": "https://max.ru/channel_anytour/AaHwhyt6RyU",
+      "publication_id": "3398"
+    },
+    "3399": {
+      "alias": "h1_b49a5b709a2a88d09a72a4e1f75d9565",
+      "hotel_id": "32571",
+      "offer_id": "max_32571",
+      "post_id": "3399",
+      "post_url": "https://max.ru/channel_anytour/AaHwhzTVRi8",
+      "publication_id": "3399"
+    },
+    "3401": {
+      "alias": "h1_4e4369a3f3e82f35e1fea84c0be808a1",
+      "hotel_id": "1635",
+      "offer_id": "max_1635",
+      "post_id": "3401",
+      "post_url": "https://max.ru/channel_anytour/AaHwh0hFEac",
+      "publication_id": "3401"
+    },
+    "3414": {
+      "alias": "h1_64f12fce0df5ce179d39e578c9ac78af",
+      "hotel_id": "11758",
+      "offer_id": "max_11758",
+      "post_id": "3414",
+      "post_url": "https://max.ru/channel_anytour/AaHwiK22Avk",
+      "publication_id": "3414"
+    },
+    "3415": {
+      "alias": "h1_9e7cba44225c5d35bf5d715394f49f52",
+      "hotel_id": "11767",
+      "offer_id": "max_11767",
+      "post_id": "3415",
+      "post_url": "https://max.ru/channel_anytour/AaHwiLcsNyE",
+      "publication_id": "3415"
+    },
+    "3417": {
+      "alias": "h1_603d15c9c3b94140c8390cd1dc57720d",
+      "hotel_id": "11748",
+      "offer_id": "max_11748",
+      "post_id": "3417",
+      "post_url": "https://max.ru/channel_anytour/AaHwiMn0CFE",
+      "publication_id": "3417"
+    },
+    "3429": {
+      "alias": "h1_9d97950cff914de6ccb8c1396cd59e52",
+      "hotel_id": "15794",
+      "offer_id": "max_15794",
+      "post_id": "3429",
+      "post_url": "https://max.ru/channel_anytour/AaHwoEVKSMI",
+      "publication_id": "3429"
+    },
+    "3430": {
+      "alias": "h1_e9c1dfb046ea51c96fc8348a96d83dbd",
+      "hotel_id": "2856",
+      "offer_id": "max_2856",
+      "post_id": "3430",
+      "post_url": "https://max.ru/channel_anytour/AaHwoE7qYlo",
+      "publication_id": "3430"
+    },
+    "3432": {
+      "alias": "h1_be51239c72e5c1c68cc2b195d32ce155",
+      "hotel_id": "54252",
+      "offer_id": "max_54252",
+      "post_id": "3432",
+      "post_url": "https://max.ru/channel_anytour/AaHwoGGjGM8",
+      "publication_id": "3432"
+    },
+    "3433": {
+      "alias": "h1_3cdad885d7537b8bfc7095283fe9225d",
+      "hotel_id": "64066",
+      "offer_id": "max_64066",
+      "post_id": "3433",
+      "post_url": "https://max.ru/channel_anytour/AaHwoGrOP1U",
+      "publication_id": "3433"
+    },
+    "3437": {
+      "alias": "h1_bfb6ac999471801d944156150aeae41d",
+      "hotel_id": "11760",
+      "offer_id": "max_11760",
+      "post_id": "3437",
+      "post_url": "https://max.ru/channel_anytour/AaHwoJAPScs",
+      "publication_id": "3437"
+    },
+    "3449": {
+      "alias": "h1_6f0e63bea895bb2b6257f23d949167dc",
+      "hotel_id": "151010",
+      "offer_id": "max_151010",
+      "post_id": "3449",
+      "post_url": "https://max.ru/channel_anytour/AaHwoh3QZPY",
+      "publication_id": "3449"
+    },
+    "3451": {
+      "alias": "h1_fffa81a95a6aec98add1f9cb9d7e276e",
+      "hotel_id": "67096",
+      "offer_id": "max_67096",
+      "post_id": "3451",
+      "post_url": "https://max.ru/channel_anytour/AaHwojBhQQY",
+      "publication_id": "3451"
+    },
+    "3452": {
+      "alias": "h1_5206ee3664b7d4a96feee320df1e2310",
+      "hotel_id": "78714",
+      "offer_id": "max_78714",
+      "post_id": "3452",
+      "post_url": "https://max.ru/channel_anytour/AaHwojk4TR0",
+      "publication_id": "3452"
+    },
+    "3453": {
+      "alias": "h1_202b860b1ddf686611264c3bb345183c",
+      "hotel_id": "80894",
+      "offer_id": "max_80894",
+      "post_id": "3453",
+      "post_url": "https://max.ru/channel_anytour/AaHwokJpC4Q",
+      "publication_id": "3453"
+    },
+    "3454": {
+      "alias": "h1_1a525e72115fa255ef9ac4cc2806a697",
+      "hotel_id": "118530",
+      "offer_id": "max_118530",
+      "post_id": "3454",
+      "post_url": "https://max.ru/channel_anytour/AaHwokuNPtU",
+      "publication_id": "3454"
+    },
+    "3455": {
+      "alias": "h1_c0027730833814de4b61b2fed230d08c",
+      "hotel_id": "2507",
+      "offer_id": "max_2507",
+      "post_id": "3455",
+      "post_url": "https://max.ru/channel_anytour/AaHwolSacwo",
+      "publication_id": "3455"
+    },
+    "3456": {
+      "alias": "h1_3dfc86fdf1b9d5f4287bbb7714139ef5",
+      "hotel_id": "11796",
+      "offer_id": "max_11796",
+      "post_id": "3456",
+      "post_url": "https://max.ru/channel_anytour/AaHwol20Dlc",
+      "publication_id": "3456"
+    },
+    "3457": {
+      "alias": "h1_e430e544195d1f468174b1dd3b0d24f1",
+      "hotel_id": "2434",
+      "offer_id": "max_2434",
+      "post_id": "3457",
+      "post_url": "https://max.ru/channel_anytour/AaHwomdNSuM",
+      "publication_id": "3457"
+    },
+    "3468": {
+      "alias": "h1_53e120968178b2b0435f6bbf573ea041",
+      "hotel_id": "8892",
+      "offer_id": "max_8892",
+      "post_id": "3468",
+      "post_url": "https://max.ru/channel_anytour/AaHwo-85dKo",
+      "publication_id": "3468"
+    },
+    "3469": {
+      "alias": "h1_e49a7b33f5cd70798c507f557db09485",
+      "hotel_id": "8953",
+      "offer_id": "max_8953",
+      "post_id": "3469",
+      "post_url": "https://max.ru/channel_anytour/AaHwo_hZS5E",
+      "publication_id": "3469"
+    },
+    "3470": {
+      "alias": "h1_e8eee198c5c160d98092beed92bf9707",
+      "hotel_id": "11755",
+      "offer_id": "max_11755",
+      "post_id": "3470",
+      "post_url": "https://max.ru/channel_anytour/AaHwpAKPYdE",
+      "publication_id": "3470"
+    },
+    "3471": {
+      "alias": "h1_6dbb419976a7816f947fd218df009354",
+      "hotel_id": "15788",
+      "offer_id": "max_15788",
+      "post_id": "3471",
+      "post_url": "https://max.ru/channel_anytour/AaHwpAvTfx4",
+      "publication_id": "3471"
+    },
+    "3472": {
+      "alias": "h1_1e5008398858f2f87c3936d4a36d1653",
+      "hotel_id": "17368",
+      "offer_id": "max_17368",
+      "post_id": "3472",
+      "post_url": "https://max.ru/channel_anytour/AaHwpBU1QMI",
+      "publication_id": "3472"
+    },
+    "3473": {
+      "alias": "h1_d54fe92e92aa26828f8e09f1b3808fff",
+      "hotel_id": "39191",
+      "offer_id": "max_39191",
+      "post_id": "3473",
+      "post_url": "https://max.ru/channel_anytour/AaHwpB5Ndf8",
+      "publication_id": "3473"
+    },
+    "3474": {
+      "alias": "h1_3955485292d9ba9da812faf676f96f31",
+      "hotel_id": "43657",
+      "offer_id": "max_43657",
+      "post_id": "3474",
+      "post_url": "https://max.ru/channel_anytour/AaHwpCdWPvA",
+      "publication_id": "3474"
+    },
+    "3475": {
+      "alias": "h1_d9126449d4d8748f53ae2d7ae5b2d27d",
+      "hotel_id": "52872",
+      "offer_id": "max_52872",
+      "post_id": "3475",
+      "post_url": "https://max.ru/channel_anytour/AaHwpDDIRQU",
+      "publication_id": "3475"
+    },
+    "3476": {
+      "alias": "h1_95a7fb1ded350e34f4ed0110455a8a09",
+      "hotel_id": "11829",
+      "offer_id": "max_11829",
+      "post_id": "3476",
+      "post_url": "https://max.ru/channel_anytour/AaHwpDo9Gas",
+      "publication_id": "3476"
+    },
+    "3477": {
+      "alias": "h1_a1c0b5b2e3b69c6511147ee4560a770d",
+      "hotel_id": "52217",
+      "offer_id": "max_52217",
+      "post_id": "3477",
+      "post_url": "https://max.ru/channel_anytour/AaHwpEN3G1g",
+      "publication_id": "3477"
+    },
+    "3485": {
+      "alias": "h1_fd08968da5c13929a04b760c92e2a19d",
+      "hotel_id": "57680",
+      "offer_id": "max_57680",
+      "post_id": "3485",
+      "post_url": "https://max.ru/channel_anytour/AaHwpZEbJTk",
+      "publication_id": "3485"
+    },
+    "3486": {
+      "alias": "h1_b9f005d57984aadb2cc02bb582b85dbd",
+      "hotel_id": "113788",
+      "offer_id": "max_113788",
+      "post_id": "3486",
+      "post_url": "https://max.ru/channel_anytour/AaHwpZrBHdI",
+      "publication_id": "3486"
+    },
+    "3489": {
+      "alias": "h1_eeec0e8e0d8f2c7d974838a5ee8f1c95",
+      "hotel_id": "2414",
+      "offer_id": "max_2414",
+      "post_id": "3489",
+      "post_url": "https://max.ru/channel_anytour/AaHwpbbDWxU",
+      "publication_id": "3489"
+    },
+    "3491": {
+      "alias": "h1_aae84f137781d4cf08aec6ac1a8c6e04",
+      "hotel_id": "45674",
+      "offer_id": "max_45674",
+      "post_id": "3491",
+      "post_url": "https://max.ru/channel_anytour/AaHwpck6ZoU",
+      "publication_id": "3491"
+    },
+    "3502": {
+      "alias": "h1_274dc17aee9c03d9a0dfdca876799226",
+      "hotel_id": "13841",
+      "offer_id": "max_13841",
+      "post_id": "3502",
+      "post_url": "https://max.ru/channel_anytour/AaHwtn4FGFk",
+      "publication_id": "3502"
+    },
+    "3503": {
+      "alias": "h1_8facf9f549a349e8f23eb1f0c3766e10",
+      "hotel_id": "2805",
+      "offer_id": "max_2805",
+      "post_id": "3503",
+      "post_url": "https://max.ru/channel_anytour/AaHwtodMX6E",
+      "publication_id": "3503"
+    },
+    "3504": {
+      "alias": "h1_04a95f87171d5e9ee7392b6b781a4d3a",
+      "hotel_id": "8978",
+      "offer_id": "max_8978",
+      "post_id": "3504",
+      "post_url": "https://max.ru/channel_anytour/AaHwtpArGbw",
+      "publication_id": "3504"
+    },
+    "3505": {
+      "alias": "h1_571ab630c55989b7e9768b8b2baeddf9",
+      "hotel_id": "45152",
+      "offer_id": "max_45152",
+      "post_id": "3505",
+      "post_url": "https://max.ru/channel_anytour/AaHwtplAI_4",
+      "publication_id": "3505"
+    },
+    "3506": {
+      "alias": "h1_93aec86e4c1f5c31b809a31ffc6b7521",
+      "hotel_id": "1670",
+      "offer_id": "max_1670",
+      "post_id": "3506",
+      "post_url": "https://max.ru/channel_anytour/AaHwtqM1Xlc",
+      "publication_id": "3506"
+    },
+    "3507": {
+      "alias": "h1_041ed83f7df0052cf2fdc2f1c9da0225",
+      "hotel_id": "229",
+      "offer_id": "max_229",
+      "post_id": "3507",
+      "post_url": "https://max.ru/channel_anytour/AaHwtqysMbY",
+      "publication_id": "3507"
+    },
+    "3524": {
+      "alias": "h1_61868d07bfee8e3125b353b4d646950b",
+      "hotel_id": "68217",
+      "offer_id": "max_68217",
+      "post_id": "3524",
+      "post_url": "https://max.ru/channel_anytour/AaHw31omQC0",
+      "publication_id": "3524"
+    },
+    "3525": {
+      "alias": "h1_0f02cc90e1586dcac48db8eb3298d587",
+      "hotel_id": "72203",
+      "offer_id": "max_72203",
+      "post_id": "3525",
+      "post_url": "https://max.ru/channel_anytour/AaHw32NYNq4",
+      "publication_id": "3525"
+    },
+    "3526": {
+      "alias": "h1_951459b6cd8448be6041c9dceb904b37",
+      "hotel_id": "1590",
+      "offer_id": "max_1590",
+      "post_id": "3526",
+      "post_url": "https://max.ru/channel_anytour/AaHw32yxZSs",
+      "publication_id": "3526"
+    },
+    "3527": {
+      "alias": "h1_6a2da4539348cf463f4c04d896dc9811",
+      "hotel_id": "2484",
+      "offer_id": "max_2484",
+      "post_id": "3527",
+      "post_url": "https://max.ru/channel_anytour/AaHw33ZAXLk",
+      "publication_id": "3527"
+    },
+    "3528": {
+      "alias": "h1_507704e931c5b97d90232fb772fa972d",
+      "hotel_id": "4514",
+      "offer_id": "max_4514",
+      "post_id": "3528",
+      "post_url": "https://max.ru/channel_anytour/AaHw337WBWU",
+      "publication_id": "3528"
+    },
+    "3529": {
+      "alias": "h1_46de564fd9f1b7a2a3f05437904cf8d9",
+      "hotel_id": "2625",
+      "offer_id": "max_2625",
+      "post_id": "3529",
+      "post_url": "https://max.ru/channel_anytour/AaHw34hPHck",
+      "publication_id": "3529"
+    },
+    "3530": {
+      "alias": "h1_e80da5960403197cff82517c3d1266c4",
+      "hotel_id": "64582",
+      "offer_id": "max_64582",
+      "post_id": "3530",
+      "post_url": "https://max.ru/channel_anytour/AaHw35I7cII",
+      "publication_id": "3530"
+    },
+    "3531": {
+      "alias": "h1_40d46bf7bafb9827124e484be8098a86",
+      "hotel_id": "12143",
+      "offer_id": "max_12143",
+      "post_id": "3531",
+      "post_url": "https://max.ru/channel_anytour/AaHw35t7Hjc",
+      "publication_id": "3531"
+    },
+    "3532": {
+      "alias": "h1_5c82148711123f5bc7408880d02dcf19",
+      "hotel_id": "17569",
+      "offer_id": "max_17569",
+      "post_id": "3532",
+      "post_url": "https://max.ru/channel_anytour/AaHw36UeMw0",
+      "publication_id": "3532"
+    },
+    "3533": {
+      "alias": "h1_9e45d98f430720c1cde6ac6223abd840",
+      "hotel_id": "69077",
+      "offer_id": "max_69077",
+      "post_id": "3533",
+      "post_url": "https://max.ru/channel_anytour/AaHw366HAOY",
+      "publication_id": "3533"
+    },
+    "3544": {
+      "alias": "h1_2920c0ffee1d0c6812008b47d40f0ee5",
+      "hotel_id": "1675",
+      "offer_id": "max_1675",
+      "post_id": "3544",
+      "post_url": "https://max.ru/channel_anytour/AaHw4UERZ4U",
+      "publication_id": "3544"
+    },
+    "3545": {
+      "alias": "h1_f572b9c5552350c3af4c3302071ca6de",
+      "hotel_id": "4454",
+      "offer_id": "max_4454",
+      "post_id": "3545",
+      "post_url": "https://max.ru/channel_anytour/AaHw4Uo7UcE",
+      "publication_id": "3545"
+    },
+    "3546": {
+      "alias": "h1_16285db03909015ca6b403cfec48d0e1",
+      "hotel_id": "2846",
+      "offer_id": "max_2846",
+      "post_id": "3546",
+      "post_url": "https://max.ru/channel_anytour/AaHw4VNlEOI",
+      "publication_id": "3546"
+    },
+    "3547": {
+      "alias": "h1_7851c7ef1e7363aa9b369727b197586d",
+      "hotel_id": "47026",
+      "offer_id": "max_47026",
+      "post_id": "3547",
+      "post_url": "https://max.ru/channel_anytour/AaHw4Vy-Prk",
+      "publication_id": "3547"
+    },
+    "3548": {
+      "alias": "h1_2d28a4dc18583f1816987870b11b2b54",
+      "hotel_id": "2447",
+      "offer_id": "max_2447",
+      "post_id": "3548",
+      "post_url": "https://max.ru/channel_anytour/AaHw4WX3UBE",
+      "publication_id": "3548"
+    },
+    "3551": {
+      "alias": "h1_c08d25eb4cfec8b213b34083e0d43c21",
+      "hotel_id": "67402",
+      "offer_id": "max_67402",
+      "post_id": "3551",
+      "post_url": "https://max.ru/channel_anytour/AaHw4YLPKYA",
+      "publication_id": "3551"
+    },
+    "3552": {
+      "alias": "h1_def0a0dff2c5dd7daf00db3b6c465de1",
+      "hotel_id": "2244",
+      "offer_id": "max_2244",
+      "post_id": "3552",
+      "post_url": "https://max.ru/channel_anytour/AaHw4YxCc9M",
+      "publication_id": "3552"
+    },
+    "3553": {
+      "alias": "h1_78a251864ab0413ef772369bd0b07525",
+      "hotel_id": "2423",
+      "offer_id": "max_2423",
+      "post_id": "3553",
+      "post_url": "https://max.ru/channel_anytour/AaHw4ZVDCAI",
+      "publication_id": "3553"
+    },
+    "3564": {
+      "alias": "h1_b686bf13050d6e6288323af25afceb13",
+      "hotel_id": "26062",
+      "offer_id": "max_26062",
+      "post_id": "3564",
+      "post_url": "https://max.ru/channel_anytour/AaHw4yV8QOc",
+      "publication_id": "3564"
+    },
+    "3567": {
+      "alias": "h1_02d86ae5caa46b9bbab5117b8dba3e8f",
+      "hotel_id": "1598",
+      "offer_id": "max_1598",
+      "post_id": "3567",
+      "post_url": "https://max.ru/channel_anytour/AaHw40FEBuY",
+      "publication_id": "3567"
+    },
+    "3568": {
+      "alias": "h1_d657ba5fde5596dc64757e02212c4e78",
+      "hotel_id": "2932",
+      "offer_id": "max_2932",
+      "post_id": "3568",
+      "post_url": "https://max.ru/channel_anytour/AaHw40pwSeM",
+      "publication_id": "3568"
+    },
+    "3569": {
+      "alias": "h1_8783c4c752ca7feca07400d51aa5fd65",
+      "hotel_id": "44480",
+      "offer_id": "max_44480",
+      "post_id": "3569",
+      "post_url": "https://max.ru/channel_anytour/AaHw41OJelI",
+      "publication_id": "3569"
+    },
+    "3570": {
+      "alias": "h1_f4944047311726598c17abde91b07b40",
+      "hotel_id": "68218",
+      "offer_id": "max_68218",
+      "post_id": "3570",
+      "post_url": "https://max.ru/channel_anytour/AaHw41z8cxs",
+      "publication_id": "3570"
+    },
+    "3571": {
+      "alias": "h1_a78e432f293f2e55ba5abdc53638a91a",
+      "hotel_id": "64753",
+      "offer_id": "max_64753",
+      "post_id": "3571",
+      "post_url": "https://max.ru/channel_anytour/AaHw42Zifxk",
+      "publication_id": "3571"
+    },
+    "3572": {
+      "alias": "h1_10d355282037c03eb5ba09243b6b7e5a",
+      "hotel_id": "23199",
+      "offer_id": "max_23199",
+      "post_id": "3572",
+      "post_url": "https://max.ru/channel_anytour/AaHw4291A-Y",
+      "publication_id": "3572"
+    },
+    "3642": {
+      "alias": "h1_9ddee8f2f8310ffe467e246286cdd86e",
+      "hotel_id": "116719",
+      "offer_id": "max_116719",
+      "post_id": "3642",
+      "post_url": "https://max.ru/channel_anytour/AaH1eMhhdx0",
+      "publication_id": "3642"
+    },
+    "3644": {
+      "alias": "h1_42c5bae98eb77c473319f2f3b98ae18e",
+      "hotel_id": "32354",
+      "offer_id": "max_32354",
+      "post_id": "3644",
+      "post_url": "https://max.ru/channel_anytour/AaH1eNsUYP8",
+      "publication_id": "3644"
+    },
+    "3653": {
+      "alias": "h1_34075f56adbabe13c1bd79dbcddbe8fc",
+      "hotel_id": "4372",
+      "offer_id": "max_4372",
+      "post_id": "3653",
+      "post_url": "https://max.ru/channel_anytour/AaH1fkODawY",
+      "publication_id": "3653"
+    },
+    "3655": {
+      "alias": "h1_661aafbc7cc904e846a108a3c66cea5c",
+      "hotel_id": "12189",
+      "offer_id": "max_12189",
+      "post_id": "3655",
+      "post_url": "https://max.ru/channel_anytour/AaH1flYeK3s",
+      "publication_id": "3655"
+    },
+    "3656": {
+      "alias": "h1_4d6ddff39f610bc36b2418e0ba928f0b",
+      "hotel_id": "4960",
+      "offer_id": "max_4960",
+      "post_id": "3656",
+      "post_url": "https://max.ru/channel_anytour/AaH1fl-HRZU",
+      "publication_id": "3656"
+    }
+  },
+  "channel_id": "-80492244209683",
+  "channel_url": "https://max.ru/channel_anytour",
+  "kind": "anytour_max2_canonical_publication_offer_supplement_v1",
+  "miniapp_bot_key": "id9704048781_2_bot",
+  "platform": "max",
+  "post_bot_key": "id9704048781_1_bot",
+  "project_id": "1538",
+  "project_key": "anytour",
+  "schema_version": 1
+}
