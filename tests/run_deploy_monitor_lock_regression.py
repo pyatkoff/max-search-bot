@@ -354,7 +354,7 @@ class DeployMonitorLockRegression(unittest.TestCase):
             nonlocal code
             for name, pin in releases[version].items():
                 self.assertEqual(code.count(pin), 1)
-                if installed_rule == version:
+                if installed_rule == version and not (version == telegram_rule and name == service):
                     (app / name).write_bytes((ROOT / name).read_bytes())
                     self.assertEqual(git("hash-object", name), pin)
                 else:
@@ -374,6 +374,10 @@ class DeployMonitorLockRegression(unittest.TestCase):
         (app / rule).write_bytes(telegram_rule)
         git("add", rule)
         telegram = commit()
+        (app / service).write_bytes((ROOT / service).read_bytes())
+        self.assertEqual(git("hash-object", service), "69e4718544ae88d4cd983dfdf1c3a18dceda4da1")
+        git("add", service)
+        ready = commit()
         (app / "other").write_bytes(b"unrelated")
         git("add", "other")
         next_release = commit()
@@ -436,7 +440,9 @@ class DeployMonitorLockRegression(unittest.TestCase):
         release(telegram, False)
         tg.write_bytes(body)
         exports[tg] = body
+        release(ready, False)
         release(telegram, True)
+        release(ready, True)
         release(next_release, True)
         for target in (tracked, mixed, altered, original, prepared):
             release(target, False)
@@ -447,6 +453,7 @@ class DeployMonitorLockRegression(unittest.TestCase):
             release(active, False)
             self.assertEqual(path.read_bytes(), b"uncommitted change")
             path.write_bytes(original_bytes)
+        release(telegram, True)
         release(active, True)
         release(original, False)
         release(prepared, True)
