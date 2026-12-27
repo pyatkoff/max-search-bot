@@ -142,12 +142,12 @@ function runFeedChecks(): void
     $file = 'hotel-posts-max.xml';
     $original = fixtureFeedXml($links, '');
     $result = HotelOfferFeed::render($original, $file, $snapshot, $now);
-    checkFeed(substr_count($result, '<offer ') === 1330 && substr_count($result, '<price>97890.25</price>') === 2, 'new prices');
+    checkFeed(substr_count($result, '<offer ') === 1158 && substr_count($result, '<price>97890.25</price>') === 2, 'new prices');
     checkFeed(substr_count($result, '💰 От 97 890,25 ₽ за двоих') === 2 && !str_contains($result, '88 398'), 'description');
     checkFeed(substr_count($result, "✈️ Вылет из Москвы 03.01.2027 · 5 ночей\n👥 2 взрослых\n🛏 deluxe &lt;room&gt; &amp; view\n🍽 Всё включено\n"
         . 'Цена найдена мониторингом 22.12.2026, 12:00 МСК.') === 2, 'terms and Moscow timestamp');
     checkFeed(HotelOfferFeed::verify($original, $result, $file, $snapshot, $now + 1), 'verify');
-    checkFeed(HotelOfferFeed::render($result, $file, $snapshot, $now) === $result, 'stable re-render');
+    rejectFeed(fn() => HotelOfferFeed::render($result, $file, $snapshot, $now));
     $telegram = 'hotel-posts-telegram.xml';
     $combined = 'hotel-posts-all.xml';
     $tLinks = fixtureTelegramLinks();
@@ -157,27 +157,35 @@ function runFeedChecks(): void
     $all = fixtureFeedXml($links, $tg);
     $published = HotelOfferFeed::render($single, $telegram, $tSnap, $now);
     $public = HotelOfferFeed::render($all, $combined, $tSnap, $now);
-    checkFeed(substr_count($published, '<offer ') === 1589 && substr_count($published, '<price>97890.25</price>') === 1,
+    checkFeed(substr_count($published, '<offer ') === 1348 && substr_count($published, '<price>97890.25</price>') === 1,
         'Telegram price and identity count');
     checkFeed(str_contains($published, '<param name="Catalog ID">81</param>') && !str_contains($published, '88 398')
         && !str_contains($published, '<price>88398</price>') && substr_count($published, 'Узнать стоимость тура') === 3,
         'erase old Telegram terms only, keep attribution and CTA');
     checkFeed(HotelOfferFeed::verify($single, $published, $telegram, $tSnap, $now + 1), 'Telegram readback');
     checkFeed(HotelOfferFeed::verify($all, $public, $combined, $tSnap, $now + 1), 'combined readback');
-    checkFeed(HotelOfferFeed::render($published, $telegram, $tSnap, $now) === $published, 'stable Telegram render');
+    rejectFeed(fn() => HotelOfferFeed::render($published, $telegram, $tSnap, $now));
     $section = substr($published, strpos($published, '      <offer '), strpos($published, '    </offers>') - strpos($published, '      <offer '));
     checkFeed(str_contains($public, $section) && str_replace($section, '', $public) === $result, 'same rows in both views');
+    $excluded = (new ReflectionClass(HotelOfferFeed::class))->getReflectionConstant('OWNER_EXCLUDED')->getValue();
+    checkFeed(count($excluded) === 241 && hash('sha256', json_encode($excluded, JSON_THROW_ON_ERROR)) === '42bfab667a3c77644fc3e94abea253e7b8335a2a7f53dd4ccb666c0f86ec4f70', 'exact owner policy');
+    foreach ([$result=>['max'=>$links],$published=>['tg'=>$tLinks],$public=>['max'=>$links,'tg'=>$tLinks]] as $body=>$views) {
+        $doc = new DOMDocument(); checkFeed($doc->loadXML($body,LIBXML_NONET),'filtered XML');
+        $actual=[]; foreach((new DOMXPath($doc))->query('/yml_catalog/shop/offers/offer') as $offer) $actual[$offer->getAttribute('id')]=$offer->getElementsByTagName('url')->item(0)->textContent;
+        $expected=[]; foreach($views as $channel=>$routes)foreach($routes as $id=>$url)if(!in_array($id,$excluded,true))$expected[$channel.'_'.$id]=$url;
+        ksort($actual);ksort($expected);checkFeed($actual===$expected,'all and only approved active routes');
+    }
     $allPrices = fixtureTelegramSnapshot($tLinks, $now, true);
     foreach ([$telegram => $single, $combined => $all] as $view => $template) {
         $full = HotelOfferFeed::render($template, $view, $allPrices, $now);
-        checkFeed(substr_count($full, '<price>') === ($view === $telegram ? 1581 : 2911), 'eight Telegram holds only');
+        checkFeed(substr_count($full, '<price>') === ($view === $telegram ? 1343 : 2501), 'retained five Telegram holds only');
         foreach ([228 => 498, 516 => 1146, 877 => 1981, 1554 => 9374, 1654 => 12111,
             2077 => 28666, 3726 => 109900, 3737 => 111045] as $id => $actual) {
-            checkFeed(preg_match('~<offer id="tg_' . $id . '">(.*?)</offer>~s', $full, $held) === 1
+            if (!in_array($id, [2077,3726,3737], true)) checkFeed(preg_match('~<offer id="tg_' . $id . '">(.*?)</offer>~s', $full, $held) === 1
                 && str_contains($held[1], '<url>' . $tLinks[$id] . '</url>')
                 && !preg_match('~<price>|<currencyId>|💰|₽|Вылет из Москвы|Цена найдена мониторингом~u', $held[1]),
                 'Telegram publisher ID must not inherit a TVID price');
-            foreach ($view === $telegram ? ["tg_$actual"] : ["tg_$actual", "max_$id"] as $valid) {
+            foreach ($view === $telegram || in_array($id,[2077,3726,3737],true) ? ["tg_$actual"] : ["tg_$actual", "max_$id"] as $valid) {
                 checkFeed(preg_match('~<offer id="' . $valid . '">(.*?)</offer>~s', $full, $block) === 1
                     && str_contains($block[1], '<price>97890.25</price>'), 'valid route still priced');
             }
@@ -227,3 +235,4 @@ function runFeedChecks(): void
 }
 
 if (realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) runFeedChecks();
+
