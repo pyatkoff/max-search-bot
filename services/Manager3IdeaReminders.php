@@ -119,7 +119,7 @@ final class Manager3IdeaReminders
     private static function package(array $row,array $contact): array
     {
         return ['id'=>(int)$row['latest_message_id'],'at'=>$contact['last_touch'],'rub'=>$contact['package_rub'],
-            'options'=>$contact['options'] ?? []];
+            'options'=>$contact['options'] ?? [],'estimate_only'=>!empty($contact['estimate_only'])];
     }
 
     private static function review(array $row,array $contact): array

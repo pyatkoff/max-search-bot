@@ -439,7 +439,9 @@ final class Manager3IdeaValue
                 // A delivered private review cannot change another turn, a
                 // denied source or any saved prediction. No price goes on the wire.
                 $package=$packages[$id] ?? null;
-                if ($package && !$hasSignal && !$item['excluded'] && $item['manager_tail'] && $item['status']==='manager'
+                // A short quote is never a review. Only the verified reply
+                // path below may link it to a customer and a delivery.
+                if ($package && empty($package['estimate_only']) && !$hasSignal && !$item['excluded'] && $item['manager_tail'] && $item['status']==='manager'
                     && $package['id']===(int)$item['latest_message_id'] && $package['at']>=$at
                     && $package['at']<=$now-86400 && $package['at']>$now-7*86400
                     && $at>$now-ModeledConversionSemanticPrediction::HORIZON_SECONDS
@@ -489,6 +491,9 @@ final class Manager3IdeaValue
                         }
                     }
                 }
+                // An explicit reply boundary must agree for routed offers too.
+                if (isset($item['review']) && !isset($item['reply_at']) && is_array($reply)
+                    && array_key_exists('_manager_reply_boundary',$reply)) unset($item['review'],$item['options']);
             }
             // A customer's last action can be followed by a bot handoff,
             // a system notice or a manual resolution. Only use the current

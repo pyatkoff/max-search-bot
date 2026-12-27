@@ -263,6 +263,19 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         $audit===[] && $read()===[] && $projections[400]['base_rub']===11900 && $projections[402]['base_rub']===11900
         && !empty($projections[401]['priced']) && ($projections[401]['fit']??'unknown')==='unknown'
         && !isset($projections[403]['priced']) && !isset($projections[404]['priced']));
+    $boundaryFor=static fn(int $id)=>$pdo->quote($stamp($now-$day,[ManagerReplyQueueService::SEND_BOUNDARY=>
+        ['version'=>1,'customer_message_id'=>$id,'request_event_id'=>0]]));
+    $pdo->mutate("UPDATE messages SET metadata_json=".$boundaryFor(40000)." WHERE id=40101");
+    $projections=[];
+    Manager3IdeaFeed::page($pdo,2,'admin',$utc($now),1,$auditMeta,$collect);
+    preparedReplyCheck('A short quote for a different question cannot set the amount during the review window',
+        empty($projections[401]['priced']));
+    $pdo->mutate("UPDATE messages SET text=".$pdo->quote($package)." WHERE id=40101");
+    $projections=[];
+    Manager3IdeaFeed::page($pdo,2,'admin',$utc($now),1,$auditMeta,$collect);
+    preparedReplyCheck('An explicit reply boundary for a different question also rejects a routed price',
+        empty($projections[401]['priced']));
+    $pdo->mutate("UPDATE messages SET metadata_json=".$boundaryFor(40100)." WHERE id=40101");
     $projections=[];
     $pdo->mutate("UPDATE messages SET text=".$pdo->quote($short."\nЦена за одного человека")." WHERE id=40001;
         UPDATE messages SET text=".$pdo->quote(str_replace('авиаперелёт, ','',$short))." WHERE id=40101;
