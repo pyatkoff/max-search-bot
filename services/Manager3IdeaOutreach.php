@@ -41,8 +41,9 @@ final class Manager3IdeaOutreach
         }
         $offers=[];
         foreach (self::collect($pdo,$actor,$allowed,$now,$forecast ? 0 : 86400,true,$forecast) as $id=>$item) {
-            if (!empty($item['selection_sent']) && ($forecast || $item['last_touch']>$now-7*86400)) {
-                $offers[$id]=array_intersect_key($item,['last_touch'=>true,'package_rub'=>true,'options'=>true]);
+            if ((!empty($item['selection_sent']) && ($forecast || $item['last_touch']>$now-7*86400))
+                || ($forecast && !empty($item['estimate_only']))) {
+                $offers[$id]=array_intersect_key($item,['last_touch'=>true,'package_rub'=>true,'options'=>true,'estimate_only'=>true]);
             }
         }
         return $offers;
@@ -171,10 +172,37 @@ final class Manager3IdeaOutreach
         return (int)(new DateTimeImmutable('@'.$unix))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('Y');
     }
 
-    /** Keep each total with its own departure and hotel nights. No hotel names or raw text. */
-    private static function options(string $body,int $sent,int $now): array
+    /** A short hotel quote can explicitly include flights without naming
+     * an airport. Keep dates and totals together. No inferred origin, party,
+     * country, link lookup or permission to create a reminder. */
+    private static function inclusiveQuote(string $body,int $sent,int $now): array
     {
-        if (!str_contains($body,'📅') || !str_contains($body,'🔥') || !str_contains($body,'✈')
+        if (!str_contains($body,'В стоимость включено:')) return [];
+        $text=preg_replace('~\h+~u',' ',str_replace("\u{fe0f}",'',$body));
+        $lines=array_values(array_filter(array_map('trim',preg_split('~\R~u',$text)),static fn($l)=>$l!==''));
+        if (count($lines)<4 || count($lines)>66) return [];
+        if (str_starts_with($lines[0],'Здравствуйте')) {
+            if (!preg_match('~^Здравствуйте!(?: [☀👋😊])?$~u',$lines[0])
+                || !preg_match('~^Меня зовут [\pL-]{1,40}, менеджер турагентства AnyTour! 🌴$~u',$lines[1])
+                || $lines[2]!=='Мы получили ваш запрос на расчёт стоимости тура в выбранный отель и подготовили для вас актуальное предложение с учётом указанных параметров.') return [];
+            $lines=array_slice($lines,3);
+        }
+        if (end($lines)==='💙 Если у вас возникнут вопросы об отеле, условиях отдыха или вы захотите рассмотреть другие даты — с удовольствием помогу!') array_pop($lines);
+        if (array_pop($lines)!=='✈ В стоимость включено: авиаперелёт, проживание, питание, трансфер, страховка.') return [];
+        if ($lines && preg_match('~^Подробнее здесь: https://[^\s<>]{1,512}$~u',end($lines))) array_pop($lines);
+        if (!$lines || count($lines)%3!==0) return [];
+        foreach (array_chunk($lines,3) as [$date,$hotel,$total]) {
+            if (!preg_match('~^📅 \d{2}\.\d{2}(?:\.\d{4})? на \d{1,2}(?:\+[1-3])? (?:ночь|ночи|ночей)$~u',$date)
+                || !preg_match('~^🌴 [\pL\d][\pL\pM\d .&’\x27()/-]{1,95} [1-5]\*$~u',$hotel)
+                || !preg_match('~^🔥 [1-9][\d ]{4,9} RUB$~u',$total)) return [];
+        }
+        return self::options(implode("\n",$lines),$sent,$now,true);
+    }
+
+    /** Keep each total with its own departure and hotel nights. No hotel names or raw text. */
+    private static function options(string $body,int $sent,int $now,bool $included=false): array
+    {
+        if (!str_contains($body,'📅') || !str_contains($body,'🔥') || (!$included && !str_contains($body,'✈'))
             || preg_match('~нет мест|снят[аы]? с продажи|сняли с продажи|распродан|аннулир|не актуальн~iu',$body)) return [];
         $zone=new DateTimeZone('Europe/Moscow');
         $day=(new DateTimeImmutable('@'.$sent))->setTimezone($zone)->setTime(0,0);
@@ -183,9 +211,9 @@ final class Manager3IdeaOutreach
         $body=preg_replace('~^(\h*🌴\h*[\pL\d][\pL\d .&\x27()-]{1,60}),\h+(?=\pL[\pL -]{1,35}\h[1-5]\h*\*)~mu',
             '$1 ',$body) ?? $body;
         $options=[];
-        $country=Manager3TripFit::destination($body,true);
+        $country=$included ? null : Manager3TripFit::destination($body,true);
         foreach (ManagerSelectionPackagePrice::parse($body) as $option) {
-            if (!$option['amount'] || !$option['departure'] || !$option['nights'] || !$option['date_from']) continue;
+            if (!$option['amount'] || (!$included && !$option['departure']) || !$option['nights'] || !$option['date_from']) continue;
             $date=$option['date_from'];
             if (strlen($date)===5) {
                 [$d,$m]=array_map('intval',explode('.',$date));
@@ -239,6 +267,10 @@ final class Manager3IdeaOutreach
                         $item['options']=$options;
                         $item['package_rub']=min(array_column($options,'amount'));
                         $item['selection_sent']=true;
+                    } elseif ($forecast && ($quote=self::inclusiveQuote($body,$at,$now))) {
+                        $item['options']=$quote;
+                        $item['package_rub']=min(array_column($quote,'amount'));
+                        $item['estimate_only']=true;
                     } elseif ((!str_contains($body,'📅') || !str_contains($body,'🔥'))
                         && ((is_string($meta['tour_selection'] ?? null) && preg_match('/\A[a-f0-9]{32}\z/D',$meta['tour_selection']))
                         || (preg_match('~https://[^\s<>]+~iu',$body) && preg_match('/\bподборк\pL*\b/iu',$body)

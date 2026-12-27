@@ -248,6 +248,30 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         && $projections[400]['value_rub']>$projections[402]['value_rub']
         && !isset($projections[403]['priced']) && !isset($projections[404]['priced'])
         && empty($projections[403]['contextual']) && empty($projections[404]['contextual']));
+    // This format names the inclusions, but has no airport, route or party.
+    // The true total informs the projection only. Never grant a new contact.
+    $short="Здравствуйте! ☀️\nМеня зовут Анна, менеджер турагентства AnyTour! 🌴\n"
+        ."Мы получили ваш запрос на расчёт стоимости тура в выбранный отель и подготовили для вас актуальное предложение с учётом указанных параметров.\n"
+        ."📅 12.01 на 7+1 ночей\n🌴 Test Bay 4*\n🔥 170\u{00a0}000 RUB\n"
+        ."📅 14.01 на 7 ночей\n🌴 Test Resort 5*\n🔥 210 000 RUB\n"
+        ."Подробнее здесь: https://example.invalid/77\n"
+        ."✈️ В стоимость включено:  авиаперелёт, проживание, питание, трансфер, страховка.";
+    $pdo->mutate("UPDATE messages SET text=".$pdo->quote($short)." WHERE id IN (40001,40101,40201,40301,40401)");
+    $projections=[];
+    $audit=Manager3IdeaFeed::page($pdo,2,'admin',$utc($now),1,$auditMeta,$collect);
+    preparedReplyCheck('Verified flight-inclusive totals work outside the review window without new reminders',
+        $audit===[] && $read()===[] && $projections[400]['base_rub']===11900 && $projections[402]['base_rub']===11900
+        && !empty($projections[401]['priced']) && ($projections[401]['fit']??'unknown')==='unknown'
+        && !isset($projections[403]['priced']) && !isset($projections[404]['priced']));
+    $projections=[];
+    $pdo->mutate("UPDATE messages SET text=".$pdo->quote($short."\nЦена за одного человека")." WHERE id=40001;
+        UPDATE messages SET text=".$pdo->quote(str_replace('авиаперелёт, ','',$short))." WHERE id=40101;
+        UPDATE messages SET text=".$pdo->quote(str_replace('170','от 170',$short))." WHERE id=40201");
+    Manager3IdeaFeed::page($pdo,2,'admin',$utc($now),1,$auditMeta,$collect);
+    preparedReplyCheck('Unit rate, missing flight and ambiguous total cannot price a short package',
+        !isset($projections[400]['priced']) && !isset($projections[401]['priced']) && !isset($projections[402]['priced']));
+    $pdo->mutate("UPDATE messages SET text=".$pdo->quote($package)." WHERE id IN (40001,40201,40301,40401);
+        UPDATE messages SET text=".$pdo->quote($selection)." WHERE id=40101");
     $seed(405,'working',2,'Подберите тур на двоих',null,$package);
     $seed(406,'working',1,'Подберите тур на двоих',null,str_replace('230','110',$package));
     $seed(407,'working',2,'Подберите тур на двоих',null,str_replace('12.01','19.12',$package));
@@ -453,6 +477,21 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
             'recent14_pending_individual'=>101,'unknown_activity_clock'=>0,
             'recent14_general_no_input'=>0,'recent14_general_clock'=>0,'recent14_general_blocked'=>0,
             'recent14_general_receipt'=>0,'recent14_general_profile'=>0,'recent14_general_other'=>0,'recent14_history_only'=>0]);
+    $pdo->mutate("UPDATE conversations SET status='ai' WHERE id=300");
+    $pdo->beforeIdeaCandidates=static function(PreparedReplyPdo $db): void {
+        $db->mutate("UPDATE conversations SET status='manager' WHERE id=300");
+    };
+    preparedReplyCheck('A live handoff between inventory and page is counted in a fresh complete audit',
+        Manager3FeedHealth::collect($pdo)===$health && $pdo->beforeIdeaCandidates===null);
+    $pdo->beforeIdeaCandidates=static function(PreparedReplyPdo $db): void {
+        $db->mutate("UPDATE conversations SET status='ai' WHERE id=300");
+        $db->beforeIdeaCandidates=static function(PreparedReplyPdo $again): void {
+            $again->mutate("UPDATE conversations SET status='manager' WHERE id=300");
+        };
+    };
+    $churn=Manager3FeedHealth::collect($pdo);
+    preparedReplyCheck('A second change during reconciliation remains visible as a failed audit',
+        !$churn['ok'] && $pdo->beforeIdeaCandidates===null && $churn['open']===100);
     $counts=Manager3ForecastObservations::coverage($pdo,$now);
     preparedReplyCheck('Read-only audit also counts unprofiled leads without storing observations',
         $counts['manager']===['open'=>101,'restricted'=>0,'support'=>0,'saved'=>0,'sol'=>100,'baseline'=>1,'without_forecast'=>0]
