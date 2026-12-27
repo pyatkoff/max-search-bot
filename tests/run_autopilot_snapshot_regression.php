@@ -48,7 +48,7 @@ $feed+=['contextual'=>22,'aged'=>10,'backlog'=>12,'pending_backlog'=>11,'offer_r
     'recent14_answered'=>35,'recent14_answered_individual'=>34,'recent14_pending'=>10,
     'recent14_pending_individual'=>8,'unknown_activity_clock'=>2,
     'recent14_general_no_input'=>1,'recent14_general_clock'=>0,'recent14_general_blocked'=>0,
-    'recent14_general_receipt'=>1,'recent14_general_profile'=>1,'recent14_general_other'=>0];
+    'recent14_general_receipt'=>1,'recent14_general_profile'=>1,'recent14_general_other'=>0,'recent14_history_only'=>2];
 $extra=['customer'=>'PRIVATE FEED NAME','value_rub'=>812345,'context'=>['estimate'=>'PRIVATE FEED ESTIMATE']];
 $fixtures['production.json']['manager3_feed']=$feed+$extra;
 $pushDiagnostic=['schema'=>1,'manager_id'=>77,'browser_family'=>'Firefox','browser_major'=>145,'os_family'=>'macOS',
@@ -111,6 +111,7 @@ $cases=[
     ['private first reply list',['first_queued'=>['conversation_id'=>55]]+$feed,$failedFeed],
     ['missing reason in an otherwise valid set',array_diff_key($feed,['unassigned_manual'=>1]),$failedFeed],
     ['incomplete reconciliation',['first_total'=>11]+$legacyFeed,$failedFeed],
+    ['private contact history',['recent14_history_only'=>['text'=>'PRIVATE']]+$feed,$failedFeed],
     ['incomplete general reasons',array_diff_key($feed,['recent14_general_receipt'=>1]),$failedFeed],
     ['private diagnostic details',['recent14_general_profile'=>['text'=>'PRIVATE']]+$feed,$failedFeed],
     ['incomplete recent inventory',array_diff_key($feed,['recent14_general'=>1]),$failedFeed],

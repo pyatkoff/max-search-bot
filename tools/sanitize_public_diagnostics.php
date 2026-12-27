@@ -38,6 +38,7 @@ function publicManager3Feed(mixed $value): array
             'unknown_activity_clock'],
         ['recent14_general_no_input','recent14_general_clock','recent14_general_blocked',
             'recent14_general_receipt','recent14_general_profile','recent14_general_other'],
+        ['recent14_history_only'],
     ] as $group) {
         if (!array_intersect_key($value,array_flip($group))) continue;
         foreach ($group as $key) {

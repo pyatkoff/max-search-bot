@@ -57,11 +57,11 @@ final class Manager3FeedHealth
             'priced_reviews'=>0,'top_priced_offers'=>0,'top_requests'=>0,
             'departure_estimates'=>0,'fit_matches'=>0,'fit_partial'=>0,'fit_mismatches'=>0,
             'top_departures'=>0,'top_fit_checked'=>0,'top_individual'=>0];
-        $behavioural=$valued=$gapReasons=[];
+        $behavioural=$historyOnly=$valued=$gapReasons=[];
         $priced=$requests=$legacyWaits=$individual=$departures=$compared=[];
         $observe=static function(array $rows,array $work,array $signals,array $values,array $settled,array $entries,array $gaps)
             use ($now,$start,$pending,&$eligible,&$excluded,&$seen,&$forecasts,&$baseline,&$expected,&$duplicates,&$batches,
-                &$focus,&$gapReasons,&$behavioural,&$valued,&$priced,&$requests,&$legacyWaits,&$individual,&$departures,&$compared): void {
+                &$focus,&$gapReasons,&$behavioural,&$historyOnly,&$valued,&$priced,&$requests,&$legacyWaits,&$individual,&$departures,&$compared): void {
             if (microtime(true)-$start>self::SECONDS || count($seen)+count($rows)>self::LIMIT) {
                 throw new RuntimeException('audit_limit');
             }
@@ -82,6 +82,7 @@ final class Manager3FeedHealth
                     if (!empty($values[$id]['contextual'])) ++$focus['contextual'];
                     if (!empty($values[$id]['aged'])) ++$focus['aged'];
                     if ($values[$id]['source']!=='baseline' || !empty($values[$id]['contextual'])) $individual[$id]=true;
+                    if (!empty($values[$id]['history_only'])) $historyOnly[$id]=true;
                     if (!empty($values[$id]['behavioural'])) $behavioural[$id]=true;
                     if (!empty($values[$id]['priced']) || !empty($values[$id]['budgeted'])) {
                         $valued[$id]=true;
@@ -222,6 +223,7 @@ final class Manager3FeedHealth
             $window['recent14_general_'.$name]=$reasons[$name] ?? 0;
         }
         $window['recent14_general_other']+=count(array_diff_key($general,$gapReasons));
+        $window['recent14_history_only']=count(array_intersect_key($recent,$historyOnly));
         return ['ok'=>$ok,'open'=>count($inventory),'eligible'=>count($eligible),'forecasted'=>count($forecasts),
             'baseline'=>$baseline,'missing_forecast'=>$gap,'pending'=>count($pending),
             'covered_pending'=>count(array_intersect_key($pending,$shown)),

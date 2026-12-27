@@ -22,9 +22,10 @@ final class Manager3TripAnswers
         return implode(',',$fields);
     }
 
-    public static function read(PDO $pdo,array $permitted,?array &$turns=null): array
+    /** The participation projection requests presence bits instead of
+     * returning text or interpreting any previous trip. */
+    private static function rows(PDO $pdo,array $permitted,?int $from=null): array
     {
-        $turns=[];
         if (!$permitted) return [];
         $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
         $hash=ModeledConversionStream::payloadHashSql($mysql,'message');
@@ -37,10 +38,12 @@ final class Manager3TripAnswers
         // questionnaire to a new answer. Never search behind the first broken pair.
         $batch=implode(' UNION ALL ',$parts);
         $fields=self::journalFields($mysql);
+        $body=$from===null ? 'CASE WHEN LENGTH(s.text)<=1024 THEN s.text END'
+            : "CASE WHEN TRIM(s.text)<>'' AND SUBSTR(TRIM(s.text),1,1)<>'/' THEN '1' END";
         $rows=[];
         try {
             $q=$pdo->prepare("SELECT s.id,s.conversation_id cid,s.direction,s.sender_type,s.channel,
-                CASE WHEN LENGTH(s.text)<=1024 THEN s.text END body,
+                $body AS body,
                 CASE WHEN LENGTH(s.metadata_json)<=4096 THEN s.metadata_json END meta,
                 y.customer_key customer,y.conversation_id scope_id,y.platform source_channel,y.journal_id,j.observed_at_unix,
                 $hash digest,$fields
@@ -59,7 +62,7 @@ final class Manager3TripAnswers
                 if (!isset($permitted[$id])) continue;
                 $item=$permitted[$id];
                 $at=ConversationRecordClock::read($r['meta']);
-                $valid=$at!==null && $at<=$item['input_at'] && $at>=$item['input_at']-7200
+                $valid=$at!==null && $at<=$item['input_at'] && $at>=($from ?? $item['input_at']-7200)
                     && $r['journal_id']<=$item['cursor'] && $r['observed_at_unix']>=$at
                     && $r['observed_at_unix']<=$item['cutoff'] && $r['source_status']==='present'
                     && $r['payload_status']==='copied' && $r['source_kind']==='message' && $r['project_key']==='anytour'
@@ -74,6 +77,36 @@ final class Manager3TripAnswers
         } catch (PDOException $unavailable) {
             return [];
         }
+        return $rows;
+    }
+
+    /** Count only independently admitted human turns preceding a control.
+     * No inference about the author of the control itself. */
+    public static function participation(PDO $pdo,array $permitted,int $from): array
+    {
+        $out=[];
+        foreach (self::rows($pdo,$permitted,$from) as $id=>$list) {
+            $item=$permitted[$id];
+            foreach ($list as $message) {
+                if (!$message || (int)$message['id']>=(int)$item['input_id']
+                    || $message['sender_type']!=='customer' || $message['direction']!=='inbound'
+                    || !isset($item['refs']['message:journal:'.$message['journal_id']])) continue;
+                $meta=json_decode($message['meta'],true,32);
+                if (!is_array($meta) || ($meta['type'] ?? 'message')!=='message' || !empty($meta['is_bot'])
+                    || !empty($meta['is_deleted']) || !empty($meta['is_spam']) || isset($meta['edited_at'])
+                    || !empty($meta['forwarded']) || !empty($meta['is_forwarded']) || !empty($meta['forward_origin'])
+                    || !empty($meta['linked_message']) || ($meta['project_key'] ?? 'anytour')!=='anytour') continue;
+                $out[$id] ??= ['last'=>$message['at'],'count'=>0];
+                ++$out[$id]['count'];
+            }
+        }
+        return $out;
+    }
+
+    public static function read(PDO $pdo,array $permitted,?array &$turns=null): array
+    {
+        $turns=[];
+        $rows=self::rows($pdo,$permitted);
         $out=[];
         foreach ($rows as $id=>$list) {
             if ((int)($list[0]['id'] ?? 0)!==(int)$permitted[$id]['input_id']) continue;
