@@ -43,9 +43,9 @@ final class Manager3FeedHealth
             'top_replies'=>0,'top_bookings'=>0,'top_urgent'=>0,'top_tasks'=>0,'top_offers'=>0,
             'top_other'=>0,'top_old_waits'=>0,'top_under_day'=>0,
             'priced_reviews'=>0,'top_priced_offers'=>0,'top_requests'=>0];
-        $priced=$requests=[];
+        $priced=$requests=$legacyWaits=[];
         $observe=static function(array $rows,array $work,array $signals,array $values,array $settled,array $entries)
-            use ($now,$start,$pending,&$eligible,&$excluded,&$seen,&$forecasts,&$baseline,&$expected,&$duplicates,&$batches,&$focus,&$priced,&$requests): void {
+            use ($now,$start,$pending,&$eligible,&$excluded,&$seen,&$forecasts,&$baseline,&$expected,&$duplicates,&$batches,&$focus,&$priced,&$requests,&$legacyWaits): void {
             if (microtime(true)-$start>self::SECONDS || count($seen)+count($rows)>self::LIMIT) {
                 throw new RuntimeException('audit_limit');
             }
@@ -66,6 +66,10 @@ final class Manager3FeedHealth
                     if (!empty($values[$id]['aged'])) ++$focus['aged'];
                 }
                 if (!isset($pending[$id])) continue;
+                if ($w['since']===null && !isset($signal['input_at']) && !isset($signal['evidence']['at'])
+                    && Manager3IdeaFeed::oldCalendarDay($w['activity_day'] ?? $row['last_message_at'] ?? null,$now)) {
+                    $legacyWaits[$id]=true;
+                }
                 $due=$w['promise'] && $w['due']!==null ? strtotime($w['due'].' UTC') : null;
                 if ($w['restricted'] || ($due!==null && $due<=$now-Manager3IdeaObligations::PROMISE_AGE
                     && isset($signal['input_at']) && $signal['input_at']<=$due
@@ -118,6 +122,10 @@ final class Manager3FeedHealth
                 $elapsed=$now-strtotime($idea['since']);
                 if ($elapsed>=7*86400) ++$focus['top_old_waits'];
                 if ($elapsed>=0 && $elapsed<86400) ++$focus['top_under_day'];
+            } elseif (isset($legacyWaits[$card['id']]) && in_array($card['idea_next'],['assign','reply'],true)) {
+                // The old wait counter must also catch a legacy reply promoted
+                // as fresh without a clock. Do not invent a wait duration.
+                ++$focus['top_old_waits'];
             }
         }
         if ($focus['top_old_waits']) $consistent=false;

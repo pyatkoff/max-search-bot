@@ -20,6 +20,15 @@ final class Manager3IdeaFeed
     private const PROTECTED_WAIT = 15 * 60;
     private const DAY = 86400;
 
+    /** Never synthesize a receipt from an imported wall time. Leave a full
+     * extra calendar day for mixed historical time zones around the week. */
+    public static function oldCalendarDay(?string $date, int $now): bool
+    {
+        $day=Manager3IdeaObligations::calendarDay($date);
+        return $day!==null && $day<(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))
+            ->modify('-8 days')->format('Y-m-d');
+    }
+
     /** Keep one action and a private, deterministic sort key, never a cumulative customer score. */
     public static function rank(array $row, array $work, ?array $input, int $now, ?int $valueRub=null, bool $baseline=false): ?array
     {
@@ -67,6 +76,8 @@ final class Manager3IdeaFeed
         if ($latest!==null && $latest<=$now && $since!==null && $latest-$since>=self::DAY) $since=$latest;
         $activity=max($since ?? 0,$latest ?? 0);
         $age=$activity>0 && $activity<=$now ? $now-$activity : 0;
+        $undated=$activity===0 || $activity>$now;
+        $legacyOld=$undated && self::oldCalendarDay($work['activity_day'] ?? $row['last_message_at'] ?? null,$now);
         $sol = $pending ? ($input['sol'] ?? null) : null;
         $code = $sol['reason_code'] ?? '';
         $action = $pending ? ($input['next_action'] ?? null) : null;
@@ -91,7 +102,7 @@ final class Manager3IdeaFeed
             && (in_array($interest,['decline','pause'],true) || $acknowledgement);
         $expired=isset($evidence['end']) && $evidence['end']<=$now && $activity===$evidence['at']
             && !isset($input['idea_preview']);
-        $stale=$pending && ($age>=7*self::DAY
+        $stale=$pending && ($legacyOld || $age>=7*self::DAY
             || (!$support && !$booking && !$urgent && ($age>=3*self::DAY
                 || $expired || ($age>=self::DAY && in_array($interest,['price','ping'],true)))));
         $currentTask=$task && $at!==null && $at>$now-7*self::DAY && $at<=$now+self::DAY;
@@ -127,7 +138,9 @@ final class Manager3IdeaFeed
             [$band, $next, $what, $why] = [14, 'review', 'review', 'review'];
         } else {
             $band = match (true) {
-                $support => 0, $booking => 1, $urgent => 3,
+                $support => 0,
+                $undated => 9,
+                $booking => 1, $urgent => 3,
                 in_array($interest,['request','offer'],true) => 5,
                 // Yesterday's generic fragment should not displace a delivered
                 // selection. Keep the question in the active, pageable list.
@@ -163,7 +176,7 @@ final class Manager3IdeaFeed
         if ($commercial && $valueRub !== null) $idea[$baseline ? 'baseline' : 'profit'] = true;
         // A task or model review changes what to do, never the underlying wait.
         // Preserve deadline order within tasks, while reserving a place for a real question.
-        $waiting = $pending && $since !== null && $age<self::DAY && !$acknowledgement;
+        $waiting = $pending && !$undated && $since !== null && $age<self::DAY && !$acknowledgement;
         $waitIntervals = $waiting ? intdiv(max(0,$now-$since),self::PROTECTED_WAIT) : 0;
         if ($waitIntervals > 0) $idea['long_wait'] = true;
         // A missing price must never outrank every measured sale. For an

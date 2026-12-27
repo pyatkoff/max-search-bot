@@ -65,6 +65,12 @@ final class Manager3IdeaSignals
         if ($tails) self::priorIntent($pdo,$tails,$inputs,$work);
         foreach ($work as $id=>$item) {
             if ($item['restricted']) $inputs[$id]=['restricted'=>true];
+            elseif (!empty($item['new_handoff'])) {
+                // Contact was requested again. No previous draft, Sol estimate,
+                // standalone thank-you or earlier promise can own the new request.
+                $inputs[$id]=[];
+                unset($work[$id]['series_reason']);
+            }
             elseif (isset($item['evidence'])) $inputs[$id]['evidence']=$item['evidence'];
         }
         return $inputs;
