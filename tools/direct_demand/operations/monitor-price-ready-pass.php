@@ -86,3 +86,41 @@ function price_ready_pass_slot(array $receipt):string {
     monitor_price_require(hash_equals($sha,price_ready_pass_digest($receipt)),'ready_pass_receipt');
     return 'ready-v2:'.$sha;
 }
+
+/** One shared post-writer lock is held by the caller. READY has an independent
+ * cycle record; it never replaces or rewrites a native collector cycle. */
+function price_ready_pass_begin(array $state,array $receipt,string $bundle,int $now):array {
+    $id=price_ready_pass_slot($receipt);
+    monitor_price_require(price_ready_pass_sha($bundle)&&($state['schema']??null)===1
+        &&($state['pending']??null)===null&&!isset($state['feed_batch'])&&!isset($state['xml_pending'])
+        &&is_int($receipt['admit_until']??null)&&$now<$receipt['admit_until'],'ready_pass_pending_legacy');
+    $prior=$state['ready_cycle']??null;
+    if($prior!==null){
+        monitor_price_require(is_array($prior)&&is_array($prior['receipt']??null)
+            &&($prior['id']??null)===price_ready_pass_slot($prior['receipt'])
+            &&$prior['id']!==$id
+            &&in_array($prior['state']??null,['started','completed','partial','interrupted'],true),'ready_pass_previous');
+        if($prior['state']==='started'){
+            monitor_price_require($now>=($prior['receipt']['deadline']??PHP_INT_MAX),'ready_pass_original_window');
+            $prior['state']='interrupted';$prior['finished_at']=gmdate('c',$now);
+        }
+        // Append-only journal retains the entire prior pass and route intents.
+        $state['ready_cycle_previous']=$prior;
+    }
+    $state['ready_cycle']=['id'=>$id,'receipt'=>$receipt,'state'=>'started','verify_bundle'=>$bundle];
+    return $state;
+}
+function price_ready_pass_matches(array $state,array $receipt,?string $bundle=null):bool {
+    try{$id=price_ready_pass_slot($receipt);}
+    catch(RuntimeException|TypeError|JsonException){return false;}
+    $cycle=$state['ready_cycle']??null;
+    return is_array($cycle)&&($cycle['state']??null)==='started'
+        &&($cycle['id']??null)===$id&&($cycle['receipt']??null)===$receipt
+        &&($bundle===null||($cycle['verify_bundle']??null)===$bundle);
+}
+function price_ready_pass_finish(array $state,array $receipt,bool $partial,int $now):array {
+    monitor_price_require(price_ready_pass_matches($state,$receipt),'ready_pass_changed');
+    $state['ready_cycle']['state']=$partial?'partial':'completed';
+    $state['ready_cycle']['finished_at']=gmdate('c',$now);
+    return $state;
+}

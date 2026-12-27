@@ -54,4 +54,16 @@ foreach(['state'=>'revoked','scope'=>'native-top500-price','max_post_writes'=>1,
 $bad=$handoff;$bad['body']='PRICE_NATIVE_POLICY '.json_encode($policy,JSON_THROW_ON_ERROR);
 ready_reject(fn()=>price_ready_pass_permit($bad,$main,$binding,$now));
 $bad=$handoff;$bad['body'].="\n".$line;ready_reject(fn()=>price_ready_pass_permit($bad,$main,$binding,$now));
+// A READY pass retains the native state and per-address unknown receipts.
+$state=['schema'=>1,'pending'=>null,'nightly_cycle'=>['state'=>'started','collector_run_id'=>'old'],
+    'telegram_pending'=>[$tv=>['operation'=>'exact-old']], 'holds'=>[$tv=>['operation'=>'old-max']]];
+$bundle=str_repeat('1',64);$active=price_ready_pass_begin($state,$r,$bundle,$now);
+monitor_price_require(price_ready_pass_matches($active,$r,$bundle)&&$active['nightly_cycle']===$state['nightly_cycle']
+    &&$active['telegram_pending']===$state['telegram_pending']&&$active['holds']===$state['holds'],'ready_pass_old_state_changed');
+$done=price_ready_pass_finish($active,$r,true,$now+60);
+monitor_price_require($done['ready_cycle']['state']==='partial'&&!price_ready_pass_matches($done,$r)
+    &&$done['telegram_pending']===$state['telegram_pending'],'ready_pass_terminal');
+ready_reject(fn()=>price_ready_pass_begin($done,$r,$bundle,$now));
+$bad=$state;$bad['pending']=['operation'=>'unresolved-global'];
+ready_reject(fn()=>price_ready_pass_begin($bad,$r,$bundle,$now));
 echo "Independent READY authority and immutable source window: valid, expired, unread, forged, revoked and native rejected; supplier/post/feed writes=0\n";
