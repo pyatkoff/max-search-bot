@@ -35,6 +35,43 @@ $bad=$existingChild;$bad['posts'][]=$bad['posts'][0];hook_need(!delivery_complet
 $bad=$existingChild;$bad['operation']='different';hook_need(!delivery_completed_current_telegram($row,$price,$bad),'different_old_operation_admitted');
 echo "Completed current Telegram receipt no longer blocks independent readback; unknown and mismatched proofs refused\n";
 
+// A historical hold caused solely by MAX cannot prohibit an independent
+// ORIGINAL Telegram turn. The immutable old evidence remains untouched.
+$oldRecord=str_repeat('b',64);$oldOperation='commercial-monitor-price-h'.$tv.'-'.$oldRecord;
+$oldEpoch=monitor_price_time($price['observed_at'])-60;$oldAt=gmdate('c',$oldEpoch);
+$oldChild=['operation'=>$oldOperation,'manifest_hash'=>str_repeat('c',64),'complete'=>false,
+    'configs'=>[],'feed_binding'=>$row['feed_binding'],'posts'=>[[
+        'state'=>'text_edit_returned','provider_write_attempts'=>1,'edit_request_start_ms'=>($oldEpoch-60)*1000,
+        'plan'=>['platform'=>'max','post_url'=>$row['posts']['max'],
+            'monitor_price'=>['tourvisor_hotel_id'=>$tv,'record_id'=>$oldRecord]]]]];
+$oldHold=['reason'=>'partial_write_or_readback_unavailable','operation'=>$oldOperation,'created_at'=>$oldAt,
+    'evidence_sha256'=>monitor_hook_attempt_evidence_hash($oldChild)];
+hook_need(delivery_independent_original_proof($tv,$oldHold,$oldChild)===$oldEpoch,'max_only_partial_blocks_telegram');
+$oldHold['reason']='unconfirmed_provider_attempt_unchanged';
+hook_need(delivery_independent_original_proof($tv,$oldHold,$oldChild)===$oldEpoch,'max_only_unknown_blocks_telegram');
+$bad=$oldChild;$bad['posts'][0]['plan']['platform']='telegram';$bad['posts'][0]['plan']['post_url']=$row['posts']['telegram'];
+$badHold=$oldHold;$badHold['evidence_sha256']=monitor_hook_attempt_evidence_hash($bad);
+hook_need(delivery_independent_original_proof($tv,$badHold,$bad)===null,'unknown_telegram_admitted');
+$bad=$oldChild;$bad['posts'][0]['receipt']=['platform'=>'telegram','post_url'=>$row['posts']['telegram']];
+$badHold=$oldHold;$badHold['evidence_sha256']=monitor_hook_attempt_evidence_hash($bad);
+hook_need(delivery_independent_original_proof($tv,$badHold,$bad)===null,'mixed_receipt_admitted');
+$bad=$oldChild;$bad['feed_operation']='unknown';
+$badHold=$oldHold;$badHold['evidence_sha256']=monitor_hook_attempt_evidence_hash($bad);
+hook_need(delivery_independent_original_proof($tv,$badHold,$bad)===null,'unknown_feed_operation_admitted');
+$badHold=$oldHold;$badHold['evidence_sha256']=str_repeat('0',64);
+hook_need(delivery_independent_original_proof($tv,$badHold,$oldChild)===null,'changed_evidence_admitted');
+$terminal=$oldChild;$terminal['posts']=[];$terminal['terminal']=['state'=>'abandoned_before_write','recorded_at'=>$oldAt];
+$terminal['_terminal_journal_sha256']=str_repeat('a',64);
+$abandoned=['reason'=>'abandoned_before_write','operation'=>$oldOperation,'at'=>$oldAt,'terminal_journal_sha256'=>$terminal['_terminal_journal_sha256']];
+hook_need(delivery_independent_original_proof($tv,$abandoned,$terminal)===$oldEpoch,'verified_no_write_blocks_telegram');
+$terminal['posts']=$oldChild['posts'];
+hook_need(delivery_independent_original_proof($tv,$abandoned,$terminal)===null,'terminal_with_attempt_admitted');
+hook_need(delivery_distinct_observation($oldHold,$oldEpoch,$price),'distinct_offer_blocked');
+$oldPrice=$price;$oldPrice['observed_at']=$oldAt;
+hook_need(!delivery_distinct_observation($oldHold,$oldEpoch,$oldPrice),'old_observation_admitted');
+echo "Old MAX-only and terminal no-write holds are independently scoped, immutable; unknown Telegram refused\n";
+
+
 // MAX2 and the publisher must agree on calendar days in every runtime zone.
 $zone=date_default_timezone_get();
 try {
