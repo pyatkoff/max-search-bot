@@ -374,10 +374,15 @@ class DeployMonitorLockRegression(unittest.TestCase):
         (app / rule).write_bytes(telegram_rule)
         git("add", rule)
         telegram = commit()
-        (app / service).write_bytes((ROOT / service).read_bytes())
-        self.assertEqual(git("hash-object", service), "69e4718544ae88d4cd983dfdf1c3a18dceda4da1")
+        (app / service).write_bytes(b"fixture prior READY renderer")
+        code = code.replace("69e4718544ae88d4cd983dfdf1c3a18dceda4da1", git("hash-object", service))
+        guard.write_text(code)
         git("add", service)
         ready = commit()
+        (app / service).write_bytes((ROOT / service).read_bytes())
+        self.assertEqual(git("hash-object", service), "79af9d83d01873f7d25c3cdb95dc6f0f1fa2931d")
+        git("add", service)
+        excluded = commit()
         (app / "other").write_bytes(b"unrelated")
         git("add", "other")
         next_release = commit()
@@ -443,6 +448,7 @@ class DeployMonitorLockRegression(unittest.TestCase):
         release(ready, False)
         release(telegram, True)
         release(ready, True)
+        release(excluded, True)
         release(next_release, True)
         for target in (tracked, mixed, altered, original, prepared):
             release(target, False)
@@ -453,6 +459,7 @@ class DeployMonitorLockRegression(unittest.TestCase):
             release(active, False)
             self.assertEqual(path.read_bytes(), b"uncommitted change")
             path.write_bytes(original_bytes)
+        release(ready, True)
         release(telegram, True)
         release(active, True)
         release(original, False)
@@ -517,3 +524,4 @@ def load_tests(loader, tests, pattern):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
