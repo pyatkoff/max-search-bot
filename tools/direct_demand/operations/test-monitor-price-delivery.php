@@ -49,6 +49,37 @@ $oldHold=['reason'=>'partial_write_or_readback_unavailable','operation'=>$oldOpe
 hook_need(delivery_independent_original_proof($tv,$oldHold,$oldChild)===$oldEpoch,'max_only_partial_blocks_telegram');
 $oldHold['reason']='unconfirmed_provider_attempt_unchanged';
 hook_need(delivery_independent_original_proof($tv,$oldHold,$oldChild)===$oldEpoch,'max_only_unknown_blocks_telegram');
+// Actual residual class: MAX zero-write window closure plus fully verified Telegram.
+$mixed=$oldChild;
+$maxPlan=$mixed['posts'][0]['plan'];
+$oldOffer=$price;$oldOffer['record_id']=$oldRecord;$oldOffer['observed_at']=gmdate('c',$oldEpoch-120);
+$tgPlan=['platform'=>'telegram','post_url'=>$row['posts']['telegram'],'message_id'=>$existingMid,
+    'publication_id'=>10,'old_version_id'=>1,'text'=>'price','photo_signature'=>'photo','monitor_price'=>$oldOffer];
+$tgReceipt=['platform'=>'telegram','post_url'=>$row['posts']['telegram'],'message_id'=>$existingMid,
+    'publication_id'=>10,'previous_version_id'=>1,'version_id'=>2,'text_sha256'=>hash('sha256','price'),
+    'photo_signature'=>'photo','body_photo_button_verified'=>true,'existing_message_reused'=>true,'monitor_price'=>$oldOffer];
+$mixed['posts']=[
+    ['state'=>'max_edit_window_closed','plan'=>$maxPlan,'provider_write_attempts'=>0,'created_ms'=>($oldEpoch-8*86400)*1000,'checked_ms'=>$oldEpoch*1000],
+    ['state'=>'confirmed','plan'=>$tgPlan,'provider_write_attempts'=>1,'edit_request_start_ms'=>($oldEpoch-60)*1000,'receipt'=>$tgReceipt]];
+$mixedHold=$oldHold;$mixedHold['reason']='partial_write_or_readback_unavailable';
+$mixedHold['evidence_sha256']=monitor_hook_attempt_evidence_hash($mixed);
+hook_need(delivery_independent_original_proof($tv,$mixedHold,$mixed)===$oldEpoch,'closed_max_confirmed_telegram_blocks_new');
+hook_need(delivery_distinct_observation($mixedHold,$oldEpoch,$price),'new_record_blocked');
+hook_need(!delivery_distinct_observation($mixedHold,$oldEpoch,$oldOffer),'old_record_replayed');
+foreach(['state'=>'provider_response_recorded','receipt'=>null] as $k=>$v){
+    $bad=$mixed;$bad['posts'][1][$k]=$v;$h=$mixedHold;$h['evidence_sha256']=monitor_hook_attempt_evidence_hash($bad);
+    hook_need(delivery_independent_original_proof($tv,$h,$bad)===null,'unresolved_telegram_admitted');
+}
+foreach(['post_url'=>'https://t.me/anytour/1','message_id'=>'wrong','publication_id'=>11,'previous_version_id'=>2,
+    'version_id'=>1,'text_sha256'=>str_repeat('f',64),'photo_signature'=>'other','body_photo_button_verified'=>false,'existing_message_reused'=>false,
+    'monitor_price'=>['record_id'=>str_repeat('a',64)]] as $k=>$v){
+    $bad=$mixed;$bad['posts'][1]['receipt'][$k]=$v;$h=$mixedHold;$h['evidence_sha256']=monitor_hook_attempt_evidence_hash($bad);
+    hook_need(delivery_independent_original_proof($tv,$h,$bad)===null,'mismatched_mixed_receipt_admitted');
+}
+$bad=$mixed;$bad['posts'][0]=$oldChild['posts'][0];$h=$mixedHold;$h['evidence_sha256']=monitor_hook_attempt_evidence_hash($bad);
+hook_need(delivery_independent_original_proof($tv,$h,$bad)===null,'possibly_written_max_admitted_as_closed');
+$bad=$mixed;$bad['posts'][1]['receipt']['version_id']=3;
+hook_need(delivery_independent_original_proof($tv,$mixedHold,$bad)===null,'changed_mixed_evidence_admitted');
 $bad=$oldChild;$bad['posts'][0]['plan']['platform']='telegram';$bad['posts'][0]['plan']['post_url']=$row['posts']['telegram'];
 $badHold=$oldHold;$badHold['evidence_sha256']=monitor_hook_attempt_evidence_hash($bad);
 hook_need(delivery_independent_original_proof($tv,$badHold,$bad)===null,'unknown_telegram_admitted');
