@@ -24,6 +24,8 @@ foreach(['telegram-copy.php','telegram-anytour.php','telegram-roster.php','teleg
     if($name==='telegram-copy.php')$data=str_replace(hash('sha256',$catalogue),hash('sha256',$fixture),$data);
     file_put_contents($folder.'/'.$name,$data);
 }
+// Use one actual contract identity for both the staged route and original delivery code.
+symlink(__DIR__.'/monitor-price-contract.php',$folder.'/monitor-price-contract.php');
 require_once $folder.'/telegram-delivery-journal.php';
 require_once $folder.'/telegram-delivery-routes.php';
 require_once __DIR__.'/monitor-price-contract.php';

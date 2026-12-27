@@ -26,11 +26,14 @@ $receipt=['collector_run_id'=>'A','receipt_sha256'=>str_repeat('a',64),'deadline
 $cycle=['state'=>'started','collector_run_id'=>'A','native_receipt_sha256'=>$receipt['receipt_sha256']];
 foreach(['full','baseline','held','unknown_extension','cutoff','changed_receipt'] as $case){
     $rows=$case==='baseline'?$base:$full;
-    $state=['nightly_cycle'=>$cycle,'delivery_scanned'=>[$ids[0]=>['at'=>'2026-12-19T13:00:00+00:00']]];
+    $active=array_values(array_filter(array_column($rows,'tourvisor_hotel_id'),static fn($tv)=>!isset(monitor_price_owner_excluded()[$tv])));
+    queue_check(count($active)<count($rows)&&count($active)>0,'fixture no longer exercises owner exclusion');
+    $pivot=$active[0];
+    $state=['nightly_cycle'=>$cycle,'delivery_scanned'=>[$pivot=>['at'=>'2026-12-19T13:00:00+00:00']]];
     $reads=[];
     $out=['scanned_pairs'=>0,'held_pairs'=>0,'held_ids'=>[]];
     if(!in_array($case,['baseline','unknown_extension'],true))$out['feed55_admitted_pairs']=43;
-    if($case==='held')$state['holds'][$ids[0]]=['reason'=>'pending'];
+    if($case==='held')$state['holds'][$pivot]=['reason'=>'pending'];
     $policy=monitor_hook_pass_policy(true,count($rows),time());
     queue_check($policy['pair_limit']===1000,'normal write ceiling changed');
     if($case==='cutoff')$policy['admit_until']=time();
@@ -51,12 +54,13 @@ foreach(['full','baseline','held','unknown_extension','cutoff','changed_receipt'
         continue;
     }
     $seen=array_merge(...$reads);
-    $expected=array_column($rows,'tourvisor_hotel_id');
+    $expected=$active;
     if($case==='held')array_shift($expected);
+    queue_check(!array_filter($seen,static fn($tv)=>isset(monitor_price_owner_excluded()[$tv])),'excluded ID read');
     $last=end($seen);
     sort($expected);sort($seen);
     queue_check($out['scanned_pairs']===count($rows) && $seen===$expected,'roster truncated or duplicated');
-    queue_check($case==='held'? $out['held_ids']===[$ids[0]] : $last===$ids[0],'hold or rotation changed');
+    queue_check($case==='held'? $out['held_ids']===[$pivot] : $last===$pivot,'hold or rotation changed');
     queue_check(!$out['bounded_pass_stopped'] && !$out['channel_delivery']['max']['post_writes'],'unsafe exit');
 }
 echo "Registered 1043, 1000, hold, cutoff, changed receipt and FEED55 checks passed\n";
