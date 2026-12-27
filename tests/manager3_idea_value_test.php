@@ -497,6 +497,20 @@ $knownParticipation=$controlOnly();
 valueCheck(!empty($knownParticipation['history_only']) && $knownParticipation['value_rub']>0
     && $knownParticipation['value_rub']<500 && !isset($knownParticipation['priced']),
     'only independently verified recent participation counts across a navigation barrier');
+$pdo->exec("SAVEPOINT interrupted_turn");
+$notice=$at+600;
+$pdo->prepare("INSERT INTO messages VALUES(102,10,'outbound','system','Обращение принято','telegram',?,NULL,'notice')")
+    ->execute([json_encode(ConversationRecordClock::stamp([],$notice))]);
+$pdo->exec("INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',102,'telegram','10','10',89,'present')");
+$withNotice=[array_replace($rows[10],['latest_message_id'=>102])];
+$interrupted=static fn(int $id,int $t)=>$forecast($withNotice,[10=>['input_at'=>$t,
+    'evidence'=>['id'=>$id,'at'=>$t,'interest'=>'booking','trip'=>['budget'=>800000]]]],$at+9*86400)[10];
+valueCheck($interrupted(90,$at-120)===$knownParticipation,
+    'a system notice after navigation retains only independent participation without restarting its clock');
+valueCheck($interrupted(91,$at-120)===$neutral && $interrupted(90,$at-121)===$neutral
+    && $forecast($withNotice,[10=>[]],$at+9*86400)[10]===$neutral,
+    'an interrupted turn needs the exact earlier question and a bare handoff carries no prior signal');
+$pdo->exec("ROLLBACK TO interrupted_turn; RELEASE interrupted_turn");
 $pdo->exec("UPDATE messages SET text='changed' WHERE id=90");
 valueCheck($controlOnly()===$neutral,'an invalidated prior message cannot influence participation');
 $pdo->exec('ROLLBACK TO uncertain_author; RELEASE uncertain_author');
