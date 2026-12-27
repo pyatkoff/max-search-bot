@@ -154,16 +154,17 @@ function monitor_hook_prepare_history($stream,string $path,string $bundleSha,?in
 }
 
 /** The audited live XML prefix includes the complete history validator,
- * replay policy, TV1582 checks and cursor codec. A different prefix must
- * rebuild from the original journal. No reader accepts an old SHA directly. */
+ * replay policy, TV1582 checks and cursor codec. The reviewed READY-mode
+ * transition alters only the live renderer tuple and its embedded contract.
+ * Any other prefix must rebuild. No reader accepts an old SHA directly. */
 function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,string $installed):?array
 {
     $previous='262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e';
     if ($bundleSha===$previous || realpath($installed)!==$installed || !is_file($installed)) return null;
     $source=file_get_contents($installed,false,null,0,2000001);
     if (!is_string($source) || strlen($source)>2000000 || hash('sha256',$source)!==$bundleSha
-        || strpos($source,'function monitor_hook_prepare_history(')!==957987
-        || hash('sha256',substr($source,0,957987))!=='308943a87fd803b2b2b3b9e0064cf527226e8a0be4abb32d47634ffce988f6b9') return null;
+        || strpos($source,'function monitor_hook_prepare_history(')!==958581
+        || hash('sha256',substr($source,0,958581))!=='9815b0799b1e4890ec7dc8563440d0f2baeff1e14b9f839c58a270ca65825407') return null;
     $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);
     if ($history===null || $history['pin']['lines']<1 || $history['trailing_blank_lines']!==0) return null;
     return $prior;

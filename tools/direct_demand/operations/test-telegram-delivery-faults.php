@@ -119,7 +119,7 @@ final class TelegramDeliveryRoutes {
         $pending=array_keys($ads['pending']);
         $waiting=$pending?[]:[FICTIONAL_TV];
         $fresh=$waiting?[FICTIONAL_TV=>['offers'=>[['price'=>120000]]]]:[];
-        return compact('waiting','pending','fresh')+['done'=>[],'empty'=>[],'held'=>[],'unchanged'=>[]];
+        return compact('waiting','pending','fresh')+['done'=>[],'empty'=>[],'held'=>[],'unchanged'=>[],'unread'=>[]];
     }
     public static function order(array $queue,array $activity,array $deltas):array {return $queue;}
 }

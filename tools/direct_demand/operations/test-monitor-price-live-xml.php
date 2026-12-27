@@ -85,6 +85,8 @@ foreach($fixture as $path=>$data){
         static function()use(&$digests,$path){return "'".$path."'=>'".array_shift($digests)."'";},$contract,-1,$n);
     check($n===2&&$digests===[],'new_pin_required');
 }
+$readyReader=($combined?$fixture['services/HotelOfferFeed.php']:$other['services/HotelOfferFeed.php']).'/* READY source */';
+$contract=str_replace('bdc15a61aa9a7cab050daec3634e15cd29680d23e932b04bf3e54d0b653bfb91',hash('sha256',$readyReader),$contract);
 $source=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
 $start=strpos($source,'function hook_read(');
 $end=strpos($source,'function hook_journal(');
@@ -118,6 +120,7 @@ try{
         file_put_contents($path,$data);
     }
     check(monitor_price_live_max(),'live');
+    if($combined){file_put_contents('services/HotelOfferFeed.php',$readyReader);check(monitor_price_live_mode()==='both','exact_ready_live');file_put_contents('services/HotelOfferFeed.php',$readyReader.'!');rejects(fn()=>monitor_price_live_mode());file_put_contents('services/HotelOfferFeed.php',$fixture['services/HotelOfferFeed.php']);}
     check($render(0)===$files[0]&&$render(2)===$legacy[2],'max_frozen_telegram_identical');
     check(str_contains($render(1),$max)&&str_contains($render(1),'TG-new')&&!str_contains($render(1),'MAX-old-price'),'all_preserves_max');
     rejects(fn()=>monitor_price_render_feed(str_replace('startapp=tag','startapp=bad',$files[1]),[$update],$names[1],time()),

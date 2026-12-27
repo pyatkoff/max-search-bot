@@ -116,7 +116,7 @@ final class TelegramPricePreview
         tg279Need($telegram===$all && preg_match('~^[0-9a-f]{64}$~D',$revision)===1
             && ($telegram['revision']??null)===$revision && ($telegram['url']??null)===$s['url']
             && ($telegram['id']??null)==='tg_'.$s['tv'] && ($item['tourvisorHotelId']??null)===$s['tv'],'xml');
-        if(($item['state']??null)==='no_fresh_observation'){
+        if(in_array($item['state']??null,['no_fresh_observation','unread'],true)){
             tg279Need(($item['offers']??null)===[] && array_key_exists('price',$telegram)
                 && $telegram['price']===null && ($telegram['block']??null)==='','stale_xml');
             return null;
