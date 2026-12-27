@@ -1768,15 +1768,15 @@ function hook_native_promoted($lock, string $root, string $installed, Closure $c
  * The scheduler must supply a separately approved READY policy, not a native
  * standing grant. The verification command has no writer authority. */
 function hook_ready_cli(array $argv):void {
-    $verify=($argv[1]??null)==='--verify-ready';$started=time();
+    $verify=($argv[1]??null)==='--verify-ready';$scoped=($argv[1]??null)==='--ready-write-native-scoped';$started=time();
     $out=['ok'=>false,'mode'=>$verify?'telegram_ready_verification':'independent_ready_publication',
         'new_posts'=>0,'supplier_calls'=>0,'site_writes'=>0,'updated_pairs'=>0,'unchanged_pairs'=>0,
         'eligible_pairs'=>0,'held_pairs'=>0,'verified_ids'=>[],'eligible_ids'=>[],'unchanged_ids'=>[],
         'held_ids'=>[],'updates'=>[],'deferred'=>[],'scanned_pairs'=>0,'native_receipt_read'=>false];
     $lock=null;
     try{
-        hook_need($verify?count($argv)===2:(count($argv)===4
-            &&preg_match('/\A[a-f0-9]{40}\z/D',$argv[2])===1&&price_ready_pass_sha($argv[3])),
+        hook_need($verify?count($argv)===2:(count($argv)===($scoped?5:4)
+            &&preg_match('/\A[a-f0-9]{40}\z/D',$argv[2])===1&&price_ready_pass_sha($argv[3])&&(!$scoped||price_ready_pass_sha($argv[4]))),
             'hook_ready_argument_invalid');
         hook_need(getenv('ANYTOUR_MONITOR_COLLECTION_STARTED_AT')===false
             &&getenv('ANYTOUR_MONITOR_COLLECTOR_RUN_ID')===false,'hook_ready_native_identity_present');
@@ -1824,6 +1824,14 @@ function hook_ready_cli(array $argv):void {
             &&($state['telegram_ads']['scope']??null)===TelegramDeliveryRoutes::digest(),'hook_ready_scope_changed');
         $binding=['workflow_sha'=>$argv[2],'policy_sha256'=>$argv[3],
             'roster_sha256'=>price_ready_pass_scope($ids),'routes_sha256'=>TelegramDeliveryRoutes::digest()];
+        if($scoped){
+            $native='/var/www/anytoour/data/hotel-price-monitor/native-ready-writer';
+            foreach(['native_ready_writer.py','price_ready_relay.py'] as $name){$p=$native.'/'.$name;hook_need(realpath($p)===$p&&!is_link($p)&&is_file($p),'hook_ready_native_scope');}
+            $binding['source_scope_sha256']=$argv[4];
+            $binding['installed_bundle']=hash_file('sha256',__FILE__);
+            $binding['installed_writer']=hash_file('sha256',$native.'/native_ready_writer.py');
+            $binding['installed_relay']=hash_file('sha256',$native.'/price_ready_relay.py');
+        }
         $permit=static function(?array &$approval=null)use($binding):int {
             $main=hook_native_authority('main');$handoff=hook_native_authority('handoff');
             $until=price_ready_pass_permit($handoff,$main,$binding,time());
@@ -1862,7 +1870,7 @@ function hook_ready_cli(array $argv):void {
     $out['duration_seconds']=time()-$started;
     hook_output_and_exit($out,$lock);
 }
-if(in_array($argv[1]??null,['--ready-write','--verify-ready'],true)){
+if(in_array($argv[1]??null,['--ready-write','--ready-write-native-scoped','--verify-ready'],true)){
     hook_ready_cli($argv);
 }
 
