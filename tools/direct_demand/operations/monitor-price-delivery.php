@@ -689,6 +689,55 @@ function delivery_legacy_scope(array $state,array $row,array $receipt,?Closure $
     }catch(RuntimeException|TypeError $e){return null;}
 }
 
+/** Historical global hold with a proven MAX-only or no-write child.
+ * An uncertain MAX write is not replayed or cleared. It never grants a copy
+ * edit. Only a different new original Telegram operation may be admitted. */
+function delivery_independent_original_proof(int $tv,array $hold,array $child):?int {
+    try{
+        $why=monitor_hook_hold_reason($tv,$hold,$child);
+        if(($child['feed_binding']['tourvisor_hotel_id']??null)!==$tv
+            || ($child['complete']??false)!==false || ($child['configs']??null)!==[]
+            || isset($child['feed_operation']))return null;
+        if($why==='abandoned_before_write'){
+            if(($child['posts']??null)!==[])return null;
+            return monitor_hook_preflight_utc_time($hold['at']??null);
+        }
+        // The evidence hash validates exact operation, unique platform,
+        // planned URL, record and attempted write (or closed MAX window).
+        // A missing plan, any Telegram attempt or conflicting receipt is NOT
+        // evidence of an untouched Telegram post.
+        $posts=$child['posts']??null;
+        if(!is_array($posts)||count($posts)!==1)return null;
+        $post=array_values($posts)[0];
+        if(($post['plan']['platform']??null)!=='max')return null;
+        if(isset($post['receipt']) && (($post['receipt']['platform']??null)!=='max'
+            || ($post['receipt']['post_url']??null)!==($post['plan']['post_url']??null)))return null;
+        return monitor_hook_preflight_utc_time($hold['created_at']??null);
+    }catch(RuntimeException|TypeError|JsonException){return null;}
+}
+
+function delivery_independent_original_scope(array $state,array $row,array $receipt,Closure $route,?string &$gate):?int {
+    $tv=$row['tourvisor_hotel_id'];
+    $h=$state['holds'][$tv]??null;
+    if(in_array($tv,[630,1582,66860,68661],true)||!is_array($h)
+        || isset($state['pending'])||isset($state['feed_batch'])||isset($state['telegram_pending'][$tv])
+        ||isset($state['telegram_verify'][$tv])
+        ||!is_string($h['operation']??null)
+        ||($state['completed'][$tv]['operation']??null)===$h['operation'])return null;
+    $child=hook_journal($h['operation']);
+    if($child===null)return null;
+    $at=delivery_independent_original_proof($tv,$h,$child);
+    if($at===null)return null;
+    try{
+        $current=$route($row);
+        if($current['posts']!==$row['posts']
+            || !monitor_hook_receipt_feed_binding_matches($child['feed_binding'],$current))return null;
+        $start=monitor_hook_preflight_utc_time($receipt['collection_started_at']??null);
+        if($start===null||$at>=$start)return null;
+        $gate=null;return $at;
+    }catch(RuntimeException|TypeError|JsonException){return null;}
+}
+
 function delivery_distinct_observation(array $hold,int $at,array $price):bool {
     return monitor_price_time($price['observed_at'])>$at && monitor_price_operation($price)!==$hold['operation'];
 }
@@ -1078,7 +1127,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             delivery_confirm_xml($state,$lock,$out,$receipt['deadline']);
         },$out,'xml',0);
     }
-    $queue=[];$originals=[];$deferredXml=[];$maxOnly=[];$copyProofs=[];$completedOriginals=[];
+    $queue=[];$originals=[];$deferredXml=[];$maxOnly=[];$copyProofs=[];$completedOriginals=[];$independentOriginals=[];
     $roster=monitor_hook_order($roster,$state['delivery_scanned']??[]);
     // Reserve half the remaining window for Telegram. Neither provider is contacted by the XML writer.
     $cutoff=time()+intdiv(max(0,$until-time()),2);
@@ -1110,6 +1159,10 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                 if($at===null && $gate==='legacy_binding_unverified' && $liveXml && $xmlReady && $liveFeeds){
                     $at=delivery_legacy_copy_scope($state,$row,$receipt,$route,$gate);
                     if($at!==null)$legacyCopies[$tv]=true;
+                }
+                if($at===null && $liveXml && $xmlReady && $liveFeeds){
+                    $at=delivery_independent_original_scope($state,$row,$receipt,$route,$gate);
+                    if($at!==null)$independentOriginals[$tv]=true;
                 }
                 if($at===null){$scopeGates[$tv]=$gate??'legacy_gate_unknown';continue;}
                 $scoped[$tv]=$at;
@@ -1156,7 +1209,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                         $spec=$liveXml && defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED
                             ? (TelegramCopyRoster::all()[$tv]??null) : null;
                         $pin=$spec===null?null:TelegramDeliveryRoutes::originalProof($spec,$state,$row['posts']['telegram'],$price,$original);
-                        if($pin!==null){
+                        if($pin!==null && !isset($independentOriginals[$tv])){
                             $copyProofs[$tv]=$pin;
                         }elseif(delivery_completed_current_telegram($row,$price,$original)){
                             // Accept the completed original for this read-only reconciliation.
@@ -1170,6 +1223,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                         }
                     }
                     $out['channel_delivery']['legacy_max_only'][]=$tv;
+                    if(isset($independentOriginals[$tv]))$out['channel_delivery']['independent_original_from_old_hold'][]=$tv;
                 }
                 $batch[$tv]=[$row,$snapshot,$price];
             }catch(Throwable $error){$out['deferred'][]=['tourvisor_hotel_id'=>$tv,'reason'=>delivery_reason($error)];}
@@ -1192,7 +1246,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                 },$out,'xml',$id);
                 // Only this pass: legacy scope, distinct observation, empty child,
                 // admitted pair and a live match. Never reconstruct from saved IDs.
-                if($matched && isset($scoped[$id]) && !isset($completedOriginals[$id]) && defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED
+                if($matched && isset($scoped[$id]) && !isset($independentOriginals[$id]) && !isset($completedOriginals[$id]) && defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED
                     && isset(TelegramCopyRoster::all()[$id])){
                     $maxOnly[$id]=['at'=>$scoped[$id],'origin'=>$native['posts']['telegram']??null,
                         'hold_hash'=>tg279Hash($state['holds'][$id]),'receipt'=>$receipt['receipt_sha256'],
