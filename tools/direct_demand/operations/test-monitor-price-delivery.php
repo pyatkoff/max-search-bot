@@ -580,6 +580,9 @@ require __DIR__.'/test-monitor-price-stale-public.php';
 require __DIR__.'/test-monitor-price-telegram-preflight.php';
 
 // An expired original may be terminalized only with full no-write prefix,
+$retireHotel=json_decode(file_get_contents(__DIR__.'/monitor-price-six-20261111-handoff.json'),true)['hotels'][0];
+$tv=(int)$retireHotel['tourvisorHotelId'];$row=array_column(json_decode(file_get_contents(__DIR__.'/monitor-price-hook-roster.json'),true)['rows'],null,'tourvisor_hotel_id')[$tv];
+$snapshot=$retireHotel['source'];$price=monitor_price_observation($snapshot,$tv,monitor_price_time($snapshot['generatedAt']));
 // exact original mark/route and a fresh old readback. Never count delivery.
 $expireAt=monitor_price_time($price['offer']['expiresAt'])+120;
 $emptyPending=['operation'=>monitor_price_operation($price),'manifest_hash'=>str_repeat('c',64),'receipt_sha256'=>str_repeat('d',64),
