@@ -122,7 +122,7 @@ final class Manager3IdeaValue
                     if ($cover && $item['profile_id'] === null) {
                         $base=self::baseline($item['stage'], $item['fresh'] && ($input['ready_to_book'] ?? false) === true,
                             $item['context']);
-                        $out[$id]=isset($item['reply_at']) && (!isset($item['review']) || isset($item['audit_offer']))
+                        $out[$id]=isset($item['reply_at'])
                             ? self::answered($item,$now) : self::adjust($base,$item,$now);
                     }
                     if ((!$item['fresh'] && !isset($item['review']) && !isset($item['reply_at'])) || $item['channel'] === 'website') continue;
@@ -225,6 +225,7 @@ final class Manager3IdeaValue
             }
         } elseif ($provisional && $current && isset($trip['budget'])) {
             $amount=$trip['budget'];
+            $extra['budgeted']=true;
         }
         if ($amount!==null && $amount>=10000 && $amount<=10000000) {
             $base=min(ModeledConversionDealValue::CAP,(int)round($amount*ModeledConversionDealValue::COMMISSION_RATE));
@@ -392,7 +393,10 @@ final class Manager3IdeaValue
                     && empty($origin['is_spam']) && !isset($origin['edited_at']) && !isset($reply['edited_at'])
                     && empty($reply['is_deleted']) && empty($reply['is_bot'])
                     && ($reply['project_key'] ?? 'anytour')==='anytour' && ($origin['project_key'] ?? 'anytour')==='anytour'
-                    && ($item['context'] || $action)) {
+                    && ($item['context'] || ($action && isset($item['profile_id'],$item['package_journal'])))
+                    && (!array_key_exists('_manager_reply_boundary',$reply)
+                        || (($reply['_manager_reply_boundary']['version'] ?? null)===1
+                            && ($action || ($reply['_manager_reply_boundary']['customer_message_id'] ?? null)===(int)$item['input_id'])))) {
                     if (isset($item['review']) && $packages[$id]['at']!==$replyAt) unset($item['review'],$item['options']);
                     $item['reply_at']=$replyAt;
                     if ($action) $item['button']=true;
@@ -404,13 +408,12 @@ final class Manager3IdeaValue
                         unset($item['review'],$item['options']);
                     } elseif (isset($packages[$id]['options']) && !isset($item['review'])) {
                         // Only the latest verified delivery. No contact window
-                        // is extended by this private, audit-only calculation.
+                        // is extended by this private calculation.
                         $offer=$packages[$id];
                         if ($offer['id']===(int)$item['latest_message_id'] && $offer['at']===$replyAt
                             && ($fit=Manager3TripFit::compare($item['context']['trip'],$offer['options'],$now))) {
                             $item['review']=$fit;
                             $item['options']=$offer['options'];
-                            $item['audit_offer']=true;
                         }
                     }
                 }
@@ -418,12 +421,56 @@ final class Manager3IdeaValue
             unset($item['input_meta'],$item['reply_meta']);
             $current[$id] = $item;
         }
+        $replies=array_filter($current,static fn($r)=>isset($r['reply_at']));
+        if ($replies) {
+            // A stored outbound row alone is not a delivery. Recheck the
+            // recipient's current owner and external send before using its
+            // interval. Withhold uplift across an unresolved booking history.
+            $sent=self::receipts($pdo,$replies,$mysql);
+            foreach (array_diff_key($replies,$sent) as $id=>$_) {
+                unset($current[$id]['reply_at'],$current[$id]['review']);
+                $current[$id]['context']=null;
+                $current[$id]['stage']='new';
+            }
+        }
         $tracked=array_filter($current,static fn($r)=>isset($r['package_journal']) && (isset($r['review']) || isset($r['reply_at'])));
         if ($tracked) {
             $ok=self::verifiedOffers($pdo,$tracked,$packages,$now,$mysql);
-            foreach (array_diff_key($tracked,$ok) as $id=>$_) unset($current[$id]['review'],$current[$id]['reply_at']);
+            foreach (array_diff_key($tracked,$ok) as $id=>$_) {
+                if (isset($current[$id]['reply_at'])) {
+                    $current[$id]['context']=null;
+                    $current[$id]['stage']='new';
+                }
+                unset($current[$id]['review'],$current[$id]['reply_at']);
+            }
         }
         return $current;
+    }
+
+    private static function receipts(PDO $pdo,array $replies,bool $mysql): array
+    {
+        $marks=implode(',',array_fill(0,count($replies),'?'));
+        $owner=$mysql ? 'CAST(c.manager_id AS BINARY)' : 'CAST(c.manager_id AS TEXT)';
+        $open=Manager3ReadAccess::openPredicate($pdo);
+        try {
+            $q=$pdo->prepare("SELECT c.id,m.id AS mid,c.manager_id FROM conversations c
+                JOIN messages m ON m.conversation_id=c.id AND m.channel=c.channel
+                WHERE m.id IN ($marks) AND m.direction='outbound' AND m.sender_type='manager'
+                  AND m.sender_id=$owner AND TRIM(m.external_message_id)<>'' AND $open AND c.status='manager'
+                  AND NOT EXISTS (SELECT 1 FROM messages later WHERE later.conversation_id=c.id AND later.id>m.id)
+                  AND NOT EXISTS (SELECT 1 FROM conversation_events e
+                      WHERE e.conversation_id=c.id AND e.event_type='tour_booking_record')");
+            $q->execute(array_column($replies,'latest_message_id'));
+            $out=[];
+            while ($r=$q->fetch(PDO::FETCH_ASSOC)) {
+                $item=$replies[$r['id']] ?? null;
+                if ($item && (int)$item['manager_id']===(int)$r['manager_id']
+                    && (int)$item['latest_message_id']===(int)$r['mid']) $out[$r['id']]=true;
+            }
+            return $out;
+        } catch (PDOException $unavailable) {
+            return [];
+        }
     }
 
     /** One bounded check for already journalled offers. A broken or superseded source
@@ -568,7 +615,7 @@ final class Manager3IdeaValue
                 $out[$id] = null;
             } elseif (!$money || $prediction['status']==='access_denied') {
                 continue;
-            } elseif (isset($item['reply_at']) && (!isset($item['review']) || isset($item['audit_offer']))) {
+            } elseif (isset($item['reply_at'])) {
                 $out[$id]=self::answered($item,$now);
             } elseif (isset($item['review'])) {
                 // This was an answered question. Use only its admitted evidence and the
@@ -578,6 +625,7 @@ final class Manager3IdeaValue
             } elseif (($money['status'] ?? null) === 'estimated' && is_int($money['value_rub'])) {
                 $saved = self::estimate($money['estimated_probability'], 'saved', $money['full_value_base_rub'])
                     + ['horizon_unix'=>strtotime($prediction['horizon_end_at'])];
+                if ($money['commission_estimate_rub']!==null) $saved['priced']=true;
                 $out[$id]=$cover ? self::adjust($saved,$item,$now,$money['commission_estimate_rub']===null) : $saved;
             } elseif ($cover && $prediction['status']==='insufficient_context' && $item['context']) {
                 $out[$id]=self::adjust(self::baseline('new',false,$item['context']),$item,$now);
@@ -601,8 +649,8 @@ final class Manager3IdeaValue
         $details=Manager3TripAnswers::read($pdo,$permitted,$turns);
         foreach ($permitted as $id=>$item) {
             $answers=$details[$id] ?? [];
-            if (isset($item['reply_at']) && (!isset($item['review']) || isset($item['audit_offer']))) {
-                if ($answers && isset($item['audit_offer'])) {
+            if (isset($item['reply_at'])) {
+                if ($answers && isset($item['review']) && !empty($item['options'])) {
                     $item['review']=Manager3TripFit::compare($item['context']['trip']+$answers,$item['options'],$now);
                 }
                 $out[$id]=self::answered($item,$now,$answers,$turns[$id] ?? 0);

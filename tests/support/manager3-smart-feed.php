@@ -246,7 +246,8 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         && !empty($projections[400]['priced']) && !empty($projections[402]['priced'])
         && $projections[400]['base_rub']===16100 && $projections[402]['base_rub']===16100
         && $projections[400]['value_rub']>$projections[402]['value_rub']
-        && !isset($projections[403]['priced']) && !isset($projections[404]['priced']));
+        && !isset($projections[403]['priced']) && !isset($projections[404]['priced'])
+        && empty($projections[403]['contextual']) && empty($projections[404]['contextual']));
     $seed(405,'working',2,'Подберите тур на двоих',null,$package);
     $seed(406,'working',1,'Подберите тур на двоих',null,str_replace('230','110',$package));
     $seed(407,'working',2,'Подберите тур на двоих',null,str_replace('12.01','19.12',$package));
@@ -337,10 +338,13 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         (int)$preceding[0]===1 && $partial['coverage']['positions']===[2] && $partial['dialogues']===[$byId[405]]);
     $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id=1");
     foreach(range(421,431) as $cid) $seed($cid,'working',1,'Подберите тур на двоих',null,$package);
+    // A lower ID would win an otherwise exact tie. Make its response slower.
+    $pdo->mutate("UPDATE messages SET metadata_json=".$pdo->quote($stamp($now-$day-6*3600))." WHERE id=42100");
     $ordered=array_map('strval',array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),'id'));
     $ten=$reader->inventory(2,$family,['cursor'=>$cursor,'limit'=>50]);
     preparedReplyCheck('Repeated reads recompute live order and stop at ten even with a larger inventory limit',
-        count($ordered)>10 && $ten['coverage']['positions']===range(1,10)
+        count($ordered)>10 && array_search('422',$ordered,true)<array_search('421',$ordered,true)
+        && $ten['coverage']['positions']===range(1,10)
         && array_column($ten['dialogues'],'dialogue_id')===array_slice($ordered,0,10));
     $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 421 AND 431");
     $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 405 AND 408");

@@ -17,7 +17,7 @@ final class Manager3IdeaReminders
             $id = $row['id'];
             $w = $work[$id] ?? null;
             // Scheduled contact, unanswered messages and contact restrictions all take precedence.
-            if (!$w || $w['restricted'] || $w['needed'] || $w['task_id'] !== null
+            if (!$w || $w['restricted'] || $w['needed'] || ($w['task_id'] !== null && $estimates===null)
                 || (int)$row['manager_id'] !== $actor || $row['status'] !== 'manager'
                 || !$row['customer_channel_id'] || !$row['latest_message_id']
                 || !in_array($row['lead_outcome'], [null,'open','won'], true)
@@ -26,10 +26,10 @@ final class Manager3IdeaReminders
         }
         if (!$quiet) return [];
         try {
-            // Reuse the same verified sends. The audit can value recent offers
+            // Reuse the same verified sends. The forecast can value recent offers
             // outside the reminder window without creating any contact action.
-            $audit=$estimates!==null;
-            $contacts = Manager3IdeaOutreach::read($pdo,$actor,$quiet,$now,$audit ? 0 : self::DAY,$audit);
+            $forecast=$estimates!==null;
+            $contacts = Manager3IdeaOutreach::read($pdo,$actor,$quiet,$now,$forecast ? 0 : self::DAY,$forecast);
             $eligible = array_intersect_key($quiet, $contacts);
             if (!$eligible) return [];
             $bookings = Manager3IdeaBookings::read($pdo, $actor, $eligible, $now);
@@ -41,11 +41,11 @@ final class Manager3IdeaReminders
         $today = (new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);
         $out = [];
         foreach ($eligible as $id=>$row) {
-            if ($audit && isset($contacts[$id]['package_rub']) && ($row['lead_outcome'] ?? null)!=='won'
+            if ($forecast && isset($contacts[$id]['package_rub']) && ($row['lead_outcome'] ?? null)!=='won'
                 && ($row['lead_stage_key'] ?? null)!=='won' && empty($bookings[$id]['active']) && empty($bookings[$id]['confirmed'])) {
                 $estimates[$id]=self::package($row,$contacts[$id]);
             }
-            if ($contacts[$id]['last_touch']>$now-self::DAY) continue;
+            if ($work[$id]['task_id']!==null || $contacts[$id]['last_touch']>$now-self::DAY) continue;
             $entry = self::choose($row, $contacts[$id], $bookings[$id] ?? [], $offers[$id] ?? null, $today, $now);
             if ($entry !== null) $out[$id] = $entry;
         }
@@ -141,7 +141,7 @@ final class Manager3IdeaReminders
         foreach ($rows as $row) {
             $id=(int)$row['id'];
             $w=$work[$id] ?? null;
-            if ($w && !$w['needed'] && !$w['restricted'] && $w['task_id']===null && $row['status']==='manager'
+            if ($w && !$w['needed'] && !$w['restricted'] && ($w['task_id']===null || $estimates!==null) && $row['status']==='manager'
                 && (int)$row['manager_id']!==$actor && (int)$row['manager_id']>0
                 && in_array($row['lead_outcome'],[null,'open'],true)
                 && !in_array($row['lead_stage_key'],['won','lost','booking'],true)) $eligible[$id]=$row;
@@ -151,7 +151,7 @@ final class Manager3IdeaReminders
             if ($estimates!==null && isset($contact['package_rub'])) {
                 $estimates[$id]=self::package($eligible[$id],$contact);
             }
-            if ($contact['last_touch']>$now-self::DAY || $contact['last_touch']<=$now-7*self::DAY) continue;
+            if ($work[$id]['task_id']!==null || $contact['last_touch']>$now-self::DAY || $contact['last_touch']<=$now-7*self::DAY) continue;
             $out[$id]=self::review($eligible[$id],$contact);
         }
         return $out;

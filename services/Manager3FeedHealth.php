@@ -82,7 +82,7 @@ final class Manager3FeedHealth
                     if (!empty($values[$id]['aged'])) ++$focus['aged'];
                     if ($values[$id]['source']!=='baseline' || !empty($values[$id]['contextual'])) $individual[$id]=true;
                     if (!empty($values[$id]['behavioural'])) $behavioural[$id]=true;
-                    if (!empty($values[$id]['priced']) || $values[$id]['base_rub']!==ModeledConversionDealValue::UNKNOWN_BASE) {
+                    if (!empty($values[$id]['priced']) || !empty($values[$id]['budgeted'])) {
                         $valued[$id]=true;
                     }
                     if (isset($values[$id]['days'])) $departures[$id]=true;
@@ -198,7 +198,7 @@ final class Manager3FeedHealth
         $activity=array_filter($inventory,static fn($r)=>$inWindow($r['active_at']) || $inWindow($r['customer_at']));
         $recent=array_intersect_key($activity,$eligible);
         $customers=array_filter($recent,static fn($r)=>$inWindow($r['customer_at']));
-        $answered=array_filter($recent,static fn($r)=>$r['answered']);
+        $answered=array_filter($recent,static fn($r)=>$r['answered'] && $inWindow($r['active_at']));
         $waiting=array_intersect_key($recent,$pending);
         $window=[
             'recent14_open'=>count($activity),'recent14_eligible'=>count($recent),

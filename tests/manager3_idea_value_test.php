@@ -148,8 +148,8 @@ valueCheck($all[10]===1750 && $all[11]===8333 && $all[12]===833 && $all[13]===83
     'stored percentage, cap and provisional price take precedence over Sol');
 $current = $forecast($rows,$inputs);
 valueCheck($pdo->calls===$count && count($current)===100
-    && $current[10]===$expected(0.083333,'saved',21000)
-    && $current[11]===$expected(0.083333,'saved',100000)
+    && $current[10]===($expected(0.083333,'saved',21000)+['priced'=>true])
+    && $current[11]===($expected(0.083333,'saved',100000)+['priced'=>true])
     && $current[12]===$expected(0.083333,'saved') && $current[13]===$expected(0.83,'sol'),
     'batch size does not change read count and all saved estimates expose their original horizon');
 valueCheck($forecast($one,$inputs,$now+2592000)===[10=>$neutral] && $forecast($one,$inputs,$now-1)===[10=>$neutral],
@@ -371,8 +371,11 @@ $pdo->exec('ROLLBACK TO interest; RELEASE interest');
 // Reproduce the gap outside the review window. Same current question, different
 // response times. No review, no new permission and no reuse of the frozen price.
 $pdo->exec('SAVEPOINT recent_dialogue');
+$pdo->exec("ALTER TABLE messages ADD COLUMN sender_id TEXT;
+    ALTER TABLE messages ADD COLUMN external_message_id TEXT;
+    CREATE TABLE conversation_events(conversation_id INTEGER,event_type TEXT)");
 $answerAt=$at+600;
-$send=$pdo->prepare("INSERT INTO messages VALUES(101,10,'outbound','manager','Отвечаю','telegram',?)");
+$send=$pdo->prepare("INSERT INTO messages VALUES(101,10,'outbound','manager','Отвечаю','telegram',?,'7','sent101')");
 $send->execute([json_encode(ConversationRecordClock::stamp([], $answerAt))]);
 $recentInputs=[10=>['evidence'=>['id'=>100,'at'=>$at,'interest'=>'request','trip'=>['min_nights'=>7,'max_nights'=>7]]]];
 $answered=static fn(int $t)=>$forecast($after,$recentInputs,$t)[10];
@@ -388,6 +391,31 @@ valueCheck($answered($at+9*86400)['value_rub']!==$recent['value_rub'],
 $pdo->prepare("UPDATE messages SET metadata_json=? WHERE id=101")->execute([json_encode(ConversationRecordClock::stamp([], $at-1))]);
 valueCheck($answered($at+9*86400)===$neutral,'a reversed answer does not create an individual signal');
 $pdo->prepare("UPDATE messages SET metadata_json=? WHERE id=101")->execute([json_encode(ConversationRecordClock::stamp([], $answerAt))]);
+$pdo->exec("UPDATE messages SET sender_id='8' WHERE id=101");
+valueCheck($answered($at+9*86400)===$neutral,'a different manager cannot supply a reply interval');
+$pdo->exec("UPDATE messages SET sender_id='7' WHERE id=101");
+$pdo->exec("SAVEPOINT action");
+$actionMeta=json_encode(ConversationRecordClock::stamp(['type'=>'callback'],$at));
+$pdo->prepare("UPDATE messages SET metadata_json=? WHERE id=100")->execute([$actionMeta]);
+$pdo->exec("UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,
+    '$.profile.observation_input.evidence',json('[]')) WHERE id=10");
+$actionHash=hash('sha256',json_encode(['inbound','customer',$question,$actionMeta],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+$pdo->exec("UPDATE modeled_conversion_stream_versions SET snapshot_json=json_set(snapshot_json,
+    '$.payload_sha256','$actionHash') WHERE id=30");
+$button=static fn()=>$forecast($after,[],$at+9*86400)[10];
+valueCheck($button()===$neutral,'a callback needs a complete receipt journal');
+$replyHash=hash('sha256',json_encode(['outbound','manager','Отвечаю',json_encode(ConversationRecordClock::stamp([],$answerAt))],
+    JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+$receipt=array_replace($deliveredSnapshot,['payload_sha256'=>$replyHash,'source_created_at_unix'=>$answerAt]);
+$pdo->exec("INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',101,'telegram','10','10',88,'present')");
+$pdo->prepare("INSERT INTO modeled_conversion_stream_versions VALUES(88,'anytour','message',101,1,?,?)")
+    ->execute([$answerAt+1,json_encode($receipt)]);
+$observed=$button();
+valueCheck(!empty($observed['behavioural']) && $observed['base_rub']===10000 && !isset($observed['priced']),
+    'a verified callback exchange contributes behaviour only, never the older price');
+$pdo->exec("UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=101");
+valueCheck($button()===$neutral,'a withdrawn reply invalidates the interval');
+$pdo->exec('ROLLBACK TO action; RELEASE action');
 $pdo->exec("UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,'$.access_status','denied') WHERE id=10");
 valueCheck($answered($at+9*86400)===$neutral,'answered dialogues cannot bypass a denied profile');
 $pdo->exec('ROLLBACK TO recent_dialogue; RELEASE recent_dialogue');
