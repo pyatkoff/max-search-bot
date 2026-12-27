@@ -222,21 +222,21 @@ final class Manager3IdeaValue
         $activity=$item['activity'];
         $age=$now-(int)$item['input_at'];
         $role=$activity['role'];
-        $direct=!$activity['button'] && in_array($role,['ai','customer'],true) && $age<=self::ACTIVITY_WINDOW;
+        // Only Manager3IdeaSignals can bind a handoff to an input. An
+        // arbitrary later AI message can never grant access to trip facts.
+        $direct=$item['fresh'] && !$activity['button'] && in_array($role,['ai','customer'],true)
+            && $age<=self::ACTIVITY_WINDOW;
         $context=$direct ? $item['context'] : null;
         $kind=$context['interest'] ?? null;
         $trip=($context['trip'] ?? [])+($direct ? $answers : []);
         $facts=isset($trip['min_nights']) || isset($trip['budget']) || isset($trip['from']) || isset($trip['target']);
-        if (!$kind && $facts) $kind='request';
+        if (!$kind && (isset($trip['adults'],$trip['min_nights']) || isset($trip['budget'])
+            || isset($trip['destination'],$trip['from']))) $kind='request';
         $base=self::general();
         if ($context) {
             $item['context']=['trip'=>$trip,'interest'=>$kind,'age'=>$age];
             $base=self::baseline('new',false,$item['context']);
-            if ($facts && $age<7*86400) {
-                // Allow the verified request itself, never a prior probability.
-                $item['fresh']=true;
-                $base=self::adjust($base,$item,$now);
-            }
+            if ($kind!==null && $facts && $age<7*86400) $base=self::adjust($base,$item,$now);
         }
         // Model the specific last action and the customer's participation.
         // A system notice cannot restart the customer's clock. An unanswered
@@ -263,7 +263,7 @@ final class Manager3IdeaValue
         $p=round(min($age>=7*86400 ? 0.025 : 1.0,$factor*$p/(1-$p+$factor*$p)),6);
         unset($base['aged']);
         $out=self::estimate($p,'baseline',$base['base_rub'])+['contextual'=>true]+$base;
-        if ($kind===null && !$facts) $out['behavioural']=true;
+        if ($kind===null) $out['behavioural']=true;
         return $out;
     }
 
@@ -515,8 +515,6 @@ final class Manager3IdeaValue
                             $item['button']=true;
                             $item['metadata_only']=true;
                             $item['context']=null;
-                        } elseif ($role==='ai' && $at>=$now-self::ACTIVITY_WINDOW) {
-                            $item['context']=['interest'=>$hint['interest'] ?? null,'age'=>$now-$at,'trip'=>$hint['trip'] ?? []];
                         }
                     }
                 }

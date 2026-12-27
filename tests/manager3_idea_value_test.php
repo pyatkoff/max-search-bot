@@ -419,9 +419,18 @@ $pdo->exec("UPDATE messages SET sender_id='7' WHERE id=101");
 $pdo->exec("SAVEPOINT handoff_tail");
 $pdo->exec("UPDATE messages SET sender_type='ai' WHERE id=101");
 $handoff=$answered($at+9*86400);
-valueCheck(!empty($handoff['contextual']) && $handoff['base_rub']===10000 && !isset($handoff['priced'])
+valueCheck(!empty($handoff['behavioural']) && $handoff['base_rub']===10000 && !isset($handoff['priced'])
     && $handoff['value_rub']>0 && $handoff['value_rub']<250,
-    'an automated handoff retains the current verified request without borrowing the earlier frozen amount');
+    'a generic AI tail counts only participation without borrowing the earlier frozen amount');
+$earlierBudget=$recentInputs;
+$earlierBudget[10]['evidence']['trip']['budget']=900000;
+valueCheck($forecast($after,$earlierBudget,$at+3600)[10]['base_rub']===10000,
+    'an unrelated AI message cannot revive the price of an earlier request');
+$interaction=new ReflectionMethod(Manager3IdeaValue::class,'interaction');
+$justDate=$interaction->invoke(null,['input_at'=>$at,'activity'=>['at'=>$at,'role'=>'customer','button'=>false],
+    'fresh'=>true,'context'=>['age'=>240,'interest'=>null,'trip'=>['from'=>$departure,'until'=>$departure]]],$now,[],1);
+valueCheck($justDate['value_rub']<500 && !empty($justDate['behavioural']) && !isset($justDate['days']),
+    'a bare date cannot acquire booking urgency or the request prior');
 $pdo->exec("UPDATE messages SET sender_type='system' WHERE id=101");
 $notice=$answered($at+9*86400);
 valueCheck(!empty($notice['behavioural']) && $notice['value_rub']<$handoff['value_rub']
