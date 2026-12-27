@@ -7,10 +7,11 @@
     "resources/max2-common-v2/canonical-map-v1055.json": "c5ee090912b5e20402a46b79294137ef3045a02b1dd37abf4a1f9cb5fae50172",
     "resources/max2-common-v2/catalog-reader-admission.json": "930ea93a6b71eefa5be8ed8dbac9399954f32a8c9611413111b8cf54e0e77b63",
     "resources/max2-common-v2/sidecar-admission.json": "0adba48cf79defdf7fc83db3ea3e7126c4e578594b601a6df3b7e2014335e1ba",
+    "resources/max2-common-v2/supplement-v190.json": "43dd34639f81d6adf4d820268de1f0f6f202cc6abf0308c793218a989a31c044",
     "resources/max2-common-v2/supplement-v267.json": "5afa5de04fd24e4cbef59e5b4eba687e38f6da5465c6bd88f1fb9f4bd3b0db1e",
     "services/Max2CommonCatalogEvidenceV2.php": "142a9fdfc23918b571df0193f475674eb4f679e00fa94efd8c2a8563486f20e6",
     "services/Max2CommonEntryCaptureV2.php": "7a60c3b51b1c120bfe7ad66bf59149248786195e92fa791537c871481145738a",
-    "services/Max2CommonEntryEvidenceV2.php": "0496c63c852b9951ea3426add12179de8f2eb3d1eaf224af05368baf3593b8b9",
+    "services/Max2CommonEntryEvidenceV2.php": "e91757b8d38182cecbba315c5fb04e32553fb5e2f795e2168679f91cf3214087",
     "services/Max2CommonFrameV2.php": "67153e1a1fee15b941263ff5d7d243a772acdd8f32fa3f8da94eea01ece540e8",
     "services/Max2CommonIdentityReadV2.php": "ee6445f61424aa27fe717b0a031e085cd24e684f656d19359cf61af18392d18a",
     "services/Max2CommonMessageCaptureV2.php": "bae6fbfe25ae2a8acd1751b25168e5c6f1dd8ab39f89bd39fb09320102f1133d",
@@ -58,7 +59,7 @@
     }
   ],
   "files": {
-    "tests/max2_common_v2/binding/tests/binding.php": "b9cb7f7cd55e08ff6792692c464712a3583ae991d937c3cf5448ad222efaea00",
+    "tests/max2_common_v2/binding/tests/binding.php": "2adedd3a37729f09565804e0059eb421612bffd3621fac5c81df782b3528c44d",
     "tests/max2_common_v2/binding/tests/capture.php": "bde39045f31ddbdac1392de9d53edec88548406c4226b7394318361944490ceb",
     "tests/max2_common_v2/binding/tests/support.php": "7245f92ac5e9d64e370942aa6f121739988faac7db2e6dbf5124934496abf5b0",
     "tests/max2_common_v2/defaults/reference/canonical-price-fixtures.json": "43b70216daea96f1014bde3334643275e1047d28d4883395f54e2d34d1a42183",
