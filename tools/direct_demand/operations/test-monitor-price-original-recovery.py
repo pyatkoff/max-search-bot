@@ -22,7 +22,7 @@ subprocess.run(['php','test-monitor-price-live-xml.php','--telegram'],check=True
 # The separate CLI entrypoints must refuse malformed authority before touching
 # the application or journal; these tests have no server or credentials.
 import json
-for args in (['--ready-write','bad','bad'],['--verify-ready','unexpected']):
+for args in (['--ready-write','bad','bad'],['--ready-write-native-scoped','bad','bad','bad'],['--ready-write-native-scoped','bad','bad'],['--verify-ready','unexpected']):
     run=subprocess.run(['php',str(Path(sys.argv[1]).resolve()),*args],capture_output=True,text=True,check=False)
     assert run.returncode==2 and run.stdout.startswith('MONITOR_POST_FEED_RESULT='),run.stdout
     result=json.loads(run.stdout.split('=',1)[1])
