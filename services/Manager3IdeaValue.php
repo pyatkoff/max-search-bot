@@ -8,6 +8,7 @@ require_once __DIR__.'/ModeledConversionDealValue.php';
 require_once __DIR__.'/ModeledConversionValueRegistry.php';
 require_once __DIR__.'/ModeledConversionStream.php';
 require_once __DIR__.'/SolAssessment.php';
+require_once __DIR__.'/Manager3TripFit.php';
 
 /** Private ranking only. Never return the amounts or the underlying forecasts to the browser. */
 final class Manager3IdeaValue
@@ -27,7 +28,7 @@ final class Manager3IdeaValue
     /**
      * Caller admits the rows. Context can refine a heuristic without making it a saved prediction.
      * @param array<int,true>|null $settled Only verified known outcomes and observed payment holds.
-     * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int,contextual?:true,aged?:true,priced?:true}>
+     * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int,contextual?:true,aged?:true,priced?:true,fit?:string,days?:int}>
      */
     public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now, ?array &$settled=null, array $packages=[]): array
     {
@@ -117,21 +118,18 @@ final class Manager3IdeaValue
                     }
                     if ($item['excluded']) continue;
                     if ($cover && $item['profile_id'] === null) {
-                        $out[$id] = self::baseline($item['stage'], $item['fresh'] && ($input['ready_to_book'] ?? false) === true,
+                        $base=self::baseline($item['stage'], $item['fresh'] && ($input['ready_to_book'] ?? false) === true,
                             $item['context']);
-                        if (isset($item['package_rub'])) {
-                            $base=min(ModeledConversionDealValue::CAP,
-                                (int)round($item['package_rub']*ModeledConversionDealValue::COMMISSION_RATE));
-                            $out[$id]=self::estimate($out[$id]['probability'],'baseline',$base)+['contextual'=>true,'priced'=>true];
-                        }
+                        $out[$id]=self::adjust($base,$item,$now);
                     }
-                    if (!$item['fresh'] || $item['channel'] === 'website') continue;
+                    if ((!$item['fresh'] && !isset($item['review'])) || $item['channel'] === 'website') continue;
                     if ($item['profile_id'] !== null) {
                         $profiles[$id] = $item;
                         continue;
                     }
-                    $value = self::fallback($input);
-                    if ($value !== null) $out[$id] = $value;
+                    if ($item['fresh'] && ($value=self::fallback($input))!==null) {
+                        $out[$id]=$cover ? self::adjust($value,$item,$now) : $value;
+                    }
                 }
                 if ($profiles) {
                     foreach (self::saved($pdo, $profiles, $inputs, $now, $cover) as $id=>$value) {
@@ -154,6 +152,66 @@ final class Manager3IdeaValue
         $sol = $input['sol'] ?? null;
         if (!is_array($sol) || !SolAssessment::valid($sol)) return null;
         return self::estimate($sol['purchase_30d_pct'] / 100, 'sol');
+    }
+
+    /** A private projection for this read. Never rewrite a frozen prediction or its horizon.
+     *  Expert odds factors are bounded assumptions until there are matched outcomes. */
+    private static function adjust(array $forecast,array $item,int $now,bool $provisional=true): array
+    {
+        $context=$item['context'];
+        if (!$context || $context['age']>=7*86400 || in_array($context['interest'],
+            ['decline','pause','price','ping','courtesy'],true)) return $forecast;
+        $trip=$context['trip'];
+        $option=$item['review'] ?? [];
+        $amount=$option['amount'] ?? null;
+        $base=$forecast['base_rub'];
+        $odds=1.0;
+        $extra=[];
+        if ($amount!==null) {
+            $extra['priced']=true;
+            // A quote above a stated total ceiling is not evidence that the customer will pay more.
+            if (isset($option['fit'])) {
+                $amount=min($amount,$trip['budget'] ?? $amount);
+                $extra['fit']=$option['fit'];
+                $odds*=match ($option['fit']) {
+                    'match'=>1.25, 'partial'=>0.80, 'mismatch'=>0.50, default=>1.0,
+                };
+            }
+        } elseif ($provisional && $item['fresh'] && isset($trip['budget'])) {
+            $amount=$trip['budget'];
+        }
+        if ($amount!==null && $amount>=10000 && $amount<=10000000) {
+            $base=min(ModeledConversionDealValue::CAP,(int)round($amount*ModeledConversionDealValue::COMMISSION_RATE));
+        }
+        // A cheap but unsuitable last-minute alternative cannot create urgency on a distant request.
+        $departure=$trip['from'] ?? $trip['target'] ?? $option['departure'] ?? null;
+        if ($departure!==null && ($option || ($item['fresh'] && $context['interest']!==null))) {
+            $today=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0)->getTimestamp();
+            $left=intdiv($departure-$today,86400);
+            if ($left<0 && ($trip['until'] ?? $trip['target_until'] ?? 0)>=$today) $left=0;
+            $extra['days']=$left;
+            $timeFactor=match (true) {
+                $left<0=>0.1, $left<=7=>1.60, $left<=14=>1.35, $left<=30=>1.15,
+                $left<=60=>1.0, $left<=90=>0.90, default=>0.65,
+            };
+            $outside=isset($option['departure'],$trip['from'])
+                && ($option['departure']<$trip['from'] || $option['departure']>$trip['until']);
+            $odds*=$outside ? min(1.0,$timeFactor) : $timeFactor;
+        }
+        if (!empty($option['wrong_destination'])) {
+            // A high price for another country is not this customer's budget.
+            $base=min($base,ModeledConversionDealValue::UNKNOWN_BASE);
+            $odds=min($odds,0.25);
+        }
+        if (!$extra && $amount===null) return $forecast;
+        $p=$forecast['probability'];
+        $p=round(($odds*$p)/(1-$p+$odds*$p),6);
+        $adjusted=self::estimate($p,$forecast['source'],$base)+$forecast;
+        if ($forecast['source']==='baseline') {
+            unset($adjusted['aged']);
+            $adjusted['contextual']=true;
+        }
+        return $adjusted+$extra;
     }
 
     /** Latest version and scope denial for native conversations alias c, shared by live and offline reads. */
@@ -186,9 +244,9 @@ final class Manager3IdeaValue
         // Select the latest version BEFORE checking validity. Never resurrect an older
         // trip when the new profile is denied, unpriced, corrupt or not yet processed.
         [$profileId,$denied] = self::profileScopeSql($mysql);
-        $blockedPackage=$packages ? "EXISTS (SELECT 1 FROM modeled_conversion_profile_sources y
-            WHERE y.project_key='anytour' AND y.source_kind='message' AND y.source_id=t.id AND y.source_status<>'present')" : '0';
-        $latest = "$profileId AS profile_id, $blockedPackage AS package_excluded,
+        $journal=$packages ? "(SELECT y.journal_id FROM modeled_conversion_profile_sources y
+            WHERE y.project_key='anytour' AND y.source_kind='message' AND y.source_id=t.id)" : 'NULL';
+        $latest = "$profileId AS profile_id, $journal AS package_journal,
             (EXISTS (SELECT 1 FROM modeled_conversion_profile_sources x WHERE x.project_key='anytour'
                 AND x.source_kind='message' AND x.source_id=s.id AND x.source_status<>'present')
              OR $denied) AS excluded";
@@ -227,7 +285,7 @@ final class Manager3IdeaValue
                     || ($probe->getCode() !== '42S02' && !str_contains($probe->getMessage(),'no such table:'))) throw $probe;
                 $bothMissing = true;
             }
-            $q = $pdo->prepare(str_replace('__PROFILE__', 'NULL AS profile_id,0 AS package_excluded,'.($bothMissing ? '0' : '1').' AS excluded', $sql));
+            $q = $pdo->prepare(str_replace('__PROFILE__', 'NULL AS profile_id,NULL AS package_journal,'.($bothMissing ? '0' : '1').' AS excluded', $sql));
             $q->execute($params);
         }
         $current = [];
@@ -251,21 +309,74 @@ final class Manager3IdeaValue
             $item['context'] = null;
             if ($cover && $matches && ($verified || (!$hasSignal && $item['manager_tail'] && $item['status']==='manager'))
                 && ($hint['id'] ?? null) === $messages[$id] && ($hint['at'] ?? null) === $at) {
-                $item['context'] = ['interest'=>$hint['interest'] ?? null,'age'=>$now-$at];
+                $item['context'] = ['interest'=>$hint['interest'] ?? null,'age'=>$now-$at,'trip'=>$hint['trip'] ?? []];
                 // A delivered private review cannot change another turn, a
                 // denied source or any saved prediction. No price goes on the wire.
                 $package=$packages[$id] ?? null;
-                if ($package && !$hasSignal && !$item['package_excluded'] && $item['manager_tail'] && $item['status']==='manager'
+                if ($package && !$hasSignal && !$item['excluded'] && $item['manager_tail'] && $item['status']==='manager'
                     && $package['id']===(int)$item['latest_message_id'] && $package['at']>=$at
                     && $package['at']<=$now-86400 && $package['at']>$now-7*86400
                     && $at>$now-ModeledConversionSemanticPrediction::HORIZON_SECONDS
                     && is_int($package['rub']) && $package['rub']>=10000 && $package['rub']<=10000000) {
-                    $item['package_rub']=$package['rub'];
+                    $match=isset($package['options']) ? Manager3TripFit::compare($item['context']['trip'],$package['options'],$now)
+                        : ['amount'=>$package['rub']];
+                    if ($match) $item['review']=$match;
                 }
             }
             $current[$id] = $item;
         }
+        $tracked=array_filter($current,static fn($r)=>isset($r['review'],$r['package_journal']));
+        if ($tracked) {
+            $ok=self::verifiedOffers($pdo,$tracked,$packages,$now,$mysql);
+            foreach (array_diff_key($tracked,$ok) as $id=>$_) unset($current[$id]['review']);
+        }
         return $current;
+    }
+
+    /** One bounded check for already journalled offers. A broken or superseded source
+     *  withholds its price without affecting the other inbox rows or granting contact. */
+    private static function verifiedOffers(PDO $pdo,array $tracked,array $packages,int $now,bool $mysql): array
+    {
+        if (!$mysql) new ModeledConversionStream($pdo);
+        $hash=ModeledConversionStream::payloadHashSql($mysql,'message');
+        $marks=implode(',',array_fill(0,count($tracked),'?'));
+        $doc="CASE WHEN JSON_VALID(j.snapshot_json) THEN j.snapshot_json ELSE '{}' END";
+        $fields=[];
+        foreach (['source_status','payload_status','source_id','source_kind','project_key','platform','customer_key',
+            'conversation_id','source_created_at_unix','payload_sha256'] as $name) {
+            $value="JSON_EXTRACT($doc,'$.$name')";
+            $fields[]=($mysql ? "JSON_UNQUOTE($value)" : $value)." AS $name";
+        }
+        try {
+            $q=$pdo->prepare("SELECT s.conversation_id cid,y.journal_id,y.platform channel,y.customer_key customer,
+                y.conversation_id scope_id,j.observed_at_unix,$hash digest,".implode(',',$fields)."
+                FROM messages s JOIN modeled_conversion_profile_sources y ON y.project_key='anytour'
+                    AND y.source_kind='message' AND y.source_id=s.id AND y.source_status='present'
+                JOIN modeled_conversion_stream_versions j ON j.id=y.journal_id AND j.project_key=y.project_key
+                    AND j.source_kind=y.source_kind AND j.source_id=s.id
+                WHERE s.id IN ($marks) AND s.sender_type='manager' AND s.direction='outbound'
+                    AND NOT EXISTS (SELECT 1 FROM modeled_conversion_stream_versions v WHERE v.project_key=j.project_key
+                        AND v.source_kind=j.source_kind AND v.source_id=j.source_id AND v.version_no>j.version_no)");
+            $q->execute(array_column($tracked,'latest_message_id'));
+            $ok=[];
+            while ($r=$q->fetch(PDO::FETCH_ASSOC)) {
+                $id=(int)$r['cid'];
+                $item=$tracked[$id] ?? null;
+                if (!$item || (string)$item['package_journal']!==(string)$r['journal_id']
+                    || $r['source_status']!=='present' || $r['payload_status']!=='copied'
+                    || $r['project_key']!=='anytour' || $r['source_kind']!=='message'
+                    || (string)$r['source_id']!==(string)$item['latest_message_id']
+                    || $r['channel']!==$item['channel'] || $r['platform']!==$item['channel']
+                    || (string)$r['customer']!==(string)$item['customer_id'] || (string)$r['customer_key']!==(string)$item['customer_id']
+                    || (string)$r['scope_id']!==(string)$id || (string)$r['conversation_id']!==(string)$id
+                    || (int)$r['source_created_at_unix']!==$packages[$id]['at'] || (int)$r['observed_at_unix']>$now
+                    || (int)$r['observed_at_unix']<$packages[$id]['at'] || $r['digest']!==$r['payload_sha256']) continue;
+                $ok[$id]=true;
+            }
+            return $ok;
+        } catch (PDOException $missingJournal) {
+            return [];
+        }
     }
 
     private static function saved(PDO $pdo, array $profiles, array $inputs, int $now, bool $cover): array
@@ -329,13 +440,15 @@ final class Manager3IdeaValue
                 || strtotime($prediction['profile_prediction_at']) !== (int)$row['observed_at_unix']
                 || strtotime($prediction['frozen_at']) > $now) continue;
             if ($row['journal_id'] === null) {
+                if (!$item['fresh']) continue;
                 // A new question can reach Sol before the next analytical tick. Only
                 // the fresh Sol input qualifies, never the older price or probability.
                 if ($prediction['status']==='predicted' && strtotime($prediction['frozen_at']) < (int)$item['input_at']) {
                     $value = self::fallback($inputs[$id] ?? []);
-                    if ($value !== null) $out[$id] = $value;
-                    elseif ($cover) $out[$id] = self::baseline('new', ($inputs[$id]['ready_to_book'] ?? false) === true,
-                        $item['context']);
+                    if ($cover) {
+                        $base=$value ?? self::baseline('new', ($inputs[$id]['ready_to_book'] ?? false) === true,$item['context']);
+                        $out[$id]=self::adjust($base,$item,$now);
+                    } elseif ($value !== null) $out[$id] = $value;
                 }
                 continue;
             }
@@ -345,9 +458,19 @@ final class Manager3IdeaValue
             $money = ModeledConversionDealValue::saved($packet);
             if ($prediction['status']==='known_outcome' || ($money['payment_hold_observed'] ?? false)) {
                 $out[$id] = null;
+            } elseif (!$money || $prediction['status']==='access_denied') {
+                continue;
+            } elseif (isset($item['review'])) {
+                // This was an answered question. Use only its admitted evidence and the
+                // confirmed new itinerary, never a saved price or probability for the old turn.
+                $base=self::baseline('offer_sent',false,$item['context']);
+                $out[$id]=self::adjust($base,$item,$now);
             } elseif (($money['status'] ?? null) === 'estimated' && is_int($money['value_rub'])) {
-                $out[$id] = self::estimate($money['estimated_probability'], 'saved', $money['full_value_base_rub'])
+                $saved = self::estimate($money['estimated_probability'], 'saved', $money['full_value_base_rub'])
                     + ['horizon_unix'=>strtotime($prediction['horizon_end_at'])];
+                $out[$id]=$cover ? self::adjust($saved,$item,$now,$money['commission_estimate_rub']===null) : $saved;
+            } elseif ($cover && $prediction['status']==='insufficient_context' && $item['context']) {
+                $out[$id]=self::adjust(self::baseline('new',false,$item['context']),$item,$now);
             }
         }
         return $out;

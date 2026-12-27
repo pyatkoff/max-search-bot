@@ -1,0 +1,227 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/NightsParser.php';
+require_once __DIR__.'/BudgetParser.php';
+require_once __DIR__.'/DestinationHintService.php';
+
+/** One admitted customer turn and complete, already verified offers. No CRM mutation or text retention. */
+final class Manager3TripFit
+{
+    private const MONTHS = 'января февраля марта апреля мая июня июля августа сентября октября ноября декабря';
+
+    private const APPROX = '(?:примерно|ориентировочно|приблизительно|около|где-то)';
+
+    /** @return array{from?:int,until?:int,target?:int,target_until?:int,min_nights?:int,max_nights?:int,budget?:int} */
+    public static function request(string $text,int $at): array
+    {
+        if ($at<946684800 || $at>4102444800 || $text==='' || strlen($text)>4096 || !preg_match('//u',$text)) return [];
+        $text=str_replace(['–','—','−','ё'],['-','-','-','е'],mb_strtolower(trim($text),'UTF-8'));
+        $text=preg_replace('~\s+~u',' ',$text);
+        if (preg_match('~[«»"“”>]|https?:|(?:^| )/start|\b(?:возврат\pL*|выезд из|дата рождения|родил\pL*'
+            .'|прошл\pL*|отмен\pL*|неактуальн\pL*|передумал\pL*|отказ\pL*|вылетал[аи]?|уже (?:купили|забронировали)'
+            .'|мало|много|поздно|под вопросом'
+            .'|если|допустим|например|может быть|возможно|наверное|или|либо'
+            .'|не(?! (?:более|больше)\b))\b~u',$text)) return [];
+        // Never reinterpret a return deadline as a departure or an end of the departure window.
+        $parts=preg_split('~\b(?:обратн\pL*|возвращ\pL*|верну\pL*|назад|прилет\pL*)\b~u',$text,2);
+        $text=$parts[0];
+        if (isset($parts[1]) && (!preg_match('~\b(?:с|вылет|вылететь|улететь) +\d~u',$text)
+            || !preg_match('~(?:[,;.]| и) *$~u',$text))) return self::nights($text) ?? [];
+        $budget=[];
+        if (preg_match('~₽|руб|rub\b|т\.? *р\.~u',$text)) {
+            $money=BudgetParser::parse(str_replace(['за всех','на всю семью'], 'на всех',$text));
+            $fields=$money['changes'] ?? [];
+            if (($fields['budget.basis'] ?? '')==='total' && ($fields['budget.currency'] ?? '')==='RUB'
+                && is_int($fields['budget.max'] ?? null) && $fields['budget.max']>=10000 && $fields['budget.max']<=10000000) {
+                $budget=['budget'=>$fields['budget.max']];
+            }
+            if ($money) $text=$money['remaining_text'] ?? '';
+        }
+        $dates=self::dates($text,$at);
+        $nights=self::nights($text);
+        // A contradictory interval cannot become an apparent full match on the remaining field.
+        return $dates===null || $nights===null ? [] : $dates+$nights+$budget;
+    }
+
+    /** Anchor a missing year at the original receipt in Moscow, never at the feed read. */
+    private static function dates(string $text,int $at): ?array
+    {
+        $months=explode(' ',self::MONTHS);
+        $pattern='~(?<![\pL\d./+:])(\d{1,2})(?:[./](\d{1,2})(?:[./](20\d\d|\d\d))?'
+            .'| ('.implode('|',$months).')(?: (20\d\d))?)(?![\pL\d]|[./]\d)~u';
+        $n=preg_match_all($pattern,$text,$hits,PREG_SET_ORDER|PREG_OFFSET_CAPTURE|PREG_UNMATCHED_AS_NULL);
+        if (!$n) return [];
+        if ($n>2) return null;
+        $parts=[];
+        foreach ($hits as $hit) {
+            $month=$hit[2][0]!==null ? (int)$hit[2][0] : array_search($hit[4][0],$months,true)+1;
+            $year=$hit[3][0] ?? $hit[5][0];
+            $parts[]=[(int)$hit[1][0],$month,$year===null ? null : (int)$year+(strlen($year)===2?2000:0)];
+        }
+        [$token,$offset]=$hits[0][0];
+        $before=substr($text,0,$offset);
+        [$d1,$m1,$y1]=$parts[0];
+        [$d2,$m2,$y2]=$parts[1] ?? $parts[0];
+        if ($n===2) {
+            $start=$offset+strlen($token);
+            if (!in_array(trim(substr($text,$start,$hits[1][0][1]-$start)),['-','по','до'],true)) return null;
+        } elseif (preg_match('~(?<![\pL\d./+-])(\d{1,2}) *(?:-| по | до ) *$~u',$before,$head)) {
+            $d1=(int)$head[1];
+            $before=substr($before,0,-strlen($head[0]));
+        }
+        if (preg_match('~(?:\b(?:до|по|после|к|бюджет|ребенку|возраст)|[-+]) *$~u',$before)
+            || preg_match('~^ *(?:лет|год[а]?|млн|тыс|руб|₽|ноч\pL*|дней)\b~u',substr($text,$offset+strlen($token)))) return null;
+        $day=(new DateTimeImmutable('@'.$at))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);
+        $roll=(int)($m1===12 && $m2===1);
+        $y1??=$y2!==null ? $y2-$roll : (int)$day->format('Y')+(int)($m1<(int)$day->format('n'));
+        $y2??=$y1+$roll;
+        if (!checkdate($m1,$d1,$y1) || !checkdate($m2,$d2,$y2)) return null;
+        $from=$day->setDate($y1,$m1,$d1);
+        $until=$day->setDate($y2,$m2,$d2);
+        if ($from>$until || $until<$day || $until>$day->modify('+1 year')) return null;
+        // A flexible date can establish proximity, never a hard fit constraint.
+        if (preg_match('~\b'.self::APPROX.'(?: (?:с|на|вылет|вылететь)){0,2} *$~u',$before)) {
+            return ['target'=>$from->getTimestamp(),'target_until'=>$until->getTimestamp()];
+        }
+        return ['from'=>$from->getTimestamp(),'until'=>$until->getTimestamp()];
+    }
+
+    private static function nights(string $text): ?array
+    {
+        if (!preg_match('~ноч(?:ь|и|ей)\b~u',$text)) return [];
+        $text=preg_replace('~\bот (\d{1,2}) до (\d{1,2}) *(?=ноч)~u','$1-$2 ',$text);
+        $num='(?:\d{1,2}|(?:двадцать )?[а-я]{3,15})';
+        $n=preg_match_all('~(?<![\pL\d.,/+:-])'.$num.'(?: *- *'.$num.')? *ноч(?:ь|и|ей)\b~u',$text,$hits,PREG_OFFSET_CAPTURE);
+        if (!$n || $n>2 || $n!==preg_match_all('~ноч(?:ь|и|ей)\b~u',$text)) return null;
+        $low=$high=0;
+        foreach ($hits[0] as $i=>[$piece,$offset]) {
+            if (!$i && preg_match('~(?:\b(?:от|до|минимум|максимум|не более|не больше|\d+ и)|[+-]) *$~u',substr($text,0,$offset))) return null;
+            if (!$i && preg_match('~\b'.self::APPROX.'(?: на)? *$~u',substr($text,0,$offset))) return [];
+            if ($i) {
+                // Add only explicitly named night counts, never a 7+1 flight annotation.
+                $between=trim(substr($text,$end,$offset-$end));
+                if (!preg_match('~\A(?:(?:в |на )?([\pL-]{3,30}) *)?(?:\+|плюс)\z~u',$between,$link)
+                    || (isset($link[1]) && DestinationHintService::countryFromText($link[1])==='')
+                    || preg_match('~\b(?:в пути|в дороге|в самолете|перелет\pL*|переезд\pL*|транзит\pL*)\b~u',$text)) return null;
+            }
+            $end=$offset+strlen($piece);
+            $range=NightsParser::parse($piece);
+            if ($range==='' || ($n===2 && str_contains($range,'-'))) return null;
+            $bounds=explode('-',$range);
+            $low+=(int)$bounds[0];
+            $high+=(int)($bounds[1] ?? $bounds[0]);
+        }
+        if ($high>28 || preg_match('~^ *(?:\+|плюс) *\d~u',substr($text,$end))) return null;
+        return ['min_nights'=>$low,'max_nights'=>$high];
+    }
+
+    /** Read the entire offer message once. A missing or conflicting route invalidates the batch hint. */
+    public static function destination(string $text,bool $itinerary=false): ?string
+    {
+        if ($text==='' || strlen($text)>($itinerary?32768:4096) || !preg_match('//u',$text)) return null;
+        $text=preg_replace('~\h+~u',' ',mb_strtolower(str_replace("\u{fe0f}",'',$text),'UTF-8'));
+        if (!$itinerary) {
+            if (preg_match('~[«»"“”>→✈]|https?:|\b(?:не|нет|ни|либо|или|кроме|вместо|если|возможно|например|через'
+                .'|были?|была|ездил\pL*|летал\pL*|раньше|уже|прошл\pL*|отмен\pL*|передумал\pL*|сравни\pL*'
+                .'|меня\pL+|поменя\pL*|замен\pL*|смен\pL*|другую страну|обратно|возвращ\pL*|надоел\pL*'
+                .'|исключ\pL*|помощ\pL*|(?:сейчас|мы|я) в|находимся|нахожусь)\b~u',$text)) return null;
+            return self::place(trim($text),false);
+        }
+        $country=null;
+        foreach (preg_split('~\R~u',$text) as $line) {
+            if (!preg_match('~✈|→|↔|⇄|➜|➡|->~u',$line)) continue;
+            if (!preg_match('~\A✈ *\pL[\pL .-]{1,48}→ *(\pL[\pL .(),-]{1,95})\z~u',trim($line),$route)) return null;
+            $next=self::place($route[1],true);
+            if (!$next || ($country && $next!==$country)) return null;
+            $country=$next;
+        }
+        return $country;
+    }
+
+    /** Resolve explicit noun forms only. The common resort dictionary returns its first match,
+     *  so inspect separate names as well to reject conflicting cities. */
+    private static function place(string $text,bool $route): ?string
+    {
+        $text=strtr($text,['хургаду'=>'хургада','анталью'=>'анталья','паттайю'=>'паттайя','шри лан'=>'шри-лан',
+            'марса алам'=>'марса-алам','као лак'=>'као-лак','рас эль хайм'=>'рас-эль-хайм']);
+        $resort=DestinationHintService::countryFromText($text);
+        $country=$resort ?: null;
+        $explicit=false;
+        preg_match_all('~\b\pL[\pL-]*\b~u',$text,$words,PREG_OFFSET_CAPTURE);
+        foreach ($words[0] as [$word,$offset]) {
+            $name=match ($word) {
+                'египет','египте','египта'=>'Египет', 'турция','турцию','турции'=>'Турция',
+                'таиланд','тайланд','таиланде','тайланде'=>'Таиланд', 'оаэ','эмираты'=>'ОАЭ',
+                'вьетнам','вьетнаме'=>'Вьетнам', 'мальдивы'=>'Мальдивы', 'китай'=>'Китай',
+                'шри-ланка','шри-ланку'=>'Шри-Ланка', 'индонезия','индонезию','бали'=>'Индонезия',
+                'индия','индию','гоа'=>'Индия', 'куба','кубу'=>'Куба', 'тунис'=>'Тунис',
+                'россия','россию'=>'Россия', 'абхазия','абхазию'=>'Абхазия', 'кипр'=>'Кипр',
+                'греция','грецию'=>'Греция', 'испания','испанию'=>'Испания', 'италия','италию'=>'Италия',
+                default=>$resort && strlen($word)>=8 ? DestinationHintService::countryFromText($word) : '',
+            };
+            if (!$name) continue;
+            if (str_contains($word,'-') && $name!=='Шри-Ланка' && !DestinationHintService::isStandaloneCompoundResort($word)) return null;
+            if (preg_match('~^(?: и (?:в |на )?\pL|/ *\pL)~u',substr($text,$offset+strlen($word)))) return null;
+            if ($country && $country!==$name) return null;
+            $country=$name;
+            $prefix=substr($text,0,$offset);
+            if (preg_match('~\b(?:из|изо|от) $~u',$prefix)) return null;
+            if (!$offset || (!$route && preg_match('~\b(?:в|во|на|хочу|хотим|интересует|рассмотрим|нужен|нужна) $~u',$prefix))) {
+                $explicit=true;
+            }
+        }
+        return $explicit ? $country : null;
+    }
+
+    /** @return array{fit:string,departure:int,amount:int,wrong_destination?:true}|array{} */
+    public static function compare(array $request,array $options,int $now): array
+    {
+        if ($now<946684800 || $now>4102444800) return [];
+        $zone=new DateTimeZone('Europe/Moscow');
+        $last=(new DateTimeImmutable('@'.$now))->setTimezone($zone)->setTime(0,0)->modify('+1 year')->getTimestamp();
+        $midnight=static fn(int $at):bool=>$at>=946684800 && $at<=4102444800
+            && (new DateTimeImmutable('@'.$at))->setTimezone($zone)->format('His')==='000000';
+        $dates=isset($request['from']) || isset($request['until']);
+        $nights=isset($request['min_nights']) || isset($request['max_nights']);
+        $budget=isset($request['budget']);
+        if ($dates && (!is_int($request['from'] ?? null) || !is_int($request['until'] ?? null)
+            || !$midnight($request['from']) || !$midnight($request['until']) || $request['from']>$request['until'])) return [];
+        if ($nights && (!is_int($request['min_nights'] ?? null) || !is_int($request['max_nights'] ?? null)
+            || $request['min_nights']<1 || $request['max_nights']>28 || $request['min_nights']>$request['max_nights'])) return [];
+        if ($budget && (!is_int($request['budget']) || $request['budget']<10000 || $request['budget']>10000000)) return [];
+        $count=(int)$dates+(int)$nights+(int)$budget;
+        $wanted=is_string($request['destination'] ?? null) ? trim($request['destination']) : '';
+        $best=[];
+        $rank=null;
+        foreach ($options as $option) {
+            if (!is_array($option)) continue;
+            $d=$option['departure'] ?? null;
+            $n=$option['nights'] ?? null;
+            $price=$option['amount'] ?? null;
+            if (!is_int($d) || $d<=$now || $d>$last || !$midnight($d) || !is_int($n) || $n<1 || $n>60
+                || !is_int($price) || $price<10000 || $price>10000000) continue;
+            $found=(int)($dates && $request['from']<=$d && $d<=$request['until'])
+                +(int)($nights && $request['min_nights']<=$n && $n<=$request['max_nights'])
+                +(int)($budget && $price<=$request['budget']);
+            $place=is_string($option['destination'] ?? null) ? trim($option['destination']) : '';
+            $unknown=$wanted!=='' && $place==='';
+            $wrong=$wanted!=='' && !$unknown && $place!==$wanted;
+            $fit=match (true) {
+                $wrong=>'mismatch',
+                $found===$count && ($unknown || (!$count && $wanted===''))=>'unknown',
+                $found===$count=>'match',
+                $found===0 && ($unknown || $wanted==='')=>'mismatch',
+                default=>'partial',
+            };
+            // A foreign destination never wins on price, timing or duration.
+            $key=[$wrong,$unknown,$wrong?0:-$found,$price,$d];
+            if ($rank===null || $key<$rank) {
+                $rank=$key;
+                $best=['fit'=>$fit,'departure'=>$d,'amount'=>$price];
+                if ($wrong) $best['wrong_destination']=true;
+            }
+        }
+        return $best;
+    }
+}

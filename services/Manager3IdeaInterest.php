@@ -4,12 +4,13 @@ declare(strict_types=1);
 require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/Manager3TurnSignals.php';
 require_once __DIR__.'/ModeledConversionTextSignals.php';
+require_once __DIR__.'/Manager3TripFit.php';
 
 /** Bounded hints for ordering only. Never resolve a turn or authorize contact from them. */
 final class Manager3IdeaInterest
 {
     /** Use the already admitted last human input. Never retain its text or metadata.
-     * @return array{id:int,at:int,interest:?string}|null */
+     * @return array{id:int,at:int,interest:?string,trip?:array,end?:int}|null */
     public static function evidence(array $row): ?array
     {
         $at = ConversationRecordClock::read($row['input_meta'] ?? null);
@@ -19,6 +20,14 @@ final class Manager3IdeaInterest
         if (!self::direct($meta)) return null;
         $text=(string)($row['input_text'] ?? '');
         $out=['id'=>$id,'at'=>$at,'interest'=>self::classify($text,$meta)];
+        if (empty($meta['attachments']) && !isset($meta['edited_at']) && mb_strlen($text,'UTF-8')<=256
+            && !in_array($out['interest'],['decline','pause','price','ping','courtesy'],true)
+            && !in_array(Manager3TurnSignals::classify($text,$meta),['support','declined'],true)) {
+            $trip=Manager3TripFit::request($text,$at);
+            $destination=Manager3TripFit::destination($text);
+            if ($destination!==null) $trip['destination']=$destination;
+            if ($trip) $out['trip']=$trip;
+        }
         // A standalone date range can expire. Never parse a complaint,
         // alternatives, a return problem or a year inferred in the past.
         if (empty($meta['attachments']) && preg_match('/\A\s*(\d{1,2})\s*[-–—]\s*(\d{1,2})\s+'
@@ -46,10 +55,15 @@ final class Manager3IdeaInterest
     public static function classify(string $text, array $metadata): ?string
     {
         // The obligations read has one extra character to detect a clipped reversal.
-        if (mb_strlen($text,'UTF-8')>256 || !self::direct($metadata) || !empty($metadata['attachments'])
+        if (mb_strlen($text,'UTF-8')>256 || !self::direct($metadata)
             || preg_match('~[«»"“”„>]|https?:~iu',$text)) return null;
         $text = trim(preg_replace('~\s+~u',' ',$text) ?? '');
         if ($text === '' || $text[0] === '/') return null;
+        if (!empty($metadata['attachments'])) {
+            // Only a self-contained question in the caption. Nothing inferred from the file.
+            return preg_match('~\A(?:можно|расскажите) подробнее (?:по этому|об этом) '
+                .'(?:предложению|предложении|варианту|варианте|туру|туре)\s*[?.!]*\z~iu',$text) ? 'offer' : null;
+        }
         $type = Manager3TurnSignals::classify($text,$metadata);
         if ($type === 'support' || $type === 'declined') return null;
         if ($type === 'booking' || $type === 'courtesy') return $type;

@@ -115,7 +115,8 @@ final class Manager3IdeaReminders
         $entry=self::entry($row,'check_offer','review',8,-$last);
         $entry['idea']['offer_at']=gmdate('Y-m-d\TH:i:s\Z',$last);
         if (isset($contact['package_rub'])) {
-            $entry['package']=['id'=>(int)$row['latest_message_id'],'at'=>$last,'rub'=>$contact['package_rub']];
+            $entry['package']=['id'=>(int)$row['latest_message_id'],'at'=>$last,'rub'=>$contact['package_rub'],
+                'options'=>$contact['options']];
         }
         return $entry;
     }

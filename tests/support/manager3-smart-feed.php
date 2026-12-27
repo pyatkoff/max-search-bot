@@ -338,6 +338,20 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('A new question immediately replaces the review without duplicating a selection',
         !isset($read()[401]['offer_at']) && isset($read()[401]));
     $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 400 AND 404");
+    // Same price, age and manager. Reverse the IDs to catch a fallback to receipt time.
+    $ask='Подберите тур в Египет с 25.12 на 7 ночей';
+    $soon=str_replace('12.01','25.12',$package);
+    $seed(409,'working',1,$ask,null,str_replace(['Египет','230'],['Турция','800'],$soon));
+    $seed(410,'working',1,str_replace('25.12','25.06',$ask),null,str_replace('25.12','25.06',$soon));
+    $seed(411,'working',1,$ask,null,str_replace('7 ночей','5 ночей',$soon));
+    $seed(412,'working',1,$ask,null,$soon);
+    $fit=$read();
+    $audit=$reader->inventory(2,$family,['cursor'=>$cursor]);
+    preparedReplyCheck('Same-price reviews prefer the matching nearby trip, and a costly different country stays last',
+        array_keys($fit)===[412,411,410,409] && $fit===$read()
+        && array_column($audit['dialogues'],'dialogue_id')===['412','411','410','409']
+        && array_keys($fit[412])===['action','reason','ghost','offer_at']);
+    $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 409 AND 412");
     foreach ([7=>2,8=>3,21=>3,22=>7,60=>7,61=>14] as $left=>$gap) {
         $date = gmdate('d.m.Y',$now+$left*$day);
         $seed(200+$left,'waiting_customer',$gap,'Вылет '.$date,$date);
@@ -413,7 +427,9 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
             'contextual'=>1,'aged'=>0,'backlog'=>0,'pending_backlog'=>0,'offer_reviews'=>0,
             'top_replies'=>10,'top_bookings'=>0,'top_urgent'=>0,'top_tasks'=>0,'top_offers'=>0,
             'top_other'=>0,'top_old_waits'=>0,'top_under_day'=>10,
-            'priced_reviews'=>0,'top_priced_offers'=>0,'top_requests'=>10]);
+            'priced_reviews'=>0,'top_priced_offers'=>0,'top_requests'=>10,
+            'departure_estimates'=>0,'fit_matches'=>0,'fit_partial'=>0,'fit_mismatches'=>0,
+            'top_departures'=>0,'top_fit_checked'=>0,'top_individual'=>10]);
     $counts=Manager3ForecastObservations::coverage($pdo,$now);
     preparedReplyCheck('Read-only audit also counts unprofiled leads without storing observations',
         $counts['manager']===['open'=>101,'restricted'=>0,'support'=>0,'saved'=>0,'sol'=>100,'baseline'=>1,'without_forecast'=>0]

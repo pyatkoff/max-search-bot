@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/Manager3ReadAccess.php';
 require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/ManagerSelectionPackagePrice.php';
+require_once __DIR__.'/Manager3TripFit.php';
 
 /** Evidence for a manager to review. Never an outbound permission or a send queue. */
 final class Manager3IdeaOutreach
@@ -40,7 +41,7 @@ final class Manager3IdeaOutreach
         $offers=[];
         foreach (self::collect($pdo,$actor,$allowed,$now,86400,true) as $id=>$item) {
             if (!empty($item['selection_sent']) && $item['last_touch']>$now-7*86400) {
-                $offers[$id]=array_intersect_key($item,['last_touch'=>true,'package_rub'=>true]);
+                $offers[$id]=array_intersect_key($item,['last_touch'=>true,'package_rub'=>true,'options'=>true]);
             }
         }
         return $offers;
@@ -169,19 +170,19 @@ final class Manager3IdeaOutreach
         return (int)(new DateTimeImmutable('@'.$unix))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('Y');
     }
 
-    /** A delivered itinerary is a reason for private review only. Use the cheapest
-     * complete future option, never a component, nightly rate or sum of variants. */
-    private static function packageAmount(string $body,int $sent,int $now): ?int
+    /** Keep each total with its own departure and hotel nights. No hotel names or raw text. */
+    private static function options(string $body,int $sent,int $now): array
     {
         if (!str_contains($body,'📅') || !str_contains($body,'🔥') || !str_contains($body,'✈')
-            || preg_match('~нет мест|снят[аы]? с продажи|сняли с продажи|распродан|аннулир|не актуальн~iu',$body)) return null;
+            || preg_match('~нет мест|снят[аы]? с продажи|сняли с продажи|распродан|аннулир|не актуальн~iu',$body)) return [];
         $zone=new DateTimeZone('Europe/Moscow');
         $day=(new DateTimeImmutable('@'.$sent))->setTimezone($zone)->setTime(0,0);
         // A location can follow the name before the star rating. Preserve
         // every word for the canonical unit-rate and withdrawal checks.
         $body=preg_replace('~^(\h*🌴\h*[\pL\d][\pL\d .&\x27()-]{1,60}),\h+(?=\pL[\pL -]{1,35}\h[1-5]\h*\*)~mu',
             '$1 ',$body) ?? $body;
-        $amount=null;
+        $options=[];
+        $country=Manager3TripFit::destination($body,true);
         foreach (ManagerSelectionPackagePrice::parse($body) as $option) {
             if (!$option['amount'] || !$option['departure'] || !$option['nights'] || !$option['date_from']) continue;
             $date=$option['date_from'];
@@ -197,9 +198,10 @@ final class Manager3IdeaOutreach
                 $departure=new DateTimeImmutable($date,$zone);
             }
             if ($departure->getTimestamp()<=$now || $departure>$day->modify('+1 year')) continue;
-            $amount=min($amount??PHP_INT_MAX,$option['amount']);
+            $options[]=['departure'=>$departure->getTimestamp(),'nights'=>$option['nights'],'amount'=>$option['amount'],
+                'destination'=>$country];
         }
-        return $amount;
+        return $options;
     }
 
     private static function observe(array &$item, array $row, int $actor, int $year, int $now, bool $sold): bool
@@ -229,9 +231,10 @@ final class Manager3IdeaOutreach
                     && empty($meta['is_forwarded']) && empty($meta['forward_origin'])
                     && empty($meta['linked_message']) && !isset($item['after_decline'])
                     && !preg_match('/\b(?:напомин\pL*|возвращаюсь|закончил\pL*|недоступ\pL*|отмен\pL*|неактуальн\pL*)\b/iu',$body)) {
-                    $amount=self::packageAmount($body,$at,$now);
-                    if ($amount!==null) {
-                        $item['package_rub']=$amount;
+                    $options=self::options($body,$at,$now);
+                    if ($options) {
+                        $item['options']=$options;
+                        $item['package_rub']=min(array_column($options,'amount'));
                         $item['selection_sent']=true;
                     } elseif ((!str_contains($body,'📅') || !str_contains($body,'🔥'))
                         && ((is_string($meta['tour_selection'] ?? null) && preg_match('/\A[a-f0-9]{32}\z/D',$meta['tour_selection']))

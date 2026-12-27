@@ -42,10 +42,13 @@ final class Manager3FeedHealth
         $focus=['contextual'=>0,'aged'=>0,'backlog'=>0,'pending_backlog'=>0,'offer_reviews'=>0,
             'top_replies'=>0,'top_bookings'=>0,'top_urgent'=>0,'top_tasks'=>0,'top_offers'=>0,
             'top_other'=>0,'top_old_waits'=>0,'top_under_day'=>0,
-            'priced_reviews'=>0,'top_priced_offers'=>0,'top_requests'=>0];
-        $priced=$requests=$legacyWaits=[];
+            'priced_reviews'=>0,'top_priced_offers'=>0,'top_requests'=>0,
+            'departure_estimates'=>0,'fit_matches'=>0,'fit_partial'=>0,'fit_mismatches'=>0,
+            'top_departures'=>0,'top_fit_checked'=>0,'top_individual'=>0];
+        $priced=$requests=$legacyWaits=$individual=$departures=$compared=[];
         $observe=static function(array $rows,array $work,array $signals,array $values,array $settled,array $entries)
-            use ($now,$start,$pending,&$eligible,&$excluded,&$seen,&$forecasts,&$baseline,&$expected,&$duplicates,&$batches,&$focus,&$priced,&$requests,&$legacyWaits): void {
+            use ($now,$start,$pending,&$eligible,&$excluded,&$seen,&$forecasts,&$baseline,&$expected,&$duplicates,&$batches,
+                &$focus,&$priced,&$requests,&$legacyWaits,&$individual,&$departures,&$compared): void {
             if (microtime(true)-$start>self::SECONDS || count($seen)+count($rows)>self::LIMIT) {
                 throw new RuntimeException('audit_limit');
             }
@@ -64,6 +67,15 @@ final class Manager3FeedHealth
                     if ($values[$id]['source']==='baseline') ++$baseline;
                     if (!empty($values[$id]['contextual'])) ++$focus['contextual'];
                     if (!empty($values[$id]['aged'])) ++$focus['aged'];
+                    if ($values[$id]['source']!=='baseline' || !empty($values[$id]['contextual'])) $individual[$id]=true;
+                    if (isset($values[$id]['days'])) $departures[$id]=true;
+                    $metric=match ($values[$id]['fit'] ?? null) {
+                        'match'=>'fit_matches','partial'=>'fit_partial','mismatch'=>'fit_mismatches',default=>null,
+                    };
+                    if ($metric) {
+                        ++$focus[$metric];
+                        $compared[$id]=true;
+                    }
                 }
                 if (!isset($pending[$id])) continue;
                 if ($w['since']===null && !isset($signal['input_at']) && !isset($signal['evidence']['at'])
@@ -104,6 +116,7 @@ final class Manager3FeedHealth
         // Inspect the actual selected prefix, independently of the coverage
         // counts. No text, identities, per-card sequence or amounts leave here.
         $focus['priced_reviews']=count($priced);
+        $focus['departure_estimates']=count($departures);
         foreach (array_slice($first,0,min(10,max(0,$active))) as $card) {
             $idea=$card['idea'];
             if (isset($idea['backlog']) || !empty($card['deferral']['defer_until'])) $consistent=false;
@@ -116,6 +129,9 @@ final class Manager3FeedHealth
                 default=>'other',
             };
             ++$focus['top_'.$kind];
+            if (isset($individual[$card['id']])) ++$focus['top_individual'];
+            if (isset($departures[$card['id']])) ++$focus['top_departures'];
+            if (isset($compared[$card['id']])) ++$focus['top_fit_checked'];
             if ($kind==='offers' && isset($priced[$card['id']])) ++$focus['top_priced_offers'];
             if ($kind==='replies' && isset($requests[$card['id']])) ++$focus['top_requests'];
             if (isset($idea['since'])) {

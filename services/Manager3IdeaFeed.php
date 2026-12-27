@@ -186,7 +186,9 @@ final class Manager3IdeaFeed
             require_once __DIR__.'/Manager3IdeaValue.php';
             $sortValue=Manager3IdeaValue::general()['value_rub'];
         }
-        $key = [$band, $commercial && $age>=self::DAY ? 1 : 0,
+        // The forecast already discounts older requests. A clock boundary must
+        // not bury a concrete recalculation beneath every recent fragment.
+        $key = [$band, $commercial && $age>=self::DAY && $band!==5 ? 1 : 0,
             $commercial ? -($sortValue ?? 0) : 0,
             $useTask ? ($at ?? PHP_INT_MAX) : ($since ?? PHP_INT_MAX), $first ? 0 : 1,
             $backlog && !$useTask ? PHP_INT_MAX : ($at ?? PHP_INT_MAX), $work['promise'] ? 0 : 1,
