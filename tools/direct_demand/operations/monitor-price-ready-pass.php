@@ -16,12 +16,30 @@ function price_ready_pass_scope(array $ids):string {
     sort($ids,SORT_NUMERIC);return price_ready_pass_digest($ids);
 }
 
+/** The native transport reads fresh actual refs and authenticated immutable
+ * file blobs. Verify its exact scope identity and installed counterpart pins;
+ * a different main ref alone is not a changed publisher release. */
+function price_ready_pass_scoped_main(array $main,array $binding):bool {
+    $proof=$main['price_scope']??null;$head=$main['object']['sha']??null;
+    if(!is_array($proof)||!is_string($head)||preg_match('/\A[a-f0-9]{40}\z/D',$head)!==1
+        ||($proof['kind']??null)!=='ready-native-scoped-v1'||($proof['head']??null)!==$head
+        ||!price_ready_pass_sha($proof['scope_sha256']??null)||($proof['scope_sha256']??null)!==($binding['source_scope_sha256']??null)
+        ||($proof['bundle']??null)!==($binding['installed_bundle']??null)||!is_array($proof['files']??null))return false;
+    $files=$proof['files'];ksort($files,SORT_STRING);
+    $expected=['.github/workflows/price-ready-independent.yml','scripts/deploy/native_ready_writer.py','scripts/deploy/price_publication.sh','scripts/deploy/price_publisher_relay.py','scripts/deploy/price_ready_relay.py'];
+    if(array_keys($files)!==$expected)return false;
+    foreach($files as $digest)if(!price_ready_pass_sha($digest))return false;
+    if(($files['scripts/deploy/native_ready_writer.py']??null)!==($binding['installed_writer']??null)
+        ||($files['scripts/deploy/price_ready_relay.py']??null)!==($binding['installed_relay']??null))return false;
+    return hash_equals($binding['source_scope_sha256'],price_ready_pass_digest($files));
+}
+
 /** A distinct standing owner grant can be revoked independently of collection.
  * The existing native grant is intentionally NOT accepted by this reader. */
 function price_ready_pass_permit(array $handoff,array $main,array $binding,int $now):int {
     monitor_price_require(($handoff['user']['login']??null)==='pyatkoff'
         &&($handoff['user']['id']??null)===226193297
-        &&($main['object']['sha']??null)===($binding['workflow_sha']??null)
+        &&(isset($binding['source_scope_sha256'])?price_ready_pass_scoped_main($main,$binding):($main['object']['sha']??null)===($binding['workflow_sha']??null))
         &&price_ready_pass_sha($binding['policy_sha256']??null)
         &&price_ready_pass_sha($binding['roster_sha256']??null)
         &&price_ready_pass_sha($binding['routes_sha256']??null),'ready_pass_authority');
