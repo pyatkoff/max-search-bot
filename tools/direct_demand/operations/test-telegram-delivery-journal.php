@@ -21,7 +21,7 @@ $target='/var/www/anytoour/data/channel-post-operations';
 $local=str_replace($target,$dir,srcJournal('telegram-price-history.php'),$count);
 expectJournal($count===1,'isolated root');
 storeJournal('telegram-price-history.php',$local);
-foreach(['telegram-copy.php','telegram-anytour.php','telegram-218.json','telegram-delivery-journal.php'] as $name)
+foreach(['telegram-copy.php','telegram-anytour.php','telegram-218.json','telegram-delivery-journal.php','monitor-price-journal-delta-codec.php','monitor-price-journal-delta-tail.php'] as $name)
     storeJournal($name,srcJournal($name));
 // Test captions must not depend on private post bodies. Keep all TV, MID and version pins.
 $manifest=srcJournal('telegram-538.json');
