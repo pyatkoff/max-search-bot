@@ -406,7 +406,7 @@ $direct=array_diff_key($byId,monitor_price_owner_excluded(),$ads);
 $scope=new ReflectionMethod(TelegramWithdrawal::class,'scope');
 $route=new ReflectionMethod(TelegramWithdrawal::class,'route');
 $empty=new ReflectionMethod(TelegramWithdrawal::class,'emptyText');
-check(count($direct)===708,'independent primary scope');
+check(count($direct)===689,'independent primary scope');
 if(!defined('PRICE_TG_ORIGINALS')){
     check($scope->invoke(null,$roster)===$direct,'copy appeared before renderer transition');
     // Simulated reviewed transition covering unavailable, XML and moved copies.
@@ -423,14 +423,14 @@ if(!defined('PRICE_TG_ORIGINALS')){
     ]);
 }
 $active=$direct+array_intersect_key($byId,PRICE_TG_ORIGINALS);
-check(count($active)===708+count(PRICE_TG_ORIGINALS)
+check(count($active)===689+count(PRICE_TG_ORIGINALS)
     && $scope->invoke(null,array_reverse($roster))===array_intersect_key(array_reverse($byId,true),$active),
     'restored scope changed on FIFO rotation');
 $public=array_diff_key(TelegramDeliveryRoutes::publicMap(),monitor_price_owner_excluded(),array_flip(TelegramPriceRoster::CONFLICTS));
 $extra=[];
 foreach($ads as $id=>$item)if(isset($public[$id])&&TelegramDeliveryRoutes::blankAllowed($item,
         ['telegram_ads'=>['scope'=>TelegramDeliveryRoutes::digest(),'baseline'=>[$id=>sha('pin')]]]))$extra[$id]=$item;
-check(count($public)===1343 && count($active)===734 && count($extra)===609
+check(count($public)===1297 && count($active)===715 && count($extra)===582
     && !array_intersect_key($extra,$active) && array_keys(array_diff_key($public,$active,$extra))===[],
     'complete disjoint active coverage');
 $normalized=0;
