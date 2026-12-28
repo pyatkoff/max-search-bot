@@ -60,6 +60,7 @@ function hook_journal(string $op):?array {
 }
 function hook_append($lock,array $state):void {
     $raw=json_encode($state,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+    $raw=MonitorJournalWriter::physicalLine($lock,$raw);
     MonitorJournalWriter::beforeAppend($lock);
     hook_need(fseek($lock,0,SEEK_END)===0&&fwrite($lock,$raw)===strlen($raw)&&fflush($lock),'hook_journal_write_failed');
     if(function_exists('fsync'))hook_need(fsync($lock),'hook_journal_sync_failed');
@@ -1800,6 +1801,7 @@ function hook_ready_cli(array $argv):void {
         $history=MonitorJournalWriter::read($lock,$path,hash_file('sha256',__FILE__),$out);
         $state=$history['state']??null;
         hook_need(is_array($state)&&($history['trailing_blank_lines']??null)===0,'hook_journal_incomplete_stop');
+        if(defined('PRICE_ENABLE_DELTA_CHECKPOINTS')&&PRICE_ENABLE_DELTA_CHECKPOINTS===true)MonitorJournalWriter::enableCompact($lock);
         ob_start();try{
             require_once $root.'/config.php';
             require_once $root.'/services/ChannelPostRuntime.php';

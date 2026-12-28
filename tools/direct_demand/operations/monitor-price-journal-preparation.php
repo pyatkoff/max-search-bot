@@ -172,6 +172,10 @@ function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,str
     } elseif ($offset===963091 && hash('sha256',substr($source,0,$offset))==='06d33a1f17203416a0ebde844b5ba84274bda03c64fe9efe3bf17dbed9d0e8ac') {
         // Read-only verifier batches only; identical journal reader prefix and format.
         $previous='b9433412a6e8f73e068837cdce9993fad9e1831181be4356ea2767e20ebda837';
+    } elseif ($offset===968153 && hash('sha256',substr($source,0,$offset))==='a43e517b40b638038020324f4fa77d4da27af73701c62d527894d4cb53391324') {
+        // Reviewed reader-first successor. Schema-1 rows retain their original
+        // decoder, physical offsets and hash; only new schema-2 deltas add decoding.
+        $previous='f7d511dc9a049c78e162dd02454a123a991265c37b80a12a45e9f9e16ab6e2ff';
     } else return null;
     if ($bundleSha===$previous) return null;
     $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);
@@ -184,6 +188,10 @@ final class MonitorJournalWriter
 {
     private static ?self $active=null;
     private bool $dirty=false;
+    // New codec is off by default. Only the exact READY CLI may enable it.
+    private bool $compact=false;
+    private int $deltaCount=15;
+    private int $deltaBytes=0;
 
     private function __construct(private $stream,private string $path,private string $bundle,
         private string $generation,private array $cursor) {}
@@ -204,6 +212,27 @@ final class MonitorJournalWriter
         return $prepared;
     }
 
+    public static function enableCompact($stream):void
+    {
+        $writer=self::$active;
+        monitor_price_require($writer!==null && $writer->stream===$stream
+            && ($writer->cursor['last']['schema']??null)===1
+            && $writer->cursor['tv1582']===null,'hook_delta_not_admitted');
+        $writer->compact=true;
+    }
+
+    /** Full anchor first, after max 15 deltas or 4 MiB; same fsync per append. */
+    public static function physicalLine($stream,string $raw):string
+    {
+        $writer=self::$active;
+        if($writer===null||$writer->stream!==$stream||!$writer->compact
+            ||$writer->deltaCount>=15||$writer->deltaBytes>=4194304)return $raw;
+        try{
+            $compact=jdEncode(jdRaw($writer->cursor['last']),$raw);
+            return $writer->deltaBytes+strlen($compact)<=4194304?$compact:$raw;
+        }catch(Throwable){return $raw;}
+    }
+
     public static function beforeAppend($stream):void
     {
         $writer=self::$active;
@@ -222,6 +251,9 @@ final class MonitorJournalWriter
         try {
             if ($writer->cursor['bytes']+strlen($raw)!==fstat($stream)['size']) return;
             monitor_history_accept($writer->cursor,$raw);
+            if(str_starts_with($raw,'{"schema":2,"kind":"delta",')){
+                ++$writer->deltaCount;$writer->deltaBytes+=strlen($raw);
+            }else{$writer->deltaCount=0;$writer->deltaBytes=0;}
             $writer->dirty=true;
             $writer->generation=monitor_hook_journal_generation($stream,$writer->path)??'';
             if ($writer->generation!=='') self::$active=$writer;
@@ -233,6 +265,13 @@ final class MonitorJournalWriter
     public static function finish($stream):void
     {
         $writer=self::$active;
+        if($writer!==null && $writer->dirty && $writer->stream===$stream && $writer->compact && $writer->deltaCount>0){
+            // Preserve a full terminal anchor for old read-only tail consumers.
+            // No retry on failure; the last durable logical evidence remains intact.
+            $writer->compact=false;
+            hook_append($stream,$writer->cursor['last']);
+            $writer=self::$active;
+        }
         self::$active=null;
         if ($writer===null || !$writer->dirty || $writer->stream!==$stream) return;
         try {

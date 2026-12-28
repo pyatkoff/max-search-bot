@@ -8,7 +8,9 @@ def source(name):
     assert value.startswith(prefix), name
     return value[len(prefix):]
 contract = source('monitor-price-contract.php')
-hook_contract = source('monitor-price-hook-contract.php').replace("require_once __DIR__.'/monitor-price-contract.php';", '')
+hook_contract = '\n'.join([source('monitor-price-journal-delta-codec.php'),
+    source('monitor-price-journal-delta-tail.php').replace("require_once __DIR__.'/monitor-price-journal-delta-codec.php';", ''),
+    source('monitor-price-hook-contract.php').replace("require_once __DIR__.'/monitor-price-contract.php';", '').replace("require_once __DIR__.'/monitor-price-journal-delta-codec.php';", '')])
 editor = source('update-commercial-price-20261104-remaining1.php').replace("require_once __DIR__.'/monitor-price-contract.php';", '')
 writer = source('publish-commercial-channel-hotel-feeds-20261103-1.php').replace("require_once __DIR__.'/monitor-price-contract.php';", '')
 driver = source('monitor-price-after-collection.php').replace("require_once __DIR__.'/monitor-price-hook-contract.php';", '')
@@ -119,6 +121,7 @@ for unit in ('roster','fastfill','anytour','copy','price-history','price-preview
     part = source('telegram-' + unit + '.php')
     part = re.sub(r"^require_once __DIR__\.'/telegram-[a-z-]+\.php';\n", '', part, flags=re.MULTILINE)
     part = part.replace("require_once __DIR__.'/monitor-price-contract.php';\n", '')
+    part = part.replace("require_once __DIR__.'/monitor-price-journal-delta-tail.php';\n", '')
     tg_sources.append(part)
 tg_code = '\n'.join(tg_sources)
 for file, digest in [('telegram-538.json','d0b2e770fa646e8f4e96e042e3bd360c50c4ee7fd7a098b138527ffd9351f1fd'),

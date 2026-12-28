@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/monitor-price-journal-delta-tail.php';
 
 /**
  * The planner keeps its rb reader locked. The native publisher must already
@@ -76,6 +77,12 @@ final class TelegramPriceHistory
         $tail=$this->tail();
         $this->digest=hash('sha256',$tail);
         $state=json_decode($tail,true,64,JSON_THROW_ON_ERROR);
+        if(is_array($state)&&($state['schema']??null)===2){
+            [$physical,$logical]=jdTail($journal,$this->parentPin['size']);
+            self::need(hash_equals($this->digest,hash('sha256',$physical)),'delta_tail_changed');
+            self::check($journal,self::PARENT,$this->parentPin,$this->mode);
+            $state=json_decode($logical,true,64,JSON_THROW_ON_ERROR);
+        }
         self::need($writerState===null || $state===$writerState,'state_changed');
         $cycle=$state['nightly_cycle']??null;
         $at=$cycle['finished_at']??null;

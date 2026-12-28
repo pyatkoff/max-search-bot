@@ -7,6 +7,9 @@ mkdir($base,0700); $d=$base.'/promoted-hotel-price-revisions-v1'; mkdir($d,0700)
 $origin=file_get_contents(__DIR__.'/telegram-price-history.php');
 $local=str_replace('/var/www/anytoour/data/channel-post-operations',$base,$origin,$count);
 if ($count!==1) throw new LogicException('root');
+foreach(['monitor-price-journal-delta-codec.php','monitor-price-journal-delta-tail.php'] as $name){
+    if(!copy(__DIR__.'/'.$name,$base.'/'.$name))throw new LogicException('fixture helper');
+}
 file_put_contents($base.'/reader.php',$local);require $base.'/reader.php';
 $checks=0;
 function check($ok,$msg):void {global $checks; ++$checks;if(!$ok)throw new RuntimeException($msg);}
@@ -65,6 +68,16 @@ foreach([['pending'=>[]],['feed_batch'=>[]],['xml_pending'=>[]],['holds'=>null],
  file_put_contents($path,$wire(array_replace($state,$delta)));
  throws(fn()=>tgHistoryOpen($fp),'bad state');
 }
+// A compact tail after a writer crash must preserve the same held intent.
+$anchor=$state+['fixture_pad'=>str_repeat('z',2000)];$next=$anchor;
+$next['telegram_pending'][13]=['operation'=>'new_pending_child'];
+$raw=jdRaw($anchor);$delta=jdEncode($raw,jdRaw($next));
+check((json_decode($delta,true)['schema']??null)===2,'fixture actual delta');
+file_put_contents($path,$raw.$delta);
+tgHistoryOpen($fp);check(tgHistory($spec(13))['reason']==='native_telegram_pending','delta pending');
+tgHistoryFinish();check(ftell($fp)===23,'delta tail offset');
+$corrupt=str_replace(hash('sha256',$raw),str_repeat('f',64),$delta);
+file_put_contents($path,$raw.$corrupt);throws(fn()=>tgHistoryOpen($fp),'delta wrong predecessor');
 file_put_contents($path,$wire($state));rename($d,$d.'-moved');
 throws(fn()=>tgHistoryOpen($fp),'missing journal');
 check(!file_exists($d),'no creation');fclose($fp);

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/monitor-price-contract.php';
+require_once __DIR__.'/monitor-price-journal-delta-codec.php';
 
 /** Physical journal receipt from the independent server readback, run 46723587368. */
 const MONITOR_TV1582_GLOBAL_BYTES = 3261439161;
@@ -1404,8 +1405,15 @@ function monitor_hook_close_tv630_with_hold(array $state,string $tailHash,array 
 }
 
 
-function monitor_hook_decode_history_line(mixed $line):array {
-    try{$entry=json_decode($line,true,64,JSON_THROW_ON_ERROR);}catch(Throwable $e){throw new RuntimeException('hook_nightly_history_invalid');}
+function monitor_hook_decode_history_line(mixed $line,?array $previous=null):array {
+    try{
+        $entry=json_decode($line,true,64,JSON_THROW_ON_ERROR);
+        // Old records keep the identical decoder and exact physical hash.
+        if(is_array($entry)&&($entry['schema']??null)===2){
+            monitor_price_require(is_array($previous),'hook_nightly_history_invalid');
+            $entry=json_decode(jdDecode(jdRaw($previous),$line),true,64,JSON_THROW_ON_ERROR);
+        }
+    }catch(Throwable $e){throw new RuntimeException('hook_nightly_history_invalid',0,$e);}
     monitor_price_require(is_array($entry),'hook_nightly_history_invalid');
     return $entry;
 }
@@ -1422,9 +1430,10 @@ function monitor_hook_record_attempt(array &$runs,array $entry,?array $tv1582Clo
 }
 /** Reuse the original append-only journal; a later collector never erases replay history. */
 function monitor_hook_attempted_collector_runs(array $journalLines,?array $tv1582ClosedCycle=null):array {
-    $runs=[];
+    $runs=[];$previous=null;
     foreach($journalLines as $line){
-        monitor_hook_record_attempt($runs,monitor_hook_decode_history_line($line),$tv1582ClosedCycle);
+        $previous=monitor_hook_decode_history_line($line,$previous);
+        monitor_hook_record_attempt($runs,$previous,$tv1582ClosedCycle);
     }
     return $runs;
 }
@@ -1452,7 +1461,7 @@ function monitor_history_accept(array &$cursor,string $line):void {
     }
     monitor_price_require($trailingBlankLines===0,'hook_nightly_history_invalid');
     // Hash original bytes above. Hold checks and replay protection share the decoded row.
-    $entry=monitor_hook_decode_history_line($line);
+    $entry=monitor_hook_decode_history_line($line,$last);
     if($lines===MONITOR_TV1582_GLOBAL_LINES && $bytes===MONITOR_TV1582_GLOBAL_BYTES
         && hash('sha256',$line)===MONITOR_TV1582_GLOBAL_TAIL && hash_final(hash_copy($hash))===MONITOR_TV1582_GLOBAL_SHA){
         $tv1582=monitor_tv1582_start_history($entry);
