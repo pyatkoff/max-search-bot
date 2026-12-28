@@ -405,8 +405,13 @@ function tg279ReadyOrder(array $spec,array $row,array $price,array $prior,array 
             ||($proof['date']??null)!==$price['observed_at']||($proof['expiry']??null)!==$price['expires_at'])return false;
         $before=tg279Epoch($prior['observed_at']);$after=tg279Epoch($price['observed_at']);$expiry=tg279Epoch($price['expires_at']);
         $priorAt=tg279ReadyPriorAt($spec,$row,$prior);
-        if($priorAt===null||($proof['prior_verified_at']??null)!==$priorAt||$priorAt<$before||$start<=$priorAt||$after>$before||$after>$now||$after<=$now-129600
-            ||$expiry<=$now+65||$expiry>min($after+129600,$receipt['source_epoch']+900))return false;
+        // The individual offer expiry is relative to the exact export, not
+        // the earlier generation start. The pass admission/deadline is still
+        // capped by source_epoch+900 and is never renewed by this offer clock.
+        $generated=is_int($row['generatedAt']??null)?$row['generatedAt']:tg279Epoch($row['generatedAt']??'');
+        if($generated<$receipt['source_epoch']||$generated<$now-120||$generated>$now+60
+            ||$priorAt===null||($proof['prior_verified_at']??null)!==$priorAt||$priorAt<$before||$start<=$priorAt||$after>$before||$after>$now||$after<=$now-129600
+            ||$expiry<=$now+65||$expiry>min($after+129600,$generated+900))return false;
         // A visible change is required, not just another observation timestamp.
         $suffix=static fn(int $t):string=>"\nЦена найдена мониторингом ".(new DateTimeImmutable('@'.$t))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y, H:i')." МСК. Стоимость и наличие могут измениться.";
         $tail=$suffix($after);

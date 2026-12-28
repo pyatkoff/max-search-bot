@@ -643,7 +643,7 @@ final class TelegramDelivery
                         tg279Need($reprice['record_id']===$readyOrder['record'] && hash('sha256',$reprice['block'])===$readyOrder['terms']
                             && $reprice['observed_at']===$readyOrder['date'] && tg279Epoch($reprice['expires_at'])<=tg279Epoch($readyOrder['expiry']),'ad_replacement_moved');
                         $same['ready_decision_order']['expiry']=$reprice['expires_at'];
-                        $readyOrderLiveExpiry=$reprice['expires_at'];$deadline=min($deadline,tg279Epoch($readyOrderLiveExpiry));
+                        $readyOrderLiveExpiry=$reprice['expires_at'];$deadline=min($deadline,$receipt['deadline'],tg279Epoch($readyOrderLiveExpiry));
                         $current=$s['cid']===10?tg279Current($s,$same,$last):tgAnyTourCurrent($s,$same,$last,isset($s['previous_price']));
                         tg279Need(tg279ReadyOrder($s,$same,$reprice,$last,$current) && $plan['caption']===$current['base']."
 

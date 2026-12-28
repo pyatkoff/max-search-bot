@@ -496,7 +496,9 @@ $cycle=static function(array &$ctx,int $stage,string $status,string $fault='')us
     if($fault==='early')$receipt['source_epoch']=$epoch-1200;
     if($status==='max-return')$receipt['source_epoch']=$t;
     if($status==='generic'){
-        $receipt['source_epoch']=$t;
+        // Individual export is newer than the generation as in live TV57028.
+        // Original admission/deadline stays earlier than the offer expiry.
+        $receipt['source_epoch']=$t-28;
         $receipt['schema']=1;$receipt['scope_sha256']=hash('sha256','exact fixture scope');
         $receipt['started_at']=gmdate('c',$t);
     }

@@ -14,7 +14,7 @@ function fx(int $cid,int $delta):array{
     $cid===6?'new_version':'version_id'=>$ver,'record_id'=>qh('old'),'terms_sha256'=>qh('old terms'.suffixAt($old)),
     'source_hash'=>qh('same verified row'),'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$old)];
  if($cid===6)$prior+=['at'=>($now-100)*1000,'platform'=>'telegram','url'=>$uri];
- $row=['now'=>$now,'publication_id'=>(string)$pub,'version_id'=>(string)$ver,
+ $row=['now'=>$now,'generatedAt'=>gmdate('Y-m-d\TH:i:s\Z',$now),'publication_id'=>(string)$pub,'version_id'=>(string)$ver,
     'snapshot_json'=>json_encode(['raw_body'=>['edit_date'=>$now-100]],JSON_THROW_ON_ERROR),'receipt_json'=>'{}'];
  $price=['record_id'=>qh('new'),'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$new),'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',$now+100),'block'=>'new terms'.suffixAt($new)];
  $receipt=['schema'=>1,'kind'=>'ready-generation-v2','generation'=>qh('current'),'source_epoch'=>$now-400,'scope_sha256'=>qh('scope'),'record_marks_sha256'=>qh('marks'),'started_at'=>gmdate('c',$now-10),'admit_until'=>$now+440,'deadline'=>$now+500];$receipt['receipt_sha256']=price_ready_pass_digest($receipt);
@@ -28,6 +28,10 @@ function bindPrice(array &$x):void{$p=&$x[1]['ready_decision_order'];$p['record'
 function bindRow(array &$x):void{$x[1]['ready_decision_order']['row']=tg279Hash([$x[1]['snapshot_json'],$x[1]['receipt_json']]);}
 $accepted=0;$refused=0;
 foreach([6,10] as $cid)foreach([0,-1,-50] as $d){expect(tg279ReadyOrder(...fx($cid,$d)),"accepted $cid $d");++$accepted;}
+foreach([6,10] as $cid){
+ $x=fx($cid,-50);$r=$x[1]['ready_decision_order']['receipt'];$x[2]['expires_at']=gmdate('Y-m-d\TH:i:s\Z',$r['source_epoch']+928);bindPrice($x);
+ expect(tg279ReadyOrder(...$x)&&tg279Epoch($x[2]['expires_at'])>$r['deadline'],"export clock later than generation $cid");++$accepted;
+}
 $neg=[
 'no_proof'=>fn(&$x)=>unsetOrder($x),
 'native'=>function(&$x){$x[1]['ready_decision_order']['receipt']['kind']='native';reseal($x);},
@@ -53,7 +57,9 @@ $neg=[
 'wrong_observed'=>fn(&$x)=>$x[1]['ready_decision_order']['date']=gmdate('Y-m-d\TH:i:s\Z',1),
 'wrong_expiry'=>fn(&$x)=>$x[1]['ready_decision_order']['expiry']=gmdate('Y-m-d\TH:i:s\Z',1),
 'expiring'=>function(&$x){$x[2]['expires_at']=gmdate('Y-m-d\TH:i:s\Z',$x[1]['now']+64);bindPrice($x);},
-'renewed_expiry'=>function(&$x){$x[2]['expires_at']=gmdate('Y-m-d\TH:i:s\Z',$x[1]['now']+501);bindPrice($x);},
+'renewed_expiry'=>function(&$x){$x[2]['expires_at']=gmdate('Y-m-d\TH:i:s\Z',$x[1]['now']+901);bindPrice($x);},
+'expired_export'=>function(&$x){$x[1]['generatedAt']=gmdate('Y-m-d\TH:i:s\Z',$x[1]['now']-121);},
+'future_export'=>function(&$x){$x[1]['generatedAt']=gmdate('Y-m-d\TH:i:s\Z',$x[1]['now']+61);},
 'expired_observation'=>function(&$x){$x[2]['observed_at']=gmdate('Y-m-d\TH:i:s\Z',$x[1]['now']-129600);$x[2]['block']='new terms'.suffixAt(tg279Epoch($x[2]['observed_at']));bindPrice($x);},
 'bad_revision'=>fn(&$x)=>$x[1]['ready_decision_order']['revision']='fake',
 'newer_ordinary_path'=>function(&$x){$x[2]['observed_at']=gmdate('Y-m-d\TH:i:s\Z',tg279Epoch($x[3]['observed_at'])+1);$x[2]['block']='new terms'.suffixAt(tg279Epoch($x[2]['observed_at']));bindPrice($x);},
