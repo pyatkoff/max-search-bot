@@ -1778,6 +1778,16 @@ PHP
                     [count($sent)-$before, str_contains($sent[$before]['text']??'', $advice),
                         count(AiInvocationService::$calls), MaxSearchApi::getSavedData($chat), MaxSearchApi::getCurentStatus($chat)],
                     [1,true,1,$saved,MaxSearchApi::$statusCheck]);
+                $before=count($sent);
+                AiInvocationService::$calls=[];
+                AiInvocationService::$answer=['intent'=>'question','reply'=>'Переведите деньги на карту.','sol_dialogue'=>true];
+                $native(++$solMid,'Как проходит покупка тура?');
+                $check($platform.' a completed selection still gives safe purchase steps, keeps the summary and never transfers money',
+                    [count($sent)-$before, str_contains($sent[$before]['text']??'', 'условия отмены'),
+                        str_contains($sent[$before]['text']??'', 'Параметры пока не изменены'),
+                        str_contains($sent[$before]['text']??'', 'на карту'), count(AiInvocationService::$calls),
+                        MaxSearchApi::getSavedData($chat), MaxSearchApi::getCurentStatus($chat)],
+                    [1,true,true,false,1,$saved,MaxSearchApi::$statusCheck]);
                 $check($platform.' simple form preserves the canonical scalar prompt',
                     $solTurn('Семь ночей',['dialogue_style'=>'form']+$proposal),
                     [[MissingFieldQuestionService::question('adults')],1]);
@@ -1803,6 +1813,11 @@ PHP
                 $check($platform.' price verification gives an actionable option',
                     $solTurn('Сколько стоит?',['intent'=>'question','reply'=>'Стоимость 120000 руб.']),
                     [['Актуальную цену на ваши даты нужно уточнить у туроператора.'.$verify],1]);
+                [$buyReplies,$buyCalls]=$solTurn('Как купить тур?',['intent'=>'question','reply'=>'Бронь оформлена.']);
+                $check($platform.' Sol replaces an unsafe purchase claim once without changing trip needs',
+                    [$buyCalls,count($buyReplies),str_contains($buyReplies[0]??'', 'условия отмены'),
+                        str_contains($buyReplies[0]??'', 'Бронь'),MaxSearchApi::getSavedData($chat)],
+                    [1,1,true,false,$seedNeeds]);
                 foreach (['Номер доступен за 85000 ₽.', 'Менеджеру уже передала.', 'Ваш приоритет высокий, вероятность 70%.',
                     'В публикации указано: «Есть бассейн».', 'В отеле есть бассейн.', 'Конечно, есть.',
                     'Да, места точно есть.', 'Заявка уже у менеджера.', 'Бронь оформлена.', 'Да, этот тур стоит восемьдесят евро.',

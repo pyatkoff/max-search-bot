@@ -52,6 +52,23 @@ Synthetic calibration examples for source review, not a model-quality run:
 | Only “children” is stated, with no age category | Clarify whether they are adults or minors; do not infer either category. |
 | A verified offer has a specific age eligibility rule | Request only the age information needed to check that rule. |
 
+### Sales usefulness
+
+The author and reviewer use the shared consultation policy. The reviewer
+records missed sales steps under `usefulness`. Blind control independently
+assesses `useful_next_action` for both answers. Neither score measures a
+sale or treats acceptance of a draft as proof of quality.
+
+| Synthetic situation | Useful action |
+| --- | --- |
+| A second traveller joins or dates change | Reprice the same options for the revised room and travel needs. Compare the total including mandatory charges with the stated budget. |
+| A traveller wants the actual price of an advertised hotel | Check the requested dates and party. An advertised starting price cannot establish that total. |
+| The traveller declines to name a budget | Ask about a decision-making preference or compare relevant options. Respect fixed dates. |
+| The requested departure is missing from partial route data | Keep the requested city. Explain verified limitations and seek consent before switching. |
+| A matching selection is ready | Have the manager attach its verified link. Avoid claims that a link has been sent. |
+| The traveller asks how to buy | Start with the selected option, verify terms and total, explain contract and cancellation terms, operator confirmation and documents. |
+| The traveller asks for no further contact | Keep `no_contact` with no outgoing text until an explicit new request. |
+
 ## Roles
 
 | Role | Model | Reasoning | Tier |

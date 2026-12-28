@@ -309,7 +309,8 @@ class DialogueController
         require_once __DIR__.'/SolDialogueText.php';
         $stop = $answer['intent'] === 'stop';
         $reply = SolDialogueText::reply(is_string($answer['reply'] ?? null) ? $answer['reply'] : '',
-            $stop, $text, (string)(SourceHandlingService::sourcePostContext($chatId)['text'] ?? ''), false);
+            $stop, $text, (string)(SourceHandlingService::sourcePostContext($chatId)['text'] ?? ''),
+            $check && SolDialogueText::asksHowToBuy($text));
         if (!ConversationRecorder::solTurnCurrent($chatId, $input)) return true;
         if ($reply === '') return null;
         if ($check && !$stop) return DialogueView::checkTextGuidance($chatId, $reply);

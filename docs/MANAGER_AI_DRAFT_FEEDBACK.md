@@ -311,6 +311,21 @@ the exact job and both matching projection digests. Recheck old aggregate
 reports from retained evidence. Never infer a grade from a counter, later
 conversation, identical wording, delivery or acceptance.
 
+Assess the next sales step from the original question, the stage and the
+actions the author could take. A useful answer helps the tourist choose,
+check a specific offer or understand how to buy. A factually correct recap
+can still miss the decision. For a missed step without a more specific
+issue, use the existing `step` code. A blocked decision is major, minor
+friction is minor and a concrete risk to funds or safety is critical.
+Never mark a respected contact refusal down for lost sales.
+
+When only a new total is missing, a specific manager check and no outgoing
+draft can be appropriate. A compact Ghost response has only the action and
+draft. Do not penalize it for omitting fields outside that contract. Keep
+the sales count in the private report, without changing the grade format
+or rescoring a stored vote. The independent task owns real Ghost grades.
+The virtual reviewer and the blind comparison have separate instructions.
+
 For each reviewed candidate pass a five-element list to the pinned
 `tools/submit_ghost_astra.js` adapter in the private task. Use the job,
 answer projection SHA-256, input projection SHA-256, verdict and reason in
