@@ -1763,6 +1763,11 @@ function hook_native_promoted($lock, string $root, string $installed, Closure $c
     }
 }
 
+/** Prior Telegram readback verifies stored post operations, never the public feed. */
+function hook_ready_renderer_gate(bool $verify):void {
+    if(!$verify)hook_need(monitor_price_live_mode(true)==='both','hook_ready_public_renderer_required');
+}
+
 /** Separate CLI lane. It never opens the native receipt or collector lock.
  * It uses the same durable per-post intents and exact route guards as PRICE.
  * The scheduler must supply a separately approved READY policy, not a native
@@ -1783,9 +1788,7 @@ function hook_ready_cli(array $argv):void {
         $root='/var/www/anytoour/data/www/app.anytoour.ru';
         hook_need(realpath($root)===$root&&chdir($root),'hook_bot_root_unavailable');
         $installed=hook_runtime();
-        hook_need(monitor_price_live_mode()==='both'
-            &&hash_file('sha256',$root.'/services/HotelOfferFeed.php')==='bdc15a61aa9a7cab050daec3634e15cd29680d23e932b04bf3e54d0b653bfb91',
-            'hook_ready_public_renderer_required');
+        hook_ready_renderer_gate($verify);
         $private='/var/www/anytoour/data/channel-post-operations';
         $path=$private.'/monitor-price-after-collection-v1.jsonl';
         hook_need(realpath($private)===$private&&realpath($path)===$path&&!is_link($path)&&is_file($path),'hook_journal_identity_changed_stop');

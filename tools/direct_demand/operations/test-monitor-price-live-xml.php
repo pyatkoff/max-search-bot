@@ -87,6 +87,9 @@ foreach($fixture as $path=>$data){
 }
 $readyReader=($combined?$fixture['services/HotelOfferFeed.php']:$other['services/HotelOfferFeed.php']).'/* READY source */';
 $contract=str_replace('bdc15a61aa9a7cab050daec3634e15cd29680d23e932b04bf3e54d0b653bfb91',hash('sha256',$readyReader),$contract);
+$readyRenderer=$readyReader;
+$excludedRenderer=$fixture['services/HotelOfferFeed.php']."\n/* excluded */\n";
+$contract=str_replace('f598f1066b7665e38b9aceae0a12b947035e0db3da45490d6d07969d18ac266e',hash('sha256',$excludedRenderer),$contract);
 $source=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
 $start=strpos($source,'function hook_read(');
 $end=strpos($source,'function hook_journal(');
@@ -110,8 +113,14 @@ $verify=fn(int $id,int $seconds=30)=>hook_verify_public_feed($urls[$id],hash('sh
 $stable=str_repeat('a',64);
 $tgStable=str_repeat('c',64);
 $stale=str_repeat('b',64);
+$gateStart=strpos($source,'function hook_ready_renderer_gate(');
+$gateEnd=strpos($source,'/** Separate CLI lane.', $gateStart);
+check($gateStart!==false&&$gateEnd>$gateStart,'ready_gate_section');
+eval('namespace '.__NAMESPACE__.'; '.substr($source,$gateStart,$gateEnd-$gateStart));
 try{
     check(chdir($root)&&!monitor_price_live_max(),'no_route');
+    hook_ready_renderer_gate(true); // verifier is independent even if no feed route exists
+    rejects(fn()=>hook_ready_renderer_gate(false),'hook_ready_public_renderer_required');
     foreach($files as $i=>$bytes)file_put_contents('feed/'.$names[$i],$bytes);
     $legacy=[$render(0),$render(1),$render(2)];
     check(str_contains($legacy[0],'MAX-old-price')&&str_contains($legacy[1],'MAX-old-price'),'initial_static');
@@ -240,6 +249,18 @@ try{
         file_put_contents($path,$data.'!');
         rejects(fn()=>$render(0));
         file_put_contents($path,$data);
+    }
+    if($combined){
+        rejects(fn()=>hook_ready_renderer_gate(false),'hook_ready_public_renderer_required'); // old non-READY renderer
+        $path='services/HotelOfferFeed.php';
+        foreach([$readyRenderer,$excludedRenderer] as $supported){
+            file_put_contents($path,$supported);
+            hook_ready_renderer_gate(false);check(monitor_price_live_mode(true)==='both','ready_release_accepted');
+        }
+        file_put_contents($path,$excludedRenderer.'!');
+        rejects(fn()=>hook_ready_renderer_gate(false));
+        hook_ready_renderer_gate(true); // independent exact Telegram prior verification remains available
+        file_put_contents($path,$fixture[$path]);
     }
     unlink('feed/.htaccess');
     check(!monitor_price_live_max()&&[$render(0),$render(1),$render(2)]===$legacy,'rollback');
