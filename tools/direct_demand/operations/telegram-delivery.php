@@ -98,6 +98,11 @@ final class TelegramDelivery
                 $receipt['terms_sha256']=$intent['terms_sha256'];
                 $receipt['amount']=$intent['amount'];
                 $ads['confirmed'][$tv]=$receipt;
+                // Expire only this cached ad status after its own successful readback.
+                // The native hold and both original child journals are immutable.
+                if(isset($intent['copy_hold'],$state['holds'][$tv])&&TelegramDeliveryRoutes::partialTarget($tv)
+                    &&($ads['held'][$tv]??null)==='native_holds'&&$intent['copy_hold']===tg279Hash($state['holds'][$tv]))
+                    unset($ads['held'][$tv]);
                 unset($ads['pending'][$tv]);
                 $out['telegram_ads']['confirmed'][]=$tv;
             }catch(Throwable $e){$out['telegram_ads']['unverified'][]=$tv;}
@@ -296,6 +301,9 @@ final class TelegramDelivery
                 }
                 $view=$ads;
                 $view['pending']=array_diff_key($ads['pending'],$prior);
+                // Only this ephemeral queue view can see through a native-only hold.
+                foreach($maxOnly as $id=>$p)if(isset($p['copy_binding'])&&($view['held'][$id]??null)==='native_holds'
+                    &&TelegramDeliveryRoutes::maxOnlyMatches($scope[$id],$state,$p,$p['minimum']))unset($view['held'][$id]);
                 $q=TelegramDeliveryRoutes::reconcile($snapshot,$telegram,$all,$view,$state,time(),$maxOnly,$prior);
                 $ads['waiting']=array_values(array_diff($q['waiting'],array_keys($prior)));
                 // Only a new edit can depend on the ready head. An already
@@ -358,6 +366,10 @@ final class TelegramDelivery
             if($s['cid']===6)$carried=[];
             $pace(false);
             if(time()+75>=$until)break;
+            $independent=isset($maxOnly[$tv]['copy_binding']);
+            // Persist the FIFO cursor before checking the exact locked tail.
+            // A failed append must stop the writer, never just skip this row.
+            if($independent)hook_append($lock,$state);
             try{
                 $stage='registry';
                 $row=TelegramDeliveryStore::records($db,[$tv=>$s])[$tv][0];
@@ -366,8 +378,14 @@ final class TelegramDelivery
                 $stage='read';
                 $row['public_html']=TelegramDeliveryStore::page($s);
                 $row['generatedAt']=$snapshot['generatedAt'];$row['now']=time();
+                $previous=$ads['confirmed']+$ads['previous'];
+                if($independent){
+                    $stage='copy_history';
+                    $own=TelegramPriceHistory::partialCopyPrior($lock,$state,$s,$maxOnly[$tv],$maxOnly[$tv]['minimum'],$row);
+                    if($own!==null)$previous[$tv]=$own;
+                }
                 $args=[$tv,$row,$q['fresh'][$tv],$telegram[$tv],$all[$tv],$snapshot['revision'],
-                    $ads['baseline'],array_diff_key($ads['pending'],$prior),$ads['held'],$ads['confirmed']+$ads['previous']];
+                    $ads['baseline'],array_diff_key($ads['pending'],$prior),$independent?$view['held']:$ads['held'],$previous];
                 $stage='terms';
                 $plan=isset($s['previous_price'])?TelegramPricePreview::copyPlan(...$args):TelegramPricePreview::plan(...$args);
                 $stage='expiring';
@@ -401,6 +419,8 @@ final class TelegramDelivery
             try{
                 $again=TelegramDeliveryStore::records($db,[$tv=>$s])[$tv][0];
                 TelegramDeliveryStore::assertCurrent($s,$row,$plan,$again);
+                if($independent)tg279Need(TelegramPriceHistory::partialCopyPrior($lock,$state,$s,$maxOnly[$tv],
+                    $plan+['price'=>$telegram[$tv]['price']],$again)===$own,'copy_prior_changed');
                 if(array_key_exists($tv,$state['holds']??[])){
                     tg279Need(TelegramDeliveryRoutes::maxOnlyMatches($s,$state,$maxOnly[$tv]??[],
                         $plan+['price'=>$telegram[$tv]['price']]),'legacy_copy');
@@ -433,6 +453,7 @@ final class TelegramDelivery
                 'receipt'=>$receipt['receipt_sha256']];
             $ads['waiting']=array_values(array_diff($ads['waiting'],[$tv]));
             if(isset($state['holds'][$tv]))$intent['max_only']=tg279Hash($maxOnly[$tv]);
+            if($independent)$intent['copy_hold']=$maxOnly[$tv]['hold_hash'];
             $replace=isset($prior[$tv]);
             if($replace){
                 $ads['declined'][$tv]=$ads['pending'][$tv];

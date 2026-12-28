@@ -245,6 +245,33 @@ function initialize(string $issue):void{
     if($fault==='changed_photo')$pub['snapshot']['attachments'][0]['file_unique_id']='other';
     if($fault==='old_version')$pub['version_id']++;
 }
+function addMaxHold(string $issue=''):string{
+    global $state,$history,$row,$tv;
+    $at=time()-240000;$record=sha('max-only-'.$tv);$op='commercial-monitor-price-h'.$tv.'-'.$record;
+    $child=['operation'=>$op,'manifest_hash'=>sha('old-max'),'configs'=>[],'feed_binding'=>$row['feed_binding'],
+        'posts'=>[['provider_write_attempts'=>1,'edit_request_start_ms'=>($at-2)*1000,'state'=>'text_edit_returned',
+            'plan'=>['platform'=>'max','post_url'=>$row['posts']['max'],'monitor_price'=>['tourvisor_hotel_id'=>$tv,'record_id'=>$record]]]]];
+    if($issue==='mixed' || $issue==='telegram'){
+        $other=$child['posts'][0];$other['state']='edit_started';$other['plan']['platform']='telegram';
+        $other['plan']['post_url']=$row['posts']['telegram'];
+        if($issue==='telegram')$child['posts']=[];
+        $child['posts'][]=$other;
+    }
+    if($issue==='rebound')$child['feed_binding']['posts']['telegram'].='9';
+    if($issue==='receipt')$child['posts'][0]['receipt']=['platform'=>'telegram'];
+    if($issue==='delivery')$child['channel_delivery']=['platform'=>'telegram'];
+    if($issue==='feed')$child['feed_operation']='pending';
+    if($issue==='complete')$child['complete']=true;
+    if($issue==='completed')$state['completed'][$tv]=['operation'=>$op];
+    $h=['operation'=>$op,'reason'=>'unconfirmed_provider_attempt_unchanged','created_at'=>gmdate('c',$at),
+        'evidence_sha256'=>monitor_hook_attempt_evidence_hash($child)];
+    if($issue==='recent')$h['created_at']=gmdate('c');
+    if($issue==='reason')$h['reason']='partial_write_or_readback_unavailable';
+    if($issue==='changed')$child['manifest_hash']=sha('changed');
+    if($issue!=='missing')$history[$op]=$child;
+    $state['holds'][$tv]=$h;
+    return $op;
+}
 function cycle(int $pass):void{
     global $state,$lock,$tv,$entry,$roster,$out,$receipt,$pace,$permit,$fault;
     $now=time();$epoch=$now-600+min($pass,5)*100;
@@ -281,7 +308,10 @@ $positive=0;$negative=0;
 foreach([342,2948,22940,37165,2984,7898,12170,22836,42509,118713]as $tv){
     $row=array_column($roster,null,'tourvisor_hotel_id')[$tv];
     initialize('');
-    if($positive<6)unset($state['telegram_confirmed'][$tv]);
+    $guarded=in_array($tv,[342,22940,37165],true);
+    if($guarded)$held=addMaxHold();
+    if($guarded?$tv===22940:$positive<8)unset($state['telegram_confirmed'][$tv]);
+    $savedHold=$state['holds']??[];
     cycle(1);endCycle();check(!$calls,'first negative');
     $entry=null;cycle(2);endCycle();
     $entry=['deferred'=>'no_fresh_observation'];cycle(3);endCycle();
@@ -292,6 +322,11 @@ foreach([342,2948,22940,37165,2984,7898,12170,22836,42509,118713]as $tv){
     $without=$pub['snapshot']['text'];
     check(!preg_match('/Цена найдена мониторингом|💰|₽/u',$without) && !isset($pub['snapshot']['metadata']['monitor_price_record_id']),'price residue');
     if($positive%2===0)unset($state['telegram_withdrawal'][$tv]['registered']);
+    if($guarded){
+        $save=[$state,$history];$history[$held]['manifest_hash']=sha('changed');cycle(5);endCycle();
+        check(!isset($state['telegram_withdrawal'][$tv]['confirmed']) && count($calls)===1,'changed evidence confirmed');
+        [$state,$history]=$save;++$negative;
+    }
     cycle(5);endCycle();
     check(isset($state['telegram_withdrawal'][$tv]['confirmed']) && count($calls)===1,'verification failed '.json_encode($out));
     // Include a record observed in the edit second, and one arriving while the request was in flight.
@@ -310,6 +345,17 @@ foreach([342,2948,22940,37165,2984,7898,12170,22836,42509,118713]as $tv){
         [$state,$pub,$history]=$save;++$negative;
     }
     $fault='';
+    if($guarded){
+        foreach(['removed','replaced','mixed','changed'] as $issue){
+            $save=[$state,$history];
+            if($issue==='removed')unset($state['holds'][$tv]);
+            elseif($issue==='replaced')$state['holds'][$tv]['created_at']=gmdate('c',time()-230000);
+            else addMaxHold($issue);
+            $denied=false;try{restoreCase();}catch(RuntimeException){$denied=true;}
+            check($denied && count($calls)===1 && empty($state['telegram_pending']),'unsafe restoration '.$issue);
+            [$state,$history]=$save;++$negative;
+        }
+    }
     foreach(['generation'=>sha('4'),'source_epoch'=>$state['ready_cycle_previous']['receipt']['source_epoch']-200] as $property=>$value){
         $save=[$state,$receipt];
         $receipt[$property]=$value;
@@ -330,7 +376,8 @@ foreach([342,2948,22940,37165,2984,7898,12170,22836,42509,118713]as $tv){
         && $state['telegram_confirmed'][$tv]['record_id']===$entry['minimum']['record_id']
         && $state['unrelated_max']===sha('no changes'),'restore stuck');
     restoreCase();
-    check(count($calls)===2,'second restoration');
+    check(count($calls)===2 && ($state['holds']??[])===$savedHold && ($durable['holds']??[])===$savedHold,
+        'second restoration or changed hold');
     ++$positive;
 }
 foreach(['young','hold','prior_pending','verify','same_generation','old_mark','manual','old_version','changed_photo',
@@ -346,6 +393,27 @@ foreach(['timeout','photo','registration','limit'] as $issue){
     if($issue==='limit')check($state['telegram_retry_until']>time()+300,'provider delay lost');
     unset($state['telegram_retry_until']);$fault='';cycle(3);endCycle();
     check(count($calls)===1 && !isset($state['telegram_withdrawal'][$tv]['confirmed']),'replay '.$issue);
+    ++$negative;
+}
+foreach(['scope','reason','recent','completed','complete','mixed','telegram','rebound','receipt','delivery',
+    'feed','changed','missing','replaced','removed','appeared','preflight'] as $issue){
+    $tv=$issue==='scope'?2948:342;
+    $row=array_column($roster,null,'tourvisor_hotel_id')[$tv];
+    initialize('');
+    if($issue!=='appeared')$held=addMaxHold($issue);
+    cycle(1);endCycle();
+    if($issue==='replaced')$state['holds'][$tv]['created_at']=gmdate('c',time()-230000);
+    if($issue==='removed')unset($state['holds'][$tv]);
+    if($issue==='appeared')addMaxHold();
+    if($issue==='preflight'){
+        $savedPermit=$permit;
+        $permit=static function(?array &$approval=null)use($held,$savedPermit):int{
+            $GLOBALS['history'][$held]['manifest_hash']=sha('changed');return $savedPermit($approval);
+        };
+    }
+    $savedHold=$state['holds'];cycle(2);endCycle();
+    if($issue==='preflight')$permit=$savedPermit;
+    check(!$calls && empty($state['telegram_withdrawal']) && $savedHold===$state['holds'],'unsafe hold '.$issue);
     ++$negative;
 }
 echo "WITHDRAW_RESTORE=$positive REJECT=$negative OUTBOUND=0\n";

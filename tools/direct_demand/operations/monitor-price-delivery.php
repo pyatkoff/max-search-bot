@@ -1507,7 +1507,8 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                         $spec=$liveXml && defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED
                             ? (TelegramCopyRoster::all()[$tv]??null) : null;
                         $pin=$spec===null?null:TelegramDeliveryRoutes::originalProof($spec,$state,$row['posts']['telegram'],$price,$original);
-                        if($pin!==null && !isset($independentOriginals[$tv])){
+                        if($pin!==null && (!isset($independentOriginals[$tv])
+                            || ($readyMode && TelegramDeliveryRoutes::partialTarget($tv)))){
                             $copyProofs[$tv]=$pin;
                         }elseif(delivery_completed_current_telegram($row,$price,$original)){
                             // Accept the completed original for this read-only reconciliation.
@@ -1542,6 +1543,18 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                 $matched=delivery_guard(function()use($id,$native,$offer,$liveOffers,$liveFeeds,&$state,&$out,$cutoff){
                     delivery_live_match($id,$native,$offer,$liveOffers,$liveFeeds,$state,$out,$cutoff);
                 },$out,'xml',$id);
+                // Keep the original held. Only a different, fully confirmed
+                // Telegram observation can qualify its separately registered copy.
+                if($matched && isset($independentOriginals[$id],$copyProofs[$id])){
+                    $proof=['at'=>$scoped[$id],'origin'=>$native['posts']['telegram'],
+                        'hold_hash'=>tg279Hash($state['holds'][$id]),'receipt'=>$receipt['receipt_sha256'],
+                        'minimum'=>array_intersect_key($offer,array_flip(['tourvisor_hotel_id','record_id','observed_at','price'])),
+                        'copy_binding'=>$native['feed_binding'],'original_sha'=>$copyProofs[$id]];
+                    if(TelegramDeliveryRoutes::maxOnlyMatches(TelegramCopyRoster::all()[$id],$state,$proof,$offer)){
+                        $maxOnly[$id]=$proof;
+                        $legacyCopies[$id]=true;
+                    }
+                }
                 // Only this pass: legacy scope, distinct observation, empty child,
                 // admitted pair and a live match. Never reconstruct from saved IDs.
                 if($matched && isset($scoped[$id]) && !isset($independentOriginals[$id]) && !isset($completedOriginals[$id]) && defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED
@@ -1830,11 +1843,34 @@ final class TelegramWithdrawal
         if(($state['telegram_ads']['scope']??null)!==TelegramDeliveryRoutes::digest()
             || isset($state['pending'])||isset($state['feed_batch'])||isset($state['xml_pending'])
             || array_key_exists('tv'.$tv.'_hold',$state))return false;
-        foreach(['holds','telegram_pending','telegram_verify'] as $name)
+        if(array_key_exists($tv,$state['holds']??[]) && !in_array($tv,[342,22940,37165],true))return false;
+        foreach(['telegram_pending','telegram_verify'] as $name)
             if(array_key_exists($tv,$state[$name]??[]))return false;
         foreach(['held','pending','confirmed','previous','declined'] as $name)
             if(array_key_exists($tv,$state['telegram_ads'][$name]??[]))return false;
         return true;
+    }
+
+    /** Preserve the old hold. Its evidence must contain exactly one MAX
+     * attempt and no Telegram operation, even when the new record is distinct. */
+    private static function holdPin(array $row,array $state,int $epoch,?array $price=null):?string
+    {
+        $tv=$row['tourvisor_hotel_id'];
+        if(!array_key_exists($tv,$state['holds']??[]))return null;
+        $h=$state['holds'][$tv];$op=$h['operation']??null;
+        tg279Need(($h['reason']??null)==='unconfirmed_provider_attempt_unchanged'
+            && is_string($op) && preg_match('/^commercial-monitor-price-h'.$tv.'-[a-f0-9]{64}$/D',$op)===1
+            && ($state['completed'][$tv]['operation']??null)!==$op,'withdraw_hold');
+        $child=hook_journal($op);
+        $at=$child===null?null:delivery_independent_original_proof($tv,$h,$child);
+        tg279Need($at!==null && $at<$epoch && $child['feed_binding']===$row['feed_binding']
+            && count($child['posts'])===1 && !isset($child['channel_delivery'])
+            && ($price===null || delivery_distinct_observation($h,$at,$price)),'withdraw_hold');
+        $post=array_values($child['posts'])[0];
+        tg279Need($post['plan']['platform']==='max' && ($post['provider_write_attempts']??null)===1
+            && !array_key_exists('receipt',$post) && in_array($post['state']??null,['edit_started','text_edit_returned'],true)
+            && $post['edit_request_start_ms']<($at+1)*1000,'withdraw_hold');
+        return tg279Hash($h); // includes the verified digest of the complete child journal
     }
 
     /** No unpriced, missing or broken input is interchangeable with an explicit negative. */
@@ -1988,25 +2024,28 @@ final class TelegramWithdrawal
 
     /** The only network mutation. Both journal checkpoints precede any registration.
      * Exceptions after intent never release the post or start a second request. */
-    private static function write(array $s,array $plan,array $db,ChannelPostRegistryService $registry,
+    private static function write(array $row,array $s,array $plan,array $db,ChannelPostRegistryService $registry,
         array &$state,$lock,array &$out,Closure $pace,int $deadline,array $receipt):void
     {
         $tv=$s['tv'];$intent=['kind'=>'primary_withdraw_v1','tv'=>$tv,'plan'=>$plan['hash'],
             'receipt'=>$receipt['receipt_sha256'],'at'=>time()];
         tg279Need(!array_key_exists($tv,$state['telegram_withdrawal']??[]) && self::available($tv,$state),
             'withdraw_attempted');
+        if(isset($plan['pair'][1]['max_hold']))$intent['max_hold']=$plan['pair'][1]['max_hold'];
         $slot=&$state['telegram_withdrawal'][$tv];
         $slot=['intent'=>$intent];
         hook_append($lock,$state);
         try{
             TelegramDeliveryStore::assertCurrent($s,$db,$plan,self::db($s));
+            tg279Need(self::holdPin($row,$state,$plan['pair'][0]['epoch'])===($intent['max_hold']??null),'withdraw_hold');
             self::source($tv,$receipt,self::ABSENT,$plan['pair'][1]['revision']);
             TelegramDeliveryStore::assertCurrent($s,$db,$plan,self::db($s));
             tg279Need(time()+55<$deadline,'withdraw_expired');
-        }catch(RuntimeException|TypeError|JsonException){
+        }catch(RuntimeException|TypeError|JsonException $error){
             // No provider call began. Release only this just-created intent.
             unset($state['telegram_withdrawal'][$tv]);
             hook_append($lock,$state);
+            if(str_ends_with($error->getMessage(),'_stop'))throw $error;
             $out['telegram_withdrawal']['deferred'][]=$tv;return;
         }
         try{
@@ -2045,6 +2084,9 @@ final class TelegramWithdrawal
             && array_intersect_key($plan,$s)===$s && $plan['kind']==='primary_withdraw_v1'
             && $plan['caption']===self::emptyText($row) && $plan['caption_entities']===[]
             && $plan['pair'][1]['receipt']===$intent['receipt'] && $plan['pair'][1]['epoch']<=$intent['at']
+            && ($plan['pair'][0]['max_hold']??null)===($intent['max_hold']??null)
+            && ($plan['pair'][1]['max_hold']??null)===($intent['max_hold']??null)
+            && self::holdPin($row,$state,$plan['pair'][0]['epoch'])===($intent['max_hold']??null)
             && $plan['pair'][0]['epoch']<$plan['pair'][1]['epoch']
             && $plan['pair'][0]['generation']!==$plan['pair'][1]['generation'],'withdraw_evidence');
         $message=TelegramDeliveryStore::checkedMessage($s,$plan,$response);
@@ -2104,6 +2146,7 @@ final class TelegramWithdrawal
     {
         $s=self::route($row);
         $slot=$state['telegram_withdrawal'][$tv];
+        tg279Need(self::holdPin($row,$state,$receipt['source_epoch'],$price)===($slot['intent']['max_hold']??null),'withdraw_hold');
         self::source($tv,$receipt,['snapshot'=>$snapshot,'minimum'=>$price],$revision);
         tg279Need($tv===$s['tv'] && $slot['confirmed']===tg279Hash(self::db($s))
             && time()+65<min($until,monitor_price_time($price['offer']['expiresAt'])),'withdraw_moved');
@@ -2149,14 +2192,17 @@ final class TelegramWithdrawal
             }
             if(($entries[$tv]??null)!==self::ABSENT)continue;
             try{
+                $hold=self::holdPin($row,$state,$receipt['source_epoch']);
                 if($projection===null || tg279Epoch($projection[0]['generatedAt'])<time()-90)
                     $projection=TelegramDelivery::read($until);
                 $xml=self::feed($s,$projection,null,time());
                 $now=['generation'=>$receipt['generation'],'epoch'=>$receipt['source_epoch'],
                     'revision'=>$xml['revision'],'receipt'=>$receipt['receipt_sha256']];
+                if($hold!==null)$now['max_hold']=$hold;
                 $state['telegram_negative'][$tv]=$now;
                 $before=$old[$tv]??null;
-                if(!$before || !in_array($previous['state']??null,['completed','partial'],true)
+                if(!$before || ($before['max_hold']??null)!==$hold
+                    || !in_array($previous['state']??null,['completed','partial'],true)
                     || $previous['id']!==price_ready_pass_slot($previous['receipt'])
                     || $before['receipt']!==$previous['receipt']['receipt_sha256']
                     || $before['generation']!==$previous['receipt']['generation']
@@ -2184,7 +2230,7 @@ final class TelegramWithdrawal
             tg279Need(($approval['telegram_ads']??null)===true && ($approval['feed55_approved']??null)===true
                 && hook_runtime()===$installed,'withdraw_permit');
             if(time()+65>=$deadline)break;
-            self::write($s,$plan,$db,$registry,$state,$lock,$out,$pace,$deadline,$receipt);
+            self::write($row,$s,$plan,$db,$registry,$state,$lock,$out,$pace,$deadline,$receipt);
         }
         hook_append($lock,$state);
         $out['telegram_withdrawal']['watching']=count($state['telegram_negative']);
