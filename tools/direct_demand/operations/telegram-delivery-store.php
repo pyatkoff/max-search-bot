@@ -52,6 +52,8 @@ final class TelegramDeliveryStore
         272=>[894,3798],325=>[208,3677],352=>[540,3681],418=>[300,3678],
         454=>[956,3784],1074=>[232,3676],1221=>[1078,3813],1439=>[954,3688],
         12112=>[1046,3685],28581=>[270,3679],91404=>[913,3689],
+        // Existing APP caption pins and exact previous editorial versions; no new grant.
+        3405=>[1760,74],118475=>[1780,447],
     ];
 
     public static function originalEditor(array $s):bool
