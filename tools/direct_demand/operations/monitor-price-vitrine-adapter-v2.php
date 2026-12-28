@@ -55,6 +55,7 @@ function price_vitrine_pin_ready(array $ids,int $now,callable $readHead,callable
     $generation=$head['generation_sha256'];
     $rows=$readReady($generation,$sorted);
     if(!is_array($rows))throw new RuntimeException('vitrine_rows_unavailable');
+    if(function_exists('hpf_rows'))$rows=hpf_rows($rows,$head,$now);
     return ['generation'=>$generation,'source_epoch'=>$epoch,'entries'=>price_vitrine_delivery_entries($sorted,$rows,$now)];
 }
 
@@ -66,6 +67,8 @@ function price_vitrine_db_snapshot(PDO $db,array $ids,int $now):array {
         ||hash_file('sha256',$store)!=='2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430')
         throw new RuntimeException('vitrine_store_unavailable');
     require_once $store;
+    $projector=dirname($store).'/hotel-price-expiry-projector.php';
+    if(realpath($projector)===$projector&&!is_link($projector)&&is_file($projector)&&hash_file('sha256',$projector)==='2153fb8df94fee7b3538192a926f377de98ce9fe4999d30e93fbcca924e546a4')require_once $projector;
     $rosterFile=dirname($store).'/hotel-price-minima-roster-v2.json';
     if(realpath($rosterFile)!==$rosterFile||is_link($rosterFile)||!is_file($rosterFile)
         ||hash_file('sha256',$rosterFile)!=='62e200142dec6418bcbe665d6255c44e90019d2d7bdf13ab441742bbed143b4a')
@@ -75,7 +78,7 @@ function price_vitrine_db_snapshot(PDO $db,array $ids,int $now):array {
     if(count($all)!==1589||count(array_unique($all))!==1589||array_diff($ids,$all))throw new RuntimeException('vitrine_roster_mismatch');
     $pinned=price_vitrine_pin_ready($all,$now,
         static function()use($db):array|false{
-            return $db->query('SELECT v.generation_sha256,v.source_epoch,v.expected_hotels,v.roster_sha256,v.state FROM hotel_price_minima_head_v2 h JOIN hotel_price_minima_versions_v2 v ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);
+            return $db->query('SELECT v.generation_sha256,v.source_epoch,v.source_high_water,v.expected_hotels,v.roster_sha256,v.state FROM hotel_price_minima_head_v2 h JOIN hotel_price_minima_versions_v2 v ON h.generation_sha256=v.generation_sha256 WHERE h.singleton=1')->fetch(PDO::FETCH_ASSOC);
         },static fn(string $generation,array $roster):array=>hpm2_reader_read_ready($db,$generation,$roster));
     // The complete observer roster is independent of publisher route rights.
     // Return only the explicitly admitted publisher subset to this caller.
