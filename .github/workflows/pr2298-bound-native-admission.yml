@@ -1,0 +1,36 @@
+name: APP PR2298 bound release admission
+on:
+  push:
+    branches: [ops/admit-pr2298-max190-44928556]
+    paths: ['.github/workflows/pr2298-bound-native-admission.yml']
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  admission:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '4d41be5b8fc33bb44a668ac085214d56a0d58010'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out the exact APP candidate
+        uses: actions/checkout@v4
+        with:
+          ref: 2d9ed0a75316525175a035dd299d9b8e814d773a
+          persist-credentials: false
+      - name: Verify the candidate and bound publisher
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: pyatkoff/max-search-bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          pr=$(gh api repos/pyatkoff/max-search-bot/pulls/2298)
+          jq -e '(.state == "open") and (.draft == false) and (.head.sha == "2d9ed0a75316525175a035dd299d9b8e814d773a") and (.base.sha == "44928556f86b52fb98c3e5b87d677e28eb662cb8") and (.changed_files==11)' <<< "$pr" >/dev/null
+          for id in 52198282961 52198282955 52198282921; do
+            result=$(gh api "repos/pyatkoff/max-search-bot/actions/runs/$id")
+            jq -e '(.head_sha == "2d9ed0a75316525175a035dd299d9b8e814d773a") and (.status == "completed") and (.conclusion == "success")' <<< "$result" >/dev/null
+          done
+          node tools/release_priority.js --admit 2298 '2d9ed0a75316525175a035dd299d9b8e814d773a' '44928556f86b52fb98c3e5b87d677e28eb662cb8' --publisher 6930365076 226193297 '2026-12-28T08:42:10Z'
