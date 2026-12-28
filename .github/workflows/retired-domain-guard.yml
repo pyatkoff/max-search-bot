@@ -45,6 +45,9 @@ jobs:
           php test-monitor-price-hook.php
           php test-journal-delta-reader.php
           php test-journal-delta-writer.php
+          python3 test-monitor-price-expansion1000-prefix.py
+          python3 test-monitor-price-expansion877.py
+          python3 test-monitor-price-expansion1000.py
           php test-monitor-price-delivery.php
           php test-monitor-price-ready-pass.php
           php test-monitor-price-ready-queue.php

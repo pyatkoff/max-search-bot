@@ -20,7 +20,9 @@ def verify(root=ROOT):
  need(sha(canonical(rows[:660]))==BASE660_SHA==proof['previous660_canonical_sha256'],'accepted660_changed')
  need(sha(canonical(rows[660:]))==proof['append217_canonical_sha256'],'append217_changed')
  need(CONTRACT_SHA==proof['contract_sha256'],'historical_4fde_contract_proof_changed')
- need(sha((root/'monitor-price-hook-contract.php').read_bytes())=='fe4dff659157b40ad5b04f050822c6f36ccadeace374960a2129dadcff3761de','tv1582_recovery_contract_changed')
+ # Exact reviewed mixed-reader successor; historical TV1582 checks remain unchanged.
+ need(sha((root/'monitor-price-hook-contract.php').read_bytes())=='1e5be8a0710c5b6054120f02ae7fba1e608a5884c289f8f5a82cd22ab7758db0','tv1582_recovery_contract_changed')
+ need(sha((root/'monitor-price-journal-delta-codec.php').read_bytes())=='57170549991956a98f09535c1763f3b485861e41c7439e361d6b9e3fffc5a693','mixed_reader_codec_changed')
  need(len(proof['append217'])==217,'proof_scope');need([r['tourvisor_hotel_id'] for r in rows[660:]]==[r['tourvisor_hotel_id'] for r in proof['append217']],'exact217_order')
  artifacts={x['operation']:x for x in proof['original_artifacts']};need(len(artifacts)==24,'original24operations')
  for artifact in artifacts.values():
