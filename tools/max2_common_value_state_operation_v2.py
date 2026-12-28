@@ -30,6 +30,8 @@ CATALOG_READER_PINS = {
     'services/Max2ValueLookupRepositoryV2.php': 'a09b53e6835eca10398e9d27d1ec219af09ab3e39805a0683519ad372413f708',
     'resources/max2-common-v2/catalog-reader-admission.json': '930ea93a6b71eefa5be8ed8dbac9399954f32a8c9611413111b8cf54e0e77b63',
 }
+SUPPLEMENT_190 = 'resources/max2-common-v2/supplement-v190.json'
+SUPPLEMENT_190_SHA = '43dd34639f81d6adf4d820268de1f0f6f202cc6abf0308c793218a989a31c044'
 CONTRACT = '3a563c1b7921915fd8b17c08f585cde88127904170a086c291a5677d49cf365e'
 TARGET = 'anytour_modeled_value_v2_max2'
 SCOPE = {'project_key': 'anytour', 'counter_id': 98615635, 'goal_id': 687941321, 'target': TARGET}
@@ -125,7 +127,7 @@ def permitted_source(name):
         'tests/run_deployment_release_regression.js', 'tests/required_checks_manifest.php',
         'tests/run_max2_common_value_v2_regression.php', 'tests/run_max2_common_value_state_operation_v2_regression.py',
         'docs/MAX2_COMMON_VALUE_V2.md', 'resources/max2-common-v2/canonical-map-v1055.json',
-        'resources/max2-common-v2/supplement-v267.json', *MIGRATIONS} \
+        'resources/max2-common-v2/supplement-v267.json', SUPPLEMENT_190, *MIGRATIONS} \
         or re.fullmatch(r'services/Max2[A-Za-z0-9]*V2\.php', name) is not None \
         or name.startswith('tests/max2_common_v2/')
 
@@ -142,6 +144,8 @@ def source_package(root):
          and {CLI, RUNNER, WORKFLOW, SIDECAR, 'tools/deployment_release.js', *MIGRATIONS}.issubset(files)
          and all(permitted_source(k) and isinstance(v, str) and HEX64.fullmatch(v) and v != '0' * 64
                  for k, v in files.items()), 'NEW_RELEASE_FILE_SCOPE')
+    need(SUPPLEMENT_190 not in files or files[SUPPLEMENT_190] == SUPPLEMENT_190_SHA,
+         'ACCEPTED_OWNER_SUPPLEMENT_REQUIRED')
     snapshot = {MANIFEST: identity}
     total = 0
     for name, expected in sorted(files.items()):

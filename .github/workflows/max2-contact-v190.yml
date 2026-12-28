@@ -1,0 +1,32 @@
+name: MAX2 v190 contact identity contract
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - max2-hotel-contact-v190.php
+      - resources/max2-common-v2/contact-seals-v190.json
+      - resources/max2-common-v2/supplement-v190.json
+      - services/Max2CommonEntryEvidenceV2.php
+      - tests/max2-hotel-contact-v190-test.php
+      - .github/workflows/max2-contact-v190.yml
+  push:
+    branches: [main]
+    paths:
+      - max2-hotel-contact-v190.php
+      - resources/max2-common-v2/contact-seals-v190.json
+      - resources/max2-common-v2/supplement-v190.json
+      - tests/max2-hotel-contact-v190-test.php
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate PHP source and exact card routes (no runtime writes)
+        run: |
+          set -euo pipefail
+          php -l max2-hotel-contact-v190.php
+          php -l tests/max2-hotel-contact-v190-test.php
+          php tests/max2-hotel-contact-v190-test.php

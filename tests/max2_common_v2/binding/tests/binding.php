@@ -177,9 +177,13 @@ $extraPath=dirname($f['map_file']).'/supplement-v267.json';
 $extra=json_decode(file_get_contents($extraPath),true,16,JSON_THROW_ON_ERROR);
 bindingCheck(hash_file('sha256',$extraPath)===Max2CommonEntryEvidenceV2::SUPPLEMENT_SHA256
     && count($extra['bindings_by_post_id'])===267,'supplement_pin_and_size');
+$thirdPath=dirname($f['map_file']).'/supplement-v190.json';
+$third=json_decode(file_get_contents($thirdPath),true,16,JSON_THROW_ON_ERROR);
+bindingCheck(hash_file('sha256',$thirdPath)===Max2CommonEntryEvidenceV2::SUPPLEMENT_190_SHA256
+    && count($third['bindings_by_post_id'])===190,'supplement190_pin_and_size');
 $reader=new Max2CommonEntryEvidenceV2($db,$f['map_file']);
 $seen=[];
-foreach ([Max2CommonEntryEvidenceV2::MAP_SHA256=>$f['map'],Max2CommonEntryEvidenceV2::SUPPLEMENT_SHA256=>$extra] as $pin=>$table) {
+foreach ([Max2CommonEntryEvidenceV2::MAP_SHA256=>$f['map'],Max2CommonEntryEvidenceV2::SUPPLEMENT_SHA256=>$extra,Max2CommonEntryEvidenceV2::SUPPLEMENT_190_SHA256=>$third] as $pin=>$table) {
     foreach ($table['bindings_by_post_id'] as $id=>$row) {
         $pub=(string)$id;
         bindingCheck($pub===$row['post_id'] && $pub===$row['publication_id'] && $row['offer_id']==='max_'.$row['hotel_id']
@@ -208,15 +212,24 @@ $primary=$dir.'/canonical-map-v1055.json';
 $second=$dir.'/supplement-v267.json';
 try {
     copy($f['map_file'],$primary);
-    foreach (['missing','changed','symlink'] as $failure) {
-        if ($failure==='changed') file_put_contents($second,file_get_contents($extraPath)." ");
-        if ($failure==='symlink') symlink(realpath($extraPath),$second);
-        $incomplete=new Max2CommonEntryEvidenceV2($db,$primary);
-        bindingCheck($incomplete->read('41','29',$f['actor'],$f['event_key'])===null,'bad_supplement_never_accepted');
-        $other=v2BindingTestDb();$first=v2BindingFixture($other);
-        $legacy=(new Max2CommonEntryEvidenceV2($other,$primary))->read('41','29',$first['actor'],$first['event_key']);
-        bindingCheck($legacy['map_sha256']===Max2CommonEntryEvidenceV2::MAP_SHA256,'legacy_intact_without_supplement');
-        if (is_link($second)||is_file($second)) unlink($second);
+    foreach ([[$extraPath,$extra],[$thirdPath,$third]] as [$input,$table]) {
+        $second=$dir.'/'.basename($input);
+        $lastPair=end($table['bindings_by_post_id']);
+        $lastPub=$lastPair['publication_id'];
+        $snapshot=json_encode(['post_url'=>$lastPair['post_url']],JSON_THROW_ON_ERROR);
+        $db->prepare('UPDATE post_publications SET id=?')->execute([$lastPub]);
+        $db->prepare('UPDATE post_versions SET publication_id=?,snapshot_json=?')->execute([$lastPub,$snapshot]);
+        $db->prepare('UPDATE post_entries SET publication_id=?')->execute([$lastPub]);
+        foreach (['missing','changed','symlink'] as $failure) {
+            if ($failure==='changed') file_put_contents($second,file_get_contents($input)." ");
+            if ($failure==='symlink') symlink(realpath($input),$second);
+            $incomplete=new Max2CommonEntryEvidenceV2($db,$primary);
+            bindingCheck($incomplete->read('41','29',$f['actor'],$f['event_key'])===null,'bad_supplement_never_accepted');
+            $other=v2BindingTestDb();$first=v2BindingFixture($other);
+            $legacy=(new Max2CommonEntryEvidenceV2($other,$primary))->read('41','29',$first['actor'],$first['event_key']);
+            bindingCheck($legacy['map_sha256']===Max2CommonEntryEvidenceV2::MAP_SHA256,'legacy_intact_without_supplement');
+            if (is_link($second)||is_file($second)) unlink($second);
+        }
     }
 } finally {
     if (is_link($second)||is_file($second)) unlink($second);
