@@ -28,7 +28,7 @@ class V2ActionExecutor
         }
     }
 
-    public static function executePromoted($chatId, string $messageText, array $message, array $shadowResult, string $action): bool
+    public static function executePromoted($chatId, string $messageText, array $message, array $shadowResult, string $action, ?string $callWindow = null): bool
     {
         $state = (array)($shadowResult['new_state'] ?? []);
         $decision = (array)($shadowResult['decision'] ?? []);
@@ -38,7 +38,7 @@ class V2ActionExecutor
 
         if ($action === RulesEngine::MANAGER) {
             $name = self::messageUserName($message);
-            return ManagerAction::execute($chatId, $state, $userContext, $name, false);
+            return ManagerAction::execute($chatId, $state, $userContext, $name, false, $callWindow);
         }
         if ($action === RulesEngine::SHOW_OPTIONS) {
             return DestinationAdviceAction::execute($chatId, $messageText);
