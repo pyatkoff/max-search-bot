@@ -1801,7 +1801,8 @@ function hook_ready_cli(array $argv):void {
         $history=MonitorJournalWriter::read($lock,$path,hash_file('sha256',__FILE__),$out);
         $state=$history['state']??null;
         hook_need(is_array($state)&&($history['trailing_blank_lines']??null)===0,'hook_journal_incomplete_stop');
-        if(defined('PRICE_ENABLE_DELTA_CHECKPOINTS')&&PRICE_ENABLE_DELTA_CHECKPOINTS===true)MonitorJournalWriter::enableCompact($lock);
+        // Compact future READY checkpoints; unchanged physical history and mixed decoder.
+        MonitorJournalWriter::enableCompact($lock);
         ob_start();try{
             require_once $root.'/config.php';
             require_once $root.'/services/ChannelPostRuntime.php';
@@ -1863,6 +1864,8 @@ function hook_ready_cli(array $argv):void {
             return array_intersect_key($entries,array_fill_keys(array_column($rows,'tourvisor_hotel_id'),true));
         };
         hook_deliver_channels($roster,$today,$policy,$state,$lock,$installed,$receipt,$permit,$out,$calculated,$entries);
+        // Explicit empty producer counters; an omitted unknown remains unknown in the observer.
+        $out['channel_delivery']['telegram']['held']??=[];
         $state=price_ready_pass_finish($state,$receipt,!empty($out['bounded_pass_stopped']),time());
         hook_append($lock,$state);$out['ready_cycle']=$state['ready_cycle'];
         $out['remaining_unscanned_pairs']=count($roster)-$out['scanned_pairs'];
