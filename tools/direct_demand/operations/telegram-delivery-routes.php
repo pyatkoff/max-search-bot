@@ -135,10 +135,11 @@ final class TelegramDeliveryRoutes
     /** Match the exact public ID set for this renderer. Keep the sealed catalogue and grants intact. */
     private static function completeProjection(array $map,array $rows):bool
     {
-        $active=array_diff_key($map,monitor_price_owner_excluded());
+        $extended=defined('PRICE_TG_EXCLUSION47');
+        $active=array_diff_key($map,$extended?monitor_price_owner_excluded():monitor_price_previous_excluded());
         if(defined('PRICE_TG_HIDE_CONFLICTS')){
             $active=array_diff_key($active,array_flip(TelegramPriceRoster::CONFLICTS));
-            if(count($active)!==1343)return false;
+            if(count($active)!==($extended?1297:1343))return false;
         }elseif(count($rows)===count($map)&&!array_diff_key($map,$rows))return true;
         return count($rows)===count($active)&&!array_diff_key($active,$rows);
     }
