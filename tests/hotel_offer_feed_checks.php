@@ -169,10 +169,19 @@ function runFeedChecks(): void
     checkFeed(str_contains($public, $section) && str_replace($section, '', $public) === $result, 'same rows in both views');
     $excluded = (new ReflectionClass(HotelOfferFeed::class))->getReflectionConstant('OWNER_EXCLUDED')->getValue();
     checkFeed(count($excluded) === 241 && hash('sha256', json_encode($excluded, JSON_THROW_ON_ERROR)) === '42bfab667a3c77644fc3e94abea253e7b8335a2a7f53dd4ccb666c0f86ec4f70', 'exact owner policy');
+    $originals = [132 => 78, 2493 => 661, 4181 => 555, 43676 => 642, 70048 => 523, 73974 => 207];
+    foreach ($originals as $tv => $mid) {
+        $url = 'https://t.me/any_toour/' . $mid;
+        checkFeed(!in_array($url, $tLinks, true) && substr_count($published, '<url>' . $url . '</url>') === 1,
+            'unique original');
+        rejectFeed(fn() => HotelOfferFeed::verify($single, str_replace($url, $tLinks[$tv], $published), $telegram, $tSnap, $now));
+        rejectFeed(fn() => HotelOfferFeed::render(str_replace($tLinks[$tv], $url, $single), $telegram, $tSnap, $now));
+    }
     foreach ([$result=>['max'=>$links],$published=>['tg'=>$tLinks],$public=>['max'=>$links,'tg'=>$tLinks]] as $body=>$views) {
         $doc = new DOMDocument(); checkFeed($doc->loadXML($body,LIBXML_NONET),'filtered XML');
         $actual=[]; foreach((new DOMXPath($doc))->query('/yml_catalog/shop/offers/offer') as $offer) $actual[$offer->getAttribute('id')]=$offer->getElementsByTagName('url')->item(0)->textContent;
         $expected=[]; foreach($views as $channel=>$routes)foreach($routes as $id=>$url)if(!in_array($id,$excluded,true))$expected[$channel.'_'.$id]=$url;
+        if (isset($views['tg'])) foreach ($originals as $tv => $mid) $expected['tg_' . $tv] = 'https://t.me/any_toour/' . $mid;
         ksort($actual);ksort($expected);checkFeed($actual===$expected,'all and only approved active routes');
     }
     $allPrices = fixtureTelegramSnapshot($tLinks, $now, true);
