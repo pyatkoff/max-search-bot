@@ -97,7 +97,8 @@ final class TelegramDelivery
                             && tg279Hash($history['original'])===$intent['unknown_origin']
                             && $history['successor']===tg279Hash($intent),'ad_unknown_history');
                     }
-                    if(isset($intent['replacement']))tg279Need(($ads['confirmed'][$tv]['state']??null)==='verified'
+                    if(isset($intent['replacement']))tg279Need(($ads['confirmed'][$tv]['state']??null)===
+                            (isset($intent['decision_order'])&&$s['cid']===10?'confirmed':'verified')
                         && tg279Hash($ads['confirmed'][$tv])===$intent['replacement'],'ad_replacement_pin');
                     if(isset($intent['restore']))tg279Need(($ads['confirmed'][$tv]['state']??null)==='withdrawn'
                         && tg279Hash($ads['confirmed'][$tv])===$intent['restore'],'ad_restore_pin');
@@ -110,6 +111,8 @@ final class TelegramDelivery
                         $d=$intent['decision_order'];
                         tg279Need(($d['kind']??null)==='ready-verified-decision-order-v1'
                             && ($d['prior']??null)===($intent['replacement']??null) && ($d['receipt']??null)===$intent['receipt']
+                            && is_int($d['prior_verified_at']??null) && $d['prior_verified_at']>=tg279Epoch($ads['confirmed'][$tv]['observed_at'])
+                            && $d['prior_verified_at']<tg279Epoch($d['decision_at'])
                             && ($d['record']??null)===$plan['record_id'] && ($d['terms']??null)===$intent['terms_sha256']
                             && ($d['publication']??null)===$plan['publication_id'] && ($d['version']??null)===$plan['version_id']
                             && ($d['observed_at']??null)===$plan['observed_at'] && ($d['expires_at']??null)===$plan['expires_at']
@@ -547,7 +550,9 @@ final class TelegramDelivery
                             && price_ready_pass_matches($state,$receipt,hash_file('sha256',__FILE__)),'ad_replacement');
                         $selectedPrice=tg279Price($tv,$selected,$snapshot['generatedAt'],time());
                         tg279Need($selectedPrice['record_id']===$pinnedReady[$tv]['minimum']['record_id'],'ad_replacement_record');
-                        $readyOrder=['receipt'=>$receipt,'revision'=>$snapshot['revision'],'prior'=>tg279Hash($last),
+                        $priorAt=tg279ReadyPriorAt($s,$row,$last);
+                        tg279Need(is_int($priorAt),'ad_replacement_time');
+                        $readyOrder=['receipt'=>$receipt,'revision'=>$snapshot['revision'],'prior'=>tg279Hash($last),'prior_verified_at'=>$priorAt,
                             'record'=>$selectedPrice['record_id'],'terms'=>hash('sha256',$selectedPrice['block']),
                             'date'=>$selectedPrice['observed_at'],'expiry'=>$selectedPrice['expires_at'],
                             'url'=>$s['url'],'publication'=>(int)$row['publication_id'],'version'=>(int)$row['version_id'],
@@ -701,7 +706,8 @@ final class TelegramDelivery
             if($readyOrder!==null)$intent['decision_order']=['kind'=>'ready-verified-decision-order-v1',
                 'prior'=>$readyOrder['prior'],'record'=>$readyOrder['record'],'terms'=>$readyOrder['terms'],
                 'receipt'=>$receipt['receipt_sha256'],'generation'=>$receipt['generation'],'revision'=>$readyOrder['revision'],
-                'decision_at'=>$receipt['started_at'],'publication'=>$plan['publication_id'],'version'=>$plan['version_id'],
+                'decision_at'=>$receipt['started_at'],'prior_verified_at'=>$readyOrder['prior_verified_at'],
+                'publication'=>$plan['publication_id'],'version'=>$plan['version_id'],
                 'observed_at'=>$plan['observed_at'],'expires_at'=>$plan['expires_at'],'live_expires_at'=>$readyOrderLiveExpiry];
             if($recover){
                 if(self::unresolved42539($state,$receipt)!==$unknown)continue;

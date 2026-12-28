@@ -18,7 +18,7 @@ function fx(int $cid,int $delta):array{
     'snapshot_json'=>json_encode(['raw_body'=>['edit_date'=>$now-100]],JSON_THROW_ON_ERROR),'receipt_json'=>'{}'];
  $price=['record_id'=>qh('new'),'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$new),'expires_at'=>gmdate('Y-m-d\TH:i:s\Z',$now+100),'block'=>'new terms'.suffixAt($new)];
  $receipt=['schema'=>1,'kind'=>'ready-generation-v2','generation'=>qh('current'),'source_epoch'=>$now-400,'scope_sha256'=>qh('scope'),'record_marks_sha256'=>qh('marks'),'started_at'=>gmdate('c',$now-10),'admit_until'=>$now+440,'deadline'=>$now+500];$receipt['receipt_sha256']=price_ready_pass_digest($receipt);
- $proof=['receipt'=>$receipt,'revision'=>qh('current revision'),'prior'=>tg279Hash($prior),'record'=>$price['record_id'],'terms'=>qh($price['block']),'date'=>$price['observed_at'],'expiry'=>$price['expires_at'],'url'=>$uri,'publication'=>$pub,'version'=>$ver,'row'=>tg279Hash([$row['snapshot_json'],$row['receipt_json']])];
+ $proof=['receipt'=>$receipt,'revision'=>qh('current revision'),'prior'=>tg279Hash($prior),'prior_verified_at'=>$now-100,'record'=>$price['record_id'],'terms'=>qh($price['block']),'date'=>$price['observed_at'],'expiry'=>$price['expires_at'],'url'=>$uri,'publication'=>$pub,'version'=>$ver,'row'=>tg279Hash([$row['snapshot_json'],$row['receipt_json']])];
  $row['ready_decision_order']=$proof;$current=['source_hash'=>$prior['source_hash'],'version_id'=>$ver];
  return [$s,$row,$price,$prior,$current];
 }
@@ -37,6 +37,7 @@ $neg=[
 'expired_admission'=>function(&$x){$x[1]['ready_decision_order']['receipt']['admit_until']=$x[1]['now'];$x[1]['ready_decision_order']['receipt']['deadline']=$x[1]['now']+60;reseal($x);},
 'old_source'=>function(&$x){$x[1]['ready_decision_order']['receipt']['source_epoch']=$x[1]['now']-901;reseal($x);},
 'receipt_deadline_extension'=>function(&$x){$x[1]['ready_decision_order']['receipt']['deadline']++;$x[1]['ready_decision_order']['receipt']['admit_until']++;reseal($x);},
+'wrong_prior_clock'=>fn(&$x)=>$x[1]['ready_decision_order']['prior_verified_at']++,
 'wrong_prior'=>fn(&$x)=>$x[1]['ready_decision_order']['prior']=qh('other'),
 'unknown_prior'=>function(&$x){$x[3]['state']='unknown';bindPrior($x);},
 'wrong_route'=>fn(&$x)=>$x[1]['ready_decision_order']['url']='https://t.me/anytour/1',

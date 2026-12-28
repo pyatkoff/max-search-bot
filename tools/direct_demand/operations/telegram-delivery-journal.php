@@ -120,7 +120,12 @@ final class TelegramDeliveryJournal
         try{
             $d=$next['decision_order']??null;
             $priorVersion=$prior[$s['cid']===6?'new_version':'version_id']??null;
-            $at=$s['cid']===6?(is_int($prior['at']??null)?intdiv($prior['at'],1000):null):($prior['verified_at']??null);
+            $at=$d['prior_verified_at']??null;
+            $priorClock=$s['cid']===6?(is_int($prior['at']??null)?intdiv($prior['at'],1000):null):($prior['verified_at']??null);
+            // Older CID10 receipts have no journal clock. The exact prior
+            // provider edit timestamp was checked before the durable intent.
+            $clockMatches=$s['cid']===10&&$priorClock===null
+                || (is_int($priorClock)&&is_int($at)&&$at>=$priorClock);
             $start=is_array($d)?strtotime($d['decision_at']??''):false;
             return is_array($d)&&($d['kind']??null)==='ready-verified-decision-order-v1'
                 && ($prior['state']??null)===($s['cid']===6?'verified':'confirmed')
@@ -128,7 +133,8 @@ final class TelegramDeliveryJournal
                 && ($d['record']??null)===$next['record_id'] && ($d['terms']??null)===($next['terms_sha256']??null)
                 && self::digest($d['receipt']??null)&&self::digest($d['generation']??null)&&self::digest($d['revision']??null)
                 && is_int($priorVersion)&&($d['publication']??null)===$next['publication_id']&&($d['version']??null)===$priorVersion
-                && is_int($at)&&is_int($start)&&gmdate('c',$start)===$d['decision_at']&&$start>$at
+                && $clockMatches&&is_int($at)&&$at>=tg279Epoch($prior['observed_at'])
+                &&is_int($start)&&gmdate('c',$start)===$d['decision_at']&&$start>$at
                 && ($d['observed_at']??null)===$next['observed_at']
                 && tg279Epoch($d['live_expires_at'])<=tg279Epoch($d['expires_at'])
                 && tg279Epoch($d['live_expires_at'])>$start;

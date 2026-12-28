@@ -355,6 +355,22 @@ function tg279Current(array $spec, array $row, ?array $prior=null): array
         'photo'=>$public['photo'],'media'=>$snap['attachments'][0]['file_unique_id']];
 }
 
+/** An old CID10 receipt may lack a journal timestamp; use only the exact
+ * registered prior provider snapshot. For CID6 preserve the verified clock. */
+function tg279ReadyPriorAt(array $spec,array $row,array $prior):?int
+{
+    try{
+        $snap=json_decode($row['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
+        $edit=$snap['raw_body']['edit_date']??null;
+        if($spec['cid']===6){
+            if(!is_int($prior['at']??null)||$prior['at']<=0)return null;
+            return max(intdiv($prior['at'],1000),is_int($edit)&&$edit>0?$edit:0);
+        }
+        if($spec['cid']!==10||!is_int($edit)||$edit<=0)return null;
+        if(isset($prior['verified_at'])&&!is_int($prior['verified_at']))return null;
+        return max($edit,$prior['verified_at']??0);
+    }catch(Throwable $e){return null;}
+}
 /** Check an internally admitted READY decision against the already validated
  * exact public/registry prior. This is not a provider permit; run() must check
  * the signed pass, pinned selection and latest revision again before intent. */
@@ -387,20 +403,9 @@ function tg279ReadyOrder(array $spec,array $row,array $price,array $prior,array 
             ||($proof['url']??null)!==$spec['url']||($proof['publication']??null)!==$pub||($proof['version']??null)!==$version
             ||($proof['row']??null)!==tg279Hash([$row['snapshot_json'],$row['receipt_json']])
             ||($proof['date']??null)!==$price['observed_at']||($proof['expiry']??null)!==$price['expires_at'])return false;
-        $snap=json_decode($row['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
-        $edit=$snap['raw_body']['edit_date']??null;
         $before=tg279Epoch($prior['observed_at']);$after=tg279Epoch($price['observed_at']);$expiry=tg279Epoch($price['expires_at']);
-        if($cid===6){
-            if(!is_int($prior['at']??null)||$prior['at']<=0)return false;
-            $priorAt=intdiv($prior['at'],1000);
-            if(is_int($edit)&&$edit>0)$priorAt=max($priorAt,$edit);
-        }else{
-            // Exact provider edit timestamp in the current, independently verified
-            // registered native version. No timestamp invented for old receipts.
-            if(!is_int($edit)||$edit<=0)return false;$priorAt=$edit;
-            if(isset($prior['verified_at'])){if(!is_int($prior['verified_at']))return false;$priorAt=max($priorAt,$prior['verified_at']);}
-        }
-        if($priorAt<$before||$start<=$priorAt||$after>$before||$after>$now||$after<=$now-129600
+        $priorAt=tg279ReadyPriorAt($spec,$row,$prior);
+        if($priorAt===null||($proof['prior_verified_at']??null)!==$priorAt||$priorAt<$before||$start<=$priorAt||$after>$before||$after>$now||$after<=$now-129600
             ||$expiry<=$now+65||$expiry>min($after+129600,$receipt['source_epoch']+900))return false;
         // A visible change is required, not just another observation timestamp.
         $suffix=static fn(int $t):string=>"\nЦена найдена мониторингом ".(new DateTimeImmutable('@'.$t))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y, H:i')." МСК. Стоимость и наличие могут измениться.";
