@@ -109,10 +109,13 @@ final class TelegramDelivery
                     if($s['cid']===10)$receipt['verified_at']=time();
                     if(isset($intent['decision_order'])){
                         $d=$intent['decision_order'];
-                        tg279Need(($d['kind']??null)==='ready-verified-decision-order-v1'
+                        // READY receipt clocks are RFC3339 +00:00; offer clocks
+                        // are canonical UTC Z. Do not mix the strict decoders.
+                        $decisionAt=monitor_hook_preflight_utc_time($d['decision_at']??'');
+                        tg279Need(is_int($decisionAt) && ($d['kind']??null)==='ready-verified-decision-order-v1'
                             && ($d['prior']??null)===($intent['replacement']??null) && ($d['receipt']??null)===$intent['receipt']
                             && is_int($d['prior_verified_at']??null) && $d['prior_verified_at']>=tg279Epoch($ads['confirmed'][$tv]['observed_at'])
-                            && $d['prior_verified_at']<tg279Epoch($d['decision_at'])
+                            && $d['prior_verified_at']<$decisionAt
                             && ($d['record']??null)===$plan['record_id'] && ($d['terms']??null)===$intent['terms_sha256']
                             && ($d['publication']??null)===$plan['publication_id'] && ($d['version']??null)===$plan['version_id']
                             && ($d['observed_at']??null)===$plan['observed_at'] && ($d['expires_at']??null)===$plan['expires_at']
