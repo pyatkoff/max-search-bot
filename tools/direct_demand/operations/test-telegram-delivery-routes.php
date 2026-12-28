@@ -230,16 +230,17 @@ $nextXml2=preg_replace_callback('~<offer id="tg_([1-9][0-9]*)">.*?</offer>~s',
 $updated=TelegramDeliveryRoutes::projection($nextXml2,$rev);
 routesTest($feed[$first]['price']===31500.25 && $updated[$first]['price']===21500.25);
 
-$added=array_keys(array_diff_key(monitor_price_owner_excluded(),monitor_price_previous_excluded()));
-routesTest(count($added)===47&&hash('sha256',json_encode($added,JSON_THROW_ON_ERROR))==='14e10e5def0fcd5b286ae26b8d6a0754d8d255ada9db44bff0c0b9a9f3228b22');
-$next47=$pauseXml(array_values(array_unique([...$paused,...$added])));
-routesDeny(fn()=>TelegramDeliveryRoutes::projection($next47,$rev));
-define('PRICE_TG_EXCLUSION47',true);
-$feed47=TelegramDeliveryRoutes::projection($next47,$rev);
-routesTest(count($feed47)===1297 && $feed47===array_diff_key($cleanFeed,array_flip($added)));
-routesDeny(fn()=>TelegramDeliveryRoutes::projection($cleanXml,$rev));
-routesDeny(fn()=>TelegramDeliveryRoutes::projection($pauseXml([...$paused,...$added,$first]),$rev));
-routesTest(!array_intersect_key(TelegramDeliveryRoutes::reconcile($snap,$feed47,$feed47,$pending,[],$now)['fresh'],monitor_price_owner_excluded()));
-echo "Exact 1297 Telegram rows after owner 47 exclusion, historical projection rejected in new mode.\n";
-
-
+// This flag is immutable for one process. Do not leak it into tests importing the old projection fixture.
+if(realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__){
+    $added=array_keys(array_diff_key(monitor_price_owner_excluded(),monitor_price_previous_excluded()));
+    routesTest(count($added)===47&&hash('sha256',json_encode($added,JSON_THROW_ON_ERROR))==='14e10e5def0fcd5b286ae26b8d6a0754d8d255ada9db44bff0c0b9a9f3228b22');
+    $next47=$pauseXml(array_values(array_unique([...$paused,...$added])));
+    routesDeny(fn()=>TelegramDeliveryRoutes::projection($next47,$rev));
+    define('PRICE_TG_EXCLUSION47',true);
+    $feed47=TelegramDeliveryRoutes::projection($next47,$rev);
+    routesTest(count($feed47)===1297 && $feed47===array_diff_key($cleanFeed,array_flip($added)));
+    routesDeny(fn()=>TelegramDeliveryRoutes::projection($cleanXml,$rev));
+    routesDeny(fn()=>TelegramDeliveryRoutes::projection($pauseXml([...$paused,...$added,$first]),$rev));
+    routesTest(!array_intersect_key(TelegramDeliveryRoutes::reconcile($snap,$feed47,$feed47,$pending,[],$now)['fresh'],monitor_price_owner_excluded()));
+    echo "Exact 1297 Telegram rows after owner 47 exclusion, historical projection rejected in new mode.\n";
+}
