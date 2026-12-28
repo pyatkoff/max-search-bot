@@ -377,7 +377,15 @@ try {
             need(($prior['state']??'')==='confirmed'&&($prior['text_sha256']??'')===($monitorMode?$r['original_text_sha256']:$r['old_text_sha256'])&&($prior['photo_sha256']??'')===$r['cover_sha256']&&($proof['logical_id']??'')===$r['logical_id']&&(int)($proof['hotel_id']??0)===APPROVED_UPDATE_HOTEL_ID&&($proof['platform']??'')===$platform&&!empty($proof['body_photo_button_verified']),'canonical_original_receipt_mismatch');
             }
             $id=(int)($proof['publication_id']??0);$mid=(string)($proof['message_id']??'');
-            $p=$registry->publication($id);need(is_array($p)&&$p['project_key']==='anytour'&&$p['platform']===$platform&&$p['bot_key']===$t['bot']&&$p['channel_id']===$t['channel']&&$p['external_message_id']===$mid&&$p['source_key']===$t['source']&&$p['state']==='sent','existing_publication_identity_changed');
+            $acceptVersion=static function(array $p,string $platform,string $target)use($monitorMode,$monitorPrice,$telegramDelivery,$receiptExisted):bool{
+                if(!defined('APPROVED_TG_OBSERVED_PRIOR'))return $p['state']==='sent';
+                return $monitorMode && $telegramDelivery && $platform==='telegram' && !$receiptExisted
+                    && defined('APPROVED_PRICE_TELEGRAM_MANIFEST') && APPROVED_PRICE_TELEGRAM_MANIFEST===APPROVED_MANIFEST_SHA256
+                    && defined('APPROVED_TG_OBSERVED_PRIOR') && APPROVED_TG_OBSERVED_PRIOR===APPROVED_MANIFEST_SHA256
+                    && $target!==($p['snapshot']['text']??null)
+                    && monitor_price_observed_prior(APPROVED_UPDATE_TOURVISOR_ID,$p,$monitorPrice);
+            };
+            $p=$registry->publication($id);need(is_array($p)&&$p['project_key']==='anytour'&&$p['platform']===$platform&&$p['bot_key']===$t['bot']&&$p['channel_id']===$t['channel']&&$p['external_message_id']===$mid&&$p['source_key']===$t['source']&&$acceptVersion($p,$platform,$r['new_text']),'existing_publication_identity_changed');
             if($legacyProofs!==null){
                 need(monitor_price_legacy_publication_matches($p,$r,$platform,ChannelPostButtonTransport::buttonUrl($p)),'existing_publication_identity_changed');
                 if(($p['snapshot']['metadata']['monitor_price_record_id']??null)===null)
@@ -428,7 +436,7 @@ try {
         if(!$adoptMax){
             if(isset($state['posts'][$key])){$out['posts'][]=$state['posts'][$key]['receipt'];continue;}
         }
-        $platform=$plan['platform'];$t=$targets[$platform];$p=$registry->publication($plan['publication_id']);$c=$channels[$platform];need(is_array($p)&&(int)$p['version_id']===($adoptMax?19357:$plan['old_version_id'])&&$p['state']==='sent'&&(int)$p['channel']['config_version']===2&&$p['channel']['button_text']===$payload['button_text']&&hash_equals((string)$p['start_payload'],(string)$plan['token']),'target_changed_before_edit');
+        $platform=$plan['platform'];$t=$targets[$platform];$p=$registry->publication($plan['publication_id']);$c=$channels[$platform];need(is_array($p)&&(int)$p['version_id']===($adoptMax?19357:$plan['old_version_id'])&&(!defined('APPROVED_TG_OBSERVED_PRIOR')?$p['state']==='sent':$acceptVersion($p,$platform,$plan['text']))&&(int)$p['channel']['config_version']===2&&$p['channel']['button_text']===$payload['button_text']&&hash_equals((string)$p['start_payload'],(string)$plan['token']),'target_changed_before_edit');
         if($monitorMode){
             if($tv1582Recovery)tv1582RecoveryPrice($payload['monitor_snapshot'],$fresh,time());
             else monitor_price_observation($payload['monitor_snapshot'],APPROVED_UPDATE_TOURVISOR_ID,time());

@@ -142,3 +142,33 @@ function price_ready_pass_finish(array $state,array $receipt,bool $partial,int $
     $state['ready_cycle']['finished_at']=gmdate('c',$now);
     return $state;
 }
+
+// A different selected minimum can share the previous observation second.
+// Only the current confirmed original and a later materialized pass qualify.
+function price_ready_reselected(array $state,array $receipt,array $price,string $bundle,int $now):bool {
+    $tv=$price['tourvisor_hotel_id']??null;
+    if(!is_int($tv)||$tv<1||($receipt['kind']??null)!=='ready-generation-v2'
+        ||!price_ready_pass_matches($state,$receipt,$bundle)
+        ||isset($state['telegram_pending'][$tv])||isset($state['telegram_verify'][$tv])
+        ||isset($state['telegram_withdrawal'][$tv])||isset($state['xml_pending']))return false;
+    $last=$state['telegram_confirmed'][$tv]??null;
+    $at=monitor_hook_preflight_utc_time($last['at']??null);
+    if($at===null||$at>=$receipt['source_epoch']||$receipt['source_epoch']>$now||$now>=$receipt['admit_until']
+        ||!price_ready_pass_sha($last['record_id']??null)||!price_ready_pass_sha($price['record_id']??null)
+        ||$last['record_id']===$price['record_id']||!is_numeric($last['price']??null)||$last['price']<=0
+        ||!isset($price['observed_at'],$last['observed_at']))return false;
+    if($last['observed_at']!==$price['observed_at'])return price_ready_dubai_minimum($tv,$last,$price,$now)
+        && $at>=monitor_price_time($last['observed_at']) && $receipt['source_epoch']>strtotime('2026-12-28T13:52:06Z');
+    return monitor_price_time($price['observed_at'])<=$at;
+}
+
+// Exact reselection already witnessed in two different READY generations.
+// Only this ID and observation qualify. No journal rollback, timestamp refresh
+// or fallback to an older generation. The original TTL still applies.
+function price_ready_dubai_minimum(int $tv,array $last,array $price,int $now):bool {
+    return $tv===68939 && ($last['price']??null)===85541
+        && monitor_price_time($last['observed_at'])===1798385017
+        && ($price['record_id']??null)==='f07462344c1bbdf757ad0cf9163ff7d5f1da4d3b83512a803a8586e085e83fcd'
+        && ($price['price']??null)===85981 && ($price['offer']['departureDate']??null)==='2027-01-17'
+        && monitor_price_time($price['observed_at'])===1798359612 && $now+65<1798359612+129600;
+}

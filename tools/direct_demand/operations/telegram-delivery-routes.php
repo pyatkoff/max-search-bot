@@ -79,6 +79,59 @@ final class TelegramDeliveryRoutes
         tg279Need(count($x)===756 && !array_intersect_key($x,array_flip(TelegramPriceRoster::CONFLICTS)),'telegram_overlap');
         return $x;
     }
+
+    /** A held native pair can have a separately confirmed ad copy. Repeat the
+     * original read-only classification from the fixed roster and its child.
+     * This does not release the pair or permit editing either original post. */
+    private static function maxBlankAllowed(array $s,array $state):bool
+    {
+        $id=$s['tv'];$h=$state['holds'][$id]??null;
+        $prior=$state['telegram_ads']['confirmed'][$id]??null;
+        $receipt=$state['ready_cycle']['receipt']??null;
+        if(($h['reason']??null)!=='unconfirmed_provider_attempt_unchanged'
+            || !is_string($h['operation']??null) || !preg_match('/^commercial-monitor-price-h'.$id.'-[a-f0-9]{64}$/D',$h['operation'])
+            || ($s['group']??null)!=='moved' || $s['cid']!==6 || (TelegramCopyRoster::all()[$id]??null)!==$s
+            || !in_array($prior['state']??null,['verified','withdrawn'],true) || ($prior['platform']??null)!=='telegram'
+            || ($prior['url']??null)!==$s['url'] || ($prior['publication_id']??null)!==$s['publication']
+            || ($prior['tv']??null)!==$id || ($prior['mid']??null)!==$s['mid']
+            || !is_int($prior['at']??null) || !is_string($prior['observed_at']??null)
+            || !price_ready_pass_sha($prior['record_id']??null) || !price_ready_pass_sha($prior['binding_sha256']??null)
+            || ($prior['state']==='withdrawn' && ($prior['max_hold']??null)!==tg279Hash($h))
+            || ($receipt['kind']??null)!=='ready-generation-v2' || !price_ready_pass_matches($state,$receipt)
+            || ($receipt['admit_until']??0)<=time() || !is_int($receipt['source_epoch']??null)
+            || $receipt['source_epoch']>time() || intdiv($prior['at'],1000)>=$receipt['source_epoch']
+            || !function_exists('price_minima_roster') || !function_exists('delivery_legacy_scope'))return false;
+        static $roster=null;
+        $roster??=array_column(price_minima_roster(false)[0],null,'tourvisor_hotel_id');
+        $row=$roster[$id]??null;$origin=$row['posts']['telegram']??null;
+        if(!is_string($origin) || !preg_match('~^https://t[.]me/any_toour/[1-9][0-9]*$~D',$origin)
+            || monitor_hook_transferred_telegram_target($id)!==[$origin,$s['url'],$s['publication'],$s['mid']])return false;
+        // The child must bind to the exact sealed original, before or after
+        // its single signed feed redirect. No partial or mixed operation fits.
+        $at=delivery_legacy_scope($state,$row,$receipt,static fn($r)=>monitor_hook_apply_telegram_redirect($r));
+        return $at!==null && $at<tg279Epoch($prior['observed_at'])
+            && tg279Epoch($prior['observed_at'])<=intdiv($prior['at'],1000)
+            && substr($h['operation'],-64)!==$prior['record_id'];
+    }
+
+    /** Removal and restoration belong to the exact verified destination. */
+    public static function blankAllowed(array $s,array $state):bool
+    {
+        $id=$s['tv'];$ads=$state['telegram_ads']??[];
+        if(($ads['scope']??null)!==self::digest() || ($ads['baseline'][$id]??null)===null
+            || (self::additional()[$id]??null)!==$s || isset($s['hold']) || !self::adRoute($id,$s['url'])
+            || isset(monitor_price_owner_excluded()[$id]) || in_array($id,[630,1582,66860,68661],true)
+            || isset($state['pending']) || isset($state['feed_batch']) || isset($state['xml_pending'])
+            || array_key_exists('tv'.$id.'_hold',$state))return false;
+        foreach(['held','pending'] as $name)if(array_key_exists($id,$ads[$name]??[]))return false;
+        foreach(['telegram_pending','telegram_verify','telegram_withdrawal'] as $name)
+            if(array_key_exists($id,$state[$name]??[]))return false;
+        if(array_key_exists($id,$state['holds']??[])){
+            if(!self::maxBlankAllowed($s,$state))return false;
+        }elseif(isset($ads['confirmed'][$id]['max_hold']))return false;
+        return !array_key_exists($id,$ads['declined']??[])
+            || (class_exists(TelegramDelivery::class,false) && TelegramDelivery::closedRefusal($s,$state));
+    }
     /** Match the exact public ID set for this renderer. Keep the sealed catalogue and grants intact. */
     private static function completeProjection(array $map,array $rows):bool
     {
@@ -318,9 +371,13 @@ final class TelegramDeliveryRoutes
             if($s['url']!==$map[$tv]){$held[]=$tv;continue;}
             if(isset($s['hold'])||array_key_exists($tv,$ads['held'])||isset($state['tv'.$tv.'_hold'])
                 || isset($state['telegram_pending'][$tv]) || isset($state['telegram_verify'][$tv])
-                || (array_key_exists($tv,$state['holds']??[]) && !isset($maxOnly[$tv]))){$held[]=$tv;continue;}
+                || (array_key_exists($tv,$state['holds']??[]) && !isset($maxOnly[$tv])
+                    && (($lookup[$tv]['state']??null)!=='no_fresh_observation' || !self::blankAllowed($s,$state)))){$held[]=$tv;continue;}
             $prior=$ads['confirmed'][$tv]??$ads['previous'][$tv]??null;
             try{
+                if(($prior['state']??null)==='withdrawn')tg279Need(
+                    ($state['ready_cycle']['state']??null)==='started' && self::blankAllowed($s,$state)
+                    && ($state['telegram_ads']['confirmed'][$tv]??null)===$prior,'blank_held');
                 $o=TelegramPricePreview::checkFeeds($s,$lookup[$tv],$telegram[$tv],$all[$tv],
                     $snapshot['revision'],$snapshot['generatedAt'],$now);
                 if(!$o){if(($lookup[$tv]['state']??null)==='unread')$unread[]=$tv;else $empty[]=$tv;continue;}

@@ -764,9 +764,21 @@ function hook_route_row(array $row,array $feeds,callable $publication):array {
     $restored=defined('PRICE_TG_ORIGINALS') && isset(PRICE_TG_ORIGINALS[$tv]);
     if($restored){
         [$copy,$original]=PRICE_TG_ORIGINALS[$tv];
-        hook_need($target!==null && $target[0]==='https://t.me/any_toour/'.$original
-            && $target[1]==='https://t.me/anytour/'.$copy && $row['posts']['telegram']===$target[0]
-            && $row['feed_binding']['destinations']['telegram']===$target[1],'hook_route_binding_invalid_stop');
+        $origin='https://t.me/any_toour/'.$original;$sealed='https://t.me/anytour/'.$copy;
+        $redirect=monitor_hook_telegram_redirect($tv);
+        if($redirect===null){
+            // Seven historical XML-only copies have no native redirect. Check both sealed
+            // maps. Keep their template on the copy, and never resolve that copy for edits.
+            $xml=delivery_hotel_xml_scope()[$tv]??null;
+            $ad=TelegramCopyRoster::all()[$tv]??null;
+            hook_need(($ad['group']??null)==='xml' && $ad['url']===$sealed
+                && ($xml['source_url']??null)===$origin && $xml['url']===$sealed
+                && in_array($row['feed_binding']['destinations']['telegram']??null,[$origin,$sealed],true),
+                'hook_route_binding_invalid_stop');
+            $row['feed_binding']['destinations']['telegram']=$sealed;
+        }else hook_need($redirect===[$origin,$sealed],'hook_route_binding_invalid_stop');
+        hook_need($row['posts']['telegram']===$origin
+            && $row['feed_binding']['destinations']['telegram']===$sealed,'hook_route_binding_invalid_stop');
     }
     $binding=$row['feed_binding'];
     hook_need(($binding['tourvisor_hotel_id']??null)===$tv,'hook_route_binding_invalid_stop');
@@ -940,10 +952,14 @@ function hook_attempt_telegram_caption(string $html, string $channel, string $mi
 
 /** No provider edits, registry writes or feed publishing may be reachable from this reader. */
 function hook_attempt_post_readback(ChannelPostRegistryService $registry, string $platform, array $plan, string $record,
-    ?int $editedVersion = null, ?int $routeUntil = null, ?array &$pages = null): string {
+    ?int $editedVersion = null, ?int $routeUntil = null, ?array &$pages = null, ?array $observedPrior = null): string {
     $p=$registry->publication($plan['publication_id']);
     $snapshot=$p['snapshot']??[];
-    hook_need(($p['project_key']??null)==='anytour' && ($p['platform']??null)===$platform && ($p['state']??null)==='sent'
+    hook_need(($p['project_key']??null)==='anytour' && ($p['platform']??null)===$platform
+        && ($observedPrior===null ? ($p['state']??null)==='sent'
+            : ($platform==='telegram' && $editedVersion===null && $routeUntil!==null && $pages===null
+                && ($observedPrior['record_id']??null)===$record && $plan['old']!==$plan['target']
+                && monitor_price_observed_prior($observedPrior['tourvisor_hotel_id'],$p,$observedPrior)))
         && ($p['external_message_id']??null)===$plan['mid'] && ($snapshot['post_url']??null)===$plan['url']
         && is_string($snapshot['text']??null) && $plan['button']!=='' && ChannelPostButtonTransport::buttonUrl($p)===$plan['button'],
         'hook_attempt_post_identity_changed');
