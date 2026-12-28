@@ -14,6 +14,8 @@ final class HotelOfferFeed
         132 => [1793, 78], 2493 => [1797, 661], 4181 => [1798, 555],
         43676 => [1800, 642], 70048 => [1795, 523], 73974 => [1801, 207],
     ];
+    // Pause only these Telegram offers until each has a verified destination of its own.
+    public const TELEGRAM_PAUSED = ['tg_228', 'tg_516', 'tg_877', 'tg_1554', 'tg_1654'];
     // Sorted newline-terminated list of tab-separated offer IDs and decoded tracking URLs.
     private const ROUTES_SHA256 = '8632379137d0f13cd7c8273e818d2c08fd08a82414a1275fabcd34c58a977543';
     private const IDS_SHA256 = '5b84ee86e689d780af568b99b3ae4caa88af9f5346b37498c68d351b2adabae4';
@@ -287,6 +289,7 @@ final class HotelOfferFeed
                 self::ensure($changed === 1, 'telegram_original');
             }
             unset($routes[$key]);
+            if (in_array($key, self::TELEGRAM_PAUSED, true)) return '';
             if (in_array((int)$id, self::OWNER_EXCLUDED, true)) return '';
             if (in_array($key, self::TELEGRAM_PRICE_HOLDS, true)) return self::replace($block, '', '');
             return self::replace($block, ...$prices[$id]);
