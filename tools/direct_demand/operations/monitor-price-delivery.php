@@ -1748,4 +1748,16 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     }elseif($out['channel_delivery']['telegram_waiting_ids'])$state['telegram_waiting_ids']=$out['channel_delivery']['telegram_waiting_ids'];
     else unset($state['telegram_waiting_ids']);
     $out['bounded_pass_stopped']=!empty($out['bounded_pass_stopped']) || $out['scanned_pairs']<count($roster);
+    // READY reports count events in this pass. A finished queue with no
+    // events is different from one that could not be inspected. Preserve
+    // pending marks, any explicit values and the original result status.
+    if($readyMode && $xmlReady && !$out['bounded_pass_stopped'] && $checked===count($queue)){
+        $out['channel_delivery']['xml']+=['confirmed'=>[]];
+        $out['channel_delivery']['telegram']+=['existing'=>[],'unchanged_terms'=>[],'held'=>[]];
+        $ads=$out['telegram_ads']??[];
+        if(isset($ads['revision'],$ads['waiting'],$ads['pending']) && empty($ads['unresolved'])
+            && empty($ads['feed_unavailable']) && empty($ads['ready_unavailable']) && empty($ads['source_unavailable'])){
+            $out['telegram_ads']+=['registered'=>[]];
+        }
+    }
 }
