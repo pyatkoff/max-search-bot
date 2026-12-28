@@ -717,38 +717,10 @@ expectJournal($localState['telegram_ads']['declined'][106]===$declined,'restore 
 $checkAll($localState,'priced');
 $cycle($localState,8,'fresh');
 expectJournal(count(FixtureAd::$calls)===6,'fresh repeated');
-// Full actual planner + durable intent + independent verification across an
-// original CID10, a CID6 copy and CID6 original, including historical CID10
-// receipt without verified_at. A changed DB/XML/public binding must not write.
-$savedFixture=[FixtureAd::$rows,FixtureAd::$html,FixtureAd::$calls,FixtureAd::$evidence,FixtureAd::$saved];
-$generic=$localState;
-unset($generic['telegram_ads']['confirmed'][143]['verified_at']);
-$priorGeneric=$generic['telegram_ads']['confirmed'];
-sleep(2);
-foreach(['db','xml','move'] as $fault){
-    $bad=$generic;$cycle($bad,30,'generic',$fault);
-    expectJournal(count(FixtureAd::$calls)===6&&!$bad['telegram_ads']['pending'],'generic rejected '.$fault);
-}
-$genericResult=$cycle($generic,30,'generic');
-expectJournal(count(FixtureAd::$calls)===9&&!array_diff($ids,array_slice(FixtureAd::$calls,6)),'generic actual write '.jsonJournal($genericResult));
-foreach($ids as $id){
-    $intent=$generic['telegram_ads']['pending'][$id];
-    expectJournal(($intent['decision_order']['prior_verified_at']??0)>0
-        &&$intent['replacement']===tg279Hash($priorGeneric[$id]),'generic prior intent '.$id);
-}
-TelegramDelivery::verify($generic,$handle,$out,time()+300);
-expectJournal(!$generic['telegram_ads']['pending'],'generic actual verification '.jsonJournal($out));
-$canSupersede=new ReflectionMethod(TelegramDeliveryJournal::class,'superseded');
-foreach($ids as $id){
-    $next=$generic['telegram_ads']['confirmed'][$id];
-    expectJournal($next['amount']===205947&&isset($next['decision_order'])
-        &&tg279Epoch($next['observed_at'])<=tg279Epoch($priorGeneric[$id]['observed_at'])
-        &&$canSupersede->invoke(null,$scope[$id],$priorGeneric[$id],$next),'generic durable confirmation '.$id);
-}
-$cycle($generic,31,'generic');
-expectJournal(count(FixtureAd::$calls)===9&&!$generic['telegram_ads']['pending'],'generic no replay');
-[FixtureAd::$rows,FixtureAd::$html,FixtureAd::$calls,FixtureAd::$evidence,FixtureAd::$saved]=$savedFixture;
-echo "READY_DECISION_ORDER_ACTUAL_ROUTES 3 verified, 3 drift refusals, no replay, no outbound requests\n";
+// Snapshot the restored fixture for the independent generic route test after
+// the pre-existing historical recovery suite. Do not alter its timing or state.
+$genericFixtureState=$localState;
+$genericFixture=[FixtureAd::$rows,FixtureAd::$html,FixtureAd::$calls,FixtureAd::$evidence,FixtureAd::$saved];
 // Both reviewed copies have independently confirmed priced predecessors.
 // The closed rejection for 28581 is preserved. It cannot authorize an edit.
 $tieState['telegram_ads']['declined'][28581]=['archived'=>true];
@@ -863,6 +835,37 @@ TelegramDelivery::prepare($fp,$reopen);
 fclose($fp);
 expectJournal(!isset($reopen['telegram_ads']['held'][42539]) && $reopen['telegram_ads']['unknown'][42539]===$archive
     && $reopen['telegram_ads']['confirmed'][42539]['state']==='verified','archive survives bootstrap');
+// Full actual planner + durable intent + independent verification across an
+// original CID10, a CID6 copy and CID6 original, including historical CID10
+// receipt without verified_at. A changed DB/XML/public binding must not write.
+[FixtureAd::$rows,FixtureAd::$html,FixtureAd::$calls,FixtureAd::$evidence,FixtureAd::$saved]=$genericFixture;
+$generic=$genericFixtureState;
+unset($generic['telegram_ads']['confirmed'][143]['verified_at']);
+$priorGeneric=$generic['telegram_ads']['confirmed'];
+sleep(2);
+foreach(['db','xml','move'] as $fault){
+    $bad=$generic;$cycle($bad,30,'generic',$fault);
+    expectJournal(count(FixtureAd::$calls)===6&&!$bad['telegram_ads']['pending'],'generic rejected '.$fault);
+}
+$genericResult=$cycle($generic,30,'generic');
+expectJournal(count(FixtureAd::$calls)===9&&!array_diff($ids,array_slice(FixtureAd::$calls,6)),'generic actual write '.jsonJournal($genericResult));
+foreach($ids as $id){
+    $intent=$generic['telegram_ads']['pending'][$id];
+    expectJournal(($intent['decision_order']['prior_verified_at']??0)>0
+        &&$intent['replacement']===tg279Hash($priorGeneric[$id]),'generic prior intent '.$id);
+}
+TelegramDelivery::verify($generic,$handle,$out,time()+300);
+expectJournal(!$generic['telegram_ads']['pending'],'generic actual verification '.jsonJournal($out));
+$canSupersede=new ReflectionMethod(TelegramDeliveryJournal::class,'superseded');
+foreach($ids as $id){
+    $next=$generic['telegram_ads']['confirmed'][$id];
+    expectJournal($next['amount']===205947&&isset($next['decision_order'])
+        &&tg279Epoch($next['observed_at'])<=tg279Epoch($priorGeneric[$id]['observed_at'])
+        &&$canSupersede->invoke(null,$scope[$id],$priorGeneric[$id],$next),'generic durable confirmation '.$id);
+}
+$cycle($generic,31,'generic');
+expectJournal(count(FixtureAd::$calls)===9&&!$generic['telegram_ads']['pending'],'generic no replay');
+echo "READY_DECISION_ORDER_ACTUAL_ROUTES 3 verified, 3 drift refusals, no replay, no outbound requests\n";
 fclose($handle);
 echo 'Ad expiry, MAX holds, same-second replacements and one historical unknown: '.($checks-$start)." checks, no outbound requests\n";
 }
