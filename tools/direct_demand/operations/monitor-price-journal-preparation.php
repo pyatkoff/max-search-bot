@@ -179,6 +179,9 @@ function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,str
     } elseif ($offset===970393 && hash('sha256',substr($source,0,$offset))==='e033c2c0ba6d556626fd195be9a6a58816e5727ab6233d60cce2e3921d5130f6') {
         // Telegram copy eligibility only. The reader and replay rules are unchanged.
         $previous='c43d0a0e842fc69f63393cbcc6fa8943e08477abf4a8999e6c7f81b6d280c2b0';
+    } elseif ($offset===971583 && hash('sha256',substr($source,0,$offset))==='81ddc0db104f1914d847f1d7761dbc25be0b3ba4e69670a9372d005f8cae8a71') {
+        // Filter five misdirected Telegram offers only. Journal format and replay are unchanged.
+        $previous='1595166c9ed5816bedf7f9add0fdaeb8ad2053fa37105ec2fa8abf7d8125b28a';
     } else return null;
     if ($bundleSha===$previous) return null;
     $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);
