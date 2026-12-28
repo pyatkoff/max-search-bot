@@ -142,7 +142,7 @@ function runFeedChecks(): void
     $file = 'hotel-posts-max.xml';
     $original = fixtureFeedXml($links, '');
     $result = HotelOfferFeed::render($original, $file, $snapshot, $now);
-    checkFeed(substr_count($result, '<offer ') === 1158 && substr_count($result, '<price>97890.25</price>') === 2, 'new prices');
+    checkFeed(substr_count($result, '<offer ') === 1131 && substr_count($result, '<price>97890.25</price>') === 2, 'new prices');
     checkFeed(substr_count($result, '💰 От 97 890,25 ₽ за двоих') === 2 && !str_contains($result, '88 398'), 'description');
     checkFeed(substr_count($result, "✈️ Вылет из Москвы 03.01.2027 · 5 ночей\n👥 2 взрослых\n🛏 deluxe &lt;room&gt; &amp; view\n🍽 Всё включено\n"
         . 'Цена найдена мониторингом 22.12.2026, 12:00 МСК.') === 2, 'terms and Moscow timestamp');
@@ -157,7 +157,7 @@ function runFeedChecks(): void
     $all = fixtureFeedXml($links, $tg);
     $published = HotelOfferFeed::render($single, $telegram, $tSnap, $now);
     $public = HotelOfferFeed::render($all, $combined, $tSnap, $now);
-    checkFeed(substr_count($published, '<offer ') === 1343 && substr_count($published, '<price>97890.25</price>') === 1,
+    checkFeed(substr_count($published, '<offer ') === 1297 && substr_count($published, '<price>97890.25</price>') === 1,
         'Telegram price and identity count');
     checkFeed(str_contains($published, '<param name="Catalog ID">81</param>') && !str_contains($published, '88 398')
         && !str_contains($published, '<price>88398</price>') && substr_count($published, 'Узнать стоимость тура') === 2,
@@ -168,7 +168,8 @@ function runFeedChecks(): void
     $section = substr($published, strpos($published, '      <offer '), strpos($published, '    </offers>') - strpos($published, '      <offer '));
     checkFeed(str_contains($public, $section) && str_replace($section, '', $public) === $result, 'same rows in both views');
     $excluded = (new ReflectionClass(HotelOfferFeed::class))->getReflectionConstant('OWNER_EXCLUDED')->getValue();
-    checkFeed(count($excluded) === 241 && hash('sha256', json_encode($excluded, JSON_THROW_ON_ERROR)) === '42bfab667a3c77644fc3e94abea253e7b8335a2a7f53dd4ccb666c0f86ec4f70', 'exact owner policy');
+    checkFeed(count($excluded) === 288 && hash('sha256', json_encode($excluded, JSON_THROW_ON_ERROR)) === '35d02d26c4baafa404d80ad7a0e21df363823de43f73dd041c1a494ed000a516', 'exact owner policy');
+    checkFeed(!array_diff([342,738,1028,1258,1465,1554,2948,2984,4369,7898,9228,12170,13841,16943,22771,23721,27647,33311,37165,42509,43537,44442,47466,65249,66558,66561,69130,76121,76125,82106,103130,103222,103733,108372,109849,110555,111414,112751,113292,113788,116757,118713,125550,126102,126756,128156,143790],$excluded), 'exact 47 approved exclusions');
     $paused = ['tg_228', 'tg_516', 'tg_877', 'tg_1554', 'tg_1654'];
     $holds = (new ReflectionClass(HotelOfferFeed::class))->getReflectionConstant('TELEGRAM_PRICE_HOLDS')->getValue();
     checkFeed($holds === [...$paused, 'tg_2077', 'tg_3726', 'tg_3737'], 'keep all eight price holds');
@@ -191,12 +192,12 @@ function runFeedChecks(): void
     $allPrices = fixtureTelegramSnapshot($tLinks, $now, true);
     foreach ([$telegram => $single, $combined => $all] as $view => $template) {
         $full = HotelOfferFeed::render($template, $view, $allPrices, $now);
-        $count = $view === $telegram ? 1343 : 2501;
+        $count = $view === $telegram ? 1297 : 2428;
         checkFeed(substr_count($full, '<offer ') === $count && substr_count($full, '<price>') === $count, 'all active routes priced');
         foreach ([228 => 498, 516 => 1146, 877 => 1981, 1554 => 9374, 1654 => 12111,
             2077 => 28666, 3726 => 109900, 3737 => 111045] as $id => $actual) {
             checkFeed(!str_contains($full, '<offer id="tg_' . $id . '">'), 'omit conflicting Telegram route');
-            foreach ($view === $telegram || in_array($id,[2077,3726,3737],true) ? ["tg_$actual"] : ["tg_$actual", "max_$id"] as $valid) {
+            foreach ($view === $telegram || in_array($id,[1554,2077,3726,3737],true) ? ["tg_$actual"] : ["tg_$actual", "max_$id"] as $valid) {
                 checkFeed(preg_match('~<offer id="' . $valid . '">(.*?)</offer>~s', $full, $block) === 1
                     && str_contains($block[1], '<price>97890.25</price>'), 'valid route still priced');
             }

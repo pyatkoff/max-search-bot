@@ -92,6 +92,7 @@ deploy_hotel_feed_guard() (
   local excluded="${telegram%$'\n'*}"$'\n100644 blob 79af9d83d01873f7d25c3cdb95dc6f0f1fa2931d\tservices/HotelOfferFeed.php'
   local originals="${telegram%$'\n'*}"$'\n100644 blob 334c8c1e9d208a2ad818ee2b3485531bd9e23dbf\tservices/HotelOfferFeed.php'
   local paused="${telegram%$'\n'*}"$'\n100644 blob 296754eca584e433489a1193f6f377432ed349b3\tservices/HotelOfferFeed.php'
+  local excluded47="${telegram%$'\n'*}"$'\n100644 blob f759043d998df4662cef68563617f74c11325b85\tservices/HotelOfferFeed.php'
   before="$(git ls-tree -r --full-tree HEAD -- feed "$service")" || return 1
   after="$(git ls-tree -r --full-tree "$candidate" -- feed "$service")" || return 1
   [[ -n "$before$after" ]] || return 0
@@ -102,6 +103,7 @@ deploy_hotel_feed_guard() (
     "$ready:$excluded"|"$excluded:$excluded"|"$excluded:$ready") ;;
     "$excluded:$originals"|"$originals:$originals"|"$originals:$excluded") ;;
     "$originals:$paused"|"$paused:$paused"|"$paused:$originals") ;;
+    "$paused:$excluded47"|"$excluded47:$excluded47"|"$excluded47:$paused") ;;
     *) return 1 ;;
   esac
   [[ -d feed && ! -L feed && -d services && ! -L services ]] || return 1
@@ -117,7 +119,7 @@ deploy_hotel_feed_guard() (
   done
   if [[ "$before" != "$after" ]]; then
     local -a exports=(feed/hotel-posts-{max,all}.xml)
-    if [[ "$after" == "$telegram" || "$before" == "$telegram" || "$after" == "$ready" || "$before" == "$ready" || "$after" == "$excluded" || "$before" == "$excluded" || "$before" == "$originals" || "$after" == "$originals" || "$before" == "$paused" || "$after" == "$paused" ]]; then
+    if [[ "$after" == "$telegram" || "$before" == "$telegram" || "$after" == "$ready" || "$before" == "$ready" || "$after" == "$excluded" || "$before" == "$excluded" || "$before" == "$originals" || "$after" == "$originals" || "$before" == "$paused" || "$after" == "$paused" || "$before" == "$excluded47" || "$after" == "$excluded47" ]]; then
       exports+=(feed/hotel-posts-telegram.xml)
     fi
     for path in "${exports[@]}"; do
