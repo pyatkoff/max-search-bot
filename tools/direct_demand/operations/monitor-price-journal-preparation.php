@@ -183,8 +183,9 @@ function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,str
         // Filter five misdirected Telegram offers only. Journal format and replay are unchanged.
         $previous='1595166c9ed5816bedf7f9add0fdaeb8ad2053fa37105ec2fa8abf7d8125b28a';
     } elseif ($offset===996919 && hash('sha256',substr($source,0,$offset))==='6606566cd5c1044270fabc78ab83ed8ea821bb8f6081372c08a53815532c6f37') {
-        // Extend Telegram price withdrawal and restoration. Preserve all prior intents.
-        $previous='8c25f111f2e3177bfbed88c1c024fdc140cd7a6a7b910226c9eab8d01c48302f';
+        // Exact same reader prefix: two refusal classifications and one
+        // registered native receipt change only Telegram delivery below it.
+        $previous='4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e';
     } else return null;
     if ($bundleSha===$previous) return null;
     $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);
