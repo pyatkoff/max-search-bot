@@ -691,6 +691,11 @@ function delivery_telegram(array $row,array $snapshot,array $price,array &$state
     $p=$context['telegram'];
     if($tie)hook_need(is_array($journal) && ($p['snapshot']['metadata']['monitor_price_record_id']??null)===$last['record_id']
         && delivery_completed_current_telegram($row,['tourvisor_hotel_id'=>$tv]+$last,$journal),'telegram_prior_binding_changed');
+    if($tie && $last['price']===$price['price']
+        && $p['snapshot']['text']===monitor_hook_draft($row['templates']['telegram'],array_replace($price,['observed_at'=>$last['observed_at']]))){
+        $out['channel_delivery']['telegram']['unchanged_terms'][]=$tv;
+        return;
+    }
     if(delivery_same_telegram_offer($row,$p,$state['telegram_confirmed'][$tv]??null,$price,time(),$journal)){
         $out['channel_delivery']['telegram']['unchanged_terms'][]=$tv;
         return;

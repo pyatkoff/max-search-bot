@@ -183,9 +183,9 @@ function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,str
         // Filter five misdirected Telegram offers only. Journal format and replay are unchanged.
         $previous='1595166c9ed5816bedf7f9add0fdaeb8ad2053fa37105ec2fa8abf7d8125b28a';
     } elseif ($offset===996919 && hash('sha256',substr($source,0,$offset))==='6606566cd5c1044270fabc78ab83ed8ea821bb8f6081372c08a53815532c6f37') {
-        // Exact same reader prefix: two refusal classifications and one
-        // registered native receipt change only Telegram delivery below it.
-        $previous='4b25e632686613092d537538d0821c7aab97bdaf2119f0cb8c79ba210f15184e';
+        // Exact same reader prefix: validated READY decision order changes
+        // only existing Telegram delivery below it.
+        $previous='c9e591ecc44c5c4bc8240e674c55692766eb20c9fdf463d61d0c587e95d54d10';
     } else return null;
     if ($bundleSha===$previous) return null;
     $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);
