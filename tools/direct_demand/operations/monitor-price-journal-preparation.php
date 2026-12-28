@@ -170,8 +170,8 @@ function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,str
     } elseif ($offset===962473 && hash('sha256',substr($source,0,$offset))==='524d0300ba22c958348b933791c3c44514f7b9417e2ff58a585ae009294bdcdb') {
         $previous='5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778';
     } elseif ($offset===963091 && hash('sha256',substr($source,0,$offset))==='06d33a1f17203416a0ebde844b5ba84274bda03c64fe9efe3bf17dbed9d0e8ac') {
-        // Only the canonical READY renderer gate changed; exact inverse prefix matches c602.
-        $previous='c602a92508bf1ffc21b85be1a7720edeb2aa555f64d236d3a1859b6e627cedba';
+        // Read-only verifier batches only; identical journal reader prefix and format.
+        $previous='b9433412a6e8f73e068837cdce9993fad9e1831181be4356ea2767e20ebda837';
     } else return null;
     if ($bundleSha===$previous) return null;
     $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);
