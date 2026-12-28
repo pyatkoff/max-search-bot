@@ -26,6 +26,8 @@ foreach(['telegram-copy.php','telegram-anytour.php','telegram-roster.php','teleg
 }
 // Use one actual contract identity for both the staged route and original delivery code.
 symlink(__DIR__.'/monitor-price-contract.php',$folder.'/monitor-price-contract.php');
+foreach(['monitor-price-journal-delta-codec.php','monitor-price-journal-delta-tail.php'] as $name)
+    symlink(__DIR__.'/'.$name,$folder.'/'.$name);
 require_once $folder.'/telegram-delivery-journal.php';
 require_once $folder.'/telegram-delivery-routes.php';
 require_once __DIR__.'/monitor-price-contract.php';
