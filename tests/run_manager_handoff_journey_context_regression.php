@@ -31,6 +31,24 @@ $corrected=ManagerHandoffContextService::build($context,$correctedMessages,[]);
 mhjCheck('newer short correction prevents stale long note from being relabeled as current addition',strpos($corrected,'Дополнение туриста: Нужен спокойный отель, без шумных вечеринок')===false,true);
 mhjCheck('newer short correction remains visible in customer transcript',strpos($corrected,'• Нет, неважно')!==false,true);
 
+$brief=static fn(string ...$texts)=>ManagerHandoffContextService::build([],array_map(
+    static fn(string $text)=>['direction'=>'inbound','sender_type'=>'customer','text'=>$text],$texts));
+foreach(['Звонки запрещены','Только переписка','Не надо звонков','Пишите в чат','Не перезванивайте',
+    'Не надо созваниваться, пишите здесь','Без созвона','Только письменно','Лучше пишите сюда'] as $refusal){
+    $updated=$brief('Перезвоните с 14:30',$refusal);
+    mhjCheck('contact preference superseded by '.$refusal,
+        str_contains($updated,'Пожелание по связи: '.$refusal)&&!str_contains($updated,'Пожелание по связи: Перезвоните'),true);
+}
+foreach(['Передумала','Уже не надо','Давайте обойдёмся без этого','/start'] as $change){
+    mhjCheck('ambiguous follow-up does not reaffirm a prior call request '.$change,
+        !str_contains($brief('Перезвоните с 14:30',$change),'Пожелание по связи: Перезвоните'),true);
+}
+$newDate=$brief('Перезвоните с 14:30','Только 12 февраля','Вылет 15.02.2027');
+mhjCheck('date-only edits do not erase the contact preference',str_contains($newDate,'Пожелание по связи: Перезвоните с 14:30'),true);
+$combined=$brief('Вылет только 10 февраля','Вылет только 12 февраля, звоните с 16:00');
+mhjCheck('combined correction cannot revive an earlier departure as current',
+    !str_contains($combined,'Дополнение туриста: Вылет только 10')&&str_contains($combined,'Пожелание по связи: Вылет только 12'),true);
+
 $after=ManagerHandoffContextService::build($context,$messages,['from_tours'=>true]);
 mhjCheck('post-results handoff is explicit',strpos($after,'Показано/реакция: запрос менеджера сделан после экрана с турами')!==false,true);
 mhjCheck('post-results handoff keeps exact viewed variant unknown',strpos($after,'конкретный просмотр, выбор или реакция не зафиксированы')!==false,true);

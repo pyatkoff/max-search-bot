@@ -3,10 +3,46 @@ declare(strict_types=1);
 
 require_once __DIR__.'/SourceQualificationPrompt.php';
 
-/** Human presentation only. Inputs are the verified, frozen pre-answer packet and its v1 view. */
+/** Private human review of the verified, frozen answer and pre-answer packet. */
 final class ManagerGhostReviewDisplay
 {
     private const HIDDEN='[фрагмент скрыт]';
+
+    private const HOTEL_WORD='/\b(?:hotel|resort|apartments|suites|residences|beach|palace|club)\b/i';
+
+    /** A matching source permits masking the entire phrase, never disclosing it. */
+    public static function maskedHotelDraft(string $draft,array $context): ?string
+    {
+        if(preg_match_all('~(?<![\p{L}\p{N}_@/-])[A-Za-z]+(?:\h+[A-Za-z]+)+(?![\p{L}\p{N}_@/-])~u',
+            $draft,$matches,PREG_OFFSET_CAPTURE)!==1)return null;
+        [$name,$offset]=$matches[0][0];
+        // Reject partial matches within longer names, including mixed-case neighbours.
+        if(strlen($name)>120||!preg_match('~\A[A-Z]{2,}(?: +[A-Z]{2,})+\z~D',$name)
+            ||!preg_match(self::HOTEL_WORD,$name))return null;
+        $phrase='~(?<![\p{L}\p{N}_@/-])'.preg_quote($name,'~').'(?![\p{L}\p{N}_@/-])~u';
+        $posts=$context['origin_posts']??[];
+        $post=$posts['current']??null;
+        $matched=($posts['status']??null)==='available'&&is_array($post)&&empty($post['unavailable'])
+            &&is_int($post['entry_id']??null)&&$post['entry_id']>0&&is_int($post['version_id']??null)&&$post['version_id']>0
+            &&is_string($post['text']??null)&&preg_match($phrase,$post['text']);
+        $after=substr($draft,$offset+strlen($name));
+        if(!$matched&&preg_match('~\A\h+[1-5]\h*[*★⭐]~u',$after)){
+            foreach($context['messages'] as $message){
+                if($message['sender_type']==='customer'&&($message['event_type']??null)==='message'
+                    &&preg_match($phrase,$message['text'])){
+                    $matched=true;
+                    break;
+                }
+            }
+        }
+        if(!$matched)return null;
+        // Keep the redactor's name/date adjacency check even if the suspect
+        // name is also present in the frozen hotel description.
+        $asName=substr_replace($draft,'[имя скрыто]',$offset,strlen($name));
+        if(ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark($asName)===null)return null;
+        $masked=substr_replace($draft,self::HIDDEN,$offset,strlen($name));
+        return ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark($masked);
+    }
 
     private static function click(string $raw,string $fallback): string
     {
@@ -27,7 +63,7 @@ final class ManagerGhostReviewDisplay
         if(!preg_match("/\A(?:✈️?\h*)?Туры в ([A-Za-z][A-Za-z &.'()-]{2,119})\z/uD",$first,$m))return '';
         $name=trim($m[1]);
         // Do not open the general uppercase-name filter for arbitrary free text.
-        return preg_match('/\b(?:hotel|resort|apartments|suites|residences|beach|palace|club)\b/i',$name)?$name:'';
+        return preg_match(self::HOTEL_WORD,$name)?$name:'';
     }
 
     /** Emit a canonical bot prompt, never a free-form capture from the message. */
@@ -48,11 +84,12 @@ final class ManagerGhostReviewDisplay
         return null;
     }
 
-    public static function format(array $view,array $context,string $coverage): array
+    public static function format(array $view,array $context,string $coverage,bool $maskedDraft): array
     {
         $origin=$context['origin_posts']['current']??[];
-        $hotel=self::heading($origin);
+        $hotel=$maskedDraft?'':self::heading($origin);
         $gaps=[];
+        if($maskedDraft)$gaps['draft']='Часть ответа скрыта для защиты личных данных.';
         if(!empty($context['history_incomplete']))$gaps['history']='Сохранена часть переписки.';
         if(!empty($context['media_unread'])||!empty($origin['media_unread'])||$coverage!=='text_only')
             $gaps['media']='Вложения не показаны.';

@@ -430,6 +430,10 @@ if(!function_exists('ghostReviewTeam')){
     preparedReplyCheck('pending Ghost lane pages all candidates and the worker validates both exact private projections',
         !$more['has_more']&&$pending['returned']+$more['returned']===count($jobs)&&!isset($record['verdict'])
         &&$evidence($record['record_id'])===[$record['record_id'],$answer['content']['projection_sha256'],$packet['content']['projection_sha256']]);
+    preparedReplyCheck('pending check uses the exact review projection without a vote or an import',
+        ($answer['review_source_available']??false)===true
+        &&$answer['generation_evidence']['result_kind']==='sol'
+        &&!isset($packet['review_source_available'])&&$answer['database_writes']===0);
     $ratings=[$grade($jobs[0],'ok','none'),$grade($jobs[1],'critical','facts')];
     foreach(array_slice($jobs,2) as $job)$ratings[]=$grade($job,'major','step');
     preparedReplyCheck('Astra can grade an entire retained archive without changing human progress',
@@ -785,6 +789,65 @@ if(!function_exists('ghostReviewTeam')){
     }catch(DialogueReviewReadException $e){
         preparedReplyCheck('an existing comparison reference cannot follow a replaced input',$e->reason==='source_changed');
     }
+
+    // A verified publication heading in the draft used to suppress the whole ballot.
+    $pdo=ghostReviewTeam();
+    $job=$jobAt();
+    $packet=json_decode($pdo->query('SELECT packet_json FROM manager_prepared_reply_inputs')->fetchColumn(),true,64,JSON_THROW_ON_ERROR);
+    $proposal=json_decode($pdo->query('SELECT proposal_json FROM manager_prepared_replies')->fetchColumn(),true,16,JSON_THROW_ON_ERROR);
+    $setHotel=static function(string $text,array $post,string $message='',int $index=1)use($pdo,$job,$packet,$proposal):void{
+        $packet['packet']['context']['origin_posts']=['status'=>'available','current'=>$post];
+        if($message!=='')$packet['packet']['context']['messages'][$index]['text']=$message;
+        $input=json_encode($packet,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+        $pdo->prepare('UPDATE manager_prepared_reply_inputs SET packet_json=?,packet_sha256=? WHERE job_id=?')
+            ->execute([$input,hash('sha256',$input),$job]);
+        $proposal['draft']=$text;
+        $json=ManagerAiDraftProposal::json($proposal);
+        $hash=hash('sha256',$json);
+        $pdo->prepare('UPDATE manager_prepared_replies SET proposal_json=?,proposal_sha256=?,ghost_id=? WHERE job_id=?')
+            ->execute([$json,$hash,ManagerPreparedReplyService::ghostId($job,$hash),$job]);
+    };
+    $hotel='SAMPLE HOTEL';
+    $post=['entry_id'=>81,'version_id'=>93,'text'=>"✈️ Туры в $hotel\nВылет из Москвы."];
+    $draft="Проверю тур в $hotel. Телефон +7 999 555 44 33";
+    foreach([[$draft,[]],[$draft,['version_id'=>null]+$post],[$draft,['entry_id'=>null]+$post],
+        [$draft,['unavailable'=>true]+$post],["Другой отель OTHER BEACH RESORT.",$post],
+        ["$draft, JOHN SMITH",$post],["Бронь на JOHN $hotel.",$post],["$hotel SMITH",$post],
+        ["Тур в X$hotel.",$post],["$draft, номер 123456789",$post],["$draft, контакт @ab",$post],
+        ["Проверю John $hotel.",$post],["Проверю $hotel Smith.",$post],["$draft, Иванов Иван Иванович 12.04.1988",$post],
+        ["ФИО: $hotel 01.01.1900",$post],["ФИО: SAMPLE BEACH HOTEL 01.01.1900",['text'=>'SAMPLE BEACH HOTEL']+$post],
+        ["Проверю $hotel.",['text'=>"X$hotel"]+$post],["Проверю $hotel.",['text'=>"$hotel-PRIVATE"]+$post],
+        ["Бронь на JOHN SMITH.",['text'=>'JOHN SMITH']+$post]] as [$text,$origin]){
+        $setHotel($text,$origin);
+        preparedReplyCheck('unbound or unsafe draft text stays out of both Astra and the archive',
+            $evidence($job)===null&&$call(2,'overview')['cases']===[]);
+    }
+    $setHotel($draft,$post);
+    $digests=$transaction(static fn(PDO $db)=>MonthlyReplyQualityReadService::preparedDigests($db,$job));
+    preparedReplyCheck('Astra accepts the exact frozen hotel draft without relaxing external redaction',
+        ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark($draft)===null
+        &&$digests&&$astra([[$job,...$digests,'major','contact']])['inserted']===1);
+    $card=$call(2,'overview')['cases'][0];
+    preparedReplyCheck('the same hotel draft is redacted for review, bound to its grade and never rewritten',
+        $card['draft']==='Проверю тур в [фрагмент скрыт]. Телефон [телефон скрыт]'&&$card['astra']['verdict']==='major'
+        &&$card['incomplete']&&in_array('Часть ответа скрыта для защиты личных данных.',$card['gaps'],true)
+        &&!preg_match('/SAMPLE|999 555/',json_encode($card))
+        &&$evidence($job)===[$job,...$digests]);
+    $hotel='SAMPLE BLUE BEACH RESORT';
+    $draft="Проверю $hotel 5* на ваши даты.";
+    $request="Хотим в $hotel.";
+    foreach([[$draft,'',1],[$draft,$request,0],["Проверю $hotel 5 дней.",$request,1],
+        ["Проверю $hotel на ваши даты.",$request,1],[$draft,'Хотим в OTHER BEACH RESORT.',1]] as [$text,$message,$index]){
+        $setHotel($text,[],$message,$index);
+        preparedReplyCheck('a star rating and the exact customer message are both required without a post',
+            $evidence($job)===null);
+    }
+    $setHotel($draft,[],$request);
+    $next=$grade($job,'major','facts');
+    preparedReplyCheck('a matching starred hotel remains private and cannot inherit an older grade',
+        $astra([[$job,...$digests,'major','contact'],$next])===['inserted'=>1,'duplicates'=>0,'rejected'=>1,'conflicts'=>0]
+        &&($card=$call(2,'overview')['cases'][0])['draft']==='Проверю [фрагмент скрыт] 5* на ваши даты.'
+        &&$card['incomplete']&&$card['astra']['reason']==='facts'&&!str_contains(json_encode($card),'SAMPLE'));
 
     $pdo=ghostReviewTeam('fallback');
     $save($team,0);
