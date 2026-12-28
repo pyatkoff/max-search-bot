@@ -49,3 +49,16 @@ $src=implode('',array_slice(file($r->getFileName()),$r->getStartLine()-1,$r->get
 yes(str_contains($src,'hotel-price-minima-reader-v2.php')&&str_contains($src,'2decd30b4ea2721f03418a85b91fa501f6d4f60a5c45522c558ad54cfb7af430')&&str_contains($src,'hpm2_reader_read_ready('));
 yes(!str_contains($src,'hotel-price-minima-store-v2.php')&&!str_contains($src,'hpm2_read_ready('));
 echo "stable read ABI pinned; builder file independent\n";
+
+// Adapter forwards exactly the pinned generation, high-water and as-of time
+// to the shared projector. The projector itself is separately tested against
+// the Poisk source contract; no raw/provider read is introduced here.
+$sharedHead=array_replace($head,['generation_sha256'=>$gen,'source_high_water'=>100]);
+$projectCalls=0;$projectRows=$rows;$other=$snapshot;$other['item']['offers'][0]['recordId']=str_repeat('c',64);$other['item']['offers'][0]['observationId']='91';$other['item']['offers'][0]['price']=118000;
+$replacement=$rows;$replacement[106]=['offer','91',str_repeat('c',64),'118000.00',json_encode($other,JSON_THROW_ON_ERROR)];
+if(!function_exists('hpf_rows')){function hpf_rows(array $raw,array $pin,int $asOf):array{global $projectRows,$sharedHead,$now,$projectCalls,$replacement;yes($raw===$projectRows&&$pin===$sharedHead&&$asOf===$now);$projectCalls++;return $replacement;}}
+$selected=price_vitrine_pin_ready($ids,$now,fn()=>$sharedHead,fn($g,$r)=>$projectRows);
+yes($projectCalls===1&&$selected['generation']===$gen&&$selected['entries'][106]['minimum']['record_id']===str_repeat('c',64));
+yes($selected['entries'][109]===null&&$selected['entries'][114]===['deferred'=>'no_fresh_observation']);
+yes(str_contains($src,'v.source_high_water')&&str_contains($src,'2153fb8df94fee7b3538192a926f377de98ce9fe4999d30e93fbcca924e546a4'));
+echo "shared expiry projection integration passed; no raw calculation in publisher\n";
