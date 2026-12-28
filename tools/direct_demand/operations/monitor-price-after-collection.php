@@ -1773,6 +1773,13 @@ function hook_ready_renderer_gate(bool $verify):void {
  * It uses the same durable per-post intents and exact route guards as PRICE.
  * The scheduler must supply a separately approved READY policy, not a native
  * standing grant. The verification command has no writer authority. */
+function hook_ready_compact_enabled(string $path):bool {
+    clearstatcache(true,$path);
+    if(!is_file($path)||is_link($path)||realpath($path)!==$path)return false;
+    $st=@stat($path);if(!is_array($st)||($st['mode']&0777)!==0600||$st['uid']!==@fileowner(__FILE__)||$st['size']!==35)return false;
+    return @hash_file('sha256',$path)==='bb98a0c9c1a86695933e5eed7cb09bd359394580efed246c36feb65694273ea7';
+}
+
 function hook_ready_cli(array $argv):void {
     $verify=($argv[1]??null)==='--verify-ready';$scoped=($argv[1]??null)==='--ready-write-native-scoped';$started=time();
     $out=['ok'=>false,'mode'=>$verify?'telegram_ready_verification':'independent_ready_publication',
@@ -1801,7 +1808,8 @@ function hook_ready_cli(array $argv):void {
         $history=MonitorJournalWriter::read($lock,$path,hash_file('sha256',__FILE__),$out);
         $state=$history['state']??null;
         hook_need(is_array($state)&&($history['trailing_blank_lines']??null)===0,'hook_journal_incomplete_stop');
-        if(defined('PRICE_ENABLE_DELTA_CHECKPOINTS')&&PRICE_ENABLE_DELTA_CHECKPOINTS===true)MonitorJournalWriter::enableCompact($lock);
+        // Independently reversible format flag: the mixed decoder stays installed when OFF.
+        if(hook_ready_compact_enabled('/var/www/anytoour/data/hotel-price-monitor/ready-compact-v1.flag'))MonitorJournalWriter::enableCompact($lock);
         ob_start();try{
             require_once $root.'/config.php';
             require_once $root.'/services/ChannelPostRuntime.php';
@@ -1863,6 +1871,8 @@ function hook_ready_cli(array $argv):void {
             return array_intersect_key($entries,array_fill_keys(array_column($rows,'tourvisor_hotel_id'),true));
         };
         hook_deliver_channels($roster,$today,$policy,$state,$lock,$installed,$receipt,$permit,$out,$calculated,$entries);
+        // Explicit empty producer counters; an omitted unknown remains unknown in the observer.
+        $out['channel_delivery']['telegram']['held']??=[];
         $state=price_ready_pass_finish($state,$receipt,!empty($out['bounded_pass_stopped']),time());
         hook_append($lock,$state);$out['ready_cycle']=$state['ready_cycle'];
         $out['remaining_unscanned_pairs']=count($roster)-$out['scanned_pairs'];
