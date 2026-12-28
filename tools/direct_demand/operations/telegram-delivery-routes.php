@@ -167,7 +167,77 @@ final class TelegramDeliveryRoutes
         return tg279Hash($child);
     }
 
-    /** Ephemeral evidence from delivery_legacy_scope, never a saved Telegram receipt. */
+    /** Only the reviewed, distinct @anytour copies. The key is never a grant.
+     * Each caller must verify both children and the current READY observation. */
+    private const PARTIAL_COPIES=[
+        240=>[22,501,3683,false],497=>[597,1057,3761,false],1421=>[552,1076,3816,false],
+        1649=>[369,882,3919,true],1716=>[371,1250,3921,true],2436=>[670,1309,4296,true],
+        28326=>[347,967,3896,false],
+    ];
+
+    public static function partialTarget(int $tv):bool
+    {
+        return isset(self::PARTIAL_COPIES[$tv])&&!isset(monitor_price_owner_excluded()[$tv]);
+    }
+
+    /** Called only after common receipt, hold, observation and redirect checks.
+     * A partial operation never becomes a copy receipt. Reopen BOTH operations
+     * from the writer journal on admission and again before recording intent. */
+    private static function partialMatches(array $s,array $state,array $proof,array $receipt):bool
+    {
+        $tv=$s['tv'];$h=$state['holds'][$tv];$ads=$state['telegram_ads']??[];
+        $m=$proof['minimum'];$binding=$proof['copy_binding']??null;
+        if(!self::partialTarget($tv)||!is_array($binding)||!price_ready_pass_sha($proof['original_sha']??null)
+            ||($h['reason']??null)!=='partial_write_or_readback_unavailable'
+            ||($receipt['kind']??null)!=='ready-generation-v2'||($receipt['admit_until']??0)<=time()
+            ||($receipt['source_epoch']??0)<=$proof['at']||$receipt['source_epoch']>time()
+            ||($ads['scope']??null)!==self::digest()||!array_key_exists('pending',$state)
+            ||array_key_exists('tv'.$tv.'_hold',$state)||array_key_exists($tv,$state['telegram_withdrawal']??[])
+            ||array_key_exists($tv,$state['telegram_pending']??[])||array_key_exists($tv,$state['telegram_verify']??[])
+            ||array_key_exists($tv,$ads['pending']??[])||array_key_exists($tv,$ads['declined']??[])
+            ||(($ads['held'][$tv]??null)!=='native_holds'
+                && (array_key_exists($tv,$ads['held']??[])||!is_array($ads['confirmed'][$tv]??null))))return false;
+        [$old,$mid,$pub,$mixed]=self::PARTIAL_COPIES[$tv];
+        $origin='https://t.me/any_toour/'.$old;$url='https://t.me/anytour/'.$mid;
+        if($s['group']!=='moved'||$s['cid']!==6||$s['mid']!==$mid||$s['publication']!==$pub||$s['url']!==$url
+            ||$s['previous_price']!==($tv===240)||$proof['origin']!==$origin||!self::adRoute($tv,$url)
+            ||monitor_hook_transferred_telegram_target($tv)!==[$origin,$url,$pub,$mid]
+            ||($binding['tourvisor_hotel_id']??null)!==$tv||($binding['posts']['telegram']??null)!==$origin
+            ||($binding['offer_ids']['telegram']??null)!=='tg_'.$tv||($binding['destinations']['telegram']??null)!==$origin
+            ||preg_match('/\Acommercial-monitor-price-h'.$tv.'-[0-9a-f]{64}\z/D',$h['operation'])!==1
+            ||!price_ready_pass_sha($m['record_id']))return false;
+        $partial=hook_journal($h['operation']);
+        $current=hook_journal(monitor_price_operation($m));
+        if(!$partial||!$current||delivery_independent_original_proof($tv,$h,$partial)!==$proof['at']
+            ||self::originalProof($s,$state,$origin,$m,$current)!==$proof['original_sha'])return false;
+        $redirected=$binding;$redirected['destinations']['telegram']=$url;
+        foreach([$partial,$current] as $child)
+            if(!in_array($child['feed_binding']??null,[$binding,$redirected],true))return false;
+        $post=array_values($current['posts'])[0];$r=$post['receipt'];$plan=$post['plan']??[];
+        if($r['publication_id']===$pub||($r['monitor_price']['tourvisor_hotel_id']??null)!==$tv
+            ||($r['price_link_verified']??null)!==true||!is_string($r['button_url']??null)||$r['button_url']===''
+            ||($r['price_link_url']??null)!==$r['button_url']||($plan['platform']??null)!=='telegram'
+            ||($plan['publication_id']??null)!==$r['publication_id']||($plan['old_version_id']??null)!==$r['previous_version_id']
+            ||($plan['post_url']??null)!==$origin||($plan['message_id']??null)!==(string)$old
+            ||($plan['monitor_price']??null)!==$r['monitor_price']||!is_string($plan['text']??null)
+            ||($r['text']??null)!==$plan['text']||($r['text_sha256']??null)!==hash('sha256',$plan['text'])
+            ||!is_string($plan['photo_signature']??null)||($r['photo_signature']??null)!==$plan['photo_signature']
+            ||(array_key_exists('provider_write_attempts',$post)&&$post['provider_write_attempts']!==1))return false;
+        if(!$mixed){
+            $max=array_values($partial['posts'])[0];
+            return count($partial['posts'])===1&&($max['plan']['platform']??null)==='max'
+                &&($max['provider_write_attempts']??null)===1&&!array_key_exists('receipt',$max);
+        }
+        if(!delivery_closed_max_confirmed_telegram($partial))return false;
+        foreach($partial['posts'] as $entry)if($entry['plan']['platform']==='telegram'){
+            $prior=$entry['receipt'];
+            return $prior['publication_id']===$r['publication_id']&&$prior['message_id']===(string)$old
+                &&$prior['post_url']===$origin&&($prior['text']??null)===$entry['plan']['text'];
+        }
+        return false;
+    }
+
+    /** Ephemeral evidence from this pass, never a saved Telegram receipt. */
     public static function maxOnlyMatches(array $s,array $state,array $proof,array $price):bool
     {
         $tv=$s['tv'];$h=$state['holds'][$tv]??null;$p=$proof['minimum']??null;
@@ -183,14 +253,16 @@ final class TelegramDeliveryRoutes
             && !isset($state['tv'.$tv.'_hold']) && !isset($state['telegram_pending'][$tv]) && !isset($state['telegram_verify'][$tv])
             && ($readyActive||($state['nightly_cycle']['state']??null)==='started') && is_string($digest)
             && preg_match('/^[a-f0-9]{64}$/D',$digest)===1 && ($proof['receipt']??null)===$digest
-            && ($h['reason']??null)==='unconfirmed_provider_attempt_unchanged'
             && is_string($h['operation']??null) && ($state['completed'][$tv]['operation']??null)!==$h['operation']
             && ($proof['hold_hash']??null)===tg279Hash($h) && is_int($proof['at']??null) && $proof['at']>0
             && is_string($proof['origin']??null) && monitor_hook_telegram_redirect($tv)===[$proof['origin'],$s['url']]
             && $proof['origin']!==$s['url'] && ($p['tourvisor_hotel_id']??null)===$tv
             && isset($p['price'],$p['record_id'],$p['observed_at'])
             && $p['price']===($price['price']??null) && $p['record_id']===($price['record_id']??null)
-            && $p['observed_at']===($price['observed_at']??null) && delivery_distinct_observation($h,$proof['at'],$p);
+            && $p['observed_at']===($price['observed_at']??null) && delivery_distinct_observation($h,$proof['at'],$p)
+            && (array_key_exists('copy_binding',$proof)
+                ? $readyActive && self::partialMatches($s,$state,$proof,$ready['receipt'])
+                : ($h['reason']??null)==='unconfirmed_provider_attempt_unchanged');
     }
 
     /** Skip only a newer observation of an unchanged, recently confirmed public caption.

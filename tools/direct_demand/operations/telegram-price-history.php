@@ -66,7 +66,7 @@ final class TelegramPriceHistory
         }
     }
 
-    private function __construct(private $journal,?array $writerState=null)
+    private function __construct(private $journal,?array $writerState=null,?array $readyReceipt=null)
     {
         self::need(PHP_SAPI==='cli' && PHP_INT_SIZE===8,'cli');
         $this->parentPin=self::pin(self::PARENT);
@@ -84,12 +84,18 @@ final class TelegramPriceHistory
             $state=json_decode($logical,true,64,JSON_THROW_ON_ERROR);
         }
         self::need($writerState===null || $state===$writerState,'state_changed');
-        $cycle=$state['nightly_cycle']??null;
-        $at=$cycle['finished_at']??null;
         self::need(($state['schema']??null)===1 && array_key_exists('pending',$state)
-            && $state['pending']===null && !isset($state['xml_pending']) && !isset($state['feed_batch'])
-            && in_array($cycle['state']??null,['completed','budget_exhausted'],true)
-            && is_string($at) && ($t=strtotime($at))!==false && gmdate('c',$t)===$at && $t<=time(),'cycle');
+            && $state['pending']===null && !isset($state['xml_pending']) && !isset($state['feed_batch']),'cycle');
+        if($readyReceipt===null){
+            $cycle=$state['nightly_cycle']??null;
+            $at=$cycle['finished_at']??null;
+            self::need(in_array($cycle['state']??null,['completed','budget_exhausted'],true)
+                && is_string($at) && ($t=strtotime($at))!==false && gmdate('c',$t)===$at && $t<=time(),'cycle');
+        }else{
+            // Private copy guard only. No ordinary reader or native bootstrap uses this branch.
+            self::need($writerState!==null&&price_ready_pass_matches($state,$readyReceipt,hash_file('sha256',__FILE__))
+                &&$readyReceipt['admit_until']>time(),'ready_cycle');
+        }
         foreach (['completed','telegram_pending','telegram_confirmed','holds'] as $name)
             self::need(is_array($state[$name]??null),'state');
         self::need(!array_key_exists('telegram_verify',$state)||is_array($state['telegram_verify']),'verify');
@@ -244,6 +250,39 @@ final class TelegramPriceHistory
             || !preg_match('/\A[a-f0-9]{64}\z/D',$r['next_hash']) || ($s['text']??null)!==$r['next_hash'])
             return self::held('prior_mismatch');
         return ['status'=>'verified','prior'=>$r];
+    }
+
+    /** The normal history reader stays closed on every partial operation.
+     * Read only this separate publication under the original exclusive lock.
+     * A confirmed successor must still have its own unchanged legacy baseline. */
+    public static function partialCopyPrior($lock,array $state,array $s,array $proof,array $price,array $row):?array
+    {
+        self::need(isset($proof['copy_binding'])&&TelegramDeliveryRoutes::maxOnlyMatches($s,$state,$proof,$price),'copy_proof');
+        self::need(self::$current===null,'already_open');
+        self::$current=new self($lock,$state,$state['ready_cycle']['receipt']);
+        try{
+            $tv=$s['tv'];$ads=$state['telegram_ads'];$pub=$s['publication'];$ver=(int)$row['version_id'];
+            self::need($pub===(int)$row['publication_id']&&$ver>0,'copy_identity');
+            TelegramPricePreview::verifyPins($ads['baseline']);
+            $confirmed=$ads['confirmed'][$tv]??null;
+            if(array_key_exists($tv,$ads['confirmed']??[])){
+                self::need(is_array($confirmed)&&($confirmed['tv']??null)===$tv&&($confirmed['mid']??null)===$s['mid']
+                    &&($confirmed['publication_id']??null)===$pub&&($confirmed['new_version']??null)===$ver
+                    &&($confirmed['state']??null)==='verified'&&($confirmed['url']??null)===$s['url']
+                    &&($confirmed['platform']??null)==='telegram'&&price_ready_pass_sha($confirmed['record_id']??null)
+                    &&$confirmed['record_id']!==$price['record_id']
+                    &&tg279Epoch($confirmed['observed_at'])<tg279Epoch($price['observed_at']),'copy_receipt');
+                if($s['previous_price']){
+                    $base=self::$current->revision($pub)['new_version']??null;
+                    self::need(is_int($base)&&$base>0&&$base<$ver,'copy_revision');$ver=$base;
+                }
+            }else TelegramPricePreview::historyKey($s,$row,$ads['baseline']);
+            $history=self::$current->prior($s,$pub,$tv,$ver);
+            self::need($history['status']===($s['previous_price']?'verified':'clear')
+                &&(!array_key_exists($tv,$ads['previous']??[])
+                    || ($history['prior']!==null&&$ads['previous'][$tv]===$history['prior'])),'copy_prior');
+            return $confirmed??$history['prior'];
+        }finally{self::finish();}
     }
 
     public static function read(array $spec,bool $copyJournal=false): array
